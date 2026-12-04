@@ -3,11 +3,18 @@ import {
   RESEARCH_QUALITY_BOUNDS_V1,
   RESEARCH_QUALITY_BOUNDS_V2,
   RESEARCH_QUALITY_BOUNDS_V3,
+  RESEARCH_QUALITY_BOUNDS_V4,
+  RESEARCH_QUALITY_BOUNDS_V5,
+  RESEARCH_QUALITY_BOUNDS_V6,
+  RESEARCH_QUALITY_BOUNDS_V6_LEGACY,
+  RESEARCH_QUALITY_BOUNDS_V7,
   researchExecutionJournalV2Schema,
   type ResearchExecutionJournalV2,
 } from '@lms/types';
 
-export type ResearchQualityExecutionBounds = typeof RESEARCH_QUALITY_BOUNDS_V1 | typeof RESEARCH_QUALITY_BOUNDS_V2 | typeof RESEARCH_QUALITY_BOUNDS_V3;
+export type ResearchQualityExecutionBounds = typeof RESEARCH_QUALITY_BOUNDS_V1 | typeof RESEARCH_QUALITY_BOUNDS_V2
+  | typeof RESEARCH_QUALITY_BOUNDS_V3 | typeof RESEARCH_QUALITY_BOUNDS_V4 | typeof RESEARCH_QUALITY_BOUNDS_V5
+  | typeof RESEARCH_QUALITY_BOUNDS_V6_LEGACY | typeof RESEARCH_QUALITY_BOUNDS_V6 | typeof RESEARCH_QUALITY_BOUNDS_V7;
 export type ResearchExecutionBounds = typeof RESEARCH_GRAPH_V2_BOUNDS | ResearchQualityExecutionBounds;
 
 export class ResearchExecutionBoundsError extends Error {
@@ -42,7 +49,7 @@ export function compactResearchQualityJournalForPersistence(
   journal: ResearchExecutionJournalV2,
 ): CompactResearchQualityJournalResult {
   const parsed = researchExecutionJournalV2Schema.safeParse(journal);
-  if (!parsed.success) throw new ResearchQualityJournalSizeError();
+  if (!parsed.success) throw new ResearchExecutionBoundsError();
   const value = journal;
   if (value.qualityVersion !== 1 || !value.quality) throw new ResearchExecutionBoundsError();
   resolveResearchExecutionBounds(parsed.data);
@@ -54,27 +61,36 @@ export function compactResearchQualityJournalForPersistence(
   }
 
   const quality = value.quality;
-  const reviewedDrafts = quality.review
+  const finalizationV4 = quality.finalizationVersion !== undefined;
+  const reviewedDrafts = !finalizationV4 && quality.review
     ? quality.drafts.filter((draft) => draft.hash === quality.review!.reportHash)
     : [];
   const draftCandidates = reviewedDrafts.length > 0 ? reviewedDrafts : quality.drafts;
   const bestDraft = draftCandidates.reduce((best, draft) => !best || draft.score >= best.score ? draft : best, undefined as typeof quality.drafts[number] | undefined);
+  const v4Drafts = quality.drafts.filter((draft) => draft.stepId === 'report-synth' || draft.stepId === 'report-repair')
+    .sort((left, right) => left.stepId === right.stepId ? 0 : left.stepId === 'report-synth' ? -1 : 1);
+  const v4SettledResults = quality.settledResults.filter((item) => item.stepId === 'report-synth' || item.stepId === 'report-repair')
+    .sort((left, right) => left.stepId === right.stepId ? 0 : left.stepId === 'report-synth' ? -1 : 1);
   const { omissions: _omissions, ...rebuildableQuality } = quality;
+  // Once finalization has checkpointed, trimming display history must not change its outcome.
+  const finalizedV4 = finalizationV4 && Boolean(value.resultCandidate);
   const compacted: ResearchExecutionJournalV2 = {
     ...value,
+    // Action display history is rebuildable; request fences and tried fingerprints remain authoritative.
+    ...(finalizationV4 ? { actionHistory: [] } : {}),
     quality: {
       ...rebuildableQuality,
-      settledResults: [],
-      drafts: bestDraft ? [bestDraft] : [],
-      goalCoverage: [],
-      executionStopReason: 'JOURNAL_SIZE',
+      settledResults: finalizationV4 ? v4SettledResults : [],
+      drafts: finalizationV4 ? v4Drafts : bestDraft ? [bestDraft] : [],
+      goalCoverage: finalizationV4 && value.resultCandidate ? quality.goalCoverage : [],
+      ...(!finalizedV4 ? { executionStopReason: 'JOURNAL_SIZE' as const } : {}),
     },
   };
   const validated = researchExecutionJournalV2Schema.safeParse(compacted);
-  if (!validated.success) throw new ResearchQualityJournalSizeError();
+  if (!validated.success) throw new ResearchExecutionBoundsError();
   resolveResearchExecutionBounds(validated.data);
   assertResearchQualityJournalSize(compacted);
-  return { journal: compacted, stopRequired: true };
+  return { journal: compacted, stopRequired: compacted.quality?.executionStopReason === 'JOURNAL_SIZE' };
 }
 
 export function resolveResearchExecutionBounds(journal: ResearchExecutionJournalV2): ResearchExecutionBounds {
@@ -90,7 +106,12 @@ export function resolveResearchExecutionBounds(journal: ResearchExecutionJournal
   const snapshot = value.quality?.bounds;
   const expected = snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V1.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V1
     : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V2.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V2
-      : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V3.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V3 : undefined;
+      : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V3.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V3
+        : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V4.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V4
+          : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V5.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V5
+            : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6_LEGACY.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V6_LEGACY
+              : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V6
+                : snapshot?.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion ? RESEARCH_QUALITY_BOUNDS_V7 : undefined;
   if (value.qualityVersion !== 1 || !expected || value.boundsVersion !== expected.boundsVersion || !snapshot
     || Object.keys(snapshot).length !== Object.keys(expected).length
     || Object.entries(expected).some(([key, bound]) => snapshot[key as keyof typeof snapshot] !== bound)) {
@@ -142,11 +163,16 @@ export function getResearchFinalizationSuffixReserve(
   }
 
   const steps: Array<{ input: number; output: number; time: number }> = [];
+  const deterministicFinalization = bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V4.boundsVersion
+    || bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V5.boundsVersion
+    || bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6_LEGACY.boundsVersion
+    || bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V6.boundsVersion
+    || bounds.boundsVersion === RESEARCH_QUALITY_BOUNDS_V7.boundsVersion;
   if (!synthesisCompleted) steps.push({ input: bounds.maxPackedInputTokens, output: bounds.synthOutputTokens,
     time: bounds.synthTimeoutMs });
-  if (!reviewCompleted) steps.push({ input: bounds.maxPackedInputTokens, output: bounds.reviewOutputTokens,
+  if (!deterministicFinalization && !reviewCompleted) steps.push({ input: bounds.maxPackedInputTokens, output: bounds.reviewOutputTokens,
     time: bounds.reviewTimeoutMs });
-  for (let index = postRefinementReviewsUsed; index < bounds.maxRefinements; index += 1) {
+  for (let index = postRefinementReviewsUsed; !deterministicFinalization && index < bounds.maxRefinements; index += 1) {
     steps.push({ input: bounds.maxPackedInputTokens, output: bounds.reviewOutputTokens,
       time: bounds.reviewTimeoutMs });
   }

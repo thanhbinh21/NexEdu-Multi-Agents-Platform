@@ -17,7 +17,6 @@ const baseGrantInput = {
   version: 1 as const,
   id: 'a1b2c3d4-1111-4111-8111-111111111111',
   mode: 'INFERENCE_READY' as const,
-  allowedActors: ['learner-1'],
   startsAt: '2026-11-20T08:00:00.000Z',
   expiresAt: '2026-11-20T16:00:00.000Z',
   allowCompanion: true,
@@ -54,12 +53,12 @@ describe('DevelopmentSession & Zero-Migration AI Journal Recovery', () => {
     const approval = AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL;
     const route = { projectId: approval.projectId, model: 'gemini-3.5-flash-lite' as const };
     const { caps: _evaluationCaps, ...base } = baseGrantInput;
-    const payload = { ...base, id: approval.id, allowedActors: [approval.actorId], mode: 'CREATE_AUTHORIZED' as const,
+    const payload = { ...base, id: approval.id, mode: 'CREATE_AUTHORIZED' as const,
       allowApply: true, expiresAt: null, operational: { companion: { ...route, ...approval.companion }, operator: { ...route, ...approval.operator } } };
     const raw = JSON.stringify({ ...payload, approvalHash: computeDevelopmentSessionApprovalHash(payload) });
     const session = parseDevelopmentSession(raw);
     const now = Date.parse('2027-11-21T10:00:00.000Z');
-    expect(session.allows(approval.actorId, now, 'OPERATOR')).toBe(false);
+    expect(session.allows('learner-1', now, 'OPERATOR')).toBe(false);
     const findMany = vi.fn().mockResolvedValue([]);
     const cache = { get: vi.fn().mockResolvedValue(null), set: vi.fn().mockResolvedValue('OK') };
     const prisma = { $transaction: async (run: (tx: any) => any) => run({ $queryRaw: vi.fn(), aiProviderAttempt: { findMany } }) };
@@ -69,10 +68,91 @@ describe('DevelopmentSession & Zero-Migration AI Journal Recovery', () => {
       request: { routingSnapshot: { path: ['developmentAuthorizationId'], equals: payload.id } },
     }) }));
     expect(session.budget).toBeUndefined();
-    expect(session.allows(approval.actorId, now, 'OPERATOR')).toBe(true);
+    expect(session.allows('learner-1', now, 'OPERATOR')).toBe(true);
     expect(session.allows('learner-2', now, 'OPERATOR')).toBe(true);
-    const finite = parseDevelopmentSession(JSON.stringify(makeSignedGrant({ allowedActors: ['learner-1'] })));
-    expect(finite.allows('learner-2', Date.parse('2026-11-20T10:00:00.000Z'), 'OPERATOR')).toBe(false);
+    const finite = parseDevelopmentSession(JSON.stringify(makeSignedGrant()));
+    finite.activate();
+    expect(finite.allows('learner-2', Date.parse('2026-11-20T10:00:00.000Z'), 'OPERATOR')).toBe(true);
+  });
+
+  it('refreshes active operational binding when approvalHash changes while keeping STOPPED and finite hash checks fail-closed', async () => {
+    const approval = AGENT_OPERATIONAL_DEVELOPMENT_APPROVAL;
+    const route = { projectId: approval.projectId, model: 'gemini-3.5-flash-lite' as const };
+    const { caps: _evaluationCaps, ...base } = baseGrantInput;
+    const operationalPayload = {
+      ...base,
+      id: approval.id,
+      mode: 'CREATE_AUTHORIZED' as const,
+      allowApply: true,
+      expiresAt: null,
+      operational: { companion: { ...route, ...approval.companion }, operator: { ...route, ...approval.operator } },
+    };
+    const operationalHash = computeDevelopmentSessionApprovalHash(operationalPayload);
+    const operationalSession = parseDevelopmentSession(JSON.stringify({ ...operationalPayload, approvalHash: operationalHash }));
+    const now = Date.parse('2027-11-21T10:00:00.000Z');
+    const prisma = {
+      $transaction: async (run: (tx: any) => any) => run({
+        $queryRaw: vi.fn(),
+        aiProviderAttempt: { findMany: vi.fn().mockResolvedValue([]) },
+      }),
+    };
+
+    const activeStaleCache = {
+      get: vi.fn().mockResolvedValue(JSON.stringify({
+        id: operationalPayload.id,
+        approvalHash: 'stale-hash-before-allowlist-removal',
+        startsAt: operationalPayload.startsAt,
+        expiresAt: null,
+        status: 'ACTIVE',
+      })),
+      set: vi.fn().mockResolvedValue('OK'),
+    };
+    const reconciled = await reconcileDevelopmentSession(prisma, activeStaleCache, operationalSession, now, { persistBindingFile: false });
+    expect(reconciled.status).toBe('ACTIVE');
+    expect(operationalSession.isActive()).toBe(true);
+    expect(activeStaleCache.set).toHaveBeenCalledWith(
+      `nexedu:ai:dev-session:${operationalPayload.id}`,
+      JSON.stringify({
+        id: operationalPayload.id,
+        approvalHash: operationalHash,
+        startsAt: operationalPayload.startsAt,
+        expiresAt: null,
+        status: 'ACTIVE',
+      }),
+    );
+
+    const stoppedOperational = parseDevelopmentSession(JSON.stringify({ ...operationalPayload, approvalHash: operationalHash }));
+    const stoppedCache = {
+      get: vi.fn().mockResolvedValue(JSON.stringify({
+        id: operationalPayload.id,
+        approvalHash: operationalHash,
+        startsAt: operationalPayload.startsAt,
+        expiresAt: null,
+        status: 'STOPPED',
+      })),
+      set: vi.fn().mockResolvedValue('OK'),
+    };
+    await expect(
+      reconcileDevelopmentSession(prisma, stoppedCache, stoppedOperational, now, { persistBindingFile: false }),
+    ).rejects.toThrow('DEVELOPMENT_SESSION_TAMPERED_OR_STOPPED');
+    expect(stoppedOperational.isStopped()).toBe(true);
+
+    const finiteGrant = makeSignedGrant();
+    const finiteSession = parseDevelopmentSession(JSON.stringify(finiteGrant));
+    const mismatchedFiniteCache = {
+      get: vi.fn().mockResolvedValue(JSON.stringify({
+        id: finiteGrant.id,
+        approvalHash: 'tampered-finite-hash',
+        startsAt: finiteGrant.startsAt,
+        expiresAt: finiteGrant.expiresAt,
+        status: 'ACTIVE',
+      })),
+      set: vi.fn().mockResolvedValue('OK'),
+    };
+    await expect(
+      reconcileDevelopmentSession(prisma, mismatchedFiniteCache, finiteSession, Date.parse('2026-11-20T10:00:00.000Z'), { persistBindingFile: false }),
+    ).rejects.toThrow('DEVELOPMENT_SESSION_TAMPERED_OR_STOPPED');
+    expect(finiteSession.isStopped()).toBe(true);
   });
   it('validates approvalHash and rejects tampered or expired development grants', () => {
     const valid = makeSignedGrant();

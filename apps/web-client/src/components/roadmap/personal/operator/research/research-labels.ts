@@ -22,7 +22,7 @@ export const STATUS_LABELS: Record<ResearchViewV1['status'], string> = {
   VERIFYING: 'Xác minh',
   SYNTHESIZING: 'Tổng hợp',
   COMPLETED: 'Hoàn thành',
-  PARTIAL: 'Hoàn thành một phần',
+  PARTIAL: 'Kết quả một phần',
   CANCELLED: 'Đã dừng',
   EXPIRED: 'Hết thời gian',
   FAILED: 'Chưa hoàn tất',
@@ -40,6 +40,17 @@ export const RESULT_STATUS_LABELS: Record<'COMPLETE' | 'PARTIAL' | 'INSUFFICIENT
   PARTIAL: 'Hoàn thành một phần',
   INSUFFICIENT_EVIDENCE: 'Chưa đủ dữ liệu xác minh',
 };
+
+export function getResearchStatusLabel(task: Pick<ResearchViewV1, 'status' | 'result'>): string {
+  if (task.status === 'PARTIAL') {
+    return task.result?.status === 'INSUFFICIENT_EVIDENCE' ? 'Chưa đủ tài liệu' : STATUS_LABELS.PARTIAL;
+  }
+  if (task.status === 'COMPLETED' && task.result?.status === 'PARTIAL') return STATUS_LABELS.PARTIAL;
+  if (task.status === 'COMPLETED' && task.result?.status === 'INSUFFICIENT_EVIDENCE') {
+    return 'Chưa đủ tài liệu';
+  }
+  return STATUS_LABELS[task.status];
+}
 
 export const FINDING_STATUS_LABELS: Record<
   'SUPPORTED' | 'CONFLICTING' | 'INSUFFICIENT',

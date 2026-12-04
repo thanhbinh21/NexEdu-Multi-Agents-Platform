@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash, type fetchBounded } from '@lms/nestjs-common';
 import {
   RESEARCH_GRAPH_V2_BOUNDS,
+  RESEARCH_QUALITY_BOUNDS_V3,
   researchExecutionJournalV2Schema,
   researchLegacyPlanV2Schema,
   researchPlanV2Schema,
@@ -14,8 +15,11 @@ import {
   type ResearchEvidenceV1,
   type ResearchModeV1,
 } from '@lms/types';
-import { GroqProviderAdapter, GroqProviderError, GroqProviderTransport } from '../../src/infrastructure/llm/groq-provider.js';
-import { GeminiProviderError, GeminiProviderTransport } from '../../src/infrastructure/llm/gemini-transport.js';
+import {
+  OpenAiCompatibleProviderAdapter,
+  OpenAiCompatibleProviderError,
+  OpenAiCompatibleProviderTransport,
+} from '../../src/infrastructure/llm/openai-compatible-provider.js';
 import {
   AiProviderRegistry,
   AiProviderInputError,
@@ -34,16 +38,16 @@ import {
 } from '../../src/learning-research/research-task.service.js';
 import { AiCapabilityService } from '../../src/capabilities/ai-capability.service.js';
 import { assessResearchGoalCoverage, selectResearchContextForGoals } from '../../src/learning-research/research-quality.js';
+import { resolveCurrentResearchExecutionSessionId } from '../../src/learning-research/research-execution-session.js';
 import {
   AI_POLICY,
   GROQ_COMPLETIONS_URL,
   GROQ_MODEL,
-  HYDROGEN_MODEL,
   VIBI_COMPLETIONS_URL,
   type ProviderProfile,
 } from '../../src/agent-core/policies/ai-policy.js';
 
-it('creates legacy journals and pins new quality journals to their immutable V3 bounds', () => {
+it('creates legacy journals unchanged and pins new quality journals to immutable V4 finalization', () => {
   expect(isResearchQualityEnabled({ NODE_ENV: 'development', NEXEDU_RESEARCH_V2_ENABLED: 'true' })).toBe(false);
   expect(isResearchQualityEnabled({ NODE_ENV: 'development', NEXEDU_RESEARCH_GRAPH_ENABLED: 'true', NEXEDU_RESEARCH_V2_ENABLED: 'true', NEXEDU_RESEARCH_QUALITY_ENABLED: 'true' })).toBe(true);
   expect(isResearchQualityEnabled({ NODE_ENV: 'production', NEXEDU_RESEARCH_V2_ENABLED: 'true', NEXEDU_RESEARCH_QUALITY_ENABLED: 'true' })).toBe(false);
@@ -53,16 +57,20 @@ it('creates legacy journals and pins new quality journals to their immutable V3 
 
   expect(legacy).toMatchObject({ engine: 'LANGGRAPH_V2', boundsVersion: 'research-graph-bounds-v2', providerPin: 'deepseek' });
   expect(legacy.qualityVersion).toBeUndefined();
-  expect(quality).toMatchObject({ engine: 'LANGGRAPH_V2', boundsVersion: 'research-quality-bounds-v3',
-    qualityVersion: 1, providerPin: 'deepseek', quality: { bounds: {
-      qualityVersion: 1, boundsVersion: 'research-quality-bounds-v3', maxGoals: 8, maxQueries: 12,
+  expect(quality).toMatchObject({ engine: 'LANGGRAPH_V2', boundsVersion: 'research-quality-bounds-v4',
+    qualityVersion: 1, providerPin: 'deepseek', quality: { finalizationVersion: 1, contentVersion: 1, bounds: {
+      qualityVersion: 1, boundsVersion: 'research-quality-bounds-v4', maxRefinements: 0, maxGoals: 8, maxQueries: 12,
       planOutputTokens: 8_000, planTimeoutMs: 180_000, reviewOutputTokens: 6_000, reviewTimeoutMs: 120_000,
       maxPublisherFamilies: 8, maxActionQuestionIds: 4, maxSources: 24, maxPhysicalCalls: 32,
       hardDeadlineMs: 1_800_000, maxPackedInputTokens: 72_000, maxInputTokens: 768_000, synthTimeoutMs: 180_000,
     } } });
+  const historicalV3 = researchExecutionJournalV2Schema.parse({ version: 2, engine: 'LANGGRAPH_V2',
+    boundsVersion: RESEARCH_QUALITY_BOUNDS_V3.boundsVersion, qualityVersion: 1,
+    quality: { bounds: RESEARCH_QUALITY_BOUNDS_V3, contentVersion: 1 }, asOf });
+  expect(historicalV3.quality?.finalizationVersion).toBeUndefined();
 });
 
-beforeEach(() => vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true'));
+beforeEach(() => vi.stubEnv('NODE_ENV', 'development'));
 afterEach(() => vi.unstubAllEnvs());
 
 function makeGroqResearchProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile {
@@ -79,7 +87,7 @@ function makeGroqResearchProfile(overrides: Partial<ProviderProfile> = {}): Prov
     routeVersion: 'groq-route-v1',
     profileVersion: 'groq-free-v1@test',
     termsVersion: 'groq-zdr-general-v1',
-    policyVersion: 'research-gemini-development-v1',
+    policyVersion: 'research-development-v1',
     requiredScope: 'ai:research:use',
     timeoutMs: 20_000,
     maxPromptBytes: 96_000,
@@ -172,7 +180,7 @@ function makeQualityBrief(language: 'vi' | 'en' = 'en') {
 
 describe('WP0 Baseline Wire-Sizing Matrix (4 Modes x 1/8 Evidence)', () => {
   const registry = new AiProviderRegistry();
-  const groq = new GroqProviderAdapter(registry);
+  const groq = new OpenAiCompatibleProviderAdapter(registry);
   const profile = makeGroqResearchProfile();
   const modes: ResearchModeV1[] = ['APP_BLUEPRINT', 'TECH_DECISION', 'PROJECT_TO_SKILL', 'GENERAL_RESEARCH'];
 
@@ -317,21 +325,25 @@ describe('WP1 Canonical Research V2 Steps, Adapters & Token/Cache Optimization',
     expect(prepared.canonicalStep!.jsonSchema.properties!.comparisonMatrix).toHaveProperty('minItems', 2);
   });
   const registry = new AiProviderRegistry();
-  const groq = new GroqProviderAdapter(registry);
+  const groq = new OpenAiCompatibleProviderAdapter(registry);
   const groqProfile = makeGroqResearchProfile();
-  const geminiProfile: ProviderProfile = {
+  const deepseekProfile: ProviderProfile = {
     ...groqProfile,
-    provider: 'gemini',
-    endpoint: undefined,
-    accountAlias: undefined,
-    model: 'gemini-4-hydrogen',
-    projectId: '1070931697961',
-    apiKey: 'fake-gemini-key',
-    profileVersion: 'research-gemini-free-v1',
-    termsVersion: 'research-free-20261122-v1',
+    provider: 'deepseek',
+    protocol: 'openai-chat-completions',
+    gatewayId: 'deepseek-default',
+    logicalModelId: 'deepseek-v4-flash',
+    endpoint: 'https://api.deepseek.com/v1/chat/completions',
+    accountAlias: 'nexedu-dev-deepseek',
+    model: 'deepseek-v4-flash',
+    projectId: 'nexedu-dev-deepseek',
+    apiKey: 'fake-deepseek-key',
+    profileVersion: 'research-deepseek-v1',
+    termsVersion: 'research-deepseek-terms-v1',
+    reasoningEffort: 'medium',
     maxPromptBytes: 96_000,
     maxInputTokens: 24_000,
-    limits: { rpm: 5, tpm: 250_000, rpd: 20 },
+    limits: { rpm: 30, tpm: 250_000, rpd: 1_000 },
   };
 
   it('fits chunked RESEARCH_ANALYZE_V2 and artifact-backed RESEARCH_SYNTH_V2 comfortably under Groq 8,000 TPM', () => {
@@ -355,7 +367,7 @@ describe('WP1 Canonical Research V2 Steps, Adapters & Token/Cache Optimization',
       evidenceRefs: selected,
     };
     const analyzeGroq = groq.prepare(makeResearchRequest('research.analyze.v2', analyzeInput, 1_800), groqProfile);
-    const analyzeGemini = registry.prepare(makeResearchRequest('research.analyze.v2', analyzeInput, 1_800), geminiProfile);
+    const analyzeDeepSeek = groq.prepare(makeResearchRequest('research.analyze.v2', analyzeInput, 1_800), deepseekProfile);
     const analyzeVibi = groq.prepare(makeResearchRequest('research.analyze.v2', analyzeInput, 1_800), {
       ...groqProfile, provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash',
     });
@@ -369,9 +381,9 @@ describe('WP1 Canonical Research V2 Steps, Adapters & Token/Cache Optimization',
     expect(groqBody.response_format?.type).toBe('json_schema');
     expect(groqBody.reasoning_effort).toBe('medium');
 
-    const geminiBody = JSON.parse(analyzeGemini.generationBody);
-    expect(geminiBody.systemInstruction?.parts?.[0]?.text).toBe(groqBody.messages[0].content);
-    expect(geminiBody.generationConfig?.thinkingConfig?.thinkingLevel).toBe('MEDIUM');
+    const deepseekBody = JSON.parse(analyzeDeepSeek.generationBody);
+    expect(deepseekBody.messages[0].content).toContain(groqBody.messages[0].content);
+    expect(deepseekBody.response_format?.type).toBe('json_object');
 
     const sampleArtifact = {
       stepId: 'analyze-q1-r1',
@@ -460,36 +472,27 @@ describe('WP1 Canonical Research V2 Steps, Adapters & Token/Cache Optimization',
       limitations: [],
     };
 
-    const geminiPrep = registry.prepare(analyzeReq, geminiProfile);
-    const geminiExtracted = registry.extract(analyzeReq, geminiProfile, geminiPrep, {
-      responseId: 'gem-resp-1',
-      candidates: [
-        {
-          finishReason: 'STOP',
-          content: {
-            parts: [
-              { thought: true, text: 'INTERNAL_RAW_THOUGHT_LEAK' },
-              { text: JSON.stringify(analyzeJson) },
-            ],
-          },
-        },
-      ],
-      usageMetadata: {
-        promptTokenCount: 1200,
-        candidatesTokenCount: 200,
-        thoughtsTokenCount: 150,
-        cachedContentTokenCount: 600,
+    const deepseekPrep = groq.prepare(analyzeReq, deepseekProfile);
+    const deepseekExtracted = groq.extract(analyzeReq, deepseekProfile, deepseekPrep, {
+      id: 'ds-resp-1',
+      model: deepseekProfile.model,
+      choices: [{ finish_reason: 'stop', message: { reasoning_content: 'INTERNAL_RAW_THOUGHT_LEAK', content: JSON.stringify(analyzeJson) } }],
+      usage: {
+        prompt_tokens: 1200,
+        completion_tokens: 350,
+        prompt_tokens_details: { cached_tokens: 600 },
+        completion_tokens_details: { reasoning_tokens: 150 },
       },
     });
-    expect(geminiExtracted.usage).toEqual({
+    expect(deepseekExtracted.usage).toEqual({
       inputTokens: 1200,
       outputTokens: 350,
     });
-    expect(geminiExtracted.tokenDetails).toEqual({
+    expect(deepseekExtracted.tokenDetails).toEqual({
       cachedTokens: 600,
       reasoningTokens: 150,
     });
-    expect(JSON.stringify(geminiExtracted.result)).not.toContain('INTERNAL_RAW_THOUGHT_LEAK');
+    expect(JSON.stringify(deepseekExtracted.result)).not.toContain('INTERNAL_RAW_THOUGHT_LEAK');
 
     const groqPrep = groq.prepare(analyzeReq, groqProfile);
     const groqExtracted = groq.extract(analyzeReq, groqProfile, groqPrep, {
@@ -511,19 +514,21 @@ describe('WP1 Canonical Research V2 Steps, Adapters & Token/Cache Optimization',
       cachedTokens: 512,
       reasoningTokens: 110,
     });
-    expect((groqExtracted.result as any).artifact.claims).toEqual((geminiExtracted.result as any).artifact.claims);
+    expect((groqExtracted.result as any).artifact.claims).toEqual((deepseekExtracted.result as any).artifact.claims);
 
-    // Rejects MAX_TOKENS truncation on Gemini
+    // Rejects finish_reason=length truncation
     expect(() =>
-      registry.extract(analyzeReq, geminiProfile, geminiPrep, {
-        candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: JSON.stringify(analyzeJson) }] } }],
-        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 100 },
+      groq.extract(analyzeReq, deepseekProfile, deepseekPrep, {
+        id: 'ds-trunc-1',
+        model: deepseekProfile.model,
+        choices: [{ finish_reason: 'length', message: { content: JSON.stringify(analyzeJson) } }],
+        usage: { prompt_tokens: 100, completion_tokens: 100 },
       }),
     ).toThrow();
   });
 
-  it('classifies Groq HTTP 413 TPM_REQUEST_TOO_LARGE as NOT_SENT and Gemini 503 overload cleanly', async () => {
-    const groqTransport = new GroqProviderTransport(
+  it('classifies received Groq HTTP 413 as SENT pre-generation and OpenAI-compatible 503 overload cleanly', async () => {
+    const groqTransport = new OpenAiCompatibleProviderTransport(
       vi.fn(async () =>
         Response.json(
           { error: { code: 'rate_limit_exceeded', message: 'Request too large for model: tokens per minute (TPM) limit 8000' } },
@@ -534,22 +539,23 @@ describe('WP1 Canonical Research V2 Steps, Adapters & Token/Cache Optimization',
     await expect(groqTransport.generate(groqProfile, '{}', Date.now() + 5_000)).rejects.toMatchObject({
       category: 'REQUEST_LIMIT_EXCEEDED',
       providerStatus: 413,
-      dispatchCertainty: 'NOT_SENT',
+      dispatchCertainty: 'SENT',
+      failureStage: 'PRE_GENERATION',
       malformedDetail: 'TPM_REQUEST_TOO_LARGE',
     });
 
-    const gemTransport = new GeminiProviderTransport(
+    const dsTransport = new OpenAiCompatibleProviderTransport(
       vi.fn(async () =>
         Response.json(
-          { error: { code: 503, status: 'UNAVAILABLE', message: 'This model is currently experiencing high demand.' } },
+          { error: { code: 'overloaded', message: 'This model is currently experiencing high demand.' } },
           { status: 503 },
         ),
       ) as unknown as typeof fetchBounded,
     );
-    await expect(gemTransport.generate(geminiProfile, '{}', Date.now() + 5_000)).rejects.toMatchObject({
+    await expect(dsTransport.generate(deepseekProfile, '{}', Date.now() + 5_000)).rejects.toMatchObject({
       category: 'TRANSIENT_SERVER_ERROR',
       providerStatus: 503,
-      diagnosticCode: 'PROVIDER_OVERLOADED',
+      dispatchCertainty: 'SENT',
     });
   });
 });
@@ -564,16 +570,20 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
   const degradedProjects = new Set<string>();
   let degradedUntil = 0;
 
-  const geminiP1: ProviderProfile = {
+  const deepseekProfile: ProviderProfile = {
     capability: 'research-text',
     enabled: true,
     configured: true,
-    provider: 'gemini',
-    model: HYDROGEN_MODEL,
-    projectId: 'project-p1',
-    quotaBucketId: 'hydrogen-bucket',
-    apiKey: 'gem_key_p1',
-    routeVersion: 'gemini-p1-v1',
+    provider: 'deepseek',
+    protocol: 'openai-chat-completions',
+    gatewayId: 'deepseek-default',
+    logicalModelId: 'deepseek-v4-flash',
+    endpoint: 'https://api.deepseek.com/v1/chat/completions',
+    accountAlias: 'nexedu-dev-deepseek',
+    model: 'deepseek-v4-flash',
+    projectId: 'nexedu-dev-deepseek',
+    apiKey: 'ds_key_p1',
+    routeVersion: 'deepseek-p1-v1',
     profileVersion: AI_POLICY.research.profileVersion,
     termsVersion: AI_POLICY.research.termsVersion,
     policyVersion: AI_POLICY.research.policyVersion,
@@ -583,23 +593,29 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
     maxSchemaBytes: 16_000,
     maxInputTokens: 24_000,
     maxOutputTokens: 4_000,
-    limits: { rpm: 15, tpm: 250_000, rpd: 500 },
-    freeTier: true,
+    limits: { rpm: 30, tpm: 250_000, rpd: 500 },
+    freeTier: false,
+    supportsTools: true,
+    supportsStructuredOutputs: true,
+    supportsStreaming: false,
+    pinnedPublicHttps: false,
     pricing: {
-      version: 'gemini-free-tier-v1',
-      inputMicrosPerMillion: 0n,
-      outputMicrosPerMillion: 0n,
+      version: 'deepseek-paid-v1',
+      inputMicrosPerMillion: 100n,
+      outputMicrosPerMillion: 200n,
       requestMicros: 0n,
-      actorDailyUsdMicros: 0n,
-      projectDailyUsdMicros: 0n,
-      globalDailyUsdMicros: 0n,
+      actorDailyUsdMicros: 500_000n,
+      projectDailyUsdMicros: 500_000n,
+      globalDailyUsdMicros: 500_000n,
     },
-    disclosure: 'Gemini disclosure',
+    disclosure: 'DeepSeek disclosure',
   };
-  const geminiP2: ProviderProfile = { ...geminiP1, projectId: 'project-p2', apiKey: 'gem_key_p2', routeVersion: 'gemini-p2-v1' };
   const groqProfile = makeGroqResearchProfile({
     termsVersion: 'groq-zdr-general-v1',
     profileVersion: `groq-free-v1@${'a'.repeat(32)}`,
+    protocol: 'openai-chat-completions',
+    gatewayId: 'groq-default',
+    logicalModelId: GROQ_MODEL,
   });
 
   const findReq = (where: any) =>
@@ -624,13 +640,14 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
     leaseUntil: new Date(nowMs + 60_000),
     deadlineAt: new Date(nowMs + 15 * 60_000),
     sourcePolicyVersion: 'publisher-index-v1',
-    profileVersion: geminiP1.profileVersion,
-    termsVersion: geminiP1.termsVersion,
+    profileVersion: deepseekProfile.profileVersion,
+    termsVersion: deepseekProfile.termsVersion,
     conversationId: null,
     input: { topic: 'Test WP2' },
     usageJournal: researchExecutionJournalV2Schema.parse({
       version: 2,
       engine: 'LANGGRAPH_V2',
+      executionSessionId: resolveCurrentResearchExecutionSessionId(1),
       boundsVersion: RESEARCH_GRAPH_V2_BOUNDS.boundsVersion,
       cursor: 'PLAN',
       taskWorkflowEpoch: 1,
@@ -693,6 +710,9 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
             const req = requests.find((r) => r.id === a.requestRowId);
             if (where.requestRowId && a.requestRowId !== where.requestRowId) return false;
             if (where.quotaPool && a.quotaPool !== where.quotaPool) return false;
+            if (where.OR && !where.OR.some((scope: any) =>
+              (scope.quotaPool !== undefined && a.quotaPool === scope.quotaPool)
+              || (scope.request?.projectId !== undefined && req?.projectId === scope.request.projectId))) return false;
             if (where.request?.provider && req?.provider !== where.request.provider) return false;
             if (where.phase && a.phase !== where.phase) return false;
             if (where.dispatchState?.in && !where.dispatchState.in.includes(a.dispatchState)) return false;
@@ -760,11 +780,11 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
     ...AI_POLICY,
     capabilityCandidates: {
       ...AI_POLICY.capabilityCandidates,
-      'research-text': [geminiP1, geminiP2],
+      'research-text': [deepseekProfile, groqProfile],
     },
   });
   vi.spyOn(registry, 'getCapabilityCandidates').mockImplementation((cap) =>
-    cap === 'research-text' ? [geminiP1, geminiP2] : [],
+    cap === 'research-text' ? [deepseekProfile, groqProfile] : [],
   );
 
   const samplePlanJson = {
@@ -776,18 +796,15 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
     initialActions: [],
     clarificationNeeded: false,
   };
-  const gemTransport = {
-    assertReady: vi.fn(),
-    countTokens: vi.fn(async (_p: any, _b: any, _d: any, _s: any, onBefore?: () => Promise<void>) => {
-      await onBefore?.();
-      return 400;
-    }),
+  const deepseekTransport = {
     generate: vi.fn(async (_p: any, _b: any, _d: any, _s: any, onBefore?: () => Promise<void>) => {
       await onBefore?.();
       return {
         body: {
-          candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(samplePlanJson) }] } }],
-          usageMetadata: { promptTokenCount: 400, candidatesTokenCount: 120 },
+          id: 'ds-gen-1',
+          model: deepseekProfile.model,
+          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(samplePlanJson) } }],
+          usage: { prompt_tokens: 400, completion_tokens: 120, prompt_tokens_details: { cached_tokens: 40 } },
         },
         responseHash: 'a'.repeat(64),
       };
@@ -798,6 +815,7 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
       await onBefore?.();
       return {
         body: {
+          id: 'groq-gen-1',
           model: GROQ_MODEL,
           choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(samplePlanJson) } }],
           usage: { prompt_tokens: 80, completion_tokens: 130, prompt_tokens_details: { cached_tokens: 40 } },
@@ -807,23 +825,28 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
       };
     }),
   };
+  const sharedTransport = {
+    generate: vi.fn(async (p: any, b: any, d: any, s: any, onBefore?: () => Promise<void>) =>
+      p.provider === 'groq'
+        ? groqTransport.generate(p, b, d, s, onBefore)
+        : deepseekTransport.generate(p, b, d, s, onBefore)),
+  };
 
   const service = new AiCapabilityService(
     prisma,
     registry,
-    quota,
-    gemTransport as any,
     () => nowMs,
     undefined,
     undefined,
-    new GroqProviderAdapter(registry),
-    groqTransport as any,
+    new OpenAiCompatibleProviderAdapter(registry),
+    sharedTransport as any,
   );
-  vi.spyOn(service as any, 'groqServingProfile').mockImplementation((cap: string) =>
-    cap === 'research-text' ? groqProfile : undefined,
+  vi.spyOn(service as any, 'governedCandidates').mockImplementation(async (cap: string) =>
+    cap === 'research-text' ? [deepseekProfile, groqProfile] : [],
   );
+  vi.spyOn(service as any, 'isCacheAvailable').mockReturnValue(true);
 
-  const registerStepIntent = (requestId: string, stepInput: Record<string, unknown>, providerPin?: 'gemini' | 'groq', phase: 'PLAN' | 'DECIDE' | 'ANALYZE' | 'SYNTH' = 'PLAN') => {
+  const registerStepIntent = (requestId: string, stepInput: Record<string, unknown>, providerPin?: 'deepseek' | 'groq' | 'vibi' | 'openai-compatible', phase: 'PLAN' | 'DECIDE' | 'ANALYZE' | 'SYNTH' = 'PLAN') => {
     const inputHash = serviceBodyHash(stepInput);
     const stepKey = `step-${Object.keys(taskRow.usageJournal.steps).length + 1}`;
     const basisHash = 'c'.repeat(64);
@@ -861,7 +884,7 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
     inputHash: serviceBodyHash(stepInput),
     inputSchema,
     dataPolicy: 'GENERAL',
-    consent: { accepted: true, termsVersion: geminiP1.termsVersion, profileVersion: geminiP1.profileVersion },
+    consent: { accepted: true, termsVersion: deepseekProfile.termsVersion, profileVersion: deepseekProfile.profileVersion },
     backupConsent: { accepted: true, termsVersion: groqProfile.termsVersion, profileVersion: groqProfile.profileVersion },
     input: stepInput,
     options: { maxOutputTokens: 800 },
@@ -874,11 +897,10 @@ function createWp2Harness(options: { nowMs?: number } = {}) {
     requests,
     attempts,
     quota,
-    gemTransport,
+    deepseekTransport,
     groqTransport,
     taskRow,
-    geminiP1,
-    geminiP2,
+    deepseekProfile,
     groqProfile,
     registerStepIntent,
     makeStepReq,
@@ -932,6 +954,35 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
       expect(wire).not.toHaveProperty('artifacts');
     }
   });
+
+  it('threads V4 profile markers and removes only V4 synthesis review/refinement instructions', () => {
+    const registry = new AiProviderRegistry();
+    const profile = makeGroqResearchProfile({ provider: 'deepseek', maxPromptBytes: 256_000, maxSchemaBytes: 64_000 });
+    const brief = makeQualityBrief();
+    const common = { qualityVersion: 1, contentVersion: 1, finalizationVersion: 1, brief, goal: brief.objective,
+      language: brief.language, subQuestions: brief.goals.map(goal => ({ questionId: goal.goalId,
+        question: goal.question, desiredEvidenceKind: 'MANUAL' })), asOf: '2026-12-01T00:00:00Z', artifacts: [], selectedExcerpts: [] };
+    const v4Synthesis = registry.prepare(makeResearchRequest('research.synthesize.v2', common, 8_000), profile);
+    expect(v4Synthesis.canonicalStep?.finalizationVersion).toBe(1);
+    expect(v4Synthesis.canonicalStep?.systemPrompt).not.toContain('If a reviewed draft is supplied');
+    expect(v4Synthesis.canonicalStep?.systemPrompt).not.toContain('For refinement, return');
+
+    const legacySynthesis = registry.prepare(makeResearchRequest('research.synthesize.v2',
+      { ...common, finalizationVersion: undefined }, 8_000), profile);
+    expect(legacySynthesis.canonicalStep?.systemPrompt).toContain('If a reviewed draft is supplied');
+
+    const v4Plan = registry.prepare(makeResearchRequest('research.plan.v2', {
+      goal: brief.objective, language: brief.language, allowedPublishers: ['postgresql-docs'], qualityVersion: 1,
+      contentVersion: 1, finalizationVersion: 1,
+    }, 2_000), profile);
+    expect(v4Plan.canonicalStep?.finalizationVersion).toBe(1);
+    expect(() => registry.prepare(makeResearchRequest('research.review.v1', { ...common,
+      draftText: `# Report\n\n## [${brief.goals[0]!.goalId}] Findings\nA report. [ev-1]`,
+    }, 2_000), profile)).toThrow(AiProviderInputError);
+    expect(() => registry.prepare(makeResearchRequest('research.synthesize.v2', {
+      ...common, contentVersion: undefined,
+    }, 8_000), profile)).toThrow(AiProviderInputError);
+  });
   it('inspectGroqCapacity enforces RPM/TPM/COOLDOWN WAIT_CAPACITY with retryAtMs and REQUEST_TOO_LARGE >8000 TPM', async () => {
     const h = createWp2Harness();
     // 1) Over 8,000 TPM returns REQUEST_TOO_LARGE rather than WAIT_CAPACITY
@@ -946,6 +997,7 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
         requestId: randomUUID(),
         capability: 'research-text',
         provider: 'groq',
+        projectId: h.groqProfile.accountAlias,
         inputHash: 'd'.repeat(64),
         dataPolicy: 'GENERAL',
         deadlineAt: new Date(h.getNow() + 60_000),
@@ -985,28 +1037,15 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     expect(recovered.routes.find((r) => r.provider === 'groq')?.capacityState).toBe('AVAILABLE');
   });
 
-  it('orders P1->P2 when healthy, flips Groq first on 2-project Gemini 503 hint, and restores Gemini on recovery', async () => {
+  it('orders DeepSeek->Groq routes when healthy and pins Groq cleanly when specified', async () => {
     const h = createWp2Harness();
     const initial = await h.service.evaluateCapabilityRoutes('research-text');
     expect(initial.routes.map((r) => `${r.provider}:${r.profile.projectId}`)).toEqual([
-      'gemini:project-p1',
-      'gemini:project-p2',
+      'deepseek:nexedu-dev-deepseek',
       'groq:nexedu-dev-groq',
     ]);
     expect(initial.anyAvailable).toBe(true);
 
-    // 1-project hint does NOT mark whole Gemini model degraded
-    await h.quota.recordModelDegradedHint(HYDROGEN_MODEL, 'project-p1', h.getNow(), 45_000);
-    const singleDegraded = await h.service.evaluateCapabilityRoutes('research-text');
-    expect(singleDegraded.routes[0]?.capacityState).toBe('AVAILABLE');
-
-    // 2nd distinct project 503 triggers model-wide degraded hint -> Gemini routes marked WAIT_CAPACITY (enabled stays true!)
-    await h.quota.recordModelDegradedHint(HYDROGEN_MODEL, 'project-p2', h.getNow(), 45_000);
-    const modelDegraded = await h.service.evaluateCapabilityRoutes('research-text');
-    expect(modelDegraded.routes.filter((r) => r.provider === 'gemini').every((r) => r.capacityState === 'WAIT_CAPACITY' && r.profile.enabled)).toBe(true);
-    expect(modelDegraded.routes.find((r) => r.provider === 'groq')?.capacityState).toBe('AVAILABLE');
-
-    // Dispatch under degraded hint automatically puts Groq first!
     const inputPayload = {
       goal: 'Compare PostgreSQL vs MySQL indexing and replication tradeoffs',
       language: 'en',
@@ -1014,26 +1053,34 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
       allowedPublishers: ['postgresql-docs'],
     };
     const reqId = randomUUID();
-    h.registerStepIntent(reqId, inputPayload);
+    h.registerStepIntent(reqId, inputPayload, 'groq');
     const res = await h.service.submitResearchV2Step(
       'ai-service',
       h.makeStepReq('research.plan.v2', inputPayload, reqId),
       ['ai:research:use'],
       undefined,
       { taskId: h.taskRow.id, workflowEpoch: 1, leaseToken: 1 },
+      { providerPin: 'groq' },
     );
     expect(res).toMatchObject({ kind: 'SETTLED', provider: 'groq', tokenDetails: { cachedTokens: 40 } });
     expect(h.groqTransport.generate).toHaveBeenCalledTimes(1);
-    expect(h.gemTransport.generate).not.toHaveBeenCalled();
+    expect(h.deepseekTransport.generate).not.toHaveBeenCalled();
 
-    // Clear hint -> Gemini returns to READY
-    await h.quota.clearModelDegradedHint(HYDROGEN_MODEL);
-    const restored = await h.service.evaluateCapabilityRoutes('research-text');
-    expect(restored.routes[0]?.provider).toBe('gemini');
-    expect(restored.routes[0]?.capacityState).toBe('AVAILABLE');
+    const dsReqId = randomUUID();
+    h.registerStepIntent(dsReqId, inputPayload, 'deepseek');
+    const dsRes = await h.service.submitResearchV2Step(
+      'ai-service',
+      h.makeStepReq('research.plan.v2', inputPayload, dsReqId),
+      ['ai:research:use'],
+      undefined,
+      { taskId: h.taskRow.id, workflowEpoch: 1, leaseToken: 1 },
+      { providerPin: 'deepseek' },
+    );
+    expect(dsRes).toMatchObject({ kind: 'SETTLED', provider: 'deepseek', tokenDetails: { cachedTokens: 40 } });
+    expect(h.deepseekTransport.generate).toHaveBeenCalledTimes(1);
   });
 
-  it('parks definitive COUNT_TOKENS 429 on its provider, classifies Groq 413, and blocks GENERATE UNKNOWN without replay', async () => {
+  it('parks definitive 429 on its provider, classifies Groq 413, and blocks GENERATE UNKNOWN without replay', async () => {
     const h = createWp2Harness();
     const inputPayload = {
       goal: 'Evaluate adaptive provider routing and UNKNOWN isolation guarantees',
@@ -1043,9 +1090,12 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     };
 
     // A) A definitive 429 preserves current provider affinity; no cross-provider replacement of the step.
-    h.gemTransport.countTokens.mockImplementation(async (_p: any, _b: any, _d: any, _s: any, onBefore?: () => Promise<void>) => {
+    h.deepseekTransport.generate.mockImplementationOnce(async (_p: any, _b: any, _d: any, _s: any, onBefore?: () => Promise<void>) => {
       await onBefore?.();
-      throw new GeminiProviderError('COUNT_TOKENS', 429, 30_000, 'RATE_LIMIT_EXCEEDED');
+      throw new OpenAiCompatibleProviderError(
+        'GENERATE', 'RATE_LIMIT_EXCEEDED', 429, 'SENT', undefined, undefined, undefined,
+        'PROVIDER', 'MISSING', undefined, 30_000, undefined, 'PRE_GENERATION',
+      );
     });
     const req1 = randomUUID();
     h.registerStepIntent(req1, inputPayload);
@@ -1056,13 +1106,13 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
       undefined,
       { taskId: h.taskRow.id, workflowEpoch: 1, leaseToken: 1 },
     );
-    expect(altRes).toMatchObject({ kind: 'WAIT_CAPACITY', dimension: 'GEMINI_TRANSIENT', intentConsumed: true });
+    expect(altRes).toMatchObject({ kind: 'WAIT_CAPACITY', dimension: 'DEEPSEEK_TRANSIENT', intentConsumed: true });
     expect(h.groqTransport.generate).not.toHaveBeenCalled();
 
     // B) Groq HTTP 413 TPM_REQUEST_TOO_LARGE -> returns REQUEST_TOO_LARGE
     h.groqTransport.generate.mockImplementationOnce(async (_p: any, _b: any, _d: any, _s: any, onBefore?: () => Promise<void>) => {
       await onBefore?.();
-      throw new GroqProviderError(
+      throw new OpenAiCompatibleProviderError(
         'GENERATE',
         'REQUEST_LIMIT_EXCEEDED',
         413,
@@ -1073,6 +1123,9 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
         'PROVIDER',
         'MISSING',
         'TPM_REQUEST_TOO_LARGE',
+        undefined,
+        undefined,
+        'PRE_GENERATION',
       );
     });
     const req413 = randomUUID();
@@ -1087,14 +1140,15 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     );
     expect(largeRes).toMatchObject({ kind: 'REQUEST_TOO_LARGE', maxFitTokens: 8_000, reason: 'TPM_REQUEST_TOO_LARGE' });
 
-    // C) Gemini GENERATE UNKNOWN -> BLOCKED_UNKNOWN, ZERO fallback to Groq, ZERO second dispatch on replay
-    h.gemTransport.countTokens.mockImplementation(async (_p: any, _b: any, _d: any, _s: any, onBefore?: () => Promise<void>) => {
+    // Advance fake clock past Step A's 429 cooldown before exercising DeepSeek UNKNOWN.
+    h.advanceTime(31_000);
+    // C) DeepSeek transport UNKNOWN -> BLOCKED_UNKNOWN, ZERO fallback to Groq, ZERO second dispatch on replay
+    h.deepseekTransport.generate.mockImplementationOnce(async (_p: any, _b: any, _d: any, _s: any, onBefore?: () => Promise<void>) => {
       await onBefore?.();
-      return 400;
-    });
-    h.gemTransport.generate.mockImplementationOnce(async (_p: any, _b: any, _d: any, _s: any, onBefore?: () => Promise<void>) => {
-      await onBefore?.();
-      throw new GeminiProviderError('GENERATE', 503, 20_000, 'TRANSIENT_SERVER_ERROR', undefined, [], 'PROVIDER_OVERLOADED');
+      throw new OpenAiCompatibleProviderError(
+        'GENERATE', 'TRANSPORT_FAILURE', undefined, 'UNKNOWN', undefined, undefined, undefined,
+        'NETWORK', 'MISSING', undefined, undefined, undefined, 'TRANSPORT_AMBIGUOUS',
+      );
     });
     const groqCallsBefore = h.groqTransport.generate.mock.calls.length;
     const reqUnknown = randomUUID();
@@ -1108,8 +1162,8 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     );
     expect(blocked).toMatchObject({ kind: 'BLOCKED_UNKNOWN', reason: 'PROVIDER_OUTCOME_UNCERTAIN' });
     expect(h.groqTransport.generate.mock.calls.length).toBe(groqCallsBefore);
-    // Replaying same step returns BLOCKED_UNKNOWN without calling Gemini again
-    const gemCallsBefore = h.gemTransport.generate.mock.calls.length;
+    // Replaying same step returns BLOCKED_UNKNOWN without calling DeepSeek again
+    const dsCallsBefore = h.deepseekTransport.generate.mock.calls.length;
     const replayBlocked = await h.service.submitResearchV2Step(
       'ai-service',
       h.makeStepReq('research.plan.v2', inputPayload, reqUnknown),
@@ -1118,7 +1172,7 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
       { taskId: h.taskRow.id, workflowEpoch: 1, leaseToken: 1 },
     );
     expect(replayBlocked).toMatchObject({ kind: 'BLOCKED_UNKNOWN' });
-    expect(h.gemTransport.generate.mock.calls.length).toBe(gemCallsBefore);
+    expect(h.deepseekTransport.generate.mock.calls.length).toBe(dsCallsBefore);
   });
 
   it('enforces RESEARCH_GRAPH_V2_BOUNDS call caps in assertResearchV2DispatchBudget', async () => {
@@ -1585,7 +1639,7 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     expect(legacy).not.toHaveProperty('brief');
     expect(legacy).not.toHaveProperty('qualityVersion');
 
-    const quality = normalizeResearchPlanV2ProviderOutput(rawPlan, 1);
+    const quality = normalizeResearchPlanV2ProviderOutput(rawPlan, 1, ['postgresql-docs']);
     const parsed = researchQualityPlanV2Schema.safeParse(quality);
     expect(parsed.success).toBe(true);
     if (parsed.success) {
@@ -1600,9 +1654,14 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
 
     const overBound = normalizeResearchPlanV2ProviderOutput({
       ...rawPlan,
+      brief: {
+        ...brief,
+        goals: [...brief.goals, { ...brief.goals[0]!, goalId: 'goal-9', question: 'Extra goal' }],
+        queryPlan: [...brief.queryPlan, { ...brief.queryPlan[0]!, queryId: 'query-13', query: 'extra technical query' }],
+      },
       subQuestions: [...rawPlan.subQuestions, { questionId: 'goal-9', question: 'Extra goal', desiredEvidenceKind: 'MANUAL' }],
       queries: [...rawPlan.queries, 'extra technical query'],
-    }, 1) as Record<string, any>;
+    }, 1, ['postgresql-docs']) as Record<string, any>;
     expect(overBound.subQuestions).toHaveLength(9);
     expect(overBound.queries).toHaveLength(13);
     expect(researchQualityPlanV2Schema.safeParse(overBound).success).toBe(false);
@@ -1610,7 +1669,7 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
 
   it('selects the quality PLAN prompt/schema only from the internal input marker', () => {
     const registry = new AiProviderRegistry();
-    const groq = new GroqProviderAdapter(registry);
+    const groq = new OpenAiCompatibleProviderAdapter(registry);
     const profile = makeGroqResearchProfile();
     const qualityInput: Record<string, unknown> = {
       goal: 'Thiết kế ứng dụng học tập cho nhóm nhỏ, ưu tiên Python và SQLite, không dùng cloud.',
@@ -1691,7 +1750,7 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
           stepId: 'a1', basisHash: 'a'.repeat(64), questionIds, qualityVersion: 1,
         }) as any;
         expect(artifact.goalAssessments).toEqual([assessment]);
-        const wire = new GroqProviderAdapter().prepare(makeResearchRequest(inputSchema, input as unknown as Record<string, unknown>, 2_000),
+        const wire = new OpenAiCompatibleProviderAdapter().prepare(makeResearchRequest(inputSchema, input as unknown as Record<string, unknown>, 2_000),
           makeGroqResearchProfile({ provider: 'vibi', endpoint: VIBI_COMPLETIONS_URL, model: 'deepseek-v4-flash' }));
         expect(JSON.parse(wire.generationBody).messages[0].content).not.toMatch(/at most (one|2 concise) claim/iu);
       }
@@ -1727,24 +1786,27 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     expect(() => registry.prepare(makeResearchRequest('research.next-action.v1', input, 2_000), makeGroqResearchProfile())).toThrow(AiProviderInputError);
   });
 
-  it('returns a sanitized quality PLAN validation sentinel for Gemini only after valid usage is available', () => {
+  it('returns a sanitized quality PLAN validation sentinel for OpenAI-compatible adapter only after valid usage is available', () => {
     const registry = new AiProviderRegistry();
+    const adapter = new OpenAiCompatibleProviderAdapter(registry);
     const profile = makeGroqResearchProfile({
-      provider: 'gemini', endpoint: undefined, accountAlias: undefined, model: 'gemini-4-hydrogen',
-      projectId: 'synthetic-gemini-project', apiKey: 'synthetic-key',
+      provider: 'deepseek', endpoint: 'https://api.deepseek.com/v1/chat/completions',
+      gatewayId: 'deepseek-default', logicalModelId: 'deepseek-v4-flash', model: 'deepseek-v4-flash',
+      accountAlias: 'synthetic-deepseek-account', apiKey: 'synthetic-key',
     });
     const qualityRequest = makeResearchRequest('research.plan.v2', {
       goal: 'Explain transaction atomicity', language: 'en', allowedPublishers: ['postgresql-docs'], qualityVersion: 1,
     }, 2_000);
-    const prepared = registry.prepare(qualityRequest, profile);
+    const prepared = adapter.prepare(qualityRequest, profile);
     const malformedResponse = {
-      responseId: 'synthetic-gemini-quality-plan',
-      usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 80 },
-      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"version":2,"brief":' }] } }],
+      id: 'synthetic-ds-quality-plan',
+      model: profile.model,
+      usage: { prompt_tokens: 120, completion_tokens: 80 },
+      choices: [{ finish_reason: 'stop', message: { content: '{"version":2,"brief":' } }],
     };
 
     expect(prepared.canonicalStep?.qualityVersion).toBe(1);
-    const extracted = registry.extract(qualityRequest, profile, prepared, malformedResponse);
+    const extracted = adapter.extract(qualityRequest, profile, prepared, malformedResponse);
     expect(extracted.result).toEqual({ planValidationFailure: true, planValidation: { version: 1, reason: 'INVALID_JSON', issues: [] } });
     expect(getResearchPlanRepairFeedback(extracted.result)).toEqual(['INVALID_JSON: return a valid ResearchPlanV2 JSON object.']);
     expect(extracted.usage).toEqual({ inputTokens: 120, outputTokens: 80 });
@@ -1761,9 +1823,9 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     };
     const truncatedResponse = {
       ...malformedResponse,
-      candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: JSON.stringify(validQualityPlan) }] } }],
+      choices: [{ finish_reason: 'length', message: { content: JSON.stringify(validQualityPlan) } }],
     };
-    const truncated = registry.extract(qualityRequest, profile, prepared, truncatedResponse);
+    const truncated = adapter.extract(qualityRequest, profile, prepared, truncatedResponse);
     expect(truncated.result).toEqual({ planValidationFailure: true, planValidation: { version: 1, reason: 'TRUNCATED', issues: [] } });
     expect(getResearchPlanRepairFeedback(truncated.result)).toEqual(['TRUNCATED: return the complete ResearchPlanV2 object.']);
     expect(truncated.usage).toEqual({ inputTokens: 120, outputTokens: 80 });
@@ -1775,9 +1837,9 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     };
     const invalidSchemaResponse = {
       ...malformedResponse,
-      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ ...validQualityPlan, brief: invalidBrief }) }] } }],
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ ...validQualityPlan, brief: invalidBrief }) } }],
     };
-    const invalidSchema = registry.extract(qualityRequest, profile, prepared, invalidSchemaResponse);
+    const invalidSchema = adapter.extract(qualityRequest, profile, prepared, invalidSchemaResponse);
     expect(invalidSchema.result).toEqual({ planValidationFailure: true, planValidation: { version: 1, reason: 'INVALID_SCHEMA', issues: [
       { path: 'brief', code: 'unrecognized_keys' },
       { path: 'brief.queryPlan[].query', code: 'too_big' },
@@ -1792,42 +1854,45 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
     expect(JSON.stringify(invalidSchema.result)).not.toContain('q'.repeat(161));
     expect(getResearchPlanRepairFeedback({ planValidationFailure: true })).toBeUndefined();
     const missingUsage = { ...truncatedResponse };
-    delete (missingUsage as any).usageMetadata;
-    expect(() => registry.extract(qualityRequest, profile, prepared, missingUsage)).toThrow(AiProviderInputError);
+    delete (missingUsage as any).usage;
+    expect(() => adapter.extract(qualityRequest, profile, prepared, missingUsage)).toThrow();
 
     const legacyRequest = makeResearchRequest('research.plan.v2', {
       goal: 'Explain transaction atomicity', language: 'en', allowedPublishers: ['postgresql-docs'],
     }, 2_000);
-    const legacyPrepared = registry.prepare(legacyRequest, profile);
-    expect(() => registry.extract(legacyRequest, profile, legacyPrepared, malformedResponse)).toThrow(AiProviderInputError);
-    expect(() => registry.extract(legacyRequest, profile, legacyPrepared, truncatedResponse)).toThrow(AiProviderInputError);
+    const legacyPrepared = adapter.prepare(legacyRequest, profile);
+    expect(() => adapter.extract(legacyRequest, profile, legacyPrepared, malformedResponse)).toThrow();
+    expect(() => adapter.extract(legacyRequest, profile, legacyPrepared, truncatedResponse)).toThrow();
   });
 
   it('derives quality PLAN projections from a validated brief and filters publishers to the allowlist', () => {
     const registry = new AiProviderRegistry();
+    const adapter = new OpenAiCompatibleProviderAdapter(registry);
     const profile = makeGroqResearchProfile({
-      provider: 'gemini', endpoint: undefined, accountAlias: undefined, model: 'gemini-4-hydrogen',
-      projectId: 'synthetic-gemini-project', apiKey: 'synthetic-key',
+      provider: 'deepseek', endpoint: 'https://api.deepseek.com/v1/chat/completions',
+      gatewayId: 'deepseek-default', logicalModelId: 'deepseek-v4-flash', model: 'deepseek-v4-flash',
+      accountAlias: 'synthetic-deepseek-account', apiKey: 'synthetic-key',
     });
     const brief = makeQualityBrief();
     const request = makeResearchRequest('research.plan.v2', {
       goal: 'Plan research', language: 'en', allowedPublishers: ['postgresql-docs', 'owasp-cheatsheets'], qualityVersion: 1,
     }, 2_000);
-    const prepared = registry.prepare(request, profile);
+    const prepared = adapter.prepare(request, profile);
     const response = {
-      responseId: 'synthetic-gemini-quality-plan-projection',
-      usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 200 },
-      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({
+      id: 'synthetic-ds-quality-plan-projection',
+      model: profile.model,
+      usage: { prompt_tokens: 100, completion_tokens: 200 },
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
         version: 2, researchMode: 'GENERAL_RESEARCH',
         outputProfile: { includeArchitectureBlueprint: true, includeComparisonMatrix: false, includeSkillLinks: false },
         brief,
         subQuestions: [{ questionId: 'wrong', question: 'stale' }], queries: ['stale'],
         publisherFamilies: ['postgresql-docs', 'owasp-cheatsheets', ...Array.from({ length: 8 }, (_, index) => `unapproved-${index}`)],
         initialActions: [], clarificationNeeded: false,
-      }) }] } }],
+      }) } }],
     };
 
-    const extracted = registry.extract(request, profile, prepared, response);
+    const extracted = adapter.extract(request, profile, prepared, response);
 
     expect(extracted.result).toMatchObject({ plan: {
       subQuestions: brief.goals.map(goal => ({ questionId: goal.goalId, question: goal.question })),
@@ -1839,17 +1904,17 @@ describe('WP2 Capacity Inspection, Adaptive Routing & Bounded Step Dispatch', ()
       goal: 'Plan research', language: 'en', allowedPublishers: ['postgresql-docs', 'owasp-cheatsheets'],
       qualityVersion: 1, contentVersion: 1,
     }, 2_000);
-    const contentPrepared = registry.prepare(contentRequest, profile);
-    const contentOutput = registry.extract(contentRequest, profile, contentPrepared, {
-      responseId: 'synthetic-gemini-content-plan', usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 200 },
-      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({
+    const contentPrepared = adapter.prepare(contentRequest, profile);
+    const contentOutput = adapter.extract(contentRequest, profile, contentPrepared, {
+      id: 'synthetic-ds-content-plan', model: profile.model, usage: { prompt_tokens: 100, completion_tokens: 200 },
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
         version: 2, researchMode: 'GENERAL_RESEARCH',
         outputProfile: { includeArchitectureBlueprint: false, includeComparisonMatrix: false, includeSkillLinks: false },
         brief: { objective: 'Plan research', audience: 'Engineers', scope: 'Implementation', exclusions: [], assumptions: [],
           deliverables: ['Research report'], publisherFamilies: [],
           goals: [{ question: 'Plan a reliable deployment', priority: 'CORE', answerCriteria: ['Provide deploy steps'], evidenceNeeds: [], queries: ['PostgreSQL deployment'] }] },
         clarificationNeeded: false,
-      }) }] } }],
+      }) } }],
     });
     expect(contentOutput.result).toMatchObject({ plan: {
       subQuestions: [{ questionId: 'goal-1', question: 'Plan a reliable deployment' }],

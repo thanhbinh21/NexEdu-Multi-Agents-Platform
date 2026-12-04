@@ -41,7 +41,7 @@ describe('Companion Gemini tool routing', () => {
     } as any);
     const names = JSON.parse(prepared.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames;
 
-    expect(names).toEqual(['answer_learning']);
+    expect(names).toEqual(['answer_learning', 'clarify_intent', 'report_unsupported']);
     expect(names).not.toContain('read_roadmaps');
     expect(names).not.toContain('prepare_roadmap');
     expect(names).not.toContain('read_my_roadmaps');
@@ -101,15 +101,8 @@ describe('Companion Gemini tool routing', () => {
     expect(built.request.requestId).toBe(context.requestId);
     expect(built.request.backupConsent).toEqual(context.backupConsent);
   });
-  it('attaches only the server run id for an allowlisted verified actor', async () => {
-    vi.stubEnv('NODE_ENV', 'development');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_RUN_ID', 'b3a09166-ae65-4ea3-9278-768e0ca091e4');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_VERSION', 'wr3-fixture-v1');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_ACTORS', 'learner-1');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_EXPIRES_AT', '2099-01-01T00:00:00.000Z');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_MODEL', 'gemini-3.6-flash');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_PROJECT_ID', 'project-a');
-    const profile = { enabled: false, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, agentRoutingEnabled: true };
+  it('attaches traceId and deadlineAt while failing closed on disabled profile without legacy Gemini qualification metadata', async () => {
+    const profile = { enabled: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000, agentRoutingEnabled: true };
     const captured: unknown[] = [];
     const assertCapabilityAvailable = vi.fn();
     const provider = new AiCompanionProvider({
@@ -130,25 +123,25 @@ describe('Companion Gemini tool routing', () => {
     await expect(provider.generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, context))
       .rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(assertCapabilityAvailable).not.toHaveBeenCalled();
-    expect((captured[0] as any).routingQualificationV1).toEqual({ version: 1, runId: 'b3a09166-ae65-4ea3-9278-768e0ca091e4' });
+    expect((captured[0] as any).routingQualificationV1).toBeUndefined();
     expect((captured[0] as AiCapabilityRequest).provenance.traceId).toBe('trace-companion-1');
     expect((captured[0] as AiCapabilityRequest).deadlineAt).toBe(deadlineAt);
   });
 
-  it('keeps Companion generation to one answer call for every route', () => {
+  it('keeps Companion generation to one answer call with clarify_intent and report_unsupported across routes', () => {
     const registry = new AiProviderRegistry();
     const lightweightRequirements = deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', request.input);
     const lightweight = registry.prepare({ ...request, routingRequirements: lightweightRequirements }, {
-      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+      model: 'openai/gpt-oss-120b', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
     } as any);
     const body = JSON.parse(lightweight.generationBody);
-    expect(body.toolConfig.functionCallingConfig.allowedFunctionNames).toEqual(['answer_learning']);
+    expect(body.toolConfig.functionCallingConfig.allowedFunctionNames).toEqual(['answer_learning', 'clarify_intent', 'report_unsupported']);
 
     const advancedRequirements = deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', request.input, true);
     const advanced = registry.prepare({ ...request, routingRequirements: advancedRequirements }, {
-      model: 'gemini-3.8-flash', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+      model: 'openai/gpt-oss-120b', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
     } as any);
-    expect(JSON.parse(advanced.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames).toEqual(['answer_learning']);
+    expect(JSON.parse(advanced.generationBody).toolConfig.functionCallingConfig.allowedFunctionNames).toEqual(['answer_learning', 'clarify_intent', 'report_unsupported']);
   });
 
   it('prepares bounded read guidance with only the server-approved read tools', () => {
@@ -444,9 +437,9 @@ describe('Companion Gemini tool routing', () => {
     } as any);
     const body = JSON.parse(prepared.generationBody);
 
-    expect(body.toolConfig.functionCallingConfig).toEqual({ mode: 'ANY', allowedFunctionNames: ['answer_learning'] });
+    expect(body.toolConfig.functionCallingConfig).toEqual({ mode: 'ANY', allowedFunctionNames: ['answer_learning', 'clarify_intent', 'report_unsupported'] });
     expect(body.tools[0].functionDeclarations.map((declaration: { name: string }) => declaration.name))
-      .toEqual(['answer_learning']);
+      .toEqual(['answer_learning', 'clarify_intent', 'report_unsupported']);
     expect(JSON.stringify(body)).not.toContain('actionOptions');
     expect(JSON.stringify(body)).not.toContain('read_my_roadmaps');
     expect(JSON.stringify(body)).not.toContain('prepare_roadmap');
@@ -1078,10 +1071,10 @@ describe('Companion Gemini tool routing', () => {
     const sysText = String(body.systemInstruction?.parts?.[0]?.text ?? '');
 
     expect(sysText).toContain('When passages are empty');
-    expect(sysText).toContain('follow-ups that reference prior turns in messages');
-    expect(sysText).toContain('ordinal, demonstrative, or continuation follow-ups');
+    expect(sysText).toContain('follow-up');
+    expect(sysText).toContain('ordinal or demonstrative follow-ups');
     expect(sysText).toContain('groundingStatus "GENERAL"');
-    expect(sysText).toContain('do not invent Skills or Roadmaps');
+    expect(sysText).not.toContain('Companion supports Q&A and public Catalog lookup only');
   });
 
   it('compacts companion.read.v1 prompts with 10 scope-rich candidates and 2 passages to stay within 16KiB maxPromptBytes', () => {
@@ -1307,5 +1300,117 @@ describe('Companion Gemini tool routing', () => {
 
     expect(submitBackupCapability).toHaveBeenCalledOnce();
     expect(result.dispatch).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b', state: 'SENT' });
+  });
+
+  it('projects delegate_research from capability registry only when delegationOptions is enabled', () => {
+    const registry = new AiProviderRegistry();
+    const withDelegation: AiCapabilityRequest = {
+      ...request,
+      input: {
+        ...(request.input as Record<string, unknown>),
+        delegationOptions: {
+          enabled: true,
+          availableCapabilities: ['research.advisor'],
+          observedContextRefs: [{ id: 'ctx-roadmap-1', type: 'PUBLIC_ROADMAP', title: 'Backend Developer' }],
+        },
+      },
+    };
+    const prepared = registry.prepare(withDelegation, {
+      model: 'gemini-3.5-flash-lite', maxOutputTokens: 1000, maxPromptBytes: 24_000, maxInputTokens: 12_000,
+    } as any);
+    const body = JSON.parse(prepared.generationBody);
+    const names = body.toolConfig.functionCallingConfig.allowedFunctionNames;
+    expect(names).toEqual(['answer_learning', 'delegate_research', 'clarify_intent', 'report_unsupported']);
+    const system = body.systemInstruction.parts.map((part: { text: string }) => part.text).join('\n');
+    expect(system).not.toContain('Companion supports Q&A and public Catalog lookup only');
+    expect(system).toContain('exact same language as the learner');
+    expect(system).toContain('delegate_research takes precedence');
+    expect(system).toContain('explicit request to check official documentation');
+    expect(system).toContain('Follow-up priority applies to the current message');
+    expect(system).toContain('clarify_intent');
+    const decisionOrder = [
+      system.indexOf('1) report_unsupported'),
+      system.indexOf('2) clarify_intent'),
+      system.indexOf('3) delegate_research'),
+      system.indexOf('4) answer_learning'),
+    ];
+    expect(decisionOrder.every((position) => position >= 0)).toBe(true);
+    expect(decisionOrder).toEqual([...decisionOrder].sort((a, b) => a - b));
+    expect(prepared.allowedCompanionFunctionNames).toEqual(['answer_learning', 'delegate_research', 'clarify_intent', 'report_unsupported']);
+    const decl = body.tools[0].functionDeclarations.find((d: { name: string }) => d.name === 'delegate_research');
+    expect(decl).toBeDefined();
+    expect(decl.parameters.properties.contextRefIds.items.enum).toEqual(['ctx-roadmap-1']);
+    expect(decl.parameters.properties.actorId).toBeUndefined();
+    expect(decl.parameters.properties.consent).toBeUndefined();
+  });
+
+  it('normalizes valid delegate_research tool calls into DELEGATE_RESEARCH and rejects forged contextRefIds or authority fields', async () => {
+    const turnId = 'f395a798-da34-4623-801c-6eca4166183c';
+    const baseInput = {
+      ...(request.input as Record<string, unknown>),
+      delegationOptions: {
+        enabled: true as const,
+        availableCapabilities: ['research.advisor' as const],
+        observedContextRefs: [{ id: 'ctx-roadmap-1', type: 'PUBLIC_ROADMAP' as const, title: 'Backend Developer' }],
+      },
+    };
+    const makeProvider = (args: Record<string, unknown>) => new AiCompanionProvider({
+      getCapabilityProfile: async () => ({
+        enabled: true, provider: 'gemini', model: 'gemini-3.5-flash-lite',
+        profileVersion: 'profile-v1', termsVersion: 'terms-v1', maxOutputTokens: 1000,
+      }),
+      submitCapability: async () => ({
+        status: 'SETTLED',
+        usage: { inputTokens: 45, outputTokens: 30 },
+        result: { functionCall: { name: 'delegate_research', args }, model: 'gemini-3.5-flash-lite' },
+      }),
+    } as any);
+
+    const ctx = {
+      actorId: 'learner-1', conversationId: turnId, turnId,
+      requestId: deriveCompanionCapabilityRequestId('learner-1', turnId), turnRevision: 1,
+    };
+
+    const valid = await makeProvider({
+      goal: 'Nghiên cứu kiến trúc backend cho nền tảng học TOEIC và so sánh NestJS với Go.',
+      deliverable: 'TECH_RESEARCH_REPORT',
+      language: 'vi',
+      focusQuestions: ['So sánh hiệu năng và độ dễ bảo trì?'],
+      contextRefIds: ['ctx-roadmap-1'],
+    }).generateCompanionAnswer(baseInput as any, new AbortController().signal, undefined, ctx);
+
+    expect(valid.kind).toBeUndefined();
+    if ('actionDecision' in valid) {
+      expect(valid.actionDecision).toEqual({
+        kind: 'DELEGATE_RESEARCH',
+        capability: 'research.advisor',
+        capabilityVersion: 1,
+        goal: 'Nghiên cứu kiến trúc backend cho nền tảng học TOEIC và so sánh NestJS với Go.',
+        deliverable: 'TECH_RESEARCH_REPORT',
+        language: 'vi',
+        focusQuestions: ['So sánh hiệu năng và độ dễ bảo trì?'],
+        contextRefIds: ['ctx-roadmap-1'],
+      });
+    }
+
+    // Forged unobserved contextRefId must fail
+    await expect(makeProvider({
+      goal: 'Nghiên cứu kiến trúc backend TOEIC.',
+      contextRefIds: ['forged-ref-999'],
+    }).generateCompanionAnswer(baseInput as any, new AbortController().signal, undefined, ctx))
+      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+
+    // Model-supplied actorId/consent must fail
+    await expect(makeProvider({
+      goal: 'Nghiên cứu kiến trúc backend TOEIC.',
+      actorId: 'learner-2',
+    }).generateCompanionAnswer(baseInput as any, new AbortController().signal, undefined, ctx))
+      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+
+    // Disallowed when delegationOptions is absent
+    await expect(makeProvider({
+      goal: 'Nghiên cứu kiến trúc backend TOEIC.',
+    }).generateCompanionAnswer(request.input as any, new AbortController().signal, undefined, ctx))
+      .rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
   });
 });

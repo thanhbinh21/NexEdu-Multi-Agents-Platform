@@ -29,12 +29,27 @@ import { browserLiveSession } from '../../qualification/browser-live-session.js'
 import { RESEARCH_ACTIVE_STATUSES, type ResearchLease, type ResearchTaskService } from '../../learning-research/research-task.service.js';
 import type { ResearchRunDisposition, ResearchRunnerService } from '../../learning-research/research-runner.service.js';
 import type { ResearchHandoffService } from '../../learning-research/research-handoff.service.js';
-import { lockResearchTaskForUpdate, parkResearchRunForCapacity, reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
+import { lockResearchTaskForUpdate, lockRuntimeAuthorityForUpdate, parkResearchRunForCapacity, reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
+import { DEFAULT_CAPACITY_POLICY, loadAuthorityCapacityPolicy } from '../../learning-research/research-scheduling.js';
 
-type WorkerSource = { topic: string; partition: number; offset: string; heartbeat?: () => Promise<void>; traceId?: string };
+type WorkerSource = { topic: string; partition: number; offset: string; heartbeat?: () => Promise<void>; traceId?: string; decoupled?: boolean };
 const EXECUTION_RETRY_MS = 30_000;
 const safeTraceId = (value: unknown): string | undefined => typeof value === 'string'
   && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value) ? value : undefined;
+const safeResearchErrorCodes = new Set([
+  'BACKGROUND_PERMIT_UNAVAILABLE', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT',
+  'RESEARCH_CLAIM_DEFER_CAS_MISSED', 'RESEARCH_CLAIM_DEFER_FAILED', 'RESEARCH_GRAPH_CONTEXT_REQUIRED',
+  'RESEARCH_GRAPH_SERVICE_UNAVAILABLE', 'RESEARCH_HANDOFF_UNAVAILABLE', 'RESEARCH_JOIN_FINALIZE_FAILED',
+  'RESEARCH_LEASE_RENEWAL_FAILED', 'RESEARCH_QUALITY_JOURNAL_SIZE_LIMIT', 'RESEARCH_READ_FENCED',
+  'RESEARCH_RUNNER_UNAVAILABLE',
+]);
+const safeErrorDetails = (error: unknown): { errorName: string; errorCode?: string } => {
+  const errorName = error instanceof Error ? 'Error' : 'UnknownError';
+  const rawCode = typeof error === 'object' && error !== null && 'code' in error ? (error as { code?: unknown }).code : undefined;
+  const messageCode = error instanceof Error && safeResearchErrorCodes.has(error.message) ? error.message : undefined;
+  const errorCode = typeof rawCode === 'string' && safeResearchErrorCodes.has(rawCode) ? rawCode : messageCode;
+  return { errorName, ...(errorCode ? { errorCode } : {}) };
+};
 const activeOperatorStatuses = ['RUNNING', 'APPLY_QUEUED', 'VERIFYING'];
 const providerPhases = ['COUNT_TOKENS', 'GENERATE'] as const;
 const physicalAttemptStates = new Set(['DISPATCHING', 'SETTLED', 'UNKNOWN']);
@@ -53,6 +68,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
   private consumer?: Awaited<ReturnType<typeof createAiBackgroundConsumer>>;
   private consumerHealthy = false;
   private stopping = false;
+  private readonly activeResearchHandles = new Map<string, { controller: AbortController; promise: Promise<void> }>();
   private qualificationRunStarted = false;
   private qualificationRunStopped = false;
   private qualificationOperatorProgress?: { taskId: string; decisions: number; revision: number; leaseToken: number; status: string; replyIndex: number; operationId?: string };
@@ -97,7 +113,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
             const traceHeader = message.headers?.['x-trace-id'];
             const traceId = Array.isArray(traceHeader) ? traceHeader[0] : traceHeader;
             const result = await this.handle(message.value?.toString('utf8') ?? '', {
-              topic: batch.topic, partition: batch.partition, offset: message.offset, heartbeat,
+              topic: batch.topic, partition: batch.partition, offset: message.offset, heartbeat, decoupled: true,
               ...(typeof traceId === 'string' || Buffer.isBuffer(traceId) ? { traceId: traceId.toString() } : {}),
             });
             if (result !== 'ACK') throw new Error('BACKGROUND_MESSAGE_NOT_ACKNOWLEDGED');
@@ -121,6 +137,15 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     return !this.stopping && (!canConsumeAiJobs(this.role) || (Boolean(this.consumer) && this.consumerHealthy));
   }
 
+  getActiveResearchCount(): number {
+    return this.activeResearchHandles.size;
+  }
+
+  async waitForActiveResearch(): Promise<void> {
+    if (this.activeResearchHandles.size === 0) return;
+    await Promise.allSettled([...this.activeResearchHandles.values()].map((entry) => entry.promise));
+  }
+
   async onModuleDestroy(): Promise<void> {
     this.stopping = true;
     this.consumerHealthy = false;
@@ -130,6 +155,10 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       await consumer.stop().catch(() => undefined);
       await consumer.disconnect().catch(() => undefined);
     }
+    for (const entry of this.activeResearchHandles.values()) {
+      entry.controller.abort(new Error('WORKER_SHUTDOWN'));
+    }
+    await this.waitForActiveResearch();
   }
 
   async handle(encoded: string, source: WorkerSource): Promise<'ACK'> {
@@ -167,7 +196,8 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         if (browser && (rTask.acceptedAt.getTime() < browser.startsAt || !browser.allows(rTask.ownerId, undefined, 'COMPANION'))) return 'ACK';
         if (devSession && (rTask.acceptedAt.getTime() < devSession.startsAt || !devSession.allows(rTask.ownerId, undefined, 'COMPANION'))) return 'ACK';
       }
-      return this.executeResearchJob(job, row, source.heartbeat);
+      return this.executeResearchJob(job, row, source.heartbeat, Boolean(source.decoupled),
+        safeTraceId(envelope.trace_id) ?? safeTraceId(source.traceId));
     }
     if (browser || devSession) {
       const lane = job.kind === 'RUN_OPERATOR' ? 'OPERATOR' : 'COMPANION';
@@ -186,6 +216,8 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     job: AiBackgroundJobV3,
     row: { deliveryRevision: number; deliveryState: string | null; nextAttemptAt: Date; executionAttempts?: number },
     heartbeat?: WorkerSource['heartbeat'],
+    decoupled = false,
+    traceId?: string,
   ): Promise<'ACK'> {
     if (row.deliveryState === 'RETRY_WAIT' && row.nextAttemptAt > new Date()) return 'ACK';
     if (job.kind === 'JOIN_RESEARCH') {
@@ -283,23 +315,59 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     }
 
     const lease = claim.lease;
+    const authorityRow = await this.prisma.aiRuntimeAuthority?.findUnique?.({
+      where: { id: 'ai' },
+      select: { capacityPolicy: true, capacityRevision: true },
+    }).catch(() => null);
+    const capacityPolicy = loadAuthorityCapacityPolicy(authorityRow);
+    const effectivePolicy = lease.capacityRevision !== undefined
+      ? { ...capacityPolicy, revision: lease.capacityRevision }
+      : capacityPolicy;
     const permit: BackgroundWorkerPermit = {
       ownerId: lease.ownerId,
       targetId: job.targetId,
       leaseToken: lease.leaseToken,
       writerGeneration: lease.writerGeneration,
+      ...(lease.capacityRevision !== undefined ? { capacityRevision: lease.capacityRevision } : {}),
     };
-    const leaseMs = this.researchTasks.leaseMs;
+    const leaseMs = lease.capacityRevision !== undefined ? effectivePolicy.leaseMs : this.researchTasks.leaseMs;
+    const usePolicyPermit = lease.capacityRevision !== undefined
+      && typeof this.permits.reserveWithPolicy === 'function'
+      && typeof this.permits.renewWithPolicy === 'function'
+      && typeof this.permits.releaseWithPolicy === 'function';
+
+    // Bounded local execution handle guard (never unbounded fire-and-forget)
+    if (this.activeResearchHandles.size >= effectivePolicy.researchSlots || this.activeResearchHandles.has(lease.taskId)) {
+      if (!await this.deferResearchClaim(lease, job, 'WORKER_CAPACITY_BUSY')) {
+        throw new Error('RESEARCH_CLAIM_DEFER_FAILED');
+      }
+      return 'ACK';
+    }
+
     const maxSlots = Math.min(
       browserLiveSession() ? 1 : 2,
       this.tasks?.policy?.maxSlots ?? 2,
       this.companion?.config?.maxSlots ?? 2,
     );
     let reserved = false;
+    const releasePermit = async () => {
+      if (usePolicyPermit) {
+        await this.permits.releaseWithPolicy(permit, effectivePolicy, 'RESEARCH').catch(() => undefined);
+      } else {
+        await this.permits.release(permit, 'RESEARCH').catch(() => undefined);
+      }
+    };
     try {
-      reserved = await this.permits.reserve(permit, maxSlots, leaseMs, 'RESEARCH');
+      if (usePolicyPermit) {
+        const res = await this.permits.reserveWithPolicy(permit, effectivePolicy, 'RESEARCH', leaseMs);
+        reserved = res.acquired;
+        if (res.permitValidUntil) lease.permitValidUntil = res.permitValidUntil.getTime();
+      } else {
+        reserved = await this.permits.reserve(permit, maxSlots, leaseMs, 'RESEARCH');
+        if (reserved) lease.permitValidUntil = Date.now() + leaseMs;
+      }
     } catch {
-      await this.permits.release(permit, 'RESEARCH').catch(() => undefined);
+      await releasePermit();
       if (!await this.deferResearchClaim(lease, job, 'WORKER_PERMIT_UNAVAILABLE')) {
         throw new Error('RESEARCH_CLAIM_DEFER_FAILED');
       }
@@ -313,44 +381,87 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     }
 
     const controller = new AbortController();
-    const finishRenewal = this.renewResearchLease(lease, permit, leaseMs, heartbeat, controller);
-    const deadlineMs = Math.max(0, lease.deadlineAt.getTime() - Date.now());
-    const deadlineTimer = setTimeout(() => {
-      controller.abort(new Error('RESEARCH_DEADLINE_EXPIRED'));
-    }, deadlineMs);
-    deadlineTimer.unref();
+    const runTracked = async (): Promise<void> => {
+      const finishRenewal = this.renewResearchLease(
+        lease,
+        permit,
+        leaseMs,
+        decoupled ? undefined : heartbeat,
+        controller,
+        usePolicyPermit ? effectivePolicy : undefined,
+      );
+      const deadlineMs = Math.max(0, lease.deadlineAt.getTime() - Date.now());
+      const deadlineTimer = setTimeout(() => {
+        controller.abort(new Error('RESEARCH_DEADLINE_EXPIRED'));
+      }, deadlineMs);
+      deadlineTimer.unref();
 
-    let disposition: ResearchRunDisposition | undefined;
-    let threw = false;
-    let parked = false;
-    try {
-      disposition = await this.researchRunner.runClaimed(lease, controller.signal);
-    } catch {
-      threw = true;
-    } finally {
-      clearTimeout(deadlineTimer);
-      await finishRenewal();
-    }
-
-    if (!threw && typeof disposition === 'object' && disposition.kind === 'WAIT_CAPACITY') {
-      parked = await this.parkResearchClaim(job, lease, disposition).catch(() => false);
-      if (!parked) {
-        await this.researchTasks.releaseLease(lease).catch(() => undefined);
+      let disposition: ResearchRunDisposition | undefined;
+      let threw = false;
+      let parked = false;
+      try {
+        disposition = await this.researchRunner!.runClaimed(lease, controller.signal);
+      } catch (error: unknown) {
+        threw = true;
+        console.warn('[BackgroundJobWorkerService] Research run failed; recovery initiated', {
+          code: 'RESEARCH_TRACKED_RUN_FAILED',
+          jobId: job.jobId,
+          taskId: lease.taskId,
+          ...(traceId ? { traceId } : {}),
+          ...safeErrorDetails(error),
+        });
+      } finally {
+        clearTimeout(deadlineTimer);
+        await finishRenewal();
       }
-      await this.permits.release(permit, 'RESEARCH').catch(() => undefined);
-      if (parked) return 'ACK';
+
+      if (!threw && typeof disposition === 'object' && disposition.kind === 'WAIT_CAPACITY') {
+        parked = await this.parkResearchClaim(job, lease, disposition).catch(() => false);
+        if (!parked) {
+          await this.researchTasks!.releaseLease(lease).catch(() => undefined);
+        }
+        await releasePermit();
+        if (parked) return;
+        await this.recoverResearchAfterRun(job, lease);
+        return;
+      }
+
+      try {
+        await this.researchTasks!.releaseLease(lease).catch(() => undefined);
+      } finally {
+        await releasePermit();
+      }
+
+      if (!threw && disposition === 'COMPLETED') {
+        const completed = await this.completeResearchClaim(job, lease);
+        if (completed) return;
+      }
       await this.recoverResearchAfterRun(job, lease);
+    };
+
+    const handlePromise = runTracked()
+      .catch((error: unknown) => {
+        console.warn('[BackgroundJobWorkerService] Research run recovery failed', {
+          code: 'RESEARCH_TRACKED_RUN_FAILED',
+          jobId: job.jobId,
+          taskId: lease.taskId,
+          ...(traceId ? { traceId } : {}),
+          ...safeErrorDetails(error),
+        });
+      })
+      .finally(() => {
+        const existing = this.activeResearchHandles.get(lease.taskId);
+        if (existing?.controller === controller) {
+          this.activeResearchHandles.delete(lease.taskId);
+        }
+      });
+    this.activeResearchHandles.set(lease.taskId, { controller, promise: handlePromise });
+
+    // Decoupled Kafka mode (§10.2 / WP4): ACK immediately after durable claim + permit + handle registration.
+    if (decoupled) {
       return 'ACK';
     }
-
-    await this.researchTasks.releaseLease(lease).catch(() => undefined);
-    await this.permits.release(permit, 'RESEARCH').catch(() => undefined);
-
-    if (!threw && disposition === 'COMPLETED') {
-      const completed = await this.completeResearchClaim(job, lease);
-      if (completed) return 'ACK';
-    }
-    await this.recoverResearchAfterRun(job, lease);
+    await handlePromise;
     return 'ACK';
   }
 
@@ -360,14 +471,24 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     leaseMs: number,
     heartbeat: WorkerSource['heartbeat'],
     controller: AbortController,
+    policy?: typeof DEFAULT_CAPACITY_POLICY,
   ): () => Promise<void> {
     let renewal: Promise<void> | undefined;
     const timer = setInterval(() => {
       if (renewal || controller.signal.aborted) return;
       renewal = (async () => {
-        const permitValidUntil = Date.now() + leaseMs;
-        if (!await this.permits.renew(permit, leaseMs, 'RESEARCH')
-          || !await this.researchTasks?.renewLease(lease, permitValidUntil)) {
+        let permitValidUntil = Date.now() + leaseMs;
+        if (policy && typeof this.permits.renewWithPolicy === 'function') {
+          const res = await this.permits.renewWithPolicy(permit, policy, 'RESEARCH', leaseMs);
+          if (!res.renewed || !res.permitValidUntil) throw new Error('RESEARCH_LEASE_RENEWAL_FAILED');
+          permitValidUntil = res.permitValidUntil.getTime();
+        } else {
+          if (!await this.permits.renew(permit, leaseMs, 'RESEARCH')) {
+            throw new Error('RESEARCH_LEASE_RENEWAL_FAILED');
+          }
+        }
+        lease.permitValidUntil = permitValidUntil;
+        if (!await this.researchTasks?.renewLease(lease, permitValidUntil)) {
           throw new Error('RESEARCH_LEASE_RENEWAL_FAILED');
         }
         await heartbeat?.();
@@ -428,6 +549,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
 
   private async deferResearchClaim(lease: ResearchLease, job: AiBackgroundJobV3, reason: string): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
+      await lockRuntimeAuthorityForUpdate(tx);
       await lockResearchTaskForUpdate(tx, lease.taskId);
       const row = await lockBackgroundJob(tx, job);
       if (!row) return false;
@@ -474,6 +596,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
 
   private async completeResearchJoin(job: AiBackgroundJobV3, disposition: 'JOINED' | 'REJECTED'): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
+      await lockRuntimeAuthorityForUpdate(tx);
       await lockResearchTaskForUpdate(tx, job.targetId);
       const row = await lockBackgroundJob(tx, job);
       if (!row) return false;
@@ -481,12 +604,26 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       if (!['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'].includes(row.deliveryState ?? '')
         || row.boundLeaseToken !== null || row.boundWriterGeneration !== null) return false;
 
-      const task = await tx.researchTask.findUnique({
-        where: { id: job.targetId },
-        select: { revision: true, status: true, writerGeneration: true, workflowEpoch: true,
-          handoffStatus: true, handoff: true, resultHash: true },
-      });
-      const superseded = !task || task.writerGeneration !== job.writerGeneration
+      const [authority, task] = await Promise.all([
+        tx.aiRuntimeAuthority?.findUnique?.({
+          where: { id: 'ai' },
+          select: { generation: true, state: true },
+        }),
+        tx.researchTask.findUnique({
+          where: { id: job.targetId },
+          select: { revision: true, status: true, writerGeneration: true, workflowEpoch: true,
+            handoffStatus: true, handoff: true, resultHash: true },
+        }),
+      ]);
+      const isTerminalSuccess = task?.status === 'COMPLETED' || task?.status === 'PARTIAL';
+      // Local-only delivery rebind (§10.3): terminal tasks preserve their immutable execution
+      // writerGeneration while a current-generation JOIN_RESEARCH job delivers them.
+      const generationMismatch = !task
+        ? true
+        : isTerminalSuccess && authority
+          ? authority.generation !== job.writerGeneration
+          : task.writerGeneration !== job.writerGeneration;
+      const superseded = !task || generationMismatch
         || task.workflowEpoch !== job.workflowEpoch || task.revision !== job.targetRevision;
       if (!superseded) {
         if (task.handoffStatus !== disposition) return false;
@@ -530,6 +667,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
   private async deferResearchUnclaimed(job: AiBackgroundJobV3, reason: string): Promise<void> {
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
+      await lockRuntimeAuthorityForUpdate(tx);
       await lockResearchTaskForUpdate(tx, job.targetId);
       const row = await lockBackgroundJob(tx, job);
       if (!row || row.deliveryState === 'COMPLETE' || row.deliveryState === 'DEAD_LETTER') return;
@@ -586,6 +724,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
 
   private async completeResearchClaim(job: AiBackgroundJobV3, lease: ResearchLease): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
+      await lockRuntimeAuthorityForUpdate(tx);
       await lockResearchTaskForUpdate(tx, job.targetId);
       const row = await lockBackgroundJob(tx, job);
       if (
@@ -660,6 +799,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
   private async recoverResearchAfterRun(job: AiBackgroundJobV3, lease: ResearchLease): Promise<void> {
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
+      await lockRuntimeAuthorityForUpdate(tx);
       await reconcileResearchRunOutbox(tx, {
         job,
         now,
@@ -1519,10 +1659,34 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       leaseToken: lease.leaseToken, writerGeneration: lease.writerGeneration };
     const leaseMs = job.kind === 'RUN_OPERATOR' ? this.tasks.policy.leaseMs : this.companion.config.leaseMs;
     const maxSlots = Math.min(browserLiveSession() ? 1 : 2, this.tasks.policy.maxSlots, this.companion.config.maxSlots);
+    const usePolicyPermits = typeof (this.permits as unknown as Record<string, unknown>).reserveWithPolicy === 'function';
+    const authorityCap = usePolicyPermits
+      ? await this.prisma.aiRuntimeAuthority?.findUnique?.({
+          where: { id: 'ai' },
+          select: { capacityPolicy: true, capacityRevision: true },
+        })
+      : null;
+    const basePolicy = loadAuthorityCapacityPolicy(authorityCap);
+    const interactivePolicy = {
+      ...basePolicy,
+      interactiveReservedSlots: Math.max(1, Math.min(basePolicy.interactiveReservedSlots, maxSlots)),
+      leaseMs,
+    };
+    const releaseInteractivePermit = () =>
+      usePolicyPermits
+        ? this.permits.releaseWithPolicy(permit, interactivePolicy, 'INTERACTIVE').catch(() => undefined)
+        : this.permits.release(permit).catch(() => undefined);
     let reserved = false;
-    try { reserved = await this.permits.reserve(permit, maxSlots, leaseMs); }
+    try {
+      if (usePolicyPermits) {
+        const policyReserve = await this.permits.reserveWithPolicy(permit, interactivePolicy, 'INTERACTIVE');
+        reserved = policyReserve.acquired;
+      } else {
+        reserved = await this.permits.reserve(permit, maxSlots, leaseMs);
+      }
+    }
     catch {
-      await this.permits.release(permit).catch(() => undefined);
+      await releaseInteractivePermit();
       if (qualification) {
         const stopped = await this.cancelExactQualificationClaim(job, lease);
         throw new Error(stopped ? 'QUALIFICATION_PERMIT_UNAVAILABLE' : 'QUALIFICATION_PERMIT_UNCERTAIN');
@@ -1539,7 +1703,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       return 'ACK';
     }
     if (qualification && parentSignal?.aborted) {
-      await this.permits.release(permit).catch(() => undefined);
+      await releaseInteractivePermit();
       if (await this.cancelExactQualificationClaim(job, lease)) throw new Error('QUALIFICATION_ABORTED');
       throw new Error('QUALIFICATION_ABORT_UNCERTAIN');
     }
@@ -1550,7 +1714,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
         ? await this.tasks.startBackgroundExecution(lease as OperatorLease, job)
         : await this.companion.startBackgroundExecution(lease as CompanionLease, job);
     } catch (error) {
-      await this.permits.release(permit).catch(() => undefined);
+      await releaseInteractivePermit();
       if (qualification) {
         const stopped = await this.cancelExactQualificationClaim(job, lease);
         throw new Error(stopped ? 'QUALIFICATION_START_FAILED' : 'QUALIFICATION_START_UNCERTAIN');
@@ -1558,7 +1722,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       throw error;
     }
     if (!started.started) {
-      await this.permits.release(permit).catch(() => undefined);
+      await releaseInteractivePermit();
       if (qualification) {
         const stopped = await this.cancelExactQualificationClaim(job, lease);
         throw new Error(stopped ? 'QUALIFICATION_CLAIM_NOT_CURRENT' : 'QUALIFICATION_CLAIM_UNCERTAIN');
@@ -1568,7 +1732,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       return 'ACK';
     }
     if (parentSignal?.aborted) {
-      await this.permits.release(permit).catch(() => undefined);
+      await releaseInteractivePermit();
       if (qualification && await this.cancelExactQualificationClaim(job, lease)) throw new Error('QUALIFICATION_ABORTED');
       if (qualification) throw new Error('QUALIFICATION_ABORT_UNCERTAIN');
       parentSignal.throwIfAborted();
@@ -1576,7 +1740,15 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
 
     const controller = new AbortController();
     const runSignal = parentSignal ? AbortSignal.any([controller.signal, parentSignal]) : controller.signal;
-    const finishRenewal = this.renewLease(job, lease, permit, leaseMs, heartbeat, controller);
+    const finishRenewal = this.renewLease(
+      job,
+      lease,
+      permit,
+      leaseMs,
+      heartbeat,
+      controller,
+      usePolicyPermits ? interactivePolicy : undefined,
+    );
     try {
       if (job.kind === 'RUN_OPERATOR') await this.operatorRunner.runClaimed(lease as OperatorLease, runSignal);
       else await this.companion.runClaimed(lease as CompanionLease, runSignal, started.activeDeadlineAt!);
@@ -1601,7 +1773,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       throw error;
     } finally {
       await finishRenewal();
-      await this.permits.release(permit).catch(() => undefined);
+      await releaseInteractivePermit();
     }
   }
 
@@ -1620,12 +1792,16 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
   }
 
   private renewLease(job: AiBackgroundJob, lease: OperatorLease | CompanionLease, permit: BackgroundWorkerPermit,
-    leaseMs: number, heartbeat: WorkerSource['heartbeat'], controller: AbortController): () => Promise<void> {
+    leaseMs: number, heartbeat: WorkerSource['heartbeat'], controller: AbortController,
+    interactivePolicy?: typeof DEFAULT_CAPACITY_POLICY): () => Promise<void> {
     let renewal: Promise<void> | undefined;
     const timer = setInterval(() => {
       if (renewal) return;
       renewal = (async () => {
-        if (!await this.leaseIsCurrent(job, lease) || !await this.permits.renew(permit, leaseMs)) {
+        const renewed = interactivePolicy && typeof (this.permits as unknown as Record<string, unknown>).renewWithPolicy === 'function'
+          ? (await this.permits.renewWithPolicy(permit, interactivePolicy, 'INTERACTIVE')).renewed
+          : await this.permits.renew(permit, leaseMs);
+        if (!await this.leaseIsCurrent(job, lease) || !renewed) {
           throw new Error('BACKGROUND_LEASE_RENEWAL_FAILED');
         }
         await heartbeat?.();

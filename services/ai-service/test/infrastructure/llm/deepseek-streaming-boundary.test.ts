@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { fetchBounded } from '@lms/nestjs-common';
 import { loadDeepSeekServingProfile, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
-import { GroqProviderAdapter, GroqProviderTransport } from '../../../src/infrastructure/llm/groq-provider.js';
+import { OpenAiCompatibleProviderAdapter, OpenAiCompatibleProviderTransport } from '../../../src/infrastructure/llm/openai-compatible-provider.js';
 
 const route = loadDeepSeekServingProfile({ capability: 'research-text', configured: true, maxPromptBytes: 256_000,
   maxSchemaBytes: 64_000, maxInputTokens: 96_000, maxOutputTokens: 12_000 } as ProviderProfile, true,
@@ -32,7 +32,7 @@ async function execute(parts: string[], options: { signal?: AbortSignal; deadlin
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   try {
     const port = (server.address() as { port: number }).port;
-    const transport = new GroqProviderTransport(async (_url, init, bounds) => {
+    const transport = new OpenAiCompatibleProviderTransport(async (_url, init, bounds) => {
       expect(bounds.pinnedPublicHttps).toBe(true);
       const stream = (bounds as any).streamResponse;
       return fetchBounded(`http://127.0.0.1:${port}`, init, { ...bounds, pinnedPublicHttps: false,
@@ -70,7 +70,7 @@ describe('incremental DeepSeek through the real bounded HTTP reader', () => {
       consent: { accepted: true, profileVersion: route.profileVersion, termsVersion: route.termsVersion },
       input: { goal: 'Research database transactions', language: 'en', qualityVersion: 1, contentVersion: 1,
         allowedPublishers: ['postgresql-docs'] }, options: { maxOutputTokens: 8_000 } };
-    const adapter = new GroqProviderAdapter();
+    const adapter = new OpenAiCompatibleProviderAdapter();
     const extracted = adapter.extract(request, route, adapter.prepare(request, route), result.body);
     expect(extracted.usage).toEqual({ inputTokens: 30_000, outputTokens: 12_000 });
     expect(extracted.result).toEqual({ failure: { version: 1, stage: 'PLAN', code: 'VALIDATION_FAILURE' } });

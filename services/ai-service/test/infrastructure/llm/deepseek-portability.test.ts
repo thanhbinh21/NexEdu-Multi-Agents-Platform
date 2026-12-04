@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { fetchBounded } from '@lms/nestjs-common';
 import { loadDeepSeekServingProfile, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
-import { GroqProviderAdapter, GroqProviderError, GroqProviderTransport } from '../../../src/infrastructure/llm/groq-provider.js';
+import { OpenAiCompatibleProviderAdapter, OpenAiCompatibleProviderError, OpenAiCompatibleProviderTransport } from '../../../src/infrastructure/llm/openai-compatible-provider.js';
 
 describe('DeepSeek Research compatible HTTP contract (synthetic provider)', () => {
   it('round-trips PLAN, ANALYZE and SYNTH through two configured gateways without a serving loopback exemption', async () => {
@@ -114,7 +114,7 @@ describe('DeepSeek Research compatible HTTP contract (synthetic provider)', () =
       const address = server.address() as { port: number };
       const base = { capability: 'research-text', configured: true, maxPromptBytes: 256_000,
         maxSchemaBytes: 64_000, maxInputTokens: 96_000, maxOutputTokens: 12_000 } as ProviderProfile;
-      const adapter = new GroqProviderAdapter();
+      const adapter = new OpenAiCompatibleProviderAdapter();
       for (const gateway of ['a', 'b']) {
         const env = { NODE_ENV: 'development', DEEPSEEK_API_KEY: `test-key-${gateway}`,
           DEEPSEEK_BASE_URL: `https://gateway-${gateway}.example.net/compatible/v1/`, DEEPSEEK_MODEL: `vendor-${gateway}/flash` };
@@ -126,7 +126,7 @@ describe('DeepSeek Research compatible HTTP contract (synthetic provider)', () =
             consent: { accepted: true, profileVersion: route.profileVersion, termsVersion: route.termsVersion },
             input: fixture.input, options: { maxOutputTokens: 2_000 } };
           const prepared = adapter.prepare(request, route);
-          const transport = new GroqProviderTransport(async (url, init, bounds) => {
+          const transport = new OpenAiCompatibleProviderTransport(async (url, init, bounds) => {
             expect(url).toBe(`${env.DEEPSEEK_BASE_URL.replace(/\/$/u, '')}/chat/completions`);
             expect(bounds.pinnedPublicHttps).toBe(true);
             // Only this injected test dependency maps the public endpoint to a local synthetic server.
@@ -134,7 +134,7 @@ describe('DeepSeek Research compatible HTTP contract (synthetic provider)', () =
           });
           const response = await transport.generate(route, prepared.generationBody, Date.now() + 5_000);
           if ('expectLegacyPlanFailure' in fixture) {
-            expect(() => adapter.extract(request, route, prepared, response.body)).toThrow(GroqProviderError);
+            expect(() => adapter.extract(request, route, prepared, response.body)).toThrow(OpenAiCompatibleProviderError);
             continue;
           }
           const extracted = adapter.extract(request, route, prepared, response.body);
@@ -148,7 +148,7 @@ describe('DeepSeek Research compatible HTTP contract (synthetic provider)', () =
             expect(extracted.responseHash).toMatch(/^[a-f0-9]{64}$/u);
             const missingUsage = { ...(response.body as Record<string, unknown>) };
             delete missingUsage.usage;
-            expect(() => adapter.extract(request, route, prepared, missingUsage)).toThrow(GroqProviderError);
+            expect(() => adapter.extract(request, route, prepared, missingUsage)).toThrow(OpenAiCompatibleProviderError);
           } else {
             expect(extracted.result).toHaveProperty(fixture.field!);
             if (fixture.localPath === 'quality-analyze') {
@@ -198,7 +198,7 @@ describe('DeepSeek Research compatible HTTP contract (synthetic provider)', () =
     const makeRequest = (inputSchema: string, input: unknown) => ({ purpose: 'research-text' as const, inputSchema: inputSchema as any,
       dataPolicy: 'GENERAL' as const, consent: { accepted: true, profileVersion: route.profileVersion, termsVersion: route.termsVersion },
       input, options: { maxOutputTokens: 12_000 } });
-    const adapter = new GroqProviderAdapter();
+    const adapter = new OpenAiCompatibleProviderAdapter();
     const reportText = '# Delivery plan\n\n## [goal-1] MVP\nStart with a modular MVP and validate scoring assumptions. [ev-1]';
     const request = makeRequest('research.synthesize.v2', commonInput);
     const prepared = adapter.prepare(request as any, route);

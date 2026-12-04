@@ -5,6 +5,16 @@ import { applyLocalEnvDefaults, canConsumeAiJobs, canDispatchAiJobs, canRunAiInl
 const databaseUrl = (host: string) => `postgresql://user:password@${host}/neondb?sslmode=require&schema=public`;
 
 describe('AI service runtime configuration', () => {
+  it('uses the accepted text-first profile consistently in development roles without overriding explicit switches', () => {
+    for (const AI_PROCESS_ROLE of ['api', 'dispatcher', 'worker', 'combined']) {
+      const env: NodeJS.ProcessEnv = { NODE_ENV: 'development', AI_PROCESS_ROLE };
+      applyAiDevelopmentDefaults(env);
+      expect(env.NEXEDU_RESEARCH_QUALITY_ENABLED).toBe('true');
+    }
+    const env = { NODE_ENV: 'development', NEXEDU_RESEARCH_QUALITY_ENABLED: 'false' };
+    applyAiDevelopmentDefaults(env);
+    expect(env.NEXEDU_RESEARCH_QUALITY_ENABLED).toBe('false');
+  });
   it('selects one role and restricts combined execution to development', () => {
     expect(resolveAiProcessRole({})).toBe('api');
     expect(resolveAiProcessRole({ AI_PROCESS_ROLE: 'dispatcher' })).toBe('dispatcher');

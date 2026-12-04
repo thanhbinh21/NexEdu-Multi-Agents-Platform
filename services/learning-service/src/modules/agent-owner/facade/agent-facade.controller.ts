@@ -26,9 +26,13 @@ import {
   type InternalScope,
 } from '@lms/nestjs-common';
 import {
+  acceptResearchDelegationV1Schema,
+  declineResearchDelegationV1Schema,
+  researchTasksListQueryV1Schema,
   operatorTaskControlContextSchema as operatorControlContextSchema,
   cancelCompanionTurnRequestSchema,
-  companionContextRefSchema,
+  companionContextRefsSchema,
+  companionConversationQuerySchema,
   cancelOperatorTaskInputSchema,
   companionRoadmapActionRequestSchema,
   confirmOperatorTaskInputSchema,
@@ -186,7 +190,7 @@ export class LearningOperatorFacadeController {
       const allowApply = (raw?.enabled === true || operationalCreate) && aiAllowApply && ownerPolicyAllowApply && grantAvailable;
       const now = Date.now();
       const nativeOperations = allowApply && developmentGrant?.expiresAt && Date.parse(developmentGrant.startsAt) <= now
-        && now < Date.parse(developmentGrant.expiresAt) && developmentGrant.allowedActors.includes(actor.userId)
+        && now < Date.parse(developmentGrant.expiresAt)
         ? developmentGrant.nativeOperations ?? [] : [];
       const rawState = typeof raw?.availabilityState === 'string' ? raw.availabilityState : undefined;
       const availabilityState = allowApply
@@ -563,7 +567,7 @@ export class LearningCompanionFacadeController {
   async resolveContexts(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
     const actor = actorFrom(req);
     try {
-      const input = z.object({ refs: z.array(companionContextRefSchema).min(1).max(3) }).strict().parse(body);
+      const input = z.object({ refs: companionContextRefsSchema }).strict().parse(body);
       const data = await this.ai.request({ method: 'POST', path: '/internal/learning-companion/contexts/resolve',
         requestId: randomUUID(), purpose: 'ai:companion:use', scope: 'ai:companion:use', body: input, actor });
       return res.status(200).json({ success: true, code: 200, message: 'Đã kiểm tra nguồn học tập.', data, trace_id: actor.traceId });
@@ -851,11 +855,16 @@ export class LearningCompanionFacadeController {
   async listStandaloneResearch(
     @Req() req: Request,
     @Res() res: Response,
-    @Query('cursor') cursor?: string,
+    @Query() rawQuery: Record<string, unknown>,
   ) {
     const actor = actorFrom(req);
     try {
-      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+      const parsedQuery = researchTasksListQueryV1Schema.parse(rawQuery ?? {});
+      const params = new URLSearchParams();
+      if (parsedQuery.cursor) params.set('cursor', parsedQuery.cursor);
+      if (parsedQuery.scope) params.set('scope', parsedQuery.scope);
+      if (parsedQuery.limit !== undefined) params.set('limit', String(parsedQuery.limit));
+      const query = params.toString() ? `?${params.toString()}` : '';
       const data = await this.ai.request({
         method: 'GET',
         path: `/internal/learning-research/tasks${query}`,
@@ -865,6 +874,95 @@ export class LearningCompanionFacadeController {
         actor,
       });
       return res.status(200).json({ success: true, code: 200, message: 'Đã tải danh sách nghiên cứu công nghệ.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/delegations')
+  @Header('Cache-Control', 'private, no-store')
+  async listDelegations(
+    @Param('conversationId') conversationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query('cursor') cursor?: string,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const params = new URLSearchParams();
+      if (typeof cursor === 'string' && cursor.length > 512) throw new z.ZodError([]);
+      if (typeof cursor === 'string' && cursor.length > 0) {
+        params.set('cursor', cursor);
+      }
+      const query = params.toString() ? `?${params.toString()}` : '';
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/delegations${query}`,
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải danh sách đề xuất nghiên cứu.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/delegations/:delegationId/accept')
+  @Header('Cache-Control', 'private, no-store')
+  async acceptDelegation(
+    @Param('conversationId') conversationId: string,
+    @Param('delegationId') delegationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedDelId = z.string().uuid().parse(delegationId);
+      const input = acceptResearchDelegationV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/delegations/${encodeURIComponent(parsedDelId)}/accept`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã tiếp nhận yêu cầu nghiên cứu sâu.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/delegations/:delegationId/decline')
+  @Header('Cache-Control', 'private, no-store')
+  async declineDelegation(
+    @Param('conversationId') conversationId: string,
+    @Param('delegationId') delegationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedDelId = z.string().uuid().parse(delegationId);
+      const input = declineResearchDelegationV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/delegations/${encodeURIComponent(parsedDelId)}/decline`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã cập nhật trạng thái từ chối đề xuất nghiên cứu.', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -993,7 +1091,8 @@ export class LearningCompanionFacadeController {
     const actor = actorFrom(req);
     try {
       const parsedConvId = z.string().uuid().parse(conversationId);
-      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+      const parsedQuery = companionConversationQuerySchema.parse(cursor === undefined ? {} : { cursor });
+      const query = parsedQuery.cursor ? `?cursor=${encodeURIComponent(parsedQuery.cursor)}` : '';
       const data = await this.ai.request({
         method: 'GET',
         path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/research${query}`,

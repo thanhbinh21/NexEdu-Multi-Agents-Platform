@@ -199,21 +199,21 @@ export class CreatorMetadataAssistanceService {
     await this.authorize(actor);
     await this.assertOwnedCourse(courseId, actor.userId);
     const config = readMetadataAssistanceConfig();
-    const providerProfile = config.available && config.mode === 'gemini'
+    const providerProfile = config.available && config.mode === 'ai'
       ? await readMetadataCapabilityProfile([{ field: 'courseTitle' }], actor.traceId) : null;
-    const providerReady = config.mode !== 'gemini' || this.verifiedProfile(providerProfile);
+    const providerReady = config.mode !== 'ai' || this.verifiedProfile(providerProfile);
     return {
       enabled: config.available && providerReady,
       mode: config.available ? config.mode : 'disabled' as const,
-      mockOnly: config.mode !== 'gemini',
-      ...(config.mode === 'gemini' && this.verifiedProfile(providerProfile) ? {
+      mockOnly: config.mode !== 'ai',
+      ...(config.mode === 'ai' && this.verifiedProfile(providerProfile) ? {
         termsVersion: providerProfile.termsVersion!,
         profileVersion: providerProfile.profileVersion,
         disclosure: providerProfile.disclosure,
       } : {}),
       message: config.invalid ? 'Metadata assistance configuration is unavailable.'
           : !providerReady ? 'AI chưa sẵn sàng. Bạn vẫn có thể soạn nội dung thủ công.'
-          : config.available ? config.mode === 'gemini' ? 'AI chỉ nhận brief và nguồn bạn đã xác nhận.' : 'Deterministic mock. No AI provider is called.'
+          : config.available ? config.mode === 'ai' ? 'AI chỉ nhận brief và nguồn bạn đã xác nhận.' : 'Deterministic mock. No AI provider is called.'
           : 'Metadata assistance is off. Manual authoring remains available.',
     };
   }
@@ -281,26 +281,27 @@ export class CreatorMetadataAssistanceService {
     if (existingCommand) {
       const existingProposalId = typeof existingCommand.result.proposalId === 'string' ? existingCommand.result.proposalId : '';
       const existingRow = existingProposalId ? await this.prisma.courseMetadataProposal.findFirst({ where: { id: existingProposalId, courseId, actorId: actor.userId } }) : null;
-      if (existingRow?.mode === 'gemini' && existingRow.status === 'GENERATING') {
+      // Legacy proposal mode is read only here; this lookup never starts or replays provider work.
+      if ((existingRow?.mode === 'ai' || existingRow?.mode === 'gemini') && existingRow.status === 'GENERATING') {
         await aiProviderClient.getCapabilityRequest(metadataCapability(targets), existingRow.id, actor.traceId).catch(() => undefined);
       }
       return { ...existingCommand.result, ...(existingRow ? { status: existingRow.status } : {}), replayed: true };
     }
     const initialConfig = readMetadataAssistanceConfig();
     this.assertEnabled(initialConfig);
-    if (initialConfig.mode === 'gemini' && (!input.brief || !input.providerConsent)) throw new BadRequestException('Hãy nhập brief và xác nhận nội dung được phép gửi tới AI.');
-    const providerProfile = initialConfig.mode === 'gemini' ? await readMetadataCapabilityProfile(targets, actor.traceId) : null;
-    if (initialConfig.mode === 'gemini' && !this.verifiedProfile(providerProfile)) {
+    if (initialConfig.mode === 'ai' && (!input.brief || !input.providerConsent)) throw new BadRequestException('Hãy nhập brief và xác nhận nội dung được phép gửi tới AI.');
+    const providerProfile = initialConfig.mode === 'ai' ? await readMetadataCapabilityProfile(targets, actor.traceId) : null;
+    if (initialConfig.mode === 'ai' && !this.verifiedProfile(providerProfile)) {
       throw new ServiceUnavailableException('AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.');
     }
-    if (initialConfig.mode === 'gemini' && !this.consentMatches(input.providerConsent, providerProfile)) {
+    if (initialConfig.mode === 'ai' && !this.consentMatches(input.providerConsent, providerProfile)) {
       throw new BadRequestException('AI terms changed. Review the current disclosure and confirm again.');
     }
     const reserved = await runCreatorWorkflowCommand(this.prisma, commandContext, async (tx) => {
       const config = readMetadataAssistanceConfig();
       this.assertEnabled(config);
-      if (config.mode === 'gemini' && (!input.brief || !this.consentMatches(input.providerConsent, providerProfile))) throw new BadRequestException('AI terms changed. Review the current disclosure and confirm again.');
-      if (config.mode === 'gemini' && !this.verifiedProfile(providerProfile)) {
+      if (config.mode === 'ai' && (!input.brief || !this.consentMatches(input.providerConsent, providerProfile))) throw new BadRequestException('AI terms changed. Review the current disclosure and confirm again.');
+      if (config.mode === 'ai' && !this.verifiedProfile(providerProfile)) {
         throw new ServiceUnavailableException('AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.');
       }
       const locked = await withCourseDraftLock(tx, courseId, input.expectedRevision, { userId: actor.userId, userRole: actor.userRole });
@@ -333,7 +334,7 @@ export class CreatorMetadataAssistanceService {
       const sourceHash = metadataSourceHash({
         actorId: actor.userId, courseId, revision: locked.currentRevision, targets, baseValues, context: sourceContext,
       });
-      const patch = config.mode === 'gemini' ? {} : buildDeterministicMockPatch({ targets, context: input.context, baseValues });
+      const patch = config.mode === 'ai' ? {} : buildDeterministicMockPatch({ targets, context: input.context, baseValues });
       const row = await tx.courseMetadataProposal.create({
         data: {
           id: proposalId,
@@ -346,11 +347,11 @@ export class CreatorMetadataAssistanceService {
           baseValues: asInputJson(baseValues),
           patch: asInputJson(patch),
           mode: config.mode,
-          model: config.mode === 'gemini' ? providerProfile!.model! : CREATOR_METADATA_MOCK_MODEL,
-          promptVersion: config.mode === 'gemini' ? METADATA_PROMPT_VERSION : CREATOR_METADATA_PROMPT_VERSION,
+          model: config.mode === 'ai' ? providerProfile!.model! : CREATOR_METADATA_MOCK_MODEL,
+          promptVersion: config.mode === 'ai' ? METADATA_PROMPT_VERSION : CREATOR_METADATA_PROMPT_VERSION,
           schemaVersion: CREATOR_METADATA_SCHEMA_VERSION,
-          usage: asInputJson(config.mode === 'gemini' ? { providerCalls: 0, mocked: false, cost: null } : { providerCalls: 0, inputTokens: 0, outputTokens: 0, cost: 0, mocked: true }),
-          status: config.mode === 'gemini' ? 'GENERATING' : 'PROPOSED',
+          usage: asInputJson(config.mode === 'ai' ? { providerCalls: 0, mocked: false, cost: null } : { providerCalls: 0, inputTokens: 0, outputTokens: 0, cost: 0, mocked: true }),
+          status: config.mode === 'ai' ? 'GENERATING' : 'PROPOSED',
         },
       });
       const result = { proposalId: row.id, courseId, status: row.status, draftRevision: locked.currentRevision };
@@ -361,7 +362,7 @@ export class CreatorMetadataAssistanceService {
       };
     });
     const row = await this.prisma.courseMetadataProposal.findFirst({ where: { id: reserved.proposalId, courseId, actorId: actor.userId } });
-    if (!row || row.mode !== 'gemini') return reserved;
+    if (!row || row.mode !== 'ai') return reserved;
     if (!reserved.replayed && row.status === 'GENERATING') {
       // The reservation and receipt committed before dispatch. No DB lock spans a network call.
       // Replays never dispatch again, even after a crash or an unknown provider outcome.
@@ -373,7 +374,7 @@ export class CreatorMetadataAssistanceService {
         });
         await this.authorize(actor);
         this.assertEnabled(readMetadataAssistanceConfig());
-        if (readMetadataAssistanceConfig().mode !== 'gemini') throw new ServiceUnavailableException('Metadata provider mode changed.');
+        if (readMetadataAssistanceConfig().mode !== 'ai') throw new ServiceUnavailableException('Metadata provider mode changed.');
         await this.prisma.courseMetadataProposal.updateMany({ where: { id: row.id, status: 'GENERATING' }, data: { patch: asInputJson(result.patch), usage: asInputJson(result.usage), model: result.model, status: 'PROPOSED' } });
       } catch (error) {
         await this.prisma.courseMetadataProposal.updateMany({ where: { id: row.id, status: 'GENERATING' }, data: { status: 'FAILED', usage: asInputJson({ providerCalls: null, cost: null, mocked: false, errorCode: 'GENERATION_FAILED' }) } });

@@ -17,7 +17,7 @@ function http(role = 'STUDENT', body?: unknown) {
 
 describe('CareerIntelligenceController', () => {
   it('returns provider capabilities in the shared response envelope', async () => {
-    const capabilities = { provider: { id: 'gemini', name: 'Google Gemini Free', model: 'test-model', configured: false, consentTermsAvailable: false, consentTermsVersion: '', consentDisclosure: '' } };
+    const capabilities = { provider: { id: 'disabled', name: 'NexEdu AI', model: '', configured: false, consentTermsAvailable: false, consentTermsVersion: '', consentDisclosure: '' } };
     const service: any = { capabilities: vi.fn(() => capabilities) };
     const controller = new CareerIntelligenceController(service);
     const { req, res } = http();

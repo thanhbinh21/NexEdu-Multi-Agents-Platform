@@ -19,6 +19,15 @@ import { canDispatchAiJobs, resolveAiProcessRole, type AiProcessRole } from '../
 import { developmentSession } from '../../agent-core/policies/development-session.js';
 import { browserLiveSession } from '../../qualification/browser-live-session.js';
 import { reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
+import {
+  loadAuthorityCapacityPolicy,
+  selectResearchCandidates,
+  type ResearchSchedulingRow,
+} from '../../learning-research/research-scheduling.js';
+import {
+  evaluateResearchExecutionSessionAndWindow,
+  resolveCurrentResearchExecutionSessionId,
+} from '../../learning-research/research-execution-session.js';
 
 type DispatchStore = Pick<PrismaService, '$transaction' | 'aiAgentJobOutbox' | 'aiJobQuarantine' | 'aiRuntimeAuthority' | 'learningOperatorTask' | 'learningCompanionTurn' | 'researchTask'>;
 type Publisher = (envelope: AiBackgroundJobEnvelope, key: string) => Promise<void>;
@@ -109,6 +118,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
           if (browser || session) {
             if (!browser && session?.definition.operational && session.isActive() && session.withinWindow(now.getTime())) {
               await this.recovery?.sweepStaleBindings(now, 100, undefined, session);
+              await this.recovery?.sweepStaleResearchBindings?.(now, 100, session);
             }
             await this.dispatchDue(now, 100);
           } else {
@@ -200,7 +210,8 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
             { deliveryState: 'DEAD_LETTER', deadLetteredAt: null }] }] },
       orderBy: [{ nextAttemptAt: 'asc' }, { id: 'asc' }], take: limit,
     });
-    for (const row of rows) {
+    const orderedRows = await this.orderFairResearchRows(rows, now);
+    for (const row of orderedRows) {
       if (this.stopping) break;
       if (browser || devSession) {
         const job = aiBackgroundJobAnySchema.safeParse(row.job);
@@ -227,19 +238,115 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     }
   }
 
+  private async orderFairResearchRows(
+    rows: AiAgentJobOutbox[],
+    now: Date,
+  ): Promise<AiAgentJobOutbox[]> {
+    if (rows.length <= 1 || typeof this.prisma.researchTask?.findMany !== 'function') {
+      return rows;
+    }
+    const researchRowByTaskId = new Map<string, AiAgentJobOutbox>();
+    const nonResearchRows: AiAgentJobOutbox[] = [];
+    for (const row of rows) {
+      const parsed = aiBackgroundJobAnySchema.safeParse(row.job);
+      if (parsed.success && parsed.data.schemaVersion === 3 && parsed.data.kind === 'RUN_RESEARCH') {
+        if (!researchRowByTaskId.has(parsed.data.targetId)) {
+          researchRowByTaskId.set(parsed.data.targetId, row);
+        } else {
+          nonResearchRows.push(row);
+        }
+      } else {
+        nonResearchRows.push(row);
+      }
+    }
+    if (researchRowByTaskId.size <= 1) {
+      return rows;
+    }
+    const taskIds = [...researchRowByTaskId.keys()];
+    const [authority, tasks] = await Promise.all([
+      this.prisma.aiRuntimeAuthority.findUnique({
+        where: { id: 'ai' },
+        select: { capacityPolicy: true, capacityRevision: true },
+      }),
+      this.prisma.researchTask.findMany({
+        where: { id: { in: taskIds } },
+        select: {
+          id: true,
+          ownerId: true,
+          acceptedAt: true,
+          lastScheduledAt: true,
+          leaseUntil: true,
+          status: true,
+        },
+      }),
+    ]);
+    if (tasks.length <= 1) {
+      return rows;
+    }
+    const ownerIds = [...new Set(tasks.map((t) => t.ownerId))];
+    const actorHistory = await this.prisma.researchTask.findMany({
+      where: { ownerId: { in: ownerIds }, lastScheduledAt: { not: null } },
+      select: { ownerId: true, lastScheduledAt: true },
+      orderBy: [{ lastScheduledAt: 'desc' }],
+      take: Math.max(ownerIds.length * 4, 32),
+    });
+    const actorMaxScheduled = new Map<string, Date>();
+    for (const entry of actorHistory) {
+      if (!entry.lastScheduledAt) continue;
+      const existing = actorMaxScheduled.get(entry.ownerId);
+      if (!existing || entry.lastScheduledAt > existing) {
+        actorMaxScheduled.set(entry.ownerId, entry.lastScheduledAt);
+      }
+    }
+    const schedulingRows: ResearchSchedulingRow[] = tasks.map((t) => ({
+      taskId: t.id,
+      ownerId: t.ownerId,
+      acceptedAt: t.acceptedAt,
+      lastScheduledAt: t.lastScheduledAt ?? null,
+      actorLastScheduledAt: actorMaxScheduled.get(t.ownerId) ?? t.lastScheduledAt ?? null,
+      leaseUntil: t.leaseUntil ?? null,
+      dueAt: researchRowByTaskId.get(t.id)?.nextAttemptAt ?? t.acceptedAt,
+      status: t.status,
+    }));
+    const policy = loadAuthorityCapacityPolicy(authority);
+    const prioritizedIds = selectResearchCandidates(schedulingRows, policy, now);
+    const prioritizedSet = new Set(prioritizedIds);
+    const prioritizedResearchRows = prioritizedIds
+      .map((id) => researchRowByTaskId.get(id))
+      .filter((r): r is AiAgentJobOutbox => Boolean(r));
+    const remainingResearchRows = taskIds
+      .filter((id) => !prioritizedSet.has(id))
+      .map((id) => researchRowByTaskId.get(id))
+      .filter((r): r is AiAgentJobOutbox => Boolean(r));
+    return [...nonResearchRows, ...prioritizedResearchRows, ...remainingResearchRows];
+  }
+
   private async targetDisposition(job: AiBackgroundJobAny): Promise<string | null> {
     const now = new Date(Date.now());
     if (Date.parse(job.expiresAt) <= now.getTime()) return 'TARGET_EXPIRED';
     if (job.schemaVersion === 3) {
       const task = await this.prisma.researchTask.findUnique({
         where: { id: job.targetId },
-        select: { status: true, writerGeneration: true, workflowEpoch: true, deadlineAt: true, handoffStatus: true },
+        select: { status: true, acceptedAt: true, writerGeneration: true, workflowEpoch: true, deadlineAt: true, handoffStatus: true, usageJournal: true },
       });
       if (!task) return 'TARGET_MISSING';
-      if (task.writerGeneration !== job.writerGeneration || task.workflowEpoch !== job.workflowEpoch) return 'TARGET_SUPERSEDED';
+      const isTerminalJoinRebind =
+        job.kind === 'JOIN_RESEARCH' &&
+        (task.status === 'COMPLETED' || task.status === 'PARTIAL');
+      if ((!isTerminalJoinRebind && task.writerGeneration !== job.writerGeneration) || task.workflowEpoch !== job.workflowEpoch) {
+        return 'TARGET_SUPERSEDED';
+      }
       if (job.kind === 'RUN_RESEARCH') {
         if (Math.min(task.deadlineAt.getTime(), Date.parse(job.expiresAt)) <= Date.now()) return 'TARGET_EXPIRED';
-        return ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'].includes(task.status) ? null : 'TARGET_NOT_RUNNABLE';
+        if (!['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'].includes(task.status)) return 'TARGET_NOT_RUNNABLE';
+        const sessionCheck = evaluateResearchExecutionSessionAndWindow({
+          acceptedAt: task.acceptedAt,
+          nowMs: Date.now(),
+          usageJournal: task.usageJournal,
+          currentExecutionSessionId: resolveCurrentResearchExecutionSessionId(task.writerGeneration),
+        });
+        if (!sessionCheck.allowed) return sessionCheck.reason;
+        return null;
       }
       return task.handoffStatus === 'PENDING' ? null : 'TARGET_NOT_RUNNABLE';
     }
@@ -285,7 +392,13 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     }
     const job = { ...parsed.data, deliveryRevision: row.deliveryRevision };
     const finishTargetDisposition = async (reason: string) => {
-      if (job.schemaVersion === 3 && job.kind === 'RUN_RESEARCH' && reason === 'TARGET_EXPIRED') {
+      if (
+        job.schemaVersion === 3 &&
+        job.kind === 'RUN_RESEARCH' &&
+        (reason === 'TARGET_EXPIRED' ||
+          reason === 'RESEARCH_DISPATCH_WINDOW_EXPIRED' ||
+          reason === 'RESEARCH_EXECUTION_SESSION_STALE')
+      ) {
         await this.prisma.$transaction(async tx => {
           await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
           const outcome = await reconcileResearchRunOutbox(tx, {

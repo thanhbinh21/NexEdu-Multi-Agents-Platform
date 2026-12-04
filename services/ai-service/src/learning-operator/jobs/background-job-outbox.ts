@@ -21,7 +21,9 @@ type BackgroundJobInput = Omit<AiBackgroundJob, 'jobId' | 'schemaVersion' | 'del
 };
 
 type BackgroundJobV3Input = Omit<AiBackgroundJobV3, 'jobId' | 'schemaVersion' | 'deliveryRevision'> & {
-  traceId: string; causationId?: string;
+  traceId: string;
+  causationId?: string;
+  dedupeKey?: string;
 };
 
 // Call only within the transaction accepting a runnable target segment; no production callers before cutover.
@@ -48,13 +50,14 @@ export async function enqueueBackgroundJob(tx: Prisma.TransactionClient, input: 
 }
 
 export async function enqueueBackgroundJobV3(tx: Prisma.TransactionClient, input: BackgroundJobV3Input) {
-  const { traceId, causationId, ...refs } = input;
+  const { traceId, causationId, dedupeKey: customDedupeKey, ...refs } = input;
   if (typeof traceId !== 'string' || !traceId || traceId.length > 256
-    || causationId !== undefined && (typeof causationId !== 'string' || causationId.length > 256)) {
+    || causationId !== undefined && (typeof causationId !== 'string' || causationId.length > 256)
+    || customDedupeKey !== undefined && (typeof customDedupeKey !== 'string' || !customDedupeKey || customDedupeKey.length > 256)) {
     throw new Error('INVALID_BACKGROUND_METADATA');
   }
   const job = aiBackgroundJobV3Schema.parse({ ...refs, schemaVersion: 3, jobId: randomUUID(), deliveryRevision: 1 });
-  const dedupeKey = `v3:${job.kind}:${job.targetId}:${job.targetRevision}:${job.workflowEpoch}`;
+  const dedupeKey = customDedupeKey ?? `v3:${job.kind}:${job.targetId}:${job.targetRevision}:${job.workflowEpoch}`;
   await tx.aiAgentJobOutbox.createMany({
     data: {
       id: job.jobId,

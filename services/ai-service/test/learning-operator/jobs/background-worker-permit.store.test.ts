@@ -36,4 +36,42 @@ describe('AI background worker permits', () => {
     expect(evalScript.mock.calls[0]?.[1].arguments[0]).not.toBe(evalScript.mock.calls[1]?.[1].arguments[0]);
     expect(evalScript.mock.calls[2]?.[1].arguments[0]).toBe(evalScript.mock.calls[0]?.[1].arguments[0]);
   });
+
+  it('supports versioned policy-aware lane isolation (R2 + I2 = 4) and returns Redis TIME permitValidUntil', async () => {
+    const expiresMs = Date.now() + 30_000;
+    const evalScript = vi.fn()
+      .mockResolvedValueOnce([1, expiresMs])
+      .mockResolvedValueOnce([0, 0])
+      .mockResolvedValueOnce([1, expiresMs + 10_000])
+      .mockResolvedValueOnce(1);
+    const store = new RedisBackgroundWorkerPermitStore(() => ({ eval: evalScript }));
+    const policy = {
+      revision: 2,
+      researchSlots: 2,
+      interactiveReservedSlots: 2,
+      maxOutstandingResearch: 20,
+      maxOutstandingResearchPerActor: 8,
+      researchExecutionsPerActor: 1,
+      leaseMs: 30_000,
+    };
+
+    const res = await store.reserveWithPolicy(identity, policy, 'RESEARCH');
+    expect(res.acquired).toBe(true);
+    expect(res.permitValidUntil?.getTime()).toBe(expiresMs);
+    const [, { keys, arguments: args }] = evalScript.mock.calls[0]!;
+    expect(keys[0]).toContain('{gen:3:cap:2}:total');
+    expect(keys[1]).toContain(':lane:research');
+    expect(args[1]).toBe('4'); // totalCap
+    expect(args[2]).toBe('2'); // laneCap (researchSlots)
+    expect(args[3]).toBe('1'); // ownerCap (researchExecutionsPerActor)
+
+    const denied = await store.reserveWithPolicy(identity, policy, 'INTERACTIVE');
+    expect(denied.acquired).toBe(false);
+
+    const renewed = await store.renewWithPolicy(identity, policy, 'RESEARCH');
+    expect(renewed.renewed).toBe(true);
+    expect(renewed.permitValidUntil?.getTime()).toBe(expiresMs + 10_000);
+
+    await expect(store.releaseWithPolicy(identity, policy, 'RESEARCH')).resolves.toBeUndefined();
+  });
 });

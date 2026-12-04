@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { COMPANION_SHARED_CONSENT_SCOPE } from '@lms/types';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { CompanionService } from '../../src/learning-companion/companion.service.js';
 
@@ -30,7 +31,7 @@ function setup(replayHashOverride?: string, phase: 'PREPARED' | 'BOUND' | 'LEGAC
   const operatorTasks = { policy: { enabled: true, evaluationProfile: { allowedActors: [actor.userId] }, providerEnabled: false,
     version: 'terms-v1', profileVersion: 'profile-v1', manifestVersion: 'manifest-v1' }, getByRequestId, start };
   const service = new CompanionService({ learningCompanionTurn: { findFirst, findUnique } } as never,
-    { enabled: true, mode: 'GEMINI', termsVersion: 'terms-v1', profileVersion: 'profile-v1' } as never,
+    { enabled: true, mode: 'PROVIDER', termsVersion: 'terms-v1', profileVersion: 'profile-v1' } as never,
     {} as never, {} as never, async () => {}, operatorTasks as never);
   return { service, findFirst, findUnique, getByRequestId, start, expectedRevision };
 }
@@ -107,6 +108,9 @@ describe('Companion roadmap action recovery', () => {
       status: 'ACTIVE',
       revision: 3,
       nextSequence: 4,
+      consentScope: COMPANION_SHARED_CONSENT_SCOPE,
+      operatorConsentTermsVersion: 'terms-v1',
+      operatorConsentProfileVersion: 'profile-v1',
       termsVersion: 'terms-v1',
       profileVersion: 'profile-v1',
       payloadExpiresAt: new Date(Date.now() + 60_000),
@@ -205,7 +209,7 @@ describe('Companion roadmap action recovery', () => {
       prisma,
       {
         enabled: true,
-        mode: 'GEMINI',
+        mode: 'PROVIDER',
         reason: 'READY',
         policyVersion: 'policy-v1',
         profileVersion: 'profile-v1',

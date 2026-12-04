@@ -87,7 +87,7 @@ export const applySelectionSchema = z.object({
 
 export interface MetadataAssistanceConfig {
   enabled: boolean;
-  mode: 'disabled' | 'mock' | 'gemini';
+  mode: 'disabled' | 'mock' | 'ai';
   available: boolean;
   invalid: boolean;
 }
@@ -97,9 +97,9 @@ export function readMetadataAssistanceConfig(
 ): MetadataAssistanceConfig {
   const enabledValue = env.COURSE_METADATA_ASSISTANCE_ENABLED?.trim().toLowerCase() ?? 'false';
   const modeValue = env.COURSE_METADATA_ASSISTANCE_MODE?.trim().toLowerCase() ?? 'disabled';
-  const invalid = !['true', 'false'].includes(enabledValue) || !['disabled', 'mock', 'gemini'].includes(modeValue);
+  const invalid = !['true', 'false'].includes(enabledValue) || !['disabled', 'mock', 'ai'].includes(modeValue);
   const enabled = enabledValue === 'true';
-  const mode = modeValue === 'gemini' ? 'gemini' : modeValue === 'mock' ? 'mock' : 'disabled';
+  const mode = modeValue === 'ai' ? 'ai' : modeValue === 'mock' ? 'mock' : 'disabled';
   const supportedEnvironment = env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
   return {
     enabled,

@@ -16,7 +16,6 @@ const NATIVE_OPERATIONS = new Set(['APPEND', 'ARCHIVE', 'RENAME_TITLE', 'REORDER
 const OPERATIONAL_APPROVAL = {
   id: 'e0518658-f919-4ee1-a961-2c8bc2771411',
   ref: 'PO-agent1-always-on-development-2026-11-21',
-  actor: 'nexedu-canonical-student-free',
   projectId: '1070931697961',
   companion: { profileVersion: 'companion-general-live-dev-v1@b2a7c3e2522ce9a85d0ff01cbae0a676', termsVersion: 'companion-free-general-20261024-v1' },
   operator: { profileVersion: 'part2-gemini-free-v1@12aa9f0a8efdffdb939198d62a161c94', termsVersion: 'gemini-terms-v1' },
@@ -27,7 +26,6 @@ function canonicalProfilePayload(profile) {
     version: 1,
     id: profile.id,
     mode: profile.mode,
-    allowedActors: profile.allowedActors,
     startsAt: profile.startsAt,
     expiresAt: profile.expiresAt,
     ...(profile.operational ? { operational: profile.operational } : {}),
@@ -73,16 +71,10 @@ export function parseAgentDevProfile(raw, nowMs = Date.now()) {
   if (parsed.version !== 1 || !UUID_REGEX.test(String(parsed.id ?? '')) || !VALID_MODES.has(parsed.mode)) {
     throw new Error('INVALID_AGENT_DEV_PROFILE_HEADER');
   }
-  if (!Array.isArray(parsed.allowedActors) || parsed.allowedActors.length === 0 || parsed.allowedActors.length > 100
-    || new Set(parsed.allowedActors).size !== parsed.allowedActors.length
-    || parsed.allowedActors.some((actor) => typeof actor !== 'string' || actor.trim().length === 0 || actor.length > 160 || actor.includes('@'))) {
-    throw new Error('INVALID_AGENT_DEV_PROFILE_ACTORS');
-  }
   const startsAtMs = Date.parse(String(parsed.startsAt ?? ''));
   const operational = parsed.operational;
   if (operational !== undefined && (parsed.mode !== 'CREATE_AUTHORIZED' || parsed.expiresAt !== null
     || parsed.id !== OPERATIONAL_APPROVAL.id || parsed.approvalRef !== OPERATIONAL_APPROVAL.ref
-    || parsed.allowedActors.length !== 1 || parsed.allowedActors[0] !== OPERATIONAL_APPROVAL.actor
     || parsed.openRouterFallbackAllowed === true || !['companion', 'operator'].every(lane => {
       const route = operational?.[lane];
       return route?.model === 'gemini-3.5-flash-lite' && route.projectId === OPERATIONAL_APPROVAL.projectId
@@ -178,7 +170,6 @@ export function deriveAgentProfileEnvironment(profile, baseEnv = process.env) {
     version: 1,
     id: profile.id,
     mode: profile.mode,
-    allowedActors: profile.allowedActors,
     startsAt: profile.startsAt,
     expiresAt: profile.expiresAt,
     ...(profile.operational ? { operational: profile.operational } : {}),
@@ -201,7 +192,6 @@ export function deriveAgentProfileEnvironment(profile, baseEnv = process.env) {
     next.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON = JSON.stringify({
       version: 1,
       id: profile.id,
-      allowedActors: profile.allowedActors,
       startsAt: profile.startsAt,
       expiresAt: profile.expiresAt,
       ...(profile.operational ? { operational: true } : {}),

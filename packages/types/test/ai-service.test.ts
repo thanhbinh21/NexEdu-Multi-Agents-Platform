@@ -103,7 +103,6 @@ describe('AI service contracts', () => {
       version: 1,
       id: 'b3a09166-ae65-4ea3-9278-768e0ca091e4',
       mode: 'INFERENCE_READY',
-      allowedActors: ['learner-1'],
       startsAt: '2026-11-20T08:00:00.000Z',
       expiresAt: '2026-11-20T16:00:00.000Z',
       allowCompanion: true,

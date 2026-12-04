@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initCache } from '@lms/cache';
 import { loadServiceAuthConfig, loadServiceClientAuthConfig } from './integrations/service-client-auth.config.js';
 import { applyAiDevelopmentDefaults } from './config.js';
 import { applyLocalEnvDefaults, applyProviderDispatchForRole, resolveAiProcessRole } from './process-role.js';
@@ -23,11 +24,21 @@ export function configureAiRuntimeEnvironment() {
   browserLiveSession();
   applyProviderDispatchForRole(processRole, process.env);
   if (processRole === 'dispatcher') {
-    for (const key of Object.keys(process.env)) if (/^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(key)) delete process.env[key];
-    delete process.env.NEXEDU_GEMINI_PROJECTS_JSON;
+    for (const key of Object.keys(process.env)) {
+      if (/^NEXEDU_AI_[A-Z0-9_]+_API_KEY$/u.test(key) || /^AI_TRANSCRIPTION_.*API_KEY$/u.test(key)
+        || /^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(key) || key === 'NEXEDU_GEMINI_PROJECTS_JSON') {
+        delete process.env[key];
+      }
+    }
     delete process.env.GROQ_API_KEY;
     delete process.env.VIBI_API_KEY;
     delete process.env.DEEPSEEK_API_KEY;
   }
   return processRole;
+}
+
+/** Initialize shared Redis for API and worker runtimes before Nest providers are created. */
+export async function initializeAiRuntimeCache(): Promise<void> {
+  const redisUrl = process.env.CACHE_REDIS_URL?.trim();
+  if (redisUrl) await initCache(redisUrl);
 }

@@ -145,7 +145,7 @@ describe('Creator Course metadata assistance service', () => {
     authoring.computeEffectiveCourseMetadata.mockReset();
     generator.generateMetadata.mockReset();
     aiClient.getCapabilityProfile.mockReset().mockImplementation(async (capability: string) => ({
-      capability, configured: true, enabled: true, provider: 'gemini', model: 'gemini-3.5-flash-lite',
+      capability, configured: true, enabled: true, provider: 'openai-compatible', model: 'openai/gpt-oss-120b',
       routeVersion: 'approved-route-v1', profileVersion: 'metadata-profile-v1', termsVersion: 'metadata-terms-v1',
       disclosure: 'Reviewed metadata is sent to the approved provider.', maxOutputTokens: 2_000,
     }));
@@ -165,9 +165,24 @@ describe('Creator Course metadata assistance service', () => {
     expect(prisma.course.findFirst).not.toHaveBeenCalled();
   });
 
+  it('exposes the authorized provider profile through the generic AI capability mode', async () => {
+    const { service } = setup();
+    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'ai');
+
+    await expect(service.capability(courseId, actor)).resolves.toMatchObject({
+      enabled: true,
+      mode: 'ai',
+      mockOnly: false,
+      termsVersion: 'metadata-terms-v1',
+      profileVersion: 'metadata-profile-v1',
+      disclosure: 'Reviewed metadata is sent to the approved provider.',
+    });
+    expect(aiClient.getCapabilityProfile).toHaveBeenCalledWith('creator-metadata-titles', actor.traceId);
+  });
+
   it('commits one provider reservation before dispatch and never redispatches concurrent or completed retries', async () => {
     const { service, proposals, tx } = setup();
-    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
+    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'ai');
     let complete!: (value: unknown) => void;
     generator.generateMetadata.mockImplementation(() => new Promise((resolve) => { complete = resolve; }));
     const input = { commandId, expectedRevision: 4, context, targets, providerConsent: { accepted: true as const, termsVersion: 'metadata-terms-v1', profileVersion: 'metadata-profile-v1' }, brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en' as const, instructions: '' } };
@@ -175,10 +190,16 @@ describe('Creator Course metadata assistance service', () => {
     await vi.waitFor(() => expect(generator.generateMetadata).toHaveBeenCalledTimes(1));
     const proposal = [...proposals.values()][0];
     expect(generator.generateMetadata).toHaveBeenCalledWith(expect.objectContaining({ requestId: proposal.id }));
+    expect(proposal.mode).toBe('ai');
     expect(tx.creatorWorkflowCommand.create).toHaveBeenCalledTimes(1);
     expect(proposal.status).toBe('GENERATING');
     expect(await service.create(courseId, input, actor)).toMatchObject({ replayed: true, status: 'GENERATING' });
-    complete({ patch: { courseTitle: 'Safe HTTP retries', courseDescription: 'Build resilient HTTP clients through bounded retry examples.' }, model: 'gemini-3.5-flash-lite', usage: { providerCalls: 1, mocked: false, cost: null } });
+    expect(aiClient.getCapabilityRequest).toHaveBeenCalledWith('creator-metadata', proposal.id, actor.traceId);
+    proposal.mode = 'gemini'; // Historical stored mode remains readable; it never starts a new generation.
+    await expect(service.create(courseId, input, actor)).resolves.toMatchObject({ replayed: true, status: 'GENERATING' });
+    await expect(service.read(courseId, proposal.id, actor)).resolves.toMatchObject({ mode: 'gemini', status: 'GENERATING' });
+    expect(generator.generateMetadata).toHaveBeenCalledTimes(1);
+    complete({ patch: { courseTitle: 'Safe HTTP retries', courseDescription: 'Build resilient HTTP clients through bounded retry examples.' }, model: 'openai/gpt-oss-120b', usage: { providerCalls: 1, mocked: false, cost: null } });
     expect(await first).toMatchObject({ status: 'PROPOSED' });
     expect(await service.create(courseId, input, actor)).toMatchObject({ replayed: true, status: 'PROPOSED' });
     expect(generator.generateMetadata).toHaveBeenCalledTimes(1);
@@ -187,7 +208,7 @@ describe('Creator Course metadata assistance service', () => {
 
   it('rejects consent versions that no longer match the published profile', async () => {
     const { service, tx } = setup();
-    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
+    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'ai');
     const input = {
       commandId, expectedRevision: 4, context, targets,
       providerConsent: { accepted: true as const, termsVersion: 'old-terms', profileVersion: 'metadata-profile-v1' },
@@ -200,7 +221,7 @@ describe('Creator Course metadata assistance service', () => {
 
   it('preserves a failed generation without using mock output or retrying its provider command', async () => {
     const { service, tx } = setup();
-    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
+    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'ai');
     generator.generateMetadata.mockRejectedValue(new Error('provider failure'));
     const input = { commandId, expectedRevision: 4, context, targets, providerConsent: { accepted: true as const, termsVersion: 'metadata-terms-v1', profileVersion: 'metadata-profile-v1' }, brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en' as const, instructions: '' } };
     expect(await service.create(courseId, input, actor)).toMatchObject({ status: 'FAILED' });
@@ -211,7 +232,7 @@ describe('Creator Course metadata assistance service', () => {
 
   it('does not impose the retired simulated daily generation limit on a verified capability profile', async () => {
     const { service, tx } = setup();
-    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'gemini');
+    vi.stubEnv('COURSE_METADATA_ASSISTANCE_MODE', 'ai');
     await service.create(courseId, {
       commandId, expectedRevision: 4, context, targets, providerConsent: { accepted: true, termsVersion: 'metadata-terms-v1', profileVersion: 'metadata-profile-v1' },
       brief: { topic: 'API fundamentals', audience: 'New developers', outcomes: 'Build safe HTTP retries', language: 'en', instructions: '' },
