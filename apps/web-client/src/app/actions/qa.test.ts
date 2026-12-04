@@ -7,6 +7,7 @@ vi.mock('@/lib/server/api-client', () => ({ callApi: callApiMock }));
 import {
   changeQaQuestionStateAction,
   getCreatorQaInboxAction,
+  getCreatorQaLessonPreviewAction,
   getQaQuestionNoteAction,
   getQaQuestionHistoryAction,
   listQaReplyTemplatesAction,
@@ -57,6 +58,28 @@ describe('Q&A server actions', () => {
       page: '2',
       limit: '25',
     });
+  });
+
+  it('loads the owner lesson preview by question id without accepting client context', async () => {
+    callApiMock.mockResolvedValueOnce({
+      success: false,
+      code: 409,
+      message: 'Raw internal version error',
+      data: null,
+      trace_id: 'trace-preview',
+    });
+
+    const result = await getCreatorQaLessonPreviewAction('question/1');
+
+    expect(callApiMock).toHaveBeenCalledWith(
+      '/learning/api/creator/qa/question%2F1/lesson-preview',
+      { method: 'GET' },
+      true,
+      undefined,
+      undefined,
+    );
+    expect(result.message).not.toContain('Raw internal version error');
+    expect(result.trace_id).toBe('trace-preview');
   });
 
   it('uses the backend state transition endpoint and never forwards raw failure text', async () => {

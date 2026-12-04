@@ -1,7 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { QaPanel } from './qa-panel';
+import { getQaAnswerBadgeLabel, getQaQuestionListState, getQaReplyCopy, QaPanel } from './qa-panel';
 vi.mock('@/lib/redux/hooks', () => ({ useAppSelector: (select: (state: unknown) => unknown) => select({ auth: { user: { id: 'learner-1' } } }) }));
 
 vi.mock('@/app/actions/qa', () => ({
@@ -11,17 +11,72 @@ vi.mock('@/app/actions/qa', () => ({
 }));
 
 vi.mock('@/app/actions/course-faq', () => ({
-  listCourseFaqsAction: vi.fn(),
-  reportCourseFaqAction: vi.fn(),
+  listCreatorPathFaqsAction: vi.fn(),
+  reportCreatorPathFaqAction: vi.fn(),
 }));
 
 describe('QaPanel', () => {
-  it('explains when the enrolled CourseVersion does not include Creator Q&A', () => {
+  it('keeps an empty personal question response without permissions read-only rather than crashing', () => {
+    expect(getQaQuestionListState({}, true)).toEqual({ availability: 'enabled', effectiveQaEnabled: true, canAsk: false });
+    expect(getQaQuestionListState(null, false)).toEqual({ availability: 'unknown', effectiveQaEnabled: false, canAsk: false });
+  });
+
+  it('requires fresh server permission data before enabling writes and confirms disabled only from server state', () => {
+    const permissions = { canAsk: true } as import('@/app/actions/qa').QaQuestionList['permissions'];
+    const enabledList = { permissions, effectiveQaEnabled: true };
+
+    expect(getQaQuestionListState(enabledList, false, false)).toEqual({
+      availability: 'enabled',
+      effectiveQaEnabled: true,
+      canAsk: false,
+    });
+    expect(getQaQuestionListState({ permissions, effectiveQaEnabled: false }, true, true)).toEqual({
+      availability: 'disabled',
+      effectiveQaEnabled: false,
+      canAsk: false,
+    });
+  });
+
+  it('requires server permission and enabled Q&A before allowing a question', () => {
+    const permissions = { canAsk: true } as import('@/app/actions/qa').QaQuestionList['permissions'];
+    expect(getQaQuestionListState({ permissions, effectiveQaEnabled: true }, false).canAsk).toBe(true);
+    expect(getQaQuestionListState({ permissions, effectiveQaEnabled: false }, true).canAsk).toBe(false);
+    expect(getQaQuestionListState({ permissions: { ...permissions, canAsk: false }, effectiveQaEnabled: true }, true).canAsk).toBe(false);
+  });
+
+  it('uses official-answer permission and Q&A context for composer copy while preserving follow-up wording', () => {
+    expect(getQaReplyCopy({ permissions: { canFollowUp: false, canCreateOfficialAnswer: false }, contentMode: false })).toEqual({
+      label: 'Phản hồi giữa học viên',
+      placeholder: 'Chia sẻ cách hiểu hoặc kinh nghiệm của bạn với người đặt câu hỏi...',
+      submitLabel: 'Gửi phản hồi',
+    });
+    expect(getQaReplyCopy({ permissions: { canFollowUp: false, canCreateOfficialAnswer: true }, creatorPathId: 'path-1', contentMode: false })).toEqual({
+      label: 'Phản hồi chính thức · Chủ lộ trình',
+      placeholder: 'Viết phản hồi chính thức cho học viên...',
+      submitLabel: 'Gửi phản hồi chính thức',
+    });
+    expect(getQaReplyCopy({ permissions: { canFollowUp: false, canCreateOfficialAnswer: true }, contentMode: true }).label).toContain('Chủ nội dung');
+    expect(getQaReplyCopy({ permissions: { canFollowUp: true, canCreateOfficialAnswer: false }, contentMode: false })).toEqual({
+      label: 'Hỏi tiếp',
+      placeholder: 'Bạn còn điểm nào chưa rõ?',
+      submitLabel: 'Gửi câu hỏi tiếp',
+    });
+  });
+
+  it('distinguishes official owner answers, learner follow-ups, and peer contributions', () => {
+    expect(getQaAnswerBadgeLabel({ isOfficialAnswer: true }, { creatorPathId: 'path-1', contentMode: false })).toBe('Chủ lộ trình · Phản hồi chính thức');
+    expect(getQaAnswerBadgeLabel({ isOfficialAnswer: true }, { contentMode: true })).toBe('Chủ nội dung · Phản hồi chính thức');
+    expect(getQaAnswerBadgeLabel({ isOfficialAnswer: false, isQuestionAuthor: true }, { contentMode: false })).toBe('Hỏi tiếp');
+    expect(getQaAnswerBadgeLabel({ isOfficialAnswer: false, isQuestionAuthor: false }, { contentMode: false })).toBe('Chia sẻ từ học viên');
+  });
+
+  it('does not claim Q&A is disabled before the server confirms availability', () => {
     const markup = renderToStaticMarkup(
       React.createElement(QaPanel, { courseId: 'course-1', lessonId: 'lesson-1', supportEnabled: false }),
     );
 
-    expect(markup).toContain('Chức năng hỏi đáp hiện đang được tắt');
+    expect(markup).not.toContain('Chức năng hỏi đáp hiện đang được tắt');
+    expect(markup).toContain('Đang tải câu hỏi');
     expect(markup).not.toContain('Đặt câu hỏi');
   });
 
@@ -31,15 +86,18 @@ describe('QaPanel', () => {
     );
 
     expect(markup).toContain('Hỏi đáp bài học');
+    expect(markup).toContain('Trao đổi với Creator, học viên khác và xem câu hỏi thường gặp.');
     expect(markup).not.toContain('Đặt câu hỏi');
     expect(markup).not.toContain('Phiên bản khóa học này chưa bao gồm Q&amp;A cùng Creator.');
   });
 
-  it('keeps empty FAQ and disabled Q&A out of the focused Content reader', () => {
+  it('keeps Content Q&A availability unknown until the server confirms it is disabled', () => {
     const markup = renderToStaticMarkup(
       React.createElement(QaPanel, { courseId: 'content-1', lessonId: 'lesson-1', supportEnabled: false, contentMode: true }),
     );
 
-    expect(markup).toBe('');
+    expect(markup).toContain('Hỏi đáp và FAQ');
+    expect(markup).toContain('Đang tải câu hỏi');
+    expect(markup).not.toContain('Chức năng hỏi đáp hiện đang được tắt');
   });
 });

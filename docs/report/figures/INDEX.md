@@ -102,6 +102,15 @@ Sửa tại nguồn hiện có [nexedu-advisor-capture-boundary.drawio](../../re
 | 3.55 | [ARCH-003-ai-retrieval](ARCH-003-ai-retrieval/ARCH-003-ai-retrieval.drawio) | 222 | API + PDF verified |
 | 3.56 | [NAV-001-navigation](NAV-001-navigation/NAV-001-navigation.drawio) | 226 | API + PDF verified |
 
+## Tài sản local bổ sung — chưa chèn Google Docs
+
+Các tài sản dưới đây giữ nguyên đường dẫn và trạng thái local; các mã trùng trong registry lịch sử bên dưới chỉ tham chiếu tài sản lịch sử tương ứng.
+
+| Mã hình | Tên | Nguồn chính | SVG | PNG | Nội dung/style | Vị trí Google Docs | Đồng bộ |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SEQ-001 | Đăng nhập NexEdu bằng email và mật khẩu | [Markdown](SEQ-001-authentication/authentication-flows.md) | [SVG](SEQ-001-authentication/authentication-sequence.svg) | [PNG](SEQ-001-authentication/authentication-sequence.png) | Source reviewed; người dùng chấp nhận style mẫu 30/11/2026; chưa gán chương | Chưa chèn | LOCAL_ONLY |
+| UC-001 | Use case tổng quan NexEdu | [draw.io](UC-001-nexedu-overview/nexedu-usecase.drawio), [đối chiếu source](UC-001-nexedu-overview/README.md) | [SVG](UC-001-nexedu-overview/nexedu-usecase.svg) | [PNG](UC-001-nexedu-overview/nexedu-usecase.png) | 35 use case; 3 tác nhân Learner/Admin/Creator; trục Đăng nhập; 30 include, 3 extend; kiểm tra XML và ảnh local 04/12/2026 | Chưa chèn | LOCAL_ONLY |
+
 ## Registry lịch sử — không dùng cho đồng bộ hiện hành
 
 ## RPT-026 — đang chỉnh nguồn, 03/12/2026

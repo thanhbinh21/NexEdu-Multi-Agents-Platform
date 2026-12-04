@@ -2,7 +2,7 @@
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, ExternalLink, List, LockKeyhole, Network, RefreshCw } from 'lucide-react';
 import type { CreatorLearningPathPublicDto, CreatorLearningPathPublicEntryView } from '@lms/types';
@@ -26,11 +26,32 @@ import { withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { cn } from '@/lib/utils';
 import { useAppSelector } from '@/lib/redux/hooks';
 
-function TransferCountdown({ expiresAt }: { expiresAt: string }) {
+export function scheduleTransferExpiry(expiresAt: string, onExpire: () => void): () => void {
+  const deadline = Date.parse(expiresAt);
+  if (!Number.isFinite(deadline)) return () => {};
+  const timer = setTimeout(onExpire, Math.max(0, deadline - Date.now()));
+  return () => clearTimeout(timer);
+}
+
+export function shouldCloseCreatorPathCheckout(status: OrderStatus): boolean {
+  return status === 'EXPIRED';
+}
+
+export function shouldIgnoreCreatorPathOrderPoll(status: OrderStatus, locallyExpired: boolean): boolean {
+  return locallyExpired && status !== 'COMPLETED' && status !== 'EXPIRED';
+}
+
+function TransferCountdown({ expiresAt, orderId, onExpire }: {
+  expiresAt: string;
+  orderId: string;
+  onExpire: (orderId: string) => void;
+}) {
   const deadline = Date.parse(expiresAt);
   const [now, setNow] = useState(() => Date.now());
   const seconds = Math.max(0, Math.ceil((deadline - now) / 1_000));
   const expired = seconds === 0;
+
+  useEffect(() => scheduleTransferExpiry(expiresAt, () => onExpire(orderId)), [expiresAt, orderId, onExpire]);
 
   useEffect(() => {
     if (!Number.isFinite(deadline) || expired) return;
@@ -133,6 +154,16 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   const [checkoutRequiresLogin, setCheckoutRequiresLogin] = useState(false);
   const [registered, setRegistered] = useState(false);
   const [activeOrder, setActiveOrder] = useState<CreateOrderResult | null>(null);
+  const activeOrderIdRef = useRef<string | null>(null);
+  const locallyExpiredOrderIdRef = useRef<string | null>(null);
+  const completedOrderIdRef = useRef<string | null>(null);
+  const completingOrderIdRef = useRef<string | null>(null);
+  const paidOrderIdRef = useRef<string | null>(null);
+  const checkoutScopeRef = useRef(0);
+  useEffect(() => {
+    checkoutScopeRef.current += 1;
+    return () => { checkoutScopeRef.current += 1; };
+  }, [learnerId, path?.id]);
   const [orderStatus, setOrderStatus] = useState<OrderStatus | null>(null);
   const [orderStatusUnavailable, setOrderStatusUnavailable] = useState(false);
   const [checkoutAccessReady, setCheckoutAccessReady] = useState(false);
@@ -224,7 +255,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
     ? 'Ghi danh miễn phí'
     : listedPrice === null
       ? 'Kiểm tra giá lộ trình'
-      : 'Mua trọn lộ trình một lần';
+      : 'Mua lộ trình';
 
   useEffect(() => {
     const syncViewFromUrl = () => setSectionsView(new URLSearchParams(window.location.search).get('view') === 'sections');
@@ -257,6 +288,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
     setCheckoutRequiresLogin(false);
     setQuote(null);
     setRegistered(false);
+    activeOrderIdRef.current = null;
     setActiveOrder(null);
     setOrderStatus(null);
     setCheckoutAccessReady(false);
@@ -454,6 +486,11 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
         setCheckoutError(requiresLogin ? null : safeCreatorActionError(result.code, 'Không thể tạo đơn lộ trình. Hãy lấy báo giá mới.'));
         return;
       }
+      activeOrderIdRef.current = result.data.orderId;
+      locallyExpiredOrderIdRef.current = null;
+      completedOrderIdRef.current = null;
+      completingOrderIdRef.current = null;
+      paidOrderIdRef.current = null;
       setActiveOrder(result.data);
       setOrderStatus('PENDING');
       setOrderStatusUnavailable(false);
@@ -464,11 +501,54 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
     }
   }
 
+  const completePaidOrder = useCallback(async (orderId: string) => {
+    if (!path || !learnerId || completedOrderIdRef.current === orderId || completingOrderIdRef.current === orderId) return;
+    const scope = checkoutScopeRef.current;
+    completingOrderIdRef.current = orderId;
+    try {
+      const manifest = await getLearnerCreatorPathManifestAction(path.id, undefined, learnerId);
+      if (scope !== checkoutScopeRef.current || activeOrderIdRef.current !== orderId || !manifest.success || manifest.data?.sourceOrderId !== orderId) return;
+      completedOrderIdRef.current = orderId;
+      setAccessUpdate({ learnerId, status: 'ready', manifest: manifest.data });
+      if (activeOrderIdRef.current === orderId) {
+        activeOrderIdRef.current = null;
+        setCheckoutAccessReady(true);
+        setActiveOrder(null);
+        setQuote(null);
+      }
+      toast('success', 'Thanh toán thành công');
+    } finally {
+      if (completingOrderIdRef.current === orderId) completingOrderIdRef.current = null;
+    }
+  }, [learnerId, path]);
+
+  const handleTransferExpiry = useCallback((orderId: string) => {
+    if (activeOrderIdRef.current !== orderId || paidOrderIdRef.current === orderId || locallyExpiredOrderIdRef.current === orderId) return;
+    locallyExpiredOrderIdRef.current = orderId;
+    setOrderStatus('EXPIRED');
+    setCheckoutOpen(false);
+    const scope = checkoutScopeRef.current;
+    void (async () => {
+      try {
+        const result = await getOrderAction(orderId);
+        if (scope === checkoutScopeRef.current && activeOrderIdRef.current === orderId && result.success && result.data?.status === 'COMPLETED') {
+          paidOrderIdRef.current = orderId;
+          locallyExpiredOrderIdRef.current = null;
+          setOrderStatus('COMPLETED');
+          await completePaidOrder(orderId);
+        }
+      } catch {
+        // The checkout closes at its deadline even if the final status read is unavailable.
+      }
+    })();
+  }, [completePaidOrder, setCheckoutOpen]);
+
   useEffect(() => {
     if (!activeOrder?.orderId || !path || checkoutAccessReady) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
+      if (!active || locallyExpiredOrderIdRef.current === activeOrder.orderId) return;
       try {
         const order = await getOrderAction(activeOrder.orderId);
         if (!active) return;
@@ -476,27 +556,29 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
           setOrderStatusUnavailable(true);
           return;
         }
+        if (shouldCloseCreatorPathCheckout(order.data.status)) {
+          locallyExpiredOrderIdRef.current = activeOrder.orderId;
+          setOrderStatus(order.data.status);
+          setCheckoutOpen(false);
+          return;
+        }
+        if (shouldIgnoreCreatorPathOrderPoll(order.data.status, locallyExpiredOrderIdRef.current === activeOrder.orderId)) return;
         setOrderStatusUnavailable(false);
         setOrderStatus(order.data.status);
         if (order.data.status === 'COMPLETED' && learnerId) {
-          const manifest = await getLearnerCreatorPathManifestAction(path.id, undefined, learnerId);
-          if (active && manifest.success && manifest.data?.sourceOrderId === activeOrder.orderId) {
-            setAccessUpdate({ learnerId, status: 'ready', manifest: manifest.data });
-            setCheckoutAccessReady(true);
-            setActiveOrder(null);
-            setQuote(null);
-            toast('success', 'Thanh toán thành công');
-          }
+          paidOrderIdRef.current = activeOrder.orderId;
+          locallyExpiredOrderIdRef.current = null;
+          await completePaidOrder(activeOrder.orderId);
         }
       } catch {
         if (active) setOrderStatusUnavailable(true);
       } finally {
-        if (active) timer = setTimeout(() => { void refresh(); }, 4_000);
+        if (active && locallyExpiredOrderIdRef.current !== activeOrder.orderId) timer = setTimeout(() => { void refresh(); }, 4_000);
       }
     };
     void refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [activeOrder?.orderId, path, learnerId, checkoutAccessReady]);
+  }, [activeOrder?.orderId, path, learnerId, checkoutAccessReady, completePaidOrder, orderStatus]);
 
   useEffect(() => {
     if (!path || path.schemaVersion !== 2 || !clientLearnerId
@@ -559,7 +641,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 </div>
               ) : <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
-                  <h2 id="path-purchase-title" className="text-lg font-semibold">{hasFullPathAccess ? 'Bạn đã có quyền học lộ trình' : learningHref ? 'Bạn đã có Content được mở khóa' : 'Mua trọn lộ trình một lần'}</h2>
+                  <h2 id="path-purchase-title" className="text-lg font-semibold">{hasFullPathAccess ? 'Bạn đã có quyền học lộ trình' : learningHref ? 'Bạn đã có Content được mở khóa' : 'Mua lộ trình'}</h2>
                   <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{hasFullPathAccess ? 'Tiếp tục từ Content đầu tiên đã được mở khóa trong lộ trình.' : learningHref ? 'Bạn có thể tiếp tục học Content đã sở hữu hoặc xem báo giá cho phần còn lại.' : 'Thanh toán một lần để mở khóa Content trong phiên bản lộ trình này. Content đã sở hữu sẽ được trừ khỏi báo giá cuối cùng.'}</p>
                 </div>
                 <div className="shrink-0 sm:text-right">
@@ -769,7 +851,12 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
               </div>
             ) : null}
             {orderStatus === 'PENDING' && activeOrder.paymentInfo?.expiresAt && (
-              <TransferCountdown key={activeOrder.orderId} expiresAt={activeOrder.paymentInfo.expiresAt} />
+              <TransferCountdown
+                key={activeOrder.orderId}
+                expiresAt={activeOrder.paymentInfo.expiresAt}
+                orderId={activeOrder.orderId}
+                onExpire={handleTransferExpiry}
+              />
             )}
             <p role="status" aria-live="polite" className="rounded-lg border bg-muted/30 p-3 text-sm">
               {orderStatus === 'COMPLETED' ? 'Thanh toán thành công' : orderStatus === 'EXPIRED'

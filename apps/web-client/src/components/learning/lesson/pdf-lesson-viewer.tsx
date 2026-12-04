@@ -8,11 +8,12 @@ interface PdfLessonViewerProps {
   mediaAssetId: string;
   courseVersionId: string;
   title: string;
+  compact?: boolean;
 }
 
 type PdfDocument = import('pdfjs-dist').PDFDocumentProxy;
 
-export function PdfLessonViewer({ mediaAssetId, courseVersionId, title }: PdfLessonViewerProps) {
+export function PdfLessonViewer({ mediaAssetId, courseVersionId, title, compact = false }: PdfLessonViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pageRegionRef = useRef<HTMLDivElement | null>(null);
   const [documentState, setDocumentState] = useState<{ loadKey: string; document: PdfDocument } | null>(null);
@@ -157,7 +158,7 @@ export function PdfLessonViewer({ mediaAssetId, courseVersionId, title }: PdfLes
           </Button>
         </div>
       </div>
-      <div ref={pageRegionRef} className="relative flex min-h-[55vh] justify-center overflow-auto bg-slate-100 p-3 sm:p-6" aria-busy={loading || pageLoading}>
+      <div ref={pageRegionRef} className={`relative flex items-start justify-center overflow-auto bg-slate-100 p-3 sm:p-6 ${compact ? 'h-[min(60vh,36rem)] min-h-64' : 'min-h-[55vh]'}`} aria-busy={loading || pageLoading}>
         {loading && <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-white/80"><Loader2 className="size-7 animate-spin text-primary" /><span className="sr-only">Đang tải trang PDF</span></div>}
         {pageLoading && !loading && <span className="absolute right-4 top-4 z-10 rounded-full bg-white/90 p-2 shadow-sm" role="status"><Loader2 className="size-4 animate-spin text-primary" /><span className="sr-only">Đang hiển thị trang</span></span>}
         {error ? <div className="my-auto max-w-md text-center" role="alert"><p className="font-semibold text-slate-800">{error}</p><Button type="button" variant="outline" className="mt-3" onClick={() => setRetryRevision((revision) => revision + 1)}>Thử tải lại PDF</Button></div> : null}

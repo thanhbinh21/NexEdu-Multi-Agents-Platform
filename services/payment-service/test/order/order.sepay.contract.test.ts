@@ -657,6 +657,36 @@ describe('OrderController SePay checkout contract', () => {
     expect(prismaMock.order.findMany).toHaveBeenCalledOnce();
   });
 
+  it('settles overdue orders before returning learner order history', async () => {
+    const expiresAt = new Date(Date.now() - 60_000);
+    const pending = {
+      id: 'order-expired-1', userId: 'gateway-user-1', courseId: 'course-1', courseVersionId: 'version-1',
+      courseTitle: 'Course', amount: { toNumber: () => 250_000 }, currency: 'VND', status: 'PENDING',
+      paymentMethod: 'SEPAY', paymentCode: 'NEXEDU-ORDER-1', paymentQrUrl: 'https://pay.test/qr',
+      expiresAt, createdAt: new Date('2026-12-01T12:00:00.000Z'), updatedAt: new Date(), paidAt: null,
+    };
+    const expired = { ...pending, status: 'EXPIRED' };
+    const currentOrder = { findUnique: vi.fn().mockResolvedValue({ status: 'PENDING', expiresAt }), update: vi.fn() };
+    const tx = { order: currentOrder };
+    const prisma = {
+      $transaction: vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx)),
+      order: { findMany: vi.fn().mockResolvedValueOnce([pending]).mockResolvedValueOnce([expired]) },
+    };
+    const controller = new OrderController(prisma as never);
+    const res = response();
+
+    await controller.getMyOrders({ headers: { 'x-trace-id': 'trace-expired-history' } } as never, res as never);
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({ id: 'order-expired-1', status: 'EXPIRED' })],
+    }));
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(orderEventsMock.appendOrderEvents).toHaveBeenCalledWith(tx, 'order-expired-1', [expect.objectContaining({
+      eventType: 'ORDER_EXPIRED',
+      payload: expect.objectContaining({ reason: 'payment_url_expired' }),
+    })]);
+  });
+
   it('hides saved pending transfer instructions from direct learner order reads while checkout is disabled', async () => {
     const controller = new OrderController(prismaMock as never);
     const res = response();
@@ -672,6 +702,46 @@ describe('OrderController SePay checkout contract', () => {
         checkoutEnabled: false,
       }),
     }));
+  });
+
+  it('expires an overdue order before returning a direct learner read', async () => {
+    const expiresAt = new Date(Date.now() - 60_000);
+    const pending = {
+      id: 'order-expired-2', userId: 'gateway-user-1', courseId: 'course-1', courseVersionId: 'version-1',
+      courseTitle: 'Course', amount: { toNumber: () => 250_000 }, currency: 'VND', status: 'PENDING',
+      paymentMethod: 'SEPAY', paymentCode: 'NEXEDU-ORDER-2', paymentQrUrl: 'https://pay.test/qr',
+      expiresAt, createdAt: new Date('2026-12-01T12:00:00.000Z'), updatedAt: new Date(), paidAt: null,
+    };
+    const expired = { ...pending, status: 'EXPIRED' };
+    const tx = { order: {
+      findUnique: vi.fn().mockResolvedValue({ status: 'PENDING', expiresAt }),
+      update: vi.fn(),
+    } };
+    const prisma = {
+      $transaction: vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx)),
+      order: { findUnique: vi.fn().mockResolvedValueOnce(pending).mockResolvedValueOnce(expired) },
+    };
+    const controller = new OrderController(prisma as never);
+    const res = response();
+
+    await controller.getOrder({ headers: { 'x-trace-id': 'trace-expired-read' } } as never, res as never, 'order-expired-2');
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ id: 'order-expired-2', status: 'EXPIRED' }),
+    }));
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+  });
+
+  it('does not trigger expiry work for a direct order read owned by another learner', async () => {
+    const overdueForeignOrder = { id: 'order-foreign', userId: 'another-user', status: 'PENDING', expiresAt: new Date(Date.now() - 60_000) };
+    prismaMock.order.findUnique.mockResolvedValueOnce(overdueForeignOrder as never);
+    const controller = new OrderController(prismaMock as never);
+    const res = response();
+
+    await controller.getOrder({ headers: { 'x-trace-id': 'trace-foreign-expired-read' } } as never, res as never, 'order-foreign');
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
   it('preserves saved payment instructions in admin order history while learner checkout is disabled', async () => {
@@ -851,7 +921,7 @@ describe('OrderController SePay checkout contract', () => {
   });
 
   it('includes persisted nullable expiry in the learner order DTO', async () => {
-    const expiresAt = new Date('2026-09-26T12:15:00.000Z');
+    const expiresAt = new Date(Date.now() + 15 * 60_000);
     const orderPrisma = {
       order: {
         findMany: vi.fn().mockResolvedValue([{

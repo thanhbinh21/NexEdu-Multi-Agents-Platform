@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { getAdminCourseFaqReportsAction, resolveAdminCourseFaqReportAction, type CourseFaqReportDto } from '@/app/actions/course-faq';
 import { Button } from '@/components/ui/button';
+import { scheduleTask } from '@/lib/schedule-task';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
@@ -29,7 +30,7 @@ export function CourseFaqReportQueue() {
     setLoading(false);
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => scheduleTask(() => void load()), [load]);
 
   const resolve = async (report: CourseFaqReportDto, action: 'HIDE' | 'DISMISS') => {
     const reason = reasons[report.id]?.trim();
@@ -65,7 +66,7 @@ export function CourseFaqReportQueue() {
             <Card key={report.id} className="glass-panel rounded-2xl border-white/70">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base"><ShieldAlert className="size-4 text-amber-600" />{report.faq.question}</CardTitle>
-                <CardDescription>Course {report.faq.courseId} · CourseVersion {report.faq.courseVersionId} · Báo cáo {new Date(report.createdAt).toLocaleString('vi-VN')}</CardDescription>
+                <CardDescription>{report.faq.creatorPathId ? `Lộ trình ${report.faq.creatorPathId} · v${report.faq.creatorPathRevision}` : 'FAQ trước đây'} · Báo cáo {new Date(report.createdAt).toLocaleString('vi-VN')}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="rounded-xl bg-slate-50 p-4"><p className="whitespace-pre-wrap text-sm text-slate-700">{report.faq.answer}</p></div>

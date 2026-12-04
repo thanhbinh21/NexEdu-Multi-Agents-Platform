@@ -31,6 +31,10 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   const creatorPathRevision = rawCreatorPathRevision !== null && /^\d{1,10}$/.test(rawCreatorPathRevision)
     ? Number(rawCreatorPathRevision)
     : undefined;
+  const requestedQaQuestionId = searchParams.get('questionId');
+  const isCreatorQaPreviewRequested = searchParams.get('creatorQaPreview') === '1';
+  const isCreatorQaPreview = isCreatorQaPreviewRequested
+    && Boolean(requestedQaQuestionId && /^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$/.test(requestedQaQuestionId));
   const params = useParams();
   const courseId = params.courseId as string;
   const currentLesson = pathname?.match(/^\/learn\/([0-9a-f-]{36})\/lesson\/([a-z0-9_-]{1,160})$/i);
@@ -42,6 +46,10 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   for (const key of ['resourceVersionId', 'creatorVersionId', 'creatorResourceKey', 'creatorPathId', 'creatorPathRevision']) {
     const value = searchParams.get(key);
     if (value) learnQuery.set(key, value);
+  }
+  if (isCreatorQaPreview && requestedQaQuestionId) {
+    learnQuery.set('questionId', requestedQaQuestionId);
+    learnQuery.set('creatorQaPreview', '1');
   }
   const continuationPath = learnQuery.size
     ? normalizeReturnIntent(`${learnPath}?${learnQuery.toString()}`) ?? learnPath
@@ -139,22 +147,55 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   useEffect(() => {
     if (authLoading) return;
     if (!isAuthenticated) {
+      if (isCreatorQaPreviewRequested && !isCreatorQaPreview) return;
       router.push(withReturnIntent('/login', learnHref));
       return;
     }
-    if (isCreatorContentEntry) return;
+    if (isCreatorContentEntry || isCreatorQaPreviewRequested) return;
     const timer = window.setTimeout(() => void fetchData(), 0);
     return () => window.clearTimeout(timer);
-  }, [authLoading, courseId, fetchData, isAuthenticated, isCreatorContentEntry, learnHref, router]);
+  }, [authLoading, courseId, fetchData, isAuthenticated, isCreatorContentEntry, isCreatorQaPreviewRequested, learnHref, router]);
 
   useEffect(() => {
-    if (useContentReader) return;
+    if (useContentReader || isCreatorQaPreviewRequested) return;
     const handleProgressUpdated = () => void fetchData();
     window.addEventListener('lms:learn-progress-updated', handleProgressUpdated);
     return () => window.removeEventListener('lms:learn-progress-updated', handleProgressUpdated);
-  }, [fetchData, useContentReader]);
+  }, [fetchData, isCreatorQaPreviewRequested, useContentReader]);
 
   const continuation = origin ? <Link className="block px-4 py-3 text-sm font-semibold underline" href={origin}>Quay lại nhu cầu học</Link> : null;
+
+  if (isCreatorQaPreviewRequested) {
+    if (!isHydrated || authLoading) {
+      return (
+        <div className="glass-page flex min-h-screen items-center justify-center" role="status" aria-live="polite">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="size-8 animate-spin text-primary" />
+            <p className="text-sm font-medium text-muted-foreground">Đang mở bài học và hỏi đáp...</p>
+          </div>
+        </div>
+      );
+    }
+
+    if (!isCreatorQaPreview) {
+      return <div className="glass-page flex min-h-screen items-center justify-center px-4 text-center" role="alert">
+        <p className="text-sm font-semibold text-foreground">Không thể xác nhận câu hỏi cần mở.</p>
+      </div>;
+    }
+
+    if (!isAuthenticated) {
+      return (
+        <div className="glass-page flex min-h-screen items-center justify-center" role="status" aria-live="polite">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="size-8 animate-spin text-primary" />
+            <p className="text-sm font-medium text-muted-foreground">Đang mở bài học và hỏi đáp...</p>
+          </div>
+        </div>
+      );
+    }
+
+    return <>{children}</>;
+  }
 
   if (useContentReader) {
     if (!isHydrated || authLoading || !isAuthenticated) {

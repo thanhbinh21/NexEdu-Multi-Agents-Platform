@@ -1,5 +1,6 @@
 import { Controller, Get, HttpCode, HttpException, HttpStatus, Post, Req, UseGuards } from '@nestjs/common';
 import { InternalGuard, InternalScopes, readTraceId, type InternalScope } from '@lms/nestjs-common';
+import { logger } from '@lms/logger';
 import { AiTranscriptionError, AiTranscriptionService } from './ai-transcription.service.js';
 
 type RequestLike = { headers: Record<string, string | string[] | undefined>; body: unknown };
@@ -39,6 +40,13 @@ export class AiTranscriptionController {
     } catch (error) {
       const status = error instanceof AiTranscriptionError ? error.statusCode : 503;
       const reason = error instanceof AiTranscriptionError ? error.code : 'UNAVAILABLE';
+      const diagnosticCode = error instanceof AiTranscriptionError ? error.code
+        : error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && /^P\d{4}$/.test(error.code)
+          ? error.code : 'AI_TRANSCRIPTION_INTERNAL_ERROR';
+      const errorKind = error instanceof Error && ['TypeError', 'ReferenceError', 'PrismaClientInitializationError', 'PrismaClientKnownRequestError', 'PrismaClientUnknownRequestError', 'PrismaClientRustPanicError', 'TranscriptionProviderError'].includes(error.name)
+        ? error.name : 'Error';
+      const location = error instanceof Error ? /(?:ai-transcription\.service|transcription-provider)\.js:(\d+):(\d+)/.exec(error.stack ?? '') : null;
+      logger.warn({ traceId, errorCode: diagnosticCode, errorKind, ...(location ? { sourceLine: Number(location[1]) } : {}), status }, 'Transcription request did not complete');
       throw new HttpException({
         success: false, code: status,
         message: status === 400 ? 'Yêu cầu phiên âm chưa đúng định dạng.'

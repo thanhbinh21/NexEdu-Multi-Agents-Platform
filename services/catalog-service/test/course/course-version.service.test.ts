@@ -299,8 +299,24 @@ describe('Course publish preflight', () => {
     };
 
     const snapshot = buildPublishedSnapshot(content as any, contentOnly);
+    const unchangedSnapshot = buildPublishedSnapshot({
+      ...content,
+      authoringDraft: { creatorContentFormat: format, creatorContentDocument: structuredClone(contentDocument) },
+    } as any, contentOnly);
+    const updatedAttachmentSnapshot = buildPublishedSnapshot({
+      ...content,
+      authoringDraft: {
+        creatorContentFormat: format,
+        creatorContentDocument: {
+          ...contentDocument,
+          attachments: [{ ...attachment, mediaAssetId: '55555555-5555-4555-8555-555555555555' }],
+        },
+      },
+    } as any, contentOnly);
 
     expect(snapshot.creatorContentDocument?.attachments).toEqual([attachment]);
+    expect(unchangedSnapshot.sourceFingerprint).toBe(snapshot.sourceFingerprint);
+    expect(updatedAttachmentSnapshot.sourceFingerprint).not.toBe(snapshot.sourceFingerprint);
     expect(snapshot.sections[0].lessons).toHaveLength(1);
   });
 

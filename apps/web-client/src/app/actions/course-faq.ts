@@ -26,8 +26,41 @@ export type CourseFaqReportDto = {
   reason: string;
   status: string;
   createdAt: string;
-  faq: Pick<CourseFaqDto, 'id' | 'courseId' | 'courseVersionId' | 'lessonId' | 'question' | 'answer' | 'revision' | 'displayOrder' | 'isPublished' | 'isHidden'>;
+  faq: Pick<CourseFaqDto, 'id' | 'lessonId' | 'question' | 'answer' | 'revision' | 'displayOrder' | 'isPublished' | 'isHidden'> & {
+    courseId: string | null;
+    courseVersionId: string | null;
+    creatorPathId?: string | null;
+    creatorPathRevision?: number | null;
+  };
 };
+
+export type CreatorPathFaqDto = Omit<CourseFaqDto, 'courseId' | 'courseVersionId' | 'lessonId'> & {
+  creatorPathId: string;
+  creatorPathRevision: number;
+};
+
+export async function listCreatorPathFaqsAction(pathId: string, creatorPathRevision?: number) {
+  const query = creatorPathRevision ? `?creatorPathRevision=${creatorPathRevision}` : '';
+  return callApi<CreatorPathFaqDto[]>(`/learning/api/creator-paths/${encodeURIComponent(pathId)}/faqs${query}`, { method: 'GET' }, true);
+}
+
+export async function createCreatorPathFaqAction(pathId: string, input: {
+  commandId: string; creatorPathRevision: number; question: string; answer: string;
+  sourceQuestionId?: string | null; sourceAnswerId?: string | null;
+}) {
+  return callApi<CreatorPathFaqDto>(`/learning/api/creator-paths/${encodeURIComponent(pathId)}/faqs`, { method: 'POST', body: JSON.stringify(input) }, true);
+}
+
+export async function updateCreatorPathFaqAction(pathId: string, faqId: string, input: {
+  expectedRevision: number; question: string; answer: string; displayOrder: number; isPublished: boolean;
+  sourceQuestionId?: string | null; sourceAnswerId?: string | null;
+}) {
+  return callApi<CreatorPathFaqDto>(`/learning/api/creator-paths/${encodeURIComponent(pathId)}/faqs/${encodeURIComponent(faqId)}`, { method: 'PUT', body: JSON.stringify(input) }, true);
+}
+
+export async function reportCreatorPathFaqAction(pathId: string, faqId: string, input: { reason: string; idempotencyKey: string }) {
+  return callApi<{ id: string; status: string }>(`/learning/api/creator-paths/${encodeURIComponent(pathId)}/faqs/${encodeURIComponent(faqId)}/reports`, { method: 'POST', body: JSON.stringify(input) }, true);
+}
 
 export async function listCourseFaqsAction(courseId: string, courseVersionId?: string, lessonId?: string) {
   const params = new URLSearchParams();

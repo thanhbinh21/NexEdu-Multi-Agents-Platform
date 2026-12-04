@@ -123,6 +123,21 @@ describe('Creator Path Q&A context', () => {
     });
   });
 
+  it('does not grant path management to a different Creator', async () => {
+    const { service } = createService({ qaEnabled: true });
+
+    const result = await service.getQaContext({
+      pathId: PATH_ID,
+      revision: 7,
+      courseId: CONTENT_ID,
+      courseVersionId: VERSION_ID,
+      actorId: 'creator-2',
+      actorRole: 'CREATOR',
+    });
+
+    expect(result).toMatchObject({ membershipValid: true, qaEnabled: true, actorCanManage: false });
+  });
+
   it('preserves the legacy Content policy when the Path override is unconfigured', async () => {
     const { service } = createService({ qaEnabled: null, qaConfigurationRevision: 0 });
 
