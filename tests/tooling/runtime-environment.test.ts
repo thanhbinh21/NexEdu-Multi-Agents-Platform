@@ -3,6 +3,13 @@ import { spawnSync } from 'node:child_process';
 import { ownerCommandEnvironment, webRuntimeEnvironment, serviceOrchestrationEnvironment } from '../../scripts/lib/runtime-environment.mjs';
 
 describe('runtime environment ownership', () => {
+  it('restricts referenced canonical inference keys to executing AI processes', () => {
+    const env = { NEXEDU_AI_PRIMARY_API_KEY_ENV:'NEXEDU_AI_SECRET_GATEWAY', NEXEDU_AI_SECRET_GATEWAY:'fixture' };
+    expect(ownerCommandEnvironment('learning',env)).toEqual({});
+    expect(ownerCommandEnvironment('ai',{...env,AI_PROCESS_ROLE:'dispatcher'})).not.toHaveProperty('NEXEDU_AI_SECRET_GATEWAY');
+    expect(ownerCommandEnvironment('ai',{...env,AI_PROCESS_ROLE:'worker'})).toHaveProperty('NEXEDU_AI_SECRET_GATEWAY','fixture');
+    expect(webRuntimeEnvironment(env)).toEqual({});
+  });
   it('keeps Resend redirect configuration inside Platform Service', () => {
     const env = { RESEND_FROM: 'NexEdu <onboarding@resend.dev>', EMAIL_DEV_REDIRECT: 'dev-mailbox@gmail.com' };
     expect(ownerCommandEnvironment('platform', env)).toEqual(env);

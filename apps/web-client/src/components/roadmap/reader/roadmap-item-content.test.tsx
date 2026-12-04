@@ -52,4 +52,39 @@ describe('roadmap item provenance', () => {
     expect(html).not.toMatch(/<details[^>]*\bopen/);
     expect(html).not.toContain('đã bao quát đầy đủ');
   });
+
+  it('keeps example context visible while collapsing its solution', () => {
+    const view = {
+      item: {
+        content: {
+          scope: 'HTTP', outcomes: [], inScope: [], outOfScope: [], sourceIds: [], coreIdeas: [],
+          examples: [{ title: 'Status code example', explanation: 'Context: distinguish a successful response.', code: 'return response.ok;', expectedResult: 'true' }],
+        }, provenance: { derivation: 'NEXEDU_AUTHORED' },
+      }, resources: [], sources: [], resourceMappings: [],
+    } as unknown as RoadmapItemView;
+    const html = renderToStaticMarkup(<RoadmapItemContent view={view} />);
+    const contextIndex = html.indexOf('Context: distinguish a successful response.');
+    const solutionIndex = html.indexOf('Mở lời giải');
+
+    expect(contextIndex).toBeGreaterThan(-1);
+    expect(solutionIndex).toBeGreaterThan(contextIndex);
+    expect(html.slice(solutionIndex)).toContain('return response.ok;');
+    expect(html).not.toMatch(/<details[^>]*\bopen/);
+  });
+
+  it('exposes individual, all, and random question-bank modes in the Item Reader', () => {
+    const view = {
+      item: {
+        content: {
+          scope: 'HTTP', outcomes: [], inScope: [], outOfScope: [], sourceIds: [], coreIdeas: [],
+          reviewQuestions: [{ id: 'q1', prompt: 'Why status codes?', answer: 'Describe the response.', explanation: 'Clients use them.', coreIdeaIds: [] }],
+        }, provenance: { derivation: 'NEXEDU_AUTHORED' },
+      }, resources: [], sources: [], resourceMappings: [],
+    } as unknown as RoadmapItemView;
+    const html = renderToStaticMarkup(<RoadmapItemContent view={view} />);
+
+    expect(html).toContain('Từng câu');
+    expect(html).toContain('Tất cả');
+    expect(html).toContain('Ngẫu nhiên');
+  });
 });

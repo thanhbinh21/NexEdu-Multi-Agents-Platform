@@ -117,7 +117,7 @@ const ORIGIN_GROUPS: ReadonlyArray<{
     description: 'Lộ trình được đề xuất và tạo qua phiên làm việc với Trợ lý học tập AI.',
     emptyLabel: 'Chưa có lộ trình nào được tạo qua Trợ lý AI.',
     ctaLabel: 'Mở Trợ lý AI',
-    ctaHref: '/my-roadmaps/operator',
+    ctaHref: '/ai',
     icon: Agent1Avatar,
   },
   {
@@ -141,7 +141,7 @@ function LearningOperatorEntry({ actorId }: { actorId: string | null }) {
   }, [actorId]);
   return enabled ? (
     <Button asChild variant="outline" className="rounded-xl border-border/75 bg-card/85 font-medium hover:border-primary/35 hover:bg-primary/5">
-      <Link prefetch={false} href="/my-roadmaps/operator">
+      <Link prefetch={false} href="/ai">
         <Agent1Avatar className="size-4.5" />
         <span>Tạo bằng Trợ lý AI</span>
       </Link>
@@ -723,7 +723,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
               status === 'ACTIVE' ? (
                 <div className="flex flex-wrap justify-center gap-3">
                   <Button asChild className="rounded-xl font-bold shadow-xs">
-                    <Link prefetch={false} href="/my-roadmaps/operator">
+                    <Link prefetch={false} href="/ai">
                       <span className="flex size-5 items-center justify-center rounded-full bg-white/95 p-0.5">
                         <Agent1Avatar className="size-4" />
                       </span>

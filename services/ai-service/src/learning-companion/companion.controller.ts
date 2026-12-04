@@ -4,8 +4,10 @@ import {
   Delete,
   Get,
   Header,
+  HttpCode,
   HttpException,
   HttpStatus,
+  Optional,
   Param,
   Post,
   Query,
@@ -23,11 +25,22 @@ import {
 } from '@lms/nestjs-common';
 import type { InternalScope } from '@lms/nestjs-common';
 import {
+  aiLearnerPreferenceConfirmV1Schema,
+  aiLearnerPreferenceForgetV1Schema,
+  aiStudySessionCancelV1Schema,
+  aiStudySessionHintV1Schema,
+  aiStudySessionResponseV1Schema,
+  aiStudySessionRevealV1Schema,
+  aiStudySessionStartV1Schema,
+  aiUnifiedCancelV1Schema,
+  aiUnifiedDeleteV1Schema,
+  aiUnifiedListQueryV1Schema,
   cancelCompanionTurnRequestSchema,
   companionContextRefsSchema,
   createCompanionConversationRequestSchema,
   createCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
+  prepareCompanionItemEditActionRequestSchema,
   updateCompanionConversationConsentRequestSchema,
   recoverCompanionRoadmapActionRequestSchema,
   revealCompanionPracticeRequestSchema,
@@ -43,6 +56,9 @@ import {
 import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { CompanionService } from './companion.service.js';
 import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
+import { UnifiedWorkspaceService } from './unified-workspace.service.js';
+import { StudySessionService } from './study-session.service.js';
+import { ChildTaskService } from '../agent-core/child-task.service.js';
 
 type CompanionRequest = {
   headers: Record<string, string | string[] | undefined>;
@@ -61,6 +77,18 @@ function actorFrom(req: CompanionRequest): TaskActor {
 }
 
 function mapError(error: unknown, traceId: string): never {
+  if (error instanceof z.ZodError) {
+    throw new HttpException(
+      {
+        success: false,
+        code: HttpStatus.BAD_REQUEST,
+        message: safeAgentErrorMessage('INVALID_INPUT'),
+        data: { reason: 'INVALID_INPUT' },
+        trace_id: traceId,
+      },
+      HttpStatus.BAD_REQUEST,
+    );
+  }
   if (error instanceof AgentRuntimeError) {
     const status = error.statusCode ?? safeAgentStatusCode(error.code);
     const reason = safeAgentErrorReason(error.code);
@@ -94,11 +122,45 @@ function mapError(error: unknown, traceId: string): never {
   );
 }
 
+const uuidSchema = z.string().uuid();
+const listQuerySchema = z.object({
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.union([z.number(), z.string().regex(/^\d+$/u).transform(Number)]).optional(),
+  conversationId: uuidSchema.optional(),
+  kind: z.string().optional(),
+  status: z.string().optional(),
+}).strict();
+
+function parseUnifiedListQuery(raw: Record<string, unknown> | undefined) {
+  const parsed = listQuerySchema.parse(raw ?? {});
+  return aiUnifiedListQueryV1Schema.parse({ schemaVersion: 1, ...parsed });
+}
+
 @Controller('internal/learning-companion')
 @UseGuards(ServiceTokenGuard, InternalGuard, AiUseGuard)
 @InternalScopes('ai:companion:use')
 export class CompanionController {
-  constructor(private readonly companion: CompanionService) {}
+  constructor(
+    private readonly companion: CompanionService,
+    @Optional() private readonly workspace?: UnifiedWorkspaceService,
+    @Optional() private readonly study?: StudySessionService,
+    @Optional() private readonly children?: ChildTaskService,
+  ) {}
+
+  private requireWorkspace(): UnifiedWorkspaceService {
+    if (!this.workspace) throw operatorError('UNAVAILABLE', 503);
+    return this.workspace;
+  }
+
+  private requireStudy(): StudySessionService {
+    if (!this.study) throw operatorError('UNAVAILABLE', 503);
+    return this.study;
+  }
+
+  private requireChildren(): ChildTaskService {
+    if (!this.children) throw operatorError('UNAVAILABLE', 503);
+    return this.children;
+  }
 
   @Post('contexts/resolve')
   @Header('Cache-Control', 'private, no-store')
@@ -123,13 +185,17 @@ export class CompanionController {
   @ServicePurpose('ai:companion:use')
   async capabilities(@Req() req: CompanionRequest) {
     const actor = actorFrom(req);
-    return {
-      success: true,
-      code: HttpStatus.OK,
-      message: 'Companion capabilities loaded',
-      data: await this.companion.capabilities(actor),
-      trace_id: actor.traceId,
-    };
+    try {
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Companion capabilities loaded',
+        data: await this.companion.capabilities(actor),
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
   }
 
   @Get('conversations')
@@ -364,7 +430,7 @@ export class CompanionController {
   ) {
     const actor = actorFrom(req);
     try {
-      const input = createCompanionRoadmapActionRequestSchema.parse(body);
+      const input = z.union([createCompanionRoadmapActionRequestSchema, prepareCompanionItemEditActionRequestSchema]).parse(body);
       const data = await this.companion.prepareRoadmapAction(actor, conversationId, input);
       return {
         success: true,
@@ -484,6 +550,277 @@ export class CompanionController {
       };
     } catch (error) {
       return mapError(error, trace);
+    }
+  }
+
+  @Get('history')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async getUnifiedHistory(@Req() req: CompanionRequest, @Query() query: Record<string, unknown>) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireWorkspace().history(actor, parseUnifiedListQuery(query));
+      return { success: true, code: HttpStatus.OK, message: 'Unified AI history loaded', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Get('tasks')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async getUnifiedTasks(@Req() req: CompanionRequest, @Query() query: Record<string, unknown>) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireWorkspace().tasks(actor, parseUnifiedListQuery(query));
+      return { success: true, code: HttpStatus.OK, message: 'Unified AI tasks loaded', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async startStudySession(
+    @Param('conversationId') conversationId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireStudy().start(actor, uuidSchema.parse(conversationId), aiStudySessionStartV1Schema.parse(body));
+      this.companion.notifyJobEnqueued?.();
+      return { success: true, code: HttpStatus.ACCEPTED, message: 'Study session started', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/sessions/:sessionId')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async getStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: CompanionRequest,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireStudy().get(actor, uuidSchema.parse(conversationId), uuidSchema.parse(sessionId));
+      return { success: true, code: HttpStatus.OK, message: 'Study session loaded', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/responses')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async respondStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireStudy().respond(actor, uuidSchema.parse(conversationId), uuidSchema.parse(sessionId), aiStudySessionResponseV1Schema.parse(body));
+      this.companion.notifyJobEnqueued?.();
+      return { success: true, code: HttpStatus.ACCEPTED, message: 'Study response accepted', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/hints')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async hintStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireStudy().hint(actor, uuidSchema.parse(conversationId), uuidSchema.parse(sessionId), aiStudySessionHintV1Schema.parse(body));
+      this.companion.notifyJobEnqueued?.();
+      return { success: true, code: HttpStatus.ACCEPTED, message: 'Study hint accepted', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/reveal')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async revealStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireStudy().reveal(actor, uuidSchema.parse(conversationId), uuidSchema.parse(sessionId), aiStudySessionRevealV1Schema.parse(body));
+      this.companion.notifyJobEnqueued?.();
+      return { success: true, code: HttpStatus.ACCEPTED, message: 'Study reveal accepted', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/cancel')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async cancelStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireStudy().cancel(actor, uuidSchema.parse(conversationId), uuidSchema.parse(sessionId), aiStudySessionCancelV1Schema.parse(body));
+      return { success: true, code: HttpStatus.OK, message: 'Study session cancelled', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/tasks/:taskId')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async getUnifiedTask(
+    @Param('conversationId') conversationId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: CompanionRequest,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireChildren().get(actor, uuidSchema.parse(conversationId), uuidSchema.parse(taskId));
+      return { success: true, code: HttpStatus.OK, message: 'Unified AI task loaded', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/tasks/:taskId/cancel')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async cancelUnifiedTask(
+    @Param('conversationId') conversationId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireChildren().cancel(actor, uuidSchema.parse(conversationId), uuidSchema.parse(taskId), aiUnifiedCancelV1Schema.parse(body));
+      return { success: true, code: HttpStatus.OK, message: 'Unified AI task cancelled', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/artifacts/:artifactId')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async getUnifiedArtifact(
+    @Param('conversationId') conversationId: string,
+    @Param('artifactId') artifactId: string,
+    @Req() req: CompanionRequest,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireWorkspace().artifact(actor, uuidSchema.parse(conversationId), uuidSchema.parse(artifactId));
+      return { success: true, code: HttpStatus.OK, message: 'Unified AI artifact loaded', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Delete('conversations/:conversationId/artifacts/:artifactId')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async deleteUnifiedArtifact(
+    @Param('conversationId') conversationId: string,
+    @Param('artifactId') artifactId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireWorkspace().deleteArtifact(actor, uuidSchema.parse(conversationId), uuidSchema.parse(artifactId), aiUnifiedDeleteV1Schema.parse(body));
+      return { success: true, code: HttpStatus.OK, message: 'Unified AI artifact deleted', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Get('preferences')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async getPreferences(@Req() req: CompanionRequest) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireWorkspace().preferences(actor);
+      return { success: true, code: HttpStatus.OK, message: 'Learner preferences loaded', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('preferences')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async confirmPreference(@Req() req: CompanionRequest, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireWorkspace().confirmPreference(actor, aiLearnerPreferenceConfirmV1Schema.parse(body));
+      return { success: true, code: HttpStatus.OK, message: 'Learner preference saved', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Delete('preferences/:preferenceId')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async forgetPreference(
+    @Param('preferenceId') preferenceId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireWorkspace().forgetPreference(actor, uuidSchema.parse(preferenceId), aiLearnerPreferenceForgetV1Schema.parse(body));
+      return { success: true, code: HttpStatus.OK, message: 'Learner preference forgotten', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
     }
   }
 }

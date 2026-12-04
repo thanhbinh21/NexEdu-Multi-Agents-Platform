@@ -10,6 +10,7 @@ import {
   type AiCapability,
 } from '@lms/types';
 import { loadDeepSeekBinding } from './deepseek-binding.js';
+import { loadCanonicalRoutes, type CanonicalRoutes, type ResolvedRouteSnapshotV1 } from './canonical-routes.js';
 import {
   buildSafeProviderDiagnostics,
   DEFAULT_GROQ_COMPLETIONS_URL,
@@ -153,7 +154,7 @@ export const AI_POLICY = {
   },
 } as const;
 
-export type ProviderRateLimits = { rpm: number; tpm: number; rpd: number };
+export type ProviderRateLimits = { rpm: number; tpm: number; rpd?: number };
 export type AgentModelEligibility = {
   capabilities: AgentRoutingCapability[];
   state: 'DISABLED' | 'QUALIFICATION_ONLY' | 'ENABLED';
@@ -191,7 +192,9 @@ export type ProviderProfile = {
   supportsStructuredOutputs?: boolean;
   supportsStreaming?: boolean;
   pinnedPublicHttps?: boolean;
-  configSource?: 'ENV_OVERRIDE' | 'GROQ_DEFAULT' | 'DEEPSEEK_DEFAULT' | 'DISABLED';
+  configSource?: 'ENV_OVERRIDE' | 'GROQ_DEFAULT' | 'DEEPSEEK_DEFAULT' | 'DISABLED' | 'CANONICAL_V1';
+  canonicalRoute?: ResolvedRouteSnapshotV1;
+  accountMaxConcurrency?: number;
   routingGroup?: 'LIGHTWEIGHT' | 'ADVANCED';
   routingReason?: AgentRoutingDecisionV1['reason'];
   routingPolicyVersion?: string;
@@ -673,7 +676,7 @@ const runtimeKeys = new Set([
   'NEXEDU_COMPANION_SCRIPTED_MODE_APPROVED',
 ]);
 
-export function invalidAiEnvironmentKeys(env: Env): string[] {
+export function invalidAiEnvironmentKeys(env: Env, canonicalStatus?: CanonicalRoutes['status'] | null): string[] {
   const invalid = Object.keys(env).filter((key) => env[key] !== undefined && /^NEXEDU_(OPERATOR|COMPANION)_/u.test(key) && !runtimeKeys.has(key));
   for (const key of runtimeKeys) {
     const value = env[key]?.trim();
@@ -686,20 +689,24 @@ export function invalidAiEnvironmentKeys(env: Env): string[] {
   if (env.COMPANION_APPROVED_SOURCE_USE_BASES !== undefined) {
     try {
       const bases: unknown = JSON.parse(env.COMPANION_APPROVED_SOURCE_USE_BASES);
-      if (!Array.isArray(bases) || bases.length) invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES');
+      if (!Array.isArray(bases) || !bases.every((value) => typeof value === 'string' && value.trim().length > 0)) {
+        invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES');
+      }
     } catch { invalid.push('COMPANION_APPROVED_SOURCE_USE_BASES'); }
   }
-  const providerValidation = validateProviderConfiguration(env);
+  const providerValidation = validateProviderConfiguration(env,canonicalStatus);
   if (!providerValidation.valid) {
     invalid.push(...providerValidation.errors);
   }
   return [...new Set(invalid)].sort();
 }
 
-export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
+export function loadAiPolicy(env: Env = process.env, authorityActive = false, approvedCatalog?: unknown) {
   const providerDispatchEnabled = env.AI_PROVIDER_DISPATCH_ENABLED === 'true'
     || (env.AI_PROVIDER_DISPATCH_ENABLED === undefined && env.NODE_ENV === 'development');
-  const invalidEnv = invalidAiEnvironmentKeys(env);
+  const canServeProviders = providerDispatchEnabled && env.NODE_ENV === 'development' && Boolean(env.CACHE_REDIS_URL?.trim());
+  const canonicalRoutes = loadCanonicalRoutes(env, canServeProviders && authorityActive, makeDisabledProfile('companion-text'), approvedCatalog);
+  const invalidEnv = invalidAiEnvironmentKeys(env,canonicalRoutes?.status ?? null);
   const operatorEnabled = env.NODE_ENV === 'development' && env.NEXEDU_OPERATOR_ENABLED === 'true'
     && env.NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED === 'true'
     && !invalidEnv.some((key) => key.startsWith('NEXEDU_OPERATOR_'));
@@ -710,7 +717,6 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
   ];
 
   const capabilityCandidates = {} as Record<AiCapability, ProviderProfile[]>;
-  const canServeProviders = providerDispatchEnabled && env.NODE_ENV === 'development' && Boolean(env.CACHE_REDIS_URL?.trim());
 
   for (const capability of capabilities) {
     const baseDisabled = makeDisabledProfile(capability);
@@ -745,7 +751,7 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
           ? {
             rpm: Math.min(approved.limits.rpm, configured.limits.rpm),
             tpm: Math.min(approved.limits.tpm, configured.limits.tpm),
-            rpd: Math.min(approved.limits.rpd, configured.limits.rpd),
+            rpd: Math.min(approved.limits.rpd ?? Infinity, configured.limits.rpd ?? Infinity),
           }
           : approved.limits ?? configured.limits;
         const tokensPerDay = approved.tokensPerDay === undefined ? configured.tokensPerDay
@@ -785,7 +791,7 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
       if (profile.limits) caps.limits = caps.limits ? {
         rpm: Math.min(caps.limits.rpm, profile.limits.rpm),
         tpm: Math.min(caps.limits.tpm, profile.limits.tpm),
-        rpd: Math.min(caps.limits.rpd, profile.limits.rpd),
+        rpd: Math.min(caps.limits.rpd ?? Infinity, profile.limits.rpd ?? Infinity),
       } : profile.limits;
       if (profile.tokensPerDay !== undefined) caps.tokensPerDay = caps.tokensPerDay === undefined
         ? profile.tokensPerDay : Math.min(caps.tokensPerDay, profile.tokensPerDay);
@@ -834,6 +840,7 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false) {
 
   const profiles = capabilities.map((capability) => capabilityCandidates[capability][0]!);
   return {
+    canonicalRoutes,
     operator: operatorPolicy,
     companion: {
       ...AI_POLICY.companion,

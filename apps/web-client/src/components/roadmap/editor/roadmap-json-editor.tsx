@@ -8,6 +8,7 @@ import {
   Code2,
   Download,
   FileJson,
+  FileEdit,
   GitBranch,
   GitCompare,
   Layers,
@@ -45,8 +46,14 @@ import {
   createDraftRoadmap,
   diffRoadmapDrafts,
   getItemRoadmapUsage,
+  isSavedRoadmapRecordId,
+  parseErrorTarget,
   prepareRoadmapItemDeletion,
+  retireRoadmapDraft,
+  updateRoadmapDraftValue,
 } from './roadmap-editor-helpers';
+import { RoadmapEditorRecordFields } from './roadmap-editor-form';
+import { RoadmapEditorPreview } from './roadmap-editor-preview';
 import {
   applyRoadmapConflictResolutions,
   computeRoadmapThreeWayMerge,
@@ -63,7 +70,7 @@ type BrowserScope =
   | 'itemResourceMappings'
   | 'full_catalog';
 
-type EditorTab = 'json' | 'tree' | 'diff' | 'publish';
+type EditorTab = 'form' | 'json' | 'tree' | 'diff' | 'publish';
 
 const SCOPE_LABELS: Record<BrowserScope, string> = {
   role_roadmaps: 'Role Roadmap',
@@ -134,6 +141,46 @@ function getRecordId(collection: string, record: unknown, idx: number): string {
   return String(obj.id ?? idx);
 }
 
+function getExactRecordScope(dataset: RoadmapDataset, query: string): BrowserScope | null {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return null;
+
+  const roadmap = dataset.roadmaps.find((record) => record.id.toLowerCase() === needle);
+  if (roadmap) return roadmap.kind === 'ROLE_BASED' ? 'role_roadmaps' : 'skill_roadmaps';
+  if (dataset.items.some((record) => record.id.toLowerCase() === needle)) return 'items';
+  if (dataset.sources.some((record) => record.id.toLowerCase() === needle)) return 'sources';
+  if (dataset.resources.some((record) => record.id.toLowerCase() === needle)) return 'resources';
+  if (dataset.itemResourceMappings.some((record, index) => getRecordId('itemResourceMappings', record, index).toLowerCase() === needle)) {
+    return 'itemResourceMappings';
+  }
+  return null;
+}
+
+function getInitialScope(dataset: RoadmapDataset, query: string): BrowserScope {
+  const exactScope = getExactRecordScope(dataset, query);
+  if (exactScope) return exactScope;
+  const needle = query.trim().toLowerCase();
+  if (!needle) return 'role_roadmaps';
+  if (dataset.roadmaps.some((roadmap) => roadmap.kind === 'ROLE_BASED' && JSON.stringify(roadmap).toLowerCase().includes(needle))) return 'role_roadmaps';
+  if (dataset.roadmaps.some((roadmap) => roadmap.kind === 'SKILL_BASED' && JSON.stringify(roadmap).toLowerCase().includes(needle))) return 'skill_roadmaps';
+  if (dataset.items.some((item) => JSON.stringify(item).toLowerCase().includes(needle))) return 'items';
+  if (dataset.sources.some((source) => JSON.stringify(source).toLowerCase().includes(needle))) return 'sources';
+  if (dataset.resources.some((resource) => JSON.stringify(resource).toLowerCase().includes(needle))) return 'resources';
+  return 'role_roadmaps';
+}
+
+function getInitialRecordKey(dataset: RoadmapDataset, scope: BrowserScope, query: string): string {
+  if (scope === 'full_catalog') return '__FULL__';
+  const collection = getCollectionKey(scope);
+  const needle = query.trim().toLowerCase();
+  const records = dataset[collection] as unknown as Array<Record<string, unknown>>;
+  const inScope = records.filter((record) => scope === 'role_roadmaps' ? record.kind === 'ROLE_BASED' : scope === 'skill_roadmaps' ? record.kind === 'SKILL_BASED' : true);
+  const selected = inScope.find((record) => getRecordId(collection, record, records.indexOf(record)).toLowerCase() === needle)
+    ?? inScope.find((record) => !needle || JSON.stringify(record).toLowerCase().includes(needle))
+    ?? inScope[0];
+  return selected ? getRecordId(collection, selected, records.indexOf(selected)) : '';
+}
+
 export function RoadmapJsonEditor({
   initial,
   actorId,
@@ -143,30 +190,15 @@ export function RoadmapJsonEditor({
 }) {
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get('q') ?? '';
+  const initialScope = getInitialScope(initial.dataset, initialQuery);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [state, setState] = useState<RoadmapAdminState>(initial);
   const [dataset, setDataset] = useState<RoadmapDataset>(() => structuredClone(initial.dataset));
-  const [scope, setScope] = useState<BrowserScope>(() => {
-    const q = initialQuery.trim().toLowerCase();
-    if (!q) return 'role_roadmaps';
-    if (initial.dataset.roadmaps.some((r) => r.kind === 'ROLE_BASED' && JSON.stringify(r).toLowerCase().includes(q))) {
-      return 'role_roadmaps';
-    }
-    if (initial.dataset.roadmaps.some((r) => r.kind === 'SKILL_BASED' && JSON.stringify(r).toLowerCase().includes(q))) {
-      return 'skill_roadmaps';
-    }
-    if (initial.dataset.items.some((r) => JSON.stringify(r).toLowerCase().includes(q))) return 'items';
-    if (initial.dataset.sources.some((r) => JSON.stringify(r).toLowerCase().includes(q))) return 'sources';
-    if (initial.dataset.resources.some((r) => JSON.stringify(r).toLowerCase().includes(q))) return 'resources';
-    return 'role_roadmaps';
-  });
-  const [selectedKey, setSelectedKey] = useState<string>(() => {
-    const firstRole = initial.dataset.roadmaps.find((r) => r.kind === 'ROLE_BASED');
-    return firstRole?.id ?? initial.dataset.roadmaps[0]?.id ?? '';
-  });
+  const [scope, setScope] = useState<BrowserScope>(initialScope);
+  const [selectedKey, setSelectedKey] = useState<string>(() => getInitialRecordKey(initial.dataset, initialScope, initialQuery));
   const [search, setSearch] = useState(initialQuery);
-  const [activeTab, setActiveTab] = useState<EditorTab>('json');
+  const [activeTab, setActiveTab] = useState<EditorTab>('form');
   const [jsonText, setJsonText] = useState('');
   const [jsonParseError, setJsonParseError] = useState<string | null>(null);
   const [jsonDirty, setJsonDirty] = useState(false);
@@ -220,6 +252,14 @@ export function RoadmapJsonEditor({
     return browserEntries[0]?.record ?? null;
   }, [dataset, scope, selectedKey, browserEntries]);
 
+  const selectedRecordIndex = useMemo(() => {
+    if (scope === 'full_catalog' || !selectedEntity) return -1;
+    const collection = getCollectionKey(scope);
+    const key = getRecordId(collection, selectedEntity, 0);
+    return (dataset[collection] as unknown as Array<Record<string, unknown>>)
+      .findIndex((record, index) => getRecordId(collection, record, index) === key);
+  }, [dataset, scope, selectedEntity]);
+
   useEffect(() => {
     if (scope === 'full_catalog') {
       setJsonText(JSON.stringify(dataset, null, 2));
@@ -254,6 +294,7 @@ export function RoadmapJsonEditor({
 
   function selectScope(nextScope: BrowserScope, preferredKey?: string) {
     setScope(nextScope);
+    setActiveTab(nextScope === 'full_catalog' ? 'json' : 'form');
     setStatusMessage(null);
     if (nextScope === 'full_catalog') {
       setSelectedKey('__FULL__');
@@ -341,7 +382,7 @@ export function RoadmapJsonEditor({
       next.roadmaps.push(roadmap);
       setDataset(next);
       setSelectedKey(roadmap.id);
-      setActiveTab('json');
+      setActiveTab('form');
       setStatusMessage({ kind: 'info', text: `Đã tạo khung ${roadmap.kind} (${roadmap.id}).` });
       return;
     }
@@ -351,7 +392,7 @@ export function RoadmapJsonEditor({
       next.items.push(item);
       setDataset(next);
       setSelectedKey(item.id);
-      setActiveTab('json');
+      setActiveTab('form');
       setStatusMessage({ kind: 'info', text: `Đã tạo Canonical Item mới (${item.id}).` });
       return;
     }
@@ -369,7 +410,7 @@ export function RoadmapJsonEditor({
       next.sources.push(src);
       setDataset(next);
       setSelectedKey(src.id);
-      setActiveTab('json');
+      setActiveTab('form');
       return;
     }
     if (scope === 'resources') {
@@ -387,7 +428,7 @@ export function RoadmapJsonEditor({
       next.resources.push(res);
       setDataset(next);
       setSelectedKey(res.id);
-      setActiveTab('json');
+      setActiveTab('form');
       return;
     }
     if (scope === 'itemResourceMappings') {
@@ -401,7 +442,7 @@ export function RoadmapJsonEditor({
       next.itemResourceMappings.push(mapping);
       setDataset(next);
       setSelectedKey(`${mapping.itemId}::${mapping.resourceId}`);
-      setActiveTab('json');
+      setActiveTab('form');
     }
   }
 
@@ -409,6 +450,20 @@ export function RoadmapJsonEditor({
     if (scope === 'full_catalog' || !selectedEntity) return;
     const col = getCollectionKey(scope);
     const activeKey = getRecordId(col, selectedEntity, 0);
+
+    if (scope === 'role_roadmaps' || scope === 'skill_roadmaps') {
+      const retired = (selectedEntity as { status?: string }).status === 'RETIRED';
+      if (!window.confirm(retired
+        ? 'Khôi phục lộ trình về PREVIEW trong bản nháp? Bản công khai chỉ đổi sau review và publish.'
+        : 'Lưu trữ lộ trình trong bản nháp? Bản công khai chỉ đổi sau review và publish.')) return;
+      const next = retireRoadmapDraft(dataset, activeKey, !retired);
+      if (!next) return;
+      setDataset(next);
+      setStatusMessage({ kind: 'info', text: retired
+        ? 'Đã khôi phục lộ trình về PREVIEW trong bản nháp; cần review và publish để công khai lại.'
+        : 'Đã chuyển lộ trình sang RETIRED trong bản nháp; cần review và publish để lưu trữ công khai.' });
+      return;
+    }
 
     if (scope === 'items') {
       const res = prepareRoadmapItemDeletion(dataset, activeKey);
@@ -419,11 +474,14 @@ export function RoadmapJsonEditor({
         });
         return;
       }
+      if (!window.confirm('Gỡ Item khỏi bản nháp? Bản công khai chỉ thay đổi sau review và publish. Item đang được dùng sẽ bị chặn.')) return;
       setDataset(res.dataset);
       setSelectedKey(res.dataset.items[0]?.id ?? '');
       setStatusMessage({ kind: 'info', text: `Đã gỡ Item ${activeKey} khỏi bản nháp.` });
       return;
     }
+
+    if (!window.confirm('Gỡ bản ghi khỏi bản nháp? Bản công khai chỉ thay đổi sau review và publish.')) return;
 
     const next = structuredClone(dataset);
     const remaining = (next[col] as unknown[]).filter(
@@ -592,6 +650,34 @@ export function RoadmapJsonEditor({
     }
   }
 
+  const editorTabs: Array<{ id: EditorTab; label: string; icon: typeof Code2 }> = scope === 'full_catalog'
+    ? [
+        { id: 'json', label: 'Chỉnh sửa Catalog JSON', icon: Code2 },
+        { id: 'tree', label: 'Cây cấu trúc & Preview', icon: GitBranch },
+        { id: 'diff', label: `Diff (${diffs.length})`, icon: GitCompare },
+        { id: 'publish', label: 'Review & Xuất bản', icon: Send },
+      ]
+    : [
+        { id: 'form', label: 'Biểu mẫu biên tập', icon: FileEdit },
+        { id: 'json', label: 'JSON & Chẩn đoán', icon: Code2 },
+        { id: 'tree', label: 'Cây cấu trúc & Preview', icon: GitBranch },
+        { id: 'diff', label: `Diff (${diffs.length})`, icon: GitCompare },
+        { id: 'publish', label: 'Review & Xuất bản', icon: Send },
+      ];
+
+  function jumpToValidationError(errText: string) {
+    const target = parseErrorTarget(errText, dataset);
+    if (!target) return;
+    if (target.collection === 'roadmaps') {
+      const rm = dataset.roadmaps[target.index];
+      if (rm) selectScope(rm.kind === 'ROLE_BASED' ? 'role_roadmaps' : 'skill_roadmaps', rm.id);
+    } else {
+      const rec = (dataset[target.collection] as unknown as Array<Record<string, unknown>>)[target.index];
+      if (rec) selectScope(target.collection, getRecordId(target.collection, rec, target.index));
+    }
+    setActiveTab('form');
+  }
+
   return (
     <div className="space-y-5">
       {/* Top Metric Summary */}
@@ -676,6 +762,28 @@ export function RoadmapJsonEditor({
           )}
           <span>{statusMessage.text}</span>
         </div>
+      )}
+
+      {validationErrors.length > 0 && (
+        <section role="alert" aria-label="Lỗi validation schema" className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-xs space-y-2">
+          <div className="flex items-center gap-2 font-bold text-destructive">
+            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+            <span>Cần sửa {validationErrors.length} lỗi schema trước khi lưu</span>
+          </div>
+          <ul className="space-y-1 text-destructive/90">
+            {validationErrors.slice(0, 8).map((err, i) => (
+              <li key={`${err}-${i}`}>
+                <button
+                  type="button"
+                  onClick={() => jumpToValidationError(err)}
+                  className="text-left font-mono text-[11px] hover:underline"
+                >
+                  • {err}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {/* CAS 3-Way Scope Conflict Resolution */}
@@ -822,17 +930,12 @@ export function RoadmapJsonEditor({
         <Card className="min-w-0 rounded-2xl border-white/80 bg-card/90 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-4 py-3">
             <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'json', label: 'Soạn thảo JSON', icon: Code2 },
-                  { id: 'tree', label: 'Cây cấu trúc & Preview', icon: GitBranch },
-                  { id: 'diff', label: `Diff (${diffs.length})`, icon: GitCompare },
-                  { id: 'publish', label: 'Review & Xuất bản', icon: Send },
-                ] as const
-              ).map(({ id, label, icon: Icon }) => (
+              {editorTabs.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
                   type="button"
+                  aria-pressed={activeTab === id}
+                  disabled={id === 'form' && jsonDirty}
                   onClick={() => setActiveTab(id)}
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors',
@@ -865,8 +968,14 @@ export function RoadmapJsonEditor({
               </Button>
               {scope !== 'full_catalog' && selectedEntity && (
                 <Button type="button" size="sm" variant="outline" onClick={deleteSelectedRecord}>
-                  <Trash2 className="mr-1 size-3.5 text-destructive" aria-hidden="true" />
-                  Gỡ bản ghi
+                  {scope === 'role_roadmaps' || scope === 'skill_roadmaps'
+                    ? (selectedEntity as { status?: string }).status === 'RETIRED'
+                      ? <RefreshCw className="mr-1 size-3.5" aria-hidden="true" />
+                      : <Trash2 className="mr-1 size-3.5 text-destructive" aria-hidden="true" />
+                    : <Trash2 className="mr-1 size-3.5 text-destructive" aria-hidden="true" />}
+                  {scope === 'role_roadmaps' || scope === 'skill_roadmaps'
+                    ? (selectedEntity as { status?: string }).status === 'RETIRED' ? 'Khôi phục lộ trình' : 'Lưu trữ lộ trình'
+                    : 'Gỡ khỏi bản nháp'}
                 </Button>
               )}
             </div>
@@ -949,6 +1058,34 @@ export function RoadmapJsonEditor({
               </div>
             )}
 
+            {activeTab === 'form' && (
+              <div className="space-y-4">
+                {scope === 'full_catalog' || !selectedEntity || selectedRecordIndex < 0 ? (
+                  <AdminDataState
+                    empty
+                    emptyTitle="Chưa chọn bản ghi"
+                    emptyDescription="Chọn một Roadmap, Item, Nguồn hoặc Tài nguyên ở cột bên trái để biên tập bằng biểu mẫu."
+                  />
+                ) : (
+                  <>
+                    <p className="text-xs text-muted-foreground">Các thay đổi được giữ trong bản nháp, kiểm tra bằng validator và chỉ công khai sau khi Admin khác review rồi publish.</p>
+                    <RoadmapEditorRecordFields
+                      collection={getCollectionKey(scope)}
+                      index={selectedRecordIndex}
+                      row={selectedEntity as Record<string, unknown>}
+                      dataset={dataset}
+                      readOnlyId={(path, id) => isSavedRoadmapRecordId(state.dataset, dataset, path, id)}
+                      onChange={(path, value) => setDataset((current) => updateRoadmapDraftValue(
+                        current,
+                        [getCollectionKey(scope), String(selectedRecordIndex), ...path],
+                        value,
+                      ) as RoadmapDataset)}
+                    />
+                  </>
+                )}
+              </div>
+            )}
+
             {activeTab === 'tree' && (
               <div className="space-y-4 text-xs">
                 {(scope === 'role_roadmaps' || scope === 'skill_roadmaps') && selectedEntity ? (
@@ -988,10 +1125,10 @@ export function RoadmapJsonEditor({
                                     variant="ghost"
                                     onClick={() => {
                                       selectScope('items', p.itemId);
-                                      setActiveTab('json');
+                                      setActiveTab('form');
                                     }}
                                   >
-                                    Mở Item JSON
+                                    Mở Item biên tập
                                   </Button>
                                 </div>
                               );
@@ -1001,30 +1138,33 @@ export function RoadmapJsonEditor({
                     );
                   })()
                 ) : scope === 'items' && selectedEntity ? (
-                  <div className="space-y-3">
-                    <h3 className="text-sm font-bold">{(selectedEntity as { title?: string }).title}</h3>
-                    <p className="text-muted-foreground">{(selectedEntity as { summary?: string }).summary}</p>
-                    <p className="font-semibold">Đang xuất hiện trong {selectedUsage.length} lộ trình:</p>
-                    {selectedUsage.map((u) => (
-                      <div key={u.placementId} className="flex items-center justify-between rounded-xl border border-border/70 bg-white px-3 py-2">
-                        <span>
-                          <strong>{u.roadmapTitle}</strong> · {u.groupTitle} ({u.importance})
-                        </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            const rm = dataset.roadmaps.find((r) => r.id === u.roadmapId);
-                            selectScope(rm?.kind === 'ROLE_BASED' ? 'role_roadmaps' : 'skill_roadmaps', u.roadmapId);
-                            setActiveTab('json');
-                          }}
-                        >
-                          Mở Roadmap JSON
-                        </Button>
-                      </div>
-                    ))}
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <p className="font-semibold">Đang xuất hiện trong {selectedUsage.length} lộ trình:</p>
+                      {selectedUsage.map((u) => (
+                        <div key={u.placementId} className="flex items-center justify-between rounded-xl border border-border/70 bg-white px-3 py-2">
+                          <span>
+                            <strong>{u.roadmapTitle}</strong> · {u.groupTitle} ({u.importance})
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              const rm = dataset.roadmaps.find((r) => r.id === u.roadmapId);
+                              selectScope(rm?.kind === 'ROLE_BASED' ? 'role_roadmaps' : 'skill_roadmaps', u.roadmapId);
+                              setActiveTab('form');
+                            }}
+                          >
+                            Mở Roadmap biên tập
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                    <RoadmapEditorPreview collection="items" row={selectedEntity as object} dataset={dataset} />
                   </div>
+                ) : scope !== 'full_catalog' && selectedEntity ? (
+                  <RoadmapEditorPreview collection={getCollectionKey(scope)} row={selectedEntity as object} dataset={dataset} />
                 ) : (
                   <pre className="max-h-[420px] overflow-auto rounded-xl border border-border/80 bg-muted/20 p-3 font-mono text-xs">
                     {JSON.stringify(selectedEntity ?? {}, null, 2)}

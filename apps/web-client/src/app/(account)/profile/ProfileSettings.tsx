@@ -440,6 +440,12 @@ export function ProfileSettings() {
                         )}
                       </div>
                       {isLearner && <p className="text-sm text-muted-foreground">Hồ sơ được duyệt sẽ gửi lời mời kích hoạt tài khoản Creator riêng bằng email chưa đăng ký. Tài khoản Học viên và lịch sử học hiện tại của bạn được giữ nguyên.</p>}
+                        <Button asChild variant="outline" className="gap-2 rounded-xl border-primary/30 font-bold">
+                          <Link href="/ai?view=preferences">
+                            <Settings className="size-4 shrink-0" />
+                            Tùy chọn AI và học tập
+                          </Link>
+                        </Button>
                     </div>
                     <div className="space-y-2">
                       <label htmlFor="profile-name" className="text-sm font-bold text-foreground">Họ và tên</label>

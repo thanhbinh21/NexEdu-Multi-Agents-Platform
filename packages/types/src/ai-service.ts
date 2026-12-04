@@ -63,7 +63,7 @@ export const aiCapabilityRequestSchema = z.object({
   purpose: aiCapabilityPurposeSchema,
   operation: z.enum(['ANALYSIS', 'ROADMAP_GENERATION']).optional(),
   resource: z.object({
-    kind: z.enum(['COURSE', 'CAREER_PROFILE', 'COMPANION_CONVERSATION', 'COMPANION_TURN', 'OPERATOR_TASK', 'DRAFT_PROPOSAL', 'RESEARCH_TASK']),
+    kind: z.enum(['COURSE', 'CAREER_PROFILE', 'COMPANION_CONVERSATION', 'COMPANION_TURN', 'OPERATOR_TASK', 'DRAFT_PROPOSAL', 'RESEARCH_TASK', 'UNIFIED_RUN']),
     id: z.string().trim().min(1).max(160),
     revision: z.number().int().positive().optional(),
   }).strict().optional(),

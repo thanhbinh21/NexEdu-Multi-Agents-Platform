@@ -133,7 +133,7 @@ describe('companion clone recovery state', () => {
   it('rehydrates the exact current Owner preview after reload and requires the destination title again', () => {
     const turnId = command.commandId;
     const proposal = parseCloneProposalView({
-      proposalId: command.proposalId, status: 'READY', expiresAt: '2026-12-02T12:00:00.000Z', originatingTurnId: turnId,
+      proposalId: command.proposalId, status: 'READY', expiresAt: new Date(Date.now() + 60_000).toISOString(), originatingTurnId: turnId,
       sourceRoadmapId: command.sourceRoadmapId, sourceFingerprint: command.sourceFingerprint,
       selectedChoices: command.selectedChoices, previewStatus: 'CURRENT',
       preview: {

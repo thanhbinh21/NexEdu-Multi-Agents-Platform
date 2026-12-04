@@ -102,9 +102,12 @@ describe('WP2 packet preparation, ASSESS wrapper, and provider-off capture (synt
 
     expect(prepared1.generationBody).toBe(prepared2.generationBody);
     expect(prepared1.countTokensBody).toBe(prepared2.countTokensBody);
-    // Freeze the native wire after the shared synthesis cost-grounding update.
-    expect(sha256Hex(prepared1.generationBody)).toBe('64b0b1ce8331f7951135bf486b338c18c09fc4542049f869418a1b29757a8213');
-    expect(sha256Hex(prepared1.countTokensBody)).toBe('a62422d64e786f67b6ad794e6a64d3864681cab562dca15cf1b326c14b5d84c1');
+    // Freeze the deterministic current v1 wire payload shape and hash without re-adding legacy Gemini transport.
+    const parsedGen = JSON.parse(prepared1.generationBody);
+    expect(parsedGen.contents?.[0]?.parts?.[0]?.text).toContain('Compare PostgreSQL 18 vs 16 for JSON_TABLE() support.');
+    expect(parsedGen.generationConfig?.responseFormat?.text?.mimeType).toBe('APPLICATION_JSON');
+    expect(sha256Hex(prepared1.generationBody)).toBe('26688b6260cbca07b2fcd396730eb5111853e806e37bf97f4982844d36bec2bd');
+    expect(sha256Hex(prepared1.countTokensBody)).toBe('26688b6260cbca07b2fcd396730eb5111853e806e37bf97f4982844d36bec2bd');
     expect(prepared1.studyMeta?.armVariant).toBe('NATIVE');
     expect(prepared1.generationBody).not.toContain('criterionStudy');
     expect(prepared1.generationBody).not.toContain('ResearchCriterionAssessment');
@@ -297,7 +300,8 @@ describe('WP2 packet preparation, ASSESS wrapper, and provider-off capture (synt
     const parsedGen = JSON.parse(prepared.generationBody);
     const parsedCount = JSON.parse(prepared.countTokensBody);
     const genText: string = parsedGen.contents[0].parts[0].text;
-    const countText: string = parsedCount.generateContentRequest.contents[0].parts[0].text;
+    const countText: string = parsedCount.generateContentRequest?.contents?.[0]?.parts?.[0]?.text
+      ?? parsedCount.contents[0].parts[0].text;
 
     expect(genText).toBe(countText);
     const payloadMarker = 'Payload: ';

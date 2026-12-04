@@ -31,6 +31,7 @@ import type { ResearchRunDisposition, ResearchRunnerService } from '../../learni
 import type { ResearchHandoffService } from '../../learning-research/research-handoff.service.js';
 import { lockResearchTaskForUpdate, lockRuntimeAuthorityForUpdate, parkResearchRunForCapacity, reconcileResearchRunOutbox } from '../../learning-research/research-recovery.js';
 import { DEFAULT_CAPACITY_POLICY, loadAuthorityCapacityPolicy } from '../../learning-research/research-scheduling.js';
+import type { ChildTaskService } from '../../agent-core/child-task.service.js';
 
 type WorkerSource = { topic: string; partition: number; offset: string; heartbeat?: () => Promise<void>; traceId?: string; decoupled?: boolean };
 const EXECUTION_RETRY_MS = 30_000;
@@ -69,6 +70,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
   private consumerHealthy = false;
   private stopping = false;
   private readonly activeResearchHandles = new Map<string, { controller: AbortController; promise: Promise<void> }>();
+  private readonly activeChildHandles = new Map<string, { controller: AbortController; promise: Promise<void> }>();
   private qualificationRunStarted = false;
   private qualificationRunStopped = false;
   private qualificationOperatorProgress?: { taskId: string; decisions: number; revision: number; leaseToken: number; status: string; replyIndex: number; operationId?: string };
@@ -84,7 +86,8 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     private readonly qualificationRuntime?: AiQualificationRuntimeConfig,
     private readonly researchTasks?: ResearchTaskService,
     private readonly researchRunner?: ResearchRunnerService,
-    private readonly researchHandoff?: ResearchHandoffService) {}
+    private readonly researchHandoff?: ResearchHandoffService,
+    private readonly childTasks?: ChildTaskService) {}
 
   async onModuleInit(): Promise<void> {
     if (!canConsumeAiJobs(this.role)) return;
@@ -158,6 +161,8 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     for (const entry of this.activeResearchHandles.values()) {
       entry.controller.abort(new Error('WORKER_SHUTDOWN'));
     }
+    for (const entry of this.activeChildHandles.values()) entry.controller.abort();
+    await Promise.allSettled([...this.activeChildHandles.values()].map(entry => entry.promise));
     await this.waitForActiveResearch();
   }
 
@@ -189,6 +194,25 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       return this.quarantine(encoded, source, 'BACKGROUND_STATE_INVALID', envelope.trace_id);
     }
     const devSession = developmentSession();
+    if (job.schemaVersion === 4) {
+      if (browser) return 'ACK';
+      if (devSession) {
+        const target = await this.prisma.aiChildTask.findUnique({ where: { id: job.targetId }, select: { ownerId: true, createdAt: true } });
+        if (!target || target.createdAt.getTime() < devSession.startsAt || !devSession.allows(target.ownerId, undefined, 'COMPANION')) return 'ACK';
+      }
+      if (!this.childTasks) throw new Error('CHILD_RUNNER_UNAVAILABLE');
+      if (row.deliveryState === 'RETRY_WAIT' && row.nextAttemptAt > new Date()) return 'ACK';
+      const startDetached = source.decoupled ? (execute: (signal: AbortSignal) => Promise<void>) => {
+        const controller = new AbortController();
+        const promise = execute(controller.signal).catch(() => {
+          // The claimed outbox remains due for lookup-only recovery after a lost process or transport.
+          console.warn(JSON.stringify({ event: 'ai.child_execution.recovery_required', jobId: job.jobId }));
+        }).finally(() => { this.activeChildHandles.delete(job.jobId); });
+        this.activeChildHandles.set(job.jobId, { controller, promise });
+      } : undefined;
+      await this.childTasks.handle(job, this.permits, source.heartbeat, startDetached);
+      return 'ACK';
+    }
     if (job.schemaVersion === 3) {
       if (browser || devSession) {
         const rTask = await this.prisma.researchTask.findUnique({ where: { id: job.targetId }, select: { ownerId: true, acceptedAt: true } });

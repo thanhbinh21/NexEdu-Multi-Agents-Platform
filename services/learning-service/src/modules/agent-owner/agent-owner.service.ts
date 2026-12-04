@@ -25,8 +25,9 @@ import type {
   OwnerWriterPermitRenewRequest,
   OwnerWriterPermitRevokeRequest,
   OwnerRecipe,
-  OwnerEditOperationV1,
   OwnerEditRecipeV1,
+  OwnerRoadmapActionOperation,
+  OwnerItemActionV2,
   OperatorReadbackOutcome,
   PersonalRoadmapCloneProposalView,
 } from '@lms/types';
@@ -42,7 +43,7 @@ import {
   ownerExecuteV2RequestSchema,
   ownerGrantAckSchema,
   ownerInvalidateRequestSchema,
-  ownerEditOperationV1Schema,
+  ownerRoadmapActionOperationSchema,
   ownerPreparedProposalSchema,
   ownerPrepareRequestSchema,
   ownerReadbackResultSchema,
@@ -111,12 +112,12 @@ function controlReceipts(value: unknown): Record<string, ControlReceipt> {
     return record(receipt) && typeof receipt.hash === 'string' && record(receipt.result);
   }));
 }
-function ownerEditOperations(value: unknown): OwnerEditOperationV1[] {
+function ownerEditOperations(value: unknown): OwnerRoadmapActionOperation[] {
   if (!record(value) || !Array.isArray(value.operations)) return [];
-  return value.operations.filter((operation): operation is OwnerEditOperationV1 => ownerEditOperationV1Schema.safeParse(operation).success);
+  return value.operations.filter((operation): operation is OwnerRoadmapActionOperation => ownerRoadmapActionOperationSchema.safeParse(operation).success);
 }
-function isOwnerEditMode(mode: string): mode is OwnerEditOperationV1 {
-  return ownerEditOperationV1Schema.options.includes(mode as OwnerEditOperationV1);
+function isOwnerEditMode(mode: string): mode is OwnerRoadmapActionOperation {
+  return ownerRoadmapActionOperationSchema.options.includes(mode as OwnerRoadmapActionOperation);
 }
 function controlState(value: unknown, receipts = controlReceipts(value)) {
   const operations = ownerEditOperations(value);
@@ -191,7 +192,7 @@ export class AgentOwnerService {
           taskId: current.taskId, ownerId: current.ownerId, operationId: current.currentOperationId,
         } });
         if (!command || command.state !== 'CONFIRMED' || !command.grantExpiresAt || command.grantExpiresAt <= now) throw operatorError('STALE_TASK');
-        this.assertCreateGrant(command, now);
+        this.assertCreateGrant(command, now, current.ownerId);
         const newer = request.writerGeneration > current.writerGeneration
           || request.writerGeneration === current.writerGeneration && request.leaseToken > current.writerLeaseToken;
         if (!newer || current.writerPermitId === request.permitId) throw operatorError('STALE_TASK');
@@ -210,7 +211,7 @@ export class AgentOwnerService {
           taskId: current.taskId, ownerId: current.ownerId, operationId: current.currentOperationId,
         } });
         if (!command || command.state !== 'CONFIRMED' || !command.grantExpiresAt || command.grantExpiresAt <= now) throw operatorError('STALE_TASK');
-        this.assertCreateGrant(command, now);
+        this.assertCreateGrant(command, now, current.ownerId);
         if (!('leaseExpiresAt' in request)) throw operatorError('INVALID_INPUT', 400);
         const requestedExpiry = this.writerPermitExpiry(request.leaseExpiresAt, now, current, command.grantExpiresAt);
         expiresAt = new Date(Math.max(current.writerPermitExpiresAt.getTime(), requestedExpiry.getTime()));
@@ -373,7 +374,7 @@ export class AgentOwnerService {
     this.assertOwner(fence, actor.userId);
     await this.verifyOwner(actor);
     const command = await this.command(fence, request.operationId);
-    this.assertCreateGrant(command, new Date());
+    this.assertCreateGrant(command, new Date(), actor.userId);
     if (this.isNoOpEdit(command)) throw operatorError('NO_CHANGES', 409);
     const confirmationHash = personalFingerprint(request);
     if (command.state === 'CONFIRMED' || command.state === 'COMMITTED') {
@@ -396,7 +397,7 @@ export class AgentOwnerService {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
       }
       const now = this.policy.createGrant || devGrant ? await this.databaseNow(tx) : new Date();
-      this.assertCreateGrant(currentCommand, now);
+      this.assertCreateGrant(currentCommand, now, actor.userId);
       this.assertOwner(currentFence, actor.userId);
       this.assertWritableFence(currentFence, request.controlEpoch);
       this.assertCurrentPolicy(currentFence, profile);
@@ -461,7 +462,7 @@ export class AgentOwnerService {
     const actor = this.ownerActor(fence, serviceActor);
     await this.verifyOwner(actor);
     const command = await this.command(fence, request.operationId);
-    this.assertCreateGrant(command, new Date());
+    this.assertCreateGrant(command, new Date(), actor.userId);
     this.assertCommandMatches(command, request);
     if (this.isNoOpEdit(command)) throw operatorError('NO_CHANGES', 409);
     if (command.state === 'COMMITTED') {
@@ -489,7 +490,7 @@ export class AgentOwnerService {
         const currentFence = await this.lockFence(tx, request.taskId);
         const now = await this.databaseNow(tx);
         const currentCommand = await this.lockCommand(tx, actor.userId, request.commandId);
-        this.assertCreateGrant(currentCommand, now);
+        this.assertCreateGrant(currentCommand, now, actor.userId);
         this.assertOwner(currentFence, actor.userId);
         this.assertWritableFence(currentFence, request.controlEpoch, now);
         this.assertCurrentWriterPermit(currentFence, request.writerPermit, now);
@@ -538,7 +539,7 @@ export class AgentOwnerService {
           boundary('ADD_SKILL') as PersonalCommandBoundary<PreparedSkillAppend>)
         : isOwnerEditMode(command.kind)
           ? await this.owner.applyAgentEditWithBoundary(actor.userId,
-            await this.owner.prepareAgentEdit(actor.userId, command.recipe as unknown as OwnerEditRecipeV1),
+            await this.owner.prepareAgentEdit(actor.userId, command.recipe as unknown as OwnerEditRecipeV1 | OwnerItemActionV2),
             boundary('EDIT_ROADMAP') as PersonalCommandBoundary<PreparedAgentEdit>)
           : await this.owner.archiveWithBoundary(actor.userId, (command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>).planId,
             this.archiveInput(command.recipe as unknown as Extract<OwnerRecipe, { mode: 'ARCHIVE' }>), boundary('ARCHIVE') as PersonalCommandBoundary<OwnerArchivePreparation>);
@@ -860,8 +861,8 @@ export class AgentOwnerService {
         sourceFingerprint: draft.sourceFingerprint, recipeHash: draft.recipeHash, effectiveHash: draft.effectiveHash,
         documentHash: draft.documentHash, initStateHash: draft.initStateHash };
     }
-    if (recipe.mode === 'REMOVE_PLACEMENTS' || recipe.mode === 'RENAME_TITLE' || recipe.mode === 'REORDER_PLACEMENTS') {
-      const draft = await this.owner.prepareAgentEdit(ownerId, recipe);
+    if (isOwnerEditMode(recipe.mode)) {
+      const draft = await this.owner.prepareAgentEdit(ownerId, recipe as OwnerEditRecipeV1 | OwnerItemActionV2);
       return { recipe: draft.recipe, preview: draft.preview, projection: draft,
         sourceFingerprint: draft.sourceFingerprint, recipeHash: draft.recipeHash, effectiveHash: draft.effectiveHash,
         documentHash: draft.documentHash, initStateHash: draft.initStateHash };
@@ -1051,7 +1052,7 @@ export class AgentOwnerService {
     } else if (fence.profileVersion !== this.policy.profileVersion) throw operatorError('CONSENT_STALE');
   }
 
-  private assertCreateGrant(command: AgentOwnerCommand, now: Date): void {
+  private assertCreateGrant(command: AgentOwnerCommand, now: Date, ownerId: string): void {
     const grant = this.policy.createGrant;
     if (grant && (now.getTime() < Date.parse(grant.startsAt) || now.getTime() >= Date.parse(grant.expiresAt)
       || command.kind !== 'SKILLS' || command.ownerId !== grant.actorId || command.taskId !== grant.taskId
@@ -1059,6 +1060,7 @@ export class AgentOwnerService {
       || command.proposalRevision !== grant.proposalRevision || command.recipeHash !== grant.recipeHash
       || command.effectiveHash !== grant.effectiveHash)) throw operatorError('OUTSIDE_SCOPE', 403);
     const devGrant = this.policy.developmentCreateGrant;
+    if (devGrant && command.ownerId !== ownerId) throw operatorError('OUTSIDE_SCOPE', 403);
     if (command.kind !== 'SKILLS' && command.state !== 'COMMITTED' && !devGrant) throw operatorError('OUTSIDE_SCOPE', 403);
     if (devGrant) {
       if (devGrant.expiresAt && now.getTime() >= Date.parse(devGrant.expiresAt)) throw operatorError('EXPIRED', 410);
@@ -1067,11 +1069,16 @@ export class AgentOwnerService {
       }
       if (command.kind !== 'SKILLS') {
         const operation = command.kind === 'ADD_SKILL' ? 'APPEND' : command.kind;
-        const taskIndex = devGrant.nativeTaskIds?.indexOf(command.taskId) ?? -1;
-        const targetPlanId = taskIndex < 0 ? undefined : devGrant.nativeTargetPlanIds?.[taskIndex];
         const target = record(command.recipe) ? command.recipe.planId : undefined;
-        if (!devGrant.nativeOperations?.includes(operation as NonNullable<typeof devGrant.nativeOperations>[number])
-          || !targetPlanId || target !== targetPlanId) throw operatorError('OUTSIDE_SCOPE', 403);
+        if (devGrant.operationalOwnerActions) {
+          if (!devGrant.operationalOwnerActions.operations.includes(operation as NonNullable<typeof devGrant.operationalOwnerActions>['operations'][number])
+            || typeof target !== 'string' || !target) throw operatorError('OUTSIDE_SCOPE', 403);
+        } else {
+          const taskIndex = devGrant.nativeTaskIds?.indexOf(command.taskId) ?? -1;
+          const targetPlanId = taskIndex < 0 ? undefined : devGrant.nativeTargetPlanIds?.[taskIndex];
+          if (!devGrant.nativeOperations?.includes(operation as NonNullable<typeof devGrant.nativeOperations>[number])
+            || !targetPlanId || target !== targetPlanId) throw operatorError('OUTSIDE_SCOPE', 403);
+        }
       }
       if (command.state !== 'PREPARED' && (!command.grantAt || command.grantAt.getTime() < Date.parse(devGrant.startsAt))) {
         throw operatorError('OUTSIDE_SCOPE', 403);
@@ -1168,7 +1175,7 @@ export class AgentOwnerService {
       return personalCommandHash(ownerId, 'SAVE', recipe.planId, prepared.saveInput);
     }
     if (isOwnerEditMode(command.kind)) {
-      const recipe = command.recipe as unknown as OwnerEditRecipeV1;
+      const recipe = command.recipe as unknown as OwnerEditRecipeV1 | OwnerItemActionV2;
       const prepared = command.projection as unknown as PreparedAgentEdit;
       return personalCommandHash(ownerId, 'SAVE', recipe.planId, prepared.saveInput);
     }

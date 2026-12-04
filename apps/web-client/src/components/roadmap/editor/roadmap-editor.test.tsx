@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RoadmapAdminState, RoadmapDataset } from '@lms/types';
 import { RoadmapEditor } from './roadmap-editor';
-import { RoadmapEditorRecordFields } from './roadmap-editor-form';
+import { makeRoadmapEditorRow, RoadmapEditorField, RoadmapEditorRecordFields } from './roadmap-editor-form';
 
 const sampleDataset: RoadmapDataset = {
   id: 'nexedu-roadmaps',
@@ -245,6 +245,66 @@ describe('RoadmapEditor', () => {
 
     expect(html).toContain('Tìm trong tài liệu');
     expect(html).toContain('aria-label="Tài liệu"');
+  });
+
+  it('creates code examples with all optional learner-facing fields', () => {
+    expect(makeRoadmapEditorRow('examples', ['items', '0', 'content', 'examples'], sampleDataset)).toEqual({
+      title: '',
+      explanation: '',
+      code: '',
+      language: '',
+      expectedResult: '',
+    });
+  });
+
+  it('labels code example and choice-question fields for editors', () => {
+    const exampleHtml = renderToStaticMarkup(
+      <RoadmapEditorField
+        name="examples 1"
+        value={{ title: 'Example', explanation: 'Why', code: 'const x = 1', language: 'typescript', expectedResult: 'x equals 1' }}
+        path={['items', '0', 'content', 'examples', '0']}
+        dataset={sampleDataset}
+        onChange={() => {}}
+      />
+    );
+    const questionHtml = renderToStaticMarkup(
+      <RoadmapEditorField
+        name="reviewQuestions 1"
+        value={{ id: 'question-1', prompt: 'Choose', answer: 'A', explanation: 'Because', coreIdeaIds: ['idea-1'], options: ['A', 'B'], correctOption: 0 }}
+        path={['items', '0', 'content', 'reviewQuestions', '0']}
+        dataset={sampleDataset}
+        onChange={() => {}}
+      />
+    );
+
+    expect(exampleHtml).toContain('Mã ví dụ');
+    expect(exampleHtml).toContain('Kết quả mong đợi');
+    expect(questionHtml).toContain('Lựa chọn trắc nghiệm');
+    expect(questionHtml).toContain('Vị trí đáp án đúng (0 trở đi)');
+  });
+
+  it('lets Admin add choice options to an otherwise open-ended review question and code fields to an existing example', () => {
+    const html = renderToStaticMarkup(
+      <RoadmapEditorField
+        name="reviewQuestions 1"
+        value={{ id: 'question-1', prompt: 'Why?', answer: 'Because', explanation: 'Reason', coreIdeaIds: ['idea-1'] }}
+        path={['items', '0', 'content', 'reviewQuestions', '0']}
+        dataset={sampleDataset}
+        onChange={() => {}}
+      />
+    );
+    const exampleStubHtml = renderToStaticMarkup(
+      <RoadmapEditorField
+        name="examples 1"
+        value={{ title: 'Stub', explanation: 'Context only' }}
+        path={['items', '0', 'content', 'examples', '0']}
+        dataset={sampleDataset}
+        onChange={() => {}}
+      />
+    );
+
+    expect(html).toContain('Thêm lựa chọn trắc nghiệm');
+    expect(exampleStubHtml).toContain('Thêm mã ví dụ và kết quả mong đợi');
   });
 
   it('keeps the 478-source picker compact until an admin searches', () => {

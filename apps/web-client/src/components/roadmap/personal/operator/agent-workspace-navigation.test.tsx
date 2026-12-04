@@ -14,6 +14,18 @@ vi.mock('next/navigation', () => ({
 }));
 
 describe('Agent unified workspace navigation and draft continuity', () => {
+  it('links account settings to the existing Unified AI preferences view', () => {
+    const profileSource = readFileSync(new URL('../../../../app/(account)/profile/ProfileSettings.tsx', import.meta.url), 'utf8');
+    expect(profileSource).toContain('/ai?view=preferences');
+  });
+  it('fences old preferences loads and closes the deep-linked view from every close control', () => {
+    const source = readFileSync(new URL('./agent-workspace.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('requestGeneration !== prefsLoadGeneration.current');
+    expect(source).toContain('onOpenChange={(open) => {');
+    expect(source).toContain('if (open) setPrefsDialogOpen(true);');
+    expect(source).toContain('onClick={closePreferencesDialog}');
+    expect(source).toContain('clearPreferenceDraft();');
+  });
   it('replaces dual Companion/Operator tabs with a unified workspace shell', () => {
     const store = makeStore();
     const markup = renderToStaticMarkup(<Provider store={store}><AgentWorkspace catalog={null} /></Provider>);
