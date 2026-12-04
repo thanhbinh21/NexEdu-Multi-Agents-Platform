@@ -21,6 +21,8 @@ import {
   type AiPendingActionV1,
   type AiHarnessProjection,
   type PersonalRoadmapDocument,
+  type PersonalRoadmapEditPreviewV1,
+  type PersonalRoadmapItemActionPreviewV2,
 } from '@lms/types';
 import type { LearningOperatorOperation, LearningOperatorTask } from '../generated/prisma/index.js';
 import { legacyOperatorTaskMessages, maskOperatorGoal, operatorError } from './operator-task.service.js';
@@ -44,6 +46,8 @@ function databaseEnum<T extends string>(schema: z.ZodType<T>, value: unknown): T
 
 function safeOutcomeReason(value: unknown, kind?: string): string {
   if (typeof value !== 'string') return 'UNAVAILABLE';
+  if (kind === 'APPLIED_THEN_CHANGED' && value === 'LATER_DOCUMENT_REVISION'
+    || kind === 'APPLIED_THEN_LEARNING_CHANGED' && value === 'LATER_LEARNING_EPOCH') return 'STALE_PROPOSAL';
   const parsed = aiHarnessReasonSchema.safeParse(value);
   if (parsed.success) return parsed.data;
   if (value === 'LOCAL_QUOTA_DENIED' || value === 'PROVIDER_RATE_LIMITED') return 'QUOTA_EXCEEDED';
@@ -111,7 +115,8 @@ export function operatorOperationProofMatches(input: {
       && proof.planId === outcomePlanId
       && proof.revision === committedRevision
       && typeof proof.ownerEpoch === 'number' && Number.isSafeInteger(proof.ownerEpoch) && proof.ownerEpoch >= 1
-      && (!readback || (readback.planId === outcomePlanId && readback.kind === outcome.kind
+      && (!readback || (readback.planId === outcomePlanId && (readback.kind === outcome.kind
+        || readback.kind === 'COMPLETE' && ['APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'].includes(String(outcome.kind)))
         && readback.committedRevision === committedRevision));
   }
   const proofOwnerId = proof.ownerId ?? proof.actorId;
@@ -180,7 +185,10 @@ export function operatorTaskView(
     ...(projection.edit !== undefined ? (() => {
       const parsed = ownerPreparedProposalSchema.shape.preview.safeParse(projection.edit);
       if (!parsed.success || parsed.data.kind !== 'EDIT_OWNED_ROADMAP') throw operatorError('INTEGRITY_FAILURE', 500);
-      return { edit: parsed.data };
+      const operationKind = parsed.data.operation.kind;
+      return { edit: operationKind.startsWith('ITEM_')
+        ? parsed.data as unknown as PersonalRoadmapItemActionPreviewV2
+        : parsed.data as unknown as PersonalRoadmapEditPreviewV1 };
     })() : {}),
     ...(typeof projection.sourceRoadmapId === 'string' || projection.sourceRoadmapId === null ? { sourceRoadmapId: projection.sourceRoadmapId } : {}),
     ...(projection.document !== undefined && validatePersonalRoadmapDocument(projection.document).errors.length === 0

@@ -14,7 +14,7 @@ const canonical = (value: unknown): unknown =>
       )
     : value;
 
-const EXPECTED_HASH = '28a91a89238ccefc7f0753a0b5e1ae82e372f0e8c8a2c388f580a57d01bc4469';
+const EXPECTED_HASH = '0d72207a32cc8b3d522430a4cc37278b4a6752cee713d3201e4338df35c9ec95';
 
 const dataset = buildRoadmapCatalog();
 const actualHash = createHash('sha256').update(JSON.stringify(canonical(dataset))).digest('hex');
@@ -30,14 +30,14 @@ assert.strictEqual(dataset.roadmaps.length, 70);
 console.log('Items count:', dataset.items.length, '(expected 142)');
 assert.strictEqual(dataset.items.length, 142);
 
-console.log('Sources count:', dataset.sources.length, '(expected 491)');
-assert.strictEqual(dataset.sources.length, 491);
+console.log('Sources count:', dataset.sources.length, '(expected 581)');
+assert.strictEqual(dataset.sources.length, 581);
 
-console.log('Resources count:', dataset.resources.length, '(expected 232)');
-assert.strictEqual(dataset.resources.length, 232);
+console.log('Resources count:', dataset.resources.length, '(expected 324)');
+assert.strictEqual(dataset.resources.length, 324);
 
-console.log('Item-resource mappings count:', dataset.itemResourceMappings.length, '(expected 306)');
-assert.strictEqual(dataset.itemResourceMappings.length, 306);
+console.log('Item-resource mappings count:', dataset.itemResourceMappings.length, '(expected 367)');
+assert.strictEqual(dataset.itemResourceMappings.length, 367);
 
 assert.deepStrictEqual(dataset, ROADMAP_DATASET, 'Dataset does not match ROADMAP_DATASET!');
 

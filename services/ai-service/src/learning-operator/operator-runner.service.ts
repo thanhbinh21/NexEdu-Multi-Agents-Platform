@@ -366,12 +366,20 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       const parsedTaskInput = startOperatorTaskInputSchema.safeParse(payload);
       const directRecipeForRecovery = parsedTaskInput.success && parsedTaskInput.data.kind === 'EDIT_OWNED_ROADMAP'
         && 'recipe' in parsedTaskInput.data ? parsedTaskInput.data.recipe : undefined;
+      if (directRecipeForRecovery && 'schemaVersion' in directRecipeForRecovery) {
+        const exactTarget = { planId: directRecipeForRecovery.planId, expectedRevision: directRecipeForRecovery.expectedRevision };
+        if (checkpoint.context.editTarget && (checkpoint.context.editTarget.planId !== exactTarget.planId
+          || checkpoint.context.editTarget.expectedRevision !== exactTarget.expectedRevision)) throw operatorError('INTEGRITY_FAILURE', 500);
+        checkpoint.context.editTarget = exactTarget;
+      }
       if (checkpoint.pendingOwnerPrepare) {
         pendingOwnerPrepareInFlight = true;
         const pendingMode = checkpoint.pendingOwnerPrepare.request.recipe.mode;
-        if (pendingMode === 'REMOVE_PLACEMENTS' || pendingMode === 'RENAME_TITLE' || pendingMode === 'REORDER_PLACEMENTS') {
+        if (pendingMode === 'REMOVE_PLACEMENTS' || pendingMode === 'RENAME_TITLE' || pendingMode === 'REORDER_PLACEMENTS'
+          || pendingMode === 'ITEM_ADD' || pendingMode === 'ITEM_REMOVE' || pendingMode === 'ITEM_UPDATE' || pendingMode === 'ITEM_REORDER') {
           let prepared: RemotePreparedEdit;
-          try { prepared = await this.tools.reconcilePendingEdit(checkpoint.context, checkpoint.pendingOwnerPrepare, directRecipeForRecovery); }
+          try { prepared = await this.tools.reconcilePendingEdit(checkpoint.context, checkpoint.pendingOwnerPrepare, directRecipeForRecovery,
+            pendingMode.startsWith('ITEM_') ? () => this.reserveOwnerRead(lease, checkpoint) : undefined); }
           catch { await this.release(lease, 'PARTIAL', { reason: 'UNKNOWN_OUTCOME' }); return; }
           await this.presentEdit(actor, task, lease, checkpoint, prepared);
           pendingOwnerPrepareInFlight = false;
@@ -413,7 +421,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
             pendingOwnerPrepareInFlight = true;
             checkpoint.pendingOwnerPrepare = pending;
             await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint) });
-          });
+          }, 'schemaVersion' in input.data.recipe ? () => this.reserveOwnerRead(lease, checkpoint) : undefined);
           await this.presentEdit(actor, await this.tasks.get(actor, task.id), lease, checkpoint, prepared);
           pendingOwnerPrepareInFlight = false;
           return;
@@ -1089,8 +1097,10 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       throw operatorError('INTEGRITY_FAILURE', 500);
     }
     delete checkpoint.pendingOwnerPrepare;
+    const sourceRefs = [`MY_ROADMAP:${prepared.preview.planId}`,
+      ...(prepared.recipe.mode === 'ITEM_ADD' ? [`ROADMAP:${prepared.recipe.sourceRoadmapId}`, `ITEM:${prepared.recipe.itemId}`] : [])];
     checkpoint.observations.push({ name: prepared.recipe.mode, observation: {
-      status: 'data', sourceRefs: [`MY_ROADMAP:${prepared.preview.planId}`], truncated: false,
+      status: 'data', sourceRefs, truncated: false,
     } });
     const projection = { title: prepared.preview.title, status: prepared.preview.status,
       revision: prepared.preview.revision, edit: prepared.preview };

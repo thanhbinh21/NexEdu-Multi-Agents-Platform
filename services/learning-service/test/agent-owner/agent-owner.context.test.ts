@@ -21,6 +21,28 @@ const context: ResolvedCompanionContext = {
   sourceSummary: [{ id: refs[0]!.id, kind: 'ROADMAP', locator: 'owner roadmap structure' }],
 };
 
+describe('Learning Operator capability projection', () => {
+  const future = new Date(Date.now() + 60_000).toISOString();
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const capabilities = async (nativeOperations: string[]) => {
+    const ai = { request: vi.fn(async () => ({ enabled: true, allowApply: true, providerEnabled: true, provider: 'test' })) };
+    const owners = { policy: { allowApply: true, developmentCreateGrant: { operational: false, startsAt: past, expiresAt: future, nativeOperations } } };
+    const controller = new LearningOperatorFacadeController(ai as never, owners as never);
+    const response: any = { status: vi.fn(), json: vi.fn() };
+    response.status.mockReturnValue(response);
+    response.json.mockImplementation((body: unknown) => { response.body = body; return response; });
+    await controller.capabilities({ headers: { 'x-user-id': actorId, 'x-user-role': 'learner', 'x-trace-id': traceId } } as never, response);
+    return response.body.data.supportedKinds as string[];
+  };
+
+  it('exposes EDIT_OWNED_ROADMAP for V2 item grants and preserves V1 operations', async () => {
+    for (const operation of ['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER',
+      'REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS']) {
+      await expect(capabilities([operation])).resolves.toContain('EDIT_OWNED_ROADMAP');
+    }
+  });
+});
+
 describe('Owner composed-child cancellation', () => {
   it('fails startup when the explicit CREATE grant has an unbounded window', () => {
     const grant = { actorId, taskId: '11111111-1111-4111-8111-111111111111',
@@ -162,6 +184,76 @@ describe('AgentOwnerService retained admission fence', () => {
     await expect(service.admit(intent(changed), changed)).rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
     expect(create).not.toHaveBeenCalled();
     expect(fence).toMatchObject({ requestHash: request.requestHash, status: 'ADMITTED', controlEpoch: 1 });
+  });
+});
+
+describe('AgentOwnerService V2 roadmap action boundary', () => {
+  it('binds an exact V2 Item action to the admitted actor and operation before returning a reusable owner proposal', async () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const operationId = '33333333-3333-4333-8333-333333333333';
+    const commandId = '44444444-4444-4444-8444-444444444444';
+    const planId = '55555555-5555-4555-8555-555555555555';
+    const profile = { capability: 'operator-decision' as const, enabled: true, configured: true,
+      profileVersion: 'profile-v1', termsVersion: 'terms-v1' };
+    const fence: any = { taskId, ownerId: actorId, kind: 'EDIT_OWNED_ROADMAP', status: 'ADMITTED', controlEpoch: 1,
+      expiresAt: new Date(Date.now() + 60_000), consentExpiresAt: new Date(Date.now() + 60_000),
+      consentTermsVersion: 'terms-v1', consentProfileVersion: 'profile-v1', profileVersion: 'profile-v1',
+      manifestVersion: 'manifest-v1', policyVersion: 'policy-v1', sourceTaskId: null,
+      controls: { operations: ['ITEM_UPDATE'], receipts: {} }, currentOperationId: null, currentProposalRevision: 0 };
+    const preview = { kind: 'EDIT_OWNED_ROADMAP', planId, title: 'My Plan', status: 'ACTIVE', revision: 4,
+      operation: { kind: 'ITEM_UPDATE', noOp: false, placementId: 'canonical.docker', importanceChanged: true, contextChanged: false,
+        before: { importance: 'RECOMMENDED', contextLength: 0, privateTitleChanged: false, privateDescriptionLength: 0 },
+        after: { importance: 'OPTIONAL', contextLength: 0, privateTitleChanged: false, privateDescriptionLength: 0 } } };
+    const recipe = { schemaVersion: 2 as const, commandId, planId, expectedRevision: 4, mode: 'ITEM_UPDATE' as const,
+      placementId: 'canonical.docker', importance: 'OPTIONAL' as const };
+    const owner = { prepareAgentEdit: vi.fn(async (ownerId: string, received: any) => {
+      expect(ownerId).toBe(actorId);
+      expect(received).toEqual(recipe);
+      return { recipe, recipeHash: 'a'.repeat(64), sourceFingerprint: 'b'.repeat(64), effectiveHash: 'c'.repeat(64),
+        documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), projection: { preview }, preview };
+    }) };
+    const tx: any = {
+      $queryRaw: vi.fn(async () => []),
+      agentOwnerTaskFence: { findUnique: vi.fn(async () => fence), update: vi.fn(async ({ data }: any) => Object.assign(fence, data)) },
+      agentOwnerCommand: { findFirst: vi.fn(async () => null), create: vi.fn(async ({ data }: any) => ({ state: 'PREPARED', ...data })) },
+    };
+    const prisma: any = { agentOwnerTaskFence: tx.agentOwnerTaskFence, agentOwnerCommand: tx.agentOwnerCommand,
+      $transaction: vi.fn(async (work: (value: unknown) => unknown) => work(tx)) };
+    const policy: any = { enabled: true, allowApply: true, taskTtlMs: 60_000, version: 'policy-v1',
+      manifestVersion: 'manifest-v1', profileVersion: 'profile-v1' };
+    const service = new AgentOwnerService(prisma, owner as never, policy, async actor => actor,
+      undefined, async () => profile as any);
+
+    const proposal = await service.prepare({ traceId }, { taskId, operationId, proposalRevision: 1, expectedControlEpoch: 1, recipe });
+    expect(proposal.preview).toMatchObject({ kind: 'EDIT_OWNED_ROADMAP', planId, revision: 4,
+      operation: { kind: 'ITEM_UPDATE', placementId: 'canonical.docker' } });
+    expect(fence).toMatchObject({ ownerId: actorId, currentOperationId: operationId, currentProposalRevision: 1 });
+    expect(owner.prepareAgentEdit).toHaveBeenCalledOnce();
+
+    const unadmittedRecipe = { schemaVersion: 2 as const, commandId, planId, expectedRevision: 4, mode: 'ITEM_ADD' as const,
+      itemId: 'docker', sourceRoadmapId: 'roadmap.backend', sourcePlacementId: 'placement.docker', groupId: 'group.backend', importance: 'RECOMMENDED' as const };
+    await expect(service.prepare({ traceId }, { taskId, operationId: '66666666-6666-4666-8666-666666666666',
+      proposalRevision: 2, expectedControlEpoch: 1, recipe: unadmittedRecipe })).rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+    expect(owner.prepareAgentEdit).toHaveBeenCalledOnce();
+  });
+
+  it('accepts a V2 Development grant only for its enumerated action and exact target plan', () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const planId = '55555555-5555-4555-8555-555555555555';
+    const grant = { version: 1, id: 'aaaaaaaa-1111-4111-8111-111111111111',
+      startsAt: '2026-11-20T08:00:00.000Z', expiresAt: '2026-11-20T16:00:00.000Z', maxCreateEffects: 1,
+      nativeOperations: ['ITEM_UPDATE'], nativeTaskIds: [taskId], nativeTargetPlanIds: [planId], maxNativeEffects: 1 };
+    const policy = loadAgentOwnerPolicy({ NODE_ENV: 'development', NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true',
+      NEXEDU_OPERATOR_APPROVED_POLICY: AI_POLICY.operator.approvalVersion, LEARNING_DEVELOPMENT_CREATE_GRANT_JSON: JSON.stringify(grant) });
+    const service = new AgentOwnerService({} as never, {} as never, policy, async () => undefined);
+    const assertGrant = (value: any) => (service as any).assertCreateGrant(value, new Date('2026-11-20T10:00:00.000Z'), actorId);
+    const command = { taskId, operationId: '22222222-2222-4222-8222-222222222222', commandId: '33333333-3333-4333-8333-333333333333',
+      proposalRevision: 1, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), kind: 'ITEM_UPDATE', ownerId: actorId,
+      state: 'PREPARED', recipe: { planId } };
+    expect(() => assertGrant(command)).not.toThrow();
+    expect(() => assertGrant({ ...command, kind: 'ITEM_ADD' })).toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
+    expect(() => assertGrant({ ...command, recipe: { planId: '66666666-6666-4666-8666-666666666666' } }))
+      .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
   });
 });
 
@@ -563,11 +655,11 @@ describe('Learning Owner finite native-effect grant', () => {
 
   it('denies native commands with a different or missing task, operation, owner or target', () => {
     const service = new AgentOwnerService({} as never, {} as never, loadPolicy(developmentGrant()), async () => undefined);
-    const assertGrant = (command: any) => (service as any).assertCreateGrant(command, new Date('2026-11-20T10:00:00.000Z'));
+    const assertGrant = (command: any) => (service as any).assertCreateGrant(command, new Date('2026-11-20T10:00:00.000Z'), actorId);
     const command = { taskId, kind: 'ADD_SKILL', ownerId: actorId, state: 'PREPARED', recipe: { planId: targetPlanId } };
 
     expect(() => assertGrant(command)).not.toThrow();
-    expect(() => assertGrant({ ...command, ownerId: 'other-actor' })).not.toThrow();
+    expect(() => assertGrant({ ...command, ownerId: 'other-actor' })).toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
     expect(() => assertGrant({ ...command, taskId: '22222222-2222-4222-8222-222222222222' }))
       .toThrow(expect.objectContaining({ code: 'OUTSIDE_SCOPE' }));
     expect(() => assertGrant({ ...command, kind: 'REMOVE_PLACEMENTS' }))

@@ -1,5 +1,46 @@
 # Danh mục hình báo cáo
 
+## SSRC-030 — Scientific method/integration figures
+
+Thiết kế lại tại nguồn canonical SSRC: [Figure 1](../../research/ssrc-2026/manuscript-v2/assets/criterion-verification-pipeline.drawio) và [Figure 2](../../research/ssrc-2026/manuscript-v2/assets/nexedu-advisor-capture-boundary.drawio). Hình 1 giải thích request–packet–LLM–sáu điều kiện–ma trận–quyết định; Hình 2 là ranh giới luồng đã đánh giá, hạ tầng độ bền và khung Unified riêng. Không checkpoint/count/accounting trong hình, không nối Analyst vào verifier. Draw.io exports SVG/PDF/PNG, validator 0 lỗi; kiểm trên PDF9trang. R8 preimages giữ riêng; không chèn/sửa Docs luận văn.
+
+## SSRC-029 — R8 editorial figure labels, 04/12/2026
+
+Giữ canonical [Draw.io Figure 2](../../research/ssrc-2026/manuscript-v2/assets/nexedu-advisor-capture-boundary.drawio), topology/geometry/cell IDs không đổi. Nhãn phân biệt “Workflow tại thực nghiệm R6” với bối cảnh NexEdu Unified hiện tại; Knowledge Analyst không phải phương pháp hoặc verifier sáu điều kiện. SVG/PDF cập nhật cùng nguồn, R7 preimage được giữ riêng. Không chèn/sửa hình trong REPORT_NEXEDU.
+
+## SSRC-028 — Hình kiến trúc manuscript, 04/12/2026
+
+Sửa tại nguồn hiện có [nexedu-advisor-capture-boundary.drawio](../../research/ssrc-2026/manuscript-v2/assets/nexedu-advisor-capture-boundary.drawio), xuất [SVG](../../research/ssrc-2026/manuscript-v2/figures/nexedu-advisor-capture-boundary.svg) và [PDF](../../research/ssrc-2026/manuscript-v2/figures/nexedu-advisor-capture-boundary.pdf). Vị trí: manuscript R7, Hình 2 (Section III-D; `fig:architecture`), đã kiểm trên PDF local. Sửa số liệu R5 cũ thành R6 6 captures/12 ô/7 admissions, thêm khung Unified riêng và nêu Analyst không gọi verifier sáu điều kiện. Nguồn audit: [snapshot manifest](../../research/ssrc-2026/study-v2/reports/r7-source-snapshot-20261204/manifest.json). Native draw.io export, structural validator 0 lỗi/cảnh báo; SVG/PNG/PDF đã kiểm trực quan. Không chèn hoặc đồng bộ hình này vào REPORT_NEXEDU; không đổi caption/hình luận văn.
+
+## RPT-030 — DBML ERD theo service, 04/12/2026 — bàn giao nguồn, chưa chèn
+
+Đã tạo đúng 6 nguồn .dbml, mỗi owner một sơ đồ duy nhất, không chia nghiệp vụ hoặc gộp owner. [Bàn giao file, caption Việt và vị trí chèn](DBML-HANDOFF.md). PO tự render/bố trí/xuất/chèn trên dbdiagram.io. Lượt này không sửa Docs, không dùng image generation và không tạo ảnh.
+
+| Mã | Nguồn canonical | Bảng chính + khóa tham chiếu | Trạng thái |
+| --- | --- | ---: | --- |
+| DBML-001 | [auth-service.dbml](DBML-001-auth/auth-service.dbml) | 5 + 0 | VALIDATED; OWNER RENDER/INSERT |
+| DBML-002 | [catalog-service.dbml](DBML-002-catalog/catalog-service.dbml) | 9 + 1 | VALIDATED; OWNER RENDER/INSERT |
+| DBML-003 | [learning-service.dbml](DBML-003-learning/learning-service.dbml) | 15 + 3 | VALIDATED; OWNER RENDER/INSERT |
+| DBML-004 | [payment-service.dbml](DBML-004-payment/payment-service.dbml) | 9 + 2 | VALIDATED; OWNER RENDER/INSERT |
+| DBML-005 | [ai-service.dbml](DBML-005-ai/ai-service.dbml) | 8 + 0 | VALIDATED; OWNER RENDER/INSERT |
+| DBML-006 | [platform-service.dbml](DBML-006-platform/platform-service.dbml) | 4 + 0 | VALIDATED; OWNER RENDER/INSERT |
+
+50 bảng chính đầy đủ 836 cột hiện hành và 6 bảng tham chiếu chỉ hiện khóa cùng owner; 37 FK thực, không FK xuyên service. Tên/kiểu/NULL/PK/UNIQUE/FK/actions được kiểm với schema hiện hành, parser và SQL export nội bộ. UNIQUE biểu thức/partial cùng CHECK lưu trong Note; nullability có Note 0..1 khi cần. Source hashes/coverage tại research/rpt030-source-manifest.json; kết quả tại research/rpt030-validation-results.json. Các ERD-001–009 cũ là hình lịch sử, không phải nguồn để gộp/chia lại RPT-030. Chưa đổi số hình hoặc placeholder ERD trong Docs.
+
+## RPT-028 — Registry hình bổ sung hiện hành, 04/12/2026
+
+Đã tạo/render/review/chèn 5 hình vào Docs. [Manifest nguồn, hash, font và validator](../research/rpt028-diagram-manifest.json); [API readback](../research/rpt028-final-api-verification.json); [PDF cuối](../research/rpt028-final-pdf-verification.json). Hình UC 3.2–3.51 giữ nguyên. Số 3.1 và 3.57 (ERD, trước đây 3.54) vẫn trống.
+
+| Hình | Nguồn canonical | Trang PDF |
+| --- | --- | ---: |
+| 3.53 | [ARCH-007 C4 Container](ARCH-007-c4-containers/ARCH-007-c4-containers.drawio) | 125 |
+| 3.55 | [ARCH-004 Redis](ARCH-004-catalog-cache/ARCH-004-catalog-cache.drawio) | 130 |
+| 3.56 | [ARCH-006 nhất quán liên miền](ARCH-006-payment-learning-consistency/ARCH-006-payment-learning-consistency.drawio) | 131 |
+| 3.58 | [ARCH-008 bằng chứng tri thức](ARCH-008-knowledge-evidence/ARCH-008-knowledge-evidence.drawio) | 151 |
+| 3.60 | [ARCH-005 bảo mật](ARCH-005-security-layers/ARCH-005-security-layers.drawio) | 196 |
+
+Ảnh kỹ thuật cũ không vẽ lại: ARCH-001 vẫn 3.52; ARCH-002 đổi 3.53→3.54; ARCH-003 đổi 3.55→3.59; NAV-001 đổi 3.56→3.61. Mọi hình mới có SVG/PNG cùng thư mục. C4 là góc nhìn rút gọn về owner/container; AI chỉ là owner API/DB, không mô tả target Single-Agent. Các bảng RPT-026 dưới đây giữ giá trị lịch sử, số trang cũ không áp dụng revision RPT-028.
+
 ## RPT-026 — Registry hiện hành đã xác minh
 
 54 ảnh cuối đã đồng bộ REPORT_NEXEDU; Hình 3.1 và 3.54 giữ trống. Mỗi UC có đúng một Activity và một Sequence, font thực ≥10 pt. [Style chung](../styles/chapter3-diagram-system.md). Object ID, kích thước, hash nguồn/PNG/SVG và kết quả so ảnh PDF ở [manifest cuối](../research/chapter3-final-image-manifest.json); [kiểm tra PDF](../research/chapter3-final-verification.json). Các bảng lịch sử bên dưới đã bị registry này thay thế, không dùng object ID/caption cũ để chèn lại ảnh.

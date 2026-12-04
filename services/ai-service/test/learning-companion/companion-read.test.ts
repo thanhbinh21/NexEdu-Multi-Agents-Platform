@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
+import { COMPANION_SHARED_CONSENT_SCOPE } from '@lms/types';
 import { AiCompanionProvider, deriveCompanionCapabilityRequestId, deriveCompanionReadRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
 import { CompanionService, truncateCompanionText, type CompanionLease } from '../../src/learning-companion/companion.service.js';
 import { createAgentComposition, displayedCompositionFingerprint } from '../../src/learning-companion/companion-composition.js';
@@ -322,10 +323,15 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
   };
   const turns = new Map<string, any>([[row.id, row], ...(options.previousTurns ?? []).map((turn) => [turn.id, turn] as const)]);
   const findTurn = (id?: string) => (id && turns.get(id)) ?? row;
+  const findTurnByRequest = (owner?: string, requestId?: string) => [...turns.values()].find(turn =>
+    turn.ownerId === owner && turn.requestId === requestId) ?? null;
   const tx: any = {
     $executeRaw: vi.fn(async () => undefined), $queryRaw: vi.fn(async () => [{ generation: 1, state: 'ACTIVE' }]),
     learningCompanionTurn: {
-      findUnique: vi.fn(async ({ where }: any = {}) => findTurn(where?.id)),
+      findFirst: vi.fn(async ({ where }: any = {}) => where?.id ? findTurn(where.id) : null),
+      findUnique: vi.fn(async ({ where }: any = {}) => where?.ownerId_requestId
+        ? findTurnByRequest(where.ownerId_requestId.ownerId, where.ownerId_requestId.requestId) : findTurn(where?.id)),
+      create: vi.fn(async ({ data }: any) => { const created = { ...data }; turns.set(created.id, created); return created; }),
       updateMany: vi.fn(async ({ where, data }: any) => {
         const target = findTurn(where?.id);
         options.beforeTurnUpdate?.(target, where ?? {});
@@ -355,7 +361,9 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
   const prisma: any = {
     learningCompanionTurn: {
       findFirst: vi.fn(async ({ where }: any = {}) => findTurn(where?.id)),
-      findUnique: vi.fn(async ({ where }: any = {}) => findTurn(where?.id)), findMany: vi.fn(async () => options.previousTurns ?? []),
+      findUnique: vi.fn(async ({ where }: any = {}) => where?.ownerId_requestId
+        ? findTurnByRequest(where.ownerId_requestId.ownerId, where.ownerId_requestId.requestId) : findTurn(where?.id)),
+      findMany: vi.fn(async () => options.previousTurns ?? []),
     },
     learningCompanionConversation: { findFirst: vi.fn(async () => row.conversation) },
     learningOperatorOperation: { findFirst: vi.fn(async () => options.operatorOperation ?? null) },
@@ -472,7 +480,7 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
   service.currentContextCitations = currentContextCitations;
   const lease: CompanionLease = { turnId, conversationId, ownerId, leaseToken: row.leaseToken, workerSlot: 1, writerGeneration: 1 };
   return { row, turns, tx, prisma, service, provider, queryUserRoadmaps, getUserRoadmapDetail, publicPageReader, publicDetailReader,
-    catalogReader, currentContextCitations, lease, operatorTasks, runOriginalProcessTurn: originalProcessTurn };
+    contexts, catalogReader, currentContextCitations, lease, operatorTasks, runOriginalProcessTurn: originalProcessTurn };
 }
 
 const readEntityId = '5748d044-4b56-41c4-b057-63e92dde44ac';
@@ -2175,6 +2183,97 @@ it('completes a multi-target discovery turn from a combined search query through
     { kind: 'PUBLIC_ROADMAP', id: 'roadmap.data-engineer' },
   ]);
   expect(test.row.result.answer.groundingStatus).toBe('GROUNDED');
+});
+
+describe('Composed APPEND handoff', () => {
+  const planId = '77777777-7777-4777-8777-777777777777';
+  const skillId = 'roadmap.docker';
+  const appendRequestId = '88888888-8888-4888-8888-888888888888';
+  const operatorConsent = { termsVersion: 'operator-terms-v1', profileVersion: 'operator-profile-v1', accepted: true as const };
+  const searchArgs = { query: 'Docker', kind: 'SKILL_BASED', limit: 10 };
+  const candidate = publicCandidate(skillId, 'Docker foundations', 'SKILL_BASED');
+  const sourceFingerprint = 23;
+  const readView = {
+    version: 1 as const, searchCapability: 'search_public_roadmaps' as const,
+    queryFingerprint: serviceBodyHash({ capability: 'search_public_roadmaps', args: searchArgs, sourceFingerprint }),
+    candidates: [candidate], complete: true,
+  };
+
+  function setup(targetRevision = 7, readable = true) {
+    const test = harness('Add Docker to my roadmap', {
+      publicPages: [readPage('OK', [candidate], 'COURSE', { revisionOrFingerprint: sourceFingerprint })],
+      operatorPolicy: { enabled: true, providerEnabled: false, version: operatorConsent.termsVersion,
+        profileVersion: operatorConsent.profileVersion, evaluationProfile: { mode: 'DETERMINISTIC' } },
+      resolvedContexts: [{ ref: { kind: 'MY_ROADMAP', id: planId }, readable: true,
+        freshness: { roadmapRevision: targetRevision, contentHash: 'a'.repeat(64) } }],
+    });
+    test.contexts.resolveCompanionContexts.mockResolvedValue({ contexts: [{ ref: { kind: 'MY_ROADMAP', id: planId }, readable,
+      freshness: { roadmapRevision: targetRevision, contentHash: 'a'.repeat(64) } }], rejected: [] });
+    test.tx.learningCompanionTurn.findUnique.mockImplementation(async ({ where }: any = {}) => {
+      const found = where?.id ? test.turns.get(where.id)
+        : where?.ownerId_requestId ? [...test.turns.values()].find(turn => turn.ownerId === where.ownerId_requestId.ownerId
+          && turn.requestId === where.ownerId_requestId.requestId) : undefined;
+      return found ? structuredClone(found) : null;
+    });
+    test.operatorTasks.assertAdmissionInTransaction = vi.fn(async () => undefined);
+    test.row.status = 'COMPLETED';
+    test.row.revision = 1;
+    test.row.conversation.revision = 4;
+    test.row.conversation.nextSequence = 8;
+    test.row.conversation.consentScope = COMPANION_SHARED_CONSENT_SCOPE;
+    test.row.conversation.operatorConsentTermsVersion = operatorConsent.termsVersion;
+    test.row.conversation.operatorConsentProfileVersion = operatorConsent.profileVersion;
+    const composition = { ...createAgentComposition({ conversationId, turnId, conversationRevision: 4 }),
+      status: 'WAITING_INPUT' as const, activeStartedAt: undefined, displayedSetFingerprint: displayedCompositionFingerprint(readView) };
+    test.row.result = { answer: { blocks: [{ text: 'Docker is available.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
+      knowledgeBundle: { query: 'Docker', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' }, readView,
+      readState: { observations: [], searches: [{ capability: 'search_public_roadmaps', args: searchArgs }], readView }, composition };
+    const request = {
+      action: 'SELECT_COMPOSED_ACTION' as const, requestId: appendRequestId, expectedRevision: 4,
+      selection: { originTurnId: turnId, expectedTurnRevision: 1, compositionRevision: 1,
+        displayedSetFingerprint: composition.displayedSetFingerprint, ref: { kind: 'SKILL_ROADMAP' as const, id: skillId } },
+      operation: 'APPEND' as const, operatorConsent,
+      destination: { kind: 'APPEND' as const, planId, expectedRevision: 7 },
+    };
+    return { test, request };
+  }
+
+  it('revalidates the displayed Skill and owned target before returning a real Operator handoff', async () => {
+    const { test, request } = setup();
+    const result = await test.service.selectComposedAction({ userId: ownerId, userRole: 'learner', traceId: '' }, conversationId, request);
+    expect(result.action).toMatchObject({ lane: 'OPERATOR', prepared: {
+      actorId: ownerId, requestId: appendRequestId,
+    } });
+    expect(result.composition.selection).toMatchObject({ operation: 'APPEND', ref: { kind: 'SKILL_ROADMAP', id: skillId },
+      destination: { kind: 'APPEND', planId, expectedRevision: 7 } });
+    expect(test.operatorTasks.assertAdmissionInTransaction).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a changed owned roadmap revision before creating an Operator handoff', async () => {
+    const { test, request } = setup(8);
+    await expect(test.service.selectComposedAction({ userId: ownerId, userRole: 'learner', traceId: '' }, conversationId, request))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+    expect(test.operatorTasks.assertAdmissionInTransaction).not.toHaveBeenCalled();
+    expect(test.turns.size).toBe(1);
+  });
+
+  it('rejects a target the Owner resolver does not mark readable', async () => {
+    const { test, request } = setup(7, false);
+    await expect(test.service.selectComposedAction({ userId: ownerId, userRole: 'learner', traceId: '' }, conversationId, request))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+    expect(test.operatorTasks.assertAdmissionInTransaction).not.toHaveBeenCalled();
+    expect(test.turns.size).toBe(1);
+  });
+
+  it('rejects a Skill ref that is absent from the exact displayed candidate set', async () => {
+    const { test, request } = setup();
+    request.selection.ref.id = 'roadmap.not-displayed';
+    await expect(test.service.selectComposedAction({ userId: ownerId, userRole: 'learner', traceId: '' }, conversationId, request))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+    expect(test.contexts.resolveCompanionContexts).not.toHaveBeenCalled();
+    expect(test.operatorTasks.assertAdmissionInTransaction).not.toHaveBeenCalled();
+    expect(test.turns.size).toBe(1);
+  });
 });
 
 describe('Companion MVP safe-off', () => {

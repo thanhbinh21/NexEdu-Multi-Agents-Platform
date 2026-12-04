@@ -24,6 +24,10 @@ import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
 import { CompanionService, type CompanionRuntimeConfig } from './companion.service.js';
 import { CompanionController } from './companion.controller.js';
 import { AiUseGuard } from '../integrations/auth/ai-use.guard.js';
+import { UnifiedCompanionService } from './unified-companion.service.js';
+import { StudySessionService } from './study-session.service.js';
+import { UnifiedWorkspaceService } from './unified-workspace.service.js';
+import { ChildTaskService } from '../agent-core/child-task.service.js';
 
 function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
   const policy = loadAiPolicy(process.env, true);
@@ -68,6 +72,24 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
       useFactory: (owner: RemoteOwnerClient) => new RemoteCompanionContextResolver(owner),
     },
     {
+      provide: UnifiedCompanionService,
+      inject: [PrismaService, AiCapabilityService, CompanionGrounding, RemoteCompanionContextResolver, AgentAccountClient],
+      useFactory: (prisma: PrismaService, cpm: AiCapabilityService, grounding: CompanionGrounding,
+        contexts: RemoteCompanionContextResolver, auth: AgentAccountClient) => {
+        const runtime = new UnifiedCompanionService(prisma, cpm, grounding, contexts, {
+          enabled: () => process.env.NEXEDU_UNIFIED_AI_ENABLED === 'true', assertActive: actor => auth.assertActive(actor),
+        });
+        cpm.registerUnifiedSourceRevalidation((packet, signal) => runtime.assertPacketCurrent({
+          userId: packet.ownerId, userRole: 'learner', traceId: packet.runId,
+        }, packet, signal));
+        return runtime;
+      },
+    },
+    { provide: StudySessionService, inject: [UnifiedCompanionService], useFactory: (runtime: UnifiedCompanionService) => new StudySessionService(runtime) },
+    { provide: ChildTaskService, inject: [UnifiedCompanionService], useFactory: (runtime: UnifiedCompanionService) => new ChildTaskService(runtime) },
+    { provide: UnifiedWorkspaceService, inject: [UnifiedCompanionService, ChildTaskService],
+      useFactory: (runtime: UnifiedCompanionService, children: ChildTaskService) => new UnifiedWorkspaceService(runtime, children) },
+    {
       provide: CompanionService,
       inject: [
         PrismaService,
@@ -81,6 +103,10 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         AiRequestOptimizerService,
         ResearchDelegationService,
         ResearchTaskService,
+        UnifiedCompanionService,
+        StudySessionService,
+        ChildTaskService,
+        UnifiedWorkspaceService,
       ],
       useFactory: (
         prisma: PrismaService,
@@ -94,8 +120,18 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         optimizer: AiRequestOptimizerService,
         researchDelegations: ResearchDelegationService,
         researchTasks: ResearchTaskService,
+        unified: UnifiedCompanionService,
+        study: StudySessionService,
+        children: ChildTaskService,
+        workspace: UnifiedWorkspaceService,
       ) => {
         const config = loadCompanionRuntimeConfig();
+        unified.attachDelegation({
+          readSession: (actor, conversationId, id) => study.get(actor, conversationId, id),
+          readArtifact: (actor, conversationId, id) => workspace.artifact(actor, conversationId, id),
+          delegate: (actor, run, decision, packet, signal) => decision.childKind === 'STUDY_COACH'
+          ? study.delegateFromMain(actor, run, decision, packet, signal)
+          : children.delegate(actor, run, decision, packet) });
         return new CompanionService(
           prisma,
           config,
@@ -121,10 +157,12 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
           },
           researchDelegations,
           researchTasks,
+          unified,
+          study,
         );
       },
     },
   ],
-  exports: [CompanionService],
+  exports: [CompanionService, UnifiedCompanionService, StudySessionService, UnifiedWorkspaceService, ChildTaskService],
 })
 export class CompanionModule {}

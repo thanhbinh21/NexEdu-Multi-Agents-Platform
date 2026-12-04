@@ -1,0 +1,315 @@
+import { randomUUID } from 'node:crypto';
+import { serviceBodyHash } from '@lms/nestjs-common';
+import {
+  aiUnifiedCancelV1Schema, aiUnifiedTaskRefV1Schema, childTaskBindingV1Schema,
+  type AiBackgroundJobV4, type AiContextPacketV1, type AiRequestView, type AiRunDecisionV1,
+} from '@lms/types';
+import type { AiChildTask, AiUnifiedArtifact, AiUnifiedRun, Prisma } from '../generated/prisma/index.js';
+import { unwrapUnifiedJsonIntentResult } from './policies/canonical-routes.js';
+import type { UnifiedCompanionService } from '../learning-companion/unified-companion.service.js';
+import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
+import { lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
+import { enqueueBackgroundJobV4 } from '../learning-operator/jobs/background-job-outbox.js';
+import { RedisBackgroundWorkerPermitStore } from '../learning-operator/jobs/background-worker-permit.store.js';
+import { analysisIntent, analystPassages, bindAnalysisResult } from '../learning-research/knowledge-analyst.js';
+import { loadAuthorityCapacityPolicy } from '../learning-research/research-scheduling.js';
+import { joinChildResult } from './child-result-join.js';
+
+const active = ['QUEUED', 'RUNNING'];
+const readSignal = () => AbortSignal.timeout(10_000);
+const asActor = (child: AiChildTask): TaskActor => ({ userId: child.ownerId, userRole: 'learner', traceId: child.id });
+const jobRefs = (child: AiChildTask, kind: AiBackgroundJobV4['kind']) => ({
+  kind, targetId: child.id, targetRevision: child.backgroundRevision, writerGeneration: child.writerGeneration,
+  workflowEpoch: child.workflowEpoch, profileVersion: child.profileVersion, traceId: child.id,
+  expiresAt: (kind === 'JOIN_CHILD' ? child.deliveryUntil : child.deadlineAt).toISOString(),
+});
+type ChildTx = Prisma.TransactionClient;
+type ChildWithRun = Prisma.AiChildTaskGetPayload<{ include: { parentRun: true; allocation: true } }>;
+type Certainty = 'SETTLED' | 'UNKNOWN' | 'NOT_SENT';
+
+export class ChildTaskService {
+  constructor(private readonly runtime: UnifiedCompanionService) {}
+
+  async delegate(actor: TaskActor, run: AiUnifiedRun, decision: Extract<AiRunDecisionV1, { kind: 'DELEGATE' }>, packet: AiContextPacketV1) {
+    if (decision.childKind !== 'KNOWLEDGE_ANALYST' || run.purpose !== 'MAIN' || run.sessionId
+      || !packet.allowedCapabilities.includes('KNOWLEDGE_ANALYST')) throw operatorError('FORBIDDEN', 403);
+    await this.runtime.assertPacketCurrent(actor, packet, readSignal());
+    const routeSet = await this.runtime.routeConsentFor(run, 'KNOWLEDGE_SYNTHESIS');
+    const taskId = await this.runtime.prisma.$transaction(async tx => {
+      const authority = await this.authority(tx);
+      await tx.$queryRaw`SELECT id FROM ai_unified_runs WHERE id = ${run.id} FOR UPDATE`;
+      const parent = await tx.aiUnifiedRun.findUnique({ where: { id: run.id } });
+      if (!parent || parent.ownerId !== actor.userId || parent.status !== 'RUNNING' || parent.sessionId || parent.tombstonedAt
+        || parent.writerGeneration !== authority.generation || parent.workflowEpoch !== run.workflowEpoch || parent.revision !== run.revision
+        || parent.contextHash !== packet.packetHash || parent.goalHash !== packet.goalHash || packet.ownerId !== actor.userId
+        || packet.conversationId !== parent.conversationId || packet.runId !== parent.id || parent.deadlineAt <= new Date()) throw operatorError('STALE_TASK');
+      const requestHash = serviceBodyHash({ parentRunId: parent.id, contextHash: packet.packetHash, decision });
+      const prior = await tx.aiChildTask.findFirst({ where: { parentRunId: parent.id } });
+      if (prior) {
+        if (prior.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+        return prior.id;
+      }
+      const id = randomUUID();
+      const intent = analysisIntent(parent, packet, randomUUID(), routeSet);
+      const allocation = await this.runtime.ledger.reserveInferenceIn(tx, intent);
+      const expiry = new Date(Math.min(parent.payloadExpiresAt.getTime(), Date.parse(packet.expiresAt)));
+      const binding = childTaskBindingV1Schema.parse({
+        schemaVersion: 1, taskId: id, revision: 1, parentRunId: parent.id, conversationId: parent.conversationId,
+        ownerId: actor.userId, kind: decision.childKind, purpose: 'ANALYSIS', goalHash: parent.goalHash, inputHash: serviceBodyHash(intent.messages),
+        contextHash: packet.packetHash, parentEpoch: parent.workflowEpoch, workflowEpoch: 1, writerGeneration: authority.generation,
+        sourceRefIds: analystPassages(packet).map(p => p.sourceRef.refId), profileVersion: parent.profileVersion, allocationId: allocation.id,
+        deadlineAt: parent.deadlineAt.toISOString(), expiresAt: expiry.toISOString(),
+      });
+      const child = await tx.aiChildTask.create({ data: {
+        id, parentRunId: parent.id, ownerId: actor.userId, conversationId: parent.conversationId, kind: binding.kind, purpose: binding.purpose,
+        revision: binding.revision, parentEpoch: binding.parentEpoch, workflowEpoch: binding.workflowEpoch,
+        writerGeneration: authority.generation, goalHash: binding.goalHash, inputHash: binding.inputHash, contextHash: binding.contextHash,
+        binding, allocationId: allocation.id, requestId: parent.requestId, requestHash, profileVersion: parent.profileVersion,
+        backgroundRevision: 1, deadlineAt: parent.deadlineAt, deliveryUntil: expiry, payloadExpiresAt: expiry, metadataExpiresAt: parent.metadataExpiresAt,
+      } });
+      await enqueueBackgroundJobV4(tx, jobRefs(child, 'RUN_CHILD'));
+      return id;
+    });
+    return { text: 'Mình đang phân tích ở chế độ nền. Bạn có thể tiếp tục trò chuyện và xem kết quả trong danh sách tác vụ.', taskId };
+  }
+
+  async get(actor: TaskActor, conversationId: string, id: string) {
+    await this.runtime.assertConversation(actor, conversationId);
+    const child = await this.runtime.prisma.aiChildTask.findFirst({ where: { id, conversationId, ownerId: actor.userId },
+      include: { artifacts: { where: { status: 'AVAILABLE', tombstonedAt: null, payloadExpiresAt: { gt: new Date() } }, select: { id: true }, take: 1 } } });
+    if (!child) throw operatorError('NOT_FOUND', 404);
+    return aiUnifiedTaskRefV1Schema.parse({ schemaVersion: 1, id, conversationId, kind: child.kind, revision: child.revision,
+      status: child.payloadExpiresAt <= new Date() || child.tombstonedAt ? 'EXPIRED' : child.status, createdAt: child.createdAt.toISOString(),
+      ...(child.status === 'COMPLETED' && child.joinedAt && child.artifacts.length && child.payloadExpiresAt > new Date() && !child.tombstonedAt
+        ? { artifactId: child.artifacts[0]!.id } : {}) });
+  }
+
+  async cancel(actor: TaskActor, conversationId: string, id: string, raw: unknown) {
+    await this.runtime.assertConversation(actor, conversationId);
+    const command = aiUnifiedCancelV1Schema.parse(raw);
+    const hash = serviceBodyHash({ id, conversationId, command });
+    await this.runtime.prisma.$transaction(async tx => {
+      const child = await this.lock(tx, id);
+      if (!child || child.conversationId !== conversationId || child.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      if (child.cancelRequestId === command.requestId) {
+        if (child.cancelRequestHash !== hash) throw operatorError('REQUEST_MISMATCH');
+        return;
+      }
+      if (child.revision !== command.expectedRevision || child.joinedAt || ![...active, 'COMPLETED'].includes(child.status)) throw operatorError('STALE_TASK');
+      if (child.allocation.status === 'RESERVED' && child.allocation.providerRequestId) {
+        await this.runtime.ledger.settleInferenceIn(tx, child.allocation.providerRequestId, 'NOT_SENT');
+      }
+      await tx.aiChildTask.update({ where: { id }, data: { status: 'CANCELLED', revision: { increment: 1 },
+        ...(child.allocation.status === 'SENT' ? {} : { leaseUntil: null }),
+        cancelRequestId: command.requestId, cancelRequestHash: hash } });
+      await this.endParent(tx, child, 'CANCELLED');
+    });
+    return this.get(actor, conversationId, id);
+  }
+
+  async assertArtifactCurrent(actor: TaskActor, artifact: AiUnifiedArtifact) {
+    if (artifact.ownerId !== actor.userId || !artifact.childTaskId || artifact.status !== 'AVAILABLE' || artifact.tombstonedAt
+      || artifact.payloadExpiresAt <= new Date()) throw operatorError('NOT_FOUND', 404);
+    const child = await this.runtime.prisma.aiChildTask.findFirst({ where: { id: artifact.childTaskId, ownerId: actor.userId,
+      conversationId: artifact.conversationId, parentRunId: artifact.parentRunId, status: 'COMPLETED', joinedAt: { not: null },
+      contextHash: artifact.contextHash, goalHash: artifact.goalHash, resultHash: artifact.resultHash, resultRevision: artifact.resultRevision,
+      tombstonedAt: null, payloadExpiresAt: { gt: new Date() } }, include: { parentRun: true } });
+    if (!child || child.parentRun.status !== 'COMPLETED' || child.parentRun.tombstonedAt
+      || child.parentRun.contextHash !== artifact.contextHash || child.parentRun.goalHash !== artifact.goalHash) throw operatorError('SOURCE_UNAVAILABLE');
+    await this.runtime.assertPacketCurrent(actor, child.parentRun.contextPacket, readSignal());
+  }
+
+  private async authority(tx: ChildTx) {
+    await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR SHARE`;
+    const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } });
+    if (!authority || authority.state !== 'ACTIVE' || authority.backgroundTransportLane !== 'KAFKA') throw operatorError('UNAVAILABLE', 503);
+    return authority;
+  }
+
+  private async lock(tx: ChildTx, id: string) {
+    await tx.$queryRaw`SELECT r.id FROM ai_unified_runs r JOIN ai_child_tasks c ON c.parent_run_id = r.id WHERE c.id = ${id} FOR UPDATE OF r`;
+    await tx.$queryRaw`SELECT id FROM ai_child_tasks WHERE id = ${id} FOR UPDATE`;
+    return tx.aiChildTask.findUnique({ where: { id }, include: { parentRun: true, allocation: true } });
+  }
+
+  private async endParent(tx: ChildTx, child: AiChildTask, status: string) {
+    await tx.aiUnifiedRun.updateMany({ where: { id: child.parentRunId, status: 'RUNNING', workflowEpoch: child.parentEpoch,
+      writerGeneration: child.writerGeneration, goalHash: child.goalHash, contextHash: child.contextHash }, data: { status } });
+  }
+
+  private async completeJob(tx: ChildTx, job: AiBackgroundJobV4) {
+    await tx.aiAgentJobOutbox.updateMany({ where: { id: job.jobId, schemaVersion: 4, status: 'V4', deliveryRevision: job.deliveryRevision },
+      data: { deliveryState: 'COMPLETE', lockedUntil: null, claimToken: null, boundLeaseToken: null, boundWriterGeneration: null } });
+  }
+
+  async handle(job: AiBackgroundJobV4, permits: RedisBackgroundWorkerPermitStore, heartbeat?: () => Promise<void>,
+    startDetached?: (execute: (signal: AbortSignal) => Promise<void>) => void): Promise<void> {
+    if (job.kind === 'JOIN_CHILD') return this.join(job);
+    const claim = await this.runtime.prisma.$transaction(async tx => {
+      const authority = await this.authority(tx);
+      const child = await this.lock(tx, job.targetId);
+      const row = await lockBackgroundJob(tx, job);
+      if (!row || ['COMPLETE','DEAD_LETTER'].includes(row.deliveryState ?? '')) return;
+      if (!child || child.kind !== 'KNOWLEDGE_ANALYST' || child.backgroundRevision !== job.targetRevision || child.workflowEpoch !== job.workflowEpoch
+        || child.writerGeneration !== job.writerGeneration || child.profileVersion !== job.profileVersion) {
+        await this.completeJob(tx, job);
+        return;
+      }
+      const now = new Date();
+      if (child.status === 'RUNNING' && child.leaseUntil && child.leaseUntil > now && authority.generation === child.writerGeneration) return;
+      if (child.status === 'CANCELLED' && child.allocation.status === 'SENT' && child.leaseUntil && child.leaseUntil > now) return;
+      const neverAdmitted = child.status === 'RUNNING' && child.allocation.status === 'RESERVED' && !child.allocation.providerAttemptId
+        && child.allocation.providerRequestId && !await tx.aiProviderRequest.findUnique({
+          where: { callerService_requestId: { callerService: 'ai-service', requestId: child.allocation.providerRequestId } }, select: { id: true },
+        });
+      if (child.status !== 'QUEUED' && !neverAdmitted || child.deadlineAt <= now || child.tombstonedAt || child.writerGeneration !== authority.generation
+        || child.parentRun.status !== 'RUNNING' || child.parentRun.workflowEpoch !== child.parentEpoch || child.parentRun.contextHash !== child.contextHash) {
+        return { child, recover: true as const };
+      }
+      const policy = loadAuthorityCapacityPolicy(authority);
+      const until = new Date(Math.min(child.deadlineAt.getTime(), now.getTime() + policy.leaseMs));
+      const leased = await tx.aiChildTask.update({ where: { id: child.id }, data: {
+        leaseUntil: until, heartbeatAt: now, leaseToken: { increment: 1 }, status: 'RUNNING',
+      }, include: { parentRun: true, allocation: true } });
+      await tx.aiAgentJobOutbox.update({ where: { id: row.id }, data: {
+        deliveryState: 'CLAIMED', boundLeaseToken: leased.leaseToken, boundWriterGeneration: leased.writerGeneration,
+        lockedUntil: null, claimToken: null, nextAttemptAt: until,
+      } });
+      return { child: leased, policy, recover: false as const };
+    });
+    if (!claim) return;
+    const child = claim.child;
+    if (claim.recover) return this.recover(job, child);
+    const execute = (signal?: AbortSignal) => this.execute(job, child, claim.policy, permits, signal, startDetached ? undefined : heartbeat);
+    if (startDetached) { startDetached(execute); return; }
+    await execute();
+  }
+
+  private async execute(job: AiBackgroundJobV4, child: ChildWithRun, policy: ReturnType<typeof loadAuthorityCapacityPolicy>,
+    permits: RedisBackgroundWorkerPermitStore, stopping?: AbortSignal, heartbeat?: () => Promise<void>) {
+    const permit = { ownerId: child.ownerId, targetId: child.id, leaseToken: child.leaseToken, writerGeneration: child.writerGeneration };
+    const lane = 'RESEARCH'; // Detached Analyst shares the background pool; local Study uses the interactive turn.
+    const acquired = await permits.reserveWithPolicy(permit, policy, lane).catch(() => ({ acquired: false, permitValidUntil: undefined }));
+    if (!acquired.acquired || !acquired.permitValidUntil) return this.defer(job, child);
+    const controller = new AbortController();
+    const deadline = AbortSignal.timeout(Math.max(1, child.deadlineAt.getTime() - Date.now()));
+    const signal = AbortSignal.any(stopping ? [deadline, controller.signal, stopping] : [deadline, controller.signal]);
+    let renewal: Promise<void> | undefined;
+    const renew = async () => {
+      const renewed = await permits.renewWithPolicy(permit, policy, lane);
+      if (!renewed.renewed || !renewed.permitValidUntil) throw new Error('CHILD_PERMIT_EXPIRED');
+      const now = new Date();
+      const leaseUntil = new Date(Math.min(renewed.permitValidUntil.getTime(), child.deadlineAt.getTime()));
+      const bound = await this.runtime.prisma.aiChildTask.updateMany({ where: { id: child.id, revision: child.revision,
+        status: 'RUNNING', leaseToken: child.leaseToken, leaseUntil: { gt: now } }, data: { heartbeatAt: now, leaseUntil } });
+      if (bound.count !== 1) throw new Error('CHILD_LEASE_EXPIRED');
+      await heartbeat?.();
+    };
+    const timer = setInterval(() => {
+      if (!renewal) renewal = renew().catch(() => controller.abort()).finally(() => { renewal = undefined; });
+    }, Math.max(200, Math.floor(policy.leaseMs / 3)));
+    try {
+      const packet = await this.runtime.assertPacketCurrent(asActor(child), child.parentRun.contextPacket, signal);
+      const routeSet = await this.runtime.routeConsentFor(child.parentRun, 'KNOWLEDGE_SYNTHESIS');
+      const intent = analysisIntent(child.parentRun, packet, child.allocation.providerRequestId!, routeSet);
+      if (child.allocation.requestHash !== serviceBodyHash(intent) || child.inputHash !== serviceBodyHash(intent.messages)) throw operatorError('STALE_TASK');
+      const view = await this.runtime.cpm.submitUnifiedInference('ai-service', intent, ['ai:companion:use'], signal,
+        { taskId: child.id, revision: child.revision, workflowEpoch: child.workflowEpoch, leaseToken: child.leaseToken });
+      if (signal.aborted) await this.recover(job, child);
+      else await this.finish(job, child, view);
+    } catch {
+      await this.recover(job, child);
+    } finally {
+      clearInterval(timer);
+      await renewal;
+      await permits.releaseWithPolicy(permit, policy, lane).catch(() => undefined);
+    }
+  }
+
+  private async defer(job: AiBackgroundJobV4, child: ChildWithRun) {
+    await this.runtime.prisma.$transaction(async tx => {
+      const current = await this.lock(tx, child.id);
+      if (!current || current.status !== 'RUNNING' || current.leaseToken !== child.leaseToken || current.allocation.status !== 'RESERVED') return;
+      await tx.aiChildTask.update({ where: { id: child.id }, data: { status: 'QUEUED', leaseUntil: null } });
+      await tx.aiAgentJobOutbox.updateMany({ where: { id: job.jobId, deliveryRevision: job.deliveryRevision, boundLeaseToken: child.leaseToken },
+        data: { deliveryState: 'RETRY_WAIT', boundLeaseToken: null, boundWriterGeneration: null, deliveryRevision: { increment: 1 },
+          nextAttemptAt: new Date(Math.min(child.deadlineAt.getTime(), Date.now() + 5000)) } });
+    });
+  }
+
+  private async recover(job: AiBackgroundJobV4, child: ChildWithRun) {
+    const requestId = child.allocation.providerRequestId;
+    const existing = requestId && await this.runtime.prisma.aiProviderRequest.findUnique({
+      where: { callerService_requestId: { callerService: 'ai-service', requestId } }, select: { id: true },
+    });
+    const view = existing ? await this.runtime.cpm.getCapabilityRequest('ai-service', 'companion-text', requestId!, ['ai:companion:use']) : undefined;
+    await this.finish(job, child, view);
+  }
+
+  private async finish(job: AiBackgroundJobV4, leased: ChildWithRun, view?: AiRequestView) {
+    if (view?.status === 'SETTLED') view = { ...view, result: unwrapUnifiedJsonIntentResult(view.result) as AiRequestView['result'] };
+    await this.runtime.prisma.$transaction(async tx => {
+      const authority = await this.authority(tx);
+      const child = await this.lock(tx, leased.id);
+      const row = await lockBackgroundJob(tx, job);
+      if (!child || !row || row.deliveryState === 'COMPLETE' || child.leaseToken !== leased.leaseToken) return;
+      const allocation = child.allocation;
+      if (view && view.requestId !== allocation.providerRequestId) throw operatorError('REQUEST_MISMATCH');
+      const certainty: Certainty = view?.status === 'SETTLED' ? 'SETTLED'
+        : (allocation.status === 'RESERVED' || allocation.status === 'NOT_SENT') && !allocation.providerAttemptId ? 'NOT_SENT' : 'UNKNOWN';
+      if (allocation.providerRequestId) await this.runtime.ledger.settleInferenceIn(tx, allocation.providerRequestId, certainty);
+      if (!active.includes(child.status)) { await this.completeJob(tx, job); return; }
+      const fresh = child.writerGeneration === authority.generation && child.writerGeneration === child.parentRun.writerGeneration
+        && child.parentRun.status === 'RUNNING' && child.parentEpoch === child.parentRun.workflowEpoch && child.goalHash === child.parentRun.goalHash
+        && child.contextHash === child.parentRun.contextHash && !child.tombstonedAt && !child.parentRun.tombstonedAt;
+      let result;
+      if (fresh && certainty === 'SETTLED' && child.deliveryUntil > new Date()) {
+        try { result = bindAnalysisResult(childTaskBindingV1Schema.parse(child.binding), view!.result); } catch { /* Invalid model output has no learner artifact. */ }
+      }
+      if (result) {
+        const terminal = await tx.aiChildTask.update({ where: { id: child.id }, data: { status: 'COMPLETED', leaseUntil: null,
+          result, resultHash: serviceBodyHash(result), resultRevision: child.revision, backgroundRevision: { increment: 1 } } });
+        await enqueueBackgroundJobV4(tx, jobRefs(terminal, 'JOIN_CHILD'));
+      } else {
+        const status = certainty === 'UNKNOWN' ? 'UNKNOWN' : !fresh ? 'STALE' : child.deadlineAt <= new Date() ? 'EXPIRED' : 'FAILED';
+        await tx.aiChildTask.update({ where: { id: child.id }, data: { status, leaseUntil: null } });
+        await this.endParent(tx, child, status);
+      }
+      await this.completeJob(tx, job);
+    });
+  }
+
+  private async join(job: AiBackgroundJobV4) {
+    const snapshot = await this.runtime.prisma.aiChildTask.findUnique({ where: { id: job.targetId }, include: { parentRun: true } });
+    let packet: AiContextPacketV1 | null = null;
+    if (snapshot?.status === 'COMPLETED' && !snapshot.joinedAt && !snapshot.tombstonedAt
+      && !snapshot.parentRun.tombstonedAt && snapshot.parentRun.contextPacket && snapshot.deliveryUntil > new Date()) {
+      try { packet = await this.runtime.assertPacketCurrent(asActor(snapshot), snapshot.parentRun.contextPacket, readSignal()); }
+      catch (error) {
+        const code = (error as { code?: string })?.code;
+        if (!code || !['EXPIRED', 'NOT_FOUND', 'FORBIDDEN', 'CONSENT_STALE', 'SOURCE_UNAVAILABLE'].includes(code)) throw error;
+      }
+    }
+    await this.runtime.prisma.$transaction(async tx => {
+      const authority = await this.authority(tx);
+      const child = await this.lock(tx, job.targetId);
+      const row = await lockBackgroundJob(tx, job);
+      if (!row || row.deliveryState === 'COMPLETE') return;
+      if (child?.kind === 'KNOWLEDGE_ANALYST' && child.status === 'COMPLETED' && !child.joinedAt && !child.tombstonedAt
+        && !child.parentRun.tombstonedAt && child.backgroundRevision === job.targetRevision
+        && child.workflowEpoch === job.workflowEpoch && child.writerGeneration === job.writerGeneration && child.profileVersion === job.profileVersion) {
+        await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${child.conversationId} FOR SHARE`;
+        const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: child.conversationId } });
+        const currentConsent = conversation?.status === 'ACTIVE' && conversation.ownerId === child.ownerId
+          && conversation.engineVersion === 'UNIFIED_V1' && conversation.payloadExpiresAt > new Date()
+          && conversation.profileVersion === child.parentRun.profileVersion && conversation.termsVersion === child.parentRun.termsVersion;
+        const disposition = await joinChildResult(tx, child, child.parentRun, currentConsent ? packet : null, authority.generation);
+        if (disposition === 'STALE') {
+          await tx.aiChildTask.update({ where: { id: child.id }, data: { status: 'STALE' } });
+          await this.endParent(tx, child, 'STALE');
+        }
+      }
+      await this.completeJob(tx, job);
+    });
+  }
+}

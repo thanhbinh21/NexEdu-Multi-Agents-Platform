@@ -21,7 +21,12 @@ export function canDispatchAiJobs(role: AiProcessRole): boolean { return !isAiQu
 export function canConsumeAiJobs(role: AiProcessRole): boolean { return !isAiQualificationRuntime() && (role === 'worker' || role === 'combined'); }
 
 export function applyProviderDispatchForRole(role: AiProcessRole, env: NodeJS.ProcessEnv): void {
-  if (role === 'dispatcher') env.AI_PROVIDER_DISPATCH_ENABLED = 'false';
+  if (role === 'dispatcher') {
+    env.AI_PROVIDER_DISPATCH_ENABLED = 'false';
+    for (const key of Object.keys(env)) {
+      if (/^NEXEDU_AI_SECRET_/iu.test(key)) delete env[key];
+    }
+  }
 }
 
 /** Preserve launcher-provided process configuration over local development defaults. */
