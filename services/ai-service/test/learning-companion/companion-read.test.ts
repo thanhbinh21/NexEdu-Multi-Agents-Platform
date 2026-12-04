@@ -827,9 +827,10 @@ describe('Companion observation-driven READ', () => {
     expect(test.provider.getUsageProjection).toHaveBeenCalledWith(sourceRequestId);
   });
 
-  it('switches to the consented DeepSeek backup after a proven pre-send Gemini HTTP 429', async () => {
+  it('switches to the consented DeepSeek backup after a proven pre-send Groq HTTP 429', async () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Explain event loops.');
+    test.service.config.mode = 'PROVIDER';
     const profileVersion = `deepseek-zdr-v1@${'d'.repeat(32)}`;
     const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
     const backupRequestId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'INITIAL', 1);
@@ -842,7 +843,7 @@ describe('Companion observation-driven READ', () => {
       ? { attemptIds: ['11111111-1111-4111-8111-111111111111'], reservedUsdMicros: '200', actualUsdMicros: '0',
         dispatchCertainty: 'NOT_SENT' as const, generateDispatchState: 'NOT_SENT' as const,
         physicalPhases: [{ attemptId: '11111111-1111-4111-8111-111111111111', phase: 'GENERATE' as const, state: 'NOT_SENT' as const }],
-        providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'RATE_LIMIT_EXCEEDED',
+        providerFailure: { provider: 'groq' as const, phase: 'GENERATE' as const, category: 'RATE_LIMIT_EXCEEDED',
           errorOrigin: 'PROVIDER' as const, providerStatus: 429 } }
       : { attemptIds: ['22222222-2222-4222-8222-222222222222'], reservedUsdMicros: '0', actualUsdMicros: '0',
         dispatchCertainty: 'SENT' as const, generateDispatchState: 'SENT' as const,
@@ -872,16 +873,18 @@ describe('Companion observation-driven READ', () => {
   it('keeps a typed pre-send provider hold distinct when the backup is known NOT_SENT', async () => {
     vi.stubEnv('NEXEDU_INFERENCE_FALLBACK_ENABLED', 'true');
     const test = harness('Explain event loops.');
-    const profileVersion = `groq-free-v2@${'f'.repeat(32)}`;
+    test.service.config.mode = 'PROVIDER';
+    const profileVersion = `deepseek-zdr-v1@${'f'.repeat(32)}`;
     const sourceRequestId = deriveCompanionCapabilityRequestId(ownerId, turnId);
-    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'groq-zdr-general-v1' };
-    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'groq-zdr-general-v1',
+    test.row.input.backupConsent = { accepted: true, profileVersion, termsVersion: 'deepseek-zdr-general-v1' };
+    test.provider.getBackupConsentProfile = vi.fn(async () => ({ profileVersion, termsVersion: 'deepseek-zdr-general-v1',
+      provider: 'deepseek' as const,
       disclosure: 'Câu hỏi được gửi đến dịch vụ dự phòng bên ngoài.' }));
     test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'FAILED' as const, dispatchState: 'NOT_SENT' as const }));
     test.provider.getUsageProjection = vi.fn(async (requestId: string) => requestId === sourceRequestId
       ? { attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', dispatchCertainty: 'NOT_SENT' as const,
         generateDispatchState: 'NOT_SENT' as const, physicalPhases: [],
-        providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'PROVIDER_HOLD',
+        providerFailure: { provider: 'groq' as const, phase: 'GENERATE' as const, category: 'PROVIDER_HOLD',
           errorOrigin: 'PROVIDER' as const } }
       : { attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', dispatchCertainty: 'NOT_SENT' as const,
         generateDispatchState: 'NOT_SENT' as const, physicalPhases: [] });
@@ -1037,27 +1040,23 @@ describe('Companion observation-driven READ', () => {
     expect(test.row.usageJournal.correlationId).toBe('trace-admission-42');
   });
 
-  it('settles the initial request before one durable advanced phase without repeating it on reload', async () => {
+  it('rejects legacy REQUEST_ADVANCED in single-model provider mode without launching a duplicate call or repeating on reload', async () => {
     const test = harness('Analyze the trade-offs across several constraints');
     test.provider.generateCompanionAnswer.mockResolvedValueOnce({ kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING',
-      usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' } } as any);
+      usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'groq', model: 'fixture-model', state: 'SENT' } } as any);
     await test.service.processTurn(test.lease, new AbortController().signal);
-    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
-    expect(test.row.status).toBe('COMPLETED');
-    expect(test.row.usageJournal).toMatchObject({ version: 2, activePhase: 'INITIAL_ADVANCED',
-      requests: [{ phase: 'DECIDE', dispatchCertainty: 'SENT' }, { phase: 'INITIAL_ADVANCED', dispatchCertainty: 'SENT' }],
-      totals: { inputTokens: 20, outputTokens: 10 } });
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+    expect(test.row.status).toBe('FAILED');
+    expect(test.row.reason).toBe('PROVIDER_RESPONSE_INVALID');
     await expect(test.service.processTurn(test.lease, new AbortController().signal)).rejects.toBeDefined();
-    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledTimes(2);
+    expect(test.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
   });
 
-  it('does not launch the legacy advanced generation after Hydrogen routing is enabled', async () => {
+  it('does not launch the legacy advanced generation in single-model provider mode', async () => {
     vi.stubEnv('NODE_ENV', 'development');
-    vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true');
-    vi.stubEnv('NEXEDU_AI_HYDROGEN_ROUTING', 'true');
     const test = harness('Analyze the trade-offs across several constraints');
     test.provider.generateCompanionAnswer.mockResolvedValueOnce({ kind: 'REQUEST_ADVANCED', reason: 'MULTI_CONSTRAINT_REASONING',
-      usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'gemini', model: 'fixture-model', state: 'SENT' } } as any);
+      usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'groq', model: 'fixture-model', state: 'SENT' } } as any);
 
     await test.service.processTurn(test.lease, new AbortController().signal);
 
@@ -1082,26 +1081,28 @@ describe('Companion observation-driven READ', () => {
       const test = harness('Find the public Java Skill in NexEdu', {
         publicPages: [readPage('OK', [publicCandidate('skill.java', 'Java Foundations', 'SKILL_BASED')])],
       });
-      const consent = { accepted: true as const, profileVersion: 'or-profile-v1', termsVersion: 'groq-zdr-general-v1' };
+      test.service.config.mode = 'PROVIDER';
+      const consent = { accepted: true as const, profileVersion: `deepseek-zdr-v1@${'e'.repeat(32)}`,
+        termsVersion: 'deepseek-zdr-general-v1' };
       test.row.input.backupConsent = consent;
-      test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...consent, disclosure: 'Groq' }));
+      test.provider.getBackupConsentProfile = vi.fn(async () => ({ ...consent, provider: 'deepseek' as const, disclosure: 'DeepSeek' }));
       test.provider.lookupBackupRequest = vi.fn(async () => ({ state: 'ABSENT' as const }));
       const sourceId = deriveCompanionReadRequestId(ownerId, turnId, 'DECIDE');
       const decideId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'DECIDE', 1);
       const refineId = deriveFallbackCapabilityRequestId('COMPANION', turnId, 'REFINE', 2);
       const result = { decision: { kind: 'READ', calls: [{ name: 'search_public_roadmaps', args: { limit: 10, query: 'Java' } }] },
-        usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'groq', model: 'fixture-model', state: 'SENT' } };
+        usage: { inputTokens: 10, outputTokens: 5 }, dispatch: { provider: 'deepseek', model: 'fixture-model', state: 'SENT' } };
       let decided = false;
       test.provider.lookupBackupReadRequest = vi.fn(async (id: string) => id === decideId && decided
         ? { state: 'SETTLED' as const, result } : { state: 'ABSENT' as const });
       test.provider.getUsageProjection = vi.fn(async (id: string) => id === sourceId
         ? { attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0', dispatchCertainty: 'NOT_SENT' as const,
           generateDispatchState: 'NOT_SENT' as const, physicalPhases: [],
-          providerFailure: { provider: 'gemini' as const, phase: 'GENERATE' as const, category: 'PROVIDER_HOLD', errorOrigin: 'PROVIDER' as const } }
+          providerFailure: { provider: 'groq' as const, phase: 'GENERATE' as const, category: 'PROVIDER_HOLD', errorOrigin: 'PROVIDER' as const } }
         : { attemptIds: [], reservedUsdMicros: '0', actualUsdMicros: '0',
           dispatchCertainty: 'SENT' as const, generateDispatchState: 'SENT' as const });
       test.provider.generateReadDecision
-        .mockRejectedValueOnce(Object.assign(new Error('Gemini cooldown'), { notDispatched: true }))
+        .mockRejectedValueOnce(Object.assign(new Error('Groq provider hold'), { notDispatched: true }))
         .mockImplementationOnce(async () => { decided = true; return result; })
         .mockResolvedValueOnce({ ...result, decision: { kind: 'CLARIFY', message: 'Which Java topic?', candidateRefs: [] } });
       await test.service.executeReadTurn(test.lease, { userId: ownerId, userRole: 'learner' }, test.row.input.text,

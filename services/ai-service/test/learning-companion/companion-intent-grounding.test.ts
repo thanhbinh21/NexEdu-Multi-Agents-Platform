@@ -292,6 +292,105 @@ async function expectWriteSafeOff(harness: any) {
 }
 
 describe('Companion intent routing and current-context grounding', () => {
+  it('does not let an answer-only cache bypass the available delegation decision', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_RESEARCH_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_MULTI_AGENT_V1_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_V2_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_QUALITY_ENABLED', 'true');
+    try {
+      const harness = createHarness({ text: 'Compare backend architecture documentation' });
+      harness.service.researchDelegations = {};
+      vi.spyOn(harness.service.optimizer, 'isEligibleForSharedCache').mockReturnValue(true);
+      const cached = vi.spyOn(harness.service.optimizer, 'getCachedCompanionAnswer').mockResolvedValue({
+        groundingStatus: 'GENERAL', blocks: [{ text: 'Old cached answer', evidence: 'GENERAL', citationRefs: [] }],
+      });
+      await harness.service.processTurn(harness.lease, new AbortController().signal);
+      expect(cached).not.toHaveBeenCalled();
+      expect(harness.provider.generateCompanionAnswer).toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('does not offer delegation when the text-first pipeline is disabled', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_MULTI_AGENT_V1_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_QUALITY_ENABLED', 'false');
+    try {
+      const harness = createHarness({ text: 'Compare HTTP framework architectures in depth' });
+      harness.service.researchDelegations = {};
+      await harness.service.processTurn(harness.lease, new AbortController().signal);
+      expect(harness.provider.generateCompanionAnswer).toHaveBeenCalled();
+      expect(harness.provider.generateCompanionAnswer.mock.calls[0]![0].delegationOptions).toBeUndefined();
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('does not advertise research delegation when the live Research capability is at capacity', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_RESEARCH_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_MULTI_AGENT_V1_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_V2_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_QUALITY_ENABLED', 'true');
+    try {
+      const harness = createHarness({ text: 'Compare backend architectures in depth for a learning platform.' });
+      const getCapabilities = vi.fn(async () => ({ primary: {
+        available: false, profileVersion: 'research-profile-v1', termsVersion: 'research-terms-v1', disclosure: 'Research disclosure',
+      } }));
+      harness.service.researchDelegations = {};
+      harness.service.researchTasks = { getCapabilities };
+
+      await harness.service.processTurn(harness.lease, new AbortController().signal);
+
+      expect(getCapabilities).toHaveBeenCalledWith(ownerId);
+      expect(harness.provider.generateCompanionAnswer).toHaveBeenCalledOnce();
+      expect(harness.provider.generateCompanionAnswer.mock.calls[0]![0].researchAdvisorUnavailable).toBe(true);
+      expect(harness.provider.generateCompanionAnswer.mock.calls[0]![0].delegationOptions).toBeUndefined();
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('drops a delegation proposal if Research becomes unavailable after inference', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('NEXEDU_RESEARCH_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_MULTI_AGENT_V1_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_GRAPH_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_V2_ENABLED', 'true');
+    vi.stubEnv('NEXEDU_RESEARCH_QUALITY_ENABLED', 'true');
+    try {
+      const actionDecision = { kind: 'DELEGATE_RESEARCH', capability: 'research.advisor', capabilityVersion: 1,
+        goal: 'Compare backend architecture options for a learning platform.', deliverable: 'TECH_RESEARCH_REPORT',
+        language: 'en', focusQuestions: ['Which option best fits a small team?'], contextRefIds: [] };
+      const harness = createHarness({ text: 'Compare backend architecture options for a learning platform.', actionDecision });
+      const available = { primary: { available: true, profileVersion: 'research-profile-v1',
+        termsVersion: 'research-terms-v1', disclosure: 'Research disclosure' } };
+      const unavailable = { primary: { ...available.primary, available: false } };
+      const getCapabilities = vi.fn().mockResolvedValueOnce(available).mockResolvedValueOnce(unavailable);
+      const propose = vi.fn();
+      harness.service.researchDelegations = { propose };
+      harness.service.researchTasks = { getCapabilities };
+
+      await harness.service.processTurn(harness.lease, new AbortController().signal);
+
+      expect(getCapabilities).toHaveBeenCalledTimes(2);
+      expect(propose).not.toHaveBeenCalled();
+      expect(harness.row.result.answer.actionDecision).toEqual({ kind: 'CHAT' });
+      expect(harness.row.result.answer.blocks[0].text).toContain('Research Advisor');
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('excludes unauthorized delegation reference metadata from provider input', async () => {
+    vi.stubEnv('NEXEDU_MULTI_AGENT_V1_ENABLED', 'true');
+    try {
+      const ref = { kind: 'PUBLIC_ROADMAP', id: 'roadmap.revoked' } as const;
+      const harness = createHarness({ text: 'Compare HTTP framework architectures in depth', resolve: vi.fn(async () => ({
+        contexts: [{ ref, title: 'Revoked private project title', scope: '', freshness: { contentHash: 'a'.repeat(64) },
+          readable: false, providerDisposition: 'ELIGIBLE', omittedFields: [], sourceSummary: [] }], rejected: [],
+      })) });
+      harness.service.researchDelegations = {};
+      harness.row.input = { text: 'Compare HTTP framework architectures in depth', contextRefs: [ref], contextSnapshot: [{ ref, contentHash: 'a'.repeat(64) }] };
+      await harness.service.processTurn(harness.lease, new AbortController().signal);
+      expect(harness.provider.generateCompanionAnswer).not.toHaveBeenCalled();
+      expect(harness.row.reason).toBe('SOURCE_UNAVAILABLE');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('keeps owner-scoped conversation history available when inference is disabled', async () => {
     const harness = createHarness({ text: 'Explain event loops.' });
     harness.service.config.enabled = false;
@@ -1954,6 +2053,31 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
       expect(cleanup).not.toHaveBeenCalled();
     } finally {
       harness.service.onModuleDestroy();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('staggers startup cleanup on non-dispatcher roles and passes a 15s timeout to the preflight transaction', async () => {
+    const harness = createHarness({ text: 'Explain event loops.', lifecycle: true });
+    vi.useFakeTimers();
+    vi.stubEnv('AI_PROCESS_ROLE', 'worker');
+    try {
+      const cleanupSpy = vi.spyOn(harness.service, 'cleanupExpired').mockResolvedValue({
+        expiredConversations: 0, purgedPayloads: 0, purgedMetadata: 0, releasedSlots: 0,
+      });
+      harness.service.onModuleInit();
+      expect(cleanupSpy).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(cleanupSpy).toHaveBeenCalledTimes(1);
+      harness.service.beginDrain();
+
+      cleanupSpy.mockRestore();
+      await harness.service.cleanupExpired();
+      expect(harness.prisma.$transaction).toHaveBeenCalled();
+      expect(harness.prisma.$transaction.mock.calls[0]?.[1]).toMatchObject({ timeout: 15_000 });
+    } finally {
+      harness.service.beginDrain();
+      vi.useRealTimers();
       vi.unstubAllEnvs();
     }
   });

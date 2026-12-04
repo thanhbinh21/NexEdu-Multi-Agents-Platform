@@ -8,11 +8,14 @@ import { IntegrationsModule } from '../integrations/integrations.module.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
 import { QUALIFICATION_CALL_BUDGET, type QualificationCallBudget } from '../capabilities/qualification-call-budget.js';
-import { geminiRoutingEnabled, loadAiPolicy } from '../agent-core/policies/ai-policy.js';
+import { loadAiPolicy } from '../agent-core/policies/ai-policy.js';
 import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
 import { AgentAccountClient } from '../integrations/auth/agent-account.client.js';
 import { OperatorModule } from '../learning-operator/operator.module.js';
 import { OperatorTaskService } from '../learning-operator/operator-task.service.js';
+import { LearningResearchModule } from '../learning-research/learning-research.module.js';
+import { ResearchDelegationService } from '../learning-research/research-delegation.service.js';
+import { ResearchTaskService } from '../learning-research/research-task.service.js';
 import { AiCompanionProvider } from './providers/ai-companion.provider.js';
 import { CompanionAttachmentClient } from '../integrations/media/companion-attachment.client.js';
 import { CompanionGrounding } from './companion-grounding.js';
@@ -29,7 +32,7 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
   const enabled = true;
   return {
     enabled,
-    mode: enabled ? 'GEMINI' : 'OFF',
+    mode: enabled ? 'PROVIDER' : 'OFF',
     reason: enabled ? 'READY' : 'OFF',
     policyVersion: companion.policyVersion || 'companion-off',
     profileVersion: companion.profileVersion,
@@ -41,14 +44,14 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
     payloadRetentionMs: (companion.payloadRetentionDays ?? 7) * 86_400_000,
     metadataRetentionMs: (companion.metadataRetentionDays ?? 30) * 86_400_000,
     leaseMs: operator.leaseMs,
-    turnTimeoutMs: geminiRoutingEnabled(process.env) ? COMPANION_BOUNDS.turnTimeoutMs : 150_000,
+    turnTimeoutMs: 150_000,
     retrievalTimeoutMs: COMPANION_BOUNDS.retrievalTimeoutMs,
     imagePolicy: companion.imagePolicy,
   };
 }
 
 @Module({
-  imports: [PrismaModule, CapabilitiesModule, IntegrationsModule, OperatorModule],
+  imports: [PrismaModule, CapabilitiesModule, IntegrationsModule, OperatorModule, LearningResearchModule],
   controllers: [CompanionController],
   providers: [
     AiUseGuard,
@@ -76,6 +79,8 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         CompanionAttachmentClient,
         QUALIFICATION_CALL_BUDGET,
         AiRequestOptimizerService,
+        ResearchDelegationService,
+        ResearchTaskService,
       ],
       useFactory: (
         prisma: PrismaService,
@@ -87,6 +92,8 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         attachments: CompanionAttachmentClient,
         qualificationBudget: QualificationCallBudget | undefined,
         optimizer: AiRequestOptimizerService,
+        researchDelegations: ResearchDelegationService,
+        researchTasks: ResearchTaskService,
       ) => {
         const config = loadCompanionRuntimeConfig();
         return new CompanionService(
@@ -112,6 +119,8 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
               return { enabled: false, profileVersion: null, termsVersion: null };
             }
           },
+          researchDelegations,
+          researchTasks,
         );
       },
     },

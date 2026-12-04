@@ -47,9 +47,9 @@ export type VibiQualificationCase = z.infer<typeof caseFileSchema>[number];
 const allowedSchemas: Partial<Record<AiCapabilityRequest['purpose'], readonly string[]>> = {
   'companion-text': ['companion.generation.v1', 'companion.read.v1'],
   'operator-decision': ['operator.decision.v1'],
-  'career-intelligence': ['gemini.text.v1'],
-  'creator-metadata': ['gemini.text.v1'],
-  'creator-metadata-titles': ['gemini.text.v1'],
+  'career-intelligence': ['draft.text.v1'],
+  'creator-metadata': ['draft.text.v1'],
+  'creator-metadata-titles': ['draft.text.v1'],
   'research-text': [
     'research.plan.v1', 'research.plan.v2', 'research.next-action.v1',
     'research.analyze.v2', 'research.synthesize.v1', 'research.synthesize.v2',

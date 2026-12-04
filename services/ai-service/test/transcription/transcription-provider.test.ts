@@ -1,105 +1,36 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  deleteGeminiFile,
-  GEMINI_TEXT_TRANSCRIPTION_MODEL,
-  parseGeminiGenerateTranscript,
-  parseGeminiTextTranscript,
-  parseGeminiTranscript,
-  transcribeGeminiCaptions,
-  TranscriptionProviderError,
-} from '../../src/transcription/transcription-provider.js';
+import { transcribeOpenAiCompatibleAudio, TranscriptionProviderError } from '../../src/transcription/transcription-provider.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('AI Service Gemini transcription output', () => {
-  it('reads REST model output text while excluding user input and thoughts', () => {
-    expect(parseGeminiTextTranscript({ status: 'completed', steps: [
-      { type: 'user_input', content: [{ type: 'text', text: 'Not a transcript' }] },
-      { type: 'model_output', content: [{ type: 'thought', text: 'Private reasoning' }, { type: 'text', text: 'Xin ' }, { type: 'text', text: 'chào.' }] },
-    ] })).toBe('Xin chào.');
-  });
-
-  it('reads legacy REST outputs without requiring SDK output_text', () => {
-    expect(parseGeminiTextTranscript({ status: 'completed', outputs: [{ type: 'text', text: ' Transcript thuần. ' }] })).toBe('Transcript thuần.');
-  });
-
-  it('returns only a stable diagnostic when provider output does not contain transcript text', () => {
-    expect(() => parseGeminiTextTranscript({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: '' }] }] }))
-      .toThrow('NO_TRANSCRIPT_TEXT');
-    try {
-      parseGeminiTextTranscript({ status: 'completed', steps: [{ type: 'user_input', content: [{ type: 'text', text: 'Do not log this input' }] }] });
-      throw new Error('Expected provider error');
-    } catch (error) {
-      expect(error).toBeInstanceOf(TranscriptionProviderError);
-      expect((error as TranscriptionProviderError).code).toBe('UNRECOGNIZED_PROVIDER_RESPONSE');
-      expect((error as Error).message).not.toContain('Do not log this input');
-    }
-  });
-
-  it('accepts complete structured transcripts and rejects blocked, empty or truncated results', () => {
-    const segments = [{ start: 0.25, end: 1.8, text: 'Xin chào.' }];
-    const response = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ segments }) }] } }] };
-    expect(parseGeminiGenerateTranscript(response, 3)).toEqual({ fullText: 'Xin chào.', segments });
-    expect(() => parseGeminiGenerateTranscript({ candidates: [{ ...response.candidates[0], finishReason: 'MAX_TOKENS' }] }, 3)).toThrow('PROVIDER_OUTPUT_INCOMPLETE');
-    expect(() => parseGeminiGenerateTranscript({ promptFeedback: { blockReason: 'SAFETY' } }, 3)).toThrow('PROVIDER_BLOCKED');
-    expect(() => parseGeminiGenerateTranscript({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"segments":[]}' }] } }] }, 3)).toThrow('NO_SPEECH_DETECTED');
-  });
-
-  it('rejects invalid caption times without fabricating or repairing provider boundaries', () => {
-    for (const segments of [
-      [{ start: 2, end: 1, text: 'bad' }],
-      [{ start: 0, end: 4, text: 'past duration' }],
-      [{ start: 0, end: 2, text: 'first' }, { start: 1, end: 2.5, text: 'overlap' }],
-    ]) {
-      expect(() => parseGeminiGenerateTranscript({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ segments }) }] } }] }, 3))
-        .toThrow('INVALID_PROVIDER_TIMESTAMPS');
-    }
-  });
-
-  it('requests structured captions from Flash-Lite and records retryable provider-file cleanup', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(new Response(null, { headers: { 'x-goog-upload-url': 'https://generativelanguage.googleapis.com/upload-test' } }))
-      .mockResolvedValueOnce(Response.json({ file: { name: 'files/test_audio', uri: 'https://generativelanguage.googleapis.com/v1beta/files/test_audio' } }))
-      .mockResolvedValueOnce(Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"segments":[{"start":0.25,"end":1.8,"text":"Xin chào."}]}' }] } }] }))
-      .mockResolvedValueOnce(new Response(null));
+describe('OpenAI-compatible transcription provider', () => {
+  it('sends buffered audio to the configured compatible endpoint and preserves word timing', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ words: [
+      { start: 0.1, end: 0.4, word: 'Xin' }, { start: 0.5, end: 0.9, word: 'chào.' },
+    ] }));
     vi.stubGlobal('fetch', fetch);
-    const onFileUploaded = vi.fn(async () => {});
-    const onFileCleanup = vi.fn(async () => {});
 
-    expect(await transcribeGeminiCaptions({ audio: Buffer.from('fixture'), duration: 3, language: 'vi', key: 'test-key',
-      signal: AbortSignal.timeout(5000), onFileUploaded, onFileCleanup }))
-      .toEqual({ fullText: 'Xin chào.', segments: [{ start: 0.25, end: 1.8, text: 'Xin chào.' }] });
-    expect(fetch.mock.calls[2][0]).toBe(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TEXT_TRANSCRIPTION_MODEL}:generateContent`);
-    const body = JSON.parse(fetch.mock.calls[2][1]?.body as string);
-    expect(body.generationConfig.responseMimeType).toBe('application/json');
-    expect(body.generationConfig.responseSchema.properties.segments.items.required).toEqual(['start', 'end', 'text']);
-    expect(JSON.stringify(body)).not.toContain('timestamp_granularities');
-    expect(onFileUploaded).toHaveBeenCalledWith('files/test_audio');
-    expect(onFileCleanup).toHaveBeenCalledWith('files/test_audio', true);
-    expect(fetch).toHaveBeenCalledTimes(4);
+    await expect(transcribeOpenAiCompatibleAudio({ audio: Buffer.from('fixture'), key: 'test-key', duration: 3,
+      language: 'vi', signal: AbortSignal.timeout(5000) }))
+      .resolves.toEqual([{ start: 0.1, end: 0.9, text: 'Xin chào.' }]);
+
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe('https://api.groq.com/openai/v1/audio/transcriptions');
+    expect(init?.method).toBe('POST');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-key');
+    const body = init?.body as FormData;
+    expect((body.get('file') as File).name).toBe('audio.flac');
+    expect(body.get('model')).toBe('whisper-large-v3');
+    expect(body.get('response_format')).toBe('verbose_json');
+    expect(body.get('language')).toBe('vi');
+    expect(body.getAll('timestamp_granularities[]')).toEqual(['word']);
   });
 
-  it('reads documented word_info annotations and keeps timing', () => {
-    expect(parseGeminiTranscript({ status: 'completed', steps: [{ content: [{ annotations: [
-      { type: 'word_info', text: 'React', start_offset: '0.100s', end_offset: '0.400s' },
-      { type: 'word_info', text: 'hooks.', start_offset: '0.500s', end_offset: '0.900s' },
-    ] }] }] }, 3)).toEqual([{ start: .1, end: .9, text: 'React hooks.' }]);
-  });
-
-  it('rejects untimed text rather than fabricating captions', () => {
-    expect(() => parseGeminiTranscript({ status: 'completed', output_text: 'invented' }, 3)).toThrow('NO_SPEECH_OR_TIMESTAMPS');
-  });
-
-  it('accepts overlapping word spans inside one caption while preserving real boundaries', () => {
-    expect(parseGeminiTranscript({ status: 'completed', steps: [{ content: [{ annotations: [
-      { type: 'word_info', text: 'Xin', start_offset: '0.100s', end_offset: '0.400s' },
-      { type: 'word_info', text: 'chào.', start_offset: '0.350s', end_offset: '0.900s' },
-    ] }] }] }, 3)).toEqual([{ start: .1, end: .9, text: 'Xin chào.' }]);
-  });
-
-  it('does not delete arbitrary provider URLs during cleanup', async () => {
-    const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
-    expect(await deleteGeminiFile('https://example.org/secret', 'key')).toBe(false);
-    expect(fetch).not.toHaveBeenCalled();
+  it('rejects invalid timings without repairing provider boundaries', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ words: [
+      { start: 0.8, end: 0.4, word: 'invalid' },
+    ] })));
+    await expect(transcribeOpenAiCompatibleAudio({ audio: Buffer.from('fixture'), key: 'test-key', duration: 3,
+      signal: AbortSignal.timeout(5000) })).rejects.toBeInstanceOf(TranscriptionProviderError);
   });
 });

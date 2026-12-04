@@ -1,16 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 
-const provider = vi.hoisted(() => ({
-  transcribeGeminiCaptions: vi.fn(),
-  deleteGeminiFile: vi.fn(),
-}));
+const provider = vi.hoisted(() => ({ transcribeOpenAiCompatibleAudio: vi.fn() }));
 
 vi.mock('../../src/transcription/transcription-provider.js', () => ({
-  GEMINI_TEXT_TRANSCRIPTION_MODEL: 'gemini-test-model',
   MAX_TRANSCRIPTION_AUDIO_BYTES: 25 * 1024 * 1024,
-  transcribeGeminiCaptions: provider.transcribeGeminiCaptions,
-  deleteGeminiFile: provider.deleteGeminiFile,
+  transcribeOpenAiCompatibleAudio: provider.transcribeOpenAiCompatibleAudio,
 }));
 
 import { AiTranscriptionError, AiTranscriptionService } from '../../src/transcription/ai-transcription.service.js';
@@ -22,7 +17,7 @@ const input = {
   audioBase64: Buffer.from('small audio fixture').toString('base64'),
   duration: 12,
   language: 'vi' as const,
-  expectedModel: 'gemini-test-model',
+  expectedModel: 'whisper-large-v3',
 };
 
 function createHarness(governance?: AiGovernanceService) {
@@ -54,18 +49,16 @@ function createHarness(governance?: AiGovernanceService) {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  provider.transcribeGeminiCaptions.mockReset();
-  provider.deleteGeminiFile.mockReset();
+  provider.transcribeOpenAiCompatibleAudio.mockReset();
 });
 
 describe('AI transcription request ownership and replay', () => {
   const configure = () => {
     vi.stubEnv('NODE_ENV', 'test');
-    vi.stubEnv('NEXEDU_GEMINI_ENABLED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_ENABLED', 'true');
-    vi.stubEnv('AI_TRANSCRIPTION_MODE', 'gemini');
+    vi.stubEnv('AI_TRANSCRIPTION_MODE', 'openai-compatible');
     vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'true');
-    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_API_KEY', 'synthetic-test-key');
+    vi.stubEnv('AI_TRANSCRIPTION_API_KEY', 'synthetic-test-key');
   };
 
   it('uses HTTP 200 for the successful transcription response envelope', () => {
@@ -76,29 +69,36 @@ describe('AI transcription request ownership and replay', () => {
     configure();
     const governance = new AiGovernanceService({} as never);
     const { service, readRow } = createHarness(governance);
-    provider.transcribeGeminiCaptions.mockResolvedValue({ fullText: 'Xin chào', segments: [{ start: 0, end: 1, text: 'Xin chào' }] });
+    provider.transcribeOpenAiCompatibleAudio.mockResolvedValue([{ start: 0, end: 1, text: 'Xin chào' }]);
 
     await expect(service.transcribe(input)).resolves.toMatchObject({ fullText: 'Xin chào' });
-    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+    expect(provider.transcribeOpenAiCompatibleAudio).toHaveBeenCalledOnce();
     expect(readRow()).toMatchObject({ status: 'COMPLETED' });
   });
 
   it('accepts multi-megabyte audio within the supported limit without overflowing validation', async () => {
     configure();
     const { service } = createHarness();
-    provider.transcribeGeminiCaptions.mockResolvedValue({ fullText: 'Xin chào', segments: [{ start: 0, end: 1, text: 'Xin chào' }] });
+    provider.transcribeOpenAiCompatibleAudio.mockResolvedValue([{ start: 0, end: 1, text: 'Xin chào' }]);
 
     await expect(service.transcribe({ ...input, audioBase64: Buffer.alloc(4 * 1024 * 1024).toString('base64') }))
       .resolves.toMatchObject({ fullText: 'Xin chào' });
-    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+    expect(provider.transcribeOpenAiCompatibleAudio).toHaveBeenCalledOnce();
   });
 
   it.each(['Zg=', 'Zg===', 'Z g==', 'Zh==', '!!!!', ''])('rejects noncanonical audio without dispatch: %j', async (audioBase64) => {
     configure();
     const { service, prisma } = createHarness();
     await expect(service.transcribe({ ...input, audioBase64 })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-    expect(provider.transcribeGeminiCaptions).not.toHaveBeenCalled();
+    expect(provider.transcribeOpenAiCompatibleAudio).not.toHaveBeenCalled();
     expect(prisma.aiTranscriptionRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('advertises Groq only when the compatible transcription route is configured', () => {
+    configure();
+    const { service } = createHarness();
+    expect(service.getProfile()).toMatchObject({ enabled: true, configured: true, mode: 'openai-compatible',
+      provider: 'groq', model: 'whisper-large-v3', qualified: true });
   });
 
   it('denies transcription provider work in qualification mode', async () => {
@@ -107,26 +107,25 @@ describe('AI transcription request ownership and replay', () => {
     const { service, prisma } = createHarness();
 
     await expect(service.transcribe(input)).rejects.toBeInstanceOf(AiTranscriptionError);
-    expect(provider.transcribeGeminiCaptions).not.toHaveBeenCalled();
+    expect(provider.transcribeOpenAiCompatibleAudio).not.toHaveBeenCalled();
     expect(prisma.aiTranscriptionRequest.create).not.toHaveBeenCalled();
     await expect(service.deleteProviderFile('files/qualification-file')).resolves.toBe(false);
-    expect(provider.deleteGeminiFile).not.toHaveBeenCalled();
   });
 
-  it('returns the retained result on replay without calling the provider twice', async () => {
+  it('transcribes buffered audio once and returns the retained result on replay', async () => {
     configure();
     const { service, readRow } = createHarness();
-    const generated = { fullText: 'Xin chào', segments: [{ start: 0, end: 1, text: 'Xin chào' }] };
-    provider.transcribeGeminiCaptions.mockImplementation(async ({ onFileUploaded, onFileCleanup }) => {
-      await onFileUploaded('files/transcription-fixture');
-      await onFileCleanup('files/transcription-fixture', true);
-      return generated;
-    });
+    const generated = [{ start: 0, end: 1, text: 'Xin chào' }];
+    provider.transcribeOpenAiCompatibleAudio.mockResolvedValue(generated);
 
-    await expect(service.transcribe(input)).resolves.toEqual({ provider: 'gemini', model: 'gemini-test-model', ...generated });
-    await expect(service.transcribe(input)).resolves.toEqual({ provider: 'gemini', model: 'gemini-test-model', ...generated });
+    const expected = { provider: 'groq', model: 'whisper-large-v3', fullText: 'Xin chào', segments: generated };
+    await expect(service.transcribe(input)).resolves.toEqual(expected);
+    await expect(service.transcribe(input)).resolves.toEqual(expected);
 
-    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+    expect(provider.transcribeOpenAiCompatibleAudio).toHaveBeenCalledOnce();
+    const [request] = provider.transcribeOpenAiCompatibleAudio.mock.calls[0];
+    expect(request.audio).toEqual(Buffer.from(input.audioBase64, 'base64'));
+    expect(request).toMatchObject({ key: 'synthetic-test-key', duration: 12, language: 'vi' });
     expect(readRow()).toMatchObject({ status: 'COMPLETED', cleanupFile: null });
     expect(readRow()?.resultExpiresAt).toBeInstanceOf(Date);
   });
@@ -134,21 +133,21 @@ describe('AI transcription request ownership and replay', () => {
   it('rejects a replay with different input and does not dispatch it', async () => {
     configure();
     const { service } = createHarness();
-    provider.transcribeGeminiCaptions.mockResolvedValue({ fullText: 'Xin chào', segments: [{ start: 0, end: 1, text: 'Xin chào' }] });
+    provider.transcribeOpenAiCompatibleAudio.mockResolvedValue([{ start: 0, end: 1, text: 'Xin chào' }]);
     await service.transcribe(input);
 
     await expect(service.transcribe({ ...input, audioBase64: Buffer.from('different audio').toString('base64') }))
       .rejects.toMatchObject<Partial<AiTranscriptionError>>({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409 });
-    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+    expect(provider.transcribeOpenAiCompatibleAudio).toHaveBeenCalledOnce();
   });
 
   it('does not redispatch a request with an unknown provider outcome', async () => {
     configure();
     const { service, prisma } = createHarness();
-    provider.transcribeGeminiCaptions.mockRejectedValue(new Error('provider failure'));
+    provider.transcribeOpenAiCompatibleAudio.mockRejectedValue(new Error('provider failure'));
     await expect(service.transcribe(input)).rejects.toThrow();
     expect(prisma.aiTranscriptionRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'UNKNOWN' } }));
     await expect(service.transcribe(input)).rejects.toMatchObject<Partial<AiTranscriptionError>>({ code: 'DISPATCH_OUTCOME_UNKNOWN', statusCode: 409 });
-    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+    expect(provider.transcribeOpenAiCompatibleAudio).toHaveBeenCalledOnce();
   });
 });

@@ -20,9 +20,14 @@ import type {
   CompanionTurnView,
   OperatorCapabilities,
   OperatorTaskView,
+  ResearchDelegationViewV1,
+  ResearchViewV1,
   ResolvedCompanionContext,
   RoadmapCatalogSnapshot,
 } from '@lms/types';
+import { ResearchDelegationCard } from '@/components/research/research-delegation-card';
+import { ResearchCompletionMessage } from '@/components/research/research-completion-message';
+import { useResearchActivity } from '@/components/research/use-research-activity';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialog';
@@ -57,6 +62,7 @@ import {
   companionSettledModelNarrative,
   companionSettledReadProjection,
   companionSettledResult,
+  companionTurnReasons,
   pendingCompanionTurnStatus,
   visibleCompanionTurnStatus,
 } from './companion-workspace-helpers';
@@ -305,6 +311,10 @@ export interface AgentChatTimelineProps {
   onOpenRoadmapDecision: (turn: CompanionTurnView, decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }>, cloneTitle: string | null) => void;
   onSelectFeedbackTask: (task: OperatorTaskView) => void;
   onPracticeReveal: (turnId: string, questionId: string, stage: string) => void;
+  delegations?: readonly ResearchDelegationViewV1[];
+  onOpenResearchActivity?: () => void;
+  onRequestCancelResearchTask?: (task: ResearchViewV1) => void;
+  onDelegationSettled?: () => void;
 }
 
 export function AgentChatTimeline(props: AgentChatTimelineProps) {
@@ -352,7 +362,22 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     onOpenRoadmapDecision,
     onSelectFeedbackTask,
     onPracticeReveal,
+    delegations,
+    onOpenResearchActivity,
+    onRequestCancelResearchTask,
+    onDelegationSettled,
   } = props;
+  const researchActivity = useResearchActivity();
+  const handleJumpToOriginTurn = useCallback((originTurnId: string) => {
+    if (typeof document === 'undefined') return;
+    const el = document.getElementById(`turn-${originTurnId}`);
+    if (!el) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'center' });
+  }, []);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -703,9 +728,26 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
             const cloneFlow = clone ? cloneFlows[turn.turnId] ?? nativeCloneAction : undefined;
             const compositionProgress = companionCompositionProgressSummary(turn, cloneFlow);
             const ownedEditHandoffHref = companionEditHandoffHref(turn);
+            const researchPresentation =
+              turn.presentation &&
+              (turn.presentation.kind === 'RESEARCH_RESULT' || turn.presentation.kind === 'RESEARCH_RESULT_EXPIRED')
+                ? turn.presentation
+                : null;
+            const boundDelegation = turn.researchDelegationRef
+              ? delegations?.find((d) => d.id === turn.researchDelegationRef?.delegationId) ??
+                researchActivity.getDelegationById(conversationId, turn.researchDelegationRef.delegationId) ??
+                null
+              : null;
 
             return (
-              <article key={turn.turnId} className="flex min-w-0 flex-col gap-3.5">
+              <article id={`turn-${turn.turnId}`} key={turn.turnId} className="flex min-w-0 flex-col gap-3.5">
+                {researchPresentation ? (
+                  <ResearchCompletionMessage
+                    presentation={researchPresentation}
+                    onJumpToOrigin={handleJumpToOriginTurn}
+                  />
+                ) : (
+                  <>
                 {compositionProgress && !isTaintedCompanionTurn(turn) && (
                   <section aria-label="Tiến độ tác vụ đã chọn" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/25 bg-primary/5 p-4">
                     <div className="flex items-center justify-between gap-3">
@@ -785,7 +827,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                 {((turn.status === 'COMPLETED' && (Boolean(decision) || Boolean(selectedComposedClone))) || Boolean(nativeCloneAction)) && (decision || nativeCloneAction || selectedComposedClone) && (
                   cloneFlow?.kind === 'RECEIPT' ? (
                     <section aria-label={companionCloneCopy.receipt} className="mr-auto w-full max-w-lg rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 shadow-2xs">
-                      <div className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-400">
+                      <div className="flex items-center gap-2 font-semibold text-success">
                         <Sparkles className="size-4 shrink-0" aria-hidden="true" />
                         <span>{companionCloneCopy.receipt}</span>
                       </div>
@@ -1032,6 +1074,22 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                   </div>
                 )}
 
+                {turn.researchDelegationRef && conversationId && (
+                  <ResearchDelegationCard
+                    conversationId={conversationId}
+                    delegationId={turn.researchDelegationRef.delegationId}
+                    delegation={boundDelegation}
+                    task={
+                      boundDelegation?.researchTaskId
+                        ? researchActivity.getTask(boundDelegation.researchTaskId) ?? null
+                        : null
+                    }
+                    onOpenActivity={onOpenResearchActivity}
+                    onRequestCancelTask={onRequestCancelResearchTask}
+                    onDelegationSettled={onDelegationSettled}
+                  />
+                )}
+
                 {readProjection && (
                   <section aria-label="Nguồn đã đọc" className="mr-auto w-full max-w-lg rounded-2xl border border-border/70 bg-card/80 p-4 text-xs">
                     <h3 className="text-sm font-semibold text-foreground">Nguồn đã đọc</h3>
@@ -1106,8 +1164,22 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                   && !(optimisticTurn?.status === 'UNKNOWN' && hasPending) && (
                   <div role={runStatus === 'CANCELLED' ? 'status' : 'group'} aria-label={runStatus === 'CANCELLED' ? undefined : 'Trạng thái câu trả lời'} className="mr-auto flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 py-1 text-xs text-muted-foreground">
                     <Agent1Avatar className="size-4 shrink-0" />
-                    <span>{runStatus === 'CANCELLED' ? 'Đã dừng lượt trả lời.' : runStatus === 'UNKNOWN' ? 'Chưa nhận được phản hồi.' : 'Câu trả lời chưa hoàn tất.'}</span>
+                    <span>
+                      {runStatus === 'CANCELLED'
+                        ? 'Đã dừng lượt trả lời.'
+                        : (turn.reason && companionTurnReasons[turn.reason]) ||
+                          (runStatus === 'UNKNOWN'
+                            ? companionTurnReasons.UNKNOWN_OUTCOME
+                            : 'Câu trả lời chưa hoàn tất.')}
+                    </span>
+                    {runStatus === 'UNKNOWN' && (
+                      <Link href="/roadmaps" className="font-medium text-primary underline">
+                        Khám phá Roadmap
+                      </Link>
+                    )}
                   </div>
+                )}
+                  </>
                 )}
               </article>
             );

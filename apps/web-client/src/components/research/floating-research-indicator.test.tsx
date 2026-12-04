@@ -137,6 +137,67 @@ describe('WP2 FloatingResearchIndicator', () => {
     }
   });
 
+  it('offers PDF for PARTIAL reportText tasks and hides PDF for INSUFFICIENT_EVIDENCE', () => {
+    const partialReportTextTask = makeTask({
+      status: 'PARTIAL',
+      phase: 'TERMINAL',
+      canCancel: false,
+      result: {
+        version: 1,
+        status: 'PARTIAL',
+        summary: 'Phân tích từ tài liệu Node.js.',
+        reportText: '## Dữ kiện được trích dẫn\n\n- AsyncLocalStorage [1]',
+        findings: [],
+        sources: [
+          {
+            evidenceId: 'ev1',
+            publisherKey: 'nodejs-docs',
+            title: 'Node.js Async Context',
+            url: 'https://nodejs.org/api/async_context.html',
+            retrievedAt: '2026-12-02T10:00:00.000Z',
+            rightsRef: 'NODEJS_MIT',
+          },
+        ],
+        conflicts: [],
+        limitations: [],
+        asOf: '2026-12-02T10:00:00.000Z',
+      },
+    });
+    const partialHtml = renderToStaticMarkup(
+      <FloatingResearchIndicatorCard
+        task={partialReportTextTask}
+        downloadingPdf={false}
+        downloadError={null}
+        onOpenTask={vi.fn()}
+        onDownloadPdf={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(partialHtml).toContain('Tải PDF');
+
+    const insufficientTask = makeTask({
+      status: 'PARTIAL',
+      phase: 'TERMINAL',
+      canCancel: false,
+      result: {
+        ...partialReportTextTask.result!,
+        status: 'INSUFFICIENT_EVIDENCE',
+        sources: [],
+      },
+    });
+    const insufficientHtml = renderToStaticMarkup(
+      <FloatingResearchIndicatorCard
+        task={insufficientTask}
+        downloadingPdf={false}
+        downloadError={null}
+        onOpenTask={vi.fn()}
+        onDownloadPdf={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(insufficientHtml).not.toContain('Tải PDF');
+  });
+
   it('hides duplicate workspace and auth indicators while allowing all authorized roles', () => {
     expect(isIndicatorRouteHidden('/research')).toBe(true);
     expect(isIndicatorRouteHidden('/research/history')).toBe(true);
@@ -145,7 +206,7 @@ describe('WP2 FloatingResearchIndicator', () => {
     expect(isIndicatorRouteHidden('/login')).toBe(true);
     expect(isIndicatorRouteHidden('/register')).toBe(true);
     expect(isIndicatorRouteHidden('/roadmaps')).toBe(false);
-    expect(isIndicatorRouteHidden('/my-roadmaps/operator')).toBe(false);
+    expect(isIndicatorRouteHidden('/my-roadmaps/operator')).toBe(true);
 
     expect(isLearnerRole('STUDENT')).toBe(true);
     expect(isLearnerRole('learner')).toBe(true);

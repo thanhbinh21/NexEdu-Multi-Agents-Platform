@@ -12,6 +12,8 @@ Các mục dưới giữ anchor tương thích cho tài liệu/skill hiện có;
 
 Khi soạn báo cáo, làm việc với Google Docs hoặc tạo/chỉnh sơ đồ phục vụ báo cáo NexEdu, đọc [docs/report/AGENTS.md](docs/report/AGENTS.md) và [kho báo cáo](docs/report/README.md). Lưu nguồn và ảnh tại `docs/report/`, tra danh mục trước khi tạo mới; chọn skill theo loại sơ đồ, gồm toàn bộ bộ 11 diagram skills đã cài ở phạm vi người dùng.
 
+Trước mỗi task báo cáo, kể cả phiên Codex mới, đọc [yêu cầu xuyên suốt](docs/report/REQUIREMENTS.md) và [quy tắc tham khảo bài mẫu](docs/report/references/README.md). Ghi lại yêu cầu/câu trả lời dùng lâu dài và thông tin còn thiếu vào sổ yêu cầu; không dựa vào trí nhớ của phiên chat. Được dùng lại bố cục, định dạng và phần chung cùng đơn vị (khung bìa, tên trường/khoa, logo) từ bài mẫu; không dùng nội dung riêng của đề tài mẫu cho NexEdu.
+
 ## Global User-Facing Error & Information Disclosure Policy
 
 Bắt buộc áp dụng [policy disclosure](AGENT-POLICY.md#global-user-facing-error--information-disclosure-policy).

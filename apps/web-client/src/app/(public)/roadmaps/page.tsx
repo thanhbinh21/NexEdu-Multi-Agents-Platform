@@ -41,7 +41,18 @@ export default async function RoadmapsPage({
       <PublicPageHeader
         title="Khám phá Roadmap"
         description="Chọn một nghề nghiệp hoặc kỹ năng. Đọc kiến thức cốt lõi tiếng Việt và học từ tài nguyên miễn phí, theo nhịp của bạn."
-        actions={<Button asChild className="shadow-sm shadow-primary/20"><Link prefetch={false} href="/my-roadmaps/intelligence"><CareerRoadmapAvatar className="size-5 text-current" />Tạo lộ trình từ CV / JD</Link></Button>}
+        actions={
+          <Button
+            asChild
+            variant="outline"
+            className="rounded-xl border-primary/25 bg-card/90 font-semibold text-foreground shadow-xs hover:border-primary/45 hover:bg-primary/5"
+          >
+            <Link prefetch={false} href="/my-roadmaps/intelligence">
+              <CareerRoadmapAvatar className="size-5" />
+              <span>Tạo lộ trình từ CV / JD</span>
+            </Link>
+          </Button>
+        }
       />
       {!result.success || !result.data ? (
         <PublicState

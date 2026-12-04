@@ -1,4 +1,4 @@
-import { agentActorAllowed } from '../agent-core/policies/actor-policy.js';
+import { isAgentPolicyEnabled } from '../agent-core/policies/actor-policy.js';
 import { randomUUID } from 'node:crypto';
 import type { OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { operatorDecisionSchema, startOperatorTaskInputSchema, ownerPrepareRequestSchema, type OwnerPrepareRequest,
@@ -337,11 +337,10 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         }
       }
       await this.assertActive(actor);
-      if (!this.tasks.policy.enabled || !agentActorAllowed(this.tasks.policy, actor.userId)
+      if (!this.tasks.policy.enabled || !isAgentPolicyEnabled(this.tasks.policy)
         || task.policyVersion !== this.tasks.policy.version || task.manifestVersion !== this.tasks.policy.manifestVersion
         || task.profileVersion !== this.tasks.policy.profileVersion) throw operatorError('CONSENT_STALE');
       const evaluation = this.tasks.policy.evaluationProfile;
-      if (evaluation && !evaluation.allowedActors.includes(actor.userId)) throw operatorError('CONSENT_STALE');
       const activeMode = evaluation?.mode ?? 'OPERATOR';
       if (task.executionMode !== activeMode || (task.executionMode !== 'OPERATOR'
         && (task.evalBatchId !== evaluation?.batchId || task.evalBatchStartDay?.getTime() !== evaluation?.batchStartDay.getTime()
@@ -603,7 +602,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
           const current = await this.tasks.get(actor, task.id); assertOperatorLease(current, lease);
           await this.assertActive(actor);
           this.assertProviderConsent(current);
-          if (!this.tasks.policy.enabled || !agentActorAllowed(this.tasks.policy, actor.userId)
+          if (!this.tasks.policy.enabled || !isAgentPolicyEnabled(this.tasks.policy)
             || current.policyVersion !== this.tasks.policy.version || current.profileVersion !== this.tasks.policy.profileVersion) throw operatorError('CONSENT_STALE');
           const currentElapsed = current.segmentStartedAt ? Date.now() - current.segmentStartedAt.getTime() : 0;
           const remainingMs = this.budget(current).activeMs - current.activeUsedMs - currentElapsed;
@@ -623,7 +622,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         const current = await this.tasks.get(actor, task.id); assertOperatorLease(current, lease);
         await this.assertActive(actor);
         this.assertProviderConsent(current);
-        if (!this.tasks.policy.enabled || !agentActorAllowed(this.tasks.policy, actor.userId)
+        if (!this.tasks.policy.enabled || !isAgentPolicyEnabled(this.tasks.policy)
           || current.manifestVersion !== this.tasks.policy.manifestVersion || current.policyVersion !== this.tasks.policy.version
           || current.profileVersion !== this.tasks.policy.profileVersion) throw operatorError('CONSENT_STALE');
         const fingerprint = serviceBodyHash(decision);

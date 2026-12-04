@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AiCapabilityService } from '../capabilities/ai-capability.service.js';
-import { GeminiProviderError, type GeminiProviderTransport } from '../infrastructure/llm/gemini-transport.js';
+import {
+  OpenAiCompatibleProviderError,
+  type OpenAiCompatibleProviderTransport,
+} from '../infrastructure/llm/openai-compatible-provider.js';
 
 export type QualificationGeminiFaultCase = 'GEMINI_503_SENT_UNKNOWN' | 'GEMINI_429_SENT_UNKNOWN';
 
@@ -24,10 +27,10 @@ function replaceMethod<Args extends unknown[], Return>(target: object, key: stri
   return () => descriptor ? Object.defineProperty(target, key, descriptor) : Reflect.deleteProperty(target, key);
 }
 
-/** Qualification-runner-only fault: persist the dispatch marker, then stop before Gemini fetch. */
+/** Qualification-runner-only fault: persist the dispatch marker, then stop before provider fetch. */
 export async function withQualificationGeminiFault<T>(
   capability: AiCapabilityService,
-  transport: GeminiProviderTransport,
+  transport: OpenAiCompatibleProviderTransport,
   binding: QualificationGemini503Binding,
   run: () => Promise<T>,
 ): Promise<T> {
@@ -58,11 +61,11 @@ export async function withQualificationGeminiFault<T>(
     }
     return dispatchContext.run(state, () => originalSubmit(callerService, rawRequest as never, scopes, signal));
   });
-  const restoreGenerate = replaceMethod(transport, 'generate', async (profile: Parameters<GeminiProviderTransport['generate']>[0],
+  const restoreGenerate = replaceMethod(transport, 'generate', async (profile: Parameters<OpenAiCompatibleProviderTransport['generate']>[0],
     _body: string, _deadlineAt: number, _signal?: AbortSignal, beforeFetch?: () => void | Promise<void>) => {
     const context = dispatchContext.getStore();
     if (!context) return originalGenerate(profile, _body, _deadlineAt, _signal, beforeFetch);
-    if (!context || context.consumed || profile.provider !== 'gemini' || profile.model !== binding.geminiRoute.model
+    if (!context || context.consumed || profile.model !== binding.geminiRoute.model
       || profile.projectId !== binding.geminiRoute.projectId || profile.profileVersion !== binding.geminiRoute.profileVersion) {
       throw new TypeError('QUALIFICATION_FAULT_SCOPE_MISMATCH');
     }
@@ -70,9 +73,9 @@ export async function withQualificationGeminiFault<T>(
     await beforeFetch();
     context.consumed = true;
     if (caseId === 'GEMINI_429_SENT_UNKNOWN') {
-      throw new GeminiProviderError('GENERATE', 429, 30_000, 'RATE_LIMIT_EXCEEDED', 'RESOURCE_EXHAUSTED', [], undefined, undefined, 'UNKNOWN', 'RESOURCE_EXHAUSTED');
+      throw new OpenAiCompatibleProviderError('GENERATE', 'RATE_LIMIT_EXCEEDED', 429, 'UNKNOWN', undefined, undefined, undefined, 'PROVIDER', 'MISSING', undefined, 30_000, undefined, 'TRANSPORT_AMBIGUOUS');
     }
-    throw new GeminiProviderError('GENERATE', 503, undefined, 'TRANSIENT_SERVER_ERROR', 'INTERNAL', [], undefined, undefined, 'UNKNOWN');
+    throw new OpenAiCompatibleProviderError('GENERATE', 'TRANSIENT_SERVER_ERROR', 503, 'UNKNOWN', undefined, undefined, undefined, 'PROVIDER', 'MISSING', undefined, undefined, undefined, 'TRANSPORT_AMBIGUOUS');
   });
   try {
     const result = await qualificationContext.run(true, run);
@@ -86,7 +89,7 @@ export async function withQualificationGeminiFault<T>(
 
 export async function withQualificationGemini503<T>(
   capability: AiCapabilityService,
-  transport: GeminiProviderTransport,
+  transport: OpenAiCompatibleProviderTransport,
   binding: QualificationGemini503Binding,
   run: () => Promise<T>,
 ): Promise<T> {

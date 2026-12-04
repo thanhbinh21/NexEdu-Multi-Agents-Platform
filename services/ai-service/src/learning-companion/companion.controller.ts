@@ -24,7 +24,7 @@ import {
 import type { InternalScope } from '@lms/nestjs-common';
 import {
   cancelCompanionTurnRequestSchema,
-  companionContextRefSchema,
+  companionContextRefsSchema,
   createCompanionConversationRequestSchema,
   createCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
@@ -107,7 +107,9 @@ export class CompanionController {
   async resolveContexts(@Req() req: CompanionRequest, @Body() body: unknown) {
     const actor = actorFrom(req);
     try {
-      const input = z.object({ refs: z.array(companionContextRefSchema).min(1).max(3) }).strict().parse(body);
+      const parsed = z.object({ refs: companionContextRefsSchema }).strict().safeParse(body);
+      if (!parsed.success) throw new AgentRuntimeError('INVALID_INPUT', 400);
+      const input = parsed.data;
       const data = await this.companion.resolveContexts(actor, input.refs);
       return { success: true, code: HttpStatus.OK, message: 'Đã kiểm tra nguồn học tập.', data, trace_id: actor.traceId };
     } catch (error) {

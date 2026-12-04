@@ -1,6 +1,5 @@
 // HTTP helpers
 export {
-  buildGeminiCountTokensBody,
   DraftTextProviderAdapter,
   isValidProviderJsonSchema,
   ProviderAdapterError,

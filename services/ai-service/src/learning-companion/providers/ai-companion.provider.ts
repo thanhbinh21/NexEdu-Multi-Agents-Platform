@@ -26,8 +26,8 @@ import {
 } from '@lms/types';
 import { serviceBodyHash, type AiCapabilityProfile } from '@lms/nestjs-common';
 import { AiCapabilityError, AiCapabilityService } from '../../capabilities/ai-capability.service.js';
-import { AI_POLICY, deriveAgentRoutingRequirements, hydrogenRoutingEnabled, loadAgentRoutingQualification, resolveAgentRouting } from '../../agent-core/policies/ai-policy.js';
-import { unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
+import { AI_POLICY, deriveAgentRoutingRequirements, resolveAgentRouting } from '../../agent-core/policies/ai-policy.js';
+import { parseCompanionDelegationCall, unflattenCompanionReadProviderCalls } from '../../agent-core/tools/capability-definitions.js';
 import { OperatorProviderError } from '../../agent-core/tools/operator-provider-protocol.js';
 import { cleanCompanionAnswerText } from '../../infrastructure/llm/provider-registry.js';
 import { deriveFallbackCapabilityRequestId } from '../../infrastructure/llm/inference-fallback.js';
@@ -51,7 +51,7 @@ export type CompanionReadCapabilityContext = CompanionCapabilityContext & {
   dataPolicy: 'GENERAL' | 'OWNER_SCOPED_READ';
 };
 
-const companionProviderIdSchema = z.enum(['gemini', 'groq', 'deepseek', 'vibi']);
+const companionProviderIdSchema = z.enum(['gemini', 'groq', 'deepseek', 'vibi', 'openai-compatible']);
 type CompanionProviderId = z.infer<typeof companionProviderIdSchema>;
 
 function resolvedProvider(value: unknown): CompanionProviderId {
@@ -97,7 +97,7 @@ export const companionAdvancedRequestSchema = z.object({
   kind: z.literal('REQUEST_ADVANCED'), reason: z.literal('MULTI_CONSTRAINT_REASONING'),
   usage: z.object({ inputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.inputTokens),
     outputTokens: z.number().int().min(0).max(COMPANION_BOUNDS.answerTokens) }).strict(),
-  dispatch: z.object({ provider: z.enum(['gemini', 'openrouter', 'groq', 'deepseek', 'vibi']), model: z.string().trim().min(1).max(120), state: z.literal('SENT') }).strict(),
+  dispatch: z.object({ provider: z.enum(['gemini', 'openrouter', 'groq', 'deepseek', 'vibi', 'openai-compatible']), model: z.string().trim().min(1).max(120), state: z.literal('SENT') }).strict(),
 }).strict();
 export type CompanionAdvancedRequest = z.infer<typeof companionAdvancedRequestSchema>;
 export type CompanionProviderResult = CompanionGenerationResult | CompanionAdvancedRequest;
@@ -214,8 +214,6 @@ export class AiCompanionProvider {
       || context.backupConsent.termsVersion !== backupProfile.termsVersion)) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
-    const qualification = profile.agentRoutingEnabled ? loadAgentRoutingQualification() : undefined;
-    const actorQualification = qualification?.allowedActors.includes(context.actorId) ? qualification : undefined;
     if (!profile.enabled && !context.provider) {
       let priorExists = false;
       try {
@@ -224,7 +222,7 @@ export class AiCompanionProvider {
       } catch (error) {
         if (!(error instanceof AiCapabilityError) || error.code !== 'NOT_FOUND') throw error;
       }
-      if (!priorExists && !actorQualification) {
+      if (!priorExists) {
         await this.assertAvailableForNewWork('companion-text');
         throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
       }
@@ -237,10 +235,9 @@ export class AiCompanionProvider {
     });
     const routingRequirements = profile.agentRoutingEnabled
       ? deriveAgentRoutingRequirements('COMPANION_INITIAL', 'companion.generation.v1', safeInput,
-        !hydrogenRoutingEnabled() && context.phase === 'INITIAL_ADVANCED')
+        context.phase === 'INITIAL_ADVANCED')
       : undefined;
-    const routingQualificationV1 = routingRequirements && actorQualification
-      ? { version: 1 as const, runId: actorQualification.runId } : undefined;
+    const routingQualificationV1 = undefined;
     if (context.phase === 'INITIAL_ADVANCED' && !routingRequirements) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
@@ -306,7 +303,7 @@ export class AiCompanionProvider {
       const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED'
         : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH'
           : view.reason === 'PROVIDER_RESPONSE_INVALID' ? 'PROVIDER_RESPONSE_INVALID' : 'UNAVAILABLE';
-      throw new OperatorProviderError(code, usage, undefined, undefined, undefined, notDispatched);
+      throw new OperatorProviderError(code, usage, undefined, undefined, undefined, notDispatched, { dispatchCertainty: dispatchState });
     }
 
     const result = view.result;
@@ -386,6 +383,26 @@ export class AiCompanionProvider {
       if (!parsedArgs.success) throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
       actionDecision = { kind: 'UNSUPPORTED', attemptedOperation: parsedArgs.data.attemptedOperation, message: parsedArgs.data.message };
       answer = { blocks: [{ text: parsedArgs.data.message, evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' };
+    } else if (call.name === 'delegate_research') {
+      if (!safeInput.delegationOptions?.enabled || !safeInput.delegationOptions.availableCapabilities.includes('research.advisor')) {
+        throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      }
+      const allowedContextRefIds = new Set((safeInput.delegationOptions.observedContextRefs ?? []).map((ref) => ref.id));
+      const parsedDelegation = parseCompanionDelegationCall(raw, allowedContextRefIds);
+      if (!parsedDelegation) {
+        throw new OperatorProviderError('PROVIDER_RESPONSE_INVALID', usage, undefined, undefined, undefined, false);
+      }
+      actionDecision = parsedDelegation;
+      answer = {
+        blocks: [{
+          text: parsedDelegation.language === 'en'
+            ? 'I have prepared a scoped research brief for Research Advisor to investigate and compare verified sources. Please review the details and confirm consent below to start the background research.'
+            : 'Mình đã chuẩn bị đề xuất nghiên cứu chi tiết để Research Advisor đối chiếu tài liệu nguồn. Bạn hãy xem lại phạm vi, dữ liệu đính kèm và xác nhận đồng ý bên dưới trước khi bắt đầu nghiên cứu.',
+          evidence: 'GENERAL',
+          citationRefs: [],
+        }],
+        groundingStatus: 'GENERAL',
+      };
     } else if (call.name === 'answer_learning') {
       actionDecision = { kind: 'CHAT' };
       const proposedSelection = safeInput.researchContext?.length
@@ -499,8 +516,6 @@ export class AiCompanionProvider {
       || context.backupConsent.termsVersion !== backupProfile.termsVersion)) {
       throw new OperatorProviderError('POLICY_MISMATCH', undefined, undefined, undefined, undefined, true);
     }
-    const qualification = profile.agentRoutingEnabled ? loadAgentRoutingQualification() : undefined;
-    const actorQualification = qualification?.allowedActors.includes(context.actorId) ? qualification : undefined;
     if (!profile.enabled && !context.provider) {
       let priorExists = false;
       try {
@@ -509,7 +524,7 @@ export class AiCompanionProvider {
       } catch (error) {
         if (!(error instanceof AiCapabilityError) || error.code !== 'NOT_FOUND') throw error;
       }
-      if (!priorExists && !actorQualification) {
+      if (!priorExists) {
         await this.assertAvailableForNewWork('companion-text');
         throw new OperatorProviderError('PROVIDER_DISABLED', undefined, undefined, undefined, undefined, true);
       }
@@ -518,8 +533,7 @@ export class AiCompanionProvider {
     const safeInput = companionReadDecisionInputV1Schema.parse(parsed.data);
     const routingRequirements = profile.agentRoutingEnabled
       ? deriveAgentRoutingRequirements('COMPANION_READ', 'companion.read.v1', safeInput) : undefined;
-    const routingQualificationV1 = routingRequirements && actorQualification
-      ? { version: 1 as const, runId: actorQualification.runId } : undefined;
+    const routingQualificationV1 = undefined;
     const now = Date.now();
     const outerDeadline = context.deadlineAt === undefined ? now + AI_POLICY.geminiFunctionTimeoutMs : Date.parse(context.deadlineAt);
     if (!Number.isFinite(outerDeadline) || outerDeadline <= now) {
@@ -578,7 +592,7 @@ export class AiCompanionProvider {
       const code = view.reason === 'QUOTA_EXCEEDED' ? 'LOCAL_QUOTA_DENIED'
         : view.reason === 'CONSENT_STALE' ? 'POLICY_MISMATCH'
           : view.reason === 'PROVIDER_RESPONSE_INVALID' ? 'PROVIDER_RESPONSE_INVALID' : 'UNAVAILABLE';
-      throw new OperatorProviderError(code, usage, undefined, undefined, undefined, notDispatched);
+      throw new OperatorProviderError(code, usage, undefined, undefined, undefined, notDispatched, { dispatchCertainty: certainty });
     }
 
     const result = view.result;

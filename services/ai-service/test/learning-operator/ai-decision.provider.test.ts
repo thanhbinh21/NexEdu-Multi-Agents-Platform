@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { aiCapabilityRequestSchema } from '@lms/types';
 import { AI_POLICY, loadAiPolicy } from '../../src/agent-core/policies/ai-policy.js';
 import { deriveAgentRoutingRequirements } from '../../src/agent-core/policies/ai-policy.js';
@@ -7,16 +8,19 @@ import { AiDecisionProvider, deriveOperatorCapabilityRequestId } from '../../src
 
 afterEach(() => vi.unstubAllEnvs());
 
+const groqFreeTierBinding = createHash('sha256')
+  .update(JSON.stringify(['nexedu-test', 'openai/gpt-oss-120b', createHash('sha256').update('test-only-key').digest('hex')]))
+  .digest('hex');
+
 function operatorProfile() {
   return loadAiPolicy({
     NODE_ENV: 'development', AI_PROVIDER_DISPATCH_ENABLED: 'true', CACHE_REDIS_URL: 'redis://fixture.invalid',
-    GEMINI_API_KEY: 'test-only-key', NEXEDU_OPERATOR_ENABLED: 'true',
+    GROQ_API_KEY: 'test-only-key', NEXEDU_GROQ_ZDR_VERIFIED: 'true', NEXEDU_GROQ_FREE_TIER_VERIFIED: 'true',
+    NEXEDU_GROQ_FREE_TIER_BINDING_SHA256: groqFreeTierBinding,
+    NEXEDU_GROQ_ACCOUNT_ALIAS: 'nexedu-test', NEXEDU_GROQ_QUALIFIED_MODEL: 'openai/gpt-oss-120b',
+    NEXEDU_OPERATOR_ENABLED: 'true',
     NEXEDU_OPERATOR_APPROVED_POLICY: AI_POLICY.operator.approvalVersion,
     NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED: 'true',
-    NEXEDU_GEMINI_PROJECTS_JSON: JSON.stringify([{
-      projectId: 'nexedu-test', apiKeyEnv: 'GEMINI_API_KEY', enabled: true, verified: true, authorized: true, freeTier: true,
-      modelLimits: AI_POLICY.geminiModelLimits,
-    }]),
   }, true).profiles.find(candidate => candidate.capability === 'operator-decision')!;
 }
 
@@ -84,7 +88,7 @@ describe('AiDecisionProvider capability request', () => {
 
     const result = await provider.decide(decisionInput(profile));
 
-    expect(profile.profileVersion).toMatch(/^part2-gemini-general-v2@[a-f0-9]{32}$/u);
+    expect(profile.profileVersion).toMatch(/^groq-v1@[a-f0-9]{32}$/u);
     expect(result.decision).toEqual({ kind: 'tool', name: 'search_skills', args: { query: 'backend skills', page: 1, limit: 8 } });
     expect(submitCapability).toHaveBeenCalledOnce();
   });
@@ -126,14 +130,7 @@ describe('AiDecisionProvider capability request', () => {
     expect(submitted.routingRequirements).toEqual(deriveAgentRoutingRequirements('OPERATOR', 'operator.decision.v1', submitted.input));
   });
 
-  it('attaches the server qualification run only for its verified allowlisted task actor', async () => {
-    vi.stubEnv('NODE_ENV', 'development');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_RUN_ID', 'b3a09166-ae65-4ea3-9278-768e0ca091e4');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_VERSION', 'wr3-fixture-v1');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_ACTORS', 'learner-1');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_EXPIRES_AT', '2099-01-01T00:00:00.000Z');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_MODEL', 'gemini-3.6-flash');
-    vi.stubEnv('NEXEDU_AGENT_ROUTING_QUALIFICATION_PROJECT_ID', 'project-a');
+  it('does not attach legacy Gemini routing qualification metadata after Gemini decommissioning', async () => {
     const profile = { ...operatorProfile(), agentRoutingEnabled: true };
     const captured: unknown[] = [];
     const provider = new AiDecisionProvider({
@@ -147,7 +144,7 @@ describe('AiDecisionProvider capability request', () => {
     await expect(provider.decide({ ...decisionInput(profile), actorId: 'learner-1' } as any)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     await expect(provider.decide({ ...decisionInput(profile), actorId: 'learner-2' } as any)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
 
-    expect((captured[0] as any).routingQualificationV1).toEqual({ version: 1, runId: 'b3a09166-ae65-4ea3-9278-768e0ca091e4' });
+    expect((captured[0] as any).routingQualificationV1).toBeUndefined();
     expect((captured[1] as any).routingQualificationV1).toBeUndefined();
   });
 

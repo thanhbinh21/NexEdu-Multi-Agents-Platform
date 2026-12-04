@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   fetchMedia: vi.fn(),
   requestTranscript: vi.fn(),
+  deleteProviderFile: vi.fn(),
   extractAudio: vi.fn(),
   readAudio: vi.fn(),
   withDraftLock: vi.fn(),
@@ -12,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/infrastructure/clients/media-client.js', () => ({ fetchInternalMediaReadiness: mocks.fetchMedia }));
 vi.mock('../../src/infrastructure/clients/ai-transcription-client.js', () => ({
   AiTranscriptionClientError: class AiTranscriptionClientError extends Error { code = 'PROVIDER_ERROR'; },
-  deleteAiTranscriptionProviderFile: vi.fn(),
+  deleteAiTranscriptionProviderFile: mocks.deleteProviderFile,
   requestAiTranscription: mocks.requestTranscript,
 }));
 vi.mock('../../src/modules/transcription/transcription-audio.js', () => ({ extractTranscriptionAudio: mocks.extractAudio }));
@@ -40,7 +41,7 @@ function deferred() {
 
 function job() {
   return {
-    id: 'job-1', actorId: 'creator-1', lessonId: 'lesson-1', mediaAssetId: 'asset-1', provider: 'gemini',
+    id: 'job-1', actorId: 'creator-1', lessonId: 'lesson-1', mediaAssetId: 'asset-1', provider: 'groq',
     model: 'model-1', language: 'en', videoHash: crypto.createHash('sha256').update('x').digest('hex'),
     leaseToken: 'lease-1',
   };
@@ -82,10 +83,21 @@ describe('transcription worker stop and drain', () => {
     }));
   });
 
+  it('does not retry retained Gemini provider-file cleanup rows', async () => {
+    const findMany = vi.fn().mockResolvedValue([]);
+    const worker = new TranscriptionWorker({ transcriptJob: { findMany } } as never, {} as never) as any;
+    await worker.cleanup();
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      provider: 'groq', cleanupFile: { not: null }, status: { notIn: ['PROCESSING', 'QUEUED'] },
+    }) }));
+    expect(mocks.deleteProviderFile).not.toHaveBeenCalled();
+  });
+
   it('does not dispatch after shutdown aborts a pending dispatch-intent transaction', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('COURSE_TRANSCRIPTION_ENABLED', 'true');
-    vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'gemini');
+    vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'openai-compatible');
     const readGate = deferred();
     let readStarted!: () => void;
     const audioReadStarted = new Promise<void>((resolve) => { readStarted = resolve; });

@@ -833,4 +833,104 @@ describe('Companion background execution exhaustion', () => {
       workerSlot: 1, leaseToken: 9, leaseUntil: new Date(now.getTime() - 10_000) });
     expect(await (partial.service as any).inspect(partial.row.job, partial.prisma, partial.row, now)).toMatchObject({ action: 'HOLD_UNRESOLVED', checkpointSafe: false });
   });
+
+  it('locks ai_runtime_authorities before research_tasks and ai_agent_job_outbox when rebinding a stranded JOIN_RESEARCH sweep', async () => {
+    const now = new Date();
+    const joinJobId = '99999999-9999-4999-8999-999999999991';
+    const researchTaskId = '88888888-8888-4888-8888-888888888881';
+    const conversationId = '77777777-7777-4777-8777-777777777771';
+    const joinJob = {
+      schemaVersion: 3 as const,
+      jobId: joinJobId,
+      kind: 'JOIN_RESEARCH' as const,
+      targetId: researchTaskId,
+      targetRevision: 3,
+      deliveryRevision: 1,
+      writerGeneration: 4,
+      workflowEpoch: 1,
+      profileVersion: 'research-deepseek-v1',
+      expiresAt: new Date(now.getTime() + 60_000).toISOString(),
+    };
+    const outboxRow: any = {
+      id: joinJobId,
+      schemaVersion: 3,
+      status: 'V3',
+      deliveryState: 'CLAIMED',
+      deliveryRevision: 1,
+      boundLeaseToken: 1,
+      boundWriterGeneration: 4,
+      traceId: 'trace-rebind-lock',
+      job: joinJob,
+    };
+    const lockOrder: string[] = [];
+    const createdJobs: any[] = [];
+    const tx: any = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        lockOrder.push(strings.join('?'));
+        return [];
+      }),
+      aiRuntimeAuthority: {
+        findUnique: vi.fn(async () => ({ state: 'ACTIVE', generation: 5 })),
+      },
+      researchTask: {
+        findUnique: vi.fn(async () => ({
+          id: researchTaskId,
+          ownerId: actorId,
+          requestId: '66666666-6666-4666-8666-666666666661',
+          conversationId,
+          parentRequestId: '55555555-5555-4555-8555-555555555551',
+          status: 'COMPLETED',
+          handoffStatus: 'PENDING',
+          workflowEpoch: 1,
+          revision: 3,
+          writerGeneration: 4,
+          profileVersion: 'research-deepseek-v1',
+          resultHash: 'a'.repeat(64),
+          deliveryUntil: new Date(now.getTime() + 60_000),
+          workingExpiresAt: new Date(now.getTime() + 60_000),
+        })),
+      },
+      learningCompanionConversation: {
+        findUnique: vi.fn(async () => ({
+          id: conversationId,
+          ownerId: actorId,
+          status: 'ACTIVE',
+          payloadExpiresAt: new Date(now.getTime() + 60_000),
+        })),
+      },
+      aiAgentJobOutbox: {
+        findMany: vi.fn(async () => [outboxRow]),
+        findUnique: vi.fn(async ({ where }: any) => {
+          if (where.id === joinJobId) return outboxRow;
+          if (where.dedupeKey) return createdJobs.find((item) => item.dedupeKey === where.dedupeKey) ?? null;
+          return null;
+        }),
+        createMany: vi.fn(async ({ data }: any) => {
+          const items = Array.isArray(data) ? data : [data];
+          for (const item of items) {
+            createdJobs.push({ deliveryRevision: 1, ...item });
+          }
+          return { count: items.length };
+        }),
+        update: vi.fn(async ({ data }: any) => {
+          Object.assign(outboxRow, data);
+          return outboxRow;
+        }),
+      },
+    };
+    const prisma = { ...tx, $transaction: vi.fn(async (work: (client: any) => Promise<unknown>) => work(tx)) };
+    const service = new BackgroundJobRecoveryService(prisma as never, {} as never, {} as never, {} as never, {} as never);
+
+    const counts = await service.sweepStaleResearchBindings(now, 10);
+
+    expect(counts.requeued).toBe(1);
+    expect(createdJobs).toHaveLength(1);
+    const authorityLockIdx = lockOrder.findIndex((sql) => sql.includes('ai_runtime_authorities'));
+    const taskLockIdx = lockOrder.findIndex((sql) => sql.includes('research_tasks'));
+    const outboxLockIdx = lockOrder.findIndex((sql) => sql.includes('ai_agent_job_outbox'));
+    expect(authorityLockIdx).toBe(0);
+    expect(taskLockIdx).toBeGreaterThan(authorityLockIdx);
+    expect(outboxLockIdx).toBeGreaterThan(taskLockIdx);
+    expect(lockOrder.slice(outboxLockIdx + 1).some((sql) => sql.includes('ai_runtime_authorities') || sql.includes('research_tasks'))).toBe(false);
+  });
 });

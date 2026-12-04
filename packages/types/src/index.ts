@@ -205,6 +205,7 @@ export * from './creator-learning.js';
 export * from './creator-transcription.js';
 export * from './learning-companion.js';
 export * from './learning-research.js';
+export * from './agent-collaboration.js';
 export * from './learning-research-report.js';
 export * from './research-report-document.js';
 export * from './research-report-review.js';

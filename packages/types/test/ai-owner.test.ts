@@ -274,11 +274,16 @@ describe('AI owner contracts', () => {
       privateNote: 'must not cross the owner preview boundary' } }).success).toBe(false);
   });
 
-  it('binds read-only context resolution to the signed actor without requiring a task fence', () => {
+  it('binds up to five read-only context refs to the signed actor without requiring a task fence', () => {
     const actorId = 'nexedu-canonical-student-free';
-    const request = { actorId, refs: [{ kind: 'MY_ROADMAP' as const, id: operationId }] };
+    const refs = ['roadmap.java', 'roadmap.python', 'roadmap.sql', 'roadmap.react', 'roadmap.node']
+      .map((id) => ({ kind: 'PUBLIC_ROADMAP' as const, id }));
+    const request = { actorId, refs };
     expect(ownerResolveContextRequestSchema.safeParse(request).success).toBe(true);
     expect(ownerResolveContextRequestSchema.safeParse({ taskId, refs: request.refs }).success).toBe(false);
     expect(ownerResolveContextRequestSchema.safeParse({ ...request, refs: [...request.refs, ...request.refs] }).success).toBe(false);
+    expect(ownerResolveContextRequestSchema.safeParse({ ...request,
+      refs: [...refs, { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.go' }],
+    }).success).toBe(false);
   });
 });

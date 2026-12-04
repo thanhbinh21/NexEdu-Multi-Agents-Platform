@@ -21,11 +21,11 @@ export function validateOperatorTaskId(id: string) {
 }
 
 export function invalidOperatorTaskId() {
-  return invalid('Invalid learning operator task ID.');
+  return invalid('Yêu cầu không hợp lệ. Vui lòng kiểm tra lại và thử lại.');
 }
 
 export function invalidOperatorRequestId() {
-  return invalid('Invalid learning operator request ID.');
+  return invalid('Yêu cầu không hợp lệ. Vui lòng kiểm tra lại và thử lại.');
 }
 
 export async function parseOperatorBody<T>(request: NextRequest, schema: ZodType<T>): Promise<{ response: NextResponse } | { data: T }> {
@@ -34,7 +34,7 @@ export async function parseOperatorBody<T>(request: NextRequest, schema: ZodType
   const parsed = await readPersonalJson<unknown>(request, BODY_LIMIT);
   if ('response' in parsed) return { response: parsed.response } as const;
   const result = schema.safeParse(parsed.data);
-  if (!result.success) return { response: invalid('Invalid learning operator request.') } as const;
+  if (!result.success) return { response: invalid('Yêu cầu không hợp lệ. Vui lòng kiểm tra lại và thử lại.') } as const;
   return { data: result.data } as const;
 }
 

@@ -234,7 +234,7 @@ describe('career workflow request contracts', () => {
   });
 
   it('requires a new AI review when the model or data terms change', () => {
-    const profile = { id: 'gemini' as const, model: 'primary', consentTermsVersion: 'v1' };
+    const profile = { id: 'deepseek' as const, model: 'primary', consentTermsVersion: 'v1' };
     const accepted = careerDraft.careerConsentProfileKey(profile);
     expect(careerDraft.careerConsentProfileKey({ ...profile })).toBe(accepted);
     expect(careerDraft.careerConsentProfileKey({ ...profile, id: 'groq' })).not.toBe(accepted);
@@ -245,10 +245,10 @@ describe('career workflow request contracts', () => {
 
   it('binds provider consent to the model, terms, rights, and reviewed redacted source', () => {
     const provider: CareerCapabilities['provider'] = {
-      id: 'gemini', name: 'NexEdu AI', model: 'hydrogen-primary', configured: true, consentTermsAvailable: true,
+      id: 'deepseek', name: 'NexEdu AI', model: 'deepseek-v4-flash', configured: true, consentTermsAvailable: true,
       consentTermsVersion: 'terms-v3', consentDisclosure: 'Reviewed text is sent to the approved NexEdu AI route.',
     };
-    expect(careerProviderConsent(provider, true, true)).toEqual({ accepted: true, provider: 'gemini', model: 'hydrogen-primary',
+    expect(careerProviderConsent(provider, true, true)).toEqual({ accepted: true, provider: 'deepseek', model: 'deepseek-v4-flash',
       termsVersion: 'terms-v3', reviewedRedacted: true, dataRightsConfirmed: true });
 
     expect(careerProviderConsent({ ...provider, id: 'groq', model: 'openai/gpt-oss-20b', consentTermsVersion: 'groq-zdr-v1' }, true, true))
@@ -258,16 +258,24 @@ describe('career workflow request contracts', () => {
 
   it('includes an idempotent command ID with the Career analysis request payload', () => {
     const provider: CareerCapabilities['provider'] = {
-      id: 'gemini', name: 'NexEdu AI', model: 'hydrogen-primary', configured: true,
+      id: 'deepseek', name: 'NexEdu AI', model: 'deepseek-v4-flash', configured: true,
       consentTermsAvailable: true, consentTermsVersion: 'terms-v3', consentDisclosure: 'Reviewed text is sent to the approved NexEdu AI route.',
     };
     const sources = [{ kind: 'JD' as const, text: 'Required SQL.' }];
 
     expect(buildCareerAnalysisCommand(sources, 'analysis-command-1', true, provider)).toEqual({
       commandId: 'analysis-command-1', sources, useAi: true,
-      consent: { accepted: true, provider: 'gemini', model: provider.model, termsVersion: provider.consentTermsVersion,
+      consent: { accepted: true, provider: 'deepseek', model: provider.model, termsVersion: provider.consentTermsVersion,
         reviewedRedacted: true, dataRightsConfirmed: true },
     });
+  });
+
+  it('does not create consent for a disabled provider', () => {
+    const provider: CareerCapabilities['provider'] = {
+      id: 'disabled', name: 'AI chưa sẵn sàng', model: 'none', configured: false,
+      consentTermsAvailable: false, consentTermsVersion: 'none', consentDisclosure: 'Chưa sẵn sàng.',
+    };
+    expect(() => careerProviderConsent(provider, true, true)).toThrow('CAREER_PROVIDER_UNAVAILABLE');
   });
 
   it('keeps automatic matches out of explicit learner mapping overrides', () => {

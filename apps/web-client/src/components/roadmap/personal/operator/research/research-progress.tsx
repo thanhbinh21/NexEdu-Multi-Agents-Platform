@@ -7,17 +7,26 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { Agent2Avatar } from '@/components/ai/agent-identities';
 import { isActiveResearchStatus } from '@/components/research/research-background-bus';
-import { formatTerminalReasonMessage } from './research-labels';
+import { formatTerminalReasonMessage, getResearchStatusLabel } from './research-labels';
 import { isCurrentResearchCancelTarget, type ResearchCancelTarget } from './research-cancel-target';
 
 const ACTIVITY_LABELS: Record<ResearchViewV1['phase'], string> = {
-  QUEUED: 'Đang phân tích yêu cầu...',
-  PLANNING: 'Đang phân tích yêu cầu...',
-  COLLECTING: 'Đang tìm kiếm tài liệu...',
-  VERIFYING: 'Đang phân tích tài liệu...',
-  SYNTHESIZING: 'Đang tổng hợp báo cáo...',
+  QUEUED: 'Đang chờ',
+  PLANNING: 'Chuẩn bị câu hỏi',
+  COLLECTING: 'Đọc tài liệu',
+  VERIFYING: 'Đọc tài liệu',
+  SYNTHESIZING: 'Viết kết quả',
   TERMINAL: 'Hoàn thành',
 };
+
+const RESEARCH_STEPS = ['Đang chờ', 'Chuẩn bị câu hỏi', 'Đọc tài liệu', 'Viết kết quả'] as const;
+
+function getCurrentStepIndex(phase: ResearchViewV1['phase']): number {
+  if (phase === 'QUEUED') return 0;
+  if (phase === 'PLANNING') return 1;
+  if (phase === 'COLLECTING' || phase === 'VERIFYING') return 2;
+  return 3;
+}
 
 export function ResearchProgress({
   task,
@@ -39,6 +48,9 @@ export function ResearchProgress({
   const isRecovering = task.executionState === 'RECOVERING' || task.reason === 'PROVIDER_OUTCOME_UNCERTAIN';
   const isWaitingCapacity = isRunning && task.executionState === 'WAIT_CAPACITY';
   const usefulResult = Boolean(task.result && (task.status === 'COMPLETED' || task.status === 'PARTIAL'));
+  const showTimeline = isRunning && !isRecovering;
+  const currentStepIndex = getCurrentStepIndex(task.phase);
+  const verifiedSources = task.progress?.verifiedSources ?? 0;
   const terminalBanner = !isRunning && !isRecovering && !usefulResult ? formatTerminalReasonMessage(task) : null;
   const confirmCancel = () => {
     if (!cancelTarget || !isCurrentResearchCancelTarget(cancelTarget, task)) {
@@ -64,7 +76,7 @@ export function ResearchProgress({
           <Agent2Avatar className="size-8" />
           <p role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-muted-foreground">
             {isRunning && !isRecovering && <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />}
-            {isRecovering ? 'Cần xác minh kết quả' : isWaitingCapacity ? 'Đang chờ để tiếp tục nghiên cứu' : isRunning ? ACTIVITY_LABELS[task.phase] : usefulResult ? 'Hoàn thành' : task.status === 'CANCELLED' ? 'Đã dừng nghiên cứu' : 'Nghiên cứu đã kết thúc'}
+            {isRecovering ? 'Cần xác minh kết quả' : isWaitingCapacity ? 'Đang chờ để tiếp tục nghiên cứu' : isRunning ? ACTIVITY_LABELS[task.phase] : usefulResult ? getResearchStatusLabel(task) : task.status === 'CANCELLED' ? 'Đã dừng nghiên cứu' : 'Nghiên cứu đã kết thúc'}
           </p>
         </div>
 
@@ -83,6 +95,19 @@ export function ResearchProgress({
         )}
       </div>
 
+      {showTimeline && <ol aria-label="Các bước nghiên cứu" className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs sm:grid-cols-4">
+        {RESEARCH_STEPS.map((step, index) => (
+          <li key={step} aria-current={index === currentStepIndex ? 'step' : undefined}
+            className={index <= currentStepIndex ? 'font-medium text-primary' : 'text-muted-foreground'}>
+            {step}
+          </li>
+        ))}
+      </ol>}
+
+      {showTimeline && !isWaitingCapacity && verifiedSources > 0 && (
+        <p className="text-xs text-muted-foreground">{verifiedSources} tài liệu đã đọc</p>
+      )}
+
       {isRecovering && <p role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
         Chưa xác định được kết quả lần xử lý trước. Hệ thống giữ nguyên yêu cầu để kiểm tra, không gửi lại yêu cầu hoặc tạo nghiên cứu trùng. Bạn vẫn có thể xem lịch sử.
       </p>}
@@ -92,7 +117,7 @@ export function ResearchProgress({
       {terminalBanner && (
         <div
           role={task.status === 'FAILED' || task.status === 'EXPIRED' ? 'alert' : 'status'}
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-950"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground"
         >
           <div className="flex items-start gap-2">
             <span>{terminalBanner}</span>
