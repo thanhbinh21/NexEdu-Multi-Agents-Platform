@@ -218,3 +218,4 @@ export * from './ai-background-job.js';
 export * from './authentication.js';
 export * from './admin-notifications.js';
 export * from './learner-activity.js';
+export * from './unified-ai.js';

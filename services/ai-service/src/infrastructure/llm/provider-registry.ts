@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import {
-  AI_REQUEST_MAX_BYTES, COMPANION_BOUNDS, RESEARCH_BOUNDS, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, aiCapabilitySchema, companionGenerationInputSchema,
+  AI_REQUEST_MAX_BYTES, COMPANION_BOUNDS, RESEARCH_BOUNDS, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, aiCapabilitySchema, aiRunDecisionV1Schema, companionGenerationInputSchema,
   companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, projectConstraintsV1Schema,
   researchEvidenceV1Schema, researchModeSchema, researchObservationV1Schema, researchOutputProfileSchema,
   researchDecisionV1Schema, researchLegacyPlanV2Schema, researchPlanV1Schema, researchPlanV2QualityWriterSchema, researchPlanV2BriefWriterSchema,
@@ -16,6 +16,8 @@ import {
 } from '@lms/types';
 import { isValidProviderJsonSchema, serviceBodyHash, type ProviderJsonSchema } from '@lms/nestjs-common';
 import { AI_POLICY, loadAiPolicy, resolveAgentRouting, type ProviderProfile } from '../../agent-core/policies/ai-policy.js';
+import type { TaskClass, UnifiedChildExecutionFence, UnifiedProviderResultV1 } from '../../agent-core/policies/canonical-routes.js';
+export type { UnifiedProviderResultV1 };
 import {
   compactOperatorCheckpoint, normalizeOptionalFields, OPERATOR_SYSTEM_PROMPT, operatorSystemPromptForArm,
   parseGeminiFunctionCallEnvelope, type QualificationArm,
@@ -64,7 +66,8 @@ export type CanonicalStepPayload = {
 };
 
 export type PreparedProviderRequest = {
-  kind: 'TEXT' | 'OPERATOR' | 'COMPANION' | 'COMPANION_READ' | 'RESEARCH_PLAN' | 'RESEARCH_PLAN_V2' | 'RESEARCH_DECIDE'
+  unifiedChildFence?: UnifiedChildExecutionFence;
+  kind: 'UNIFIED' | 'TEXT' | 'OPERATOR' | 'COMPANION' | 'COMPANION_READ' | 'RESEARCH_PLAN' | 'RESEARCH_PLAN_V2' | 'RESEARCH_DECIDE'
     | 'RESEARCH_ANALYZE_V2' | 'RESEARCH_SYNTH' | 'RESEARCH_SYNTH_V2' | 'RESEARCH_REVIEW_V1' | 'GROQ_QUALIFICATION';
   countTokensBody: string;
   generationBody: string;
@@ -74,16 +77,48 @@ export type PreparedProviderRequest = {
   studyMeta?: PreparedStudyMeta;
   canonicalStep?: CanonicalStepPayload;
   allowedCompanionFunctionNames?: string[];
+  unifiedWireMode?: 'JSON_INTENT'|'NATIVE_TOOLS';
 };
 export type ProviderTokenDetails = { cachedTokens?: number; reasoningTokens?: number };
 export type ProviderUsage = { inputTokens: number; outputTokens: number };
-export type ExtractedProviderResult = { result: Record<string, unknown>; usage: ProviderUsage; tokenDetails?: ProviderTokenDetails; providerRequestId?: string;
+export type ExtractedProviderResult = { result: Record<string, unknown> | UnifiedProviderResultV1; usage: ProviderUsage; tokenDetails?: ProviderTokenDetails; providerRequestId?: string;
   responseHash: string; actualUsdMicros?: bigint; reportedCostStatus?: 'REPORTED' | 'MISSING' | 'MALFORMED';
   studyAssessment?: ResearchCriterionAssessment[]; studyProposedOptionId?: string; studyAssessmentError?: 'ASSESSMENT_INVALID' };
 
 export class AiProviderInputError extends Error {
   constructor(readonly code: 'INVALID_INPUT' | 'POLICY_DENIED' = 'INVALID_INPUT') { super(code); this.name = 'AiProviderInputError'; }
 }
+
+const modelText = (max: number) => z.string().trim().min(1).max(max);
+const sourceRefIds = z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u)).max(24);
+const limitations = z.array(modelText(500)).max(12);
+export function normalizeNullishStudyCoachFields(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const value = raw as Record<string, unknown>;
+  const requiredFields: Record<string, string> = { QUESTION: 'question', FEEDBACK: 'feedback', REVEALED: 'explanation', SUMMARY: 'summary' };
+  const requiredField = requiredFields[String(value.stage)];
+  const optionalFields = new Set(['question', 'feedback', 'hint', 'explanation', 'summary']);
+  const cleaned = Object.fromEntries(Object.entries(value).filter(([key, field]) =>
+    !(optionalFields.has(key) && key !== requiredField && (field === null || field === undefined))));
+  if (cleaned.question && typeof cleaned.question === 'object' && !Array.isArray(cleaned.question)) {
+    const question = cleaned.question as Record<string, unknown>;
+    if (question.choices === null || question.choices === undefined) {
+      cleaned.question = Object.fromEntries(Object.entries(question).filter(([key]) => key !== 'choices'));
+    }
+  }
+  return cleaned;
+}
+
+export const unifiedModelOutputs = new Map<string,z.ZodType<Record<string,unknown>>>([
+  ['ai.main.decision.v1', aiRunDecisionV1Schema],
+  ['ai.study.turn.v1', z.preprocess(normalizeNullishStudyCoachFields, z.object({schemaVersion:z.literal(1),stage:z.enum(['QUESTION','FEEDBACK','REVEALED','SUMMARY']),
+    question:z.object({prompt:modelText(2000),choices:z.array(modelText(500)).min(2).max(8).optional()}).strict().optional(),
+    feedback:modelText(3000).optional(),hint:modelText(2000).optional(),explanation:modelText(4000).optional(),summary:modelText(4000).optional(),
+    sourceRefIds,limitations}).strict().refine(v => (v.stage === 'REVEALED' || v.explanation === undefined)
+      && ({QUESTION:v.question,FEEDBACK:v.feedback,REVEALED:v.explanation,SUMMARY:v.summary})[v.stage] !== undefined))],
+  ['ai.analysis.result.v1', z.object({schemaVersion:z.literal(1),title:modelText(240),summary:modelText(2000),
+    body:modelText(12_000),sourceRefIds,limitations}).strict()],
+]);
 
 const planIssueFields = new Set(['version', 'researchMode', 'outputProfile', 'includeArchitectureBlueprint', 'includeComparisonMatrix', 'includeSkillLinks',
   'subQuestions', 'questionId', 'question', 'desiredEvidenceKind', 'queries', 'publisherFamilies', 'initialActions', 'kind', 'questionIds', 'candidateIds', 'query', 'limit',
@@ -1816,6 +1851,11 @@ function functionPayload(systemPrompt: string, prompt: unknown, declarations: un
 
 @Injectable()
 export class AiProviderRegistry {
+  getUnifiedCandidates(taskClass: TaskClass, authorityActive: boolean, includeDisabled = false): ProviderProfile[] {
+    const routes = loadAiPolicy(process.env,authorityActive).canonicalRoutes;
+    return routes?.status === 'READY' ? routes.candidates(taskClass).filter(p => includeDisabled || p.enabled) : [];
+  }
+
   getAllCapabilityProfiles(authorityActive = false): ProviderProfile[] {
     return loadAiPolicy(process.env, authorityActive).profiles;
   }

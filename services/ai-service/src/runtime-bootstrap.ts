@@ -25,7 +25,12 @@ export function configureAiRuntimeEnvironment() {
   applyProviderDispatchForRole(processRole, process.env);
   if (processRole === 'dispatcher') {
     for (const key of Object.keys(process.env)) {
-      if (/^NEXEDU_AI_[A-Z0-9_]+_API_KEY$/u.test(key) || /^AI_TRANSCRIPTION_.*API_KEY$/u.test(key)
+      if (/^NEXEDU_AI_[A-Z0-9_]+_API_KEY_ENV$/u.test(key)) {
+        const referencedSecretKey = process.env[key]?.trim();
+        if (referencedSecretKey) delete process.env[referencedSecretKey];
+      }
+      if (/^NEXEDU_AI_[A-Z0-9_]+_API_KEY$/u.test(key) || /^NEXEDU_AI_SECRET_/u.test(key)
+        || /^AI_TRANSCRIPTION_.*API_KEY$/u.test(key)
         || /^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(key) || key === 'NEXEDU_GEMINI_PROJECTS_JSON') {
         delete process.env[key];
       }

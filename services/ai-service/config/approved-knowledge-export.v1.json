@@ -1,0 +1,5828 @@
+{
+  "version": 1,
+  "approvalId": "nexedu-public-catalog-export-v1",
+  "approvalRef": "PO-nexedu-unified-ai-public-catalog-2026-12-04",
+  "purposes": [
+    "MAIN",
+    "STUDY",
+    "ANALYSIS"
+  ],
+  "profileIds": [
+    "deepseek-v4-flash-dev",
+    "groq-gpt-oss-120b-dev"
+  ],
+  "validFrom": "2026-12-04T00:00:00Z",
+  "validUntil": "2027-12-31T23:59:59Z",
+  "sources": [
+    {
+      "sourceId": "backend.aws.idempotent-apis",
+      "metadataHash": "15c0e15b198b0b200b6ab90e5fbb8c911d348802bf5c646aaec8e2cb5887ba77",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.aws.timeouts-retries",
+      "metadataHash": "96fb4f37cc5183955b3526a201ef2a57b3f3aa00d0fd81a1c007648093841c96",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.azure.cache-aside",
+      "metadataHash": "54500eee7202ac46c386df4a5769b5d018ca693a476c2728e82d6f6b6a4482ae",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.azure.queue-leveling",
+      "metadataHash": "bdc6287692d115d0da0e10e2a70d1e1874127fa28543645fcdce754acab35c9c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.azure.retry",
+      "metadataHash": "a8bea77572d1638e3242f587722a70e12959fe84d4be71785614db42bcca948d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.github-actions.cache",
+      "metadataHash": "1fe4ad3cb091335bf68006bf82b5e7364e608d61b485da58ca9185213388720f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.github-actions.secrets",
+      "metadataHash": "5b46e0c1ad9a2b459ddf15e6fd57cd7dd3f7a73a62cfd4b6c24546ba5798dec9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.mdn.cookies",
+      "metadataHash": "7241dee6df7a48dddd7bd5606dd0036490a0fc86deeb5bfa8a7eee53d062b9ba",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.otel.observability-primer",
+      "metadataHash": "8513e8411c45b156e0b0c6ade238ff5d93ffeb4dbfbd4d84c47eec5207177dfb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.owasp.authorization",
+      "metadataHash": "05417f276735ccd2e38849526eaab81d787878b7f77d02584a2051ccdc66848a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.owasp.logging",
+      "metadataHash": "1210f734e3a9d17969a8d132fd6c987078d42e8cd6b814b31db8e086243abdc8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.owasp.rest-security",
+      "metadataHash": "ba72beece08460759772ccee96a3fce63fc466af1549a60d680886c97b51bf3e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.owasp.session-management",
+      "metadataHash": "788f3e4efd0e140ab0e3b1685560075fa88840692590b1b62d530976d15f4bfe",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.postgresql18.logging",
+      "metadataHash": "98552cc77d78f086e41dec531b5fd1120db25b71b665313c7bc87bff60e87e69",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.rabbitmq.4_3.confirms",
+      "metadataHash": "bdf60dd73fe90c8e80520e51917b5fe988cc814fcca39a404f6717f868c089a9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.rabbitmq.confirms.4_3",
+      "metadataHash": "93526e0ad5045b69c7c1bbe85d30d50d23574ee1ca91605618c3eb29045953e9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.rabbitmq.dlx.4_3",
+      "metadataHash": "cd6b585a73565e81a8d2723f1f25f671d1b32a5fdf6e677ba935a17a7026a7f8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.rabbitmq.work-queues",
+      "metadataHash": "a95d57903e15c91ab6d72456f7992c790328d15acb8438774a33e057a54d1c06",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.redis.cache-aside",
+      "metadataHash": "5f5b3f06ba34f6d9e3606f80e699d32dd44b7ac7beffd79a4b8ae0d51c5470f3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.sre.cascading-failures",
+      "metadataHash": "1d232b5595d1c8b7ffff6852fbfb8c625cc8acd5895b67852d08ccb76cc106ca",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.sre.monitoring",
+      "metadataHash": "6ec927aa6de477f9520501e9f099db637ad53524d5998c7623a0debfecd96a9c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "backend.sre.overload",
+      "metadataHash": "4d0b5a51defb3b5c1e49b2f9efce8d97c85e0921abbc7393d6f6513edd232410",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "database.azure.data-modeling",
+      "metadataHash": "c762db70d04c80cb1b7f61f326a30d8f21bde21c8dc82b083345c2e1e98f82d3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "database.microsoft.normalization",
+      "metadataHash": "398fbc4ad70e7d94d0fd9f99d1b35957034b6817614a0482ebee05c73d2bff2f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.12factor.build-release",
+      "metadataHash": "812b9f038efc2d807af6620dcbb0706e48a97436030032ea4ef5ba73a11c8e0c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.airflow.best-practices",
+      "metadataHash": "1cddafe31ee7cc4a56a3a171d8ec262daeae45b0af41fcfc3939a69a7d505b95",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.api.pagination",
+      "metadataHash": "879f621cf46016daebdfe90ffdfda05583896f8f6b60e05fe4f7bb3b4c1d057d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.aws.cfn-drift",
+      "metadataHash": "8ef96a6e13f32d994959adf71a0fa36727fdf86c4f0271bbf6eb56d420e3dc9e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.bash.set-builtin",
+      "metadataHash": "9ceeb16392a0d6e81613feb8c2b6b1949843582b565b2abeab2ecf885939c3a7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.compose.env-vars",
+      "metadataHash": "a23b592449ce767c3b6c93c3d9a1c255f102d766500d50e73a6364f57ad6010f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.compose.networking",
+      "metadataHash": "803615212eee6f447ddd033275c44b72136ffa783fad5b86c11a03380f1464fa",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.css.custom-properties",
+      "metadataHash": "fae11ce79822fcd4b45b330c8351a8971afe38494d8333e599503ec831b807db",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.css.margin-collapse",
+      "metadataHash": "3d62ebdcb94e8498cb0bdd8f3199cf77a3a1590caea1874c9516ffe8223dbb48",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.css.media-queries",
+      "metadataHash": "64d6a01c87d06331d21d6ddd19ebf380718d29d716a79f9471d98bcba4be73f5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.cwe89",
+      "metadataHash": "e0ebc0601aeffc03a5045383f008b43f520327da1e2d5a915080d4d4d81783bd",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.docker.security",
+      "metadataHash": "6c7fb70bd9c9d0ade02cf0ddf7e8cedb71accb6a8a8cf126767437ee76c51566",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.docker.user-instruction",
+      "metadataHash": "e9582359a08c948a104615354cc8c6e272d1dc67b0568945605bb1157ce533a0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.fowler.cdc",
+      "metadataHash": "c4f78531f7bfd743f7d76b66f8ddbcb27e471fe36d726d6f23c63ded31d4bbef",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.fowler.ci",
+      "metadataHash": "7c17945bdf5f6b2d9a7d8acc432693a1db6152b130c4a8377b9801af6260985f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.gh.actions.hardening",
+      "metadataHash": "d18fd061a919ae09bc8235362873263ec1968523e69afaeddcb70ccf13724be9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.git.branching.lab",
+      "metadataHash": "c84d06fadb31f2ba9b1206ff12a83d30fd102ed8889346b53bbd41eb049d1afc",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.git.cherry-pick",
+      "metadataHash": "edfd8ebd7cb89755b7b3ff78ef430e690a5fb73d0f90c0c19dfae7ac9700441b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.git.gitignore",
+      "metadataHash": "f7bed967fb4755a35e0ce385b4442576d078a0b27ba2d1b8bc1d51f04fbb0ed0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.git.push",
+      "metadataHash": "932e3bb3716a964ff2197fdafe482f2f4b4b68c498eb7a92fd358b025868502a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.git.revert",
+      "metadataHash": "a7bba46ad9312931dc2efa05daec19395beae673dbca63fec3db2f21eb19882c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.git.tag",
+      "metadataHash": "36c50fb4d16cf78c8078047ad782c4ccd8996575b5a91b24c5eada4f1a3e214f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.html.elements",
+      "metadataHash": "a36f6d8213e90532c311960770d746df1debe6519c6cf9a4fd6d3388ac9beac5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.http.cors",
+      "metadataHash": "3619a70f7a71e05855bd40d0f6d3f4af0ed3629a3a39763bf891b8b92099fe5b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.js.execution-model",
+      "metadataHash": "82afad034c84b285c96b21543053b14de387ea9d5fd8ff99384336ebf2bf4270",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.k8s.secret",
+      "metadataHash": "81caaa2b4f80d82fd07800c03088d835721d33e4c75d7710d53d92c87529d1a3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.kafka.producer-configs",
+      "metadataHash": "cf58597ccfc32f0ea5df5e397dfe5751edc035f8bfb3ca2a359f05d4550f34e8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.kimball.techniques",
+      "metadataHash": "d31eac738a25a7190916f4904cf01710e40ab8a26f44913866fc0316c46fc9c7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.linux.chmod1-man",
+      "metadataHash": "bc40d91d2a631db60c0c35d8901a9e4c1ccc50d4b7dc84d7a62ee041edb2a6c1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.linux.ss-man",
+      "metadataHash": "08d0d6db8e5c06b2de8fac3f84796e08f044858a126bd0ace26fcec241788f73",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.mdn.perf-mark",
+      "metadataHash": "e85f4add4402b4c12d4e27ce2dd66f019fdafd9350f4061fa762008c8bc0b55d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.next.data-security",
+      "metadataHash": "4cb6c5c88d1770a67f44d72d96ce70642e137bf62d46d0513e738f72480acac9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.next.error-handling",
+      "metadataHash": "9f4ce189df3ab5addc23e8e5b185b8b2fd4da92f0a5f17c124ccef7ecb7784aa",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.next.layouts-pages",
+      "metadataHash": "e26895b406b2099db8f32f7afbeb6927b4e8027a9d4e0a1d36b1d1d1500891f0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.node-pg.params",
+      "metadataHash": "3c0ec61416a8e5a8b2ee6717c0dfbdc80b3d2c75411a84eb32b7ccb01a778c7e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.node.assert",
+      "metadataHash": "a39a8eaccf78b6b96de6226b20b036033322a99dcdf0833b95ca76a3501fa931",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.node.esm",
+      "metadataHash": "70228d01d7841291b9402a9b3f94bea2cd5312274e451c33a401d8586deb837c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.node.event-loop-blocking",
+      "metadataHash": "e2f0bc5d4a04816ea7bfae039acb74997bcfbd2f00212815adc0bc499111c59d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.opentofu.intro",
+      "metadataHash": "310cd61de4684558c1a8a6018107a83c9eba3b5a9a1ec813d81067a57e5f184a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pact.can-i-deploy",
+      "metadataHash": "8a5b997bdf7f86768be8a2d2c399c4d45c46e49352325fffb09d5f93481e8ee5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pact.matching",
+      "metadataHash": "a50e1781dc4a3cd3d5445f39b7f15c88c728c02b7008fa698d21f55f3788c2cc",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pact.provider-states",
+      "metadataHash": "d6b8b9652964a058f58f53e88cfe772859139d9bd30f616ff32c9a4dfe0e5eae",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.alter-table",
+      "metadataHash": "41c16753a85c6478590f30456f2c344a4802cbffe4434265b862cd4a3e647542",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.create-index-concurrently",
+      "metadataHash": "4c2258352a804d8842445c4a7e52412097624569099f3c4dbae481bdab3db207",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.ddl-basics",
+      "metadataHash": "a4a166ad9ab6c2be814db56b0829192b1a7d6193a29d8488aa71a2d9d99c3377",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.explicit-locking",
+      "metadataHash": "fe7335ac35a84f648476fe027aaf2615798eee1038b0770af069e8cde27b607a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.indexes-expressional",
+      "metadataHash": "f4883c6823031c9b2c644c6e6284104478bd1527934af9110a50fa081fde0d40",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.indexes-multicolumn",
+      "metadataHash": "42042db229f7f657e20284eb09dc6e4adf526fa3c1acf4a1956488fc16eaac0a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.planner-stats",
+      "metadataHash": "a7a47f19dcc7b6f59ccf489ba979a84e51df1278bd784bdd99f85b836e1a992c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.prepare",
+      "metadataHash": "5a16e13c8046f2b798d5f3405f4e9938556db5973c43587ed16e7519681549b2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.savepoint",
+      "metadataHash": "a9049695edf039792860521ad649f4e6a1410819fa4a430145bbca1bab09f56b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.table-expressions",
+      "metadataHash": "d0ba8cbf5ddbb56a9ed268fca74f82f246cb27407b56aa3e9c601cbf0be1225f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.tutorial-tx",
+      "metadataHash": "10498479a4636ee1a395cc5af9fccbad068b9958516b44151afd329d134c2454",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pg18.window-syntax",
+      "metadataHash": "bcaa650c73ea4dbd5e9ab485eb9563f6e128863589e864b6a8a7582417f70820",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.pinia.state",
+      "metadataHash": "fb9c853518842c01203572c0dc05ee3e494b8fa148489addbba550ebb1695afa",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.prometheus.histograms",
+      "metadataHash": "9f48aee1b4875e6545613b6c7e88ab07a513196d460a64bf48b1db2185a2c369",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.python.stdtypes",
+      "metadataHash": "c6bc09238cc74a8bd3e2a92fb0f9952e14fa3c6d0ff20d3de0b9cdf6c71c36b0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.python.think-python",
+      "metadataHash": "0112c22a0a92f721f8dac84109262d4bfb91aa156fde7bfc723900d47dd4c34f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.qa.bug-writing",
+      "metadataHash": "53b2020ac2c01d9e21c7e6afd0979c77b8a847f3dee1880deaa2d7737a6ed9ce",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.qa.exploratory",
+      "metadataHash": "fa6e9a1f0bed70dba07da0fe7f7361446028db4b78daf0abb65f5b061a21dd81",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.qa.sbtm",
+      "metadataHash": "e9d8db495ecc2763e5f8f75fc8e08edd19a366feac66297fe34fac9ee450cb9a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.react.tictactoe",
+      "metadataHash": "bf441703e58790ed26caac784428aeb7257721777515e92fc833be78c740565f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.shellcheck.wiki",
+      "metadataHash": "91824a3e43bc7421b3ad24e2dca8e3739eb9b6bb5c8a6030a4e42a44a8aecda9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.slsa.about",
+      "metadataHash": "68018b98b0cd56032a10b4ef809553834cd9d7292dd95287e84dd47d4167395a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.spark.cluster-overview",
+      "metadataHash": "1d0918364d41ccb2da0bd231cd3c605a1a03c2a1d0c24159599fca6ad039082b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.spark.sql-guide",
+      "metadataHash": "8c9b5f6e5acc77316ef731f008a787adeca57275943c7067bfc5e684a9dcf722",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.sql.exercises.basic",
+      "metadataHash": "9fe4a4e3e0bf677ea724b9c03828dc5565e6cd252d428d428cb9cd648cf426cb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.sqlite.select",
+      "metadataHash": "ee6d2c2baf80b37edbaae75fe038d7b243561609afb6d34548c3e48bd0a1536c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.tailwind.dark-mode",
+      "metadataHash": "bda5f98407d12567711113c8d65626df6b338ba4ca707094936235a8b8f0ba67",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.tailwind.responsive",
+      "metadataHash": "ca1bed516498d1eeae595a067c5ebd6a78ebd03bf7cbce0f3525f9d6a1dffc3b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.tailwind.theme",
+      "metadataHash": "d459be5e9c3b528043cd3c31fd23ec525e27aa5e30e24cc08611705fb8762502",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.terraform.backend-s3",
+      "metadataHash": "a843a855a25a982cd28b0fc01583fd8ffa40ff8a0dcf49202e0567231f586bf8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.terraform.refactoring",
+      "metadataHash": "5aad2b7e499074435666d45c76881bee0fe58a8e45b27c48154f3714691ef0aa",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.terraform.resources-syntax",
+      "metadataHash": "00320f2e6b1d5d7c858122dc4f8df11db8bb4e86a49150e8c400714368c9dfc1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.testing.test-double",
+      "metadataHash": "2a08052014f65448dd6381e120ba8c7d6f2c6fd5f34164aab9f2fc82acfca2da",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.ts.modules",
+      "metadataHash": "481faba254922c27183c69ac86ac60110229dbc87646382710d8064084e68ed2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.ts.objects",
+      "metadataHash": "478928736c1fe44fe9f78505279384917e984b8f3799d6403d9ee07459dff7a0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.ts.tsconfig-strict",
+      "metadataHash": "9be05d1ea29118135e4a1e5a19c2d1786e07066ee30fe925ce602a7a74ecc687",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.vue-router.dynamic",
+      "metadataHash": "e2180392949c5c922acb951afeac53c0fec930d3093a3c30ecee6b00c7d4023f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.vue-router.history",
+      "metadataHash": "51c9c11e5cd60eb48195c671b11505ae5ea54c5d38f4f9129d950e46617b11b2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.vue.composables",
+      "metadataHash": "5d77f8ea78d680dfbd9447e6517ea2990dad3658868832030d9c7a7f30d97f52",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.vue.computed",
+      "metadataHash": "d4a77a84169bb210f2e7ccb0561b8b62790a17aa9d0ae6719066027d11385925",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.webdev.cls",
+      "metadataHash": "6256db1035da8d952743796ba212038233177fc9d32c0a6a9544e56b5be0082c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.webdev.css-flexbox",
+      "metadataHash": "dae0e1d9bf7a33c7c52e01acd4e421b461d1d5007b9e27855c61df09f84af73a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.webdev.css-grid",
+      "metadataHash": "711823a27db5e0340e9e51593c5159ac057a3130b2a413686e6e7f58191c52de",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.webdev.inp",
+      "metadataHash": "8cc7830eeee34c36f69de6d5b6171e8a4f7ef4d6bd34a39559591deb7c080338",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.webdev.lcp",
+      "metadataHash": "4bdb0e9e8e7791764b1c3b0981c0262acd42fec39da8ec4042207b758df15cb8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.webdev.responsive",
+      "metadataHash": "961b28352088fe6f54a543bdbd47447fe09fbad33c45c7acbeca08f2fa2f5bb3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.webdev.viewport-units",
+      "metadataHash": "a6439aa1db9de8117ac0a5f87e6085f918ba9ad5a5ab5c1165d726a09459da5d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "demo.wooledge.set-e",
+      "metadataHash": "e17e7554f94f61ad91890b15325b44216593a20fd4fa344a0d9a882474a9156d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.cdn.cloudflare-cache",
+      "metadataHash": "7d4cace862b446515636c78d8ff5a3939f31f39ca0e9032d24bbde3f8cae03b3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.cdn.cloudflare-purge",
+      "metadataHash": "b0b9a19c7fc5e41c015f660ef5e65dbd6b5cda6d5266cd11996ec4275f28b82d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.compose.startup-order",
+      "metadataHash": "f516df114b8d34c3a09825c712712576940826cf7b670d066224760b59d359a7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.django.querysets",
+      "metadataHash": "e324aaba45f03753d6e43bde91fa32d478008ce4decee70e956f177d1288ebea",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.docker.build",
+      "metadataHash": "454b66a7a8594ee0e1b41165f037924fcd9c3a42943ae33c46e5ced29b695c24",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.docker.multistage",
+      "metadataHash": "9cf9daf0f1cc185679a52cdc52ab6e144431087521f369dd998c321a4740d559",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.docker.run",
+      "metadataHash": "f28ac22ecb4d653192cb93d7a299bfbbd9a954ee02a6b681e46001576cb0efdb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.docker.volumes",
+      "metadataHash": "979fad1c247afa1c802f551ddd9263d99288df79bd397fcb651eb8d8480651b2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.git.reflog",
+      "metadataHash": "53ed764bdd438306f4b2fc3ba7cb542e02b3d819711fed7b4260887ec443ecd7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.git.reset",
+      "metadataHash": "35278b674f5574386268ff7ac96ee59508496a850d7377658ce34dcc1e0e6dcb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.github.actions.workflow",
+      "metadataHash": "823480fb4d1db80205fbb33a05fbee83835650ddb65ccdd3160d08590829af74",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.golang.memory",
+      "metadataHash": "5d5d0f5ef4a7abf682816c4644794ab651259f4e6f0aa02a2069c05806433c99",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.html.forms",
+      "metadataHash": "288504f447f77550e795c4a30436c5276ed9a9c86a3c12e015af5baba0db8467",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.http.semantics",
+      "metadataHash": "d45eb2f812aa9ad7ff828d4892398ec8791cfbea5f9f64bc3fd698ca7b2ca325",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.java.collections",
+      "metadataHash": "e901d0b81dc858fca0898a225e1bdec88448e904bccd178e219a4c3236498597",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.java.concurrent",
+      "metadataHash": "7b10ab9e615272ae54fdf2722e9946dd620676d9216314970ae1c0b4cccc89bf",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.java.executor",
+      "metadataHash": "e7c6e5246f97f299b065e36edcf0672746b6615d27418445a8738c2f2a46c194",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.javascript.async",
+      "metadataHash": "801fd8d3199b9b3de1e20efd7f9444f6b324a73f323b7ca2881d199df84c1766",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.javascript.fetch",
+      "metadataHash": "9ef0b8198d197c4e6e7fa60cf8755332eb201482f677c898981400d46fd7e2e9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.javascript.modules",
+      "metadataHash": "1a9658ad74f5e23a531dfff689f721f99d70ec0dc4c911627c9da77a6d605b79",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.javascript.promise",
+      "metadataHash": "90b002c87a784f51adba346780c3b13918d025f371c447a3a3aa8ea670ba609e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.javascript.prototype",
+      "metadataHash": "1b8a49061a4d12b3e821abbbd2bd4ef798c343f541a168cf083274ef299c6466",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.k8s.networking",
+      "metadataHash": "f21890925bf7830dec98d5c6bfe2288a05f27441058d5d111ddfd6f063203e7e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.k8s.probes",
+      "metadataHash": "3c75c3b3a2c83a0604298ffcf0ba8fe3ca253db21bdca7cc876f23e91a2ece11",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.k8s.resources",
+      "metadataHash": "b37a4e89627224d16a7983883340ccdbf05f804605774740064ff52b52a0f4a3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.k8s.service",
+      "metadataHash": "08fda6611fc9ff6eee2f2417907ffbc4fb157db9743911726f34739a4697ff14",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.kafka.delivery",
+      "metadataHash": "756b9e022ab3a5f0e507ef4b95273350cfcc5b05013637433930ffb9203f4924",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.linux.systemd",
+      "metadataHash": "cf00f4ddf65fff893491cf59c57d0cf7b7b21bd081dc7627e6ebb138ab6fc09d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.linux.ufw",
+      "metadataHash": "81c96d828c5c8eba0f5efeed7880ddef4efa35f14278089bc2e565dd7f262b39",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.load-balancing.aws",
+      "metadataHash": "deca9d23431e9994d74c567ae592ae7151369e377cc48231d9bb7cf013b3b1e2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.load-balancing.nginx",
+      "metadataHash": "254459f4808b1473aaf375bfbdd140a67f034f181f62407e555d009e0440494f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.mobile.mmkv",
+      "metadataHash": "ddff259e45005a276cc289f43170a8b4449d8427b71ed0f6fc6b45f4f1bea2fb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.mobile.navigation.linking",
+      "metadataHash": "580675af66a8ecc9301bb5940f6ed925dbdc13e2e02d0ce320d1cb8872eee538",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.mobile.navigation.nesting",
+      "metadataHash": "0ba655ffcf4944d34ae9df257b1323fb0c5369ebdde3397a1b6f7d4675d69a3d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.django.migrations",
+      "metadataHash": "8db0864d4f4e415166ddace9a7f711b9dab08349dfc5a37d21350776628d6ab1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.django.models",
+      "metadataHash": "67632341e8cd0ec0d67d6112fd2e285698ddf2cfa8e28322656161b5407d6528",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.docker.build",
+      "metadataHash": "1bc77619642efe62493a39e0363dbb2e31a7379b1e0ac56ecb831242d0657ecb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.eda.cdc",
+      "metadataHash": "172230ce5bc06889395bdc976c7681f1c3c850ec0d7ccc812773372c79778eb2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.eda.cqrs",
+      "metadataHash": "dd16b7d35492d57884c7a0b73213fc329ff45bca2bb346a2584bc8a943cbb600",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.eda.dlq",
+      "metadataHash": "903ebdf06f35cf2b53233e9b3a85544044a18dbd668ff14e6683a7122e652092",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.eda.outbox",
+      "metadataHash": "a8089e914cb7b0a16b161681859ff80870af06fe0c972eaeb11121b95792943c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.fastapi.async",
+      "metadataHash": "a234a9ccbe1aaf49486ce7517d60cbd5d9e565bb522110ed325ef937f30a559c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.fastapi.yield",
+      "metadataHash": "90e398ff7d1ed76603f71b4eb6a4402144c02ece717226ac006655da83e733c1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.go.channels",
+      "metadataHash": "ad4bb227baff40a42ca2d24e8215dae78479a7cf3fc089fee7164e07762f13b2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.go.http",
+      "metadataHash": "8f39909c842485c586f327dabec67a4b79ef64702f7d15181fb8fe7089c2bb8f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.go.json",
+      "metadataHash": "fbe269ce5bf2eb46c69ce2be60f3f26bb50a6b153b6b60227219a15e3b5691b6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.go.methods",
+      "metadataHash": "80d8e6f985cdb9af3aac029e67b6010583c6e42ea6e23a1c9802289eb9b106b1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.go.sync",
+      "metadataHash": "932bee1d40abbfa4c3328d9d0494d87d25239a112999535132fe5830f869957f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.go.testing",
+      "metadataHash": "ddf6ce3c5e19ef062583000260b58e734c1118ed84cf4cf362a8869c1a6dbaa4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.html.aria",
+      "metadataHash": "7463664dc2a3d7e856abad48b66f9ef41c1343c7584666b9704a1f16e0f80875",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.html.validation",
+      "metadataHash": "34e47541c599fa01d55dda700d77b4405852dd4998f49c144f86a1e8f6b06713",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.http.caching",
+      "metadataHash": "d165bd7abfef134cc4515e5370df59c8b6894c4113f913361ed2332844dd3b48",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.k8s.dns",
+      "metadataHash": "9bdae0c05c5c5a814d324228e700e0ecb7bf426b57bc18b03aeb9f78d22bf706",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.kafka.design",
+      "metadataHash": "7135af525ded722e0624fef058ecc4bc45b3e2a2cee8e46bbfe3ae36173d6467",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.playwright.network",
+      "metadataHash": "1e632e4eff6ecb717a8d3296560c96a509feb7a917dc11915ea34efea0a0d4f3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.playwright.pom",
+      "metadataHash": "d2ce94fdb9f98f264dc379c6f0c2a2aa41d0d9246f8bf6acd8f32931cdba9042",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.pydantic.strict",
+      "metadataHash": "a55d51b9d53a363c54aee067dd7f67c73e668aaa566cc8afd3efad95f263b842",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.system.cap",
+      "metadataHash": "149201d4db01ec8bc73b12b91c55b5bcf0d2a8161e3aab774aee47bdc248c1d3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.system.pacelc",
+      "metadataHash": "6616f56c69b6081b8c43426d869161ce05eb7a3534613a85c671ea69e4875b4d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.more.system.reliability",
+      "metadataHash": "42efb4d813cf54fd009d19d6c18bd9975808740dccceba1946c9ab5be0b27cbd",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.angular.control",
+      "metadataHash": "1ff54eead0e008bd1a2e88ce5d7b19b4dfe7f4dd38f5065b6197e6d0f092df71",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.angular.di",
+      "metadataHash": "f0d5b0140fad4b8c3d8a3edec6a0caf5b63ebca4a764ce8f1ffdfb80df3ff6a3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.angular.signals",
+      "metadataHash": "349e67d1699cf636ab85a663028aa1cb758c8bc8770af0541973a97f0ae3c45c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.angular.standalone",
+      "metadataHash": "86d8c98de10e25d8dfc0f27a3923bf6caedd5b88dc6cc3a0f5f06f718779f5be",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.ansible.command",
+      "metadataHash": "dc7a7524dd393412f8857a729d78785fa17a285ac83ab6b42515213bebbe7162",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.ansible.modules",
+      "metadataHash": "67abaaedfaee8864159a6c7120e3b2e4e9bb4223efcde781fb1c9355352c559e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.ansible.playbook",
+      "metadataHash": "8646a76b2864e6b0982407633608bd99f75a7af987f117e60e9859d8bf1905f2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.ansible.roles",
+      "metadataHash": "4d26c593454b67511487fbb21d5ccc8c10ebed8ccf8bd9c74123c0f9af1f68a8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.ansible.vault",
+      "metadataHash": "a6f64a7fc8ee56945a7e7797e5c4b98c0246141a5e54646efc0326978ea5308e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aspnet.apis",
+      "metadataHash": "da7b0c12115745b01660b905c81758986fbcdea8cb750c593a0de7d38b12e16f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aspnet.middleware",
+      "metadataHash": "eadbd792b69ebb8734fbf7bb8a7c0495d57afe01dc2e13050d88c5eaf06eaae2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aspnet.middleware-scoped",
+      "metadataHash": "979b47313150fc79e33676a1b3221a8f083cd2f2ac71a11229c8a7bd5899bb70",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aspnet.options",
+      "metadataHash": "f2b2932bf3da430c79a428377f74a30f8d91e66116668d874cb943ef9e0ba9ee",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aws.ec2",
+      "metadataHash": "7f81f3eba5c5bb4690da80e34a91025fd682b2b71be5c4451f6f328b472d6130",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aws.ecs",
+      "metadataHash": "b217186bd85cc2eb2302afe1f31c297a3e597816b3ca8657060e4e95563e74cf",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aws.iam-roles",
+      "metadataHash": "4fef5afbf6b09b3d44dfc27ce9349c2b46b6de12cf51c8e50820ce41a7f024e1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aws.lambda",
+      "metadataHash": "a85600e766bb3f11f5b94d301e301d4617f48f3bb392ccdd155dc6c2c14e6ff9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aws.rds",
+      "metadataHash": "e45382a045ac83fad9e1449dcaa3e782a5eea0d38fb999d3531ba80547633684",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aws.s3",
+      "metadataHash": "cc499a71a3ff0e1aeaa284d791f4c2c1afb3fcc034372864a11c1550c37ea8e1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.aws.vpc",
+      "metadataHash": "1f7c3aacd94adbc6730297dffb7080e936a2410029dffe12831d79e55179e499",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.cicd.workflow",
+      "metadataHash": "3511dadbe28e0abba49418c5af5582871034ba9fd01f823eb7349e9c7faaf0b8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.cpp.move",
+      "metadataHash": "331e431daef45cac528daa712b2adf0b5e61f25865dc06f60a9698982d608a82",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.crypto.certificates",
+      "metadataHash": "0635e42e94175be000951dacc2cfe3c84a2a9bced8c205517a1dcaefe121462b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.crypto.signatures",
+      "metadataHash": "ab94208483e3a4b314bef6c48e944fb83195fed35bf6ccbf2cfd90b049bfaab0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.csharp.async",
+      "metadataHash": "92165052a2a0178be663fec91266038b7a2b69db177f0a5a591164f035a5e4b9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.csharp.cancellation",
+      "metadataHash": "ec3615e88cc8221c6ba9438ebe4fe119ababfc842e79178e07eabb346cc972dc",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.csharp.configureawait",
+      "metadataHash": "8c009d9528dc55eb785bee52940c77f0c377dffe0a29172674609cc4c8d9a236",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.csharp.linq",
+      "metadataHash": "d84b77cc4c7f1b447b83eefd8648576840f33b365c7e5d0370341003c38ef695",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.csharp.records",
+      "metadataHash": "cc6aad4e9c997fc882a5e6c5c24f10de053b520817131d1f7258366dcc13bd8e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.csharp.types",
+      "metadataHash": "a8a71bad08b59f3cfa141b3363fc4bad399109943ab2d813fd0c231159ef81b1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.css.box-sizing",
+      "metadataHash": "9aae33a88ecb29bcd51bc544d872c8d216149fcc4b1427251d3a3d05234c755f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.css.clamp",
+      "metadataHash": "982d56424ab2b6b3a83cc5b6e87343ea01937985e49a74bc8046af84f5b5ed5e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.css.flexbox",
+      "metadataHash": "e51e8e1a93ac22c12d1e63a58ca6e60820e58103fd19fa1466104c4f45afdc12",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.css.grid",
+      "metadataHash": "6c9bfcdcc8786e020d15e23a652cac58ec3c47fa38730197d43fbc94ec5bda43",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.devsecops.sast",
+      "metadataHash": "b410ab6325f6a60aab5b70f77d2cce068cfd5d688ef149a62edc93d9cea5c65b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.dotnet.di-lifetimes",
+      "metadataHash": "6dfb07154ed9006f557983261bcb30c789637f22e8e72081efc19c961e11a4b1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.ef.migrations",
+      "metadataHash": "92e4aa8e2dd1accc473021dbe2145b786dcc7a3a7f5aa0c1ccd655d41895348b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.ef.model",
+      "metadataHash": "64ef78f57dbfcd8f6f5344e27755da73934dc3b5e686df56eb70faad743c93e1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.efcore.efficient-queries",
+      "metadataHash": "a9c0f17eaa54326b9fc0bc8ba210e7f12564a5a152b4f2cf9925c425ed55245b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.efcore.tracking",
+      "metadataHash": "3d9a1087dc8dafae7ae4807cdf90f94c979135d2e8d61c09419e35d69860e7ca",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.lakehouse.delta",
+      "metadataHash": "f0acd8a6561396581a0905670635e7f685efa35cc4beaa893743e82185618fee",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.lakehouse.iceberg",
+      "metadataHash": "c2d421c97e806d9b1cd00cc2a4573244c1dc374d4707d8738fbbc50f5d693839",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.lakehouse.medallion",
+      "metadataHash": "5deafaa5e9edda83b34051b9999073da485d1ea7b0cec3c1302f00b3a2903086",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.owasp.crypto",
+      "metadataHash": "46dbeb3b38269c47ee1cdc6913fd318e2c36c20631376f1a47e104f1a7050d47",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.owasp.passwords",
+      "metadataHash": "c9dd349b0931a73849f4d88cfe50c5edf77216f97e599b6b4d1f38fc2851fb48",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.owasp.sqli",
+      "metadataHash": "251117660d4a0238d559eb429672684981d23e5fb1034e6b301c7bb4004d5945",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.owasp.ssrf",
+      "metadataHash": "18b07a88cdce72a8e1e94d53af15f036bde54bc0bb5dffce9e934b979a6cce88",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.owasp.xss",
+      "metadataHash": "57a2111524004096672d9e5bfa5f9c0087e7b95ae27c4c274f523db0a501f0d8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.security.stride",
+      "metadataHash": "602a91d798302636d6190b2f4ed6a6406b0bec328c393fe827a782c6bca25d48",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.security.zerotrust",
+      "metadataHash": "9e77d09adb857f88102cf687de718282b207bb1310fd99e5eeffffdebfc8b4af",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.warehouse.scd",
+      "metadataHash": "9415d3fe3f2da84583ca2d46db76eeece45d3edb813498b78ea86debb0ac9ca0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p1.warehouse.star",
+      "metadataHash": "8cf53f8c191556244270481b85fa7f108815665f352737acf704a58965208ac1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.argo.canary",
+      "metadataHash": "1eb8535fb7edb2771df84da6eeb1ada25e0f0cb5e22da061876c1acbc0a9fb36",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.aws.api-gateway",
+      "metadataHash": "e62f02c2d47bfa8dc121694aafce3a12526254594f92b049947c022b66ed0b71",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.azure.hybrid-search",
+      "metadataHash": "1a366ac098764f07a6cba53a84c428c7883f0561b5481989ea8428c6e90ebfc5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.azure.rag",
+      "metadataHash": "1d5063b5dfeb11b36851a317ee75310605d80a402a31ddfe7b6d7a56db2ddca0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.azure.vector-search",
+      "metadataHash": "6595cf89981992cdc824fd6d8bdb171dbc82a23fffb9177f917ee005367befa6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.cohere.rerank",
+      "metadataHash": "a12ee1f3ca0a3a363b8c0b5bc56b76815d05da86226f70b04ac18cdf894dd432",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.consul.discovery",
+      "metadataHash": "45051e9a6ad59898fc5863d700f0b52b2c06a851aee688278e5d2f024a5d3c56",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.flutter.architecture",
+      "metadataHash": "a9512440b50634745ac1db80146750a3d3ef967f9392463e6b8a8d4c13039816",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.flutter.performance",
+      "metadataHash": "b099f0d25f435355c065410a3ca17eb97af565fb4c35312c9caa9db94f651e00",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.fowler.bounded-context",
+      "metadataHash": "53dda7d8b9b92bf270cd3fef65d5be2e6c502020eb1d272442f471b1f842b1eb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.mlflow.registry",
+      "metadataHash": "b31855c2bd090f27e96fa35a3bfef70747d8a2bb6c1c1f49ed5088aadaee1b69",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.mlflow.serving",
+      "metadataHash": "32fb691aa07490481a6c26670b9c658f21fd86b00362e6c884ca947ee0338ccf",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.mlflow.tracking",
+      "metadataHash": "adef4339e4952babb7c6f9215746fa7bf62b76eb1bf6c72dfc9da1f86efc80c4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.mysql.locking",
+      "metadataHash": "b1bcf556cdea41f9bfad30e91063ae7575c7119357254bfb2647968cc0bf423a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.mysql.transactions",
+      "metadataHash": "9a21b2405702cf69bbdc2ccb96821ec077742305a790991ef45c9d88affde791",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.nest.controllers",
+      "metadataHash": "45456291ce04c012d5c3558854c34d67dd923e5d2fc8f2e16e7ff75de9da0f12",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.nest.modules",
+      "metadataHash": "6cb23937c2ea6896fdc0a0f0a41a7ff39de4b63befff9d07423d912e56fb6bb4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.nest.providers",
+      "metadataHash": "91530607dda00921f136e752030459ab7c072a1ac7af5a8eaff850a124ff8d29",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.nest.validation",
+      "metadataHash": "b13f7b7c1c8b18e120fbfe1c36b2df508012868021aa0a05a27567d3012e435c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.next.caching",
+      "metadataHash": "c4efc9b157ea8414aa61bbb521698e26976697b3dc8be073b02a072f75dc1f76",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.next.server-client",
+      "metadataHash": "34499a638c88d0bc18dc094d0f861e5f97fd28d7f5020dfff2410cd00e34ffa0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.next.updating-data",
+      "metadataHash": "729eeb252307f5465246159ddd5704a844de6a416337603734330d02627350ce",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.node.streams",
+      "metadataHash": "17b57c62173c246f661f222da673956b1664ba94d20a7fe2cc200631c88f5f3d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.owasp.llm-top10",
+      "metadataHash": "752bc030d50e1e49886c8309b48bcdce97805f7b88749366168c97706203291c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.php.attributes",
+      "metadataHash": "b75e8d94cfda2da061a550c6fd2c402b443da7776738905d2fd0a7862dac0691",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.php.types",
+      "metadataHash": "deb79ed6f558ab64a455527ac58e0200dee051bf697b3942f8d9007bac1f21a1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.playwright.network",
+      "metadataHash": "26cb2bee8af91b21ddec4fc161c3dc32b2c2031bc921ef50d6ce76c29252c6e9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.playwright.pom",
+      "metadataHash": "333327220d1889f2d09891887d6b449956f36b28dea6ff45f9999e1deecd88dd",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.programming.mdn-control-flow",
+      "metadataHash": "e75d040ee5e9dc2f34311628ee845f8076e44a3a4378443ea2b9e39fc978e5f8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.pytorch.attention",
+      "metadataHash": "ba57144b6e26636ba565ad062c7843c24014a3983b315e474f9385bcf99f2206",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.pytorch.autograd",
+      "metadataHash": "26d3a5636aaf6492129dc08031804c9ad30a3ec9014a75cd29894ed0950ac49b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.pytorch.cnn",
+      "metadataHash": "01be235f70fc2fdd818972884c006fa4b663a3cb47dc1212b9591b031755fe2f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.pytorch.training",
+      "metadataHash": "08ce4df03195641850a01219426ff2069e59383327244a305ba68af7f7f2294a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.rag.chunking",
+      "metadataHash": "998d9b0c80dcaa63c7e600748ffe4c633f7a3cf46178e0c481d3eb7d7890fc88",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.rag.evaluation",
+      "metadataHash": "c5fa47b457cec977cdc7fd93a9ed2f84bd7f6df7e0e75f72685b2ebed671caaf",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.react-native.architecture",
+      "metadataHash": "b2064da8b35407c8873015ec06a24f4b2cb9ab579fbfd51b3a1112b5dd4191da",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.react-native.performance",
+      "metadataHash": "4d01404a38d1521c364bb073f537a93bc67882533c959de6699519f1c4e95b4a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.scipy.ks-test",
+      "metadataHash": "7385876100c98eea66b343befe90e02998037ab591f28ad5b7f5fcef414fc2ea",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p3.scipy.wasserstein",
+      "metadataHash": "534301c52da6ab0dc58327fd12d96f6285d3abf8241adce6d7e3891d73348cd9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.mysql.clustered",
+      "metadataHash": "680b410bc49f7e4b00841e3a7cc7cf15a1bc209062e26e6bb4bc172cd5cc92f6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.pinia.store",
+      "metadataHash": "bfbe0b1a80d5406ff8499ba0519fce19fa9d6d0e6e51baa7b49f226780e157c7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.redis.cache",
+      "metadataHash": "bf8a0f099f88cd2a3176341ad51768856f64552b9355368f569808361fb5d4cc",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.redis.persistence",
+      "metadataHash": "9378e648ca6213a4bd715e54bbd349fc842089ee671317e3b93514d2d0d30e49",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.redis.types",
+      "metadataHash": "3e69454c84318f5acd3db07a100bd700cc666af331f42558b5693cb7703e9472",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.router.guards",
+      "metadataHash": "80f558943be64dc0a27161030134a86b10209e602e884e771d8268d55db77deb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.router.nested",
+      "metadataHash": "6c44d90473d9639cf18c55c825b5fafee169a63650cba0716becb373f2831457",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.rust.ownership",
+      "metadataHash": "13cb4e17e66790bf15ecc8c3a17b34e5ee687b2e9c97982ff4224ac9ded11e2a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.rust.types",
+      "metadataHash": "b823fc0acb57a665c8501bdb515eb8d22028867a91491fa5a85b5183327bd766",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.spark.overview",
+      "metadataHash": "37ef9909b8c2054ff7d9ac872696482f1b4bbd5fae4aee242390b66f7209b0df",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.spark.tuning",
+      "metadataHash": "a88509d0886da0ae3822084da9e0ced1c75531a77627ec9dfb8eef301e313810",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.spring.authentication",
+      "metadataHash": "20e3d160ffcf7f6a6d07124f25c4441ff387788d6338f8e7b30e8bd2516eb487",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.spring.data",
+      "metadataHash": "5781c66429db7852228bf090844963a93b34ab55fbf4777c527c371ac56a5409",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.spring.method-security",
+      "metadataHash": "d2c84cbc419c0c1b5bd80cf826a5985baef12a8f8e3b292e30a30b4e9f3f31da",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.spring.security",
+      "metadataHash": "a7099e329a56efa93e3f95c759a17428fca24a6aecc09ef6f478e6703f15757c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.sql.language",
+      "metadataHash": "44efcb25b45a0865dc24182bb7710d10c3566f644368cfad2bf5079acb9c92f9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.tailwind.detection",
+      "metadataHash": "32ac203ee9b978ed8a36c5ce48c38f12c0afab8e3472a7e9a2c3aaa2bc7bc9de",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.terraform.modules",
+      "metadataHash": "5f58b80ecd73ad83530589aa254262da81536de7c5ccf6dd7baf03502d204181",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.terraform.state",
+      "metadataHash": "a2bca51a445db19a24b78c0ab4a61c255fa7692e7a4bbfc59f794457fa890a4d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.typescript.generics",
+      "metadataHash": "cdd25889649669e7758c450e78e204593a2330021cd3a47be94d6047f101ff22",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.typescript.narrowing",
+      "metadataHash": "7bbeb2cccb64a1b55375aaa15be52d3ebe909cf9fed90bff1ff87513c4b72133",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.vue.reactivity",
+      "metadataHash": "1374bcd674b4f24300cfdb4ef63699b5275672db310d7b5e1b5ddb05fcc89756",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.p4.vue.watch",
+      "metadataHash": "9ac06134e4bf76a31371271330ff2ac652b4db64e07aa49e73499b386801795a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.playwright.locators",
+      "metadataHash": "86324e81464c0c31fbbd5ed0dfff0cdf43e9bd534a601718017e0fe2a8311bc9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.programming.collections",
+      "metadataHash": "116d1d1e7f7d4d3002efe36886a81a944926c3651c0ff8840cf240b751bc1c36",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.programming.functions",
+      "metadataHash": "95c3924f61f72f903c78c532ca4044608838b4bb5a06b357b760e464d6243e8b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.programming.values",
+      "metadataHash": "82f92a152d2d4974c8d65a85afbafc724d5df452ed246d73860a484008c7c4f4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.python.contextlib",
+      "metadataHash": "0328cdd407eb627f3c1fb962bac4da2907c501ac0637c253fc5cd665ceab040f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.python.tutorial",
+      "metadataHash": "1b5b33846df1d5281762e7f3ea5d091b0e6bef389a2ddd8afdc4fb2ad2251ed1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.python.venv",
+      "metadataHash": "f45650b6c3ccb82ec1c92eb89393fe10922c7839e5627dec21e311c03a4f19cb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.react.effects",
+      "metadataHash": "d0415e784d6fe2e062b86587a20ec289c9c22448595b3cbe0992d621c56f1644",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.react.learn",
+      "metadataHash": "2076d91a59920238ff386e60f3cfa8471c7bd2722bd078bf1b876f2d54b8ecfe",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.spring.data",
+      "metadataHash": "3abafd7a339104e32d84aa103eaae3b09825d16839f2be030e242318b5efd703",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.spring.security",
+      "metadataHash": "44d34030316e702c0f7df7fc1992df7cebdf2db8f020c73d138f336380fc69bb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.spring.testing",
+      "metadataHash": "6a50654b6155cbc2b71ca4b5d28751f749e8348960c61e6c816770609ccfaba2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.statistics.distribution",
+      "metadataHash": "494a398ffd072138c5bf522b368c194fd4297ac66607d0a7af23613e14d32503",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.statistics.experiment",
+      "metadataHash": "b017e3ab69dfa292eab7e3526e2f5009c11d119859031e4bf0436020c16a4cbc",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.statistics.hypotheses",
+      "metadataHash": "3266ded0c25930f30368bd13f10de996a14ff3eb3bfd2fea1dd4705f21bf3234",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.statistics.interval",
+      "metadataHash": "1ab160ee3267a2e37b50b66f00182b64cb7aec172eccb5d0c5fc811a1730f3ef",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.statistics.sampling",
+      "metadataHash": "cb1224e2ebe6596d46bf0cc9b8a48b75a0981e4b4da3e09d07abc652c8907d00",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.terraform.state",
+      "metadataHash": "b0d192f6069e469406a7107ff63de2a725787929f4a68836c5444a83c604b272",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.ts.generics",
+      "metadataHash": "52cb3c43f7e7d340bcb258547f0962ee977107d1fa49cad0a4bb8956f5cb53d0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "enrich.ts.narrowing",
+      "metadataHash": "ee28067753fac4aeb1bc2d1d69e993e04b74e2788eee57ee1ce15e034995cb06",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "git.pro.branching-merging",
+      "metadataHash": "4e8c913dbee95a32c555a30e4e1f364c459d899381b6248092bcc5fe2e67d13d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "git.pro.rebase",
+      "metadataHash": "4a7c4eaebd3445063665e55410a5148bcdc31ed45d9f5b884bc13ab13635072d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "git.pro.recording-changes",
+      "metadataHash": "866e11037a0411d16c5ca6c218579ff382b7854b975b1b2644aa5d5486e89c09",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "git.pro.rerere",
+      "metadataHash": "48c1d8b1683f0fff6d4045f09bc01d825104a9c5c47e20f0c17b2869e6d16a3c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "git.pro.reset-demystified",
+      "metadataHash": "3469c67a0fe6890520d24ae615eaf4fe4147494cad9dca42d021ee88f0539907",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "git.pro.revision-selection",
+      "metadataHash": "3fcd5c2b21723a2a3e46e193c6b41bfadaaed326f76bfac20c4bf2e14294f566",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "git.pro.rewriting-history",
+      "metadataHash": "840f081a11fc4584a54c76e0e2ce38a7c14a2677b1c719e7715941303790aa5f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "git.project.tagging",
+      "metadataHash": "4cc90558cbc7706a8b7e48328b930adda7022a4d40bba26030be3eb092586188",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "git.reflog.manual",
+      "metadataHash": "78f6823e32f2a03efdaceaa26d8ce391067358547bb9d3e1276a7f489c5da4ae",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "github.ignoring-files",
+      "metadataHash": "f054561fb60f9ba0cd27e134721c30f35a91ed9626332dc15891525d7ce8be19",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "github.pull_requests",
+      "metadataHash": "b49f14d265f1fc2419887945c1b5fedc2cfc658282d433a62d116e5d69565596",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "github.pull-requests.about",
+      "metadataHash": "1939480620da6f330c5dbe3098c3066068cb2b095b340e02013b8850dd3dbdbd",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "github.removing-sensitive-data",
+      "metadataHash": "bde162891ac6c47804765bc07fd9ef9e5ea943f96d6f21634c11bce467289e0f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "graphql.authorization",
+      "metadataHash": "d9168751fb2203f5999df7b52b9176c7b5ad4133c4f16751f9359a8ce71c8ff8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "graphql.dataloader",
+      "metadataHash": "0d9cf307ca04695dd80e0cb3ad77d1650770058d14e484437a729729cd3fa94a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "graphql.execution",
+      "metadataHash": "63e74c4307608a3faee1f6540129dd763fa6bc532353f2744c64d4908cd787db",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "graphql.mutations",
+      "metadataHash": "9709b3b3f18d473098907c107414d34627f436e690d8ec9a448609cd3bfe9e4f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "graphql.queries",
+      "metadataHash": "8a97e78d9b387ff010dde35308c91b9221b678f401bc3d09d7db177bd5684299",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "graphql.schema",
+      "metadataHash": "934afdf76aa76812094985e3fd2be92a994f60089e0a5851acbf9c005eb7584d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "graphql.security",
+      "metadataHash": "2f634cf7907aef3a71b6d2afade7d363a8a3715273689d786374dd1f7f6d100f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "graphql.subscriptions",
+      "metadataHash": "0135ca2b13807f0186579d38f0c7171b1370a3bd1d5483540e8776a51157e162",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.dev.basics",
+      "metadataHash": "118c1553ecaa2ad752df5df9b4d9dd412f9456e1532dd26e03ab9533369e10a6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.gradle.getting_started",
+      "metadataHash": "8754a84991b76dbad8d8455f0988252fd725e31821af659cdf83f814e0ad7456",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.junit.6_1_3",
+      "metadataHash": "a4610a55eee2c14b65007944619278918c11f4ab5c20abcfccde2d012acb5d6e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.maven.five_minutes",
+      "metadataHash": "7ce4361cb99a6ac98016283132666617be93b6130fb0a8494131917bb4c8933d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.concurrent25",
+      "metadataHash": "2d54262670ceec5b4d22824ee4889870c095bd18bbff20b1c437097b4119c992",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.jdk25.diagnostic-tools",
+      "metadataHash": "ff1ec1d44fe77f95c974290a31aa23f44a93014cc1dd6c525777ec6f84602713",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.jdk25.jcmd",
+      "metadataHash": "82a8393126888a0ad2e506972fe2e6660c7b0a5f717bf18d6321bc2cd6af5f49",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.jls25",
+      "metadataHash": "eac8dc64d8efeb45bd20cf815fafd98f48b90c13ab16748abe3e713e9622a38e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.jls25.classes",
+      "metadataHash": "b4f6e12f3a226f525abf882323d447bb4e8b715b9e6bfc5bd2f70af1e847ee8c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.jls25.threads",
+      "metadataHash": "909cefe97958c41b4d0f61a04a267313f6c7164a39df59471161ac1eafcd8449",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.nio25",
+      "metadataHash": "a45ab68f9579ff47f61d6f7ffe4bc3564040d85cced04c5c52a0ecda942382a3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.stream25",
+      "metadataHash": "9c7cc44b3669cee512fd7eed3ba606609e0dc83b83adaef78f87bda4e547310d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.tutorial.collections",
+      "metadataHash": "f94423bd26fa07ba1ac371c73822441976bea32cace5410dd4cf5533950c3cee",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.tutorial.try-with-resources",
+      "metadataHash": "5c4a95d0cf7bb4b6631465b316823d2a6c215b05de9aa40bb94c3725e14b6039",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "java.oracle.util25",
+      "metadataHash": "36ad9e1d50a7c60e1cf912773e8d59ac0472cce5b501b06c9d7ba633c9074859",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "linux.ubuntu.systemd-service",
+      "metadataHash": "5f3833688de3b8969308acddfa75edcaceafe6166549abf4f9dca42a8f735328",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.book.ipv4",
+      "metadataHash": "7735a3b632fcf4bede1ab99f137bf6d20c8f3293e703190bee471ac6edb19810",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.book.ipv4-companions",
+      "metadataHash": "522f2d1c915bb791b6d638f6516604cc0f78f3691e366bb4b3b7bb9dc051e5ff",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.book.overview",
+      "metadataHash": "86af15547105d2ce045516f8e45c4422d28d29ee5b46c8b04fed0454a2cd33fe",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.book.tcp",
+      "metadataHash": "f350afc78ea4dd2af45e2de1efae78b0f79e332fb44d0dbbdf533279d1c80041",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.book.udp",
+      "metadataHash": "3d935311cbad7768cc90e22b1df6405b8a9c0c481895e47f809c3ee8f37016ab",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.cloudflare.http2_http3_pending",
+      "metadataHash": "3b2eae2849a9df88e0d27ff9b26e63b0339bf5a1e12b7c0b76edf5de6b465c1e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.cloudflare.load_balancing_pending",
+      "metadataHash": "5b3500e0a2e6eeed238a5975b0a22631c0fb73e9bb13a33205feb5227004d626",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.cloudflare.osi",
+      "metadataHash": "706c37a7af5bfd0c7228317afc98b301031ddcbe6512e3b210a86004b2a64874",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.cloudflare.proxy_pending",
+      "metadataHash": "506a7a589f19ebc045e24898bd856a6ffa04e2950506ca05556f152205f7afa6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.cloudflare.routing",
+      "metadataHash": "5431aab4576c8a41934308257010ce09ed436b81a6333ff4e4227229751af259",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.cloudflare.subnet",
+      "metadataHash": "51a291d346adf6427ea7e44e921b71213efadf59aee9ebf79ee2474f2011cfde",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.express.trust-proxy",
+      "metadataHash": "32dbf25bb0ec23f6c689cd839fb7c4119b6cf8456248352fca8b6c362e838807",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.ietf.rfc1034",
+      "metadataHash": "0522a6078418b717e4029310e3dc91f1baa275833d1abd8b5ca8fd4529b53509",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.ietf.rfc1035",
+      "metadataHash": "fcda6ef45d37b7a514290e985bea6bc07a602d088aedc7303feb8fa9875c59a4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.ietf.rfc8446",
+      "metadataHash": "fbc23d94577fc3561a694dc13133c94526b8d79aafb05f9dc714eb469189d086",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.ietf.rfc9293",
+      "metadataHash": "2d981232b67d92a5995039350150568a4c2d0f9948fb489b41cb76dc143a5467",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.mdnoverview",
+      "metadataHash": "b6e79f6f87682d9a5bd58c731d3d37656f0b34d7d59cadf0def22325a647dceb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.mdnoverview.current",
+      "metadataHash": "e5dad61eec54919b6b0d9216527a695f7f4463704212a0c2d74da32f9fd3906d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.mdntls.current",
+      "metadataHash": "1315b96f728f2443c2c16e86d478fcbffa437ded87a045cfec21f734ab5b7fb3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.microsoft.test_connection_pending",
+      "metadataHash": "43a53adfeb557ae450e013a18ba488dfd8b6a3b1e17677b93bd4fa64bf30b80f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.owasp.tls",
+      "metadataHash": "c9a26d1625c9053073af5c9262ac56d317ffad5d2cd256e713bc62dc75341e04",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.owasp.tls.current",
+      "metadataHash": "adfd9aa9df1ba9e22e63534c6e23b083ff4ca4e058db4c777a2cb46f6550b7b0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc1034",
+      "metadataHash": "b586c87b3dcf50a0694eae15e454a9a941fcc836407f8012513d94e2dc892281",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc1035",
+      "metadataHash": "da8bcfb3bca2d833428e7a73237cb284d8245981c58839f795c52cf7aeb17254",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc1122",
+      "metadataHash": "a8457a3faa5e923a987e03fc4da9aae7057c4ad8db2b05e5122ab1a0e4f3b41c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc1812",
+      "metadataHash": "f85560f12962e6890ae352dae0a58955c3b7999f0a7a671bfbd0fbf504ce717f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc3022",
+      "metadataHash": "9d44d09daf445cf7f762abad5062a3b25491e66ace90351ff3c50779c764cea8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc4632",
+      "metadataHash": "3f36472bb3dbf04d7cb276bcffc938deb60c69b60b7023b112166e095573d534",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc768",
+      "metadataHash": "96ddfc4a4c84c265a3ecd12b89b08f9643226edb34eb9806292889e9aba77958",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc8446",
+      "metadataHash": "2e61d9450fe44eced343a2e3e6799bd4a1e2c8ae87b880018f3756541f038478",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc9110",
+      "metadataHash": "6889b510f5af053c47dc3ddd6e5c418616f4a80f95fbcd74f60780878167112d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc9110.pending",
+      "metadataHash": "1225f0f4e1c896d2a126fa1e81f58b255361475046a3982f8a10937ad7c8f7c6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc9112",
+      "metadataHash": "59fd792ae9e82ff89a2e003617c96271ca62228f7ed8ea156fc8aa7d4d37baf1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc9113",
+      "metadataHash": "b9fe632b2fc598ac39e80f5555eed193effc6579713513e3f7fee3757a3ed16b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc9114",
+      "metadataHash": "3a2a5f40dfb27b650c87cadbd96f841bb1494be1f69f06c70fd9799b9d29ca9b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.rfc9293",
+      "metadataHash": "e47863d2a0033e5804cf3c18145a5fe44e4bfb51167a971e772cd2ef14abbca8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.sre.load-balancing-datacenter",
+      "metadataHash": "fd8a8f4e8e3b3f557f516731815619335d576cd536a8b6ae3cae4afa93f043cc",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "network.sre.troubleshooting",
+      "metadataHash": "67df97a3adc8acfcdb7eb40ddc08574dbba703af102e9538f19068aa4b8cb10c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "owasp.rest_security",
+      "metadataHash": "2b73ce54bb989d4acff05140e713ea401f1d88a0a139d7b54a5432259634b3f6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "postgresql.18.constraints",
+      "metadataHash": "b3a88df231d7d11f454fdb8c2f5f2b5a51ba553586a614ceae75efcf5e6f0102",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "postgresql.18.explain",
+      "metadataHash": "17e90949fe669d29a7dddd7886547600575fe412e013539bed78a6b0a76cd1c7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "postgresql.18.indexes",
+      "metadataHash": "bc33f0ab677a933a098b56b90ebb68ad6359f873fb6d5390476e9ac0b0418b54",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "postgresql.18.isolation",
+      "metadataHash": "75120dfbcfe7c389958b6d1d1117658c5825ec0a7e52ffc98782f891416d1d65",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "postgresql.18.joins",
+      "metadataHash": "0215d69274315c0da7d1c0cf8dc229c9400b3b7acb7ec2a50d8ddb4ccfa5348a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "postgresql.18.tutorial",
+      "metadataHash": "ab45bc48e73c3d14d99744f82682bd969d7d1e39e4ff9a5ad7e68b346860b340",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "postgresql.18.tutorial.aggregation",
+      "metadataHash": "16c37aba3fc1c344febec0349a4a397e23880ea07134890ba7c77878997e664b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "postgresql.18.tutorial.select",
+      "metadataHash": "33015f57816244576165a5755a19eab632fc60fb6f8b05d72ec9080a5bd8b26e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "postgresql.18.tutorial.windows",
+      "metadataHash": "247a2ea9fd23ba230b50ac4bfb998cffc63837e09eff529c9abe545a5bcaa450",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "spring.boot.4_0_obsolete_candidate",
+      "metadataHash": "6d451ffe1307abadc8ec34af270c5799fa1c53b1b9c4af81c5f199b4a4414d5c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "spring.boot.4_1_reference",
+      "metadataHash": "4f8a3d44ab11bf3301e98ecdb7af0bf9683d768a6f10490d33e9f6f43761f301",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "spring.boot.4_1_reference_pending",
+      "metadataHash": "c968f9ea74117f9bccf05972c9a45f9a9aaa95d06dff3d469d23296d25aa5064",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "spring.boot.4_1.actuator",
+      "metadataHash": "4dcfdfd7d62e55fb5c50c4a0ac81bb32046eb5fa52fbf6ea5d6737100c4b8125",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "spring.boot.4_1.mvc",
+      "metadataHash": "c920a5b41b58283c8257ad515d6323718df01f6a8fe8436b63b804f4d2bcbf83",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "spring.boot.4_1.packaging",
+      "metadataHash": "6687fc5b4f4b568df0c360d9136ea971f363e4e38ac6e389a90d26e90e392722",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "spring.boot.4_1.security",
+      "metadataHash": "cae9fee1c72ee10e49e7a9381d4d3c3fd0f723ceb6ec0131f9793b1466175ef1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "spring.boot.4_1.testing",
+      "metadataHash": "1cf7e17846af0944c9d1beb2bb402d57b9ae9aab1d52db098f8a5703bb3b518c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "spring.data.jpa.transactions.4_1_1",
+      "metadataHash": "898fc40bbef760c84f22dc29b95f8243b8d9aa5dc860110ceca73f2274ef1487",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "spring.framework.bean-validation",
+      "metadataHash": "93770e787e6e72e6023d24c17316677c0be6086eae52ca12670516542e9ad09e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "sql.flyway.migrations",
+      "metadataHash": "9d26748db1a32397d164290fd4e85e562bbc405d7f09886c6c04cedebdf3007d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "sql.gitlab.expand-contract",
+      "metadataHash": "1f95b07b3faa63892525113c230f70ee08d5e8f4fa84756246b52422968c2d53",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "sql.owasp.injection-prevention",
+      "metadataHash": "7fbb0b159ce1a617661908c592bc3e98eb749f0fb8a67812597944eb3a46c4ff",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "sql.postgresql18.limit-offset",
+      "metadataHash": "83006a127b2bc0b336a25a57104d91671cd03cee5fab72d88cdbe68b71ad5dc4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "sql.postgresql18.with",
+      "metadataHash": "dfdcc7d7e748ce7de5a3925ffc938d14f18a2e5315d575a5597331fd8b0265b8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.airflow",
+      "metadataHash": "9a90ca8928f6c07653e9cac016bb0ce6fbffeef4ca191d0c552452b79d4f6d24",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.aws_well",
+      "metadataHash": "1e870a865aa1ac3a7e8097b936be5e7847dcef85c0744b625610d598cdcdea21",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.benchmark.roadmap-sh",
+      "metadataHash": "d2638f189c74576ffbbb45a38c153063a792738f94593e45447a85f954028cee",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.cpp.core-guidelines",
+      "metadataHash": "b6a379ff78118cc602c357d696a6792db67029c58b2d7884552cc64ade40379e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.cpp.wg21-working-draft",
+      "metadataHash": "d6468116df0ef6e8991dc6787ff72833ef86502942d9d93167cf5e9179c793d8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.dns-rfc1034",
+      "metadataHash": "afe72010ad554e53cd6f17cf49039a1b50a562075ac6a0bf3651e7871a8609cc",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.docker",
+      "metadataHash": "b63cf08557d4f43f96dd997e8aeaa9a8d9d6de4bb655efbdaf1882bffaa265bd",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.git",
+      "metadataHash": "816097246f018bae48d42df8b746adb169f333c300569af1a377e54383610e79",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.html-standard",
+      "metadataHash": "c06dee0ce6d6363da10cb7186f6b810b87ec14dd20cb08e223f95acc96d1fe87",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.http",
+      "metadataHash": "64e00b550aebb70f2f37a5eb74f1959c90c9f74a75097f723e0809d6be4ac684",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.java",
+      "metadataHash": "710951217de753445f5d0269444777553f4d75e34528638231adea818a06de87",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.java-api",
+      "metadataHash": "f067557ac4107f73adcacd81036d5509339b0ea6d665a0a35ea5afd42e834bae",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.js-guide",
+      "metadataHash": "7263668f330676382f44ed62d716c36c6f1a71e3d84cac3cd7681024d0adf483",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.k8s",
+      "metadataHash": "710145384d3826369a105808cbf1664ac071ca10b77734f571490427283eca54",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.ci-fowler",
+      "metadataHash": "aeba3cd7886228fa6db60756e15a34f40d5d0b90b398b1406ff25c5074ed7ec5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.cicd-canary",
+      "metadataHash": "0b01cf8229093bb4d554319322e1154480947b0dd0a32c146d2dc9583a5503b1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.cicd-definitions",
+      "metadataHash": "c476b4067fa4846f7d015ae028976b6b0d62bbb87884a3fd7d8154904427feda",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.cicd-node",
+      "metadataHash": "d03e8c91a6324b6630bcb90fcf2cffd075ac4618299871b5d4fc7edb15578c5d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.cicd-security",
+      "metadataHash": "9ca3de63d3e0bf87dafb043e905c2cfd70f2ebbe023877129718a9c0f00f4f61",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.cloud-responsibility",
+      "metadataHash": "2d3d8e5f95a337796560d3970696be9045f978def7629336824a75eadc496eab",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.cloud-vi",
+      "metadataHash": "8f9aeb36c9d969d31a1a05e5427f68f542f8d80aa3bfdf0c5f9e620ae725cfd6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.de-airflow",
+      "metadataHash": "1b710663a360cb24c50eac7b7e7dba1c3eb1019fa976b9a2440efe613fb15bf5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.de-backfill",
+      "metadataHash": "460779ff19f96c53896d444ccff6b88833f09b4e0f33f656261a5412c040a4d8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.de-batchstream",
+      "metadataHash": "3ee57f97d9956e98aa31afdfafa4e1da28787a4e27fa7a4cab5ee985a7c1b50f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.de-ingestion",
+      "metadataHash": "e347af42f8b5918e9cca95230ff4d55d412d12b77b813e8ca09bc8c009fc6175",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.de-quality",
+      "metadataHash": "ca3896c01ccbe015c0503eed75740499b2bef84ceb447809d6234f0bbe352981",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.dl-generalization",
+      "metadataHash": "4cd5d38b9467b4f742a0030962fbd71d21725525e8225de67eaa3841cd8cdf08",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.dl-mlp",
+      "metadataHash": "0cf0ce40aeb4bf73b6f94f7644d6724d39cfe3acd12f7a032eee3950a7847333",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.docker-build",
+      "metadataHash": "b35a48915feed32206e2d9ff32d83c476c1a21351fd2eac3b979aed022080d64",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.docker-rootless",
+      "metadataHash": "7d0a484f4576145cca2ab38f9c07c20061cea6babe49ee86860a6846176791b4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.docker-runtime",
+      "metadataHash": "051825798e77aff688137fe2c48834a31df5cf182c85b72023c901578b61619f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.docker-secrets",
+      "metadataHash": "4d606e0bc129e8c2746497bca95da5cfae2d66ed8b382dcf5e0c910bae2f480a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.docker-volumes",
+      "metadataHash": "c22ab729991d9795d96c1a80784579618048e734cee54e370ac7e69ef340eeae",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.er-design",
+      "metadataHash": "ba85f668422e28827be4e6bc2c400150727ff54160153b96cbee3eb068c48779",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.http-idempotency",
+      "metadataHash": "f4d2d3863b098cb5630a00e6d23eb3667436be00d0c8e4afed91f6d0f5312f24",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.http-overview",
+      "metadataHash": "d6b1f848fa914e8fb1fbaa72d5b33110882e37b3396ceb15c9eb86c5fef41091",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.java-basics",
+      "metadataHash": "5a3f785bb665a7693e61d1c9e7d6e8151d39e649b5d9e24c9c6ea3647c0b9068",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.java-objects",
+      "metadataHash": "118fd38f47b65f363d5d2e3a637f5be8905d5b4dd04a0b98a2603599b3145b3f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.js-async",
+      "metadataHash": "80a6286388dd7914df0f8b381f0214de3054f48e0fe196f5dd1db895842b5036",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.k8s-deploy",
+      "metadataHash": "0aa4ddeb064dd9fa0630704a0e768d56100bd1fad57cb27802f37007a27f556b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.k8s-probes",
+      "metadataHash": "39349d276a7f569146fda82a7000d7c7e4e1791e0451df4af081848caf77c9a3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.k8s-resources",
+      "metadataHash": "cc80ed0646b29c30c8d6fdd8a0ec7f2f9757b34f9fda921dbb9359c0a31da871",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.k8s-service",
+      "metadataHash": "476c35a4eb1e574e97149b20bdd094004757401ac53c6634ccf9f33a38b3d3b5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.k8s-services",
+      "metadataHash": "f6960e0bda021ae4866526292fe05feb92578f5bdced4cd2a3ea4b75c0d42a6b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.llm-evals",
+      "metadataHash": "78b60deaa5fc972df92043450dedd87f8332f520a8589f39b3ace2854b93f6f3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.llm-output",
+      "metadataHash": "b40ce621e7150378464a057513a3bf261103d78b1091cf58afcd3d4dab64eedb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.llm-rag-eval",
+      "metadataHash": "e5cd6323482d16f43f24b8b7cc5fbdd776a4191300faad893b225c890ced5f9d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.llm-security",
+      "metadataHash": "ccaa346aba01455c9aa85987c2613741c2c1b376d49e9290b6d92b653328aaec",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.llm-tools",
+      "metadataHash": "bac8ff46180dc65a4c833ef1933de6ad923c2fc1a91ea74d7231cf4b3771a380",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.ml-generalization-vi",
+      "metadataHash": "5cd6b660450b1cd1d9d40c33f3d4c94662196e4422727d8e9142350b3a92bd3a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.ml-metrics",
+      "metadataHash": "22c6ce19a8b716149f57ba9881db79144a4807ac8900158ada7f295a73dcfc89",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.ml-metrics-vi",
+      "metadataHash": "c3a88a5da2c0b93420a70afae8c60946043a3e43042bfe0aa569d9a3b7d7b8b5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.ml-production",
+      "metadataHash": "1933500c65d0ea8dad77e6c7123d8742700f4a0d45b11e8a55a96e0ed2115bb9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.node-env",
+      "metadataHash": "2ecb3e3a40a977766f3ef2630e3c337394088261ac31ae08e529be8b59395fb9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.node-loop",
+      "metadataHash": "07f28fb8b1ea862f1d0cfd5176d9d9c4feed43fea6d838f9634e0016e320e679",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.node-modules",
+      "metadataHash": "937b77e529f59ad0bdb77318d0b4b8399b4abe430c53c5a49dd9925433a4b75e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.normalization",
+      "metadataHash": "b415b26cc602ca3412e9927454b5ab9c16bf0d56a9894d0416293b4c48b27059",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.obs-signals",
+      "metadataHash": "ab253076681435a09fe391ce8d76347ddd68fb389df0dc90b6d3677bd7bba0de",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.obs-slo",
+      "metadataHash": "814f86f84c83b51581267da07f8eaf112478d35a335075fa0e58fac61e11a035",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.obs-use",
+      "metadataHash": "e6db155368d997142f4cc28587d348a7c1af8bc731f613dd083d06690adf4b11",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.python-cs50",
+      "metadataHash": "29a9f56fe5cd5ee5061275f759c65d3d0ef1fc253c7d95a0375faf84e4e889ea",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.react-component",
+      "metadataHash": "e912c1f7e918a554eb0cd0091e1b884a6c48136d35ddaca24c21fcba01b5eda1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.react-effects",
+      "metadataHash": "be79c751c9c1f323c7cb36525ad3015112dd35d9a878ca3c9a61ede36453664c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.react-lists",
+      "metadataHash": "d9b8599c5a5f2a1b28bbdb4fccc8540aeeeeff8236faff752cdbd31a22b391ba",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.react-state",
+      "metadataHash": "bf677e330fc71434292f70439779ec89f97392f679013ee0173586d68a005258",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.security-authz",
+      "metadataHash": "c3070234f14bddcc20bd04587816acaa149f42162f7f580076213ec3b2a86902",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.security-dependencies",
+      "metadataHash": "ef4924d5eb6a362df2064b719ae66e97a961593dbf70df9d9c098f50e3619f17",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.security-secrets",
+      "metadataHash": "e4e0c8a78a1b15e28c4894f08db709a9498c2a75f5e2698eaebec63d6af3baa7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.security-sqli",
+      "metadataHash": "ba4f752df3917de56ef91bc4c133eef5151557e3d195a9813a8301b4926cc22c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.security-threat",
+      "metadataHash": "2c6c67b6ee9e3433011a96d443f452e968c1fd1d97dcec8a2d8084057ac1a0d0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.security-xss",
+      "metadataHash": "c548721e250d27cbd1837ae1d50d45ea3d2d6149abf6f0dc4038d5e53cb54814",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.sql-aggregate",
+      "metadataHash": "4cb71e138d7c6915c2170e6c36410257612c18a97a3c6875d14dcb644f06b819",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.sql-null",
+      "metadataHash": "8609a68eb1216950ca1bfcb48ececce2abd2c5b632d24ebf6613c1459d1a5802",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.sql-transaction",
+      "metadataHash": "257bbefc52717c9eea455714fbc93cf9fd10915cef5ba8e2372bb4e16a37b2cb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.sqlbolt-joins",
+      "metadataHash": "9f1c54c40c1c798fa76fdcb1fb191c87d3b501c7a775bd6542c18ed039047b6f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.sqlbolt-select",
+      "metadataHash": "39f42f357cd3737fd0c4ee8ac0bf93cc12584a5f6888df7170366ba01aca58f1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.test-e2e-cost",
+      "metadataHash": "bb954825d668f31f0b21de82c9546d802e9cd6d51902937604935b52a7d9e02d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.test-pyramid",
+      "metadataHash": "dc942d0fa1556df48de49e0d65fbe73ce971e66698f4f19fb871f03913955074",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.ts-everyday",
+      "metadataHash": "e3bc6f22d65d969311e70955eff5278f9e655dabaf6fe5646cf722dba77df480",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.web-accessibility",
+      "metadataHash": "21c0271620462615b96ee208fd6e52d0cbbe81e9c4aad9e3d404eb44d426acd7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.web-fetch",
+      "metadataHash": "8d82d798f7ec5975b163bf99246738bbebd0339ffd4b7e860ce2e7f70822e5c9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.web-layout",
+      "metadataHash": "b63be5815166d2937f3c71337c05e597b54c3859b9ea2fad33e7d21bbeb180ce",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.learn.web-semantic",
+      "metadataHash": "bd5e2cddd78479528778c2204c4f503aa37ff69582e1a4a48fabd94452ea9414",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.linux-chmod",
+      "metadataHash": "b95226c31ccaa47ccd79e057b583c2d487cbfe841826404aeb895000076d7deb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.linux-ip",
+      "metadataHash": "32356e99b4e6108e35cb81ffecce3739221006128cfbbe8b04117eea76d3eb29",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.linux-ps",
+      "metadataHash": "4be705c5da84b9025505d973a4cf34771dfc72faf77d2c3bd4901f136d0fcbe0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.linux-resolv",
+      "metadataHash": "f9afae34539199cadb6bc025d6ebc8bf588628f7876fb3c7d63616fbe0eaa084",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.linux-signal",
+      "metadataHash": "c5d26d3c8cf875d96e971fe29d41ab1f11cdbc614d312d2aa276d15e01330b04",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.mdn",
+      "metadataHash": "aaf464e6331a8ac186d4dc0bf5d39927b7f5084875ac88cd8f5f3084bd166c23",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.ml",
+      "metadataHash": "2f63c027e37729c7aa91612c5f5c44030d1c2ae2a977b35339aa2644e720390c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.nist-stat",
+      "metadataHash": "9da4b8f167743da88e702f6e46a137dc85c51d391e04586b3ce8a65c2b34b629",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.node",
+      "metadataHash": "bfc7896fbfa1a32abc7b5d1d28e40c7d328004c2ac45cd305d94f4c7422aecfb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.angular",
+      "metadataHash": "b3904b4f85a115ac325b11128dbd90415a3d288108c97a4015312e62738b2d74",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.ansible",
+      "metadataHash": "cf49e9b5f8ccffb8b150a01aedbd1a5b514745c54807739d0e40ddef56f6c0e9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.aspnet-core",
+      "metadataHash": "b1062c8f50b17783120a2f58b6a4bf0a099d056b18fda6f2a3542ec38453d396",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.aws",
+      "metadataHash": "aac281340b8aef6a4b269da50d7737e75bfd5b55abbc9fc934f32937362548c4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.azure",
+      "metadataHash": "54fdefcd62a25e254627d3aef859059bee7b22c193d6fb8e2e456396ad5f69a0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.bash",
+      "metadataHash": "8d86bb50ac2ca73ca0dea79c39229ef9769498ca559b5c43d1740944e9415d9f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.cpp",
+      "metadataHash": "40a5f5988cef1f287108178fe21de0015648aafb9b3917927b11cd225ed72de0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.csharp",
+      "metadataHash": "773e2419d15cfe7664a7f68582af8c8df021f707810eae0b71d0609ab1686329",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.css",
+      "metadataHash": "ca956b3eae3d1a7292bd12ffcea5f87d0e2b7b5783d475039049b5d8937345bf",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.django",
+      "metadataHash": "30bc929339b94036e84a81d25f3b1ceefd98724bfd342446f17b8ddec4a5d507",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.docker",
+      "metadataHash": "cf6a1f983ce35b1ace721157cf0c0f7f37f73f08930bc8bca94f73bbf9dae17c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.fastapi",
+      "metadataHash": "fd9e0de7b78149cd0ea685b3e586fb218e3da7f2df863a5f3618189aaf28f48a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.gcp",
+      "metadataHash": "7c1314793a2ffc717f564629e593d6306185313746591b32a8693b0ac0cf951b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.git",
+      "metadataHash": "e242b227a3d9104a943053865e4bca0a3843b3196acaa9262e6158d3c41c5215",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.github-actions",
+      "metadataHash": "11ca1b4cd2f9dffd4647958dee84597738c4677ea51d6dfbcdbfb64d9bf3f2d9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.golang",
+      "metadataHash": "99f99ec67d10341432dd04578969c2092e2e9ceb0cd62b081a83f05f3f6ff58b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.html",
+      "metadataHash": "c49ec4994a5661b6ebcbc10db5c8ab9844e251a9c2af5672bf6cbe89ad5db70f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.ietf-http",
+      "metadataHash": "93ae37947d8acd4f2623f8ce3df4e8688b9ebc21054c600e77b9836414c912cf",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.ietf-tcp",
+      "metadataHash": "f45498d6cc28201c7b3c7d731689ae6de9aa33bdc10da07335b39929468289b2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.ietf-tls",
+      "metadataHash": "38cde79ccaac492991c1975015fd81e5482476b00ea0035c3f615acbbfff770a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.istqb",
+      "metadataHash": "7a589fad58cd38a8dd8b961603c57f4491a18f92092ede62f7235de287b427b1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.java",
+      "metadataHash": "4e467100025536321db78da6bd1f2e3dffd966dc2e5908f5e6e83afebb8dab82",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.javascript",
+      "metadataHash": "a442d98a0be082b7407633892a1ccbc7f8ad50d18685db4067151a12ac18a824",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.kafka",
+      "metadataHash": "d0297de0329f83a2182c5e50820072d5de5c54bcbeabe09527e203582206ffe2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.kubernetes",
+      "metadataHash": "2df93a64e66739c8f33e5dcc4e519f4e32c83a4f95facf055267d859fbb3ba17",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.langchain",
+      "metadataHash": "30c5c9b1b4f4605fba7f4882cb9fc7d60b117076dde0bdddb28d4f03fd21cceb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.linux-man",
+      "metadataHash": "5eee6a410fae1ba3701fd6326f6628eaa88b3bed2e6acfdecdaff3a0bd23e7a3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.martin-fowler-microservices",
+      "metadataHash": "59383a606357cf5a6b78d6f20b973686fcdbe060e44c1761feb187c3b2aee9c2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.microsoft-cloud-design-patterns",
+      "metadataHash": "10fccd09447cdd9142b2aab992e09c4e66f21b4375b2eb1b4ae2dcadce50f6f5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.mlflow",
+      "metadataHash": "fec371acf4a35802caca7e31b588f9b7cd937d7afd1f89e0995ecdd812fa416c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.mongodb",
+      "metadataHash": "609d4c53322677d5982df0d3bbf73a3fe096a3f099620d7fb3138471446d661d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.mysql",
+      "metadataHash": "4d764cd1d9467794e24bf88df035939d49599d74cfbd65a3c455ed6f06a4e9d3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.nestjs",
+      "metadataHash": "08b7585d2b94f72d0ed9a9fdb355b2c1703272aaa1c4444177beff5af34cba5d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.nextjs",
+      "metadataHash": "649751b440d157a40170d24daddc52ef2676b319261a90f0e1843e716e480bf4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.nist-cybersecurity",
+      "metadataHash": "5fd0d0f295ba8d0efd48ff6f4acdebb7ce8e820e872d3e15b3c15a737892ab94",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.nist-defense-in-depth",
+      "metadataHash": "31b0c85161a3d70532827735aaa59028a6d4d69a74b988378b392896a8057726",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.nist-security-glossary",
+      "metadataHash": "f5b5d3cbc260c941616744efa360bb6968c2f57ab5b8851ba09abec240910de7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.nist-stat",
+      "metadataHash": "fa5e48f7ca51064b8b736d418a02d9fde4bed9d33f7b038e0c72bc4fd592c006",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.nodejs",
+      "metadataHash": "bf0cef62d056b0e9be11dbf7f3a50a971537b57747cadf6c17404bfd196ae249",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.owasp-attack-surface",
+      "metadataHash": "857b58b30f80bf879b0f4d221bd0dc32772fc1c1ad5a48ebc3b7abcf4a42c907",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.owasp-top10",
+      "metadataHash": "6d5729a8e5eb67601a5a9564363b810db2215b920978ecd8c47082d6a3d6e6b4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.pact",
+      "metadataHash": "5928573102b2ba66c583706887badc410ca22c2c402bcf7bae1f8696c8c6c5cb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.php",
+      "metadataHash": "96052a1b4c760ff0b0abd5d75b457fcc5ba62ed3004e2a17c201d1497da9566a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.playwright",
+      "metadataHash": "246c9d1dca33fdcbc92d36ff1de22165e6b785edab1c9219072d5dcf494fa9b1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.postgresql",
+      "metadataHash": "45904406abae3bd36212a72a63de47661b4b42bff5b11fcbbb31b7fa31d9b5f2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.python",
+      "metadataHash": "5234d135be4e9be8b85575b4569824b3f4e611799aa479ddadf8c98a75de5112",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.pytorch",
+      "metadataHash": "414f1bbe75f9bccbd878bf93d9536a58036aff073870ab1af00c601548da5faf",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.react",
+      "metadataHash": "a6bb8d6cb9009a6429a16cfbf0a744f1e5d970771be7d57eeaa6594476998ea0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.react-native",
+      "metadataHash": "4bd186ad68c1af76a81b3f9bced8fa7b3337e46cbeb8923680c99be1179d8467",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.redis",
+      "metadataHash": "1ed6f2f8af158c6c05918474e9f07f26e983b0253a1742c3c82eecc907c61b9e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.rust",
+      "metadataHash": "b8f5d72de4fbdba8ad4a46e0aadee63f9fdf1b12fe5646eec12e4376243a8082",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.scikit-learn",
+      "metadataHash": "9a1a06d778eff51856d2620efb9427bc9e1f0841df061dda7750a9c5b9e6d884",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.spark",
+      "metadataHash": "33ccbd2af0c6fa4d4c80ddd53a69ca6aed4770ecd35f5cca1187f9fe30621946",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.spring-boot",
+      "metadataHash": "7c942cc18a21514eb75338218d14d168d6c3e0f243d16d8452695b39ec19e18a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.tailwindcss",
+      "metadataHash": "6297d341a6ff99310a0feff5ce48246d02cf384ff4983e067f6ce5db48d633b4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.terraform",
+      "metadataHash": "da51c5374abb4875fcfee19ea1c6289566ab452a1f73024fb53ead3ef929d62f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.typescript",
+      "metadataHash": "a5c2e38290b54ad9eb5c896207b9f64d4acbf746e9305395c9c2e1add9374b9f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.vue",
+      "metadataHash": "caca625711edbcb544003167bcdcd950a93d0ef1d2b10017958d0502e83b84e5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.official.web-vitals",
+      "metadataHash": "2b79a6127f94c9edd07b34e2f38f28577cf714a906b06c5a953cf9f419283f4c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.openai",
+      "metadataHash": "566eb38932030723022032376c7558fdf8846c0db081cc666fed4e6edd2c0216",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.pact-how-it-works",
+      "metadataHash": "9f97e4123d7a89a740c922b55e31d1f01f57949bc4019c9df5c43aade1653497",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.pandas",
+      "metadataHash": "e011dc9c37e765d39a2285e1e522e4f696acb891309687bf064e9aa32d5d3083",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.perf",
+      "metadataHash": "408421432156cf913d88d4b483347c5eae71798d1540f7b9c7058ee9f8d72de8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.postgres",
+      "metadataHash": "b25d6d9ca080cbcf6d60dfa40295f242ea5b961348e5981eb8eabe477d372b9b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.python",
+      "metadataHash": "2601b00090a155af6b16d5ee1bd3232c8dce4e0008d239eec1a719e2ef35746b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.python-controlflow",
+      "metadataHash": "eb9a2a35603a33d4d5f2f7f38bb3bf1ab7ea517ca6d6d0aeeab331f56320b6e2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.python-errors",
+      "metadataHash": "a050c88c4678abf8401a69eb1676e8b63ccc8267a78b3949b507d3a8bced9261",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.python-modules",
+      "metadataHash": "81951ae134523f5e2814cfa3bac2a0a2164b85f61081849d1d3ab4b13f25bf34",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.python-typing",
+      "metadataHash": "b3d1948081ce3e02a44b44cc972619a0f5e98f13960ad28fdc833328b523eefe",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.pytorch",
+      "metadataHash": "a70f4a691e14a65dbd63547710aa33a397941a6449b7c17db6cfaba9a131a5f3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.react",
+      "metadataHash": "4cae00e2b750295a37589011801b742bd7b96cea16321d1c11031e07ab18f9ed",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.spring",
+      "metadataHash": "1eb06df8b761dd4cfcab06c138c955f39941abeda4b416336227f1bce3ec7664",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.sqlmodel",
+      "metadataHash": "b9c6d89582c36c2dab693390c3a38cec10664b83c29c4df898bbdcf5e133e61e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.tcp-rfc9293",
+      "metadataHash": "8f619d1a2cde25e5893f8c86357801fe91df6d4839d6424deba561652d151358",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.terraform",
+      "metadataHash": "a17327ec0e6147662628307d6700844775f5db394d69f6e696ad7effdb2f6a36",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.testing-syllabus-v4-0-1",
+      "metadataHash": "98876eac0beab4e674ac7b2e246c7f60c5ca682013eee2a121b4a90a436f3ec9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.tls-rfc8446",
+      "metadataHash": "89981ef12042c7399aaecfd301fc0dcadfb587cb5542b154542b0acd6438b15e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.typescript",
+      "metadataHash": "4d5dd50d4357bbadd5d26c10a116e6aa8e1b9ff72a9bd03b6a03ff2a97370802",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.typescript-generics",
+      "metadataHash": "9dab576a3b1d91bd1be2b1a26b89ebdaa9b27a52ebb2c0acf2a2e42ed2ad44c3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.wcag",
+      "metadataHash": "53a975f7189e49c7f3902943a7ec525112a38880aef3b775eb5ccf9c4290496d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "src.web-vitals",
+      "metadataHash": "5c0f95c42898481627c6ced1f0c9035535696ec86cd97bed642bfe0eaa6bb261",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    }
+  ]
+}

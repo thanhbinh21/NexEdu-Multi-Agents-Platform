@@ -2667,7 +2667,7 @@ describe('AI Operator task helpers', () => {
     expect(outbox.createMany).toHaveBeenCalledOnce();
   });
 
-  it('resumes a pinned prepare only with its original request and active task fence', async () => {
+  it.each(['PARTIAL', 'UNKNOWN'])('resumes a %s pinned prepare only with its original request and active task fence', async initialStatus => {
     const taskId = '11111111-1111-4111-8111-111111111111';
     const request = { taskId, operationId: stableOwnerOperationId(taskId, 1), proposalRevision: 1, expectedControlEpoch: 3,
       recipe: { mode: 'SKILLS', commandId: stableOwnerCommandId(taskId, 1), title: 'SQL', skills: [
@@ -2678,7 +2678,7 @@ describe('AI Operator task helpers', () => {
     const makeHarness = (overrides: Record<string, unknown> = {}) => {
       const now = new Date(Date.now() + 60_000);
       const task: Record<string, any> = { id: taskId, ownerId: actor.userId, taskRevision: 4, backgroundRevision: 0, recoveryRevision: 0,
-        writerGeneration: 1, kind: 'GOAL_TO_SKILLS', status: 'PARTIAL', currentOperationId: null,
+        writerGeneration: 1, kind: 'GOAL_TO_SKILLS', status: initialStatus, currentOperationId: null,
         outcome: { reason: 'UNKNOWN_OUTCOME' }, controls: { ownerControlEpoch: 3 }, payload: { goal: 'Learn SQL' },
         checkpoint: { context: { taskId, ownerControlEpoch: 3, nextProposalRevision: 1 }, observations: [], pendingOwnerPrepare },
         policyVersion: 'policy-1', manifestVersion: 'manifest-1', profileVersion: 'profile-1', consentVersion: 'terms-1',
@@ -2946,6 +2946,35 @@ describe('AI Operator task helpers', () => {
       targetRefs: [{ kind: 'MY_ROADMAP', id: planId, revision: 3 }] });
     expect(() => operatorTaskView(task as never, { ...operation, projection: { ...operation.projection, edit: { ...edit, note: 'private' } } } as never))
       .toThrow(expect.objectContaining({ code: 'INTEGRITY_FAILURE' }));
+  });
+
+  it('projects a V2 Owner item-action preview while retaining the V1 edit preview mapping', () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const planId = '44444444-4444-4444-8444-444444444444';
+    const operationId = '22222222-2222-4222-8222-222222222222';
+    const task = { id: taskId, ownerId: 'learner-a', requestId: '33333333-3333-4333-8333-333333333333',
+      taskRevision: 4, kind: 'EDIT_OWNED_ROADMAP', status: 'WAITING_CONFIRMATION', executionMode: 'OPERATOR',
+      acceptedAt: new Date(), expiresAt: new Date('2026-11-04T12:00:00.000Z'),
+      payload: { requestId: '33333333-3333-4333-8333-333333333333', kind: 'EDIT_OWNED_ROADMAP',
+        operations: ['ITEM_UPDATE'], recipe: { schemaVersion: 2, mode: 'ITEM_UPDATE', planId, expectedRevision: 4,
+          placementId: 'placement.backend', context: 'Review later' },
+        consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } },
+      checkpoint: null, reservedUsdMicros: 0n, actualUsdMicros: 0n, decisionCount: 0, toolCount: 1, outcome: null };
+    const edit = { kind: 'EDIT_OWNED_ROADMAP', planId, title: 'Java Backend Platform', status: 'ACTIVE', revision: 4,
+      operation: { kind: 'ITEM_UPDATE', noOp: false, placementId: 'placement.backend', importanceChanged: false, contextChanged: true,
+        before: { importance: 'REQUIRED', contextLength: 0, privateTitleChanged: false, privateDescriptionLength: 0 },
+        after: { importance: 'REQUIRED', contextLength: 12, privateTitleChanged: false, privateDescriptionLength: 0, context: 'Review later' } } };
+    const operation = { id: operationId, taskId, ownerId: task.ownerId, proposalRevision: 1, status: 'DRAFT', kind: 'EDIT_OWNED_ROADMAP',
+      planId, recipeHash: 'a'.repeat(64), effectiveHash: 'b'.repeat(64), payload: { commandId: '55555555-5555-4555-8555-555555555555',
+        schemaVersion: 2, mode: 'ITEM_UPDATE', planId, expectedRevision: 4, placementId: 'placement.backend', context: 'Review later' },
+      projection: { title: 'Java Backend Platform', status: 'ACTIVE', revision: 4, edit } };
+
+    const origin = { conversationId: '77777777-7777-4777-8777-777777777777', turnId: '88888888-8888-4888-8888-888888888888' };
+    const view = operatorTaskView(task as never, operation as never, undefined, false, { certainty: 'NOT_SENT' }, origin);
+
+    expect(view.proposal?.edit).toEqual(edit);
+    expect(view.pendingAction).toMatchObject({ operation: 'ITEM_UPDATE', planId, expectedRevision: 4,
+      targetRefs: [{ kind: 'MY_ROADMAP', id: planId, revision: 4 }] });
   });
 
   it('maps provider transport codes to safe copy without clearing UNKNOWN dispatch certainty', () => {

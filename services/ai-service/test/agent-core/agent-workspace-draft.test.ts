@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AgentWorkspaceDraftService } from '../../src/agent-core/agent-workspace-draft.service.js';
 
 function fixture() {
-  const state: { row: any } = { row: null };
+  const state: { row: any; conversationId?: string } = { row: null };
   const draft = {
     findUnique: vi.fn(async () => state.row),
     create: vi.fn(async ({ data }: any) => (state.row = { id: '11111111-1111-4111-8111-111111111111', ...data })),
@@ -11,7 +11,8 @@ function fixture() {
   };
   const prisma = { aiWorkspaceDraft: draft, $transaction: vi.fn(async (operation: (tx: any) => Promise<any>) => operation({
     $queryRaw: vi.fn(async () => []), $executeRaw: vi.fn(async () => 1), aiWorkspaceDraft: draft,
-    learningCompanionConversation: { findFirst: vi.fn(async () => null) },
+    learningCompanionConversation: { findFirst: vi.fn(async ({ where }: any) =>
+      state.conversationId === where.id && where.ownerId === actor.userId ? { id: state.conversationId } : null) },
     learningCompanionTurn: { findFirst: vi.fn(async () => null) },
     learningOperatorTask: { findFirst: vi.fn(async () => null) },
     learningOperatorOperation: { findFirst: vi.fn(async () => null) },
@@ -31,6 +32,25 @@ describe('AgentWorkspaceDraftService', () => {
       content: { mode: 'COMPANION', text: 'Create a roadmap', pendingSubmit } });
     expect(saved.content).toMatchObject({ pendingSubmit });
     await expect(service.get(actor, 'COMPANION')).resolves.toMatchObject({ content: { pendingSubmit } });
+  });
+
+  it('round-trips the exact pending roadmap PREPARE body across draft reloads', async () => {
+    const { service, state } = fixture();
+    const conversationId = '44444444-4444-4444-8444-444444444444';
+    state.conversationId = conversationId;
+    const command = {
+      requestId: '33333333-3333-4333-8333-333333333333',
+      expectedRevision: 7,
+      goal: 'Create a SQL roadmap',
+      operatorConsent: { termsVersion: 'terms-1', profileVersion: 'profile-1', accepted: true as const },
+    };
+    const pendingSubmit = { kind: 'ROADMAP_ACTION' as const, requestId: command.requestId, command };
+    await service.save(actor, 'COMPANION', { ...initial, content: { mode: 'COMPANION', text: 'Create a SQL roadmap',
+      conversationId, pendingSubmit } });
+
+    await expect(service.get(actor, 'COMPANION')).resolves.toMatchObject({ content: {
+      conversationId, pendingSubmit,
+    } });
   });
 
   it('saves idempotently, advances by CAS, and retains a deletion tombstone', async () => {

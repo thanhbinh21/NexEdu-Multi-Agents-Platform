@@ -335,8 +335,29 @@ export interface AdminAiCapabilityRuntimeDto {
 }
 
 export interface AdminAiRuntimeStatusDto {
-  providerDispatchEnabled: boolean;
-  capabilities: AdminAiCapabilityRuntimeDto[];
+  providerDispatchEnabled: boolean | null;
+  capabilities: AdminAiCapabilityRuntimeDto[] | null;
+  unified?: {
+    windowHours: number;
+    from: string;
+    asOf: string;
+    conversationCount: number | null;
+    roles: {
+      MAIN: { runs: { statuses: Record<string, number> | null; total: number | null }; work: null };
+      STUDY: { runs: { statuses: Record<string, number> | null; total: number | null }; work: { statuses: Record<string, number> | null; total: number | null } };
+      ANALYSIS: { runs: { statuses: Record<string, number> | null; total: number | null }; work: { statuses: Record<string, number> | null; total: number | null } };
+    };
+    partial: boolean;
+  };
+  unifiedRoutes?: Array<{
+    slot: 'PRIMARY' | 'SECONDARY';
+    provider: string;
+    model: string;
+    configured: boolean;
+    enabled: boolean;
+    health: 'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN';
+    capacity: 'AVAILABLE' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN';
+  }> | null;
   backup?: {
     provider: string;
     model: string;
@@ -352,8 +373,8 @@ export interface AdminAiRuntimeStatusDto {
     backgroundTransportLane: string;
     updatedAt: string;
   } | null;
-  activeTasks?: number;
-  heldUnknownAttempts?: number;
+  activeTasks?: number | null;
+  heldUnknownAttempts?: number | null;
   alwaysEnabledPolicy?: boolean;
   asOf?: string;
 }

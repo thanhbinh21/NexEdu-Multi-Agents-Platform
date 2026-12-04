@@ -1,7 +1,7 @@
 import { Prisma } from '../generated/prisma/index.js';
 import type { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 type UsageAttempt = { phase: string; dispatchState: string; observedInputTokens: number | null; observedOutputTokens: number | null; observedUsdMicros?: bigint | number | null };
-type UsageRequest = { id: string; requestId: string; callerService: string; capability: string; provider: string | null;
+type UsageRequest = { id: string; requestId: string; callerService: string; capability: string; purpose?: string | null; provider: string | null;
   model: string | null; status: string; routingSnapshot: unknown; ownerResourceRef?: string | null; attempts: UsageAttempt[] };
 export function usageRange(from?: string, to?: string, now = new Date()) {
   const end = to ? new Date(to) : now;
@@ -46,6 +46,7 @@ function counters(rows: UsageRequest[]) {
   const incomplete = known.length !== generate.length || unmeteredRequests > 0;
   return { providerRequests: rows.length, logicalRequests: workflows.size, physicalGenerateAttempts: unmeteredRequests ? null : generate.length,
     knownPhysicalGenerateAttempts: generate.length, unmeteredRequests,
+    physicalUnknownAttempts: attempts.filter(a => a.phase === 'GENERATE' && a.dispatchState === 'UNKNOWN').length,
     countTokenAttempts: attempts.filter(a => a.phase === 'COUNT_TOKENS' && !['NOT_SENT', 'RESERVED'].includes(a.dispatchState)).length,
     inputTokens: incomplete ? null : knownInputTokens, outputTokens: incomplete ? null : knownOutputTokens,
     knownInputTokens, knownOutputTokens, knownTotalTokens: knownInputTokens + knownOutputTokens,
@@ -56,14 +57,15 @@ function counters(rows: UsageRequest[]) {
 }
 
 export function summarizeAiUsage(rows: UsageRequest[]) {
-  const groups = new Map<string, { capability: string; logicalModel: string | null; model: string | null; gateway: string | null; rows: UsageRequest[] }>();
+  const groups = new Map<string, { capability: string; purpose: string; logicalModel: string | null; model: string | null; gateway: string | null; rows: UsageRequest[] }>();
   for (const row of rows) {
     const provenance = snapshot(row);
     const logicalModel = typeof provenance.logicalModelId === 'string' ? provenance.logicalModelId : row.model;
     const gateway = typeof provenance.gatewayId === 'string' ? provenance.gatewayId : row.provider;
     const capability = row.capability === 'career-intelligence' && provenance.operation === 'ROADMAP_GENERATION' ? 'career-roadmap-generation' : row.capability;
-    const key = JSON.stringify([capability, logicalModel, row.model, gateway]);
-    const group = groups.get(key) ?? { capability, logicalModel, model: row.model, gateway, rows: [] };
+    const purpose = row.purpose === 'MAIN' || row.purpose === 'STUDY' || row.purpose === 'ANALYSIS' ? row.purpose : 'UNATTRIBUTED';
+    const key = JSON.stringify([capability, purpose, logicalModel, row.model, gateway]);
+    const group = groups.get(key) ?? { capability, purpose, logicalModel, model: row.model, gateway, rows: [] };
     group.rows.push(row);
     groups.set(key, group);
   }
@@ -79,10 +81,11 @@ export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, r
       SELECT id, request_id, caller_service, owner_resource_ref,
         CASE WHEN capability = 'career-intelligence' AND routing_snapshot->>'operation' = 'ROADMAP_GENERATION'
           THEN 'career-roadmap-generation' ELSE capability END AS capability,
+        purpose,
         provider, model, CASE WHEN status = 'THUMBNAIL_SETTLED' THEN 'SETTLED'
           WHEN status = 'THUMBNAIL_UNKNOWN' THEN 'UNKNOWN' WHEN status IN ('THUMBNAIL_REJECTED','THUMBNAIL_QUOTA') THEN 'FAILED' ELSE status END AS status,
         routing_snapshot, created_at FROM ai_provider_requests
-      UNION ALL SELECT 'transcription:' || id, request_id, caller_service, NULL::text, 'transcription', 'gemini', model,
+      UNION ALL SELECT 'transcription:' || id, request_id, caller_service, NULL::text, 'transcription', NULL::text, 'gemini', model,
         CASE WHEN status = 'COMPLETED' THEN 'SETTLED' ELSE status END, NULL::jsonb, created_at FROM ai_transcription_requests
     ), scoped AS (
       SELECT r.*, COALESCE(r.routing_snapshot->>'fallbackRootRequestId', r.request_id) AS root,
@@ -91,6 +94,7 @@ export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, r
           'userKey', CASE WHEN r.owner_resource_ref ~ 'actor-[a-f0-9]{64}$'
             THEN 'u_' || substring(r.owner_resource_ref FROM 'actor-([a-f0-9]{16})[a-f0-9]{48}$') ELSE NULL END,
           'capability', r.capability,
+          'purpose', CASE WHEN r.purpose IN ('MAIN','STUDY','ANALYSIS') THEN r.purpose ELSE 'UNATTRIBUTED' END,
           'logicalModel', COALESCE(r.routing_snapshot->>'logicalModelId', r.model),
           'model', r.model
         ) AS group_identity
@@ -108,6 +112,7 @@ export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, r
         COALESCE(sum(a.observed_output_tokens) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')),0) AS outputs,
         count(a.id) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')
           AND a.observed_usd_micros IS NOT NULL AND a.observed_usd_micros > 0) AS priced,
+        count(a.id) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state = 'UNKNOWN') AS unknown_attempts,
         COALESCE(sum(a.observed_usd_micros) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')
           AND a.observed_usd_micros IS NOT NULL AND a.observed_usd_micros > 0),0) AS usd_micros
       FROM scoped s LEFT JOIN ai_provider_attempts a ON a.request_row_id = s.id
@@ -118,7 +123,7 @@ export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, r
     ), metrics AS (
       SELECT group_key, count(*) AS requests, sum(generates) AS generates, sum(counts) AS counts,
         sum(known) AS known, sum(inputs) AS inputs, sum(outputs) AS outputs, sum(unmetered) AS unmetered,
-        sum(priced) AS priced, sum(usd_micros) AS usd_micros
+        sum(priced) AS priced, sum(unknown_attempts) AS unknown_attempts, sum(usd_micros) AS usd_micros
       FROM entries GROUP BY group_key
     ), lineages AS (
       SELECT group_key, caller_service, root, bool_or(status = 'UNKNOWN') AS unknown,
@@ -135,6 +140,7 @@ export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, r
       'providerRequests', m.requests, 'logicalRequests', o.logical, 'physicalGenerateAttempts', m.generates,
       'countTokenAttempts', m.counts, 'knownInputTokens', m.inputs, 'knownOutputTokens', m.outputs,
       'pricedAttempts', m.priced, 'estimatedUsdMicros', m.usd_micros,
+      'physicalUnknownAttempts', m.unknown_attempts,
       'usageKnownAttempts', m.known, 'usageUnknownAttempts', m.generates-m.known,
       'unmeteredRequests', m.unmetered,
       'succeeded', o.succeeded, 'failed', o.failed, 'pending', o.pending, 'unknown', o.unknown
@@ -163,7 +169,7 @@ export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, r
     };
   };
   const total = rows.find(row => Array.isArray(row.identity) || Object.keys(row.identity).length === 0);
-  if (!total) return summarizeAiUsage([]);
+  if (!total) return { ...summarizeAiUsage([]), outcomeBasis: 'PROVIDER_INFERENCE' as const, productSuccessRate: null };
   return { ...project(total.counters), outcomeBasis: 'PROVIDER_INFERENCE' as const, productSuccessRate: null,
     groups: rows.filter(row => !Array.isArray(row.identity) && Object.keys(row.identity).length > 0).map(row => {
       return { ...row.identity, ...project(row.counters) };

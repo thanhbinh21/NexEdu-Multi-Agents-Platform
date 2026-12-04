@@ -1,12 +1,49 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readAiUsageSummary, summarizeAiUsage, usageRange } from '../../src/admin/ai-usage-summary.js';
-import { AdminAiController } from '../../src/admin/admin-ai.controller.js';
+import { AdminAiController, projectAdminRuntimeReadResults, projectUnifiedRuntimeWorkload } from '../../src/admin/admin-ai.controller.js';
 
 const attempt = (values = {}) => ({ phase: 'GENERATE', dispatchState: 'SETTLED', observedInputTokens: 10, observedOutputTokens: 3, ...values });
 const request = (values = {}) => ({ id: 'a', requestId: 'request-a', callerService: 'ai-service', capability: 'research-text', provider: 'vibi',
-  model: 'deepseek-v4-flash', status: 'SETTLED', routingSnapshot: null, attempts: [attempt()], ...values });
+  model: 'deepseek-v4-flash', purpose: null, status: 'SETTLED', routingSnapshot: null, attempts: [attempt()], ...values });
 
 describe('actual AI usage summary', () => {
+  it('projects Unified roles independently and marks failed sources unknown', () => {
+    const projection = projectUnifiedRuntimeWorkload({
+      runRows: [{ purpose: 'MAIN', status: 'RUNNING', count: 1 }, { purpose: 'UNEXPECTED', status: 'PRIVATE', count: 99 }],
+      studyRows: null,
+      analysisRows: [{ status: 'QUEUED', count: 2 }],
+      conversationCount: null,
+      from: '2026-11-21T00:00:00.000Z',
+      asOf: '2026-11-28T00:00:00.000Z',
+    });
+
+    expect(projection).toMatchObject({
+      conversationCount: null,
+      partial: true,
+      roles: {
+        MAIN: { runs: { statuses: { RUNNING: 1 }, total: 1 }, work: null },
+        STUDY: { work: { statuses: null, total: null } },
+        ANALYSIS: { work: { statuses: { QUEUED: 2 }, total: 2 } },
+      },
+    });
+    expect(JSON.stringify(projection)).not.toContain('PRIVATE');
+    expect(JSON.stringify(projection)).not.toContain('UNEXPECTED');
+  });
+  it('keeps successful runtime metrics when legacy capability or task counters fail', () => {
+    const workload = projectUnifiedRuntimeWorkload({ runRows: [], studyRows: [], analysisRows: [], conversationCount: 0,
+      from: '2026-11-21T00:00:00.000Z', asOf: '2026-11-28T00:00:00.000Z' });
+    const projection = projectAdminRuntimeReadResults({
+      capabilities: { status: 'rejected', reason: new Error('private detail') },
+      activeTasks: { status: 'rejected', reason: new Error('private detail') },
+      heldUnknownAttempts: { status: 'fulfilled', value: 2 },
+      unifiedRoutes: { status: 'rejected', reason: new Error('private detail') },
+      unified: { status: 'fulfilled', value: workload },
+    });
+
+    expect(projection).toMatchObject({ providerDispatchEnabled: null, capabilities: null, activeTasks: null,
+      heldUnknownAttempts: 2, unifiedRoutes: null, unified: workload });
+    expect(JSON.stringify(projection)).not.toContain('private detail');
+  });
   it('reports missing image accounting as unknown and keeps specialized outcomes truthful', () => {
     const summary = summarizeAiUsage([request({ capability: 'creator-path-thumbnail', status: 'THUMBNAIL_SETTLED', attempts: [] })]);
     expect(summary).toMatchObject({ succeeded: 1, inputTokens: null, outputTokens: null, physicalGenerateAttempts: null, unmeteredRequests: 1 });
@@ -14,6 +51,16 @@ describe('actual AI usage summary', () => {
   it('distinguishes Career roadmap generation from analysis using the persisted operation', () => {
     expect(summarizeAiUsage([request({ capability: 'career-intelligence', routingSnapshot: { operation: 'ROADMAP_GENERATION' } })]).groups[0]?.capability)
       .toBe('career-roadmap-generation');
+  });
+  it('separates persisted Unified purposes and keeps legacy purpose unattributed', () => {
+    const summary = summarizeAiUsage([
+      request({ capability: 'companion-text', purpose: 'MAIN' }),
+      request({ id: 'b', requestId: 'request-b', capability: 'companion-text', purpose: 'STUDY' }),
+      request({ id: 'c', requestId: 'request-c', capability: 'companion-text', purpose: 'legacy-value' }),
+    ]);
+
+    expect(summary.groups.map((group) => group.purpose)).toEqual(['MAIN', 'STUDY', 'UNATTRIBUTED']);
+    expect(summary.groups.reduce((sum, group) => sum + group.logicalRequests, 0)).toBe(summary.logicalRequests);
   });
   it('does not turn unknown usage into zero or count COUNT_TOKENS as generation consumption', () => {
     const summary = summarizeAiUsage([request({ attempts: [attempt({ phase: 'COUNT_TOKENS', observedInputTokens: 100 }),
@@ -27,6 +74,16 @@ describe('actual AI usage summary', () => {
     expect(summary.countTokenAttempts).toBe(1);
     expect(summary.usageUnknownAttempts).toBe(1);
     expect(summary.incomplete).toBe(true);
+  });
+  it('counts physical GENERATE UNKNOWN attempts separately from request outcomes', () => {
+    const summary = summarizeAiUsage([request({ status: 'FAILED', attempts: [
+      attempt({ dispatchState: 'UNKNOWN', observedInputTokens: null, observedOutputTokens: null }),
+      attempt({ phase: 'COUNT_TOKENS', dispatchState: 'UNKNOWN', observedInputTokens: null, observedOutputTokens: null }),
+    ] })]);
+
+    expect(summary.failed).toBe(1);
+    expect(summary.unknown).toBe(0);
+    expect(summary.physicalUnknownAttempts).toBe(1);
   });
   it('aggregates estimated cost only from attempts with positive recorded unit pricing', () => {
     const summary = summarizeAiUsage([
@@ -59,14 +116,18 @@ describe('actual AI usage summary', () => {
     const db = { $queryRaw: vi.fn().mockResolvedValue([
       { identity: {}, counters: { providerRequests: 1, logicalRequests: 1, physicalGenerateAttempts: 1, countTokenAttempts: 0,
         knownInputTokens: 10, knownOutputTokens: 3, usageKnownAttempts: 1, usageUnknownAttempts: 0, unmeteredRequests: 0,
+        physicalUnknownAttempts: 0,
         succeeded: 1, failed: 0, pending: 0, unknown: 0 } },
-      { identity: { day: '2026-11-28', userKey: 'u_0123456789abcdef', capability: 'research-text',
+      { identity: { day: '2026-11-28', userKey: 'u_0123456789abcdef', capability: 'research-text', purpose: 'MAIN',
         logicalModel: 'deepseek-v4-flash', model: 'deepseek-v4-flash' }, counters: { providerRequests: 1, logicalRequests: 1,
         physicalGenerateAttempts: 1, countTokenAttempts: 0, knownInputTokens: 10, knownOutputTokens: 3,
-        usageKnownAttempts: 1, usageUnknownAttempts: 0, unmeteredRequests: 0, succeeded: 1, failed: 0, pending: 0, unknown: 0 } },
+        usageKnownAttempts: 1, usageUnknownAttempts: 0, unmeteredRequests: 0, physicalUnknownAttempts: 0,
+        succeeded: 1, failed: 0, pending: 0, unknown: 0 } },
     ]) };
     const result = await readAiUsageSummary(db as never, usageRange('2026-11-28T00:00:00Z', '2026-11-29T00:00:00Z'), {});
-    expect(result.groups[0]).toMatchObject({ day: '2026-11-28', userKey: 'u_0123456789abcdef', capability: 'research-text',
+    expect((db.$queryRaw.mock.calls[0]?.[0] as { sql?: string }).sql).toContain('purpose');
+    expect((db.$queryRaw.mock.calls[0]?.[0] as { sql?: string }).sql).toContain('physicalUnknownAttempts');
+    expect(result.groups[0]).toMatchObject({ day: '2026-11-28', userKey: 'u_0123456789abcdef', capability: 'research-text', purpose: 'MAIN',
       logicalModel: 'deepseek-v4-flash', model: 'deepseek-v4-flash', logicalRequests: 1, inputTokens: 10, outputTokens: 3, incomplete: false });
     expect(result.groups[0]).not.toHaveProperty('email');
   });

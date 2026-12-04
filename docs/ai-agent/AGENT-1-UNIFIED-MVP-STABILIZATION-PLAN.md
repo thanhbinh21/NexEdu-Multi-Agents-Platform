@@ -1,5 +1,8 @@
 # Agent 1 — Unified MVP Stabilization Implementation Plan
 
+<!-- UNIFIED-AI-SUPERSESSION-20261203 -->
+> **SUPERSEDED for future AI product/architecture/backlog - PO decision 2026-12-03.** Use the [Unified NexEdu AI Learning Assistant Master Plan](NEXEDU-UNIFIED-AI-LEARNING-ASSISTANT-MASTER-PLAN.md). One user-facing AI with Main, internal specialists, capabilities and workflows replaces independent Agent 1/Agent 2 product plans. This document retains historical source findings, acceptance, recovery and execution ledgers; it grants no continuation or LIVE allowance. Prior Single-Agent-only and SSRC-preservation-as-architecture-constraint recommendations are superseded; scientific records/results remain preserved. New work is research/design/planning only until separately authorized.
+
 > **2026-12-02 ICT — Multi-Agent V1 Development Closed (V6 Lite):** Hợp tác Multi-Agent V1 giữa Copilot (Groq `openai/gpt-oss-120b`) và Technology Advisor **V6 Lite** (DeepSeek `deepseek-v4.1-flash`) đã hoàn tất và chính thức đóng ở phạm vi Development tại [Demo Readiness Master Plan §9](NEXEDU-MULTI-AGENT-V1-DEMO-READINESS-MASTER-PLAN.md#9-nghiệm-thu-cuối-và-đóng-multi-agent-v1--2026-12-02-ict). Scope, Owner boundaries và checkpoints độc lập của Agent 1/Operator bên dưới được giữ nguyên.
 
 > **2026-12-02 - Scoped execution supersession: remaining Multi-Agent/provider portability/Gemini work follows the new plan. Provider portions of sections 21-23 are historical inputs in that scope; section 24 behavior, unrelated work, prior evidence, accounting and Owner obligations remain preserved.** [Final Completion Master Plan](NEXEDU-MULTI-AGENT-PROVIDER-FINAL-COMPLETION-MASTER-PLAN.md). Research/audit/plan only; no implementation, acceptance or renewed LIVE allowance implied.

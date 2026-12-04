@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
 import type {
-  CompanionActionDecision,
   CompanionConversationView,
   CompanionTurnView,
   OperatorCapabilities,
@@ -58,6 +57,7 @@ import {
   companionComposedCloneSelection,
   companionCompositionProgressSummary,
   companionEditHandoffHref,
+  companionItemEditDecisionForTurn,
   companionRoadmapDecisionForTurn,
   companionSettledModelNarrative,
   companionSettledReadProjection,
@@ -65,6 +65,8 @@ import {
   companionTurnReasons,
   pendingCompanionTurnStatus,
   visibleCompanionTurnStatus,
+  type CompanionItemEditDecision,
+  type CompanionRoadmapDecision,
 } from './companion-workspace-helpers';
 import {
   operatorAutoPollDelay,
@@ -104,6 +106,8 @@ function InlineTurnWorkflowLoader({
     selectedSkills: string[];
     proposalEdited: boolean;
     previewLabels: Record<string, string>;
+    previewGroupLabels?: Record<string, string>;
+    previewEditIdentityReady?: boolean;
     previewResolutions: React.ComponentProps<typeof RoadmapWorkflowCard>['previewResolutions'];
     previewCatalogComplete: boolean;
     outcomeMessage: string;
@@ -121,7 +125,7 @@ function InlineTurnWorkflowLoader({
   const [error, setError] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
   const [localReadRevision, setLocalReadRevision] = useState(0);
-  const pendingCmd = useRef<{ action: 'cancel' | 'confirm'; body: Record<string, unknown>; expectedRevision: number } | null>(null);
+  const pendingCmd = useRef<{ action: 'cancel' | 'confirm' | 'recover'; body: Record<string, unknown>; expectedRevision: number } | null>(null);
 
   const usingShared = Boolean(sharedOperatorTask && sharedOperatorTask.taskId === taskId && sharedOperatorHandlers);
   const task = usingShared ? sharedOperatorTask! : localTask;
@@ -170,7 +174,7 @@ function InlineTurnWorkflowLoader({
     return () => { active = false; clearTimeout(timer); };
   }, [actionRead, actorId, localReadRevision, taskId, usingShared]);
 
-  const runLocalAction = async (action: 'cancel' | 'confirm') => {
+  const runLocalAction = async (action: 'cancel' | 'confirm' | 'recover') => {
     if (!actorId || actionBusy || !localTask) return;
     let command = pendingCmd.current;
     if (command && command.action !== action) return;
@@ -179,7 +183,7 @@ function InlineTurnWorkflowLoader({
       command = {
         action,
         expectedRevision: localTask.revision,
-        body: action === 'cancel'
+        body: action !== 'confirm'
           ? { requestId, expectedTaskRevision: localTask.revision }
           : operatorConfirmationBody(localTask, requestId),
       };
@@ -236,6 +240,8 @@ function InlineTurnWorkflowLoader({
         selectedSkills={usingShared ? sharedOperatorHandlers!.selectedSkills : task.proposal?.skillRoadmapIds}
         proposalEdited={usingShared ? sharedOperatorHandlers!.proposalEdited : false}
         previewLabels={usingShared ? sharedOperatorHandlers!.previewLabels : undefined}
+        previewGroupLabels={usingShared ? sharedOperatorHandlers!.previewGroupLabels : undefined}
+        previewEditIdentityReady={usingShared ? sharedOperatorHandlers!.previewEditIdentityReady : false}
         previewResolutions={usingShared ? sharedOperatorHandlers!.previewResolutions : undefined}
         previewCatalogComplete={usingShared ? sharedOperatorHandlers!.previewCatalogComplete : true}
         outcomeMessage={usingShared ? sharedOperatorHandlers!.outcomeMessage : operatorOutcomeMessage(task)}
@@ -243,7 +249,7 @@ function InlineTurnWorkflowLoader({
         onReviseProposal={usingShared ? sharedOperatorHandlers!.onReviseProposal : () => undefined}
         onConfirm={usingShared ? sharedOperatorHandlers!.onConfirm : () => void runLocalAction('confirm')}
         onCancel={usingShared ? sharedOperatorHandlers!.onCancel : () => void runLocalAction('cancel')}
-        onRecover={usingShared ? sharedOperatorHandlers!.onRecover : () => setLocalReadRevision(v => v + 1)}
+        onRecover={usingShared ? sharedOperatorHandlers!.onRecover : () => void runLocalAction('recover')}
         onRefresh={usingShared ? sharedOperatorHandlers!.onRefresh : () => setLocalReadRevision(v => v + 1)}
         onArchive={usingShared ? sharedOperatorHandlers!.onArchive : undefined}
       />
@@ -308,7 +314,8 @@ export interface AgentChatTimelineProps {
   onSelectComposedClone: (turn: CompanionTurnView, candidateId: string) => void;
   onOpenComposedOperatorSelection: (turn: CompanionTurnView, candidateId: string, operation: 'CREATE' | 'APPEND') => void;
   onPrepareRoadmapRecovery: (recovery: { conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']> }, requiresForm: boolean) => void;
-  onOpenRoadmapDecision: (turn: CompanionTurnView, decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }>, cloneTitle: string | null) => void;
+  onOpenRoadmapDecision: (turn: CompanionTurnView, decision: CompanionRoadmapDecision, cloneTitle: string | null) => void;
+  onOpenItemEditDecision?: (turn: CompanionTurnView, decision: CompanionItemEditDecision) => void;
   onSelectFeedbackTask: (task: OperatorTaskView) => void;
   onPracticeReveal: (turnId: string, questionId: string, stage: string) => void;
   delegations?: readonly ResearchDelegationViewV1[];
@@ -360,6 +367,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     onOpenComposedOperatorSelection,
     onPrepareRoadmapRecovery,
     onOpenRoadmapDecision,
+    onOpenItemEditDecision,
     onSelectFeedbackTask,
     onPracticeReveal,
     delegations,
@@ -706,6 +714,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
           {/* Conversation turns */}
           {conversation?.turns.map((turn) => {
             const decision = companionRoadmapDecisionForTurn(turn);
+            const itemEditDecision = companionItemEditDecisionForTurn(turn);
             const runStatus = visibleCompanionTurnStatus(turn);
             const nativeCloneAction = !isTaintedCompanionTurn(turn)
               ? cloneFlowFromPendingAction(turn.pendingAction, conversationId, turn.turnId) : null;
@@ -824,7 +833,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                   />
                 )}
 
-                {((turn.status === 'COMPLETED' && (Boolean(decision) || Boolean(selectedComposedClone))) || Boolean(nativeCloneAction)) && (decision || nativeCloneAction || selectedComposedClone) && (
+                {((turn.status === 'COMPLETED' && (Boolean(decision) || Boolean(itemEditDecision) || Boolean(selectedComposedClone))) || Boolean(nativeCloneAction)) && (decision || itemEditDecision || nativeCloneAction || selectedComposedClone) && (
                   cloneFlow?.kind === 'RECEIPT' ? (
                     <section aria-label={companionCloneCopy.receipt} className="mr-auto w-full max-w-lg rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 shadow-2xs">
                       <div className="flex items-center gap-2 font-semibold text-success">
@@ -935,6 +944,25 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                       >
                         <Sparkles className="mr-1.5 size-4" aria-hidden="true" />
                         Chuẩn bị bản xem trước
+                      </Button>
+                    </section>
+                  ) : itemEditDecision && companionActionsEnabled && onOpenItemEditDecision ? (
+                    <section aria-label="Đề xuất chỉnh sửa My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4">
+                      <p className="text-sm font-medium text-foreground">
+                        Xem trước chỉnh sửa My Roadmap ({itemEditDecision.operation === 'ITEM_ADD' ? 'Thêm mục'
+                          : itemEditDecision.operation === 'ITEM_REMOVE' ? 'Xóa mục'
+                            : itemEditDecision.operation === 'ITEM_UPDATE' ? 'Cập nhật mục'
+                              : itemEditDecision.operation === 'ITEM_REORDER' ? 'Sắp xếp mục'
+                                : 'Đổi tên lộ trình'})
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">{itemEditDecision.summary}</p>
+                      <Button
+                        type="button" size="sm" className="mt-3"
+                        disabled={busy || actionPending || activeTurnPending || hasPending || !operatorCapabilities?.enabled}
+                        onClick={() => onOpenItemEditDecision(turn, itemEditDecision)}
+                      >
+                        <Sparkles className="mr-1.5 size-4" aria-hidden="true" />
+                        Chuẩn bị bản xem trước chỉnh sửa
                       </Button>
                     </section>
                   ) : null

@@ -93,23 +93,16 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
               <h2 id="dashboard-ai-heading" className="text-sm font-semibold tracking-tight text-foreground">
                 Không gian Trợ lý AI
               </h2>
-              <span className="text-xs text-muted-foreground">3 công cụ hỗ trợ học tập</span>
+              <span className="text-xs text-muted-foreground">2 không gian hỗ trợ học tập</span>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               {[
                 {
-                  href: '/my-roadmaps/operator',
-                  title: 'Trợ lý học tập',
-                  desc: 'Hỏi đáp theo ngữ cảnh lộ trình & tạo My Roadmap',
-                  tone: 'primary' as const,
+                  href: '/ai',
+                  title: 'NexEdu AI',
+                  desc: 'Hỏi đáp theo ngữ cảnh, ôn tập, phân tích đa nguồn & lập My Roadmap',
+                  tone: 'primary' as 'primary' | 'info',
                   avatar: <Agent1Avatar className="size-5" />,
-                },
-                {
-                  href: '/research',
-                  title: 'Nghiên cứu công nghệ',
-                  desc: 'Tổng hợp chủ đề chuyên sâu có dẫn chứng & PDF',
-                  tone: 'info' as const,
-                  avatar: <Agent2Avatar className="size-5" />,
                 },
                 {
                   href: '/my-roadmaps/intelligence',

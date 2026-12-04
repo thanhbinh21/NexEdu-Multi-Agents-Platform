@@ -292,6 +292,33 @@ async function expectWriteSafeOff(harness: any) {
 }
 
 describe('Companion intent routing and current-context grounding', () => {
+  it('projects retrieved public Roadmap relation citations without a user-selected context', async () => {
+    const ref = { kind: 'PUBLIC_ROADMAP', id: 'roadmap.frontend' } as const;
+    const item = { id: 'item.react', title: 'React' };
+    const roadmap = { id: ref.id, slug: 'frontend', kind: 'ROLE_BASED', status: 'SUPPORTED', title: 'Frontend Developer',
+      placements: [{ id: 'placement.react', itemId: item.id }], relations: [] };
+    const freshness = { contentHash: 'f'.repeat(64) };
+    const sourceSnapshotHash = serviceBodyHash({ roadmap, items: [item] });
+    const fingerprint = serviceBodyHash({ ref, freshness, sourceSnapshotHash });
+    const resolved = { ref, title: roadmap.title, scope: 'Public learning roadmap', freshness, readable: true,
+      providerDisposition: 'ELIGIBLE', omittedFields: [], sourceSummary: [] };
+    const resolution = vi.fn(async () => ({ contexts: [resolved], rejected: [] }));
+    const harness = createHarness({ text: 'What should I learn before React?', resolve: resolution,
+      catalog: async () => ({ dataset: { roadmaps: [roadmap], items: [item] } }) });
+    const refId = 'f395a798-da34-4623-801c-6eca4166183c';
+    const knowledgeBundle = { query: 'What should I learn before React?', passages: [{ refId, target: { kind: 'CONTEXT', ref, fingerprint },
+      locator: 'public_roadmap.relations', text: 'JavaScript → React', contentHash: fingerprint, retrievedAt: new Date().toISOString(),
+      access: 'PUBLIC', providerUseEligible: true }], relatedResources: [], retrievalReason: 'MATCH' };
+    const answer = { groundingStatus: 'GROUNDED', blocks: [{ text: 'Learn JavaScript before React.', evidence: 'GROUNDED', citationRefs: [refId] }] };
+
+    const projected = await harness.service.projectStoredAnswer({ answer, knowledgeBundle }, new AbortController().signal,
+      { userId: ownerId, userRole: 'learner', traceId: 'test' });
+
+    expect(resolution).toHaveBeenCalledWith(expect.objectContaining({ userId: ownerId }), [ref], expect.any(AbortSignal));
+    expect(projected.supportingSources).toEqual([{ kind: 'ROADMAP', sourceId: ref.id, title: roadmap.title,
+      href: '/roadmaps/frontend', citationRefs: [refId] }]);
+  });
+
   it('does not let an answer-only cache bypass the available delegation decision', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('NEXEDU_RESEARCH_ENABLED', 'true');
@@ -2055,6 +2082,33 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
       harness.service.onModuleDestroy();
       vi.unstubAllEnvs();
     }
+  });
+
+  it('logs only allowlisted cleanup diagnostics without database messages', async () => {
+    const harness = createHarness({ text: 'Explain event loops.', lifecycle: true });
+    vi.useFakeTimers();
+    vi.stubEnv('AI_PROCESS_ROLE', 'worker');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(harness.service, 'cleanupExpired').mockRejectedValue(Object.assign(new Error('secret SQL payload'), { code: 'P2028' }));
+    try {
+      harness.service.onModuleInit();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(warn).toHaveBeenCalledWith('[CompanionService] Startup cleanup failed', {
+        code: 'CLEANUP_FAILED', stage: 'startup', errorCode: 'P2028',
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('secret SQL payload');
+    } finally {
+      harness.service.beginDrain();
+      warn.mockRestore();
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('bounds scheduled cleanup batches to avoid holding the admission transaction across a large expiry backlog', async () => {
+    const harness = createHarness({ text: 'Explain event loops.', lifecycle: true });
+    await harness.service.cleanupExpired();
+    expect(harness.tx.learningCompanionConversation.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 10 }));
   });
 
   it('staggers startup cleanup on non-dispatcher roles and passes a 15s timeout to the preflight transaction', async () => {

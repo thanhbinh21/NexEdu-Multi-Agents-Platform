@@ -1,0 +1,198 @@
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
+import { serviceBodyHash } from '@lms/nestjs-common';
+import type { ChildTaskBindingV1 } from '@lms/types';
+import { bindAnalysisResult } from '../../src/learning-research/knowledge-analyst.js';
+import { joinChildResult } from '../../src/agent-core/child-result-join.js';
+import { ChildTaskService } from '../../src/agent-core/child-task.service.js';
+import { analysisIntent } from '../../src/learning-research/knowledge-analyst.js';
+import { buildAiProviderRouteSetConsent } from '../../src/agent-core/policies/canonical-routes.js';
+
+const routeSet = buildAiProviderRouteSetConsent(['PRIMARY', 'SECONDARY'].map((slot, index) => ({
+  slot, processorId: index ? 'groq' : 'deepseek', model: index ? 'openai/gpt-oss-120b' : 'deepseek-v4.1-flash',
+  profileVersion: `processing-v1.${(index ? 'b' : 'a').repeat(32)}`, termsVersion: `${slot.toLowerCase()}-terms-v1`,
+  taskClasses: ['GROUNDED_CHAT', 'STUDY_TURN', 'KNOWLEDGE_SYNTHESIS'], dataClasses: ['GENERAL'],
+}))) as any;
+
+const binding: ChildTaskBindingV1 = {
+  schemaVersion: 1, taskId: randomUUID(), revision: 1, parentEpoch: 2, workflowEpoch: 1,
+  writerGeneration: 3, goalHash: 'a'.repeat(64), contextHash: 'b'.repeat(64), inputHash: 'c'.repeat(64),
+  parentRunId: randomUUID(), conversationId: randomUUID(), ownerId: 'learner', kind: 'KNOWLEDGE_ANALYST',
+  purpose: 'ANALYSIS', profileVersion: 'profile', sourceRefIds: ['item-A', 'item-B'], allocationId: randomUUID(),
+  deadlineAt: '2026-01-01T00:01:00.000Z', expiresAt: '2026-01-03T00:00:00.000Z',
+};
+const result = { schemaVersion: 1, title: 'Compare', body: 'Grounded analysis', summary: 'Summary',
+  sourceRefIds: ['item-B', 'item-A'], limitations: [] };
+
+describe('detached child result', () => {
+  it('binds server-owned identity and freezes original evidence ordering', () => {
+    expect(bindAnalysisResult(binding, result)).toMatchObject({ taskId: binding.taskId, disposition: 'COMPLETE',
+      artifact: { title: result.title, body: result.body }, sourceRefIds: binding.sourceRefIds });
+    expect(() => bindAnalysisResult(binding, { ...result, sourceRefIds: ['unfetched'] })).toThrow();
+    expect(() => bindAnalysisResult(binding, { ...result, taskId: randomUUID() })).toThrow();
+  });
+  it('represents unsourced advice as partial with a provenance limitation', () => {
+    const output = bindAnalysisResult(binding, { ...result, sourceRefIds: [] });
+    expect(output.disposition).toBe('PARTIAL');
+    expect(output.limitations.length).toBeGreaterThan(0);
+  });
+});
+
+function joinFixture() {
+  const bound = bindAnalysisResult(binding, result);
+  const child = { id: binding.taskId, binding, result: bound, resultHash: serviceBodyHash(bound),
+    resultRevision: 1, joinedAt: null, status: 'COMPLETED', revision: 1, workflowEpoch: 1, writerGeneration: 3,
+    ownerId: binding.ownerId, conversationId: binding.conversationId, parentRunId: binding.parentRunId,
+    contextHash: binding.contextHash, purpose: 'ANALYSIS', deliveryUntil: new Date(binding.expiresAt),
+    payloadExpiresAt: new Date(binding.expiresAt) };
+  const run = { id: binding.parentRunId, ownerId: binding.ownerId, conversationId: binding.conversationId, status: 'RUNNING',
+    workflowEpoch: binding.parentEpoch, writerGeneration: 3, goalHash: binding.goalHash, contextHash: binding.contextHash,
+    profileVersion: binding.profileVersion, payloadExpiresAt: new Date(binding.expiresAt) };
+  const packet = { ownerId: binding.ownerId, packetHash: binding.contextHash, selectedRefIds: [],
+    passages: binding.sourceRefIds.map(refId => ({ sourceRef: { sourceOwner: 'CATALOG', refId }, text: refId,
+      rights: { accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'CONTENT' } })) };
+  const tx = { aiUnifiedArtifact: { create: vi.fn() }, aiChildTask: { update: vi.fn(({ data }) => Object.assign(child,data)) },
+    aiUnifiedRun: { update: vi.fn(({ data }) => Object.assign(run,data)) } };
+  const join = (rights = true) => joinChildResult(tx as never, child as never, run as never, rights ? packet as never : null,
+    3, new Date('2026-01-02T00:00:00Z'));
+  return { child, tx, run, join };
+}
+
+it('joins once after the inference deadline and preserves the conversation binding', async () => {
+  const { join, tx } = joinFixture();
+  expect(await join()).toBe('JOINED');
+  expect(await join()).toBe('ALREADY_JOINED');
+  expect(tx.aiUnifiedArtifact.create).toHaveBeenCalledTimes(1);
+  expect(tx.aiUnifiedArtifact.create).toHaveBeenCalledWith({ data: expect.objectContaining({ conversationId: binding.conversationId,
+    childTaskId: binding.taskId, resultRevision: 1 }) });
+});
+
+it('withholds revoked, cancelled, stale generation and cross-conversation results', async () => {
+  const fixture = joinFixture();
+  expect(await fixture.join(false)).toBe('STALE');
+  for (const [field, value] of [['status','CANCELLED'], ['writerGeneration',5], ['conversationId',randomUUID()], ['ownerId','another']]) {
+    const { child, tx, join } = joinFixture();
+    Object.assign(child, { [field]: value });
+    expect(await join()).toBe('STALE');
+    expect(tx.aiUnifiedArtifact.create).not.toHaveBeenCalled();
+  }
+});
+
+function workerFixture() {
+  const now = Date.now();
+  const deadlineAt = new Date(now + 60_000);
+  const expiresAt = new Date(now + 86_400_000);
+  const parent = { id: binding.parentRunId, ownerId: binding.ownerId, conversationId: binding.conversationId,
+    status: 'RUNNING', goalHash: binding.goalHash, contextHash: binding.contextHash, writerGeneration: 3, revision: 1,
+    deadlineAt, workflowEpoch: 2, profileVersion: binding.profileVersion, termsVersion: 'terms', payloadExpiresAt: expiresAt };
+  const packet = { packetHash: binding.contextHash, goal: 'Compare two items.', selectedRefIds: [], passages: [],
+    omissions: [], constraints: [], ownerId: binding.ownerId };
+  const requestId = randomUUID();
+  const intent = analysisIntent(parent as never, packet as never, requestId, routeSet);
+  const allocation = { status: 'RESERVED', providerRequestId: requestId, providerAttemptId: null as string | null,
+    requestHash: serviceBodyHash(intent) };
+  const child = { ...joinFixture().child, kind: 'KNOWLEDGE_ANALYST', goalHash: binding.goalHash, parentEpoch: 2,
+    status: 'QUEUED', backgroundRevision: 1, leaseToken: 0, leaseUntil: null as Date | null, writerGeneration: 3,
+    profileVersion: binding.profileVersion, inputHash: serviceBodyHash(intent.messages), allocation,
+    parentRun: { ...parent, contextPacket: packet }, deadlineAt, deliveryUntil: expiresAt, payloadExpiresAt: expiresAt,
+    binding: { ...binding, sourceRefIds: [], deadlineAt: deadlineAt.toISOString(), expiresAt: expiresAt.toISOString() } };
+  const job = { schemaVersion: 4 as const, kind: 'RUN_CHILD' as const, jobId: randomUUID(), targetId: child.id,
+    targetRevision: 1, workflowEpoch: 1, deliveryRevision: 1, writerGeneration: 3, profileVersion: binding.profileVersion, expiresAt: deadlineAt.toISOString() };
+  const rows = [{ id: job.jobId, job, schemaVersion: 4, status: 'V4', deliveryRevision: 1, deliveryState: 'DELIVERED', dedupeKey: 'run' }];
+  const applyUpdate = (row: Record<string, unknown>, data: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(data)) {
+      row[key] = value && typeof value === 'object' && 'increment' in value ? Number(row[key]) + Number(value.increment) : value;
+    }
+    return row;
+  };
+  const tx = {
+    $queryRaw: vi.fn(async () => []), aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 3, state: 'ACTIVE', backgroundTransportLane: 'KAFKA' })) },
+    aiAgentJobOutbox: { findUnique: vi.fn(async ({ where }) => rows.find(row => row.id === where.id || row.dedupeKey === where.dedupeKey)),
+      update: vi.fn(async ({ where, data }) => applyUpdate(rows.find(r => r.id === where.id)!, data)),
+      updateMany: vi.fn(async ({ where, data }) => applyUpdate(rows.find(r => r.id === where.id)!, data)),
+      createMany: vi.fn(async ({ data }) => rows.push({ ...data, deliveryRevision: 1 })) },
+    aiChildTask: { findUnique: vi.fn(async () => child), update: vi.fn(async ({ data }) => applyUpdate(child,data)) },
+    aiProviderRequest: { findUnique: vi.fn(async () => allocation.providerAttemptId ? { id: 'request-row' } : null) },
+    aiUnifiedRun: { updateMany: vi.fn(async ({ data }) => Object.assign(child.parentRun, data)) },
+  };
+  const runtime = { prisma: { ...tx, $transaction: (work: (db: typeof tx) => unknown) => work(tx) }, assertPacketCurrent: vi.fn(async () => packet),
+    routeConsentFor: vi.fn(async () => routeSet),
+    ledger: { settleInferenceIn: vi.fn(async (_tx, _requestId, outcome) => { allocation.status = outcome; }) },
+    cpm: { submitUnifiedInference: vi.fn(async () => ({ requestId, status: 'SETTLED', result: { mode: 'JSON_INTENT', decision: { ...result, sourceRefIds: [] } } })),
+      getCapabilityRequest: vi.fn(async () => ({ requestId, status: 'UNKNOWN' })) } };
+  const permits = { reserveWithPolicy: vi.fn(async () => ({ acquired: true, permitValidUntil: deadlineAt })), releaseWithPolicy: vi.fn() };
+  const service = new ChildTaskService(runtime as never);
+  return { child, job, rows, tx, runtime, allocation, requestId, permits, service, handle: () => service.handle(job, permits as never) };
+}
+
+it('finishes a successful child and persists one JOIN locator despite duplicate delivery', async () => {
+  const f = workerFixture();
+  f.permits.releaseWithPolicy.mockResolvedValue(undefined);
+  await f.handle();
+  await f.handle();
+  expect(f.child.status).toBe('COMPLETED');
+  expect(f.child.parentRun.status).toBe('RUNNING');
+  expect(f.allocation.status).toBe('SETTLED');
+  expect(f.runtime.cpm.submitUnifiedInference).toHaveBeenCalledTimes(1);
+  expect(f.permits.reserveWithPolicy.mock.calls[0]).toContain('RESEARCH');
+  expect(f.rows.map(row => row.job.kind)).toEqual(['RUN_CHILD', 'JOIN_CHILD']);
+  expect(JSON.stringify(f.rows.at(-1))).not.toContain(result.body);
+});
+
+it('recovers an expired SENT claim by original lookup and holds UNKNOWN without submitting again', async () => {
+  const f = workerFixture();
+  Object.assign(f.child, { status: 'RUNNING', leaseToken: 1, leaseUntil: new Date(0) });
+  Object.assign(f.allocation, { status: 'SENT', providerAttemptId: randomUUID() });
+  await f.handle();
+  expect(f.runtime.cpm.submitUnifiedInference).not.toHaveBeenCalled();
+  expect(f.runtime.cpm.getCapabilityRequest).toHaveBeenCalledWith('ai-service', 'companion-text', f.requestId, ['ai:companion:use']);
+  expect(f.child.status).toBe('UNKNOWN');
+  expect(f.allocation.status).toBe('UNKNOWN');
+  expect(f.rows).toHaveLength(1);
+});
+
+it('recovers a settled provider result after a worker crash without another generation', async () => {
+  const f = workerFixture();
+  Object.assign(f.child, { status: 'RUNNING', leaseToken: 1, leaseUntil: new Date(0) });
+  Object.assign(f.allocation, { status: 'SENT', providerAttemptId: randomUUID() });
+  f.runtime.cpm.getCapabilityRequest.mockResolvedValue({ requestId: f.requestId, status: 'SETTLED', result: { ...result, sourceRefIds: [] } } as never);
+  await f.handle();
+  expect(f.runtime.cpm.submitUnifiedInference).not.toHaveBeenCalled();
+  expect(f.rows.map(row => row.job.kind)).toEqual(['RUN_CHILD', 'JOIN_CHILD']);
+});
+
+it('completes JOIN_CHILD cleanly without throwing when conversation payloads were scrubbed', async () => {
+  const f = workerFixture();
+  const scrubbedAt = new Date();
+  Object.assign(f.child, {
+    status: 'COMPLETED',
+    joinedAt: null,
+    tombstonedAt: scrubbedAt,
+    backgroundRevision: 2,
+  });
+  Object.assign(f.child.parentRun, {
+    tombstonedAt: scrubbedAt,
+    contextPacket: null,
+  });
+  f.runtime.assertPacketCurrent.mockRejectedValue(new Error('Should not verify scrubbed packet'));
+  const joinJob = {
+    ...f.job,
+    kind: 'JOIN_CHILD' as const,
+    jobId: randomUUID(),
+    targetRevision: 2,
+  };
+  f.rows.push({
+    id: joinJob.jobId,
+    job: joinJob,
+    schemaVersion: 4,
+    status: 'V4',
+    deliveryRevision: 1,
+    deliveryState: 'DELIVERED',
+    dedupeKey: 'join-scrubbed',
+  } as never);
+
+  await expect(f.service.handle(joinJob, f.permits as never)).resolves.toBeUndefined();
+  expect(f.runtime.assertPacketCurrent).not.toHaveBeenCalled();
+  expect(f.tx.aiChildTask.update).not.toHaveBeenCalled();
+  expect(f.rows.at(-1)).toMatchObject({ id: joinJob.jobId, deliveryState: 'COMPLETE' });
+});

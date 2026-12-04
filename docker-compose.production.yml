@@ -209,7 +209,7 @@ services:
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-service
       PLATFORM_SERVICE_URL: http://platform-service:3004
-      NEXEDU_PROCESS_ROLE: api
+      AI_PROCESS_ROLE: api
       AI_PROVIDER_DISPATCH_ENABLED: "false"
       AUTH_SERVICE_URL: http://auth-service:3001
       COURSE_SERVICE_URL: http://catalog-service:3002
@@ -221,6 +221,51 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  ai-dispatcher:
+    profiles: [ai]
+    restart: unless-stopped
+    stop_grace_period: 35s
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE_FILTER: "@lms/ai-service" }
+    env_file:
+      - path: ${AI_ENV_FILE:-./services/ai-service/.env.production}
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "3007"
+      OTEL_SERVICE_NAME: ai-dispatcher
+      PLATFORM_SERVICE_URL: http://platform-service:3004
+      AI_PROCESS_ROLE: dispatcher
+      AI_PROVIDER_DISPATCH_ENABLED: "false"
+      AUTH_SERVICE_URL: http://auth-service:3001
+      COURSE_SERVICE_URL: http://catalog-service:3002
+      LEARNING_SERVICE_URL: http://learning-service:3006
+    networks: [ai-internal]
+
+  ai-worker:
+    profiles: [ai]
+    restart: unless-stopped
+    stop_grace_period: 35s
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE_FILTER: "@lms/ai-service" }
+    env_file:
+      - path: ${AI_ENV_FILE:-./services/ai-service/.env.production}
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "3007"
+      OTEL_SERVICE_NAME: ai-worker
+      PLATFORM_SERVICE_URL: http://platform-service:3004
+      AI_PROCESS_ROLE: worker
+      AUTH_SERVICE_URL: http://auth-service:3001
+      COURSE_SERVICE_URL: http://catalog-service:3002
+      LEARNING_SERVICE_URL: http://learning-service:3006
+    networks: [ai-internal]
 
   web-client:
     <<: *service-defaults

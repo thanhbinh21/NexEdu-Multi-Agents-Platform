@@ -1,5 +1,8 @@
 # Agent Core v1 — Final Reliability & Functional Remediation Implementation Plan
 
+<!-- UNIFIED-AI-SUPERSESSION-20261203 -->
+> **SUPERSEDED for future AI product/architecture/backlog - PO decision 2026-12-03.** Use the [Unified NexEdu AI Learning Assistant Master Plan](../NEXEDU-UNIFIED-AI-LEARNING-ASSISTANT-MASTER-PLAN.md). One user-facing AI with Main, internal specialists, capabilities and workflows replaces independent Agent 1/Agent 2 product plans. This document retains historical source findings, acceptance, recovery and execution ledgers; it grants no continuation or LIVE allowance. Prior Single-Agent-only and SSRC-preservation-as-architecture-constraint recommendations are superseded; scientific records/results remain preserved. New work is research/design/planning only until separately authorized.
+
 > **For agentic workers:** khi được PO authorize implementation riêng, dùng `executing-plans` hoặc `subagent-driven-development` theo phương thức PO chọn; thực hiện từng work package và review trước integration. Hiện tại **RESEARCH & PLANNING ONLY — PROPOSED / NOT IMPLEMENTATION AUTHORIZED**.
 
 **Ngày:** 2026-11-05. **Goal:** khép các lỗi trực tiếp cản Agent v1 hoàn thành một hành trình tiếng Việt từ CHAT/READ đến CLONE có receipt/readback, bằng một workstream cuối trên kiến trúc hiện có.

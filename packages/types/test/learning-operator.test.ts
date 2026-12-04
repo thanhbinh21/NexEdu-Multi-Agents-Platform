@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { operatorCapabilitiesSchema, operatorDecisionSchema, recoverOperatorTaskInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from '../src/learning-operator.js';
+import { operatorCapabilitiesSchema, operatorDecisionSchema, recoverOperatorTaskInputSchema, roadmapActionIntentV2Schema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from '../src/learning-operator.js';
 
 describe('learning operator contracts', () => {
   it('keeps old tasks Gemini-only and accepts only a bounded backup destination consent snapshot', () => {
@@ -41,6 +41,20 @@ describe('learning operator contracts', () => {
     expect(operatorDecisionSchema.safeParse({ kind: 'ask', question: 'Goal?', extra: 'raw prompt' }).success).toBe(false);
     expect(operatorDecisionSchema.safeParse({ kind: 'present', candidateId: 'candidate-1', reasonClaims: [{ text: 'x'.repeat(501), sourceRefs: [] }] }).success).toBe(false);
     expect(operatorDecisionSchema.safeParse({ kind: 'present', candidateId: 'candidate-1', reasonClaims: [{ text: 'No citations', sourceRefs: [] }] }).success).toBe(false);
+  });
+
+  it('shares bounded exact-target Personal Roadmap Item intents for the owner adapter', () => {
+    const common = { schemaVersion: 2, planId: '528253b1-4717-4ff3-b460-bf21c3f58a22', expectedRevision: 4 };
+    const intents = [
+      { ...common, mode: 'ITEM_ADD', itemId: 'item.docker', sourceRoadmapId: 'roadmap.backend',
+        sourcePlacementId: 'placement.docker', groupId: 'group.backend', importance: 'RECOMMENDED', context: 'Container practice' },
+      { ...common, mode: 'ITEM_REMOVE', placementIds: ['canonical.docker'] },
+      { ...common, mode: 'ITEM_UPDATE', placementId: 'canonical.docker', importance: 'OPTIONAL', context: 'Review later' },
+      { ...common, mode: 'ITEM_REORDER', groupId: 'group.backend', placementIdsInOrder: ['canonical.java', 'canonical.docker'] },
+    ] as const;
+    for (const intent of intents) expect(roadmapActionIntentV2Schema.safeParse(intent).success).toBe(true);
+    expect(roadmapActionIntentV2Schema.safeParse({ ...intents[2], canonicalTitle: 'forged' }).success).toBe(false);
+    expect(roadmapActionIntentV2Schema.safeParse({ ...intents[1], placementIds: Array.from({ length: 21 }, (_, index) => `placement.${index}`) }).success).toBe(false);
   });
 
   it('accepts only bounded canonical Item exclusions on skill previews', () => {
@@ -87,6 +101,38 @@ describe('learning operator contracts', () => {
     expect(startOperatorTaskInputSchema.safeParse({ ...intent, recipe: edit.recipe }).success).toBe(false);
     expect(startOperatorTaskInputSchema.safeParse({ ...intent, goal: '  ' }).success).toBe(false);
     expect(startOperatorTaskInputSchema.safeParse({ ...intent, target: { ...intent.target, expectedRevision: 0 } }).success).toBe(false);
+  });
+
+  it('accepts exact bounded V2 item actions on an owner roadmap task', () => {
+    const request = {
+      requestId: 'f159aa8a-56e8-4493-844c-ce4736133e56',
+      kind: 'EDIT_OWNED_ROADMAP',
+      operations: ['ITEM_ADD'],
+      recipe: {
+        schemaVersion: 2,
+        mode: 'ITEM_ADD',
+        planId: '528253b1-4717-4ff3-b460-bf21c3f58a22',
+        expectedRevision: 4,
+        itemId: 'item.docker',
+        sourceRoadmapId: 'roadmap.backend',
+        sourcePlacementId: 'placement.docker',
+        groupId: 'group.backend',
+        importance: 'RECOMMENDED',
+      },
+      consent: { termsVersion: 'v1', profileVersion: 'p1', accepted: true },
+    } as const;
+    expect(startOperatorTaskInputSchema.safeParse(request).success).toBe(true);
+    expect(startOperatorTaskInputSchema.safeParse({ ...request, operations: ['ITEM_REMOVE'] }).success).toBe(false);
+    expect(startOperatorTaskInputSchema.safeParse({ ...request, recipe: { ...request.recipe, commandId: request.requestId } }).success).toBe(false);
+    expect(startOperatorTaskInputSchema.safeParse({ ...request, recipe: { ...request.recipe, actorId: 'learner-1' } }).success).toBe(false);
+
+    for (const [mode, recipe] of [
+      ['ITEM_REMOVE', { schemaVersion: 2, mode: 'ITEM_REMOVE', planId: request.recipe.planId, expectedRevision: 4, placementIds: ['placement.docker'] }],
+      ['ITEM_UPDATE', { schemaVersion: 2, mode: 'ITEM_UPDATE', planId: request.recipe.planId, expectedRevision: 4, placementId: 'placement.docker', importance: 'OPTIONAL' }],
+      ['ITEM_REORDER', { schemaVersion: 2, mode: 'ITEM_REORDER', planId: request.recipe.planId, expectedRevision: 4, groupId: 'group.backend', placementIdsInOrder: ['placement.docker'] }],
+    ] as const) {
+      expect(startOperatorTaskInputSchema.safeParse({ ...request, operations: [mode], recipe }).success).toBe(true);
+    }
   });
 
   it('projects availabilityState and createAuthorized strictly on operatorCapabilitiesSchema', () => {

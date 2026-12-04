@@ -1,5 +1,9 @@
 # Canonical Roadmap & Item Knowledge Enrichment
 
+## Knowledge Content Enrichment & Demo Readiness — 2026-12-03
+
+Đợt nâng cấp chiều sâu 5 Roadmap và 5 Skill được theo dõi riêng tại [Knowledge Content Enrichment — Demo Readiness](KNOWLEDGE-CONTENT-ENRICHMENT-DEMO-READINESS.md). Tài liệu đó giữ lựa chọn, baseline/delta, checkpoint UI/Admin, verification và ranh giới Owner review/apply/publish. Kết quả publication ngày 2026-11-24 dưới đây là lịch sử; thay đổi source mới không tự cập nhật dữ liệu đã xuất bản hoặc nâng trạng thái SUPPORTED.
+
 ## Kết quả thực thi Development — 2026-11-24
 
 Phần dưới là **proposal/baseline lịch sử ngày 2026-10-14**, không còn mô tả trạng thái hiện tại. Sau đợt enrich và publication ngày 2026-11-24, canonical corpus có 70 Roadmaps (25 Role, 45 Skill), 142 Items, 440 Core Ideas, 216 Examples, 756 Review Questions, 491 Sources, 232 Resources và 306 Item-resource mappings. Hash content-only là `28a91a89238ccefc7f0753a0b5e1ae82e372f0e8c8a2c388f580a57d01bc4469`.

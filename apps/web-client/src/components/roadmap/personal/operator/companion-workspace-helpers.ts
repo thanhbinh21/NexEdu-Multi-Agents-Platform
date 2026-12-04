@@ -97,8 +97,33 @@ export const operatorWorkflowStatusLabels: Record<string, string> = {
   UNKNOWN: 'Chưa xác định được kết quả',
 };
 
-export function companionRoadmapDecisionForTurn(turn: CompanionTurnView): Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }> | null {
-  return !isTaintedCompanionTurn(turn) && turn.actionDecision?.kind === 'PREPARE_ROADMAP' ? turn.actionDecision : null;
+export type CompanionRoadmapDecision = Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }> & { unifiedTurnId?: string; expectedRevision?: number };
+
+export function companionRoadmapDecisionForTurn(turn: CompanionTurnView): CompanionRoadmapDecision | null {
+  if (isTaintedCompanionTurn(turn)) return null;
+  if (turn.actionDecision?.kind === 'PREPARE_ROADMAP') return turn.actionDecision;
+  if (turn.actionDecision?.kind === 'PREPARE_APPEND') {
+    const action = turn.actionDecision;
+    if (turn.status !== 'COMPLETED' || !Number.isSafeInteger(action.expectedRevision) || !action.expectedRevision || action.expectedRevision <= 0) return null;
+    return { kind: 'PREPARE_ROADMAP', destination: { kind: 'APPEND', roadmapId: action.roadmapId, skillRoadmapId: action.skillRoadmapId },
+      unifiedTurnId: turn.turnId, expectedRevision: action.expectedRevision };
+  }
+  if (turn.actionDecision?.kind === 'PREPARE_CREATE') {
+    if (turn.status !== 'COMPLETED') return null;
+    return { kind: 'PREPARE_ROADMAP', goal: turn.actionDecision.goal, destination: { kind: 'CREATE' }, unifiedTurnId: turn.turnId };
+  }
+  return null;
+}
+
+export type CompanionItemEditDecision = Extract<CompanionActionDecision, { kind: 'PREPARE_ITEM_EDIT' }>;
+
+export function companionItemEditDecisionForTurn(turn: CompanionTurnView): CompanionItemEditDecision | null {
+  if (turn.status !== 'COMPLETED' || turn.imageRefs?.length) return null;
+  const decision = turn.actionDecision;
+  if (!decision || decision.kind !== 'PREPARE_ITEM_EDIT') return null;
+  if (decision.target.kind !== 'MY_ROADMAP' || !decision.target.planId.trim()) return null;
+  if (!Number.isSafeInteger(decision.target.expectedRevision) || decision.target.expectedRevision <= 0) return null;
+  return decision;
 }
 
 export function companionEditHandoffHref(turn: CompanionTurnView): string | null {
