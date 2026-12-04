@@ -49,10 +49,11 @@ export function canTransitionQaState(
   nextState: QaBusinessState,
 ): boolean {
   if (question.deletedAt !== null) return false;
-  if (nextState === 'CLOSED') return (actor.canManage || actor.isAdmin) && (!question.isHidden || actor.isAdmin || actor.canManage);
+  const canManageLifecycle = actor.canManage || actor.isAdmin;
+  if (nextState === 'CLOSED') return canManageLifecycle && (!question.isHidden || actor.isAdmin || actor.canManage);
   if (nextState === 'ANSWERED') return false;
   if (question.state === 'CLOSED') {
-    return (actor.canManage || actor.isAdmin)
+    return canManageLifecycle
       && (nextState === 'PENDING' || nextState === 'FOLLOW_UP')
       && actor.effectiveQaEnabled
       && question.lockedAt === null
@@ -61,11 +62,10 @@ export function canTransitionQaState(
   if (!publicWritesAllowed(question, actor)) return false;
 
   if (nextState === 'RESOLVED') {
-    return actor.isQuestionAuthor && (question.state === 'ANSWERED' || question.state === 'FOLLOW_UP');
+    return actor.canManage && (question.state === 'ANSWERED' || question.state === 'FOLLOW_UP');
   }
   if (nextState === 'FOLLOW_UP') {
-    if (actor.isQuestionAuthor && (question.state === 'ANSWERED' || question.state === 'RESOLVED')) return true;
-    return false;
+    return actor.canManage && question.state === 'RESOLVED';
   }
   if (nextState === 'PENDING') {
     return false;
@@ -76,15 +76,16 @@ export function canTransitionQaState(
 export function getQaPermissions(question: QaLifecycleQuestion, actor: QaLifecycleActor): QaPermissions {
   const canView = question.deletedAt === null && (!question.isHidden || actor.canManage || actor.isAdmin);
   const writesAllowed = canView && publicWritesAllowed(question, actor);
+  const canManageLifecycle = actor.canManage || actor.isAdmin;
   const canReply = writesAllowed && (actor.canManage || actor.canParticipate);
   const canFollowUp = canReply && actor.isQuestionAuthor
     && (question.state === 'ANSWERED' || question.state === 'RESOLVED');
-  const canResolve = canView && actor.isQuestionAuthor && actor.effectiveQaEnabled
-    && question.lockedAt === null && (question.state === 'ANSWERED' || question.state === 'FOLLOW_UP');
-  const canReopen = canView && actor.effectiveQaEnabled && question.lockedAt === null
-    && ((actor.isQuestionAuthor && question.state === 'RESOLVED')
-      || ((actor.canManage || actor.isAdmin) && question.state === 'CLOSED'));
-  const canClose = canView && (actor.canManage || actor.isAdmin) && question.state !== 'CLOSED';
+  const canResolve = writesAllowed && actor.canManage
+    && (question.state === 'ANSWERED' || question.state === 'FOLLOW_UP');
+  const canReopen = canView && canManageLifecycle && actor.effectiveQaEnabled
+    && question.lockedAt === null && !question.isHidden
+    && ((actor.canManage && question.state === 'RESOLVED') || question.state === 'CLOSED');
+  const canClose = canView && canManageLifecycle && question.state !== 'CLOSED';
 
   return {
     canView,

@@ -10,6 +10,7 @@ import { buildSePayPaymentInfo, loadSePayConfig, type SePayConfig } from '../lib
 import { fetchCourseByIdWithStatus, fetchCreatorPathPurchaseCatalog, type CourseLite } from '../lib/course-client.js';
 import { checkEnrollmentStatus } from '../lib/learning-client.js';
 import { appendOrderEvents, lockOrderForEventAppend, lockUserCreatorContentCheckout, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
+import { expirePendingOrder, expirePendingOrdersById } from '../lib/order-expiry.js';
 import { enqueueCreatorPathOrderRefundedOutbox, enqueuePaymentRefundedOutbox } from '../lib/outbox.js';
 import { ensureActiveCommercialPolicy, validateCommercialPolicyRatios } from '../lib/commercial-policy.js';
 import {
@@ -210,43 +211,6 @@ function isPaymentInfoStillUsable(order: Pick<PaymentOrderRecord, 'status' | 'pa
 
 async function lockUserCourse(tx: Prisma.TransactionClient, userId: string, courseId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${userId}:${courseId}`})::bigint)`;
-}
-
-async function expirePendingOrder(
-  tx: Prisma.TransactionClient,
-  order: Pick<PaymentOrderRecord, 'id' | 'status'>,
-  traceId: string,
-  now: Date,
-): Promise<void> {
-  if (order.status !== 'PENDING') return;
-
-  await lockOrderForEventAppend(tx, order.id);
-  const current = await tx.order.findUnique({
-    where: { id: order.id },
-    select: { status: true },
-  });
-  if (current?.status !== 'PENDING') return;
-
-  await appendOrderEvents(tx, order.id, [
-    {
-      eventType: ORDER_EVENT_TYPES.ORDER_EXPIRED,
-      payload: {
-        orderId: order.id,
-        expiredAt: now.toISOString(),
-        reason: 'payment_url_expired',
-      },
-      metadata: { traceId, source: 'payment-service' },
-      occurredAt: now,
-    },
-  ]);
-
-  await tx.order.update({
-    where: { id: order.id },
-    data: {
-      status: 'EXPIRED',
-      failureReason: 'Payment URL expired before payment completion',
-    },
-  });
 }
 
 async function expireStalePendingOrders(
@@ -1154,11 +1118,20 @@ export class OrderController {
     const userId = res.locals.userId as string;
 
     try {
-      const orders = await this.prisma.order.findMany({
+      const query = {
         where: { userId },
         orderBy: { createdAt: 'desc' },
         take: 50,
-      });
+      } as const;
+      let orders = await this.prisma.order.findMany(query);
+      const now = new Date();
+      const overdueIds = orders
+        .filter((order) => order.status === 'PENDING' && order.expiresAt && order.expiresAt.getTime() <= now.getTime())
+        .map((order) => order.id);
+      if (overdueIds.length > 0) {
+        await expirePendingOrdersById(this.prisma, overdueIds, traceId, now);
+        orders = await this.prisma.order.findMany(query);
+      }
 
       const response: ApiResponse<OrderDto[]> = {
         success: true,
@@ -1185,9 +1158,15 @@ export class OrderController {
     const userId = res.locals.userId as string;
 
     try {
-      const order = await this.prisma.order.findUnique({ where: { id }, include: { lines: true } });
+      let order = await this.prisma.order.findUnique({ where: { id }, include: { lines: true } });
       if (!order) return apiError(res, 404, 'Order not found', traceId);
       if (order.userId !== userId) return apiError(res, 403, 'Forbidden', traceId);
+      const now = new Date();
+      if (order.status === 'PENDING' && order.expiresAt && order.expiresAt.getTime() <= now.getTime()) {
+        await this.prisma.$transaction((tx) => expirePendingOrder(tx, id, traceId, now, { onlyIfExpired: true }));
+        order = await this.prisma.order.findUnique({ where: { id }, include: { lines: true } });
+        if (!order) return apiError(res, 404, 'Order not found', traceId);
+      }
 
       const response: ApiResponse<OrderDto> = {
         success: true,

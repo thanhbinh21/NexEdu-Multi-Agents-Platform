@@ -126,12 +126,6 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = '
                 )}>
                   {listedPrice === null ? 'Đang cập nhật' : listedPrice === 0 ? 'Miễn phí' : `${listedPrice.toLocaleString('vi-VN')}đ`}
                 </p>
-                <p aria-hidden="true" className="min-h-6 max-w-[190px] text-[10px] leading-3 text-muted-foreground">
-                  {listedPrice !== null && listedPrice > 0 ? 'Đã sở hữu sẽ được trừ khỏi giá cuối.' : null}
-                </p>
-                {listedPrice !== null && listedPrice > 0 && (
-                  <p className="sr-only">Content đã sở hữu sẽ được trừ khỏi báo giá cuối cùng.</p>
-                )}
               </div>
             )}
 

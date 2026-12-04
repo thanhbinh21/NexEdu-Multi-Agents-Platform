@@ -8,6 +8,7 @@ export default defineConfig({
     'admin-creator-application-decision.spec.ts',
     'creator-course-authoring-draft.spec.ts',
     'creator-course-library.spec.ts',
+    'creator-practice-submissions.spec.ts',
     'creator-curriculum-assessment.spec.ts',
     'creator-course-isolation.spec.ts',
     'creator-version-access.spec.ts',

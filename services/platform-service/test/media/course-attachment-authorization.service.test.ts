@@ -549,4 +549,79 @@ describe('CourseAttachmentAuthorizationService private media account status', ()
 
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/enrollment/check'))).toBe(true);
   });
+
+  it('requires an exact active enrollment for a supplementary PDF even when its free Content version is marked free', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const value = String(url);
+      const data = value.includes('/internal/users/')
+        ? { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }
+        : value.includes('/internal/courses/')
+          ? { id: 'content-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
+          : value.includes('/course-versions')
+            ? { versions: [
+                { courseId: 'content-1', courseVersionId: 'content-v2', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED', enrollmentOnly: true },
+                { courseId: 'content-1', courseVersionId: 'content-v1', servingStatus: 'AVAILABLE', publicationStatus: 'RETIRED', enrollmentOnly: true },
+              ] }
+            : { enrolled: false, courseVersionId: new URL(value).searchParams.get('courseVersionId'), reason: 'NOT_ENROLLED' };
+      return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeRead({
+      actorId: 'learner-1', actorRole: 'LEARNER', uploaderId: 'creator-1', mediaAssetId: 'supplemental-pdf',
+      mediaType: 'DOCUMENT', courseId: 'content-1', accessClass: 'COURSE_CONTENT', traceId: 'trace-free-supplemental-outsider',
+    })).resolves.toMatchObject({ allowed: false, status: 403 });
+
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/enrollment/check')).map(([url]) => new URL(String(url)).searchParams.get('courseVersionId')))
+      .toEqual(expect.arrayContaining(['content-v1', 'content-v2']));
+  });
+
+  it('fails closed when a supplementary reference is inconsistently marked free', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const value = String(url);
+      const data = value.includes('/internal/users/')
+        ? { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }
+        : value.includes('/internal/courses/')
+          ? { id: 'content-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
+          : { versions: [{ courseId: 'content-1', courseVersionId: 'content-v2', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED', isFree: true, enrollmentOnly: true }] };
+      return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeRead({
+      actorId: 'learner-1', actorRole: 'LEARNER', uploaderId: 'creator-1', mediaAssetId: 'supplemental-pdf',
+      mediaType: 'DOCUMENT', courseId: 'content-1', accessClass: 'COURSE_CONTENT', traceId: 'trace-invalid-free-supplement',
+    })).resolves.toMatchObject({ allowed: false, status: 503 });
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/enrollment/check'))).toBe(false);
+  });
+
+  it('allows a prior pinned Content enrollment to read its matching supplementary PDF after republication', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const value = String(url);
+      const data = value.includes('/internal/users/')
+        ? { id: 'learner-1', role: 'LEARNER', status: 'ACTIVE' }
+        : value.includes('/internal/courses/')
+          ? { id: 'content-1', instructorId: 'creator-1', servingStatus: 'AVAILABLE' }
+          : value.includes('/course-versions')
+            ? { versions: [
+                { courseId: 'content-1', courseVersionId: 'content-v2', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED', enrollmentOnly: true },
+                { courseId: 'content-1', courseVersionId: 'content-v1', servingStatus: 'AVAILABLE', publicationStatus: 'RETIRED', enrollmentOnly: true },
+              ] }
+            : (() => {
+                const courseVersionId = new URL(value).searchParams.get('courseVersionId');
+                return { enrolled: courseVersionId === 'content-v1', courseVersionId, reason: courseVersionId === 'content-v1' ? 'ACTIVE' : 'NOT_ENROLLED' };
+              })();
+      return new Response(JSON.stringify({ success: true, code: 200, data }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(service.authorizeRead({
+      actorId: 'learner-1', actorRole: 'LEARNER', uploaderId: 'creator-1', mediaAssetId: 'supplemental-pdf',
+      mediaType: 'DOCUMENT', courseId: 'content-1', accessClass: 'COURSE_CONTENT', traceId: 'trace-prior-content-pin',
+    })).resolves.toEqual({ allowed: true });
+
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/enrollment/check')).map(([url]) => new URL(String(url)).searchParams.get('courseVersionId')))
+      .toEqual(expect.arrayContaining(['content-v1', 'content-v2']));
+  });
 });

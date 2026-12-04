@@ -173,7 +173,7 @@ export function CreatorOverviewPerformance() {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-slate-600">
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-2 rounded-full bg-sky-500" aria-hidden="true" />
-                Ghi danh mới <strong className="font-bold tabular-nums text-slate-800">{formatCount(totals.enrollments)}</strong>
+                Lượt ghi danh nội dung <strong className="font-bold tabular-nums text-slate-800">{formatCount(totals.enrollments)}</strong>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-2 rounded-full bg-violet-500" aria-hidden="true" />
@@ -190,7 +190,7 @@ export function CreatorOverviewPerformance() {
                 aria-labelledby={titleId}
                 aria-describedby={descriptionId}
               >
-                <title id={titleId}>Ghi danh mới và lượt bắt đầu học trong {days} ngày</title>
+                <title id={titleId}>Lượt ghi danh nội dung và lượt bắt đầu học trong {days} ngày</title>
                 <desc id={descriptionId}>Biểu đồ đường theo ngày. Hai đường được mô tả bằng bảng dữ liệu đầy đủ bên dưới.</desc>
                 {scale.ticks.map((tick) => {
                   const y = CHART.bottom - (tick / scale.maxValue) * (CHART.bottom - CHART.top);
@@ -223,10 +223,10 @@ export function CreatorOverviewPerformance() {
                         stroke="white"
                         strokeWidth="1.5"
                         tabIndex={isTick ? 0 : undefined}
-                        aria-label={`${date}: Ghi danh mới, ${formatCount(point.enrollments)} lượt`}
+                        aria-label={`${date}: Lượt ghi danh nội dung, ${formatCount(point.enrollments)} lượt`}
                         className={isTick ? 'focus-visible:stroke-slate-900 focus-visible:stroke-[3px]' : undefined}
                       >
-                        <title>{date} · Ghi danh mới: {formatCount(point.enrollments)}</title>
+                        <title>{date} · Lượt ghi danh nội dung: {formatCount(point.enrollments)}</title>
                       </circle>
                       <circle
                         cx={starts.x}
@@ -258,12 +258,12 @@ export function CreatorOverviewPerformance() {
             </div>
 
             {!hasActivity && (
-              <p role="status" className="-mt-1 text-center text-xs text-slate-500">Chưa ghi nhận lượt ghi danh hoặc bắt đầu học trong khoảng này.</p>
+              <p role="status" className="-mt-1 text-center text-xs text-slate-500">Chưa ghi nhận lượt ghi danh nội dung hoặc bắt đầu học trong khoảng này.</p>
             )}
 
             <table className="sr-only">
-              <caption>Ghi danh mới và lượt bắt đầu học theo ngày trong {days} ngày</caption>
-              <thead><tr><th scope="col">Ngày ({data.timeZone})</th><th scope="col">Ghi danh mới</th><th scope="col">Lượt bắt đầu học</th></tr></thead>
+              <caption>Lượt ghi danh nội dung và lượt bắt đầu học theo ngày trong {days} ngày</caption>
+              <thead><tr><th scope="col">Ngày ({data.timeZone})</th><th scope="col">Lượt ghi danh nội dung</th><th scope="col">Lượt bắt đầu học</th></tr></thead>
               <tbody>
                 {points.map((point) => (
                   <tr key={point.date}>

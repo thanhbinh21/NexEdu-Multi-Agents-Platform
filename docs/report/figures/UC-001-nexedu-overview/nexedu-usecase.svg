@@ -1,0 +1,215 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="2180" viewBox="0 0 1800 2180">
+<rect width="100%" height="100%" fill="white"/>
+<defs><marker id="open" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M1 1 L11 6 L1 11" fill="none" stroke="#333" stroke-width="1"/></marker></defs>
+<rect x="200" y="35" width="1400" height="2020" fill="none" stroke="#333" stroke-width="1.2"/>
+<path d="M113.0 1130.5 L280.0 191.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 346.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 501.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 656.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 811.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 966.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 1121.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 1276.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 1431.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 1586.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 1741.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M113.0 1130.5 L280.0 1896.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 480.5 L1520.0 191.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 480.5 L1520.0 296.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 480.5 L1520.0 401.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 480.5 L1520.0 506.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 480.5 L1520.0 611.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 480.5 L1520.0 716.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 480.5 L1520.0 821.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 480.5 L1520.0 926.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 1670.5 L1520.0 1191.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 1670.5 L1520.0 1301.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 1670.5 L1520.0 1411.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 1670.5 L1520.0 1521.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 1670.5 L1520.0 1631.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 1670.5 L1520.0 1741.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 1670.5 L1520.0 1851.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 1670.5 L1520.0 1961.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M910.0 985.0 L910.0 882.0" fill="none" stroke="#444" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="867.2" y="921.0" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="910.0" y="938.5">«include»</tspan></text>
+<path d="M910.0 1085.0 L910.0 1170.0" fill="none" stroke="#444" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="812.6" y="1105.5" width="194.8" height="38" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="910.0" y="1123.22">«extend»</tspan><tspan x="910.0" y="1141.78">[chưa có phiên hợp lệ]</tspan></text>
+<path d="M113.0 1103.5 L170.0 1065.0 L720.0 1065.0 L762.912898646362 1044.8058067569093" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 480.5 L1615.0 480.0 L1615.0 1035.0 L1100.0 1035.0 L1060.0 1035.0" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M1687.0 1670.5 L1620.0 1670.0 L1620.0 1110.0 L1100.0 1110.0 L1032.884788077856 1063.6731172181665" fill="none" stroke="#444" stroke-width="1.05"/>
+<path d="M560.0 346.0 L783.2771386668658 1193.2473959407828" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="552.9243421866986" y="469.05958335052526" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="595.7243421866985" y="486.55958335052526">«include»</tspan></text>
+<path d="M560.0 501.0 L776.1946335954597 1197.4017603405666" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="551.7911413752736" y="599.9242816544906" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="594.5911413752735" y="617.4242816544906">«include»</tspan></text>
+<path d="M560.0 656.0 L769.7824629117476 1202.2391119688214" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="550.7651940658797" y="730.8982579150114" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="593.5651940658796" y="748.3982579150114">«include»</tspan></text>
+<path d="M560.0 811.0 L764.5933843927812 1207.7212191265014" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="549.934941502845" y="861.9753950602402" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="592.734941502845" y="879.4753950602402">«include»</tspan></text>
+<path d="M560.0 966.0 L761.1890441473585 1213.7168707528886" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="549.3902470635774" y="993.1346993204621" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="592.1902470635773" y="1010.6346993204621">«include»</tspan></text>
+<path d="M560.0 1121.0 L760.0 1220.0" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="549.2" y="1124.34" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="592.0" y="1141.84">«include»</tspan></text>
+<path d="M560.0 1276.0 L761.1890441473585 1226.2831292471114" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="549.3902470635774" y="1255.5453006795378" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="592.1902470635773" y="1273.0453006795378">«include»</tspan></text>
+<path d="M560.0 1431.0 L764.5933843927812 1232.2787808734986" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="549.934941502845" y="1386.7046049397597" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="592.734941502845" y="1404.2046049397597">«include»</tspan></text>
+<path d="M560.0 1586.0 L769.7824629117476 1237.7608880311786" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="550.7651940658797" y="1517.7817420849885" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="593.5651940658796" y="1535.2817420849885">«include»</tspan></text>
+<path d="M560.0 1741.0 L776.1946335954597 1242.5982396594334" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="551.7911413752736" y="1648.7557183455094" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="594.5911413752735" y="1666.2557183455094">«include»</tspan></text>
+<path d="M560.0 1896.0 L783.2771386668658 1246.7526040592172" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="552.9243421866986" y="1779.6204166494747" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="595.7243421866985" y="1797.1204166494747">«include»</tspan></text>
+<path d="M1240.0 191.0 L1039.127552512054 1194.5570896531804" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1165.0604084019287" y="339.0691343445088" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1207.8604084019287" y="356.5691343445088">«include»</tspan></text>
+<path d="M1240.0 296.0 L1048.1874342117078 1200.551398147982" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1166.5099894738732" y="428.2282237036771" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1209.3099894738732" y="445.7282237036771">«include»</tspan></text>
+<path d="M1240.0 401.0 L1055.4066156072188 1207.7212191265014" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1167.665058497155" y="517.5753950602402" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1210.465058497155" y="535.0753950602402">«include»</tspan></text>
+<path d="M1240.0 506.0 L1059.4680285625982 1215.7927517886085" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1168.3148845700157" y="607.0668402861774" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1211.1148845700156" y="624.5668402861774">«include»</tspan></text>
+<path d="M1240.0 611.0 L1059.4680285625982 1224.2072482113915" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1168.3148845700157" y="696.6131597138226" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1211.1148845700156" y="714.1131597138226">«include»</tspan></text>
+<path d="M1240.0 716.0 L1055.4066156072188 1232.2787808734986" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1167.665058497155" y="786.1046049397597" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1210.465058497155" y="803.6046049397597">«include»</tspan></text>
+<path d="M1240.0 821.0 L1048.1874342117078 1239.448601852018" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1166.5099894738732" y="875.4517762963229" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1209.3099894738732" y="892.9517762963229">«include»</tspan></text>
+<path d="M1240.0 926.0 L1039.127552512054 1245.4429103468196" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1165.0604084019287" y="964.6108656554911" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1207.8604084019287" y="982.1108656554911">«include»</tspan></text>
+<path d="M1240.0 1191.0 L1039.127552512054 1194.5570896531804" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1165.0604084019287" y="1179.069134344509" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1207.8604084019287" y="1196.569134344509">«include»</tspan></text>
+<path d="M1240.0 1301.0 L1048.1874342117078 1200.551398147982" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1166.5099894738732" y="1272.428223703677" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1209.3099894738732" y="1289.928223703677">«include»</tspan></text>
+<path d="M1240.0 1411.0 L1055.4066156072188 1207.7212191265014" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1167.665058497155" y="1365.9753950602403" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1210.465058497155" y="1383.4753950602403">«include»</tspan></text>
+<path d="M1240.0 1521.0 L1059.4680285625982 1215.7927517886085" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1168.3148845700157" y="1459.6668402861774" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1211.1148845700156" y="1477.1668402861774">«include»</tspan></text>
+<path d="M1240.0 1631.0 L1059.4680285625982 1224.2072482113915" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1168.3148845700157" y="1553.4131597138226" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1211.1148845700156" y="1570.9131597138226">«include»</tspan></text>
+<path d="M1240.0 1741.0 L1055.4066156072188 1232.2787808734986" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1167.665058497155" y="1647.1046049397598" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1210.465058497155" y="1664.6046049397598">«include»</tspan></text>
+<path d="M1240.0 1851.0 L1048.1874342117078 1239.448601852018" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1166.5099894738732" y="1740.6517762963229" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1209.3099894738732" y="1758.1517762963229">«include»</tspan></text>
+<path d="M1240.0 1961.0 L1039.127552512054 1245.4429103468196" fill="none" stroke="#888" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="1165.0604084019287" y="1834.0108656554912" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="1207.8604084019287" y="1851.5108656554912">«include»</tspan></text>
+<path d="M496.485618415731 776.6595182623249 L831.9993361776926 626.020706205934" fill="none" stroke="#444" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="654.993849072908" y="673.7762310284903" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="697.793849072908" y="691.2762310284903">«include»</tspan></text>
+<path d="M777.061861724095 1482.0088373891565 L545.827582390146 1448.975368912878" fill="none" stroke="#444" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="602.9298639572128" y="1448.447123422459" width="186.4" height="38" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="696.1298639572128" y="1466.167123422459">«extend»</tspan><tspan x="696.1298639572128" y="1484.727123422459">[yêu cầu tạo roadmap]</tspan></text>
+<path d="M910.0 1542.0 L910.0 1645.0" fill="none" stroke="#444" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="867.2" y="1581.0" width="85.60000000000001" height="19" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="910.0" y="1598.5">«include»</tspan></text>
+<path d="M846.2023316660687 1833.8931929078155 L482.96065758142095 1622.6199743075613" fill="none" stroke="#444" stroke-width="1.05" stroke-dasharray="7 5" marker-end="url(#open)"/>
+<rect x="607.7056620322096" y="1727.383905467714" width="186.4" height="38" fill="white"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="16" font-weight="normal"><tspan x="700.9056620322096" y="1745.103905467714">«extend»</tspan><tspan x="700.9056620322096" y="1763.663905467714">[báo cáo đã sẵn sàng]</tspan></text>
+<text text-anchor="middle" font-family="Times New Roman" font-size="26" font-weight="bold"><tspan x="900.0" y="83.84">HỆ THỐNG HỌC TẬP CÔNG NGHỆ NEXEDU</tspan></text>
+<g fill="white" stroke="#222" stroke-width="1.6"><ellipse cx="89.0" cy="1102.0" rx="11" ry="12"/><path d="M89.0 1114.0 V1147.0 M65.0 1127.0 H113.0 M89.0 1147.0 L68.0 1180.0 M89.0 1147.0 L110.0 1180.0" fill="none"/></g>
+<text text-anchor="middle" font-family="Times New Roman" font-size="22" font-weight="normal"><tspan x="89.0" y="1212.72">Learner</tspan><tspan x="89.0" y="1238.24">(Người học)</tspan></text>
+<g fill="white" stroke="#222" stroke-width="1.6"><ellipse cx="1711.0" cy="452.0" rx="11" ry="12"/><path d="M1711.0 464.0 V497.0 M1687.0 477.0 H1735.0 M1711.0 497.0 L1690.0 530.0 M1711.0 497.0 L1732.0 530.0" fill="none"/></g>
+<text text-anchor="middle" font-family="Times New Roman" font-size="22" font-weight="normal"><tspan x="1711.0" y="562.72">Admin</tspan><tspan x="1711.0" y="588.24">(Quản trị viên)</tspan></text>
+<g fill="white" stroke="#222" stroke-width="1.6"><ellipse cx="1711.0" cy="1642.0" rx="11" ry="12"/><path d="M1711.0 1654.0 V1687.0 M1687.0 1667.0 H1735.0 M1711.0 1687.0 L1690.0 1720.0 M1711.0 1687.0 L1732.0 1720.0" fill="none"/></g>
+<text text-anchor="middle" font-family="Times New Roman" font-size="22" font-weight="normal"><tspan x="1711.0" y="1739.96">Creator</tspan><tspan x="1711.0" y="1765.48">(Người tạo</tspan><tspan x="1711.0" y="1791.0">nội dung)</tspan></text>
+<ellipse cx="420.0" cy="191.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="186.20000000000002">Khám phá roadmap,</tspan><tspan x="420.0" y="209.4">nội dung và lộ trình</tspan></text>
+<ellipse cx="420.0" cy="346.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="341.2">Cập nhật tiến độ</tspan><tspan x="420.0" y="364.4">học roadmap</tspan></text>
+<ellipse cx="420.0" cy="501.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="496.2">Tạo và tùy chỉnh</tspan><tspan x="420.0" y="519.4">My Roadmap</tspan></text>
+<ellipse cx="420.0" cy="656.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="651.1999999999999">Đăng ký học</tspan><tspan x="420.0" y="674.4">nội dung miễn phí</tspan></text>
+<ellipse cx="420.0" cy="811.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="806.1999999999999">Mua nội dung /</tspan><tspan x="420.0" y="829.4">lộ trình Creator</tspan></text>
+<ellipse cx="420.0" cy="966.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="961.1999999999999">Học video, bài viết</tspan><tspan x="420.0" y="984.4">và tài liệu</tspan></text>
+<ellipse cx="420.0" cy="1121.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="1116.2">Làm bài thực hành</tspan><tspan x="420.0" y="1139.4">tự kiểm tra</tspan></text>
+<ellipse cx="420.0" cy="1276.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="1271.2">Gửi và theo dõi</tspan><tspan x="420.0" y="1294.4">câu hỏi bài học</tspan></text>
+<ellipse cx="420.0" cy="1431.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="1426.2">Trao đổi với</tspan><tspan x="420.0" y="1449.4">trợ lý học tập AI</tspan></text>
+<ellipse cx="420.0" cy="1586.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="1581.2">Nghiên cứu công nghệ</tspan><tspan x="420.0" y="1604.4">với Research Advisor</tspan></text>
+<ellipse cx="420.0" cy="1741.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="1736.2">Xem lịch sử</tspan><tspan x="420.0" y="1759.4">đơn hàng</tspan></text>
+<ellipse cx="420.0" cy="1896.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="420.0" y="1891.2">Cập nhật hồ sơ</tspan><tspan x="420.0" y="1914.4">và tài khoản</tspan></text>
+<ellipse cx="1380.0" cy="191.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="197.8">Quản lý người dùng</tspan></text>
+<ellipse cx="1380.0" cy="296.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="291.2">Duyệt đăng ký</tspan><tspan x="1380.0" y="314.4">Creator</tspan></text>
+<ellipse cx="1380.0" cy="401.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="396.2">Biên tập và xuất bản</tspan><tspan x="1380.0" y="419.4">roadmap, kiến thức</tspan></text>
+<ellipse cx="1380.0" cy="506.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="501.19999999999993">Kiểm duyệt</tspan><tspan x="1380.0" y="524.4">nội dung Creator</tspan></text>
+<ellipse cx="1380.0" cy="611.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="606.1999999999999">Quản lý đơn hàng</tspan><tspan x="1380.0" y="629.4">và giao dịch</tspan></text>
+<ellipse cx="1380.0" cy="716.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="711.1999999999999">Theo dõi doanh thu</tspan><tspan x="1380.0" y="734.4">và chi trả</tspan></text>
+<ellipse cx="1380.0" cy="821.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="816.1999999999999">Xử lý yêu cầu hỗ trợ</tspan><tspan x="1380.0" y="839.4">và báo cáo vi phạm</tspan></text>
+<ellipse cx="1380.0" cy="926.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="921.1999999999999">Quản lý cấu hình AI</tspan><tspan x="1380.0" y="944.4">và nhật ký hệ thống</tspan></text>
+<ellipse cx="1380.0" cy="1191.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="1186.2">Tạo và chỉnh sửa</tspan><tspan x="1380.0" y="1209.4">nội dung học tập</tspan></text>
+<ellipse cx="1380.0" cy="1301.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="1296.2">Quản lý video,</tspan><tspan x="1380.0" y="1319.4">tài liệu và phụ đề</tspan></text>
+<ellipse cx="1380.0" cy="1411.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="1406.2">Gửi duyệt / xuất bản</tspan><tspan x="1380.0" y="1429.4">nội dung theo quyền</tspan></text>
+<ellipse cx="1380.0" cy="1521.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="1516.2">Tạo và quản lý</tspan><tspan x="1380.0" y="1539.4">lộ trình Creator</tspan></text>
+<ellipse cx="1380.0" cy="1631.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="1626.2">Trả lời câu hỏi</tspan><tspan x="1380.0" y="1649.4">và quản lý FAQ</tspan></text>
+<ellipse cx="1380.0" cy="1741.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="1736.2">Theo dõi người học</tspan><tspan x="1380.0" y="1759.4">và hoạt động học</tspan></text>
+<ellipse cx="1380.0" cy="1851.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="1846.2">Theo dõi đơn hàng</tspan><tspan x="1380.0" y="1869.4">và doanh thu</tspan></text>
+<ellipse cx="1380.0" cy="1961.0" rx="140.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="1380.0" y="1956.2">Quản lý thu nhập</tspan><tspan x="1380.0" y="1979.4">và yêu cầu rút tiền</tspan></text>
+<ellipse cx="910.0" cy="1035.0" rx="150.0" ry="50.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="910.0" y="1041.8">ĐĂNG NHẬP</tspan></text>
+<ellipse cx="910.0" cy="841.0" rx="150.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="910.0" y="847.8">Xác thực danh tính</tspan></text>
+<ellipse cx="910.0" cy="1220.0" rx="150.0" ry="50.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="910.0" y="1215.2">Kiểm tra phiên</tspan><tspan x="910.0" y="1238.4">và quyền truy cập</tspan></text>
+<ellipse cx="910.0" cy="591.0" rx="150.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="910.0" y="597.8">Thanh toán</tspan></text>
+<ellipse cx="910.0" cy="1501.0" rx="150.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="910.0" y="1496.2">Tạo roadmap từ</tspan><tspan x="910.0" y="1519.4">đề xuất AI</tspan></text>
+<ellipse cx="910.0" cy="1686.0" rx="150.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="910.0" y="1681.2">Xác nhận đề xuất</tspan><tspan x="910.0" y="1704.4">trước khi lưu</tspan></text>
+<ellipse cx="910.0" cy="1871.0" rx="150.0" ry="41.0" fill="white" stroke="#333" stroke-width="1.2"/>
+<text text-anchor="middle" font-family="Times New Roman" font-size="20" font-weight="normal"><tspan x="910.0" y="1877.8">Tải báo cáo nghiên cứu</tspan></text>
+<text text-anchor="middle" font-family="Times New Roman" font-size="18" font-weight="normal"><tspan x="900.0" y="2026.12">Phiên hợp lệ được tái sử dụng. Thiếu quyền bị từ chối; không yêu cầu đăng nhập lại ở mỗi chức năng.</tspan></text>
+<text text-anchor="middle" font-family="Times New Roman" font-size="18" font-weight="normal"><tspan x="900.0" y="2103.62">Đường liền: tương tác.   «include»: hành vi bắt buộc.   «extend»: hành vi bổ sung khi điều kiện [ ] thỏa mãn.</tspan></text>
+<text text-anchor="middle" font-family="Times New Roman" font-size="21" font-weight="bold"><tspan x="900.0" y="2149.64">BIỂU ĐỒ USE CASE TỔNG QUAN — LEARNER, ADMIN, CREATOR</tspan></text>
+</svg>

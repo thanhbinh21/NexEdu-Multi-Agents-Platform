@@ -7,6 +7,7 @@ import { AuthGuard, CreatorGuard } from '@lms/nestjs-common';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { summarizeCreatorEarnings } from './earnings-summary.js';
+import { expireOverduePendingOrders, expirePendingOrdersById } from '../lib/order-expiry.js';
 import type { Prisma } from '../generated/prisma/index.js';
 
 interface CreatorEarningStatement {
@@ -85,7 +86,9 @@ export class EarningsController {
       ...(days ? { createdAt: { gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000) } } : {}),
     };
     try {
-      const [orderGroups, orders] = await Promise.all([
+      const now = new Date();
+      await expireOverduePendingOrders(this.prisma, traceId, now, { instructorId: res.locals.userId as string });
+      const loadOrders = () => Promise.all([
         this.prisma.order.groupBy({
           by: ['status'],
           where,
@@ -94,9 +97,17 @@ export class EarningsController {
         }),
         this.prisma.order.findMany({
           where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit,
-          select: { id: true, productType: true, productTitle: true, courseTitle: true, amount: true, currency: true, status: true, createdAt: true, paidAt: true },
+          select: { id: true, productType: true, productTitle: true, courseTitle: true, amount: true, currency: true, status: true, createdAt: true, paidAt: true, expiresAt: true },
         }),
-      ]);
+      ] as const);
+      let [orderGroups, orders] = await loadOrders();
+      const overdueIds = orders
+        .filter((order) => order.status === 'PENDING' && order.expiresAt && order.expiresAt.getTime() <= now.getTime())
+        .map((order) => order.id);
+      if (overdueIds.length > 0) {
+        await expirePendingOrdersById(this.prisma, overdueIds, traceId, now);
+        [orderGroups, orders] = await loadOrders();
+      }
       const completedGroup = orderGroups.find(group => group.status === 'COMPLETED');
       const pendingGroup = orderGroups.find(group => group.status === 'PENDING');
       const summary = {

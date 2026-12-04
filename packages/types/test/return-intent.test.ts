@@ -54,6 +54,7 @@ describe('return intent policy', () => {
     '/courses/free-api/resources/course-version-v3?resourceKey=resource%2Ffile%20%E2%9C%93',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource-file-1&creatorVersionId=course-v3',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorResourceKey=resource%2Ffile%20%E2%9C%93&creatorVersionId=course-v3',
+    '/learn/123e4567-e89b-12d3-a456-426614174000/lesson/lesson-1?questionId=123e4567-e89b-42d3-a456-426614174000&creatorQaPreview=1',
     '/dashboard/creator-paths?tab=active',
     '/dashboard/support?courseId=course-1',
     '/dashboard/qa?ticketId=ticket-1',
@@ -157,6 +158,9 @@ describe('return intent policy', () => {
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorPathId=not-a-uuid',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorPathRevision=-1',
     '/learn/123e4567-e89b-12d3-a456-426614174000?creatorVersionId=course-v3&extra=unexpected',
+    '/learn/123e4567-e89b-12d3-a456-426614174000/lesson/lesson-1?questionId=bad%2Fquestion&creatorQaPreview=1',
+    '/learn/123e4567-e89b-12d3-a456-426614174000/lesson/lesson-1?creatorQaPreview=1',
+    '/learn/123e4567-e89b-12d3-a456-426614174000/lesson/lesson-1?questionId=question-1&creatorQaPreview=0',
   ])('rejects unsafe or unsupported destinations: %s', (value) => {
     expect(normalizeReturnIntent(value)).toBeNull();
   });

@@ -46,7 +46,7 @@ describe('Creator sales order page', () => {
         { status: 'COMPLETED', _count: { _all: 3 }, _sum: { amount: decimal(240_000) } },
         { status: 'PENDING', _count: { _all: 2 }, _sum: { amount: decimal(90_000) } },
       ]),
-      findMany: vi.fn().mockResolvedValue([{ id: 'order-1', productType: 'COURSE', productTitle: 'HTTP', courseTitle: 'Old title', amount: decimal(100_000), currency: 'VND', status: 'COMPLETED', createdAt: new Date('2026-11-01'), paidAt: new Date('2026-11-01'), userId: 'private-buyer', paymentCode: 'private-code' }]),
+      findMany: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ id: 'order-1', productType: 'COURSE', productTitle: 'HTTP', courseTitle: 'Old title', amount: decimal(100_000), currency: 'VND', status: 'COMPLETED', createdAt: new Date('2026-11-01'), paidAt: new Date('2026-11-01'), userId: 'private-buyer', paymentCode: 'private-code' }]),
     } };
     const res = response('creator-1');
     await new EarningsController(prisma as any).getCreatorOrders({ headers: {}, query: { page: '2', limit: '20', q: ' HTTP ', productType: 'COURSE' } } as any, res as any);
@@ -140,7 +140,11 @@ describe('Creator sales order page', () => {
       summary: { totalOrders: 0, completedOrders: 0, pendingOrders: 0, completedAmount: 0 },
     });
     expect(groupBy).toHaveBeenCalledTimes(1);
-    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledTimes(2);
+    expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: { instructorId: 'creator-1', status: 'PENDING', expiresAt: { lte: expect.any(Date) } },
+      take: 100,
+    }));
   });
 
   it('rejects a client-supplied Creator identity or invalid page before querying sales', async () => {

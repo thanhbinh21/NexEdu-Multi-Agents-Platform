@@ -67,7 +67,7 @@ const NAV_GROUPS: NavGroup[] = [
     links: [
       { label: 'Hỏi & Đáp (Q&A)', description: 'Giải đáp thắc mắc học viên', href: '/creator/studio/qa', icon: MessageSquare },
       { label: 'Học viên', description: 'Theo dõi học viên theo lộ trình', href: '/creator/studio/learners', icon: BarChart3 },
-      { label: 'Bài thực hành cần chấm', description: 'Xem và phản hồi bài nộp theo rubric', href: '/creator/studio/reviews', icon: ClipboardCheck },
+      { label: 'Bài thực hành cần chấm', description: 'Kiểm tra bài nộp và gửi nhận xét cho học viên', href: '/creator/studio/reviews', icon: ClipboardCheck },
       { label: 'Hỗ trợ', description: 'Trao đổi riêng với Admin', href: '/creator/studio/support', icon: Headphones },
     ],
   },

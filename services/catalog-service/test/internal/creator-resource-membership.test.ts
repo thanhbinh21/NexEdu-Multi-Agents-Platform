@@ -111,4 +111,154 @@ describe('Creator resource immutable version membership', () => {
       { courseId: 'target-course', courseVersionId: 'course-version-1', servingStatus: 'AVAILABLE', publicationStatus: 'PUBLISHED' },
     ] } }));
   });
+
+  it('adds enrollment-only references to prior versions of the same Content lesson for its latest attachment', async () => {
+    const assetId = '44444444-4444-4444-8444-444444444444';
+    const contentDocument = (stableLessonKey: string, attachments: Array<{ title: string; filename: string; mediaAssetId: string }> = []) => ({
+      title: 'Published Content', description: 'A published lesson with enough descriptive text.', priceVnd: 0,
+      lesson: { stableLessonKey, title: 'Published lesson', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Lesson body.' } },
+      attachments, practice: [],
+    });
+    const latestDocument = contentDocument('lesson:stable', [{ title: 'Workbook', filename: 'workbook.pdf', mediaAssetId: assetId }]);
+    const unrelatedLatestDocument = contentDocument('lesson:foreign');
+    const prisma = {
+      lessonVersion: { findMany: vi.fn().mockResolvedValue([]) },
+      course: { findMany: vi.fn().mockResolvedValue([
+        { id: 'content-1', creatorResourceKind: 'CONTENT', status: 'PUBLISHED', creatorDeletedAt: null, servingStatus: 'AVAILABLE', versions: [{ id: 'content-1-v2', versionNumber: 2, creatorContentDocument: latestDocument }] },
+        { id: 'content-2', creatorResourceKind: 'CONTENT', status: 'PUBLISHED', creatorDeletedAt: null, servingStatus: 'AVAILABLE', versions: [{ id: 'content-2-v2', versionNumber: 2, creatorContentDocument: unrelatedLatestDocument }] },
+      ]) },
+      courseVersion: { findMany: vi.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { id: 'content-1-v2', courseId: 'content-1', status: 'PUBLISHED', creatorResourceKind: 'CONTENT', price: { toNumber: () => 0 }, creatorContentDocument: latestDocument, course: { servingStatus: 'AVAILABLE' } },
+          { id: 'content-2-v1', courseId: 'content-2', status: 'RETIRED', creatorResourceKind: 'CONTENT', price: { toNumber: () => 0 }, creatorContentDocument: contentDocument('lesson:foreign', [{ title: 'Workbook', filename: 'workbook.pdf', mediaAssetId: assetId }]), course: { servingStatus: 'AVAILABLE' } },
+        ])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { id: 'content-1-v1', courseId: 'content-1', status: 'RETIRED', versionNumber: 1, creatorResourceKind: 'CONTENT', creatorContentDocument: contentDocument('lesson:stable'), course: { servingStatus: 'AVAILABLE' } },
+          { id: 'content-1-other-lesson', courseId: 'content-1', status: 'PUBLISHED', versionNumber: 1, creatorResourceKind: 'CONTENT', creatorContentDocument: contentDocument('lesson:other'), course: { servingStatus: 'AVAILABLE' } },
+          { id: 'content-1-draft', courseId: 'content-1', status: 'DRAFT', versionNumber: 1, creatorResourceKind: 'CONTENT', creatorContentDocument: contentDocument('lesson:stable'), course: { servingStatus: 'AVAILABLE' } },
+          { id: 'content-2-v0', courseId: 'content-2', status: 'RETIRED', versionNumber: 0, creatorResourceKind: 'CONTENT', creatorContentDocument: contentDocument('lesson:foreign'), course: { servingStatus: 'AVAILABLE' } },
+        ]) },
+    };
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+    await internalController(prisma).getCourseVersionsForMediaAsset({ headers: {}, params: { id: assetId } } as any, res);
+
+    const versions = res.json.mock.calls[0][0].data.versions;
+    expect(versions).toContainEqual({
+      courseId: 'content-1', courseVersionId: 'content-1-v2', servingStatus: 'AVAILABLE',
+      publicationStatus: 'PUBLISHED', enrollmentOnly: true,
+    });
+    expect(versions).toContainEqual({
+      courseId: 'content-1', courseVersionId: 'content-1-v1', servingStatus: 'AVAILABLE',
+      publicationStatus: 'RETIRED', enrollmentOnly: true,
+    });
+    expect(versions.map((version: { courseVersionId: string }) => version.courseVersionId)).not.toContain('content-1-other-lesson');
+    expect(versions.map((version: { courseVersionId: string }) => version.courseVersionId)).not.toContain('content-1-draft');
+    expect(versions.map((version: { courseVersionId: string }) => version.courseVersionId)).not.toContain('content-2-v0');
+    expect(prisma.courseVersion.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        creatorResourceKind: 'CONTENT',
+        status: { in: ['PUBLISHED', 'RETIRED'] },
+      }),
+    }));
+  });
+
+  it.each(['primary PDF', 'practice starter material'])('does not mark a %s as an enrollment-only attachment', async (kind) => {
+    const assetId = '55555555-5555-4555-8555-555555555555';
+    const baseDocument = {
+      title: 'Published Content', description: 'A published lesson with enough descriptive text.', priceVnd: 0,
+      lesson: { stableLessonKey: 'lesson:stable', title: 'Published lesson', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Lesson body.' } },
+      attachments: [], practice: [],
+    };
+    const latestDocument = kind === 'primary PDF'
+      ? { ...baseDocument, lesson: { ...baseDocument.lesson, source: { kind: 'PDF' as const, mediaAssetId: assetId, filename: 'lesson.pdf' } } }
+      : { ...baseDocument, practice: [{ key: 'practice:1', title: 'Exercise', prompt: 'Complete this short exercise.', successCriteria: ['Explain the result.'], starterMaterials: [{ title: 'Starter PDF', mediaAssetId: assetId }], order: 0 }] };
+    const prisma = {
+      lessonVersion: { findMany: vi.fn().mockResolvedValue([]) },
+      course: { findMany: vi.fn().mockResolvedValue([]) },
+      courseVersion: { findMany: vi.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{
+          id: 'content-v1', courseId: 'content-1', status: 'PUBLISHED',
+          creatorResourceKind: 'CONTENT', price: { toNumber: () => 0 },
+          creatorContentDocument: latestDocument,
+          course: { servingStatus: 'AVAILABLE' },
+        }])
+        .mockResolvedValueOnce([]) },
+    };
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+    await internalController(prisma).getCourseVersionsForMediaAsset({ headers: {}, params: { id: assetId } } as any, res);
+
+    expect(res.json.mock.calls[0][0].data.versions.every((version: { enrollmentOnly?: boolean }) => version.enrollmentOnly !== true)).toBe(true);
+  });
+
+  it('does not extend a stale attachment to other Content snapshots', async () => {
+    const assetId = '66666666-6666-4666-8666-666666666666';
+    const contentDocument = (attachments: Array<{ title: string; filename: string; mediaAssetId: string }>) => ({
+      title: 'Published Content', description: 'A published lesson with enough descriptive text.', priceVnd: 0,
+      lesson: { stableLessonKey: 'lesson:stable', title: 'Published lesson', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Lesson body.' } },
+      attachments, practice: [],
+    });
+    const oldDocument = contentDocument([{ title: 'Workbook', filename: 'workbook.pdf', mediaAssetId: assetId }]);
+    const latestDocument = contentDocument([]);
+    const prisma = {
+      lessonVersion: { findMany: vi.fn().mockResolvedValue([]) },
+      course: { findMany: vi.fn().mockResolvedValue([{
+        id: 'content-1', status: 'PUBLISHED', creatorDeletedAt: null, servingStatus: 'AVAILABLE',
+        versions: [{ id: 'content-v2', versionNumber: 2, creatorContentDocument: latestDocument }],
+      }]) },
+      courseVersion: { findMany: vi.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{
+          id: 'content-v1', courseId: 'content-1', status: 'RETIRED', creatorResourceKind: 'CONTENT',
+          price: { toNumber: () => 0 }, creatorContentDocument: oldDocument, course: { servingStatus: 'AVAILABLE' },
+        }])
+        .mockResolvedValueOnce([]) },
+    };
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+    await internalController(prisma).getCourseVersionsForMediaAsset({ headers: {}, params: { id: assetId } } as any, res);
+
+    expect(res.json.mock.calls[0][0].data.versions).toEqual([{
+      courseId: 'content-1', courseVersionId: 'content-v1', servingStatus: 'AVAILABLE',
+      publicationStatus: 'RETIRED', enrollmentOnly: true,
+    }]);
+    expect(prisma.courseVersion.findMany).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a direct attachment enrollment-only but does not overlay it when its Content is unavailable', async () => {
+    const assetId = '77777777-7777-4777-8777-777777777777';
+    const currentDocument = {
+      title: 'Published Content', description: 'A published lesson with enough descriptive text.', priceVnd: 0,
+      lesson: { stableLessonKey: 'lesson:stable', title: 'Published lesson', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Lesson body.' } },
+      attachments: [{ title: 'Workbook', filename: 'workbook.pdf', mediaAssetId: assetId }], practice: [],
+    };
+    const oldDocument = { ...currentDocument, attachments: [] };
+    const prisma = {
+      lessonVersion: { findMany: vi.fn().mockResolvedValue([]) },
+      course: { findMany: vi.fn().mockResolvedValue([{
+        id: 'content-1', status: 'ARCHIVED', creatorDeletedAt: null, servingStatus: 'UNAVAILABLE',
+        versions: [{ id: 'content-v2', versionNumber: 2, creatorContentDocument: currentDocument }],
+      }]) },
+      courseVersion: { findMany: vi.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{
+          id: 'content-v2', courseId: 'content-1', status: 'PUBLISHED', creatorResourceKind: 'CONTENT',
+          price: { toNumber: () => 0 }, creatorContentDocument: currentDocument, course: { servingStatus: 'UNAVAILABLE' },
+        }])
+        .mockResolvedValueOnce([]) },
+    };
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+    await internalController(prisma).getCourseVersionsForMediaAsset({ headers: {}, params: { id: assetId } } as any, res);
+
+    expect(res.json.mock.calls[0][0].data.versions).toEqual([{
+      courseId: 'content-1', courseVersionId: 'content-v2', servingStatus: 'UNAVAILABLE',
+      publicationStatus: 'PUBLISHED', enrollmentOnly: true,
+    }]);
+    expect(prisma.courseVersion.findMany).toHaveBeenCalledTimes(3);
+  });
 });

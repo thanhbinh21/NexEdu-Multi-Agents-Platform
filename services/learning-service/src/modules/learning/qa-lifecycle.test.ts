@@ -65,9 +65,22 @@ describe('Q&A lifecycle rules', () => {
     )).toBe(false);
   });
 
-  it('allows the author to resolve answered questions and reopen them as follow-up', () => {
-    expect(canTransitionQaState({ ...baseQuestion, state: 'ANSWERED' }, learnerAuthor, 'RESOLVED')).toBe(true);
-    expect(canTransitionQaState({ ...baseQuestion, state: 'RESOLVED' }, learnerAuthor, 'FOLLOW_UP')).toBe(true);
+  it('keeps learner follow-up reply semantics but rejects manual lifecycle transitions', () => {
+    expect(stateAfterPublicAnswer('RESOLVED', { isOfficialAnswer: false, isQuestionAuthor: true })).toBe('FOLLOW_UP');
+
+    expect(canTransitionQaState({ ...baseQuestion, state: 'ANSWERED' }, learnerAuthor, 'RESOLVED')).toBe(false);
+    expect(canTransitionQaState({ ...baseQuestion, state: 'RESOLVED' }, learnerAuthor, 'FOLLOW_UP')).toBe(false);
+    expect(canTransitionQaState({ ...baseQuestion, state: 'RESOLVED' }, learnerAuthor, 'PENDING')).toBe(false);
+  });
+
+  it('allows owners to manage lifecycle states and preserves Admin moderation transitions', () => {
+    const owner = { ...learnerAuthor, isQuestionAuthor: false, canManage: true };
+    const admin = { ...learnerAuthor, isQuestionAuthor: false, canManage: false, isAdmin: true };
+
+    expect(canTransitionQaState({ ...baseQuestion, state: 'ANSWERED' }, owner, 'RESOLVED')).toBe(true);
+    expect(canTransitionQaState({ ...baseQuestion, state: 'RESOLVED' }, owner, 'FOLLOW_UP')).toBe(true);
+    expect(canTransitionQaState({ ...baseQuestion, state: 'ANSWERED' }, admin, 'RESOLVED')).toBe(false);
+    expect(canTransitionQaState({ ...baseQuestion, state: 'CLOSED' }, admin, 'PENDING')).toBe(true);
   });
 
   it('allows only a manager or admin to close a question', () => {
@@ -83,5 +96,45 @@ describe('Q&A lifecycle rules', () => {
   it('exposes Creator activity history only to the thread manager', () => {
     expect(getQaPermissions(baseQuestion, learnerAuthor).canReadHistory).toBe(false);
     expect(getQaPermissions(baseQuestion, { ...learnerAuthor, canManage: true }).canReadHistory).toBe(true);
+  });
+
+  it('does not expose manual lifecycle permissions to the question author', () => {
+    const answered = { ...baseQuestion, state: 'ANSWERED' as const };
+    const resolved = { ...baseQuestion, state: 'RESOLVED' as const };
+
+    expect(getQaPermissions(answered, learnerAuthor)).toMatchObject({
+      canResolve: false,
+      canReopen: false,
+      canClose: false,
+      canFollowUp: true,
+    });
+    expect(getQaPermissions(resolved, learnerAuthor)).toMatchObject({
+      canResolve: false,
+      canReopen: false,
+      canClose: false,
+      canFollowUp: true,
+    });
+  });
+
+  it('exposes manual lifecycle permissions to resource owners and admins', () => {
+    const owner = { ...learnerAuthor, isQuestionAuthor: false, canManage: true };
+    const admin = { ...learnerAuthor, isQuestionAuthor: false, canManage: false, isAdmin: true };
+    const answered = { ...baseQuestion, state: 'ANSWERED' as const };
+    const resolved = { ...baseQuestion, state: 'RESOLVED' as const };
+
+    expect(getQaPermissions(answered, owner)).toMatchObject({ canResolve: true, canClose: true });
+    expect(getQaPermissions(resolved, owner)).toMatchObject({ canReopen: true, canClose: true });
+    expect(getQaPermissions(answered, admin)).toMatchObject({ canResolve: false, canClose: true });
+    expect(getQaPermissions(resolved, admin)).toMatchObject({ canReopen: false, canClose: true });
+    expect(getQaPermissions({ ...baseQuestion, state: 'CLOSED' }, admin)).toMatchObject({ canReopen: true });
+  });
+
+  it('keeps owner lifecycle transitions blocked for hidden, locked, or disabled questions', () => {
+    const owner = { ...learnerAuthor, isQuestionAuthor: false, canManage: true };
+
+    expect(canTransitionQaState({ ...baseQuestion, state: 'ANSWERED', lockedAt: new Date() }, owner, 'RESOLVED')).toBe(false);
+    expect(canTransitionQaState({ ...baseQuestion, state: 'RESOLVED', isHidden: true }, owner, 'FOLLOW_UP')).toBe(false);
+    expect(canTransitionQaState({ ...baseQuestion, state: 'ANSWERED' }, { ...owner, effectiveQaEnabled: false }, 'RESOLVED')).toBe(false);
+    expect(getQaPermissions({ ...baseQuestion, state: 'ANSWERED', lockedAt: new Date() }, owner).canResolve).toBe(false);
   });
 });
