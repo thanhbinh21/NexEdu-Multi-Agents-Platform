@@ -13,6 +13,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { PdfLessonViewer } from '@/components/learning/lesson/pdf-lesson-viewer';
+import { LessonReading } from '@/components/learning/lesson/lesson-reading';
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 import { formatDateTimeVi, formatVnd } from '@/lib/format';
 import { getCreatorResourcePaths } from './creator-resource-paths';
@@ -429,11 +430,11 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
           </CardHeader>
           <CardContent className="space-y-4 pt-5">
             {contentText ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-7 text-slate-800 whitespace-pre-wrap">{contentText}</div>
+              <div className="min-w-0 rounded-xl border border-border bg-background p-5 sm:p-6"><LessonReading content={contentText} /></div>
             ) : contentLesson?.format === 'ARTICLE' && contentLesson.source.kind === 'PDF' ? (
               <div className="space-y-2">
                 <p className="text-sm text-slate-700">PDF chính: <span className="font-semibold">{contentLesson.source.filename}</span></p>
-                <PdfLessonViewer mediaAssetId={contentLesson.source.mediaAssetId} courseVersionId={`draft:${course.id}:${course.draftRevision ?? 0}`} title={contentLesson.title} />
+                <div className="mx-auto w-full max-w-4xl"><PdfLessonViewer compact mediaAssetId={contentLesson.source.mediaAssetId} courseVersionId={`draft:${course.id}:${course.draftRevision ?? 0}`} title={contentLesson.title} /></div>
               </div>
             ) : selected?.lesson.videoUrl && selected.lesson.sourceType !== 'YOUTUBE' ? (
               <video controls preload="metadata" className={`w-full rounded-xl border border-white/70 bg-black ${isPreviewExpanded ? 'h-130' : 'h-75'}`} src={selected.lesson.videoUrl}>
@@ -453,7 +454,7 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
                   <p className="mt-1 text-xs text-muted-foreground">Xem trước tài liệu đã gắn vào bản nháp.</p>
                 </div>
                 {contentDocument.attachments.map((attachment) => (
-                  <PdfLessonViewer
+                  <PdfLessonViewer compact
                     key={attachment.mediaAssetId}
                     mediaAssetId={attachment.mediaAssetId}
                     courseVersionId={`draft:${course.id}:${course.draftRevision ?? 0}`}

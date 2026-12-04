@@ -85,10 +85,11 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
     if (!/^[0-9a-f-]{36}$/iu.test(input.requestId) || input.expectedModel !== current.model
       || !Number.isFinite(input.duration) || input.duration <= 0 || input.duration > 1800
       || input.audioBase64.length > Math.ceil(MAX_TRANSCRIPTION_AUDIO_BYTES * 4 / 3) + 4
-      || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(input.audioBase64)) {
+      || input.audioBase64.length % 4 !== 0) {
       throw new AiTranscriptionError('INVALID_INPUT', 400);
     }
     const audio = Buffer.from(input.audioBase64, 'base64');
+    // Canonical round-trip rejects invalid characters/padding without a recursive regex on large audio.
     if (!audio.length || audio.length > MAX_TRANSCRIPTION_AUDIO_BYTES || audio.toString('base64') !== input.audioBase64) {
       throw new AiTranscriptionError('INVALID_INPUT', 400);
     }
@@ -103,7 +104,10 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
     try {
       admitted = await this.prisma.$transaction(async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(708281119)`;
-        await this.governance?.assertEnabled('transcription', tx as never);
+        // Creator transcription has its own profile; learner feature switches apply only when mapped.
+        if (this.governance && !await this.governance.isFeatureEnabled('transcription', tx as never)) {
+          throw new AiGovernanceError('AI_FEATURE_DISABLED', 503);
+        }
         return tx.aiTranscriptionRequest.create({ data: {
           callerService: REQUEST_CALLER, requestId: input.requestId, inputHash, model, status: 'DISPATCHING',
         }, select: { id: true } });

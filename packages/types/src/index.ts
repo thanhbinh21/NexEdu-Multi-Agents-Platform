@@ -200,6 +200,7 @@ export * from './learning-operator.js';
 export * from './creator-resource.js';
 export * from './creator-learning-path.js';
 export * from './creator-content.js';
+export * from './creator-practice-submission.js';
 export * from './creator-learning.js';
 export * from './creator-transcription.js';
 export * from './learning-companion.js';

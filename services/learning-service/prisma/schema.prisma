@@ -85,6 +85,7 @@ model Enrollment {
   questions                 Question[]
   answers                   Answer[]
   creatorPracticeSelfChecks CreatorPracticeSelfCheck[]
+  creatorPracticeSubmissions CreatorPracticeSubmission[]
   entitlementSources        EnrollmentEntitlementSource[]
 
   @@unique([userId, courseId])
@@ -153,6 +154,39 @@ model CreatorPracticeSelfCheck {
   @@unique([enrollmentId, lessonVersionId, practiceKey])
   @@index([enrollmentId, lessonVersionId])
   @@map("creator_practice_self_checks")
+}
+
+/// Immutable learner attempts and Creator review decisions for a pinned Creator Content practice.
+model CreatorPracticeSubmission {
+  id                       String    @id @default(uuid())
+  enrollmentId             String    @map("enrollment_id")
+  courseId                 String    @map("course_id")
+  courseVersionId          String    @map("course_version_id")
+  lessonVersionId          String    @map("lesson_version_id")
+  practiceKey              String    @map("practice_key")
+  creatorId                String    @map("creator_id")
+  courseTitle              String    @map("course_title")
+  practiceTitle            String    @map("practice_title")
+  practicePrompt           String    @map("practice_prompt") @db.Text
+  practiceSuccessCriteria  Json      @map("practice_success_criteria") @default("[]")
+  attemptNumber            Int       @default(1) @map("attempt_number")
+  textContent              String?   @map("text_content") @db.Text
+  linkUrl                  String?   @map("link_url")
+  requestHash              String    @map("request_hash")
+  submissionIdempotencyKey String    @unique @map("submission_idempotency_key")
+  status                   String    @default("SUBMITTED")
+  reviewerId               String?   @map("reviewer_id")
+  reviewNotes              String?   @map("review_notes") @db.Text
+  submittedAt              DateTime  @default(now()) @map("submitted_at")
+  reviewedAt               DateTime? @map("reviewed_at")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([enrollmentId, courseVersionId, lessonVersionId, practiceKey, attemptNumber], map: "creator_practice_submissions_attempt_key")
+  @@index([courseId, status, submittedAt, id])
+  @@map("creator_practice_submissions")
 }
 
 // Tien do hoc tap cua hoc vien tren tung bai hoc
@@ -695,8 +729,10 @@ model Answer {
 
 model CourseFaq {
   id               String    @id @default(uuid())
-  courseId         String    @map("course_id")
-  courseVersionId  String    @map("course_version_id")
+  courseId         String?   @map("course_id")
+  courseVersionId  String?   @map("course_version_id")
+  creatorPathId    String?   @map("creator_path_id")
+  creatorPathRevision Int?   @map("creator_path_revision")
   lessonId         String?   @map("lesson_id")
   question         String    @db.Text
   answer           String    @db.Text
@@ -719,6 +755,7 @@ model CourseFaq {
   reports CourseFaqReport[]
 
   @@index([courseId, courseVersionId, isPublished, hiddenAt, displayOrder])
+  @@index([creatorPathId, creatorPathRevision, isPublished, hiddenAt, displayOrder], map: "course_faqs_path_revision_published_hidden_order_idx")
   @@index([sourceQuestionId, sourceAnswerId])
   @@map("course_faqs")
 }

@@ -247,9 +247,11 @@ export class CreatorLearningPathService {
     }
     const versions = new CourseVersionService(this.prisma);
     for (const content of contents) {
-      // Already serving snapshots retain their original promise and immutable learner pins.
-      if (content.status === 'PUBLISHED') continue;
       const draft = content.authoringDraft as Record<string, unknown> | null;
+      // A previously published Content can have no authoring draft to refresh.
+      // Keep its current immutable snapshot in that case; when a draft exists,
+      // CourseVersionService reuses an unchanged fingerprint or publishes the update.
+      if (content.status === 'PUBLISHED' && !draft?.creatorContentDocument) continue;
       let source;
       try { source = parseCreatorContentDocument(draft?.creatorContentDocument); }
       catch { throw new BadRequestException('Content chưa đủ nội dung để đưa vào lộ trình. Hãy hoàn thiện trong thư viện.'); }

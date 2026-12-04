@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   CircleHelp,
   FileText,
+  Eye,
   PlusCircle,
   RefreshCw,
   Search,
@@ -31,6 +32,7 @@ import { scheduleTask } from '@/lib/schedule-task';
 import { Input } from '@/components/ui/input';
 import {
   buildContentPathMap,
+  CONTENT_STATUS_LABELS,
   filterAndSortCreatorContents,
   getContentType,
   summarizeCreatorContents,
@@ -181,8 +183,8 @@ export default function CreatorContentsPage() {
 
   const stats = [
     { label: 'Tổng nội dung', value: summary.total, icon: BookOpen, tone: 'text-sky-700 bg-sky-100/80' },
-    { label: 'Đã xuất bản', value: summary.published, icon: CheckCircle2, tone: 'text-emerald-700 bg-emerald-100/80' },
-    { label: 'Bản nháp', value: summary.draft, icon: FileText, tone: 'text-amber-700 bg-amber-100/80' },
+    { label: CONTENT_STATUS_LABELS.PUBLISHED, value: summary.published, icon: CheckCircle2, tone: 'text-emerald-700 bg-emerald-100/80' },
+    { label: CONTENT_STATUS_LABELS.DRAFT, value: summary.draft, icon: FileText, tone: 'text-sky-700 bg-sky-100/80' },
     { label: 'Đã lưu trữ', value: summary.archived, icon: Archive, tone: 'text-slate-700 bg-slate-100/90' },
   ];
 
@@ -246,8 +248,8 @@ export default function CreatorContentsPage() {
               </div>
               <Select aria-label="Lọc trạng thái nội dung" value={status} onChange={(event) => { setStatus(event.target.value as ContentStatusFilter); setPage(1); }} options={[
                 { value: 'ALL', label: 'Mọi trạng thái' },
-                { value: 'PUBLISHED', label: 'Đã xuất bản' },
-                { value: 'DRAFT', label: 'Bản nháp' },
+                { value: 'PUBLISHED', label: CONTENT_STATUS_LABELS.PUBLISHED },
+                { value: 'DRAFT', label: CONTENT_STATUS_LABELS.DRAFT },
                 { value: 'ARCHIVED', label: 'Đã lưu trữ' },
               ]} />
               <Select aria-label="Lọc loại nội dung" value={type} onChange={(event) => { setType(event.target.value as ContentTypeFilter); setPage(1); }} options={[
@@ -322,12 +324,17 @@ export default function CreatorContentsPage() {
                             </div>
                           )}
                         </TableCell>
-                        <TableCell><StatusBadge status={content.status || 'DRAFT'} size="sm" className="whitespace-nowrap normal-case tracking-normal" /></TableCell>
+                        <TableCell><StatusBadge status={content.status === 'DRAFT' || !content.status ? 'ACTIVE' : content.status} customLabel={CONTENT_STATUS_LABELS[content.status as keyof typeof CONTENT_STATUS_LABELS] ?? CONTENT_STATUS_LABELS.DRAFT} size="sm" className="whitespace-nowrap normal-case tracking-normal" /></TableCell>
                         <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{formatUpdatedAt(content.updatedAt || content.createdAt)}</TableCell>
                         <TableCell>
                           <div className="flex items-center justify-end gap-1.5">
                             <Button type="button" asChild size="sm" variant="outline" className="whitespace-nowrap">
                               <Link href={`/creator/studio/contents/${content.id}`}>Mở Studio</Link>
+                            </Button>
+                            <Button asChild size="icon-sm" variant="ghost">
+                              <Link href={`/creator/studio/contents/${content.id}/detail`} aria-label={`Xem trước nội dung: ${content.title}`} title="Xem trước">
+                                <Eye className="size-4" aria-hidden="true" />
+                              </Link>
                             </Button>
                             {canDelete && (
                               <Button

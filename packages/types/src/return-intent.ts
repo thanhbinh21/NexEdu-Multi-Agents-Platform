@@ -23,7 +23,7 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/creator-content$/, query: new Set(['q', 'creatorId', 'price', 'sortBy', 'page']) },
   { path: /^\/courses\/[a-z0-9_-]+$/i, query: new Set(['resourceVersionId', 'resourceKey', 'returnTo']) },
   { path: /^\/courses\/[a-z0-9_-]+\/resources\/[a-z0-9][a-z0-9._:-]{0,159}$/i, query: new Set(['lessonId', 'sectionId', 'resourceKey', 'returnTo']) },
-  { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo', 'creatorResourceKey', 'creatorVersionId', 'creatorPathId', 'creatorPathRevision', 'resourceVersionId']) },
+  { path: /^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i, query: new Set(['returnTo', 'creatorResourceKey', 'creatorVersionId', 'creatorPathId', 'creatorPathRevision', 'resourceVersionId', 'questionId', 'creatorQaPreview']) },
   { path: /^\/instructors$/, query: new Set(['page', 'q', 'returnTo']) },
   { path: /^\/instructors\/[a-z0-9_-]+$/i, query: new Set(['returnTo']) },
   { path: /^\/creators$/, query: new Set(['page', 'q', 'returnTo']) },
@@ -118,6 +118,10 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
       && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(queryValue)) return null;
     if (/^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i.test(parsed.pathname) && key === 'creatorPathRevision'
       && (!/^(0|[1-9]\d{0,15})$/.test(queryValue) || !Number.isSafeInteger(Number(queryValue)))) return null;
+    if (/^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i.test(parsed.pathname) && key === 'questionId'
+      && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$/.test(queryValue)) return null;
+    if (/^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i.test(parsed.pathname) && key === 'creatorQaPreview'
+      && queryValue !== '1') return null;
     if (isRoadmapContext && (key === 'item' || isRoadmapChoice) && !/^[a-z0-9][a-z0-9._-]{0,119}$/i.test(queryValue)) return null;
     if (parsed.pathname === '/my-roadmaps' && key === 'status' && !['ACTIVE', 'ARCHIVED'].includes(queryValue)) return null;
     if (parsed.pathname === '/my-roadmaps' && key === 'page' && !/^[1-9]\d{0,8}$/.test(queryValue)) return null;
@@ -150,6 +154,8 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
   }
 
   if (isVersionedCourseResourceRoute && resourceSelectorCount !== 1) return null;
+  if (/^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i.test(parsed.pathname)
+    && counts.has('creatorQaPreview') && !counts.has('questionId')) return null;
   if (/^\/(?:instructor\/courses|creator\/studio\/courses)\/[0-9a-f-]{36}$/i.test(parsed.pathname) && !counts.has('step')) return null;
 
   return value;

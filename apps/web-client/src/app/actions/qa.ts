@@ -11,6 +11,7 @@ import type {
   QaPermissions,
   QaQuestionListDto,
 } from '@lms/types';
+import type { LearnDataDto, LearnLessonDto } from './learning';
 
 export type QaAnswer = {
   id: string;
@@ -39,6 +40,20 @@ export type QaListStatus = 'all' | 'open' | 'answered' | 'pending' | 'follow_up'
 export type QaQuestionList = Omit<QaQuestionListDto, 'items' | 'status'> & {
   items: QaQuestion[];
   status: QaListStatus;
+};
+
+export type CreatorQaLessonPreviewDto = {
+  questionId: string;
+  questionLessonId: string;
+  videoTimestampSeconds: number | null;
+  creatorPathId: string | null;
+  creatorPathRevision: number | null;
+  course: Pick<LearnDataDto['course'],
+    'id' | 'title' | 'slug' | 'thumbnail' | 'totalLessons' | 'totalDuration' | 'level'
+    | 'instructorId' | 'creatorResourceKind' | 'courseVersionId' | 'courseVersionNumber'
+    | 'effectiveQaEnabled' | 'creatorContent'>;
+  chapter: Pick<import('./learning').LearnChapterDto, 'id' | 'title' | 'order'>;
+  lesson: Omit<LearnLessonDto, 'progress'> & { progress: null };
 };
 
 export type QaQuestionStateChangeDto = {
@@ -184,6 +199,14 @@ export async function getCreatorQaInboxAction(filters: {
     `/learning/api/creator/qa-inbox${query}`,
     { method: 'GET' },
     'Không thể tải hộp thư hỏi đáp. Vui lòng thử lại.',
+  );
+}
+
+export async function getCreatorQaLessonPreviewAction(questionId: string): Promise<ApiResponse<CreatorQaLessonPreviewDto>> {
+  return callQa(
+    `/learning/api/creator/qa/${encodeURIComponent(questionId)}/lesson-preview`,
+    { method: 'GET' },
+    'Không thể tải bài học đang được hỏi. Vui lòng thử lại.',
   );
 }
 

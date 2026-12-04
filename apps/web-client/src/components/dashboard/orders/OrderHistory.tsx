@@ -131,7 +131,7 @@ export async function OrderHistory() {
               </div>
               {order.checkoutEnabled === false && order.status === 'PENDING'
                 ? <span className="text-xs font-semibold text-muted-foreground">Đơn đang chờ · thanh toán đang tắt</span>
-                : <StatusBadge status={order.status} size="sm" />}
+                : <StatusBadge status={order.status} customLabel={order.status === 'EXPIRED' ? 'Thất bại (hết hạn)' : undefined} size="sm" />}
             </CardHeader>
             <CardContent className="space-y-4 pt-4 text-sm">
               <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">

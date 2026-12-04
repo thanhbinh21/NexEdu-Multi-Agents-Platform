@@ -571,6 +571,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         </CardContent></Card>
 
         <Card><CardHeader><CardTitle>Cài đặt hỏi đáp (Q&amp;A)</CardTitle><CardDescription>Bật hoặc tắt tiếp nhận hỏi đáp cho toàn bộ lộ trình.</CardDescription></CardHeader><CardContent className="flex flex-col gap-3">
+          <Button asChild variant="outline" className="self-start"><Link href={`/creator/studio/learning-paths/${encodeURIComponent(path.id)}/faqs`}>Quản lý FAQ của lộ trình</Link></Button>
           <label className="flex flex-col gap-2 text-sm font-medium">Tiếp nhận hỏi đáp
             <SoftSelect aria-label="Cài đặt hỏi đáp lộ trình" className="h-10 rounded-xl border border-input bg-background px-3" disabled={savingQaConfiguration} value={path.qaEnabled == null ? '' : path.qaEnabled ? 'ENABLED' : 'DISABLED'} placeholder="Chọn bật hoặc tắt hỏi đáp" onValueChange={chooseQaConfiguration} options={[{ value: 'ENABLED', label: 'Bật hỏi đáp cho toàn bộ lộ trình' }, { value: 'DISABLED', label: 'Tắt tiếp nhận hỏi đáp' }]} />
           </label>

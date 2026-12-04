@@ -5,6 +5,13 @@ export type ContentStatusFilter = 'ALL' | 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
 export type ContentTypeFilter = 'ALL' | 'VIDEO' | 'ARTICLE' | 'PDF' | 'UNKNOWN';
 export type ContentSort = 'updated-desc' | 'updated-asc' | 'title-asc';
 
+// Library labels describe persisted Content, independently of public Path access.
+export const CONTENT_STATUS_LABELS: Record<Exclude<ContentStatusFilter, 'ALL'>, string> = {
+  DRAFT: 'Đã lưu',
+  PUBLISHED: 'Đã tạo phiên bản',
+  ARCHIVED: 'Đã lưu trữ',
+};
+
 export interface ContentPathRef {
   id: string;
   title: string;

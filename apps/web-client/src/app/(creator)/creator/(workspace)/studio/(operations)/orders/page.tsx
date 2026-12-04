@@ -24,7 +24,7 @@ const STATUS_PRESENTATION: Record<CreatorSaleDto['status'], { label: string; var
   PENDING: { label: 'Chờ thanh toán', variant: 'warning' },
   COMPLETED: { label: 'Đã thanh toán', variant: 'success' },
   FAILED: { label: 'Thanh toán thất bại', variant: 'destructive' },
-  EXPIRED: { label: 'Đã hết hạn', variant: 'outline' },
+  EXPIRED: { label: 'Thất bại (hết hạn)', variant: 'destructive' },
   REFUNDED: { label: 'Đã hoàn tiền', variant: 'outline' },
 };
 
@@ -44,8 +44,8 @@ function StatusBadge({ status }: { status: CreatorSaleDto['status'] }) {
         'size-1.5 rounded-full',
         status === 'COMPLETED' && 'bg-emerald-600',
         status === 'PENDING' && 'bg-amber-500',
-        status === 'FAILED' && 'bg-destructive',
-        (status === 'EXPIRED' || status === 'REFUNDED') && 'bg-muted-foreground',
+        (status === 'FAILED' || status === 'EXPIRED') && 'bg-destructive',
+        status === 'REFUNDED' && 'bg-muted-foreground',
       )} />
       {presentation.label}
     </Badge>
@@ -302,7 +302,7 @@ export default function CreatorOrdersPage() {
                   { value: 'PENDING', label: 'Chờ thanh toán' },
                   { value: 'COMPLETED', label: 'Đã thanh toán' },
                   { value: 'FAILED', label: 'Thất bại' },
-                  { value: 'EXPIRED', label: 'Đã hết hạn' },
+                  { value: 'EXPIRED', label: 'Thất bại (hết hạn)' },
                   { value: 'REFUNDED', label: 'Đã hoàn tiền' },
                 ]}
               />

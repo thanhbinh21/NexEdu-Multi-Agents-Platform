@@ -85,7 +85,10 @@ export class CreatorPathThumbnailService {
     try {
       row = await this.prisma.$transaction(async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(708281119)`;
-        await this.governance?.assertEnabled(PURPOSE, tx as never);
+        // Learner feature switches apply only when this capability is mapped to one.
+        if (this.governance && !await this.governance.isFeatureEnabled(PURPOSE, tx as never)) {
+          throw new AiGovernanceError('AI_FEATURE_DISABLED', 503);
+        }
         return tx.aiProviderRequest.create({
           data: {
             ...key, inputHash, capability: PURPOSE, purpose: PURPOSE, profileVersion: VERSION,
