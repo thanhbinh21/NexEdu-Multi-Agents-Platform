@@ -1,0 +1,247 @@
+import { describe, expect, it } from 'vitest';
+import { serviceBodyHash } from '@lms/nestjs-common';
+import {
+  buildAiContextPacket, buildNextWorkingState, compactWorkingState, isExplicitTopicChange, parseWorkingState,
+  projectLearnerPreferenceConstraints, projectPersistedWorkingTurns, projectSelectedPublicItemIds, resolveOrdinalReference,
+} from '../../src/learning-companion/unified-context.js';
+
+const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
+const at = '2026-12-03T00:00:00.000Z';
+const expiry = '2026-12-03T00:03:00.000Z';
+const passage = (refId = 'source.first', exportScope = 'APPROVED') => ({
+  sourceRef: { schemaVersion: 1, refId, sourceOwner: 'CATALOG', entityId: 'item.auth', sectionLocator: 'coreIdea:identity', contentFingerprint: 'a'.repeat(64) },
+  rights: { schemaVersion: 1, accessScope: 'PUBLIC', exportScope, releaseStage: 'CONTENT', fetchedAt: at, expiresAt: expiry },
+  text: 'Authentication identifies an actor. Authorization checks permission.',
+});
+const input = () => ({ ownerId: 'learner-1', conversationId: id(1), turnId: id(2), runId: id(3), purpose: 'MAIN' as const,
+  goal: 'Explain this example. Do not change my roadmap.', constraints: ['Do not change my roadmap.'], passages: [passage()],
+  selectedRefIds: ['source.first'], candidateOrder: ['source.first'], selectionRevision: 2,
+  policyVersion: 'unified-v1', termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentRevision: 1,
+  createdAt: at, expiresAt: expiry });
+
+describe('Unified authorized context assembly', () => {
+  it('defaults historical packets to GENERAL and hashes an explicit owner-scoped class and freshness digest', () => {
+    const general = buildAiContextPacket(input());
+    const scoped = buildAiContextPacket({ ...input(), dataClass: 'OWNER_SCOPED_READ',
+      ownerState: [{ owner: 'LEARNING', entityId: 'progress', revision: 4, contentHash: 'c'.repeat(64) }] });
+    expect(general.dataClass).toBe('GENERAL');
+    expect(scoped.dataClass).toBe('OWNER_SCOPED_READ');
+    expect(scoped.ownerState[0]).toMatchObject({ owner: 'LEARNING', contentHash: 'c'.repeat(64) });
+    expect(scoped.packetHash).not.toBe(general.packetHash);
+    const { packetHash, ...content } = scoped;
+    expect(packetHash).toBe(serviceBodyHash(content));
+  });
+
+  it('binds full current goal, stable selection and source provenance into the packet hash', () => {
+    const packet = buildAiContextPacket(input());
+    const { packetHash, ...content } = packet;
+    expect(packetHash).toBe(serviceBodyHash(content));
+    expect(packet.goal).toBe(input().goal);
+    expect(packet.constraints).toEqual(input().constraints);
+    expect(packet.selectedRefIds).toEqual(['source.first']);
+    expect(packet.selectionHash).toBe(serviceBodyHash({ revision: 2, refs: ['source.first'] }));
+  });
+
+  it('omits local-only and expired content before external context assembly', () => {
+    const expired = passage('source.expired');
+    expired.rights.expiresAt = '2026-12-02T23:59:59.000Z';
+    const packet = buildAiContextPacket({ ...input(), passages: [passage('source.private', 'LOCAL_ONLY'), expired], selectedRefIds: [], candidateOrder: [] });
+    expect(packet.passages).toEqual([]);
+    expect(packet.omissions).toEqual(expect.arrayContaining([{ refId: 'source.private', reason: 'RIGHTS_REQUIRED' }, { refId: 'source.expired', reason: 'STALE' }]));
+    expect(JSON.stringify(packet)).not.toContain('Authentication identifies');
+  });
+
+  it('drops a whole oversized passage with an omission instead of truncating the learner constraint', () => {
+    const packet = buildAiContextPacket({ ...input(), passages: [{ ...passage(), text: 'x'.repeat(9_000) }], inputBudgetTokens: 2_000 });
+    expect(packet.goal).toBe(input().goal);
+    expect(packet.constraints).toEqual(input().constraints);
+    expect(packet.passages).toEqual([]);
+    expect(packet.omissions).toContainEqual({ refId: 'source.first', reason: 'BUDGET' });
+  });
+
+  it('never compacts turns from another actor or conversation into working memory', () => {
+    const turns = [
+      { ownerId: 'learner-1', conversationId: id(1), turnId: id(4), role: 'user' as const, text: 'Explain authentication' },
+      { ownerId: 'learner-2', conversationId: id(1), turnId: id(5), role: 'user' as const, text: 'PRIVATE_OTHER_ACTOR' },
+      { ownerId: 'learner-1', conversationId: id(9), turnId: id(6), role: 'user' as const, text: 'PRIVATE_OTHER_CONVERSATION' },
+    ];
+    const state = compactWorkingState({ ownerId: 'learner-1', conversationId: id(1), turns, currentGoal: input().goal, topicChanged: true });
+    expect(state.currentGoal).toBe(input().goal);
+    expect(state.sourceTurnIds).toEqual([]);
+    expect(JSON.stringify(state)).not.toMatch(/PRIVATE_|Explain authentication/);
+    const continued = compactWorkingState({ ownerId: 'learner-1', conversationId: id(1), turns, currentGoal: input().goal });
+    expect(continued.sourceTurnIds).toEqual([id(4)]);
+    expect(JSON.stringify(continued)).not.toMatch(/PRIVATE_/);
+  });
+});
+
+describe('Unified conversation continuity', () => {
+  it('carries only validated prior answers from this learner and conversation into bounded working memory', () => {
+    const projected = projectPersistedWorkingTurns([
+      { id: id(10), ownerId: 'learner-1', conversationId: id(1), input: { text: 'Explain auth' },
+        result: { answer: { groundingStatus: 'GROUNDED', blocks: [{ text: 'Authentication identifies the actor.', evidence: 'GROUNDED', citationRefs: ['00000000-0000-4000-8000-000000000010'] }] }, contextSummary: [] } },
+      { id: id(11), ownerId: 'learner-1', conversationId: id(1), input: { text: 'Read my private roadmap' },
+        result: { answer: { groundingStatus: 'GENERAL', blocks: [{ text: 'PRIVATE_ROADMAP_FACT', evidence: 'GENERAL', citationRefs: [] }] },
+          contextSummary: [{ providerDisposition: 'LOCAL_ONLY' }] } },
+      { id: id(12), ownerId: 'learner-2', conversationId: id(1), input: { text: 'PRIVATE_OTHER_ACTOR' }, result: {} },
+    ], 'learner-1', id(1));
+    const state = compactWorkingState({ ownerId: 'learner-1', conversationId: id(1), turns: projected, currentGoal: 'Explain that answer' });
+    expect(state.entries).toEqual([
+      { turnId: id(10), role: 'user', text: 'Explain auth' },
+      { turnId: id(10), role: 'assistant', text: 'Authentication identifies the actor.', sourceRefIds: ['00000000-0000-4000-8000-000000000010'] },
+      { turnId: id(11), role: 'user', text: 'Read my private roadmap' },
+    ]);
+    expect(JSON.stringify(state)).not.toMatch(/PRIVATE_ROADMAP_FACT|PRIVATE_OTHER_ACTOR/);
+  });
+
+  it('clears working memory only on an explicit topic switch', () => {
+    expect(isExplicitTopicChange('Đổi chủ đề, giờ nói về Rust.')).toBe(true);
+    expect(isExplicitTopicChange('Nói rõ hơn về xác thực.')).toBe(false);
+    expect(isExplicitTopicChange('Do not change to a new topic; explain authorization more.')).toBe(false);
+  });
+});
+
+describe('Unified selected knowledge context', () => {
+  it('retrieves a public Item selected through a local-only personal placement without exporting the owned roadmap reference', () => {
+    const privateRoadmapId = '00000000-0000-4000-8000-000000000098';
+    const dataset = { roadmaps: [{ id: 'public-roadmap', status: 'SUPPORTED', placements: [{ itemId: 'selected-item' }] }] } as any;
+    const contexts = [{ ref: { kind: 'ITEM', id: 'selected-item', roadmapId: privateRoadmapId }, providerDisposition: 'LOCAL_ONLY' }] as any;
+    expect(projectSelectedPublicItemIds(contexts, dataset)).toEqual(['selected-item']);
+  });
+
+  it('preserves an explicitly selected Item inside a personal roadmap even when it is later than the first placements', () => {
+    const id = '00000000-0000-4000-8000-000000000099';
+    const dataset = { roadmaps: [{ id, status: 'SUPPORTED', placements: [
+      { itemId: 'first-item' }, { itemId: 'second-item' }, { itemId: 'third-item' }, { itemId: 'selected-item' },
+    ] }] } as any;
+    const contexts = [
+      { ref: { kind: 'PUBLIC_ROADMAP', id }, providerDisposition: 'ELIGIBLE' },
+      { ref: { kind: 'ITEM', id: 'selected-item', roadmapId: id }, providerDisposition: 'ELIGIBLE' },
+    ] as any;
+    expect(projectSelectedPublicItemIds(contexts, dataset)).toEqual(['selected-item', 'first-item', 'second-item', 'third-item']);
+  });
+});
+
+describe('Working state, ordinals and learner preferences', () => {
+  it('resolves ordinals at matching selectionEpoch and flags ambiguity on mismatch or missing target', () => {
+    const state = buildNextWorkingState({
+      topicChanged: false,
+      selectionChanged: false,
+      currentGoal: 'Compare SQL and Postgres',
+      explicitConstraints: [],
+      observedRefs: [
+        { ref: { kind: 'ITEM', id: 'sql' }, title: 'SQL' },
+        { ref: { kind: 'ITEM', id: 'postgresql-advanced-types' }, title: 'PostgreSQL' },
+      ],
+      activeOwnerTarget: { planId: id(77), observedRevision: 3 },
+      sourceTurnIds: [id(10)],
+      preferenceRefs: [],
+    });
+    expect(parseWorkingState(state)?.workingRevision).toBe(1);
+    expect(resolveOrdinalReference('Giải thích cái thứ hai rõ hơn', state)).toEqual({
+      kind: 'CONTEXT_REF', ref: { kind: 'ITEM', id: 'postgresql-advanced-types' },
+    });
+    expect(resolveOrdinalReference('Sửa tiếp lộ trình vừa tạo', state)).toEqual({
+      kind: 'ACTIVE_TARGET', target: { planId: id(77), observedRevision: 3 },
+    });
+    expect(resolveOrdinalReference('Cái thứ ba là gì?', state)).toEqual({ kind: 'AMBIGUOUS' });
+    const afterTopicChange = buildNextWorkingState({
+      previous: state, topicChanged: true, selectionChanged: true, currentGoal: 'New topic',
+      explicitConstraints: [], observedRefs: [], sourceTurnIds: [], preferenceRefs: [],
+    });
+    expect(afterTopicChange.selectionEpoch).toBe(2);
+    expect(afterTopicChange.activeOwnerTarget).toBeUndefined();
+    expect(resolveOrdinalReference('Sửa tiếp lộ trình vừa tạo', afterTopicChange)).toEqual({ kind: 'AMBIGUOUS' });
+    expect(resolveOrdinalReference('Giải thích cái thứ hai', afterTopicChange)).toEqual({ kind: 'AMBIGUOUS' });
+  });
+
+  it('projects only confirmed unexpired non-tombstoned preferences', () => {
+    const now = new Date('2026-12-04T12:00:00Z');
+    const constraints = projectLearnerPreferenceConstraints([
+      { kind: 'GOAL', value: 'Backend engineer', expiresAt: new Date('2027-01-01T00:00:00Z'), tombstonedAt: null },
+      { kind: 'AVAILABILITY', value: 25, expiresAt: new Date('2027-01-01T00:00:00Z'), tombstonedAt: null },
+      { kind: 'STYLE', value: 'STEP_BY_STEP', expiresAt: new Date('2027-01-01T00:00:00Z'), tombstonedAt: new Date('2026-12-03T00:00:00Z') },
+      { kind: 'GOAL', value: 'Expired goal', expiresAt: new Date('2026-12-01T00:00:00Z'), tombstonedAt: null },
+    ], now);
+    expect(constraints).toHaveLength(2);
+    expect(constraints[0]).toContain('Backend engineer');
+    expect(constraints[1]).toContain('25 phút/ngày');
+  });
+
+  it('accepts approved EXTERNAL AiContextPassageV2 and omits expired external passages', () => {
+    const now = Date.now();
+    const packet = buildAiContextPacket({
+      ownerId: 'learner-1', conversationId: id(90), turnId: id(91), runId: id(92),
+      purpose: 'ANALYSIS', goal: 'Compare PostgreSQL docs', policyVersion: 'p1', termsVersion: 't1', profileVersion: 'pr1', consentRevision: 1,
+      createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 60_000).toISOString(),
+      passages: [
+        {
+          sourceRef: {
+            schemaVersion: 2, refId: 'ext.pg.1', sourceOwner: 'EXTERNAL', entityId: 'postgresql-docs',
+            sectionLocator: 'ext.section.1', contentFingerprint: 'a'.repeat(64),
+            publisherKey: 'postgresql-docs', rightsRef: 'postgresql-official-docs',
+            normalizedUrl: 'https://www.postgresql.org/docs/current/sql-select.html',
+            fetchedAt: new Date(now - 5_000).toISOString(), expiresAt: new Date(now + 120_000).toISOString(),
+          },
+          rights: {
+            schemaVersion: 1, accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'CONTENT',
+            fetchedAt: new Date(now - 5_000).toISOString(), expiresAt: new Date(now + 120_000).toISOString(),
+          },
+          text: 'SELECT retrieves rows from zero or more tables.',
+        },
+        {
+          sourceRef: {
+            schemaVersion: 2, refId: 'ext.pg.stale', sourceOwner: 'EXTERNAL', entityId: 'postgresql-docs',
+            sectionLocator: 'ext.section.2', contentFingerprint: 'b'.repeat(64),
+            publisherKey: 'postgresql-docs', rightsRef: 'postgresql-official-docs',
+            normalizedUrl: 'https://www.postgresql.org/docs/current/old.html',
+            fetchedAt: new Date(now - 20_000).toISOString(), expiresAt: new Date(now - 1_000).toISOString(),
+          },
+          rights: {
+            schemaVersion: 1, accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'CONTENT',
+            fetchedAt: new Date(now - 20_000).toISOString(), expiresAt: new Date(now - 1_000).toISOString(),
+          },
+          text: 'Expired passage.',
+        },
+      ],
+    });
+    expect(packet.passages.map(p => p.sourceRef.refId)).toEqual(['ext.pg.1']);
+    expect(packet.omissions).toContainEqual({ refId: 'ext.pg.stale', reason: 'STALE' });
+  });
+
+  it('drops trailing optional passages cleanly instead of throwing when selection metadata pushes the packet over byte budget', () => {
+    const now = Date.now();
+    const makePassage = (idx: number, size: number) => ({
+      sourceRef: {
+        schemaVersion: 1 as const,
+        refId: `p-${idx}`,
+        sourceOwner: 'CATALOG' as const,
+        entityId: 'sql',
+        sectionLocator: `example:${idx}`,
+        contentFingerprint: 'a'.repeat(64),
+      },
+      rights: {
+        schemaVersion: 1 as const,
+        accessScope: 'PUBLIC' as const,
+        exportScope: 'APPROVED' as const,
+        releaseStage: 'CONTENT' as const,
+        fetchedAt: new Date(now - 5_000).toISOString(),
+        expiresAt: new Date(now + 120_000).toISOString(),
+      },
+      text: 'x'.repeat(size),
+    });
+    const p1 = makePassage(1, 500);
+    const p2 = makePassage(2, 500);
+    const packet = buildAiContextPacket({
+      ownerId: 'learner-1', conversationId: id(93), turnId: id(94), runId: id(95),
+      purpose: 'MAIN', goal: 'Compare SQL', policyVersion: 'p1', termsVersion: 't1', profileVersion: 'pr1', consentRevision: 1,
+      createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 60_000).toISOString(),
+      passages: [p1, p2],
+      selectedRefIds: ['p-1', 'p-2'],
+      candidateOrder: ['p-1', 'p-2'],
+      inputBudgetTokens: 1_550,
+    });
+    expect(packet.passages.length).toBeLessThan(2);
+    expect(packet.omissions).toContainEqual({ refId: 'p-2', reason: 'BUDGET' });
+  });
+});

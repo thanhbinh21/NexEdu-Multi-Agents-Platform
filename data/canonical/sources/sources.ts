@@ -1887,7 +1887,7 @@ export const CANDIDATE_SOURCES:RoadmapSource[]=[
     "url": "https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html",
     "version": "Living documentation inspected 2026-10-11",
     "accessedAt": "2026-10-11",
-    "useBasis": "Direct security guidance supports independently authored Vietnamese explanations; application policy remains the resource owner responsibility.",
+    "useBasis": "Chỉ dùng làm liên kết tới bài viết phân tích chi phí và độ ổn định của kiểm thử E2E so với unit/integration test; NexEdu biên soạn độc lập phần giải thích tiếng Việt.",
     "language": "en"
   },
   {
@@ -1897,7 +1897,7 @@ export const CANDIDATE_SOURCES:RoadmapSource[]=[
     "url": "https://martinfowler.com/articles/practical-test-pyramid.html",
     "version": "Living documentation inspected 2026-10-11",
     "accessedAt": "2026-10-11",
-    "useBasis": "Direct security guidance supports independently authored Vietnamese explanations; application policy remains the resource owner responsibility.",
+    "useBasis": "Chỉ dùng làm liên kết tới tài liệu về tháp kiểm thử, ranh giới unit/integration/contract/E2E và test doubles; NexEdu biên soạn độc lập phần giải thích tiếng Việt.",
     "language": "en"
   },
   {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteAgentWorkspaceDraftInputSchema, saveAgentWorkspaceDraftInputSchema, type AgentWorkspaceDraftView } from '@lms/types';
+import { AGENT_WORKSPACE_COMPANION_DRAFT_SAVE_MAX_BYTES, deleteAgentWorkspaceDraftInputSchema, saveAgentWorkspaceDraftInputSchema, type AgentWorkspaceDraftView } from '@lms/types';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import { readPersonalJson, validatePersonalMutation } from '@/lib/server/personal-roadmap-bff';
 
@@ -26,7 +26,8 @@ async function mutate(request: NextRequest, context: { params: Promise<{ mode: s
   if (!mode || request.nextUrl.searchParams.size) return error(400, 'Yêu cầu bản nháp không hợp lệ.');
   const guard = validatePersonalMutation(request);
   if (guard) return guard;
-  const parsed = await readPersonalJson<unknown>(request, 16 * 1024);
+  const parsed = await readPersonalJson<unknown>(request,
+    method === 'POST' && mode === 'companion' ? AGENT_WORKSPACE_COMPANION_DRAFT_SAVE_MAX_BYTES : 16 * 1024);
   if ('response' in parsed) return parsed.response;
   if (method === 'POST') {
     const result = saveAgentWorkspaceDraftInputSchema.safeParse(parsed.data);

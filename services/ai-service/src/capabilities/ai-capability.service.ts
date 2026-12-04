@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
 import { validateResearchContext, researchContextAdditionalText } from '../integrations/learning/research-context-validation.js';
-import { researchContextPacketV1Schema } from '@lms/types';
+import { AI_UNIFIED_LIMITS, aiContextPacketV1Schema, researchContextPacketV1Schema, type AiContextPacketV1 } from '@lms/types';
+import { aiInferenceIntentV1Schema, buildAiProviderRouteSetConsent, isCurrentAiProviderRouteSetConsent, routeMeetsRequirements,
+  unifiedRouteSetProfileVersion, type AiInferenceIntentV1, type AiProviderRouteSetConsentV1, type TaskClass,
+  type TaskRequirementsV1, type UnifiedChildExecutionFence } from '../agent-core/policies/canonical-routes.js';
 import { Inject, Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { z } from 'zod';
 import {
@@ -81,6 +84,8 @@ const groqQualificationInput = z.object({
 }).strict().refine(input => !(input.tools && input.outputSchema));
 export const AI_CLOCK = Symbol('AI_CLOCK');
 const BUSINESS_CODES: Record<string, { statusCode: number; message: string }> = {
+  CAPACITY_WAIT: { statusCode: 429, message: 'Trợ lý đang bận. Vui lòng thử lại sau.' },
+  CAPABILITY_UNAVAILABLE: { statusCode: 503, message: 'Chức năng này hiện chưa khả dụng.' },
   INVALID_INPUT: { statusCode: 400, message: 'Yêu cầu AI chưa đúng định dạng.' },
   FORBIDDEN: { statusCode: 403, message: 'Dịch vụ chưa được cấp quyền cho yêu cầu này.' },
   CONSENT_STALE: { statusCode: 409, message: 'Thông tin đồng ý AI đã thay đổi. Vui lòng tải lại trước khi tiếp tục.' },
@@ -102,10 +107,40 @@ export type ResearchDispatchFence = {
   permitValidUntil?: number;
 };
 
+type UnifiedDisclosure = Pick<ProviderProfile,'profileVersion'|'termsVersion'|'disclosure'>;
+export type UnifiedConsentProfile = UnifiedDisclosure & {
+  routeSet:AiProviderRouteSetConsentV1;
+  routeDisclosures:Array<AiProviderRouteSetConsentV1['approvedRoutes'][number]&{disclosure:string;region:string;retention:string}>;
+};
+function unifiedDisclosure({profileVersion,termsVersion,disclosure}: ProviderProfile): UnifiedDisclosure {
+  return {profileVersion,termsVersion,disclosure};
+}
+const UNIFIED_ROUTE_TASK_CLASSES:TaskClass[]=['GROUNDED_CHAT','NATIVE_DECISION','STUDY_TURN','KNOWLEDGE_SYNTHESIS'];
+function routeSupportsUnified(profile:ProviderProfile) {
+  const route=profile.canonicalRoute;
+  return Boolean(route&&(route.options.unifiedWireMode==='NATIVE_TOOLS'?route.capabilities.tools:route.capabilities.structuredOutput!=='NONE'));
+}
+function taskPurpose(taskClass:TaskClass):'MAIN'|'STUDY'|'ANALYSIS' {
+  return taskClass==='STUDY_TURN'?'STUDY':taskClass==='KNOWLEDGE_SYNTHESIS'?'ANALYSIS':'MAIN';
+}
+function unifiedRouteSetDisclosure(profiles:ProviderProfile[]):UnifiedConsentProfile {
+  const routes=profiles.filter(routeSupportsUnified);
+  const routeSet=buildAiProviderRouteSetConsent(routes.flatMap(profile=>profile.canonicalRoute?[profile.canonicalRoute]:[]));
+  const routeDisclosures=routeSet.approvedRoutes.flatMap(binding=>{
+    const profile=routes.find(candidate=>candidate.canonicalRoute?.slot===binding.slot&&candidate.profileVersion===binding.profileVersion);
+    return profile?[{...binding,disclosure:profile.disclosure,region:profile.canonicalRoute!.region,retention:profile.canonicalRoute!.retention}]:[];
+  });
+  const disclosure=routeDisclosures.map(route=>`${route.slot} ${route.providerId} (${route.modelId}): ${route.disclosure} Region: ${route.region}. Retention: ${route.retention}.`).join('\n');
+  const termsMaterial=routeDisclosures.map(({bindingId,disclosure:routeDisclosure,region,retention})=>({bindingId,disclosure:routeDisclosure,region,retention}));
+  const termsVersion='unified-terms-v1.'+createHash('sha256').update(JSON.stringify(termsMaterial)).digest('hex').slice(0,32);
+  return {profileVersion:unifiedRouteSetProfileVersion(routeSet),termsVersion,disclosure,routeSet,routeDisclosures};
+}
+type UnifiedSourceRevalidation = (packet: AiContextPacketV1, signal: AbortSignal) => Promise<AiContextPacketV1>;
+
 export class AiCapabilityError extends Error {
   readonly statusCode: number;
   readonly messageVi: string;
-  constructor(readonly code: keyof typeof BUSINESS_CODES, statusCode?: number) {
+  constructor(readonly code: keyof typeof BUSINESS_CODES, statusCode?: number, readonly consentProfile?: UnifiedDisclosure|UnifiedConsentProfile) {
     super(code);
     this.name = 'AiCapabilityError';
     this.statusCode = statusCode ?? BUSINESS_CODES[code].statusCode;
@@ -656,6 +691,42 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  async getUnifiedRuntimeRoutes() {
+    const authority = await this.authority();
+    const authorityActive = authority?.state === 'ACTIVE';
+    const bySlot = new Map<string, ProviderProfile>();
+    for (const taskClass of UNIFIED_ROUTE_TASK_CLASSES) {
+      for (const profile of this.registry.getUnifiedCandidates(taskClass, authorityActive, true)) {
+        if (!routeSupportsUnified(profile) || !profile.canonicalRoute) continue;
+        const previous = bySlot.get(profile.canonicalRoute.slot);
+        if (previous && previous.routeVersion !== profile.routeVersion) throw new AiCapabilityError('UNAVAILABLE');
+        bySlot.set(profile.canonicalRoute.slot, profile);
+      }
+    }
+
+    return Promise.all([...bySlot.values()].map(async (profile) => {
+      const route = profile.canonicalRoute!;
+      let capacity: 'AVAILABLE' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN' = 'UNKNOWN';
+      if (authorityActive && profile.configured && profile.enabled && this.isCacheAvailable()) {
+        try {
+          const result = await this.inspectOpenAiCompatibleCapacity(this.prisma, profile, this.providerAccountPool(profile), 1);
+          capacity = result.ok ? 'AVAILABLE' : result.kind === 'WAIT_CAPACITY' ? 'DEGRADED' : 'UNAVAILABLE';
+        } catch {
+          capacity = 'UNKNOWN';
+        }
+      }
+      return {
+        slot: route.slot,
+        provider: route.processorId,
+        model: route.model,
+        configured: profile.configured,
+        enabled: profile.enabled,
+        health: 'UNKNOWN' as const,
+        capacity,
+      };
+    }));
+  }
+
   private providerAccountPool(profile: ProviderProfile): string {
     const pool = profile.accountAlias
       ? `account:${profile.accountAlias}`
@@ -816,6 +887,192 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     return this.submitWithProvider(callerService, rawRequest, scopes, signal, 'default', researchFence);
   }
 
+  private unifiedSourceRevalidation?: UnifiedSourceRevalidation;
+  registerUnifiedSourceRevalidation(validate: UnifiedSourceRevalidation) {
+    if (this.unifiedSourceRevalidation) throw new Error('UNIFIED_SOURCE_VALIDATOR_ALREADY_REGISTERED');
+    this.unifiedSourceRevalidation = validate;
+  }
+
+  private currentUnifiedRouteProfiles(authorityActive:boolean) {
+    const bySlot=new Map<string,ProviderProfile>();
+    for(const taskClass of UNIFIED_ROUTE_TASK_CLASSES) for(const profile of this.registry.getUnifiedCandidates(taskClass,authorityActive)) {
+      if(routeSupportsUnified(profile)&&profile.canonicalRoute) {
+        const prior=bySlot.get(profile.canonicalRoute.slot);
+        if(prior&&prior.routeVersion!==profile.routeVersion) throw new AiCapabilityError('UNAVAILABLE');
+        bySlot.set(profile.canonicalRoute.slot,profile);
+      }
+    }
+    return [...bySlot.values()];
+  }
+
+  async assertUnifiedConsentCurrent(consent: Pick<UnifiedDisclosure,'profileVersion'|'termsVersion'> & {routeSet?:AiProviderRouteSetConsentV1}, taskClass: TaskClass = 'GROUNDED_CHAT') {
+    const authority = await this.authority();
+    const profiles = this.registry.getUnifiedCandidates(taskClass,authority?.state === 'ACTIVE');
+    if (!profiles.length) throw new AiCapabilityError('UNAVAILABLE');
+    if(consent.routeSet) {
+      const allRoutes=this.currentUnifiedRouteProfiles(authority?.state==='ACTIVE');
+      const current=unifiedRouteSetDisclosure(allRoutes);
+      if(!isCurrentAiProviderRouteSetConsent(consent.routeSet)||consent.profileVersion!==current.profileVersion
+        ||consent.termsVersion!==current.termsVersion||serviceBodyHash(consent.routeSet)!==serviceBodyHash(current.routeSet)
+        ||!profiles.some(profile=>profile.canonicalRoute&&routeSupportsUnified(profile)
+          &&consent.routeSet!.approvedRoutes.some(binding=>binding.slot===profile.canonicalRoute!.slot
+            &&binding.providerId===profile.canonicalRoute!.processorId&&binding.modelId===profile.canonicalRoute!.model
+            &&binding.profileVersion===profile.profileVersion&&binding.termsVersion===profile.termsVersion
+            &&binding.purposes.includes(taskPurpose(taskClass))&&binding.dataClasses.includes('GENERAL')
+            &&profile.canonicalRoute!.dataClasses.includes('GENERAL')))) {
+        throw new AiCapabilityError('CONSENT_STALE',undefined,current);
+      }
+      return current;
+    }
+    const match = profiles.find(p => routeSupportsUnified(p) && p.profileVersion === consent.profileVersion && p.termsVersion === consent.termsVersion);
+    if (!match) throw new AiCapabilityError('CONSENT_STALE',undefined,unifiedRouteSetDisclosure(this.currentUnifiedRouteProfiles(authority?.state==='ACTIVE')));
+    return unifiedDisclosure(match);
+  }
+
+  async getUnifiedConsentProfile(requirements: TaskClass | TaskRequirementsV1 = 'GROUNDED_CHAT'):Promise<UnifiedConsentProfile> {
+    const authority = await this.authority();
+    const taskClass = typeof requirements === 'string' ? requirements : requirements.taskClass;
+    const profiles = this.registry.getUnifiedCandidates(taskClass,authority?.state === 'ACTIVE');
+    const routeProfiles=profiles.filter(routeSupportsUnified);
+    if (!routeProfiles.length) throw new AiCapabilityError('UNAVAILABLE');
+    const consentProfile=unifiedRouteSetDisclosure(this.currentUnifiedRouteProfiles(authority?.state==='ACTIVE'));
+    let waiting = false;
+    for (const profile of routeProfiles) {
+      if (typeof requirements === 'string') return consentProfile;
+      if (!profile.canonicalRoute || !routeMeetsRequirements(profile.canonicalRoute,requirements)
+        || !(Date.parse(requirements.deadlineAt) > this.now())) continue;
+      const capacity = await this.inspectOpenAiCompatibleCapacity(this.prisma,profile,this.providerAccountPool(profile),
+        requirements.inputTokens + requirements.maxOutputTokens);
+      if (capacity.ok) return consentProfile;
+      if (capacity.kind === 'WAIT_CAPACITY') waiting = true;
+    }
+    throw new AiCapabilityError(waiting ? 'CAPACITY_WAIT' : 'CAPABILITY_UNAVAILABLE');
+  }
+
+  async submitUnifiedInference(callerService: string, raw: AiInferenceIntentV1, scopes: readonly string[], signal?: AbortSignal,
+    childFence?: UnifiedChildExecutionFence): Promise<AiRequestView> {
+    if (callerService !== 'ai-service' || !scopes.includes('ai:companion:use')) throw new AiCapabilityError('FORBIDDEN');
+    const parsed = aiInferenceIntentV1Schema.safeParse(raw);
+    if (!parsed.success) throw new AiCapabilityError('INVALID_INPUT');
+    const intent = parsed.data;
+    if (this.qualificationRuntime || this.qualificationBudget || browserLiveSession()
+      || process.env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON || resolveAiProcessRole() === 'dispatcher') throw new AiCapabilityError('FORBIDDEN');
+    const payloadHash = serviceBodyHash(intent);
+    const prior = await this.findRequest(callerService,intent.requestId);
+    const authority = await this.authority();
+    if (!authority || authority.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
+    const request: AiCapabilityRequest = {requestId:intent.requestId,purpose:'companion-text',resource:{kind:'UNIFIED_RUN',id:intent.runId,revision:intent.runRevision},
+      provenance:{source:'SYSTEM',actorId:intent.ownerId,conversationId:intent.conversationId},inputHash:payloadHash,
+      inputSchema:intent.outputSchemaRef,dataPolicy:intent.dataClass ?? 'GENERAL',consent:intent.consent,input:intent,
+      options:{maxOutputTokens:intent.maxOutputTokens},deadlineAt:intent.deadlineAt};
+    await this.assertActorAccess(request);
+    if (prior && prior.inputHash !== payloadHash) throw new AiCapabilityError('REQUEST_MISMATCH');
+    await this.assertUnifiedBinding(this.prisma,intent,authority.generation,Boolean(prior),childFence);
+    if (prior) return this.replay(prior,payloadHash);
+    await this.assertGovernanceEnabled('companion-text');
+    if (signal?.aborted || !this.isCacheAvailable() || this.now() >= Date.parse(intent.deadlineAt)) throw new AiCapabilityError('UNAVAILABLE');
+    const routes = this.registry.getUnifiedCandidates(intent.taskClass,true);
+    if (!routes.length) throw new AiCapabilityError('UNAVAILABLE');
+    const ready: {profile:ProviderProfile;prepared:PreparedProviderRequest}[] = [];
+    let waiting = false;
+    for (const profile of routes) {
+      let prepared: PreparedProviderRequest;
+      try { prepared = this.providerAdapter.prepareUnifiedForAdmission(request,profile); }
+      catch (e) { if (e instanceof AiProviderInputError) continue; throw e; }
+      prepared.unifiedChildFence = childFence;
+      const tokens = prepared.inputEstimateTokens!;
+      const main = intent.purpose === 'MAIN';
+      if (tokens > (main ? AI_UNIFIED_LIMITS.mainInputTokens : AI_UNIFIED_LIMITS.childInputTokens)
+        || prepared.maxOutputTokens > (main ? AI_UNIFIED_LIMITS.mainOutputTokens : AI_UNIFIED_LIMITS.childOutputTokens)) continue;
+      const capacity = await this.inspectOpenAiCompatibleCapacity(this.prisma,profile,this.providerAccountPool(profile),tokens + prepared.maxOutputTokens);
+      if (capacity.ok) ready.push({profile,prepared});
+      else if (capacity.kind === 'WAIT_CAPACITY') waiting = true;
+    }
+    if (!ready.length) throw new AiCapabilityError(waiting ? 'CAPACITY_WAIT' : 'CAPABILITY_UNAVAILABLE');
+    const consented = ready.filter(({profile}) => intent.consent.routeSet
+      ? Boolean(profile.canonicalRoute&&intent.consent.routeSet.approvedRoutes.some(binding=>binding.slot===profile.canonicalRoute!.slot
+        &&binding.providerId===profile.canonicalRoute!.processorId&&binding.modelId===profile.canonicalRoute!.model
+        &&binding.profileVersion===profile.profileVersion&&binding.termsVersion===profile.termsVersion
+        &&binding.purposes.includes(intent.purpose)&&binding.dataClasses.includes(intent.dataClass ?? 'GENERAL')
+        &&profile.canonicalRoute!.dataClasses.includes(intent.dataClass ?? 'GENERAL')))
+      : profile.profileVersion === intent.consent.profileVersion && profile.termsVersion === intent.consent.termsVersion
+        &&profile.canonicalRoute?.dataClasses.includes(intent.dataClass ?? 'GENERAL'));
+    const selected = consented[0];
+    if (!selected) throw new AiCapabilityError('CONSENT_STALE',undefined,intent.consent.routeSet
+      ? unifiedRouteSetDisclosure(this.currentUnifiedRouteProfiles(true)) : unifiedDisclosure(ready[0]!.profile));
+    const actorHash = createHash('sha256').update(intent.ownerId).digest('hex');
+    const now = this.now();
+    const row = await this.createRequest(callerService,request,payloadHash,selected.profile,authority,new Date(now),actorHash,[]);
+    if (!row.created) return this.replay(row.request,payloadHash);
+    const deadlineAt = Date.parse(intent.deadlineAt);
+    const result = await this.dispatch(row.request,request,selected.profile,selected.prepared,authority,
+      Math.min(deadlineAt,now + selected.profile.timeoutMs),signal);
+    const alternate = consented[1];
+    return alternate && result.status === 'FAILED'
+      ? this.tryLinkedFailover(row.request,request,result,[alternate.profile],authority,deadlineAt,signal,undefined,childFence) : result;
+  }
+
+  private async assertUnifiedBinding(db: Prisma.TransactionClient, intent: AiInferenceIntentV1, generation: number, readback = false,
+    childFence?: UnifiedChildExecutionFence) {
+    const step = await db.aiRunStepReservation.findUnique({where:{runId_logicalStepId:{runId:intent.runId,logicalStepId:intent.logicalStepId}},
+      include:{run:{include:{session:true}},child:true}});
+    const run = step?.run;
+    const now = this.now();
+    if (!step || !run || step.requestHash !== serviceBodyHash(intent) || step.providerRequestId !== intent.requestId
+      || run.ownerId !== intent.ownerId || run.conversationId !== intent.conversationId || run.contextHash !== intent.contextHash
+      || run.engineVersion !== 'UNIFIED_V1' || run.tombstonedAt || run.payloadExpiresAt.getTime() <= now) throw new AiCapabilityError('FORBIDDEN');
+    const convo = await db.learningCompanionConversation.findUnique({where:{id:intent.conversationId},select:{
+      ownerId:true,engineVersion:true,status:true,profileVersion:true,termsVersion:true,payloadExpiresAt:true}});
+    if(intent.consent.routeSet) {
+      const current=unifiedRouteSetDisclosure(this.currentUnifiedRouteProfiles(true));
+      const exactCandidate=this.registry.getUnifiedCandidates(intent.taskClass,true).some(profile=>profile.canonicalRoute
+        &&intent.consent.routeSet!.approvedRoutes.some(binding=>binding.slot===profile.canonicalRoute!.slot
+          &&binding.providerId===profile.canonicalRoute!.processorId&&binding.modelId===profile.canonicalRoute!.model
+          &&binding.profileVersion===profile.profileVersion&&binding.termsVersion===profile.termsVersion
+          &&binding.purposes.includes(intent.purpose)&&binding.dataClasses.includes(intent.dataClass ?? 'GENERAL')
+          &&profile.canonicalRoute!.dataClasses.includes(intent.dataClass ?? 'GENERAL')));
+      if(!isCurrentAiProviderRouteSetConsent(intent.consent.routeSet)||serviceBodyHash(intent.consent.routeSet)!==serviceBodyHash(current.routeSet)
+        ||intent.consent.profileVersion!==current.profileVersion||intent.consent.termsVersion!==current.termsVersion||!exactCandidate) {
+        throw new AiCapabilityError('CONSENT_STALE',undefined,current);
+      }
+    }
+    if (!convo || convo.ownerId !== intent.ownerId || convo.engineVersion !== 'UNIFIED_V1' || convo.status !== 'ACTIVE'
+      || convo.payloadExpiresAt.getTime() <= now || convo.profileVersion !== intent.consent.profileVersion || convo.termsVersion !== intent.consent.termsVersion
+      || run.profileVersion !== convo.profileVersion || run.termsVersion !== convo.termsVersion) throw new AiCapabilityError('CONSENT_STALE');
+    if (readback) return;
+    const dev = developmentSession();
+    if (dev && (!dev.definition.operational || !dev.allows(intent.ownerId,now,'COMPANION'))) throw new AiCapabilityError('FORBIDDEN');
+    const packet = aiContextPacketV1Schema.safeParse(run.contextPacket);
+    if (!packet.success || packet.data.runId !== run.id || packet.data.packetHash !== run.contextHash || packet.data.ownerId !== run.ownerId
+      || packet.data.conversationId !== run.conversationId || packet.data.turnId !== run.turnId || packet.data.goalHash !== run.goalHash
+      || (packet.data.dataClass ?? 'GENERAL') !== (intent.dataClass ?? 'GENERAL')
+      || packet.data.policyVersion !== run.policyVersion || packet.data.consentRevision !== run.consentRevision
+      || packet.data.profileVersion !== run.profileVersion || packet.data.termsVersion !== run.termsVersion
+      || Date.parse(packet.data.expiresAt) <= now || packet.data.passages.some(p => p.rights.exportScope !== 'APPROVED'
+        || p.rights.accessScope !== 'PUBLIC')) throw new AiCapabilityError('FORBIDDEN');
+    const {packetHash,...contents} = packet.data;
+    if (serviceBodyHash(contents) !== packetHash) throw new AiCapabilityError('FORBIDDEN');
+    if (run.status !== 'RUNNING' || run.writerGeneration !== generation || run.revision !== intent.runRevision || run.workflowEpoch !== intent.workflowEpoch
+      || step.generateCount !== 1 || step.status !== 'RESERVED' || run.reservedGenerates < 1 || run.reservedGenerates + run.usedGenerates > run.maxGenerates
+      || run.deadlineAt.getTime() < Date.parse(intent.deadlineAt) || now >= Date.parse(intent.deadlineAt)) throw new AiCapabilityError('FORBIDDEN');
+    const session = run.session;
+    if (run.sessionId && (!session || session.status !== 'ACTIVE' || session.tombstonedAt || session.payloadExpiresAt.getTime() <= now
+      || session.revision !== run.sessionRevision || session.stage !== run.sessionStage || session.sourcePacketHash !== run.sourcePacketHash
+      || session.ownerId !== run.ownerId || session.conversationId !== run.conversationId || session.consentRevision !== run.consentRevision
+      || session.termsVersion !== run.termsVersion || session.profileVersion !== run.profileVersion || session.policyVersion !== run.policyVersion
+      || session.reservedGenerates < 1 || session.reservedGenerates + session.usedGenerates > session.maxGenerates)) throw new AiCapabilityError('FORBIDDEN');
+    const child = step.child;
+    if (child || childFence || run.purpose !== intent.purpose) {
+      if (!child || !childFence || child.id !== childFence.taskId || child.revision !== childFence.revision
+        || child.workflowEpoch !== childFence.workflowEpoch || child.leaseToken !== childFence.leaseToken
+        || child.purpose !== intent.purpose || child.status !== 'RUNNING' || child.tombstonedAt || child.parentRunId !== run.id
+        || child.ownerId !== run.ownerId || child.conversationId !== run.conversationId || child.parentEpoch !== run.workflowEpoch
+        || child.contextHash !== intent.contextHash || child.profileVersion !== run.profileVersion || child.writerGeneration !== generation
+        || child.deadlineAt.getTime() <= now || child.payloadExpiresAt.getTime() <= now || !child.leaseUntil || child.leaseUntil.getTime() <= now) throw new AiCapabilityError('FORBIDDEN');
+    }
+    return packet.data;
+  }
+
   async submitQualificationBenchmarkCase(rawRequest: AiCapabilityRequest, model: string, signal?: AbortSignal): Promise<AiRequestView> {
     const grant = this.qualificationRuntime?.manifest.groqBenchmark;
     const budget = this.qualificationBudget;
@@ -956,6 +1213,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const parsed = aiCapabilityRequestSchema.safeParse(rawRequest);
     if (!parsed.success) throw new AiCapabilityError('INVALID_INPUT');
     const request = parsed.data;
+    if (request.resource?.kind === 'UNIFIED_RUN') throw new AiCapabilityError('FORBIDDEN');
     const browser = browserLiveSession();
     if (browser && (provider !== 'default' || callerService !== 'ai-service' || request.dataPolicy !== 'GENERAL'
       || request.backupConsent || !['companion-text', 'operator-decision'].includes(request.purpose)
@@ -1873,6 +2131,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         const completionSnapshotBase = isOpenAiCompatibleFamilyProvider(profile.provider) ? {
           version: 1, provider: profile.provider, accountAlias: profile.accountAlias, model: profile.model,
           profileVersion: profile.profileVersion, termsVersion: profile.termsVersion,
+          ...(profile.canonicalRoute ? {resolvedRoute:profile.canonicalRoute,runId:request.resource!.id,
+            logicalStepId:String(request.input.logicalStepId),invocationPurpose:String(request.input.purpose)} : {}),
           ...(profile.provider === 'deepseek' || profile.provider === 'openai-compatible'
             ? {
                 logicalModelId: profile.logicalModelId,
@@ -1900,7 +2160,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           researchStudyResearchRequestId: study.studyCase.researchRequestId,
           researchStudyResearchInputHash: study.studyCase.researchInputHash } : demoSnapshot;
         return tx.aiProviderRequest.create({ data: {
-          callerService, requestId: request.requestId, inputHash: payloadHash, capability: request.purpose, purpose: request.purpose,
+          callerService, requestId: request.requestId, inputHash: payloadHash, capability: request.purpose,
+          purpose: profile.canonicalRoute ? String(request.input.purpose) : request.purpose,
           profileVersion: profile.profileVersion, ownerResourceRef: safeResourceRef(request.resource, actorHash), policyVersion: profile.policyVersion,
           provider: profile.enabled ? profile.provider : null, projectId: profile.enabled ? profile.projectId : null,
           model: profile.enabled ? profile.model : null, deadlineAt: new Date(request.deadlineAt), status: 'ADMITTED',
@@ -1983,7 +2244,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const reservedInputTokens = qualifyingDeepSeek ? Math.min(maxDecisionInput ?? profile.maxInputTokens, profile.maxInputTokens) : inputEstimate;
     const exceedsTokenReservation = (usage: ProviderUsage) =>
       usage.inputTokens > (vibiServing && !qualifyingDeepSeek ? profile.maxInputTokens : reservedInputTokens)
-      || (vibi || qualifyingDeepSeek) && usage.outputTokens > prepared.maxOutputTokens;
+      || (vibi || qualifyingDeepSeek || Boolean(profile.canonicalRoute)) && usage.outputTokens > prepared.maxOutputTokens;
     const qualificationCost = qualifyingDeepSeek
       ? Number(reserveMicros(profile, reservedInputTokens, prepared.maxOutputTokens)) : 0;
     try { qualificationBudget?.reserve(request, 'GENERATE', { inputTokens: reservedInputTokens,
@@ -2037,12 +2298,19 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         }
         await this.markDispatched(row, attempt, authority.generation, researchFence,
           request, prepared.maxOutputTokens, { profile, pool: accountPool, reservedTokens: reservedInputTokens + prepared.maxOutputTokens },
-          prepared.inputEstimateTokens, profile);
+          prepared.inputEstimateTokens, profile,prepared.unifiedChildFence,signal);
         started = true;
       });
       responseReceived = true;
       const extracted = this.providerAdapter.extract(request, profile, prepared, generated.body);
       const costStatus = extracted.reportedCostStatus ?? (extracted.actualUsdMicros === undefined ? 'MISSING' : 'REPORTED');
+      if (profile.canonicalRoute && (costStatus === 'MISSING' && profile.canonicalRoute.costPolicy !== 'EXTERNALLY_MANAGED'
+        || exceedsTokenReservation(extracted.usage))) {
+        await this.holdProviderUsageUnknown(row,attempt,authority.generation,budget,
+          new OpenAiCompatibleProviderError('GENERATE','MALFORMED_RESPONSE',200,'SENT',extracted.usage,
+            extracted.providerRequestId,extracted.actualUsdMicros,'VALIDATION',costStatus,'CANONICAL_ACCOUNTING_HOLD'),generated.responseHash);
+        return this.finishWithoutDispatch(row,'UNKNOWN','UNKNOWN_OUTCOME',extracted.usage);
+      }
       const cost = completionCost(profile, extracted.usage, budget.amount, extracted);
       const actual = cost.actual;
       const overEstimate = exceedsTokenReservation(extracted.usage);
@@ -2076,7 +2344,23 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       const providerError = error instanceof OpenAiCompatibleProviderError ? error : undefined;
       const knownUsage = providerError?.usage;
-      const failedBeforeDispatch = !started || providerError?.dispatchCertainty === 'NOT_SENT';
+      if (started && profile.canonicalRoute && providerError?.malformedDetail === 'UNTRUSTED_TOKEN_ACCOUNTING') {
+        await this.holdProviderUsageUnknown(row,attempt,authority.generation,budget,providerError,generated?.responseHash);
+        return this.finishWithoutDispatch(row,'UNKNOWN','UNKNOWN_OUTCOME');
+      }
+      if (profile.canonicalRoute && !started) {
+        // A lost database commit acknowledgement must never undo an already durable SENT fence.
+        const attempts = await this.prisma.aiProviderAttempt.findMany({where:{requestRowId:row.id},select:{id:true,dispatchState:true}}).catch(() => []);
+        const durable = attempts.find(a => a.id === attempt.id);
+        if (durable?.dispatchState !== 'RESERVED') {
+          if (durable?.dispatchState === 'DISPATCHING') {
+            await this.holdProviderUsageUnknown(row,attempt,authority.generation,budget,
+              new OpenAiCompatibleProviderError('GENERATE','TRANSPORT_FAILURE',undefined,'UNKNOWN'));
+          }
+          return this.finishWithoutDispatch(row,'UNKNOWN','UNKNOWN_OUTCOME');
+        }
+      }
+      const failedBeforeDispatch = !started || (!profile.canonicalRoute && providerError?.dispatchCertainty === 'NOT_SENT');
       if (failedBeforeDispatch) {
         qualificationBudget?.release(request, 'GENERATE', meteredProvider);
         await this.releaseBudget(row, attempt, authority.generation, budget);
@@ -2107,7 +2391,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         const overEstimate = exceedsTokenReservation(knownUsage);
         const costAnomaly = costStatus === 'MALFORMED' || cost.anomaly || qualifyingDeepSeek && overEstimate;
         if (costAnomaly) qualificationBudget?.markFreeProviderCostAnomaly();
-        if (costStatus === 'MALFORMED') {
+        if (costStatus === 'MALFORMED' || profile.canonicalRoute && (costStatus === 'MISSING' && profile.canonicalRoute.costPolicy !== 'EXTERNALLY_MANAGED' || overEstimate)) {
           await this.holdProviderUsageUnknown(row, attempt, authority.generation, budget, providerError, generated.responseHash);
           return this.finishWithoutDispatch(row, 'FAILED', 'POLICY_DENIED', knownUsage);
         }
@@ -2250,7 +2534,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async isLinkedFailoverEligible(rowId: string, lastResult: AiRequestView,
-    _sourceProvider: string | null, _targetProvider: string): Promise<boolean> {
+    _sourceProvider: string | null, _targetProvider: string, canonical = false): Promise<boolean> {
     if (lastResult.status !== 'FAILED') return false;
     const attempts = await this.prisma.aiProviderAttempt.findMany({
       where: { requestRowId: rowId },
@@ -2260,6 +2544,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const ordered = [...attempts].sort((a, b) => b.attemptNumber - a.attemptNumber);
     const latest = ordered[0];
     if (!latest || typeof latest.outcome !== 'string') return false;
+    if (canonical) return ordered.length === 1 && latest.phase === 'GENERATE' && latest.dispatchState === 'NOT_SENT'
+      && /\|CERTAINTY=NOT_SENT\|USAGE=ZERO_NOT_DISPATCHED\|ACCOUNTING=ZERO_NOT_DISPATCHED(?:\||$)/u.test(latest.outcome);
     if (latest.dispatchState === 'NOT_SENT') {
       return /^GENERATE_(?:GROQ|DEEPSEEK|VIBI|OPENAI_COMPATIBLE)_[A-Z_]+_HTTP_(?:NONE|\d{3}).*\|CERTAINTY=NOT_SENT(?:\||$)/u.test(latest.outcome);
     }
@@ -2275,20 +2561,23 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     deadlineAt: number,
     signal?: AbortSignal,
     researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number; inferenceWorkflowEpoch?: number },
+    childFence?: UnifiedChildExecutionFence,
   ): Promise<AiRequestView> {
     let currentResult = initialResult;
     let parent = row;
-    for (const candidate of failoverCandidates.slice(0, 2)) {
+    for (const candidate of failoverCandidates.slice(0, request.resource?.kind === 'UNIFIED_RUN' ? 1 : 2)) {
       if (signal?.aborted || this.now() + 3_000 >= deadlineAt) break;
-      if (!await this.isLinkedFailoverEligible(parent.id, currentResult, parent.provider ?? null, candidate.provider)) continue;
+      if (!await this.isLinkedFailoverEligible(parent.id, currentResult, parent.provider ?? null, candidate.provider, Boolean(candidate.canonicalRoute))) continue;
       const capacity = await this.capacityAvailability(candidate, authority);
       if (capacity === 'COMMON_UNAVAILABLE' || capacity === 'GLOBAL_SPEND_SAFETY') break;
       if (capacity !== 'AVAILABLE') continue;
-      const requestId = capabilityRequestId(`nexedu.provider-fallback.v1\0${row.requestId}\0${candidate.provider}\0${candidate.projectId}\0${candidate.model}`);
+      const requestId = capabilityRequestId(`nexedu.provider-fallback.v1\0${row.requestId}\0${candidate.provider}\0${candidate.projectId}\0${candidate.model}`
+        + (candidate.canonicalRoute ? '\0' + candidate.canonicalRoute.bindingVersion : ''));
       const alternate = { ...request, requestId };
       let nextPrepared: PreparedProviderRequest;
       try {
         nextPrepared = this.providerAdapter.prepare(alternate, candidate);
+        if (childFence) nextPrepared.unifiedChildFence = childFence;
       } catch {
         continue;
       }
@@ -2359,7 +2648,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       throw new AiCapabilityError('UNAVAILABLE'); }
   }
 
-  private async assertActorAccess(request: AiCapabilityRequest, _profile: ProviderProfile): Promise<void> {
+  private async assertActorAccess(request: AiCapabilityRequest, _profile?: ProviderProfile): Promise<void> {
     if (!this.agentAccounts || !['companion-text', 'operator-decision', 'career-intelligence', 'research-text'].includes(request.purpose)) return;
     const owner = await this.persistedCapabilityOwner(request).catch(() => undefined);
     const actorId = owner?.ownerId ?? request.provenance.actorId
@@ -2442,7 +2731,22 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     preparedMaxOutputTokens?: number,
     groq?: { profile: ProviderProfile; pool: string; reservedTokens: number },
     preparedInputTokens?: number,
-    providerProfile?: ProviderProfile): Promise<void> {
+    providerProfile?: ProviderProfile, childFence?: UnifiedChildExecutionFence, signal?: AbortSignal): Promise<void> {
+    let verifiedPacketHash: string | undefined;
+    if (providerProfile?.canonicalRoute) {
+      const intent = aiInferenceIntentV1Schema.parse(capabilityRequest?.input);
+      const packet = await this.assertUnifiedBinding(this.prisma,intent,generation,false,childFence);
+      if (!packet) throw new AiCapabilityError('FORBIDDEN');
+      if (packet.passages.length) {
+        if (!this.unifiedSourceRevalidation) throw new AiCapabilityError('FORBIDDEN');
+        const timeout = AbortSignal.timeout(Math.max(1,Date.parse(intent.deadlineAt) - this.now()));
+        const fenceSignal = signal ? AbortSignal.any([signal,timeout]) : timeout;
+        const expected = serviceBodyHash(packet);
+        const checked = await this.unifiedSourceRevalidation(packet,fenceSignal);
+        if (fenceSignal.aborted || serviceBodyHash(checked) !== expected) throw new AiCapabilityError('FORBIDDEN');
+      }
+      verifiedPacketHash = packet.packetHash;
+    }
     let delegatedBinding: { delegationId: string; packetHash: string; storedPacketHash: string; inputHash: string;
       acceptedBriefHash: string } | undefined;
     let standaloneBinding: { packetHash: string; inputHash: string; acceptedBriefHash: string } | undefined;
@@ -2506,6 +2810,21 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       });
       if (!request || request.dispatchGeneration !== generation || !isOpenAiCompatibleFamilyProvider(request.provider)) return false;
       const binding = isRecord(request.routingSnapshot) ? request.routingSnapshot : undefined;
+      if (providerProfile?.canonicalRoute) {
+        const route = providerProfile.canonicalRoute;
+        const intent = aiInferenceIntentV1Schema.safeParse(capabilityRequest?.input);
+        if (!intent.success || binding?.logicalStepId !== intent.data.logicalStepId || binding.runId !== intent.data.runId
+          || !isRecord(binding.resolvedRoute) || binding.resolvedRoute.bindingVersion !== route.bindingVersion
+          || request.inputHash !== serviceBodyHash(intent.data)
+          || !this.registry.getUnifiedCandidates(intent.data.taskClass,true).some(p => p.routeVersion === route.bindingVersion)) return false;
+        await tx.$queryRaw`SELECT id FROM ai_unified_runs WHERE id = ${intent.data.runId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${intent.data.conversationId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT s.id FROM ai_study_sessions s JOIN ai_unified_runs r ON s.id = r.session_id WHERE r.id = ${intent.data.runId} FOR UPDATE OF s`;
+        await tx.$queryRaw`SELECT c.id FROM ai_child_tasks c JOIN ai_run_step_reservations s ON s.id = c.allocation_id
+          WHERE s.run_id = ${intent.data.runId} AND s.logical_step_id = ${intent.data.logicalStepId} FOR UPDATE OF c`;
+        const packet = await this.assertUnifiedBinding(tx,intent.data,generation,false,childFence);
+        if (!packet || packet.packetHash !== verifiedPacketHash || signal?.aborted) return false;
+      }
       if ((request.provider === 'deepseek' || request.provider === 'openai-compatible') && binding?.gatewayId !== undefined) {
         const profile = groq?.profile;
         if (!profile || profile.provider !== request.provider || binding.logicalModelId !== profile.logicalModelId
@@ -2766,6 +3085,13 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (dispatchUntil !== Number.MAX_SAFE_INTEGER && dispatchUntil <= this.now()) return false;
       const result = await tx.aiProviderAttempt.updateMany({ where: { id: attempt.id, dispatchState: 'RESERVED' }, data: { dispatchState: 'DISPATCHING' } });
       if (!result.count) return false;
+      if (providerProfile?.canonicalRoute && capabilityRequest) {
+        const claim = await tx.aiRunStepReservation.updateMany({where:{runId:capabilityRequest.resource!.id,
+          logicalStepId:String(capabilityRequest.input.logicalStepId),providerRequestId:String(capabilityRequest.input.requestId),
+          requestHash:request.inputHash,status:'RESERVED',providerAttemptId:null},
+          data:{providerAttemptId:attempt.attemptId,status:'SENT'}});
+        if (claim.count !== 1) throw new AiCapabilityError('FORBIDDEN');
+      }
       await tx.aiProviderRequest.updateMany({ where: { id: row.id, dispatchGeneration: generation }, data: { status: 'RUNNING' } });
       return true;
     }, { timeout: 15_000 });
@@ -2789,6 +3115,16 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       ? { OR: [{ quotaPool: pool }, { request: { projectId: profile.accountAlias } }] }
       : { quotaPool: pool };
     const poolScope = { ...accountScope, phase: 'GENERATE' as const };
+    if (profile.canonicalRoute) {
+      const unknownHoldWindowStart = profile.canonicalRoute.costPolicy === 'EXTERNALLY_MANAGED' ? now : now - 86_400_000;
+      const uncertain = await tx.aiProviderAttempt.findFirst({
+        where: { ...poolScope, dispatchState: 'UNKNOWN', deadlineAt: { gt: new Date(unknownHoldWindowStart) } },
+        select: { id: true },
+      });
+      if (uncertain) return {ok:false,kind:'UNAVAILABLE',reason:'COST_ANOMALY'};
+      const executing = await tx.aiProviderAttempt.count({where:{...poolScope,dispatchState:'DISPATCHING'}});
+      if (executing >= profile.accountMaxConcurrency!) return {ok:false,kind:'WAIT_CAPACITY',dimension:'COOLDOWN',retryAtMs:this.now() + 1_000};
+    }
     const chargeable = { dispatchState: { in: ['DISPATCHING', 'SETTLED', 'UNKNOWN'] as ('DISPATCHING' | 'SETTLED' | 'UNKNOWN')[] } };
     const anomaly = await tx.aiProviderAttempt.findFirst({ where: { AND: [poolScope, { OR: [...(profile.provider === 'vibi' ? [{ outcome: 'VIBI_ACCOUNTING_LIMIT_EXCEEDED' }] : []),
         { outcome: 'GROQ_COST_MALFORMED_UNRECONCILED' },
@@ -3288,7 +3624,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (!grantHash || !caseId || !researchRequestId || !researchInputHash || !captureExpiresAt) return;
     const { attemptId, providerPhase, status, terminalReason, extracted } = attempt;
     const packet = status === 'SETTLED' ? prepared.studyMeta.packet : undefined;
-    const parsedDraft = extracted && researchResultV1Schema.safeParse(extracted.result.result);
+    const extractedPayload=extracted&&isRecord(extracted.result)&&!('mode' in extracted.result)?extracted.result:undefined;
+    const parsedDraft = extractedPayload && researchResultV1Schema.safeParse(extractedPayload.result);
     const rawDraft = parsedDraft?.success ? parsedDraft.data : undefined;
     const preValidateDraftHash = rawDraft ? canonicalHash(rawDraft) : undefined;
     const assessment = extracted?.studyAssessment;
@@ -4177,7 +4514,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const budgetVersion = profile.routingGroup ? AI_POLICY.operator.budget.pricingVersion : profile.pricing.version;
     const scopes: ScopeLimit[] = [
       { scopeKey: `global:${budgetVersion}`, limit: null },
-      { scopeKey: `project:${profile.projectId}:${profile.model}:${budgetVersion}`, limit: null },
+      { scopeKey: profile.canonicalRoute ? `account:${profile.accountAlias}:${budgetVersion}` : `project:${profile.projectId}:${profile.model}:${budgetVersion}`, limit: null },
     ];
     const learnerCapability = row.capability === 'operator-decision' || row.capability === 'companion-text';
     if (learnerCapability && row.callerService !== GROQ_QUALIFICATION_CALLER && row.callerService !== VIBI_QUALIFICATION_CALLER) {
@@ -4287,6 +4624,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const accountingCertainty: AiAccountingCertainty =
         extracted.reportedCostStatus === 'REPORTED' ? 'REPORTED'
           : extracted.reportedCostStatus === 'MALFORMED' ? 'MALFORMED'
+            : row.routingSnapshot?.resolvedRoute && deepseekCost === 'MISSING' ? 'UNREPORTED_NONZERO_POSSIBLE'
             : 'ESTIMATED';
       const providerLabel = providerOutcomeLabel(row.provider);
       const usageMarker = usageObserved ? '' : '|USAGE=UNKNOWN';

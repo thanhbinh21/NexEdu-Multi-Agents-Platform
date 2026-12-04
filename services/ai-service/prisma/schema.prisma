@@ -156,6 +156,8 @@ model LearningCompanionConversation {
   revision          Int      @default(1)
   nextSequence      Int      @default(1)
   status            String   @default("ACTIVE")
+  engineVersion     String   @default("LEGACY_V1") @map("engine_version")
+  workingState      Json?    @map("working_state")
   termsVersion      String
   profileVersion    String
   consentScope      String   @default("CHAT_ONLY") @map("consent_scope")
@@ -502,4 +504,291 @@ model ResearchTask {
   @@index([workingExpiresAt])
   @@index([metadataExpiresAt])
   @@map("research_tasks")
+}
+
+model AiUnifiedRun {
+  id                  String   @id @default(uuid())
+  ownerId             String   @map("owner_id")
+  conversationId      String   @map("conversation_id")
+  turnId              String   @unique @map("turn_id")
+  requestId           String   @map("request_id")
+  requestHash         String   @map("request_hash")
+  engineVersion       String   @default("UNIFIED_V1") @map("engine_version")
+  purpose             String
+  phase               String   @default("MAIN_INVOKE_V1")
+  status              String   @default("QUEUED")
+  revision            Int      @default(1)
+  workflowEpoch       Int      @default(1) @map("workflow_epoch")
+  writerGeneration    Int      @default(1) @map("writer_generation")
+  goalHash            String   @map("goal_hash")
+  contextHash         String   @map("context_hash")
+  contextPacket       Json?    @map("context_packet")
+  profileVersion      String   @map("profile_version")
+  termsVersion        String   @map("terms_version")
+  policyVersion       String   @map("policy_version")
+  consentRevision     Int      @map("consent_revision")
+  maxGenerates        Int      @default(6) @map("max_generates")
+  reservedGenerates   Int      @default(0) @map("reserved_generates")
+  usedGenerates       Int      @default(0) @map("used_generates")
+  maxCorrectiveRounds Int      @default(2) @map("max_corrective_rounds")
+  correctiveRounds    Int      @default(0) @map("corrective_rounds")
+  sessionId           String?  @map("session_id")
+  sessionRevision     Int?     @map("session_revision")
+  sessionStage        String?  @map("session_stage")
+  sourcePacketHash    String?  @map("source_packet_hash")
+  deadlineAt          DateTime @map("deadline_at")
+  payloadExpiresAt    DateTime @map("payload_expires_at")
+  metadataExpiresAt   DateTime @map("metadata_expires_at")
+  tombstonedAt        DateTime? @map("tombstoned_at")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+  session             AiStudySession? @relation(fields: [sessionId, ownerId, conversationId], references: [id, ownerId, conversationId], onDelete: Restrict, onUpdate: Restrict)
+  sessionCommands     AiStudySessionCommand[]
+  steps               AiRunStepReservation[]
+  children            AiChildTask[]
+  sessionChildren     AiChildTask[] @relation("ChildSessionRun")
+  artifacts           AiUnifiedArtifact[]
+  sessionArtifacts    AiUnifiedArtifact[] @relation("ArtifactSessionRun")
+
+  // Legacy turn/conversation metadata can expire before unified accounting obligations.
+  @@unique([ownerId, requestId])
+  @@unique([id, ownerId, conversationId])
+  @@unique([id, sessionId])
+  @@unique([id, sessionId, turnId])
+  @@index([ownerId, conversationId, createdAt(sort: Desc)])
+  @@index([sessionId, sessionRevision])
+  @@index([status, deadlineAt])
+  @@index([payloadExpiresAt])
+  @@index([metadataExpiresAt])
+  @@map("ai_unified_runs")
+}
+
+model AiRunStepReservation {
+  id                String    @id @default(uuid())
+  runId             String    @map("run_id")
+  logicalStepId     String    @map("logical_step_id")
+  requestHash       String    @map("request_hash")
+  inputSnapshot     Json?     @map("input_snapshot")
+  generateCount     Int       @default(1) @map("generate_count")
+  status            String    @default("RESERVED")
+  providerRequestId String?   @unique @map("provider_request_id")
+  providerAttemptId String?   @unique @map("provider_attempt_id")
+  settledAt         DateTime? @map("settled_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  run               AiUnifiedRun @relation(fields: [runId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  child             AiChildTask?
+
+  @@unique([runId, logicalStepId])
+  @@unique([id, runId])
+  @@index([status, createdAt])
+  @@map("ai_run_step_reservations")
+}
+
+model AiStudySession {
+  id                String    @id @default(uuid())
+  ownerId           String    @map("owner_id")
+  conversationId    String    @map("conversation_id")
+  requestId         String    @map("request_id")
+  requestHash       String    @map("request_hash")
+  goalHash          String    @map("goal_hash")
+  sourcePacketHash  String    @map("source_packet_hash")
+  goal              String?
+  sourceRefs        Json?     @map("source_refs")
+  stage             String    @default("QUESTION")
+  status            String    @default("ACTIVE")
+  revision          Int       @default(1)
+  writerGeneration  Int       @default(1) @map("writer_generation")
+  question          Json?
+  feedback          String?
+  hint              String?
+  explanation       String?
+  summary           String?
+  pendingTurnId     String?   @map("pending_turn_id")
+  openQuestionId    String?   @map("open_question_id")
+  responseCount     Int       @default(0) @map("response_count")
+  maxResponses      Int       @default(12) @map("max_responses")
+  reservedGenerates Int       @default(0) @map("reserved_generates")
+  usedGenerates     Int       @default(0) @map("used_generates")
+  maxGenerates      Int       @default(24) @map("max_generates")
+  profileVersion    String    @map("profile_version")
+  termsVersion      String    @map("terms_version")
+  policyVersion     String    @map("policy_version")
+  consentRevision   Int       @map("consent_revision")
+  payloadExpiresAt  DateTime  @map("payload_expires_at")
+  metadataExpiresAt DateTime  @map("metadata_expires_at")
+  tombstonedAt      DateTime? @map("tombstoned_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  runs              AiUnifiedRun[]
+  commands          AiStudySessionCommand[]
+  children          AiChildTask[]
+  artifacts         AiUnifiedArtifact[]
+
+  @@unique([ownerId, requestId])
+  @@unique([id, ownerId, conversationId])
+  @@index([ownerId, conversationId, createdAt(sort: Desc)])
+  @@index([status, payloadExpiresAt])
+  @@index([metadataExpiresAt])
+  @@map("ai_study_sessions")
+}
+
+model AiStudySessionCommand {
+  id               String   @id @default(uuid())
+  ownerId          String   @map("owner_id")
+  conversationId   String   @map("conversation_id")
+  sessionId        String   @map("session_id")
+  requestId        String   @map("request_id")
+  requestHash      String   @map("request_hash")
+  kind             String
+  expectedRevision Int      @map("expected_revision")
+  resultRevision   Int      @map("result_revision")
+  turnId           String?  @map("turn_id")
+  runId            String?  @map("run_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  session          AiStudySession @relation(fields: [sessionId, ownerId, conversationId], references: [id, ownerId, conversationId], onDelete: Restrict, onUpdate: Restrict)
+  run              AiUnifiedRun? @relation(fields: [runId, sessionId, turnId], references: [id, sessionId, turnId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([ownerId, requestId])
+  @@index([sessionId, expectedRevision])
+  @@map("ai_study_session_commands")
+}
+
+model AiChildTask {
+  id                String    @id @default(uuid())
+  parentRunId       String    @map("parent_run_id")
+  sessionId         String?   @map("session_id")
+  sessionRevision   Int?      @map("session_revision")
+  sessionStage      String?   @map("session_stage")
+  ownerId           String    @map("owner_id")
+  conversationId    String    @map("conversation_id")
+  kind              String
+  purpose           String
+  status            String    @default("QUEUED")
+  contractVersion   Int       @default(1) @map("contract_version")
+  revision          Int       @default(1)
+  parentEpoch       Int       @default(1) @map("parent_epoch")
+  workflowEpoch     Int       @default(1) @map("workflow_epoch")
+  writerGeneration  Int       @default(1) @map("writer_generation")
+  goalHash          String    @map("goal_hash")
+  inputHash         String    @map("input_hash")
+  contextHash       String    @map("context_hash")
+  binding           Json
+  allocationId      String    @map("allocation_id")
+  requestId         String    @map("request_id")
+  requestHash       String    @map("request_hash")
+  cancelRequestId   String?   @map("cancel_request_id")
+  cancelRequestHash String?   @map("cancel_request_hash")
+  profileVersion    String    @map("profile_version")
+  backgroundRevision Int     @default(0) @map("background_revision")
+  leaseToken        Int       @default(0) @map("lease_token")
+  leaseUntil        DateTime? @map("lease_until")
+  heartbeatAt       DateTime? @map("heartbeat_at")
+  deadlineAt        DateTime  @map("deadline_at")
+  deliveryUntil     DateTime  @map("delivery_until")
+  result            Json?
+  resultHash        String?   @map("result_hash")
+  resultRevision    Int?      @map("result_revision")
+  joinedAt          DateTime? @map("joined_at")
+  payloadExpiresAt  DateTime  @map("payload_expires_at")
+  metadataExpiresAt DateTime  @map("metadata_expires_at")
+  tombstonedAt      DateTime? @map("tombstoned_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  parentRun         AiUnifiedRun @relation(fields: [parentRunId, ownerId, conversationId], references: [id, ownerId, conversationId], onDelete: Restrict, onUpdate: Restrict)
+  session           AiStudySession? @relation(fields: [sessionId, ownerId, conversationId], references: [id, ownerId, conversationId], onDelete: Restrict, onUpdate: Restrict)
+  sessionRun        AiUnifiedRun? @relation("ChildSessionRun", fields: [parentRunId, sessionId], references: [id, sessionId], onDelete: Restrict, onUpdate: Restrict)
+  allocation        AiRunStepReservation @relation(fields: [allocationId, parentRunId], references: [id, runId], onDelete: Restrict, onUpdate: Restrict)
+  artifacts         AiUnifiedArtifact[]
+
+  @@unique([ownerId, requestId])
+  @@unique([ownerId, cancelRequestId])
+  @@unique([allocationId, parentRunId])
+  @@unique([id, parentRunId])
+  @@index([ownerId, conversationId, createdAt(sort: Desc)])
+  @@index([parentRunId, status])
+  @@index([sessionId, sessionRevision])
+  @@index([status, deadlineAt])
+  @@index([leaseUntil])
+  @@index([payloadExpiresAt])
+  @@index([metadataExpiresAt])
+  @@map("ai_child_tasks")
+}
+
+model AiUnifiedArtifact {
+  id                String    @id @default(uuid())
+  ownerId           String    @map("owner_id")
+  conversationId    String    @map("conversation_id")
+  parentRunId       String    @map("parent_run_id")
+  childTaskId       String?   @map("child_task_id")
+  sessionId         String?   @map("session_id")
+  kind              String
+  status            String    @default("AVAILABLE")
+  revision          Int       @default(1)
+  resultRevision    Int       @map("result_revision")
+  resultHash        String    @map("result_hash")
+  goalHash          String    @map("goal_hash")
+  contextHash       String    @map("context_hash")
+  payload           Json?
+  sourceRefs        Json?     @map("source_refs")
+  deleteRequestId   String?   @map("delete_request_id")
+  deleteRequestHash String?   @map("delete_request_hash")
+  payloadExpiresAt  DateTime  @map("payload_expires_at")
+  metadataExpiresAt DateTime  @map("metadata_expires_at")
+  tombstonedAt      DateTime? @map("tombstoned_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  parentRun         AiUnifiedRun @relation(fields: [parentRunId, ownerId, conversationId], references: [id, ownerId, conversationId], onDelete: Restrict, onUpdate: Restrict)
+  childTask         AiChildTask? @relation(fields: [childTaskId, parentRunId], references: [id, parentRunId], onDelete: Restrict, onUpdate: Restrict)
+  session           AiStudySession? @relation(fields: [sessionId, ownerId, conversationId], references: [id, ownerId, conversationId], onDelete: Restrict, onUpdate: Restrict)
+  sessionRun        AiUnifiedRun? @relation("ArtifactSessionRun", fields: [parentRunId, sessionId], references: [id, sessionId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([childTaskId, resultRevision])
+  @@unique([sessionId, resultRevision, kind])
+  @@unique([ownerId, deleteRequestId])
+  @@index([ownerId, conversationId, createdAt(sort: Desc)])
+  @@index([parentRunId])
+  @@index([status, payloadExpiresAt])
+  @@index([metadataExpiresAt])
+  @@map("ai_unified_artifacts")
+}
+
+model AiLearnerPreference {
+  id             String    @id @default(uuid())
+  ownerId        String    @map("owner_id")
+  kind           String
+  value          Json?
+  requestId      String    @map("request_id")
+  requestHash    String    @map("request_hash")
+  revision       Int       @default(1)
+  consentVersion String    @map("consent_version")
+  confirmedAt    DateTime  @map("confirmed_at")
+  expiresAt      DateTime  @map("expires_at")
+  tombstonedAt   DateTime? @map("tombstoned_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  commands       AiLearnerPreferenceCommand[]
+
+  @@unique([ownerId, kind])
+  @@unique([ownerId, requestId])
+  @@unique([id, ownerId])
+  @@index([expiresAt])
+  @@map("ai_learner_preferences")
+}
+
+model AiLearnerPreferenceCommand {
+  id               String   @id @default(uuid())
+  ownerId          String   @map("owner_id")
+  preferenceId     String   @map("preference_id")
+  requestId        String   @map("request_id")
+  requestHash      String   @map("request_hash")
+  kind             String
+  expectedRevision Int      @map("expected_revision")
+  resultRevision   Int      @map("result_revision")
+  createdAt        DateTime @default(now()) @map("created_at")
+  preference       AiLearnerPreference @relation(fields: [preferenceId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([ownerId, requestId])
+  @@index([preferenceId, expectedRevision])
+  @@map("ai_learner_preference_commands")
 }

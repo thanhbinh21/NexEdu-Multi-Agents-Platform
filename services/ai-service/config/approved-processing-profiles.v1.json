@@ -1,0 +1,227 @@
+{
+  "version": 1,
+  "profiles": [
+    {
+      "id": "groq-gpt-oss-120b-dev",
+      "version": "v1",
+      "processorId": "groq",
+      "gatewayId": "groq-api",
+      "accountPoolId": "nexedu-dev-groq",
+      "termsVersion": "companion-general-consent-v2",
+      "disclosure": "Nội dung câu hỏi và nguồn công khai đã chọn sẽ được gửi tới đối tác AI được ủy quyền theo giới hạn hiện hành.",
+      "region": "us",
+      "retention": "zero-data-retention",
+      "dataClasses": [
+        "GENERAL"
+      ],
+      "taskClasses": [
+        "GROUNDED_CHAT",
+        "STUDY_TURN",
+        "KNOWLEDGE_SYNTHESIS",
+        "NATIVE_DECISION"
+      ],
+      "entitlementRef": "nexedu-groq-free-tier",
+      "costPolicy": "EXTERNALLY_MANAGED",
+      "protocol": "openai-chat-completions",
+      "model": "openai/gpt-oss-120b",
+      "baseUrl": "https://api.groq.com/openai/v1",
+      "apiKeyEnv": "GROQ_API_KEY",
+      "capabilities": {
+        "modalities": [
+          "TEXT"
+        ],
+        "tools": false,
+        "structuredOutput": "JSON_OBJECT",
+        "streaming": false,
+        "reasoningModes": [
+          "none",
+          "low",
+          "medium",
+          "high"
+        ],
+        "tokenCount": "LOCAL_O200K"
+      },
+      "limits": {
+        "timeoutMs": 75000,
+        "maxInputTokens": 20000,
+        "maxOutputTokens": 4000,
+        "maxWireBytes": 49152,
+        "contextWindow": 131072,
+        "headroom": 512,
+        "maxConcurrency": 2,
+        "rpm": 30,
+        "tpm": 8000,
+        "rpd": 1000,
+        "tpd": 200000
+      },
+      "options": {
+        "outputTokenField": "max_completion_tokens",
+        "reasoningEffort": "medium"
+      }
+    },
+    {
+      "id": "deepseek-v4-flash-dev",
+      "version": "v1",
+      "processorId": "deepseek",
+      "gatewayId": "xah-gateway",
+      "accountPoolId": "nexedu-deepseek",
+      "termsVersion": "companion-general-consent-v2",
+      "disclosure": "Nội dung câu hỏi và nguồn công khai đã chọn sẽ được gửi tới đối tác AI được ủy quyền theo giới hạn hiện hành.",
+      "region": "global",
+      "retention": "provider-standard",
+      "dataClasses": [
+        "GENERAL"
+      ],
+      "taskClasses": [
+        "GROUNDED_CHAT",
+        "STUDY_TURN",
+        "KNOWLEDGE_SYNTHESIS",
+        "NATIVE_DECISION"
+      ],
+      "entitlementRef": "nexedu-deepseek-dev",
+      "costPolicy": "EXTERNALLY_MANAGED",
+      "protocol": "openai-chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "baseUrl": "https://api.xah.io/v1",
+      "apiKeyEnv": "DEEPSEEK_API_KEY",
+      "capabilities": {
+        "modalities": [
+          "TEXT"
+        ],
+        "tools": false,
+        "structuredOutput": "JSON_OBJECT",
+        "streaming": false,
+        "reasoningModes": [
+          "none"
+        ],
+        "tokenCount": "LOCAL_O200K"
+      },
+      "limits": {
+        "timeoutMs": 120000,
+        "maxInputTokens": 32000,
+        "maxOutputTokens": 4000,
+        "maxWireBytes": 65536,
+        "contextWindow": 128000,
+        "headroom": 512,
+        "maxConcurrency": 2,
+        "rpm": 30,
+        "tpm": 60000
+      },
+      "options": {
+        "outputTokenField": "max_tokens"
+      }
+    },
+    {
+      "id": "groq-gpt-oss-120b-dev",
+      "version": "v2-personalization",
+      "processorId": "groq",
+      "gatewayId": "groq-api",
+      "accountPoolId": "nexedu-dev-groq",
+      "termsVersion": "unified-scoped-development-20261204-v1",
+      "disclosure": "Câu hỏi, nguồn công khai đã chọn và các thông tin bạn đã xác nhận (mục tiêu, thời lượng, phong cách học, tiến độ thô của mục chuẩn) được gửi tới đối tác AI được ủy quyền để hỗ trợ học tập. Không gửi ghi chú, URL riêng, nội dung mục cá nhân hoặc đáp án ẩn. Bạn có thể xóa tùy chọn hoặc thu hồi đồng ý.",
+      "region": "us",
+      "retention": "zero-data-retention",
+      "dataClasses": [
+        "GENERAL",
+        "OWNER_SCOPED_READ"
+      ],
+      "taskClasses": [
+        "GROUNDED_CHAT",
+        "STUDY_TURN",
+        "KNOWLEDGE_SYNTHESIS",
+        "NATIVE_DECISION"
+      ],
+      "entitlementRef": "nexedu-groq-free-tier",
+      "costPolicy": "EXTERNALLY_MANAGED",
+      "protocol": "openai-chat-completions",
+      "model": "openai/gpt-oss-120b",
+      "baseUrl": "https://api.groq.com/openai/v1",
+      "apiKeyEnv": "GROQ_API_KEY",
+      "capabilities": {
+        "modalities": [
+          "TEXT"
+        ],
+        "tools": false,
+        "structuredOutput": "JSON_OBJECT",
+        "streaming": false,
+        "reasoningModes": [
+          "none",
+          "low",
+          "medium",
+          "high"
+        ],
+        "tokenCount": "LOCAL_O200K"
+      },
+      "limits": {
+        "timeoutMs": 75000,
+        "maxInputTokens": 20000,
+        "maxOutputTokens": 4000,
+        "maxWireBytes": 49152,
+        "contextWindow": 131072,
+        "headroom": 512,
+        "maxConcurrency": 2,
+        "rpm": 30,
+        "tpm": 8000,
+        "rpd": 1000,
+        "tpd": 200000
+      },
+      "options": {
+        "outputTokenField": "max_completion_tokens",
+        "reasoningEffort": "medium"
+      }
+    },
+    {
+      "id": "deepseek-v4-flash-dev",
+      "version": "v2-personalization",
+      "processorId": "deepseek",
+      "gatewayId": "xah-gateway",
+      "accountPoolId": "nexedu-deepseek",
+      "termsVersion": "unified-scoped-development-20261204-v1",
+      "disclosure": "Câu hỏi, nguồn công khai đã chọn và các thông tin bạn đã xác nhận (mục tiêu, thời lượng, phong cách học, tiến độ thô của mục chuẩn) được gửi tới đối tác AI được ủy quyền để hỗ trợ học tập. Không gửi ghi chú, URL riêng, nội dung mục cá nhân hoặc đáp án ẩn. Bạn có thể xóa tùy chọn hoặc thu hồi đồng ý.",
+      "region": "global",
+      "retention": "provider-standard",
+      "dataClasses": [
+        "GENERAL",
+        "OWNER_SCOPED_READ"
+      ],
+      "taskClasses": [
+        "GROUNDED_CHAT",
+        "STUDY_TURN",
+        "KNOWLEDGE_SYNTHESIS",
+        "NATIVE_DECISION"
+      ],
+      "entitlementRef": "nexedu-deepseek-dev",
+      "costPolicy": "EXTERNALLY_MANAGED",
+      "protocol": "openai-chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "baseUrl": "https://api.xah.io/v1",
+      "apiKeyEnv": "DEEPSEEK_API_KEY",
+      "capabilities": {
+        "modalities": [
+          "TEXT"
+        ],
+        "tools": false,
+        "structuredOutput": "JSON_OBJECT",
+        "streaming": false,
+        "reasoningModes": [
+          "none"
+        ],
+        "tokenCount": "LOCAL_O200K"
+      },
+      "limits": {
+        "timeoutMs": 120000,
+        "maxInputTokens": 32000,
+        "maxOutputTokens": 4000,
+        "maxWireBytes": 65536,
+        "contextWindow": 128000,
+        "headroom": 512,
+        "maxConcurrency": 2,
+        "rpm": 30,
+        "tpm": 60000
+      },
+      "options": {
+        "outputTokenField": "max_tokens"
+      }
+    }
+  ]
+}

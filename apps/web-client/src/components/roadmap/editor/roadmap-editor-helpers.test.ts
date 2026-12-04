@@ -6,6 +6,7 @@ import {
   getItemRoadmapUsage,
   isSavedRoadmapRecordId,
   parseErrorTarget,
+  retireRoadmapDraft,
   prepareRoadmapItemDeletion,
   searchRoadmapItems,
 } from './roadmap-editor-helpers';
@@ -113,6 +114,23 @@ const sampleDataset: RoadmapDataset = {
 };
 
 describe('roadmap-editor-helpers', () => {
+  it('retires a Roadmap in the draft without removing its identity', () => {
+    const result = retireRoadmapDraft(sampleDataset, 'roadmap-backend');
+
+    expect(result?.roadmaps.find((roadmap) => roadmap.id === 'roadmap-backend')).toMatchObject({
+      id: 'roadmap-backend',
+      status: 'RETIRED',
+    });
+    expect(sampleDataset.roadmaps.find((roadmap) => roadmap.id === 'roadmap-backend')?.status).toBe('SUPPORTED');
+  });
+
+  it('restores a retired Roadmap as PREVIEW instead of publishing it directly', () => {
+    const retired = retireRoadmapDraft(sampleDataset, 'roadmap-backend');
+    const restored = retireRoadmapDraft(retired!, 'roadmap-backend', false);
+
+    expect(restored?.roadmaps.find((roadmap) => roadmap.id === 'roadmap-backend')?.status).toBe('PREVIEW');
+  });
+
   it('getItemRoadmapUsage finds all roadmaps and branches referencing an item', () => {
     const item1Usage = getItemRoadmapUsage(sampleDataset, 'item-1');
     expect(item1Usage).toHaveLength(2);

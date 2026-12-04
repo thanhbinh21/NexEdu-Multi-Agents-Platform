@@ -1,6 +1,16 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import {
+  aiLearnerPreferenceConfirmV1Schema,
+  aiLearnerPreferenceForgetV1Schema,
+  aiStudySessionCancelV1Schema,
+  aiStudySessionHintV1Schema,
+  aiStudySessionResponseV1Schema,
+  aiStudySessionRevealV1Schema,
+  aiStudySessionStartV1Schema,
+  aiUnifiedCancelV1Schema,
+  aiUnifiedDeleteV1Schema,
+  aiUnifiedListQueryV1Schema,
   companionContextRefsSchema, revealCompanionPracticeRequestSchema,
   createCompanionConversationRequestSchema,
   updateCompanionConversationConsentRequestSchema,
@@ -326,4 +336,105 @@ export async function companionAttachment(
   }
 
   return invalid();
+}
+
+const unifiedListQuerySchema = z.object({
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.union([z.number(), z.string().regex(/^\d+$/u).transform(Number)]).optional(),
+  conversationId: uuid.optional(),
+  kind: z.string().optional(),
+  status: z.string().optional(),
+}).strict();
+
+export async function companionUnifiedList(request: NextRequest, target: 'history' | 'tasks') {
+  const entries = Array.from(request.nextUrl.searchParams.entries());
+  if (new Set(entries.map(([key]) => key)).size !== entries.length) return invalid();
+  const raw = unifiedListQuerySchema.safeParse(Object.fromEntries(entries));
+  if (!raw.success) return invalid();
+  const parsed = aiUnifiedListQueryV1Schema.safeParse({ schemaVersion: 1, ...raw.data });
+  if (!parsed.success) return invalid();
+  const params = new URLSearchParams();
+  if (parsed.data.cursor) params.set('cursor', parsed.data.cursor);
+  if (parsed.data.limit !== undefined) params.set('limit', String(parsed.data.limit));
+  if (parsed.data.conversationId) params.set('conversationId', parsed.data.conversationId);
+  if (parsed.data.kind) params.set('kind', parsed.data.kind);
+  if (parsed.data.status) params.set('status', parsed.data.status);
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return proxy(request, `${prefix}/${target}${query}`, 'GET');
+}
+
+export async function companionStudySessionStart(request: NextRequest, conversationId: string) {
+  if (!uuid.safeParse(conversationId).success) return invalid();
+  const parsed = await parseOperatorBody(request, aiStudySessionStartV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/conversations/${conversationId}/sessions`, 'POST', parsed.data);
+}
+
+export async function companionStudySessionRead(request: NextRequest, conversationId: string, sessionId: string) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(sessionId).success) return invalid();
+  if (Array.from(request.nextUrl.searchParams.keys()).length > 0) return invalid();
+  return proxy(request, `${prefix}/conversations/${conversationId}/sessions/${sessionId}`, 'GET');
+}
+
+export async function companionStudySessionCommand(
+  request: NextRequest,
+  conversationId: string,
+  sessionId: string,
+  action: 'responses' | 'hints' | 'reveal' | 'cancel',
+) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(sessionId).success) return invalid();
+  const schema: z.ZodType<unknown> = action === 'responses'
+    ? aiStudySessionResponseV1Schema
+    : action === 'hints'
+      ? aiStudySessionHintV1Schema
+      : action === 'reveal'
+        ? aiStudySessionRevealV1Schema
+        : aiStudySessionCancelV1Schema;
+  const parsed = await parseOperatorBody(request, schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/conversations/${conversationId}/sessions/${sessionId}/${action}`, 'POST', parsed.data);
+}
+
+export async function companionUnifiedTaskRead(request: NextRequest, conversationId: string, taskId: string) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(taskId).success) return invalid();
+  if (Array.from(request.nextUrl.searchParams.keys()).length > 0) return invalid();
+  return proxy(request, `${prefix}/conversations/${conversationId}/tasks/${taskId}`, 'GET');
+}
+
+export async function companionUnifiedTaskCancel(request: NextRequest, conversationId: string, taskId: string) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(taskId).success) return invalid();
+  const parsed = await parseOperatorBody(request, aiUnifiedCancelV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/conversations/${conversationId}/tasks/${taskId}/cancel`, 'POST', parsed.data);
+}
+
+export async function companionUnifiedArtifactRead(request: NextRequest, conversationId: string, artifactId: string) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(artifactId).success) return invalid();
+  if (Array.from(request.nextUrl.searchParams.keys()).length > 0) return invalid();
+  return proxy(request, `${prefix}/conversations/${conversationId}/artifacts/${artifactId}`, 'GET');
+}
+
+export async function companionUnifiedArtifactDelete(request: NextRequest, conversationId: string, artifactId: string) {
+  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(artifactId).success) return invalid();
+  const parsed = await parseOperatorBody(request, aiUnifiedDeleteV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/conversations/${conversationId}/artifacts/${artifactId}`, 'DELETE', parsed.data);
+}
+
+export async function companionPreferencesList(request: NextRequest) {
+  if (Array.from(request.nextUrl.searchParams.keys()).length > 0) return invalid();
+  return proxy(request, `${prefix}/preferences`, 'GET');
+}
+
+export async function companionPreferencesConfirm(request: NextRequest) {
+  const parsed = await parseOperatorBody(request, aiLearnerPreferenceConfirmV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/preferences`, 'POST', parsed.data);
+}
+
+export async function companionPreferencesForget(request: NextRequest, preferenceId: string) {
+  if (!uuid.safeParse(preferenceId).success) return invalid();
+  const parsed = await parseOperatorBody(request, aiLearnerPreferenceForgetV1Schema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/preferences/${preferenceId}`, 'DELETE', parsed.data);
 }

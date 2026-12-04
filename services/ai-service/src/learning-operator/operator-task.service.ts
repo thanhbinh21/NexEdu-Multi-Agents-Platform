@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '../generated/prisma/index.js';
 import { z } from 'zod';
 import type { LearningOperatorOperation, LearningOperatorTask } from '../generated/prisma/index.js';
-import { cancelOperatorTaskInputSchema, confirmOperatorTaskInputSchema, recoverOperatorTaskInputSchema, respondOperatorTaskInputSchema,
-  reviseOperatorProposalInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from '@lms/types';
+import { cancelOperatorTaskInputSchema, confirmOperatorTaskInputSchema, ownerItemActionInputV2Schema, recoverOperatorTaskInputSchema,
+  respondOperatorTaskInputSchema, reviseOperatorProposalInputSchema, sendOperatorMessageInputSchema, startOperatorTaskInputSchema } from '@lms/types';
 import { operatorDecisionSchema, ownerPrepareRequestSchema } from '@lms/types';
 import { ownerAdmissionSchema, ownerCommandAckSchema, ownerControlAckSchema, ownerGrantAckSchema, ownerInvalidateRequestSchema,
   ownerDispatchResolutionSchema, ownerReadbackOutcomeSchema, ownerRecoveryEvidenceSchema } from '@lms/types';
@@ -468,7 +468,8 @@ export class OperatorTaskService {
       || serviceBodyHash(admission.operations) !== serviceBodyHash(taskInput.operations)
       || 'recipe' in taskInput && !admission.operations.includes(taskInput.recipe.mode))) throw operatorError('OUTSIDE_SCOPE', 403);
     if (taskInput.kind !== 'EDIT_OWNED_ROADMAP' && admission.operations !== undefined) throw operatorError('REQUEST_MISMATCH');
-    if (binding && taskInput.kind !== 'GOAL_TO_SKILLS') throw operatorError('INVALID_INPUT', 400);
+    const isBoundEdit = taskInput.kind === 'EDIT_OWNED_ROADMAP' && 'recipe' in taskInput;
+    if (binding && taskInput.kind !== 'GOAL_TO_SKILLS' && !isBoundEdit) throw operatorError('INVALID_INPUT', 400);
     const goal = taskInput.kind === 'GOAL_TO_SKILLS' ? taskInput.goal : undefined;
     const editIntent = taskInput.kind === 'EDIT_OWNED_ROADMAP' ? parseOperatorEditIntentInput(taskInput) : undefined;
     const storedInput = taskInput.kind === 'GOAL_TO_SKILLS'
@@ -481,8 +482,10 @@ export class OperatorTaskService {
       const prior = await tx.learningOperatorTask.findUnique({ where: { ownerId_requestId: { ownerId: actor.userId, requestId: taskInput.requestId } } });
       if (prior) {
         const priorPayload = prior.payload && typeof prior.payload === 'object' && !Array.isArray(prior.payload) ? prior.payload as Record<string, unknown> : null;
-        if (prior.ownerId !== actor.userId || prior.requestHash !== hash || binding && (prior.kind !== 'GOAL_TO_SKILLS' || !goal
-          || priorPayload?.goal !== goal && priorPayload?.goal !== maskOperatorGoal(goal)) || prior.id !== admission.taskId) throw operatorError('REQUEST_MISMATCH');
+        if (prior.ownerId !== actor.userId || prior.requestHash !== hash || binding && (prior.kind !== taskInput.kind
+          || taskInput.kind === 'GOAL_TO_SKILLS' && (!goal || priorPayload?.goal !== goal && priorPayload?.goal !== maskOperatorGoal(goal))
+          || isBoundEdit && serviceBodyHash(priorPayload?.recipe ?? null) !== serviceBodyHash(taskInput.recipe))
+          || prior.id !== admission.taskId) throw operatorError('REQUEST_MISMATCH');
         const priorControls = prior.controls && typeof prior.controls === 'object' && !Array.isArray(prior.controls) ? prior.controls as Record<string, unknown> : {};
         if (priorControls.ownerControlEpoch !== admission.controlEpoch
           || serviceBodyHash(priorControls.compositionChild ?? null) !== serviceBodyHash(compositionChild ?? null)
@@ -492,7 +495,7 @@ export class OperatorTaskService {
       }
       const now = new Date();
       if (binding) {
-        if (taskInput.kind !== 'GOAL_TO_SKILLS') throw operatorError('INVALID_INPUT', 400);
+        if (taskInput.kind !== 'GOAL_TO_SKILLS' && !isBoundEdit) throw operatorError('INVALID_INPUT', 400);
         await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${binding.conversationId} FOR UPDATE`;
         const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: binding.conversationId } });
         if (!conversation || conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= now) {
@@ -502,9 +505,12 @@ export class OperatorTaskService {
         const payload = turn?.input && typeof turn.input === 'object' && !Array.isArray(turn.input) ? turn.input as Record<string, unknown> : null;
         const action = payload?.actionBinding && typeof payload.actionBinding === 'object' && !Array.isArray(payload.actionBinding)
           ? payload.actionBinding as Record<string, unknown> : null;
+        const bindingMatches = isBoundEdit
+          ? action?.kind === 'EDIT_OWNED_ROADMAP' && serviceBodyHash(action.recipe ?? null) === serviceBodyHash(taskInput.recipe)
+          : taskInput.kind === 'GOAL_TO_SKILLS' && action?.goal === maskOperatorGoal(taskInput.goal) && payload?.goal === maskOperatorGoal(taskInput.goal);
         if (!turn || turn.status !== 'COMPLETED' || turn.payloadExpiresAt <= now || payload?.kind !== 'ACTION_HANDOFF'
           || action?.phase !== 'PREPARED' || action.requestHash !== binding.requestHash || action.operatorRequestId !== taskInput.requestId
-          || action.goal !== maskOperatorGoal(taskInput.goal) || payload.goal !== maskOperatorGoal(taskInput.goal)) throw operatorError('NOT_FOUND', 404);
+          || !bindingMatches) throw operatorError('NOT_FOUND', 404);
       }
       const browser = browserLiveSession();
       const devSession = developmentSession();
@@ -1526,7 +1532,7 @@ export class OperatorTaskService {
     }
     const pending = initialCheckpoint?.pendingOwnerPrepare && typeof initialCheckpoint.pendingOwnerPrepare === 'object'
       && !Array.isArray(initialCheckpoint.pendingOwnerPrepare) ? initialCheckpoint.pendingOwnerPrepare as Record<string, unknown> : undefined;
-    if (initialCheckpoint && pending && initial.status === 'PARTIAL' && !initial.currentOperationId
+    if (initialCheckpoint && pending && ['PARTIAL', 'UNKNOWN'].includes(initial.status) && !initial.currentOperationId
       && (initial.outcome as { reason?: unknown } | null)?.reason === 'UNKNOWN_OUTCOME') {
       const request = ownerPrepareRequestSchema.safeParse(pending.request);
       const args = operatorDecisionSchema.safeParse({ kind: 'tool', name: 'preview_skills', args: pending.args });
@@ -1534,6 +1540,9 @@ export class OperatorTaskService {
         ? initialCheckpoint.context as Record<string, unknown> : undefined;
       const controls = initial.controls && typeof initial.controls === 'object' && !Array.isArray(initial.controls)
         ? initial.controls as Record<string, unknown> : {};
+      const directInput = startOperatorTaskInputSchema.safeParse(initial.payload);
+      const directRecipe = directInput.success && directInput.data.kind === 'EDIT_OWNED_ROADMAP'
+        && 'recipe' in directInput.data ? ownerItemActionInputV2Schema.safeParse(directInput.data.recipe) : undefined;
       const requestSkills = request.success && request.data.recipe.mode === 'SKILLS'
         ? request.data.recipe.skills.map(skill => skill.catalogRef?.kind === 'ROADMAP' ? skill.catalogRef.id : undefined) : [];
       const exactPendingPrepare = request.success && args.success && args.data.kind === 'tool' && args.data.name === 'preview_skills'
@@ -1548,6 +1557,24 @@ export class OperatorTaskService {
           === serviceBodyHash(request.data.recipe.excludedCanonicalItemIds ?? [])
         && (args.data.args.title === undefined || args.data.args.title === request.data.recipe.title)
         && pending.requestHash === serviceBodyHash(request.data) && !initialCheckpoint.pendingAiRequestId;
+      const exactV2PendingPrepare = request.success && directInput.success && directInput.data.kind === 'EDIT_OWNED_ROADMAP'
+        && 'recipe' in directInput.data && directRecipe?.success && request.data.recipe.mode.startsWith('ITEM_')
+        && initial.kind === 'EDIT_OWNED_ROADMAP' && directInput.data.operations.length === 1
+        && directInput.data.operations[0] === directInput.data.recipe.mode
+        && serviceBodyHash(controls.ownerEditOperations ?? null) === serviceBodyHash(directInput.data.operations)
+        && directInput.data.operations.includes(directRecipe.data.mode)
+        && pending.args !== null && typeof pending.args === 'object' && !Array.isArray(pending.args)
+        && serviceBodyHash(pending.args) === serviceBodyHash({ kind: 'V2_RECIPE', recipe: directRecipe.data })
+        && serviceBodyHash({ commandId: request.data.recipe.commandId, ...directRecipe.data }) === serviceBodyHash(request.data.recipe)
+        && request.data.recipe.mode === directRecipe.data.mode && request.data.recipe.planId === directRecipe.data.planId
+        && request.data.recipe.expectedRevision === directRecipe.data.expectedRevision
+        && request.data.taskId === id && request.data.operationId === stableOwnerOperationId(id, request.data.proposalRevision)
+        && request.data.recipe.commandId === stableOwnerCommandId(id, request.data.proposalRevision)
+        && request.data.proposalRevision === context?.nextProposalRevision
+        && request.data.expectedControlEpoch === context?.ownerControlEpoch && request.data.expectedControlEpoch === controls.ownerControlEpoch
+        && context?.editTarget !== undefined && serviceBodyHash(context.editTarget) === serviceBodyHash({
+          planId: directRecipe.data.planId, expectedRevision: directRecipe.data.expectedRevision,
+        }) && pending.requestHash === serviceBodyHash(request.data) && !initialCheckpoint.pendingAiRequestId;
       const exactNativeDelta = request.success && request.data.taskId === id
         && request.data.operationId === stableOwnerOperationId(id, request.data.proposalRevision)
         && request.data.recipe.commandId === stableOwnerCommandId(id, request.data.proposalRevision)
@@ -1559,7 +1586,7 @@ export class OperatorTaskService {
             isOperatorRecord(initial.payload) ? initial.payload.append : undefined))
           || (request.data.recipe.mode === 'ARCHIVE' && initial.kind === 'ARCHIVE_CREATED_PLAN'
             && request.data.proposalRevision === 1));
-      if (!exactPendingPrepare && !exactNativeDelta) throw operatorError('UNKNOWN_OUTCOME');
+      if (!exactPendingPrepare && !exactV2PendingPrepare && !exactNativeDelta) throw operatorError('UNKNOWN_OUTCOME');
 
       let enqueued = false;
       const result = await this.prisma.$transaction(async tx => {
@@ -1583,9 +1610,9 @@ export class OperatorTaskService {
           where: { taskId: id, status: { in: ['PENDING', 'UNKNOWN'] }, requestId: { notIn: retainedInferenceSources(task) } }, select: { id: true },
         });
         const otherUnknownWrite = await tx.learningOperatorOperation.findFirst({ where: { ownerId: actor.userId, status: { in: ['UNKNOWN', 'APPLYING'] } }, select: { id: true } });
-        if (task.taskRevision !== expectedTaskRevision || task.status !== 'PARTIAL' || task.currentOperationId
+        if (task.taskRevision !== expectedTaskRevision || task.status !== initial.status || task.currentOperationId
           || task.kind !== initial.kind || !currentPending || serviceBodyHash(currentPending) !== serviceBodyHash(pending)
-          || exactNativeDelta && serviceBodyHash(task.payload) !== serviceBodyHash(initial.payload)
+          || (exactNativeDelta || exactV2PendingPrepare) && serviceBodyHash(task.payload) !== serviceBodyHash(initial.payload)
           || !this.policy.enabled || !isAgentPolicyEnabled(this.policy) || task.policyVersion !== this.policy.version
           || task.manifestVersion !== this.policy.manifestVersion || task.profileVersion !== this.policy.profileVersion
           || this.policy.providerEnabled && task.kind !== 'ARCHIVE_CREATED_PLAN' && task.consentVersion !== this.policy.provider?.termsVersion

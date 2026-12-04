@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "NexEdu AI — Proposed Hybrid Roles",
+    "locale": "en",
+    "output": "docs/ai-agent/diagrams/unified-ai-20261203/unified-ai.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    { "id": "learner", "type": "frontend", "label": "One AI Conversation", "sublabel": "Contextual learner entries", "pos": [390, 40], "size": [200, 64] },
+    { "id": "gateway", "type": "security", "label": "BFF / Kong / Facade", "sublabel": "Identity and scoped admission", "pos": [390, 200], "size": [200, 64] },
+    { "id": "main", "type": "backend", "label": "Main Agent", "sublabel": "Answer / tools / delegate", "pos": [390, 360], "size": [200, 72] },
+    { "id": "context", "type": "backend", "label": "Context and Memory", "sublabel": "Authorized refs and passages", "pos": [50, 360], "size": [200, 72] },
+    { "id": "owners", "type": "database", "label": "Domain Owners", "sublabel": "Source truth / native effects", "pos": [50, 540], "size": [200, 72] },
+    { "id": "cpm", "type": "security", "label": "CPM / Registry", "sublabel": "All model calls governed", "pos": [730, 360], "size": [200, 72] },
+    { "id": "models", "type": "external", "label": "Eligible Providers", "sublabel": "Qualified route and purpose", "pos": [730, 540], "size": [200, 72] },
+    { "id": "harness", "type": "backend", "label": "Shared Task Harness", "sublabel": "Journal / outbox / Kafka / Redis", "pos": [370, 540], "size": [240, 72] },
+    { "id": "coach", "type": "backend", "label": "Study Coach", "sublabel": "Recall / hints / feedback", "pos": [210, 760], "size": [200, 72] },
+    { "id": "analyst", "type": "backend", "label": "Knowledge Analyst", "sublabel": "Synthesis / source analysis", "pos": [570, 760], "size": [200, 72] }
+  ],
+  "connections": [
+    { "id": "admit", "from": "learner", "to": "gateway", "label": "request" },
+    { "id": "main-run", "from": "gateway", "to": "main", "label": "authorized run" },
+    { "id": "read-context", "from": "main", "to": "context", "label": "resolve scope" },
+    { "id": "owner-source", "from": "context", "to": "owners", "label": "owner APIs" },
+    { "id": "model-admission", "from": "main", "to": "cpm", "label": "inference", "variant": "security" },
+    { "id": "provider-send", "from": "cpm", "to": "models", "label": "eligible dispatch", "variant": "security" },
+    { "id": "delegate", "from": "main", "to": "harness", "label": "bounded task", "variant": "dashed" },
+    { "id": "study", "from": "harness", "to": "coach", "label": "study session", "variant": "dashed" },
+    { "id": "analysis", "from": "harness", "to": "analyst", "label": "analysis task", "variant": "dashed" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Proposed integration", "items": ["Role map, not a deployed topology", "Main answers simple requests directly", "Depth 1; one active child per parent"] },
+    { "dot": "emerald", "title": "Shared execution", "items": ["Child calls also pass through CPM", "Postgres journal is durable authority", "Validated results join Main once"] },
+    { "dot": "rose", "title": "Owner authority", "items": ["Native effects require exact confirmation", "No LLM grading or mastery decisions", "SSRC history preserved; new design free"] }
+  ]
+}

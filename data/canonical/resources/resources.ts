@@ -1714,7 +1714,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.django",
@@ -1736,7 +1736,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.fastapi",
@@ -1780,7 +1780,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.ietf-tcp",
@@ -1923,7 +1923,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.nist-cybersecurity",
@@ -1989,7 +1989,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.postgresql",
@@ -2110,7 +2110,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.terraform",
@@ -2121,7 +2121,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.official.vue",
@@ -2132,7 +2132,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.openai",
@@ -2275,7 +2275,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.src.typescript",
@@ -2319,7 +2319,7 @@ export const ROADMAP_RESOURCES:RoadmapResource[]=[
     "kind": "DOCUMENTATION",
     "language": "en",
     "level": "Direct technical reference; scope and dialect follow the source",
-    "reviewStatus": "PENDING"
+    "reviewStatus": "REVIEWED"
   },
   {
     "id": "resource.database.microsoft.normalization",

@@ -20,12 +20,13 @@ export function applyAiDevelopmentDefaults(env: NodeJS.ProcessEnv): void {
 }
 
 export function resolveAiServiceConfig(env: NodeJS.ProcessEnv = process.env) {
-  const providerValidation = validateProviderConfiguration(env);
-  if (!providerValidation.valid) {
+  const policy = loadAiPolicy(env, false);
+  const providerValidation = validateProviderConfiguration(env,policy.canonicalRoutes?.status ?? null);
+  if (!providerValidation.valid && !policy.canonicalRoutes) {
     throw new Error(`INVALID_AI_PROVIDER_CONFIG:${providerValidation.errors.join(',')}`);
   }
-  const policy = loadAiPolicy(env, false);
   return { port: resolveAiServiceEnv(env).PORT, processRole: resolveAiProcessRole(env),
-    providerDispatchConfigured: policy.profiles.some((profile) => profile.configured),
+    providerDispatchConfigured: policy.canonicalRoutes?.status === 'READY' || policy.profiles.some((profile) => profile.configured),
+    ...(policy.canonicalRoutes ? {canonicalProviderConfigStatus:policy.canonicalRoutes.status} : {}),
     providerDiagnostics: policy.diagnostics };
 }

@@ -12,7 +12,13 @@ export const AGENT_SUBSET_SERVICES = [
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const HASH_REGEX = /^[a-f0-9]{64}$/u;
 const VALID_MODES = new Set(['SAFE_OFF', 'INFERENCE_READY', 'CREATE_AUTHORIZED']);
-const NATIVE_OPERATIONS = new Set(['APPEND', 'ARCHIVE', 'RENAME_TITLE', 'REORDER_PLACEMENTS', 'REMOVE_PLACEMENTS']);
+const NATIVE_OPERATIONS = new Set(['APPEND', 'ARCHIVE', 'RENAME_TITLE', 'REORDER_PLACEMENTS', 'REMOVE_PLACEMENTS',
+  'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER']);
+const OPERATIONAL_OWNER_ACTIONS = {
+  version: 1,
+  approvalRef: 'PO-unified-ai-core-development-owner-actions-2026-12-04',
+  operations: ['APPEND', 'RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'],
+};
 const OPERATIONAL_APPROVAL = {
   id: 'e0518658-f919-4ee1-a961-2c8bc2771411',
   ref: 'PO-agent1-always-on-development-2026-11-21',
@@ -29,6 +35,7 @@ function canonicalProfilePayload(profile) {
     startsAt: profile.startsAt,
     expiresAt: profile.expiresAt,
     ...(profile.operational ? { operational: profile.operational } : {}),
+    ...(profile.operationalOwnerActions ? { operationalOwnerActions: profile.operationalOwnerActions } : {}),
     ...(profile.caps ? { caps: {
       maxPhysicalCalls: profile.caps.maxPhysicalCalls,
       maxCountTokens: profile.caps.maxCountTokens,
@@ -81,6 +88,18 @@ export function parseAgentDevProfile(raw, nowMs = Date.now()) {
         && route.profileVersion === OPERATIONAL_APPROVAL[lane].profileVersion
         && route.termsVersion === OPERATIONAL_APPROVAL[lane].termsVersion;
     }))) throw new Error('INVALID_AGENT_DEV_OPERATIONAL_SCOPE');
+  const ownerActions = parsed.operationalOwnerActions;
+  if (ownerActions !== undefined && (!operational || !ownerActions || typeof ownerActions !== 'object'
+    || Array.isArray(ownerActions) || Object.keys(ownerActions).sort().join(',') !== 'approvalRef,operations,version'
+    || ownerActions.version !== OPERATIONAL_OWNER_ACTIONS.version
+    || ownerActions.approvalRef !== OPERATIONAL_OWNER_ACTIONS.approvalRef
+    || !Array.isArray(ownerActions.operations)
+    || ownerActions.operations.length !== OPERATIONAL_OWNER_ACTIONS.operations.length
+    || new Set(ownerActions.operations).size !== ownerActions.operations.length
+    || OPERATIONAL_OWNER_ACTIONS.operations.some(operation => !ownerActions.operations.includes(operation))
+    || ownerActions.operations.some(operation => !OPERATIONAL_OWNER_ACTIONS.operations.includes(operation)))) {
+    throw new Error('INVALID_AGENT_DEV_OPERATIONAL_OWNER_ACTIONS');
+  }
   const expiresAtMs = operational ? Infinity : Date.parse(String(parsed.expiresAt ?? ''));
   if (!Number.isFinite(startsAtMs) || Number.isNaN(expiresAtMs) || expiresAtMs <= startsAtMs) {
     throw new Error('INVALID_AGENT_DEV_PROFILE_WINDOW');
@@ -195,6 +214,7 @@ export function deriveAgentProfileEnvironment(profile, baseEnv = process.env) {
       startsAt: profile.startsAt,
       expiresAt: profile.expiresAt,
       ...(profile.operational ? { operational: true } : {}),
+      ...(profile.operationalOwnerActions ? { operationalOwnerActions: profile.operationalOwnerActions } : {}),
       ...(profile.nativeCreate ? { maxCreateEffects: profile.nativeCreate.maxEffects } : {}),
       ...(profile.nativeOperations ? { nativeOperations: profile.nativeOperations } : {}),
       ...(profile.nativeTaskIds ? { nativeTaskIds: profile.nativeTaskIds } : {}),

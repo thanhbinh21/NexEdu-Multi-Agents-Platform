@@ -1,8 +1,13 @@
 const MAX_RETURN_INTENT_LENGTH = 2048;
 const MAX_RETURN_INTENT_DEPTH = 3;
+const aiPrimaryKeys = ['conversation', 'task', 'requestId'];
+const aiFocusKeys = ['session', 'artifact', 'job', 'workflow'];
+const aiId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const aiCatalogId = /^[a-z0-9][a-z0-9._-]{1,119}$/;
 
 const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
   { path: /^\/$/, query: new Set() },
+  { path: /^\/ai$/, query: new Set([...aiPrimaryKeys, ...aiFocusKeys, 'view', 'contextKind', 'id', 'roadmapId', 'courseId', 'lessonId', 'returnTo']) },
   { path: /^\/roadmaps$/, query: new Set(['kind', 'q']) },
   { path: /^\/creator\/studio(?:\/[a-z0-9._-]+)*$/i, query: new Set(['step', 'courseId', 'questionId']) },
   { path: /^\/admin\/roadmaps$/, query: new Set() },
@@ -53,6 +58,27 @@ const routeRules: Array<{ path: RegExp; query: ReadonlySet<string> }> = [
 /** Validate and preserve a same-origin learner route used to continue after authentication. */
 export function normalizeReturnIntent(value: string | null | undefined): string | null {
   return normalizeContinuation(value, 0);
+}
+
+function validAiSelection(params: URLSearchParams): boolean {
+  const has = (key: string) => params.has(key);
+  const get = (key: string) => params.get(key) ?? '';
+  const primary = aiPrimaryKeys.filter(has);
+  const focus = aiFocusKeys.filter(has);
+  if (primary.length > 1 || focus.length > 1 || (focus.length && !has('conversation'))) return false;
+  if ([...primary, ...focus].some((key) => !aiId.test(get(key)))) return false;
+  if (has('view') && !['history', 'tasks', 'preferences'].includes(get('view'))) return false;
+
+  const contextKeys = ['contextKind', 'id', 'roadmapId', 'courseId', 'lessonId'];
+  if (!contextKeys.some(has)) return true;
+  if (primary.length) return false;
+  const kind = get('contextKind');
+  if (kind === 'LESSON') {
+    return !has('id') && !has('roadmapId') && aiId.test(get('courseId')) && /^[a-z0-9][a-z0-9._:-]{0,139}$/i.test(get('lessonId'));
+  }
+  if (has('courseId') || has('lessonId') || (has('roadmapId') && (kind !== 'ITEM' || !aiId.test(get('roadmapId'))))) return false;
+  if (kind === 'MY_ROADMAP') return aiId.test(get('id'));
+  return ['PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'ITEM'].includes(kind) && aiCatalogId.test(get('id'));
 }
 
 function normalizeContinuation(value: string | null | undefined, depth: number): string | null {
@@ -157,6 +183,7 @@ function normalizeContinuation(value: string | null | undefined, depth: number):
   if (/^\/learn\/[0-9a-f-]{36}(?:\/lesson\/[a-z0-9_-]{1,160})?$/i.test(parsed.pathname)
     && counts.has('creatorQaPreview') && !counts.has('questionId')) return null;
   if (/^\/(?:instructor\/courses|creator\/studio\/courses)\/[0-9a-f-]{36}$/i.test(parsed.pathname) && !counts.has('step')) return null;
+  if (parsed.pathname === '/ai' && !validAiSelection(parsed.searchParams)) return null;
 
   return value;
 }

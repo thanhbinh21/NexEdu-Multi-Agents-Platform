@@ -201,6 +201,7 @@ describe('WP2 FloatingResearchIndicator', () => {
   it('hides duplicate workspace and auth indicators while allowing all authorized roles', () => {
     expect(isIndicatorRouteHidden('/research')).toBe(true);
     expect(isIndicatorRouteHidden('/research/history')).toBe(true);
+    expect(isIndicatorRouteHidden('/ai')).toBe(true);
     expect(isIndicatorRouteHidden('/admin/users')).toBe(false);
     expect(isIndicatorRouteHidden('/instructor/courses')).toBe(false);
     expect(isIndicatorRouteHidden('/login')).toBe(true);

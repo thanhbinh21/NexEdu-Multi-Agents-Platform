@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 import {
   FileText,
   Info,
@@ -23,6 +24,9 @@ import { operatorWorkflowStatusLabels } from './companion-workspace-helpers';
 export interface AgentWorkspaceSidebarProps {
   open: boolean;
   embedded?: boolean;
+  workspaceTitle?: string;
+  historyContent?: ReactNode;
+  historyNotice?: ReactNode;
   onClose: () => void;
   onNewChat: () => void;
   onStartCreateRoadmap: () => void;
@@ -53,6 +57,9 @@ export interface AgentWorkspaceSidebarProps {
 export function AgentWorkspaceSidebar({
   open,
   embedded = false,
+  workspaceTitle,
+  historyContent,
+  historyNotice,
   onClose,
   onNewChat,
   onStartCreateRoadmap,
@@ -92,7 +99,7 @@ export function AgentWorkspaceSidebar({
         <div className="flex items-center gap-2.5">
           <Agent1Avatar className="size-8" />
           <div>
-            <p className="text-sm font-bold tracking-tight text-foreground">Trợ lý học tập</p>
+            <p className="text-sm font-bold tracking-tight text-foreground">{workspaceTitle ?? 'Trợ lý học tập'}</p>
             <p className="text-[11px] font-medium text-muted-foreground">Hỏi đáp &amp; Lập lộ trình</p>
           </div>
         </div>
@@ -143,7 +150,8 @@ export function AgentWorkspaceSidebar({
         {/* Scrollable 3-group body */}
         <div className="flex-1 space-y-4 overflow-y-auto py-1 pr-0.5 text-xs">
           {/* Group 1: Conversations */}
-          <section aria-label="Hội thoại">
+          {historyNotice}
+          {historyContent ?? <section aria-label="Hội thoại">
             <div className="flex items-center justify-between px-2 py-1">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Hội thoại
@@ -228,7 +236,7 @@ export function AgentWorkspaceSidebar({
                 )}
               </div>
             )}
-          </section>
+          </section>}
 
           {/* Group 2: Active / Recovery Operator Tasks */}
           <section aria-label="Lộ trình đang làm" className="border-t border-border/40 pt-3">

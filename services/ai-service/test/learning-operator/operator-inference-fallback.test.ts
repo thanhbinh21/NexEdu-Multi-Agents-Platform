@@ -17,7 +17,7 @@ function fixture() {
     currentOperationId: null, payload: { goal: 'Learn SQL', backupConsent: { accepted: true, ...profile } },
     checkpoint: { pendingAiRequestId: sourceId, observations: [], context: {} } };
   delete task.payload.backupConsent.disclosure;
-  const source = { requestId: sourceId, provider: 'gemini', profileVersion: 'primary', inputHash: 'a'.repeat(64),
+  const source = { requestId: sourceId, provider: 'groq', profileVersion: 'primary', inputHash: 'a'.repeat(64),
     ownerResourceRef: 'OPERATOR_TASK:' + createHash('sha256').update(taskId).digest('hex') + ':2', result: null };
   const tx: any = { $executeRaw: vi.fn(), $queryRaw: vi.fn(async () => [{ generation: 1, state: 'ACTIVE' }]),
     learningOperatorTask: { findUnique: vi.fn(async () => task), updateMany: vi.fn(async ({ data }: any) => {
@@ -29,8 +29,8 @@ function fixture() {
     learningOperatorOperation: { count: vi.fn(async () => 0) },
     learningOperatorUsageAttempt: { findMany: vi.fn(async () => [{ requestId: sourceId, status: 'FAILED' }]) },
     aiProviderRequest: { findUnique: vi.fn(async () => source) } };
-  const lookup = vi.fn(async () => ({ provider: 'gemini', attemptIds: [sourceId], reservedUsdMicros: '4', actualUsdMicros: '0',
-    dispatchCertainty: 'NOT_SENT', generateDispatchState: 'NOT_SENT', providerFailure: { provider: 'gemini',
+  const lookup = vi.fn(async () => ({ provider: 'groq', attemptIds: [sourceId], reservedUsdMicros: '4', actualUsdMicros: '0',
+    dispatchCertainty: 'NOT_SENT', generateDispatchState: 'NOT_SENT', providerFailure: { provider: 'groq',
       phase: 'GENERATE', errorOrigin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', providerStatus: 503 } }));
   const service = new OperatorTaskService({ $transaction: async (work: any) => work(tx) } as any,
     { maxCalls: 8, maxTools: 12, maxActiveMs: 120_000 } as any, async () => {}, lookup as any);
@@ -48,7 +48,7 @@ describe('Operator independent inference claim', () => {
     expect(task.checkpoint.observations).toEqual([]);
     expect(task.checkpoint.context.observedRefs).toEqual([]);
     expect(task.checkpoint.workflowSelectionAttempted).toBe(false);
-    expect(source.provider).toBe('gemini');
+    expect(source.provider).toBe('groq');
     expect(tx.learningOperatorTask.updateMany).toHaveBeenCalledOnce();
     expect(await service.claimInferenceFallback(lease, sourceId, profile)).toBeUndefined();
   });
@@ -107,9 +107,9 @@ describe('Operator independent inference claim', () => {
   it('blocks SENT quota errors rather than replaying them through a different provider', async () => {
     const f = fixture();
     f.lookup.mockResolvedValueOnce({
-      provider: 'gemini', attemptIds: [sourceId], reservedUsdMicros: '4', actualUsdMicros: '0',
+      provider: 'groq', attemptIds: [sourceId], reservedUsdMicros: '4', actualUsdMicros: '0',
       dispatchCertainty: 'SENT', generateDispatchState: 'SENT',
-      providerFailure: { provider: 'gemini', phase: 'GENERATE', errorOrigin: 'PROVIDER', category: 'RATE_LIMIT_EXCEEDED', providerStatus: 429 },
+      providerFailure: { provider: 'groq', phase: 'GENERATE', errorOrigin: 'PROVIDER', category: 'RATE_LIMIT_EXCEEDED', providerStatus: 429 },
     });
     const claim = await f.service.claimInferenceFallback(f.lease, sourceId, profile);
     expect(claim).toBeUndefined();
@@ -129,5 +129,15 @@ describe('Operator independent inference claim', () => {
       dispatchCertainty: 'UNKNOWN', generateDispatchState: 'UNKNOWN', providerFailure: { provider: 'groq', phase: 'GENERATE',
         errorOrigin: 'PROVIDER', category: 'PROVIDER_HOLD' } } as never);
     expect(await unknown.service.claimInferenceFallback(unknown.lease, sourceId, { ...profile, provider: 'deepseek' })).toBeUndefined();
+  });
+
+  it('blocks legacy gemini source under current approved route classifier', async () => {
+    const f = fixture();
+    f.source.provider = 'gemini';
+    f.lookup.mockResolvedValueOnce({ provider: 'gemini', attemptIds: [sourceId], reservedUsdMicros: '4', actualUsdMicros: '0',
+      dispatchCertainty: 'NOT_SENT', generateDispatchState: 'NOT_SENT', providerFailure: { provider: 'gemini',
+        phase: 'GENERATE', errorOrigin: 'PROVIDER', category: 'TRANSIENT_SERVER_ERROR', providerStatus: 503 } } as never);
+    expect(await f.service.claimInferenceFallback(f.lease, sourceId, profile)).toBeUndefined();
+    expect(f.tx.learningOperatorTask.updateMany).not.toHaveBeenCalled();
   });
 });

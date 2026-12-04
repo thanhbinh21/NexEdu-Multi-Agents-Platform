@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { CompanionConversationView, OperatorCapabilities, OperatorTaskView, RoadmapCatalogSnapshot } from '@lms/types';
+import type { AiStudySessionViewV1, CompanionConversationView, OperatorCapabilities, OperatorTaskView, RoadmapCatalogSnapshot } from '@lms/types';
 import { AgentChatTimeline } from './agent-chat-timeline';
 import type { AgentChatTimelineProps } from './agent-chat-timeline';
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
+import { canRespondToStudyStage, readUnifiedWorkspaceFocus, studyResponseActionLabel, studySummaryAction } from './unified-workspace-focus';
 import { operatorOutcomeMessage, operatorTaskNeedsRecovery, operatorVisibleStatus } from './learning-operator-state';
 import {
   resolveWorkspaceHeaderTitle,
@@ -22,6 +23,62 @@ import {
 vi.mock('next/link', () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }));
+
+describe('unified focus readback', () => {
+  const actorId = 'actor-a';
+  const conversationId = '11111111-1111-4111-8111-111111111111';
+  const otherConversationId = '22222222-2222-4222-8222-222222222222';
+  const focus = { kind: 'artifact', id: '33333333-3333-4333-8333-333333333333' } as const;
+  const artifact = {
+    schemaVersion: 1, id: focus.id, conversationId, revision: 2, kind: 'KNOWLEDGE_ANALYSIS', status: 'AVAILABLE',
+    createdAt: '2026-12-03T08:00:00.000Z', expiresAt: '2099-12-04T08:00:00.000Z',
+    resultHash: 'a'.repeat(64), title: 'Kết quả học SQL', summary: 'Bản tóm tắt', body: 'Nội dung', sources: [], limitations: [],
+  };
+
+  it('requests only the actor-bound conversation path and discards a mismatched readback', async () => {
+    const signal = new AbortController().signal;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ success: true, code: 200, message: '', data: { ...artifact, conversationId: otherConversationId } }))
+      .mockResolvedValueOnce(Response.json({ success: true, code: 200, message: '', data: artifact }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await expect(readUnifiedWorkspaceFocus(actorId, conversationId, focus, signal)).resolves.toBeNull();
+      await expect(readUnifiedWorkspaceFocus(actorId, conversationId, focus, signal)).resolves.toEqual({ kind: 'artifact', data: artifact });
+      expect(fetchMock).toHaveBeenCalledWith(`/api/learning-companion/conversations/${conversationId}/artifacts/${focus.id}`, expect.objectContaining({
+        method: 'GET', cache: 'no-store', signal, headers: { 'x-expected-user-id': actorId },
+      }));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('ignores a previously authorized response after navigation aborts its focus read', async () => {
+    const controller = new AbortController();
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      controller.abort();
+      return Response.json({ success: true, code: 200, message: '', data: artifact });
+    }));
+    try {
+      await expect(readUnifiedWorkspaceFocus(actorId, conversationId, focus, controller.signal)).resolves.toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('lets a revealed Coach answer complete the session summary stage', () => {
+    expect(canRespondToStudyStage('QUESTION')).toBe(true);
+    expect(canRespondToStudyStage('FEEDBACK')).toBe(true);
+    expect(canRespondToStudyStage('REVEALED')).toBe(true);
+    expect(canRespondToStudyStage('SUMMARY')).toBe(false);
+    expect(studyResponseActionLabel('REVEALED')).toBe('Kết thúc & xem tổng kết');
+  });
+
+  it('offers the completed Coach summary with its selected session reference', () => {
+    const session = {
+      schemaVersion: 1, id: focus.id, conversationId, revision: 5, status: 'COMPLETED', stage: 'SUMMARY',
+      createdAt: '2026-12-03T08:00:00.000Z', expiresAt: '2099-12-04T08:00:00.000Z',
+      summary: 'Tổng kết phiên ôn tập.',
+    } as AiStudySessionViewV1;
+    expect(studySummaryAction(session)).toEqual({ sessionId: focus.id, summary: 'Tổng kết phiên ôn tập.' });
+    expect(studySummaryAction({ ...session, status: 'ACTIVE' })).toBeNull();
+  });
+});
 
 const fullCapabilities = {
   enabled: true,
@@ -228,6 +285,21 @@ function renderChatTimeline(overrides: Partial<AgentChatTimelineProps> = {}) {
   };
   return renderToStaticMarkup(<AgentChatTimeline {...props} {...overrides} />);
 }
+
+describe('Unified Item edit proposal', () => {
+  it('renders the preview action for a completed Item update without a create decision', () => {
+    const conversation = makeConversation('conversation-sql');
+    conversation.turns[0]!.actionDecision = { kind: 'PREPARE_ITEM_EDIT', operation: 'ITEM_UPDATE',
+      summary: 'Review SQL context from the selected Coach and Analyst results.',
+      target: { kind: 'MY_ROADMAP', planId: '11111111-1111-4111-8111-111111111111', expectedRevision: 6 } };
+    const html = renderChatTimeline({ conversation, conversationId: conversation.conversationId,
+      onOpenItemEditDecision: vi.fn() });
+    expect(html).toContain('Đề xuất chỉnh sửa My Roadmap');
+    expect(html).toContain('Chuẩn bị bản xem trước chỉnh sửa');
+    expect(renderChatTimeline({ conversation, companionActionsEnabled: false,
+      onOpenItemEditDecision: vi.fn() })).not.toContain('Chuẩn bị bản xem trước chỉnh sửa');
+  });
+});
 
 describe('RoadmapWorkflowCard status consistency (Bug #4)', () => {
   it('renders single verified COMPLETE status without UNKNOWN or APPLIED_THEN_CHANGED warnings', () => {

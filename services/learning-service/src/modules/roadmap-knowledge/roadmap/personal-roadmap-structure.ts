@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { creatorSelectorKey, validatePersonalRoadmapDocument } from '@lms/types';
-import type { OwnerEditRecipeV1, PersonalPlacementOrigin, PersonalRoadmapDocument, PersonalRoadmapEditPreviewOperationV1, Roadmap, RoadmapCatalogSnapshot } from '@lms/types';
+import type { OwnerEditRecipeV1, OwnerItemActionV2, PersonalPlacementOrigin, PersonalRoadmapDocument,
+  PersonalRoadmapEditPreviewOperationV1, Roadmap, RoadmapCatalogSnapshot } from '@lms/types';
 import { PersonalRoadmapError, personalFingerprint, personalRecord } from './personal-roadmap-command.js';
 
 export function blankPersonalDocument(): PersonalRoadmapDocument {
@@ -146,17 +147,95 @@ export function reconcilePersonalDocument(
   return next;
 }
 
-export function preparePersonalRoadmapEditV1(document: PersonalRoadmapDocument, rawState: unknown, recipe: OwnerEditRecipeV1, currentTitle = '') {
+export function preparePersonalRoadmapEdit(document: PersonalRoadmapDocument, rawState: unknown, recipe: OwnerEditRecipeV1 | OwnerItemActionV2,
+  currentTitle = '', catalog?: RoadmapCatalogSnapshot | null) {
   const currentValidation = validatePersonalRoadmapDocument(document);
   if (currentValidation.errors.length) throw new PersonalRoadmapError('INVALID_GRAPH', 409, 'The owned roadmap has invalid structure');
   const next = structuredClone(document);
+  if ('schemaVersion' in recipe && recipe.mode === 'ITEM_ADD') {
+    const source = catalog?.dataset.roadmaps.find(roadmap => roadmap.id === recipe.sourceRoadmapId
+      && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status));
+    const sourcePlacement = source?.placements.find(placement => placement.id === recipe.sourcePlacementId && placement.itemId === recipe.itemId);
+    const publicItem = catalog?.dataset.items.some(item => item.id === recipe.itemId);
+    if (!source || !sourcePlacement || !publicItem || sourcePlacement.branchId || sourcePlacement.choiceMembership) {
+      throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'The requested public source item is unavailable');
+    }
+    if (next.placements.some(placement => placement.ref.kind === 'CANONICAL' && placement.ref.itemId === recipe.itemId)) {
+      throw new PersonalRoadmapError('ALREADY_PRESENT', 409, 'The canonical item already exists in this roadmap');
+    }
+    if (next.placements.length >= 500) throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'The roadmap has reached its placement limit');
+    const group = next.groups.find(candidate => candidate.id === recipe.groupId);
+    if (!group) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'The target group does not exist');
+    const prereqRelations = source.relations.filter(relation => relation.type === 'PREREQUISITE' && relation.toPlacementId === sourcePlacement.id);
+    const prerequisites = prereqRelations.map(relation => source.placements.find(placement => placement.id === relation.fromPlacementId));
+    if (prerequisites.some(placement => !placement || !next.placements.some(candidate => candidate.ref.kind === 'CANONICAL'
+      && candidate.ref.itemId === placement.itemId))) {
+      throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'The item requires a prerequisite that is not in the owned roadmap');
+    }
+    const placementId = `canonical.${recipe.itemId}`;
+    const order = next.placements.length;
+    next.placements.push({ id: placementId, ref: { kind: 'CANONICAL', itemId: recipe.itemId }, groupId: recipe.groupId, order,
+      importance: recipe.importance, context: recipe.context ?? '', origin: personalOrigin(source, sourcePlacement.id) });
+    for (const relation of prereqRelations) {
+      const dependency = source.placements.find(placement => placement.id === relation.fromPlacementId)!;
+      const existing = next.placements.find(placement => placement.ref.kind === 'CANONICAL' && placement.ref.itemId === dependency.itemId)!;
+      next.relations.push({ id: `item-action.${personalFingerprint({ commandId: recipe.commandId, relationId: relation.id }).slice(0, 40)}`,
+        type: 'PREREQUISITE', fromPlacementId: existing.id, toPlacementId: placementId, reason: relation.reason });
+    }
+    const validation = validatePersonalRoadmapDocument(next);
+    if (validation.errors.length || validation.warnings.some(warning => warning.reason === 'RELATION_REVERSES_ORDER')) {
+      throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'The item cannot be added without breaking roadmap structure');
+    }
+    return { document: next, learningState: rawState,
+      operation: { kind: 'ITEM_ADD' as const, noOp: false as const, addedPlacement: { placementId, itemId: recipe.itemId, groupId: recipe.groupId,
+        order, importance: recipe.importance, context: recipe.context ?? '' } } };
+  }
+  if ('schemaVersion' in recipe && recipe.mode === 'ITEM_UPDATE') {
+    const placement = next.placements.find(candidate => candidate.id === recipe.placementId);
+    if (!placement) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'The exact target placement does not exist');
+    const before = { importance: placement.importance, contextLength: placement.context.trim().length, privateTitleChanged: false,
+      privateDescriptionLength: 0 };
+    const priorImportance = placement.importance;
+    const priorContext = placement.context;
+    if (recipe.importance !== undefined) placement.importance = recipe.importance;
+    if (recipe.context !== undefined) placement.context = recipe.context;
+    if (recipe.privateOverride) {
+      if (placement.ref.kind !== 'PRIVATE') throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Private overrides require an exact private placement');
+      const privateItemId = placement.ref.privateItemId;
+      const item = next.privateItems.find(candidate => candidate.id === privateItemId);
+      if (!item || item.purpose === 'UNSUPPORTED_SKILL') throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'This private item cannot be retargeted');
+      const beforeItemTitle = item.title;
+      const beforeItemDescription = item.description;
+      before.privateDescriptionLength = beforeItemDescription.length;
+      if (recipe.privateOverride.title !== undefined) item.title = recipe.privateOverride.title;
+      if (recipe.privateOverride.description !== undefined) item.description = recipe.privateOverride.description;
+      const after = { importance: placement.importance, contextLength: placement.context.trim().length,
+        privateTitleChanged: item.title !== beforeItemTitle, privateDescriptionLength: item.description.length,
+        ...(recipe.context !== undefined ? { context: recipe.context } : {}),
+        ...(recipe.privateOverride.title !== undefined ? { privateTitle: recipe.privateOverride.title } : {}),
+        ...(recipe.privateOverride.description !== undefined ? { privateDescription: recipe.privateOverride.description } : {}) };
+      const validation = validatePersonalRoadmapDocument(next);
+      if (validation.errors.length) throw new PersonalRoadmapError('INVALID_GRAPH', 409, 'The requested item update is invalid');
+      return { document: next, learningState: rawState,
+        operation: { kind: 'ITEM_UPDATE' as const, noOp: placement.importance === priorImportance && placement.context === priorContext
+          && item.title === beforeItemTitle && item.description === beforeItemDescription, placementId: placement.id,
+        importanceChanged: placement.importance !== priorImportance, contextChanged: placement.context !== priorContext, before, after } };
+    }
+    const after = { importance: placement.importance, contextLength: placement.context.trim().length, privateTitleChanged: false, privateDescriptionLength: 0,
+      ...(recipe.context !== undefined ? { context: recipe.context } : {}) };
+    const validation = validatePersonalRoadmapDocument(next);
+    if (validation.errors.length) throw new PersonalRoadmapError('INVALID_GRAPH', 409, 'The requested item update is invalid');
+    return { document: next, learningState: rawState,
+      operation: { kind: 'ITEM_UPDATE' as const, noOp: placement.importance === priorImportance && placement.context === priorContext,
+        placementId: placement.id, importanceChanged: placement.importance !== priorImportance, contextChanged: placement.context !== priorContext, before, after } };
+  }
   if (recipe.mode === 'RENAME_TITLE') return { document: next, learningState: rawState,
     operation: { kind: 'RENAME_TITLE', noOp: recipe.title === currentTitle, beforeTitle: currentTitle, afterTitle: recipe.title } satisfies PersonalRoadmapEditPreviewOperationV1 };
-  if (recipe.mode === 'REORDER_PLACEMENTS') {
+  if (recipe.mode === 'REORDER_PLACEMENTS' || 'schemaVersion' in recipe && recipe.mode === 'ITEM_REORDER') {
     const group = next.groups.find(candidate => candidate.id === recipe.groupId);
     const inGroup = next.placements.filter(placement => placement.groupId === recipe.groupId).sort((left, right) => left.order - right.order);
     const requested = recipe.placementIdsInOrder;
-    if (!group || !inGroup.length || requested.length !== inGroup.length
+    if (!group || !inGroup.length || 'schemaVersion' in recipe && inGroup.length > 20 || requested.length !== inGroup.length
       || new Set(requested).size !== requested.length || requested.some(id => !inGroup.some(placement => placement.id === id))) {
       throw new PersonalRoadmapError('INVALID_INPUT', 400, 'The requested order must include every placement in one group');
     }
@@ -171,13 +250,15 @@ export function preparePersonalRoadmapEditV1(document: PersonalRoadmapDocument, 
       throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'The requested order would make the roadmap structure invalid');
     }
     const after = requested.map(placementId => ({ placementId, order: next.placements.find(placement => placement.id === placementId)!.order }));
-    return { document: next, learningState: rawState, operation: { kind: 'REORDER_PLACEMENTS', noOp: before.every((row, index) => row.placementId === requested[index]),
-      groupId: recipe.groupId, before, after } satisfies PersonalRoadmapEditPreviewOperationV1 };
+    const noOp = before.every((row, index) => row.placementId === requested[index]);
+    return { document: next, learningState: rawState, operation: { kind: 'schemaVersion' in recipe ? 'ITEM_REORDER' as const : 'REORDER_PLACEMENTS' as const, noOp,
+      groupId: recipe.groupId, before, after } };
   }
 
   const removedIds = new Set(recipe.placementIds);
   const removed = document.placements.filter(placement => removedIds.has(placement.id)).sort((left, right) => left.order - right.order);
-  if (removed.length !== removedIds.size || removed.some(placement => placement.ref.kind !== 'CANONICAL')) {
+  const allowsPrivateRemoval = 'schemaVersion' in recipe && recipe.mode === 'ITEM_REMOVE';
+  if (removed.length !== removedIds.size || !allowsPrivateRemoval && removed.some(placement => placement.ref.kind !== 'CANONICAL')) {
     throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Only exact canonical placements in the owned roadmap can be removed');
   }
   if (removed.length === document.placements.length) {
@@ -255,16 +336,19 @@ export function preparePersonalRoadmapEditV1(document: PersonalRoadmapDocument, 
     const beforeOrder = beforeOrders.get(placement.id)!;
     return beforeOrder === placement.order ? [] : [{ placementId: placement.id, beforeOrder, afterOrder: placement.order }];
   });
-  const operation: PersonalRoadmapEditPreviewOperationV1 = {
-    kind: 'REMOVE_PLACEMENTS', noOp: false,
+  const learningRetention = { contextNotesRetained, existingNotesRetained: removed.filter(placement => typeof originalNotes[placement.id] === 'string').length,
+    cursorWillBeFiltered, skippedPlacementsWillBeFiltered, selectedChoicesWillBeFiltered, globalCanonicalProgressPreserved: true as const };
+  const operationDetails = { removedRelations: removedRelations.map(({ id, type, fromPlacementId, toPlacementId }) => ({ id, type, fromPlacementId, toPlacementId })),
+    removedChoiceCandidates, archivedResourceSelections, orderChanges, learningRetention };
+  if (allowsPrivateRemoval) {
+    return { document: next, learningState, operation: { kind: 'ITEM_REMOVE' as const, noOp: false as const,
+      removedPlacements: removed.map(placement => ({ placementId: placement.id,
+        ...(placement.ref.kind === 'CANONICAL' ? { itemId: placement.ref.itemId } : {}), private: placement.ref.kind === 'PRIVATE',
+        groupId: placement.groupId, order: placement.order, importance: placement.importance, contextLength: placement.context.trim().length })),
+      ...operationDetails } };
+  }
+  return { document: next, learningState, operation: { kind: 'REMOVE_PLACEMENTS' as const, noOp: false as const,
     removedPlacements: removed.map(placement => ({ placementId: placement.id, itemId: placement.ref.kind === 'CANONICAL' ? placement.ref.itemId : '',
       groupId: placement.groupId, order: placement.order, importance: placement.importance, contextLength: placement.context.trim().length })),
-    removedRelations: removedRelations.map(({ id, type, fromPlacementId, toPlacementId }) => ({ id, type, fromPlacementId, toPlacementId })),
-    removedChoiceCandidates, archivedResourceSelections, orderChanges,
-    learningRetention: { contextNotesRetained, existingNotesRetained: removed.filter(placement => typeof originalNotes[placement.id] === 'string').length,
-      cursorWillBeFiltered,
-      skippedPlacementsWillBeFiltered,
-      selectedChoicesWillBeFiltered, globalCanonicalProgressPreserved: true },
-  };
-  return { document: next, learningState, operation };
+    ...operationDetails } };
 }

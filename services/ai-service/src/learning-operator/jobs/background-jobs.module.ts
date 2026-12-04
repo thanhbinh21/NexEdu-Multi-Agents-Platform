@@ -10,6 +10,7 @@ import { OperatorModule } from '../operator.module.js';
 import { OperatorTaskService } from '../operator-task.service.js';
 import { CompanionModule } from '../../learning-companion/companion.module.js';
 import { CompanionService } from '../../learning-companion/companion.service.js';
+import { ChildTaskService } from '../../agent-core/child-task.service.js';
 import { LearningResearchModule } from '../../learning-research/learning-research.module.js';
 import { ResearchTaskService } from '../../learning-research/research-task.service.js';
 import { ResearchRunnerService } from '../../learning-research/research-runner.service.js';
@@ -41,11 +42,11 @@ import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../
     },
     {
       provide: BackgroundJobWorkerService,
-      inject: [PrismaService, OperatorTaskService, CompanionService, OperatorRunnerService, BackgroundJobRecoveryService, AI_QUALIFICATION_RUNTIME, ResearchTaskService, ResearchRunnerService, ResearchHandoffService],
+      inject: [PrismaService, OperatorTaskService, CompanionService, OperatorRunnerService, BackgroundJobRecoveryService, AI_QUALIFICATION_RUNTIME, ResearchTaskService, ResearchRunnerService, ResearchHandoffService, ChildTaskService],
       useFactory: (prisma: PrismaService, tasks: OperatorTaskService, companion: CompanionService,
         runner: OperatorRunnerService, recovery: BackgroundJobRecoveryService, qualification: AiQualificationRuntimeConfig | undefined,
-        researchTasks: ResearchTaskService, researchRunner: ResearchRunnerService, researchHandoff: ResearchHandoffService) =>
-        new BackgroundJobWorkerService(prisma, tasks, companion, runner, undefined, recovery, resolveAiProcessRole(), undefined, qualification, researchTasks, researchRunner, researchHandoff),
+        researchTasks: ResearchTaskService, researchRunner: ResearchRunnerService, researchHandoff: ResearchHandoffService, children: ChildTaskService) =>
+        new BackgroundJobWorkerService(prisma, tasks, companion, runner, undefined, recovery, resolveAiProcessRole(), undefined, qualification, researchTasks, researchRunner, researchHandoff, children),
     },
   ],
 })

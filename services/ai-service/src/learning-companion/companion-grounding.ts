@@ -1,5 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, readFileSync } from 'node:fs';
+import { serviceBodyHash } from '@lms/nestjs-common';
+import { z } from 'zod';
 import {
   COMPANION_BOUNDS,
   companionAnswerSchema,
@@ -27,7 +30,78 @@ import type {
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from './course-roadmap.source.js';
 
 const SOURCE_POLICY_ENV = 'COMPANION_APPROVED_SOURCE_USE_BASES';
+const KNOWLEDGE_EXPORT_POLICY_ENV = 'NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON';
 const ROADMAP_PUBLIC_STATUSES = new Set(['PREVIEW', 'SUPPORTED']);
+
+const exportFieldSchema = z.enum(['summary', 'scope', 'coreIdeas', 'examples']);
+const approvedKnowledgeExportEntrySchema = z.object({
+  sourceId: z.string().trim().min(1).max(160),
+  metadataHash: z.string().regex(/^[a-f0-9]{64}$/u),
+  allowedFields: z.array(exportFieldSchema).min(1).max(4).refine((values) => new Set(values).size === values.length),
+}).strict();
+export const approvedKnowledgeExportPolicySchema = z.object({
+  version: z.literal(1),
+  approvalId: z.string().trim().min(1).max(120),
+  approvalRef: z.string().trim().min(1).max(160),
+  purposes: z.array(z.enum(['MAIN', 'STUDY', 'ANALYSIS'])).min(1).max(3).refine((values) => new Set(values).size === values.length),
+  profileIds: z.array(z.string().trim().min(1).max(120)).min(1).max(16).refine((values) => new Set(values).size === values.length),
+  validFrom: z.string().datetime({ offset: true }),
+  validUntil: z.string().datetime({ offset: true }),
+  sources: z.array(approvedKnowledgeExportEntrySchema).max(2000),
+}).strict().refine((policy) => !policy.sources.some((s) => s.sourceId === '*') && !policy.profileIds.includes('*'));
+export type ApprovedKnowledgeExportPolicy = z.infer<typeof approvedKnowledgeExportPolicySchema>;
+
+let cachedDefaultExportPolicy: ApprovedKnowledgeExportPolicy | null | undefined;
+function loadApprovedKnowledgeExportPolicy(rawEnv = process.env[KNOWLEDGE_EXPORT_POLICY_ENV]): ApprovedKnowledgeExportPolicy | null {
+  if (rawEnv !== undefined) {
+    try {
+      const parsed = approvedKnowledgeExportPolicySchema.safeParse(JSON.parse(rawEnv));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+  if (cachedDefaultExportPolicy !== undefined) return cachedDefaultExportPolicy;
+  try {
+    const file = new URL('../../config/approved-knowledge-export.v1.json', import.meta.url);
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > 2_097_152) {
+      cachedDefaultExportPolicy = null;
+      return null;
+    }
+    const parsed = approvedKnowledgeExportPolicySchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+    cachedDefaultExportPolicy = parsed.success ? parsed.data : null;
+    return cachedDefaultExportPolicy;
+  } catch {
+    cachedDefaultExportPolicy = null;
+    return null;
+  }
+}
+
+export function resetApprovedKnowledgeExportCacheForTests(): void {
+  cachedDefaultExportPolicy = undefined;
+}
+
+export function sourceMetadataHash(source: Record<string, unknown>): string {
+  return serviceBodyHash({
+    id: source.id ?? null,
+    title: source.title ?? null,
+    publisher: source.publisher ?? null,
+    url: source.url ?? null,
+    version: source.version ?? null,
+    accessedAt: source.accessedAt ?? null,
+    useBasis: source.useBasis ?? null,
+    language: source.language ?? null,
+  });
+}
+
+function locatorToExportField(locator: string): z.infer<typeof exportFieldSchema> | null {
+  if (locator === 'item.summary') return 'summary';
+  if (locator === 'item.scope') return 'scope';
+  if (locator.startsWith('coreIdea:')) return 'coreIdeas';
+  if (locator.startsWith('example:')) return 'examples';
+  return null;
+}
 const QUERY_STOPWORDS = new Set([
   'a', 'an', 'the', 'what', 'is', 'are', 'was', 'were', 'do', 'does', 'did', 'how', 'why', 'when', 'where', 'which', 'who',
   'please', 'explain', 'briefly', 'short', 'answer', 'compare', 'comparison', 'difference', 'differences', 'between', 'vs', 'versus',
@@ -148,9 +222,25 @@ interface ItemCandidate {
   passages: PassageCandidate[];
 }
 
-function approvedUseBases(raw = process.env[SOURCE_POLICY_ENV]): Set<string> {
+function itemPassages(item: RoadmapItem, score: number, query: string): PassageCandidate[] {
+  const parts = [
+    { locator: 'item.summary', text: `${item.title}. ${item.summary}`, sourceIds: item.content.sourceIds, priority: 1 },
+    { locator: 'item.scope', text: [item.content.scope, ...item.content.inScope, ...item.content.outOfScope,
+      ...item.content.outcomes.map(outcome => outcome.description)].join('\n'), sourceIds: item.content.sourceIds, priority: 2 },
+    ...item.content.coreIdeas.map(idea => ({ locator: `coreIdea:${idea.id}`, text: `${idea.title}. ${idea.explanation}`, sourceIds: idea.sourceIds, priority: 4 })),
+    ...(item.content.examples ?? []).map((example, index) => ({ locator: `example:${index}`,
+      text: [example.title, example.explanation, example.code, example.expectedResult].filter(Boolean).join('\n'),
+      sourceIds: item.content.sourceIds, priority: 3 })),
+  ];
+  return parts.flatMap(part => part.text.trim() && part.sourceIds.length
+    ? [{ locator: part.locator, text: part.text, sourceIds: part.sourceIds, score: (scoreValues(query, [part.text]) || score) + part.priority / 100 }]
+    : []);
+}
+
+function approvedUseBases(raw = process.env[SOURCE_POLICY_ENV]): Set<string> | null {
+  if (raw === undefined) return null;
   try {
-    const values: unknown = JSON.parse(raw ?? '[]');
+    const values: unknown = JSON.parse(raw);
     return Array.isArray(values) && values.every((value) => typeof value === 'string' && value.trim().length > 0)
       ? new Set(values.map((value) => value.trim())) : new Set();
   } catch {
@@ -159,7 +249,12 @@ function approvedUseBases(raw = process.env[SOURCE_POLICY_ENV]): Set<string> {
 }
 
 export function isCompanionSourcePolicyConfigured(raw = process.env[SOURCE_POLICY_ENV]): boolean {
-  return approvedUseBases(raw).size > 0;
+  const legacyBases = approvedUseBases(raw);
+  if (legacyBases !== null) return legacyBases.size > 0;
+  const policy = loadApprovedKnowledgeExportPolicy();
+  if (!policy || !policy.sources.length) return false;
+  const now = Date.now();
+  return Date.parse(policy.validFrom) <= now && now < Date.parse(policy.validUntil);
 }
 
 function normalize(value: string): string {
@@ -169,6 +264,9 @@ function normalize(value: string): string {
 
 function tokens(value: string): string[] {
   const words = normalize(value)
+    .replace(/\bquan ly trang thai\b/g, ' state ')
+    .replace(/\bhoat dong ra sao\b/g, ' ')
+    .replace(/\btrong\b/g, ' ')
     .replace(/\bkiem thu\b/g, ' test ')
     .replace(/\bung dung\b/g, ' application ')
     .replace(/\b(?:nen tang|nguoi moi hoc|new learner|new learners|getting started)\b/g, ' foundation ')
@@ -218,6 +316,28 @@ function roadmapSearchText(roadmap: RoadmapDataset['roadmaps'][number]): string[
     ...roadmap.scope.outcomes.map((outcome) => outcome.description)];
 }
 
+function primaryCatalogTopicQuery(query: string, items: readonly RoadmapItem[]): string {
+  const explicitTopic = explicitTopicSwitchQuery(query);
+  const topic = explicitTopic ?? query;
+  const frequencies = new Map<string, number>();
+  for (const item of items) {
+    for (const token of new Set(tokens([item.title, ...(item.aliases ?? [])].join(' ')))) {
+      frequencies.set(token, (frequencies.get(token) ?? 0) + 1);
+    }
+  }
+  const queryTokens = [...new Set(tokens(topic).filter((token) => !CATALOG_INTENT_WORDS.has(token)))];
+  const titleAnchors = queryTokens.filter((token) => frequencies.has(token));
+  if (!titleAnchors.length) return topic;
+
+  // Preserve named technologies as primary anchors; otherwise favor the rarest
+  // title/alias anchors so common words such as "state" do not outrank a topic.
+  const capitalizedTokens = new Set((topic.match(/[A-Z][A-Za-z0-9+#.-]*(?![\p{L}\p{N}])/gu) ?? []).flatMap(tokens));
+  const namedAnchors = titleAnchors.filter((token) => capitalizedTokens.has(token));
+  if (namedAnchors.length) return queryTokens.length <= 4 ? queryTokens.join(' ') : namedAnchors.join(' ');
+  const minFrequency = Math.min(...titleAnchors.map((token) => frequencies.get(token)!));
+  return titleAnchors.filter((token) => frequencies.get(token) === minFrequency).join(' ');
+}
+
 function candidateItems(dataset: RoadmapDataset, query: string): ItemCandidate[] {
   if (isGreetingOrIdentityQuery(query)) return [];
   const visibleRoadmaps = dataset.roadmaps.filter((roadmap) => ROADMAP_PUBLIC_STATUSES.has(roadmap.status));
@@ -230,9 +350,30 @@ function candidateItems(dataset: RoadmapDataset, query: string): ItemCandidate[]
   for (const roadmap of visibleRoadmaps) {
     const slugNorm = roadmap.slug.toLowerCase();
     const isWebRoadmap = WEB_ROADMAP_SLUGS.has(slugNorm) || Array.from(WEB_ROADMAP_SLUGS).some((s) => slugNorm.includes(s));
+    for (const placement of roadmap.placements) {
+      visibleItemIds.add(placement.itemId);
+      if (isWebRoadmap) webRoadmapItemIds.add(placement.itemId);
+    }
+  }
+
+  const visibleItems = dataset.items.filter((item) => visibleItemIds.has(item.id));
+  const topicQuery = primaryCatalogTopicQuery(query, visibleItems);
+  const topicTokens = new Set(tokens(topicQuery));
+  const namedTopicTokens = [...new Set(((explicitTopicSwitchQuery(query) ?? query).match(/[A-Z][A-Za-z0-9+#.-]*(?![\p{L}\p{N}])/gu) ?? [])
+    .flatMap(tokens).filter(token => topicTokens.has(token)))];
+  const titleTokensByItem = new Map(visibleItems.map((item) => [item.id, new Set(tokens(item.title))]));
+  const titleTokenFrequencies = new Map<string, number>();
+  for (const item of visibleItems) {
+    const itemTokens = new Set(tokens([item.title, ...(item.aliases ?? [])].join(' ')));
+    for (const token of itemTokens) titleTokenFrequencies.set(token, (titleTokenFrequencies.get(token) ?? 0) + 1);
+  }
+  const catalogTitleTokens = new Set(titleTokenFrequencies.keys());
+  const queryAnchors = [...new Set(tokens(topicQuery).filter((token) => catalogTitleTokens.has(token)))];
+
+  for (const roadmap of visibleRoadmaps) {
     let score = 0;
     if (roadmap.kind === 'ROLE_BASED' || roadmap.kind === 'SKILL_BASED') {
-      score = scoreValues(query, roadmapSearchText(roadmap));
+      score = scoreValues(topicQuery, roadmapSearchText(roadmap));
       if (semanticAliases.length > 0) {
         const slugText = normalize(roadmap.slug).replace(/[-_]/g, ' ');
         const titleText = normalize(roadmap.title);
@@ -243,38 +384,34 @@ function candidateItems(dataset: RoadmapDataset, query: string): ItemCandidate[]
         if (matchesAlias) score = Math.max(score, 80);
       }
     }
-    for (const placement of roadmap.placements) {
-      visibleItemIds.add(placement.itemId);
-      if (isWebRoadmap) webRoadmapItemIds.add(placement.itemId);
-      if (score > 0) roadmapScores.set(placement.itemId, Math.max(roadmapScores.get(placement.itemId) ?? 0, score));
+    if (score > 0) for (const placement of roadmap.placements) {
+      roadmapScores.set(placement.itemId, Math.max(roadmapScores.get(placement.itemId) ?? 0, score));
     }
   }
 
-  const visibleItems = dataset.items.filter((item) => visibleItemIds.has(item.id));
-  const titleTokensByItem = new Map(visibleItems.map((item) => [item.id, new Set(tokens([item.title, ...(item.aliases ?? [])].join(' ')))]));
-  const titleTokenFrequencies = new Map<string, number>();
-  for (const itemTokens of titleTokensByItem.values()) {
-    for (const token of itemTokens) titleTokenFrequencies.set(token, (titleTokenFrequencies.get(token) ?? 0) + 1);
-  }
-  const catalogTitleTokens = new Set(titleTokenFrequencies.keys());
-  const queryAnchors = [...new Set(tokens(query).filter((token) => catalogTitleTokens.has(token)))];
-
   return dataset.items.flatMap((item) => {
     if (!visibleItemIds.has(item.id)) return [];
+    if (namedTopicTokens.length && !namedTopicTokens.some(token => tokens(itemSearchText(item).join(' ')).includes(token))) return [];
     if (isNetworkingProtocolItem(item) && !queryRequestsNetworking(query)) return [];
 
     const titleTokens = titleTokensByItem.get(item.id) ?? new Set<string>();
     const matchedAnchors = queryAnchors.filter((token) => titleTokens.has(token));
     const titleAnchorCount = matchedAnchors.length;
-    const bodyScore = Math.max(scoreValues(query, itemSearchText(item)), Math.min(65, roadmapScores.get(item.id) ?? 0));
+    const exactAliasMatch = (item.aliases ?? []).some((alias) => normalize(alias) === normalize(topicQuery));
+    const semanticTitleBonus = semanticAliases.some((a) => titleTokens.has(a)) ? 500 : 0;
+    const webPriorityBonus = isWebQuery && webRoadmapItemIds.has(item.id) ? 2_000 : 0;
+    const hasSemanticAffinity = webPriorityBonus > 0 || semanticTitleBonus > 0;
+    if (queryAnchors.length && titleAnchorCount === 0 && !exactAliasMatch && !hasSemanticAffinity) return [];
+    const directBodyScore = scoreValues(topicQuery, itemSearchText(item));
+    // Roadmap membership and incidental mentions inside another Item are broad.
+    // Once a topic anchor exists, require the Item title or an exact alias to match.
+    const bodyScore = queryAnchors.length ? directBodyScore
+      : Math.max(directBodyScore, Math.min(65, roadmapScores.get(item.id) ?? 0));
     const exactTitleAnchor = titleTokens.size === 1 && titleAnchorCount === 1;
     const broadComparisonBonus = queryAnchors.length > 1 && titleTokens.has('foundation') ? 250 : 0;
-    const webPriorityBonus = isWebQuery && webRoadmapItemIds.has(item.id) ? 2_000 : 0;
-    const semanticTitleBonus = semanticAliases.some((a) => titleTokens.has(a)) ? 500 : 0;
 
     const hasSolidAnchor = queryAnchors.length > 0 && titleAnchorCount > 0;
-    const hasRoadmapAffinity = (roadmapScores.get(item.id) ?? 0) > 0;
-    const hasSemanticAffinity = webPriorityBonus > 0 || semanticTitleBonus > 0;
+    const hasRoadmapAffinity = queryAnchors.length === 0 && (roadmapScores.get(item.id) ?? 0) > 0;
 
     if (!hasSolidAnchor && !hasRoadmapAffinity && !hasSemanticAffinity && bodyScore < 40) return [];
 
@@ -285,22 +422,8 @@ function candidateItems(dataset: RoadmapDataset, query: string): ItemCandidate[]
       ? anchorScore + bodyScore + webPriorityBonus + semanticTitleBonus
       : bodyScore + webPriorityBonus + semanticTitleBonus;
     if (!score) return [];
-    if (queryAnchors.length && !titleAnchorCount && !roadmapScores.get(item.id) && !hasSemanticAffinity) return [];
-    const parts: Array<{ locator: string; text: string; sourceIds: string[]; priority: number }> = [
-      { locator: 'item.summary', text: `${item.title}. ${item.summary}`, sourceIds: item.content.sourceIds, priority: 1 },
-      { locator: 'item.scope', text: [item.content.scope, ...item.content.inScope, ...item.content.outOfScope, ...item.content.outcomes.map((outcome) => outcome.description)].join('\n'), sourceIds: item.content.sourceIds, priority: 2 },
-      ...item.content.coreIdeas.map((idea) => ({ locator: `coreIdea:${idea.id}`, text: `${idea.title}. ${idea.explanation}`, sourceIds: idea.sourceIds, priority: 4 })),
-      ...(item.content.examples ?? []).map((example, index) => ({
-        locator: `example:${index}`, text: [example.title, example.explanation, example.code, example.expectedResult].filter(Boolean).join('\n'),
-        sourceIds: item.content.sourceIds, priority: 3,
-      })),
-    ];
-    const passages = parts.flatMap((part) => {
-      const partScore = scoreValues(query, [part.text]) || score;
-      return part.text.trim() && part.sourceIds.length
-        ? [{ locator: part.locator, text: part.text, sourceIds: part.sourceIds, score: partScore + part.priority / 100 }]
-        : [];
-    });
+    if (queryAnchors.length && !titleAnchorCount && !exactAliasMatch && !hasSemanticAffinity) return [];
+    const passages = itemPassages(item, score, topicQuery);
     return [{ item, score, passages }];
   }).sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title, 'vi') || a.item.id.localeCompare(b.item.id));
 }
@@ -313,13 +436,54 @@ function hashItem(item: RoadmapItem): string {
   return createHash('sha256').update(JSON.stringify(item)).digest('hex');
 }
 
-function sourceLineageApproved(sourceIds: string[], view: RoadmapItemView, allowedUseBases: Set<string>): boolean {
-  if (!sourceIds.length) return false;
-  const sources = new Map(view.sources.filter((source) => source && typeof source.id === 'string' && typeof source.useBasis === 'string').map((source) => [source.id, source]));
-  return sourceIds.every((id) => {
+export type SourceRightsOutcome = 'APPROVED' | 'RIGHTS_REQUIRED' | 'STALE';
+
+export function evaluateSourceLineageRights(
+  sourceIds: string[],
+  view: RoadmapItemView,
+  locator: string,
+  options: {
+    allowedUseBases?: Set<string> | null;
+    exportPolicy?: ApprovedKnowledgeExportPolicy | null;
+    purpose?: 'MAIN' | 'STUDY' | 'ANALYSIS';
+    profileId?: string;
+    now?: number;
+  } = {},
+): SourceRightsOutcome {
+  if (!sourceIds.length) return 'RIGHTS_REQUIRED';
+  const sources = new Map(
+    view.sources
+      .filter((source) => source && typeof source.id === 'string' && typeof source.useBasis === 'string')
+      .map((source) => [source.id, source]),
+  );
+  const legacyBases = options.allowedUseBases !== undefined ? options.allowedUseBases : approvedUseBases();
+  if (legacyBases !== null) {
+    return sourceIds.every((id) => {
+      const source = sources.get(id);
+      return !!source && legacyBases.has(source.useBasis.trim());
+    }) ? 'APPROVED' : 'RIGHTS_REQUIRED';
+  }
+  const policy = options.exportPolicy !== undefined ? options.exportPolicy : loadApprovedKnowledgeExportPolicy();
+  if (!policy) return 'RIGHTS_REQUIRED';
+  const now = options.now ?? Date.now();
+  if (now < Date.parse(policy.validFrom) || now >= Date.parse(policy.validUntil)) return 'STALE';
+  if (options.purpose && !policy.purposes.includes(options.purpose)) return 'RIGHTS_REQUIRED';
+  if (options.profileId && !policy.profileIds.includes(options.profileId)) return 'RIGHTS_REQUIRED';
+  const field = locatorToExportField(locator);
+  if (!field) return 'RIGHTS_REQUIRED';
+  const entries = new Map(policy.sources.map((entry) => [entry.sourceId, entry]));
+  let sawStale = false;
+  for (const id of sourceIds) {
     const source = sources.get(id);
-    return !!source && allowedUseBases.has(source.useBasis.trim());
-  });
+    const entry = entries.get(id);
+    if (!source || !entry || !entry.allowedFields.includes(field)) return 'RIGHTS_REQUIRED';
+    if (sourceMetadataHash(source as unknown as Record<string, unknown>) !== entry.metadataHash) sawStale = true;
+  }
+  return sawStale ? 'STALE' : 'APPROVED';
+}
+
+function sourceLineageApproved(sourceIds: string[], view: RoadmapItemView, allowedUseBases: Set<string> | null, locator = 'item.summary'): boolean {
+  return evaluateSourceLineageRights(sourceIds, view, locator, { allowedUseBases }) === 'APPROVED';
 }
 
 function safeLabel(value: string, max: number): string {
@@ -386,35 +550,55 @@ function catalogTopicQueries(query: string): string[] {
   return [...new Set([topicTokens.join(' '), ...topicTokens])].filter(Boolean);
 }
 
+function explicitTopicSwitchQuery(query: string): string | undefined {
+  const normalized = query.normalize('NFC');
+  const vietnamese = normalized.match(/(?:^|[.!?]\s*)(?:đổi|chuyển)\s+chủ\s+đề\s+sang\s+([^.!?;\n]+)/iu);
+  const english = normalized.match(/(?:^|[.!?]\s*)(?:switch|change)\s+(?:to\s+)?(?:a\s+)?(?:new\s+|different\s+)?topic\s+to\s+([^.!?;\n]+)/iu);
+  const topic = (vietnamese?.[1] ?? english?.[1])?.trim();
+  return topic && tokens(topic).some((token) => !CATALOG_INTENT_WORDS.has(token)) ? topic : undefined;
+}
+
 function relatedLearningFromCatalog(dataset: RoadmapDataset, query: string): CompanionRelatedLearningCard[] {
   const roadmaps = new Map(dataset.roadmaps
     .filter((roadmap) => roadmap.status === 'SUPPORTED' && (roadmap.kind === 'ROLE_BASED' || roadmap.kind === 'SKILL_BASED'))
     .map((roadmap) => [roadmap.id, roadmap]));
-  const topicQueries = catalogTopicQueries(query);
+  // An explicit topic switch is a hard retrieval boundary: follow-up details and
+  // negated references to the old topic must not become independent card queries.
+  const explicitTopic = explicitTopicSwitchQuery(query);
+  const relatedItemIds = new Set([...roadmaps.values()].flatMap((roadmap) => roadmap.placements.map((placement) => placement.itemId)));
+  const topicQuery = primaryCatalogTopicQuery(query, dataset.items.filter((item) => relatedItemIds.has(item.id)));
+  const topicQueries = explicitTopic ? [explicitTopic] : catalogTopicQueries(topicQuery);
   if (!roadmaps.size || !topicQueries.length) return [];
 
-  const matches = new Map<string, CompanionRelatedLearningCard>();
+  const relevance = new Map<string, number>();
   for (const topic of topicQueries) {
     const results = searchCareerCatalog(dataset, topic, Math.max(1, dataset.roadmaps.length), {
       roadmapIds: [...roadmaps.keys()], roadmapKinds: ['ROLE_BASED', 'SKILL_BASED'], includeItems: false,
     });
     for (const result of results) {
       const roadmap = roadmaps.get(result.id);
-      if (!roadmap || matches.has(roadmap.id)) continue;
-      const metadata = [roadmap.title, roadmap.slug.replace(/[-_]/g, ' '), roadmap.scope.audience,
+      if (!roadmap) continue;
+      const metadata = [roadmap.title, roadmap.slug.replace(/[-_]/g, ' '), roadmap.description, roadmap.scope.audience,
         ...roadmap.scope.inScope, ...roadmap.scope.entryAssumptions,
         ...roadmap.scope.outcomes.map((outcome) => outcome.description)];
-      if (scoreValues(topic, metadata) < 40) continue;
+      const score = scoreValues(topic, metadata);
+      if (score >= 40) relevance.set(roadmap.id, Math.max(relevance.get(roadmap.id) ?? 0, score));
+    }
+  }
+  return [...relevance.entries()]
+    .sort(([leftId, leftScore], [rightId, rightScore]) => rightScore - leftScore
+      || leftId.localeCompare(rightId))
+    .slice(0, COMPANION_BOUNDS.relatedCards)
+    .flatMap(([roadmapId]) => {
+      const roadmap = roadmaps.get(roadmapId);
+      if (!roadmap) return [];
       const card = companionRelatedLearningCardSchema.safeParse({
         kind: roadmap.kind === 'ROLE_BASED' ? 'ROADMAP' : 'SKILL', roadmapId: roadmap.id, slug: roadmap.slug,
         title: safeLabel(roadmap.title, 200), href: `/roadmaps/${encodeURIComponent(roadmap.slug)}`,
         reason: 'Phù hợp với chủ đề bạn đang hỏi.',
       });
-      if (card.success) matches.set(roadmap.id, card.data);
-    }
-    if (matches.size >= COMPANION_BOUNDS.relatedCards) break;
-  }
-  return [...matches.values()].slice(0, COMPANION_BOUNDS.relatedCards);
+      return card.success ? [card.data] : [];
+    });
 }
 
 function waitForAbort<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
@@ -433,37 +617,119 @@ function waitForAbort<T>(operation: () => Promise<T>, signal: AbortSignal): Prom
   });
 }
 
-export async function retrieveCompanionKnowledge(
+export type RetrievalFunnelDiagnostics = {
+  candidateCount: number;
+  hydratedCount: number;
+  rightsEligibleCount: number;
+  packedCount: number;
+  currentlyValidCount: number;
+  omissions: Array<{ itemId: string; locator: string; reason: 'RIGHTS_REQUIRED' | 'STALE' | 'UNAVAILABLE' }>;
+  durationMs: number;
+};
+
+export type RetrieveCompanionOptions = {
+  relatedQuery?: string;
+  selectedItemIds?: string[];
+  selectedRoadmapIds?: string[];
+  purpose?: 'MAIN' | 'STUDY' | 'ANALYSIS';
+  profileId?: string;
+};
+
+export async function retrieveCompanionKnowledgeWithDiagnostics(
   query: string,
   signal: AbortSignal,
-  options: { relatedQuery?: string } = {},
-): Promise<CompanionKnowledgeBundle> {
+  options: RetrieveCompanionOptions = {},
+): Promise<{ bundle: CompanionKnowledgeBundle; diagnostics: RetrievalFunnelDiagnostics }> {
+  const startedAt = Date.now();
   const relatedQuery = options.relatedQuery?.trim();
   if (Array.from(query).length > COMPANION_BOUNDS.textChars || !query.trim()
-    || (relatedQuery && Array.from(relatedQuery).length > COMPANION_BOUNDS.textChars)) throw new Error('Invalid Companion retrieval query');
-  if (isGreetingOrIdentityQuery(query)) return emptyBundle(query, 'NO_MATCH');
+    || (relatedQuery && Array.from(relatedQuery).length > COMPANION_BOUNDS.textChars)
+    || options.selectedItemIds !== undefined && (!options.selectedItemIds.length || options.selectedItemIds.length > COMPANION_BOUNDS.contextRefs
+      || new Set(options.selectedItemIds).size !== options.selectedItemIds.length
+      || options.selectedItemIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 160))) throw new Error('Invalid Companion retrieval query');
+  if (isGreetingOrIdentityQuery(query) && !options.selectedItemIds?.length && !options.selectedRoadmapIds?.length) {
+    return {
+      bundle: emptyBundle(query, 'NO_MATCH'),
+      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, packedCount: 0, currentlyValidCount: 0, omissions: [], durationMs: Date.now() - startedAt },
+    };
+  }
   let dataset: RoadmapDataset;
   try {
     const snapshot = await waitForAbort(() => getPublicRoadmapCatalog(signal), signal);
     dataset = snapshot.dataset;
   } catch (error) {
     if (signal.aborted) throw error;
-    return emptyBundle(query, 'SOURCE_UNAVAILABLE');
+    return {
+      bundle: emptyBundle(query, 'SOURCE_UNAVAILABLE'),
+      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, packedCount: 0, currentlyValidCount: 0, omissions: [], durationMs: Date.now() - startedAt },
+    };
   }
 
-  const relatedLearning = relatedLearningFromCatalog(dataset, relatedQuery || query);
-  const matches = candidateItems(dataset, query).filter(candidate => candidate.score >= 40).slice(0, COMPANION_BOUNDS.supportingCards);
-  const relatedTopic = relatedQuery || query;
+  const relatedQueryText = relatedQuery || query;
+  const visibleRoadmaps = dataset.roadmaps.filter(roadmap => ROADMAP_PUBLIC_STATUSES.has(roadmap.status));
+  const visibleItemIds = new Set(visibleRoadmaps.flatMap(roadmap => roadmap.placements.map(placement => placement.itemId)));
+  const relatedTopic = primaryCatalogTopicQuery(relatedQueryText, dataset.items.filter((item) => visibleItemIds.has(item.id)));
+  const relatedLearning = relatedLearningFromCatalog(dataset, relatedQueryText);
+  const selected = options.selectedItemIds;
+  if (selected?.some(id => !visibleItemIds.has(id) || !dataset.items.some(item => item.id === id))) {
+    return {
+      bundle: emptyBundle(query, 'SOURCE_UNAVAILABLE'),
+      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, packedCount: 0, currentlyValidCount: 0, omissions: [], durationMs: Date.now() - startedAt },
+    };
+  }
+
+  const selectedRoadmapSet = new Set(options.selectedRoadmapIds ?? []);
+  const roadmapScopeItemIds = selectedRoadmapSet.size
+    ? new Set(visibleRoadmaps.filter(r => selectedRoadmapSet.has(r.id)).flatMap(r => r.placements.map(p => p.itemId)))
+    : null;
+
+  let matches: ItemCandidate[];
+  if (selected?.length) {
+    const explicitCandidates = selected
+      .map(id => dataset.items.find(item => item.id === id)!)
+      .map(item => ({ item, score: 100_000, passages: itemPassages(item, 100_000, query) }));
+    if (roadmapScopeItemIds?.size) {
+      const explicitSet = new Set(selected);
+      const roadmapRanked = candidateItems(dataset, query)
+        .filter(c => roadmapScopeItemIds.has(c.item.id) && !explicitSet.has(c.item.id) && c.score >= 40)
+        .slice(0, Math.max(0, COMPANION_BOUNDS.supportingCards - explicitCandidates.length));
+      matches = [...explicitCandidates, ...roadmapRanked];
+    } else {
+      matches = explicitCandidates;
+    }
+  } else if (roadmapScopeItemIds?.size) {
+    // Rank across ALL placements of the selected Roadmap(s) before taking bounded top-3, never blindly first-3.
+    const rankedInScope = candidateItems(dataset, query)
+      .filter(c => roadmapScopeItemIds.has(c.item.id) && c.score >= 40)
+      .slice(0, COMPANION_BOUNDS.supportingCards);
+    if (rankedInScope.length) {
+      matches = rankedInScope;
+    } else {
+      const fallbackIds = [...roadmapScopeItemIds].slice(0, Math.min(3, COMPANION_BOUNDS.supportingCards));
+      matches = fallbackIds
+        .map(id => dataset.items.find(item => item.id === id))
+        .filter((item): item is RoadmapItem => Boolean(item))
+        .map(item => ({ item, score: 50_000, passages: itemPassages(item, 50_000, query) }));
+    }
+  } else {
+    matches = candidateItems(dataset, query).filter(candidate => candidate.score >= 40).slice(0, COMPANION_BOUNDS.supportingCards);
+  }
+
   const sqlTopic = /\bsql\b/.test(normalize(relatedTopic));
   const relatedMatches = candidateItems(dataset, relatedTopic).filter(candidate => candidate.score >= 40
     && (!sqlTopic || /\b(?:sql|postgresql|mysql)\b/.test(normalize([candidate.item.title, ...(candidate.item.aliases ?? []), ...(candidate.item.tags ?? [])].join(' ')))))
     .slice(0, COMPANION_BOUNDS.supportingCards);
   if (!matches.length && !relatedMatches.length) {
-    return { ...emptyBundle(query, 'NO_MATCH'), ...(relatedLearning.length ? { relatedLearning } : {}) };
+    return {
+      bundle: { ...emptyBundle(query, 'NO_MATCH'), ...(relatedLearning.length ? { relatedLearning } : {}) },
+      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, packedCount: 0, currentlyValidCount: 0, omissions: [], durationMs: Date.now() - startedAt },
+    };
   }
   const allowedUseBases = approvedUseBases();
+  const exportPolicy = allowedUseBases === null ? loadApprovedKnowledgeExportPolicy() : null;
   const passages: CompanionKnowledgePassage[] = [];
   const relatedResources: CompanionRelatedResourceCard[] = [];
+  const diagnosticOmissions: RetrievalFunnelDiagnostics['omissions'] = [];
   let unavailable = false;
   const allMatches = [...new Map([...matches, ...relatedMatches].map((candidate) => [candidate.item.id, candidate])).values()];
   const currentViews = new Map<string, RoadmapItemView>();
@@ -486,18 +752,34 @@ export async function retrieveCompanionKnowledge(
     if (view) relatedResources.push(...projectRelatedResources(candidate.item.id, view, relatedTopic));
   }
 
+  let hydratedCount = 0;
+  let rightsEligibleCount = 0;
   for (const candidate of matches) {
     const view = currentViews.get(candidate.item.id);
     if (!view) {
       unavailable = true;
+      diagnosticOmissions.push({ itemId: candidate.item.id, locator: 'item.summary', reason: 'UNAVAILABLE' });
       continue;
     }
     if (hashItem(view.item) !== hashItem(candidate.item)) {
       unavailable = true;
+      diagnosticOmissions.push({ itemId: candidate.item.id, locator: 'item.summary', reason: 'STALE' });
       continue;
     }
-    const eligible = candidate.passages.filter((passage) => sourceLineageApproved(passage.sourceIds, view, allowedUseBases));
-    const ranked = eligible.map((passage) => ({ ...passage, score: scoreValues(query, [passage.text]) || candidate.score + passage.score / 100 }))
+    hydratedCount += 1;
+    const eligible: PassageCandidate[] = [];
+    for (const passage of candidate.passages) {
+      const rightsOutcome = evaluateSourceLineageRights(passage.sourceIds, view, passage.locator, {
+        allowedUseBases, exportPolicy, purpose: options.purpose, profileId: options.profileId,
+      });
+      if (rightsOutcome === 'APPROVED') {
+        eligible.push(passage);
+      } else {
+        diagnosticOmissions.push({ itemId: candidate.item.id, locator: passage.locator, reason: rightsOutcome });
+      }
+    }
+    rightsEligibleCount += eligible.length;
+    const ranked = eligible.map((passage) => ({ ...passage, score: scoreValues(query, [passage.text]) }))
       .sort((a, b) => b.score - a.score || a.locator.localeCompare(b.locator));
     for (const passage of ranked.slice(0, 2)) {
       passages.push({
@@ -510,10 +792,76 @@ export async function retrieveCompanionKnowledge(
 
   const uniqueRelated = dedupeRelatedResources(relatedResources);
   const uniquePassages = passages.slice(0, COMPANION_BOUNDS.passages);
-  const retrievalReason = uniquePassages.length ? 'MATCH' : unavailable ? 'SOURCE_UNAVAILABLE' : 'NO_MATCH';
-  return companionKnowledgeBundleSchema.parse({ query, ...(relatedTopic !== query ? { relatedResourceQuery: relatedTopic } : {}),
+  const retrievalReason = uniquePassages.length ? 'MATCH' : unavailable || diagnosticOmissions.length ? 'SOURCE_UNAVAILABLE' : 'NO_MATCH';
+  const bundle = companionKnowledgeBundleSchema.parse({ query, ...(relatedTopic !== query ? { relatedResourceQuery: relatedTopic } : {}),
     passages: uniquePassages, relatedResources: uniqueRelated,
     ...(relatedLearning.length ? { relatedLearning } : {}), retrievalReason });
+  return {
+    bundle,
+    diagnostics: {
+      candidateCount: matches.length,
+      hydratedCount,
+      rightsEligibleCount,
+      packedCount: uniquePassages.length,
+      currentlyValidCount: uniquePassages.length,
+      omissions: diagnosticOmissions.slice(0, 24),
+      durationMs: Date.now() - startedAt,
+    },
+  };
+}
+
+export async function retrieveCompanionKnowledge(
+  query: string,
+  signal: AbortSignal,
+  options: RetrieveCompanionOptions = {},
+): Promise<CompanionKnowledgeBundle> {
+  const { bundle } = await retrieveCompanionKnowledgeWithDiagnostics(query, signal, options);
+  return bundle;
+}
+
+export async function verifyCatalogItemPassagesCurrent(
+  passagesToVerify: ReadonlyArray<{ itemId: string; locator: string; contentFingerprint: string; text?: string }>,
+  signal: AbortSignal,
+  options: { purpose?: 'MAIN' | 'STUDY' | 'ANALYSIS'; profileId?: string } = {},
+): Promise<boolean> {
+  if (!passagesToVerify.length) return true;
+  if (signal.aborted) throw signal.reason ?? new Error('Aborted');
+  const snapshot = await waitForAbort(() => getPublicRoadmapCatalog(signal, { fresh: true }), signal);
+  const { dataset } = snapshot;
+  const visibleRoadmaps = dataset.roadmaps.filter(roadmap => ROADMAP_PUBLIC_STATUSES.has(roadmap.status));
+  const visibleItemIds = new Set(visibleRoadmaps.flatMap(roadmap => roadmap.placements.map(placement => placement.itemId)));
+  const uniqueIds = [...new Set(passagesToVerify.map(p => p.itemId))];
+  const itemsById = new Map<string, RoadmapItem>();
+  for (const id of uniqueIds) {
+    const item = dataset.items.find(entry => entry.id === id);
+    if (!item || !visibleItemIds.has(id)) return false;
+    itemsById.set(id, item);
+  }
+  const viewsById = new Map<string, RoadmapItemView>();
+  await Promise.all(uniqueIds.map(async (id) => {
+    const view = await waitForAbort(() => getPublicRoadmapItem(id, signal), signal);
+    if (isPublicItemView(view, id)) viewsById.set(id, view);
+  }));
+  const allowedUseBases = approvedUseBases();
+  const exportPolicy = allowedUseBases === null ? loadApprovedKnowledgeExportPolicy() : null;
+  const candidatePassagesByItem = new Map<string, PassageCandidate[]>();
+  for (const [id, item] of itemsById) {
+    const view = viewsById.get(id);
+    if (!view || hashItem(view.item) !== hashItem(item)) return false;
+    candidatePassagesByItem.set(id, itemPassages(item, 100_000, ''));
+  }
+  for (const entry of passagesToVerify) {
+    const view = viewsById.get(entry.itemId);
+    const candidates = candidatePassagesByItem.get(entry.itemId);
+    if (!view || !candidates || hashItem(view.item) !== entry.contentFingerprint) return false;
+    const match = candidates.find(candidate => candidate.locator === entry.locator && candidate.text === entry.text);
+    if (!match) return false;
+    const rightsOutcome = evaluateSourceLineageRights(match.sourceIds, view, match.locator, {
+      allowedUseBases, exportPolicy, purpose: options.purpose, profileId: options.profileId,
+    });
+    if (rightsOutcome !== 'APPROVED') return false;
+  }
+  return true;
 }
 
 export async function lookupCompanionRoadmaps(query: string, signal: AbortSignal): Promise<CompanionRelatedLearningCard[]> {
@@ -578,6 +926,7 @@ export async function projectCompanionAnswer(
   }));
 
   const allowedUseBases = approvedUseBases();
+  const exportPolicy = allowedUseBases === null ? loadApprovedKnowledgeExportPolicy() : null;
   const validRefs = new Set<string>();
   const currentContexts = new Map(contextCitations.map((citation) => [`${contextRefKey(citation.ref)}:${citation.fingerprint}`, citation]));
   for (const passage of usedPassages) {
@@ -588,7 +937,9 @@ export async function projectCompanionAnswer(
       const view = currentViews.get(itemId);
       if (view && catalog?.items.some((item) => item.id === itemId)
         && publicItemSlug(catalog, itemId) && hashItem(view.item) === passage.contentHash
-        && sourceLineageApproved(passage.sourceIds ?? [], view, allowedUseBases)) validRefs.add(passage.refId);
+        && evaluateSourceLineageRights(passage.sourceIds ?? [], view, passage.locator, { allowedUseBases, exportPolicy }) === 'APPROVED') {
+        validRefs.add(passage.refId);
+      }
     }
   }
 
@@ -660,8 +1011,20 @@ export class CompanionGrounding {
     return lookupCompanionRoadmaps(query, signal);
   }
 
-  retrieveCompanionKnowledge(query: string, signal: AbortSignal, options?: { relatedQuery?: string }) {
+  retrieveCompanionKnowledge(query: string, signal: AbortSignal, options?: RetrieveCompanionOptions) {
     return retrieveCompanionKnowledge(query, signal, options);
+  }
+
+  retrieveCompanionKnowledgeWithDiagnostics(query: string, signal: AbortSignal, options?: RetrieveCompanionOptions) {
+    return retrieveCompanionKnowledgeWithDiagnostics(query, signal, options);
+  }
+
+  verifyCatalogItemPassagesCurrent(
+    passagesToVerify: ReadonlyArray<{ itemId: string; locator: string; contentFingerprint: string; text?: string }>,
+    signal: AbortSignal,
+    options?: { purpose?: 'MAIN' | 'STUDY' | 'ANALYSIS'; profileId?: string },
+  ) {
+    return verifyCatalogItemPassagesCurrent(passagesToVerify, signal, options);
   }
 
   projectCompanionAnswer(draft: CompanionDraftAnswer, bundle: CompanionKnowledgeBundle, signal: AbortSignal,

@@ -29,7 +29,7 @@ import {
   resolveCurrentResearchExecutionSessionId,
 } from '../../learning-research/research-execution-session.js';
 
-type DispatchStore = Pick<PrismaService, '$transaction' | 'aiAgentJobOutbox' | 'aiJobQuarantine' | 'aiRuntimeAuthority' | 'learningOperatorTask' | 'learningCompanionTurn' | 'researchTask'>;
+type DispatchStore = Pick<PrismaService, '$transaction' | 'aiAgentJobOutbox' | 'aiJobQuarantine' | 'aiRuntimeAuthority' | 'learningOperatorTask' | 'learningCompanionTurn' | 'researchTask' | 'aiChildTask'>;
 type Publisher = (envelope: AiBackgroundJobEnvelope, key: string) => Promise<void>;
 type QuarantineEvent = { event_id: string; event_type: 'ai.background.jobs.v2.quarantine'; schema_version: 1;
   timestamp: string; trace_id?: string; data: { source_topic: string; source_partition: number; source_offset: string;
@@ -203,10 +203,11 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     if (devSession && (devSession.isStopped() || !devSession.withinWindow(now.getTime()))) return;
     const scopeStartsAt = browser?.startsAt ?? devSession?.startsAt;
     const rows = await this.prisma.aiAgentJobOutbox.findMany({
-      where: { schemaVersion: { in: [2, 3] }, status: { in: ['V2', 'V3'] }, nextAttemptAt: { lte: now },
+      where: { schemaVersion: { in: [2, 3, 4] }, status: { in: ['V2', 'V3', 'V4'] }, nextAttemptAt: { lte: now },
         ...(scopeStartsAt !== undefined ? { createdAt: { gte: new Date(scopeStartsAt) } } : {}),
         AND: [{ OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
           { OR: [{ deliveryState: { in: ['PENDING', 'RETRY_WAIT', 'DELIVERED'] } },
+            { schemaVersion: 4, status: 'V4', deliveryState: 'CLAIMED' },
             { deliveryState: 'DEAD_LETTER', deadLetteredAt: null }] }] },
       orderBy: [{ nextAttemptAt: 'asc' }, { id: 'asc' }], take: limit,
     });
@@ -216,6 +217,14 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
       if (browser || devSession) {
         const job = aiBackgroundJobAnySchema.safeParse(row.job);
         if (!job.success) continue;
+        if (job.data.schemaVersion === 4) {
+          if (browser) continue;
+          const target = await this.prisma.aiChildTask.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, createdAt: true } });
+          if (!target || devSession && (target.createdAt.getTime() < devSession.startsAt
+            || !devSession.allows(target.ownerId, now.getTime(), 'COMPANION'))) continue;
+          await this.publishOne(row);
+          continue;
+        }
         if (job.data.schemaVersion === 3) {
           const rTask = await this.prisma.researchTask.findUnique({ where: { id: job.data.targetId }, select: { ownerId: true, acceptedAt: true } });
           if (!rTask) continue;
@@ -322,6 +331,8 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
   }
 
   private async targetDisposition(job: AiBackgroundJobAny): Promise<string | null> {
+    // Expired or superseded v4 work still needs the child's atomic accounting and terminal transition.
+    if (job.schemaVersion === 4) return null;
     const now = new Date(Date.now());
     if (Date.parse(job.expiresAt) <= now.getTime()) return 'TARGET_EXPIRED';
     if (job.schemaVersion === 3) {
@@ -380,7 +391,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     });
     if (!claimed.count) return;
     const parsed = aiBackgroundJobAnySchema.safeParse(row.job);
-    if (!parsed.success || parsed.data.jobId !== row.id) {
+    if (!parsed.success || parsed.data.jobId !== row.id || parsed.data.schemaVersion !== row.schemaVersion || row.status !== `V${row.schemaVersion}`) {
       await this.prisma.$transaction(async tx => {
         const terminal = await tx.aiAgentJobOutbox.updateMany({ where: { ...binding, deliveryState: row.deliveryState }, data: {
           deliveryState: 'COMPLETE', claimToken: null, lockedUntil: null, lastErrorCode: 'INVALID_BACKGROUND_JOB' } });
