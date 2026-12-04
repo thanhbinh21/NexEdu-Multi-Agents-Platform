@@ -24,11 +24,12 @@ describe('Companion context resolver', () => {
   it('excludes private roadmap placements, notes, and URLs from the local preview projection', async () => {
     const getRoadmap = vi.fn().mockResolvedValue({
       id: 'b4b1a1a2-1111-4000-8000-000000000002', title: 'My Backend Plan', status: 'ACTIVE', revision: 4,
-      document: { placements: [
+      document: { groups: [], choiceSets: [], branches: [], relations: [], placements: [
         { id: 'public-place', ref: { kind: 'CANONICAL', itemId: 'new-catalog-item' } },
         { id: 'private-place', ref: { kind: 'PRIVATE', privateItemId: 'private-item' } },
       ], privateItems: [{ id: 'private-item', title: 'secret private title', url: 'https://private.example.test' }] },
-      progress: { notes: { 'private-place': 'private learner note' }, statuses: { 'private-place': 'DONE' } },
+      progress: { progressRevision: 9, cursorPlacementId: 'public-place',
+        notes: { 'private-place': 'private learner note' }, statuses: { 'private-place': 'COMPLETED', 'public-place': 'LEARNING' } },
     });
     const resolver = new CompanionContextResolver({
       roadmaps: { list: vi.fn(), get: getRoadmap },
@@ -42,6 +43,11 @@ describe('Companion context resolver', () => {
     expect(JSON.stringify(result)).not.toContain('private.example.test');
     expect(JSON.stringify(result)).not.toContain('private learner note');
     expect(result.contexts[0]?.freshness.roadmapRevision).toBe(4);
+    expect(result.contexts[0]).toHaveProperty('learnerFacts', {
+      schemaVersion: 1, approvalRef: 'po-unified-personalization-development-20261204',
+      progressRevision: 9, total: 1, completed: 0, inProgress: 1,
+      cursorItemId: 'new-catalog-item', nextItemIds: ['new-catalog-item'],
+    });
   });
 
   it('blocks My Roadmap provider projection until its private export route is eligible', async () => {

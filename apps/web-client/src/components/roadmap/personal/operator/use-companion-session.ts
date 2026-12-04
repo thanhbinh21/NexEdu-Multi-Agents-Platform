@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
-  CompanionActionDecision,
   CompanionCapabilities,
   CompanionConsentScope,
   CompanionContextRef,
@@ -20,6 +19,7 @@ import type {
   PersonalRoadmapListResult,
   PersonalRoadmapPreview,
   PersonalRoadmapView,
+  PrepareCompanionItemEditActionRequest,
   ResolvedCompanionContext,
   RoadmapCatalogSnapshot,
   SelectComposedActionV1,
@@ -31,6 +31,8 @@ import {
   companionCapabilitiesSchema,
   companionContextResolutionSchema,
   companionConversationViewSchema,
+  companionRoadmapActionAcceptedSchema,
+  companionRoadmapActionRequestSchema,
   companionTurnAcceptedSchema,
   companionTurnViewSchema,
   initCompanionAttachmentResponseSchema,
@@ -68,14 +70,25 @@ import {
   operatorCommandRejectionMessage,
 } from './learning-operator-state';
 import { isRetryableImageTurnResponse, ownsActiveImageSend, shouldRevokeLateAllocation } from './image-send-lifecycle';
-import { canRecoverRoadmapAction, isWorkspaceSubmitReady } from './agent-workspace-state';
+import {
+  canRecoverRoadmapAction,
+  canStartWorkspaceConversation,
+  clearUnifiedWorkspaceFocusSource,
+  isWorkspaceSubmitReady,
+  selectUnifiedWorkspaceFocusSource,
+  unifiedWorkspaceFocusRequestRefs,
+  type UnifiedWorkspaceFocusSourceKind,
+  type UnifiedWorkspaceFocusSources,
+} from './agent-workspace-state';
 import { useAgentWorkspaceDraft, isDeepLinkWorkspaceDraftDetached, type WorkspaceDraftContent } from './use-agent-workspace-draft';
+import { inspectPendingRoadmapAction, isSafeRoadmapPrepareCommand, pendingSubmitForConversation } from './companion-action-recovery-state';
 import {
   cloneDecisionTurnIds,
   companionApiBase,
   companionCloneCopy,
   companionComposedActionSelectionRequest,
   companionComposedCloneCandidates,
+  type CompanionRoadmapDecision,
   companionRoadmapDecisionForTurn,
   companionTurnReasons,
   clearSubmittedDraft,
@@ -113,21 +126,36 @@ export type ComposedOperatorSelection = {
   operation: 'CREATE' | 'APPEND';
 };
 
+async function boundedPendingTurnLookup<T>(lookup: () => Promise<{ success: boolean; code: number; data?: T | null }>, signal?: AbortSignal) {
+  let result: { success: boolean; code: number; data?: T | null } = { success: false, code: 503 };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    result = await lookup();
+    if (result.success || ![404, 502, 503, 504].includes(result.code) || attempt === 2 || signal?.aborted) return result;
+    await new Promise<void>(resolve => setTimeout(resolve, 200 * (attempt + 1)));
+    if (signal?.aborted) return result;
+  }
+  return result;
+}
+
 export function useCompanionSession(params: {
   actorId: string | null;
   initialConversationId?: string;
   suppressDraftConversationRestore?: boolean;
+  allowImageTurnReplay?: boolean;
+  newConversationEngine?: 'UNIFIED_V1';
   preselect?: CompanionContextRef;
   returnTo?: string;
   catalog?: RoadmapCatalogSnapshot | null;
   operatorCapabilities: OperatorCapabilities | null;
-  onSyncUrlConversation: (conversationId: string | null) => void;
+  onSyncUrlConversation: (conversationId: string | null, pushUrl?: boolean) => void;
   onNavigateToTask: (taskId: string) => void;
 }) {
   const {
     actorId,
     initialConversationId,
     suppressDraftConversationRestore = false,
+    allowImageTurnReplay = true,
+    newConversationEngine,
     preselect,
     catalog,
     operatorCapabilities,
@@ -136,9 +164,22 @@ export function useCompanionSession(params: {
   } = params;
 
   const storageKey = actorId ? `nexedu.companion.conversation:${actorId}` : 'nexedu.companion.conversation';
-  const [capabilities, setCapabilities] = useState<CompanionCapabilities | null>(null);
+  const [capabilitySnapshot, setCapabilities] = useState<CompanionCapabilities | null>(null);
   const [conversationId, setConversationId] = useState(initialConversationId ?? '');
   const [conversation, setConversation] = useState<CompanionConversationView | null>(null);
+  const newConversationEnabled = canStartWorkspaceConversation(newConversationEngine, capabilitySnapshot);
+  const useUnifiedConsent = conversation?.engineVersion === 'UNIFIED_V1' || (!conversationId && newConversationEngine === 'UNIFIED_V1');
+  const unifiedConsentProfile = useUnifiedConsent && capabilitySnapshot?.unifiedEnabled ? capabilitySnapshot.unifiedConsentProfile : undefined;
+  const capabilities = useMemo(() => useUnifiedConsent && capabilitySnapshot ? {
+    ...capabilitySnapshot,
+    enabled: Boolean(unifiedConsentProfile),
+    termsVersion: unifiedConsentProfile?.termsVersion ?? null,
+    profileVersion: unifiedConsentProfile?.profileVersion ?? null,
+    backupConsentProfile: undefined,
+    features: { ...capabilitySnapshot.features, actions: Boolean(unifiedConsentProfile && operatorCapabilities?.enabled), images: false, practice: false },
+    imagePolicy: undefined,
+    practicePolicy: undefined,
+  } : capabilitySnapshot, [capabilitySnapshot, unifiedConsentProfile, useUnifiedConsent, operatorCapabilities?.enabled]);
   const [historyList, setHistoryList] = useState<CompanionConversationSummary[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -151,6 +192,7 @@ export function useCompanionSession(params: {
   const [optimisticTurn, setOptimisticTurn] = useState<OptimisticCompanionTurn | null>(null);
   const [selectedSkillRoadmapIds, setSelectedSkillRoadmapIds] = useState<string[]>([]);
   const [selectedContexts, setSelectedContexts] = useState<ResolvedCompanionContext[]>([]);
+  const [selectedFocusSources, setSelectedFocusSources] = useState<UnifiedWorkspaceFocusSources | null>(null);
   const [restoringWorkspaceContext, setRestoringWorkspaceContext] = useState(false);
   const [selectedImage, setSelectedImage] = useState<SelectedImageDraft | null>(null);
   const [unavailableImages, setUnavailableImages] = useState<Set<string>>(() => new Set());
@@ -181,7 +223,7 @@ export function useCompanionSession(params: {
   const [companionRoadmapAction, setCompanionRoadmapAction] = useState<{
     conversationId: string;
     turnId: string;
-    decision: Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }>;
+    decision: CompanionRoadmapDecision;
   } | null>(null);
   const [recoveryAction, setRecoveryAction] = useState<{
     conversationId: string;
@@ -209,6 +251,8 @@ export function useCompanionSession(params: {
   const creationConsentGrant = useRef<{ scope: CompanionConsentScope; operatorConsent?: { termsVersion: string; profileVersion: string; accepted: true } } | null>(null);
   const pending = useRef<CreateCompanionTurnRequest | null>(null);
   const pendingAction = useRef<{ conversationId: string; body: Record<string, unknown> } | null>(null);
+  const pendingRoadmapRecoveryLookup = useRef(false);
+  const pendingRoadmapActionEditVersion = useRef<{ requestId: string; version: number } | null>(null);
   const pendingAppendTask = useRef<{ turnId: string; body: StartOperatorTaskInput } | null>(null);
   const pendingFeedback = useRef<{ taskId: string; body: { requestId: string; expectedTaskRevision: number; text: string } } | null>(null);
   const selectedImageRef = useRef<SelectedImageDraft | null>(null);
@@ -313,7 +357,7 @@ export function useCompanionSession(params: {
         setActionPending(false); setPendingActionRecovery(false); setHasPending(false); setHasPendingFeedback(false);
         setComposedOperatorSelection(null); setComposedAppendPlans(null); setComposedAppendPlanId('');
         setComposedAppendPlansLoading(false); setComposedAppendPlansError(''); setRoadmapDialogOpen(false);
-        setSelectedContexts([]); setFeedbackTask(null);
+        setSelectedContexts([]); setSelectedFocusSources(null); setFeedbackTask(null);
         setConversation(null); setConversationId(''); setDraft(''); setCapabilities(null);
         setOptimisticTurn(null);
         setError('Tài khoản đã thay đổi. Hãy tải lại trang để tiếp tục.');
@@ -342,6 +386,18 @@ export function useCompanionSession(params: {
       currentConversationId.current = content.conversationId;
       setConversationId(content.conversationId);
     }
+    const pendingSubmit = content?.pendingSubmit;
+    if (pendingSubmit?.kind === 'ROADMAP_ACTION') {
+      const command = pendingSubmit.command;
+      const parsedCommand = command && companionRoadmapActionRequestSchema.safeParse(command);
+      pendingAction.current = parsedCommand?.success && parsedCommand.data.requestId === pendingSubmit.requestId && content?.conversationId
+        ? { conversationId: content.conversationId, body: parsedCommand.data }
+        : null;
+      setActionPending(true);
+    } else {
+      pendingAction.current = null;
+      setActionPending(false);
+    }
     setHasPending(Boolean(content?.pendingSubmit?.requestId));
   }, [initialConversationId]);
 
@@ -357,8 +413,7 @@ export function useCompanionSession(params: {
     : restoringWorkspaceContext && workspaceDraft.view?.content?.mode === 'COMPANION'
       ? workspaceDraft.view.content.contextRefs : undefined;
   const savedCompanionDraft = workspaceDraft.view?.content?.mode === 'COMPANION' ? workspaceDraft.view.content : undefined;
-  const pendingWorkspaceSubmit = savedCompanionDraft?.conversationId === (conversationId || undefined)
-    ? savedCompanionDraft?.pendingSubmit : undefined;
+  const pendingWorkspaceSubmit = pendingSubmitForConversation(savedCompanionDraft, conversationId || undefined);
   const workspaceContent = useMemo<Extract<WorkspaceDraftContent, { mode: 'COMPANION' }>>(() => ({
     mode: 'COMPANION',
     text: draft,
@@ -366,6 +421,8 @@ export function useCompanionSession(params: {
     ...(workspaceContextRefs?.length ? { contextRefs: workspaceContextRefs } : {}),
     ...(pendingWorkspaceSubmit ? { pendingSubmit: pendingWorkspaceSubmit } : {}),
   }), [draft, conversationId, workspaceContextRefs, pendingWorkspaceSubmit]);
+  const workspaceContentRef = useRef(workspaceContent);
+  workspaceContentRef.current = workspaceContent;
   const deepLinkDraftDetached = isDeepLinkWorkspaceDraftDetached({
     loaded: workspaceDraft.loaded,
     targetId: conversationId || initialConversationId || '',
@@ -570,7 +627,7 @@ export function useCompanionSession(params: {
       const targetConversationId = initialConversationId ?? currentConversationId.current;
       if (targetConversationId) loadCloneFlows(targetConversationId);
       if (stored?.conversationId === targetConversationId && stored.acceptedTurnId) setAcceptedTurnId(stored.acceptedTurnId);
-      if (stored?.conversationId === targetConversationId && stored.pendingImageTurn) {
+      if (allowImageTurnReplay && stored?.conversationId === targetConversationId && stored.pendingImageTurn) {
         pending.current = stored.pendingImageTurn;
         setHasPending(true);
         setDraft(stored.pendingImageTurn.text);
@@ -591,7 +648,7 @@ export function useCompanionSession(params: {
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [actorId, api, initialConversationId, storageKey, retry, loadHistory, loadCloneFlows]);
+  }, [actorId, allowImageTurnReplay, api, initialConversationId, storageKey, retry, loadHistory, loadCloneFlows]);
 
   const refresh = useCallback(async (id: string, force = false) => {
     const existing = conversationRefreshes.current.get(id);
@@ -635,7 +692,8 @@ export function useCompanionSession(params: {
 
   const acceptConversationConsent = useCallback(async () => {
     if (!actorId || !capabilities?.termsVersion || !capabilities.profileVersion) return false;
-    const hasRoadmapCapability = Boolean(operatorCapabilities?.enabled && operatorCapabilities.termsVersion && operatorCapabilities.profileVersion);
+    const hasRoadmapCapability = !useUnifiedConsent
+      && Boolean(operatorCapabilities?.enabled && operatorCapabilities.termsVersion && operatorCapabilities.profileVersion);
     const scope: CompanionConsentScope = hasRoadmapCapability ? COMPANION_SHARED_CONSENT_SCOPE : 'CHAT_ONLY';
     const operatorConsent = hasRoadmapCapability ? {
       termsVersion: operatorCapabilities!.termsVersion!,
@@ -669,7 +727,7 @@ export function useCompanionSession(params: {
     setConsentVersion(agentConsentVersion({ ...capabilities, backupConsentProfile: undefined }));
     setError('');
     return true;
-  }, [actorId, api, capabilities, conversation, conversationId, operatorCapabilities, refresh]);
+  }, [actorId, api, capabilities, conversation, conversationId, operatorCapabilities, refresh, useUnifiedConsent]);
 
   useEffect(() => {
     if (!actorId || !conversationId || conversation?.conversationId === conversationId) return;
@@ -781,7 +839,7 @@ export function useCompanionSession(params: {
     });
   }, [actorId, saveCloneFlow]);
 
-  const selectConversation = useCallback((id: string, resetTarget = true) => {
+  const selectConversation = useCallback((id: string, resetTarget = true, pushUrl = false) => {
     const turnId = currentConversationId.current === id ? acceptedTurnId : null;
     if (resetTarget && currentConversationId.current !== id) {
       conversationGeneration.current += 1;
@@ -795,6 +853,7 @@ export function useCompanionSession(params: {
       setConsentVersion('');
       setBackupConsentVersion('');
       setSelectedContexts([]);
+      setSelectedFocusSources(null);
       setRestoringWorkspaceContext(false);
       setContextEpoch(value => value + 1);
       setConversation(null);
@@ -820,7 +879,7 @@ export function useCompanionSession(params: {
     if (currentConversationId.current !== id) loadCloneFlows(id);
     currentConversationId.current = id;
     setConversationId(id);
-    onSyncUrlConversation(id);
+    onSyncUrlConversation(id, pushUrl);
     try {
       const existingHint = readCompanionSessionHint(sessionStorage.getItem(storageKey));
       const pendingImg = existingHint?.conversationId === id ? existingHint.pendingImageTurn : undefined;
@@ -832,7 +891,7 @@ export function useCompanionSession(params: {
     } catch { /* Best-effort session hint. */ }
   }, [acceptedTurnId, clearSelectedImage, loadCloneFlows, onSyncUrlConversation, storageKey]);
 
-  const resetConversation = useCallback((options?: { syncUrl?: boolean; clearPersistedDraft?: boolean }) => {
+  const resetConversation = useCallback((options?: { syncUrl?: boolean; clearPersistedDraft?: boolean; pushUrl?: boolean }) => {
     if (busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback) return;
     conversationGeneration.current += 1;
     clearSelectedImage();
@@ -856,6 +915,7 @@ export function useCompanionSession(params: {
     contextSelectionVersion.current += 1;
     setFeedbackTask(null);
     setSelectedContexts([]);
+    setSelectedFocusSources(null);
     setContextEpoch(value => value + 1);
     creationId.current = '';
     pending.current = null;
@@ -870,7 +930,7 @@ export function useCompanionSession(params: {
       void clearWorkspaceDraft(null);
     }
     if (options?.syncUrl !== false) {
-      onSyncUrlConversation(null);
+      onSyncUrlConversation(null, options?.pushUrl);
     }
   }, [actionPending, activeTurnPending, busy, clearSelectedImage, clearWorkspaceDraft, hasPending, hasPendingFeedback, onSyncUrlConversation, replaceCloneFlows, storageKey]);
 
@@ -939,6 +999,7 @@ export function useCompanionSession(params: {
   const sendTurn = useCallback(async (textToSend: string, consentAccepted: boolean, backupAccepted = false) => {
     if (actionPending) return false;
     if (!actorId || !textToSend.trim() || !capabilities?.enabled || commandLock.current || activeTurnPending && !pending.current) return false;
+    if (!currentConversationId.current && !feedbackTask && !newConversationEnabled) return false;
     if (!isWorkspaceSubmitReady({
       conversationId,
       loadedConversationId: conversation?.conversationId,
@@ -1067,6 +1128,7 @@ export function useCompanionSession(params: {
           body: JSON.stringify({
             requestId: creationId.current,
             consent: createConversationConsent(),
+            ...(newConversationEngine ? { engineVersion: newConversationEngine } : {}),
           }),
         });
         if (!alive.current) return false;
@@ -1167,6 +1229,7 @@ export function useCompanionSession(params: {
           text: textToSend.trim(),
           mode: 'CHAT',
           ...(backupConsent ? { backupConsent } : {}),
+          ...unifiedWorkspaceFocusRequestRefs(selectedFocusSources, current.conversationId),
           ...(readyAttachmentId
             ? {
                 imageRefs: [{ attachmentId: readyAttachmentId }],
@@ -1292,7 +1355,7 @@ export function useCompanionSession(params: {
 
       if (result.data && typeof result.data === 'object' && 'reason' in result.data && result.data.reason === 'CONSENT_STALE') {
         currentConversationId.current = ''; creationId.current = ''; pending.current = null; setAcceptedTurnId(null);
-        setConversation(null); setConversationId(''); setConsentVersion('');
+        setConversation(null); setConversationId(''); setConsentVersion(''); setSelectedFocusSources(null);
         try { sessionStorage.removeItem(storageKey); } catch {}
         onSyncUrlConversation(null);
         await workspaceDraft.save({
@@ -1366,19 +1429,22 @@ export function useCompanionSession(params: {
   }, [
     actionPending, activeTurnPending, actorId, api, capabilities, clearPendingImageHint, clearSelectedImage,
     consentVersion, backupConsentVersion, conversation, conversationId, feedbackTask, imageConsentAccepted, imagePolicy,
-    loadHistory, onSyncUrlConversation, pendingWorkspaceSubmit, refresh, rememberAcceptedTurn,
-    revokeCompanionClones, selectConversation, selectedContexts, selectedImage, storageKey, versions, workspaceContent, workspaceDraft,
+    loadHistory, newConversationEnabled, newConversationEngine, onSyncUrlConversation, pendingWorkspaceSubmit, refresh, rememberAcceptedTurn,
+    revokeCompanionClones, selectConversation, selectedContexts, selectedFocusSources, selectedImage, storageKey, versions, workspaceContent, workspaceDraft,
   ]);
 
   const prepareRoadmapInConversation = useCallback(async (opts: {
     goalText: string;
     skillRoadmapIds?: string[];
+    unifiedTurnId?: string;
+    itemEdit?: PrepareCompanionItemEditActionRequest;
+    append?: { planId: string; expectedRevision: number; skillRoadmapId: string };
     operatorConsentAccepted: boolean;
     operatorBackupAccepted?: boolean;
     companionConsentAccepted?: boolean;
     recovery?: { conversationId: string; recovery: NonNullable<CompanionTurnView['actionRecovery']> };
   }) => {
-    const { goalText, skillRoadmapIds, operatorConsentAccepted, operatorBackupAccepted, companionConsentAccepted, recovery } = opts;
+    const { goalText, skillRoadmapIds, unifiedTurnId, operatorConsentAccepted, operatorBackupAccepted, companionConsentAccepted, recovery } = opts;
     const binding = recovery?.recovery;
     const bindExistingTask = Boolean(binding && canRecoverRoadmapAction(binding, Boolean(operatorCapabilities?.enabled)) && !binding.operatorConsent);
     const companionConsent = capabilities?.termsVersion && capabilities.profileVersion ? createConversationConsent() : null;
@@ -1386,6 +1452,7 @@ export function useCompanionSession(params: {
     // existing conversation, use the server-verified shared consent (or the consent
     // just confirmed by this submit flow) instead of rebuilding a CHAT_ONLY fallback.
     const hasCurrentConversation = Boolean(conversation && conversation.conversationId === conversationId);
+    if (!hasCurrentConversation && !newConversationEnabled) return false;
     const sharedConsentAvailable = companionConsent?.scope === COMPANION_SHARED_CONSENT_SCOPE
       || hasCurrentConversation && (companionConsentAccepted || roadmapConsentAcceptedForConversation);
     const operatorConsentBody = operatorCapabilities?.termsVersion && operatorCapabilities.profileVersion
@@ -1394,9 +1461,10 @@ export function useCompanionSession(params: {
     const backup = operatorBackupAccepted && operatorCapabilities
       ? agentBackupConsent(operatorCapabilities, agentConsentVersion(operatorCapabilities)) : undefined;
 
-    if (!actorId || (!recovery && !pendingAction.current && !goalText.trim()) || (!bindExistingTask && (!capabilities?.enabled || !operatorCapabilities?.enabled))
-      || (!recovery && !pendingAction.current && (!sharedConsentAvailable || !operatorConsentBody))
-      || busy || activeTurnPending || hasPending) return false;
+    if (!actorId || Boolean(unifiedTurnId && !hasCurrentConversation) || (!recovery && !pendingAction.current && !goalText.trim())
+      || (!bindExistingTask && (!capabilities?.enabled || !operatorCapabilities?.enabled))
+      || (!recovery && !pendingAction.current && (!operatorConsentBody || !unifiedTurnId && !sharedConsentAvailable))
+      || busy || activeTurnPending || hasPending && !pendingAction.current && !recovery) return false;
     if (commandLock.current) return false;
     if (!operatorConsentAccepted && !bindExistingTask) {
       setError('Vui lòng đồng ý với điều khoản Trợ lý trước khi bắt đầu.');
@@ -1430,7 +1498,11 @@ export function useCompanionSession(params: {
         creationId.current ||= newPersonalCommandId();
         const created = await api<{ conversationId: string; revision: number }>('/conversations', {
           method: 'POST',
-          body: JSON.stringify({ requestId: creationId.current, consent: companionConsent! }),
+          body: JSON.stringify({
+            requestId: creationId.current,
+            consent: companionConsent!,
+            ...(newConversationEngine ? { engineVersion: newConversationEngine } : {}),
+          }),
         });
         if (!alive.current) return false;
         if (!created.success || !created.data || !isOperatorTaskId(created.data.conversationId)) {
@@ -1443,14 +1515,16 @@ export function useCompanionSession(params: {
         if (!current) return false;
       }
 
-      const actionCommand = pendingAction.current ?? (recovery
+      const actionCommand: { conversationId: string; body: Record<string, unknown> } = pendingAction.current ?? (recovery
         ? { conversationId: recovery.conversationId, body: recoveredBody! }
         : {
             conversationId: current.conversationId,
-            body: {
+            body: opts.itemEdit ?? {
               requestId: newPersonalCommandId(),
               expectedRevision: current.revision,
               goal: goalText.trim(),
+              ...(unifiedTurnId ? { unifiedTurnId } : {}),
+              ...(opts.append ? { append: opts.append } : {}),
               operatorConsent: operatorConsentBody!,
               ...(skillRoadmapIds?.length ? { selectedSkillRoadmapIds: skillRoadmapIds } : {}),
               ...(backup ? { backupConsent: backup } : {}),
@@ -1462,17 +1536,20 @@ export function useCompanionSession(params: {
         ? actionCommand.body.requestId
         : undefined;
       if (pendingActionRequestId) {
+        const persistedCommand = companionRoadmapActionRequestSchema.safeParse(actionCommand.body);
         const pendingDraftSaved = await workspaceDraft.save({
           ...workspaceContent,
           text: goalText.trim() || workspaceContent.text,
           conversationId: actionCommand.conversationId,
-          pendingSubmit: { kind: 'ROADMAP_ACTION', requestId: pendingActionRequestId },
+          pendingSubmit: { kind: 'ROADMAP_ACTION', requestId: pendingActionRequestId,
+            ...(persistedCommand.success ? { command: persistedCommand.data } : {}) },
         });
         if (!pendingDraftSaved) {
           setError('Chưa lưu được trạng thái khôi phục. Hãy thử lại trước khi gửi.');
           return false;
         }
       }
+      if (!alive.current || currentConversationId.current !== actionCommand.conversationId) return false;
 
       const actionResult = await api<CompanionRoadmapActionAccepted>(
         `/conversations/${actionCommand.conversationId}/actions/roadmap`,
@@ -1496,7 +1573,7 @@ export function useCompanionSession(params: {
         return true;
       }
 
-      if (actionResult.code >= 400 && actionResult.code < 500) {
+      if (actionResult.code >= 400 && actionResult.code < 500 && actionResult.code !== 404) {
         pendingAction.current = null;
         setPendingActionRecovery(false);
         await workspaceDraft.clear(workspaceDraft.editVersion, pendingActionRequestId);
@@ -1514,41 +1591,101 @@ export function useCompanionSession(params: {
       if (alive.current) setBusy(false);
     }
   }, [
-    activeTurnPending, actorId, api, busy, capabilities, conversation, hasPending, loadHistory,
+    activeTurnPending, actorId, api, busy, capabilities, conversation, hasPending, loadHistory, newConversationEnabled, newConversationEngine,
     operatorCapabilities, roadmapConsentAcceptedForConversation, refresh, rememberAcceptedTurn, selectConversation,
     versions, workspaceDraft,
   ]);
 
   const retryPendingRoadmapAction = useCallback(async () => {
-    const existing = pendingAction.current;
-    if (!existing) return false;
-    const goal = typeof existing.body.goal === 'string' ? existing.body.goal : '';
-    const skillIds = Array.isArray(existing.body.selectedSkillRoadmapIds)
-      ? existing.body.selectedSkillRoadmapIds.filter((v): v is string => typeof v === 'string')
-      : undefined;
-    const isRecovery = existing.body.recovery === true && typeof existing.body.requestId === 'string';
-    return prepareRoadmapInConversation({
-      goalText: goal,
-      skillRoadmapIds: skillIds,
-      operatorConsentAccepted: true,
-      ...(isRecovery ? {
-        recovery: {
-          conversationId: existing.conversationId,
-          recovery: {
-            requestId: String(existing.body.requestId),
-            turnId: String(existing.body.requestId),
-            phase: 'PREPARED',
-            reviewedGoal: goal,
-            recoveryAvailable: true,
-            ...(typeof existing.body.expectedRevision === 'number' ? { expectedRevision: existing.body.expectedRevision } : {}),
-            ...(existing.body.operatorConsent && typeof existing.body.operatorConsent === 'object'
-              ? { operatorConsent: existing.body.operatorConsent as NonNullable<CompanionTurnView['actionRecovery']>['operatorConsent'] }
-              : {}),
-          },
-        },
-      } : {}),
-    });
-  }, [prepareRoadmapInConversation]);
+    if (!actorId || busy || commandLock.current || pendingRoadmapRecoveryLookup.current) return false;
+    pendingRoadmapRecoveryLookup.current = true;
+    try {
+      const saved = pendingWorkspaceSubmit?.kind === 'ROADMAP_ACTION' ? pendingWorkspaceSubmit : undefined;
+      const savedCommand = saved?.command;
+      const parsedSavedCommand = savedCommand && companionRoadmapActionRequestSchema.safeParse(savedCommand);
+      const existing = pendingAction.current ?? (parsedSavedCommand?.success && parsedSavedCommand.data.requestId === saved?.requestId
+        && savedCompanionDraft?.conversationId ? { conversationId: savedCompanionDraft.conversationId, body: parsedSavedCommand.data } : null);
+      const targetConversationId = existing?.conversationId ?? conversationId;
+      const requestId = typeof existing?.body.requestId === 'string' ? existing.body.requestId : saved?.requestId;
+      if (!requestId || !targetConversationId || targetConversationId !== conversationId
+        || saved && saved.requestId !== requestId || existing && currentConversationId.current !== targetConversationId) {
+        setError('Kh\u00F4ng th\u1EC3 kh\u00F4i ph\u1EE5c y\u00EAu c\u1EA7u l\u1ED9 tr\u00ECnh n\u00E0y trong h\u1ED9i tho\u1EA1i hi\u1EC7n t\u1EA1i.');
+        return false;
+      }
+      const command = parsedSavedCommand?.success && parsedSavedCommand.data.requestId === requestId
+        ? parsedSavedCommand.data
+        : existing && isSafeRoadmapPrepareCommand(existing.body) ? existing.body : undefined;
+      const completionEditVersion = pendingRoadmapActionEditVersion.current?.requestId === requestId
+        ? pendingRoadmapActionEditVersion.current.version
+        : draftEditVersionRef.current;
+      const completeAcceptedAction = async (turnId: string) => {
+        if (!alive.current || currentConversationId.current !== targetConversationId) return false;
+        rememberAcceptedTurn(turnId);
+        pendingAction.current = null;
+        setActionPending(false);
+        setHasPending(false);
+        setPendingActionRecovery(false);
+        const cleared = await clearWorkspaceDraft(completionEditVersion, requestId);
+        if (!cleared && alive.current && currentConversationId.current === targetConversationId) {
+          const currentContent = workspaceContentRef.current;
+          if (currentContent.conversationId === targetConversationId && currentContent.pendingSubmit?.requestId === requestId) {
+            await saveWorkspaceDraft({ mode: 'COMPANION', text: currentContent.text, conversationId: targetConversationId,
+              ...(currentContent.contextRefs ? { contextRefs: currentContent.contextRefs } : {}) }, false, requestId);
+          }
+        }
+        if (pendingRoadmapActionEditVersion.current?.requestId === requestId) pendingRoadmapActionEditVersion.current = null;
+        await refresh(targetConversationId);
+        return true;
+      };
+
+      const lookup = await inspectPendingRoadmapAction({
+        conversationId: targetConversationId,
+        requestId,
+        lookup: () => api<CompanionTurnAccepted>(
+          `/conversations/${targetConversationId}/turns?requestId=${encodeURIComponent(requestId)}`,
+        ),
+        readTurn: turnId => refreshActiveTurn(targetConversationId, turnId),
+      });
+      if (!alive.current || currentConversationId.current !== targetConversationId) return false;
+      if (lookup.kind === 'ACCEPTED') return completeAcceptedAction(lookup.turn.turnId);
+      if (lookup.kind === 'RECOVERABLE') {
+        return prepareRoadmapInConversation({ goalText: lookup.turn.actionRecovery!.reviewedGoal,
+          operatorConsentAccepted: true, recovery: { conversationId: targetConversationId, recovery: lookup.turn.actionRecovery! } });
+      }
+      if (lookup.kind !== 'NOT_FOUND') {
+        if (lookup.kind !== 'CANCELLED') setError(lookup.kind === 'UNREFRESHABLE_ACCEPTED'
+          ? 'Y\u00EAu c\u1EA7u \u0111\u00E3 ghi nh\u1EADn nh\u01B0ng tr\u1EA1ng th\u00E1i ch\u01B0a t\u1EA3i \u0111\u01B0\u1EE3c. H\u00E3y ki\u1EC3m tra l\u1EA1i sau.'
+          : 'Ch\u01B0a x\u00E1c minh \u0111\u01B0\u1EE3c y\u00EAu c\u1EA7u l\u1ED9 tr\u00ECnh. B\u1EA3n nh\u00E1p \u0111\u01B0\u1EE3c gi\u1EEF \u0111\u1EC3 ki\u1EC3m tra l\u1EA1i.');
+        return false;
+      }
+      if (command && isSafeRoadmapPrepareCommand(command)) {
+        const goal = 'goal' in command ? command.goal : '';
+        const skillIds = 'selectedSkillRoadmapIds' in command ? command.selectedSkillRoadmapIds : undefined;
+        pendingAction.current = { conversationId: targetConversationId, body: command };
+        return prepareRoadmapInConversation({ goalText: goal, skillRoadmapIds: skillIds, operatorConsentAccepted: true,
+          unifiedTurnId: 'unifiedTurnId' in command ? command.unifiedTurnId : undefined });
+      }
+
+      // Legacy drafts and composed selections may continue only from an existing durable handoff.
+      const recovered = await api<CompanionRoadmapActionAccepted>(`/conversations/${targetConversationId}/actions/roadmap`, {
+        method: 'POST', body: JSON.stringify({ recovery: true, requestId }),
+      });
+      const recoveredAction = recovered.success ? companionRoadmapActionAcceptedSchema.safeParse(recovered.data) : null;
+      if (!recovered.success || !recoveredAction?.success || recoveredAction.data.conversationId !== targetConversationId) {
+        setError('Y\u00EAu c\u1EA7u ch\u01B0a c\u00F3 tr\u1EA1ng th\u00E1i kh\u00F4i ph\u1EE5c \u0111\u01B0\u1EE3c. B\u1EA3n nh\u00E1p \u0111\u01B0\u1EE3c gi\u1EEF \u0111\u1EC3 ki\u1EC3m tra l\u1EA1i.');
+        return false;
+      }
+      const turn = await refreshActiveTurn(targetConversationId, recoveredAction.data.turnId);
+      if (!turn || turn.turnId !== recoveredAction.data.turnId || !turn.actionRef) {
+        setError('Y\u00EAu c\u1EA7u \u0111\u00E3 \u0111\u01B0\u1EE3c kh\u00F4i ph\u1EE5c nh\u01B0ng ch\u01B0a t\u1EA3i \u0111\u01B0\u1EE3c tr\u1EA1ng th\u00E1i. H\u00E3y ki\u1EC3m tra l\u1EA1i sau.');
+        return false;
+      }
+      return completeAcceptedAction(turn.turnId);
+    } finally {
+      pendingRoadmapRecoveryLookup.current = false;
+    }
+  }, [actorId, api, busy, clearWorkspaceDraft, conversationId, pendingWorkspaceSubmit, prepareRoadmapInConversation,
+    refresh, refreshActiveTurn, rememberAcceptedTurn, saveWorkspaceDraft, savedCompanionDraft, workspaceContent]);
 
   const stopActiveTurn = useCallback(async () => {
     if (!conversation || !activeTurn || commandLock.current) return;
@@ -1856,6 +1993,14 @@ export function useCompanionSession(params: {
       || !operatorCapabilities?.enabled || !operatorCapabilities.termsVersion || !operatorCapabilities.profileVersion
       || !consentAccepted || busy || activeTurnPending || hasPending || commandLock.current) return;
     const { roadmapId, skillRoadmapId } = currentAction.decision.destination;
+    if (currentAction.decision.unifiedTurnId) {
+      const expectedRevision = currentAction.decision.expectedRevision;
+      if (!expectedRevision) { setError('Đề xuất đã thay đổi. Hãy tạo lại từ hội thoại.'); return; }
+      await prepareRoadmapInConversation({ goalText: `Thêm Skill vào My Roadmap`,
+        unifiedTurnId: currentAction.decision.unifiedTurnId,
+        append: { planId: roadmapId, expectedRevision, skillRoadmapId }, operatorConsentAccepted: consentAccepted });
+      return;
+    }
     const skill = catalog?.dataset.roadmaps.find(roadmap => roadmap.id === skillRoadmapId && roadmap.kind === 'SKILL_BASED'
       && (roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED'));
     if (!skill) { setError('Skill công khai không còn khả dụng.'); return; }
@@ -1900,7 +2045,7 @@ export function useCompanionSession(params: {
       setRoadmapDialogOpen(true);
       setError('Chưa xác định được kết quả chuẩn bị.');
     } finally { commandLock.current = false; if (alive.current) setBusy(false); }
-  }, [activeTurnPending, actorId, busy, catalog, companionRoadmapAction, hasPending, onNavigateToTask, operatorCapabilities]);
+  }, [activeTurnPending, actorId, busy, catalog, companionRoadmapAction, hasPending, onNavigateToTask, operatorCapabilities, prepareRoadmapInConversation]);
 
   // Active turn poll
   useEffect(() => {
@@ -1929,35 +2074,50 @@ export function useCompanionSession(params: {
     if (!actorId || !conversationId || !pendingWorkspaceSubmit || busy) return;
     const controller = new AbortController();
     const editAtLookup = draftEditVersion;
-    void api<CompanionTurnAccepted>(
+    if (pendingWorkspaceSubmit.kind === 'ROADMAP_ACTION'
+      && pendingRoadmapActionEditVersion.current?.requestId !== pendingWorkspaceSubmit.requestId) {
+      pendingRoadmapActionEditVersion.current = { requestId: pendingWorkspaceSubmit.requestId, version: editAtLookup };
+    }
+    const lookup = () => api<CompanionTurnAccepted>(
       `/conversations/${conversationId}/turns?requestId=${encodeURIComponent(pendingWorkspaceSubmit.requestId)}`,
       { signal: controller.signal },
-    ).then(async result => {
+    );
+    const lookupResult = pendingWorkspaceSubmit.kind === 'ROADMAP_ACTION'
+      ? inspectPendingRoadmapAction({ conversationId, requestId: pendingWorkspaceSubmit.requestId, lookup,
+        readTurn: turnId => refreshActiveTurn(conversationId, turnId), signal: controller.signal })
+        .then(resolution => ({ kind: 'ROADMAP_ACTION' as const, resolution }))
+      : boundedPendingTurnLookup(lookup, controller.signal).then(result => ({ kind: 'TURN' as const, result }));
+    void lookupResult.then(async outcome => {
       if (controller.signal.aborted || !alive.current) return;
-      const accepted = companionTurnAcceptedSchema.safeParse(result.data);
-      if (pendingWorkspaceSubmit.kind === 'ROADMAP_ACTION') {
-        if (result.success && accepted.success && accepted.data.conversationId === conversationId) {
-          const turn = await refreshActiveTurn(conversationId, accepted.data.turnId);
-          if (controller.signal.aborted || !alive.current || currentConversationId.current !== conversationId) return;
-          if (turn?.turnId === accepted.data.turnId && turn.actionRef) {
-            rememberAcceptedTurn(turn.turnId);
-            pendingAction.current = null;
-            setHasPending(false);
-            setActionPending(false);
-            await saveWorkspaceDraft({ mode: 'COMPANION', text: workspaceContent.text, conversationId,
-              ...(workspaceContent.contextRefs ? { contextRefs: workspaceContent.contextRefs } : {}) },
-            false, pendingWorkspaceSubmit.requestId);
-            await refresh(conversationId);
-            return;
-          }
-          if (turn?.actionRecovery?.requestId === pendingWorkspaceSubmit.requestId) {
-            setHasPending(false);
-            return;
-          }
+      if (outcome.kind === 'ROADMAP_ACTION') {
+        if (currentConversationId.current !== conversationId) return;
+        if (outcome.resolution.kind === 'ACCEPTED') {
+          const turn = outcome.resolution.turn;
+          rememberAcceptedTurn(turn.turnId);
+          pendingAction.current = null;
+          setHasPending(false);
+          setActionPending(false);
+          await saveWorkspaceDraft({ mode: 'COMPANION', text: workspaceContent.text, conversationId,
+            ...(workspaceContent.contextRefs ? { contextRefs: workspaceContent.contextRefs } : {}) },
+          false, pendingWorkspaceSubmit.requestId);
+          await refresh(conversationId);
+          return;
+        }
+        if (outcome.resolution.kind === 'RECOVERABLE') {
+          setHasPending(false);
+          return;
+        }
+        if (outcome.resolution.kind === 'CANCELLED') return;
+        if (outcome.resolution.kind === 'UNREFRESHABLE_ACCEPTED') {
+          setError('Y\u00EAu c\u1EA7u \u0111\u00E3 ghi nh\u1EADn nh\u01B0ng tr\u1EA1ng th\u00E1i ch\u01B0a t\u1EA3i \u0111\u01B0\u1EE3c. H\u00E3y ki\u1EC3m tra l\u1EA1i sau.');
+          return;
         }
         setError('Chưa xác định được kết quả chuẩn bị lộ trình. Hãy tải lại hội thoại để kiểm tra yêu cầu đã gửi.');
         return;
       }
+      if (currentConversationId.current !== conversationId) return;
+      const result = outcome.result;
+      const accepted = companionTurnAcceptedSchema.safeParse(result.data);
       if (result.success && accepted.success && accepted.data.conversationId === conversationId) {
         rememberAcceptedTurn(accepted.data.turnId);
         pending.current = null;
@@ -2068,6 +2228,9 @@ export function useCompanionSession(params: {
 
   return {
     capabilities,
+    usesUnifiedEngine: useUnifiedConsent,
+    consentDisclosure: unifiedConsentProfile?.disclosure,
+    newConversationEnabled,
     conversationId,
     conversation,
     historyList,
@@ -2083,6 +2246,13 @@ export function useCompanionSession(params: {
     selectedSkillRoadmapIds,
     setSelectedSkillRoadmapIds,
     selectedContexts,
+    selectedFocusSources,
+    selectFocusSource: (conversationId: string, kind: UnifiedWorkspaceFocusSourceKind, id: string, label: string) => {
+      setSelectedFocusSources((current) => selectUnifiedWorkspaceFocusSource(current, { conversationId, kind, id, label }));
+    },
+    clearFocusSource: (kind: UnifiedWorkspaceFocusSourceKind, id: string) => {
+      setSelectedFocusSources((current) => clearUnifiedWorkspaceFocusSource(current, kind, id));
+    },
     setSelectedContexts: (contexts: ResolvedCompanionContext[]) => {
       contextSelectionVersion.current += 1;
       persistContextCleared(conversationId, contexts.length === 0);

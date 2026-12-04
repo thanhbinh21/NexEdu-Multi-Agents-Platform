@@ -1,5 +1,5 @@
 import type { RoadmapItem } from '../../../packages/types/src/roadmap.js';
-export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
+export const CANDIDATE_ITEMS_PART2: RoadmapItem[] =[
   {
     "id": "django-orm-models",
     "title": "Django ORM, Migrations và Kiến trúc MVT",
@@ -250,7 +250,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "docker.network",
           "title": "Port và kết nối giữa dịch vụ",
-          "explanation": "Container có network namespace riêng. Publish port ánh xạ cổng host vào cổng container và có thể làm dịch vụ lộ ra ngoài; các container cùng network thường giao tiếp bằng tên dịch vụ và port nội bộ.`EXPOSE` chỉ mô tả cổng của image; publish port được cấu hình lúc chạy. Chỉ bind vào loopback nếu dịch vụ cần truy cập từ máy local.",
+          "explanation": "Container có network namespace riêng. Publish port ánh xạ cổng host vào cổng container và có thể làm dịch vụ lộ ra ngoài; các container cùng network thường giao tiếp bằng tên dịch vụ và port nội bộ. `EXPOSE` chỉ mô tả cổng của image; publish port được cấu hình lúc chạy. Chỉ bind vào loopback nếu dịch vụ cần truy cập từ máy local.",
           "sourceIds": [
             "src.learn.docker-runtime",
             "enrich.docker.run"
@@ -400,6 +400,164 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "docker.security"
           ]
+        },
+        {
+          "id": "docker.review.demo.01",
+          "prompt": "Bạn build lại image sau khi sửa file trong source nhưng container cũ vẫn chạy code cũ. Cần cập nhật bước nào?",
+          "answer": "Build image mới rồi tạo container mới từ image đó.",
+          "explanation": "Container là instance tạo từ image; thay file trên host không thay filesystem đã đóng vào container hiện tại.",
+          "coreIdeaIds": [
+            "docker.image"
+          ]
+        },
+        {
+          "id": "docker.review.demo.02",
+          "prompt": "Lệnh `docker run -p 8080:3000 app` công bố cổng nào ra host?",
+          "answer": "Host port 8080 chuyển tới port 3000 trong container.",
+          "explanation": "Thứ tự hai số là host:container; port bên trong phải đúng với server đang listen.",
+          "coreIdeaIds": [
+            "docker.network"
+          ]
+        },
+        {
+          "id": "docker.review.demo.03",
+          "prompt": "Image tag `v1` hôm nay cho ra kết quả khác với cùng tag một tuần sau. Cách nhận diện chính xác artifact đã kiểm thử là gì?",
+          "answer": "Ghim theo image digest (SHA256) bất biến thay vì chỉ dựa vào mutable tag.",
+          "explanation": "Tag có thể được gán lại sang image mới; digest xác định đúng tập layer đã review.",
+          "coreIdeaIds": [
+            "docker.image"
+          ]
+        },
+        {
+          "id": "docker.review.demo.04",
+          "prompt": "Vì sao dùng shell-form cho `ENTRYPOINT` có thể khiến ứng dụng không nhận trực tiếp `SIGTERM` khi chạy `docker stop`?",
+          "answer": "Shell-form chạy `/bin/sh -c ...` làm PID 1 và shell có thể không chuyển tiếp tín hiệu tới tiến trình con.",
+          "explanation": "Nên dùng exec form (JSON array) hoặc init process có chủ đích để ứng dụng nhận signal dừng êm.",
+          "coreIdeaIds": [
+            "docker.runtime"
+          ]
+        },
+        {
+          "id": "docker.review.demo.05",
+          "prompt": "Cache build bị invalidated từ bước cài dependency dù chỉ sửa file source. Nên sắp xếp layer thế nào?",
+          "answer": "Copy manifest dependency và cài trước; copy phần source thay đổi thường xuyên sau.",
+          "explanation": "Docker reuse layer theo input của instruction; bước có input ổn định nên đứng trước bước đổi thường xuyên.",
+          "coreIdeaIds": [
+            "docker.build"
+          ]
+        },
+        {
+          "id": "docker.review.demo.06",
+          "prompt": "Ứng dụng trong container cần gọi API bằng token riêng cho từng môi trường. Nên nhét token vào `ARG` của Dockerfile không?",
+          "answer": "Không; build argument có thể lộ trong metadata/layer; truyền runtime secret theo cơ chế phù hợp.",
+          "explanation": "Thông tin nhạy cảm không nên được đóng vào image dùng chung nhiều môi trường.",
+          "coreIdeaIds": [
+            "docker.build",
+            "docker.runtime",
+            "docker.security"
+          ]
+        },
+        {
+          "id": "docker.review.demo.07",
+          "prompt": "Container không khởi động và log chỉ có `exec format error`. Lớp chẩn đoán đầu tiên nào hợp lý?",
+          "answer": "Kiểm tra kiến trúc/format executable và command/entrypoint.",
+          "explanation": "Runtime image, binary architecture và entrypoint phải tương thích; không phải mọi lỗi đều do network.",
+          "coreIdeaIds": [
+            "docker.runtime"
+          ]
+        },
+        {
+          "id": "docker.review.demo.08",
+          "prompt": "Đặt memory limit quá thấp cho container có thể gây hậu quả gì, và chế độ rootless có thay thế hoàn toàn việc hardening image không?",
+          "answer": "Memory vượt limit có thể bị OOM kill; rootless giảm đặc quyền trên host nhưng không thay thế hardening image, kernel và network.",
+          "explanation": "Cần đo workload để đặt giới hạn phù hợp và kết hợp nhiều lớp bảo vệ thay vì dựa vào một cơ chế đơn lẻ.",
+          "coreIdeaIds": [
+            "docker.security"
+          ]
+        },
+        {
+          "id": "docker.review.demo.09",
+          "prompt": "Một build cần package private qua token. Secret mount trong build khác `ARG TOKEN` ở điểm nào?",
+          "answer": "Secret mount không ghi token như build arg vào image config/layer theo cùng cách.",
+          "explanation": "Build secret được cấp tạm cho một bước; cần tránh echo, copy hoặc lưu token trong cache/artifact.",
+          "coreIdeaIds": [
+            "docker.build",
+            "docker.security"
+          ]
+        },
+        {
+          "id": "docker.review.demo.10",
+          "prompt": "`docker stop` gửi signal nhưng process không thoát đúng graceful path. Điều gì cần xem?",
+          "answer": "PID 1/entrypoint có forward signal tới ứng dụng và ứng dụng xử lý shutdown hay không.",
+          "explanation": "Process trong container cần nhận signal để flush work/đóng connection trước khi bị kill.",
+          "coreIdeaIds": [
+            "docker.runtime"
+          ]
+        },
+        {
+          "id": "docker.review.mcq.1",
+          "prompt": "Nhận định nào đúng về sự khác biệt giữa image tag và image digest trong Docker?",
+          "options": [
+            "Tag là con trỏ có thể trỏ sang bản build mới theo thời gian, còn digest gắn bất biến với nội dung artifact",
+            "Tag luôn bất biến còn digest chỉ dùng để đặt tên hiển thị trên registry",
+            "Digest chỉ áp dụng cho container đang chạy, không dùng khi pull image",
+            "Hai container chạy từ cùng image sẽ tự chia sẻ chung lớp ghi (writable layer)"
+          ],
+          "correctOption": 0,
+          "answer": "Tag có thể thay đổi đích theo thời gian; digest nhận diện bất biến đúng nội dung image.",
+          "explanation": "Khi cần truy xuất chính xác bản image đã kiểm thử, dùng digest thay cho mutable tag.",
+          "coreIdeaIds": [
+            "docker.image"
+          ]
+        },
+        {
+          "id": "docker.review.mcq.2",
+          "prompt": "Trong Dockerfile chỉ khai báo `EXPOSE 8080` mà không truyền cờ publish port lúc `docker run`. Kết quả nào xảy ra?",
+          "options": [
+            "Docker tự mở cổng 8080 trên mọi giao diện mạng của máy host",
+            "`EXPOSE` chỉ mang tính mô tả metadata; host không tự forward cổng vào container",
+            "Container cùng network không thể kết nối tới cổng 8080 của container đó",
+            "Build image sẽ thất bại vì thiếu ánh xạ host:container"
+          ],
+          "correctOption": 1,
+          "answer": "`EXPOSE` chỉ mô tả cổng ứng dụng nghe bên trong container, không tự publish ra host.",
+          "explanation": "Truy cập từ host cần cờ `-p`/`--publish` lúc chạy; giao tiếp nội bộ dùng network chung.",
+          "coreIdeaIds": [
+            "docker.network"
+          ]
+        },
+        {
+          "id": "docker.review.mcq.3",
+          "prompt": "Cách nào an toàn hơn khi bước `RUN` lúc build cần dùng token tải gói private?",
+          "options": [
+            "Truyền qua `ARG NPM_TOKEN` rồi xóa biến trong lệnh `RUN` cuối cùng",
+            "Copy file `.npmrc` vào image rồi chạy `rm -f .npmrc` ở layer kế tiếp",
+            "Dùng BuildKit secret mount (`--mount=type=secret`) tạm thời cho đúng bước `RUN` đó",
+            "Đặt token vào `ENV` trong base image để tái sử dụng cho mọi service"
+          ],
+          "correctOption": 2,
+          "answer": "Dùng BuildKit secret mount để cấp tạm cho bước build mà không lưu vào layer hay image config.",
+          "explanation": "Lệnh `rm` ở layer sau không xóa dữ liệu trong layer trước, còn `ARG`/`ENV` dễ lộ trong metadata.",
+          "coreIdeaIds": [
+            "docker.build",
+            "docker.security"
+          ]
+        },
+        {
+          "id": "docker.review.mcq.4",
+          "prompt": "Muốn publish cổng web container chỉ để trình duyệt trên máy local truy cập, không mở ra mạng LAN bên ngoài, nên cấu hình cờ nào?",
+          "options": [
+            "`-p 127.0.0.1:8080:80`",
+            "`-p 0.0.0.0:8080:80`",
+            "`--expose 8080`",
+            "`-P` để Docker tự mở cổng ngẫu nhiên trên mọi interface"
+          ],
+          "correctOption": 0,
+          "answer": "Bind rõ vào loopback `127.0.0.1:8080:80`.",
+          "explanation": "Chỉ định `127.0.0.1` giới hạn lắng nghe trên loopback của máy local.",
+          "coreIdeaIds": [
+            "docker.network"
+          ]
         }
       ],
       "examples": [
@@ -411,11 +569,38 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "expectedResult": "Tệp trong volume còn sau khi xóa rồi tạo container mới."
         },
         {
-          "title": "Build và chạy một web image",
-          "explanation": "Dockerfile đóng gói nội dung web tĩnh vào image; lệnh run publish cổng host để kiểm tra qua browser.",
-          "code": "# Dockerfile\nFROM nginx:alpine\nCOPY ./site/ /usr/share/nginx/html/\n\n# Build context là thư mục hiện tại\ndocker build -t site:local .\ndocker run --rm -p 8080:80 site:local",
+          "title": "Dockerfile đóng gói web tĩnh",
+          "explanation": "Dockerfile chỉ khai báo cách dựng image từ thư mục `site/`; dùng `.dockerignore` để loại tệp thừa khỏi build context.",
+          "code": "FROM nginx:alpine\nCOPY ./site/ /usr/share/nginx/html/",
           "language": "dockerfile",
-          "expectedResult": "Nội dung trong `site/` được phục vụ tại http://localhost:8080; dừng container sẽ xóa instance, không xóa image."
+          "expectedResult": "Tạo được định nghĩa image tĩnh sẵn sàng cho bước `docker build`."
+        },
+        {
+          "title": "Build từ context và chạy container web",
+          "explanation": "Chạy lệnh shell để build image từ context hiện tại và publish cổng loopback host khi kiểm tra trên máy local.",
+          "code": "docker build -t site:local .\ndocker run --rm -p 127.0.0.1:8080:80 site:local",
+          "language": "shell",
+          "expectedResult": "Nội dung trong `site/` được phục vụ tại http://127.0.0.1:8080; dừng container sẽ xóa instance (`--rm`), không xóa image."
+        },
+        {
+          "title": "Image runtime nhỏ và chạy bằng user thường",
+          "explanation": "Build artifacts ở stage riêng, chỉ copy output cần chạy; runtime đặt user không đặc quyền và nhận cấu hình qua environment.",
+          "code": "FROM node:22-alpine AS build\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build\n\nFROM node:22-alpine AS runtime\nWORKDIR /app\nENV NODE_ENV=production\nCOPY --from=build --chown=node:node /app/dist ./dist\nUSER node\nCMD [\"node\", \"dist/server.js\"]",
+          "language": "dockerfile",
+          "expectedResult": "Runtime stage không chứa compiler/dev dependency; process chạy bằng user node. Secret không nằm trong Dockerfile."
+        }
+      ],
+      "practice": [
+        {
+          "id": "docker.practice.demo",
+          "title": "Đóng gói app có dữ liệu bền vững",
+          "instructions": "Viết Dockerfile cho một app nhỏ, thêm `.dockerignore`, dùng build/runtime stage khi có build output, khai báo user không root và document biến môi trường. Chạy image, recreate container để chứng minh dữ liệu trong volume còn nguyên; không đưa credential thật vào build args, image hay log.",
+          "sourceIds": [
+            "src.docker",
+            "src.learn.docker-build",
+            "src.learn.docker-volumes",
+            "src.learn.docker-rootless"
+          ]
         }
       ]
     },
@@ -433,7 +618,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "enrich.docker.volumes",
         "enrich.docker.run"
       ],
-      "accessedAt": "2026-10-14",
+      "accessedAt": "2026-12-04",
       "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
       "editorId": "nexedu.knowledge-enrichment"
     }
@@ -466,22 +651,26 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "coreIdeas": [
         {
           "id": "compose.declarative-stack",
-          "title": "Docker Compose khai báo toàn bộ hạ tầng phát triển dưới dạng mã nguồn (IaC)",
-          "explanation": "Tệp `compose.yaml` khai báo service, network, volume và cấu hình để stack có thể được review và chạy nhất quán. `depends_on` dạng short chỉ điều phối thứ tự khởi tạo; dùng healthcheck cùng `condition: service_healthy` khi cần chờ trạng thái healthy ban đầu. Nó không bảo đảm dependency luôn sẵn sàng trong suốt vòng đời; app vẫn cần retry có giới hạn và xử lý lỗi. Không commit credential thật.",
+          "title": "Docker Compose khai báo stack phát triển cục bộ dạng cấu hình",
+          "explanation": "Tệp `compose.yaml` khai báo tập service, network, volume và tùy chọn runtime để stack phát triển được review và tái tạo nhất quán. Phân biệt `.env` (nội suy giá trị cho chính `compose.yaml` trên host) với `env_file` (nạp biến môi trường vào container lúc chạy, được `environment` ưu tiên ghi đè nếu trùng tên); không commit file `.env` chứa secret thật. Dùng healthcheck cùng `depends_on: condition: service_healthy` khi cần chờ dependency sẵn sàng lúc khởi tạo, đồng thời app vẫn phải xử lý mất kết nối sau đó. `docker compose down` giữ named volume theo mặc định, còn `docker compose down -v` xóa cả named volume. Khi cần expose ra máy local, bind loopback như `127.0.0.1:8080:80` để tránh mở rộng ra các interface khác.",
           "sourceIds": [
             "src.official.docker",
-            "enrich.compose.startup-order"
+            "enrich.compose.startup-order",
+            "enrich.docker.run",
+            "demo.compose.env-vars"
           ],
           "outcomeIds": [
-            "docker-compose.outcome.stack"
+            "docker-compose.outcome.stack",
+            "docker-compose.outcome.healthcheck"
           ]
         },
         {
           "id": "compose.internal-dns",
-          "title": "Các service trong Compose có thể tìm nhau qua DNS nội bộ",
-          "explanation": "Các container có thể giao tiếp với nhau bằng chính tên của service (ví dụ `db:5432`, `redis:6379`) mà không cần bận tâm đến địa chỉ IP động của container. DNS theo tên service hoạt động trong Compose network và theo kịp IP container đổi. Gọi tên service cùng cổng trong container; cổng publish dành cho host.",
+          "title": "Các service trong Compose tìm nhau qua DNS của user-defined bridge network",
+          "explanation": "Mặc định Compose tạo một user-defined bridge network riêng cho project (khác mạng `bridge` mặc định cũ của Docker vốn không tự phân giải tên container). Trên mạng này, container giao tiếp bằng tên service và cổng nội bộ (ví dụ `db:5432`, `redis:6379`) thay vì `localhost` hay IP tạm thời; cổng publish qua `ports` dành cho kết nối từ host hoặc bên ngoài network.",
           "sourceIds": [
-            "src.official.docker"
+            "src.official.docker",
+            "demo.compose.networking"
           ],
           "outcomeIds": [
             "docker-compose.outcome.healthcheck"
@@ -491,12 +680,14 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "sourceIds": [
         "src.official.docker",
         "enrich.docker.run",
-        "enrich.compose.startup-order"
+        "enrich.compose.startup-order",
+        "demo.compose.env-vars",
+        "demo.compose.networking"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.docker",
-          "supports": "Docker Compose khai báo toàn bộ hạ tầng phát triển dưới dạng mã nguồn (IaC); Docker Compose tự động cấp phát máy chủ DNS nội bộ cho mạng bridged",
+          "supports": "Docker Compose khai báo stack phát triển cục bộ dạng cấu hình; Docker Compose tạo user-defined bridge network kèm DNS nội bộ theo tên service",
           "coreIdeaIds": [
             "compose.declarative-stack",
             "compose.internal-dns"
@@ -507,6 +698,27 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "supports": "Docker Compose khai báo stack và healthcheck để chờ dependency healthy ở bước khởi tạo",
           "coreIdeaIds": [
             "compose.declarative-stack"
+          ]
+        },
+        {
+          "sourceId": "enrich.docker.run",
+          "supports": "Bind port loopback 127.0.0.1, biến môi trường và ràng buộc runtime container",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "sourceId": "demo.compose.env-vars",
+          "supports": "Phân biệt nội suy .env trên host, env_file và thứ tự ưu tiên biến môi trường trong Compose",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "sourceId": "demo.compose.networking",
+          "supports": "User-defined bridge network của Compose và phân giải DNS theo tên service",
+          "coreIdeaIds": [
+            "compose.internal-dns"
           ]
         }
       ],
@@ -555,6 +767,161 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "compose.internal-dns"
           ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.demo.01",
+          "prompt": "Vì sao DNS theo tên service hoạt động trong mạng mặc định của Compose nhưng lại không tự có khi chạy hai container trên mạng `bridge` mặc định cũ của `docker run`?",
+          "answer": "Compose tự tạo user-defined bridge network có embedded DNS theo tên service, còn mạng `bridge` mặc định cũ không bật phân giải tên tự động.",
+          "explanation": "Nếu dùng `docker run` thủ công cần tạo user-defined network để container phân giải nhau qua tên.",
+          "coreIdeaIds": [
+            "compose.internal-dns"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.demo.02",
+          "prompt": "Khác biệt chính giữa tệp `.env` mặc định và thuộc tính `env_file` trong `compose.yaml` là gì?",
+          "answer": "`.env` dùng để nội suy biến trong chính `compose.yaml` trên host; `env_file` nạp biến vào môi trường bên trong container của service.",
+          "explanation": "Biến trong `.env` không tự động đi vào container nếu service không tham chiếu hoặc không truyền qua `environment`/`env_file`.",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.demo.03",
+          "prompt": "`depends_on` tự nó bảo đảm DB schema đã migrate xong không?",
+          "answer": "Không; nó quản lý thứ tự/điều kiện service, còn migration cần task hoặc health/readiness logic riêng.",
+          "explanation": "Ready-to-connect khác ready-with-schema; state ứng dụng phải có gate phù hợp.",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.demo.04",
+          "prompt": "Compose service dùng `ports: [\"5432:5432\"]`. Khi nào publish port là không cần?",
+          "answer": "Khi chỉ service khác trong cùng network cần truy cập DB.",
+          "explanation": "Container cùng network có thể dùng DNS service và port container; publish chỉ cần cho host/ngoài network.",
+          "coreIdeaIds": [
+            "compose.internal-dns"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.demo.05",
+          "prompt": "Bạn sửa `compose.yaml` thêm biến môi trường nhưng container đang chạy không đổi. Cần làm gì?",
+          "answer": "Recreate service để áp dụng cấu hình mới.",
+          "explanation": "File khai báo không tự sửa environment của container đã được tạo.",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.demo.06",
+          "prompt": "`docker compose down` có thể xóa dữ liệu trong named volume không?",
+          "answer": "Mặc định named volume được giữ; tùy chọn xóa volume mới có thể loại bỏ nó.",
+          "explanation": "Nên đọc chính xác lệnh và xác định volume trước cleanup; `down -v` có tác động dữ liệu.",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.demo.07",
+          "prompt": "Nếu một biến xuất hiện ở cả `env_file` và mục `environment` của cùng service trong `compose.yaml`, giá trị nào thắng?",
+          "answer": "Giá trị khai báo trực tiếp trong `environment` của service ghi đè giá trị cùng tên trong `env_file`.",
+          "explanation": "Hiểu thứ tự ưu tiên biến môi trường giúp tránh nhầm cấu hình giữa giá trị mặc định trong file và override theo service.",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.demo.08",
+          "prompt": "Hai stack cùng Docker network có service tên `db`. Có thể truy cập nhầm service không?",
+          "answer": "Có thể nếu hai stack cùng network và tên DNS trùng; tách network hoặc dùng tên/alias rõ.",
+          "explanation": "DNS/service discovery có phạm vi network; chia sẻ network cần chủ đích.",
+          "coreIdeaIds": [
+            "compose.internal-dns"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.demo.09",
+          "prompt": "Một service cần bind port host chỉ trên máy local để tránh expose mọi interface. Cấu hình nào thể hiện ý định đó?",
+          "answer": "Bind vào loopback host, ví dụ `127.0.0.1:8080:80`.",
+          "explanation": "Publish port không giới hạn có thể lắng nghe trên các interface theo cấu hình daemon.",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.demo.10",
+          "prompt": "Khi nào Compose phù hợp hơn nhiều lệnh `docker run` ghi trong README?",
+          "answer": "Khi nhóm cần khai báo lặp lại được nhiều service, network, volume và cấu hình cùng nhau.",
+          "explanation": "Compose mô tả local stack bằng file có thể review; không biến nó thành production orchestrator mặc định.",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.mcq.1",
+          "prompt": "Lệnh nào giữ lại dữ liệu trong named volume sau khi dừng và gỡ container của Compose stack?",
+          "options": [
+            "`docker compose down`",
+            "`docker compose down -v`",
+            "`docker compose down --volumes`",
+            "`docker volume prune -a`"
+          ],
+          "correctOption": 0,
+          "answer": "`docker compose down` mặc định chỉ gỡ container và network của stack, giữ lại named volume.",
+          "explanation": "Thêm `-v` hoặc `--volumes` mới xóa named volume khai báo trong stack.",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.mcq.2",
+          "prompt": "Trong `compose.yaml`, khi bạn viết `ports: [\"127.0.0.1:8080:80\"]` cho service `web`, điều nào đúng?",
+          "options": [
+            "Cổng 8080 trên host chỉ lắng nghe qua loopback `127.0.0.1`, giảm rủi ro lộ ra mạng ngoài",
+            "Các container khác trong cùng Compose network phải gọi `web:8080` mới kết nối được",
+            "Service `web` bên trong container bắt buộc phải chuyển sang lắng nghe ở cổng 8080",
+            "Docker Compose sẽ tắt DNS nội bộ cho service `web`"
+          ],
+          "correctOption": 0,
+          "answer": "Loopback bind chỉ mở cổng 8080 trên `127.0.0.1` của host, trong khi peer cùng network vẫn gọi `web:80`.",
+          "explanation": "Binding loopback bảo vệ cổng dev cục bộ; giao tiếp nội bộ vẫn đi qua cổng container 80.",
+          "coreIdeaIds": [
+            "compose.declarative-stack",
+            "compose.internal-dns"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.mcq.3",
+          "prompt": "Phát biểu nào đúng về `.env` và `env_file` trong Docker Compose?",
+          "options": [
+            "`.env` tự động nạp mọi biến vào mọi container mà không cần `env_file` hay `environment`",
+            "`.env` nội suy biến trong `compose.yaml`, còn `env_file` nạp biến môi trường vào container lúc chạy",
+            "`env_file` luôn ghi đè mọi biến đã khai báo trong `environment` của service",
+            "`.env` nên commit kèm mật khẩu production để đồng đội chạy nhanh"
+          ],
+          "correctOption": 1,
+          "answer": "`.env` phục vụ nội suy `compose.yaml`; `env_file` nạp biến vào container và có thể bị `environment` ghi đè.",
+          "explanation": "Cần tách rõ nơi nội suy cấu hình với nơi inject env runtime, và không commit secret thật.",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
+        },
+        {
+          "id": "docker-compose-orchestration.review.mcq.4",
+          "prompt": "Vì sao khai báo `depends_on: db: condition: service_healthy` vẫn chưa thay thế hoàn toàn logic xử lý lỗi trong ứng dụng?",
+          "options": [
+            "Vì Compose không hỗ trợ DNS khi bật `condition: service_healthy`",
+            "Vì `service_healthy` chỉ kiểm tra lúc khởi tạo dependency; kết nối vẫn có thể rớt hoặc DB restart về sau",
+            "Vì `condition: service_healthy` tự động chạy lại migration sau mỗi request",
+            "Vì Compose sẽ không tạo container `db` nếu có `healthcheck`"
+          ],
+          "correctOption": 1,
+          "answer": "`service_healthy` chỉ giải quyết thứ tự khởi động ban đầu, không bảo đảm kết nối bền vững suốt vòng đời.",
+          "explanation": "Ứng dụng vẫn cần cơ chế reconnect/retry có giới hạn và báo lỗi an toàn khi DB gián đoạn.",
+          "coreIdeaIds": [
+            "compose.declarative-stack"
+          ]
         }
       ],
       "reviewQuestionRationale": "Câu hỏi tình huống kiểm tra khả năng áp dụng khái niệm, nhận diện ranh giới và giải thích trade-off; đáp án không thay thế đánh giá thực tế.",
@@ -565,6 +932,27 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "services:\n  api:\n    build: .\n    depends_on:\n      db:\n        condition: service_healthy\n    environment:\n      DATABASE_URL: postgres://app:dev@db:5432/app\n  db:\n    image: postgres:16\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U app -d app\"]\n      interval: 5s\n      timeout: 3s\n      retries: 10",
           "language": "yaml",
           "expectedResult": "Compose đợi `db` báo healthy trước khi tạo `api`; credentials chỉ là ví dụ local và không dành cho production."
+        },
+        {
+          "title": "Nội suy .env, env_file, named volume và bind loopback",
+          "explanation": "Dùng `.env` để nội suy cổng/tag trong `compose.yaml`, `env_file` để truyền biến runtime vào container, named volume giữ dữ liệu qua `docker compose down`, và chỉ bind cổng API trên `127.0.0.1`.",
+          "code": "services:\n  api:\n    build: .\n    env_file:\n      - ./.env.local\n    ports:\n      - \"127.0.0.1:${API_PORT:-8080}:8080\"\n    environment:\n      DB_HOST: db\n  db:\n    image: postgres:16\n    volumes:\n      - pg_data:/var/lib/postgresql/data\n\nvolumes:\n  pg_data:",
+          "language": "yaml",
+          "expectedResult": "API chỉ mở tại `127.0.0.1:8080` trên host; `pg_data` vẫn giữ dữ liệu sau `docker compose down` và chỉ bị xóa nếu chạy `docker compose down -v`."
+        }
+      ],
+      "practice": [
+        {
+          "id": "docker-compose-orchestration.practice.demo",
+          "title": "Ghép API và DB trong mạng riêng",
+          "instructions": "Khai báo hai service, một named volume cho DB, healthcheck, `.env` nội suy cổng host và `env_file` cục bộ giả lập. Chỉ publish cổng API trên `127.0.0.1`. Khởi động, kiểm tra DNS nội bộ qua tên service, chạy `docker compose down` rồi `up` để xác nhận dữ liệu trong named volume còn nguyên, và ghi chú rõ rủi ro khi dùng `down -v`; không commit credential thật.",
+          "sourceIds": [
+            "src.official.docker",
+            "enrich.compose.startup-order",
+            "enrich.docker.run",
+            "demo.compose.env-vars",
+            "demo.compose.networking"
+          ]
         }
       ]
     },
@@ -574,9 +962,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "sourceIds": [
         "src.official.docker",
         "enrich.docker.run",
-        "enrich.compose.startup-order"
+        "enrich.compose.startup-order",
+        "demo.compose.env-vars",
+        "demo.compose.networking"
       ],
-      "accessedAt": "2026-10-14",
+      "accessedAt": "2026-12-04",
       "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
       "editorId": "nexedu.knowledge-enrichment"
     }
@@ -584,11 +974,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
   {
     "id": "docker-security-best-practices",
     "title": "Tối ưu hóa và Bảo mật Container Image với Multi-Stage Builds",
-    "summary": "Xây dựng Docker image siêu nhỏ gọn, không chứa mã nguồn thừa, không chạy quyền root và quét lỗ hổng bảo mật.",
+    "summary": "Xây dựng Docker image tinh gọn hơn bằng multi-stage build, hạn chế mã nguồn/công cụ thừa trong runtime, chạy bằng user không đặc quyền và rà soát lỗ hổng bảo mật.",
     "content": {
       "scope": "Docker Multi-stage builds, Distroless/Alpine images, Non-root user (USER directive), .dockerignore, Vulnerability scanning.",
       "inScope": [
-        "Phân tách giai đoạn build (chứa SDK) và giai đoạn chạy runtime (chỉ chứa binary)",
+        "Phân tách giai đoạn build (chứa SDK/compiler) và giai đoạn chạy runtime (chỉ mang artifact cùng runtime/library cần thiết)",
         "Chuyển sang người dùng không có quyền quản trị với chỉ thị USER",
         "Loại bỏ tệp tin rác với .dockerignore",
         "Quét lỗ hổng image trước khi đưa lên registry"
@@ -622,9 +1012,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "docker.non-root-execution",
           "title": "User của image và đặc quyền runtime cần được cấu hình rõ",
-          "explanation": "Nếu image không khai báo USER và caller không override, process thường chạy UID 0 trong container. Trong chế độ rootful không remap user namespace, UID này ánh xạ tới root host, nhưng quyền vẫn chịu namespace, capabilities và các cơ chế bảo vệ kernel. Không mặc định root trong mọi container có toàn quyền host; cũng không coi container là sandbox tuyệt đối. Khai báo USER không đặc quyền, hạn chế capabilities, tránh privileged mode và mount Docker socket; kiểm tra quyền volume để ứng dụng vẫn hoạt động.",
+          "explanation": "Nếu image không khai báo USER và caller không override, process thường chạy UID 0 trong container. Trong chế độ rootful không remap user namespace, UID này ánh xạ tới root host, nhưng quyền vẫn chịu namespace, capabilities và các cơ chế bảo vệ kernel. Không mặc định root trong mọi container có toàn quyền host; cũng không coi container là sandbox tuyệt đối. Khai báo USER không đặc quyền, hạn chế capabilities (`--cap-drop=ALL`), tránh privileged mode và mount Docker socket; kiểm tra quyền volume và dùng `--read-only` khi phù hợp để ứng dụng vẫn hoạt động.",
           "sourceIds": [
-            "src.official.docker"
+            "src.official.docker",
+            "enrich.docker.run",
+            "demo.docker.security",
+            "demo.docker.user-instruction"
           ],
           "outcomeIds": [
             "docker-sec.outcome.nonroot"
@@ -635,7 +1028,8 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "title": "Build context và scan kiểm soát nguồn rủi ro khác nhau",
           "explanation": ".dockerignore loại file không cần khỏi build context như .git, node_modules và credential; không thay quản lý secret, vì COPY hoặc layer/log sai vẫn có thể lưu secret. Pin version/digest và cập nhật có kiểm soát để giảm thay đổi bất ngờ nhưng không giữ image cũ mãi. Scan đối chiếu package với advisory tại thời điểm quét; triage khả năng khai thác và runtime, có remediation owner. Scanner không chứng minh không có lỗ hổng logic hay breakout. Tránh truyền secret bằng ARG/ENV trong build, dùng cơ chế secret mount khi cần.",
           "sourceIds": [
-            "enrich.more.docker.build"
+            "enrich.more.docker.build",
+            "demo.docker.security"
           ],
           "outcomeIds": [
             "docker-sec.outcome.multistage"
@@ -646,7 +1040,9 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "src.official.docker",
         "enrich.docker.multistage",
         "enrich.docker.run",
-        "enrich.more.docker.build"
+        "enrich.more.docker.build",
+        "demo.docker.security",
+        "demo.docker.user-instruction"
       ],
       "learningReferences": [
         {
@@ -665,10 +1061,32 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           ]
         },
         {
+          "sourceId": "enrich.docker.run",
+          "supports": "Hạn chế capability, user và root filesystem read-only lúc chạy container",
+          "coreIdeaIds": [
+            "docker.non-root-execution"
+          ]
+        },
+        {
           "sourceId": "enrich.more.docker.build",
           "supports": "Build context và scan kiểm soát nguồn rủi ro khác nhau",
           "coreIdeaIds": [
             "docker-security-best-practices.idea.context-scan"
+          ]
+        },
+        {
+          "sourceId": "demo.docker.security",
+          "supports": "Namespaces, capabilities, bề mặt tấn công container và giới hạn cô lập",
+          "coreIdeaIds": [
+            "docker.non-root-execution",
+            "docker-security-best-practices.idea.context-scan"
+          ]
+        },
+        {
+          "sourceId": "demo.docker.user-instruction",
+          "supports": "Chỉ thị USER trong Dockerfile để chạy tiến trình không phải root",
+          "coreIdeaIds": [
+            "docker.non-root-execution"
           ]
         }
       ],
@@ -727,16 +1145,195 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "docker-security-best-practices.idea.context-scan"
           ]
+        },
+        {
+          "id": "docker-security-best-practices.review.demo.01",
+          "prompt": "Khi chuyển base runtime từ Debian sang Alpine hoặc Distroless để giảm kích thước, hai đánh đổi kỹ thuật nào cần kiểm tra trước khi triển khai?",
+          "answer": "Alpine dùng musl libc có thể khác tương thích với dependency biên dịch theo glibc; Distroless bỏ shell và package manager nên khó debug trực tiếp trong container.",
+          "explanation": "Chọn base image theo tính tương thích, CA/timezone và quy trình vá lỗi, không chỉ chạy theo dung lượng MB.",
+          "coreIdeaIds": [
+            "docker.multistage-separation"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.demo.02",
+          "prompt": "Dockerfile cài dependencies rồi copy `.env` từ build context. Vì sao việc này nguy hiểm?",
+          "answer": "Secret có thể bị đóng vào layer/image và lan tới registry/cache.",
+          "explanation": "Build context nên loại credential; dùng cơ chế secret tạm và bảo vệ output.",
+          "coreIdeaIds": [
+            "docker-security-best-practices.idea.context-scan"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.demo.03",
+          "prompt": "Container chạy với user non-root nhưng vẫn giữ toàn bộ capability mặc định hoặc được mount Docker socket. Rủi ro còn lại là gì?",
+          "answer": "Mount Docker socket có thể cho phép điều khiển daemon host, và capability dư mở rộng bề mặt kernel; cần bỏ mount socket và giới hạn capability (`--cap-drop=ALL`).",
+          "explanation": "`USER` non-root cần đi cùng runtime hardening như bỏ capability không cần và không gắn privileged/socket.",
+          "coreIdeaIds": [
+            "docker.non-root-execution"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.demo.04",
+          "prompt": "`RUN rm -f /root/.npmrc` ở layer sau có xóa secret khỏi các layer trước không?",
+          "answer": "Không; layer trước vẫn có thể chứa bytes của file.",
+          "explanation": "Layer image immutable; secret phải không được ghi vào layer ngay từ đầu.",
+          "coreIdeaIds": [
+            "docker-security-best-practices.idea.context-scan"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.demo.05",
+          "prompt": "Scanner báo base image có CVE nhưng ứng dụng không dùng package bị ảnh hưởng. Có thể kết luận an toàn ngay không?",
+          "answer": "Không; cần xác định package/version, exploitability, reachability và remediation.",
+          "explanation": "Scanner là tín hiệu triage, không chứng nhận an toàn tuyệt đối.",
+          "coreIdeaIds": [
+            "docker.multistage-separation",
+            "docker-security-best-practices.idea.context-scan"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.demo.06",
+          "prompt": "Image được tag `latest` hôm nay khác với cùng tag sau một tuần. Cách pin release đáng tin hơn?",
+          "answer": "Dùng digest bất biến hoặc quy trình registry đảm bảo artifact identity.",
+          "explanation": "Tag là tên trỏ tới image; mutable tag không xác nhận bytes đã review.",
+          "coreIdeaIds": [
+            "docker.multistage-separation",
+            "docker-security-best-practices.idea.context-scan"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.demo.07",
+          "prompt": "Build secret chỉ mount cho một lệnh `RUN`. Có thể in giá trị secret để debug rồi xóa log sau không?",
+          "answer": "Không; output log/cache có thể được lưu và chia sẻ.",
+          "explanation": "Secret mount giới hạn nơi secret xuất hiện, nhưng script vẫn có thể làm lộ nó.",
+          "coreIdeaIds": [
+            "docker-security-best-practices.idea.context-scan"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.demo.08",
+          "prompt": "`--read-only` làm ứng dụng lỗi vì cần ghi cache. Cách xử lý an toàn là gì?",
+          "answer": "Cho phép ghi ở đúng path qua tmpfs/volume thay vì mở toàn filesystem.",
+          "explanation": "Read-only root filesystem giảm vùng ghi; writable exception nên có phạm vi tối thiểu.",
+          "coreIdeaIds": [
+            "docker.non-root-execution"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.demo.09",
+          "prompt": "Image build trên branch thử nghiệm có secret CI access. Ai được quyền dùng secret đó?",
+          "answer": "Chỉ workflow/repository/context được tin cậy theo policy; không expose cho untrusted fork code.",
+          "explanation": "Credential scope phải theo trust boundary, không chỉ theo việc workflow chạy trong CI.",
+          "coreIdeaIds": [
+            "docker-security-best-practices.idea.context-scan"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.demo.10",
+          "prompt": "Vì sao cần kiểm provenance của base image trước khi nâng tag?",
+          "answer": "Đảm bảo nguồn, digest, platform và update thuộc quy trình tin cậy.",
+          "explanation": "Pull thành công chỉ xác nhận registry trả bytes; không cho biết bytes có đúng nguồn/release mong đợi.",
+          "coreIdeaIds": [
+            "docker.multistage-separation",
+            "docker-security-best-practices.idea.context-scan"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.mcq.1",
+          "prompt": "Khi biên dịch ứng dụng Go ở stage build để chép sang `gcr.io/distroless/static-debian12`, vì sao thường đặt `CGO_ENABLED=0`?",
+          "options": [
+            "Để tạo static binary không phụ thuộc glibc động vốn không có trong image static distroless",
+            "Để Docker tự động bật user non-root mà không cần chỉ thị `USER`",
+            "Để trình quét CVE bỏ qua toàn bộ thư viện chuẩn Go",
+            "Để giảm kích thước thư mục `.git` trong build context"
+          ],
+          "correctOption": 0,
+          "answer": "`CGO_ENABLED=0` giúp tạo binary tĩnh không cần dynamic libc trong image `distroless/static`.",
+          "explanation": "Nếu binary liên kết động tới thư viện không có ở stage runtime, container sẽ lỗi không khởi động được.",
+          "coreIdeaIds": [
+            "docker.multistage-separation"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.mcq.2",
+          "prompt": "Phát biểu nào mô tả đúng nhất vai trò của chỉ thị `USER` trong Dockerfile?",
+          "options": [
+            "Thay thế hoàn toàn nhu cầu kiểm soát quyền trên volume và giới hạn capability",
+            "Đặt UID/user mặc định không đặc quyền cho process khi image chạy, giúp giảm tác động nếu tiến trình bị chiếm",
+            "Ngăn người vận hành không thể override user bằng cờ `--user` lúc `docker run`",
+            "Cô lập tuyệt đối container như một máy ảo có kernel riêng"
+          ],
+          "correctOption": 1,
+          "answer": "`USER` đặt mặc định tiến trình chạy không phải root, là một lớp giảm tác động chứ không phải sandbox tuyệt đối.",
+          "explanation": "Vẫn cần kiểm tra quyền ghi volume, capability, network và tránh mount socket nhạy cảm.",
+          "coreIdeaIds": [
+            "docker.non-root-execution"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.mcq.3",
+          "prompt": "Biện pháp nào xử lý triệt để nhất khi build cần dùng file `.npmrc` chứa token private?",
+          "options": [
+            "Chạy `COPY .npmrc .` rồi xóa bằng `RUN rm -f .npmrc` ở dòng cuối Dockerfile",
+            "Đưa `.npmrc` vào `.dockerignore` rồi truyền token qua `ENV NPM_TOKEN`",
+            "Loại `.npmrc` khỏi context bằng `.dockerignore` và gắn tạm qua `--mount=type=secret` trong bước `RUN` cần cài gói",
+            "Ghi thẳng token vào `ARG` vì `ARG` không bao giờ lưu lại trong lịch sử build"
+          ],
+          "correctOption": 2,
+          "answer": "Loại file nhạy cảm khỏi build context và cấp tạm qua BuildKit secret mount trong đúng bước `RUN`.",
+          "explanation": "`rm` ở layer sau không xóa bytes ở layer trước; `ARG`/`ENV` có thể lộ trong metadata hoặc image config.",
+          "coreIdeaIds": [
+            "docker-security-best-practices.idea.context-scan"
+          ]
+        },
+        {
+          "id": "docker-security-best-practices.review.mcq.4",
+          "prompt": "Báo cáo vulnerability scan hiển thị `0 Critical/High CVE` trên một container image. Kết luận nào hợp lý nhất?",
+          "options": [
+            "Image đã được chứng minh an toàn tuyệt đối và không còn lỗ hổng logic",
+            "Cơ sở dữ liệu advisory tại thời điểm quét chưa ghi nhận CVE mức Critical/High đã biết; vẫn cần rà cấu hình runtime, quyền và mã nguồn",
+            "Image chắc chắn có thể chạy bằng quyền `root` và `--privileged` an toàn",
+            "Không cần pin digest hay cập nhật bản vá về sau nữa"
+          ],
+          "correctOption": 1,
+          "answer": "Scan chỉ đối chiếu package với advisory tại thời điểm quét; không phát hiện lỗi logic, cấu hình runtime hay CVE chưa công bố.",
+          "explanation": "Cần kết hợp triage scan, cấu hình least privilege và cập nhật định kỳ.",
+          "coreIdeaIds": [
+            "docker-security-best-practices.idea.context-scan"
+          ]
         }
       ],
       "reviewQuestionRationale": "Câu hỏi tình huống kiểm tra khả năng áp dụng khái niệm, nhận diện ranh giới và giải thích trade-off; đáp án không thay thế đánh giá thực tế.",
       "examples": [
         {
           "title": "Tách build khỏi runtime",
-          "explanation": "Stage cuối chỉ nhận artifact cần chạy; xác nhận thư viện và quyền ghi cần thiết.",
-          "code": "FROM golang:1.25 AS build\nWORKDIR /src\nCOPY . .\nRUN go build -o /out/app ./cmd/app\nFROM gcr.io/distroless/static-debian12\nCOPY --from=build /out/app /app\nUSER 65532:65532\nENTRYPOINT [\"/app\"]",
+          "explanation": "Biên dịch static binary bằng `CGO_ENABLED=0` ở stage build rồi chỉ copy binary sang image static distroless chạy bằng UID không đặc quyền.",
+          "code": "FROM golang:1.25 AS build\nWORKDIR /src\nCOPY . .\nRUN CGO_ENABLED=0 go build -o /out/app ./cmd/app\nFROM gcr.io/distroless/static-debian12\nCOPY --from=build /out/app /app\nUSER 65532:65532\nENTRYPOINT [\"/app\"]",
           "language": "dockerfile",
-          "expectedResult": "Image runtime không chứa compiler và chạy bằng UID không đặc quyền."
+          "expectedResult": "Image runtime không chứa compiler/libc thừa và chạy bằng UID không đặc quyền 65532."
+        },
+        {
+          "title": "Build secret chỉ xuất hiện trong một bước build",
+          "explanation": "BuildKit mount secret tạm thời vào bước cần tải dependency private (truyền `--secret id=npmrc,src=.npmrc` khi chạy `docker build`); Dockerfile không ghi token vào ARG/ENV.",
+          "code": "# syntax=docker/dockerfile:1\nFROM node:22-alpine AS build\nWORKDIR /app\nCOPY package*.json ./\nRUN --mount=type=secret,id=npmrc,target=/root/.npmrc npm ci\nCOPY . .\nRUN npm run build\nFROM node:22-alpine AS runtime\nWORKDIR /app\nCOPY --from=build /app/dist ./dist\nUSER node\nCMD [\"node\", \"dist/server.js\"]",
+          "language": "dockerfile",
+          "expectedResult": "Token chỉ được mount trong bước `npm ci` khi build bằng lệnh `docker build --secret id=npmrc,src=.npmrc .`; `.npmrc` không được COPY/commit hoặc in ra log."
+        }
+      ],
+      "practice": [
+        {
+          "id": "docker-security-best-practices.practice.demo",
+          "title": "Rà soát Dockerfile theo trust boundary",
+          "instructions": "Kiểm tra build context, multi-stage output, USER, writable paths, base-image identity, secret transport và exposed ports. Sửa một lab Dockerfile để loại `.env` khỏi context, chạy process non-root và dùng secret mount. Ghi findings theo evidence; không tuyên bố scanner PASS đồng nghĩa image an toàn.",
+          "sourceIds": [
+            "src.official.docker",
+            "enrich.docker.multistage",
+            "enrich.docker.run",
+            "enrich.more.docker.build",
+            "demo.docker.security",
+            "demo.docker.user-instruction"
+          ]
         }
       ]
     },
@@ -747,9 +1344,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "src.official.docker",
         "enrich.docker.multistage",
         "enrich.docker.run",
-        "enrich.more.docker.build"
+        "enrich.more.docker.build",
+        "demo.docker.security",
+        "demo.docker.user-instruction"
       ],
-      "accessedAt": "2026-10-14",
+      "accessedAt": "2026-12-04",
       "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
       "editorId": "nexedu.knowledge-enrichment"
     }
@@ -767,12 +1366,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "Mô phỏng API phản hồi lỗi bằng Network Mocking (page.route)"
       ],
       "outOfScope": [
-        "Selenium WebDriver cũ dựa trên giao thức JSON Wire."
+        "Kiến trúc giao thức W3C WebDriver (Selenium) và các bài kiểm thử đơn vị/component tách rời khỏi trình duyệt thực."
       ],
       "outcomes": [
         {
           "id": "playwright.outcome.e2e-flow",
-          "description": "Xây dựng kịch bản kiểm thử toàn diện quy trình người dùng từ đăng nhập, thêm vào giỏ hàng đến thanh toán."
+          "description": "Xây dựng kịch bản kiểm thử end-to-end theo các luồng người dùng cốt lõi (ví dụ: xác thực, tạo/cập nhật dữ liệu và xác minh kết quả nghiệp vụ trên UI) với dữ liệu kiểm thử cô lập."
         },
         {
           "id": "playwright.outcome.pom",
@@ -826,7 +1425,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "learningReferences": [
         {
           "sourceId": "src.official.playwright",
-          "supports": "Playwright tự động chờ đợi phần tử có thể tương tác trước khi hành động; Tìm kiếm phần tử theo góc nhìn của người dùng thực tế",
+          "supports": "Kiểm tra điều kiện actionability có giới hạn timeout trước một số thao tác UI và định vị phần tử theo role/label gần với góc nhìn người dùng",
           "coreIdeaIds": [
             "playwright.auto-waiting",
             "playwright.user-facing-locators"
@@ -834,7 +1433,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         },
         {
           "sourceId": "enrich.playwright.locators",
-          "supports": "Playwright tự động chờ đợi phần tử có thể tương tác trước khi hành động; Tìm kiếm phần tử theo góc nhìn của người dùng thực tế",
+          "supports": "Kiểm tra điều kiện actionability có giới hạn timeout trước một số thao tác UI và định vị phần tử theo role/label gần với góc nhìn người dùng",
           "coreIdeaIds": [
             "playwright.auto-waiting",
             "playwright.user-facing-locators"
@@ -900,6 +1499,160 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "playwright.auto-waiting"
           ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.demo.01",
+          "prompt": "Vì sao `await expect(locator).toBeVisible()` ổn định hơn `expect(await locator.isVisible()).toBe(true)`?",
+          "answer": "`expect(locator).toBeVisible()` là web-first assertion tự retry đến hết timeout, còn `locator.isVisible()` chỉ đọc một lần ngay tại thời điểm gọi.",
+          "explanation": "Giao diện bất đồng bộ có thể render sau vài chục mili-giây nên snapshot tức thời dễ gây flaky test.",
+          "coreIdeaIds": [
+            "playwright.auto-waiting"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.demo.02",
+          "prompt": "Khi nào nên dùng `getByTestId`, và việc test dùng `getByRole` PASS có chứng minh trang đã đạt chuẩn accessibility (WCAG) không?",
+          "answer": "Chỉ dùng `getByTestId` khi phần tử thiếu role/label ổn định; `getByRole` PASS chưa đủ chứng minh keyboard, focus ring hay contrast đạt chuẩn.",
+          "explanation": "Locator theo vai trò hỗ trợ phát hiện thiếu nhãn cơ bản nhưng không thay thế kiểm tra accessibility toàn diện.",
+          "coreIdeaIds": [
+            "playwright.user-facing-locators"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.demo.03",
+          "prompt": "Bảng danh sách có nhiều dòng cùng nút “Chỉnh sửa”. Cách nào chọn đúng nút của dòng cần thao tác tốt hơn `.nth(1)`?",
+          "answer": "Lọc theo dòng chứa dữ liệu định danh (ví dụ `getByRole(\"row\").filter({ hasText: \"...\" }).getByRole(\"button\", { name: \"Chỉnh sửa\" })`).",
+          "explanation": "Thứ tự dòng dễ đổi khi dữ liệu thêm mới hoặc sắp xếp lại; ràng buộc theo nội dung dòng làm rõ ý định test.",
+          "coreIdeaIds": [
+            "playwright.user-facing-locators"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.demo.04",
+          "prompt": "Vì sao không nên dựa vào `waitForLoadState('networkidle')` để xác nhận thao tác trong SPA đã lưu xong?",
+          "answer": "Các kết nối nền/polling/analytics có thể làm `networkidle` chờ thừa hoặc kích hoạt sớm trước khi UI cập nhật xong trạng thái.",
+          "explanation": "Nên đợi trực tiếp trạng thái UI hoặc response nghiệp vụ mà người dùng thực sự quan sát được.",
+          "coreIdeaIds": [
+            "playwright.auto-waiting"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.demo.05",
+          "prompt": "Test mock mọi endpoint và PASS. Nó chứng minh backend thật tương thích không?",
+          "answer": "Không; mock chỉ chứng minh browser xử lý fixture/mock theo test.",
+          "explanation": "Cần test ở cấp API/integration/runtime thật cho contract giữa client và server.",
+          "coreIdeaIds": [
+            "e2e-testing-playwright.idea.pom-network"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.demo.06",
+          "prompt": "Một test share page và network handler qua Page Object. Ranh giới hợp lý của POM là gì?",
+          "answer": "Gom thao tác/locator lặp lại; giữ assertion nghiệp vụ và quyết định test dễ đọc ở test khi phù hợp.",
+          "explanation": "POM giảm duplication nhưng abstraction quá mức làm test intent bị ẩn.",
+          "coreIdeaIds": [
+            "e2e-testing-playwright.idea.pom-network"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.demo.07",
+          "prompt": "Gọi `await page.locator('button').click()` trên trang có 3 nút `<button>` thì Playwright xử lý thế nào, và khi nào việc dùng `.first()` là dấu hiệu test yếu?",
+          "answer": "Playwright mặc định bật strict mode nên sẽ ném lỗi khi khớp nhiều hơn 1 phần tử; dùng `.first()` để lách lỗi là dấu hiệu test yếu khi thiếu role/accessible name hoặc scope rõ ràng.",
+          "explanation": "Strict mode giúp phát hiện locator mơ hồ thay vì âm thầm bấm nhầm phần tử đầu tiên khi DOM đổi thứ tự.",
+          "coreIdeaIds": [
+            "playwright.user-facing-locators"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.demo.08",
+          "prompt": "Sau khi route bị chuyển hướng, test vẫn assert trên URL cũ. Assertion nào xác nhận hành vi?",
+          "answer": "Dùng `toHaveURL` với URL đích và điều kiện phù hợp.",
+          "explanation": "URL là observable behavior của navigation; assertion retry chờ router hoàn tất.",
+          "coreIdeaIds": [
+            "playwright.auto-waiting"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.demo.09",
+          "prompt": "Network mock che lỗi authentication thật nhưng browser test vẫn PASS. Cần ghi giới hạn nào?",
+          "answer": "Đây là bằng chứng UI xử lý scenario giả lập; chưa chứng minh auth integration thực.",
+          "explanation": "Test doubles hữu ích cho nhánh lỗi có kiểm soát nhưng ranh giới bằng chứng phải rõ.",
+          "coreIdeaIds": [
+            "e2e-testing-playwright.idea.pom-network"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.demo.10",
+          "prompt": "Khi test flaky do dữ liệu chung giữa các test, nên sửa Playwright timeout trước không?",
+          "answer": "Không; tạo fixture cô lập, kiểm soát ownership và cleanup đúng scope trước.",
+          "explanation": "Retry/timeout có thể che tranh chấp dữ liệu và làm test chạy lâu hơn mà không ổn định.",
+          "coreIdeaIds": [
+            "e2e-testing-playwright.idea.pom-network"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.mcq.1",
+          "prompt": "Khi gọi `await page.getByRole('button', { name: 'Lưu' }).click()` mà trang có 2 nút “Lưu” (một ở form nền, một trong modal), Playwright làm gì mặc định?",
+          "options": [
+            "Tự động bấm vào nút xuất hiện đầu tiên trong DOM",
+            "Bấm lần lượt cả hai nút",
+            "Báo lỗi strict mode violation vì locator khớp nhiều hơn 1 phần tử",
+            "Chờ hết timeout rồi bỏ qua bước click"
+          ],
+          "correctOption": 2,
+          "answer": "Playwright bật strict mode mặc định nên sẽ báo lỗi khi locator khớp nhiều hơn một phần tử.",
+          "explanation": "Cần thu hẹp scope vào container như `dialog` thay vì dùng `.first()` một cách tùy tiện.",
+          "coreIdeaIds": [
+            "playwright.user-facing-locators"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.mcq.2",
+          "prompt": "Lệnh kiểm tra nào dùng cơ chế auto-retrying web-first assertion của Playwright?",
+          "options": [
+            "`expect(await page.getByRole('status').textContent()).toBe('Đã lưu')`",
+            "`await expect(page.getByRole('status')).toHaveText('Đã lưu')`",
+            "`await page.waitForTimeout(2000); assert(true)`",
+            "`expect(await page.locator('.msg').count()).toBe(1)`"
+          ],
+          "correctOption": 1,
+          "answer": "`await expect(locator).toHaveText(...)` tự động kiểm tra lại cho đến khi khớp hoặc hết timeout.",
+          "explanation": "Các lệnh lấy giá trị tức thời như `.textContent()` hay `.count()` chỉ đọc một lần tại thời điểm gọi.",
+          "coreIdeaIds": [
+            "playwright.auto-waiting"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.mcq.3",
+          "prompt": "Nhận định nào đúng về `page.route` để mock API response trong test Playwright?",
+          "options": [
+            "PASS với `page.route` chứng minh cả database và backend contract đều hoạt động đúng",
+            "`page.route` hữu ích để kiểm tra trạng thái loading/error trên UI nhưng không thay thế integration test với backend thật",
+            "`page.route` tự động đồng bộ schema OpenAPI với server production",
+            "Không bao giờ nên dùng `page.route` ngay cả khi cần test nhánh lỗi HTTP 500"
+          ],
+          "correctOption": 1,
+          "answer": "`page.route` giúp kiểm tra có kiểm soát các nhánh UI (empty/error/timeout) nhưng không chứng minh backend thật đúng.",
+          "explanation": "Cần giữ ranh giới bằng chứng rõ ràng giữa UI test dùng mock và end-to-end/integration chạy backend thật.",
+          "coreIdeaIds": [
+            "e2e-testing-playwright.idea.pom-network"
+          ]
+        },
+        {
+          "id": "e2e-testing-playwright.review.mcq.4",
+          "prompt": "Test đăng ký/tạo bản ghi thỉnh thoảng fail khi chạy song song do dùng chung một email cố định. Hướng xử lý đúng là gì?",
+          "options": [
+            "Tăng `timeout` của test lên 120 giây và bật `retries: 5`",
+            "Chèn `page.waitForTimeout(3000)` trước khi submit form",
+            "Cô lập dữ liệu fixture cho từng test/worker và dọn dẹp đúng phạm vi dữ liệu đã tạo",
+            "Chuyển toàn bộ locator sang `nth-child`"
+          ],
+          "correctOption": 2,
+          "answer": "Tạo dữ liệu fixture độc lập cho mỗi test và cleanup đúng dữ liệu đó sau khi chạy.",
+          "explanation": "Tăng timeout hoặc retry chỉ che giấu xung đột dữ liệu dùng chung.",
+          "coreIdeaIds": [
+            "e2e-testing-playwright.idea.pom-network"
+          ]
         }
       ],
       "reviewQuestionRationale": "Câu hỏi tình huống kiểm tra khả năng áp dụng khái niệm, nhận diện ranh giới và giải thích trade-off; đáp án không thay thế đánh giá thực tế.",
@@ -910,6 +1663,25 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "await page.getByRole(\"button\", { name: \"Lưu\" }).click();\nawait expect(page.getByRole(\"status\")).toHaveText(\"Đã lưu\");",
           "language": "typescript",
           "expectedResult": "Test kết thúc sau khi UI báo lưu thành công."
+        },
+        {
+          "title": "Submit form bằng locator theo vai trò",
+          "explanation": "Test scope vào dialog vì trang nền có control trùng tên; assertion kiểm tra dialog đóng và thông báo trạng thái hiển thị ở cấp page.",
+          "code": "const dialog = page.getByRole(\"dialog\", { name: \"Tạo lộ trình\" });\nawait dialog.getByLabel(\"Tên lộ trình\").fill(\"Backend API\");\nawait dialog.getByRole(\"button\", { name: \"Lưu\", exact: true }).click();\nawait expect(dialog).toBeHidden();\nawait expect(page.getByRole(\"status\")).toHaveText(\"Đã lưu\");",
+          "language": "typescript",
+          "expectedResult": "Chỉ submit nút “Lưu” trong dialog đích, dialog đóng lại và vùng `status` của trang báo “Đã lưu”; nếu thiếu accessible name hoặc status thì test báo lỗi."
+        }
+      ],
+      "practice": [
+        {
+          "id": "e2e-testing-playwright.practice.demo",
+          "title": "Viết journey có một success và một validation case",
+          "instructions": "Chọn một form người dùng thực sự thao tác. Viết test dùng role/label locators, kiểm empty validation và success bằng observable UI state. Chỉ mock API nếu mục tiêu là UI branch; ghi rõ test đó không thay integration thật và tránh timeout/sleep tùy tiện.",
+          "sourceIds": [
+            "src.official.playwright",
+            "enrich.playwright.locators",
+            "enrich.more.playwright.network"
+          ]
         }
       ]
     },
@@ -922,7 +1694,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "enrich.more.playwright.pom",
         "enrich.more.playwright.network"
       ],
-      "accessedAt": "2026-10-14",
+      "accessedAt": "2026-12-04",
       "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
       "editorId": "nexedu.knowledge-enrichment"
     }
@@ -1514,11 +2286,13 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
     "content": {
       "scope": "Tối ưu frontend dựa trên phép đo thời gian tải, độ phản hồi và độ ổn định hình ảnh.",
       "inScope": [
-        "Đo hiệu năng người dùng trải nghiệm và giảm công việc dư thừa khi kết xuất, tải trang và tương tác.",
-        "Tối ưu frontend dựa trên phép đo thời gian tải, độ phản hồi và độ ổn định hình ảnh."
+        "Đo lường kết hợp field data (RUM) và lab trace theo route, thiết bị và nhóm người dùng",
+        "Tối ưu tải tài nguyên LCP, giữ ổn định bố cục (CLS), resource hints và HTTP caching",
+        "Phân tích và giảm long task trên main thread để cải thiện INP mà vẫn giữ tính đúng đắn trạng thái"
       ],
       "outOfScope": [
-        "Ôn thi chứng chỉ riêng của nhà cung cấp và tra cứu API toàn diện."
+        "Tối ưu truy vấn cơ sở dữ liệu backend và hạ tầng CDN/edge riêng theo nhà cung cấp",
+        "Benchmark vi mô tách rời khỏi trải nghiệm tải và tương tác thực tế của người dùng"
       ],
       "outcomes": [
         {
@@ -1527,7 +2301,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         },
         {
           "id": "frontend-performance-delivery.outcome.2",
-          "description": "Tránh đặt gợi ý ưu tiên trên diện rộng vì các tài nguyên phải cạnh tranh với nhau."
+          "description": "Ưu tiên đúng tài nguyên LCP, giữ chỗ kích thước để hạn chế CLS và thiết lập cache/tải tài nguyên hợp lý thay vì preload tràn lan gây cạnh tranh băng thông."
         },
         {
           "id": "frontend-performance-delivery.outcome.3",
@@ -1538,9 +2312,10 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "frontend-performance-delivery.measure",
           "title": "Đo trải nghiệm thực tế của người dùng",
-          "explanation": "Phép đo hiệu năng cần xác định nhóm người dùng, route, điều kiện thiết bị và khoảng thời gian. Dữ liệu thực tế cho biết kết quả trong nhiều môi trường; lần chạy trong phòng kiểm thử giúp tái hiện và so sánh thay đổi. Một điểm số tổng hợp không chỉ ra nguyên nhân chậm. Tách kết quả theo thiết bị, vùng địa lý và route vì số tổng hợp có thể che nhóm chậm. Field metric và lab trace trả lời câu hỏi khác nhau nên dùng kết hợp.",
+          "explanation": "Phép đo hiệu năng cần xác định nhóm người dùng, route, điều kiện thiết bị và khoảng thời gian. Dữ liệu thực tế (RUM, phân vị như p75) cho biết kết quả trong nhiều môi trường; lần chạy trong phòng kiểm thử và User Timing (`performance.mark`/`measure`) giúp tái hiện, cô lập đoạn mã chậm và so sánh thay đổi. Một điểm số tổng hợp không chỉ ra nguyên nhân chậm. Tách kết quả theo thiết bị, vùng địa lý và route vì số trung bình/tổng hợp có thể che nhóm chậm. Field metric và lab trace trả lời câu hỏi khác nhau nên dùng kết hợp.",
           "sourceIds": [
-            "src.web-vitals"
+            "src.web-vitals",
+            "demo.mdn.perf-mark"
           ],
           "outcomeIds": [
             "frontend-performance-delivery.outcome.1"
@@ -1549,9 +2324,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "frontend-performance-delivery.loading",
           "title": "Ưu tiên nội dung thiết yếu",
-          "explanation": "Trình duyệt có thể kết xuất sớm hơn khi tìm thấy tài nguyên thiết yếu từ đầu và trì hoãn phần việc chưa cần. Ảnh lớn, script chặn kết xuất và quá nhiều biến thể font có thể làm chậm nội dung người dùng muốn xem. Chỉ tối ưu nút thắt đã được phép đo xác nhận. Giữ chỗ kích thước ảnh để tránh layout shift, ưu tiên đúng LCP resource và tránh preload lấn tài nguyên quan trọng hơn. Cache và điều kiện mạng ảnh hưởng phép đo.",
+          "explanation": "Trình duyệt có thể kết xuất sớm hơn khi tìm thấy tài nguyên thiết yếu từ đầu và trì hoãn phần việc chưa cần. Tối ưu LCP bằng cách để ảnh/tài nguyên LCP được phát hiện sớm, không gắn `loading=\"lazy\"` lên ảnh trong first viewport và dùng `fetchpriority=\"high\"` có chọn lọc thay vì preload tràn lan. Khai báo `width`/`height` kết hợp CSS responsive (`max-width: 100%; height: auto`) giúp giữ chỗ trước để tránh CLS. Thiết lập HTTP `Cache-Control` phù hợp giữa static asset có hash phiên bản và HTML/API động.",
           "sourceIds": [
-            "src.web-vitals"
+            "src.web-vitals",
+            "demo.webdev.lcp",
+            "demo.webdev.cls",
+            "enrich.more.http.caching"
           ],
           "outcomeIds": [
             "frontend-performance-delivery.outcome.2"
@@ -1560,9 +2338,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "frontend-performance-delivery.interaction",
           "title": "Giới hạn công việc trong lúc tương tác",
-          "explanation": "Tác vụ dài trên main thread làm chậm việc nhận đầu vào và kết xuất. Hãy giảm công việc thành phần không cần thiết, chia nhỏ xử lý tốn kém và tránh xếp tác vụ đồng bộ lớn vào lúc người dùng tương tác. Tối ưu dựa trên trace vì memoization và chia nhỏ mã cũng có chi phí. Worker có thể chuyển phần tính toán khỏi main thread nhưng thêm chi phí truyền/serialize và không thao tác DOM trực tiếp. Chỉ chia nhỏ tác vụ sau khi profile chỉ ra long task.",
+          "explanation": "Tác vụ dài trên main thread làm tăng INP (gồm input delay, processing duration và presentation delay) và khiến UI khựng. Hãy đo bằng trace và `performance.mark`/`measure`, giảm render dư thừa, chia nhỏ xử lý tốn kém hoặc yield cho frame tiếp theo khi cần. Web Worker có thể chuyển phần tính toán nặng khỏi main thread nhưng phát sinh chi phí truyền/serialize và không thao tác DOM trực tiếp. Tối ưu theo bằng chứng profile vì memoization hay tách bundle quá mức cũng có chi phí.",
           "sourceIds": [
-            "src.web-vitals"
+            "src.web-vitals",
+            "demo.webdev.inp",
+            "demo.mdn.perf-mark"
           ],
           "outcomeIds": [
             "frontend-performance-delivery.outcome.3"
@@ -1570,7 +2350,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         }
       ],
       "sourceIds": [
-        "src.web-vitals"
+        "src.web-vitals",
+        "demo.webdev.lcp",
+        "demo.webdev.cls",
+        "demo.webdev.inp",
+        "demo.mdn.perf-mark",
+        "enrich.more.http.caching"
       ],
       "granularityRationale": "Đây là năng lực có thể tái sử dụng, gồm các quyết định và dạng lỗi liên quan; lệnh, API và ví dụ riêng lẻ được giữ làm nội dung giảng dạy.",
       "reviewQuestionRationale": "Câu hỏi yêu cầu người học vận dụng cách lập luận và bằng chứng thay vì chỉ nhớ thuật ngữ rời rạc.",
@@ -1582,6 +2367,42 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
             "frontend-performance-delivery.measure",
             "frontend-performance-delivery.loading",
             "frontend-performance-delivery.interaction"
+          ]
+        },
+        {
+          "sourceId": "demo.webdev.lcp",
+          "supports": "Định nghĩa LCP, ngưỡng đánh giá và tối ưu phát hiện/tải tài nguyên chính trên màn hình",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.loading"
+          ]
+        },
+        {
+          "sourceId": "demo.webdev.cls",
+          "supports": "Nguyên nhân xô lệch bố cục và cách giữ chỗ kích thước cho ảnh/font/nội dung động",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.loading"
+          ]
+        },
+        {
+          "sourceId": "demo.webdev.inp",
+          "supports": "Đo và giảm long task trên main thread để cải thiện INP",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.interaction"
+          ]
+        },
+        {
+          "sourceId": "demo.mdn.perf-mark",
+          "supports": "Đo mốc thời gian thực thi phía trình duyệt bằng User Timing",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.measure",
+            "frontend-performance-delivery.interaction"
+          ]
+        },
+        {
+          "sourceId": "enrich.more.http.caching",
+          "supports": "Cache-Control, validators và ngữ nghĩa private/shared cache theo RFC 9111",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.loading"
           ]
         }
       ],
@@ -1630,6 +2451,160 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "frontend-performance-delivery.interaction"
           ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.demo.01",
+          "prompt": "Vì sao khi theo dõi Core Web Vitals thực tế (RUM), phân vị p75 theo từng route hữu ích hơn chỉ nhìn giá trị trung bình toàn trang?",
+          "answer": "Giá trị trung bình dễ bị che lấp bởi các trang nhẹ hoặc bị kéo lệch bởi vài ngoại lệ; p75 theo route phản ánh đúng ngưỡng trải nghiệm đa số người dùng trên từng luồng.",
+          "explanation": "Phân nhóm theo route/thiết bị kết hợp `performance.mark()` giúp khoanh vùng đúng nơi cần tối ưu.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.measure"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.demo.02",
+          "prompt": "Đặt `loading=\"lazy\"` lên ảnh hero nằm ngay trong first viewport ảnh hưởng thế nào đến LCP?",
+          "answer": "Trình duyệt trì hoãn tải ảnh cho tới khi tính xong layout và nhận biết ảnh nằm trong viewport, làm tăng độ trễ LCP.",
+          "explanation": "Chỉ lazy-load ảnh dưới màn hình đầu tiên; ảnh hero là ứng viên LCP nên được phát hiện sớm và ưu tiên tải.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.loading"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.demo.03",
+          "prompt": "Chuyển phần tính toán parse dữ liệu lớn sang Web Worker giúp giảm chặn main thread, nhưng hai giới hạn nào cần cân nhắc?",
+          "answer": "Phát sinh chi phí truyền/serialize dữ liệu qua `postMessage` và Worker không thể truy cập trực tiếp DOM.",
+          "explanation": "Với dữ liệu nhỏ hoặc thao tác cần cập nhật DOM liên tục, chi phí cầu nối có thể lớn hơn lợi ích tách luồng.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.interaction"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.demo.04",
+          "prompt": "Bundle giảm 30% nhưng người dùng không thấy cải thiện. Điều gì cần kiểm tra?",
+          "answer": "Route có tải chunk đó không và bottleneck có nằm ở network, server, render hay main thread khác không.",
+          "explanation": "Bundle size là proxy; user-visible metric mới xác nhận tác động.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.measure"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.demo.05",
+          "prompt": "Một trang nạp mọi route/component ngay từ lần đầu. Giải pháp nào giảm chi phí tải ban đầu?",
+          "answer": "Tách chunk/lazy load tính năng không cần cho nội dung đầu tiên.",
+          "explanation": "Code splitting chuyển phần tải tới lúc cần, nhưng chia quá nhỏ cũng gây request overhead.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.loading"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.demo.06",
+          "prompt": "Ảnh hero làm layout nhảy khi tải xong. Tín hiệu Core Web Vitals nào bị ảnh hưởng trực tiếp?",
+          "answer": "CLS do không gian được cấp muộn khi kích thước ảnh hiện ra.",
+          "explanation": "Khai báo width/height hoặc aspect ratio giữ slot ổn định trước khi tải.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.loading"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.demo.07",
+          "prompt": "Cache HTML vô thời hạn trong khi API thay đổi thường xuyên có thể gây gì?",
+          "answer": "Người dùng nhận asset/data cũ hoặc cache invalidation không nhất quán.",
+          "explanation": "Caching cần gắn policy với tuổi thọ dữ liệu và versioning tài nguyên.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.loading"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.demo.08",
+          "prompt": "Trong phân tích INP, vì sao tối ưu handler JavaScript chạy nhanh vẫn có thể cho INP cao nếu ngay sau đó trình duyệt phải style/layout hàng nghìn phần tử DOM?",
+          "answer": "INP tính từ lúc người dùng tương tác tới khi frame kế tiếp được vẽ (gồm input delay, processing time và presentation delay).",
+          "explanation": "Nếu DOM quá lớn gây tốn thời gian style/layout/paint ở presentation phase, cần ảo hóa danh sách (virtualization) hoặc giảm khối lượng DOM.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.interaction"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.demo.09",
+          "prompt": "Một metric percentile cải thiện nhưng lỗi JS tăng mạnh. Có thể gọi release nhanh hơn không?",
+          "answer": "Không nên nhìn một metric riêng; đối chiếu correctness, error rate và cohort cùng thời gian.",
+          "explanation": "Tối ưu cần giữ cả chất lượng và performance; metric đơn lẻ có thể che regression.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.measure"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.demo.10",
+          "prompt": "Sau mỗi thay đổi CSS layout, test performance nào giảm rủi ro regression?",
+          "answer": "So sánh trước/sau trên cùng route/viewport/device conditions và giữ field monitoring.",
+          "explanation": "Đo lặp cùng điều kiện giúp attribution; field data kiểm tra kết quả sau rollout.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.measure"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.mcq.1",
+          "prompt": "Nhận định nào đúng khi kết hợp dữ liệu Lab (như Lighthouse/trace) và dữ liệu Field (RUM) để tối ưu hiệu năng?",
+          "options": [
+            "Chỉ cần điểm Lighthouse 100 là bảo đảm mọi người dùng trên mạng di động đều tải nhanh",
+            "Field data cho biết phân phối trải nghiệm thực tế, còn Lab trace giúp tái hiện và soi rõ nguyên nhân kỹ thuật",
+            "Field data tự động chỉ ra chính xác dòng code gây long task trên máy khách",
+            "Chỉ số tổng hợp toàn site quan trọng hơn tách theo route và thiết bị"
+          ],
+          "correctOption": 1,
+          "answer": "Field data đo trải nghiệm thực tế đa dạng, còn Lab trace giúp tái hiện có kiểm soát để tìm nguyên nhân.",
+          "explanation": "Hai nguồn dữ liệu bổ trợ cho nhau và cần tách theo route/thiết bị để tránh che giấu nhóm chậm.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.measure"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.mcq.2",
+          "prompt": "Cách cấu hình nào giúp hạn chế CLS cho ảnh nội dung responsive khi kích thước khung hình thay đổi theo màn hình?",
+          "options": [
+            "Bỏ qua `width`/`height` trên thẻ `<img>` để trình duyệt tự co giãn khi tải xong",
+            "Gán `loading=\"lazy\"` cho toàn bộ ảnh kể cả ảnh đầu trang",
+            "Khai báo thuộc tính `width` và `height` trên `<img>` kết hợp CSS `max-width: 100%; height: auto`",
+            "Dùng `<link rel=\"preload\">` cho mọi hình ảnh trên toàn bộ trang"
+          ],
+          "correctOption": 2,
+          "answer": "Khai báo `width`/`height` cùng CSS `max-width: 100%; height: auto` giúp trình duyệt tính trước tỷ lệ khung hình và giữ chỗ.",
+          "explanation": "Trình duyệt dùng `width`/`height` làm hint tỷ lệ (aspect ratio) để chừa khoảng trống trước khi ảnh tải về.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.loading"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.mcq.3",
+          "prompt": "Chiến lược HTTP caching nào hợp lý nhất cho bundle JS có content hash trong tên file (ví dụ `app.8f3a1c.js`) so với file HTML entry?",
+          "options": [
+            "Cache HTML vô thời hạn (`immutable`) và tắt hoàn toàn cache cho file JS có hash",
+            "Dùng `Cache-Control: public, max-age=31536000, immutable` cho JS có hash, còn HTML dùng TTL ngắn hoặc revalidation (`no-cache`)",
+            "Gắn `no-store` cho mọi tài nguyên tĩnh lẫn CSS/ảnh",
+            "Dùng cùng header `max-age=31536000` cho cả HTML lẫn API JSON"
+          ],
+          "correctOption": 1,
+          "answer": "Tài nguyên có content hash có thể cache dài hạn với `immutable`, trong khi HTML entry cần revalidate để trỏ tới bundle mới nhất.",
+          "explanation": "Nếu HTML bị cache dài hạn, người dùng có thể tiếp tục tải phiên bản ứng dụng cũ sau khi deploy.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.loading"
+          ]
+        },
+        {
+          "id": "frontend-performance-delivery.review.mcq.4",
+          "prompt": "Thao tác nào giúp giảm trực tiếp rủi ro ảnh hưởng xấu tới chỉ số LCP trên trang bài viết?",
+          "options": [
+            "Thêm `fetchpriority=\"high\"` cho toàn bộ 20 ảnh thumbnail trong footer",
+            "Đặt `loading=\"lazy\"` lên ảnh hero nằm ngay đầu trang",
+            "Bảo đảm ảnh hero (LCP) có mặt sớm trong HTML ban đầu, đúng kích thước và không bị chặn bởi script/CSS không cần thiết",
+            "Chuyển ảnh hero sang render muộn qua chuỗi nhiều API client-side"
+          ],
+          "correctOption": 2,
+          "answer": "Để trình duyệt phát hiện sớm tài nguyên LCP trong HTML ban đầu, tối ưu dung lượng và tránh lazy-load hay preload thừa gây tranh chấp.",
+          "explanation": "Độ trễ phát hiện tài nguyên và tranh chấp băng thông là nguyên nhân phổ biến làm chậm LCP.",
+          "coreIdeaIds": [
+            "frontend-performance-delivery.loading"
+          ]
         }
       ],
       "examples": [
@@ -1639,6 +2614,27 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "performance.mark(\"search-start\");\nupdateSearchResults(query);\nperformance.mark(\"search-end\");\nperformance.measure(\"search-update\", \"search-start\", \"search-end\");",
           "language": "javascript",
           "expectedResult": "Có khoảng đo cho cập nhật; profile để xác định nguyên nhân và tác động."
+        },
+        {
+          "title": "Ảnh hero có kích thước ổn định và tải ưu tiên",
+          "explanation": "Cấp trước không gian đúng aspect ratio (kết hợp CSS `max-width: 100%; height: auto`) để tránh layout shift; chỉ ảnh thực sự là LCP mới cần ưu tiên fetch.",
+          "code": "<!-- CSS: img { max-width: 100%; height: auto; } -->\n<img\n  src=\"/images/course-hero.avif\"\n  width=\"1200\"\n  height=\"675\"\n  fetchpriority=\"high\"\n  alt=\"Bảng điều khiển khóa học\"\n/>",
+          "language": "html",
+          "expectedResult": "Browser biết aspect ratio nhờ `width`/`height` kết hợp `max-width: 100%; height: auto`, giảm CLS; `fetchpriority=\"high\"` chỉ có ích nếu ảnh nằm trên first viewport và là phần tử LCP."
+        }
+      ],
+      "practice": [
+        {
+          "id": "frontend-performance-delivery.practice.demo",
+          "title": "Chẩn đoán một interaction chậm",
+          "instructions": "Chọn một trang và ghi LCP/CLS/INP hoặc lab proxy trước thay đổi. Profile thao tác lọc/tìm kiếm bằng DevTools Performance và `performance.mark()`/`measure()`; xác định phần việc blocking và đưa ra một sửa đổi nhỏ. Đo lại cùng viewport/device/network và ghi cả lỗi hoặc trade-off. Không tự claim field improvement từ một lần chạy lab.",
+          "sourceIds": [
+            "src.web-vitals",
+            "demo.webdev.lcp",
+            "demo.webdev.cls",
+            "demo.webdev.inp",
+            "demo.mdn.perf-mark"
+          ]
         }
       ]
     },
@@ -1646,9 +2642,14 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Đo lường và cải thiện hiệu năng frontend",
       "sourceIds": [
-        "src.web-vitals"
+        "src.web-vitals",
+        "demo.webdev.lcp",
+        "demo.webdev.cls",
+        "demo.webdev.inp",
+        "demo.mdn.perf-mark",
+        "enrich.more.http.caching"
       ],
-      "accessedAt": "2026-10-14",
+      "accessedAt": "2026-12-04",
       "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
       "editorId": "nexedu.knowledge-enrichment"
     }
@@ -1791,12 +2792,13 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
     "content": {
       "scope": "Lịch sử cục bộ, tích hợp nhánh, đồng bộ remote và khôi phục xung đột trong kho mã dùng chung. Quy trình review riêng của từng nền tảng lưu trữ chỉ là ví dụ, không phải ngữ nghĩa của Git.",
       "inScope": [
-        "Phân biệt working tree, index và commit để biết chính xác nội dung nào sẽ đi vào snapshot tiếp theo.",
-        "Đọc refs, log và diff; phân biệt fetch cập nhật remote-tracking ref với merge/rebase đưa thay đổi vào nhánh hiện tại.",
-        "Tích hợp nhánh bằng merge hoặc rebase theo bối cảnh chia sẻ; tự chọn ý nghĩa khi có conflict và xác minh kết quả trước commit."
+        "Working tree, staging index và commit snapshot (`git status`, `git diff`, `git add -p`)",
+        "Remote-tracking refs, `git fetch`, `git pull` (merge/rebase) và đối chiếu log/diff với upstream",
+        "Phân nhánh, fast-forward/merge commit, rebase nhánh cá nhân, `git cherry-pick` và giải quyết conflict"
       ],
       "outOfScope": [
-        "Ôn thi chứng chỉ riêng của nhà cung cấp và tra cứu API toàn diện."
+        "Chính sách Pull Request, CODEOWNERS và branch protection riêng của nền tảng hosting",
+        "Phục hồi lịch sử nâng cao bằng reflog hoặc quản trị máy chủ Git"
       ],
       "outcomes": [
         {
@@ -1839,10 +2841,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "git.branches-conflicts",
           "title": "Tên branch là ref nhẹ tới một commit",
-          "explanation": "Branch là ref tới commit, không phải bản sao thư mục. Merge giữ quan hệ lịch sử hai nhánh; rebase phát lại commit trên nền khác và tạo ID mới. Khi conflict, hiểu ý nghĩa thay vì chỉ xóa marker rồi chạy kiểm tra phù hợp; Git không phát hiện conflict nghiệp vụ không đụng cùng dòng.",
+          "explanation": "Branch là ref tới commit, không phải bản sao thư mục. Merge giữ quan hệ lịch sử hai nhánh (fast-forward hoặc tạo merge commit); rebase phát lại commit trên nền khác và tạo ID mới nên không nên tự ý chạy trên nhánh đã chia sẻ. `git cherry-pick <sha>` áp dụng thay đổi của một commit cụ thể sang nhánh hiện tại thành commit ID mới (hữu ích khi backport hotfix, nhưng cần test lại vì ngữ cảnh code có thể khác). Khi conflict, hiểu ý nghĩa thay đổi thay vì chỉ xóa marker rồi chạy kiểm tra phù hợp.",
           "sourceIds": [
             "git.pro.branching-merging",
-            "git.pro.rebase"
+            "git.pro.rebase",
+            "demo.git.cherry-pick",
+            "demo.git.branching.lab"
           ],
           "outcomeIds": [
             "git-collaboration.outcome.branches-conflicts"
@@ -1852,7 +2856,9 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "sourceIds": [
         "git.pro.recording-changes",
         "git.pro.rebase",
-        "git.pro.branching-merging"
+        "git.pro.branching-merging",
+        "demo.git.cherry-pick",
+        "demo.git.branching.lab"
       ],
       "granularityRationale": "Đây là năng lực có thể tái sử dụng, gồm các quyết định và dạng lỗi liên quan; lệnh, API và ví dụ riêng lẻ được giữ làm nội dung giảng dạy.",
       "reviewQuestionRationale": "Câu hỏi yêu cầu người học vận dụng cách lập luận và bằng chứng thay vì chỉ nhớ thuật ngữ rời rạc.",
@@ -1876,6 +2882,20 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "sourceId": "git.pro.branching-merging",
           "supports": "Tên branch là ref nhẹ tới một commit",
+          "coreIdeaIds": [
+            "git.branches-conflicts"
+          ]
+        },
+        {
+          "sourceId": "demo.git.cherry-pick",
+          "supports": "Áp dụng lại một commit cụ thể sang nhánh khác bằng cherry-pick và tạo commit mới",
+          "coreIdeaIds": [
+            "git.branches-conflicts"
+          ]
+        },
+        {
+          "sourceId": "demo.git.branching.lab",
+          "supports": "Mô phỏng trực quan commit graph, merge, rebase và cherry-pick giữa các nhánh",
           "coreIdeaIds": [
             "git.branches-conflicts"
           ]
@@ -1926,6 +2946,160 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "git.branches-conflicts"
           ]
+        },
+        {
+          "id": "git-collaboration.demo.review.1",
+          "prompt": "Đã git add rồi sửa tiếp file: commit chứa phiên bản nào?",
+          "answer": "Phiên bản trong index khi commit.",
+          "explanation": "Dùng git diff và git diff --cached để phân biệt hai lớp thay đổi.",
+          "coreIdeaIds": [
+            "git.snapshot"
+          ]
+        },
+        {
+          "id": "git-collaboration.demo.review.2",
+          "prompt": "Sau khi `git fetch origin`, làm sao xem những commit nào trên `origin/main` chưa có ở nhánh `main` local trước khi quyết định merge hay rebase?",
+          "answer": "Dùng `git log --oneline main..origin/main` (hoặc `git diff main...origin/main`) để đối chiếu phần khác biệt.",
+          "explanation": "Tách bước quan sát (`fetch` + `log`/`diff`) khỏi bước tích hợp giúp phát hiện sớm xung đột hoặc thay đổi bất ngờ.",
+          "coreIdeaIds": [
+            "git.refs-remotes"
+          ]
+        },
+        {
+          "id": "git-collaboration.demo.review.3",
+          "prompt": "Khi nào `git merge feature` thực hiện fast-forward thay vì tạo merge commit hai parent?",
+          "answer": "Khi nhánh đích chưa có commit mới kể từ điểm nhánh `feature` tách ra (tức đích là tổ tiên trực tiếp của `feature`).",
+          "explanation": "Fast-forward chỉ dời con trỏ ref lên commit mới nhất, không tạo merge commit trừ khi truyền `--no-ff`.",
+          "coreIdeaIds": [
+            "git.branches-conflicts"
+          ]
+        },
+        {
+          "id": "git-collaboration.demo.review.4",
+          "prompt": "Rebase branch đã được nhiều người dùng gây gì?",
+          "answer": "Thay commit identities, làm người khác phải đối soát lịch sử.",
+          "explanation": "Ưu tiên phối hợp trước khi rewrite shared history.",
+          "coreIdeaIds": [
+            "git.branches-conflicts"
+          ]
+        },
+        {
+          "id": "git-collaboration.demo.review.5",
+          "prompt": "Lỡ `git add` cả file log tạm vào index nhưng vẫn muốn giữ nội dung file đó ở working tree để kiểm tra tiếp. Dùng lệnh nào?",
+          "answer": "Dùng `git restore --staged <file>` (hoặc `git reset HEAD -- <file>`) để bỏ khỏi index mà không đụng working tree.",
+          "explanation": "`git restore --staged` chỉ hoàn tác index; khác với `git restore <file>` ghi đè working tree.",
+          "coreIdeaIds": [
+            "git.snapshot"
+          ]
+        },
+        {
+          "id": "git-collaboration.demo.review.6",
+          "prompt": "Merge --no-ff có giữ lịch sử nhánh thế nào?",
+          "answer": "Tạo merge commit dù có thể fast-forward.",
+          "explanation": "Giúp thấy ranh giới tích hợp nhưng thêm commit; không tự làm code tốt hơn.",
+          "coreIdeaIds": [
+            "git.branches-conflicts"
+          ]
+        },
+        {
+          "id": "git-collaboration.demo.review.7",
+          "prompt": "Đẩy nhánh mới lên remote lần đầu bằng `git push -u origin feature` mang lại lợi ích gì cho các lệnh `git status` và `git pull` sau này?",
+          "answer": "Thiết lập upstream tracking branch (`origin/feature`) cho nhánh local `feature`.",
+          "explanation": "Nhờ có upstream mapping, `git status` báo ahead/behind và `git pull`/`push` biết mặc định đồng bộ với nhánh remote nào.",
+          "coreIdeaIds": [
+            "git.refs-remotes"
+          ]
+        },
+        {
+          "id": "git-collaboration.demo.review.8",
+          "prompt": "Commit có tự chứa mọi untracked file không?",
+          "answer": "Không; phải chọn file vào index.",
+          "explanation": "Tránh git add bừa chứa secrets hoặc artifact không thuộc thay đổi.",
+          "coreIdeaIds": [
+            "git.snapshot"
+          ]
+        },
+        {
+          "id": "git-collaboration.demo.review.9",
+          "prompt": "Cherry-pick có giữ cùng commit hash không?",
+          "answer": "Thông thường không; nó áp thay đổi thành commit mới trong context đích.",
+          "explanation": "Cần kiểm thử lại vì dependencies hoặc context có thể khác.",
+          "coreIdeaIds": [
+            "git.branches-conflicts"
+          ]
+        },
+        {
+          "id": "git-collaboration.demo.review.10",
+          "prompt": "Pull mặc định luôn là merge không?",
+          "answer": "Không; tùy cấu hình có thể merge, rebase hoặc yêu cầu fast-forward.",
+          "explanation": "Đọc config và chọn semantics rõ trước khi tích hợp.",
+          "coreIdeaIds": [
+            "git.refs-remotes"
+          ]
+        },
+        {
+          "id": "git-collaboration.review.mcq.1",
+          "prompt": "Bạn sửa file `app.ts`, chạy `git add app.ts`, rồi tiếp tục sửa thêm 3 dòng nữa trong `app.ts` nhưng chưa `git add` lại. Nếu chạy `git commit` ngay lúc này, điều gì được ghi vào commit?",
+          "options": [
+            "Phiên bản mới nhất gồm cả 3 dòng vừa sửa trong working tree",
+            "Phiên bản của `app.ts` tại thời điểm chạy `git add app.ts` trong staging index",
+            "Git từ chối commit vì working tree khác index",
+            "Toàn bộ mọi file untracked trong thư mục dự án"
+          ],
+          "correctOption": 1,
+          "answer": "`git commit` luôn chụp snapshot từ staging index tại thời điểm `git add` trước đó.",
+          "explanation": "3 dòng sửa sau vẫn nằm trong working tree; dùng `git diff --cached` để kiểm tra phần sắp commit.",
+          "coreIdeaIds": [
+            "git.snapshot"
+          ]
+        },
+        {
+          "id": "git-collaboration.review.mcq.2",
+          "prompt": "Phát biểu nào đúng nhất về `git fetch` và `git pull`?",
+          "options": [
+            "`git fetch` tải objects và cập nhật remote-tracking refs (như `origin/main`) mà không chạm vào nhánh local đang checkout",
+            "`git fetch` tự động chạy `git rebase` lên nhánh hiện tại nếu phát hiện xung đột",
+            "`git pull` chỉ cập nhật `origin/main` và không bao giờ tạo merge commit",
+            "`origin/main` luôn phản ánh thời gian thực của server GitHub mà không cần `fetch`"
+          ],
+          "correctOption": 0,
+          "answer": "`git fetch` chỉ đồng bộ dữ liệu và remote-tracking refs; `git pull` kết hợp fetch với merge hoặc rebase tùy cấu hình.",
+          "explanation": "Fetch trước giúp bạn kiểm tra `git log`/`git diff` an toàn trước khi tích hợp vào nhánh đang làm việc.",
+          "coreIdeaIds": [
+            "git.refs-remotes"
+          ]
+        },
+        {
+          "id": "git-collaboration.review.mcq.3",
+          "prompt": "Khi chạy `git cherry-pick <sha>` để đưa một bản vá bug từ nhánh `develop` sang nhánh `release/1.2`, điều gì đúng?",
+          "options": [
+            "Commit gốc trên `develop` bị di chuyển sang `release/1.2` và biến mất khỏi `develop`",
+            "Commit trên `release/1.2` luôn giữ nguyên y hệt mã SHA của commit gốc",
+            "Git áp dụng diff của commit đó thành một commit mới với SHA mới trên `release/1.2`, cần kiểm thử lại theo ngữ cảnh đích",
+            "`cherry-pick` tự động gộp toàn bộ các commit tổ tiên của `<sha>` vào `release/1.2`"
+          ],
+          "correctOption": 2,
+          "answer": "`cherry-pick` tạo một commit mới (SHA mới) mang thay đổi của commit chọn lọc, nên vẫn cần chạy test trên nhánh đích.",
+          "explanation": "Vì nhánh đích có trạng thái code khác nhánh nguồn, bản vá đơn lẻ vẫn có thể thiếu dependency hoặc gây xung đột logic.",
+          "coreIdeaIds": [
+            "git.branches-conflicts"
+          ]
+        },
+        {
+          "id": "git-collaboration.review.mcq.4",
+          "prompt": "Khi tích hợp nhánh cá nhân dài ngày trước khi mở PR, tình huống nào KHÔNG nên dùng `git rebase`?",
+          "options": [
+            "Nhánh chỉ có một mình bạn dùng ở local và chưa push cho ai khác dựa vào",
+            "Nhánh đã được push lên remote và nhiều đồng đội đang checkout/tạo commit nối tiếp lên các SHA hiện tại",
+            "Bạn muốn kiểm tra từng commit nhỏ bằng `git diff --cached` trước khi gộp",
+            "Bạn muốn giữ lịch sử tuyến tính cho nhánh feature riêng trước khi chia sẻ"
+          ],
+          "correctOption": 1,
+          "answer": "Không tự ý rebase nhánh đã có người khác làm việc chung vì rebase tạo commit SHA mới.",
+          "explanation": "Viết lại lịch sử đã chia sẻ buộc đồng đội phải đối soát/rebase lại nhánh của họ và dễ gây trùng lặp commit.",
+          "coreIdeaIds": [
+            "git.branches-conflicts"
+          ]
         }
       ],
       "examples": [
@@ -1935,6 +3109,27 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "git status\ngit diff\ngit add -p\ngit diff --cached",
           "language": "shell",
           "expectedResult": "Diff staged chỉ gồm hunk dự định commit."
+        },
+        {
+          "title": "Commit đúng phần sửa đã kiểm",
+          "explanation": "Bạn sửa validation và đồng thời thêm log thử nghiệm trong cùng file. Dùng `git add -p` để chỉ đưa phần validation vào index và kiểm chứng bằng `git diff --cached` trước khi commit.",
+          "language": "shell",
+          "code": "git status --short\ngit diff\ngit add -p -- path/to/file\ngit diff --cached\n# Chạy kiểm tra liên quan trên nội dung dự định commit; chỉ commit khi đã review.",
+          "expectedResult": "Index chỉ có patch validation được chọn. Working tree vẫn có thể còn log chưa stage; không dùng `git commit -a` vì nó đưa thêm tracked changes ngoài dự định."
+        }
+      ],
+      "practice": [
+        {
+          "id": "git-collaboration.demo.practice",
+          "title": "Thực hành: Phân nhánh, giải conflict thật và cherry-pick hotfix",
+          "instructions": "Phần 1 (mô phỏng commit graph): thực hành bài tập branch, merge, rebase và cherry-pick trên Learn Git Branching để nắm cách di chuyển con trỏ ref và thay đổi SHA. Phần 2 (trên repository Git local): tạo 2 nhánh sửa cùng một hàm theo hai hướng khác nhau để tạo conflict, merge để quan sát marker, xử lý theo đúng ý định nghiệp vụ (không chọn mù ours/theirs), kiểm tra `git diff --cached` và chạy test; sau đó tạo một commit hotfix nhỏ rồi `git cherry-pick` sang nhánh còn lại, đối chiếu SHA trước/sau và ghi nhận trường hợp conflict logic không hiện marker.",
+          "sourceIds": [
+            "git.pro.recording-changes",
+            "git.pro.rebase",
+            "git.pro.branching-merging",
+            "demo.git.cherry-pick",
+            "demo.git.branching.lab"
+          ]
         }
       ]
     },
@@ -1944,10 +3139,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "sourceIds": [
         "git.pro.recording-changes",
         "git.pro.rebase",
-        "git.pro.branching-merging"
+        "git.pro.branching-merging",
+        "demo.git.cherry-pick",
+        "demo.git.branching.lab"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -1956,11 +3153,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
     "title": "Pull request và review trên GitHub",
     "summary": "Tạo proposal có thể review và phân biệt thao tác của nền tảng với semantics branch/commit của Git.",
     "content": {
-      "scope": "GitHub pull request, review, draft và merge flow. Chính sách approval/codeowners cụ thể của tổ chức nằm ngoài scope.",
+      "scope": "GitHub pull request, review, draft, merge flow và CI check gates gắn với commit SHA. Chính sách approval/codeowners cụ thể của tổ chức nằm ngoài scope.",
       "inScope": [
         "PR source/base branch",
         "Diff/discussion/review",
-        "Draft, update và merge proposal"
+        "Draft, update và merge proposal",
+        "CI workflow triggers, jobs/steps và required checks theo commit SHA trước khi merge"
       ],
       "outOfScope": [
         "Quy trình quản trị team, enforcement tùy organization và bảo đảm chất lượng review."
@@ -1972,7 +3170,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         },
         {
           "id": "git-github-workflow.outcome.platform-boundary",
-          "description": "Phân biệt PR metadata/workflow của GitHub với nhánh, commit và merge semantics do Git lưu."
+          "description": "Phân biệt PR metadata/workflow và cổng kiểm tra CI (triggers, jobs, required checks theo HEAD SHA) của GitHub với nhánh, commit và merge semantics do Git lưu."
         }
       ],
       "coreIdeas": [
@@ -2094,6 +3292,162 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "ggw.ci-workflow-basics"
           ]
+        },
+        {
+          "id": "git-github-workflow.demo.review.1",
+          "prompt": "PR nên mô tả gì để reviewer chưa biết task hiểu?",
+          "answer": "Vấn đề, hành vi thay đổi và bằng chứng kiểm tra liên quan.",
+          "explanation": "Diff đơn lẻ không giải thích quyết định hoặc tác động người dùng.",
+          "coreIdeaIds": [
+            "ggw.pr"
+          ]
+        },
+        {
+          "id": "git-github-workflow.demo.review.2",
+          "prompt": "Vì sao không nên gắn secret hoặc quyền ghi repo cho sự kiện `pull_request_target` khi workflow tự động checkout code từ PR của fork?",
+          "answer": "`pull_request_target` chạy trong ngữ cảnh repo gốc và có thể truy cập secret; nếu checkout code fork chưa tin cậy để build/test, mã ngoài có thể đọc và xuất secret.",
+          "explanation": "Dùng `pull_request` không cấp secret cho fork mặc định, hoặc tách rõ trust boundary trước khi cấp quyền/secret.",
+          "coreIdeaIds": [
+            "ggw.ci-workflow-basics"
+          ]
+        },
+        {
+          "id": "git-github-workflow.demo.review.3",
+          "prompt": "Tạo PR có tự merge local branch vào main không?",
+          "answer": "Không; PR là đề xuất trên nền tảng hosting.",
+          "explanation": "Git local refs và trạng thái PR là hai hệ thống khác nhau.",
+          "coreIdeaIds": [
+            "ggw.git-boundary"
+          ]
+        },
+        {
+          "id": "git-github-workflow.demo.review.4",
+          "prompt": "Nếu một nhánh PR được chỉnh sửa hoặc force-push để sửa lại commit sau review, điều gì xảy ra với ngữ cảnh thảo luận và người review?",
+          "answer": "Diff giữa các lần cập nhật thay đổi và commit SHA cũ bị thay thế; cần thông báo rõ điểm đã sửa để reviewer rà lại đúng bản hiện tại.",
+          "explanation": "Force-push có thể làm comment gắn dòng cũ bị outdated; giữ lịch sử cập nhật rõ ràng khi review đang diễn ra giúp đối soát dễ hơn.",
+          "coreIdeaIds": [
+            "ggw.pr",
+            "ggw.git-boundary"
+          ]
+        },
+        {
+          "id": "git-github-workflow.demo.review.5",
+          "prompt": "Fork PR có nên nhận production secrets để integration test không?",
+          "answer": "Không mặc định; code chưa tin cậy có thể đọc và xuất secrets.",
+          "explanation": "Thiết kế workflow theo trust boundary và quyền tối thiểu.",
+          "coreIdeaIds": [
+            "ggw.ci-workflow-basics"
+          ]
+        },
+        {
+          "id": "git-github-workflow.demo.review.6",
+          "prompt": "Một workflow có nhiều jobs thì chúng luôn chạy tuần tự không?",
+          "answer": "Không; jobs độc lập có thể song song, needs tạo dependencies.",
+          "explanation": "Thứ tự khai báo YAML không thay đồ thị thực thi.",
+          "coreIdeaIds": [
+            "ggw.ci-workflow-basics"
+          ]
+        },
+        {
+          "id": "git-github-workflow.demo.review.7",
+          "prompt": "Squash merge làm mất mọi provenance của PR không?",
+          "answer": "Không; hosting còn PR discussion/checks, nhưng target có commit tổng hợp.",
+          "explanation": "Chọn chiến lược phù hợp truy vết và bisect, không đồng nhất với rebase.",
+          "coreIdeaIds": [
+            "ggw.pr"
+          ]
+        },
+        {
+          "id": "git-github-workflow.demo.review.8",
+          "prompt": "Protected branch có thay code review chất lượng không?",
+          "answer": "Không; nó enforce gate đã cấu hình.",
+          "explanation": "Gate thiếu hoặc review hời hợt vẫn có thể cho lỗi đi qua.",
+          "coreIdeaIds": [
+            "ggw.git-boundary"
+          ]
+        },
+        {
+          "id": "git-github-workflow.demo.review.9",
+          "prompt": "PR quá lớn làm review khó: nên chia thế nào?",
+          "answer": "Theo thay đổi hành vi độc lập, giữ mỗi phần review và kiểm thử được.",
+          "explanation": "Không chia tùy tiện khiến commit trung gian hỏng hoặc thiếu dependencies.",
+          "coreIdeaIds": [
+            "ggw.pr"
+          ]
+        },
+        {
+          "id": "git-github-workflow.demo.review.10",
+          "prompt": "Cache dependency CI có thay artifact release không?",
+          "answer": "Không; cache tăng tốc, artifact là đầu ra được định danh cho bước sau.",
+          "explanation": "Khóa cache và artifact provenance giải quyết mục đích khác nhau.",
+          "coreIdeaIds": [
+            "ggw.ci-workflow-basics"
+          ]
+        },
+        {
+          "id": "git-github-workflow.review.mcq.1",
+          "prompt": "Sau khi reviewer approve và CI báo xanh trên PR, tác giả push thêm một commit sửa nhỏ. Điều kiện tối thiểu nào cần kiểm tra trước khi bấm Merge?",
+          "options": [
+            "Chỉ cần giữ nguyên trạng thái xanh cũ vì thay đổi nhỏ không ảnh hưởng build",
+            "Xác nhận các required CI checks đã chạy và đạt trên chính commit HEAD SHA mới nhất, đồng thời xem xét lại diff/approval theo policy",
+            "Chuyển PR về Draft rồi merge ngay lập tức để bỏ qua check",
+            "Xóa nhánh local rồi đổi tên nhánh trên GitHub"
+          ],
+          "correctOption": 1,
+          "answer": "Required checks và review phải khớp với commit HEAD SHA mới nhất của PR trước khi merge.",
+          "explanation": "Mọi commit mới đều có thể làm thay đổi hành vi hoặc làm bằng chứng CI/review trước đó hết hiệu lực.",
+          "coreIdeaIds": [
+            "ggw.pr",
+            "ggw.ci-workflow-basics"
+          ]
+        },
+        {
+          "id": "git-github-workflow.review.mcq.2",
+          "prompt": "So sánh ba chế độ merge PR trên GitHub (Merge commit, Squash and merge, Rebase and merge), phát biểu nào đúng?",
+          "options": [
+            "Cả ba đều tạo ra cấu trúc commit graph giống hệt nhau trên nhánh `main`",
+            "Squash gộp các commit của PR thành một commit mới trên target, còn Merge commit giữ nguyên các commit nhánh kèm một commit hợp nhất hai parent",
+            "Rebase and merge luôn giữ nguyên y hệt các commit SHA gốc của nhánh PR",
+            "Squash and merge xóa luôn lịch sử bình luận của PR trên GitHub"
+          ],
+          "correctOption": 1,
+          "answer": "Mỗi chiến lược tạo hình dạng đồ thị commit khác nhau trên target (gộp thành 1 commit, phát lại SHA mới, hay giữ nhánh kèm merge commit).",
+          "explanation": "Metadata PR trên GitHub vẫn được lưu lại, nhưng đồ thị commit Git ở target thay đổi theo chiến lược merge.",
+          "coreIdeaIds": [
+            "ggw.git-boundary"
+          ]
+        },
+        {
+          "id": "git-github-workflow.review.mcq.3",
+          "prompt": "Trong GitHub Actions workflow có 3 job `lint`, `test` và `build`, trong đó `build` khai báo `needs: [lint, test]`. Thứ tự chạy thực tế là gì?",
+          "options": [
+            "`lint`, `test`, `build` luôn chạy tuần tự từng job một theo thứ tự viết trong file YAML",
+            "`lint` và `test` có thể chạy song song trên các runner độc lập; `build` chỉ chạy khi cả hai job đó hoàn thành thành công",
+            "`build` chạy trước để tạo artifact cho `lint` và `test`",
+            "Cả 3 job chạy trong cùng một process trên cùng một working directory mặc định"
+          ],
+          "correctOption": 1,
+          "answer": "Các job không phụ thuộc nhau chạy song song mặc định; `needs` ràng buộc `build` đợi `lint` và `test`.",
+          "explanation": "Mỗi job chạy trên runner riêng theo đồ thị phụ thuộc (`needs`), không phụ thuộc thứ tự dòng YAML.",
+          "coreIdeaIds": [
+            "ggw.ci-workflow-basics"
+          ]
+        },
+        {
+          "id": "git-github-workflow.review.mcq.4",
+          "prompt": "Vì sao nên mở Draft PR khi cần chia sẻ tiến độ sớm hoặc kích hoạt CI thử nghiệm?",
+          "options": [
+            "Vì Draft PR tự động chạy trên máy local thay cho GitHub runner",
+            "Vì Draft PR đánh dấu rõ đề xuất chưa sẵn sàng cho review/merge cuối cùng trong khi vẫn hiển thị diff và trạng thái CI",
+            "Vì Draft PR cho phép bỏ qua branch protection rules của `main`",
+            "Vì Draft PR không tạo commit trên nhánh Git"
+          ],
+          "correctOption": 1,
+          "answer": "Draft PR truyền đạt trạng thái chưa hoàn tất để nhận góp ý sớm mà không báo hiệu sẵn sàng merge.",
+          "explanation": "Draft là metadata cộng tác của nền tảng hosting, không thay đổi đối tượng commit trong Git.",
+          "coreIdeaIds": [
+            "ggw.pr"
+          ]
         }
       ],
       "reviewQuestionRationale": "Câu hỏi tình huống kiểm tra khả năng áp dụng khái niệm, nhận diện ranh giới và giải thích trade-off; đáp án không thay thế đánh giá thực tế.",
@@ -2104,6 +3458,25 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "git fetch origin\ngit log --oneline --decorate origin/main..origin/feature\ngit diff origin/main...origin/feature",
           "language": "shell",
           "expectedResult": "GitHub vẫn cần xác nhận checks của PR hiện hành."
+        },
+        {
+          "title": "PR sửa giới hạn phân trang",
+          "explanation": "API đang nhận limit không giới hạn. Yêu cầu: PR chỉ đổi validation giới hạn, mô tả caller bị ảnh hưởng và kiểm cả empty/negative/over-limit. Lập checklist reviewer theo exact commit SHA, không dùng check run của revision cũ.",
+          "language": "text",
+          "code": "Vấn đề: limit quá lớn làm query tốn tài nguyên.\nHành vi: chấp nhận 1..100, reject giá trị ngoài phạm vi theo API contract.\nKiểm tra: omitted/default, 1, 100, 0, -1, 101, non-number.\nReview: đổi input contract có cần cập nhật caller?\nMerge gate: tests và review áp dụng đúng HEAD SHA.",
+          "expectedResult": "Reviewer thấy phạm vi, bounds, caller impact và kết quả kiểm tra có thể tái hiện. Không tự merge/deploy; policy nhánh và quyền vẫn là gate riêng."
+        }
+      ],
+      "practice": [
+        {
+          "id": "git-github-workflow.demo.practice",
+          "title": "Thực hành: Quy trình PR từ feature branch, đối chiếu SHA với CI và chọn merge strategy",
+          "instructions": "Tạo một nhánh feature nhỏ từ `main` trên repo lab GitHub (hoặc mô phỏng hai nhánh local/remote), mở Draft PR với mô tả rõ phạm vi thay đổi và tác động caller, sau đó chuyển sang Ready for review. Thêm một commit phản hồi review comment, ghi lại commit HEAD SHA trước và sau khi push để đối chiếu trạng thái CI check tương ứng trên đúng SHA mới. Cuối cùng, so sánh kết quả đồ thị Git nếu chọn Merge commit, Squash and merge và Rebase and merge, nêu lý do chọn một chiến lược phù hợp cho repo.",
+          "sourceIds": [
+            "github.pull-requests.about",
+            "git.pro.rebase",
+            "enrich.github.actions.workflow"
+          ]
         }
       ]
     },
@@ -2115,8 +3488,8 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "git.pro.rebase",
         "enrich.github.actions.workflow"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -2148,7 +3521,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "gr.conflict",
           "title": "Conflict chỉ là vùng Git không thể chọn thay bạn",
-          "explanation": "Conflict marker thể hiện chỗ ghép tự động không đủ thông tin, không chỉ cho biết chọn “ours” hay “theirs”. Đọc ancestor và hai thay đổi liên quan, sửa theo behavior mong muốn, xem `git diff --check` cùng staged diff rồi chạy test thích hợp. Sau khi merge, kiểm tra cả vùng không có marker nhưng logic vẫn có thể xung đột. Khi chưa rõ ý định, xem base cùng thay đổi của hai nhánh; conflict ba chiều là vùng sửa chồng nhau. Conflict ngữ nghĩa vẫn có thể tồn tại dù Git không hiện marker.",
+          "explanation": "Conflict marker thể hiện chỗ ghép tự động không đủ thông tin, không chỉ cho biết chọn “ours” hay “theirs”. Đọc ancestor (hoặc bật 3-way view `diff3`) và hai thay đổi liên quan, sửa theo behavior mong muốn, xem `git diff --check` cùng staged diff rồi chạy test thích hợp. Khi đang merge bị conflict và cần hủy toàn bộ lượt merge để quay về trạng thái trước merge, dùng `git merge --abort` (lưu ý bảo toàn các thay đổi chưa commit trước khi bắt đầu). Sau khi merge, kiểm tra cả vùng không có marker vì conflict ngữ nghĩa vẫn có thể làm hỏng logic.",
           "sourceIds": [
             "git.pro.branching-merging"
           ],
@@ -2159,14 +3532,16 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "gr.recovery",
           "title": "Chọn cách sửa lịch sử theo người đang tham chiếu nó",
-          "explanation": "Reset di chuyển ref và tùy mode có thể sửa index/working tree; revert thêm commit đảo thay đổi, nên an toàn hơn cho commit đã chia sẻ. Reflog lưu lịch sử di chuyển ref cục bộ trong thời gian hữu hạn; tìm SHA rồi tạo branch cứu hộ trước khi sửa tiếp. Rebase chỉ phát lại commit riêng/local, vì commit ID thay đổi và đồng đội có thể đang dựa vào ID cũ. `reset --soft`, `--mixed`, `--hard` tác động khác nhau lên ref, index và working tree; `revert` thêm commit đảo. Trước thao tác phá hủy, giữ thay đổi và tạo rescue ref.",
+          "explanation": "Reset di chuyển ref và tùy mode (`--soft`, `--mixed`, `--hard`) tác động khác nhau lên index và working tree; `git revert` thêm commit đảo thay đổi nên an toàn hơn cho nhánh đã chia sẻ (với merge commit cần chỉ định mainline parent qua `git revert -m 1 <sha>` và lưu ý nếu sau này muốn merge lại nhánh đó). Reflog lưu lịch sử di chuyển ref cục bộ trong thời gian hữu hạn (bao gồm cả commit tạo lúc detached HEAD); tìm SHA rồi tạo branch cứu hộ trước khi sửa tiếp. Nếu cần đẩy lại nhánh cá nhân/đã rewrite lên remote, dùng `git push --force-with-lease` để kiểm tra remote ref khớp với trạng thái đã fetch, nhưng vẫn phải phối hợp nếu có người khác dùng chung nhánh.",
           "sourceIds": [
             "git.pro.reset-demystified",
             "git.pro.revision-selection",
             "git.pro.rewriting-history",
             "git.reflog.manual",
             "enrich.git.reset",
-            "enrich.git.reflog"
+            "enrich.git.reflog",
+            "demo.git.revert",
+            "demo.git.push"
           ],
           "outcomeIds": [
             "git-recovery.outcome.recover"
@@ -2180,7 +3555,9 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "git.pro.rewriting-history",
         "git.reflog.manual",
         "enrich.git.reset",
-        "enrich.git.reflog"
+        "enrich.git.reflog",
+        "demo.git.revert",
+        "demo.git.push"
       ],
       "learningReferences": [
         {
@@ -2231,6 +3608,20 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "gr.recovery"
           ]
+        },
+        {
+          "sourceId": "demo.git.revert",
+          "supports": "Tạo commit đảo ngược an toàn cho lịch sử đã push, kể cả tùy chọn -m cho merge commit",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "sourceId": "demo.git.push",
+          "supports": "Kiểm tra expected ref khi force push với --force-with-lease",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
         }
       ],
       "reviewQuestions": [
@@ -2278,6 +3669,160 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "gr.conflict"
           ]
+        },
+        {
+          "id": "git-recovery.demo.review.1",
+          "prompt": "Bạn lỡ tạo vài commit khi đang ở trạng thái detached HEAD rồi checkout về `main`. Làm sao giữ lại các commit đó?",
+          "answer": "Tìm SHA cuối cùng trong `git reflog` (hoặc cảnh báo của Git lúc checkout) rồi tạo nhánh mới `git branch rescue-detached <sha>`.",
+          "explanation": "Commit tạo ở detached HEAD không thuộc nhánh nào nhưng vẫn nằm trong reflog local trước khi bị garbage collect.",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "id": "git-recovery.demo.review.2",
+          "prompt": "git reset --hard có xóa thay đổi chưa commit không?",
+          "answer": "Có thể mất tracked working changes; phải kiểm tra và bảo vệ trước.",
+          "explanation": "Reflog không bảo đảm cứu bytes chưa từng được lưu thành object.",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "id": "git-recovery.demo.review.3",
+          "prompt": "Khi gặp conflict khó đoán ý định gốc giữa hai nhánh, chế độ `merge.conflictStyle = diff3` bổ sung thông tin gì?",
+          "answer": "Hiển thị thêm phần base (common ancestor) ở giữa phần `ours` và `theirs`.",
+          "explanation": "Nhìn thấy base giúp biết mỗi nhánh đã sửa gì so với điểm xuất phát chung thay vì đoán mò.",
+          "coreIdeaIds": [
+            "gr.conflict"
+          ]
+        },
+        {
+          "id": "git-recovery.demo.review.4",
+          "prompt": "Reflog là backup remote vĩnh viễn không?",
+          "answer": "Không; log refs cục bộ có expiry và object có thể được garbage collect.",
+          "explanation": "Tạo nhánh cứu hộ sớm khi tìm thấy commit cần giữ.",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "id": "git-recovery.demo.review.5",
+          "prompt": "Merge đang conflict nhưng muốn quay lại trước merge?",
+          "answer": "Kiểm trạng thái rồi dùng git merge --abort khi phù hợp.",
+          "explanation": "Giữ thay đổi riêng trước; abort không là thay thế backup cho working changes phức tạp.",
+          "coreIdeaIds": [
+            "gr.conflict"
+          ]
+        },
+        {
+          "id": "git-recovery.demo.review.6",
+          "prompt": "Muốn hủy thay đổi chưa stage ở duy nhất một file mà không dời con trỏ `HEAD` của nhánh hiện tại. Nên dùng lệnh nào thay cho `git reset --hard`?",
+          "answer": "Dùng `git restore <file>` (hoặc `git checkout -- <file>`) sau khi xác nhận không còn nội dung cần giữ trong file đó.",
+          "explanation": "`git restore <file>` giới hạn phạm vi ở đúng tệp mục tiêu, tránh tác động nhầm toàn repo như `reset --hard`.",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "id": "git-recovery.demo.review.7",
+          "prompt": "Sau khi dùng `git revert -m 1 <merge-sha>` để gỡ tạm một nhánh feature đã merge vào `main`, vì sao nếu sau này merge lại đúng nhánh `feature` đó thì các commit cũ trước khi revert có thể bị bỏ qua?",
+          "answer": "Vì trong đồ thị lịch sử `main` đã có merge commit cũ nên Git coi các commit trước đó đã được tích hợp, còn commit revert lại đang đảo chúng.",
+          "explanation": "Muốn đưa lại thay đổi cần revert chính commit revert hoặc cherry-pick/tạo lại commit mới trước khi merge tiếp.",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "id": "git-recovery.demo.review.8",
+          "prompt": "Trước khi chạy `git commit` kết thúc quá trình giải conflict, lệnh nào giúp phát hiện nhanh conflict marker còn sót hoặc lỗi whitespace?",
+          "answer": "Chạy `git diff --check`, rà lại `git diff --cached` và chạy bộ kiểm thử liên quan.",
+          "explanation": "`git diff --check` cảnh báo sớm nếu còn sót dấu `<<<<<<<`/`=======`/`>>>>>>>` trong file đã sửa.",
+          "coreIdeaIds": [
+            "gr.conflict"
+          ]
+        },
+        {
+          "id": "git-recovery.demo.review.9",
+          "prompt": "Revert merge commit cần lưu ý gì?",
+          "answer": "Chọn mainline parent đúng và hiểu ảnh hưởng tới lần merge sau.",
+          "explanation": "Không coi merge commit như một patch một-parent thông thường.",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "id": "git-recovery.demo.review.10",
+          "prompt": "Force push --force-with-lease có cho phép bỏ qua phối hợp không?",
+          "answer": "Không; nó thêm kiểm expected ref nhưng vẫn rewrite shared history.",
+          "explanation": "Fetch/lease semantics và chính sách nhánh vẫn quan trọng.",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "id": "git-recovery.review.mcq.1",
+          "prompt": "Lệnh `git reset` nào chỉ dời `HEAD` về `HEAD~1`, đồng thời xóa thay đổi đó khỏi staging index nhưng vẫn giữ nguyên thay đổi trong working tree?",
+          "options": [
+            "`git reset --soft HEAD~1`",
+            "`git reset --mixed HEAD~1`",
+            "`git reset --hard HEAD~1`",
+            "`git revert HEAD`"
+          ],
+          "correctOption": 1,
+          "answer": "`--mixed` (chế độ mặc định của `git reset`) dời `HEAD` và đặt lại index, giữ nguyên các chỉnh sửa ở working tree.",
+          "explanation": "`--soft` giữ cả index; `--hard` ghi đè cả index lẫn tracked files trong working tree.",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "id": "git-recovery.review.mcq.2",
+          "prompt": "Để đảo ngược an toàn một merge commit `<merge-sha>` đã push lên nhánh chung `main`, lệnh nào phù hợp?",
+          "options": [
+            "`git revert <merge-sha>` mà không truyền thêm cờ nào",
+            "`git revert -m 1 <merge-sha>` (sau khi xác nhận parent 1 là mainline `main`)",
+            "`git reset --hard <merge-sha>~1` rồi `git push --force`",
+            "`git merge --abort`"
+          ],
+          "correctOption": 1,
+          "answer": "Revert merge commit cần cờ `-m <parent-number>` để chỉ định nhánh chính cần giữ lại, tạo commit đảo mới mà không viết lại lịch sử.",
+          "explanation": "Merge commit có từ hai parent trở lên nên Git cần biết phía nào là mainline.",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "id": "git-recovery.review.mcq.3",
+          "prompt": "Vì sao `git push --force-with-lease` an toàn hơn `git push --force` khi cần cập nhật lại nhánh đã rebase?",
+          "options": [
+            "Vì `--force-with-lease` tự động chuyển rewrite thành `git revert` trên server",
+            "Vì `--force-with-lease` từ chối ghi đè nếu nhánh trên remote đã có commit mới mà local chưa biết/fetch",
+            "Vì `--force-with-lease` giữ lại toàn bộ commit SHA cũ trong lịch sử `main`",
+            "Vì `--force-with-lease` tự động khôi phục các file chưa commit của đồng đội"
+          ],
+          "correctOption": 1,
+          "answer": "`--force-with-lease` kiểm tra ref remote có khớp với ref bạn kỳ vọng trước khi cho phép ghi đè.",
+          "explanation": "Tuy giảm rủi ro đè nhầm commit của người khác mới push, lệnh này vẫn viết lại lịch sử nên cần phối hợp.",
+          "coreIdeaIds": [
+            "gr.recovery"
+          ]
+        },
+        {
+          "id": "git-recovery.review.mcq.4",
+          "prompt": "Bạn đang chạy `git merge feature` thì gặp 4 file conflict và nhận ra cần quay lại trạng thái sạch trước khi merge để trao đổi thêm. Lệnh nào đúng?",
+          "options": [
+            "`git merge --abort`",
+            "`git revert -m 1 HEAD`",
+            "`git push --force-with-lease`",
+            "`git reflog expire --all`"
+          ],
+          "correctOption": 0,
+          "answer": "`git merge --abort` hủy quá trình merge đang dở và khôi phục về trạng thái trước lúc bắt đầu merge.",
+          "explanation": "Chỉ nên chạy merge khi working tree sạch để tránh mất dữ liệu chưa commit khi abort.",
+          "coreIdeaIds": [
+            "gr.conflict"
+          ]
         }
       ],
       "reviewQuestionRationale": "Câu hỏi tình huống kiểm tra khả năng áp dụng khái niệm, nhận diện ranh giới và giải thích trade-off; đáp án không thay thế đánh giá thực tế.",
@@ -2288,6 +3833,31 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "git reflog\ngit branch rescue-before-reset <sha>\ngit show --stat rescue-before-reset",
           "language": "shell",
           "expectedResult": "Commit cần khôi phục còn reachable qua rescue branch."
+        },
+        {
+          "title": "Khôi phục commit local trước khi thay lịch sử",
+          "explanation": "Sau rebase ở repository lab, một commit biến mất khỏi branch. Tìm object trong reflog, kiểm nội dung, tạo nhánh cứu hộ và tích hợp lại bằng cherry-pick hoặc merge thay vì reset --hard mù.",
+          "language": "shell",
+          "code": "git reflog --date=iso\ngit show <candidate-commit>\ngit branch rescue-before-recovery <candidate-commit>\ngit log --graph --oneline --all\n# Sau khi kiểm dependencies và working tree, chọn cherry-pick hoặc merge vào nhánh đích.",
+          "expectedResult": "Ref rescue giữ commit còn tồn tại để kiểm tra. Nếu object đã bị garbage collect hoặc thay đổi chưa từng được commit/stage, reflog không bảo đảm phục hồi."
+        }
+      ],
+      "practice": [
+        {
+          "id": "git-recovery.demo.practice",
+          "title": "Thực hành: Khôi phục commit ở detached HEAD qua reflog và revert an toàn trên nhánh chung",
+          "instructions": "Trên repo lab local: (1) chuyển sang detached HEAD, tạo một commit mới rồi quay lại `main` để mô phỏng commit bị tách khỏi nhánh; dùng `git reflog` tìm SHA, gắn nhánh `rescue-detached` và kiểm tra `git show`. (2) Trên một nhánh giả lập đã chia sẻ, tạo một commit lỗi (hoặc một merge commit) rồi dùng `git revert` (hoặc `git revert -m 1`) để đảo thay đổi mà không rewrite history, xác nhận bằng `git log --graph --oneline` và kiểm thử lại; không dùng `reset --hard` khi chưa tạo rescue branch.",
+          "sourceIds": [
+            "git.pro.branching-merging",
+            "git.pro.reset-demystified",
+            "git.pro.revision-selection",
+            "git.pro.rewriting-history",
+            "git.reflog.manual",
+            "enrich.git.reset",
+            "enrich.git.reflog",
+            "demo.git.revert",
+            "demo.git.push"
+          ]
         }
       ]
     },
@@ -2301,10 +3871,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "git.pro.rewriting-history",
         "git.reflog.manual",
         "enrich.git.reset",
-        "enrich.git.reflog"
+        "enrich.git.reflog",
+        "demo.git.revert",
+        "demo.git.push"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -2336,10 +3908,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "grh.ignore-secret",
           "title": "Ignore không gỡ dữ liệu đã vào index hoặc lịch sử",
-          "explanation": "`.gitignore` bỏ qua file chưa được track phù hợp với pattern; nó không untrack file đã stage/commit và không xóa blob khỏi lịch sử. Nếu token/password đã được commit, revoke hoặc rotate trước; sau đó mới cân nhắc rewrite history, kiểm tra fork/cache và báo người dùng clone cũ vì commit ID đã thay đổi. Không đưa secret thật vào ví dụ hoặc lệnh output. Xóa secret ở commit mới không xóa blob cũ khỏi lịch sử clone/cache. Thu hồi secret trước, rồi mới cân nhắc rewrite history và phối hợp vì commit graph đổi.",
+          "explanation": "`.gitignore` bỏ qua file chưa được track phù hợp với pattern; nó không untrack file đã stage/commit và không xóa blob khỏi lịch sử. Khi dùng `git rm --cached <file>` để gỡ khỏi index, cần lưu ý việc commit thay đổi này sẽ xóa file đó khỏi working tree của đồng đội khi họ pull. Nếu token/password đã được commit, revoke hoặc rotate trước; sau đó mới cân nhắc rewrite history, kiểm tra fork/cache và báo người dùng clone cũ vì commit ID đã thay đổi. Không đưa secret thật vào ví dụ hoặc lệnh output.",
           "sourceIds": [
             "github.ignoring-files",
-            "github.removing-sensitive-data"
+            "github.removing-sensitive-data",
+            "demo.git.gitignore"
           ],
           "outcomeIds": [
             "git-repository-hygiene.outcome.ignore-secrets"
@@ -2348,9 +3921,10 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "grh.tags",
           "title": "Tag là ref cần phát hành tới remote",
-          "explanation": "Tag tên một commit cụ thể để chỉ điểm release; annotated tag có thể lưu tagger, ngày và message, còn lightweight tag chỉ là ref trỏ tới object. Tạo tag đúng commit, kiểm tra bằng `git show` và push tag tường minh nếu remote cần biết. Tag đã publish cần quản lý sửa/xóa cẩn trọng vì consumer có thể đang dựa vào nó. Release tag có thể được ký; kiểm tra commit/tag object trước khi publish. Consumer có thể đã cache tag, nên di chuyển tag cũ làm hỏng khả năng tái lập và niềm tin.",
+          "explanation": "Tag đặt tên cho một commit cụ thể để chỉ điểm release; annotated tag (`git tag -a`) lưu tagger, ngày và message dưới dạng tag object riêng, còn lightweight tag chỉ là ref trỏ thẳng tới commit. Tạo tag đúng commit, kiểm tra bằng `git show <tag>` và push tag tường minh (`git push origin <tag>`) nếu remote cần biết. Tag đã publish cần giữ bất biến thay vì âm thầm dời sang commit mới vì consumer có thể đã cache.",
           "sourceIds": [
-            "git.project.tagging"
+            "git.project.tagging",
+            "demo.git.tag"
           ],
           "outcomeIds": [
             "git-repository-hygiene.outcome.tags"
@@ -2360,7 +3934,9 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "sourceIds": [
         "github.ignoring-files",
         "github.removing-sensitive-data",
-        "git.project.tagging"
+        "git.project.tagging",
+        "demo.git.gitignore",
+        "demo.git.tag"
       ],
       "learningReferences": [
         {
@@ -2380,6 +3956,20 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "sourceId": "git.project.tagging",
           "supports": "Tag là ref cần phát hành tới remote",
+          "coreIdeaIds": [
+            "grh.tags"
+          ]
+        },
+        {
+          "sourceId": "demo.git.gitignore",
+          "supports": "Quy tắc mẫu ignore và lưu ý .gitignore không tự ngừng theo dõi file đã tracked",
+          "coreIdeaIds": [
+            "grh.ignore-secret"
+          ]
+        },
+        {
+          "sourceId": "demo.git.tag",
+          "supports": "Phân biệt lightweight tag và annotated tag dùng cho mốc phát hành",
           "coreIdeaIds": [
             "grh.tags"
           ]
@@ -2407,8 +3997,8 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "git-repository-hygiene.review.enrichment.3",
           "prompt": "Vì sao annotated tag thường có ích cho release?",
-          "answer": "Nó lưu tagger, ngày, message và có thể được ký để kiểm tra nguồn gốc.",
-          "explanation": "Lightweight tag chỉ là ref; dùng theo chính sách release của dự án.",
+          "answer": "Nó lưu tagger, ngày, message dưới dạng tag object đầy đủ tách biệt với lightweight ref.",
+          "explanation": "Annotated tag giữ ngữ cảnh phát hành rõ ràng theo chính sách release của dự án.",
           "coreIdeaIds": [
             "grh.tags"
           ]
@@ -2430,16 +4020,191 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "grh.ignore-secret"
           ]
+        },
+        {
+          "id": "git-repository-hygiene.demo.review.1",
+          "prompt": "Khi bạn chạy `git rm --cached config.local.json` rồi commit để ngừng theo dõi file đó, điều gì xảy ra trên máy đồng đội khi họ pull commit này?",
+          "answer": "Git sẽ xóa `config.local.json` khỏi working tree của đồng đội nếu họ đang có file đó được track từ trước.",
+          "explanation": "Cần thông báo đồng đội sao lưu trước hoặc dùng template mẫu như `config.example.json` thay cho file local.",
+          "coreIdeaIds": [
+            "grh.ignore-secret"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.demo.review.2",
+          "prompt": "Khi muốn ignore tệp riêng của IDE hoặc hệ điều hành cá nhân (như `.DS_Store`, `.idea/`), vì sao nên đặt vào global ignore hoặc `.git/info/exclude` thay vì nhồi hết vào `.gitignore` của dự án?",
+          "answer": "Để tránh làm phình `.gitignore` chung bằng công cụ cá nhân mà người khác không dùng, trong khi vẫn giữ sạch `git status` trên máy mình.",
+          "explanation": "`.gitignore` của repo nên tập trung vào artifact/env chung của dự án và mọi thành viên.",
+          "coreIdeaIds": [
+            "grh.ignore-secret"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.demo.review.3",
+          "prompt": "Tag local có tự xuất hiện remote khi push branch không?",
+          "answer": "Không mặc định; cần push tag theo chính sách.",
+          "explanation": "Release phải đối chiếu remote tag và commit đích.",
+          "coreIdeaIds": [
+            "grh.tags"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.demo.review.4",
+          "prompt": "Tag lightweight và annotated khác gì?",
+          "answer": "Annotated tag có tag object chứa metadata và message; lightweight là ref trực tiếp.",
+          "explanation": "Signing là khả năng riêng, không tự có trên mọi annotated tag.",
+          "coreIdeaIds": [
+            "grh.tags"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.demo.review.5",
+          "prompt": "Log debug có token nên đưa vào fixture không?",
+          "answer": "Không; redact trước và dùng dữ liệu giả có kiểm soát.",
+          "explanation": "Test fixture cũng được clone, index và chia sẻ.",
+          "coreIdeaIds": [
+            "grh.ignore-secret"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.demo.review.6",
+          "prompt": "Generated output có luôn phải ignore không?",
+          "answer": "Không; theo contract build/release của repo.",
+          "explanation": "Một số corpus sinh là đầu vào portable bắt buộc; đừng áp quy tắc tuyệt đối.",
+          "coreIdeaIds": [
+            "grh.ignore-secret"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.demo.review.7",
+          "prompt": "Bạn viết `build/` rồi thêm `!build/keep.txt` trong `.gitignore` nhưng `build/keep.txt` vẫn bị bỏ qua. Vì sao?",
+          "answer": "Git không đi vào duyệt thư mục cha đã bị ignore (`build/`) nên rule phủ định `!build/keep.txt` bên trong không có hiệu lực.",
+          "explanation": "Muốn ngoại lệ file bên trong, phải ignore `build/*` thay vì `build/` rồi mới dùng `!build/keep.txt`.",
+          "coreIdeaIds": [
+            "grh.ignore-secret"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.demo.review.8",
+          "prompt": "Vì sao nên chạy `git push origin v1.2.0` thay vì dùng tùy tiện `git push --tags` khi phát hành?",
+          "answer": "`--tags` đẩy toàn bộ tag đang có ở local lên remote, dễ làm lộ cả những tag thử nghiệm tạm thời.",
+          "explanation": "Đẩy đích danh tên tag phát hành (hoặc dùng `--follow-tags` cho annotated tag phù hợp) giúp giữ remote sạch sẽ.",
+          "coreIdeaIds": [
+            "grh.tags"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.demo.review.9",
+          "prompt": "File build 200MB có nên commit vì tiện cho một máy không?",
+          "answer": "Kiểm artifact policy và cách phân phối trước; tránh binary không cần thiết.",
+          "explanation": "Chi phí lịch sử tồn tại qua clone; xóa commit mới không làm repo tự nhỏ.",
+          "coreIdeaIds": [
+            "grh.ignore-secret"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.demo.review.10",
+          "prompt": "Sau khi tạo annotated tag `v1.2.0` ở local, cần làm gì để xác nhận tag trỏ đúng commit và đã có mặt trên remote?",
+          "answer": "Chạy `git show v1.2.0` để kiểm tra commit đích và metadata, rồi chạy `git push origin v1.2.0` và đối chiếu lại ref trên remote.",
+          "explanation": "Kiểm tra trước khi push tránh gắn nhầm commit sai hoặc quên đẩy tag lên remote.",
+          "coreIdeaIds": [
+            "grh.tags"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.review.mcq.1",
+          "prompt": "File `.env` đã bị commit từ trước. Bạn thêm `.env` vào `.gitignore` rồi chạy `git rm --cached .env`. Tác động nào xảy ra trên máy của bạn ngay sau lệnh `git rm --cached .env`?",
+          "options": [
+            "File `.env` bị xóa khỏi ổ đĩa local và mất vĩnh viễn",
+            "File `.env` được giữ lại trong working tree của bạn nhưng bị gỡ khỏi staging index (sẽ biến mất trên máy đồng đội khi họ pull commit xóa đó)",
+            "Toàn bộ giá trị `.env` tự động bị xóa khỏi mọi commit cũ trong lịch sử Git",
+            "`.env` tự động được rotate mật khẩu trên dịch vụ cloud"
+          ],
+          "correctOption": 1,
+          "answer": "`git rm --cached` chỉ gỡ file khỏi index ở máy bạn, nhưng commit đó sẽ xóa file tracked khỏi working tree đồng đội khi pull.",
+          "explanation": "Lịch sử cũ vẫn còn blob `.env`, vì vậy vẫn phải revoke/rotate secret và báo đồng đội sao lưu `.env` local.",
+          "coreIdeaIds": [
+            "grh.ignore-secret"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.review.mcq.2",
+          "prompt": "Phát hiện một API key thật vừa bị push lên repository Git. Bước ưu tiên hàng đầu cần làm ngay là gì?",
+          "options": [
+            "Thêm tên file vào `.gitignore` và đẩy thêm một commit mới",
+            "Thu hồi (revoke) và xoay vòng (rotate) API key đó ở hệ thống cấp phát",
+            "Chạy `git tag -d` trên máy cá nhân",
+            "Chỉ xóa dòng chứa key ở commit tiếp theo rồi đóng ticket"
+          ],
+          "correctOption": 1,
+          "answer": "Phải thu hồi/xoay vòng ngay credential bị lộ trước khi làm sạch repo.",
+          "explanation": "Lịch sử cũ, fork, mirror và CI cache có thể vẫn giữ nguyên blob chứa key cũ.",
+          "coreIdeaIds": [
+            "grh.ignore-secret"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.review.mcq.3",
+          "prompt": "So sánh annotated tag (`git tag -a v1.0.0 -m \"...\"`) với lightweight tag (`git tag v1.0.0`), phát biểu nào đúng?",
+          "options": [
+            "Lightweight tag lưu đầy đủ thông tin người tạo (tagger), ngày giờ và message giải thích",
+            "Annotated tag tạo một tag object riêng lưu tagger, thời điểm và release note, phù hợp đánh dấu mốc phát hành",
+            "Cả hai loại tag đều tự động được đẩy lên remote mỗi khi chạy `git push origin main`",
+            "Annotated tag tự động cập nhật sang commit mới mỗi khi nhánh `main` có commit mới"
+          ],
+          "correctOption": 1,
+          "answer": "Annotated tag lưu metadata (tagger, date, message) trong object riêng; tag không tự push theo branch mặc định.",
+          "explanation": "Cần push tag tường minh bằng `git push origin <tag>` sau khi kiểm tra commit đích.",
+          "coreIdeaIds": [
+            "grh.tags"
+          ]
+        },
+        {
+          "id": "git-repository-hygiene.review.mcq.4",
+          "prompt": "Tag `v2.0.0` đã được phát hành công khai cho người dùng nhưng phát hiện một lỗi nhỏ trong commit đó. Cách xử lý đúng là gì?",
+          "options": [
+            "Xóa `v2.0.0` trên remote và trỏ lại `v2.0.0` sang commit sửa lỗi mới",
+            "Sửa lỗi ở commit mới và phát hành tag phiên bản mới như `v2.0.1`",
+            "Đưa `v2.0.0` vào `.gitignore` để Git tự cập nhật bản mới",
+            "Chuyển `v2.0.0` thành lightweight tag"
+          ],
+          "correctOption": 1,
+          "answer": "Giữ nguyên tag `v2.0.0` đã phát hành và tạo tag phiên bản vá lỗi mới (`v2.0.1`).",
+          "explanation": "Di chuyển tag đã publish phá vỡ khả năng tái lập và khiến máy/cache đã kéo tag cũ giữ sai nội dung.",
+          "coreIdeaIds": [
+            "grh.tags"
+          ]
         }
       ],
       "reviewQuestionRationale": "Câu hỏi tình huống kiểm tra khả năng áp dụng khái niệm, nhận diện ranh giới và giải thích trade-off; đáp án không thay thế đánh giá thực tế.",
       "examples": [
         {
           "title": "Bỏ track file local và rotate secret",
-          "explanation": "Untrack file nhưng giữ bản local; secret đã commit phải thu hồi riêng.",
-          "code": "git rm --cached .env\necho .env >> .gitignore\ngit status --short",
+          "explanation": "Untrack file khỏi index bằng `git rm --cached` và thêm vào `.gitignore` (đảm bảo `.gitignore` có ký tự xuống dòng ở cuối trước khi nối `>>` để không dính vào dòng trước); đồng đội cần giữ bản sao `.env` local khi pull commit xóa này, và secret đã commit vẫn phải thu hồi riêng.",
+          "code": "git rm --cached .env\nprintf '\\n.env\\n' >> .gitignore\ngit status --short",
           "language": "shell",
-          "expectedResult": "File không còn ở index; credential cũ vẫn cần rotate."
+          "expectedResult": "`.env` không còn ở index nhưng vẫn còn ở working tree local; đồng đội cần lưu ý khi pull vì file bị untrack sẽ bị xóa khỏi working tree của họ, và credential cũ vẫn phải revoke/rotate."
+        },
+        {
+          "title": "Credential lỡ vào lịch sử",
+          "explanation": "Một token giả trong lab được phát hiện trong commit cũ. Yêu cầu: viết runbook cho secret thật mà không đưa giá trị vào ticket; phân biệt containment, lịch sử Git và copies ở CI/registry.",
+          "language": "text",
+          "code": "1. Thông báo owner qua kênh kiểm soát, giữ correlation ID; không chép token.\n2. Owner revoke/rotate credential thật, kiểm phạm vi sử dụng bị ảnh hưởng.\n3. Bỏ secret khỏi source hiện tại và thêm phòng ngừa/ignore thích hợp.\n4. Owner phối hợp rewrite history nếu cần; rà cache/artifacts/forks theo policy.\n5. Xác minh credential cũ vô hiệu, không chỉ kiểm git status.",
+          "expectedResult": "Runbook xử lý credential trước việc làm sạch lịch sử. Đây là bài phân tích; không thực hiện rotation hoặc rewrite repository đang sử dụng."
+        }
+      ],
+      "practice": [
+        {
+          "id": "git-repository-hygiene.demo.practice",
+          "title": "Thực hành: Làm sạch index với .gitignore, git rm --cached và gắn annotated tag",
+          "instructions": "Trên repo lab local: (1) Tạo một file cấu hình mẫu giả `.env.local` lỡ bị `git add` và commit; viết `.gitignore` (kiểm tra newline cuối file), chạy `git rm --cached .env.local`, quan sát `git status`, và ghi chú cách báo đồng đội giữ lại bản local khi pull (cùng runbook revoke/rotate nếu đó là secret thật). (2) Tạo một commit sạch tiếp theo và gắn annotated tag `v0.1.0` bằng `git tag -a`, kiểm tra metadata bằng `git show v0.1.0` rồi mô tả lệnh push tag tường minh thay vì `--tags`.",
+          "sourceIds": [
+            "github.ignoring-files",
+            "github.removing-sensitive-data",
+            "git.project.tagging",
+            "demo.git.gitignore",
+            "demo.git.tag"
+          ]
         }
       ]
     },
@@ -2449,10 +4214,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "sourceIds": [
         "github.ignoring-files",
         "github.removing-sensitive-data",
-        "git.project.tagging"
+        "git.project.tagging",
+        "demo.git.gitignore",
+        "demo.git.tag"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -3031,9 +4798,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "html.semantics",
           "title": "Thẻ ngữ nghĩa truyền tải ý nghĩa tài liệu, không dùng chỉ để hiển thị",
-          "explanation": "Dùng `<main>`, `<nav>`, `<article>` thay cho thẻ `<div>` vô nghĩa giúp cây trợ năng (Accessibility Tree) của trình duyệt hiểu được vai trò của từng vùng nội dung trên màn hình. Semantic element tạo landmark và cấu trúc, nhưng heading và nesting vẫn cần hợp lý. `div` phù hợp khi chỉ cần nhóm trung tính, không có semantic đúng hơn.",
+          "explanation": "Dùng `<main>`, `<nav>`, `<article>` thay cho thẻ `<div>` vô nghĩa giúp cây trợ năng (Accessibility Tree) của trình duyệt hiểu được vai trò của từng vùng nội dung trên màn hình. Semantic element tạo landmark và cấu trúc, nhưng heading và nesting vẫn cần hợp lý (chỉ dùng một `<main>` chính và đặt `aria-label`/`aria-labelledby` nếu có nhiều `<nav>`). Với ảnh chỉ mang tính trang trí, dùng thuộc tính `alt=\"\"` rỗng để trình đọc màn hình bỏ qua, còn ảnh truyền đạt nội dung cần `alt` ngắn gọn đúng ngữ cảnh. `div` phù hợp khi chỉ cần nhóm trung tính, không có semantic đúng hơn.",
           "sourceIds": [
-            "src.official.html"
+            "src.official.html",
+            "demo.html.elements",
+            "src.wcag"
           ],
           "outcomeIds": [
             "html5.outcome.semantics"
@@ -3054,12 +4823,14 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "html5-semantic-structure.idea.validation-aria",
           "title": "Form validation và ARIA bổ sung đúng phần ngữ nghĩa thiếu",
-          "explanation": "Dùng heading theo cấu trúc tài liệu, main/nav/section/article theo ý nghĩa; không dùng h3 chỉ để chữ nhỏ. label for nối input id; required/type/min/max/pattern hỗ trợ constraint validation của browser nhưng server vẫn validate. Khi lỗi, đặt text cụ thể cạnh field, liên kết aria-describedby và aria-invalid khi sai, có summary/focus hợp lý để người dùng sửa. Ưu tiên button/input native, vì ARIA role không tạo keyboard behavior. aria-label dùng khi không có nhãn nhìn thấy phù hợp; không lạm dụng live region gây đọc lặp.",
+          "explanation": "Dùng heading theo cấu trúc tài liệu, main/nav/section/article theo ý nghĩa; không dùng h3 chỉ để chữ nhỏ. label for nối input id; required/type/min/max/pattern hỗ trợ constraint validation của browser nhưng server vẫn validate. Khi lỗi, đặt text cụ thể cạnh field, liên kết aria-describedby và đặt `aria-invalid=\"true\"` khi sai, có summary/focus hợp lý để người dùng sửa. Ưu tiên button/input native, vì ARIA role không tạo keyboard behavior. aria-label dùng khi không có nhãn nhìn thấy phù hợp; không lạm dụng live region gây đọc lặp.",
           "sourceIds": [
             "enrich.more.html.validation",
-            "enrich.more.html.aria"
+            "enrich.more.html.aria",
+            "src.wcag"
           ],
           "outcomeIds": [
+            "html5.outcome.semantics",
             "html5.outcome.forms"
           ]
         }
@@ -3068,7 +4839,9 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "src.official.html",
         "enrich.html.forms",
         "enrich.more.html.validation",
-        "enrich.more.html.aria"
+        "enrich.more.html.aria",
+        "demo.html.elements",
+        "src.wcag"
       ],
       "learningReferences": [
         {
@@ -3097,6 +4870,21 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "sourceId": "enrich.more.html.aria",
           "supports": "Form validation và ARIA bổ sung đúng phần ngữ nghĩa thiếu",
           "coreIdeaIds": [
+            "html5-semantic-structure.idea.validation-aria"
+          ]
+        },
+        {
+          "sourceId": "demo.html.elements",
+          "supports": "Tra cứu ngữ nghĩa các thẻ landmark như main, nav, header, footer, article, section",
+          "coreIdeaIds": [
+            "html.semantics"
+          ]
+        },
+        {
+          "sourceId": "src.wcag",
+          "supports": "Tiêu chí khả năng tiếp cận cho cấu trúc ngữ nghĩa, nhãn control, alt text và thông báo lỗi form",
+          "coreIdeaIds": [
+            "html.semantics",
             "html5-semantic-structure.idea.validation-aria"
           ]
         }
@@ -3146,6 +4934,162 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "html.semantics"
           ]
+        },
+        {
+          "id": "html5-semantic-structure.demo.review.1",
+          "prompt": "Nút submit dùng div onclick gây thiếu gì?",
+          "answer": "Keyboard activation và semantics nút mặc định.",
+          "explanation": "Dùng button trước khi tự tái tạo hành vi bằng ARIA.",
+          "coreIdeaIds": [
+            "html.semantics"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.demo.review.2",
+          "prompt": "Trang có cả thanh điều hướng chính trên header và điều hướng phân trang ở cuối danh sách cùng dùng thẻ `<nav>`. Làm sao trình đọc màn hình phân biệt được chúng?",
+          "answer": "Gắn `aria-label` (hoặc `aria-labelledby`) riêng cho từng `<nav>`, ví dụ `<nav aria-label=\"Điều hướng chính\">` và `<nav aria-label=\"Phân trang\">`.",
+          "explanation": "Đặt tên phân biệt giúp người dùng assistive technology nhảy thẳng tới đúng landmark mong muốn.",
+          "coreIdeaIds": [
+            "html.semantics"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.demo.review.3",
+          "prompt": "required phía browser có thay validation server không?",
+          "answer": "Không; request có thể bỏ qua browser.",
+          "explanation": "Native validation hỗ trợ UX, server vẫn kiểm input và quyền.",
+          "coreIdeaIds": [
+            "html5-semantic-structure.idea.validation-aria"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.demo.review.4",
+          "prompt": "Heading chọn vì cỡ chữ thay vì cấu trúc gây gì?",
+          "answer": "Làm outline tài liệu sai và khó điều hướng bằng công nghệ hỗ trợ.",
+          "explanation": "CSS quyết định hình thức, heading level phản ánh quan hệ nội dung.",
+          "coreIdeaIds": [
+            "html.semantics"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.demo.review.5",
+          "prompt": "Hai input trùng id làm label for hoạt động ra sao?",
+          "answer": "Có thể liên kết sai control; IDs cần duy nhất trong document.",
+          "explanation": "Kiểm click label và accessible name trên form lặp.",
+          "coreIdeaIds": [
+            "html.form-labels"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.demo.review.6",
+          "prompt": "Link và button khác nhau khi nào?",
+          "answer": "Link điều hướng tới tài nguyên; button thực hiện hành động.",
+          "explanation": "Ngữ nghĩa đúng giữ mở tab, keyboard và nhận biết mục đích.",
+          "coreIdeaIds": [
+            "html.semantics"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.demo.review.7",
+          "prompt": "aria-hidden=true có làm phần tử con không thể focus không?",
+          "answer": "Không tự động.",
+          "explanation": "Tránh control focusable bị ẩn khỏi accessibility tree; dùng giải pháp quản lý visibility/focus phù hợp.",
+          "coreIdeaIds": [
+            "html5-semantic-structure.idea.validation-aria"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.demo.review.8",
+          "prompt": "Thông báo lỗi input nên gắn thế nào?",
+          "answer": "Mô tả lỗi rõ, liên kết bằng aria-describedby khi cần và trạng thái invalid đúng.",
+          "explanation": "Người dùng cần biết trường nào sai và cách sửa, không chỉ viền đỏ.",
+          "coreIdeaIds": [
+            "html.form-labels",
+            "html5-semantic-structure.idea.validation-aria"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.demo.review.9",
+          "prompt": "Alt ảnh trang trí nên ghi mô tả dài không?",
+          "answer": "Không; thường alt rỗng khi thực sự trang trí.",
+          "explanation": "Ảnh truyền thông tin cần alt theo mục đích trong ngữ cảnh.",
+          "coreIdeaIds": [
+            "html.semantics"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.demo.review.10",
+          "prompt": "Thêm role=button vào div có đủ tương đương button không?",
+          "answer": "Không; còn keyboard, focus và trạng thái disabled.",
+          "explanation": "HTML native giảm các hành vi phải tự viết và kiểm.",
+          "coreIdeaIds": [
+            "html5-semantic-structure.idea.validation-aria"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.review.mcq.1",
+          "prompt": "Thẻ nào phù hợp nhất để bao bọc phần nội dung trọng tâm duy nhất của một trang web giúp người dùng screen reader nhảy tới nhanh qua landmark?",
+          "options": [
+            "`<div class=\"content\">`",
+            "`<main>`",
+            "`<section>` không có heading",
+            "`<aside>`"
+          ],
+          "correctOption": 1,
+          "answer": "`<main>` đánh dấu landmark nội dung chính của trang trong Accessibility Tree.",
+          "explanation": "`<div>` không tạo landmark, còn `<aside>` dành cho nội dung bổ trợ liên quan gián tiếp.",
+          "coreIdeaIds": [
+            "html.semantics"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.review.mcq.2",
+          "prompt": "Khi một ô nhập email bị nhập sai định dạng, cách đánh dấu HTML/ARIA nào truyền đạt đầy đủ thông tin lỗi cho công nghệ trợ năng?",
+          "options": [
+            "Chỉ đổi màu viền ô nhập sang đỏ bằng CSS",
+            "Đặt `aria-invalid=\"true\"` trên `<input>`, trỏ `aria-describedby` tới phần tử chứa nội dung lỗi cụ thể bên cạnh field và giữ `<label>` liên kết qua `for`/`id`",
+            "Xóa `<label>` và đưa câu thông báo lỗi vào `placeholder`",
+            "Gắn `aria-hidden=\"true\"` lên toàn bộ `<form>`"
+          ],
+          "correctOption": 1,
+          "answer": "Kết hợp `aria-invalid=\"true\"` với `aria-describedby` trỏ tới thông báo lỗi rõ ràng và `<label>` hợp lệ.",
+          "explanation": "Không chỉ báo lỗi bằng màu sắc vì người dùng khiếm thị hoặc mù màu không nhận biết được.",
+          "coreIdeaIds": [
+            "html.form-labels",
+            "html5-semantic-structure.idea.validation-aria"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.review.mcq.3",
+          "prompt": "Với một hình ảnh đường viền trang trí thuần túy không mang thông tin nghiệp vụ, nên viết thuộc tính `alt` thế nào?",
+          "options": [
+            "Bỏ hoàn toàn thuộc tính `alt` khỏi thẻ `<img>`",
+            "Đặt `alt=\"\"` (chuỗi rỗng) để công nghệ trợ năng bỏ qua ảnh trang trí",
+            "Viết mô tả dài như `alt=\"hình ảnh trang trí đẹp màu xanh\"`",
+            "Dùng `title=\"decorative\"` thay cho `alt`"
+          ],
+          "correctOption": 1,
+          "answer": "Dùng `alt=\"\"` cho ảnh thuần trang trí; nếu bỏ luôn thuộc tính `alt`, trình đọc màn hình có thể đọc tên file URL.",
+          "explanation": "Cần phân biệt ảnh trang trí (`alt=\"\"`) với ảnh chứa nội dung cần mô tả đúng ngữ cảnh.",
+          "coreIdeaIds": [
+            "html.semantics"
+          ]
+        },
+        {
+          "id": "html5-semantic-structure.review.mcq.4",
+          "prompt": "Vì sao vẫn bắt buộc validate dữ liệu ở phía server dù thẻ `<input>` đã có `required`, `type=\"email\"` và `pattern`?",
+          "options": [
+            "Vì trình duyệt luôn bỏ qua `required` khi dùng HTTPS",
+            "Vì người gọi có thể gửi request trực tiếp qua curl/API hoặc tắt constraint validation phía client",
+            "Vì `required` chỉ hoạt động với thẻ `<div>`",
+            "Vì `pattern` tự động mã hóa dữ liệu trong database"
+          ],
+          "correctOption": 1,
+          "answer": "Validation phía browser chỉ hỗ trợ UX; mọi request tới server vẫn phải được kiểm tra lại đầu vào và quyền.",
+          "explanation": "Client-side constraint validation không phải ranh giới bảo mật.",
+          "coreIdeaIds": [
+            "html5-semantic-structure.idea.validation-aria"
+          ]
         }
       ],
       "reviewQuestionRationale": "Câu hỏi tình huống kiểm tra khả năng áp dụng khái niệm, nhận diện ranh giới và giải thích trade-off; đáp án không thay thế đánh giá thực tế.",
@@ -3156,6 +5100,28 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "<label for=\"email\">Email</label>\n<input id=\"email\" name=\"email\" type=\"email\" autocomplete=\"email\">",
           "language": "html",
           "expectedResult": "Nhấn nhãn focus input và trình đọc màn hình nhận tên phù hợp."
+        },
+        {
+          "title": "Form đăng ký có tên truy cập và lỗi rõ",
+          "explanation": "Dùng form native, label liên kết đúng control, gợi ý (`email-hint`) và trạng thái lỗi (`aria-invalid=\"true\"` + `aria-describedby`) khi dữ liệu không hợp lệ. Server vẫn phải kiểm email/quyền.",
+          "language": "html",
+          "code": "<form>\n  <label for=\"signup-email\">Email</label>\n  <input\n    id=\"signup-email\"\n    name=\"email\"\n    type=\"email\"\n    required\n    aria-invalid=\"true\"\n    aria-describedby=\"email-hint email-error\"\n  >\n  <p id=\"email-hint\">Dùng địa chỉ bạn có thể nhận thư.</p>\n  <p id=\"email-error\" role=\"status\">Vui lòng nhập địa chỉ email hợp lệ.</p>\n  <button type=\"submit\">Đăng ký</button>\n</form>",
+          "expectedResult": "Click label focus đúng input; bàn phím Tab tới input và button; trạng thái lỗi công bố cả `aria-invalid=\"true\"` lẫn text lỗi qua `aria-describedby` chứ không chỉ đổi màu viền."
+        }
+      ],
+      "practice": [
+        {
+          "id": "html5-semantic-structure.demo.practice",
+          "title": "Thực hành: Xây dựng trang có landmark ngữ nghĩa và form validation trợ năng",
+          "instructions": "Tạo một trang HTML nhỏ gồm `<header>`, `<nav aria-label=\"Điều hướng chính\">`, `<main>` (có `<h1>` và `<section>` với heading `<h2>`), `<aside>` hoặc `<footer>`, cùng ít nhất một ảnh nội dung có `alt` mô tả và một icon trang trí dùng `alt=\"\"`. Bên trong `<main>`, xây dựng một form đăng ký có `<label for>` liên kết khớp `id`, một nhóm radio dùng `<fieldset>`/`<legend>`, kiểm tra hợp lệ bằng constraint validation và cập nhật `aria-invalid=\"true\"` cùng thông báo lỗi qua `aria-describedby` khi sai. Kiểm tra bằng bàn phím (Tab/Shift+Tab/Enter) và inspect Accessibility Tree trong DevTools.",
+          "sourceIds": [
+            "src.official.html",
+            "enrich.html.forms",
+            "enrich.more.html.validation",
+            "enrich.more.html.aria",
+            "demo.html.elements",
+            "src.wcag"
+          ]
         }
       ]
     },
@@ -3166,10 +5132,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "src.official.html",
         "enrich.html.forms",
         "enrich.more.html.validation",
-        "enrich.more.html.aria"
+        "enrich.more.html.aria",
+        "demo.html.elements",
+        "src.wcag"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -3180,13 +5148,10 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
     "content": {
       "scope": "Nền tảng giao thức và hợp đồng cho API ứng dụng theo ngữ nghĩa HTTP và thiết kế hướng tài nguyên. Phạm vi không gắn với framework hay tiêu chuẩn quản trị API hoàn chỉnh.",
       "inScope": [
-        "Method, status code, header, representation và content negotiation cơ bản",
-        "Safety, idempotency và retry",
-        "Validation, lỗi, ranh giới authentication và tương thích",
-        "Kiểm tra cấu trúc đầu vào riêng với quyền sở hữu tài nguyên; xác thực thành công không cấp quyền truy cập đối tượng.",
-        "Đặt giới hạn kích thước trang, thứ tự ổn định và quy tắc tiếp tục để người gọi biết dữ liệu nào có thể thay đổi giữa các trang.",
-        "Giới hạn thời gian chờ và chỉ retry thao tác có ngữ nghĩa an toàn hoặc khóa idempotency phù hợp.",
-        "Phân biệt semantics HTTP dùng chung với cách truyền thông điệp của HTTP/1.1, HTTP/2 và HTTP/3 trên các transport khác nhau."
+        "Method, status code, header, representation, content negotiation và ranh giới CORS trên trình duyệt",
+        "Input validation tách biệt với kiểm tra quyền sở hữu tài nguyên (IDOR) và thông báo lỗi an toàn",
+        "Phân trang có giới hạn kích thước trang, thứ tự xác định và cursor/keyset pagination",
+        "Timeout budget, safety/idempotency, retry có kiểm soát và phân biệt semantics HTTP với transport (HTTP/1.1, HTTP/2, HTTP/3)"
       ],
       "outOfScope": [
         "Cài đặt đầy đủ OAuth/OIDC",
@@ -3226,9 +5191,10 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "http.pagination",
           "title": "Phân trang phải có giới hạn và thứ tự xác định",
-          "explanation": "Giới hạn page size để tránh một truy vấn duy nhất tiêu thụ bộ nhớ và thời gian không giới hạn. Sắp xếp bằng khóa ổn định có tie-breaker; OFFSET có thể bỏ qua nhiều hàng khi trang sâu và các hàng có thể dịch chuyển giữa hai request. Cursor cần mang vị trí theo thứ tự đã chọn, không phải quyền truy cập. Keyset pagination tránh offset sâu nếu sort key ổn định và có index; cursor cần opaque hoặc được validate, không phải quyền truy cập. Quy định hành vi khi dữ liệu đổi giữa các trang.",
+          "explanation": "Giới hạn page size để tránh một truy vấn duy nhất tiêu thụ bộ nhớ và thời gian không giới hạn. Sắp xếp bằng khóa ổn định có tie-breaker; OFFSET có thể bỏ qua nhiều hàng khi trang sâu và các hàng có thể dịch chuyển giữa hai request. Cursor (`page_token`) cần mang vị trí theo thứ tự đã chọn dưới dạng opaque token được validate, không phải quyền truy cập. Keyset pagination tránh offset sâu nếu sort key ổn định và có index; quy định rõ hành vi khi dữ liệu đổi giữa các trang.",
           "sourceIds": [
-            "sql.postgresql18.limit-offset"
+            "sql.postgresql18.limit-offset",
+            "demo.api.pagination"
           ],
           "outcomeIds": [
             "http-api-fundamentals.outcome.pagination"
@@ -3266,12 +5232,13 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "http.methods-status-headers-cors",
           "title": "HTTP method, status và header mang semantics qua nhiều protocol version",
-          "explanation": "GET có semantics truy xuất an toàn; PUT idempotent; POST thường tạo hoặc kích hoạt xử lý. Status như 201, 204, 400, 401, 403, 404 và 409 giúp client quyết định kết quả/phục hồi; headers như Content-Type, Accept, Cache-Control và ETag mô tả representation hoặc metadata. CORS là policy browser cho request cross-origin, không phải authentication/authorization phía server; preflight hỏi browser policy cho method/header dự kiến.",
+          "explanation": "GET có semantics truy xuất an toàn; PUT idempotent; POST thường tạo hoặc kích hoạt xử lý. Status như 201, 204, 400, 401, 403, 404 và 409 giúp client quyết định kết quả/phục hồi; headers như Content-Type, Accept, Cache-Control và ETag mô tả representation hoặc metadata. CORS là policy browser cho request cross-origin, không phải authentication/authorization phía server; preflight `OPTIONS` hỏi server có cho phép method/header dự kiến từ origin đó trước khi browser gửi request chính.",
           "sourceIds": [
             "network.rfc9110",
             "network.rfc9112",
             "network.rfc9113",
-            "network.rfc9114"
+            "network.rfc9114",
+            "demo.http.cors"
           ],
           "outcomeIds": [
             "http-api-fundamentals.outcome.protocol-versions"
@@ -3289,7 +5256,9 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "network.rfc9112",
         "network.rfc9113",
         "network.rfc9114",
-        "enrich.http.semantics"
+        "enrich.http.semantics",
+        "demo.http.cors",
+        "demo.api.pagination"
       ],
       "granularityRationale": "Ngữ nghĩa HTTP và quyết định hợp đồng API cần thiết cho cả bên cung cấp lẫn sử dụng. Thiết kế endpoint cụ thể và annotation framework là nội dung ứng dụng, không phải gói tri thức riêng.",
       "reviewQuestionRationale": "Câu hỏi đánh giá cách áp dụng ngữ nghĩa và suy luận phục hồi, nhất là hành vi retry cùng hợp đồng status/lỗi.",
@@ -3338,44 +5307,24 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         },
         {
           "sourceId": "network.rfc9110",
-          "supports": "Giữ nguyên semantics khi cách truyền thay đổi",
+          "supports": "Giữ nguyên semantics khi cách truyền thay đổi; Ngữ nghĩa method, status, representation và header của HTTP",
           "coreIdeaIds": [
-            "http.protocol-semantics-and-versions"
+            "http.protocol-semantics-and-versions",
+            "http.methods-status-headers-cors"
           ]
         },
         {
-          "sourceId": "network.rfc9112",
-          "supports": "Giữ nguyên semantics khi cách truyền thay đổi",
-          "coreIdeaIds": [
-            "http.protocol-semantics-and-versions"
-          ]
-        },
-        {
-          "sourceId": "network.rfc9113",
-          "supports": "Giữ nguyên semantics khi cách truyền thay đổi",
-          "coreIdeaIds": [
-            "http.protocol-semantics-and-versions"
-          ]
-        },
-        {
-          "sourceId": "network.rfc9114",
-          "supports": "Giữ nguyên semantics khi cách truyền thay đổi",
-          "coreIdeaIds": [
-            "http.protocol-semantics-and-versions"
-          ]
-        },
-        {
-          "sourceId": "enrich.http.semantics",
-          "supports": "Giữ nguyên semantics khi cách truyền thay đổi",
-          "coreIdeaIds": [
-            "http.protocol-semantics-and-versions"
-          ]
-        },
-        {
-          "sourceId": "network.rfc9110",
-          "supports": "Ngữ nghĩa method, status, representation và header của HTTP",
+          "sourceId": "demo.http.cors",
+          "supports": "Cơ chế Same-Origin Policy, CORS headers và preflight OPTIONS ở trình duyệt",
           "coreIdeaIds": [
             "http.methods-status-headers-cors"
+          ]
+        },
+        {
+          "sourceId": "demo.api.pagination",
+          "supports": "Chuẩn thiết kế phân trang bằng page_token/cursor cho HTTP API",
+          "coreIdeaIds": [
+            "http.pagination"
           ]
         }
       ],
@@ -3433,6 +5382,161 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "http.methods-status-headers-cors"
           ]
+        },
+        {
+          "id": "http-api-fundamentals.demo.review.1",
+          "prompt": "Khi người dùng không có quyền truy cập một bản ghi `/invoices/902` có thể tồn tại của người khác, vì sao nhiều API chọn trả về `404 Not Found` (hoặc phản hồi đồng nhất) thay vì phân biệt chi tiết sự tồn tại?",
+          "answer": "Để tránh làm lộ thông tin (enumeration) xác nhận tài nguyên riêng tư của người khác có tồn tại hay không.",
+          "explanation": "Thông báo lỗi cần rõ ràng trong phạm vi quyền hợp lệ mà không rò rỉ dữ liệu ngoài quyền sở hữu.",
+          "coreIdeaIds": [
+            "http.validation-ownership"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.demo.review.2",
+          "prompt": "Offset pagination không ORDER BY có rủi ro gì?",
+          "answer": "Trang có thể lặp hoặc bỏ hàng vì thứ tự không được bảo đảm.",
+          "explanation": "Dùng thứ tự xác định và hiểu dữ liệu có thể đổi giữa requests.",
+          "coreIdeaIds": [
+            "http.pagination"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.demo.review.3",
+          "prompt": "Client gửi lại cùng `Idempotency-Key` như lần trước nhưng lại đổi trường `amount` trong body JSON. Server nên xử lý thế nào?",
+          "answer": "Từ chối request (ví dụ HTTP 409 Conflict hoặc 422) thay vì trả về kết quả cũ hoặc tạo giao dịch mới.",
+          "explanation": "Server cần gắn `Idempotency-Key` với fingerprint/hash của payload gốc để phát hiện việc tái sử dụng khóa sai ngữ cảnh.",
+          "coreIdeaIds": [
+            "http.timeout-retry-budget"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.demo.review.4",
+          "prompt": "401 khác 403 thế nào?",
+          "answer": "401 liên quan xác thực chưa hợp lệ; 403 là request bị từ chối quyền.",
+          "explanation": "Thông báo vẫn phải tránh lộ dữ liệu tài nguyên ngoài quyền.",
+          "coreIdeaIds": [
+            "http.methods-status-headers-cors"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.demo.review.5",
+          "prompt": "Khi trình duyệt gửi cross-origin `POST` kèm header `Authorization` và `Content-Type: application/json`, vì sao có request `OPTIONS` đi trước và điều gì xảy ra nếu server thiếu `Access-Control-Allow-Headers`?",
+          "answer": "Trình duyệt tự gửi CORS preflight `OPTIONS` để hỏi chính sách cho method/header; nếu server không cho phép `Authorization` và `Content-Type` trong `Access-Control-Allow-Headers`, trình duyệt chặn request chính.",
+          "explanation": "Preflight là cơ chế bảo vệ của trình duyệt trước các request cross-origin không đơn giản (non-simple requests).",
+          "coreIdeaIds": [
+            "http.methods-status-headers-cors"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.demo.review.6",
+          "prompt": "HTTP/2 có tự đổi GET thành mutation không?",
+          "answer": "Không; semantics method độc lập với phiên bản transport.",
+          "explanation": "Multiplexing không thay nghĩa tài nguyên hay quyền.",
+          "coreIdeaIds": [
+            "http.protocol-semantics-and-versions"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.demo.review.7",
+          "prompt": "Vì sao cursor/keyset pagination (`page_token` theo khóa ổn định có index) thường hiệu quả hơn `OFFSET` khi người dùng đi tới các trang rất sâu?",
+          "answer": "Vì database nhảy thẳng tới vị trí sau khóa cursor nhờ index thay vì phải đọc rồi bỏ qua hàng trăm nghìn dòng đầu như `OFFSET`.",
+          "explanation": "Ngoài chi phí truy vấn ổn định hơn, keyset pagination còn giảm tình trạng lệch trang khi có dòng mới chèn phía trước.",
+          "coreIdeaIds": [
+            "http.pagination"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.demo.review.8",
+          "prompt": "Nếu chuỗi gọi có 3 tầng, mỗi tầng tối đa 3 lần thử (1 lần đầu + 2 retry), tổng số attempts tối đa tới tầng 3 là bao nhiêu?",
+          "answer": "Có thể lên tới 27 attempts (3 × 3 × 3) cho một yêu cầu ban đầu nếu không có retry budget dùng chung.",
+          "explanation": "Retry nhân theo cấp số nhân giữa các tầng dễ gây khuếch đại tải khi downstream lỗi; cần deadline tổng, backoff/jitter và giới hạn retry.",
+          "coreIdeaIds": [
+            "http.timeout-retry-budget"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.demo.review.9",
+          "prompt": "GET có nên làm thay đổi số dư không?",
+          "answer": "Không; GET có semantics safe, clients/caches có thể tự lặp.",
+          "explanation": "Hành vi nghiệp vụ phải phù hợp method, không dựa vào UI chỉ bấm một lần.",
+          "coreIdeaIds": [
+            "http.methods-status-headers-cors"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.demo.review.10",
+          "prompt": "API trả raw SQL error tiện debug có vấn đề gì?",
+          "answer": "Có thể lộ schema hoặc dữ liệu nhạy cảm.",
+          "explanation": "Trả mã và thông báo an toàn; diagnostics được redact trong kênh kiểm soát.",
+          "coreIdeaIds": [
+            "http.validation-ownership"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.review.mcq.1",
+          "prompt": "Theo ngữ nghĩa chuẩn HTTP (RFC 9110), cặp phân loại nào đúng về tính `safe` và `idempotent`?",
+          "options": [
+            "`POST` vừa `safe` vừa `idempotent` theo mặc định",
+            "`GET` vừa `safe` vừa `idempotent`; `PUT` và `DELETE` là `idempotent` nhưng không `safe`",
+            "`PUT` luôn `safe` vì chỉ cập nhật một bản ghi",
+            "`DELETE` không `idempotent` vì lần thứ hai trả về 404"
+          ],
+          "correctOption": 1,
+          "answer": "`GET` là safe và idempotent; `PUT`/`DELETE` thay đổi trạng thái (không safe) nhưng hiệu ứng lặp lại vẫn giữ idempotency.",
+          "explanation": "Khác với `PUT`/`DELETE`, một `POST` không kèm idempotency key có thể tạo tài nguyên mới ở mỗi lần gửi lại.",
+          "coreIdeaIds": [
+            "http.methods-status-headers-cors"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.review.mcq.2",
+          "prompt": "Một hệ thống gồm Gateway -> OrderService -> PaymentService. Nếu mỗi tầng cấu hình tối đa 3 lần thử (1 lần đầu + 2 retry) mà không chia sẻ deadline/budget, tối đa bao nhiêu request có thể đổ vào PaymentService cho 1 request từ client?",
+          "options": [
+            "3 lần",
+            "9 lần",
+            "27 lần",
+            "6 lần"
+          ],
+          "correctOption": 2,
+          "answer": "3 × 3 × 3 = 27 attempts tối đa do khuếch đại retry qua 3 tầng.",
+          "explanation": "Cần truyền deadline tổng, dùng exponential backoff + jitter và giới hạn tầng được phép retry.",
+          "coreIdeaIds": [
+            "http.timeout-retry-budget"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.review.mcq.3",
+          "prompt": "Khi thiết kế endpoint `GET /orders?page_size=20&page_token=...` dùng cursor pagination sắp xếp theo `created_at DESC`, điều nào giúp tránh lặp hoặc bỏ sót bản ghi?",
+          "options": [
+            "Chỉ sắp xếp theo `created_at DESC` và dùng `OFFSET` bên trong cursor",
+            "Thêm khóa tie-breaker duy nhất vào thứ tự sắp xếp (như `(created_at DESC, id DESC)`) và gắn `page_token` với bộ lọc hiện tại",
+            "Không giới hạn `page_size` để client lấy hết trong một lần",
+            "Cho phép client sửa trực tiếp SQL query bên trong `page_token`"
+          ],
+          "correctOption": 1,
+          "answer": "Cần tie-breaker duy nhất như `id` cùng `created_at` và validate `page_token` opaque gắn với filter/sort.",
+          "explanation": "Nhiều đơn hàng có thể trùng `created_at` nên nếu thiếu tie-breaker thì điểm cắt trang không xác định.",
+          "coreIdeaIds": [
+            "http.pagination"
+          ]
+        },
+        {
+          "id": "http-api-fundamentals.review.mcq.4",
+          "prompt": "Phát biểu nào đúng nhất về CORS và bảo mật API?",
+          "options": [
+            "Cấu hình `Access-Control-Allow-Origin` giúp chặn mọi attacker dùng `curl` hoặc script Python gọi thẳng vào API",
+            "CORS là cơ chế trình duyệt kiểm soát quyền đọc response cross-origin; server vẫn bắt buộc xác thực (authn) và phân quyền (authz) mọi request",
+            "CORS tự động mã hóa payload JSON giữa frontend và backend",
+            "Khi chuyển sang HTTP/3 thì trình duyệt không còn kiểm tra CORS"
+          ],
+          "correctOption": 1,
+          "answer": "CORS chỉ áp dụng bởi trình duyệt cho cross-origin requests; không thay thế xác thực và kiểm tra quyền phía server.",
+          "explanation": "Client ngoài trình duyệt không bị ràng buộc bởi Same-Origin Policy/CORS.",
+          "coreIdeaIds": [
+            "http.methods-status-headers-cors",
+            "http.validation-ownership"
+          ]
         }
       ],
       "examples": [
@@ -3442,6 +5546,31 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "POST /payments\nIdempotency-Key: 6d2f...\nContent-Type: application/json",
           "language": "http",
           "expectedResult": "Retry cùng key không tạo payment mới nếu contract hỗ trợ."
+        },
+        {
+          "title": "Timeout sau khi tạo đơn",
+          "explanation": "Client gửi POST tạo đơn rồi gặp timeout. Thiết kế luồng xử lý bằng `Idempotency-Key` gắn với actor và payload hash để xác định kết quả an toàn mà không tạo đơn trùng lặp.",
+          "language": "text",
+          "code": "1. Client gửi POST /orders kèm Idempotency-Key K và body P.\n2. Server xác thực actor, lưu mapping (actor, operation, K, hash(P)) cùng bản ghi đơn hàng và response snapshot trong cùng DB transaction.\n3. Nếu client bị timeout (chưa rõ server đã commit hay chưa): client gửi lại cùng K và P (hoặc gọi endpoint tra cứu trạng thái theo K) trong phạm vi retry budget.\n4. Server thấy K + hash(P) trùng: trả lại response snapshot gốc mà không tạo đơn mới.\n5. Nếu K trùng nhưng hash(P) khác: từ chối với HTTP 409 Conflict/422; không tự sinh key mới để gửi lại mù khi kết quả trước đó chưa được đối soát.",
+          "expectedResult": "Kết quả được xác định từ trạng thái/snapshot đã lưu trên server; timeout không bị diễn giải thành thất bại chắc chắn và không tạo đơn thứ hai."
+        }
+      ],
+      "practice": [
+        {
+          "id": "http-api-fundamentals.demo.practice",
+          "title": "Thực hành: Thiết kế hợp đồng API cho lỗi an toàn, idempotency, cursor pagination và CORS",
+          "instructions": "Thiết kế đặc tả HTTP cho 2 endpoint: (1) `POST /orders` hỗ trợ `Idempotency-Key` gắn actor + payload hash, phân biệt rõ lỗi validation (400/422), chưa xác thực (401), không đủ quyền (403/404 không lộ thông tin nội bộ), xung đột key-payload (409) và cấu trúc error response không rò SQL/stack trace; (2) `GET /orders?page_size=20&page_token=...` dùng keyset cursor với tie-breaker duy nhất và giới hạn `page_size` tối đa. Kèm sơ đồ xử lý CORS preflight `OPTIONS` cho frontend khác origin và lý giải vì sao CORS không thay thế auth server-side.",
+          "sourceIds": [
+            "backend.owasp.rest-security",
+            "sql.postgresql18.limit-offset",
+            "backend.azure.retry",
+            "backend.aws.timeouts-retries",
+            "backend.aws.idempotent-apis",
+            "network.rfc9110",
+            "enrich.http.semantics",
+            "demo.http.cors",
+            "demo.api.pagination"
+          ]
         }
       ]
     },
@@ -3459,10 +5588,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "network.rfc9112",
         "network.rfc9113",
         "network.rfc9114",
-        "enrich.http.semantics"
+        "enrich.http.semantics",
+        "demo.http.cors",
+        "demo.api.pagination"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -3473,11 +5604,13 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
     "content": {
       "scope": "Cấu hình hạ tầng khai báo, review kế hoạch, quản lý state và giới hạn thay đổi an toàn.",
       "inScope": [
-        "Mô tả thay đổi hạ tầng bằng các kế hoạch có thể lặp lại, review được, với state và quyền sở hữu rõ ràng.",
-        "Cấu hình hạ tầng khai báo, review kế hoạch, quản lý state và giới hạn thay đổi an toàn."
+        "Mô hình khai báo desired state, plan/diff, phát hiện drift và import tài nguyên hiện có",
+        "Quản lý state dùng chung, state locking, bảo mật dữ liệu nhạy cảm trong state và tách boundary theo môi trường",
+        "Giới hạn phạm vi thay đổi nhỏ, review replacement/delete và phân quyền apply theo nguyên tắc least privilege"
       ],
       "outOfScope": [
-        "Ôn thi chứng chỉ riêng của nhà cung cấp và tra cứu API toàn diện."
+        "Ôn thi chứng chỉ riêng của nhà cung cấp cloud hoặc công cụ",
+        "Thiết kế kiến trúc mạng/IAM toàn diện theo từng nền tảng cloud và quản trị runtime ứng dụng"
       ],
       "outcomes": [
         {
@@ -3497,9 +5630,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "infrastructure-as-code.declarative",
           "title": "Trạng thái mong muốn và kế hoạch",
-          "explanation": "Cấu hình khai báo mô tả tài nguyên dự kiến; công cụ lập kế hoạch so sánh ý định đó với state đã biết. Kế hoạch chỉ là đề xuất dựa trên đầu vào hiện tại, hành vi provider và state; nó có thể lỗi thời nếu các điều kiện đổi trước khi apply. Review action replace/delete, quyền và môi trường trước apply; refresh hoặc thay đổi đồng thời có thể làm plan cũ. Plan là bằng chứng cho snapshot cụ thể, không phải bảo đảm an toàn.",
+          "explanation": "Cấu hình khai báo mô tả tài nguyên dự kiến; công cụ lập kế hoạch so sánh ý định đó với state đã biết và hạ tầng thực tế (phát hiện drift khi cấu hình ngoài luồng thay đổi). Kế hoạch chỉ là đề xuất cho snapshot tại thời điểm tạo; nó có thể lỗi thời nếu hạ tầng hoặc state đổi trước lúc apply. Khi đưa tài nguyên sẵn có vào quản lý bằng resource `import`, state được gắn kết với resource thật nhưng cấu hình mã nguồn không tự động khớp mọi thuộc tính mặc định—phải chạy `plan` ngay sau import và chỉnh code trước khi apply để tránh sửa/thay thế ngoài ý muốn.",
           "sourceIds": [
-            "src.terraform"
+            "src.terraform",
+            "demo.opentofu.intro",
+            "demo.aws.cfn-drift"
           ],
           "outcomeIds": [
             "infrastructure-as-code.outcome.1"
@@ -3511,7 +5646,8 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "explanation": "State nối địa chỉ cấu hình với tài nguyên thật và có thể chứa giá trị nhạy cảm. Nhóm cần backend dùng chung có kiểm soát truy cập cùng cơ chế khóa để tránh ghi đồng thời. Sửa state thủ công hoặc làm mất state có thể khiến kế hoạch sau đề xuất tạo trùng hay thay thế tài nguyên không an toàn. Bảo vệ state bằng mã hóa, quyền, locking và phiên bản backup. State có thể chứa secret dù output được đánh dấu sensitive; không đưa state vào log/artifact công khai.",
           "sourceIds": [
             "src.terraform",
-            "enrich.terraform.state"
+            "enrich.terraform.state",
+            "demo.opentofu.intro"
           ],
           "outcomeIds": [
             "infrastructure-as-code.outcome.2"
@@ -3531,7 +5667,9 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       ],
       "sourceIds": [
         "src.terraform",
-        "enrich.terraform.state"
+        "enrich.terraform.state",
+        "demo.opentofu.intro",
+        "demo.aws.cfn-drift"
       ],
       "granularityRationale": "Đây là năng lực có thể tái sử dụng, gồm các quyết định và dạng lỗi liên quan; lệnh, API và ví dụ riêng lẻ được giữ làm nội dung giảng dạy.",
       "reviewQuestionRationale": "Câu hỏi yêu cầu người học vận dụng cách lập luận và bằng chứng thay vì chỉ nhớ thuật ngữ rời rạc.",
@@ -3550,6 +5688,21 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "supports": "State và quyền sở hữu",
           "coreIdeaIds": [
             "infrastructure-as-code.state"
+          ]
+        },
+        {
+          "sourceId": "demo.opentofu.intro",
+          "supports": "Mô hình khai báo IaC trung lập về state, plan và drift",
+          "coreIdeaIds": [
+            "infrastructure-as-code.declarative",
+            "infrastructure-as-code.state"
+          ]
+        },
+        {
+          "sourceId": "demo.aws.cfn-drift",
+          "supports": "Cơ chế phát hiện cấu hình thực tế bị thay đổi ngoài IaC (drift)",
+          "coreIdeaIds": [
+            "infrastructure-as-code.declarative"
           ]
         }
       ],
@@ -3598,6 +5751,161 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "infrastructure-as-code.change"
           ]
+        },
+        {
+          "id": "infrastructure-as-code.demo.review.1",
+          "prompt": "Ai đó sửa rule firewall trực tiếp trên cloud console khiến cấu hình thật khác với code IaC. Hiện tượng này gọi là gì và cách phát hiện?",
+          "answer": "Đó là configuration drift; phát hiện bằng cách chạy drift detection hoặc `plan` đối chiếu tài nguyên thực tế với state và code.",
+          "explanation": "Cần quyết định cập nhật lại code IaC để khớp thay đổi hợp lệ hoặc áp lại desired state có kiểm soát thay vì ghi đè mù.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.declarative"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.demo.review.2",
+          "prompt": "Hai stacks cùng quản một resource gây gì?",
+          "answer": "Ownership xung đột và drift qua lại.",
+          "explanation": "Mỗi resource cần owner/state rõ, chuyển ownership bằng quy trình phù hợp.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.state"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.demo.review.3",
+          "prompt": "Declarative code có nghĩa apply không thể gây downtime không?",
+          "answer": "Không; provider có thể thay/recreate tài nguyên.",
+          "explanation": "Đọc replacement và lifecycle impact trong plan.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.declarative"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.demo.review.4",
+          "prompt": "Khi đổi tên địa chỉ một resource trong code IaC mà không cập nhật địa chỉ trong state (như `moved` block hoặc lệnh state move), plan có rủi ro gì?",
+          "answer": "Công cụ hiểu nhầm là xóa tài nguyên ở tên cũ và tạo tài nguyên mới ở tên mới, có thể gây mất dữ liệu hoặc downtime.",
+          "explanation": "Luôn dùng cơ chế refactor địa chỉ state có kiểm soát và review kỹ plan trước khi apply.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.state"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.demo.review.5",
+          "prompt": "Vì sao tách riêng state/workspace giữa các môi trường như `dev`, `staging`, `prod` giúp giảm bán kính ảnh hưởng?",
+          "answer": "Lỗi thao tác hoặc khóa state ở môi trường thử nghiệm không tác động trực tiếp lên tài nguyên và quyền hạn của production.",
+          "explanation": "Mỗi môi trường có blast radius, credential và bước phê duyệt riêng biệt.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.change"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.demo.review.6",
+          "prompt": "Kiểm tra cú pháp (validate/fmt) đạt 100% có bảo đảm bước `apply` sẽ thành công không?",
+          "answer": "Không; validate không kiểm tra quyền IAM, giới hạn quota cloud, trùng tên toàn cục hay trạng thái thực tế của provider.",
+          "explanation": "Vẫn cần chạy plan trên môi trường đích, kiểm tra identity/region và theo dõi trạng thái sau apply.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.change"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.demo.review.7",
+          "prompt": "Lock state giải quyết mọi concurrency bên cloud không?",
+          "answer": "Không; lock chỉ bảo vệ writers dùng cùng backend/protocol.",
+          "explanation": "Thay đổi thủ công hoặc stack khác vẫn tạo drift.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.state"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.demo.review.8",
+          "prompt": "Rollback code IaC có phục hồi bytes DB đã xóa không?",
+          "answer": "Không; recovery dữ liệu cần backup/restore đã kiểm.",
+          "explanation": "Desired state không thay lịch sử dữ liệu.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.change"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.demo.review.9",
+          "prompt": "Import tài nguyên có tự sinh đúng toàn bộ config không?",
+          "answer": "Không mặc định; cần đối soát code với resource được bind.",
+          "explanation": "Plan sau import có thể đề xuất thay đổi nguy hiểm.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.declarative"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.demo.review.10",
+          "prompt": "IaC nên dùng credentials quyền admin toàn account cho mọi CI không?",
+          "answer": "Không; least privilege theo environment và workflow.",
+          "explanation": "Phạm vi apply phải được bind với target và actor tin cậy.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.change"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.review.mcq.1",
+          "prompt": "Sau khi chạy `import` một tài nguyên cloud đã tạo sẵn vào state IaC, bước nào bắt buộc tiếp theo trước khi chạy `apply`?",
+          "options": [
+            "Chạy thẳng `apply -auto-approve` vì lệnh import đã tự viết hoàn chỉnh mọi file cấu hình",
+            "Chạy `plan` để đối chiếu cấu hình vừa viết với thuộc tính thực tế của tài nguyên và chỉnh code cho khớp nhằm tránh sửa/thay thế ngoài ý muốn",
+            "Xóa file state cũ để tạo lại tài nguyên từ đầu",
+            "Commit file state lên repository public để đồng đội review"
+          ],
+          "correctOption": 1,
+          "answer": "Luôn chạy `plan` sau `import` để phát hiện sai khác giữa code và trạng thái thực tế trước khi `apply`.",
+          "explanation": "Nếu thuộc tính bắt buộc trong code lệch với thực tế, lần `apply` kế tiếp có thể kích hoạt replacement.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.declarative"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.review.mcq.2",
+          "prompt": "Phát biểu nào đúng nhất về bảo mật file state trong Infrastructure as Code?",
+          "options": [
+            "Nếu biến output đã đặt `sensitive = true`, file state không còn lưu bất kỳ thông tin nhạy cảm nào",
+            "File state có thể lưu plaintext secrets/credentials nên phải đặt ở remote backend có mã hóa, phân quyền chặt chẽ và state locking",
+            "State chỉ chứa tên resource nên có thể commit trực tiếp vào Git public",
+            "State locking tự động ngăn mọi thay đổi thủ công từ giao diện web cloud console"
+          ],
+          "correctOption": 1,
+          "answer": "State chứa ánh xạ tài nguyên và có thể chứa secret plaintext; cần remote backend mã hóa, kiểm soát quyền và khóa ghi đồng thời.",
+          "explanation": "Thuộc tính `sensitive` chỉ ẩn giá trị khi in ra CLI, không xóa khỏi state.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.state"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.review.mcq.3",
+          "prompt": "Đội ngũ đã tạo và duyệt một file plan (`change.tfplan`) từ thứ Sáu tuần trước. Sang thứ Hai tuần sau, trước khi `apply` lên production, cần làm gì?",
+          "options": [
+            "Apply ngay file plan cũ vì nội dung code IaC không đổi",
+            "Tạo lại `plan` mới trên state hiện tại và kiểm tra lại điều kiện/quyền vì hạ tầng thực tế hoặc state có thể đã thay đổi",
+            "Tắt state locking để apply nhanh hơn",
+            "Chuyển sang xóa state và import lại toàn bộ hệ thống"
+          ],
+          "correctOption": 1,
+          "answer": "Plan chỉ phản ánh snapshot tại thời điểm tạo; cần chạy và rà soát plan mới nếu thời gian trôi qua hoặc có thay đổi đồng thời.",
+          "explanation": "Chênh lệch giữa state trong plan cũ và thực tế hiện tại có thể dẫn tới thay đổi không mong muốn.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.declarative"
+          ]
+        },
+        {
+          "id": "infrastructure-as-code.review.mcq.4",
+          "prompt": "Một đợt `apply` IaC lỡ làm replacement (xóa và tạo lại) cơ sở dữ liệu sản xuất, làm mất dữ liệu bảng khách hàng. Cách khôi phục dữ liệu đúng là gì?",
+          "options": [
+            "Chạy `git revert` commit IaC rồi `apply` lại để lấy lại dữ liệu cũ",
+            "Khôi phục từ bản sao lưu (backup/snapshot) đã kiểm chứng quy trình restore, rồi đối chiếu lại cấu hình IaC và state",
+            "Chạy lại `terraform validate`",
+            "Xóa lock state trên backend"
+          ],
+          "correctOption": 1,
+          "answer": "`git revert` chỉ khôi phục khai báo cấu hình tài nguyên, không thể phục hồi bytes dữ liệu đã bị xóa.",
+          "explanation": "Luôn kiểm tra dấu hiệu destroy/replace trên resource có stateful data và xác minh backup/restore trước khi apply.",
+          "coreIdeaIds": [
+            "infrastructure-as-code.change",
+            "infrastructure-as-code.declarative"
+          ]
         }
       ],
       "examples": [
@@ -3607,6 +5915,26 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "terraform workspace show\nterraform plan -out=change.tfplan\nterraform show change.tfplan",
           "language": "shell",
           "expectedResult": "Plan được review trong đúng workspace trước apply."
+        },
+        {
+          "title": "Review plan có replacement database",
+          "explanation": "PR đổi cấu hình DB hiển thị destroy/create. Cần lập checklist đánh giá trước khi thực thi để bảo vệ an toàn dữ liệu và tránh coi plan là chấp thuận mặc định cho thao tác xóa/thay thế.",
+          "language": "text",
+          "code": "1. Kiểm tra định danh môi trường: account/project/workspace/region và ID tài nguyên DB.\n2. Đọc lý do replacement (force new resource) và các tài nguyên phụ thuộc.\n3. Đối chiếu với chủ sở hữu dữ liệu, xác nhận bản backup/snapshot gần nhất và khả năng restore.\n4. Nếu chưa có phê duyệt thay thế/xóa hoặc chưa có phương án bảo toàn dữ liệu: dừng apply, chỉnh sửa cấu hình.\n5. Khi được phê duyệt đúng quy trình: lập plan mới nhất đúng revision/target, người có thẩm quyền thực hiện apply và xác minh lại trạng thái thực tế (health/readback) theo runbook.",
+          "expectedResult": "Không có tài nguyên nào bị thay thế ngoài kiểm soát; `git revert` không được nhầm lẫn là cơ chế khôi phục dữ liệu DB đã mất."
+        }
+      ],
+      "practice": [
+        {
+          "id": "infrastructure-as-code.demo.practice",
+          "title": "Thực hành: Phát hiện drift, import tài nguyên và lập runbook xử lý plan replacement",
+          "instructions": "Xây dựng một bài tập IaC cục bộ hoặc phân tích kịch bản trên OpenTofu/Terraform/CloudFormation: (1) Mô phỏng trường hợp một tài nguyên đã tồn tại ngoài IaC cần `import` vào state, viết khai báo khớp cấu hình rồi chạy `plan` để kiểm tra không phát sinh replacement ngoài ý muốn; (2) Phân tích một bản `plan` báo `destroy/create` lên cơ sở dữ liệu hoặc phát hiện configuration drift do sửa tay trên console, ghi rõ các bước xác minh workspace/account/backup, quyết định hòa giải code hay áp lại trạng thái, và giới hạn của `git revert` đối với dữ liệu đã mất.",
+          "sourceIds": [
+            "src.terraform",
+            "enrich.terraform.state",
+            "demo.opentofu.intro",
+            "demo.aws.cfn-drift"
+          ]
         }
       ]
     },
@@ -3615,10 +5943,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "topic": "Hạ tầng dưới dạng mã",
       "sourceIds": [
         "src.terraform",
-        "enrich.terraform.state"
+        "enrich.terraform.state",
+        "demo.opentofu.intro",
+        "demo.aws.cfn-drift"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -4665,24 +6995,26 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
     "content": {
       "scope": "Các quy tắc ngôn ngữ thường gặp trong chương trình JavaScript hiện đại, gồm ngữ nghĩa giá trị, phạm vi từ vựng, truy cập đối tượng, module và Promise. Kiểm tra tĩnh riêng của TypeScript nằm ngoài phạm vi.",
       "inScope": [
-        "Sử dụng giá trị, hàm, đối tượng, module và kết quả bất đồng bộ của JavaScript có xét đến hành vi lúc chạy.",
-        "Các quy tắc ngôn ngữ thường gặp trong chương trình JavaScript hiện đại, gồm ngữ nghĩa giá trị, phạm vi từ vựng, truy cập đối tượng, module và Promise. Kiểm tra tĩnh riêng của TypeScript nằm ngoài phạm vi."
+        "Ngữ nghĩa giá trị ECMAScript: primitive vs object, const/let, === và kiểm tra đầu vào tường minh",
+        "Phạm vi từ vựng (closure), this binding, object/prototype chain, shallow spread và ES module live bindings",
+        "Promise, async/await, microtask queue và ranh giới giữa ECMAScript với host API (fetch, timer, AbortController, DOM/Node)"
       ],
       "outOfScope": [
-        "Ôn thi chứng chỉ riêng của nhà cung cấp và tra cứu API toàn diện."
+        "Kiểm tra kiểu tĩnh của TypeScript",
+        "API riêng của từng framework UI (React, Vue) hoặc chi tiết tối ưu nội bộ của engine V8/SpiderMonkey"
       ],
       "outcomes": [
         {
           "id": "javascript-fundamentals.outcome.1",
-          "description": "Kiểm tra dữ liệu tại ranh giới đầu vào thay vì trông cậy vào ép kiểu."
+          "description": "Áp dụng ngữ nghĩa giá trị, so sánh và ép kiểu của ECMAScript một cách tường minh; kiểm tra dữ liệu tại ranh giới đầu vào thay vì trông cậy vào truthy/falsy hay ép kiểu ngầm."
         },
         {
           "id": "javascript-fundamentals.outcome.2",
-          "description": "Ưu tiên trạng thái tường minh khi vòng đời hoặc phạm vi chia sẻ chưa rõ ràng."
+          "description": "Quản lý phạm vi từ vựng (closure), prototype/object và ES module với trạng thái tường minh khi vòng đời hoặc phạm vi chia sẻ chưa rõ ràng."
         },
         {
           "id": "javascript-fundamentals.outcome.3",
-          "description": "Dùng hủy tác vụ hoặc timeout khi thao tác cần có thời hạn rõ ràng."
+          "description": "Phân biệt mô hình thực thi bất đồng bộ của ECMAScript (Promise/microtask) với host API của Browser/Node (`fetch`, timer, DOM, `AbortController`), đồng thời xử lý lỗi và hủy tác vụ đúng thời hạn."
         }
       ],
       "coreIdeas": [
@@ -4711,11 +7043,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "javascript-fundamentals.async",
           "title": "Promise và luồng xử lý bất đồng bộ",
-          "explanation": "Promise có trạng thái pending, fulfilled hoặc rejected; `.then` và phần tiếp tục sau `await` được lập lịch bằng microtask. `await` chỉ tạm dừng hàm async hiện tại; tính toán CPU dài vẫn chặn event loop. Khởi chạy công việc độc lập trước khi đợi bằng Promise.all khi cần mọi kết quả; dùng allSettled khi cần báo cáo từng kết quả. Promise.all reject không tự hủy các công việc còn lại. Bắt lỗi ở nơi có thể phục hồi hoặc báo caller, và dùng cơ chế cancellation của host API như AbortController khi phù hợp.",
+          "explanation": "Promise thuộc chuẩn ECMAScript với trạng thái pending, fulfilled hoặc rejected; `.then` và phần tiếp tục sau `await` được lập lịch vào microtask queue (chạy trước host macrotask tiếp theo như `setTimeout`). `await` chỉ tạm dừng hàm async hiện tại; tính toán CPU dài vẫn chặn event loop. Khởi chạy công việc độc lập trước khi đợi bằng Promise.all khi cần mọi kết quả; dùng allSettled khi cần báo cáo từng kết quả. Promise.all reject không tự hủy các công việc còn lại. Bắt lỗi ở nơi có thể phục hồi hoặc báo caller, và dùng cơ chế cancellation của host API như AbortController khi phù hợp.",
           "sourceIds": [
             "src.js-guide",
             "enrich.javascript.promise",
-            "enrich.javascript.async"
+            "enrich.javascript.async",
+            "demo.js.execution-model"
           ],
           "outcomeIds": [
             "javascript-fundamentals.outcome.3"
@@ -4724,7 +7057,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "javascript-fundamentals.objects-modules",
           "title": "Object, prototype và module tổ chức chương trình",
-          "explanation": "Truy cập thuộc tính tìm trên object rồi theo prototype chain; class là cú pháp xây dựng trên mô hình prototype, không sao chép method vào mọi instance. Phân biệt own property bằng Object.hasOwn khi xử lý dữ liệu đầu vào. Module dùng export/import để nêu dependency và có scope riêng; cách resolve tên module do môi trường hoặc bundler quyết định. Tránh shared mutable state ở module khi mỗi request cần dữ liệu độc lập. Dùng composition khi trách nhiệm thay đổi riêng, không xây inheritance sâu chỉ để reuse code.",
+          "explanation": "Truy cập thuộc tính tìm trên object rồi theo prototype chain; class là cú pháp xây dựng trên mô hình prototype, không sao chép method vào mọi instance. Phân biệt own property bằng `Object.hasOwn` khi xử lý dữ liệu đầu vào. Object spread (`{ ...obj }`) chỉ thực hiện shallow copy các own enumerable properties, nên object lồng nhau vẫn dùng chung reference. ES module dùng `export`/`import` với live binding semantics: importer đọc được giá trị cập nhật từ module gốc nhưng không thể tự gán lại binding đã import; tránh shared mutable state ở module khi mỗi request cần dữ liệu độc lập.",
           "sourceIds": [
             "src.js-guide",
             "enrich.javascript.prototype",
@@ -4737,10 +7070,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "javascript-fundamentals.host-errors",
           "title": "Ngôn ngữ và API của môi trường có ranh giới riêng",
-          "explanation": "DOM, window, event handlers và nhiều API mạng do browser cung cấp; JavaScript cũng chạy trong Node với các API host khác. Với fetch, lỗi HTTP 404/500 thường trả Response chứ không reject Promise: kiểm tra response.ok/status trước khi parse body, và xử lý riêng lỗi mạng, abort hoặc dữ liệu không đúng schema. Dùng try/catch cho lỗi đồng bộ và await rejection; không nuốt lỗi rồi trả dữ liệu rỗng như thành công. Khi gắn sự kiện DOM, kiểm tra target, lifecycle và dùng textContent cho text không tin cậy.",
+          "explanation": "ECMAScript quy định ngữ nghĩa lõi của ngôn ngữ và Promise/microtask, còn DOM, `window`, `setTimeout` hay `fetch`/`AbortController` là API của môi trường host (Browser hoặc Node.js). Theo đặc tả Fetch API, các phản hồi HTTP như 404 hoặc 500 vẫn làm `fetch()` fulfilled với đối tượng Response (`response.ok === false`); Promise của `fetch()` chỉ reject khi gặp lỗi mạng, chặn CORS hoặc request bị abort. Dùng `try/catch` cho lỗi đồng bộ và `await` rejection; không nuốt lỗi rồi trả dữ liệu rỗng như thành công.",
           "sourceIds": [
             "src.js-guide",
-            "enrich.javascript.fetch"
+            "enrich.javascript.fetch",
+            "demo.js.execution-model"
           ],
           "outcomeIds": [
             "javascript-fundamentals.outcome.3"
@@ -4753,7 +7087,8 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "enrich.javascript.async",
         "enrich.javascript.prototype",
         "enrich.javascript.modules",
-        "enrich.javascript.fetch"
+        "enrich.javascript.fetch",
+        "demo.js.execution-model"
       ],
       "granularityRationale": "Đây là năng lực có thể tái sử dụng, gồm các quyết định và dạng lỗi liên quan; lệnh, API và ví dụ riêng lẻ được giữ làm nội dung giảng dạy.",
       "reviewQuestionRationale": "Câu hỏi yêu cầu người học vận dụng cách lập luận và bằng chứng thay vì chỉ nhớ thuật ngữ rời rạc.",
@@ -4801,6 +7136,14 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "sourceId": "enrich.javascript.fetch",
           "supports": "Kiểm tra HTTP status, parse response và xử lý lỗi fetch",
           "coreIdeaIds": [
+            "javascript-fundamentals.host-errors"
+          ]
+        },
+        {
+          "sourceId": "demo.js.execution-model",
+          "supports": "Phân biệt call stack, microtask queue và host task queue giữa ECMAScript và môi trường chạy",
+          "coreIdeaIds": [
+            "javascript-fundamentals.async",
             "javascript-fundamentals.host-errors"
           ]
         }
@@ -4872,10 +7215,167 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "javascript-fundamentals.review.fetch",
           "prompt": "fetch nhận HTTP 500 nhưng catch không chạy. Đây có phải lỗi Promise?",
-          "answer": "Không. fetch thường fulfilled khi nhận response HTTP; cần kiểm tra response.ok/status rồi xử lý theo hợp đồng API.",
-          "explanation": "Rejection dành cho các lỗi như mạng hoặc abort; HTTP status mô tả kết quả ứng dụng.",
+          "answer": "Không. fetch luôn fulfilled với đối tượng Response khi nhận được phản hồi HTTP (kể cả 404/500); cần kiểm tra `response.ok`/`response.status` rồi xử lý theo hợp đồng API.",
+          "explanation": "Rejection chỉ xảy ra khi có lỗi mạng, lỗi CORS ở lớp fetch hoặc request bị abort; HTTP status mô tả kết quả ứng dụng.",
           "coreIdeaIds": [
             "javascript-fundamentals.host-errors"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.demo.review.1",
+          "prompt": "Vì sao Boolean(\"false\") là true?",
+          "answer": "Chuỗi không rỗng là truthy.",
+          "explanation": "Muốn parse boolean từ text cần quy tắc tường minh, không ép kiểu chung.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.values"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.demo.review.2",
+          "prompt": "Hai object cùng fields có === true không?",
+          "answer": "Chỉ khi cùng reference; nội dung giống không đủ.",
+          "explanation": "Object identity khác structural equality.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.values"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.demo.review.3",
+          "prompt": "Closure giữ snapshot hay binding biến?",
+          "answer": "Closure truy cập lexical binding trong scope còn sống.",
+          "explanation": "Giá trị đọc được phụ thuộc cập nhật binding, không mặc định chụp giá trị.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.scope"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.demo.review.4",
+          "prompt": "Giá trị `this` trong hàm thông thường (`function`) và arrow function (`=>`) khác nhau thế nào khi truyền làm callback?",
+          "answer": "Hàm thông thường nhận `this` động theo ngữ cảnh lúc gọi (có thể là `undefined` ở strict mode khi tách khỏi object); arrow function bắt giữ `this` theo lexical scope nơi nó được định nghĩa.",
+          "explanation": "Hiểu cơ chế `this` giúp tránh lỗi mất ngữ cảnh khi truyền method của object làm event handler hoặc callback.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.scope"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.demo.review.5",
+          "prompt": "Khi chạy đồng thời `setTimeout(() => console.log('A'), 0)` và `Promise.resolve().then(() => console.log('B'))`, thứ tự in ra là gì và vì sao?",
+          "answer": "`B` in trước `A` vì callback của Promise nằm trong microtask queue được xả hết ngay sau call stack hiện tại, trước lượt task queue kế tiếp của `setTimeout`.",
+          "explanation": "Cần phân biệt microtask (ECMAScript Promise) với host task scheduling để hiểu đúng thứ tự thực thi bất đồng bộ.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.async",
+            "javascript-fundamentals.host-errors"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.demo.review.6",
+          "prompt": "Promise.all có hủy các requests khác khi một promise reject không?",
+          "answer": "Không tự động.",
+          "explanation": "Muốn cancellation cần cơ chế host như AbortController và downstream hỗ trợ.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.async"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.demo.review.7",
+          "prompt": "Object spread có copy sâu nested objects không?",
+          "answer": "Không; spread là shallow copy các own enumerable properties.",
+          "explanation": "Nested references vẫn chia sẻ, cần ownership rõ khi sửa.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.objects-modules"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.demo.review.8",
+          "prompt": "Khi dùng `AbortController` để đặt timeout cho `fetch(url, { signal })`, cần xử lý trường hợp lỗi nào riêng biệt so với HTTP 404/500?",
+          "answer": "Khi hết thời gian và `controller.abort()` kích hoạt, `fetch` reject với `AbortError` (hoặc reason đã truyền), còn HTTP 404 vẫn fulfilled với `response.ok === false`.",
+          "explanation": "Phân tách nhánh hủy/mất mạng trong `catch` với nhánh lỗi nghiệp vụ HTTP status giúp báo đúng thông điệp cho người dùng.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.host-errors"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.demo.review.9",
+          "prompt": "ES module export binding có giống copy giá trị một lần không?",
+          "answer": "Không; imported bindings có live binding semantics.",
+          "explanation": "Không thể gán lại binding import từ phía importer.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.objects-modules"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.demo.review.10",
+          "prompt": "setTimeout thuộc ECMAScript core không?",
+          "answer": "Không; đó là API của host như browser/Node.",
+          "explanation": "Thời điểm callback còn phụ thuộc event loop và work đang chờ, không bảo đảm đúng thời gian tối thiểu tuyệt đối.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.host-errors"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.review.mcq.1",
+          "prompt": "Khi gọi `fetch('/api/users/999')` và server trả về mã trạng thái `HTTP 404 Not Found`, Promise trả về từ `fetch` ở trạng thái nào?",
+          "options": [
+            "Rejected với lỗi `HttpError: 404` nên nhảy thẳng vào khối `.catch()`",
+            "Fulfilled với đối tượng `Response` có `response.status === 404` và `response.ok === false`",
+            "Mãi ở trạng thái pending cho tới khi server trả 200",
+            "Tự động retry 3 lần trong ECMAScript engine"
+          ],
+          "correctOption": 1,
+          "answer": "`fetch()` luôn fulfilled với `Response` khi nhận được phản hồi HTTP hợp lệ; chỉ reject khi lỗi mạng/CORS/abort.",
+          "explanation": "Luôn kiểm tra `if (!response.ok)` trước khi parse body JSON.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.host-errors"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.review.mcq.2",
+          "prompt": "Cho `const cfg = { retries: 3, tls: { rejectUnauthorized: true } }; const copy = { ...cfg }; copy.tls.rejectUnauthorized = false;`. Giá trị `cfg.tls.rejectUnauthorized` lúc này là gì?",
+          "options": [
+            "`true`, vì `{ ...cfg }` thực hiện deep clone toàn bộ object lồng nhau",
+            "`false`, vì object spread chỉ shallow copy các own enumerable properties ở cấp ngoài cùng",
+            "Báo lỗi TypeError vì `cfg` được khai báo bằng `const`",
+            "`undefined`, vì spread xóa các object con"
+          ],
+          "correctOption": 1,
+          "answer": "Object spread là shallow copy nên `copy.tls` và `cfg.tls` trỏ cùng một object lồng nhau, và `const` không khóa mutation bên trong object.",
+          "explanation": "Cần clone tường minh từng cấp hoặc dùng `structuredClone` khi muốn tách biệt object lồng nhau.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.values",
+            "javascript-fundamentals.objects-modules"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.review.mcq.3",
+          "prompt": "Phát biểu nào đúng nhất về ES module (`export` / `import`) trong JavaScript?",
+          "options": [
+            "Biến được import là bản sao giá trị tại thời điểm import và file import có thể gán lại giá trị cho biến đó",
+            "Imported binding mang ngữ nghĩa live binding (phản ánh thay đổi từ module gốc) và là read-only ở phía importer",
+            "Mọi biến khai báo ở top-level của một ES module đều tự động gắn vào `globalThis`/`window`",
+            "Thứ tự `await` không bao giờ ảnh hưởng thứ tự tải module"
+          ],
+          "correctOption": 1,
+          "answer": "ES module dùng live binding cho giá trị export và không cho phép file import gán đè trực tiếp.",
+          "explanation": "Mỗi module cũng có phạm vi riêng, không tự rò biến top-level ra global scope.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.objects-modules"
+          ]
+        },
+        {
+          "id": "javascript-fundamentals.review.mcq.4",
+          "prompt": "Cặp nào phân biệt đúng ranh giới giữa chuẩn ECMAScript và API của môi trường host (Browser/Node.js)?",
+          "options": [
+            "`Promise` và `Map` là API riêng của Browser, còn `document.querySelector` thuộc chuẩn ECMAScript",
+            "`Promise`, `Map`, `Set`, lexical closure thuộc ECMAScript; còn `fetch`, `setTimeout`, `AbortController`, `document` do môi trường host cung cấp",
+            "`setTimeout` luôn chạy chính xác tuyệt đối đến từng microsecond theo đặc tả ECMAScript",
+            "Trong Node.js mọi API DOM như `window` đều có sẵn trong chuẩn ECMAScript"
+          ],
+          "correctOption": 1,
+          "answer": "`Promise`/cấu trúc dữ liệu/closure thuộc ECMAScript core; `fetch`, `setTimeout`, `AbortController` và DOM thuộc môi trường host.",
+          "explanation": "Hiểu ranh giới giúp giải thích vì sao cùng mã JS nhưng tập API ngoại vi khác nhau giữa Browser và Node.",
+          "coreIdeaIds": [
+            "javascript-fundamentals.host-errors",
+            "javascript-fundamentals.async"
           ]
         }
       ],
@@ -4886,6 +7386,29 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "async function loadPage() {\n  const [user, courses] = await Promise.all([getUser(), getCourses()]);\n  return { user, courses };\n}",
           "language": "javascript",
           "expectedResult": "Hai request độc lập chạy song song; lỗi cần được xử lý."
+        },
+        {
+          "title": "Chuẩn hóa cờ boolean từ form",
+          "explanation": "Form gửi chuỗi `\"true\"`/`\"false\"`; dùng `Boolean(\"false\")` sẽ trả về `true` ngoài ý muốn. Hàm kiểm tra tường minh giá trị hợp lệ và dùng `node:assert/strict` để ném lỗi thật nếu sai.",
+          "language": "javascript",
+          "code": "import assert from \"node:assert/strict\";\n\nfunction parseFlag(value) {\n  if (value === true || value === \"true\") return true;\n  if (value === false || value === \"false\") return false;\n  throw new TypeError(\"Invalid boolean value\");\n}\n\nassert.equal(parseFlag(\"false\"), false);\nassert.equal(parseFlag(true), true);\nassert.throws(() => parseFlag(\"yes\"), TypeError);",
+          "expectedResult": "Chuỗi `\"false\"` trả về `false`; `\"yes\"` ném `TypeError` và mọi assertion của `node:assert/strict` đều PASS."
+        }
+      ],
+      "practice": [
+        {
+          "id": "javascript-fundamentals.demo.practice",
+          "title": "Thực hành: Tạo module fetch có timeout bằng AbortController, tách lỗi HTTP và kiểm chứng bằng assert",
+          "instructions": "Viết một ES module nhỏ có hàm `fetchJsonWithTimeout(url, timeoutMs)` dùng `fetch` và `AbortController`: (1) Hủy request khi vượt quá `timeoutMs` bằng `controller.abort()` và luôn dọn timer trong `finally`; (2) Phân biệt lỗi mạng/`AbortError` với phản hồi `HTTP 404/500` (`!response.ok`) bằng cách ném lỗi có ngữ cảnh rõ thay vì trả `null` hay object rỗng; (3) Kiểm chứng trong Node bằng `node:assert/strict` kèm một closure đếm số lần retry và đảm bảo cấu hình truyền vào không bị mutate thông qua shallow copy nhầm. Ghi chú rõ phần nào thuộc ECMAScript (Promise, closure, module scope) và phần nào thuộc host API (`fetch`, `AbortController`, `setTimeout`).",
+          "sourceIds": [
+            "src.js-guide",
+            "enrich.javascript.promise",
+            "enrich.javascript.async",
+            "enrich.javascript.prototype",
+            "enrich.javascript.modules",
+            "enrich.javascript.fetch",
+            "demo.js.execution-model"
+          ]
         }
       ]
     },
@@ -4898,10 +7421,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "enrich.javascript.async",
         "enrich.javascript.prototype",
         "enrich.javascript.modules",
-        "enrich.javascript.fetch"
+        "enrich.javascript.fetch",
+        "demo.js.execution-model"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -5101,15 +7625,15 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
     "title": "Kiến trúc Xử lý Dòng sự kiện phân tán với Apache Kafka",
     "summary": "Làm chủ nền tảng Event Streaming phân tán: Topics, Partitions, Brokers, Producer acks, Consumer Groups và cơ chế tái cân bằng.",
     "content": {
-      "scope": "Apache Kafka, Topics, Partitions, Segment logs, Producers (acks=all), Consumer Groups, Offsets commit, Rebalance.",
+      "scope": "Apache Kafka (Kafka 3.7+/4.1 KRaft), Topics, Partitions, Segment logs, Producers (acks=all, enable.idempotence), Consumer Groups, Offsets commit và ranh giới kiến trúc với phần xử lý consumer group nâng cao / DLQ.",
       "inScope": [
         "Cấu trúc lưu trữ tuần tự append-only log của Kafka Partition",
         "Chiến lược phân vùng dữ liệu bằng Partition Key để bảo toàn thứ tự sự kiện",
         "Cơ chế nhóm người tiêu thụ (Consumer Group) tự động mở rộng xử lý song song",
-        "Cam kết Offset và ngữ nghĩa gửi nhận (At-least-once, Exactly-once)"
+        "Cam kết Offset, Producer acks=all / enable.idempotence và ngữ nghĩa gửi nhận (At-least-once, giới hạn Exactly-once)"
       ],
       "outOfScope": [
-        "Vận hành cụm Kafka KRaft tầng điều phối phần cứng hạ tầng."
+        "Vận hành cụm Kafka KRaft tầng điều phối phần cứng hạ tầng và chi tiết giao thức rebalance nội bộ / thiết kế pipeline DLQ chuyên sâu (học tiếp ở bài Consumer Groups & Delivery)."
       ],
       "outcomes": [
         {
@@ -5138,7 +7662,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "kafka.consumer-pull-model",
           "title": "Kafka sử dụng mô hình kéo (Pull model) cho phép Consumer tự kiểm soát tốc độ xử lý",
-          "explanation": "Consumer fetch record và quản lý offset tiến độ cho group, giúp điều chỉnh batch/in-flight theo khả năng xử lý. Pull không tự bảo vệ DB/downstream khỏi quá tải; poll/process interval, buffer và commit policy phải khớp workload. Mỗi partition thường được assign một member group tại một thời điểm; rebalance/restart có thể giao lại record chưa commit. Commit sau effect cho at-least-once cần dedupe; offset không phải timestamp và lag không tự là thời gian trễ.",
+          "explanation": "Consumer fetch record và quản lý offset tiến độ cho group, giúp điều chỉnh batch/in-flight theo khả năng xử lý. Pull không tự bảo vệ DB/downstream khỏi quá tải; poll/process interval, buffer và commit policy phải khớp workload. Mỗi partition thường được assign một member group tại một thời điểm; rebalance/restart có thể giao lại record chưa commit. Commit sau effect cho at-least-once cần dedupe; với poison message cần bounded retry rồi chuyển sang Dead-Letter Queue (DLQ) hoặc xử lý lỗi tách biệt để không chặn partition và vượt `max.poll.interval.ms` (chi tiết cơ chế rebalance và giao nhận chuyên sâu thuộc bài Consumer Groups & Delivery).",
           "sourceIds": [
             "src.official.kafka",
             "enrich.more.kafka.design",
@@ -5151,9 +7675,10 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "kafka-event-streaming.idea.log-producer",
           "title": "Topic log, retention và producer acknowledgment có semantics rõ",
-          "explanation": "Topic chia thành partition log append-only; record có offset trong partition và dữ liệu được giữ theo retention/compaction, không bị xóa chỉ vì consumer đã đọc. acks=all đợi các replica trong ISR theo cấu hình, phối hợp min.insync.replicas để kiểm soát độ bền, không đồng nghĩa mọi replica hay không thể mất dữ liệu. Idempotent producer giảm duplicate do retry trong phạm vi session/config hỗ trợ; consumer effect ngoài Kafka vẫn cần idempotency. Chọn key/partition count theo ordering và parallelism, tính cả khả năng hot key.",
+          "explanation": "Topic chia thành partition log append-only (trên kiến trúc KRaft từ Kafka 3.7+/4.1 không còn ZooKeeper); record có offset trong partition và dữ liệu được giữ theo retention/compaction, không bị xóa chỉ vì consumer đã đọc. `acks=all` đợi các replica trong ISR theo `min.insync.replicas` để kiểm soát độ bền, không đồng nghĩa mọi broker đều ghi xong. `enable.idempotence=true` (mặc định khi cấu hình an toàn ở Kafka hiện đại) ngăn Producer tạo bản ghi trùng khi retry trong cùng session, nhưng tác động sang DB/API ngoài Kafka vẫn cần idempotency ở phía consumer.",
           "sourceIds": [
-            "enrich.more.kafka.design"
+            "enrich.more.kafka.design",
+            "demo.kafka.producer-configs"
           ],
           "outcomeIds": [
             "kafka.outcome.partitions"
@@ -5163,7 +7688,8 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "sourceIds": [
         "src.official.kafka",
         "enrich.more.kafka.design",
-        "enrich.kafka.delivery"
+        "enrich.kafka.delivery",
+        "demo.kafka.producer-configs"
       ],
       "learningReferences": [
         {
@@ -5189,6 +7715,13 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "kafka.partition-ordering",
             "kafka.consumer-pull-model"
+          ]
+        },
+        {
+          "sourceId": "demo.kafka.producer-configs",
+          "supports": "Cấu hình acks, retries và enable.idempotence phía Kafka Producer",
+          "coreIdeaIds": [
+            "kafka-event-streaming.idea.log-producer"
           ]
         }
       ],
@@ -5237,6 +7770,160 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "kafka.consumer-pull-model"
           ]
+        },
+        {
+          "id": "kafka-event-streaming.demo.review.1",
+          "prompt": "Producer đặt `acks=all` nhưng topic cấu hình `min.insync.replicas=1` và leader broker gặp sự cố mất đĩa ngay sau khi ghi. Dữ liệu có thể bị mất không và cần bật thêm cấu hình gì?",
+          "answer": "Có thể mất nếu chưa có follower nào kịp replicate trước lúc leader hỏng; cần kết hợp `replication.factor >= 3`, `min.insync.replicas >= 2` và `enable.idempotence=true`.",
+          "explanation": "`acks=all` chỉ yêu cầu mọi replica đang nằm trong ISR tại thời điểm ghi xác nhận; nếu ISR chỉ còn 1 replica thì `acks=all` tương đương `acks=1`.",
+          "coreIdeaIds": [
+            "kafka-event-streaming.idea.log-producer"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.demo.review.2",
+          "prompt": "Topic có 3 partitions, group có 5 consumers: có 5 consumer cùng đọc chủ động không?",
+          "answer": "Trong group thông thường, tối đa 3 consumers được gán partition tại một thời điểm.",
+          "explanation": "Một partition không được hai consumer trong cùng group xử lý đồng thời theo assignment thông thường.",
+          "coreIdeaIds": [
+            "kafka.consumer-pull-model"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.demo.review.3",
+          "prompt": "Commit offset trước khi ghi DB có thể mất nghiệp vụ không?",
+          "answer": "Có; crash sau commit làm consumer bỏ qua record dù DB chưa ghi.",
+          "explanation": "Offset là vị trí tiếp tục, không là bằng chứng side effect đã thành công.",
+          "coreIdeaIds": [
+            "kafka.consumer-pull-model"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.demo.review.4",
+          "prompt": "Ghi DB trước commit offset có thể tạo bản ghi trùng không?",
+          "answer": "Có khi crash giữa hai bước; sink cần idempotency hoặc inbox unique event ID.",
+          "explanation": "At-least-once delivery đòi consumer chịu được replay.",
+          "coreIdeaIds": [
+            "kafka.consumer-pull-model"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.demo.review.5",
+          "prompt": "acks=all có nghĩa mọi broker trong cluster đã ghi không?",
+          "answer": "Không; acknowledgments liên quan replicas trong ISR và các cấu hình độ bền tương ứng.",
+          "explanation": "Cần xét min.insync.replicas, replication factor và loại failure, không suy tuyệt đối.",
+          "coreIdeaIds": [
+            "kafka-event-streaming.idea.log-producer"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.demo.review.6",
+          "prompt": "Log retention xóa record dựa trên consumer đã đọc chưa?",
+          "answer": "Không; retention policy áp dụng cho log độc lập với tiến độ từng group.",
+          "explanation": "Consumer chậm có thể mất khả năng đọc dữ liệu đã hết retention.",
+          "coreIdeaIds": [
+            "kafka-event-streaming.idea.log-producer"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.demo.review.7",
+          "prompt": "Consumer lag bằng 0 chứng minh email đã được gửi chưa?",
+          "answer": "Không; có thể offset được commit trước effect hoặc downstream còn backlog.",
+          "explanation": "Theo dõi business completion và dead letters ngoài offset metrics.",
+          "coreIdeaIds": [
+            "kafka.consumer-pull-model"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.demo.review.8",
+          "prompt": "Muốn giảm hot partition do một tenant lớn cần cân nhắc gì?",
+          "answer": "Chia key nhỏ hơn có thể tăng parallelism nhưng mất thứ tự toàn tenant.",
+          "explanation": "Lựa chọn key là trade-off giữa ordering và phân phối tải.",
+          "coreIdeaIds": [
+            "kafka.partition-ordering"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.demo.review.9",
+          "prompt": "Kafka transaction có tự bao DB bên ngoài không?",
+          "answer": "Không; Kafka exactly-once có boundary cụ thể và không tự atomic với một DB tùy ý.",
+          "explanation": "Dùng outbox/inbox hoặc giao thức tích hợp phù hợp cho external effects.",
+          "coreIdeaIds": [
+            "kafka-event-streaming.idea.log-producer"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.demo.review.10",
+          "prompt": "Poison message có nên retry vô hạn ngay trong poll loop?",
+          "answer": "Không; bounded retry, ghi failure context an toàn và owner recovery/DLQ policy.",
+          "explanation": "Retry vô hạn có thể chặn partition và vượt max.poll.interval, gây rebalance.",
+          "coreIdeaIds": [
+            "kafka.consumer-pull-model"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.review.mcq.1",
+          "prompt": "Một topic Kafka `orders` có 6 partitions. Nếu muốn mọi sự kiện của cùng một `orderId` được xử lý đúng thứ tự phát sinh và về lâu dài không bị xáo trộn định tuyến, điều nào đúng?",
+          "options": [
+            "Đặt `key = null` để Kafka chia đều round-robin cho mọi partition",
+            "Dùng `orderId` làm message key để các sự kiện cùng đơn đi vào cùng một partition; lưu ý việc tăng số partition về sau có thể đổi hash mapping của key",
+            "Bật `acks=all` vì `acks=all` tự động bảo đảm thứ tự toàn cục giữa mọi partition",
+            "Tăng số consumer trong cùng group lên 12 để 2 consumer đọc song song 1 partition"
+          ],
+          "correctOption": 1,
+          "answer": "Gắn `orderId` làm key để định tuyến vào cùng partition giữ thứ tự cục bộ trong partition; thay đổi partition count có thể làm đổi mapping.",
+          "explanation": "Kafka chỉ bảo đảm thứ tự bên trong từng partition, không có thứ tự toàn topic giữa nhiều partition.",
+          "coreIdeaIds": [
+            "kafka.partition-ordering"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.review.mcq.2",
+          "prompt": "Cặp cấu hình Producer + Topic nào giảm nguy cơ mất dữ liệu đã ack và tránh trùng lặp bản ghi do Producer retry khi mạng chập chờn?",
+          "options": [
+            "`acks=0` với `enable.idempotence=false`",
+            "`acks=all`, `enable.idempotence=true` kết hợp topic có `replication.factor >= 3` và `min.insync.replicas >= 2`",
+            "`acks=1` với `retries=0`",
+            "`enable.auto.commit=true` trên Producer"
+          ],
+          "correctOption": 1,
+          "answer": "`acks=all` + `min.insync.replicas >= 2` bảo đảm ghi vào nhiều replica trong ISR; `enable.idempotence=true` tránh trùng khi retry.",
+          "explanation": "Idempotence của Producer chỉ khử trùng ở phía Kafka broker log, không thay thế idempotency ở DB sink của Consumer.",
+          "coreIdeaIds": [
+            "kafka-event-streaming.idea.log-producer"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.review.mcq.3",
+          "prompt": "Topic có 4 partitions và một Consumer Group có 6 consumer instances đang chạy. Trạng thái phân chia partition thông thường là gì?",
+          "options": [
+            "Cả 6 consumer cùng đọc song song cả 4 partitions",
+            "Chỉ tối đa 4 consumer được gán partition để xử lý; 2 consumer còn lại ở trạng thái idle chờ failover",
+            "Kafka tự động tách 4 partitions thành 6 partitions",
+            "2 consumer cuối bị văng lỗi và làm sập toàn bộ broker"
+          ],
+          "correctOption": 1,
+          "answer": "Trong một Consumer Group, mỗi partition chỉ giao cho tối đa một consumer tại một thời điểm nên dư 2 consumer idle.",
+          "explanation": "Số partition là trần của mức xử lý song song trong một Consumer Group.",
+          "coreIdeaIds": [
+            "kafka.consumer-pull-model"
+          ]
+        },
+        {
+          "id": "kafka-event-streaming.review.mcq.4",
+          "prompt": "Consumer tắt auto-commit (`enable.auto.commit=false`), chỉ gọi `commitSync()` sau khi DB transaction (ghi inbox + cập nhật dữ liệu) đã commit thành công. Ngữ nghĩa giao nhận nào đạt được?",
+          "options": [
+            "At-most-once, vì nếu crash trước `commitSync()` sự kiện sẽ bị bỏ qua",
+            "At-least-once kết hợp xử lý idempotent ở DB: crash trước `commitSync()` sẽ nhận lại record nhưng bảng inbox chặn tác động lặp",
+            "Không bao giờ xảy ra redelivery trong mọi tình huống",
+            "Không cần `UNIQUE(event_id)` vì `commitSync()` chạy atomic cùng PostgreSQL"
+          ],
+          "correctOption": 1,
+          "answer": "Commit offset sau khi ghi DB mang lại at-least-once delivery; bảng inbox có ràng buộc duy nhất giúp loại trừ hiệu ứng lặp khi redelivery.",
+          "explanation": "Kafka offset commit không nằm trong cùng transaction với database ngoài nên phải dựa vào idempotent consumer.",
+          "coreIdeaIds": [
+            "kafka.consumer-pull-model"
+          ]
         }
       ],
       "reviewQuestionRationale": "Câu hỏi tình huống kiểm tra khả năng áp dụng khái niệm, nhận diện ranh giới và giải thích trade-off; đáp án không thay thế đánh giá thực tế.",
@@ -5247,6 +7934,26 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "producer.send(new ProducerRecord<>(\"orders\", orderId, event));",
           "language": "java",
           "expectedResult": "Sự kiện cùng order key ở cùng partition theo partitioner hiện hành."
+        },
+        {
+          "title": "Cấu hình Producer bền vững và Consumer commit offset sau DB transaction",
+          "explanation": "Kết hợp `acks=all` + `enable.idempotence=true` ở Producer với `enable.auto.commit=false` và `commitSync()` sau giao dịch DB có bảng `inbox_events` ở Consumer.",
+          "language": "java",
+          "code": "// Producer config (Kafka 3.7+/4.1 KRaft)\nProperties prodProps = new Properties();\nprodProps.put(\"acks\", \"all\");\nprodProps.put(\"enable.idempotence\", true);\n\n// Consumer config + manual offset commit sau DB inbox transaction\nProperties consProps = new Properties();\nconsProps.put(\"enable.auto.commit\", \"false\");\nconsProps.put(\"max.poll.interval.ms\", 300000);\n\nConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(500));\nfor (ConsumerRecord<String, String> rec : records) {\n  // 1. BEGIN DB TX: INSERT INTO inbox_events(event_id) ON CONFLICT DO NOTHING\n  // 2. Chỉ áp dụng thay đổi nghiệp vụ nếu dòng mới được chèn; COMMIT DB TX\n  // 3. Nếu gặp poison message vượt ngưỡng retry: chuyển DLQ/alert rồi mới tiến offset\n}\nconsumer.commitSync();",
+          "expectedResult": "Crash trước `commitSync()` làm Kafka giao lại record khi khởi động lại, nhưng `inbox_events` ngăn lặp effect. Kafka offset commit độc lập với DB transaction; gửi email/gọi API ngoài vẫn cần idempotency riêng."
+        }
+      ],
+      "practice": [
+        {
+          "id": "kafka-event-streaming.demo.practice",
+          "title": "Thực hành: Thiết kế Producer/Consumer bền vững với Partition Key, acks/idempotence và DLQ",
+          "instructions": "Thiết kế luồng xử lý sự kiện `OrderCreated` qua Kafka: (1) Chọn partition key đảm bảo thứ tự theo đơn hàng và phân tích rủi ro hot partition nếu có một tenant cực lớn hoặc khi tăng số partition; (2) Cấu hình Producer (`acks=all`, `enable.idempotence=true`, đối chiếu `min.insync.replicas`); (3) Cấu hình Consumer tắt `auto.commit`, thực hiện ghi `inbox_events` + cập nhật projection trong cùng DB transaction trước khi `commitSync()`, đồng thời thiết kế chính sách bounded retry + DLQ cho poison message để không kẹt partition hay vượt `max.poll.interval.ms`.",
+          "sourceIds": [
+            "src.official.kafka",
+            "enrich.more.kafka.design",
+            "enrich.kafka.delivery",
+            "demo.kafka.producer-configs"
+          ]
         }
       ]
     },
@@ -5256,11 +7963,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
       "sourceIds": [
         "src.official.kafka",
         "enrich.more.kafka.design",
-        "enrich.kafka.delivery"
+        "enrich.kafka.delivery",
+        "demo.kafka.producer-configs"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; independently authored practical enrichment 2026-12-03, existing source/version boundaries retained",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {
@@ -5329,6 +8037,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
             "enrich.k8s.service"
           ],
           "outcomeIds": [
+            "kubernetes-fundamentals.outcome.2",
             "kubernetes-fundamentals.outcome.3"
           ]
         },
@@ -5341,18 +8050,21 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
             "enrich.k8s.probes"
           ],
           "outcomeIds": [
+            "kubernetes-fundamentals.outcome.3",
             "kubernetes-fundamentals.outcome.4"
           ]
         },
         {
           "id": "k8s.resources",
           "title": "Tài nguyên và cấu hình",
-          "explanation": "Request giúp scheduler chọn node phù hợp; limit CPU có thể gây throttle còn memory vượt limit có thể dẫn OOM kill. ConfigMap và Secret tách cấu hình khỏi image, nhưng Secret vẫn cần quyền truy cập hạn chế. Chọn request/limit theo workload đo được và tính cả startup.",
+          "explanation": "Request giúp scheduler chọn node phù hợp; limit CPU có thể gây throttle còn memory vượt limit có thể dẫn OOM kill. ConfigMap và Secret tách cấu hình khỏi image. Lưu ý Kubernetes Secret mặc định chỉ mã hóa base64 (encoding, không phải encryption), nên cần bật EncryptionConfiguration (mã hóa dữ liệu at-rest trong etcd), giới hạn chặt quyền RBAC đọc/liệt kê Secret và tránh ghi Secret ra log. Chọn request/limit theo workload đo được và tính cả giai đoạn startup.",
           "sourceIds": [
             "src.learn.k8s-resources",
-            "enrich.k8s.resources"
+            "enrich.k8s.resources",
+            "demo.k8s.secret"
           ],
           "outcomeIds": [
+            "kubernetes-fundamentals.outcome.3",
             "kubernetes-fundamentals.outcome.4"
           ]
         }
@@ -5364,7 +8076,8 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "src.learn.k8s-resources",
         "enrich.k8s.probes",
         "enrich.k8s.resources",
-        "enrich.k8s.service"
+        "enrich.k8s.service",
+        "demo.k8s.secret"
       ],
       "granularityRationale": "Desired state, workload, service, probe và tài nguyên tạo nền tảng vận hành nhất quán. Cấp phát cluster và từng trường API riêng không phù hợp để thành micro-Unit.",
       "reviewQuestionRationale": "Câu hỏi nhấn vào reconciliation và chẩn đoán thường gặp thay vì học thuộc manifest.",
@@ -5418,6 +8131,13 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "k8s.service"
           ]
+        },
+        {
+          "sourceId": "demo.k8s.secret",
+          "supports": "Bản chất base64 của Secret, quyền RBAC và mã hóa dữ liệu at-rest",
+          "coreIdeaIds": [
+            "k8s.resources"
+          ]
         }
       ],
       "reviewQuestions": [
@@ -5466,6 +8186,162 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "k8s.resources"
           ]
+        },
+        {
+          "id": "kubernetes-fundamentals.demo.review.1",
+          "prompt": "Sửa Pod trực tiếp có được Deployment giữ lâu dài không?",
+          "answer": "Không bảo đảm; controller reconcile theo template desired state.",
+          "explanation": "Sửa workload spec qua owner flow thay vì trông chờ Pod sống mãi.",
+          "coreIdeaIds": [
+            "k8s.state"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.demo.review.2",
+          "prompt": "Pod mới có chắc giữ cùng IP với Pod cũ không?",
+          "answer": "Không; dùng Service/discovery khi cần endpoint ổn định.",
+          "explanation": "Pod là đơn vị có thể thay thế.",
+          "coreIdeaIds": [
+            "k8s.workload"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.demo.review.3",
+          "prompt": "Liveness probe trỏ DB chung có nguy cơ gì?",
+          "answer": "DB lỗi làm mọi Pod restart, khuếch đại outage.",
+          "explanation": "Liveness xét khả năng process phục hồi; readiness xét nhận traffic.",
+          "coreIdeaIds": [
+            "k8s.health"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.demo.review.4",
+          "prompt": "Service khai báo `port: 80` và `targetPort: 8080`, nhưng container thực chất đang lắng nghe ở cổng `3000`. Triệu chứng là gì?",
+          "answer": "Service tạo endpoints tới Pod nhưng kết nối gửi tới bị `connection refused` vì `targetPort` không khớp cổng container đang listen.",
+          "explanation": "`port` là cổng Service tiếp nhận, còn `targetPort` phải khớp đúng `containerPort` bên trong Pod.",
+          "coreIdeaIds": [
+            "k8s.service"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.demo.review.5",
+          "prompt": "Requests và limits có vai trò giống nhau không?",
+          "answer": "Không; requests phục vụ scheduling, limits enforce tài nguyên theo loại.",
+          "explanation": "CPU có thể throttling; vượt memory limit có thể OOM kill.",
+          "coreIdeaIds": [
+            "k8s.resources"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.demo.review.6",
+          "prompt": "Service có tự tạo TLS cho mọi kết nối không?",
+          "answer": "Không; Service routing không tự cung cấp toàn bộ security transport.",
+          "explanation": "Cần cấu hình network/TLS/auth riêng theo boundary.",
+          "coreIdeaIds": [
+            "k8s.service"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.demo.review.7",
+          "prompt": "Deployment ba replicas có bảo đảm data DB được nhân ba không?",
+          "answer": "Không; workload replicas không tự replicate dữ liệu ứng dụng.",
+          "explanation": "Storage/DB replication cần cơ chế owner chuyên biệt.",
+          "coreIdeaIds": [
+            "k8s.workload"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.demo.review.8",
+          "prompt": "Secret base64 có nghĩa đã được mã hóa an toàn không?",
+          "answer": "Không; base64 chỉ encoding.",
+          "explanation": "Cần RBAC, encryption at rest và tránh log/expose secrets.",
+          "coreIdeaIds": [
+            "k8s.resources"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.demo.review.9",
+          "prompt": "Một Pod mới tạo mãi kẹt ở trạng thái `Pending` trên cluster. Công cụ và tín hiệu nào cần kiểm tra đầu tiên?",
+          "answer": "Chạy `kubectl describe pod <pod-name>` để đọc phần `Events` tìm lỗi thiếu CPU/RAM (`Insufficient cpu/memory`), node selector/affinity không khớp hay PVC chưa bind.",
+          "explanation": "`Pending` thường là triệu chứng scheduling hoặc phụ thuộc volume trước khi container kịp chạy.",
+          "coreIdeaIds": [
+            "k8s.state",
+            "k8s.resources"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.demo.review.10",
+          "prompt": "Rollout thành công có chứng minh chức năng nghiệp vụ đúng không?",
+          "answer": "Không; trạng thái rollout không thay kiểm tra user journey.",
+          "explanation": "Readiness, smoke và business metrics cung cấp bằng chứng khác nhau.",
+          "coreIdeaIds": [
+            "k8s.state"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.review.mcq.1",
+          "prompt": "Khác biệt cơ bản về vai trò giữa `Pod`, `Deployment` và `Service` trong Kubernetes là gì?",
+          "options": [
+            "`Pod` lưu giữ địa chỉ IP cố định vĩnh viễn; `Deployment` dùng để expose cổng ra Internet",
+            "`Pod` là đơn vị chạy container có thể bị thay thế; `Deployment` quản lý số replica và rollout; `Service` cung cấp endpoint/DNS ổn định tới nhóm Pod theo label",
+            "`Service` thay thế hoàn toàn nhu cầu khai báo `Deployment`",
+            "`Deployment` chỉ chạy được một Pod duy nhất trên toàn cluster"
+          ],
+          "correctOption": 1,
+          "answer": "`Pod` có vòng đời tạm thời; `Deployment` duy trì desired state và rollout; `Service` định tuyến ổn định tới các Pod khớp label.",
+          "explanation": "Vì Pod đổi IP khi bị thay thế, các dịch vụ khác gọi qua tên Service thay vì IP Pod.",
+          "coreIdeaIds": [
+            "k8s.workload",
+            "k8s.service"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.review.mcq.2",
+          "prompt": "Ứng dụng Java/ML mất 45 giây để khởi động xong mới mở cổng HTTP, trong khi `livenessProbe` có `periodSeconds: 5` và `failureThreshold: 3`. Giải pháp đúng là gì?",
+          "options": [
+            "Xóa cả `readinessProbe` lẫn `livenessProbe`",
+            "Bổ sung `startupProbe` có cửa sổ thời gian đủ dài (> 45s) để trì hoãn `livenessProbe` và `readinessProbe` cho tới khi startup thành công",
+            "Chuyển `Service` sang loại `ClusterIP`",
+            "Đặt `limits.memory` thấp xuống để Pod khởi động nhanh hơn"
+          ],
+          "correctOption": 1,
+          "answer": "`startupProbe` bảo vệ ứng dụng khởi động chậm bằng cách tạm giữ liveness/readiness cho đến khi startup pass.",
+          "explanation": "Nhờ đó không bị liveness kill vòng lặp lúc mới khởi động mà vẫn phát hiện nhanh nếu app treo về sau.",
+          "coreIdeaIds": [
+            "k8s.health"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.review.mcq.3",
+          "prompt": "Phát biểu nào đúng về `Secret` trong Kubernetes?",
+          "options": [
+            "Giá trị trong `Secret` được mã hóa bằng AES-256 ngay trong file YAML nên có thể commit công khai lên Git",
+            "`Secret` mặc định chỉ mã hóa biểu diễn base64 (không phải encryption); cần RBAC chặt, EncryptionConfiguration (at-rest trong etcd) và tránh lộ qua log",
+            "Bất kỳ Pod nào trong mọi namespace đều bắt buộc đọc được mọi Secret nếu dùng ClusterIP",
+            "`Secret` tự động xoay vòng mật khẩu database hàng ngày"
+          ],
+          "correctOption": 1,
+          "answer": "Base64 chỉ là encoding; an toàn Secret phụ thuộc kiểm soát RBAC và mã hóa at-rest trong etcd.",
+          "explanation": "Không commit file manifest chứa giá trị Secret thật lên repository.",
+          "coreIdeaIds": [
+            "k8s.resources"
+          ]
+        },
+        {
+          "id": "kubernetes-fundamentals.review.mcq.4",
+          "prompt": "Một container liên tục bị `OOMKilled` (exit code 137) ngay khi nhận lượng truy cập tăng nhẹ, dù node vật lý vẫn còn trống 8 GB RAM. Nguyên nhân phổ biến nhất là gì?",
+          "options": [
+            "`Service` thiếu `targetPort`",
+            "`resources.limits.memory` của container đặt thấp hơn mức tiêu thụ đỉnh thực tế của tiến trình",
+            "`readinessProbe` trả về HTTP 503",
+            "Giá trị `replicas` trong Deployment nhỏ hơn 3"
+          ],
+          "correctOption": 1,
+          "answer": "Container bị kernel cgroup OOM kill khi vượt quá `limits.memory` khai báo riêng cho container đó.",
+          "explanation": "Khác với CPU bị throttle khi chạm limit, vượt memory limit thường dẫn tới OOM kill tiến trình.",
+          "coreIdeaIds": [
+            "k8s.resources"
+          ]
         }
       ],
       "examples": [
@@ -5474,7 +8350,31 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "explanation": "Readiness loại traffic khi chưa sẵn sàng; liveness dành cho process cần restart.",
           "code": "readinessProbe:\n  httpGet: { path: /ready, port: 8080 }\nlivenessProbe:\n  httpGet: { path: /healthz, port: 8080 }",
           "language": "yaml",
-          "expectedResult": "Khởi động chậm không bị restart chỉ vì chưa nhận traffic."
+          "expectedResult": "Pod chưa pass `/ready` được loại khỏi Service endpoints mà không bị restart; nếu app khởi động chậm vượt ngưỡng liveness, cần bổ sung `startupProbe` (như ví dụ tiếp theo)."
+        },
+        {
+          "title": "DB chậm không được làm tất cả Pods restart",
+          "explanation": "API phụ thuộc DB đang chậm. Yêu cầu: tách /live kiểm process khỏi /ready kiểm khả năng nhận request, nêu ý nghĩa startup probe. YAML là phần container spec minh họa, cần ghép vào workload và endpoints thật.",
+          "language": "yaml",
+          "code": "startupProbe:\n  httpGet: { path: /live, port: 8080 }\n  failureThreshold: 30\n  periodSeconds: 2\nlivenessProbe:\n  httpGet: { path: /live, port: 8080 }\n  periodSeconds: 10\nreadinessProbe:\n  httpGet: { path: /ready, port: 8080 }\n  periodSeconds: 5",
+          "expectedResult": "Khi chỉ DB mất kết nối, /ready có thể fail để ngừng nhận traffic, /live vẫn pass nếu process có thể tự phục hồi. Thresholds là ví dụ cần đo; không claim đã deploy cluster."
+        }
+      ],
+      "practice": [
+        {
+          "id": "kubernetes-fundamentals.demo.practice",
+          "title": "Thực hành: Khai báo Deployment + Service + Probes + Resources & Secret an toàn",
+          "instructions": "Viết một bộ manifest Kubernetes (hoặc thử trên cluster local như kind/minikube): (1) `Deployment` có `replicas: 2`, label khớp `Service` `ClusterIP` (`port: 80`, `targetPort: 8080`), tách `startupProbe`, `readinessProbe` (`/ready`) và `livenessProbe` (`/live`); (2) Khai báo `resources.requests` và `resources.limits` (CPU/memory) hợp lý; (3) Nạp biến cấu hình từ `ConfigMap` và thông tin nhạy cảm giả lập từ `Secret` (không commit Secret thật, ghi rõ cần RBAC + etcd encryption at-rest). Mô phỏng kịch bản sai `selector` hoặc sai `limits.memory` quá thấp và ghi lại cách chẩn đoán bằng `kubectl get endpoints` và `kubectl describe pod`.",
+          "sourceIds": [
+            "src.k8s",
+            "src.learn.k8s-services",
+            "src.learn.k8s-probes",
+            "src.learn.k8s-resources",
+            "enrich.k8s.probes",
+            "enrich.k8s.resources",
+            "enrich.k8s.service",
+            "demo.k8s.secret"
+          ]
         }
       ]
     },
@@ -5488,10 +8388,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "src.learn.k8s-resources",
         "enrich.k8s.probes",
         "enrich.k8s.resources",
-        "enrich.k8s.service"
+        "enrich.k8s.service",
+        "demo.k8s.secret"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -5698,10 +8599,13 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
     "content": {
       "scope": "Vòng đời và cách kiểm tra tiến trình, quyền tệp cùng hành vi phân giải tên và mạng cơ bản trên Linux. Viết shell script, quản trị bản phân phối, thiết kế chính sách ACL và lập trình kernel nằm ngoài phạm vi.",
       "inScope": [
-        "Kiểm tra tiến trình, quyền tệp và cấu hình mạng cơ bản trên Linux."
+        "Vòng đời tiến trình: PID, owner, supervisor, signal (`SIGTERM` vs `SIGKILL`), zombie reaping và áp lực dung lượng đĩa do log",
+        "Quyền tệp và thư mục Unix: owner/group, execute traversal trên thư mục và thực thi `chmod` theo nguyên tắc least privilege",
+        "Kiểm tra mạng theo lớp: phân giải tên, định tuyến, `ss` kiểm tra socket/cổng lắng nghe (`127.0.0.1` vs `0.0.0.0`), network namespace container và firewall UFW cơ bản"
       ],
       "outOfScope": [
-        "Ôn thi chứng chỉ riêng của nhà cung cấp và tra cứu API toàn diện."
+        "Lập trình shell script nâng cao, quản trị bản phân phối Linux chi tiết và phát triển kernel",
+        "Thiết kế chính sách ACL/SELinux/AppArmor phức tạp và ôn thi chứng chỉ riêng của nhà cung cấp"
       ],
       "outcomes": [
         {
@@ -5721,7 +8625,7 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "linux-fundamentals.process",
           "title": "Tiến trình và signal",
-          "explanation": "Một tiến trình có định danh, thông tin xác thực, tài nguyên đang mở và trạng thái thực thi. Signal yêu cầu hoặc thông báo thay đổi trạng thái; tiến trình không phải lúc nào cũng kết thúc ngay hay một cách êm thấm. Hãy kiểm tra tiến trình sở hữu và vòng đời của nó trước khi dừng, nhất là khi bộ giám sát có thể khởi chạy lại. `SIGTERM` yêu cầu dừng êm và có thể được xử lý; `SIGKILL` không thể bắt, chỉ dùng khi cần. PID có thể tái sử dụng nên kiểm tra command, owner và supervisor.",
+          "explanation": "Một tiến trình có định danh, thông tin xác thực, tài nguyên đang mở và trạng thái thực thi. Signal yêu cầu hoặc thông báo thay đổi trạng thái; `SIGTERM` yêu cầu dừng êm và có thể được xử lý, còn `SIGKILL` không thể bắt, chỉ dùng khi cần. PID có thể tái sử dụng nên cần kiểm tra command, owner và supervisor. Tiến trình zombie (`Z`) là tiến trình đã kết thúc nhưng tiến trình cha chưa gọi `wait` để thu dọn (reap) trạng thái—`kill` zombie không có tác dụng, cần xử lý ở tiến trình cha. Khi log làm đầy đĩa, đo dung lượng (`df`/`du`), kiểm tra file đang bị xóa nhưng còn tiến trình giữ file descriptor mở và xoay vòng/dọn log theo policy chứ không xóa tùy tiện dữ liệu hệ thống.",
           "sourceIds": [
             "src.linux-ps",
             "src.linux-signal"
@@ -5733,10 +8637,11 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "linux-fundamentals.permissions",
           "title": "Chủ sở hữu và quyền truy cập",
-          "explanation": "Quyền Unix biểu thị khả năng đọc, ghi và thực thi của chủ sở hữu, nhóm và những người khác. Quyền hiệu lực còn phụ thuộc khả năng đi qua thư mục, ACL, capability và danh tính tiến trình. Thay đổi quyền đệ quy quá rộng có thể làm lộ dữ liệu hoặc phá hỏng khả năng thực thi. Execute trên directory nghĩa là traversal; execute trên file là quyền khác. `chmod 777` thường không sửa đúng owner/group và mở quyền quá mức.",
+          "explanation": "Quyền Unix biểu thị khả năng đọc, ghi và thực thi của chủ sở hữu, nhóm và những người khác. Quyền hiệu lực còn phụ thuộc khả năng đi qua thư mục, ACL, capability và danh tính tiến trình. Thay đổi quyền đệ quy quá rộng có thể làm lộ dữ liệu hoặc phá hỏng khả năng thực thi. Execute trên directory nghĩa là traversal; execute trên file là quyền khác. Dùng `chmod` theo ký hiệu (ví dụ `u+x`) hoặc octal tối thiểu (như `640`/`750`), tránh `chmod 777` vì không sửa đúng owner/group và mở quyền quá mức.",
           "sourceIds": [
             "src.linux-chmod",
-            "src.linux-ps"
+            "src.linux-ps",
+            "demo.linux.chmod1-man"
           ],
           "outcomeIds": [
             "linux-fundamentals.outcome.2"
@@ -5745,10 +8650,12 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "id": "linux-fundamentals.network",
           "title": "Mạng máy chủ và phân giải tên",
-          "explanation": "Định tuyến gửi gói qua interface phù hợp; DNS phân giải tên thành địa chỉ. Chẩn đoán theo lớp: interface/route, DNS, TCP, rồi protocol/TLS. DNS thành công chưa chứng minh port hay dịch vụ truy cập được; ping cũng không chứng minh HTTP khả dụng.",
+          "explanation": "Định tuyến gửi gói qua interface phù hợp; DNS phân giải tên thành địa chỉ. Chẩn đoán theo lớp: interface/route, DNS, socket/listener (`ss -ltnp` phân biệt bind loopback `127.0.0.1` với `0.0.0.0`), firewall (như UFW mặc định chặn kết nối đến nếu chưa cho phép cổng), rồi protocol/TLS. Lưu ý trong container, `localhost` trỏ tới chính network namespace của container chứ không phải máy host. DNS thành công chưa chứng minh port hay dịch vụ truy cập được; ping cũng không chứng minh HTTP khả dụng.",
           "sourceIds": [
             "src.linux-ip",
-            "src.linux-resolv"
+            "src.linux-resolv",
+            "demo.linux.ss-man",
+            "enrich.linux.ufw"
           ],
           "outcomeIds": [
             "linux-fundamentals.outcome.3"
@@ -5760,7 +8667,10 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "src.linux-signal",
         "src.linux-chmod",
         "src.linux-ip",
-        "src.linux-resolv"
+        "src.linux-resolv",
+        "demo.linux.ss-man",
+        "demo.linux.chmod1-man",
+        "enrich.linux.ufw"
       ],
       "granularityRationale": "Đây là năng lực có thể tái sử dụng, gồm các quyết định và dạng lỗi liên quan; lệnh, API và ví dụ riêng lẻ được giữ làm nội dung giảng dạy.",
       "reviewQuestionRationale": "Câu hỏi yêu cầu người học vận dụng cách lập luận và bằng chứng thay vì chỉ nhớ thuật ngữ rời rạc.",
@@ -5797,6 +8707,27 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         {
           "sourceId": "src.linux-resolv",
           "supports": "Mạng máy chủ và phân giải tên",
+          "coreIdeaIds": [
+            "linux-fundamentals.network"
+          ]
+        },
+        {
+          "sourceId": "demo.linux.ss-man",
+          "supports": "Kiểm tra cổng lắng nghe, địa chỉ bind và kết nối TCP/UDP bằng ss(8)",
+          "coreIdeaIds": [
+            "linux-fundamentals.network"
+          ]
+        },
+        {
+          "sourceId": "demo.linux.chmod1-man",
+          "supports": "Phân quyền đọc/ghi/thực thi cho tệp và thư mục bằng chmod(1)",
+          "coreIdeaIds": [
+            "linux-fundamentals.permissions"
+          ]
+        },
+        {
+          "sourceId": "enrich.linux.ufw",
+          "supports": "Cấu hình tường lửa UFW mặc định và quản trị cổng cho phép an toàn",
           "coreIdeaIds": [
             "linux-fundamentals.network"
           ]
@@ -5847,6 +8778,160 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "coreIdeaIds": [
             "linux-fundamentals.process"
           ]
+        },
+        {
+          "id": "linux-fundamentals.demo.review.1",
+          "prompt": "Đã chạy `rm` xóa một file log nhiều GB nhưng `df -h` vẫn báo ổ đĩa đầy 100%. Nguyên nhân thường là gì?",
+          "answer": "Một tiến trình đang chạy vẫn mở file descriptor (FD) tới file log vừa xóa nên kernel chưa giải phóng các block đĩa cho tới khi đóng FD hoặc restart/reopen log có kiểm soát.",
+          "explanation": "Dùng công cụ kiểm tra file đang mở (như `lsof +L1`) và dùng cơ chế rotate/reload log thay vì `rm` nóng trên file đang ghi.",
+          "coreIdeaIds": [
+            "linux-fundamentals.process"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.demo.review.2",
+          "prompt": "PID có định danh vĩnh viễn một service không?",
+          "answer": "Không; PID có thể tái sử dụng.",
+          "explanation": "Trước stop cần kiểm process identity/owner/start time theo runtime guard.",
+          "coreIdeaIds": [
+            "linux-fundamentals.process"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.demo.review.3",
+          "prompt": "File cấu hình chứa key kết nối cần cho phép owner đọc/ghi, group dịch vụ chỉ đọc, còn người khác không có quyền gì. Cách viết `chmod` tối thiểu là gì?",
+          "answer": "Dùng `chmod 640 <file>` (hoặc `chmod u=rw,g=r,o= <file>`), tránh mở quyền thừa như `chmod 777`.",
+          "explanation": "Kết hợp đúng owner/group với `640` bảo đảm nguyên tắc least privilege cho file cấu hình.",
+          "coreIdeaIds": [
+            "linux-fundamentals.permissions"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.demo.review.4",
+          "prompt": "Tiến trình web chạy dưới user `app` (UID 1001) không đọc được thư mục mount từ host có owner UID 1000 và quyền `700`. Vì sao và cần kiểm tra gì?",
+          "answer": "Kernel đối chiếu quyền theo UID/GID thực tế của tiến trình, không theo tên user hiển thị; cần kiểm tra UID/GID hiệu lực (`id`) và ownership/group đọc phù hợp.",
+          "explanation": "Sự lệch UID giữa môi trường host và container/service là nguyên nhân phổ biến của lỗi `Permission denied`.",
+          "coreIdeaIds": [
+            "linux-fundamentals.permissions"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.demo.review.5",
+          "prompt": "localhost trong container có trỏ host không?",
+          "answer": "Thông thường trỏ chính network namespace container.",
+          "explanation": "Dùng địa chỉ/service discovery đúng boundary.",
+          "coreIdeaIds": [
+            "linux-fundamentals.network"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.demo.review.6",
+          "prompt": "Service đã bind `0.0.0.0:8080` trong `ss -ltnp` nhưng máy khác vẫn bị timeout khi kết nối, trong khi `curl http://127.0.0.1:8080` trên chính máy chủ lại thành công. Nên kiểm tra lớp nào tiếp theo?",
+          "answer": "Kiểm tra tường lửa trên host (ví dụ `ufw status`), security group mạng và bảng định tuyến xem cổng 8080 có đang bị chặn từ ngoài vào không.",
+          "explanation": "Cổng đã mở ở socket vẫn có thể bị chính sách firewall mặc định deny chặn trước khi tới tiến trình.",
+          "coreIdeaIds": [
+            "linux-fundamentals.network"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.demo.review.7",
+          "prompt": "Process zombie có chạy CPU như process bình thường không?",
+          "answer": "Không; nó đã kết thúc nhưng parent chưa reap trạng thái.",
+          "explanation": "Giải quyết parent/reaping thay vì kill zombie như process đang chạy.",
+          "coreIdeaIds": [
+            "linux-fundamentals.process"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.demo.review.8",
+          "prompt": "Owner file là root nhưng app chạy nonroot cần làm gì?",
+          "answer": "Cấp quyền đọc/ghi đúng path qua user/group hoặc ownership được duyệt.",
+          "explanation": "Đừng đổi toàn bộ filesystem thành writable.",
+          "coreIdeaIds": [
+            "linux-fundamentals.permissions"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.demo.review.9",
+          "prompt": "ss cho thấy listen 127.0.0.1:8080 thì máy khác truy cập trực tiếp được không?",
+          "answer": "Không qua địa chỉ mạng ngoài theo binding đó.",
+          "explanation": "Kiểm binding, routing và firewall trước khi đổi app code.",
+          "coreIdeaIds": [
+            "linux-fundamentals.network"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.demo.review.10",
+          "prompt": "Log file đầy disk ảnh hưởng service thế nào?",
+          "answer": "Writes, DB hoặc process có thể lỗi; cần đo usage và policy rotate/retention.",
+          "explanation": "Không xóa tùy tiện data/history để giải phóng dung lượng.",
+          "coreIdeaIds": [
+            "linux-fundamentals.process"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.review.mcq.1",
+          "prompt": "Khi kiểm tra `ps aux` thấy nhiều tiến trình ở trạng thái `Z` (`<defunct>`), cách xử lý đúng về bản chất là gì?",
+          "options": [
+            "Chạy lặp lại `kill -9 <zombie-pid>` liên tục cho tới khi biến mất",
+            "Kiểm tra tiến trình cha (PPID) vì zombie đã kết thúc thực thi và đang chờ tiến trình cha gọi `wait()` để reap trạng thái",
+            "Chạy `chmod 777` lên thư mục `/proc`",
+            "Thay đổi DNS resolver của máy chủ"
+          ],
+          "correctOption": 1,
+          "answer": "Tiến trình zombie đã kết thúc nên `kill -9` lên nó không có tác dụng; cần kiểm tra/sửa cơ chế reap ở tiến trình cha.",
+          "explanation": "PID zombie vẫn nằm trong bảng tiến trình chỉ để giữ exit status cho cha đọc.",
+          "coreIdeaIds": [
+            "linux-fundamentals.process"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.review.mcq.2",
+          "prompt": "User `web` có quyền đọc (`r--`) trên file `/srv/app/config.json`, nhưng vẫn gặp `Permission denied` khi mở file đó theo đường dẫn đầy đủ. Quyền nào trên thư mục cha `/srv/app` có thể đang bị thiếu?",
+          "options": [
+            "Quyền execute/traverse (`x`) trên thư mục `/srv` hoặc `/srv/app`",
+            "Quyền write (`w`) trên toàn bộ ổ đĩa `/`",
+            "Quyền execute (`x`) trên chính file `config.json`",
+            "Quyền mở cổng 80 trong tường lửa UFW"
+          ],
+          "correctOption": 0,
+          "answer": "Để truy cập file bên trong thư mục, user cần quyền execute (`x` = traversal) trên các thư mục dọc theo đường dẫn.",
+          "explanation": "Quyền `r` trên thư mục chỉ cho phép liệt kê tên file, còn quyền `x` mới cho phép đi qua thư mục để mở inode con.",
+          "coreIdeaIds": [
+            "linux-fundamentals.permissions"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.review.mcq.3",
+          "prompt": "Kết quả `ss -ltnp` hiển thị dòng `LISTEN 0 511 127.0.0.1:8080 0.0.0.0:*`. Kết luận nào chính xác?",
+          "options": [
+            "Dịch vụ đang lắng nghe trên mọi giao diện mạng của máy chủ và sẵn sàng nhận traffic từ Internet",
+            "Dịch vụ chỉ lắng nghe trên giao diện loopback `127.0.0.1` của host đó, các máy khác trong mạng không thể kết nối trực tiếp vào cổng 8080",
+            "Dịch vụ chưa khởi động thành công",
+            "UFW chắc chắn đã mở cổng 8080 cho toàn bộ mạng LAN"
+          ],
+          "correctOption": 1,
+          "answer": "Socket đang bind ở `127.0.0.1:8080` nên chỉ nhận kết nối cục bộ từ chính máy (network namespace) đó.",
+          "explanation": "Muốn nhận kết nối từ máy khác (khi firewall cho phép), dịch vụ cần bind địa chỉ interface ngoài hoặc `0.0.0.0`.",
+          "coreIdeaIds": [
+            "linux-fundamentals.network"
+          ]
+        },
+        {
+          "id": "linux-fundamentals.review.mcq.4",
+          "prompt": "Một tiến trình chạy trong container gọi tới `http://localhost:5432` nhưng báo `Connection refused` dù PostgreSQL đang chạy ở port 5432 trên máy host. Vì sao?",
+          "options": [
+            "`localhost` trong container trỏ vào chính network namespace riêng của container đó, không trỏ vào máy host",
+            "Lệnh `chmod` trên máy host đã chặn kết nối loopback",
+            "PostgreSQL không hỗ trợ giao thức TCP trên Linux",
+            "`SIGTERM` tự động đóng cổng 5432 mỗi 5 giây"
+          ],
+          "correctOption": 0,
+          "answer": "Mỗi container mặc định có network namespace riêng nên `localhost` là chính container đó.",
+          "explanation": "Cần kết nối qua tên service trong cùng Docker network hoặc địa chỉ/gateway được cấp phép.",
+          "coreIdeaIds": [
+            "linux-fundamentals.network"
+          ]
         }
       ],
       "examples": [
@@ -5856,6 +8941,30 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
           "code": "getent hosts api.example.test\nip route get 10.0.0.12\ncurl -v --connect-timeout 3 http://api.example.test:8080/health",
           "language": "shell",
           "expectedResult": "Mỗi lệnh cung cấp bằng chứng cho lớp khác nhau; ping không đủ kết luận."
+        },
+        {
+          "title": "Phân biệt lỗi bind với lỗi firewall",
+          "explanation": "API báo chạy ở 8080 nhưng host khác không truy cập được. Cần điều tra từ process/listener tới route/firewall mà không mở mọi cổng hoặc dùng `chmod 777`.",
+          "language": "text",
+          "code": "1. Kiểm đúng process identity và log startup đã redact.\n2. ss -ltnp: listener 127.0.0.1:8080 hay 0.0.0.0:8080?\n3. Thử request local tới endpoint đúng, kiểm status ứng dụng.\n4. Kiểm network namespace, route và firewall (ví dụ ufw status) theo quyền.\n5. Chỉ thay binding/rule cần thiết sau khi xác nhận exposure mong muốn.",
+          "expectedResult": "Nếu chỉ bind loopback, vấn đề khác với cổng đã bind `0.0.0.0` nhưng firewall chặn. Lệnh quan sát không tự cấp quyền mở mạng; port/process phải thuộc lab hoặc hệ thống được phép."
+        }
+      ],
+      "practice": [
+        {
+          "id": "linux-fundamentals.demo.practice",
+          "title": "Thực hành: Chẩn đoán cổng mạng (ss + UFW), quyền file tối thiểu và sự cố đầy đĩa do log",
+          "instructions": "Trên máy Linux/VM lab: (1) Khởi chạy một HTTP server nhỏ nghe ở `127.0.0.1:8080`, dùng `ss -ltnp` để xác nhận địa chỉ bind và kiểm tra trạng thái firewall (`sudo ufw status`), sau đó đối chiếu kịch bản đổi sang `0.0.0.0:8080` (chỉ mở rule tường lửa hẹp khi cần); (2) Tạo một thư mục/file cấu hình giả lập lỗi `Permission denied` do thiếu bit `x` ở thư mục cha hoặc sai owner, khắc phục bằng `chown`/`chmod` tối thiểu (không dùng `chmod 777`); (3) Kiểm tra `df -h`, `du -sh` và `lsof +L1` để mô tả quy trình xử lý an toàn khi log làm đầy đĩa mà không làm mất dữ liệu đang chạy.",
+          "sourceIds": [
+            "src.linux-ps",
+            "src.linux-signal",
+            "src.linux-chmod",
+            "src.linux-ip",
+            "src.linux-resolv",
+            "demo.linux.ss-man",
+            "demo.linux.chmod1-man",
+            "enrich.linux.ufw"
+          ]
         }
       ]
     },
@@ -5867,10 +8976,13 @@ export const CANDIDATE_ITEMS_PART2: RoadmapItem[] = [
         "src.linux-signal",
         "src.linux-chmod",
         "src.linux-ip",
-        "src.linux-resolv"
+        "src.linux-resolv",
+        "demo.linux.ss-man",
+        "demo.linux.chmod1-man",
+        "enrich.linux.ufw"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },

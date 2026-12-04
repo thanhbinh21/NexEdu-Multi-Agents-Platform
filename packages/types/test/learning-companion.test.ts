@@ -1,4 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { createCompanionConversationRequestSchema as engineConversationRequest } from '../src/learning-companion.js';
+
+describe('Versioned unified conversation admission', () => {
+  const request = { requestId: '00000000-0000-4000-8000-000000000001', consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } };
+  it('accepts explicit unified engine selection without changing legacy request shape', () => {
+    expect(engineConversationRequest.safeParse(request).success).toBe(true);
+    expect(engineConversationRequest.safeParse({ ...request, engineVersion: 'UNIFIED_V1' }).success).toBe(true);
+  });
+  it('rejects arbitrary engine and provider routing fields in user admission', () => {
+    expect(engineConversationRequest.safeParse({ ...request, engineVersion: 'experimental' }).success).toBe(false);
+    expect(engineConversationRequest.safeParse({ ...request, engineVersion: 'UNIFIED_V1', provider: 'arbitrary' }).success).toBe(false);
+  });
+});
 import { aiPendingActionV1Schema, backupConsentProfileSchema } from '../src/ai-harness.js';
 import {
   agentCompositionV1Schema,
@@ -87,6 +100,17 @@ describe('Learning Companion shared contracts', () => {
     expect(aiPendingActionV1Schema.safeParse(edit).success).toBe(true);
     expect(aiPendingActionV1Schema.safeParse({ ...edit, targetRefs: [] }).success).toBe(false);
     expect(aiPendingActionV1Schema.safeParse({ ...edit, expectedRevision: undefined }).success).toBe(false);
+
+    for (const operation of ['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'] as const) {
+      const v2Edit = { ...operator, operation, planId: requestId, expectedRevision: 3,
+        targetRefs: [{ kind: 'MY_ROADMAP', id: requestId, revision: 3 }] };
+      expect(aiPendingActionV1Schema.safeParse(v2Edit).success).toBe(true);
+      expect(aiPendingActionV1Schema.safeParse({ ...v2Edit, targetRefs: [{ kind: 'MY_ROADMAP', id: turnId, revision: 3 }] }).success).toBe(false);
+      expect(aiPendingActionV1Schema.safeParse({ ...v2Edit, targetRefs: [{ kind: 'MY_ROADMAP', id: requestId, revision: 4 }] }).success).toBe(false);
+      expect(aiPendingActionV1Schema.safeParse({ ...v2Edit, targetRefs: [
+        { kind: 'MY_ROADMAP', id: requestId, revision: 3 }, { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' },
+      ] }).success).toBe(false);
+    }
   });
 
   it('carries history truncation and server-verified answer origin without permitting model-owned metadata', () => {

@@ -164,7 +164,7 @@ export default async function RoadmapItemPage({
             <div className="border-t border-white/50 pt-3">
               <Link
                 prefetch={false}
-                href={`/my-roadmaps/operator?${new URLSearchParams({ contextKind: 'ITEM', id: itemId, returnTo: returnHref })}`}
+                href={`/ai?${new URLSearchParams({ contextKind: 'ITEM', id: itemId, returnTo: returnHref })}`}
                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary transition-colors hover:border-primary/40 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Agent1Avatar className="size-4" />

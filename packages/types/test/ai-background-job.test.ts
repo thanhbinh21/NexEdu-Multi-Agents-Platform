@@ -8,6 +8,17 @@ const envelope = { event_id: `${job.jobId}:1`, event_type: 'ai.background.jobs.v
   timestamp: '2026-11-11T12:00:00.000Z', trace_id: 'fixture', data: job };
 
 describe('AI background job v2 contract', () => {
+  it('routes only reference-bound RUN_CHILD and JOIN_CHILD events through v4', () => {
+    for (const kind of ['RUN_CHILD', 'JOIN_CHILD']) {
+      const data = { ...job, schemaVersion: 4, kind, workflowEpoch: 2 };
+      expect(contracts.aiBackgroundJobAnySchema.safeParse(data).success).toBe(true);
+      expect(contracts.parseAiBackgroundJobEnvelope(JSON.stringify({ ...envelope, data })).data).toEqual(data);
+      for (const patch of [{ schemaVersion: 2 }, { schemaVersion: 3 }, { kind: 'RUN_RESEARCH' },
+        { workflowEpoch: 0 }, { messages: [] }, { sourceText: 'private' }]) {
+        expect(contracts.aiBackgroundJobAnySchema.safeParse({ ...data, ...patch }).success).toBe(false);
+      }
+    }
+  });
   it('exports a strict reference-only schema for both runnable targets', () => {
     expect(contracts).toHaveProperty('aiBackgroundJobSchema');
     const schema = contracts.aiBackgroundJobSchema;

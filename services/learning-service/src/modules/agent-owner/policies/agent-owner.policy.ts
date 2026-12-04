@@ -18,15 +18,24 @@ const createGrantSchema = z.object({
 
 export type AgentOwnerCreateGrant = z.infer<typeof createGrantSchema>;
 
-const nativeOperationSchema = z.enum(['APPEND', 'ARCHIVE', 'RENAME_TITLE', 'REORDER_PLACEMENTS', 'REMOVE_PLACEMENTS']);
+const nativeOperationSchema = z.enum(['APPEND', 'ARCHIVE', 'RENAME_TITLE', 'REORDER_PLACEMENTS', 'REMOVE_PLACEMENTS',
+  'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER']);
+const operationalOwnerActionsApprovalRef = 'PO-unified-ai-core-development-owner-actions-2026-12-04';
+const operationalOwnerActionsSchema = z.object({
+  version: z.literal(1),
+  approvalRef: z.literal(operationalOwnerActionsApprovalRef),
+  operations: z.array(z.enum(['APPEND', 'RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER']))
+    .length(6).refine(operations => new Set(operations).size === operations.length),
+}).strict();
 const developmentCreateGrantSchema = z.object({
   version: z.literal(1),
   id: z.string().uuid(),
   startsAt: z.string().datetime({ offset: true }),
   expiresAt: z.string().datetime({ offset: true }).nullable(),
   operational: z.literal(true).optional(),
+  operationalOwnerActions: operationalOwnerActionsSchema.optional(),
   maxCreateEffects: z.number().int().min(1).max(20).optional(),
-  nativeOperations: z.array(nativeOperationSchema).min(1).max(5)
+  nativeOperations: z.array(nativeOperationSchema).min(1).max(9)
     .refine(operations => new Set(operations).size === operations.length).optional(),
   nativeTaskIds: z.array(z.string().uuid()).min(1).max(20)
     .refine(taskIds => new Set(taskIds).size === taskIds.length).optional(),
@@ -35,9 +44,10 @@ const developmentCreateGrantSchema = z.object({
 }).strict().refine(grant => {
   const nativeGrant = grant.nativeOperations !== undefined || grant.nativeTaskIds !== undefined
     || grant.nativeTargetPlanIds !== undefined || grant.maxNativeEffects !== undefined;
-  return !nativeGrant || !grant.operational && grant.nativeOperations !== undefined && grant.nativeTaskIds !== undefined
+  return (!nativeGrant || !grant.operational && grant.nativeOperations !== undefined && grant.nativeTaskIds !== undefined
     && grant.nativeTargetPlanIds !== undefined && grant.maxNativeEffects !== undefined
-    && grant.nativeTaskIds.length === grant.nativeTargetPlanIds.length;
+    && grant.nativeTaskIds.length === grant.nativeTargetPlanIds.length)
+    && (grant.operationalOwnerActions === undefined || grant.operational === true);
 });
 
 export type LearningDevelopmentCreateGrant = z.infer<typeof developmentCreateGrantSchema>;

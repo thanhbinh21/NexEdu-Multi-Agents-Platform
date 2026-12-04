@@ -26,6 +26,8 @@ const TERMINAL_RECENCY_MS = 6 * 60 * 60 * 1_000;
 export function isIndicatorRouteHidden(pathname: string | null): boolean {
   if (!pathname) return true;
   return (
+    pathname === '/ai' ||
+    pathname.startsWith('/ai/') ||
     pathname === '/research' ||
     pathname.startsWith('/research/') ||
     pathname === '/my-roadmaps/operator' ||

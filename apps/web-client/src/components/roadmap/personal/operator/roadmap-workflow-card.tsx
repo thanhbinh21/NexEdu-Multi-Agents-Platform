@@ -7,6 +7,7 @@ import type {
   OperatorCapabilities,
   OperatorTaskView,
   PersonalRoadmapEditPreviewV1,
+  PersonalRoadmapItemActionPreviewV2,
   PersonalRoadmapResolutions,
   RoadmapDataset,
 } from '@lms/types';
@@ -29,31 +30,45 @@ import { RoadmapProposalEditor } from './roadmap-proposal-editor';
 import { isCurrentOperatorConfirmationTarget, operatorConfirmationTarget, type OperatorConfirmationTarget } from './operator-confirmation-target';
 
 const editConfirmationLabels = {
+  ITEM_ADD: 'Xác nhận thêm mục',
+  ITEM_REMOVE: 'Xác nhận xóa mục',
+  ITEM_UPDATE: 'Xác nhận cập nhật mục',
+  ITEM_REORDER: 'Xác nhận sắp xếp mục',
   REMOVE_PLACEMENTS: 'Xác nhận xóa mục khỏi My Roadmap',
   RENAME_TITLE: 'Xác nhận đổi tên My Roadmap',
   REORDER_PLACEMENTS: 'Xác nhận sắp xếp lại mục',
 } as const;
 
+type OwnerEditPreview = PersonalRoadmapEditPreviewV1 | PersonalRoadmapItemActionPreviewV2;
+const itemImportanceLabels = { REQUIRED: 'Bắt buộc', RECOMMENDED: 'Nên học', OPTIONAL: 'Tùy chọn' } as const;
+
 function EditPreviewBlock({
   edit,
   dataset,
   labels,
+  groupLabels,
+  previewIdentityReady,
 }: {
-  edit: PersonalRoadmapEditPreviewV1;
+  edit: OwnerEditPreview;
   dataset: RoadmapDataset | null;
   labels: Record<string, string>;
+  groupLabels: Record<string, string>;
+  previewIdentityReady: boolean;
 }) {
   const op = edit.operation;
-  const removedLabels = op.kind === 'REMOVE_PLACEMENTS'
+  const groupLabel = (id: string) => groupLabels[id] ?? dataset?.roadmaps.flatMap((roadmap) => roadmap.groups)
+    .find((group) => group.id === id)?.title ?? 'Nhóm đã chọn';
+  const removedLabels = op.kind === 'REMOVE_PLACEMENTS' || op.kind === 'ITEM_REMOVE'
     ? Object.fromEntries(op.removedPlacements.map((row) => [
         row.placementId,
-        dataset?.items.find((item) => item.id === row.itemId)?.title ?? 'Mục kiến thức',
+        (row.itemId ? dataset?.items.find((item) => item.id === row.itemId)?.title : undefined)
+          ?? ('private' in row && row.private ? 'Mục cá nhân' : 'Mục kiến thức'),
       ]))
     : {};
   const label = (id: string) => labels[id] ?? removedLabels[id] ?? 'Mục học đã chọn';
 
   return (
-    <Alert variant={op.kind === 'REMOVE_PLACEMENTS' ? 'warning' : 'info'}>
+    <Alert variant={op.kind === 'REMOVE_PLACEMENTS' || op.kind === 'ITEM_REMOVE' ? 'warning' : 'info'}>
       <AlertTitle>{edit.title} · phiên bản {edit.revision}</AlertTitle>
       <AlertDescription className="flex flex-col gap-3">
         {op.kind === 'RENAME_TITLE' && (
@@ -63,10 +78,55 @@ function EditPreviewBlock({
             Tên mới: <strong>{op.afterTitle}</strong>
           </p>
         )}
-        {op.kind === 'REORDER_PLACEMENTS' && (
-          <div className="overflow-x-auto">
+        {op.kind === 'ITEM_ADD' && (
+          <div className="grid gap-2">
+            <p>
+              Thêm <strong>{dataset?.items.find((item) => item.id === op.addedPlacement.itemId)?.title ?? 'mục kiến thức'}</strong>
+              {' '}vào nhóm <strong>{groupLabel(op.addedPlacement.groupId)}</strong>, vị trí {op.addedPlacement.order + 1}.
+            </p>
+            <p>Độ ưu tiên: {itemImportanceLabels[op.addedPlacement.importance]}.</p>
+            {op.addedPlacement.context && <p>Bối cảnh: {op.addedPlacement.context}</p>}
+          </div>
+        )}
+        {op.kind === 'ITEM_REMOVE' && (
+          <>
+            <p>Chỉ xóa {op.removedPlacements.length} mục đã chọn khỏi lộ trình này.</p>
+            <ul aria-label="Các mục sẽ bị xóa" className="flex flex-col gap-1">
+              {op.removedPlacements.map((row) => (
+                <li key={row.placementId}>{label(row.placementId)} · {groupLabel(row.groupId)} · vị trí {row.order + 1}</li>
+              ))}
+            </ul>
+            <p className="text-xs">
+              Tiến độ học toàn cục được giữ nguyên. Giữ lại {op.learningRetention.contextNotesRetained} ghi chú bối cảnh
+              {' '}và {op.learningRetention.existingNotesRetained} ghi chú hiện có.
+            </p>
+            <p className="text-xs">
+              Quan hệ bị xóa: {op.removedRelations.length}; lựa chọn bị lọc: {op.removedChoiceCandidates.length};
+              {' '}tài nguyên được lưu trữ: {op.archivedResourceSelections.length}; vị trí được xếp lại: {op.orderChanges.length}.
+              {op.learningRetention.cursorWillBeFiltered ? ' Vị trí học hiện tại sẽ được lọc.' : ''}
+            </p>
+          </>
+        )}
+        {op.kind === 'ITEM_UPDATE' && (
+          <div className="grid gap-2">
+            <p>{label(op.placementId)}</p>
+            {op.before.importance !== op.after.importance && (
+              <p>Độ ưu tiên: {itemImportanceLabels[op.before.importance]} → {itemImportanceLabels[op.after.importance]}.</p>
+            )}
+            {op.contextChanged && <p>Bối cảnh mới: {op.after.context ?? 'Đã xóa bối cảnh.'}</p>}
+            {op.after.privateTitle && <p>Tiêu đề cá nhân mới: {op.after.privateTitle}</p>}
+            {op.after.privateDescription !== undefined && <p>Mô tả cá nhân mới: {op.after.privateDescription || 'Đã xóa mô tả.'}</p>}
+          </div>
+        )}
+        {(op.kind === 'REORDER_PLACEMENTS' || op.kind === 'ITEM_REORDER') && (
+          op.kind === 'ITEM_REORDER' && !previewIdentityReady ? (
+            <p role="alert" className="text-sm">
+              Chưa thể xác minh tên các mục từ phiên bản hiện tại của My Roadmap. Làm mới bản xem trước trước khi xác nhận.
+            </p>
+          ) : <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <caption className="text-left text-xs text-muted-foreground">
+                {op.kind === 'ITEM_REORDER' && `Nhóm: ${groupLabel(op.groupId)}. `}
                 Chỉ đổi thứ tự trong nhóm đã chọn; không chuyển nhóm hoặc thay điều kiện học.
               </caption>
               <thead>
@@ -118,6 +178,8 @@ export interface RoadmapWorkflowCardProps {
   selectedSkills?: string[];
   proposalEdited?: boolean;
   previewLabels?: Record<string, string>;
+  previewGroupLabels?: Record<string, string>;
+  previewEditIdentityReady?: boolean;
   previewResolutions?: PersonalRoadmapResolutions[];
   previewCatalogComplete?: boolean;
   outcomeMessage?: string;
@@ -146,6 +208,8 @@ export function RoadmapWorkflowCard({
   selectedSkills,
   proposalEdited = false,
   previewLabels = {},
+  previewGroupLabels = {},
+  previewEditIdentityReady = false,
   previewResolutions = [],
   previewCatalogComplete = true,
   outcomeMessage,
@@ -174,6 +238,12 @@ export function RoadmapWorkflowCard({
   const verifiedApplied = ['COMPLETE', 'APPLIED_THEN_CHANGED', 'APPLIED_THEN_LEARNING_CHANGED'].includes(outcomeKind);
   const planId = (outcome && 'planId' in outcome && typeof outcome.planId === 'string' ? outcome.planId : undefined)
     ?? task.proposal?.archive?.planId;
+  const editOperation = task.proposal?.edit?.operation;
+  const itemReorderPreviewReady = editOperation?.kind !== 'ITEM_REORDER' || Boolean(
+    previewEditIdentityReady
+    && editOperation.after.every((row) => Boolean(previewLabels[row.placementId]?.trim()))
+    && Boolean(previewGroupLabels[editOperation.groupId]?.trim()),
+  );
   const isOutsideScope = outcomeKind.toUpperCase() === 'OUTSIDE_SCOPE';
   const needsRecovery = operatorTaskNeedsRecovery(task);
   const showCompleteBanner = completeReadback && Boolean(planId) && !needsRecovery && visibleStatus !== 'UNKNOWN';
@@ -321,7 +391,8 @@ export function RoadmapWorkflowCard({
             </Alert>
           )}
 
-          {task.proposal.edit && <EditPreviewBlock edit={task.proposal.edit} dataset={dataset} labels={previewLabels} />}
+          {task.proposal.edit && <EditPreviewBlock edit={task.proposal.edit} dataset={dataset} labels={previewLabels}
+            groupLabels={previewGroupLabels} previewIdentityReady={itemReorderPreviewReady} />}
 
           {Boolean(task.proposal.itemPruning?.removedItems.length) && (
             <Alert variant="info">
@@ -387,10 +458,11 @@ export function RoadmapWorkflowCard({
                 <Button
                   type="button"
                   size="sm"
-                  variant={task.proposal.edit?.operation.kind === 'REMOVE_PLACEMENTS' ? 'destructive' : 'default'}
+                  variant={task.proposal.edit?.operation.kind === 'REMOVE_PLACEMENTS' || task.proposal.edit?.operation.kind === 'ITEM_REMOVE' ? 'destructive' : 'default'}
                   disabled={
                     busy || pending || taskLookupTerminal || !actorId
                     || !canConfirmOperatorTask(task, capabilities?.allowApply === true)
+                    || !itemReorderPreviewReady
                     || (task.kind === 'GOAL_TO_SKILLS' && !task.proposal.append && (!previewCatalogComplete || proposalEdited))
                   }
                   loading={busy}

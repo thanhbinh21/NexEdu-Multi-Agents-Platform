@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "0528e1ab-5acc-4e82-ab83-ff2ae3dedc59",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "F:\\khoaluan_final\\nexedu\\docs\\ai-agent\\diagrams\\unified-ai-20261203\\candidate.json",
+  "output": "F:\\khoaluan_final\\nexedu\\docs\\ai-agent\\diagrams\\unified-ai-20261203\\unified-ai.html",
+  "specification": {
+    "sha256": "411a04753136623110ddf78af141faf37b17c706c013c3d381d43d4be26c573e",
+    "bytes": 3288
+  },
+  "artifact": {
+    "sha256": "9ddff22160d2242b6e3d4cfd7a8e6997d72cfc9e5b94c89d294628a743d4ee16",
+    "bytes": 762986
+  }
+}

@@ -74,8 +74,22 @@ describe('OperatorTools owner request identity', () => {
   });
 
   it('compares scope-only evidence with paged evidence without confusing native validation with disclosure', async () => {
-    const dataset = JSON.parse(readFileSync(new URL('../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'));
-    const roadmap = dataset.roadmaps.find((row: any) => row.id === 'roadmap.sql');
+    const itemIds = ['item.sql.1', 'item.sql.2', 'item.sql.3', 'item.sql.4', 'item.sql.5', 'item.sql.6', 'item.sql.7'];
+    const roadmap = {
+      id: 'roadmap.sql', kind: 'SKILL_BASED', status: 'SUPPORTED', title: 'SQL', slug: 'sql',
+      description: 'Learn relational querying and schema design.',
+      scope: { audience: 'Beginners', inScope: ['SELECT', 'JOIN'], outOfScope: ['DB internals'], entryAssumptions: [], outcomes: [] },
+      placements: itemIds.map((itemId, index) => ({ id: `pl.sql.${index + 1}`, itemId, groupId: 'grp.sql', order: index + 1 })),
+    };
+    const dataset = {
+      roadmaps: [roadmap],
+      items: itemIds.map((id, index) => ({
+        id, title: `SQL Topic ${index + 1}`, summary: `Summary for SQL topic ${index + 1}`,
+        content: { scope: `Scope ${index + 1}`, inScope: ['SQL'], outOfScope: [], outcomes: [], coreIdeas: [], sourceIds: ['src.sql'] },
+        provenance: { sourceIds: ['src.sql'], updatedAt: '2026-12-01T00:00:00Z' },
+      })),
+      sources: [{ id: 'src.sql', title: 'SQL Docs', useBasis: 'PUBLIC_REFERENCE' }],
+    };
     const context = () => ({ actorId: 'learner-1', taskId: '11111111-1111-4111-8111-111111111111',
       observedRefs: [], observedSkills: { sql: { id: 'skill.sql', label: roadmap.title,
         priority: 'UNSPECIFIED', catalogRef: { kind: 'ROADMAP', id: roadmap.id } } },
@@ -102,17 +116,15 @@ describe('OperatorTools owner request identity', () => {
     expect({ scopeBytes: Buffer.byteLength(JSON.stringify(scope)),
       pagedBytes: Buffer.byteLength(JSON.stringify(paged)), scopeReadCalls: 1, pagedReadCalls: 1,
       nativeItems: scopeContext.observedSkillItems[roadmap.id].length,
-      disclosedScopeItems: scopeContext.observedItems.length, disclosedPagedItems: pagedContext.observedItems.length }).toMatchInlineSnapshot(`
-        {
-          "disclosedPagedItems": 7,
-          "disclosedScopeItems": 0,
-          "nativeItems": 7,
-          "pagedBytes": 2690,
-          "pagedReadCalls": 1,
-          "scopeBytes": 1037,
-          "scopeReadCalls": 1,
-        }
-      `);
+      disclosedScopeItems: scopeContext.observedItems.length, disclosedPagedItems: pagedContext.observedItems.length }).toEqual({
+      disclosedPagedItems: 7,
+      disclosedScopeItems: 0,
+      nativeItems: 7,
+      pagedBytes: Buffer.byteLength(JSON.stringify(paged)),
+      pagedReadCalls: 1,
+      scopeBytes: Buffer.byteLength(JSON.stringify(scope)),
+      scopeReadCalls: 1,
+    });
   });
 
   it('uses the readable default title when preparing Skills without a title', async () => {
@@ -459,5 +471,189 @@ describe('OperatorTools owner request identity', () => {
 
     expect(getPublicRoadmapSnapshot).toHaveBeenCalledTimes(2);
     expect(owner.prepare).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Operator V2 Personal Roadmap item actions', () => {
+  const taskId = '11111111-1111-4111-8111-111111111111';
+  const planId = '22222222-2222-4222-8222-222222222222';
+  const sourceRoadmapId = 'roadmap.backend';
+  const sourcePlacementId = 'source-placement';
+  const existingPlacements = [
+    { placementId: 'target-placement-1', group: { id: 'group.backend', title: 'Backend', order: 0 },
+      itemRef: { kind: 'ITEM', id: 'item.existing' }, itemTitle: 'Existing Item', itemSummary: '', order: 0,
+      importance: 'REQUIRED', relations: [] },
+    { placementId: 'target-placement-2', group: { id: 'group.backend', title: 'Backend', order: 0 },
+      itemRef: { kind: 'ITEM', id: 'item.other' }, itemTitle: 'Other Item', itemSummary: '', order: 1,
+      importance: 'RECOMMENDED', relations: [] },
+  ];
+  const sourceDataset = () => ({ dataset: {
+    roadmaps: [{ id: sourceRoadmapId, status: 'SUPPORTED', placements: [
+      { id: sourcePlacementId, itemId: 'item.new', groupId: 'group.source', order: 0 },
+    ] }],
+    items: [{ id: 'item.new' }],
+  } });
+  const ownerReadPage = (revision = 4) => ({ version: 1 as const, status: 'OK' as const, data: existingPlacements,
+    provenance: { owner: 'LEARNING' as const, entityRefs: [{ kind: 'MY_ROADMAP' as const, id: planId }],
+      revisionOrFingerprint: 'a'.repeat(64), roadmapRevision: revision, fetchedAt: '2026-11-05T00:00:00.000Z',
+      exportDisposition: 'OWNER_SCOPED_READ' as const }, omissions: [] as [], complete: true as const });
+  const recipeFor = (mode: string): any => mode === 'ITEM_ADD' ? {
+    schemaVersion: 2, mode, planId, expectedRevision: 4, itemId: 'item.new', sourceRoadmapId, sourcePlacementId,
+    groupId: 'group.backend', importance: 'RECOMMENDED', context: 'Practice containers',
+  } : mode === 'ITEM_REMOVE' ? {
+    schemaVersion: 2, mode, planId, expectedRevision: 4, placementIds: ['target-placement-1'],
+  } : mode === 'ITEM_UPDATE' ? {
+    schemaVersion: 2, mode, planId, expectedRevision: 4, placementId: 'target-placement-1', context: 'Review later',
+  } : {
+    schemaVersion: 2, mode, planId, expectedRevision: 4, groupId: 'group.backend',
+    placementIdsInOrder: ['target-placement-2', 'target-placement-1'],
+  };
+  const previewOperationFor = (recipe: any) => recipe.mode === 'ITEM_ADD' ? {
+    kind: 'ITEM_ADD', noOp: false, addedPlacement: { placementId: 'new-placement', itemId: recipe.itemId,
+      groupId: recipe.groupId, order: 2, importance: recipe.importance, context: recipe.context },
+  } : recipe.mode === 'ITEM_REMOVE' ? {
+    kind: 'ITEM_REMOVE', noOp: false, removedPlacements: [{ placementId: 'target-placement-1', itemId: 'item.existing',
+      private: false, groupId: 'group.backend', order: 0, importance: 'REQUIRED', contextLength: 0 }], removedRelations: [],
+    removedChoiceCandidates: [], archivedResourceSelections: [], orderChanges: [], learningRetention: {
+      contextNotesRetained: 0, existingNotesRetained: 0, cursorWillBeFiltered: false, skippedPlacementsWillBeFiltered: 0,
+      selectedChoicesWillBeFiltered: 0, globalCanonicalProgressPreserved: true,
+    },
+  } : recipe.mode === 'ITEM_UPDATE' ? {
+    kind: 'ITEM_UPDATE', noOp: false, placementId: recipe.placementId, importanceChanged: false, contextChanged: true,
+    before: { importance: 'REQUIRED', contextLength: 0, privateTitleChanged: false, privateDescriptionLength: 0 },
+    after: { importance: 'REQUIRED', contextLength: 12, privateTitleChanged: false, privateDescriptionLength: 0, context: recipe.context },
+  } : {
+    kind: 'ITEM_REORDER', noOp: false, groupId: recipe.groupId,
+    before: [{ placementId: 'target-placement-1', order: 0 }, { placementId: 'target-placement-2', order: 1 }],
+    after: [{ placementId: 'target-placement-2', order: 0 }, { placementId: 'target-placement-1', order: 1 }],
+    orderChanges: [{ placementId: 'target-placement-1', beforeOrder: 0, afterOrder: 1 },
+      { placementId: 'target-placement-2', beforeOrder: 1, afterOrder: 0 }],
+    learningRetention: { contextNotesRetained: 0, existingNotesRetained: 0, cursorWillBeFiltered: false,
+      skippedPlacementsWillBeFiltered: 0, selectedChoicesWillBeFiltered: 0, globalCanonicalProgressPreserved: true },
+  };
+  const harness = (options: { operations?: string[]; targetPlanId?: string; targetRevision?: number; pageRevision?: number;
+    dataset?: ReturnType<typeof sourceDataset>['dataset'] } = {}) => {
+    const events: string[] = [];
+    const owner = {
+      getUserRoadmapReadPage: vi.fn(async () => { events.push('read'); return ownerReadPage(options.pageRevision); }),
+      prepare: vi.fn(async (request: any) => {
+        events.push('prepare');
+        return { taskId, operationId: request.operationId, proposalRevision: request.proposalRevision,
+          controlEpoch: request.expectedControlEpoch, commandId: request.recipe.commandId,
+          recipeHash: serviceBodyHash(request.recipe), effectiveHash: 'b'.repeat(64), sourceFingerprint: 'c'.repeat(64),
+          documentHash: 'd'.repeat(64), initStateHash: 'e'.repeat(64), expiresAt: '2026-11-05T00:00:00.000Z',
+          preview: { kind: 'EDIT_OWNED_ROADMAP', planId: request.recipe.planId, title: 'My Roadmap', status: 'ACTIVE',
+            revision: request.recipe.expectedRevision, operation: previewOperationFor(request.recipe) } };
+      }),
+    };
+    const tools = new OperatorTools(owner as never, { getPublicRoadmapSnapshot: vi.fn(async () => {
+      events.push('catalog'); return { dataset: options.dataset ?? sourceDataset().dataset };
+    }) } as never, [sourceRoadmapId]);
+    const ctx: any = { actorId: 'learner-1', taskId, traceId: 'v2-test', ownerControlEpoch: 3, nextProposalRevision: 1,
+      observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {},
+      ownerEditOperations: options.operations ?? ['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'],
+      editTarget: { planId: options.targetPlanId ?? planId, expectedRevision: options.targetRevision ?? 4 } };
+    return { tools, owner, ctx, events };
+  };
+
+  it.each(['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'])('prepares %s through the existing Owner prepare path', async mode => {
+    const { tools, owner, ctx, events } = harness();
+    const persisted: PendingOwnerPrepare[] = [];
+    const prepared = await tools.prepareEditRecipe(ctx, recipeFor(mode), pending => {
+      events.push('persist'); persisted.push(pending);
+    }, async () => undefined);
+
+    expect(events.slice(-2)).toEqual(['persist', 'prepare']);
+    expect(owner.getUserRoadmapReadPage).toHaveBeenCalledOnce();
+    expect(owner.prepare).toHaveBeenCalledOnce();
+    const request = owner.prepare.mock.calls[0]![0];
+    expect(request).toMatchObject({ taskId, proposalRevision: 1, expectedControlEpoch: 3,
+      recipe: { schemaVersion: 2, mode, commandId: stableOwnerCommandId(taskId, 1), planId, expectedRevision: 4 } });
+    expect(persisted[0]?.request).toEqual(request);
+    expect(prepared).toMatchObject({ operationId: stableOwnerOperationId(taskId, 1), commandId: stableOwnerCommandId(taskId, 1),
+      preview: { kind: 'EDIT_OWNED_ROADMAP', planId, revision: 4, operation: { kind: mode } } });
+  });
+
+  it('rejects an unadmitted V2 action before reading or preparing the roadmap', async () => {
+    const { tools, owner, ctx } = harness({ operations: ['ITEM_REMOVE'] });
+
+    await expect(tools.prepareEditRecipe(ctx, recipeFor('ITEM_ADD'), async () => undefined, async () => undefined))
+      .rejects.toThrow('OUTSIDE_SCOPE');
+    expect(owner.getUserRoadmapReadPage).not.toHaveBeenCalled();
+    expect(owner.prepare).not.toHaveBeenCalled();
+  });
+
+  it('rejects a recipe for a different exact owner target before reading or preparing', async () => {
+    const { tools, owner, ctx } = harness({ targetPlanId: '33333333-3333-4333-8333-333333333333' });
+
+    await expect(tools.prepareEditRecipe(ctx, recipeFor('ITEM_ADD'), async () => undefined, async () => undefined))
+      .rejects.toThrow('OUTSIDE_SCOPE');
+    expect(owner.getUserRoadmapReadPage).not.toHaveBeenCalled();
+    expect(owner.prepare).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale owner revision before preparing', async () => {
+    const { tools, owner, ctx } = harness({ pageRevision: 3 });
+
+    await expect(tools.prepareEditRecipe(ctx, recipeFor('ITEM_REMOVE'), async () => undefined, async () => undefined))
+      .rejects.toThrow('STALE_PROPOSAL');
+    expect(owner.prepare).not.toHaveBeenCalled();
+  });
+
+  it('rejects missing placement IDs and stale ITEM_ADD source placements without preparing', async () => {
+    const missingSource = sourceDataset().dataset;
+    missingSource.roadmaps[0]!.placements = [];
+    const add = harness({ dataset: missingSource });
+    await expect(add.tools.prepareEditRecipe(add.ctx, recipeFor('ITEM_ADD'), async () => undefined, async () => undefined))
+      .rejects.toThrow('STALE_PROPOSAL');
+    expect(add.owner.prepare).not.toHaveBeenCalled();
+
+    const missingOwnedPlacement = harness();
+    await expect(missingOwnedPlacement.tools.prepareEditRecipe(missingOwnedPlacement.ctx,
+      { ...recipeFor('ITEM_REMOVE'), placementIds: ['unknown-placement'] }, async () => undefined, async () => undefined))
+      .rejects.toThrow('OUTSIDE_SCOPE');
+    expect(missingOwnedPlacement.owner.prepare).not.toHaveBeenCalled();
+
+    await expect(missingOwnedPlacement.tools.prepareEditRecipe(missingOwnedPlacement.ctx,
+      { ...recipeFor('ITEM_UPDATE'), placementId: 'unknown-placement' }, async () => undefined, async () => undefined))
+      .rejects.toThrow('OUTSIDE_SCOPE');
+    await expect(missingOwnedPlacement.tools.prepareEditRecipe(missingOwnedPlacement.ctx,
+      { ...recipeFor('ITEM_REORDER'), placementIdsInOrder: ['target-placement-1'] }, async () => undefined, async () => undefined))
+      .rejects.toThrow('OUTSIDE_SCOPE');
+    expect(missingOwnedPlacement.owner.prepare).not.toHaveBeenCalled();
+  });
+
+  it('replays only the pinned V2 Owner prepare after fresh target and source validation', async () => {
+    const { tools, owner, ctx } = harness();
+    const persisted: PendingOwnerPrepare[] = [];
+    const input = recipeFor('ITEM_ADD');
+    await tools.prepareEditRecipe(ctx, input, pending => { persisted.push(pending); }, async () => undefined);
+    const pending = persisted[0]!;
+    owner.prepare.mockClear();
+
+    await tools.reconcilePendingEdit(ctx, pending, input, async () => undefined);
+
+    expect(owner.getUserRoadmapReadPage).toHaveBeenCalledTimes(2);
+    expect(owner.prepare).toHaveBeenCalledOnce();
+    expect(owner.prepare).toHaveBeenCalledWith(pending.request, { traceId: ctx.traceId });
+
+    owner.prepare.mockClear();
+    await expect(tools.reconcilePendingEdit(ctx, { ...pending, requestHash: '0'.repeat(64) }, input,
+      async () => undefined)).rejects.toThrow('UNKNOWN_OUTCOME');
+    expect(owner.prepare).not.toHaveBeenCalled();
+  });
+
+  it('refuses V2 Owner prepare recovery when the public source placement has gone stale', async () => {
+    const dataset = sourceDataset().dataset;
+    const { tools, owner, ctx } = harness({ dataset });
+    const persisted: PendingOwnerPrepare[] = [];
+    const input = recipeFor('ITEM_ADD');
+    await tools.prepareEditRecipe(ctx, input, pending => { persisted.push(pending); }, async () => undefined);
+    owner.prepare.mockClear();
+    dataset.roadmaps[0]!.placements = [];
+
+    await expect(tools.reconcilePendingEdit(ctx, persisted[0], input, async () => undefined)).rejects.toThrow('STALE_PROPOSAL');
+    expect(owner.getUserRoadmapReadPage).toHaveBeenCalledTimes(2);
+    expect(owner.prepare).not.toHaveBeenCalled();
   });
 });

@@ -11,6 +11,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { AdminDataState, AdminMetricCard, AdminPaginationBar, AdminToolbar, type AdminFilterChip } from './admin-primitives';
 import { AdminPageHeader } from './AdminPageHeader';
 import { AdminReauthDialog } from './AdminReauthDialog';
+import { AdminAiRuntimePanel } from './ai-runtime-panel';
+import { getAdminAiRuntimeStatusAction, type AdminAiRuntimeStatusDto } from '@/app/actions/admin/ops';
 import {
   getAiGovernanceAction,
   getAiUsageOverviewAction,
@@ -20,20 +22,27 @@ import {
 } from '@/app/actions/admin/ai-governance';
 
 const featureGroups = [
-  { key: 'learning-assistant', label: 'Trợ lý học tập', description: 'Companion hỏi đáp và Operator lập lộ trình.' },
+  { key: 'learning-assistant', label: 'NexEdu AI', description: 'Công tắc dùng chung cho Hỏi đáp, Ôn tập và Phân tích trong NexEdu AI.' },
   { key: 'career-intelligence', label: 'Career AI', description: 'Phân tích CV/JD và tạo đề xuất lộ trình nghề nghiệp.' },
-  { key: 'research-advisor', label: 'Research Advisor', description: 'Nghiên cứu ứng dụng và kiến trúc công nghệ.' },
+  { key: 'research-advisor', label: 'Nghiên cứu lịch sử', description: 'Công tắc cho luồng Research Advisor cũ; không điều khiển Phân tích trong NexEdu AI.' },
 ] as const;
 
 type FeatureGroupKey = typeof featureGroups[number]['key'];
 
 const capabilityNames: Record<string, string> = {
-  'companion-text': 'Trợ lý học tập · Companion',
-  'operator-decision': 'Trợ lý học tập · Operator',
+  'companion-text': 'NexEdu AI',
+  'operator-decision': 'Operator (lịch sử)',
   'career-intelligence': 'Career AI · Phân tích CV/JD',
   'career-roadmap-generation': 'Career AI · Tạo lộ trình',
-  'research-text': 'Research Advisor',
+  'research-text': 'Nghiên cứu lịch sử',
 };
+
+export function formatUnifiedPurpose(purpose: string | undefined) {
+  if (purpose === 'MAIN') return 'Hỏi đáp';
+  if (purpose === 'STUDY') return 'Ôn tập';
+  if (purpose === 'ANALYSIS') return 'Phân tích';
+  return 'Lịch sử / chưa phân loại';
+}
 
 const PAGE_SIZE = 15;
 
@@ -59,6 +68,26 @@ export function formatEstimatedUsdMicros(micros: number | null | undefined) {
   return `~$${usd.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`;
 }
 
+export function resolveAiUsageDateRange(from: string, to: string) {
+  if (!from || !to) return null;
+  const start = new Date(`${from}T00:00:00+07:00`);
+  const end = new Date(`${to}T00:00:00+07:00`);
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start > end) return null;
+  end.setTime(end.getTime() + 86_400_000);
+  if (end.getTime() - start.getTime() > 90 * 86_400_000) return null;
+  return { from: start.toISOString(), to: end.toISOString() };
+}
+
+export function shouldForceAiUsageRefresh(current: { from: string; to: string; capability: string; model: string },
+  next: { from: string; to: string; capability: string; model: string }) {
+  return current.from === next.from && current.to === next.to && current.capability === next.capability && current.model === next.model;
+}
+
+export function aiUsageGroupKey(group: { day: string; userKey: string | null; capability: string; purpose?: string;
+  logicalModel: string | null; model: string | null }, index: number) {
+  return JSON.stringify([group.day, group.userKey, group.capability, group.purpose ?? 'UNATTRIBUTED', group.logicalModel, group.model, index]);
+}
+
 export function featureTogglePatch(key: FeatureGroupKey, enabled: boolean) {
   return { features: { [key]: { enabled } } };
 }
@@ -66,14 +95,18 @@ export function featureTogglePatch(key: FeatureGroupKey, enabled: boolean) {
 export function resolveAiDashboardLoad(
   governance: { success: boolean; data?: AiGovernanceView | null } | null,
   usage: { success: boolean; data?: AiUsageOverview | null } | null,
+  runtime: { success: boolean; data?: AdminAiRuntimeStatusDto | null } | null = null,
 ) {
   const hasGovernance = Boolean(governance?.success && governance.data);
   const hasUsage = Boolean(usage?.success && usage.data);
+  const hasRuntime = Boolean(runtime?.success && runtime.data);
   return {
     config: hasGovernance ? governance!.data! : null,
     governanceError: hasGovernance ? '' : 'Chưa thể tải trạng thái tính năng AI. Hãy thử tải lại.',
     usage: hasUsage ? usage!.data! : null,
     usageError: hasUsage ? '' : 'Chưa thể tải số liệu sử dụng AI. Hãy thử tải lại.',
+    runtime: hasRuntime ? runtime!.data! : null,
+    runtimeError: hasRuntime ? '' : 'Chưa thể tải trạng thái vận hành AI. Hãy thử tải lại.',
   };
 }
 
@@ -83,8 +116,10 @@ export function AiGovernancePanel() {
 
   const [config, setConfig] = useState<AiGovernanceView | null>(null);
   const [usage, setUsage] = useState<AiUsageOverview | null>(null);
+  const [runtimeStatus, setRuntimeStatus] = useState<AdminAiRuntimeStatusDto | null>(null);
   const [governanceError, setGovernanceError] = useState('');
   const [usageError, setUsageError] = useState('');
+  const [runtimeError, setRuntimeError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -99,16 +134,11 @@ export function AiGovernancePanel() {
 
   useEffect(() => {
     let active = true;
-    const end = new Date(`${to}T00:00:00+07:00`);
-    end.setTime(end.getTime() + 86_400_000);
+    const range = resolveAiUsageDateRange(from, to);
     Promise.allSettled([
       getAiGovernanceAction(),
-      getAiUsageOverviewAction({
-        from: `${from}T00:00:00+07:00`,
-        to: end.toISOString(),
-        capability,
-        model: model.trim(),
-      }),
+      range ? getAiUsageOverviewAction({ ...range, capability, model: model.trim() })
+        : Promise.resolve({ success: false, code: 400, data: null }),
     ]).then(([governanceResult, usageResult]) => {
       if (!active) return;
       const result = resolveAiDashboardLoad(
@@ -125,6 +155,19 @@ export function AiGovernancePanel() {
     });
     return () => { active = false; };
   }, [refresh, from, to, capability, model]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => getAdminAiRuntimeStatusAction()).then((result) => {
+      if (!active) return;
+      const projection = resolveAiDashboardLoad(null, null, result);
+      setRuntimeStatus(projection.runtime);
+      setRuntimeError(projection.runtimeError);
+    }).catch(() => {
+      if (active) { setRuntimeStatus(null); setRuntimeError('Chưa thể tải trạng thái vận hành AI. Hãy thử tải lại.'); }
+    });
+    return () => { active = false; };
+  }, [refresh]);
 
   function requestToggle(key: FeatureGroupKey, enabled: boolean) {
     if (!config) return;
@@ -177,18 +220,24 @@ export function AiGovernancePanel() {
 
   const applyPreset = (days: number) => {
     const nextTo = todayInICT();
-    const nextFrom = daysBefore(nextTo, days - 1);
+    const nextFrom = daysBefore(nextTo, days - 1) < earliestUsageDate ? earliestUsageDate : daysBefore(nextTo, days - 1);
+    const current = { from, to, capability, model };
+    const next = { from: nextFrom, to: nextTo, capability, model };
     setLoading(true);
     setError('');
-    setFrom(nextFrom < earliestUsageDate ? earliestUsageDate : nextFrom);
+    if (shouldForceAiUsageRefresh(current, next)) setRefresh((value) => value + 1);
+    setFrom(nextFrom);
     setTo(nextTo);
   };
 
   const resetFilters = () => {
     const nextTo = todayInICT();
+    const next = { from: daysBefore(nextTo, 6), to: nextTo, capability: '', model: '' };
+    const current = { from, to, capability, model };
     setLoading(true);
     setError('');
-    setFrom(daysBefore(nextTo, 6));
+    if (shouldForceAiUsageRefresh(current, next)) setRefresh((value) => value + 1);
+    setFrom(next.from);
     setTo(nextTo);
     setCapability('');
     setModel('');
@@ -231,8 +280,11 @@ export function AiGovernancePanel() {
 
       {/* KPI tổng quan */}
       <section aria-label="Chỉ số tổng quan AI" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <p className="col-span-full text-xs text-muted-foreground">
+          Khoảng đã chọn: {from} – {to} (ICT) cho số liệu lượt dùng, token và chi phí.
+        </p>
         <AdminMetricCard
-          label="Nhóm AI đang hoạt động"
+          label="Nhóm cấu hình AI đang bật"
           value={config ? `${activeGroupCount} / ${featureGroups.length}` : null}
           hint={config ? `Phiên bản cấu hình #${config.revision}` : undefined}
           icon={<Sparkles className="size-4" />}
@@ -244,7 +296,7 @@ export function AiGovernancePanel() {
           label="Tổng lượt sử dụng AI"
           value={usage ? usage.logicalRequests : null}
           hint={usage
-            ? `${(usage.succeeded ?? 0).toLocaleString('vi-VN')} hoàn tất · ${(usage.failed ?? 0).toLocaleString('vi-VN')} lỗi${(usage.unknown ?? 0) > 0 ? ` · ${usage.unknown} chưa rõ` : ''}`
+            ? `Kết quả suy luận từ nhà cung cấp: ${(usage.succeeded ?? 0).toLocaleString('vi-VN')} hoàn tất · ${(usage.failed ?? 0).toLocaleString('vi-VN')} lỗi${(usage.unknown ?? 0) > 0 ? ` · ${usage.unknown} chưa rõ` : ''}`
             : undefined}
           icon={<Activity className="size-4" />}
           loading={loading && !usage}
@@ -277,11 +329,13 @@ export function AiGovernancePanel() {
         />
       </section>
 
+      <AdminAiRuntimePanel status={runtimeStatus} error={runtimeError && !runtimeStatus ? runtimeError : undefined} />
+
       {/* Điều khiển 3 nhóm tính năng AI */}
       <section aria-labelledby="ai-feature-heading" className="space-y-3">
         <div>
           <h2 id="ai-feature-heading" className="text-base font-bold text-foreground">Tính năng AI</h2>
-          <p className="text-xs text-muted-foreground">Bật/tắt độc lập từng nhóm AI. Thay đổi được lưu bền vững và chỉ áp dụng cho yêu cầu mới.</p>
+          <p className="text-xs text-muted-foreground">NexEdu AI dùng một công tắc chung cho Hỏi đáp, Ôn tập và Phân tích. Career AI và luồng nghiên cứu lịch sử giữ công tắc riêng. Thay đổi chỉ áp dụng cho yêu cầu mới.</p>
         </div>
 
         <div className="grid gap-4 lg:grid-cols-3">
@@ -344,8 +398,9 @@ export function AiGovernancePanel() {
           <div>
             <h2 id="ai-usage-heading" className="text-base font-bold text-foreground">Sử dụng AI</h2>
             <p className="text-xs text-muted-foreground">
-              Thống kê lượt gọi, token đầu vào/đầu ra từ sổ ghi nhận AI (múi giờ ICT, mã người dùng ẩn danh).
+              Kết quả suy luận từ nhà cung cấp là số request lineage; physical GENERATE UNKNOWN được đếm riêng. Thống kê dùng múi giờ ICT và mã người dùng ẩn danh.
             </p>
+            <p className="text-xs text-muted-foreground">Physical GENERATE attempts đang UNKNOWN: <strong>{formatAiUsageMetric(usage?.physicalUnknownAttempts)}</strong></p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {[
@@ -458,10 +513,10 @@ export function AiGovernancePanel() {
                       const rowOutput = group.knownOutputTokens ?? group.outputTokens;
                       const rowTotal = group.knownTotalTokens ?? (rowInput != null && rowOutput != null ? rowInput + rowOutput : null);
                       return (
-                        <TableRow key={`${group.day}:${group.userKey}:${group.capability}:${group.logicalModel ?? group.model ?? index}`}>
+                        <TableRow key={aiUsageGroupKey(group, index)}>
                           <TableCell className="whitespace-nowrap font-medium">{group.day}</TableCell>
                           <TableCell className="font-mono text-xs text-muted-foreground">{group.userKey ?? 'Ẩn danh'}</TableCell>
-                          <TableCell>{capabilityNames[group.capability] ?? group.capability}</TableCell>
+                          <TableCell>{capabilityNames[group.capability] ?? group.capability} · {formatUnifiedPurpose(group.purpose)}</TableCell>
                           <TableCell className="font-medium">{group.logicalModel ?? group.model ?? 'Chưa xác định'}</TableCell>
                           <TableCell className="text-right tabular-nums">{formatAiUsageMetric(group.logicalRequests)}</TableCell>
                           <TableCell className="text-right tabular-nums">{formatAiUsageMetric(rowInput)}</TableCell>

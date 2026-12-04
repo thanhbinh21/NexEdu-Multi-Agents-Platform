@@ -646,15 +646,16 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
     "title": "Kiểm thử hợp đồng API với Consumer-Driven Contract Testing (Pact)",
     "summary": "Kiểm thử consumer-provider interactions bằng Consumer-Driven Contract Testing mà không cần dựng toàn bộ môi trường tích hợp cho mỗi lượt.",
     "content": {
-      "scope": "Contract Testing, Consumer-Driven Contracts, Pact framework, Provider verification, Breaking change detection.",
+      "scope": "Contract Testing, Consumer-Driven Contracts, Pact framework, Type/Regex Matchers, Provider States, Pact Broker & can-i-deploy, Auth/Integration boundary.",
       "inScope": [
-        "Khai báo kỳ vọng dữ liệu của Consumer thành tệp hợp đồng Pact JSON",
-        "Xác minh độc lập bên Provider xem có đáp ứng đúng hợp đồng hay không",
-        "Phát hiện sớm các thay đổi làm vỡ API (breaking changes) trước khi deploy",
-        "Tích hợp xác minh hợp đồng vào quy trình CI/CD"
+        "Khai báo kỳ vọng dữ liệu thực dùng của Consumer thành tệp hợp đồng Pact JSON với type/regex matchers",
+        "Thiết lập Provider States độc lập để Provider verification tái lập đúng tiền điều kiện dữ liệu",
+        "Sử dụng Pact Broker và ma trận can-i-deploy để phát hiện sớm breaking changes trước khi deploy",
+        "Phân tách ranh giới giữa contract test và integration/auth/network test"
       ],
       "outOfScope": [
-        "Kiểm thử tải hiệu năng bằng k6/JMeter."
+        "Kiểm thử tải hiệu năng bằng k6/JMeter.",
+        "Kiểm thử luồng xác thực end-to-end, phân quyền gateway hoặc network wiring thật."
       ],
       "outcomes": [
         {
@@ -669,10 +670,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "pact.consumer-driven",
-          "title": "Consumer định nghĩa chính xác những trường dữ liệu mà nó thực sự sử dụng",
-          "explanation": "Consumer-driven contract mô tả interaction và phần response consumer dựa vào; provider verification kiểm tra provider đáp ứng interaction đó. Thêm field có thể tương thích khi consumer/parser chấp nhận unknown fields, nhưng không phải bảo đảm mọi client chịu được. Contract chỉ bảo vệ case đã mô tả và matcher đã chọn; regex quá rộng hoặc mock khác producer thật có thể che lỗi. Dùng provider state rõ và compatibility policy theo các phiên bản còn được triển khai, bổ sung integration check cho auth/network/wiring.",
+          "title": "Consumer định nghĩa trường thực dùng cùng matcher theo kiểu và định dạng",
+          "explanation": "Trong mô hình Consumer-Driven Contracts, consumer chỉ ghi các interaction và trường response mà nó thực sự sử dụng thay vì sao chép toàn bộ schema provider. Dùng type/regex matchers (như kiểm tra chuỗi ngày ISO-8601 hay số nguyên dương) giúp hợp đồng không vỡ vì giá trị fixture thay đổi giữa các lần chạy, nhưng regex quá rộng như `.*` sẽ che lỗi định dạng. Thêm trường mới thường tương thích nếu parser của consumer bỏ qua unknown fields, nhưng vẫn cần kiểm tra chính sách deserialize thực tế.",
           "sourceIds": [
-            "src.official.pact"
+            "src.official.pact",
+            "demo.fowler.cdc",
+            "demo.pact.matching"
           ],
           "outcomeIds": [
             "pact.outcome.contract"
@@ -680,10 +683,23 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "pact.fast-integration-feedback",
-          "title": "Provider verification kiểm tra interaction đã mô tả",
-          "explanation": "Consumer test gọi mock được tạo từ contract, còn provider verification chạy các interaction với provider thật và trạng thái dữ liệu có kiểm soát. Broker lưu kết quả theo phiên bản giúp kiểm tra khả năng triển khai cùng các phiên bản consumer/provider còn sử dụng. Contract test cho feedback nhanh và tìm thay đổi không tương thích, nhưng không bao phủ wiring mạng, auth thực tế, hiệu năng hoặc mọi tình huống nghiệp vụ; giữ integration/E2E cho các ranh giới đó.",
+          "title": "Pact Broker và can-i-deploy kiểm soát ma trận tương thích trước phát hành",
+          "explanation": "Consumer test chạy trên mock sinh từ contract, còn provider verification phát lại từng interaction lên provider thật và công bố kết quả về Pact Broker. Trước khi deploy một phiên bản mới lên môi trường mục tiêu, `can-i-deploy` tra ma trận tương thích giữa phiên bản đó với tất cả consumer/provider đang chạy trên môi trường ấy. Contract test không thay thế integration hoặc E2E test cho wiring mạng, TLS, xác thực JWT/OAuth, phân quyền ở gateway hoặc giao dịch đa dịch vụ.",
           "sourceIds": [
-            "src.official.pact"
+            "src.official.pact",
+            "demo.pact.can-i-deploy"
+          ],
+          "outcomeIds": [
+            "pact.outcome.independent-deploy"
+          ]
+        },
+        {
+          "id": "api-contract-testing.idea.provider-states",
+          "title": "Provider State cô lập tiền điều kiện và giữ ranh giới auth tách biệt",
+          "explanation": "Mỗi interaction có thể khai báo một hoặc nhiều provider states (ví dụ \"có khóa học đã xuất bản\") để provider dựng dữ liệu tiền điều kiện độc lập ngay trước khi xác minh, không phụ thuộc thứ tự chạy test hay DB dùng chung. Tránh lạm dụng matcher nới lỏng để né sai khác dữ liệu, và không dùng mock trong contract test để khẳng định logic xác thực/phân quyền production hoạt động đúng; kiểm chứng auth boundary cần chạy integration test qua gateway/middleware thật.",
+          "sourceIds": [
+            "demo.pact.provider-states",
+            "demo.pact.matching"
           ],
           "outcomeIds": [
             "pact.outcome.independent-deploy"
@@ -691,22 +707,65 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.pact"
+        "src.official.pact",
+        "demo.fowler.cdc",
+        "demo.pact.matching",
+        "demo.pact.provider-states",
+        "demo.pact.can-i-deploy"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.pact",
-          "supports": "Consumer định nghĩa chính xác những trường dữ liệu mà nó thực sự sử dụng; Provider verification kiểm tra interaction đã mô tả",
+          "supports": "Tổng quan luồng consumer test, sinh file Pact JSON và provider verification",
           "coreIdeaIds": [
             "pact.consumer-driven",
+            "pact.fast-integration-feedback"
+          ]
+        },
+        {
+          "sourceId": "demo.fowler.cdc",
+          "supports": "Mô hình Consumer-Driven Contracts giúp tiến hóa API mà không phá vỡ các consumer hiện hữu",
+          "coreIdeaIds": [
+            "pact.consumer-driven"
+          ]
+        },
+        {
+          "sourceId": "demo.pact.matching",
+          "supports": "Cách dùng type matcher và regex matcher trong Pact để kiểm hình dạng dữ liệu thay vì khớp cứng giá trị mẫu",
+          "coreIdeaIds": [
+            "pact.consumer-driven",
+            "api-contract-testing.idea.provider-states"
+          ]
+        },
+        {
+          "sourceId": "demo.pact.provider-states",
+          "supports": "Thiết lập provider state độc lập và có thể lặp lại cho từng interaction",
+          "coreIdeaIds": [
+            "api-contract-testing.idea.provider-states"
+          ]
+        },
+        {
+          "sourceId": "demo.pact.can-i-deploy",
+          "supports": "Kiểm tra ma trận phiên bản trên Pact Broker với can-i-deploy trước khi phát hành độc lập",
+          "coreIdeaIds": [
             "pact.fast-integration-feedback"
           ]
         }
       ],
       "examples": [
         {
-          "title": "Tình huống áp dụng",
-          "explanation": "Consumer ghi fields thực dùng, provider verify interaction đó. Contract pass kiểm tương thích boundary nhưng không thay test auth, network hay database."
+          "title": "Khai báo interaction với type/regex matcher và providerState",
+          "explanation": "Consumer chỉ khai báo các trường thực dùng (`id`, `title`, `published`, `publishedAt`) với matcher theo kiểu và định dạng ISO-8601, gắn provider state để provider dựng fixture trước khi verify.",
+          "code": "{\n  \"providerStates\": [{ \"name\": \"catalog has published course course-7\" }],\n  \"request\": { \"method\": \"GET\", \"path\": \"/courses/course-7\" },\n  \"response\": {\n    \"status\": 200,\n    \"headers\": { \"Content-Type\": \"application/json\" },\n    \"body\": {\n      \"id\": \"course-7\",\n      \"title\": \"SQL căn bản\",\n      \"published\": true,\n      \"publishedAt\": \"2026-12-01T10:00:00Z\"\n    },\n    \"matchingRules\": {\n      \"body\": {\n        \"$.id\": { \"match\": \"type\" },\n        \"$.title\": { \"match\": \"type\" },\n        \"$.published\": { \"match\": \"type\" },\n        \"$.publishedAt\": { \"match\": \"regex\", \"regex\": \"^\\\\d{4}-\\\\d{2}-\\\\d{2}T.*Z$\" }\n      }\n    }\n  }\n}",
+          "language": "json",
+          "expectedResult": "Consumer test tạo Pact file không khóa cứng tên khóa học hay timestamp cụ thể; provider chỉ pass khi trả đúng kiểu boolean cho `published` và đúng định dạng ISO-8601 cho `publishedAt`."
+        },
+        {
+          "title": "Contract HTTP cho danh sách khóa học đã xuất bản",
+          "explanation": "Consumer lọc theo `published=true` và chỉ đọc `id`, `title`, `published`. Provider state tạo một khóa học đã xuất bản và một bản nháp để xác minh bộ lọc.",
+          "code": "GET /courses?published=true HTTP/1.1\nAccept: application/json\n\nHTTP/1.1 200 OK\nContent-Type: application/json\n\n[{\"id\":\"course-7\",\"title\":\"SQL căn bản\",\"published\":true}]",
+          "language": "http",
+          "expectedResult": "Consumer test chấp nhận đúng shape và kiểu đã dùng; provider verification thất bại nếu `published` sai kiểu (ví dụ chuỗi \"true\"), `id` hoặc `title` bị thiếu hoặc đổi tên."
         }
       ],
       "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
@@ -723,17 +782,24 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "api-contract-testing.review.2",
           "prompt": "Provider verification xanh chứng minh gì?",
-          "answer": "Provider hiện tại thỏa các interactions được ghi trong contract đó.",
+          "answer": "Provider hiện tại thỏa mãn các interactions đã được ghi trong contract đó.",
           "explanation": "Không chứng minh production wiring, auth hoặc mọi consumer behavior.",
+          "options": [
+            "Toàn bộ hệ thống production, gateway và xác thực JWT đều hoạt động đúng",
+            "Provider hiện tại thỏa mãn các interactions đã được ghi trong contract đó.",
+            "Provider không còn lỗi hiệu năng hoặc deadlock trong cơ sở dữ liệu",
+            "Mọi consumer trong tương lai đều tương thích mà không cần kiểm tra thêm"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
             "pact.fast-integration-feedback"
           ]
         },
         {
           "id": "api-contract-testing.review.3",
-          "prompt": "Consumer không quan tâm field `internalNote`; nên contract bắt buộc nó?",
-          "answer": "Không; contract nên nêu điều consumer dùng, tránh coupling không cần thiết.",
-          "explanation": "Assertions rộng gây breaking false positive khi provider thêm dữ liệu không liên quan.",
+          "prompt": "Consumer không dùng field `internalNote`; hợp đồng có nên bắt buộc field này không?",
+          "answer": "Không; contract nên nêu đúng những trường consumer dùng, tránh coupling không cần thiết.",
+          "explanation": "Assertions rộng gây breaking false positive khi provider thay đổi dữ liệu không liên quan.",
           "coreIdeaIds": [
             "pact.consumer-driven"
           ]
@@ -755,6 +821,132 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "coreIdeaIds": [
             "pact.consumer-driven"
           ]
+        },
+        {
+          "id": "api-contract-testing.review.demo.01",
+          "prompt": "Consumer v2 vừa pass contract test trên mock cục bộ nhưng contract chưa được verify với provider v1 đang chạy ở production. Lệnh `can-i-deploy` của Pact Broker sẽ trả kết quả gì?",
+          "answer": "Chặn phát hành vì ma trận tương thích chưa có xác nhận verification giữa consumer v2 và provider v1 trên môi trường mục tiêu.",
+          "explanation": "`can-i-deploy` kiểm tra cặp phiên bản thực tế đang triển khai trong Pact Broker thay vì chỉ tin kết quả test cục bộ của một phía.",
+          "options": [
+            "Cho phép deploy ngay vì consumer v2 đã pass mock test cục bộ",
+            "Chặn phát hành vì ma trận tương thích chưa có xác nhận verification giữa consumer v2 và provider v1 trên môi trường mục tiêu.",
+            "Tự động bỏ qua provider v1 và nâng cấp provider lên v2",
+            "Chỉ cảnh báo nếu endpoint trả về HTTP 500 trên mock"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "pact.fast-integration-feedback"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.demo.02",
+          "prompt": "Vì sao contract do consumer kiểm tra chưa chứng minh provider đáp ứng được nó?",
+          "answer": "Provider phải chạy verification với interaction đã được consumer ghi lại.",
+          "explanation": "Consumer test xác nhận giả định của consumer; provider verification phát hiện provider lệch giả định đó.",
+          "coreIdeaIds": [
+            "pact.fast-integration-feedback"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.demo.03",
+          "prompt": "Provider cần trả course đã xuất bản nhưng fixture mặc định chỉ có course nháp. Nên làm gì?",
+          "answer": "Khai báo provider state tạo hoặc chọn course đã xuất bản cho interaction đó.",
+          "explanation": "State làm điều kiện tiền đề kiểm thử rõ ràng và tái lập, không dựa vào dữ liệu vô tình có sẵn.",
+          "options": [
+            "Sửa trực tiếp database production để có sẵn dữ liệu mẫu",
+            "Bỏ qua interaction này trong provider verification",
+            "Khai báo provider state tạo hoặc chọn course đã xuất bản cho interaction đó.",
+            "Đổi kiểu trường published thành chuỗi để khớp dữ liệu nháp"
+          ],
+          "correctOption": 2,
+          "coreIdeaIds": [
+            "api-contract-testing.idea.provider-states"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.demo.04",
+          "prompt": "Consumer contract yêu cầu `published` là boolean nhưng provider trả chuỗi \"true\". Tương thích không?",
+          "answer": "Không; giá trị có kiểu khác với hợp đồng.",
+          "explanation": "Matching cần tôn trọng kiểu và cấu trúc được consumer sử dụng, không chỉ so sánh nội dung nhìn giống nhau.",
+          "options": [
+            "Có, vì chuỗi \"true\" có ngữ nghĩa tương đương boolean true",
+            "Có, nếu HTTP status code vẫn là 200 OK",
+            "Không; giá trị có kiểu khác với hợp đồng.",
+            "Chỉ không tương thích khi response thiếu header Content-Length"
+          ],
+          "correctOption": 2,
+          "coreIdeaIds": [
+            "pact.consumer-driven"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.demo.05",
+          "prompt": "Dùng regex matcher `.*` cho trường `publishedAt` định dạng ISO-8601 gây rủi ro gì?",
+          "answer": "Matcher quá rộng khiến chuỗi rỗng hoặc ngày sai định dạng vẫn pass contract và chỉ lỗi khi lên runtime.",
+          "explanation": "Regex matcher cần đủ chặt theo format consumer parse, tránh biến contract check thành kiểm tra hình thức vô nghĩa.",
+          "coreIdeaIds": [
+            "pact.consumer-driven"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.demo.06",
+          "prompt": "Khi nào matcher linh hoạt theo kiểu dữ liệu có ích hơn so khớp chuỗi tuyệt đối?",
+          "answer": "Khi giá trị biến đổi theo từng lần chạy nhưng kiểu và cấu trúc vẫn là điều consumer cần.",
+          "explanation": "Ví dụ ID sinh mới có thể đổi; contract nên kiểm hình dạng thay vì cố định một ID fixture.",
+          "coreIdeaIds": [
+            "pact.consumer-driven"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.demo.07",
+          "prompt": "Provider có ba consumer với nhu cầu khác nhau. Verification chỉ chạy contract của consumer mới nhất đủ không?",
+          "answer": "Không; cần xác minh mọi contract còn được hỗ trợ theo ma trận phát hành.",
+          "explanation": "Một provider change có thể giữ một consumer nhưng làm consumer khác hỏng.",
+          "coreIdeaIds": [
+            "pact.fast-integration-feedback"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.demo.08",
+          "prompt": "Contract test cho `GET /courses` pass với mock cục bộ. Vì sao vẫn cần integration test riêng cho xác thực và phân quyền?",
+          "answer": "Vì Pact kiểm tra shape và giao tiếp interaction giả lập, không xác minh được gateway JWT validation, 401/403 hay rule ownership thật.",
+          "explanation": "Auth boundary và network wiring nằm ngoài phạm vi mock contract; bỏ qua integration test dễ làm lọt lỗ hổng phân quyền.",
+          "coreIdeaIds": [
+            "api-contract-testing.idea.provider-states",
+            "pact.fast-integration-feedback"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.demo.09",
+          "prompt": "Vì sao state setup không nên phụ thuộc thứ tự suite hoặc dữ liệu của một test khác?",
+          "answer": "Vì mỗi interaction cần tự tạo tiền đề của nó để chạy độc lập và lặp lại được.",
+          "explanation": "Phụ thuộc thứ tự làm test flaky và khiến contract không chỉ ra chính xác điều kiện provider cần.",
+          "coreIdeaIds": [
+            "api-contract-testing.idea.provider-states"
+          ]
+        },
+        {
+          "id": "api-contract-testing.review.demo.10",
+          "prompt": "Một PR bên provider đổi tên trường `courseId` thành `id`. Bước nào trong CI giúp bắt lỗi sớm nhất trước khi merge?",
+          "answer": "Chạy provider verification trong CI của PR dựa trên các contract đã công bố trên Pact Broker và kiểm tra cổng `can-i-deploy` trước khi merge/deploy.",
+          "explanation": "Provider CI tải contract từ Pact Broker để phát hiện mismatch ngay trên PR của provider mà không cần đợi chạy E2E thủ công toàn hệ thống.",
+          "coreIdeaIds": [
+            "pact.fast-integration-feedback"
+          ]
+        }
+      ],
+      "practice": [
+        {
+          "id": "api-contract-testing.practice.demo",
+          "title": "Thiết kế Pact interaction, provider state và ma trận 3 kết quả xác minh",
+          "instructions": "Tạo tệp Pact interaction JSON cho màn hình chi tiết khóa học (`GET /courses/{id}`): khai báo `providerStates` dựng được độc lập, type/regex matcher cho `id`, `title`, `published`, `publishedAt`. Lập bảng ghi 3 kịch bản kết quả provider verification: (1) pass tương thích dù provider thêm field mới `updatedBy`, (2) fail do `published` trả chuỗi `\"true\"`, (3) fail do thiếu trường bắt buộc `title`. Nêu riêng 1 integration check cho auth 401/403 nằm ngoài Pact; không gọi dịch vụ bên ngoài.",
+          "sourceIds": [
+            "src.official.pact",
+            "demo.fowler.cdc",
+            "demo.pact.matching",
+            "demo.pact.provider-states",
+            "demo.pact.can-i-deploy"
+          ]
         }
       ]
     },
@@ -762,10 +954,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Kiểm thử hợp đồng API với Consumer-Driven Contract Testing (Pact)",
       "sourceIds": [
-        "src.official.pact"
+        "src.official.pact",
+        "demo.fowler.cdc",
+        "demo.pact.matching",
+        "demo.pact.provider-states",
+        "demo.pact.can-i-deploy"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-12-04; linked Pact matching/provider-states/can-i-deploy and Fowler CDC references",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -2707,15 +2903,16 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
     "title": "Lập trình Bash Script: Biến, Cấu trúc Điều khiển và Xử lý Lỗi an toàn",
     "summary": "Tự động hóa các tác vụ lặp đi lặp lại bằng Bash Scripting chuyên nghiệp, làm chủ luồng điều khiển, hàm và các cờ an toàn chống lỗi âm thầm.",
     "content": {
-      "scope": "Bash scripting, Shebang, Variables, Conditionals (if, test, [[ ]]), Loops (for, while), Functions, Exit codes ($?), Strict mode (set -euo pipefail).",
+      "scope": "Bash scripting, Shebang, Variables, Conditionals (if, test, [[ ]]), Loops (for, while), Functions, Exit codes ($?, PIPESTATUS), Strict mode (set -euo pipefail).",
       "inScope": [
         "Viết kịch bản tự động hóa sao lưu và bảo trì hệ thống",
-        "Kiểm tra mã trạng thái trả về (Exit Codes) của lệnh",
-        "Sử dụng chế độ an toàn nghiêm ngặt: set -euo pipefail",
-        "Định nghĩa hàm và truyền tham số an toàn trong Bash"
+        "Kiểm tra mã trạng thái trả về (Exit Codes, PIPESTATUS) và xử lý nhánh lỗi dự kiến",
+        "Sử dụng chế độ an toàn nghiêm ngặt: set -euo pipefail cùng các ngoại lệ và ${VAR:-}",
+        "Định nghĩa hàm, truyền tham số \"$@\", read -r và quy tắc quote trong [[ ]]"
       ],
       "outOfScope": [
-        "Viết kernel driver module."
+        "Viết kernel driver module.",
+        "Xử lý tín hiệu hệ thống bằng trap (SIGINT/SIGTERM/EXIT) và process substitution (được tách riêng sang bash-advanced-automation)."
       ],
       "outcomes": [
         {
@@ -2730,10 +2927,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "bash.strict-mode-safety",
-          "title": "Cờ kiểm tra lỗi hỗ trợ automation khi hiểu đúng ngoại lệ",
-          "explanation": "Bash phù hợp ghép công cụ hệ thống, xử lý file và triển khai automation nhỏ; dữ liệu phức tạp thường dễ quản lý hơn bằng ngôn ngữ có kiểu/cấu trúc rõ. `set -u` báo biến chưa gán, `pipefail` làm pipeline phản ánh lỗi trong các lệnh thành phần, còn `set -e` có nhiều ngoại lệ trong if, &&, ||, subshell và command substitution. Không xem các cờ này là exception handling. Quote `\"$path\"`, dùng array cho danh sách argument, kiểm tra điều kiện đầu vào và viết nhánh xử lý exit status mong đợi; không phân tích output ls để lấy tên file.",
+          "title": "Cờ kiểm tra lỗi hỗ trợ automation khi hiểu đúng ngoại lệ và ${VAR:-}",
+          "explanation": "Bash phù hợp ghép công cụ hệ thống, xử lý file và tự động hóa nhỏ; dữ liệu phức tạp nên dùng ngôn ngữ có kiểu rõ. `set -u` báo lỗi biến chưa gán (biến tùy chọn nên khai báo mặc định bằng `${VAR:-}`), `pipefail` làm pipeline trả mã lỗi khác 0 gần nhất ở bên phải, còn `set -e` bị tắt trong điều kiện `if`, vế trái `&&`/`||`, subshell và một số hàm (theo tài liệu `set` builtin và BashFAQ/105). Không xem `set -euo pipefail` là cơ chế try/catch; luôn quote `\"$path\"` và xử lý nhánh lỗi tường minh.",
           "sourceIds": [
-            "src.official.bash"
+            "src.official.bash",
+            "demo.bash.set-builtin",
+            "demo.wooledge.set-e"
           ],
           "outcomeIds": [
             "bash.outcome.strict-mode"
@@ -2741,10 +2940,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "bash.exit-codes",
-          "title": "Exit status và ranh giới argument điều khiển automation",
-          "explanation": "Exit status quan sát bởi shell là số 0–255; 0 thường thành công, nonzero có ý nghĩa do command quy định. Với grep, không tìm thấy có thể là nhánh bình thường, khác lỗi đọc file. `$?` bị thay sau command kế tiếp nên lưu ngay khi cần; `if command; then ... else ... fi` diễn đạt nhánh rõ. Hàm nhận positional parameters và dùng `\"$@\"` để forward từng argument nguyên vẹn, kể cả space; unquoted expansion có thể word-split/glob. Return status cho kết quả thực, không chỉ in lỗi rồi trả 0.",
+          "title": "Exit status, PIPESTATUS và ranh giới đọc/truyền dữ liệu an toàn",
+          "explanation": "Exit status là số 0–255; cần phân biệt ý nghĩa từng lệnh: với `grep`, mã `1` nghĩa là không tìm thấy dòng khớp (nhánh bình thường), còn mã `>= 2` mới là lỗi đọc file hoặc regex. Bật `set -eo pipefail` sẽ khiến pipeline có `grep` trả `1` thoát lỗi, nên hãy kiểm tra `${PIPESTATUS[@]}` ngay sau pipeline hoặc tách nhánh `if`. Dùng `read -r` để giữ nguyên dấu backslash khi đọc từng dòng và dùng `\"$@\"` để forward từng đối số nguyên vẹn có khoảng trắng.",
           "sourceIds": [
-            "src.official.bash"
+            "src.official.bash",
+            "demo.bash.set-builtin",
+            "demo.shellcheck.wiki"
           ],
           "outcomeIds": [
             "bash.outcome.automation"
@@ -2752,10 +2953,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "bash-scripting-core.idea.flow",
-          "title": "Biến, loop và function ghép công cụ với ranh giới rõ",
-          "explanation": "Shebang chọn interpreter khi chạy file trực tiếp, không có hiệu lực nếu caller chạy bằng shell khác. Assignment không có khoảng trắng quanh dấu bằng; command substitution lấy stdout và bỏ newline cuối, không phải nơi lưu binary. if/while xét exit status của command, còn [[ ]] là cú pháp Bash cần quote/hiểu pattern phù hợp. Loop qua array bằng `for p in \"${paths[@]}\"` giữ argument có space; function dùng local cho biến không muốn lan ra caller. Dùng log stderr cho chẩn đoán, stdout cho dữ liệu để pipeline compose được.",
+          "title": "Biến, quy tắc quote vế phải trong [[ ]] và array ghép công cụ rõ ràng",
+          "explanation": "Shebang chọn interpreter khi chạy file trực tiếp. Gán biến không có khoảng trắng quanh `=`; `$(command)` cắt newline ở cuối output. Trong biểu thức `[[ \"$a\" == \"$b\" ]]`, vế phải PHẢI được quote nếu muốn so khớp chuỗi literal; nếu bỏ quote (`[[ \"$a\" == $pattern ]]`), Bash sẽ diễn giải `$pattern` thành glob pattern (`*`, `?`). Dùng array `for p in \"${paths[@]}\"` giữ nguyên tên file có khoảng trắng, dùng `local` trong hàm và xuất log chẩn đoán ra `stderr`.",
           "sourceIds": [
-            "src.official.bash"
+            "src.official.bash",
+            "demo.shellcheck.wiki"
           ],
           "outcomeIds": [
             "bash.outcome.automation"
@@ -2763,14 +2965,40 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "sourceIds": [
-        "src.official.bash"
+        "src.official.bash",
+        "demo.bash.set-builtin",
+        "demo.shellcheck.wiki",
+        "demo.wooledge.set-e"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.bash",
-          "supports": "Cờ kiểm tra lỗi hỗ trợ automation khi hiểu đúng ngoại lệ; Exit status và ranh giới argument điều khiển automation",
+          "supports": "Nền tảng biến, array, hàm, redirect stderr/stdout và điều khiển luồng trong Bash",
           "coreIdeaIds": [
             "bash.strict-mode-safety",
+            "bash.exit-codes",
+            "bash-scripting-core.idea.flow"
+          ]
+        },
+        {
+          "sourceId": "demo.bash.set-builtin",
+          "supports": "Đặc tả chính thức set -e, -u, -o pipefail và hành vi trạng thái pipeline",
+          "coreIdeaIds": [
+            "bash.strict-mode-safety",
+            "bash.exit-codes"
+          ]
+        },
+        {
+          "sourceId": "demo.wooledge.set-e",
+          "supports": "Giải thích các ngoại lệ của set -e (if, &&, ||) và cách xử lý exit status tường minh",
+          "coreIdeaIds": [
+            "bash.strict-mode-safety"
+          ]
+        },
+        {
+          "sourceId": "demo.shellcheck.wiki",
+          "supports": "Các lỗi phổ biến về quoting trong [[ ]], read -r, word splitting và kiểm tra exit code",
+          "coreIdeaIds": [
             "bash.exit-codes",
             "bash-scripting-core.idea.flow"
           ]
@@ -2779,9 +3007,17 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "examples": [
         {
           "title": "Duyệt argument có khoảng trắng và kiểm tra file",
-          "explanation": "Mỗi argument được giữ nguyên; file không tồn tại tạo lỗi rõ và dừng. Script không dùng output ls để phân tích path.",
+          "explanation": "Mỗi argument được giữ nguyên; file không tồn tại tạo lỗi rõ ra stderr và dừng. Script không dùng output `ls` để phân tích path.",
           "code": "#!/usr/bin/env bash\nset -u\nfor path in \"$@\"; do\n  if [[ ! -f \"$path\" ]]; then\n    printf \"Không phải file: %s\\n\" \"$path\" >&2\n    exit 1\n  fi\n  wc -l -- \"$path\" || exit 1\ndone",
-          "language": "bash"
+          "language": "bash",
+          "expectedResult": "In số dòng cho từng file hợp lệ bất kể có khoảng trắng trong tên; nếu gặp đường dẫn không phải file thường, in thông báo ra stderr và thoát với mã 1."
+        },
+        {
+          "title": "Chuyển tiếp danh sách file tự tạo tạm thời mà không mất khoảng trắng",
+          "explanation": "Tạo sẵn hai file mẫu trong thư mục tạm để chạy độc lập, giữ nguyên từng đối số qua `\"$@\"` và kiểm tra status trả về khi gặp file thiếu.",
+          "code": "#!/usr/bin/env bash\nset -u\ntmpdir=$(mktemp -d)\ntouch \"$tmpdir/report final.txt\" \"$tmpdir/daily.log\"\n\nshow_files() {\n  local file\n  for file in \"$@\"; do\n    [[ -f \"$file\" ]] || return 2\n    printf '%s\\n' \"$file\"\n  done\n}\n\nshow_files \"$tmpdir/report final.txt\" \"$tmpdir/daily.log\"\nstatus=$?\nrm -rf \"$tmpdir\"\nexit \"$status\"",
+          "language": "bash",
+          "expectedResult": "In ra đúng 2 dòng đường dẫn đầy đủ cho `report final.txt` và `daily.log` với exit code 0; nếu truyền thêm một đường dẫn không tồn tại, hàm trả status 2."
         }
       ],
       "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
@@ -2789,8 +3025,15 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "bash-scripting-core.review.1",
           "prompt": "`pipefail` thay đổi status của `false | true` ra sao?",
-          "answer": "Pipeline báo thất bại vì lệnh trước đó thất bại thay vì chỉ lấy status `true` cuối.",
-          "explanation": "Giúp không che lỗi producer.",
+          "answer": "Pipeline báo thất bại (exit code khác 0) vì lệnh trước đó thất bại thay vì chỉ lấy status `true` cuối.",
+          "explanation": "Giúp không che lỗi của lệnh tạo dữ liệu đầu pipeline.",
+          "options": [
+            "Pipeline vẫn trả về 0 vì lệnh cuối cùng `true` thành công",
+            "Pipeline báo thất bại (exit code khác 0) vì lệnh trước đó thất bại thay vì chỉ lấy status `true` cuối.",
+            "Shell tự động chạy lại lệnh `false` trước khi chuyển tiếp",
+            "Lệnh `true` bị bỏ qua và không được thực thi"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
             "bash.strict-mode-safety"
           ]
@@ -2798,8 +3041,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "bash-scripting-core.review.2",
           "prompt": "Có thể coi mọi nonzero exit code là lỗi giống nhau không?",
-          "answer": "Không; mỗi command định nghĩa status riêng, ví dụ grep không match có thể là kết quả thường gặp.",
-          "explanation": "Caller cần hiểu command contract.",
+          "answer": "Không; mỗi command định nghĩa status riêng, ví dụ `grep` trả 1 khi không match còn >= 2 mới là lỗi đọc file/cú pháp.",
+          "explanation": "Caller cần hiểu command contract trước khi phản ứng theo exit status.",
           "coreIdeaIds": [
             "bash.exit-codes"
           ]
@@ -2818,6 +3061,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "prompt": "`set -u` giúp phát hiện gì?",
           "answer": "Tham chiếu biến chưa được gán trong nhiều ngữ cảnh.",
           "explanation": "Không xác thực rằng giá trị đã gán là hợp lệ.",
+          "options": [
+            "Tham chiếu biến chưa được gán trong nhiều ngữ cảnh.",
+            "Cú pháp SQL sai bên trong chuỗi lệnh",
+            "Biến đã được gán chuỗi rỗng `\"\"`",
+            "Lỗi phân quyền truy cập file của tiến trình con"
+          ],
+          "correctOption": 0,
           "coreIdeaIds": [
             "bash.strict-mode-safety"
           ]
@@ -2830,6 +3080,123 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "coreIdeaIds": [
             "bash.exit-codes"
           ]
+        },
+        {
+          "id": "bash-scripting-core.review.demo.01",
+          "prompt": "Script nhận đường dẫn `/tmp/backup files` nhưng tách thành hai đối số. Nguyên nhân thường gặp là gì?",
+          "answer": "Biến được mở rộng không đặt trong dấu ngoặc kép.",
+          "explanation": "Shell thực hiện word splitting và globbing trên expansion không quote; dùng `\"$path\"` để giữ một đối số.",
+          "coreIdeaIds": [
+            "bash-scripting-core.idea.flow"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.demo.02",
+          "prompt": "Trong Bash, điều gì xảy ra nếu viết `[[ \"$user_input\" == $expected ]]` mà không đặt dấu ngoặc kép quanh `$expected`?",
+          "answer": "Vế phải không quote sẽ được Bash diễn giải như glob pattern (ví dụ `*` hay `?`) thay vì so khớp chuỗi literal.",
+          "explanation": "Nếu `$expected` chứa ký tự `*` từ dữ liệu người dùng, điều kiện có thể khớp sai ngoài ý muốn; luôn quote `\"$expected\"` khi cần so khớp chính xác chuỗi.",
+          "options": [
+            "Bash báo lỗi cú pháp ngay lập tức vì thiếu ngoặc kép",
+            "Vế phải không quote sẽ được Bash diễn giải như glob pattern (ví dụ `*` hay `?`) thay vì so khớp chuỗi literal.",
+            "Biểu thức chuyển sang so sánh số nguyên thay vì chuỗi",
+            "Không có khác biệt nào vì `[[ ]]` luôn tắt globbing ở cả hai vế"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "bash-scripting-core.idea.flow"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.demo.03",
+          "prompt": "Script bật `set -eo pipefail` và chạy `grep ERROR app.log | sort`. Vì sao script thoát lỗi ngay cả khi file `app.log` hợp lệ nhưng không có dòng `ERROR`?",
+          "answer": "Vì `grep` trả exit code 1 khi không tìm thấy dòng khớp, và `pipefail` biến exit code 1 đó thành lỗi của cả pipeline khiến `set -e` thoát script.",
+          "explanation": "Cần phân biệt `grep` exit 1 (không match) với exit >= 2 (lỗi đọc file) qua `${PIPESTATUS[0]}` hoặc nhánh `if` thay vì phụ thuộc mù quáng vào `set -eo pipefail`.",
+          "coreIdeaIds": [
+            "bash.exit-codes"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.demo.04",
+          "prompt": "Vì sao `set -e` không thể thay các nhánh xử lý lỗi tường minh?",
+          "answer": "Có ngữ cảnh điều kiện, pipeline và hàm mà thất bại không làm shell thoát như người viết tưởng.",
+          "explanation": "Bash định nghĩa nhiều ngoại lệ cho errexit; phải kiểm tra lệnh quan trọng và trả status có chủ đích.",
+          "coreIdeaIds": [
+            "bash.strict-mode-safety"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.demo.05",
+          "prompt": "Script bật `set -u` rồi đọc biến tùy chọn chưa khai báo. Cách xử lý phù hợp là gì?",
+          "answer": "Đặt mặc định rõ bằng `${OPTIONAL_VALUE:-}` hoặc xác thực biến trước khi dùng.",
+          "explanation": "Nounset giúp phát hiện lỗi đánh máy nhưng biến môi trường tùy chọn cần default có chủ đích.",
+          "options": [
+            "Tắt hoàn toàn `set -u` ở đầu mọi script",
+            "Đặt mặc định rõ bằng `${OPTIONAL_VALUE:-}` hoặc xác thực biến trước khi dùng.",
+            "Truyền biến qua `eval` để tránh lỗi nounset",
+            "Đọc thẳng biến trong `[[ ]]` vì lệnh kiểm tra bỏ qua `set -u`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "bash.strict-mode-safety"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.demo.06",
+          "prompt": "Vì sao `read` thường đi cùng tùy chọn `-r` khi đọc từng dòng?",
+          "answer": "Để dấu backslash được giữ nguyên thay vì bị diễn giải như escape.",
+          "explanation": "Dữ liệu đầu vào có thể chứa backslash; hành vi mặc định có thể sửa nội dung ngoài ý muốn.",
+          "coreIdeaIds": [
+            "bash.exit-codes"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.demo.07",
+          "prompt": "Để kiểm tra riêng mã thoát của lệnh đầu tiên và lệnh thứ hai trong `producer | consumer` mà không bị ghi đè, nên đọc biến nào ngay sau pipeline?",
+          "answer": "Lưu mảng `${PIPESTATUS[@]}` ngay lập tức trước khi chạy lệnh kế tiếp (kể cả `echo`).",
+          "explanation": "Mỗi lệnh mới thực thi (kể cả lệnh kiểm tra hoặc in log) sẽ ghi đè mảng `PIPESTATUS` và `$?`, nên phải gán `statuses=(\"${PIPESTATUS[@]}\")` ngay sau pipeline.",
+          "coreIdeaIds": [
+            "bash.exit-codes"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.demo.08",
+          "prompt": "Một lệnh thất bại nhưng script vẫn báo thành công. Giá trị nào cần được truyền về caller?",
+          "answer": "Exit status khác 0, qua `return` trong function hoặc `exit` ở script.",
+          "explanation": "Automation phía sau thường quyết định theo status chứ không diễn giải dòng log.",
+          "coreIdeaIds": [
+            "bash.exit-codes"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.demo.09",
+          "prompt": "Vì sao `$(command)` có thể làm mất newline cuối của output?",
+          "answer": "Command substitution loại bỏ các newline ở cuối chuỗi được thay thế.",
+          "explanation": "Nếu newline là dữ liệu cần giữ, dùng file/stream hoặc cách đọc phù hợp thay vì giả định substitution bảo toàn byte.",
+          "coreIdeaIds": [
+            "bash-scripting-core.idea.flow"
+          ]
+        },
+        {
+          "id": "bash-scripting-core.review.demo.10",
+          "prompt": "Cần gom kết quả khớp `*.log` (kể cả tên file có khoảng trắng) vào danh sách và truyền an toàn cho một lệnh con. Vì sao nên dùng mảng `files=( *.log )` thay vì lưu chuỗi `files=\"$(ls *.log)\"`?",
+          "answer": "Mảng giữ nguyên ranh giới từng tên file có khoảng trắng hoặc ký tự đặc biệt; mở rộng `\"${files[@]}\"` không bị word splitting như chuỗi từ `ls`.",
+          "explanation": "Phân tích output `ls` dễ vỡ với khoảng trắng hoặc newline trong tên file; dùng glob vào array (kết hợp kiểm tra `[[ -e \"${files[0]}\" ]]`) an toàn hơn nhiều.",
+          "coreIdeaIds": [
+            "bash-scripting-core.idea.flow"
+          ]
+        }
+      ],
+      "practice": [
+        {
+          "id": "bash-scripting-core.practice.demo",
+          "title": "Tạo script kiểm tra file, đọc cấu hình và kiểm soát PIPESTATUS",
+          "instructions": "Viết script nhận 1–5 đường dẫn từ argv (`\"$@\"`), bật `set -u`, đọc từng dòng bằng `IFS= read -r` để tìm từ khóa qua pipeline và đọc `${PIPESTATUS[@]}` phân biệt `grep` không khớp (mã 1) với lỗi đọc file (mã >= 2). Kiểm tra tên file có dấu cách, biến tùy chọn `${LOG_PREFIX:-}`, chuỗi khớp literal trong `[[ \"$a\" == \"$b\" ]]` và danh sách rỗng; không xóa hay sửa file đầu vào.",
+          "sourceIds": [
+            "src.official.bash",
+            "demo.bash.set-builtin",
+            "demo.shellcheck.wiki",
+            "demo.wooledge.set-e"
+          ]
         }
       ]
     },
@@ -2837,10 +3204,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Lập trình Bash Script: Biến, Cấu trúc Điều khiển và Xử lý Lỗi an toàn",
       "sourceIds": [
-        "src.official.bash"
+        "src.official.bash",
+        "demo.bash.set-builtin",
+        "demo.shellcheck.wiki",
+        "demo.wooledge.set-e"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-12-04; linked Bash set builtin, ShellCheck wiki and BashFAQ/105",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -2849,12 +3219,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
     "title": "Nền tảng CI/CD",
     "summary": "Thiết kế pipeline build, test, đóng gói, promotion và theo dõi thay đổi với artifact có thể truy nguyên cùng kiểm soát release an toàn.",
     "content": {
-      "scope": "Nền tảng trung lập nhà cung cấp cho thực hành continuous integration và delivery từ thay đổi source tới production; phân biệt tự động hóa với chính sách triển khai.",
+      "scope": "Nền tảng trung lập nhà cung cấp cho thực hành continuous integration, delivery và deployment; artifact bất biến, chiến lược rollout/rollback, expand-contract DB và hardening pipeline.",
       "inScope": [
-        "Version control và phản hồi build/test nhanh",
-        "Artifact bất biến, promotion qua môi trường và cấu hình",
-        "Chiến lược deploy, rollback, secret và quyền pipeline",
-        "Cấp credential cho job tối thiểu cần thiết, không đưa secret vào log, artifact, image hoặc pull request không tin cậy."
+        "Phân biệt Continuous Integration, Continuous Delivery và Continuous Deployment",
+        "Artifact bất biến (commit, digest, provenance) và promotion qua môi trường theo nguyên tắc Build-Release-Run",
+        "Chiến lược rollout (Rolling, Blue/Green, Canary), rollback ứng dụng và an toàn schema DB (expand-contract)",
+        "Hardening pipeline: quyền tối thiểu, OIDC ngắn hạn, bảo vệ secret khỏi log/artifact và ranh giới fork PR"
       ],
       "outOfScope": [
         "Tham chiếu YAML của CI vendor cụ thể",
@@ -2870,10 +3240,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "cicd.secrets.boundary",
-          "title": "Credential CI cần được cấp theo phạm vi và tránh lộ trong log",
-          "explanation": "Chỉ cung cấp secret ở bước cần dùng, giới hạn token theo repository/environment và tránh in giá trị dù lệnh thất bại. Pull request từ fork là nguồn input không tin cậy; không cấp credential có quyền ghi vào job chạy mã của họ. Khi có nghi ngờ lộ secret, thu hồi và phát hành lại thay vì chỉ xóa log. Trade-off: credential hẹp giới hạn blast radius nhưng pipeline cần nhiều boundary/approval hơn; masking log không thay access controls.",
+          "title": "Credential CI cần phạm vi tối thiểu và cô lập mã không tin cậy từ fork PR",
+          "explanation": "Chỉ cấp secret cho job và môi trường thực sự cần, ưu tiên OIDC ngắn hạn và `permissions` tối thiểu thay cho token rộng dài hạn. Trên GitHub Actions, trigger `pull_request` từ fork mặc định chạy với token chỉ đọc và KHÔNG được cấp repository secrets; rủi ro lộ secret thường xảy ra khi cấu hình `pull_request_target` rồi checkout và chạy mã từ PR của fork dưới ngữ cảnh đặc quyền. Không dựa vào log masking làm hàng rào bảo mật duy nhất; khi nghi lộ secret phải thu hồi và xoay vòng ngay.",
           "sourceIds": [
-            "backend.github-actions.secrets"
+            "backend.github-actions.secrets",
+            "demo.gh.actions.hardening"
           ],
           "outcomeIds": [
             "cicd-fundamentals.outcome.secrets"
@@ -2881,10 +3252,25 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "cicd-fundamentals.idea.pipeline",
-          "title": "CI, delivery và deployment có điểm dừng khác nhau",
-          "explanation": "Continuous integration đưa thay đổi nhỏ vào nhánh chung thường xuyên, chạy build/test tự động để phát hiện lỗi tích hợp sớm. Continuous delivery giữ artifact sẵn phát hành nhưng quyết định rollout có thể cần phê duyệt; continuous deployment tự đưa thay đổi qua gate lên production. Một workflow có trigger, job, runner và artifact; promote cùng artifact đã kiểm chứng qua môi trường để tránh build khác nhau. Gate bảo vệ contract/security/quality theo risk; rollout cần health check và cách khôi phục. Rollback binary không tự đảo migration dữ liệu, nên thiết kế thay đổi schema tương thích.",
+          "title": "CI, Delivery, Deployment và chuỗi Build–Release–Run bất biến",
+          "explanation": "Continuous Integration (CI) tích hợp thay đổi thường xuyên vào nhánh chung kèm build và test tự động để phát hiện lỗi sớm. Continuous Delivery giữ mọi thay đổi ở trạng thái sẵn sàng phát hành qua gate tự động nhưng việc đẩy lên production có thể cần phê duyệt thủ công; Continuous Deployment tự động đưa build đạt gate thẳng lên production. Theo nguyên tắc Build–Release–Run và SLSA provenance, hãy build artifact một lần, gắn danh tính bất biến (commit SHA, digest `sha256:...`, provenance attestation) rồi promote cùng artifact đó qua staging tới production thay vì rebuild lại ở từng môi trường.",
           "sourceIds": [
-            "enrich.p1.cicd.workflow"
+            "enrich.p1.cicd.workflow",
+            "demo.fowler.ci",
+            "demo.12factor.build-release",
+            "demo.slsa.about"
+          ],
+          "outcomeIds": [
+            "cicd-fundamentals.outcome.secrets"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.idea.deployment-strategies",
+          "title": "Chiến lược triển khai (Blue/Green, Canary, Rolling) và tương thích schema DB",
+          "explanation": "Rolling thay thế dần từng instance giảm tài nguyên dư nhưng trộn hai phiên bản cùng lúc; Blue/Green dựng song song bản mới rồi chuyển router để rollback nhanh nhưng cần gấp đôi tài nguyên tạm thời; Canary mở lưu lượng theo phần trăm (ví dụ 5% -> 25% -> 100%) dựa trên health check và error budget để giới hạn blast radius. Rollback binary không tự đảo migration database, nên thay đổi schema phải theo mẫu expand-and-contract: thêm cột/bảng tương thích ngược trước, backfill và cập nhật ứng dụng, rồi mới siết ràng buộc hoặc xóa cột cũ khi binary cũ đã ngừng chạy.",
+          "sourceIds": [
+            "enrich.p1.cicd.workflow",
+            "demo.12factor.build-release"
           ],
           "outcomeIds": [
             "cicd-fundamentals.outcome.secrets"
@@ -2893,21 +3279,55 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "sourceIds": [
         "backend.github-actions.secrets",
-        "enrich.p1.cicd.workflow"
+        "enrich.p1.cicd.workflow",
+        "demo.fowler.ci",
+        "demo.12factor.build-release",
+        "demo.gh.actions.hardening",
+        "demo.slsa.about"
       ],
       "granularityRationale": "Xác minh build, promotion artifact, an toàn release và trust pipeline tạo thành năng lực delivery thống nhất qua nhiều stack. YAML vendor và điều khiển orchestrator thuộc phần tham khảo riêng.",
       "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
       "learningReferences": [
         {
           "sourceId": "backend.github-actions.secrets",
-          "supports": "Credential CI cần được cấp theo phạm vi và tránh lộ trong log",
+          "supports": "Phạm vi cấp secrets, môi trường bảo vệ và giới hạn lộ giá trị trong workflow",
+          "coreIdeaIds": [
+            "cicd.secrets.boundary"
+          ]
+        },
+        {
+          "sourceId": "demo.gh.actions.hardening",
+          "supports": "Least-privilege permissions, OIDC ngắn hạn và rủi ro pull_request_target khi chạy code fork PR",
           "coreIdeaIds": [
             "cicd.secrets.boundary"
           ]
         },
         {
           "sourceId": "enrich.p1.cicd.workflow",
-          "supports": "CI, delivery và deployment có điểm dừng khác nhau",
+          "supports": "Cấu trúc trigger/job/artifact, cổng chất lượng và chiến lược triển khai tương thích schema",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline",
+            "cicd-fundamentals.idea.deployment-strategies"
+          ]
+        },
+        {
+          "sourceId": "demo.fowler.ci",
+          "supports": "Nguyên lý Continuous Integration, tích hợp nhánh chính thường xuyên và phản hồi tự động nhanh",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
+          ]
+        },
+        {
+          "sourceId": "demo.12factor.build-release",
+          "supports": "Phân tách chặt Build artifact bất biến, Release gắn config và Run thực thi không sửa code tại runtime",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline",
+            "cicd-fundamentals.idea.deployment-strategies"
+          ]
+        },
+        {
+          "sourceId": "demo.slsa.about",
+          "supports": "Đảm bảo tính toàn vẹn và nguồn gốc xuất xứ (provenance) của artifact trong chuỗi cung ứng CI/CD",
           "coreIdeaIds": [
             "cicd-fundamentals.idea.pipeline"
           ]
@@ -2915,8 +3335,18 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "examples": [
         {
-          "title": "Tình huống áp dụng",
-          "explanation": "Pull request từ fork chạy lint/test không có deployment secret. Sau merge protected branch, job release nhận token ngắn hạn với quyền tối thiểu."
+          "title": "Cấu hình quyền tối thiểu cho fork PR tách khỏi job release",
+          "explanation": "Workflow kiểm tra PR chỉ dùng `pull_request` với `contents: read`, không truy cập deploy secret; job release chạy sau merge trên nhánh bảo vệ và dùng OIDC ngắn hạn.",
+          "code": "on:\n  pull_request:\n    branches: [main]\npermissions:\n  contents: read\njobs:\n  verify:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm ci && npm test\n# KHÔNG dùng pull_request_target kèm checkout PR head để chạy script của contributor",
+          "language": "yaml",
+          "expectedResult": "Fork PR vẫn chạy lint/unit test với token chỉ đọc; repository secrets không được truyền vào runner chạy mã chưa tin cậy."
+        },
+        {
+          "title": "Build một lần, promote theo digest và rollout Canary kèm rollback",
+          "explanation": "CI tạo artifact digest bất biến gắn provenance; staging và production dùng cùng digest, áp dụng DB expand-contract trước khi chuyển dần traffic.",
+          "code": "1. Build (commit 6f3a2d1): image@sha256:abc123 + SLSA provenance\n2. DB expand: ADD COLUMN phone_v2 text NULL (backward-compatible)\n3. Staging deploy: image@sha256:abc123 + staging config -> smoke & contract test PASS\n4. Prod Canary (10%): monitor 5xx/latency 15m -> nếu lỗi, chuyển traffic về bản cũ (schema cũ vẫn hoạt động)\n5. Prod 100% -> backfill & contract schema ở release sau",
+          "language": "text",
+          "expectedResult": "Staging và production chạy chính xác cùng một binary digest; rollback traffic về phiên bản cũ diễn ra tức thì mà không vỡ câu lệnh SQL."
         }
       ],
       "reviewQuestions": [
@@ -2925,6 +3355,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "prompt": "Pull request từ fork có nên được cấp production deploy token?",
           "answer": "Không; code chưa tin cậy có thể đọc/exfiltrate credential.",
           "explanation": "Tách test không secret khỏi deploy sau merge được bảo vệ.",
+          "options": [
+            "Có, nếu PR chỉ sửa file README hoặc test",
+            "Có, vì log masking của CI sẽ tự động che mọi token nếu bị in ra",
+            "Không; code chưa tin cậy có thể đọc/exfiltrate credential.",
+            "Có, miễn là workflow dùng biến môi trường ẩn"
+          ],
+          "correctOption": 2,
           "coreIdeaIds": [
             "cicd.secrets.boundary"
           ]
@@ -2944,7 +3381,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "answer": "Không; test chỉ bao phủ các điều kiện đã kiểm tra và môi trường production còn có capacity/config/dependency riêng.",
           "explanation": "Dùng gate phù hợp, rollout dần và quan sát health để dừng/khôi phục khi cần.",
           "coreIdeaIds": [
-            "cicd-fundamentals.idea.pipeline"
+            "cicd-fundamentals.idea.deployment-strategies"
           ]
         },
         {
@@ -2962,7 +3399,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "answer": "Không. Migration thay đổi dữ liệu/schema có thể không đảo được chỉ bằng binary cũ.",
           "explanation": "Dùng schema tương thích, rollout có giai đoạn và kế hoạch phục hồi dữ liệu đã kiểm chứng.",
           "coreIdeaIds": [
-            "cicd-fundamentals.idea.pipeline"
+            "cicd-fundamentals.idea.deployment-strategies"
           ]
         },
         {
@@ -2970,8 +3407,134 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "prompt": "Continuous delivery có bắt buộc tự deploy mọi commit lên production không?",
           "answer": "Không; artifact sẵn phát hành vẫn có thể cần phê duyệt.",
           "explanation": "Continuous deployment tự rollout sau gate; tên CI/CD không đủ mô tả policy.",
+          "options": [
+            "Có, đó là định nghĩa duy nhất của Continuous Delivery",
+            "Không; artifact sẵn phát hành vẫn có thể cần phê duyệt.",
+            "Có, trừ các thay đổi liên quan đến CSS hoặc tài liệu",
+            "Không, vì Continuous Delivery không chạy automated test"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
             "cicd-fundamentals.idea.pipeline"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.demo.01",
+          "prompt": "Một pipeline compile và chạy test trên mỗi PR. Đây là CI, continuous delivery hay continuous deployment?",
+          "answer": "Đó là CI; delivery/deployment còn gồm đưa artifact tới môi trường tiếp theo.",
+          "explanation": "Tên gọi phụ thuộc điểm cuối của pipeline, không chỉ việc có file YAML.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.demo.02",
+          "prompt": "Build staging và production từ hai commit khác nhau dù code được duyệt giống nhau. Rủi ro là gì?",
+          "answer": "Artifact đã test có thể khác artifact phát hành.",
+          "explanation": "Tạo một artifact xác định rồi promote cùng artifact qua môi trường giúp bằng chứng build gắn với release.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.demo.03",
+          "prompt": "Vì sao nút phê duyệt deploy production không thay cho test tự động?",
+          "answer": "Phê duyệt là quyết định quyền/kiểm soát; test kiểm tra thuộc tính kỹ thuật của thay đổi.",
+          "explanation": "Hai cơ chế giải quyết rủi ro khác nhau và không nên thay thế nhau.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.demo.04",
+          "prompt": "Trên GitHub Actions, một workflow dùng trigger `pull_request` từ fork có đọc được repository secrets mặc định không, và vì sao `pull_request_target` dễ gây lỗ hổng?",
+          "answer": "`pull_request` từ fork KHÔNG được cấp repository secrets mặc định; còn `pull_request_target` chạy dưới ngữ cảnh base repo có secrets và quyền ghi nên sẽ lộ secret nếu checkout và chạy mã fork PR.",
+          "explanation": "Giữ `pull_request` cho bước build/test mã từ fork; nếu buộc phải dùng `pull_request_target` để gắn nhãn, tuyệt đối không checkout hay thực thi mã từ commit PR chưa tin cậy.",
+          "options": [
+            "Cả `pull_request` lẫn `pull_request_target` đều luôn mở toàn bộ secrets cho fork",
+            "`pull_request` từ fork KHÔNG được cấp repository secrets mặc định; còn `pull_request_target` chạy dưới ngữ cảnh base repo có secrets và quyền ghi nên sẽ lộ secret nếu checkout và chạy mã fork PR.",
+            "`pull_request` cấp toàn bộ secrets còn `pull_request_target` chặn hoàn toàn secrets",
+            "Hai trigger giống hệt nhau về quyền và phạm vi truy cập secret"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "cicd.secrets.boundary"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.demo.05",
+          "prompt": "Tại sao job deploy nên dùng permission tối thiểu thay quyền ghi toàn bộ repository?",
+          "answer": "Nếu action hoặc script bị xâm phạm thì quyền tác động bị giới hạn.",
+          "explanation": "Runner, action và dependency đều là bề mặt tin cậy; cấp đúng scope giảm blast radius.",
+          "coreIdeaIds": [
+            "cicd.secrets.boundary"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.demo.06",
+          "prompt": "Cache dependency và artifact build có cùng mục đích không?",
+          "answer": "Không; cache tăng tốc và có thể tái tạo, còn artifact là đầu ra có danh tính cần lưu/promote.",
+          "explanation": "Nhầm hai loại có thể khiến deploy lấy cache cũ hoặc không truy được chính xác đầu ra đã test.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.demo.07",
+          "prompt": "Một migration thêm cột NOT NULL ngay khi app cũ còn chạy. Vì sao rollout có thể hỏng?",
+          "answer": "App cũ có thể ghi row không có giá trị cho cột mới.",
+          "explanation": "Expand/contract thường thêm cột tương thích trước, cập nhật app/backfill rồi mới siết constraint hoặc bỏ cột cũ.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.deployment-strategies"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.demo.08",
+          "prompt": "So với Blue/Green, chiến lược Canary rollout kiểm soát rủi ro khác biệt thế nào?",
+          "answer": "Canary chuyển dần một tỷ lệ nhỏ lưu lượng thật (ví dụ 5% -> 25%) để đo lỗi trước khi mở rộng, thay vì chuyển toàn bộ traffic cùng lúc.",
+          "explanation": "Blue/Green giúp cutover và rollback gần như tức thì giữa hai môi trường song song, còn Canary giới hạn số người dùng chịu ảnh hưởng nếu phát sinh lỗi trong production.",
+          "options": [
+            "Canary tắt toàn bộ hệ thống cũ rồi mới bật hệ thống mới",
+            "Canary chuyển dần một tỷ lệ nhỏ lưu lượng thật (ví dụ 5% -> 25%) để đo lỗi trước khi mở rộng, thay vì chuyển toàn bộ traffic cùng lúc.",
+            "Canary không cần health check hay theo dõi lỗi sau phát hành",
+            "Canary buộc phải xóa database cũ trước khi chạy phiên bản mới"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.deployment-strategies"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.demo.09",
+          "prompt": "Hai deploy chạy đồng thời cùng môi trường. Cơ chế CI nào giảm tranh chấp?",
+          "answer": "Concurrency group hoặc lock theo môi trường và chính sách cancel phù hợp.",
+          "explanation": "Tuần tự hóa deploy tránh hai run cùng thay state; không thay thế kiểm tra revision hoặc migration safety.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.deployment-strategies"
+          ]
+        },
+        {
+          "id": "cicd-fundamentals.review.demo.10",
+          "prompt": "Release cần truy ngược từ image về commit. Metadata nào nên gắn với artifact?",
+          "answer": "Commit/source revision, build run và digest artifact.",
+          "explanation": "Tên tag có thể bị di chuyển; digest và build provenance nhận diện chính xác bytes đã kiểm.",
+          "coreIdeaIds": [
+            "cicd-fundamentals.idea.pipeline"
+          ]
+        }
+      ],
+      "practice": [
+        {
+          "id": "cicd-fundamentals.practice.demo",
+          "title": "Lập ma trận pipeline 4 giai đoạn với artifact bất biến và secret boundary",
+          "instructions": "Tạo bảng ma trận gồm 4 giai đoạn (`PR từ fork`, `Merge main`, `Staging`, `Production`) cho một API có database: điền rõ (a) trigger & quality gate, (b) artifact digest & provenance, (c) `permissions` tối thiểu & loại credential/secret được phép, (d) chiến lược rollout (Canary hoặc Blue/Green) và (e) bước rollback ứng dụng kèm pha expand-contract cho migration. Không cấp production secret cho fork PR.",
+          "sourceIds": [
+            "backend.github-actions.secrets",
+            "enrich.p1.cicd.workflow",
+            "demo.fowler.ci",
+            "demo.12factor.build-release",
+            "demo.gh.actions.hardening",
+            "demo.slsa.about"
           ]
         }
       ]
@@ -2981,10 +3544,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "topic": "Nền tảng CI/CD",
       "sourceIds": [
         "backend.github-actions.secrets",
-        "enrich.p1.cicd.workflow"
+        "enrich.p1.cicd.workflow",
+        "demo.fowler.ci",
+        "demo.12factor.build-release",
+        "demo.gh.actions.hardening",
+        "demo.slsa.about"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-12-04; linked Fowler CI, 12-Factor Build-Release-Run, GitHub Actions Hardening and SLSA v1.0",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -3361,9 +3928,9 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "RAII gắn liền việc thu hồi tài nguyên với thời điểm hủy đối tượng",
           "explanation": "Trong C++, destructor được gọi tự động khi biến stack ra khỏi phạm vi kể cả khi ném exception. Khởi tạo tài nguyên trong constructor và giải phóng trong destructor giúp code chống rò rỉ an toàn. Trade-off: RAII diễn đạt ownership/cleanup tốt, còn shared ownership thêm refcount cost và có thể tạo cycles.",
           "sourceIds": [
-                         "src.official.cpp",
-                         "src.cpp.core-guidelines"
-                       ],
+            "src.official.cpp",
+            "src.cpp.core-guidelines"
+          ],
           "outcomeIds": [
             "cpp-memory.outcome.raii"
           ]
@@ -3373,20 +3940,20 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "Smart pointers biểu đạt ownership và vòng đời tài nguyên",
           "explanation": "`unique_ptr` biểu thị ownership duy nhất; `shared_ptr` giữ lifetime chia sẻ qua control block/reference count và `weak_ptr` biểu thị quan sát không sở hữu. Không hứa shared_ptr “zero overhead”; nó có allocation/counting cost và có thể tạo cycle. Ví dụ: tree parent owns children, back-reference yếu. Trade-off: ownership tự động nhưng model sai vẫn gây retention/dangling through raw refs.",
           "sourceIds": [
-                         "src.official.cpp",
-                         "src.cpp.core-guidelines",
-                         "src.cpp.wg21-working-draft"
-                       ],
+            "src.official.cpp",
+            "src.cpp.core-guidelines",
+            "src.cpp.wg21-working-draft"
+          ],
           "outcomeIds": [
             "cpp-memory.outcome.smart-pointers"
           ]
         }
       ],
       "sourceIds": [
-                     "src.official.cpp",
-                     "src.cpp.core-guidelines",
-                     "src.cpp.wg21-working-draft"
-                   ],
+        "src.official.cpp",
+        "src.cpp.core-guidelines",
+        "src.cpp.wg21-working-draft"
+      ],
       "examples": [
         {
           "title": "Tình huống áp dụng",
@@ -3441,40 +4008,40 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         }
       ],
       "learningReferences": [
-                              {
-                                "sourceId": "src.official.cpp",
-                                "supports": "RAII gắn liền việc thu hồi tài nguyên với thời điểm hủy đối tượng; Smart pointers biểu đạt ownership và vòng đời tài nguyên.",
-                                "coreIdeaIds": [
-                                  "cpp.raii",
-                                  "cpp.smart-pointers"
-                                ]
-                              },
-                              {
-                                "sourceId": "src.cpp.core-guidelines",
-                                "supports": "C++ Core Guidelines R.1 and R.20–R.21 recommend RAII resource handles and smart-pointer ownership; this is design guidance, not normative language definition.",
-                                "coreIdeaIds": [
-                                  "cpp.raii",
-                                  "cpp.smart-pointers"
-                                ]
-                              },
-                              {
-                                "sourceId": "src.cpp.wg21-working-draft",
-                                "supports": "WG21 draft specifies unique_ptr/shared_ptr/weak_ptr library behavior; it does not name or teach RAII as a design heuristic.",
-                                "coreIdeaIds": [
-                                  "cpp.smart-pointers"
-                                ]
-                              }
-                            ],
+        {
+          "sourceId": "src.official.cpp",
+          "supports": "RAII gắn liền việc thu hồi tài nguyên với thời điểm hủy đối tượng; Smart pointers biểu đạt ownership và vòng đời tài nguyên.",
+          "coreIdeaIds": [
+            "cpp.raii",
+            "cpp.smart-pointers"
+          ]
+        },
+        {
+          "sourceId": "src.cpp.core-guidelines",
+          "supports": "C++ Core Guidelines R.1 and R.20–R.21 recommend RAII resource handles and smart-pointer ownership; this is design guidance, not normative language definition.",
+          "coreIdeaIds": [
+            "cpp.raii",
+            "cpp.smart-pointers"
+          ]
+        },
+        {
+          "sourceId": "src.cpp.wg21-working-draft",
+          "supports": "WG21 draft specifies unique_ptr/shared_ptr/weak_ptr library behavior; it does not name or teach RAII as a design heuristic.",
+          "coreIdeaIds": [
+            "cpp.smart-pointers"
+          ]
+        }
+      ],
       "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể."
     },
     "provenance": {
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Quản lý bộ nhớ và RAII trong C++",
       "sourceIds": [
-                     "src.official.cpp",
-                     "src.cpp.core-guidelines",
-                     "src.cpp.wg21-working-draft"
-                   ],
+        "src.official.cpp",
+        "src.cpp.core-guidelines",
+        "src.cpp.wg21-working-draft"
+      ],
       "accessedAt": "2026-11-24",
       "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references Additional C++ guideline and WG21 draft sources reviewed 2026-11-24; existing provenance retained.",
       "editorId": "nexedu.knowledge-enrichment"
@@ -3515,10 +4082,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "Move semantics cho phép type chuyển giao resource khi phù hợp",
           "explanation": "std::move chuyển biểu thức sang rvalue reference để overload phù hợp có thể nhận ownership; bản thân nó không di chuyển byte hoặc tài nguyên. Với unique_ptr/vector, move thường chuyển quyền sở hữu buffer; type vẫn có thể copy nếu không có move constructor phù hợp. Đối tượng moved-from của thư viện chuẩn còn hợp lệ nhưng thường có trạng thái không xác định cụ thể; không giả định giá trị cũ vẫn còn. Tránh std::move vào biến local trong return khi có thể ngăn copy elision; thiết kế Rule of Zero bằng các thành viên tự quản lý tài nguyên trước khi viết Rule of Five.",
           "sourceIds": [
-                         "src.official.cpp",
-                         "enrich.p1.cpp.move",
-                         "src.cpp.wg21-working-draft"
-                       ],
+            "src.official.cpp",
+            "enrich.p1.cpp.move",
+            "src.cpp.wg21-working-draft"
+          ],
           "outcomeIds": [
             "cpp-modern.outcome.move"
           ]
@@ -3528,65 +4095,65 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "Quy tắc số 5 định hình hành vi sao chép và di chuyển của class",
           "explanation": "Khi class trực tiếp sở hữu resource và tự định nghĩa một special member (destructor/copy/move constructor hoặc assignment), cần xét tất cả hành vi copy/move còn lại; khai báo destructor có thể ngăn compiler sinh move mặc định. Không nhất thiết phải viết thủ công đủ năm nếu members đã quản lý resource đúng. Rule of Zero ưu tiên vector/string/unique_ptr để compiler sinh lifecycle phù hợp. Nếu copy là vô nghĩa, delete copy; move phải chuyển ownership và để nguồn ở trạng thái có thể hủy an toàn. Đảm bảo exception safety khi cấp phát rồi cập nhật state.",
           "sourceIds": [
-                         "src.official.cpp",
-                         "src.cpp.core-guidelines"
-                       ],
+            "src.official.cpp",
+            "src.cpp.core-guidelines"
+          ],
           "outcomeIds": [
-                          "cpp-modern.outcome.special-members"
-                        ]
+            "cpp-modern.outcome.special-members"
+          ]
         },
         {
           "id": "cpp-modern-features.idea.containers-lambdas",
           "title": "Container và lambda cần lựa chọn theo access pattern và lifetime",
           "explanation": "vector giữ phần tử liên tiếp, tra index O(1), thêm cuối amortized O(1), chèn giữa O(n); reallocation có thể vô hiệu pointer/reference/iterator. map có key theo thứ tự và lookup O(log n); unordered_map lookup trung bình O(1) nhưng worst-case O(n), đổi lại không có thứ tự ổn định và rehash ảnh hưởng iterator. Lambda capture by value giữ bản sao, by reference phụ thuộc vòng đời biến bên ngoài; callback lưu lâu có thể dangling. Dùng algorithm như find_if/sort để diễn đạt ý định; parallel execution policy chỉ phù hợp khi side effect và iterator đáp ứng contract.",
           "sourceIds": [
-                         "src.official.cpp",
-                         "src.cpp.wg21-working-draft"
-                       ],
+            "src.official.cpp",
+            "src.cpp.wg21-working-draft"
+          ],
           "outcomeIds": [
             "cpp-modern.outcome.stl"
           ]
         }
       ],
       "sourceIds": [
-                     "src.official.cpp",
-                     "enrich.p1.cpp.move",
-                     "src.cpp.core-guidelines",
-                     "src.cpp.wg21-working-draft"
-                   ],
+        "src.official.cpp",
+        "enrich.p1.cpp.move",
+        "src.cpp.core-guidelines",
+        "src.cpp.wg21-working-draft"
+      ],
       "learningReferences": [
-                              {
-                                "sourceId": "src.official.cpp",
-                                "supports": "Move semantics cho phép type chuyển giao resource khi phù hợp; Quy tắc số 5 định hình hành vi sao chép và di chuyển của class; Container và lambda cần lựa chọn theo access pattern và lifetime",
-                                "coreIdeaIds": [
-                                  "cpp.move-semantics",
-                                  "cpp.rule-of-five",
-                                  "cpp-modern-features.idea.containers-lambdas"
-                                ]
-                              },
-                              {
-                                "sourceId": "enrich.p1.cpp.move",
-                                "supports": "Move semantics cho phép type chuyển giao resource khi phù hợp",
-                                "coreIdeaIds": [
-                                  "cpp.move-semantics"
-                                ]
-                              },
-                              {
-                                "sourceId": "src.cpp.core-guidelines",
-                                "supports": "C++ Core Guidelines C.20–C.22 và R.1 đề xuất Rule of Zero và xử lý special members nhất quán; đây là hướng dẫn thiết kế.",
-                                "coreIdeaIds": [
-                                  "cpp.rule-of-five"
-                                ]
-                              },
-                              {
-                                "sourceId": "src.cpp.wg21-working-draft",
-                                "supports": "Working draft quy định semantics của copy/move special members, lambda và standard containers; không thay thế design guidance.",
-                                "coreIdeaIds": [
-                                  "cpp.move-semantics",
-                                  "cpp-modern-features.idea.containers-lambdas"
-                                ]
-                              }
-                            ],
+        {
+          "sourceId": "src.official.cpp",
+          "supports": "Move semantics cho phép type chuyển giao resource khi phù hợp; Quy tắc số 5 định hình hành vi sao chép và di chuyển của class; Container và lambda cần lựa chọn theo access pattern và lifetime",
+          "coreIdeaIds": [
+            "cpp.move-semantics",
+            "cpp.rule-of-five",
+            "cpp-modern-features.idea.containers-lambdas"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.cpp.move",
+          "supports": "Move semantics cho phép type chuyển giao resource khi phù hợp",
+          "coreIdeaIds": [
+            "cpp.move-semantics"
+          ]
+        },
+        {
+          "sourceId": "src.cpp.core-guidelines",
+          "supports": "C++ Core Guidelines C.20–C.22 và R.1 đề xuất Rule of Zero và xử lý special members nhất quán; đây là hướng dẫn thiết kế.",
+          "coreIdeaIds": [
+            "cpp.rule-of-five"
+          ]
+        },
+        {
+          "sourceId": "src.cpp.wg21-working-draft",
+          "supports": "Working draft quy định semantics của copy/move special members, lambda và standard containers; không thay thế design guidance.",
+          "coreIdeaIds": [
+            "cpp.move-semantics",
+            "cpp-modern-features.idea.containers-lambdas"
+          ]
+        }
+      ],
       "examples": [
         {
           "title": "Tình huống áp dụng",
@@ -3655,11 +4222,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Tính năng C++ hiện đại: Move Semantics, Lambda và STL",
       "sourceIds": [
-                     "src.official.cpp",
-                     "enrich.p1.cpp.move",
-                     "src.cpp.core-guidelines",
-                     "src.cpp.wg21-working-draft"
-                   ],
+        "src.official.cpp",
+        "enrich.p1.cpp.move",
+        "src.cpp.core-guidelines",
+        "src.cpp.wg21-working-draft"
+      ],
       "accessedAt": "2026-11-24",
       "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references Additional C++ guideline and WG21 draft sources reviewed 2026-11-24; existing provenance retained.",
       "editorId": "nexedu.knowledge-enrichment"
@@ -4209,15 +4776,16 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
     "title": "Bố cục CSS hiện đại: Flexbox, Grid và Box Model",
     "summary": "Thành thạo mô hình hộp, sắp xếp một chiều với Flexbox và bố cục hai chiều đa khung hình với CSS Grid.",
     "content": {
-      "scope": "CSS Box Model, Flexbox (axes, alignment), CSS Grid (template-columns, areas, gap), Subgrid.",
+      "scope": "CSS Box Model (border-box, margin collapsing), Flexbox (flex-wrap, flex-grow/shrink/basis, min-width: 0), CSS Grid (fr, auto-fit vs auto-fill, subgrid).",
       "inScope": [
-        "Box-sizing: border-box và margin collapse",
-        "Flexbox trục chính (main axis) và trục phụ (cross axis)",
-        "Grid 2 chiều: grid-template-columns với đơn vị fr",
-        "Canh giữa và phân bố khoảng cách với gap"
+        "Box-sizing: border-box và quy tắc gộp margin dọc (margin collapse)",
+        "Flexbox một chiều: flex-wrap, flex-grow/shrink/basis và min-width: 0 chống tràn",
+        "CSS Grid hai chiều: đơn vị fr, auto-fit vs auto-fill và subgrid căn hàng lồng nhau",
+        "Phân bố khoảng cách bằng gap thay cho margin lặp lại"
       ],
       "outOfScope": [
-        "CSS 3D transforms phức tạp, WebGL layout."
+        "Media queries, fluid clamp() và biến theme CSS (thuộc css-responsive-media).",
+        "Container queries, CSS 3D transforms phức tạp và WebGL layout."
       ],
       "outcomes": [
         {
@@ -4232,11 +4800,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "css.box-model",
-          "title": "box-sizing: border-box giúp kích thước phần tử bao gồm cả padding và border",
-          "explanation": "Box model gồm content, padding, border và margin. Với content-box, width áp cho content; border-box tính padding/border vào width, còn margin vẫn nằm ngoài. Reset thường dùng `*, *::before, *::after { box-sizing: border-box; }`. width 200px với padding 20px và border 1px mỗi bên để lại 158px content khi dùng border-box. Quy tắc này giúp tính kích thước, không giải quyết mọi overflow: intrinsic min-size của flex/grid, ảnh lớn và chuỗi không ngắt vẫn cần max-width, min-width: 0 hoặc wrap phù hợp.",
+          "title": "box-sizing: border-box và cơ chế margin collapsing",
+          "explanation": "Với `box-sizing: border-box`, `width` bao gồm cả `padding` và `border` (không gồm `margin`), giúp kích thước hộp dễ dự đoán hơn `content-box`. Trong normal block flow, hai vertical margin liền kề giữa các phần tử anh em (hoặc giữa cha và con đầu tiên nếu không có border/padding/BFC ngăn cách) sẽ gộp (collapse) thành giá trị lớn hơn thay vì cộng dồn; ngược lại, các flex item và grid item nằm trong container tạo formatting context riêng nên margin dọc không collapse.",
           "sourceIds": [
             "src.official.css",
-            "enrich.p1.css.box-sizing"
+            "enrich.p1.css.box-sizing",
+            "demo.css.margin-collapse"
           ],
           "outcomeIds": [
             "css-layouts.outcome.flexbox"
@@ -4244,15 +4813,28 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "css.flex-vs-grid",
-          "title": "Flexbox dành cho bố cục một chiều; Grid dành cho bố cục hai chiều",
-          "explanation": "Dùng Flexbox khi muốn sắp xếp nội dung theo dòng hoặc theo cột độc lập. Dùng Grid khi muốn các phần tử căn chỉnh thẳng hàng theo cả hàng ngang và cột dọc đồng thời. Trade-off: Grid kiểm soát hai chiều còn Flexbox theo một trục; box sizing không loại bỏ intrinsic min-size hay overflow.",
+          "title": "Grid điều phối hai chiều với fr, auto-fit/auto-fill và subgrid",
+          "explanation": "Dùng Flexbox cho luồng một trục (row hoặc column) và dùng CSS Grid khi cần căn thẳng cả hàng lẫn cột đồng thời. Đơn vị `fr` chia phần không gian dư sau khi trừ các track cố định và `gap`; `repeat(auto-fit, ...)` thu gọn các track rỗng để kéo giãn item hiện có, còn `repeat(auto-fill, ...)` giữ nguyên vị trí các track rỗng. Khi các card con bên trong một grid cần thẳng hàng các vùng nội dung với nhau (như nút CTA dưới đáy), `grid-template-rows: subgrid` kế thừa hệ track của grid cha.",
           "sourceIds": [
             "src.official.css",
             "enrich.p1.css.flexbox",
-            "enrich.p1.css.grid"
+            "enrich.p1.css.grid",
+            "demo.webdev.css-grid"
           ],
           "outcomeIds": [
             "css-layouts.outcome.grid"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.idea.flexbox-sizing",
+          "title": "Kiểm soát co giãn Flexbox: flex-wrap, flex-grow/shrink/basis và min-width: 0",
+          "explanation": "`flex: <grow> <shrink> <basis>` quyết định kích thước khởi điểm (`flex-basis`), tốc độ chia phần dư (`flex-grow`) và tỷ lệ co lại (`flex-shrink`): viết `flex: 1` đặt `flex-basis: 0%` để chia đều không gian, khác với `flex: 1 1 auto` tính từ kích thước nội dung. Thêm `flex-wrap: wrap` để item xuống hàng thay vì bị ép quá hẹp, dùng `flex-shrink: 0` để bảo vệ nút/icon khỏi méo, và đặt `min-width: 0` trên item chứa text dài để cho phép co nhỏ dưới intrinsic min-content width (ví dụ khi cắt chữ với `text-overflow: ellipsis`).",
+          "sourceIds": [
+            "enrich.p1.css.flexbox",
+            "demo.webdev.css-flexbox"
+          ],
+          "outcomeIds": [
+            "css-layouts.outcome.flexbox"
           ]
         }
       ],
@@ -4260,12 +4842,15 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.official.css",
         "enrich.p1.css.box-sizing",
         "enrich.p1.css.flexbox",
-        "enrich.p1.css.grid"
+        "enrich.p1.css.grid",
+        "demo.css.margin-collapse",
+        "demo.webdev.css-flexbox",
+        "demo.webdev.css-grid"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.css",
-          "supports": "box-sizing: border-box giúp kích thước phần tử bao gồm cả padding và border; Flexbox dành cho bố cục một chiều; Grid dành cho bố cục hai chiều",
+          "supports": "Nền tảng Box Model, Flexbox và CSS Grid trong chuẩn CSS",
           "coreIdeaIds": [
             "css.box-model",
             "css.flex-vs-grid"
@@ -4273,21 +4858,43 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "sourceId": "enrich.p1.css.box-sizing",
-          "supports": "box-sizing: border-box giúp kích thước phần tử bao gồm cả padding và border",
+          "supports": "Sự khác biệt giữa content-box và border-box khi tính kích thước phần tử",
+          "coreIdeaIds": [
+            "css.box-model"
+          ]
+        },
+        {
+          "sourceId": "demo.css.margin-collapse",
+          "supports": "Quy tắc gộp margin dọc trong block flow và lý do flex/grid items không gộp margin",
           "coreIdeaIds": [
             "css.box-model"
           ]
         },
         {
           "sourceId": "enrich.p1.css.flexbox",
-          "supports": "Flexbox dành cho bố cục một chiều; Grid dành cho bố cục hai chiều",
+          "supports": "Khái niệm trục chính/phụ, flex-wrap và tính toán kích thước trong Flexbox",
+          "coreIdeaIds": [
+            "css.flex-vs-grid",
+            "css-modern-layouts.idea.flexbox-sizing"
+          ]
+        },
+        {
+          "sourceId": "demo.webdev.css-flexbox",
+          "supports": "Thực hành flex-grow/shrink/basis, flex-wrap và chống tràn nội dung bằng min-width: 0",
+          "coreIdeaIds": [
+            "css-modern-layouts.idea.flexbox-sizing"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.css.grid",
+          "supports": "Định nghĩa tracks theo hàng và cột, khoảng cách gap và bố cục hai chiều",
           "coreIdeaIds": [
             "css.flex-vs-grid"
           ]
         },
         {
-          "sourceId": "enrich.p1.css.grid",
-          "supports": "Flexbox dành cho bố cục một chiều; Grid dành cho bố cục hai chiều",
+          "sourceId": "demo.webdev.css-grid",
+          "supports": "Đơn vị fr, hàm minmax(), auto-fit vs auto-fill và subgrid cho lưới lồng nhau",
           "coreIdeaIds": [
             "css.flex-vs-grid"
           ]
@@ -4295,8 +4902,18 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "examples": [
         {
-          "title": "Tình huống áp dụng",
-          "explanation": "Toolbar dùng Flexbox theo hàng; product cards dùng Grid tracks căn cột. `box-sizing: border-box` giúp width card gồm padding/border nhưng vẫn kiểm min-size/overflow."
+          "title": "Thanh toolbar Flexbox cắt gọn tiêu đề dài và giữ nguyên nút hành động",
+          "explanation": "Tiêu đề dùng `flex: 1 1 12rem` và `min-width: 0` để co giãn và hiển thị dấu ba chấm khi hẹp; nút hành động đặt `flex-shrink: 0` để không bị bóp méo.",
+          "code": ".toolbar {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 0.75rem;\n}\n.toolbar-title {\n  flex: 1 1 12rem;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.toolbar-actions { flex-shrink: 0; display: flex; gap: 0.5rem; }",
+          "language": "css",
+          "expectedResult": "Trên màn hình đủ rộng, tiêu đề tự co với dấu `...` mà không đẩy tràn nút; khi hẹp hơn `12rem`, nhóm nút tự xuống dòng gọn gàng."
+        },
+        {
+          "title": "Lưới thẻ tự chuyển số cột theo chiều rộng",
+          "explanation": "Mỗi track giữ kích thước tối thiểu vừa viewport; card có thể lớn dần khi còn không gian.",
+          "code": ".cards {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));\n  gap: 1rem;\n}\n.card { min-width: 0; box-sizing: border-box; }",
+          "language": "css",
+          "expectedResult": "Card xếp thành nhiều cột khi đủ chỗ và về một cột khi viewport hẹp, không tràn ngang."
         }
       ],
       "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
@@ -4324,6 +4941,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "prompt": "`border-box` có bao gồm margin trong width không?",
           "answer": "Không; padding/border nằm trong declared width, margin vẫn ở ngoài.",
           "explanation": "Box sizing dễ tính hơn nhưng spacing còn cần quản lý.",
+          "options": [
+            "Có, cả padding, border và margin đều nằm trong declared width",
+            "Không; padding/border nằm trong declared width, margin vẫn ở ngoài.",
+            "Chỉ bao gồm margin và border, còn padding cộng thêm ở ngoài",
+            "Chỉ áp dụng khi phần tử có `display: grid`"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
             "css.box-model"
           ]
@@ -4334,7 +4958,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "answer": "Kiểm tra min-width/min-height mặc định theo content; `min-width: 0` có thể cho phép co.",
           "explanation": "Giải pháp phụ thuộc trục layout và overflow mong muốn.",
           "coreIdeaIds": [
-            "css.flex-vs-grid"
+            "css-modern-layouts.idea.flexbox-sizing"
           ]
         },
         {
@@ -4342,8 +4966,135 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "prompt": "Grid auto-fit collapse điều gì so với auto-fill?",
           "answer": "Auto-fit có thể collapse empty tracks để item hiện có giãn; auto-fill giữ track slots.",
           "explanation": "Chọn theo phân phối khoảng trống cuối hàng.",
+          "options": [
+            "Auto-fit luôn ép mọi card về chiều rộng 100px",
+            "Auto-fit có thể collapse empty tracks để item hiện có giãn; auto-fill giữ track slots.",
+            "Auto-fill bỏ qua hàm `minmax()` và chia đều `1fr` cố định",
+            "Hai từ khóa hoạt động giống hệt nhau trong mọi độ rộng màn hình"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
             "css.flex-vs-grid"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.demo.01",
+          "prompt": "Một card rộng 300px, padding 24px mỗi bên và border 2px. Vì sao `width: 300px` tạo tổng rộng hơn 300px theo content-box?",
+          "answer": "Width chỉ tính content; padding và border được cộng thêm.",
+          "explanation": "`box-sizing: border-box` đưa padding/border vào tổng kích thước khai báo.",
+          "coreIdeaIds": [
+            "css.box-model"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.demo.02",
+          "prompt": "Trong Flexbox, sự khác biệt giữa `flex: 1` (tức `flex-basis: 0%`) và `flex: 1 1 auto` khi chia không gian hàng ngang cho các item có độ dài chữ khác nhau là gì?",
+          "answer": "`flex: 1` bỏ qua độ dài nội dung gốc để chia đều toàn bộ không gian cho các item, còn `flex: 1 1 auto` cộng phần dư vào kích thước nội dung riêng của từng item.",
+          "explanation": "Chọn `flex-basis: 0%` khi cần các cột bằng nhau bất kể text dài ngắn, và `auto` khi item nhiều chữ hơn nên rộng hơn tương đối.",
+          "coreIdeaIds": [
+            "css-modern-layouts.idea.flexbox-sizing"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.demo.03",
+          "prompt": "Các card nằm trên cùng một hàng CSS Grid có tiêu đề dài ngắn khác nhau. Kỹ thuật Grid nào giúp phần chân chứa nút CTA của mọi card thẳng hàng với nhau?",
+          "answer": "Cho card `grid-row: span N` và dùng `grid-template-rows: subgrid` để hàng con bên trong card bám đúng track của grid cha.",
+          "explanation": "`subgrid` giúp các thành phần lồng nhau tham gia trực tiếp vào hệ lưới cha thay vì phải cố định chiều cao nhân tạo cho từng khối.",
+          "options": [
+            "Đặt `height: 100vh` cho mọi đoạn mô tả trong card",
+            "Cho card `grid-row: span N` và dùng `grid-template-rows: subgrid` để hàng con bên trong card bám đúng track của grid cha.",
+            "Đổi grid container thành `display: inline-block`",
+            "Dùng `margin-top: -20px` thủ công cho nút CTA"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "css.flex-vs-grid"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.demo.04",
+          "prompt": "Trong một thanh toolbar Flexbox, tiêu đề bên trái quá dài làm nút biểu tượng bên phải bị bóp méo chiều ngang. Thuộc tính nào giữ kích thước nút ổn định?",
+          "answer": "Đặt `flex-shrink: 0` cho nút biểu tượng kết hợp `min-width: 0` cho khối tiêu đề.",
+          "explanation": "`flex-shrink: 0` ngăn item co nhỏ hơn kích thước cơ sở của nó, còn `min-width: 0` cho phép phần tiêu đề chịu co và ngắt dòng/cắt chữ.",
+          "coreIdeaIds": [
+            "css-modern-layouts.idea.flexbox-sizing"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.demo.05",
+          "prompt": "Trong flex row, `justify-content` và `align-items` tác động lên trục nào?",
+          "answer": "`justify-content` theo main axis, `align-items` theo cross axis.",
+          "explanation": "Đổi `flex-direction` cũng đổi hướng main axis, nên không phải lúc nào cũng là ngang.",
+          "coreIdeaIds": [
+            "css-modern-layouts.idea.flexbox-sizing"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.demo.06",
+          "prompt": "Grid `repeat(3, 1fr)` trên màn hình hẹp tạo cột quá nhỏ. Cần chọn gì?",
+          "answer": "Dùng track minmax/auto-fit hoặc breakpoint theo kích thước nội dung.",
+          "explanation": "Số cột cố định không tự bảo đảm mỗi card có chiều rộng đọc được.",
+          "coreIdeaIds": [
+            "css.flex-vs-grid"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.demo.07",
+          "prompt": "Một ảnh trong grid kéo cả trang rộng hơn viewport. Constraint nào giúp?",
+          "answer": "`min-width: 0` cho grid item và giới hạn nội dung như `max-width: 100%`.",
+          "explanation": "Intrinsic size của ảnh hoặc chuỗi dài có thể vượt track nếu không cho phép co.",
+          "coreIdeaIds": [
+            "css.box-model"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.demo.08",
+          "prompt": "Khi nào `gap` rõ nghĩa hơn việc gắn margin cho mọi card?",
+          "answer": "Khi khoảng cách thuộc quan hệ giữa các hàng/cột trong container.",
+          "explanation": "Gap không thêm khoảng trống ở mép ngoài của cả nhóm như margin từng phần tử có thể làm.",
+          "coreIdeaIds": [
+            "css.flex-vs-grid"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.demo.09",
+          "prompt": "Grid cần tự động chia cột sao cho mỗi card rộng tối thiểu 18rem (hoặc 100% nếu màn hình hẹp hơn 18rem) và lấp đầy khoảng trống dư. Biểu thức nào phù hợp?",
+          "answer": "`repeat(auto-fit, minmax(min(100%, 18rem), 1fr))`.",
+          "explanation": "`min(100%, 18rem)` bảo đảm track không tràn trên màn hình dưới 18rem, còn `auto-fit` và `1fr` cho phép các card giãn đều khi đủ chỗ.",
+          "options": [
+            "`repeat(3, 18rem)`",
+            "`repeat(auto-fit, minmax(min(100%, 18rem), 1fr))`.",
+            "`repeat(auto-fill, 18rem)`",
+            "`minmax(18rem, auto)`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "css.flex-vs-grid"
+          ]
+        },
+        {
+          "id": "css-modern-layouts.review.demo.10",
+          "prompt": "Hai thẻ `<h2>` (`margin-bottom: 24px`) và `<p>` (`margin-top: 16px`) nằm liên tiếp tạo khoảng cách dọc bao nhiêu trong normal block flow, và bao nhiêu nếu đặt trong flex container có `flex-direction: column`?",
+          "answer": "24px trong normal block flow (do margin collapsing lấy giá trị lớn hơn) và 40px trong flex container (vì flex item không collapse margin).",
+          "explanation": "Margin collapsing chỉ diễn ra trong block formatting context thông thường; Flex và Grid container ngăn chặn collapse margin giữa các item.",
+          "coreIdeaIds": [
+            "css.box-model"
+          ]
+        }
+      ],
+      "practice": [
+        {
+          "id": "css-modern-layouts.practice.demo",
+          "title": "Dàn trang danh sách và thanh công cụ",
+          "instructions": "Tạo toolbar dùng Flexbox (`flex-wrap: wrap`, `flex-shrink: 0` cho nút, `min-width: 0` + `text-overflow: ellipsis` cho tiêu đề) và danh sách card dùng Grid (`repeat(auto-fit, minmax(min(100%, 18rem), 1fr))` + `box-sizing: border-box`, kiểm tra `subgrid` nếu thẻ có chân nút). Thử nghiệm trên viewport 320px, 768px và 1280px; ghi số cột, chiều rộng card và phần tử nào cần `min-width: 0`. Kết quả đạt khi không có scroll ngang.",
+          "sourceIds": [
+            "src.official.css",
+            "enrich.p1.css.box-sizing",
+            "enrich.p1.css.flexbox",
+            "enrich.p1.css.grid",
+            "demo.css.margin-collapse",
+            "demo.webdev.css-flexbox",
+            "demo.webdev.css-grid"
           ]
         }
       ]
@@ -4355,10 +5106,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.official.css",
         "enrich.p1.css.box-sizing",
         "enrich.p1.css.flexbox",
-        "enrich.p1.css.grid"
+        "enrich.p1.css.grid",
+        "demo.css.margin-collapse",
+        "demo.webdev.css-flexbox",
+        "demo.webdev.css-grid"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-12-04; linked MDN margin collapsing and web.dev Flexbox/Grid guides",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -4367,12 +5121,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
     "title": "Thiết kế Web thích ứng: Media Queries, CSS Variables và Viewport Units",
     "summary": "Thiết kế bố cục có khả năng thích ứng theo viewport và theme bằng media queries, CSS custom properties và viewport-aware sizing.",
     "content": {
-      "scope": "Responsive Web Design, Mobile-first approach, Media queries, CSS Custom Properties (Variables), clamp().",
+      "scope": "Responsive Web Design, Mobile-first approach, Media queries (min-width, prefers-reduced-motion, prefers-color-scheme), CSS Custom Properties, clamp(rem + vw), Viewport units (vh/svh/dvh/lvh).",
       "inScope": [
-        "Chiến lược Mobile-first với min-width queries",
-        "Sử dụng CSS Custom Properties để tạo theme (dark/light)",
-        "Typography co giãn linh hoạt bằng hàm clamp()",
-        "Hình ảnh thích ứng với max-width: 100%"
+        "Chiến lược Mobile-first với min-width queries theo nội dung và kiểm tra 200% zoom",
+        "Sử dụng CSS Custom Properties để quản lý design tokens và theme (light/dark)",
+        "Typography co giãn linh hoạt bằng clamp(min, rem + vw, max) giữ khả năng zoom",
+        "Đơn vị viewport hiện đại (svh, dvh, lvh), prefers-reduced-motion và hình ảnh thích ứng"
       ],
       "outOfScope": [
         "Thiết kế theme cho thiết bị gập chuyên biệt dual-screen."
@@ -4391,9 +5145,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "css.mobile-first",
           "title": "Mobile-first bắt đầu từ giao diện đơn giản nhất cho màn hình nhỏ",
-          "explanation": "Viết base style hẹp rồi mở rộng khi nội dung cần thêm không gian; breakpoint không gắn cứng với tên thiết bị. Base style không tự làm tải nhanh nếu asset/font/JS không được tối ưu. Ví dụ: card một cột thành grid khi chiều rộng đo được đủ. Trade-off: progressive layout linh hoạt nhưng cần kiểm intermediate widths và zoom.",
+          "explanation": "Viết base style cho viewport hẹp rồi mở rộng bằng `@media (min-width: ...)` tại điểm nội dung thực sự cần thêm không gian; breakpoint không gắn cứng với tên mẫu thiết bị. Base style không tự làm trang tải nhanh hơn nếu font, ảnh hoặc JavaScript chưa tối ưu. Luôn kiểm tra cả các độ rộng trung gian giữa hai breakpoint và phóng to 200% zoom để bảo đảm text reflow không tràn ngang.",
           "sourceIds": [
-            "src.official.css"
+            "src.official.css",
+            "demo.css.media-queries",
+            "demo.webdev.responsive"
           ],
           "outcomeIds": [
             "css-responsive.outcome.mobile-first"
@@ -4402,9 +5158,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "css.variables-theming",
           "title": "CSS custom properties hỗ trợ token theme tại runtime",
-          "explanation": "CSS custom property cascade theo element và đổi runtime theo selector/theme; thay biến không tải lại stylesheet nhưng browser vẫn style/repaint phần bị ảnh hưởng. Scope token semantic, fallback và contrast cho mọi state. Trade-off: theme runtime dễ phối hợp nhưng cascade/inheritance có thể tạo override khó theo dõi.",
+          "explanation": "CSS custom property (`--surface`, `--text-primary`) kế thừa theo cây DOM và đổi giá trị tại runtime theo selector như `[data-theme=\"dark\"]` hoặc `@media (prefers-color-scheme: dark)` mà không cần biên dịch lại CSS. Đặt fallback rõ trong `var(--token, #111827)`, tách semantic tokens khỏi giá trị màu thô, và kiểm tra độ tương phản cùng trạng thái focus/error/disabled ở mọi theme.",
           "sourceIds": [
-            "src.official.css"
+            "src.official.css",
+            "demo.css.custom-properties"
           ],
           "outcomeIds": [
             "css-responsive.outcome.variables"
@@ -4412,9 +5169,24 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "css-responsive-media.idea.fluid",
-          "title": "Media query và kích thước linh hoạt theo nội dung",
-          "explanation": "Media query dùng điều kiện như min-width để thay layout khi nội dung không còn vừa; breakpoint không cần trùng tên mẫu điện thoại. Dùng `font-size: clamp(1rem, 0.9rem + 0.5vw, 1.4rem)` để giới hạn cỡ chữ fluid, nhưng vẫn kiểm tra zoom và tiếng Việt dài. Grid `minmax(0, 1fr)` hoặc flex child min-width:0 xử lý intrinsic overflow khi phù hợp. Test ở khoảng giữa breakpoint, nội dung dài và 200% zoom; mobile-first không tự giảm bundle JavaScript.",
+          "title": "Media query, ảnh co giãn và kích thước linh hoạt theo nội dung",
+          "explanation": "Đặt `max-width: 100%; height: auto;` để ảnh không kéo vỡ container trên màn hình 320px, kết hợp `min-width: 0` trên grid/flex items và `width: 100%` thay cho `100vw` khi phần tử chỉ cần lấp đầy container cha (vì `100vw` có thể cộng cả thanh cuộn dọc gây scroll ngang). Bảng dữ liệu rộng cần giải pháp phù hợp tác vụ như cuộn ngang cục bộ có nhãn hoặc chuyển bố cục thẻ.",
           "sourceIds": [
+            "enrich.p1.css.clamp",
+            "demo.webdev.responsive",
+            "demo.css.media-queries"
+          ],
+          "outcomeIds": [
+            "css-responsive.outcome.mobile-first"
+          ]
+        },
+        {
+          "id": "css-responsive-media.idea.viewport-motion",
+          "title": "Viewport units (svh/dvh/lvh), prefers-reduced-motion và clamp(rem + vw)",
+          "explanation": "Trên trình duyệt di động, `100vh` thường tính theo large viewport (khi thanh địa chỉ ẩn) nên phần đáy hero dễ bị thanh địa chỉ che khuất lúc mới mở trang; `svh` bám small viewport ổn định khi thanh công cụ hiển thị, `lvh` bám large viewport, còn `dvh` thay đổi động theo trạng thái thanh công cụ (dễ gây giật layout khi scroll nếu lạm dụng). Với font fluid, kết hợp `rem` và `vw` như `clamp(1.75rem, 1.25rem + 2vw, 3rem)` để tôn trọng browser zoom 200% thay vì chỉ dùng `4vw`. Luôn tôn trọng `@media (prefers-reduced-motion: reduce)` bằng cách đưa `scroll-behavior: auto` và tắt animation dài.",
+          "sourceIds": [
+            "demo.webdev.viewport-units",
+            "demo.css.media-queries",
             "enrich.p1.css.clamp"
           ],
           "outcomeIds": [
@@ -4424,29 +5196,75 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "sourceIds": [
         "src.official.css",
-        "enrich.p1.css.clamp"
+        "enrich.p1.css.clamp",
+        "demo.css.media-queries",
+        "demo.css.custom-properties",
+        "demo.webdev.viewport-units",
+        "demo.webdev.responsive"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.css",
-          "supports": "Mobile-first bắt đầu từ giao diện đơn giản nhất cho màn hình nhỏ; CSS custom properties hỗ trợ token theme tại runtime",
+          "supports": "Nền tảng CSS layout, media queries và custom properties",
           "coreIdeaIds": [
             "css.mobile-first",
             "css.variables-theming"
           ]
         },
         {
-          "sourceId": "enrich.p1.css.clamp",
-          "supports": "Media query và kích thước linh hoạt theo nội dung",
+          "sourceId": "demo.css.media-queries",
+          "supports": "Cú pháp media queries theo width, prefers-reduced-motion và prefers-color-scheme",
           "coreIdeaIds": [
+            "css.mobile-first",
+            "css-responsive-media.idea.fluid",
+            "css-responsive-media.idea.viewport-motion"
+          ]
+        },
+        {
+          "sourceId": "demo.css.custom-properties",
+          "supports": "Khai báo, kế thừa theo cascade và ghi đè CSS Custom Properties theo theme",
+          "coreIdeaIds": [
+            "css.variables-theming"
+          ]
+        },
+        {
+          "sourceId": "demo.webdev.viewport-units",
+          "supports": "Phân biệt vh truyền thống với svh, lvh và dvh trên trình duyệt di động",
+          "coreIdeaIds": [
+            "css-responsive-media.idea.viewport-motion"
+          ]
+        },
+        {
+          "sourceId": "demo.webdev.responsive",
+          "supports": "Thiết kế responsive theo nội dung, ảnh linh hoạt và kiểm tra khả năng truy cập",
+          "coreIdeaIds": [
+            "css.mobile-first",
             "css-responsive-media.idea.fluid"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.css.clamp",
+          "supports": "Hàm clamp() kết hợp rem và vw cho typography fluid an toàn khi zoom",
+          "coreIdeaIds": [
+            "css-responsive-media.idea.fluid",
+            "css-responsive-media.idea.viewport-motion"
           ]
         }
       ],
       "examples": [
         {
-          "title": "Tình huống áp dụng",
-          "explanation": "Base style hiển thị một cột ở viewport hẹp; grid đổi cột khi nội dung đủ rộng. Theme đổi semantic custom properties, còn contrast và focus states được kiểm riêng."
+          "title": "Đổi theme light/dark bằng CSS Custom Properties và semantic tokens",
+          "explanation": "Định nghĩa token ngữ nghĩa ở `:root` cho giao diện sáng và ghi đè theo `[data-theme=\"dark\"]`; mọi thành phần đọc qua `var(...)` với màu fallback để đổi theme tại runtime.",
+          "code": ":root {\n  --bg-surface: #ffffff;\n  --text-primary: #0f172a;\n  --focus-ring: #0284c7;\n}\n[data-theme=\"dark\"] {\n  --bg-surface: #0f172a;\n  --text-primary: #f8fafc;\n  --focus-ring: #38bdf8;\n}\n.card {\n  background: var(--bg-surface, #ffffff);\n  color: var(--text-primary, #0f172a);\n}\n.card:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }",
+          "language": "css",
+          "expectedResult": "Khi gắn `data-theme=\"dark\"` lên thẻ gốc, bề mặt, màu chữ và viền focus đổi đồng bộ mà không cần tải lại stylesheet; độ tương phản và focus ring vẫn rõ."
+        },
+        {
+          "title": "Type scale fluid bằng clamp(rem + vw) và tôn trọng prefers-reduced-motion",
+          "explanation": "Kết hợp `rem` và `vw` trong `clamp()` để chữ vẫn phóng to được khi người dùng zoom 200%, đồng thời tắt `scroll-behavior: smooth` khi hệ điều hành bật giảm chuyển động.",
+          "code": ":root { --page-gutter: clamp(1rem, 0.5rem + 2vw, 3rem); }\nhtml { scroll-behavior: smooth; }\n.page { width: 100%; min-width: 0; padding-inline: var(--page-gutter); }\nh1 { font-size: clamp(1.75rem, 1.25rem + 2vw, 3rem); }\n@media (prefers-reduced-motion: reduce) {\n  html { scroll-behavior: auto; }\n}",
+          "language": "css",
+          "expectedResult": "Heading co giãn trong khoảng 1.75rem–3rem và vẫn tăng kích thước khi zoom trình duyệt; người dùng bật reduced-motion cuộn trang tức thì không bị hiệu ứng trượt dài."
         }
       ],
       "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
@@ -4454,7 +5272,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "css-responsive-media.review.1",
           "prompt": "Mobile-first breakpoint thường mở rộng bằng `min-width` vì sao?",
-          "answer": "Base layout phục vụ hẹp rồi thêm khả năng khi đủ không gian.",
+          "answer": "Base layout phục vụ viewport hẹp rồi thêm khả năng khi đủ không gian.",
           "explanation": "Breakpoint theo nội dung, không theo device label.",
           "coreIdeaIds": [
             "css.mobile-first"
@@ -4464,16 +5282,30 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "id": "css-responsive-media.review.2",
           "prompt": "`100vh` có thể sai trên mobile khi nào?",
           "answer": "Browser chrome động làm vùng hiển thị thay đổi theo scroll.",
-          "explanation": "Kiểm dynamic viewport unit/fallback trong browser target.",
+          "explanation": "Kiểm tra `svh`/`dvh` và fallback trên browser target.",
+          "options": [
+            "Khi màn hình có độ phân giải lớn hơn 1920px",
+            "Browser chrome động làm vùng hiển thị thay đổi theo scroll.",
+            "Chỉ khi trang web không khai báo thẻ `<footer>`",
+            "Khi dùng kèm `box-sizing: border-box`"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
-            "css.mobile-first"
+            "css-responsive-media.idea.viewport-motion"
           ]
         },
         {
           "id": "css-responsive-media.review.3",
           "prompt": "CSS custom property đổi theme lúc nào?",
           "answer": "Runtime theo cascade/inheritance và selector.",
-          "explanation": "Sass variable được resolve trong compile.",
+          "explanation": "Khác với biến Sass được resolve cố định lúc compile.",
+          "options": [
+            "Lúc đóng gói bundle trên máy build",
+            "Runtime theo cascade/inheritance và selector.",
+            "Chỉ một lần duy nhất trước khi tải HTML",
+            "Chỉ khi trình duyệt xóa toàn bộ cache CSS"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
             "css.variables-theming"
           ]
@@ -4495,6 +5327,125 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "coreIdeaIds": [
             "css.mobile-first"
           ]
+        },
+        {
+          "id": "css-responsive-media.review.demo.01",
+          "prompt": "Vì sao kiểm tra responsive chỉ ở 375px và 1280px vẫn có thể bỏ sót lỗi khi người dùng mở trang ở 700px hoặc phóng to trình duyệt 200%?",
+          "answer": "Vì bố cục có thể gãy ở độ rộng trung gian giữa hai breakpoint hoặc khi chữ phóng to 200% gây tràn khối cố định.",
+          "explanation": "Mobile-first cần test liên tục theo chiều rộng trung gian và kiểm tra reflow ở mức zoom 200% theo tiêu chuẩn truy cập.",
+          "coreIdeaIds": [
+            "css.mobile-first"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.demo.02",
+          "prompt": "`font-size: clamp(1rem, 0.75rem + 1vw, 1.5rem)` đạt điều gì?",
+          "answer": "Giá trị co giãn theo viewport nhưng bị chặn trong khoảng 1–1.5rem và vẫn tôn trọng browser zoom.",
+          "explanation": "Clamp kết hợp `rem` và `vw` cho phép fluid sizing có giới hạn mà không khóa cứng khả năng phóng to chữ của người dùng.",
+          "coreIdeaIds": [
+            "css-responsive-media.idea.viewport-motion"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.demo.03",
+          "prompt": "Vì sao đặt `font-size: clamp(1rem, 4vw, 2rem)` chỉ với `vw` thuần ở giá trị ưu tiên có thể làm hỏng khả năng phóng to 200% của trình duyệt?",
+          "answer": "Vì `vw` chỉ phụ thuộc độ rộng viewport chứ không tăng theo mức zoom chữ mặc định; cần cộng thêm thành phần `rem` như `1rem + 2vw`.",
+          "explanation": "Khi người dùng tăng cỡ chữ gốc hoặc zoom trên màn hình cố định, thành phần `rem` bảo đảm kích thước tính toán vẫn tăng tỷ lệ thuận.",
+          "options": [
+            "Vì trình duyệt không hỗ trợ đơn vị `vw` trong hàm `clamp()`",
+            "Vì `vw` chỉ phụ thuộc độ rộng viewport chứ không tăng theo mức zoom chữ mặc định; cần cộng thêm thành phần `rem` như `1rem + 2vw`.",
+            "Vì `vw` tự động ép chữ thành in đậm trên mobile",
+            "Vì `clamp()` chỉ chấp nhận giá trị phần trăm `%`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "css-responsive-media.idea.viewport-motion"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.demo.04",
+          "prompt": "Trang vừa hỗ trợ `@media (prefers-color-scheme: dark)` vừa có nút gạt `[data-theme=\"light\"]` cho người dùng chọn tay. Làm sao giữ nút chọn tay thắng được preference hệ thống?",
+          "answer": "Đặt token mặc định ở `:root`, áp dụng dark trong `@media (prefers-color-scheme: dark)` khi chưa có chọn tay (hoặc dùng `[data-theme]` có specificity cao hơn đặt sau).",
+          "explanation": "Tách rõ mặc định hệ thống với lựa chọn tường minh của người dùng và cung cấp fallback trong `var(--surface, #fff)` tránh hiển thị sai khi thiếu token.",
+          "coreIdeaIds": [
+            "css.variables-theming"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.demo.05",
+          "prompt": "Một bảng cố định 900px gây scroll ngang ở 375px. Cách phản hồi layout nào tốt hơn?",
+          "answer": "Chọn cách hiển thị phù hợp với nội dung: reflow, scroll container có nhãn hoặc cột thay thế.",
+          "explanation": "Ép mọi nội dung co có thể làm mất quan hệ dữ liệu; cần quyết định theo tác vụ.",
+          "coreIdeaIds": [
+            "css-responsive-media.idea.fluid"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.demo.06",
+          "prompt": "Khi nào `100vw` có thể tạo overflow dù body đã rộng tối đa?",
+          "answer": "Viewport unit có thể tính cả vùng scrollbar hoặc không khớp containing block.",
+          "explanation": "Đo đúng container hoặc dùng `width: 100%` khi phần tử chỉ cần lấp cha.",
+          "coreIdeaIds": [
+            "css-responsive-media.idea.fluid"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.demo.07",
+          "prompt": "So với `svh`, dùng `height: 100dvh` cho toàn bộ hero khi người dùng cuộn trên điện thoại có đánh đổi gì?",
+          "answer": "`dvh` tự đổi chiều cao ngay khi thanh địa chỉ thu gọn/mở rộng nên có thể gây giật layout và repaint; `svh` giữ chiều cao nhỏ ổn định hơn.",
+          "explanation": "Dùng `svh` khi muốn hero vừa khít màn hình lúc mới mở mà không nhảy kích thước khi cuộn; dùng `dvh` có chọn lọc cho thanh công cụ hoặc modal toàn màn hình.",
+          "options": [
+            "`dvh` không hoạt động trên bất kỳ trình duyệt di động nào",
+            "`dvh` tự đổi chiều cao ngay khi thanh địa chỉ thu gọn/mở rộng nên có thể gây giật layout và repaint; `svh` giữ chiều cao nhỏ ổn định hơn.",
+            "`svh` luôn lớn hơn `lvh` khi thanh địa chỉ thu gọn",
+            "`dvh` luôn khóa cứng trang không cho người dùng cuộn"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "css-responsive-media.idea.viewport-motion"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.demo.08",
+          "prompt": "Custom property `--space: 1rem` đổi trong media query nhưng component con không thay đổi như dự tính. Nên kiểm tra gì?",
+          "answer": "Cascade, inheritance và element scope nơi property được khai báo.",
+          "explanation": "Custom property không tự toàn cục; giá trị chỉ áp dụng từ node khai báo xuống descendants.",
+          "coreIdeaIds": [
+            "css.variables-theming"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.demo.09",
+          "prompt": "Motion animation làm người dùng chọn reduced motion vẫn thấy chuyển động dài. Media feature nào liên quan?",
+          "answer": "`prefers-reduced-motion`.",
+          "explanation": "Preference system-level cần được tôn trọng; có thể giảm hoặc bỏ chuyển động không thiết yếu.",
+          "coreIdeaIds": [
+            "css-responsive-media.idea.viewport-motion"
+          ]
+        },
+        {
+          "id": "css-responsive-media.review.demo.10",
+          "prompt": "Ảnh hero cố định chiều rộng làm vỡ card trên 320px. Cặp quy tắc nào giúp?",
+          "answer": "`max-width: 100%` và `height: auto` nếu cần giữ tỷ lệ.",
+          "explanation": "Kích thước nội dung phải co theo container mà không làm méo ảnh.",
+          "coreIdeaIds": [
+            "css-responsive-media.idea.fluid"
+          ]
+        }
+      ],
+      "practice": [
+        {
+          "id": "css-responsive-media.practice.demo",
+          "title": "Kiểm tra responsive, 200% zoom và theme tokens trên ba viewport",
+          "instructions": "Chọn một trang có form, hero (`100svh` hoặc `100dvh`) và card. Định nghĩa bộ CSS Custom Properties semantic (`--bg-surface`, `--text-primary`, `--focus-ring`) cho hai theme light/dark và thêm `clamp(rem + vw)` cho tiêu đề cùng `@media (prefers-reduced-motion: reduce)`. Kiểm tra trên 320px, 768px, 1280px VÀ ở mức **200% browser zoom**: ghi lại điểm reflow, độ tương phản theme tối, focus ring và bảo đảm không có scroll ngang; không dùng user-agent sniffing.",
+          "sourceIds": [
+            "src.official.css",
+            "enrich.p1.css.clamp",
+            "demo.css.media-queries",
+            "demo.css.custom-properties",
+            "demo.webdev.viewport-units",
+            "demo.webdev.responsive"
+          ]
         }
       ]
     },
@@ -4503,10 +5454,14 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "topic": "Thiết kế Web thích ứng: Media Queries, CSS Variables và Viewport Units",
       "sourceIds": [
         "src.official.css",
-        "enrich.p1.css.clamp"
+        "enrich.p1.css.clamp",
+        "demo.css.media-queries",
+        "demo.css.custom-properties",
+        "demo.webdev.viewport-units",
+        "demo.webdev.responsive"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-12-04; linked MDN media queries/custom properties and web.dev viewport units/responsive guides",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -4526,27 +5481,27 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "Kỹ thuật bẻ khóa phần cứng vật lý."
       ],
       "outcomes": [
-                    {
-                      "id": "sec-core.outcome.stride",
-                      "description": "Áp dụng STRIDE để nhận diện threat tại trust boundary và đề xuất các lớp kiểm soát phù hợp; kiểm tra từng biện pháp theo threat model."
-                    },
-                    {
-                      "id": "sec-core.outcome.zero-trust",
-                      "description": "Thiết kế hệ thống theo triết lý Zero Trust: luôn xác thực, không bao giờ tin tưởng ngầm kể cả mạng nội bộ."
-                    },
-                    {
-                      "id": "sec-core.outcome.cia",
-                      "description": "Giải thích ba mục tiêu bảo mật CIA và nêu một trade-off khi lựa chọn kiểm soát."
-                    },
-                    {
-                      "id": "sec-core.outcome.attack-surface",
-                      "description": "Lập bản đồ entry/exit path và interface ứng dụng, xem lại khi hệ thống đổi, rồi loại bỏ bề mặt không cần thiết."
-                    },
-                    {
-                      "id": "sec-core.outcome.defense-in-depth",
-                      "description": "Giải thích defense-in-depth và nhận diện một lỗi chung có thể làm nhiều lớp kiểm soát cùng mất tác dụng."
-                    }
-                  ],
+        {
+          "id": "sec-core.outcome.stride",
+          "description": "Áp dụng STRIDE để nhận diện threat tại trust boundary và đề xuất các lớp kiểm soát phù hợp; kiểm tra từng biện pháp theo threat model."
+        },
+        {
+          "id": "sec-core.outcome.zero-trust",
+          "description": "Thiết kế hệ thống theo triết lý Zero Trust: luôn xác thực, không bao giờ tin tưởng ngầm kể cả mạng nội bộ."
+        },
+        {
+          "id": "sec-core.outcome.cia",
+          "description": "Giải thích ba mục tiêu bảo mật CIA và nêu một trade-off khi lựa chọn kiểm soát."
+        },
+        {
+          "id": "sec-core.outcome.attack-surface",
+          "description": "Lập bản đồ entry/exit path và interface ứng dụng, xem lại khi hệ thống đổi, rồi loại bỏ bề mặt không cần thiết."
+        },
+        {
+          "id": "sec-core.outcome.defense-in-depth",
+          "description": "Giải thích defense-in-depth và nhận diện một lỗi chung có thể làm nhiều lớp kiểm soát cùng mất tác dụng."
+        }
+      ],
       "coreIdeas": [
         {
           "id": "sec.defense-in-depth",
@@ -4556,8 +5511,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
             "src.official.nist-defense-in-depth"
           ],
           "outcomeIds": [
-                          "sec-core.outcome.defense-in-depth"
-                        ]
+            "sec-core.outcome.defense-in-depth"
+          ]
         },
         {
           "id": "sec.stride-framework",
@@ -4575,61 +5530,61 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "title": "CIA, Attack Surface và Zero Trust định hướng quyết định",
           "explanation": "CIA tách ba mục tiêu: confidentiality hạn chế disclosure trái phép, integrity bảo vệ khỏi thay đổi trái phép, availability bảo đảm truy cập đúng lúc; kiểm tra chặt có thể tăng latency. Attack-surface analysis lập bản đồ entry/exit path, data flow, vai trò và bảo vệ ở giao diện ứng dụng; xem lại khi hệ thống đổi và loại bỏ tính năng/interface không cần. Phạm vi OWASP tập trung vào tấn công ứng dụng từ bên ngoài, ít xét insider. Zero Trust không tin cậy chỉ vì request ở LAN: đánh giá identity, device và resource trước khi cấp quyền tối thiểu. Điều này không có nghĩa xác thực lại mỗi packet hoặc mua một sản phẩm.",
           "sourceIds": [
-                         "src.official.nist-security-glossary",
-                         "src.official.owasp-attack-surface",
-                         "enrich.p1.security.zerotrust"
-                       ],
+            "src.official.nist-security-glossary",
+            "src.official.owasp-attack-surface",
+            "enrich.p1.security.zerotrust"
+          ],
           "outcomeIds": [
-                          "sec-core.outcome.cia",
-                          "sec-core.outcome.attack-surface",
-                          "sec-core.outcome.zero-trust"
-                        ]
+            "sec-core.outcome.cia",
+            "sec-core.outcome.attack-surface",
+            "sec-core.outcome.zero-trust"
+          ]
         }
       ],
       "sourceIds": [
-                     "enrich.p1.security.stride",
-                     "enrich.p1.security.zerotrust",
-                     "src.official.nist-defense-in-depth",
-                     "src.official.nist-security-glossary",
-                     "src.official.owasp-attack-surface"
-                   ],
+        "enrich.p1.security.stride",
+        "enrich.p1.security.zerotrust",
+        "src.official.nist-defense-in-depth",
+        "src.official.nist-security-glossary",
+        "src.official.owasp-attack-surface"
+      ],
       "learningReferences": [
-                              {
-                                "sourceId": "enrich.p1.security.stride",
-                                "supports": "STRIDE cung cấp sáu nhóm câu hỏi tìm threat",
-                                "coreIdeaIds": [
-                                  "sec.stride-framework"
-                                ]
-                              },
-                              {
-                                "sourceId": "enrich.p1.security.zerotrust",
-                                "supports": "Zero Trust does not infer trust from network location; policy evaluates identity, device and resource before access.",
-                                "coreIdeaIds": [
-                                  "cybersecurity-core.idea.cia-zero-trust"
-                                ]
-                              },
-                              {
-                                "sourceId": "src.official.nist-defense-in-depth",
-                                "supports": "NIST định nghĩa defense-in-depth là các rào cản đa dạng qua nhiều lớp; định nghĩa không chỉ định sản phẩm hay bảo đảm hiệu quả của một cấu hình cụ thể.",
-                                "coreIdeaIds": [
-                                  "sec.defense-in-depth"
-                                ]
-                              },
-                              {
-                                "sourceId": "src.official.nist-security-glossary",
-                                "supports": "NIST glossary defines confidentiality, integrity and availability properties; supports a high-level CIA summary, not implementation guidance.",
-                                "coreIdeaIds": [
-                                  "cybersecurity-core.idea.cia-zero-trust"
-                                ]
-                              },
-                              {
-                                "sourceId": "src.official.owasp-attack-surface",
-                                "supports": "OWASP guidance maps application entry/exit paths, roles, data and protections, reviews changes, and removes unused interfaces; it focuses on external application attacks.",
-                                "coreIdeaIds": [
-                                  "cybersecurity-core.idea.cia-zero-trust"
-                                ]
-                              }
-                            ],
+        {
+          "sourceId": "enrich.p1.security.stride",
+          "supports": "STRIDE cung cấp sáu nhóm câu hỏi tìm threat",
+          "coreIdeaIds": [
+            "sec.stride-framework"
+          ]
+        },
+        {
+          "sourceId": "enrich.p1.security.zerotrust",
+          "supports": "Zero Trust does not infer trust from network location; policy evaluates identity, device and resource before access.",
+          "coreIdeaIds": [
+            "cybersecurity-core.idea.cia-zero-trust"
+          ]
+        },
+        {
+          "sourceId": "src.official.nist-defense-in-depth",
+          "supports": "NIST định nghĩa defense-in-depth là các rào cản đa dạng qua nhiều lớp; định nghĩa không chỉ định sản phẩm hay bảo đảm hiệu quả của một cấu hình cụ thể.",
+          "coreIdeaIds": [
+            "sec.defense-in-depth"
+          ]
+        },
+        {
+          "sourceId": "src.official.nist-security-glossary",
+          "supports": "NIST glossary defines confidentiality, integrity and availability properties; supports a high-level CIA summary, not implementation guidance.",
+          "coreIdeaIds": [
+            "cybersecurity-core.idea.cia-zero-trust"
+          ]
+        },
+        {
+          "sourceId": "src.official.owasp-attack-surface",
+          "supports": "OWASP guidance maps application entry/exit paths, roles, data and protections, reviews changes, and removes unused interfaces; it focuses on external application attacks.",
+          "coreIdeaIds": [
+            "cybersecurity-core.idea.cia-zero-trust"
+          ]
+        }
+      ],
       "examples": [
         {
           "title": "Tình huống áp dụng",
@@ -4725,13 +5680,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Nguyên lý An toàn Thông tin: Tam giác CIA, Mô hình Đe dọa và Phòng thủ Chiều sâu",
       "sourceIds": [
-                     "src.official.nist-cybersecurity",
-                     "enrich.p1.security.stride",
-                     "enrich.p1.security.zerotrust",
-                     "src.official.nist-defense-in-depth",
-                     "src.official.nist-security-glossary",
-                     "src.official.owasp-attack-surface"
-                   ],
+        "src.official.nist-cybersecurity",
+        "enrich.p1.security.stride",
+        "enrich.p1.security.zerotrust",
+        "src.official.nist-defense-in-depth",
+        "src.official.nist-security-glossary",
+        "src.official.owasp-attack-surface"
+      ],
       "accessedAt": "2026-11-24",
       "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment; NIST and OWASP references were independently reviewed on 2026-11-24 with source-specific scopes.",
       "editorId": "nexedu.knowledge-enrichment"
@@ -5138,11 +6093,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
     "title": "Nền tảng Mô hình hóa Dữ liệu",
     "summary": "Chuyển quy tắc miền nghiệp vụ thành cấu trúc dữ liệu bền vững bằng entity, quan hệ, khóa, chuẩn hóa, constraint và denormalization có chủ đích.",
     "content": {
-      "scope": "Nền tảng trung lập công nghệ để mô hình hóa dữ liệu ứng dụng và phân tích, tập trung vào ý nghĩa, identity, quan hệ và tính toàn vẹn trước chi tiết schema theo nhà cung cấp.",
+      "scope": "Nền tảng trung lập công nghệ để mô hình hóa dữ liệu ứng dụng và phân tích, tập trung vào ý nghĩa, identity, quan hệ, BCNF/normalization, constraint DDL và tiến hóa schema.",
       "inScope": [
-        "Entity, thuộc tính, định danh, cardinality và constraint",
-        "Normalization và các anomaly khi cập nhật",
-        "Đánh đổi của denormalization và nhận thức về thay đổi schema"
+        "Entity, thuộc tính, định danh, cardinality và constraint DDL (NOT NULL, UNIQUE, CHECK, FK)",
+        "Normalization (1NF, 2NF, 3NF, BCNF) và các anomaly khi cập nhật",
+        "Đánh đổi của denormalization và nhận thức tiến hóa schema an toàn"
       ],
       "outOfScope": [
         "Khóa học cú pháp SQL đầy đủ",
@@ -5171,10 +6126,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "dm.entities",
           "title": "Entity và identity",
-          "explanation": "Mô hình cần phân biệt dữ kiện của một entity với dữ kiện của quan hệ. Identity ổn định giúp tham chiếu vẫn đúng khi thuộc tính mô tả thay đổi. Khóa tự nhiên có ý nghĩa nhưng có thể đổi hoặc tái sử dụng; khóa thay thế làm identity gọn hơn nhưng vẫn cần constraint cho tính duy nhất nghiệp vụ.",
+          "explanation": "Mô hình cần phân biệt dữ kiện của một entity với dữ kiện của quan hệ. Identity ổn định giúp tham chiếu vẫn đúng khi thuộc tính mô tả thay đổi. Khóa tự nhiên có ý nghĩa nhưng có thể đổi hoặc tái sử dụng; khóa thay thế (surrogate key) làm identity gọn hơn nhưng vẫn cần UNIQUE constraint cho tính duy nhất nghiệp vụ cùng kiểu dữ liệu và giá trị mặc định rõ ràng trong DDL.",
           "sourceIds": [
             "postgresql.18.constraints",
-            "database.microsoft.normalization"
+            "database.microsoft.normalization",
+            "demo.pg18.ddl-basics"
           ],
           "outcomeIds": [
             "data-modeling-fundamentals.outcome.1"
@@ -5193,8 +6149,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "dm.normalization",
-          "title": "Normalization và anomaly",
-          "explanation": "Normalization sắp dữ kiện theo functional dependency để giảm insert/update/delete anomaly. 1NF tránh nhóm lặp và biểu đạt giá trị theo mô hình cột; 2NF loại phụ thuộc chỉ vào một phần khóa ghép; 3NF loại phụ thuộc bắc cầu giữa các thuộc tính không khóa. Ví dụ lưu địa chỉ phòng ban trên mọi nhân viên buộc cập nhật nhiều hàng và có thể giữ hai địa chỉ mâu thuẫn; tách Department rồi tham chiếu khóa. Chuẩn hóa hỗ trợ integrity, không phải càng nhiều bảng càng tốt. Denormalize chỉ theo access pattern đo được và xác định owner/cơ chế đồng bộ của bản sao.",
+          "title": "Normalization (1NF–3NF, BCNF) và anomaly",
+          "explanation": "Normalization sắp dữ kiện theo functional dependency để giảm insert/update/delete anomaly. 1NF tránh nhóm lặp và biểu đạt giá trị theo mô hình cột; 2NF loại phụ thuộc chỉ vào một phần khóa ghép; 3NF loại phụ thuộc bắc cầu giữa các thuộc tính không khóa. Khi một bảng đạt 3NF nhưng vẫn còn nhiều candidate keys chồng lấn khiến một phần tử không phải candidate key quyết định một phần của khóa khác, BCNF (Boyce-Codd Normal Form) yêu cầu mọi determinant đều phải là candidate key để triệt tiêu anomaly còn sót. Chuẩn hóa hỗ trợ integrity, không phải càng nhiều bảng càng tốt.",
           "sourceIds": [
             "database.microsoft.normalization"
           ],
@@ -5205,9 +6161,10 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         {
           "id": "dm.constraints",
           "title": "Constraint là quy tắc có thể thực thi",
-          "explanation": "NOT NULL, UNIQUE, CHECK và foreign key giúp database thực thi quy tắc gần nơi dữ liệu được lưu. Chúng bổ sung cho validation ở ứng dụng vì nhiều writer hoặc race condition có thể vượt qua một lần kiểm tra ở client.",
+          "explanation": "NOT NULL, UNIQUE, CHECK và foreign key trong DDL định nghĩa bảng giúp database thực thi quy tắc gần nơi dữ liệu được lưu. Chúng bổ sung cho validation ở ứng dụng vì nhiều writer hoặc race condition có thể vượt qua một lần kiểm tra ở client.",
           "sourceIds": [
-            "postgresql.18.constraints"
+            "postgresql.18.constraints",
+            "demo.pg18.ddl-basics"
           ],
           "outcomeIds": [
             "data-modeling-fundamentals.outcome.2"
@@ -5215,11 +6172,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "dm.tradeoffs",
-          "title": "Denormalization và tiến hóa schema",
-          "explanation": "Denormalization nhân bản hoặc tính trước dữ liệu để tăng tốc một kiểu truy cập đã đo được, nhưng kéo theo trách nhiệm về độ mới và sửa chữa. Schema cần thay đổi mà vẫn giữ ý nghĩa cho dữ liệu và caller hiện hữu; thuận tiện lưu trữ không phải lý do để xóa khác biệt nghiệp vụ.",
+          "title": "Denormalization và tiến hóa schema an toàn",
+          "explanation": "Denormalization nhân bản hoặc tính trước dữ liệu để tăng tốc một kiểu truy cập đã đo được, nhưng kéo theo trách nhiệm về độ mới, backfill và sửa chữa sai lệch. Về tiến hóa schema (schema evolution), mọi thay đổi trên hệ thống đang chạy cần giữ tương thích ngược theo pha expand-and-contract: thêm cột/bảng mới có nullable hoặc default trước, backfill dữ liệu và cập nhật ứng dụng đọc/ghi cả hai dạng nếu cần, rồi mới siết ràng buộc `NOT NULL` hoặc xóa cột cũ sau khi caller cũ đã ngừng hoạt động.",
           "sourceIds": [
             "database.azure.data-modeling",
-            "database.microsoft.normalization"
+            "database.microsoft.normalization",
+            "demo.pg18.ddl-basics"
           ],
           "outcomeIds": [
             "data-modeling-fundamentals.outcome.4"
@@ -5229,7 +6187,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "sourceIds": [
         "postgresql.18.constraints",
         "database.microsoft.normalization",
-        "database.azure.data-modeling"
+        "database.azure.data-modeling",
+        "demo.pg18.ddl-basics"
       ],
       "granularityRationale": "Mô hình hóa là năng lực thiết kế có thể tái sử dụng, khác với việc viết cú pháp SQL. Lộ trình từ identity và cardinality tới integrity cùng đánh đổi có mục tiêu thống nhất cho ứng dụng và phân tích.",
       "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
@@ -5244,8 +6203,17 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           ]
         },
         {
+          "sourceId": "demo.pg18.ddl-basics",
+          "supports": "Nền tảng DDL tạo bảng, kiểu dữ liệu, giá trị mặc định và ràng buộc thực thi trong PostgreSQL 18",
+          "coreIdeaIds": [
+            "dm.entities",
+            "dm.constraints",
+            "dm.tradeoffs"
+          ]
+        },
+        {
           "sourceId": "database.microsoft.normalization",
-          "supports": "Entity và identity; Normalization và anomaly; Denormalization và tiến hóa schema",
+          "supports": "Entity và identity; Normalization (1NF–3NF, BCNF) và anomaly; Denormalization và tiến hóa schema an toàn",
           "coreIdeaIds": [
             "dm.entities",
             "dm.normalization",
@@ -5254,7 +6222,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "sourceId": "database.azure.data-modeling",
-          "supports": "Denormalization và tiến hóa schema",
+          "supports": "Denormalization và tiến hóa schema an toàn",
           "coreIdeaIds": [
             "dm.tradeoffs"
           ]
@@ -5262,8 +6230,18 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "examples": [
         {
-          "title": "Tình huống áp dụng",
-          "explanation": "Ứng dụng validate email sớm nhưng database UNIQUE trên email chuẩn hóa vẫn ngăn hai request đồng thời tạo cùng tài khoản."
+          "title": "Mô hình quan hệ nhiều-nhiều cho đăng ký khóa học (M:N enrollment)",
+          "explanation": "Học viên có thể học nhiều khóa học và mỗi khóa có nhiều học viên; bảng nối `demo_enrollment` dùng `UNIQUE(student_id, course_id)` chống đăng ký trùng, lưu thêm `enrolled_at` và dùng `ON DELETE RESTRICT` để không xóa nhầm khóa học đang có người học.",
+          "language": "sql",
+          "code": "CREATE TEMP TABLE demo_student (id integer PRIMARY KEY, email text NOT NULL UNIQUE);\nCREATE TEMP TABLE demo_course (id integer PRIMARY KEY, code text NOT NULL UNIQUE);\nCREATE TEMP TABLE demo_enrollment (\n  id integer PRIMARY KEY,\n  student_id integer NOT NULL REFERENCES demo_student(id) ON DELETE RESTRICT,\n  course_id integer NOT NULL REFERENCES demo_course(id) ON DELETE RESTRICT,\n  enrolled_at date NOT NULL DEFAULT CURRENT_DATE,\n  UNIQUE (student_id, course_id)\n);",
+          "expectedResult": "Mỗi cặp `(student_id, course_id)` chỉ tồn tại tối đa một bản ghi đăng ký; mọi lệnh insert `student_id` null, trùng cặp `(student_id, course_id)` hoặc `DELETE FROM demo_course` còn học viên đều bị RDBMS chặn."
+        },
+        {
+          "title": "Đơn hàng phải giữ giá tại thời điểm mua",
+          "explanation": "Cửa hàng đổi giá sản phẩm sau khi khách mua. Báo cáo hóa đơn cũ không được đổi theo giá hiện tại. Yêu cầu: mô hình hóa order_line, bảo vệ số lượng dương, giữ snapshot đơn giá và ngăn xóa sản phẩm đã được tham chiếu. Tự giải thích vì sao snapshot này không phải duplication cần loại bỏ.",
+          "language": "sql",
+          "code": "CREATE TEMP TABLE demo_product (id integer PRIMARY KEY, current_price numeric(12,2) NOT NULL CHECK (current_price >= 0));\nCREATE TEMP TABLE demo_order_line (order_id integer, line_no integer, product_id integer NOT NULL REFERENCES demo_product(id), quantity integer NOT NULL CHECK (quantity > 0), unit_price numeric(12,2) NOT NULL CHECK (unit_price >= 0), PRIMARY KEY(order_id,line_no));\nINSERT INTO demo_product VALUES (1,100);\nINSERT INTO demo_order_line VALUES (10,1,1,2,100);\nUPDATE demo_product SET current_price=150 WHERE id=1;\nSELECT quantity*unit_price AS invoice_total FROM demo_order_line;",
+          "expectedResult": "invoice_total = 200.00. Giá snapshot thuộc giao dịch đã chốt, giá hiện tại thuộc sản phẩm. Foreign key mặc định ngăn xóa product còn được tham chiếu; không cascade lịch sử hóa đơn."
         }
       ],
       "reviewQuestions": [
@@ -5281,6 +6259,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "prompt": "Many-to-many relation có thêm role và effective date thì lưu đâu?",
           "answer": "Trên junction entity/association row.",
           "explanation": "Quan hệ lúc đó mang dữ liệu nghiệp vụ riêng.",
+          "options": [
+            "Lưu thành chuỗi CSV trong một cột của bảng cha",
+            "Trên junction entity/association row.",
+            "Tạo hai cột cố định role_1, role_2 ở bảng user",
+            "Chỉ lưu ở localStorage phía frontend"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
             "dm.relationships"
           ]
@@ -5299,6 +6284,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "prompt": "Hai request đồng thời cùng kiểm tra “email chưa có” có thể đua ra sao?",
           "answer": "Cả hai qua application check rồi cùng insert; DB UNIQUE constraint là final guard.",
           "explanation": "Validation sớm không thay constraint.",
+          "options": [
+            "Application check luôn khóa toàn bộ bảng tự động",
+            "Request thứ hai sẽ tự động chờ request đầu tiên hoàn tất mà không cần constraint",
+            "Cả hai qua application check rồi cùng insert; DB UNIQUE constraint là final guard.",
+            "Database tự động gộp hai bản ghi thành một"
+          ],
+          "correctOption": 2,
           "coreIdeaIds": [
             "dm.constraints"
           ]
@@ -5311,6 +6303,123 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "coreIdeaIds": [
             "dm.tradeoffs"
           ]
+        },
+        {
+          "id": "data-modeling-fundamentals.demo.review.1",
+          "prompt": "Khi nào một bảng đã đạt 3NF nhưng vẫn còn anomaly và cần tách theo chuẩn BCNF?",
+          "answer": "Khi bảng có nhiều candidate keys chồng lấn và tồn tại một determinant không phải candidate key.",
+          "explanation": "3NF cho phép thuộc tính khóa phụ thuộc vào thuộc tính không khóa; BCNF siết chặt hơn bằng cách đòi hỏi mọi determinant đều phải là candidate key.",
+          "coreIdeaIds": [
+            "dm.normalization"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.demo.review.2",
+          "prompt": "Một học viên tham gia nhiều khóa và một khóa có nhiều học viên: lưu thế nào?",
+          "answer": "Bảng enrollment với hai khóa ngoại và unique(student_id, course_id) nếu mỗi cặp chỉ có một enrollment.",
+          "explanation": "Quan hệ nhiều-nhiều cần thực thể nối; nếu cho phép học lại thì khóa nghiệp vụ phải có thêm lần tham gia.",
+          "coreIdeaIds": [
+            "dm.relationships"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.demo.review.3",
+          "prompt": "CHECK(price >= 0) có ngăn giá NULL trong PostgreSQL không?",
+          "answer": "Không; cần thêm NOT NULL nếu giá bắt buộc.",
+          "explanation": "CHECK chấp nhận biểu thức true hoặc unknown; NULL làm phép so sánh trả unknown.",
+          "options": [
+            "Có, mọi ràng buộc CHECK đều tự động chặn NULL",
+            "Không; cần thêm NOT NULL nếu giá bắt buộc.",
+            "Chỉ chặn NULL khi cột có thêm index",
+            "CHECK biến giá trị NULL thành 0 trước khi lưu"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "dm.constraints"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.demo.review.4",
+          "prompt": "Tên khách được chép vào mọi dòng đơn hàng gây vấn đề gì?",
+          "answer": "Nếu đó là tên hiện tại, cập nhật dễ thiếu nhất quán; nếu là snapshot hóa đơn thì có thể cố ý giữ lịch sử.",
+          "explanation": "Normalization phụ thuộc ý nghĩa dữ liệu, không đơn giản là xóa mọi bản sao.",
+          "coreIdeaIds": [
+            "dm.normalization"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.demo.review.5",
+          "prompt": "Xóa sản phẩm có nên cascade xóa các dòng hóa đơn cũ?",
+          "answer": "Không nếu hóa đơn là lịch sử phải bảo toàn; dùng restrict hoặc archive sản phẩm và snapshot thông tin bán.",
+          "explanation": "Khóa ngoại bảo vệ referential integrity nhưng lựa chọn on-delete còn phụ thuộc nghĩa nghiệp vụ.",
+          "coreIdeaIds": [
+            "dm.relationships"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.demo.review.6",
+          "prompt": "Muốn thêm cột bắt buộc mới hoặc chuẩn bị đổi tên cột trên bảng sản xuất đang có nhiều dịch vụ đọc/ghi mà không gây downtime. Hướng tiến hóa schema nào an toàn?",
+          "answer": "Thêm cột mới dạng nullable hoặc có default trước, backfill và chuyển dần code sang đọc/ghi cột mới, rồi mới siết NOT NULL và xóa cột cũ sau.",
+          "explanation": "Đổi tên cột trực tiếp hoặc thêm NOT NULL không default ngay lập tức sẽ làm hỏng các phiên bản ứng dụng cũ còn đang chạy song song.",
+          "options": [
+            "Chạy `ALTER TABLE RENAME COLUMN` ngay lập tức trước khi deploy code",
+            "Thêm cột mới dạng nullable hoặc có default trước, backfill và chuyển dần code sang đọc/ghi cột mới, rồi mới siết NOT NULL và xóa cột cũ sau.",
+            "Xóa toàn bộ bảng cũ và tạo lại từ đầu",
+            "Tắt tất cả ràng buộc khóa ngoại vĩnh viễn"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "dm.tradeoffs"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.demo.review.7",
+          "prompt": "Khi nào thêm total_amount vào order là hợp lý?",
+          "answer": "Khi đo được lợi ích đọc và có cơ chế đồng bộ hoặc snapshot tổng tiền đã chốt.",
+          "explanation": "Phải quy định ai cập nhật, trong transaction nào và cách đối soát, tránh hai nguồn sự thật.",
+          "coreIdeaIds": [
+            "dm.tradeoffs"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.demo.review.8",
+          "prompt": "SKU của nhà cung cấp có duy nhất toàn hệ thống không?",
+          "answer": "Không thể mặc định; có thể cần unique(supplier_id, sku).",
+          "explanation": "Khóa tự nhiên chỉ có ý nghĩa trong miền định danh của nó.",
+          "coreIdeaIds": [
+            "dm.entities"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.demo.review.9",
+          "prompt": "Tách địa chỉ thành bảng riêng có luôn tốt hơn cột địa chỉ trong đơn?",
+          "answer": "Không; địa chỉ giao hàng đã chốt thường cần snapshot, còn sổ địa chỉ người dùng là thực thể thay đổi.",
+          "explanation": "Cần phân biệt lịch sử giao dịch và trạng thái hiện tại trước khi chuẩn hóa.",
+          "coreIdeaIds": [
+            "dm.normalization"
+          ]
+        },
+        {
+          "id": "data-modeling-fundamentals.demo.review.10",
+          "prompt": "Lưu tiền bằng float có rủi ro gì?",
+          "answer": "Sai số nhị phân; dùng số nguyên đơn vị nhỏ nhất hoặc decimal có precision và scale phù hợp.",
+          "explanation": "Cần quy định tiền tệ, làm tròn và kiểm tra biên thay vì chỉ đổi kiểu cột.",
+          "coreIdeaIds": [
+            "dm.constraints"
+          ]
+        }
+      ],
+      "practice": [
+        {
+          "id": "data-modeling-fundamentals.demo.practice",
+          "title": "Mô hình hóa DDL student/course/enrollment và 2 câu kiểm thử lỗi ràng buộc",
+          "instructions": "Tự viết DDL PostgreSQL cho 3 bảng `student`, `course` và bảng nối `enrollment` (quan hệ nhiều-nhiều có `enrolled_at`, `status` ràng buộc `CHECK`, khóa ngoại `NOT NULL ... ON DELETE RESTRICT` và `UNIQUE(student_id, course_id)`). Sau đó viết và giải thích 2 câu SQL kiểm thử phủ định: (1) chèn trùng `(student_id, course_id)` để chứng minh `UNIQUE` chặn race condition, (2) thử `DELETE` một `course` đang có học viên để chứng minh `RESTRICT` bảo toàn lịch sử. Nêu thêm phương án tiến hóa schema an toàn nếu sau này bổ sung cột `cohort_code`.",
+          "sourceIds": [
+            "postgresql.18.constraints",
+            "database.microsoft.normalization",
+            "database.azure.data-modeling",
+            "demo.pg18.ddl-basics"
+          ]
         }
       ]
     },
@@ -5320,11 +6429,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "sourceIds": [
         "postgresql.18.constraints",
         "database.microsoft.normalization",
-        "database.azure.data-modeling"
+        "database.azure.data-modeling",
+        "demo.pg18.ddl-basics"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-12-04; linked PostgreSQL 18 DDL basics and expanded BCNF/schema evolution coverage",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {
@@ -5332,13 +6442,15 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
     "title": "Chất lượng và khôi phục pipeline dữ liệu",
     "summary": "Giúp phép biến đổi dữ liệu có thể tái hiện, được kiểm tra chất lượng và an toàn khi retry hoặc nạp bù.",
     "content": {
-      "scope": "Hợp đồng dữ liệu, tín hiệu xác thực, xử lý idempotent và phát lại có kiểm soát cho pipeline production.",
+      "scope": "Hợp đồng dữ liệu, event-time vs processing-time, data test, luồng quarantine, xử lý idempotent và backfill có giới hạn cho pipeline production.",
       "inScope": [
-        "Giúp phép biến đổi dữ liệu có thể tái hiện, được kiểm tra chất lượng và an toàn khi retry hoặc nạp bù.",
-        "Hợp đồng dữ liệu, tín hiệu xác thực, xử lý idempotent và phát lại có kiểm soát cho pipeline production."
+        "Hợp đồng dữ liệu (schema, đơn vị, timezone, freshness) và phân tách event-time với processing-time",
+        "Data test (unique, not_null, accepted_values, relationships), chọn mức warn/error và luồng quarantine",
+        "Task idempotent trong orchestrator (UPSERT/partition-replace), đối soát số liệu và backfill theo khoảng giới hạn"
       ],
       "outOfScope": [
-        "Ôn thi chứng chỉ riêng của nhà cung cấp và tra cứu API toàn diện."
+        "Quản trị hạ tầng cluster Airflow/Spark và tinh chỉnh cấu hình engine phân tán.",
+        "Thiết kế Dimensional Model / Star Schema của kho dữ liệu (thuộc data-warehousing-modeling)."
       ],
       "outcomes": [
         {
@@ -5357,8 +6469,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "data-pipeline-quality.contract",
-          "title": "Hợp đồng dữ liệu",
-          "explanation": "Hợp đồng dataset nêu schema, ý nghĩa, đơn vị, miền giá trị, khóa và kỳ vọng độ mới. Consumer dựa vào nghĩa chứ không chỉ tên cột, nên đổi ngữ nghĩa cần kế hoạch tương thích. Ràng buộc PostgreSQL như CHECK, UNIQUE và khóa ngoại có thể thi hành một số bất biến tại ranh giới ghi, nhưng không thay thế hợp đồng producer-consumer hay kiểm tra freshness.",
+          "title": "Hợp đồng dữ liệu và ranh giới event-time vs processing-time",
+          "explanation": "Hợp đồng dataset nêu rõ schema, ý nghĩa nghiệp vụ, đơn vị tiền/đo lường, timezone, khóa duy nhất và kỳ vọng độ mới. Cần phân tách rõ **event-time** (thời điểm giao dịch thực tế phát sinh ở nguồn) với **processing-time** (thời điểm pipeline nhận và xử lý): báo cáo theo ngày kinh doanh phải nhóm theo event-time kèm chính sách xử lý dữ liệu đến muộn (late-arrival window) thay vì dùng thời điểm chạy job. Ràng buộc PostgreSQL như CHECK, UNIQUE và khóa ngoại bảo vệ bất biến tại sink nhưng không thay thế hợp đồng ngữ nghĩa hay kiểm tra freshness.",
           "sourceIds": [
             "postgresql.18.constraints"
           ],
@@ -5368,8 +6480,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "data-pipeline-quality.quality",
-          "title": "Data test biến giả định chất lượng thành kết quả có thể kiểm tra",
-          "explanation": "Data test là assertion về dữ liệu: dbt cung cấp kiểm tra như unique, not_null, accepted_values và relationships. Test đạt chỉ chứng minh predicate đó đúng trên dữ liệu đã kiểm, không chứng minh toàn bộ dataset đúng hoặc còn mới. Chọn warn/error theo mức ảnh hưởng và xem các hàng thất bại trước khi xử lý dữ liệu.",
+          "title": "Data test, mức warn/error và mô hình quarantine bản ghi lỗi",
+          "explanation": "Data test biến giả định chất lượng thành assertion kiểm tra tự động (như unique, not_null, accepted_values, relationships). Test đạt chỉ chứng minh điều kiện đã kiểm trên mẫu dữ liệu chạy qua, không thay thế kiểm tra đối soát tổng số học hoặc độ mới. Với bản ghi vi phạm định dạng/miền giá trị nhưng không đòi hỏi dừng toàn bộ luồng (ví dụ telemetry), áp dụng **quarantine pattern**: định tuyến dòng lỗi sang bảng cách ly kèm `rejection_reason`, `batch_id` và payload gốc để điều tra và phát lại sau, bảo toàn đối soát `input = accepted + quarantined`; dữ liệu tài chính nhạy cảm vẫn ưu tiên fail-fast theo hợp đồng.",
           "sourceIds": [
             "src.learn.de-quality"
           ],
@@ -5379,10 +6491,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "data-pipeline-quality.replay",
-          "title": "Retry idempotent và nạp bù có giới hạn",
-          "explanation": "Retry an toàn khi xử lý lặp không tạo đầu ra trùng hoặc mâu thuẫn. Khóa ổn định, phép biến đổi xác định và thay thế theo partition hỗ trợ tính idempotent. Mỗi lần nạp bù cần nêu khoảng ngày, phiên bản logic, số lần ghi dự kiến và phương án hoàn tác hoặc chỉnh sửa. Airflow DagRun/backfill giúp xác định những lần chạy cần tạo lại, nhưng không tự bảo đảm phép biến đổi idempotent.",
+          "title": "Task idempotent và nạp bù (backfill) có giới hạn",
+          "explanation": "Theo thực hành tốt nhất của Airflow, mỗi task phải **idempotent**: chạy lại cùng khoảng dữ liệu (logical interval) nhiều lần tạo đúng một trạng thái đầu ra như chạy một lần, không phụ thuộc wall-clock hiện tại (`datetime.now()`) và không gây side-effect ra ngoài ranh giới giao dịch. Khi ghi vào kho, ưu tiên atomic partition-replace (xóa và nạp lại đúng phân vùng ngày trong transaction) hoặc `INSERT ... ON CONFLICT DO UPDATE` theo khóa ổn định. Airflow DagRun/backfill giúp chọn khoảng ngày và theo dõi lịch sử chạy lại, nhưng tính idempotent phải do chính câu lệnh và sink bảo đảm.",
           "sourceIds": [
-            "src.airflow"
+            "src.airflow",
+            "demo.airflow.best-practices"
           ],
           "outcomeIds": [
             "data-pipeline-quality.outcome.3"
@@ -5391,6 +6504,7 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "sourceIds": [
         "src.airflow",
+        "demo.airflow.best-practices",
         "postgresql.18.constraints",
         "src.learn.de-quality"
       ],
@@ -5399,21 +6513,28 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "learningReferences": [
         {
           "sourceId": "src.airflow",
-          "supports": "Danh tính và lịch sử DagRun, cùng cơ chế backfill tạo lại các lần chạy trong một khoảng thời gian; chúng không tự bảo đảm phép biến đổi idempotent.",
+          "supports": "Quản lý danh tính DagRun và phạm vi chạy lại (backfill) theo khoảng thời gian trong pipeline",
+          "coreIdeaIds": [
+            "data-pipeline-quality.replay"
+          ]
+        },
+        {
+          "sourceId": "demo.airflow.best-practices",
+          "supports": "Nguyên tắc thiết kế task Airflow idempotent, dùng khoảng thời gian logic thay vì đồng hồ hệ thống và cô lập side effect",
           "coreIdeaIds": [
             "data-pipeline-quality.replay"
           ]
         },
         {
           "sourceId": "postgresql.18.constraints",
-          "supports": "CHECK, UNIQUE và khóa ngoại thi hành một số bất biến dữ liệu tại ranh giới ghi; chúng không thay thế hợp đồng dữ liệu hay giám sát chất lượng.",
+          "supports": "Ràng buộc CHECK, UNIQUE và khóa ngoại thi hành bất biến tại ranh giới ghi vào database",
           "coreIdeaIds": [
             "data-pipeline-quality.contract"
           ]
         },
         {
           "sourceId": "src.learn.de-quality",
-          "supports": "dbt mô tả data test như assertion, gồm unique, not_null, accepted_values, relationships, mức warn/error và lưu các hàng lỗi để kiểm tra.",
+          "supports": "Thiết kế data test (unique, not_null, accepted_values, relationships), chọn warn/error và lưu giữ bản ghi lỗi để kiểm tra",
           "coreIdeaIds": [
             "data-pipeline-quality.quality"
           ]
@@ -5421,12 +6542,25 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "examples": [
         {
-          "title": "Tình huống áp dụng",
-          "explanation": "Một freshness rule kiểm tra partition ngày D trước deadline; rule riêng kiểm schema, uniqueness và tham chiếu để tránh đánh đồng chất lượng với độ mới."
+          "title": "Ghi idempotent theo partition ngày và upsert khóa nghiệp vụ bằng SQL",
+          "explanation": "Thay vì `INSERT` thuần dễ nhân đôi khi retry, pipeline dùng transaction thay thế đúng partition theo `event_date` hoặc `ON CONFLICT (order_id) DO UPDATE` để chạy lại an toàn nhiều lần.",
+          "language": "sql",
+          "code": "BEGIN;\nDELETE FROM fact_daily_orders WHERE event_date = DATE '2026-12-03';\nINSERT INTO fact_daily_orders (order_id, event_date, amount_cents)\nSELECT order_id, occurred_at::date, amount_cents\nFROM stg_orders\nWHERE occurred_at >= DATE '2026-12-03' AND occurred_at < DATE '2026-12-04'\nON CONFLICT (order_id) DO UPDATE\n  SET amount_cents = EXCLUDED.amount_cents,\n      event_date = EXCLUDED.event_date;\nCOMMIT;",
+          "expectedResult": "Retry hoặc backfill riêng ngày `2026-12-03` nhiều lần đều giữ đúng số đơn và tổng `amount_cents` của ngày đó, không chạm dữ liệu ngày khác và không tạo bản ghi trùng."
         },
         {
-          "title": "Chặn khóa đơn hàng trùng",
-          "explanation": "Đặt unique test cho order_id; dùng error nếu trùng lặp vi phạm hợp đồng downstream, hoặc warn nếu chỉ cần tín hiệu sớm. Khi test lỗi, xem các hàng thất bại và xử lý nguyên nhân trước khi chạy lại."
+          "title": "Cách ly (quarantine) bản ghi vi phạm hợp đồng thay vì xóa thầm lặng",
+          "explanation": "Phân loại các dòng thiếu `order_id` hoặc `amount_cents <= 0` vào bảng `quarantine_orders` kèm lý do và `batch_id`, giữ lại các dòng hợp lệ để đối soát.",
+          "language": "sql",
+          "code": "INSERT INTO quarantine_orders (batch_id, raw_order_id, reason, raw_payload)\nSELECT 'batch-20261203', order_id, 'invalid_amount_or_key', payload\nFROM raw_order_batch\nWHERE order_id IS NULL OR amount_cents IS NULL OR amount_cents <= 0;",
+          "expectedResult": "Mọi dòng lỗi được lưu kèm lý do để điều tra upstream; tổng `valid_rows + quarantined_rows` khớp chính xác tổng số dòng của `raw_order_batch`."
+        },
+        {
+          "title": "Replay batch không nhân doanh thu",
+          "explanation": "Batch nhập đơn chứa cùng event hai lần do retry mạng. Yêu cầu: nêu khóa deduplication, bảo toàn tổng tiền và phát hiện event cùng ID nhưng payload khác. Ví dụ dùng Python chuẩn để kiểm tra trước bước ghi; hệ thống thật vẫn cần unique constraint/transaction tại sink.",
+          "language": "python",
+          "code": "events=[{'id':'e1','order':'o1','cents':1200},{'id':'e1','order':'o1','cents':1200},{'id':'e2','order':'o2','cents':800}]\nunique={}\nfor event in events:\n    previous=unique.get(event['id'])\n    if previous is not None and previous != event:\n        raise ValueError('Conflicting event payload')\n    unique[event['id']]=event\nassert sum(e['cents'] for e in unique.values()) == 2000\nassert len(unique) == 2",
+          "expectedResult": "Hai events hợp lệ, tổng 2000 cents. Dedup theo event ID; event cùng ID khác nội dung bị từ chối thay vì âm thầm last-write-wins. Bộ nhớ cục bộ chỉ minh họa batch, không bảo đảm dedup xuyên nhiều workers."
         }
       ],
       "reviewQuestions": [
@@ -5435,6 +6569,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "prompt": "Dataset mới nhất có thể vẫn thiếu dữ liệu không?",
           "answer": "Có; freshness không chứng minh completeness.",
           "explanation": "Tách freshness và completeness checks.",
+          "options": [
+            "Không, dữ liệu cập nhật gần nhất luôn đầy đủ 100%",
+            "Có; freshness không chứng minh completeness.",
+            "Chỉ thiếu khi database không có khóa ngoại",
+            "Không, nếu đã bật `not_null` trên cột timestamp"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
             "data-pipeline-quality.quality"
           ]
@@ -5462,6 +6603,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "prompt": "Retry append-only job không idempotent có thể tạo gì?",
           "answer": "Duplicate records/output khi cùng range chạy lại.",
           "explanation": "Dùng stable key/upsert hoặc atomic partition replacement.",
+          "options": [
+            "Tự động hợp nhất các dòng trùng thành một",
+            "Duplicate records/output khi cùng range chạy lại.",
+            "Tự động nâng cấp phiên bản schema của bảng đích",
+            "Xóa sạch dữ liệu các partition ngày trước đó"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
             "data-pipeline-quality.replay"
           ]
@@ -5483,6 +6631,123 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "coreIdeaIds": [
             "data-pipeline-quality.quality"
           ]
+        },
+        {
+          "id": "data-pipeline-quality.demo.review.1",
+          "prompt": "Vì sao một task Airflow lấy dữ liệu theo `datetime.now()` thay vì logical data interval sẽ phá vỡ khả năng backfill lịch sử?",
+          "answer": "Vì khi chạy backfill cho ngày cũ, `datetime.now()` vẫn đọc thời điểm hiện tại nên tạo kết quả sai ngày và không tái lập được.",
+          "explanation": "Theo Airflow Best Practices, task cần tham số hóa theo khoảng thời gian logic của DagRun để mọi lượt retry và backfill đều xác định.",
+          "options": [
+            "Vì Airflow cấm nhập thư viện `datetime` trong file DAG",
+            "Vì khi chạy backfill cho ngày cũ, `datetime.now()` vẫn đọc thời điểm hiện tại nên tạo kết quả sai ngày và không tái lập được.",
+            "Vì `datetime.now()` chỉ hoạt động trên Python 2",
+            "Vì dùng logical interval làm task chạy chậm hơn 10 lần"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "data-pipeline-quality.replay"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.demo.review.2",
+          "prompt": "Row count không đổi có chứng minh pipeline đúng không?",
+          "answer": "Không; có thể mất một nhóm và nhân đôi nhóm khác.",
+          "explanation": "Đối soát số hàng cùng khóa duy nhất, tổng tiền theo partition và các bất biến nghiệp vụ.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.quality"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.demo.review.3",
+          "prompt": "Job ghi dữ liệu xong rồi crash trước checkpoint: retry thế nào?",
+          "answer": "Dùng khóa nghiệp vụ hoặc event ID để upsert/deduplicate và chỉ tiến checkpoint sau ghi bền vững.",
+          "explanation": "Checkpoint đơn lẻ không tạo exactly-once cho sink ngoài transaction boundary.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.replay"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.demo.review.4",
+          "prompt": "Dòng ngày sinh tương lai nên bị xóa thầm lặng không?",
+          "answer": "Không; quarantine cùng lý do và provenance, áp dụng policy sửa hoặc từ chối.",
+          "explanation": "Xóa im lặng làm mất khả năng đối soát và phát hiện lỗi upstream.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.quality"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.demo.review.5",
+          "prompt": "Backfill tháng trước có nên ghi đè partition đang chạy realtime?",
+          "answer": "Chỉ khi đã xác định ownership, khoảng dữ liệu và cách hợp nhất hoặc fencing.",
+          "explanation": "Backfill và realtime có thể đua nhau; cần bounded window cùng kiểm tra trước/sau.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.replay"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.demo.review.6",
+          "prompt": "Event time khác processing time thế nào trong báo cáo ngày?",
+          "answer": "Event time là lúc nghiệp vụ xảy ra; processing time là lúc pipeline xử lý.",
+          "explanation": "Dữ liệu đến muộn cần policy điều chỉnh cửa sổ, tránh tính sai ngày do thời gian nhận.",
+          "options": [
+            "Hai khái niệm luôn trùng nhau nếu pipeline chạy mỗi ngày",
+            "Event time là lúc nghiệp vụ xảy ra; processing time là lúc pipeline xử lý.",
+            "Processing time dùng để tính doanh thu còn event time chỉ dùng cho debug log",
+            "Event time chỉ tồn tại trong hệ thống batch, không có trong streaming"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "data-pipeline-quality.contract"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.demo.review.7",
+          "prompt": "Ngoài kiểm tra `not_null` và `unique` trên khóa chính, phép đối soát (reconciliation) nào giúp phát hiện lỗi mất hoặc nhân đôi dữ liệu âm thầm sau bước JOIN?",
+          "answer": "Đối chiếu số lượng bản ghi nguồn = hợp lệ + cách ly, đồng thời so tổng các số đo tài chính (như tổng `amount_cents`) theo partition giữa nguồn và đích.",
+          "explanation": "JOIN sai khóa có thể giữ nguyên số khóa duy nhất ở một nhóm nhưng làm phình hoặc rớt dòng giá trị ở tổng số đo.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.quality"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.demo.review.8",
+          "prompt": "Replay có nên gửi lại email xác nhận cho mọi event lịch sử?",
+          "answer": "Không; tách tái dựng dữ liệu khỏi side effect hoặc dùng idempotency theo effect.",
+          "explanation": "Deduplication ở bảng analytics không tự bảo vệ email hay thanh toán.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.replay"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.demo.review.9",
+          "prompt": "Xử lý field mới từ upstream theo cách nào?",
+          "answer": "Quy định compatibility: field tùy chọn có default rõ, field bắt buộc hoặc đổi nghĩa cần phiên bản và migration.",
+          "explanation": "Tự bỏ mọi field lạ có thể che drift; từ chối mọi thay đổi cũng gây outage không cần thiết.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.contract"
+          ]
+        },
+        {
+          "id": "data-pipeline-quality.demo.review.10",
+          "prompt": "Một batch lỗi 2/1000 dòng nên fail toàn bộ hay chấp nhận phần còn lại?",
+          "answer": "Theo contract và mức nghiêm trọng; ghi số accepted/rejected và ngưỡng, không mặc định một phương án.",
+          "explanation": "Dữ liệu tài chính có thể yêu cầu atomicity; telemetry có thể cho phép quarantine có kiểm soát.",
+          "coreIdeaIds": [
+            "data-pipeline-quality.quality"
+          ]
+        }
+      ],
+      "practice": [
+        {
+          "id": "data-pipeline-quality.demo.practice",
+          "title": "Xây dựng hợp đồng batch, luồng quarantine và kiểm tra đối soát idempotent",
+          "instructions": "Cho batch `order_events` gồm 6 bản ghi (trong đó 1 bản ghi trùng `order_id` do retry và 1 bản ghi `amount_cents <= 0` hoặc sai ngày tương lai): (1) viết đặc tả hợp đồng dữ liệu (khóa, đơn vị tiền, UTC event-time, late-arrival window), (2) viết câu SQL tách bản ghi lỗi sang `quarantine_orders` kèm `reason` và `batch_id`, (3) viết lệnh idempotent `INSERT ... ON CONFLICT (order_id) DO UPDATE` hoặc atomic partition-replace theo `event_date` vào bảng đích, và (4) chạy truy vấn đối soát kiểm chứng `source_unique_count = target_count + quarantined_count` cùng tổng `amount_cents` không đổi khi chạy lại lần 2.",
+          "sourceIds": [
+            "src.airflow",
+            "demo.airflow.best-practices",
+            "postgresql.18.constraints",
+            "src.learn.de-quality"
+          ]
         }
       ]
     },
@@ -5491,12 +6756,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "topic": "Chất lượng và khôi phục pipeline dữ liệu",
       "sourceIds": [
         "src.airflow",
+        "demo.airflow.best-practices",
         "postgresql.18.constraints",
         "src.learn.de-quality"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-12-04; linked Airflow best practices and expanded event-time/quarantine/reconciliation coverage",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {
@@ -5504,12 +6770,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
     "title": "Mô hình hóa Kho dữ liệu: Star Schema, Snowflake Schema và Data Lakehouse",
     "summary": "Thiết kế kho dữ liệu phân tích quy mô lớn với Fact tables, Dimension tables, kỹ thuật Slowly Changing Dimensions (SCD) và kiến trúc Lakehouse.",
     "content": {
-      "scope": "Data Warehousing, Dimensional Modeling, Fact tables, Dimension tables, Star schema, Snowflake schema, SCD Type 2, Lakehouse architecture.",
+      "scope": "Data Warehousing, Dimensional Modeling (Kimball grain, role-playing dimensions), Fact tables, Dimension tables, Star vs Snowflake schema, SCD Type 2, Lakehouse ACID & time travel.",
       "inScope": [
-        "Phân biệt bảng Fact (chứa số đo định lượng) và bảng Dimension (chứa thuộc tính mô tả)",
-        "Thiết kế Star Schema để tối ưu hóa truy vấn BI",
-        "Quản lý lịch sử thay đổi của thuộc tính với SCD Type 2",
-        "Tích hợp Data Lake và Data Warehouse thành Data Lakehouse (Delta Lake, Parquet)"
+        "Phân biệt bảng Fact (chứa số đo định lượng theo grain rõ ràng) và bảng Dimension (ngữ cảnh, role-playing dimensions)",
+        "Thiết kế Star Schema so với Snowflake Schema để tối ưu hóa truy vấn BI",
+        "Quản lý lịch sử thay đổi nghiệp vụ với SCD Type 2 theo khoảng [from, to) và surrogate key",
+        "Phân biệt Data Lakehouse (Parquet + ACID transaction log + time travel) với lịch sử nghiệp vụ SCD Type 2"
       ],
       "outOfScope": [
         "Tối ưu phần cứng máy chủ Hadoop HDFS cũ."
@@ -5527,11 +6793,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       "coreIdeas": [
         {
           "id": "dw.dimensional-modeling",
-          "title": "Mô hình hóa thứ nguyên tách biệt số đo kinh doanh khỏi các góc nhìn ngữ cảnh",
-          "explanation": "Warehouse tổ chức dữ liệu phân tích để query nhất quán theo grain. Fact lưu sự kiện/số đo, dimension lưu ngữ cảnh như khách hàng/sản phẩm/thời gian. Grain phải định nghĩa trước khóa: một hàng order khác một hàng order line; JOIN sai grain gây cộng trùng doanh thu. Star có dimension ít chuẩn hóa và JOIN đơn giản; snowflake chuẩn hóa dimension thành nhiều bảng, giảm lặp nhưng tăng JOIN/độ khó. Measures có thể additive, semi-additive (balance không cộng qua thời gian) hoặc non-additive (tỷ lệ); xác định cách tổng hợp thay vì SUM mọi số.",
+          "title": "Mô hình hóa thứ nguyên tách biệt số đo theo grain khỏi ngữ cảnh",
+          "explanation": "Theo phương pháp Kimball, thiết kế Star Schema bắt đầu từ việc chọn quy trình nghiệp vụ, chốt **grain** (một dòng fact biểu diễn sự kiện gì, ví dụ `order_line`), rồi xác định dimensions và measures. Join sai grain (như ghép thẳng order header với order lines) sẽ nhân bản số đo. Một dimension như `dim_date` có thể đóng nhiều vai trò (role-playing dimension) qua các khóa ngoại `order_date_key`, `ship_date_key` trên cùng bảng fact mà không cần nhân bản bảng. Measures gồm additive, semi-additive (số dư không cộng qua thời gian) và non-additive (tỷ lệ); Star giữ dimension ít chuẩn hóa để BI join đơn giản, còn Snowflake tách cấp cha-con để giảm lặp nhưng tăng số JOIN.",
           "sourceIds": [
             "src.official.spark",
-            "enrich.p1.warehouse.star"
+            "enrich.p1.warehouse.star",
+            "demo.kimball.techniques"
           ],
           "outcomeIds": [
             "data-wh.outcome.star-schema"
@@ -5539,8 +6806,8 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "dw.lakehouse-open-formats",
-          "title": "Data Lakehouse kết hợp tính linh hoạt của Lake với độ tin cậy ACID của Warehouse",
-          "explanation": "Parquet là columnar format; transaction/snapshot do table protocol, catalog và engine phối hợp cung cấp. Lakehouse có thể giảm một số bản sao nhưng không tự thay thế mọi warehouse. Trade-off: mở và linh hoạt hơn nhưng compaction, permissions, concurrency và compatibility cần vận hành.",
+          "title": "Lakehouse ACID & Time Travel khác với lịch sử nghiệp vụ SCD Type 2",
+          "explanation": "Parquet chỉ là định dạng file cột; tính ACID, schema evolution và time travel của Data Lakehouse do table protocol (Delta Lake, Iceberg), metadata log và engine phối hợp cung cấp. Tuy nhiên, **Lakehouse time travel không thay thế được SCD Type 2**: time travel giữ snapshot vật lý ngắn hạn phục vụ audit kỹ thuật, tái lập job hoặc rollback lỗi ghi, và các phiên bản cũ sẽ biến mất sau khi chạy lệnh dọn file (`VACUUM` vượt quá snapshot retention window). Ngược lại, SCD Type 2 mô hình hóa lịch sử nghiệp vụ dài hạn (như phân khúc khách hàng ở từng thời điểm) thành các dòng bền vững ngay trong schema dữ liệu.",
           "sourceIds": [
             "src.official.spark",
             "enrich.p1.lakehouse.delta"
@@ -5551,10 +6818,11 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "data-warehousing-modeling.idea.scd2",
-          "title": "SCD Type 2 lưu lịch sử dimension theo khoảng hiệu lực",
-          "explanation": "Type 1 ghi đè giá trị cũ khi chỉ cần trạng thái hiện tại. Type 2 tạo hàng mới với surrogate key, business key, valid_from/valid_to và cờ current khi thuộc tính cần lưu lịch sử thay đổi. Fact phải nối phiên bản dimension đúng thời điểm sự kiện, không luôn nối row hiện tại; dùng khoảng nửa mở [from,to) để tránh trùng biên. Late-arriving data cần chính sách tạo dimension tạm hoặc bổ sung lại khóa; kiểm tra không có hai khoảng hiệu lực chồng nhau cho cùng business key. History tăng dung lượng và phức tạp, chỉ áp cho thuộc tính cần phân tích quá khứ.",
+          "title": "SCD Type 2 lưu lịch sử dimension theo khoảng hiệu lực [from, to)",
+          "explanation": "Type 1 ghi đè giá trị cũ khi chỉ cần trạng thái hiện tại. Type 2 tạo hàng mới với surrogate key, natural/business key, khoảng hiệu lực nửa mở `[from, to)` và cờ `is_current` khi cần giữ lịch sử thuộc tính. Trong pipeline ETL thực tế, hệ thống thường tra cứu `customer_sk` có hiệu lực tại thời điểm sự kiện và lưu thẳng surrogate key đó vào bảng fact để truy vấn BI chỉ cần equi-join nhanh; chỉ dùng as-of range join `[from, to)` khi tra cứu lúc tải hoặc xử lý dữ liệu đến muộn. Luôn kiểm tra không có hai khoảng hiệu lực chồng lấn cho cùng business key.",
           "sourceIds": [
-            "enrich.p1.warehouse.scd"
+            "enrich.p1.warehouse.scd",
+            "demo.kimball.techniques"
           ],
           "outcomeIds": [
             "data-wh.outcome.scd2"
@@ -5565,33 +6833,43 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.official.spark",
         "enrich.p1.warehouse.star",
         "enrich.p1.warehouse.scd",
-        "enrich.p1.lakehouse.delta"
+        "enrich.p1.lakehouse.delta",
+        "demo.kimball.techniques"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.spark",
-          "supports": "Bối cảnh engine phân tán Apache Spark và Spark SQL để truy vấn dữ liệu; quy tắc dimensional modeling và ACID của table format được hỗ trợ bởi các nguồn chuyên biệt khác",
+          "supports": "Bối cảnh engine phân tán Apache Spark và Spark SQL để truy vấn kho dữ liệu và định dạng Lakehouse",
           "coreIdeaIds": [
+            "dw.dimensional-modeling",
             "dw.lakehouse-open-formats"
           ]
         },
         {
           "sourceId": "enrich.p1.warehouse.star",
-          "supports": "Mô hình hóa thứ nguyên tách biệt số đo kinh doanh khỏi các góc nhìn ngữ cảnh",
+          "supports": "Thiết kế Star Schema, bảng Fact/Dimension và so sánh với Snowflake Schema",
           "coreIdeaIds": [
             "dw.dimensional-modeling"
           ]
         },
         {
+          "sourceId": "demo.kimball.techniques",
+          "supports": "Chuẩn Kimball về khai báo grain, role-playing dimensions, additive/semi-additive measures và SCD Type 2",
+          "coreIdeaIds": [
+            "dw.dimensional-modeling",
+            "data-warehousing-modeling.idea.scd2"
+          ]
+        },
+        {
           "sourceId": "enrich.p1.warehouse.scd",
-          "supports": "SCD Type 2 lưu lịch sử dimension theo khoảng hiệu lực",
+          "supports": "Cấu trúc SCD Type 2 với surrogate key, khoảng hiệu lực [from, to) và kiểm soát overlap",
           "coreIdeaIds": [
             "data-warehousing-modeling.idea.scd2"
           ]
         },
         {
           "sourceId": "enrich.p1.lakehouse.delta",
-          "supports": "Data Lakehouse kết hợp tính linh hoạt của Lake với độ tin cậy ACID của Warehouse",
+          "supports": "Giao dịch ACID trên Parquet, snapshot log và giới hạn retention/VACUUM của Lakehouse time travel",
           "coreIdeaIds": [
             "dw.lakehouse-open-formats"
           ]
@@ -5599,8 +6877,18 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
       ],
       "examples": [
         {
-          "title": "Tình huống áp dụng",
-          "explanation": "Fact row đại diện một dòng order; khi khách đổi phân khúc, dimension tạo phiên bản SCD2 mới còn fact cũ trỏ phiên bản có hiệu lực tại thời điểm giao dịch."
+          "title": "Star Schema với grain order_line và role-playing dimension dim_date",
+          "explanation": "Bảng `fact_order_line` có grain rõ là từng dòng hàng (`order_id, line_no`) và tham chiếu cùng bảng `dim_date` cho cả ngày đặt (`order_date_key`) lẫn ngày giao (`ship_date_key`) thông qua hai alias `od` và `sd`.",
+          "language": "sql",
+          "code": "SELECT\n  od.calendar_month AS order_month,\n  sd.calendar_month AS ship_month,\n  SUM(f.line_amount) AS revenue,\n  COUNT(*) AS line_count\nFROM fact_order_line f\nJOIN dim_date od ON f.order_date_key = od.date_key\nJOIN dim_date sd ON f.ship_date_key = sd.date_key\nGROUP BY od.calendar_month, sd.calendar_month;",
+          "expectedResult": "Mỗi dòng đơn hàng được đếm đúng một lần bất kể đặt và giao ở cùng tháng hay khác tháng; `dim_date` không cần nhân bản thành hai bảng vật lý riêng."
+        },
+        {
+          "title": "Tra cứu surrogate key khi nạp ETL (as-of join) để bảo toàn vùng lịch sử",
+          "explanation": "Khách chuyển từ Bắc sang Nam ngày 2026-06-01. Trong pipeline ETL nạp `fact_order_line`, ta dùng as-of range join `[valid_from, valid_to)` để tìm đúng `customer_sk` tại thời điểm `sold_at` và ghi vào fact; các truy vấn BI về sau chỉ cần equi-join theo `customer_sk`.",
+          "language": "sql",
+          "code": "WITH dim(customer_sk, customer_id, region, valid_from, valid_to) AS (VALUES\n  (101, 1, 'Bac', DATE '2026-01-01', DATE '2026-06-01'),\n  (102, 1, 'Nam', DATE '2026-06-01', DATE '2027-01-01')),\nfact_staging(order_id, customer_id, sold_at, amount) AS (VALUES\n  (5001, 1, DATE '2026-05-31', 100),\n  (5002, 1, DATE '2026-06-01', 200)),\nloaded_fact AS (\n  SELECT f.order_id, d.customer_sk, f.amount\n  FROM fact_staging f\n  JOIN dim d ON f.customer_id = d.customer_id\n   AND f.sold_at >= d.valid_from AND f.sold_at < d.valid_to\n)\nSELECT d.region, SUM(lf.amount) AS revenue\nFROM loaded_fact lf\nJOIN dim d ON lf.customer_sk = d.customer_sk\nGROUP BY d.region ORDER BY d.region;",
+          "expectedResult": "Bac=100 (khớp `customer_sk=101`), Nam=200 (khớp `customer_sk=102`). Khoảng nửa mở `[from, to)` giúp ngày ranh giới 2026-06-01 chỉ khớp đúng một phiên bản; sau bước ETL, BI query chỉ equi-join theo `customer_sk`."
         }
       ],
       "reviewQuestionRationale": "Câu hỏi yêu cầu giải thích cơ chế, áp dụng vào tình huống, nhận diện failure mode, cân nhắc đánh đổi và đề xuất kiểm chứng; đáp án gắn với core idea cụ thể.",
@@ -5619,6 +6907,13 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
           "prompt": "Measure tổng order và số dòng order đặt ở grain nào?",
           "answer": "Không nên trộn header-level và line-level measures nếu chưa định nghĩa grain/join behavior.",
           "explanation": "Nếu join lẫn grain có thể double-count.",
+          "options": [
+            "Luôn đặt cả tổng đơn hàng lặp lại trên mọi dòng order_line rồi gọi `SUM()`",
+            "Không nên trộn header-level và line-level measures nếu chưa định nghĩa grain/join behavior.",
+            "Dùng `SELECT DISTINCT` ở mọi dashboard BI là đủ khắc phục",
+            "Bỏ hẳn khóa ngoại giữa order và order_line"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
             "dw.dimensional-modeling"
           ]
@@ -5652,20 +6947,146 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         },
         {
           "id": "data-warehousing-modeling.review.scd",
-          "prompt": "Khách hàng đổi vùng tháng 5; doanh thu tháng 3 nên gắn vùng nào?",
-          "answer": "Vùng của phiên bản dimension có hiệu lực tháng 3.",
-          "explanation": "Nối row current sẽ viết lại ý nghĩa lịch sử; Type 2 giữ surrogate key và khoảng hiệu lực.",
+          "prompt": "Vì sao tính năng Time Travel của Delta Lake hay Iceberg không thể thay thế bảng SCD Type 2 để báo cáo phân khúc khách hàng 2 năm trước?",
+          "answer": "Vì Time Travel phục vụ lịch sử snapshot vật lý ngắn hạn và sẽ mất sau khi `VACUUM` xóa file cũ quá retention window, còn SCD Type 2 lưu lịch sử nghiệp vụ bền vững trong schema.",
+          "explanation": "Time Travel trả về trạng thái toàn bảng ở thời điểm lưu trữ cũ phục vụ rollback/audit kỹ thuật, không gắn từng giao dịch với thuộc tính nghiệp vụ biến thiên lâu dài như SCD2.",
+          "options": [
+            "Vì Delta Lake và Iceberg không hỗ trợ đọc file Parquet",
+            "Vì Time Travel phục vụ lịch sử snapshot vật lý ngắn hạn và sẽ mất sau khi `VACUUM` xóa file cũ quá retention window, còn SCD Type 2 lưu lịch sử nghiệp vụ bền vững trong schema.",
+            "Vì Time Travel chỉ đọc được dữ liệu trong vòng 24 giờ gần nhất",
+            "Vì SCD Type 2 tự động xóa dữ liệu cũ hơn 30 ngày"
+          ],
+          "correctOption": 1,
           "coreIdeaIds": [
+            "dw.lakehouse-open-formats",
             "data-warehousing-modeling.idea.scd2"
           ]
         },
         {
           "id": "data-warehousing-modeling.review.grain",
-          "prompt": "Join order total với order lines rồi SUM total có thể sai thế nào?",
-          "answer": "Tổng đơn hàng bị lặp một lần cho mỗi dòng hàng.",
-          "explanation": "Đưa measure về đúng grain hoặc aggregate line trước khi join; DISTINCT không luôn sửa đúng.",
+          "prompt": "Vì sao trong Star Schema, bảng fact thường lưu trực tiếp `customer_sk` (surrogate key đã tra cứu lúc ETL) thay vì chỉ lưu `customer_id` rồi chạy range join `[valid_from, valid_to)` ở mọi truy vấn BI?",
+          "answer": "Để chốt cố định phiên bản dimension tại thời điểm sự kiện và giúp mọi truy vấn BI chỉ cần equi-join đơn giản, nhanh hơn nhiều so với range join lặp lại.",
+          "explanation": "Range join `sold_at >= valid_from AND sold_at < valid_to` thực hiện một lần lúc nạp ETL (hoặc tái xử lý khi late-arriving data) thay vì lặp lại ở hàng trăm báo cáo BI.",
+          "options": [
+            "Vì SQL không hỗ trợ toán tử `>=` và `<` trong điều kiện JOIN",
+            "Vì surrogate key chiếm nhiều bộ nhớ hơn nên giảm được kích thước ổ đĩa",
+            "Để chốt cố định phiên bản dimension tại thời điểm sự kiện và giúp mọi truy vấn BI chỉ cần equi-join đơn giản, nhanh hơn nhiều so với range join lặp lại.",
+            "Để bắt buộc mọi báo cáo BI chỉ hiển thị trạng thái hiện tại của khách hàng"
+          ],
+          "correctOption": 2,
+          "coreIdeaIds": [
+            "data-warehousing-modeling.idea.scd2"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.demo.review.1",
+          "prompt": "Fact bán hàng nên có grain gì?",
+          "answer": "Ví dụ một dòng trên mỗi order_line đã chốt; ghi rõ trước khi chọn measures và dimensions.",
+          "explanation": "Một order có nhiều dòng; đổi grain không kiểm soát sẽ nhân tổng doanh thu.",
           "coreIdeaIds": [
             "dw.dimensional-modeling"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.demo.review.2",
+          "prompt": "Có cộng số dư tài khoản cuối ngày qua các ngày được không?",
+          "answer": "Thường không; số dư là measure semi-additive theo thời gian.",
+          "explanation": "Có thể cộng giữa các tài khoản cùng thời điểm, nhưng cần định nghĩa snapshot và đơn vị tiền.",
+          "options": [
+            "Có, số dư tài khoản luôn là measure additive hoàn toàn qua mọi chiều",
+            "Thường không; số dư là measure semi-additive theo thời gian.",
+            "Không bao giờ cộng được ngay cả giữa hai tài khoản khác nhau trong cùng một ngày",
+            "Có thể cộng nếu chuyển sang Snowflake Schema"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "dw.dimensional-modeling"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.demo.review.3",
+          "prompt": "Trong `fact_order_line` cần phân tích theo cả ngày đặt hàng (`order_date`) lẫn ngày giao hàng (`ship_date`), thiết kế nào trong Star Schema tránh lặp bảng dimension?",
+          "answer": "Dùng một bảng `dim_date` duy nhất đóng vai trò role-playing dimension, được fact tham chiếu qua hai khóa ngoại `order_date_key` và `ship_date_key`.",
+          "explanation": "Khi truy vấn SQL, ta join `dim_date` hai lần với hai alias khác nhau (`od`, `sd`) hoặc tạo view tách tên cột cho công cụ BI.",
+          "coreIdeaIds": [
+            "dw.dimensional-modeling"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.demo.review.4",
+          "prompt": "Khoảng SCD2 nên dùng điều kiện join nào?",
+          "answer": "event_time >= valid_from AND event_time < valid_to, với quy ước cho phiên bản đang mở.",
+          "explanation": "Khoảng nửa mở tránh một event khớp cả phiên bản cũ lẫn mới tại ranh giới.",
+          "coreIdeaIds": [
+            "data-warehousing-modeling.idea.scd2"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.demo.review.5",
+          "prompt": "Join hai fact tables trực tiếp theo customer_id nguy hiểm ở đâu?",
+          "answer": "Nhiều dòng mỗi phía tạo fan-out; aggregate từng fact về grain chung trước khi join.",
+          "explanation": "Khóa khách không làm hai tập giao dịch có cùng grain.",
+          "coreIdeaIds": [
+            "dw.dimensional-modeling"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.demo.review.6",
+          "prompt": "Hai phiên bản SCD2 cùng hiệu lực cho một customer gây gì?",
+          "answer": "Một fact có thể khớp hai dimension rows và bị nhân.",
+          "explanation": "Cần kiểm tra overlap và policy duy nhất cho active version.",
+          "coreIdeaIds": [
+            "data-warehousing-modeling.idea.scd2"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.demo.review.7",
+          "prompt": "Lưu Parquet trên object storage đã là lakehouse ACID chưa?",
+          "answer": "Chưa; cần table format, metadata và engine hỗ trợ transaction semantics cụ thể.",
+          "explanation": "Định dạng file cột không tự cung cấp commit, schema evolution hay concurrent writer control.",
+          "coreIdeaIds": [
+            "dw.lakehouse-open-formats"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.demo.review.8",
+          "prompt": "Surrogate key của dimension có thay natural key nghiệp vụ không?",
+          "answer": "Không; surrogate key định danh một row/version, natural key vẫn cần để nhận diện thực thể từ nguồn.",
+          "explanation": "SCD2 có nhiều surrogate keys cho cùng natural key qua thời gian.",
+          "coreIdeaIds": [
+            "data-warehousing-modeling.idea.scd2"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.demo.review.9",
+          "prompt": "Fact đến trước dimension có thể xử lý thế nào?",
+          "answer": "Dùng unknown/inferred member theo policy rồi đối soát và cập nhật liên kết.",
+          "explanation": "Bỏ fact hoặc gán ngẫu nhiên phiên bản dimension làm mất hoặc sai doanh thu.",
+          "coreIdeaIds": [
+            "data-warehousing-modeling.idea.scd2"
+          ]
+        },
+        {
+          "id": "data-warehousing-modeling.demo.review.10",
+          "prompt": "Đổi định nghĩa active user nên chỉ sửa dashboard không?",
+          "answer": "Không; version metric, kiểm tra nguồn và grain, ghi ngày hiệu lực và ảnh hưởng lịch sử.",
+          "explanation": "Semantic consistency cần hợp đồng dùng chung giữa pipeline và các báo cáo.",
+          "coreIdeaIds": [
+            "dw.dimensional-modeling"
+          ]
+        }
+      ],
+      "practice": [
+        {
+          "id": "data-warehousing-modeling.demo.practice",
+          "title": "Thiết kế Star Schema (fact_order_line, dim_customer_scd2, dim_date), kiểm tra overlap và truy vấn lịch sử",
+          "instructions": "Tạo mô hình Star Schema gồm `dim_date`, `dim_customer_scd2` (`customer_sk`, `customer_id`, `region`, `valid_from`, `valid_to`, `is_current`) và `fact_order_line` (`order_id`, `line_no`, `customer_sk`, `order_date_key`, `ship_date_key`, `line_amount`). Sau đó viết 2 truy vấn: (1) kiểm tra chất lượng bảo đảm không có hai dòng SCD2 nào cho cùng `customer_id` bị chồng lấn khoảng hiệu lực (`a.valid_from < b.valid_to AND b.valid_from < a.valid_to`) hoặc có hơn 1 bản ghi `is_current = true`; (2) truy vấn doanh thu lịch sử theo `region` và tháng `order_date` không làm nhân bản số đo, kèm ghi chú lý do không thay thế SCD2 bằng Lakehouse time travel sau `VACUUM`.",
+          "sourceIds": [
+            "src.official.spark",
+            "enrich.p1.warehouse.star",
+            "enrich.p1.warehouse.scd",
+            "enrich.p1.lakehouse.delta",
+            "demo.kimball.techniques"
           ]
         }
       ]
@@ -5677,11 +7098,12 @@ export const CANDIDATE_ITEMS_PART1:RoadmapItem[]=[
         "src.official.spark",
         "enrich.p1.warehouse.star",
         "enrich.p1.warehouse.scd",
-        "enrich.p1.lakehouse.delta"
+        "enrich.p1.lakehouse.delta",
+        "demo.kimball.techniques"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-12-04; linked Kimball Dimensional Modeling Techniques and contrasted SCD2 vs Lakehouse time travel",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {

@@ -94,6 +94,13 @@ describe('schema-only release artifact', () => {
     expect(aiBranch).not.toBeNull();
     expect(aiBranch?.[1]).toContain('ai_agent_job_outbox');
     expect(aiBranch?.[1]).toContain('ai_transcription_requests');
+    for (const table of ['ai_unified_runs', 'ai_run_step_reservations', 'ai_study_sessions', 'ai_child_tasks',
+      'ai_unified_artifacts', 'ai_learner_preferences']) {
+      expect(aiBranch?.[1]).toContain(`('${table}', 'SELECT, INSERT, UPDATE, DELETE')`);
+    }
+    for (const table of ['ai_study_session_commands', 'ai_learner_preference_commands']) {
+      expect(aiBranch?.[1]).toContain(`('${table}', 'SELECT, INSERT, DELETE')`);
+    }
     expect(aiBranch?.[1]).not.toMatch(/ALTER DEFAULT PRIVILEGES.*GRANT/i);
     expect(sql).toMatch(/ELSE[\s\S]*ALTER DEFAULT PRIVILEGES FOR ROLE[\s\S]*GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES/);
     expect(sql).not.toMatch(/postgres(?:ql)?:\/\/|(?:password|secret|token)\s*=/i);
