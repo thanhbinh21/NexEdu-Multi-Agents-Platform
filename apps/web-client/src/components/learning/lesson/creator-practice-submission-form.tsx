@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useReducer, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentPropsWithoutRef, type FormEvent } from 'react';
 import { ExternalLink, Send } from 'lucide-react';
 import {
   creatorPracticeSubmissionInputSchema,
@@ -25,6 +25,34 @@ interface CreatorPracticeSubmissionFormProps {
   practiceKey: string;
   practiceTitle: string;
   canSubmit: boolean;
+}
+
+function AnswerTextarea(props: ComponentPropsWithoutRef<'textarea'>) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const resize = useCallback(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || textarea.getBoundingClientRect().width === 0) return;
+    textarea.style.height = '0px';
+    const borderHeight = textarea.offsetHeight - textarea.clientHeight;
+    textarea.style.height = `${textarea.scrollHeight + borderHeight}px`;
+  }, []);
+
+  useLayoutEffect(() => resize(), [resize, props.value]);
+
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || typeof ResizeObserver === 'undefined') return;
+    let previousWidth = textarea.getBoundingClientRect().width;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry || entry.contentRect.width === previousWidth) return;
+      previousWidth = entry.contentRect.width;
+      resize();
+    });
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [resize]);
+
+  return <textarea {...props} ref={textareaRef} />;
 }
 
 function statusLabel(status: CreatorPracticeSubmissionDto['status']) {
@@ -229,7 +257,7 @@ export function CreatorPracticeSubmissionForm({
         <form className="space-y-3" onSubmit={(event) => void handleSubmit(event)} noValidate>
           <div className="space-y-1.5">
             <label htmlFor={`${formId}-text`} className="block text-sm font-semibold text-slate-800">Nội dung bài làm</label>
-            <textarea
+            <AnswerTextarea
               id={`${formId}-text`}
               value={formState.draft.textContent}
               onChange={(event) => { dispatch({ type: 'fieldChanged', field: 'textContent', value: event.target.value }); setValidationError(null); }}
@@ -237,7 +265,7 @@ export function CreatorPracticeSubmissionForm({
               disabled={formState.isSubmitting || formState.retryLocked}
               aria-invalid={Boolean(validationError)}
               aria-describedby={`${formId}-help${validationError ? ` ${formId}-error` : ''}`}
-              className="min-h-28 w-full rounded-xl border border-input bg-white p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-slate-50"
+              className="block min-h-28 w-full resize-none overflow-hidden rounded-xl border border-input bg-white p-3 text-sm leading-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-slate-50"
               placeholder="Viết câu trả lời hoặc mô tả sản phẩm của bạn"
             />
           </div>
