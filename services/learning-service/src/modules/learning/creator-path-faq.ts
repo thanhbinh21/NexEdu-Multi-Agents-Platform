@@ -10,7 +10,7 @@ const sourceFields = {
   sourceQuestionId: z.string().uuid().nullable().optional(),
   sourceAnswerId: z.string().uuid().nullable().optional(),
 };
-const textFields = { question: z.string().trim().min(5).max(2000), answer: z.string().trim().min(5).max(10000), ...sourceFields };
+const textFields = { question: z.string().trim().min(5).max(2000), answer: z.string().trim().min(5).max(10000), targetContentId: z.string().uuid().nullable().optional(), ...sourceFields };
 const createSchema = z.object({ ...textFields, commandId: z.string().uuid(), creatorPathRevision: z.number().int().positive() });
 const updateSchema = z.object({ ...textFields, expectedRevision: z.number().int().nonnegative(), displayOrder: z.number().int().min(0).max(100000), isPublished: z.boolean() });
 const reportSchema = z.object({ reason: z.string().trim().min(3).max(2000), idempotencyKey: z.string().uuid() });
@@ -22,6 +22,7 @@ type Db = PrismaService | Prisma.TransactionClient;
 function dto(faq: CourseFaq, editor: boolean, sourceAvailable = true) {
   return {
     id: faq.id, creatorPathId: faq.creatorPathId, creatorPathRevision: faq.creatorPathRevision,
+    targetContentId: faq.targetContentId,
     question: faq.question, answer: faq.answer, revision: faq.revision, displayOrder: faq.displayOrder,
     isPublished: faq.isPublished, isHidden: Boolean(faq.hiddenAt), updatedAt: faq.updatedAt,
     ...(editor ? { sourceQuestionId: faq.sourceQuestionId, sourceAnswerId: faq.sourceAnswerId, sourceAvailable } : {}),
@@ -37,14 +38,14 @@ async function validSource(db: Db, pathId: string, revision: number, questionId:
   }, select: { id: true } }));
 }
 
-async function learnerRevision(db: PrismaService, userId: string, pathId: string, revision?: number) {
+async function learnerRevision(db: PrismaService, userId: string, pathId: string, revision?: number, contentId?: string | null) {
   const registration = await db.creatorPathEnrollmentManifest.findFirst({
     where: { userId, pathId, ...(revision ? { pathRevision: revision } : {}) }, orderBy: { createdAt: 'desc' },
   });
   if (!registration) throw deny();
   const manifest = registration.manifest as { entries?: Array<{ contentId?: string; learnedCourseVersionId?: string }> } | null;
   const entries = Array.isArray(manifest?.entries) ? manifest.entries : [];
-  const pinned = entries.filter((entry) => typeof entry.contentId === 'string' && typeof entry.learnedCourseVersionId === 'string');
+  const pinned = entries.filter((entry) => typeof entry.contentId === 'string' && typeof entry.learnedCourseVersionId === 'string' && (!contentId || entry.contentId === contentId));
   if (!pinned.length || !await db.enrollment.findFirst({ where: {
     userId, revokedAt: null,
     OR: pinned.map((entry) => ({ courseId: entry.contentId!, courseVersionId: entry.learnedCourseVersionId! })),
@@ -73,9 +74,15 @@ export async function runCreatorPathFaq(req: Request, db: PrismaService, operati
       const parsed = z.coerce.number().int().positive().safeParse(req.query.creatorPathRevision);
       if (req.query.creatorPathRevision !== undefined && !parsed.success) throw new FaqError(400, 'Phiên bản lộ trình chưa hợp lệ.');
       const requested = parsed.success ? parsed.data : undefined;
-      const revision = editor ? requested : await learnerRevision(db, userId, pathId, requested);
+      const contentResult = z.string().uuid().optional().safeParse(req.query.contentId);
+      if (!contentResult.success) throw new FaqError(400, 'Content chưa hợp lệ.');
+      const contentId = contentResult.data;
+      if (!editor) await learnerRevision(db, userId, pathId, requested, contentId);
       const faqs = await db.courseFaq.findMany({
-        where: { creatorPathId: pathId, ...(revision ? { creatorPathRevision: revision } : {}), ...(!editor ? { isPublished: true, hiddenAt: null } : {}) },
+        where: { creatorPathId: pathId, ...(editor && requested ? { creatorPathRevision: requested } : {}),
+          ...(!editor ? { isPublished: true, hiddenAt: null } : {}),
+          ...(contentId ? { OR: [{ targetContentId: null }, { targetContentId: contentId }] } : !editor ? { targetContentId: null } : {}),
+        },
         orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
       });
       const sourced = faqs.filter((faq) => faq.sourceQuestionId && faq.sourceAnswerId);
@@ -97,10 +104,12 @@ export async function runCreatorPathFaq(req: Request, db: PrismaService, operati
       const input = parsed.data;
       const sourceQuestionId = input.sourceQuestionId ?? null;
       const sourceAnswerId = input.sourceAnswerId ?? null;
+      const targetContentId = input.targetContentId ?? null;
       const manifest = await getCreatorPathPurchaseManifest(pathId, { throwOnUnavailable: true });
       if (!manifest || (manifest.pathRevision !== input.creatorPathRevision && !sourceQuestionId) || (role !== 'ADMIN' && manifest.creatorId !== userId)) throw new FaqError(409, 'Phiên bản lộ trình đã thay đổi hoặc chưa xuất bản. Hãy tải lại.');
+      if (targetContentId && !manifest.contents.some((content) => content.contentId === targetContentId)) throw new FaqError(400, 'Content không thuộc lộ trình đã xuất bản. Hãy chọn lại.');
       const same = (faq: CourseFaq) => faq.creatorPathId === pathId && faq.creatorPathRevision === input.creatorPathRevision && faq.createdById === userId
-        && faq.question === input.question && faq.answer === input.answer && faq.sourceQuestionId === sourceQuestionId && faq.sourceAnswerId === sourceAnswerId;
+        && faq.question === input.question && faq.answer === input.answer && (faq.targetContentId ?? null) === targetContentId && faq.sourceQuestionId === sourceQuestionId && faq.sourceAnswerId === sourceAnswerId;
       const existing = await db.courseFaq.findUnique({ where: { clientRequestId: input.commandId } });
       if (existing) {
         if (!same(existing)) throw new FaqError(409, 'Yêu cầu lưu đã được dùng cho FAQ khác.');
@@ -112,6 +121,7 @@ export async function runCreatorPathFaq(req: Request, db: PrismaService, operati
         if (sourceQuestionId && await tx.courseFaq.findFirst({ where: { creatorPathId: pathId, creatorPathRevision: input.creatorPathRevision, sourceQuestionId } })) throw new FaqError(409, 'Câu hỏi này đã có FAQ. Hãy mở bản hiện có để biên tập.');
         return tx.courseFaq.create({ data: {
           creatorPathId: pathId, creatorPathRevision: input.creatorPathRevision, courseId: null, courseVersionId: null,
+          targetContentId,
           question: input.question, answer: input.answer, sourceQuestionId, sourceAnswerId,
           clientRequestId: input.commandId, createdById: userId, updatedById: userId,
         } });
@@ -133,13 +143,18 @@ export async function runCreatorPathFaq(req: Request, db: PrismaService, operati
       if (!parsed.success) throw new FaqError(400, 'Nội dung FAQ chưa hợp lệ. Hãy kiểm tra và thử lại.');
       if (faq.hiddenAt && role !== 'ADMIN') throw new FaqError(403, 'FAQ đang được Admin ẩn để xem xét.');
       const input = parsed.data;
+      const targetContentId = input.targetContentId === undefined ? faq.targetContentId ?? null : input.targetContentId;
+      if (targetContentId && targetContentId !== faq.targetContentId) {
+        const manifest = await getCreatorPathPurchaseManifest(pathId, { throwOnUnavailable: true });
+        if (!manifest || !manifest.contents.some((content) => content.contentId === targetContentId)) throw new FaqError(400, 'Content không thuộc lộ trình đã xuất bản. Hãy chọn lại.');
+      }
       const sourceQuestionId = input.sourceQuestionId === undefined ? faq.sourceQuestionId : input.sourceQuestionId;
       const sourceAnswerId = input.sourceAnswerId === undefined ? faq.sourceAnswerId : input.sourceAnswerId;
       const changed = await db.$transaction(async (tx) => {
         if (sourceQuestionId) await tx.$queryRaw`SELECT id FROM questions WHERE id = ${sourceQuestionId} FOR UPDATE`;
         if (!await validSource(tx, pathId, faq.creatorPathRevision!, sourceQuestionId, sourceAnswerId)) throw new FaqError(409, 'Nguồn hỏi đáp không còn hợp lệ trong lộ trình này.');
         const result = await tx.courseFaq.updateMany({ where: { id: faq.id, creatorPathId: pathId, revision: input.expectedRevision }, data: {
-          question: input.question, answer: input.answer, sourceQuestionId, sourceAnswerId, displayOrder: input.displayOrder, isPublished: input.isPublished,
+          question: input.question, answer: input.answer, targetContentId, sourceQuestionId, sourceAnswerId, displayOrder: input.displayOrder, isPublished: input.isPublished,
           ...(input.isPublished ? { publishedAt: new Date(), publishedById: userId } : {}),
           ...(role === 'ADMIN' ? { hiddenAt: null, hiddenById: null, hiddenReason: null } : {}), updatedById: userId, revision: { increment: 1 },
         } });
@@ -151,7 +166,7 @@ export async function runCreatorPathFaq(req: Request, db: PrismaService, operati
 
     const parsed = reportSchema.safeParse(req.body);
     if (!parsed.success) throw new FaqError(400, 'Lý do báo cáo chưa hợp lệ.');
-    await learnerRevision(db, userId, pathId, faq.creatorPathRevision);
+    await learnerRevision(db, userId, pathId, undefined, faq.targetContentId);
     if (!faq.isPublished || faq.hiddenAt || !await validSource(db, pathId, faq.creatorPathRevision, faq.sourceQuestionId, faq.sourceAnswerId)) throw new FaqError(404, 'FAQ không còn hiển thị.');
     const report = await db.courseFaqReport.upsert({
       where: { faqId_reporterId: { faqId: faq.id, reporterId: userId } }, update: {},

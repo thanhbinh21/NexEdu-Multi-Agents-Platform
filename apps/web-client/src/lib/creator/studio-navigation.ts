@@ -28,6 +28,10 @@ function normalizePath(pathname: string) {
   return pathOnly.length > 1 ? pathOnly.replace(/\/+$/, '') : pathOnly;
 }
 
+function isPathFaqEditor(path: string) {
+  return /^\/creator\/studio\/learning-paths\/[^/]+\/faqs$/.test(path);
+}
+
 function breadcrumb(group: string, page: string, href?: string): CreatorBreadcrumbSegment[] {
   return [ROOT_BREADCRUMB, { label: group, ...(href && group !== 'Tổng quan' ? { href } : {}) }, { label: page }];
 }
@@ -77,6 +81,17 @@ export function resolveCreatorBreadcrumb(pathname: string): CreatorBreadcrumbSeg
   const [section] = pathSegments;
   if (!section) return breadcrumb('Tổng quan', 'Bảng điều khiển', STUDIO_ROOT);
 
+  if (isPathFaqEditor(path)) {
+    return [ROOT_BREADCRUMB,
+      { label: 'Hỏi & Đáp (Q&A)', href: `${STUDIO_ROOT}/qa` },
+      { label: 'Kho FAQ', href: `${STUDIO_ROOT}/qa/faqs` },
+      { label: 'Biên tập FAQ' },
+    ];
+  }
+  if (path === `${STUDIO_ROOT}/qa/faqs`) {
+    return [ROOT_BREADCRUMB, { label: 'Hỏi & Đáp (Q&A)', href: `${STUDIO_ROOT}/qa` }, { label: 'Kho FAQ' }];
+  }
+
   if (section === 'contents' || section === 'courses' || section === 'skills') {
     return resolveContentBreadcrumb(pathSegments, section);
   }
@@ -97,6 +112,7 @@ export function isCreatorStudioNavItemActive(pathname: string, href: string) {
   const path = normalizePath(pathname);
   const normalizedHref = normalizePath(href);
   if (normalizedHref === STUDIO_ROOT) return path === STUDIO_ROOT;
+  if (isPathFaqEditor(path)) return normalizedHref === `${STUDIO_ROOT}/qa`;
 
   if (normalizedHref === `${STUDIO_ROOT}/learners`) {
     const learnerRoutes = [normalizedHref, `${STUDIO_ROOT}/learning-analytics`];

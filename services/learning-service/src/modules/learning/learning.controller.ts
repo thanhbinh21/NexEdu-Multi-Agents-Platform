@@ -41,6 +41,7 @@ import type { Prisma } from '../../generated/prisma/index.js';
 import { canTransitionQaState, getQaPermissions, stateAfterOfficialAnswerChange, stateAfterPublicAnswer } from './qa-lifecycle.js';
 import { getCreatorContentDailySeries } from './creator-content-analytics-series.js';
 import { runCreatorPathFaq } from './creator-path-faq.js';
+import { authorizedPracticeSource, latestPublishedPracticeSource, type CreatorPracticeSource } from './creator-practice-source.js';
 
 type RestoreEnrollmentRequest = {
   userId: string;
@@ -205,15 +206,18 @@ function toCreatorContentLearningDocument(
   lessonVersionId: string | undefined,
   practiceStateByKey: Map<string, CreatorPracticeState>,
   supplementalAttachments?: CreatorContentDocument['attachments'],
+  practiceSource?: CreatorPracticeSource | null,
 ): CreatorContentLearningDocument {
   return {
     ...document,
     lesson: { ...document.lesson, stableLessonKey },
     attachments: supplementalAttachments ?? document.attachments,
-    practice: document.practice.map(({ solution, ...practice }) => {
-      const state = lessonVersionId ? practiceStateByKey.get(`${lessonVersionId}:${practice.key}`) : undefined;
+    practice: (practiceSource?.document.practice ?? document.practice).map(({ solution, ...practice }) => {
+      const stateLessonId = practiceSource?.lessonVersionId ?? lessonVersionId;
+      const state = stateLessonId ? practiceStateByKey.get(`${stateLessonId}:${practice.key}`) : undefined;
       return {
         ...practice,
+        ...(practiceSource ? { sourceCourseVersionId: practiceSource.courseVersionId, sourceLessonVersionId: practiceSource.lessonVersionId } : {}),
         solutionAvailable: Boolean(solution),
         selfChecked: state?.selfChecked ?? false,
         solutionViewed: Boolean(state?.solutionViewedAt),
@@ -800,6 +804,7 @@ export class LearningController {
         }
       }
       const supplementalAttachments = await latestSupplementalAttachments(course, version, enrollment);
+      const practiceSource = enrollment && !enrollment.revokedAt ? await latestPublishedPracticeSource(course, version) : null;
       const [resumeStates, completionEvidence, latestDecision, practiceStates] = enrollment
         ? await Promise.all([
             this.prisma.lessonResumeState.findMany({ where: { enrollmentId: enrollment.id } }),
@@ -809,7 +814,7 @@ export class LearningController {
               orderBy: { evaluatedAt: 'desc' },
             }),
             this.prisma.creatorPracticeSelfCheck?.findMany?.({
-              where: { enrollmentId: enrollment.id, lessonVersionId: { in: version.sections.flatMap((section) => section.lessons.map((lesson) => lesson.id)) } },
+              where: { enrollmentId: enrollment.id, lessonVersionId: { in: [...version.sections.flatMap((section) => section.lessons.map((lesson) => lesson.id)), ...(practiceSource ? [practiceSource.lessonVersionId] : [])] } },
             }) ?? Promise.resolve([]),
           ])
         : [[], [], null, []];
@@ -854,6 +859,7 @@ export class LearningController {
               lesson.id,
               practiceStateByKey,
               document.lesson.stableLessonKey === lesson.stableLessonKey ? supplementalAttachments : undefined,
+              practiceSource?.document.lesson.stableLessonKey === lesson.stableLessonKey ? practiceSource : null,
             );
           } catch {
             throw new ServiceUnavailableException('Creator Content snapshot is invalid; retry the learning request');
@@ -899,6 +905,7 @@ export class LearningController {
             lessonVersion?.id,
             practiceStateByKey,
             supplementalAttachments,
+            practiceSource,
           );
         } catch {
           throw new ServiceUnavailableException('Creator Content snapshot is invalid; retry the learning request');
@@ -969,8 +976,14 @@ export class LearningController {
     }
 
     const enrollment = await this.prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } });
-    if (!enrollment || enrollment.revokedAt || enrollment.courseVersionId !== courseVersionId) {
+    if (!enrollment || enrollment.revokedAt || !enrollment.courseVersionId) {
       return res.status(403).json({ success: false, code: 403, message: 'Active enrollment in this Content version is required', data: null, trace_id: traceId });
+    }
+    const updatedSource = enrollment.courseVersionId !== courseVersionId
+      ? await authorizedPracticeSource(courseId, enrollment.courseVersionId, courseVersionId, lessonVersionId)
+      : null;
+    if (enrollment.courseVersionId !== courseVersionId && !updatedSource) {
+      return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy bài thực hành được phép truy cập.', data: null, trace_id: traceId });
     }
     const version = await getCourseVersionById(courseVersionId, { throwOnUnavailable: true });
     if (!version || version.courseId !== courseId || !version.sections.some((section) => section.lessons.some((lesson) => lesson.id === lessonVersionId))) {
@@ -1005,8 +1018,14 @@ export class LearningController {
       return res.status(400).json({ success: false, code: 400, message: 'Course and lesson version are required', data: null, trace_id: traceId });
     }
     const enrollment = await this.prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } });
-    if (!enrollment || enrollment.revokedAt || enrollment.courseVersionId !== courseVersionId) {
+    if (!enrollment || enrollment.revokedAt || !enrollment.courseVersionId) {
       return res.status(403).json({ success: false, code: 403, message: 'Active enrollment in this Content version is required', data: null, trace_id: traceId });
+    }
+    const updatedSource = enrollment.courseVersionId !== courseVersionId
+      ? await authorizedPracticeSource(courseId, enrollment.courseVersionId, courseVersionId, lessonVersionId)
+      : null;
+    if (enrollment.courseVersionId !== courseVersionId && !updatedSource) {
+      return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy bài thực hành được phép truy cập.', data: null, trace_id: traceId });
     }
     const version = await getCourseVersionById(courseVersionId, { throwOnUnavailable: true });
     if (!version || version.courseId !== courseId || !version.sections.some((section) => section.lessons.some((lesson) => lesson.id === lessonVersionId))) {

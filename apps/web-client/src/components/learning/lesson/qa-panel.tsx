@@ -193,7 +193,7 @@ function QaPanelContent({
     setFaqLoading(true);
     setFaqLoadError('');
     try {
-      const result = await listCreatorPathFaqsAction(creatorPathId, creatorPathRevision);
+      const result = await listCreatorPathFaqsAction(creatorPathId, creatorPathRevision, courseId);
       if (result.success && result.data) setFaqs(result.data);
       else setFaqLoadError('Không thể tải FAQ. Hãy thử lại.');
     } catch {
@@ -201,7 +201,7 @@ function QaPanelContent({
     } finally {
       setFaqLoading(false);
     }
-  }, [creatorPathId, creatorPathRevision]);
+  }, [creatorPathId, creatorPathRevision, courseId]);
 
   const loadQuestions = useCallback(async (requestedPage = 1, append = false) => {
     const requestId = ++listVersion.current;
@@ -471,6 +471,7 @@ function QaPanelContent({
           <div className="flex items-center justify-between gap-3"><h3 id="course-faq-heading" className="font-semibold text-slate-800">FAQ của lộ trình</h3><span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{faqs.length}</span></div>
           <div className="space-y-3">{faqs.map((faq) => (
             <article key={faq.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+              <p className="mb-1 text-xs text-muted-foreground">{faq.targetContentId ? 'Content đang học' : 'Toàn lộ trình'}</p>
               <h4 className="font-semibold text-slate-800">{faq.question}</h4><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{faq.answer}</p>
               <details className="mt-3 border-t border-slate-200 pt-3"><summary className="cursor-pointer text-xs font-semibold text-muted-foreground">Báo cáo câu trả lời</summary>
                 <div className="mt-2 flex flex-col gap-2 sm:flex-row"><Input aria-label={'Lý do báo cáo FAQ ' + faq.question} value={reportReasons[faq.id] || ''} onChange={(event) => setReportReasons((current) => ({ ...current, [faq.id]: event.target.value }))} maxLength={2000} placeholder="Mô tả vấn đề cần xem xét" /><Button type="button" size="sm" variant="outline" disabled={!reportReasons[faq.id]?.trim() || busyAction === 'faq:' + faq.id} onClick={() => void reportFaq(faq.id)}>Gửi báo cáo</Button></div>
