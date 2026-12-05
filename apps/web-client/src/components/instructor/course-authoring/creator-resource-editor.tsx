@@ -2558,9 +2558,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                           : savedPdf ? `PDF chính · ${savedPdf.filename}` : 'Chỉ nội dung văn bản'}
                                       </p>
                                     </div>
-                                    <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${lesson.isFree ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                                    {!isContent && <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${lesson.isFree ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
                                       {lesson.isFree ? 'Miễn phí' : 'Trả phí'}
-                                    </span>
+                                    </span>}
                                   </div>
 
                                   {/* Video sources are hidden for article Content. */}
