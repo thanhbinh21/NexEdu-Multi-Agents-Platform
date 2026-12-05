@@ -110,7 +110,6 @@ export function CreateCreatorResourceForm({ kind }: { kind: 'CONTENT' | 'COURSE'
               <label htmlFor="creator-content-summary" className="text-sm font-bold text-foreground">{isContent ? 'Mô tả nội dung' : 'Tóm tắt'} <span className="text-destructive">*</span></label>
               <textarea id="creator-content-summary" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={4000} required disabled={submitting} placeholder="Người học sẽ hiểu hoặc làm được gì?" className="min-h-28 w-full rounded-xl border border-input bg-white/80 p-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
             </div>
-            {isContent && <p className="rounded-xl border border-primary/15 bg-primary/5 px-4 py-3 text-sm text-muted-foreground">Content được chọn trong Lộ trình Creator; mức giá (nếu có) được đặt một lần cho toàn bộ lộ trình.</p>}
             {error && <div role="alert"><StatusMessage type="error" message={error} /></div>}
           </form>
         </CardContent>

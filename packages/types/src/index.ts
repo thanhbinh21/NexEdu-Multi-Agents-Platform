@@ -156,6 +156,7 @@ export interface EnrollmentCreatedEvent {
   course_version_id: string;
   order_id: string;
   enrolled_at: string;
+  enrollment_kind?: 'TRIAL' | 'FULL';
 }
 
 // Data chung cho enrollment (dung cho API response)

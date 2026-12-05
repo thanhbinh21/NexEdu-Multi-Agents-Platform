@@ -38,7 +38,7 @@ describe('Creator Path grant bounded version reads', () => {
     const controller = new LearningController({ $transaction: vi.fn().mockImplementation(callback => callback(tx)) } as never, {} as never);
     const response = await controller.registerCreatorPathTrial({ headers: {}, user: { userId: 'learner', userRole: 'LEARNER' }, params: { pathId }, query: {}, method: 'POST', url: '', body: { contentId: 'untrusted-other-content' } });
     expect(response).toMatchObject({ success: true, data: { accessType: 'TRIAL', trialContentId: contentId, trialCourseVersionId: versionId } });
-    expect(mocks.enrollmentEvent).toHaveBeenCalledWith(tx, expect.objectContaining({ course_id: contentId, course_version_id: versionId }), '', pathId);
+    expect(mocks.enrollmentEvent).toHaveBeenCalledWith(tx, expect.objectContaining({ course_id: contentId, course_version_id: versionId, enrollment_kind: 'TRIAL' }), '', pathId);
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ courseId: contentId }) }));
     expect(source).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ sourceType: 'PATH_TRIAL', sourceId: `${pathId}:learner` }) }));
   });

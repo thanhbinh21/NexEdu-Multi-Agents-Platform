@@ -258,13 +258,6 @@ async function latestSupplementalAttachments(
   }
 }
 
-function maskPublicName(name: string | null): string | null {
-  if (!name) return null;
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length < 2) return parts[0] ? `${parts[0][0]}***` : null;
-  return `${parts[0]} ${parts.slice(1).map((part) => `${part[0]}.`).join(' ')}`;
-}
-
 @Controller()
 export class LearningController {
   constructor(
@@ -2505,7 +2498,7 @@ export class LearningController {
         success: true,
         code: 200,
         message: 'Certificate verification result',
-        data: { ...certificate, recipientName: maskPublicName(certificate.recipientName), valid: certificate.status === 'ISSUED' },
+        data: { ...certificate, valid: certificate.status === 'ISSUED' },
         trace_id: traceId,
       });
     } catch {
@@ -2654,6 +2647,7 @@ export class LearningController {
         await enqueueEnrollmentCreatedOutbox(tx, {
           user_id: userId, course_id: trial.contentId, course_version_id: pin.courseVersionId!,
           order_id: `TRIAL-${pathId}:${userId}`, enrolled_at: new Date().toISOString(),
+          enrollment_kind: 'TRIAL',
         }, traceId, pathId);
       }
       return pin;

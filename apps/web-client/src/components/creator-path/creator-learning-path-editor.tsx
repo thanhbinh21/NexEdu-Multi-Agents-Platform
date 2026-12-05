@@ -497,17 +497,6 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
           <p className="mt-2">Xuất bản bản mới không gỡ trạng thái ẩn. Chỉ Admin mới có thể mở lại lộ trình.</p>
         </section>}
 
-        {document.schemaVersion === 2 && <Card><CardHeader><CardTitle>Giá lộ trình và học thử</CardTitle><CardDescription>Người học trả một lần cho toàn bộ lộ trình, bao gồm các bài bổ sung sau khi xuất bản.</CardDescription></CardHeader><CardContent className="space-y-4">
-          <div className="space-y-2"><label htmlFor="creator-path-price" className="text-sm font-semibold">Giá lộ trình (VND)</label>
-            <Input id="creator-path-price" type="number" min={0} max={1000000000} step={1} value={document.priceVnd ?? ''} onChange={event => updateDocument(current => ({ ...current, pricingModel: 'PATH_FIXED', priceVnd: event.target.value === '' ? undefined : Number(event.target.value) }))} />
-            <p className="text-xs text-muted-foreground">Nhập 0 để ghi danh miễn phí. Giá mới áp dụng cho lượt mua mới sau khi xuất bản.</p></div>
-          <div className="space-y-2"><label htmlFor="creator-path-trial" className="text-sm font-semibold">Bài học thử</label>
-            <Select id="creator-path-trial" value={document.trialContentId ?? ''} onChange={event => updateDocument(current => ({ ...current, trialContentId: event.target.value || undefined }))}>
-              <option value="">Mặc định: Content đầu tiên</option>
-              {[...new Set(document.stages.flatMap(stage => stage.entries.flatMap(entry => entry.kind === 'CONTENT' && entry.contentId ? [entry.contentId] : [])))].map(id => <option key={id} value={id}>{references.contents.find(content => content.id === id)?.title ?? id}</option>)}
-            </Select><p className="text-xs text-muted-foreground">Chỉ bài này được học thử trước khi mua lộ trình.</p></div>
-        </CardContent></Card>}
-
         {conflict && <Card className="border-amber-700/30 bg-amber-50/85"><CardHeader><CardTitle className="text-lg">Có bản mới hơn trên máy chủ</CardTitle></CardHeader><CardContent className="space-y-3">
           <p className="text-sm">Bản trên máy chủ là phiên bản #{conflict.draftRevision} ({conflict.document.title} · {conflict.document.stages.length} chặng). Nội dung đang nhập của bạn vẫn được giữ lại.</p>
           <details className="min-w-0 rounded-lg border border-border bg-card p-3 text-sm">
@@ -683,6 +672,17 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         </section>
 
         {path.publicRevision !== null && <CreatorLearningPathFeedback key={path.id} pathId={path.id} publicRevision={path.publicRevision} />}
+
+        {document.schemaVersion === 2 && <Card><CardHeader><CardTitle>Giá lộ trình và học thử</CardTitle><CardDescription>Người học trả một lần cho toàn bộ lộ trình, bao gồm các bài bổ sung sau khi xuất bản.</CardDescription></CardHeader><CardContent className="space-y-4">
+          <div className="space-y-2"><label htmlFor="creator-path-price" className="text-sm font-semibold">Giá lộ trình (VND)</label>
+            <Input id="creator-path-price" type="number" min={0} max={1000000000} step={1} value={document.priceVnd ?? ''} onChange={event => updateDocument(current => ({ ...current, pricingModel: 'PATH_FIXED', priceVnd: event.target.value === '' ? undefined : Number(event.target.value) }))} />
+            <p className="text-xs text-muted-foreground">Nhập 0 để ghi danh miễn phí. Giá mới áp dụng cho lượt mua mới sau khi xuất bản.</p></div>
+          <div className="space-y-2"><label htmlFor="creator-path-trial" className="text-sm font-semibold">Bài học thử</label>
+            <Select id="creator-path-trial" value={document.trialContentId ?? ''} onChange={event => updateDocument(current => ({ ...current, trialContentId: event.target.value || undefined }))}>
+              <option value="">Mặc định: Content đầu tiên</option>
+              {[...new Set(document.stages.flatMap(stage => stage.entries.flatMap(entry => entry.kind === 'CONTENT' && entry.contentId ? [entry.contentId] : [])))].map(id => <option key={id} value={id}>{references.contents.find(content => content.id === id)?.title ?? id}</option>)}
+            </Select><p className="text-xs text-muted-foreground">Chỉ bài này được học thử trước khi mua lộ trình.</p></div>
+        </CardContent></Card>}
 
         <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/70 bg-background/90 p-3 shadow-lg backdrop-blur">
           <p className="text-xs text-muted-foreground">Lưu bản nháp không làm thay đổi lộ trình đang công khai.</p>

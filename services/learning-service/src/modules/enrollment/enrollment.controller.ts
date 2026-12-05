@@ -70,6 +70,7 @@ export class EnrollmentController {
 
       const reqBody = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
       const creatorPathId = reqBody.creatorPathId;
+      let isCreatorPathTrial = false;
       // Free Content preview requires the public path's exact-version proof;
       // it grants only this Content and never registers or unlocks the path.
       if (creatorPathId !== undefined) {
@@ -84,6 +85,7 @@ export class EnrollmentController {
           || content.courseVersionId !== reqBody.expectedCourseVersionId) {
           return res.status(403).json({ success: false, code: 403, message: 'Bài học không khả dụng miễn phí trong lộ trình này.', data: null, trace_id: traceId });
         }
+        isCreatorPathTrial = manifest?.priceVnd !== 0;
       }
 
       if (course.creatorResourceKind !== 'COURSE' && creatorPathId === undefined) {
@@ -214,6 +216,7 @@ export class EnrollmentController {
             course_version_id: courseVersionId,
             order_id: orderId,
             enrolled_at: enrollment.enrolledAt.toISOString(),
+            ...(creatorPathId !== undefined ? { enrollment_kind: isCreatorPathTrial ? 'TRIAL' as const : 'FULL' as const } : {}),
           },
           traceId,
         );
