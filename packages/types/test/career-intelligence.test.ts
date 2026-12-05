@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   careerCatalogFingerprint,
+  careerSkillIdentity,
   groupCareerSkills,
   extractCareerMentions,
   matchCareerRoadmaps,
+  resolveCareerSkillItems,
   setCareerRequirementsIncluded,
   type CareerRequirement,
 } from '../src/career-intelligence.js';
@@ -86,6 +88,43 @@ describe('career intelligence contracts', () => {
     expect(skills.find(({ label }) => label === 'Kafka')).toMatchObject({ gap: 'EVIDENCED' });
     expect(skills.find(({ label }) => label === 'Java')).toMatchObject({ gap: 'MISSING' });
     expect(mentions.every((mention) => (mention.sourceKind === 'CV' ? cv : jd).slice(mention.start, mention.end) === mention.sourceText)).toBe(true);
+  });
+
+  it('keeps Kafka Streams distinct from Kafka and Kafka Connect without losing source spans or common aliases', () => {
+    const text = 'Kafka Streams and Kafka Connect are required.';
+    const mentions = extractCareerMentions([{ kind: 'JD', text }], undefined, 2);
+
+    expect(mentions.map(({ label, start, end }) => [label, text.slice(start, end)])).toEqual([
+      ['Kafka Streams', 'Kafka Streams'], ['Kafka Connect', 'Kafka Connect'],
+    ]);
+    expect(careerSkillIdentity('Kafka Streams')).toMatchObject({ skillKey: 'kafka streams', label: 'Kafka Streams', category: 'TOOLS' });
+    expect(careerSkillIdentity('Kafka Streams').skillKey).not.toBe(careerSkillIdentity('Kafka').skillKey);
+    expect(careerSkillIdentity('Kafka Streams').skillKey).not.toBe(careerSkillIdentity('Kafka Connect').skillKey);
+    expect(careerSkillIdentity('NodeJS').skillKey).toBe(careerSkillIdentity('Node.js').skillKey);
+    expect(careerSkillIdentity('ReactJS').skillKey).toBe(careerSkillIdentity('React').skillKey);
+    expect(careerSkillIdentity('K8s').skillKey).toBe(careerSkillIdentity('Kubernetes').skillKey);
+  });
+
+  it.each([
+    ['React and Next.js', ['React', 'Next.js'], ['Vue', 'Pinia'], ['FRAMEWORK_RUNTIME', 'FRAMEWORK_RUNTIME']],
+    ['Node.js', ['Node.js'], ['FastAPI', 'Angular'], ['FRAMEWORK_RUNTIME']],
+    ['Docker', ['Docker'], ['Ansible', 'Kubernetes'], ['CLOUD_DEVOPS']],
+  ])('keeps %s inside its named technology boundary', async (text, expectedLabels, unrelatedLabels, expectedCategories) => {
+    const source = publicCatalog();
+    const mentions = extractCareerMentions([{ kind: 'JD', text }], source, 2);
+    expect(mentions.map(({ label }) => label)).toEqual(expectedLabels);
+    expect(mentions.every(({ start, end, sourceText }) => text.slice(start, end) === sourceText)).toBe(true);
+    expect(groupCareerSkills(mentions).map(({ label, category }) => [label, category]))
+      .toEqual(expectedLabels.map((label, index) => [label, expectedCategories[index]]));
+
+    const unrelatedIds = new Set(unrelatedLabels.flatMap((label) => resolveCareerSkillItems(source, label).itemIds));
+    expect(unrelatedIds.size).toBeGreaterThan(0);
+    const mapped = await matchCareerRoadmaps(source, { version: 2, requirements: mentions.map((mention) => ({
+      ...mention, id: mention.label, confirmed: true, intent: 'LEARN' as const,
+    })) });
+    expect(mapped.mappings).toHaveLength(expectedLabels.length);
+    expect(mapped.mappings.every(({ status, itemIds }) => (status === 'EXACT' || status === 'PARTIAL') && itemIds.length > 0)).toBe(true);
+    expect(mapped.mappings.flatMap(({ itemIds }) => itemIds).some((itemId) => unrelatedIds.has(itemId))).toBe(false);
   });
 
   it('keeps unfamiliar labels in an explicit skills list for review and evaluates JD alternatives together', () => {

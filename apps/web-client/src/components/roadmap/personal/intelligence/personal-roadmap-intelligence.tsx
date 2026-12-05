@@ -21,7 +21,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { canSelectCareerEvidence as canSelectEvidence, careerReviewedDemand, careerScopeReference, careerSkillIdentity, groupCareerSkills, setCareerRequirementsIncluded, validCareerSkillLabel } from '@lms/types';
+import { canSelectCareerEvidence as canSelectEvidence, careerReviewedDemand, careerScopeReference, careerSkillIdentity, groupCareerSkills, validCareerSkillLabel } from '@lms/types';
 import type {
   CareerCapabilities,
   CareerAnalysisResult,
@@ -29,6 +29,7 @@ import type {
   CareerMatchResult,
   CareerNativeDraft,
   CareerPriority,
+  CareerProviderConsent,
   CareerSkillSelection,
   CareerReviewedSkill,
   CareerRoleHint,
@@ -38,6 +39,8 @@ import type {
   CareerRoadmapGenerationResult,
   PersonalRoadmapCommandAck,
   PersonalRoadmapDocument,
+  PersonalRoadmapListEntry,
+  PersonalRoadmapListResult,
   PersonalRoadmapPreview,
   PersonalRoadmapView,
   RoadmapDataset,
@@ -56,6 +59,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { cn } from '@/lib/utils';
 import { guardUnsavedNavigation } from '@/lib/learning/unsaved-navigation';
 import { Input } from '@/components/ui/input';
+import { toast } from '@/components/ui/toast';
 import { Textarea } from '@/components/ui/textarea';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { useHydrated } from '@/hooks/use-hydrated';
@@ -68,26 +72,38 @@ import {
   buildCareerRoadmapGenerationCommand,
   buildSkillSupportCommand,
   careerConsentProfileKey,
+  careerAiConsentBindingKey,
+  careerBackupConsentGrant,
   careerCreateStorageKey,
   CareerSourceInputError,
   careerReadbackMatches,
   parseCareerCreateRecovery,
   selectedCareerSkills,
+  setVisibleCareerSkillsIncluded,
 } from './personal-career-draft';
 import { PersonalCareerCatalogPicker } from '../catalog/personal-career-catalog-picker';
 import { PersonalCareerSkillReview } from './personal-career-skill-review';
+import { careerProcessingDisclosure } from './personal-career-consent';
 import { buildPersonalFollowHref } from '../personal-follow';
 import type { CareerCatalogSearchResult } from '../catalog/personal-career-catalog-search';
 import { personalRoadmapConflictSuggestion, suggestOwnerPersonalRoadmapTitle } from '../personal-roadmap-title-suggestion';
 import { orderedRoadmapGroups } from '../../roadmap-group-order';
 import { PersonalRoadmapGraph } from '../learning/personal-roadmap-graph';
 import { movePersonalGroup, movePersonalPlacement, removePersonalPlacement, reorderPersonalPlacement } from '../editor/personal-document-edit';
+import { careerRoadmapDefaultTitle } from '../personal-roadmap-title';
+
+export { careerRoadmapDefaultTitle } from '../personal-roadmap-title';
 
 type CareerSourceKind = CareerSourceText['kind'];
 type CareerAnalysis = CareerAnalysisResult;
 type SupportRequest = SkillSupportRequestView;
 type Source = CareerSourceText;
 type CareerConfirmation = 'ai' | 'cancel' | 'save' | 'retry' | 'support';
+type CareerAiConsentGrant = {
+  binding: string;
+  analysisBackupConsent?: CareerProviderConsent['backupConsent'];
+  generationBackupConsent?: CareerProviderConsent['backupConsent'];
+};
 
 const CAREER_STEPS = [
   { id: 'inputs', label: 'CV và JD' },
@@ -97,7 +113,7 @@ const CAREER_STEPS = [
 
 const DOCUMENT_FEEDBACK: Record<Exclude<CareerDocumentAssessmentStatus, 'VALID'>, string> = {
   NOT_CV_JD: 'Nội dung chưa giống CV hoặc mô tả công việc. Hãy kiểm tra rồi thử lại.',
-  OUT_OF_DOMAIN: 'Chưa tìm thấy kỹ năng công nghệ phù hợp. Bạn có thể chọn kỹ năng trực tiếp.',
+  OUT_OF_DOMAIN: 'Chưa tìm thấy kỹ năng công nghệ phù hợp. Hãy bổ sung thông tin liên quan rồi thử lại.',
   INSUFFICIENT_CONTENT: 'Nội dung còn quá ngắn. Hãy thêm kinh nghiệm hoặc yêu cầu công việc.',
 };
 
@@ -223,19 +239,6 @@ export function installCareerSourceBeforeUnloadWarning(
   return () => target.removeEventListener('beforeunload', warn);
 }
 
-export function careerRoadmapDefaultTitle(input: Source[], confirmedHint?: CareerRoleHint): string {
-  const kinds = new Set(input.filter((source) => source.text.trim()).map((source) => source.kind));
-  const now = new Date();
-  const dateLabel = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
-  const sourceLabel = kinds.has('CV') && kinds.has('JD') ? 'CV + JD' : kinds.has('JD') ? 'JD' : kinds.has('CV') ? 'CV' : '';
-  if (confirmedHint && kinds.has(confirmedHint.kind)) {
-    const prefix = sourceLabel || confirmedHint.kind;
-    return `Roadmap — ${prefix} — ${confirmedHint.title}${confirmedHint.company ? ` tại ${confirmedHint.company}` : ''} — ${dateLabel}`.slice(0, 200);
-  }
-  if (sourceLabel) return `Roadmap — ${sourceLabel} — ${dateLabel}`;
-  return `My Roadmap cá nhân — ${dateLabel}`;
-}
-
 function careerEvidenceKey(entry: CareerRequirement): string {
   return JSON.stringify([entry.sourceKind, entry.start, entry.end, entry.sourceText, entry.scope, entry.evidenceState, entry.priority, entry.negated,
     entry.alternativeGroup, entry.exposure, entry.ambiguityReason, entry.origin]);
@@ -244,6 +247,79 @@ function careerEvidenceKey(entry: CareerRequirement): string {
 export function PersonalRoadmapIntelligence(props: { dataset: RoadmapDataset | null }) {
   const actorId = usePersonalActorId();
   return <PersonalRoadmapIntelligencePage key={actorId ?? 'guest'} actorId={actorId} {...props} />;
+}
+
+export function PersonalCareerRecentRoadmapsContent({ entries, loading = false, failed = false, onRetry }: {
+  entries: PersonalRoadmapListEntry[];
+  loading?: boolean;
+  failed?: boolean;
+  onRetry?: () => void;
+}) {
+  return (
+    <section aria-label="Lộ trình gần đây từ CV/JD" className="rounded-xl border border-border/60 bg-background/75 p-3">
+      <h2 className="text-xs font-semibold text-foreground">Lộ trình gần đây</h2>
+      {loading ? (
+        <p className="mt-2 text-xs text-muted-foreground" role="status">Đang tải lộ trình gần đây…</p>
+      ) : failed ? (
+        <div className="mt-2 flex flex-col items-start gap-2" role="alert">
+          <p className="text-xs text-muted-foreground">Chưa tải được lộ trình gần đây.</p>
+          <Button type="button" size="sm" variant="outline" className="h-7 rounded-lg px-2.5 text-xs" onClick={onRetry}>Thử lại</Button>
+        </div>
+      ) : entries.length ? (
+        <ul className="mt-2 space-y-2">
+          {entries.map((entry) => {
+            const createdAt = new Date(entry.createdAt);
+            const dateLabel = Number.isNaN(createdAt.getTime()) ? 'Ngày tạo chưa rõ'
+              : `Ngày tạo ${new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(createdAt)}`;
+            return (
+              <li key={entry.id} className="min-w-0">
+                <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}`} className="block rounded-lg px-2 py-1.5 hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  <span className="block truncate text-xs font-medium text-foreground">{entry.title}</span>
+                  <time className="mt-0.5 block text-[10px] text-muted-foreground" dateTime={entry.createdAt}>{dateLabel}</time>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="mt-2 text-xs text-muted-foreground">Chưa có My Roadmap từ CV/JD.</p>
+      )}
+    </section>
+  );
+}
+
+export async function loadPersonalCareerRecentRoadmaps(actorId: string, signal: AbortSignal): Promise<{
+  entries: PersonalRoadmapListEntry[];
+  failed: boolean;
+} | null> {
+  const result = await personalApi<PersonalRoadmapListResult>('/api/my-roadmaps?status=ACTIVE&origin=CV_JD&page=1&pageSize=5',
+    { signal }, actorId);
+  if (signal.aborted) return null;
+  return result.success && result.data ? { entries: result.data.entries, failed: false } : { entries: [], failed: true };
+}
+
+function PersonalCareerRecentRoadmaps({ actorId }: { actorId: string }) {
+  const [retry, setRetry] = useState(0);
+  const [state, setState] = useState<{ actorId: string; attempt: number; entries: PersonalRoadmapListEntry[]; failed: boolean }>(
+    { actorId, attempt: -1, entries: [], failed: false },
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadPersonalCareerRecentRoadmaps(actorId, controller.signal)
+      .then((result) => {
+        if (!result || controller.signal.aborted) return;
+        setState({ actorId, attempt: retry, entries: result.entries, failed: result.failed });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setState({ actorId, attempt: retry, entries: [], failed: true });
+      });
+    return () => controller.abort();
+  }, [actorId, retry]);
+
+  const loading = state.actorId !== actorId || state.attempt !== retry;
+  const current = !loading ? state : { actorId, attempt: retry, entries: [], failed: false };
+  return <PersonalCareerRecentRoadmapsContent {...current} loading={loading} onRetry={() => setRetry((value) => value + 1)} />;
 }
 
 function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: RoadmapDataset | null; actorId: string | null }) {
@@ -264,15 +340,11 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
   const [acceptLearningOrder, setAcceptLearningOrder] = useState(false);
   const [catalogRefs, setCatalogRefs] = useState<Record<string, { kind: 'ROADMAP' | 'ITEM'; id: string }>>({});
   const [consent, setConsent] = useState(false);
-  const [approvedAiProfile, setApprovedAiProfile] = useState<string | null>(null);
+  const [approvedAiConsent, setApprovedAiConsent] = useState<CareerAiConsentGrant | null>(null);
   const [reviewedAiProfile, setReviewedAiProfile] = useState<string | null>(null);
   const [careerProvider, setCareerProvider] = useState<CareerCapabilities['provider'] | null>(null);
   const [generationProvider, setGenerationProvider] = useState<CareerCapabilities['provider'] | null>(null);
-  const [generationMode, setGenerationMode] = useState<'AI' | 'MANUAL'>('AI');
-  const [generationConsent, setGenerationConsent] = useState<string | null>(null);
-  const [generationWeeks, setGenerationWeeks] = useState('');
-  const [generationHours, setGenerationHours] = useState('');
-  const [generatedModel, setGeneratedModel] = useState<string | null>(null);
+  const [generationMode, setGenerationMode] = useState<'AI' | 'STANDARD'>('STANDARD');
   const generationProfile = generationProvider?.configured && generationProvider.profileVersion
     && generationProvider.consentTermsAvailable ? careerConsentProfileKey(generationProvider) : null;
   const [careerCheckFailed, setCareerCheckFailed] = useState(false);
@@ -280,7 +352,12 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
   const [careerCapsRetry, setCareerCapsRetry] = useState(0);
   const aiProfile = careerProvider && (careerProvider.aiAnalysisEnabled || careerProvider.publicJdEnabled)
     && careerProvider.consentTermsAvailable ? careerConsentProfileKey(careerProvider) : null;
-  const useAi = aiProfile !== null && approvedAiProfile === aiProfile;
+  const aiConsentBinding = careerAiConsentBindingKey(careerProvider, generationProvider);
+  const approvedAiProfile = approvedAiConsent?.binding ?? null;
+  const analysisDisclosure = careerProvider ? careerProcessingDisclosure(careerProvider, 'ANALYSIS') : null;
+  const generationDisclosure = generationProvider ? careerProcessingDisclosure(generationProvider, 'GENERATION') : null;
+  const aiConsentAvailable = Boolean(aiConsentBinding && aiProfile && generationProfile && analysisDisclosure && generationDisclosure);
+  const useAi = generationMode === 'AI' && aiConsentAvailable && approvedAiProfile === aiConsentBinding;
   const [step, setStep] = useState<'inputs' | 'skills' | 'preview'>('inputs');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [preview, setPreview] = useState<PersonalRoadmapPreview | null>(null);
@@ -414,7 +491,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     setAcceptLearningOrder(false);
     setTitleSuggestion('');
     setConsent(false);
-    setApprovedAiProfile(null);
+    setApprovedAiConsent(null);
     setReviewedAiProfile(null);
     setMessage('');
   }
@@ -449,7 +526,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
         invalidateSources([...otherText, { kind, text }]);
         setPdfNames((current) => ({ ...current, [kind]: file.name }));
         setBusy('');
-        setMessage('Đã đọc PDF. Hãy kiểm tra văn bản trước khi phân tích.', 'status');
+        toast('success', 'Đã đọc PDF', 'Hãy kiểm tra văn bản trước khi phân tích.');
       })
       .catch((error) => {
         if (current() && !(error instanceof DOMException && error.name === 'AbortError')) {
@@ -505,18 +582,17 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
       return;
     }
     if (!cleanSources.length) {
-      setStep('skills');
-      setMessage('Bạn có thể chọn kỹ năng trực tiếp từ thư viện NexEdu.', 'status');
+      setMessage('Nhập nội dung CV hoặc JD trước khi bắt đầu phân tích.');
       return;
     }
     if (!consent) {
       setMessage('Vui lòng đồng ý gửi nội dung đã nhập đến NexEdu để phân tích.');
       return;
     }
-    if (approvedAiProfile && !useAi) {
-      setMessage(aiProfile
-        ? 'Điều khoản xử lý đã thay đổi. Hãy xác nhận lại hoặc dùng phân tích tiêu chuẩn.'
-        : 'AI chưa sẵn sàng. Bạn có thể dùng phân tích tiêu chuẩn.');
+    if (generationMode === 'AI' && !useAi) {
+      setMessage(aiConsentAvailable
+        ? 'Hãy xem và xác nhận thông tin xử lý AI trước khi phân tích.'
+        : 'Thông tin xử lý AI chưa thể xác nhận đầy đủ. Hãy chọn phân tích tiêu chuẩn.');
       return;
     }
     if (!actorId) return;
@@ -533,7 +609,8 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     setMessage('');
     setPreview(null);
     try {
-      const body = await buildReviewedCareerAnalysisCommand(cleanSources, commandId, version, useAi ? careerProvider ?? undefined : undefined);
+      const body = await buildReviewedCareerAnalysisCommand(cleanSources, commandId, version,
+        useAi ? careerProvider ?? undefined : undefined, approvedAiConsent?.analysisBackupConsent);
       const response = await personalApi<CareerAnalysis>('/api/roadmap-intelligence/analyze', {
         method: 'POST', body: JSON.stringify(body), signal: controller.signal,
       }, actor);
@@ -585,7 +662,9 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
       setProviderStatus(response.data.provider.status);
       setLearningOrder(response.data.learningOrder ?? []);
       setStageSuggestions(response.data.stageSuggestions ?? []);
-      if (!titleCustomized) setTitle(careerRoadmapDefaultTitle(cleanSources, nextInferredRole ?? nextRoleHints[0]));
+      if (!titleCustomized) setTitle(careerRoadmapDefaultTitle(cleanSources, {
+        roleHints: nextRoleHints, inferredRole: nextInferredRole, selectedSkills: selectedCareerSkills(next),
+      }));
       setTitleSuggestion('');
       setStep('skills');
       if (response.data.provider.status === 'FALLBACK' && next.length) {
@@ -636,12 +715,8 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
   }
 
   function setAllIncluded(visible: CareerReviewedSkill[], include: boolean) {
-    const ids = new Set(visible.flatMap((skill) => skill.evidence.map(({ id }) => id)));
     cancelInputWork();
-    setRequirements((current) => {
-      const changed = new Map(setCareerRequirementsIncluded(current.filter(({ id }) => ids.has(id)), include).map((entry) => [entry.id, entry]));
-      return current.map((entry) => changed.get(entry.id) ?? entry);
-    });
+    setRequirements((current) => setVisibleCareerSkillsIncluded(current, visible, include));
     setPreview(null);
   }
 
@@ -706,8 +781,10 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
       return;
     }
     if (!actorId) return;
-    if (!refresh && generationMode === 'AI' && (!generationProfile || generationConsent !== generationProfile)) {
-      setMessage('Hãy xác nhận quyền gửi các kỹ năng đã chọn cho AI, hoặc chọn tự sắp xếp lộ trình.');
+    if (!refresh && generationMode === 'AI' && !useAi) {
+      setMessage(aiConsentAvailable
+        ? 'Hãy xem và xác nhận thông tin xử lý AI trước khi tạo gợi ý.'
+        : 'Thông tin xử lý AI chưa thể xác nhận đầy đủ. Hãy chọn phương thức tiêu chuẩn.');
       return;
     }
     if (draft.state.actorId === actorId && hasUnresolvedPersonalDraft(draft.state)) {
@@ -734,7 +811,9 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
         scopeReferences: Object.fromEntries(selected.flatMap(({ selection, scopeReferences }) => scopeReferences.length ? [[selection.id, scopeReferences]] : [])),
         ...(stageSuggestions.length ? { stageSuggestions } : {}) };
       const proposedTitle = refresh || titleCustomized ? title.trim()
-        : await suggestOwnerPersonalRoadmapTitle(title || careerRoadmapDefaultTitle(sources), actor);
+        : await suggestOwnerPersonalRoadmapTitle(title || careerRoadmapDefaultTitle(sources, {
+          roleHints, inferredRole, selectedSkills: selectedCareerSkills(requirements, catalogRefs),
+        }), actor);
       if (!proposedTitle || proposedTitle.length > 200 || !activeRef.current || actorRef.current !== actor || requestVersion.current !== version) return;
       if (!refresh && !careerMaintenance) {
         setRankingFailed(false);
@@ -767,12 +846,10 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
         setMessage('Chưa thể tạo bản xem trước. Lựa chọn vẫn được giữ để bạn kiểm tra và thử lại.');
         return;
       }
-      if (!refresh && generationMode === 'AI' && generationProvider && response.data.sourceFingerprint) {
-        const constraints = { ...(generationWeeks ? { weeks: Number(generationWeeks) } : {}),
-          ...(generationHours ? { hoursPerWeek: Number(generationHours) } : {}) };
+      if (!refresh && generationMode === 'AI' && useAi && generationProvider && response.data.sourceFingerprint) {
         const recipe = { title: proposedTitle, skills, careerDraft, sourceFingerprint: response.data.sourceFingerprint,
           draftFingerprint: response.data.draftFingerprint };
-        const key = JSON.stringify([recipe, constraints, generationProfile]);
+        const key = JSON.stringify([recipe, generationProfile]);
         const prior = generationCommandRef.current;
         if (prior?.unresolved && prior.key !== key) {
           setMessage('Yêu cầu AI trước chưa xác định kết quả. Hãy giữ nguyên lựa chọn để kiểm tra lại, hoặc chọn tự sắp xếp.');
@@ -782,7 +859,8 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
         generationCommandRef.current = command;
         command.unresolved = true;
         const generated = await personalApi<CareerRoadmapGenerationResult>('/api/roadmap-intelligence/generate-roadmap', {
-          method: 'POST', body: JSON.stringify(buildCareerRoadmapGenerationCommand(recipe, command.requestId, generationProvider, constraints)),
+          method: 'POST', body: JSON.stringify(buildCareerRoadmapGenerationCommand(recipe, command.requestId, generationProvider, undefined,
+            approvedAiConsent?.generationBackupConsent)),
           signal: controller.signal,
         }, actor);
         if (!activeRef.current || actorRef.current !== actor || requestVersion.current !== version) return;
@@ -813,8 +891,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
           setMessage('Gợi ý AI chưa qua kiểm tra lộ trình. Lựa chọn ban đầu vẫn được giữ; hãy kiểm tra lại.');
           return;
         }
-        setGeneratedModel(generated.data.provider.model);
-      } else if (!refresh) setGeneratedModel(null);
+      }
       setPreviewUnavailable(false);
       setPreview(response.data);
       setPreviewRecipe({ skills, careerDraft });
@@ -1161,12 +1238,13 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
           {sources.length > 0 && (
             <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-2 text-[11px]">
               <span className="text-muted-foreground">Chế độ phân tích</span>
-              <span className={cn('font-semibold', useAi ? 'text-primary' : 'text-foreground')}>
-                {useAi ? 'AI hỗ trợ' : 'Tiêu chuẩn'}
+              <span className={cn('font-semibold', generationMode === 'AI' ? 'text-primary' : 'text-foreground')}>
+                {generationMode === 'AI' ? useAi ? 'AI hỗ trợ' : 'AI cần xác nhận' : 'Tiêu chuẩn'}
               </span>
             </div>
           )}
         </div>
+        <PersonalCareerRecentRoadmaps actorId={actorId} />
       </div>
 
       <AiWorkspaceCrossLinks current="career" className="mt-3 shrink-0" />
@@ -1175,22 +1253,26 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
 
   const overlays = (
     <>
-      {confirmation === 'ai' && careerProvider && aiProfile && (
+      {confirmation === 'ai' && careerProvider && aiConsentAvailable && aiConsentBinding && analysisDisclosure && generationDisclosure && (
         <ConfirmDialog
           isOpen
           onClose={closeConfirmation}
-          title="Cho phép AI phân tích CV / JD?"
-          message="Dịch vụ AI bên ngoài NexEdu sẽ dùng văn bản đã ẩn thông tin liên hệ để nhận diện kỹ năng và định hướng học."
+          title="Dùng AI để phân tích và gợi ý lộ trình?"
+          message="AI giúp hiểu ngữ cảnh và gợi ý cách tổ chức lộ trình. Chỉ xác nhận sau khi bạn đã xem cả hai mục đích xử lý và nội dung sau khi ẩn thông tin liên hệ."
           cancelLabel="Không đồng ý"
           confirmLabel="Đồng ý dùng AI"
-          confirmDisabled={reviewedAiProfile !== aiProfile}
+          confirmDisabled={reviewedAiProfile !== aiConsentBinding}
           onConfirm={() => {
-            if (reviewedAiProfile !== aiProfile) return false;
-            setApprovedAiProfile(aiProfile);
+            if (reviewedAiProfile !== aiConsentBinding) return false;
+            setApprovedAiConsent({
+              binding: aiConsentBinding,
+              ...(analysisDisclosure.backup && careerProvider ? { analysisBackupConsent: careerBackupConsentGrant(careerProvider) } : {}),
+              ...(generationDisclosure.backup && generationProvider ? { generationBackupConsent: careerBackupConsentGrant(generationProvider) } : {}),
+            });
             analysisCommandRef.current = null;
           }}
         >
-          <p className="text-sm text-muted-foreground">Hãy xóa dữ liệu nhạy cảm trước khi đồng ý. Bạn vẫn có thể dùng phân tích tiêu chuẩn.</p>
+          <p className="text-sm text-muted-foreground">Bạn có thể từ chối và tiếp tục bằng phương thức tiêu chuẩn. Nội dung đã gửi cho đối tác không thể thu hồi.</p>
           <details className="mt-3 rounded-lg border border-border p-3 text-sm">
             <summary className="cursor-pointer font-medium text-primary">Xem văn bản sau khi ẩn thông tin</summary>
             <div className="mt-2 flex flex-col gap-2">
@@ -1202,14 +1284,17 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
               ))}
             </div>
           </details>
-          <details className="mt-2 text-sm">
-            <summary className="cursor-pointer font-medium text-primary">Điều khoản xử lý dữ liệu</summary>
-            <p className="mt-2 text-muted-foreground">{careerProvider.consentDisclosure}</p>
-            {careerProvider.backupConsentProfile && <p className="mt-2 text-muted-foreground">Mô hình dự phòng: {careerProvider.backupConsentProfile.model}. {careerProvider.backupConsentProfile.disclosure}</p>}
-          </details>
+          <div className="mt-3 space-y-2 rounded-lg border border-border/70 bg-background/70 p-3 text-xs leading-relaxed">
+            <h3 className="font-semibold text-foreground">Phân tích CV/JD</h3>
+            <p className="text-muted-foreground">{analysisDisclosure.primary}</p>
+            {analysisDisclosure.backup && <p className="text-muted-foreground">{analysisDisclosure.backup}</p>}
+            <h3 className="pt-1 font-semibold text-foreground">Tạo gợi ý lộ trình</h3>
+            <p className="text-muted-foreground">{generationDisclosure.primary}</p>
+            {generationDisclosure.backup && <p className="text-muted-foreground">{generationDisclosure.backup}</p>}
+          </div>
           <label className="mt-3 flex items-start gap-2 text-sm">
-            <Checkbox checked={reviewedAiProfile === aiProfile} onChange={(event) => setReviewedAiProfile(event.currentTarget.checked ? aiProfile : null)} />
-            <span>Tôi đã kiểm tra văn bản sẽ gửi và có quyền chia sẻ nội dung này với dịch vụ AI.</span>
+            <Checkbox checked={reviewedAiProfile === aiConsentBinding} onChange={(event) => setReviewedAiProfile(event.currentTarget.checked ? aiConsentBinding : null)} />
+            <span>Tôi đã xem thông tin xử lý cho cả hai mục đích, kiểm tra văn bản sau khi ẩn thông tin liên hệ và có quyền chia sẻ nội dung này.</span>
           </label>
         </ConfirmDialog>
       )}
@@ -1275,8 +1360,8 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
       }
       overlays={overlays}
     >
-      <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
+      <div className="flex-1 overflow-y-auto px-4 pt-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-6">
+        <div className={cn('mx-auto flex w-full flex-col gap-5', step === 'preview' ? 'max-w-7xl' : 'max-w-4xl')}>
           {careerMaintenance && (
             <Alert variant="warning" role="status">
               <Info aria-hidden="true" />
@@ -1440,6 +1525,31 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
               </div>
 
               <div className="space-y-3.5 rounded-2xl border border-border/70 bg-card/90 p-4 shadow-2xs sm:p-5">
+                <fieldset className="space-y-2.5" disabled={!!busy}>
+                  <legend className="text-sm font-semibold text-foreground">Chọn phương thức</legend>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <label className={cn('flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-sm transition-colors',
+                      generationMode === 'STANDARD' ? 'border-primary/45 bg-primary/[0.05]' : 'border-border/70 bg-background/70 hover:border-primary/25')}>
+                      <input type="radio" name="career-generation-mode" className="mt-0.5 accent-primary" checked={generationMode === 'STANDARD'}
+                      onChange={() => { setGenerationMode('STANDARD'); setApprovedAiConsent(null); setReviewedAiProfile(null); analysisCommandRef.current = null; }} />
+                      <span className="min-w-0">
+                        <span className="block font-semibold text-foreground">Phân tích tiêu chuẩn</span>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">NexEdu nhận diện kỹ năng từ từ khóa và Catalog.</span>
+                      </span>
+                    </label>
+                    <label className={cn('flex items-start gap-2.5 rounded-xl border p-3.5 text-sm transition-colors',
+                      generationMode === 'AI' ? 'border-primary/45 bg-primary/[0.05]' : 'border-border/70 bg-background/70 hover:border-primary/25',
+                      !aiConsentAvailable && 'cursor-not-allowed opacity-60')}>
+                      <input type="radio" name="career-generation-mode" className="mt-0.5 accent-primary" checked={generationMode === 'AI'} disabled={!aiConsentAvailable}
+                        onChange={() => { setGenerationMode('AI'); analysisCommandRef.current = null; }} />
+                      <span className="min-w-0">
+                        <span className="block font-semibold text-foreground">Phân tích bằng AI</span>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">AI hỗ trợ hiểu ngữ cảnh, nhận diện kỹ năng và gợi ý cách tổ chức lộ trình.</span>
+                      </span>
+                    </label>
+                  </div>
+                </fieldset>
+
                 {sources.length > 0 && (
                   <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-primary/20 bg-primary/[0.04] px-3.5 py-3 text-sm">
                     <Checkbox
@@ -1455,7 +1565,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                   </label>
                 )}
 
-                {careerCheckFailed && sources.length > 0 && !aiProfile && (
+              {careerCheckFailed && sources.length > 0 && !aiConsentAvailable && (
                   <Alert variant="warning" role="status">
                     <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
                       <span>Chưa kiểm tra được tính năng AI. Bạn vẫn có thể dùng phân tích tiêu chuẩn.</span>
@@ -1466,45 +1576,44 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                   </Alert>
                 )}
 
-                {(aiProfile || approvedAiProfile) && sources.length > 0 && (
+                {generationMode === 'AI' && sources.length > 0 && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/80 px-3.5 py-2.5 text-sm">
                     <div className="flex items-center gap-2">
-                      <Sparkles className={cn('size-4 shrink-0', useAi ? 'text-primary' : 'text-muted-foreground')} aria-hidden="true" />
+                      <Sparkles className="size-4 shrink-0 text-primary" aria-hidden="true" />
                       <span className="text-xs font-medium text-foreground sm:text-sm">
-                        {useAi ? 'Đã đồng ý dùng AI phân tích nâng cao' : 'Phân tích bằng AI là tùy chọn'}
+                        {useAi ? 'Đã xem và đồng ý thông tin xử lý AI' : 'Cần xem thông tin xử lý trước khi dùng AI'}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {aiProfile && !useAi && (
-                        <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg text-xs" disabled={!!busy} onClick={() => {
+                      {!useAi && (
+                        <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg text-xs" disabled={!!busy || !aiConsentAvailable} onClick={() => {
                           setReviewedAiProfile(null);
                           setConfirmation('ai');
                         }}>
-                          {approvedAiProfile ? 'Xem lại điều khoản AI' : 'Xem và đồng ý dùng AI'}
-                        </Button>
-                      )}
-                      {approvedAiProfile && (
-                        <Button type="button" variant="ghost" size="sm" className="h-8 rounded-lg text-xs" disabled={!!busy} onClick={() => {
-                          setApprovedAiProfile(null);
-                          analysisCommandRef.current = null;
-                        }}>
-                          Dùng phân tích tiêu chuẩn
+                          Xem thông tin xử lý AI
                         </Button>
                       )}
                     </div>
                   </div>
                 )}
 
+                {generationMode === 'AI' && !aiConsentAvailable && (
+                  <Alert variant="warning" role="status">
+                    <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                      <span>Chưa thể xác nhận đầy đủ điều khoản xử lý AI cho cả hai bước. Hãy dùng phương thức tiêu chuẩn hoặc kiểm tra lại sau.</span>
+                      <Button type="button" size="sm" variant="outline" onClick={() => setCareerCapsRetry((current) => current + 1)}>Kiểm tra lại</Button>
+                    </AlertDescription>
+                  </Alert>
+                )}
+
                 <div className={cn('flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center sm:justify-between', sources.length > 0 && 'border-t border-border/60 pt-3.5')}>
-                  <Button
+                  {requirements.length > 0 && <Button
                     type="button"
                     variant="ghost"
                     className="rounded-xl text-muted-foreground hover:text-foreground"
-                    onClick={() => { setStep('skills'); setTitle(title || careerRoadmapDefaultTitle(sources)); setMessage(''); }}
+                    onClick={() => { setStep('skills'); setTitle(title || careerRoadmapDefaultTitle(sources, { roleHints, inferredRole, selectedSkills: selectedCareerSkills(requirements, catalogRefs) })); setMessage(''); }}
                     disabled={!!busy}
-                  >
-                    {requirements.length ? 'Tiếp tục rà soát kỹ năng' : 'Tự chọn kỹ năng trong catalog'}
-                  </Button>
+                  >Tiếp tục rà soát kỹ năng</Button>}
                   {inputProgress ? (
                     <div className="flex flex-wrap items-center gap-3">
                       <span role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
@@ -1518,7 +1627,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                       data-testid="career-analyze"
                       className="rounded-xl"
                       onClick={() => analyze()}
-                      disabled={careerMaintenance || !sources.length || !consent || !!busy}
+                      disabled={careerMaintenance || !sources.length || !consent || !!busy || generationMode === 'AI' && !useAi}
                     >
                       Phân tích và rà soát kỹ năng <ArrowRight aria-hidden="true" data-icon="inline-end" />
                     </Button>
@@ -1584,92 +1693,10 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
 
                 {dataset && <PersonalCareerCatalogPicker dataset={dataset} disabled={!!busy} onAdd={addCatalogSkill} />}
 
-                <fieldset className="space-y-3 border-t border-border/60 pt-4" disabled={!!busy}>
-                  <legend className="text-sm font-semibold text-foreground">Cách sắp xếp lộ trình</legend>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label
-                      className={cn(
-                        'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-sm transition-colors',
-                        generationMode === 'AI'
-                          ? 'border-primary/45 bg-primary/[0.05]'
-                          : 'border-border/70 bg-background/70 hover:border-primary/25',
-                      )}
-                    >
-                      <input
-                        type="radio"
-                        name="career-generation-mode"
-                        className="mt-0.5 accent-primary"
-                        checked={generationMode === 'AI'}
-                        onChange={() => setGenerationMode('AI')}
-                      />
-                      <span className="min-w-0">
-                        <span className="block font-semibold text-foreground">AI đề xuất thứ tự và nhóm kỹ năng</span>
-                        <span className="mt-0.5 block text-xs text-muted-foreground">Tự động gom nhóm giai đoạn học hợp lý theo mục tiêu.</span>
-                      </span>
-                    </label>
-                    <label
-                      className={cn(
-                        'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-sm transition-colors',
-                        generationMode === 'MANUAL'
-                          ? 'border-primary/45 bg-primary/[0.05]'
-                          : 'border-border/70 bg-background/70 hover:border-primary/25',
-                      )}
-                    >
-                      <input
-                        type="radio"
-                        name="career-generation-mode"
-                        className="mt-0.5 accent-primary"
-                        checked={generationMode === 'MANUAL'}
-                        onChange={() => setGenerationMode('MANUAL')}
-                      />
-                      <span className="min-w-0">
-                        <span className="block font-semibold text-foreground">Tự sắp xếp theo kỹ năng và mức ưu tiên đã chọn</span>
-                        <span className="mt-0.5 block text-xs text-muted-foreground">Không gửi dữ liệu sang AI; sắp xếp trực tiếp theo catalog.</span>
-                      </span>
-                    </label>
-                  </div>
-
-                  {generationMode === 'AI' && (
-                    <div className="space-y-3 rounded-xl border border-border/60 bg-background/80 p-3.5 text-sm">
-                      {generationProfile ? (
-                        <>
-                          <p className="text-xs leading-relaxed text-muted-foreground">
-                            NexEdu gửi nội dung kỹ năng công khai đã xác thực và lịch học bên dưới cho AI. CV/JD gốc, ghi chú và tiêu đề riêng không được gửi trong bước này.
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            Mô hình: <strong className="font-medium text-foreground">{generationProvider?.model}</strong>.
-                            {generationProvider?.backupConsentProfile && (
-                              <> Dự phòng khi được phép: {generationProvider.backupConsentProfile.model}. {generationProvider.backupConsentProfile.disclosure}</>
-                            )}
-                          </p>
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            <label className="space-y-1 text-xs font-medium text-foreground">
-                              <span>Số tuần mong muốn (tùy chọn)</span>
-                              <Input type="number" min={1} max={52} className="h-9 rounded-lg bg-card" value={generationWeeks} onChange={(event) => setGenerationWeeks(event.target.value)} />
-                            </label>
-                            <label className="space-y-1 text-xs font-medium text-foreground">
-                              <span>Giờ học mỗi tuần (tùy chọn)</span>
-                              <Input type="number" min={1} max={80} className="h-9 rounded-lg bg-card" value={generationHours} onChange={(event) => setGenerationHours(event.target.value)} />
-                            </label>
-                          </div>
-                          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-primary/20 bg-primary/[0.04] px-3 py-2.5 text-xs sm:text-sm">
-                            <Checkbox
-                              data-testid="career-generation-consent"
-                              checked={generationConsent === generationProfile}
-                              className="mt-0.5 shrink-0"
-                              onChange={(event) => setGenerationConsent(event.currentTarget.checked ? generationProfile : null)}
-                            />
-                            <span>Tôi đồng ý gửi dữ liệu kỹ năng đã nêu để tạo gợi ý AI và xác nhận có quyền sử dụng dữ liệu này.</span>
-                          </label>
-                        </>
-                      ) : (
-                        <p role="status" className="text-xs text-muted-foreground">
-                          Tạo gợi ý AI chưa khả dụng. Bạn có thể kiểm tra lại hoặc chọn tự sắp xếp.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </fieldset>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-4 text-sm">
+                  <span className="text-muted-foreground">Phương thức đã chọn: <strong className="font-semibold text-foreground">{generationMode === 'AI' ? 'Phân tích bằng AI' : 'Phân tích tiêu chuẩn'}</strong></span>
+                  {generationMode === 'AI' && !useAi && <span className="text-xs text-muted-foreground">Xác nhận thông tin xử lý ở bước trước để tiếp tục.</span>}
+                </div>
 
                 <div className="flex flex-col-reverse gap-2.5 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
                   <Button
@@ -1687,10 +1714,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                     className="rounded-xl"
                     data-testid="career-match"
                     onClick={() => createPreview()}
-                    disabled={!selectedCount || !!busy || !!pendingCareerCreate
-                      || generationMode === 'AI' && (careerMaintenance || !generationProfile || generationConsent !== generationProfile
-                        || !!generationWeeks && (!Number.isInteger(Number(generationWeeks)) || Number(generationWeeks) < 1 || Number(generationWeeks) > 52)
-                        || !!generationHours && (!Number.isInteger(Number(generationHours)) || Number(generationHours) < 1 || Number(generationHours) > 80))}
+                    disabled={!selectedCount || !!busy || !!pendingCareerCreate || generationMode === 'AI' && (careerMaintenance || !useAi)}
                     loading={busy === 'preview'}
                   >
                     Xem lộ trình đề xuất <ArrowRight aria-hidden="true" data-icon="inline-end" />
@@ -1702,13 +1726,6 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
 
           {step === 'preview' && (
             <div className="flex flex-col gap-5">
-              {generatedModel && (
-                <div role="status" className="flex items-start gap-2.5 rounded-xl border border-info/25 bg-info/[0.06] px-4 py-3 text-sm text-foreground">
-                  <Sparkles className="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
-                  <p>AI đã gợi ý cách sắp xếp. Hãy rà soát lộ trình trước khi lưu; lịch học là mong muốn, chưa phải cam kết thời gian hoàn thành.</p>
-                </div>
-              )}
-
               <section aria-labelledby="career-recommendations-heading" className="rounded-2xl border border-border/70 bg-card/90 p-4 shadow-2xs sm:p-5">
                 <h2 id="career-recommendations-heading" ref={stepHeading} tabIndex={-1} className="text-lg font-bold tracking-tight text-foreground focus:outline-none sm:text-xl">
                   Roadmap NexEdu phù hợp
@@ -1742,13 +1759,13 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                               <h3 className="text-sm font-semibold break-words text-foreground">{recommendation.title}</h3>
                               {typeof recommendation.roleRelevanceScore === 'number' && (
                                 <Badge variant="outline" className="rounded-full border-primary/30 bg-primary/5 text-[11px] font-medium text-primary">
-                                  Phù hợp: {recommendation.roleRelevanceScore}%
+                                  Phù hợp định hướng: {recommendation.roleRelevanceScore}%
                                 </Badge>
                               )}
                             </div>
                             <div className="mt-2.5 space-y-1">
                               <div className="flex items-center justify-between text-xs tabular-nums">
-                                <span className="text-muted-foreground">Độ phủ học liệu</span>
+                                <span className="text-muted-foreground">Độ phủ nhu cầu được đối chiếu</span>
                                 <span className="font-semibold text-foreground">{recommendation.matchedWeight}/{recommendation.totalWeight} ({coveragePercent}%)</span>
                               </div>
                               <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -1761,13 +1778,14 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                               </ul>
                             )}
                             {recommendation.missingHighlights && recommendation.missingHighlights.length > 0 && (
-                              <p className="mt-1.5 text-xs text-muted-foreground">Còn thiếu: {recommendation.missingHighlights.join(', ')}</p>
+                              <p className="mt-1.5 text-xs text-muted-foreground">Chưa nằm trong lộ trình này: {recommendation.missingHighlights.join(', ')}</p>
                             )}
                             {routeChoices.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Nhánh được tính điểm: {routeChoices.join(', ')}.</p>}
                           </div>
                           <details className="text-xs">
                             <summary className="w-fit cursor-pointer rounded-sm font-medium text-primary focus-visible:outline-2">Xem cách tính</summary>
-                            <p className="mt-2 text-muted-foreground">Đủ nội dung nhận toàn bộ điểm, một phần nhận nửa điểm, chưa có nội dung nhận 0 điểm.</p>
+                            <p className="mt-2 text-muted-foreground">Phạm vi điểm dùng các nhu cầu JD đã chọn còn khoảng trống trong CV (nếu có); nếu không còn khoảng trống thì dùng toàn bộ nhu cầu JD đã chọn. Cộng kỹ năng Học/Ôn bạn tự thêm. Với CV-only, tính trên yêu cầu CV đã chọn cùng kỹ năng Học/Ôn tự thêm. Các lựa chọn OR nằm chung một nhóm. MUST có trọng số 2, nhóm khác 1; khớp đủ nhận toàn điểm, khớp một phần nhận nửa điểm. Đây không phải số kỹ năng, số học liệu hay mức độ thành thạo.</p>
+                            {typeof recommendation.roleRelevanceScore === 'number' && <p className="mt-1 text-muted-foreground">Điểm phù hợp định hướng là gợi ý theo nội dung đã duyệt, không phải xác suất được tuyển dụng.</p>}
                             {recommendation.limitedSearch && <p className="mt-1 text-muted-foreground">Điểm dựa trên các nhánh đã đối chiếu.</p>}
                             <ul className="mt-2 flex flex-col gap-2">
                               {recommendation.breakdown?.map((entry, index) => (
@@ -1829,7 +1847,9 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                             .filter((hint, idx, arr) => arr.findIndex((h) => h.title === hint.title && h.company === hint.company) === idx)
                             .sort((a, b) => Number(b.kind === 'JD') - Number(a.kind === 'JD'))
                             .map((hint) => {
-                              const label = careerRoadmapDefaultTitle(sources, hint);
+            const label = careerRoadmapDefaultTitle(sources, {
+              confirmedHint: hint, roleHints, inferredRole, selectedSkills: selectedCareerSkills(requirements, catalogRefs),
+            });
                               return (
                                 <Button
                                   key={`${hint.kind}-${hint.title}`}
@@ -1994,45 +2014,6 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                       </section>
                     )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="rounded-xl"
-                        data-testid="career-back-to-skills"
-                        disabled={!!busy || !!pendingCareerCreate}
-                        onClick={() => { cancelInputWork(); setStep('skills'); setMessage(''); }}
-                      >
-                        <ArrowLeft aria-hidden="true" data-icon="inline-start" /> Quay lại kỹ năng
-                      </Button>
-                      <div className="flex flex-wrap gap-2">
-                        <Button type="button" variant="ghost" className="rounded-xl" onClick={loadSupportRequests} disabled={!!busy}>Yêu cầu của tôi</Button>
-                        {previewDirty ? (
-                          <Button
-                            type="button"
-                            className="rounded-xl"
-                            data-testid="career-refresh-preview"
-                            onClick={() => createPreview(true)}
-                            loading={busy === 'preview'}
-                            disabled={!!busy || !!pendingCareerCreate || !title.trim()}
-                          >
-                            Cập nhật bản xem trước
-                          </Button>
-                        ) : (
-                          <Button
-                            type="button"
-                            className="rounded-xl"
-                            data-testid="career-create-my-roadmap"
-                            onClick={() => setConfirmation('save')}
-                            loading={busy === 'create'}
-                            disabled={!editedDocument.placements.length || !!busy || !!pendingCareerCreate || !title.trim()}
-                          >
-                            Lưu My Roadmap
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
                     {showSupportRequests && (
                       <section aria-label="Các yêu cầu bổ sung đã gửi" className="rounded-xl border border-border/70 bg-background/80 p-3.5">
                         <h3 className="text-sm font-semibold">Yêu cầu bổ sung đã gửi</h3>
@@ -2065,6 +2046,47 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                     </CardContent>
                   )}
                 </Card>
+              )}
+
+              {preview?.skillComposition && editedDocument && (
+                <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-card/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-sm backdrop-blur supports-[backdrop-filter]:bg-card/90 sm:px-5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="rounded-xl"
+                    data-testid="career-back-to-skills"
+                    disabled={!!busy || !!pendingCareerCreate}
+                    onClick={() => { cancelInputWork(); setStep('skills'); setMessage(''); }}
+                  >
+                    <ArrowLeft aria-hidden="true" data-icon="inline-start" /> Quay lại kỹ năng
+                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="ghost" className="rounded-xl" onClick={loadSupportRequests} disabled={!!busy}>Yêu cầu của tôi</Button>
+                    {previewDirty ? (
+                      <Button
+                        type="button"
+                        className="rounded-xl"
+                        data-testid="career-refresh-preview"
+                        onClick={() => createPreview(true)}
+                        loading={busy === 'preview'}
+                        disabled={!!busy || !!pendingCareerCreate || !title.trim()}
+                      >
+                        Cập nhật bản xem trước
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        className="rounded-xl"
+                        data-testid="career-create-my-roadmap"
+                        onClick={() => setConfirmation('save')}
+                        loading={busy === 'create'}
+                        disabled={!editedDocument.placements.length || !!busy || !!pendingCareerCreate || !title.trim()}
+                      >
+                        Lưu My Roadmap
+                      </Button>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
           )}

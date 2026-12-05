@@ -559,7 +559,7 @@ test('career review keeps select-all controls and preserves an explicit Catalog 
 
   await page.getByTestId('career-select-all').click();
   for (const requirement of requirements) await expect(page.getByTestId('career-requirement-' + requirement.id)).toBeChecked();
-  await page.getByTestId('career-clear-all').click();
+  await page.getByTestId('career-select-all').uncheck();
   for (const requirement of requirements) await expect(page.getByTestId('career-requirement-' + requirement.id)).not.toBeChecked();
 
   const catalogSearch = page.getByTestId('career-catalog-search');

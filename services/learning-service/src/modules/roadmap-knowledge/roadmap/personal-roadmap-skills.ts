@@ -71,6 +71,9 @@ const STAGE_TITLE_BY_CATEGORY: Record<string, string> = {
   OTHER: 'Kỹ năng bổ trợ',
 };
 
+const STAGE_CATEGORY_ORDER = new Map(Object.values(STAGE_TITLE_BY_CATEGORY).map((title, index) => [title, index]));
+const CAREER_PRIORITY_ORDER: Record<CareerSkillSelection['priority'], number> = { MUST: 0, UNSPECIFIED: 1, NICE: 2 };
+const CAREER_IMPORTANCE_ORDER = { REQUIRED: 0, RECOMMENDED: 1, OPTIONAL: 2 } as const;
 const UNSUPPORTED_STAGE_TITLE = 'Kỹ năng cần bổ sung / Tự tìm hiểu';
 
 function normalizeStageLookup(value: string): string {
@@ -116,17 +119,20 @@ export async function prepareCareerDraft(catalog: RoadmapCatalogSnapshot, actor:
     planNote: '', groups: [], placements: [], relations: [], branches: [], choiceSets: [], privateItems: [], skillSources: [],
     careerSource: { version: 2, sourceKinds: [...draft.sourceKinds].sort() },
   };
-  const stageGroups = new Map<string, { id: string; title: string; itemIds: Set<string>; order: number }>();
+  const stageGroups = new Map<string, { id: string; title: string; itemIds: Set<string>; order: number; priority: CareerSkillSelection['priority'] }>();
   const outcomes: CareerSkillComposition['outcomes'] = [];
   const canonical = new Map<string, CareerSkillComposition['canonicalItems'][number]>();
   const originFacts = new Map<string, unknown>();
 
-  function ensureStageGroup(stageTitle: string) {
+  function ensureStageGroup(stageTitle: string, priority: CareerSkillSelection['priority']) {
     const normalizedKey = normalizeStageLookup(stageTitle);
     const existing = stageGroups.get(normalizedKey);
-    if (existing) return existing;
+    if (existing) {
+      if (CAREER_PRIORITY_ORDER[priority] < CAREER_PRIORITY_ORDER[existing.priority]) existing.priority = priority;
+      return existing;
+    }
     const id = `stage.${personalFingerprint(['career.stage', normalizedKey]).slice(0, 24)}`;
-    const entry = { id, title: stageTitle.slice(0, 200), itemIds: new Set<string>(), order: document.groups.length };
+    const entry = { id, title: stageTitle.slice(0, 200), itemIds: new Set<string>(), order: document.groups.length, priority };
     document.groups.push({ id, title: entry.title, order: entry.order });
     stageGroups.set(normalizedKey, entry);
     return entry;
@@ -170,7 +176,7 @@ export async function prepareCareerDraft(catalog: RoadmapCatalogSnapshot, actor:
     const stageTitle = resolveStageTitle(identity.label, identity.category, itemIds.length > 0, draft.stageSuggestions);
 
     if (!itemIds.length) {
-      const stageGroup = ensureStageGroup(stageTitle);
+      const stageGroup = ensureStageGroup(stageTitle, skill.priority);
       const id = `${key.slice(0, 8)}-${key.slice(8, 12)}-5${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
       const ref = { kind: 'PRIVATE' as const, privateItemId: id };
       document.privateItems.push({ id, title: identity.label, description: '', purpose: 'UNSUPPORTED_SKILL' });
@@ -199,10 +205,17 @@ export async function prepareCareerDraft(catalog: RoadmapCatalogSnapshot, actor:
       const prior = canonical.get(itemId);
       if (prior) {
         prior.sourceSkillIds.push(skill.id);
+        const priorGroup = [...stageGroups.values()].find(({ id }) => id === prior.groupId);
+        if (priorGroup && CAREER_PRIORITY_ORDER[skill.priority] < CAREER_PRIORITY_ORDER[priorGroup.priority]) priorGroup.priority = skill.priority;
+        if (CAREER_IMPORTANCE_ORDER[importance] < CAREER_IMPORTANCE_ORDER[prior.importance]) {
+          prior.importance = importance;
+          const priorPlacement = document.placements.find(({ ref }) => ref.kind === 'CANONICAL' && ref.itemId === itemId);
+          if (priorPlacement) priorPlacement.importance = importance;
+        }
         continue;
       }
       const sourceGroup = roadmap.groups.find(({ id }) => id === placement.groupId);
-      const stageGroup = ensureStageGroup(stageTitle);
+      const stageGroup = ensureStageGroup(stageTitle, skill.priority);
       stageGroup.itemIds.add(itemId);
       canonical.set(itemId, { itemId, groupId: stageGroup.id, importance, intent: 'LEARN', sourceSkillIds: [skill.id], sourceRoadmapIds });
       const ref = { kind: 'CANONICAL' as const, itemId };
@@ -273,7 +286,21 @@ export async function prepareCareerDraft(catalog: RoadmapCatalogSnapshot, actor:
     }
   }
   if (!draft.sectionOrder?.length) {
-    document.groups.sort((a, b) => Number(a.title === UNSUPPORTED_STAGE_TITLE) - Number(b.title === UNSUPPORTED_STAGE_TITLE));
+    document.groups.sort((a, b) => {
+      const unsupportedOrder = Number(a.title === UNSUPPORTED_STAGE_TITLE) - Number(b.title === UNSUPPORTED_STAGE_TITLE);
+      if (unsupportedOrder) return unsupportedOrder;
+      if (draft.stageSuggestions?.length) {
+        const order = (title: string) => {
+          const index = draft.stageSuggestions!.findIndex((stage) => normalizeStageLookup(stage.title) === normalizeStageLookup(title));
+          return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+        };
+        return order(a.title) - order(b.title);
+      }
+      const priorityOrder = CAREER_PRIORITY_ORDER[stageGroups.get(normalizeStageLookup(a.title))!.priority]
+        - CAREER_PRIORITY_ORDER[stageGroups.get(normalizeStageLookup(b.title))!.priority];
+      return priorityOrder || (STAGE_CATEGORY_ORDER.get(a.title) ?? Number.MAX_SAFE_INTEGER)
+        - (STAGE_CATEGORY_ORDER.get(b.title) ?? Number.MAX_SAFE_INTEGER);
+    });
   }
   orderBy(document.groups, draft.sectionOrder, (entry) => entry.parentId ?? '');
   orderBy(document.placements, draft.placementOrder, () => '');
