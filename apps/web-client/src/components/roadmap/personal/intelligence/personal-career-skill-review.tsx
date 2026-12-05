@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { Check, Pencil, Search, Trash2 } from 'lucide-react';
-import { resolveCareerSkillItems, validCareerSkillLabel } from '@lms/types';
+import { canSelectCareerEvidence, resolveCareerSkillItems, validCareerSkillLabel } from '@lms/types';
 import type { CareerPriority, CareerRequirement, CareerReviewedSkill, CareerSkillCategory, RoadmapDataset } from '@lms/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -69,6 +69,7 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
     if (filter === 'unsupported') return mappingStatuses.get(skill.skillKey) === 'UNSUPPORTED';
     return true;
   });
+  const bulkSelection = careerBulkSelectionState(visible);
 
   return <div className="flex flex-col gap-4">
     <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border/60 bg-background/80 p-3">
@@ -90,12 +91,21 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
     </div>
     {skills.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/50 bg-muted/35 px-3.5 py-2 text-xs sm:text-sm">
       <span className="font-medium text-foreground tabular-nums">
-        <span className="text-primary">{skills.filter((skill) => skill.evidence.some(({ confirmed }) => confirmed)).length}</span>
+        <span className="text-primary">{skills.filter((skill) => skill.evidence.some((entry) => entry.confirmed && canSelectCareerEvidence(entry))).length}</span>
         <span className="text-muted-foreground"> / {skills.length} kỹ năng được chọn</span>
       </span>
       <div className="flex flex-wrap gap-1.5">
-        <Button type="button" variant="outline" size="sm" className="h-7 rounded-lg px-2.5 text-xs" data-testid="career-select-all" onClick={() => onBulkSelect(visible, true)} disabled={!visible.length || busy}>Chọn tất cả</Button>
-        <Button type="button" variant="ghost" size="sm" className="h-7 rounded-lg px-2.5 text-xs" data-testid="career-clear-all" onClick={() => onBulkSelect(visible, false)} disabled={!visible.some((skill) => skill.evidence.some(({ confirmed }) => confirmed)) || busy}>Bỏ chọn tất cả</Button>
+        <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-foreground hover:bg-muted/50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
+          <Checkbox
+            data-testid="career-select-all"
+            aria-label="Chọn tất cả kỹ năng đang hiển thị"
+            checked={bulkSelection.checked}
+            indeterminate={bulkSelection.indeterminate}
+            disabled={busy || bulkSelection.disabled}
+            onChange={(event) => onBulkSelect(bulkSelection.eligibleSkills, event.currentTarget.checked)}
+          />
+          <span>Chọn tất cả kỹ năng đang hiển thị</span>
+        </label>
       </div>
     </div>}
     {edit && <form className="flex flex-wrap items-end gap-2 rounded-xl border border-primary/30 bg-primary/[0.03] p-3" onSubmit={(event) => {
@@ -129,7 +139,7 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
         </h3>
         <ul className="grid grid-cols-1 gap-2.5 p-3 md:grid-cols-2">
           {members.map((skill) => {
-            const selected = skill.evidence.some((entry) => entry.confirmed && !entry.negated);
+            const selected = skill.evidence.some((entry) => entry.confirmed && canSelectCareerEvidence(entry));
             const sources = [...new Set(skill.evidence.flatMap(({ sourceKind }) => sourceKind !== 'GOAL' ? [sourceKind] : []))];
             const needsReview = skill.confidence === 'REVIEW_REQUIRED';
             const onlyNonRequirements = skill.evidence.every((entry) => entry.negated || entry.evidenceState === 'NOT_REQUIRED' || entry.evidenceState === 'UNKNOWN');
@@ -173,4 +183,15 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
       </section>;
     })}
   </div>;
+}
+
+export function careerBulkSelectionState<T extends Pick<CareerReviewedSkill, 'evidence'>>(skills: T[]) {
+  const eligibleSkills = skills.filter((skill) => skill.evidence.some(canSelectCareerEvidence));
+  const selectedCount = eligibleSkills.filter((skill) => skill.evidence.some((entry) => entry.confirmed && canSelectCareerEvidence(entry))).length;
+  return {
+    eligibleSkills,
+    checked: eligibleSkills.length > 0 && selectedCount === eligibleSkills.length,
+    indeterminate: selectedCount > 0 && selectedCount < eligibleSkills.length,
+    disabled: eligibleSkills.length === 0,
+  };
 }

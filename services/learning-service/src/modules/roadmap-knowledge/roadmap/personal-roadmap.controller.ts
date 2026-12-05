@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@lms/nestjs-common';
-import type { ApiResponse, SkillSupportRequestStatus } from '@lms/types';
+import type { ApiResponse, PersonalRoadmapListQuery, SkillSupportRequestStatus } from '@lms/types';
 import { ActiveAccountGuard } from '../../../common/auth/active-account.guard.js';
 import type { Request, Response } from '../../../common/http.js';
 import { PersonalRoadmapError } from './personal-roadmap-command.js';
@@ -20,8 +20,10 @@ export class PersonalRoadmapController {
   constructor(private readonly plans: PersonalRoadmapService) {}
 
   @Get('api/my-roadmaps')
-  async list(@Req() req: Request, @Res() res: Response, @Query('status') status?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('search') search?: string): Promise<Response> {
-    return this.run(req, res, () => this.plans.list(actorId(req), { status: status as 'ACTIVE' | 'ARCHIVED' | undefined, page: page === undefined ? undefined : Number(page), pageSize: pageSize === undefined ? undefined : Number(pageSize), search }), 200, 'My Roadmaps loaded');
+  async list(@Req() req: Request, @Res() res: Response, @Query('status') status?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('search') search?: string, @Query('origin') origin?: string): Promise<Response> {
+    return this.run(req, res, () => this.plans.list(actorId(req), { status: status as 'ACTIVE' | 'ARCHIVED' | undefined,
+      page: page === undefined ? undefined : Number(page), pageSize: pageSize === undefined ? undefined : Number(pageSize), search,
+      ...(origin === undefined ? {} : { origin: origin as PersonalRoadmapListQuery['origin'] }) }), 200, 'My Roadmaps loaded');
   }
 
   @Post('api/skill-support-requests')

@@ -17,7 +17,12 @@ async function call(path: string, method = 'GET', input?: unknown, role = 'stude
   expect(body.code).toBe(response.status);
   expect(body.success).toBe(response.ok);
   expect(typeof body.trace_id).toBe('string');
-  if (!response.ok) expect(body.data).toBeNull();
+  if (!response.ok) {
+    if (body.data !== null) {
+      if (response.status === 409 && 'suggestedTitle' in body.data) expect(body.data).toEqual({ suggestedTitle: expect.any(String) });
+      else expect(body.data).toEqual({ reason: expect.any(String) });
+    }
+  }
   return { status: response.status, ...body };
 }
 
@@ -35,7 +40,10 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
     }
   }, 90_000);
   afterAll(async () => {
-    if (process.env.E2E_PRESERVE_CAREER_FIXTURES === 'true') return;
+    if (process.env.E2E_PRESERVE_CAREER_FIXTURES === 'true') {
+      console.info(JSON.stringify({ scope: 'career-runtime-preserved-fixtures', planIds: [...plans], supportRequestIds: [...requests] }));
+      return;
+    }
     if (!learningConnection || (!plans.size && !requests.size)) return;
     const db = new pg.Client({ connectionString: learningConnection, connectionTimeoutMillis: 15_000 });
     await db.connect();
@@ -69,6 +77,7 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
     ]);
     expect(outcomes.map(({ status }) => status).sort()).toEqual([200, 201]);
     const created = outcomes.find(({ status }) => status === 201)!;
+    plans.add(created.data.planId);
     expect(outcomes.find(({ status }) => status === 200)?.data).toMatchObject({ planId: created.data.planId, revision: 1, replayed: true });
     const readPath = `/api/my-roadmaps/${created.data.planId}`;
     const owned = await request(readPath);
@@ -83,6 +92,34 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
     expect(replay).toMatchObject({ status: 200, data: { planId: created.data.planId, revision: 1, replayed: true } });
     expect((await request(readPath)).data.document).toEqual(owned.data.document);
   }, 90_000);
+
+  it.each([{ kinds: ['CV'] }, { kinds: ['JD'] }, { kinds: ['CV', 'JD'] }])('standard V2 saves and reopens source kinds $kinds', async ({ kinds }) => {
+    const sources = kinds.map(kind => ({ kind, text: kind === 'CV'
+      ? 'Frontend Developer. Skills: React, Next.js, TypeScript, Node.js, Docker, CI/CD.'
+      : 'Role: Full Stack Developer. Required React, Next.js, TypeScript, SQL. Docker preferred.' }));
+    const analysis = await call('/api/roadmap-intelligence/analyze', 'POST', { version: 2, sourceRevision: 0, useAi: false, sources });
+    expect(analysis.status).toBe(200);
+    expect(analysis.data.provider.used).toBe(false);
+    const skills = analysis.data.skills.filter((skill: any) => skill.evidence.some((evidence: any) => !evidence.negated)).map((skill: any, index: number) => ({ id: 'skill.' + index, label: skill.label, priority: skill.evidence.find((evidence: any) => !evidence.negated).priority }));
+    expect(skills.length).toBeGreaterThan(0);
+    const recipe = { mode: 'SKILLS', title: `Standard ${kinds.join('+')} ${randomUUID()}`, skills,
+      careerDraft: { version: 2, sourceKinds: kinds } };
+    const preview = await call('/api/my-roadmaps/preview', 'POST', recipe);
+    expect(preview.status).toBe(200);
+    const created = await call('/api/my-roadmaps', 'POST', { ...recipe, commandId: randomUUID(),
+      sourceFingerprint: preview.data.sourceFingerprint, draftFingerprint: preview.data.draftFingerprint });
+    expect(created.status).toBe(201);
+    plans.add(created.data.planId);
+    const reopened = await call(`/api/my-roadmaps/${created.data.planId}`);
+    expect(reopened.status).toBe(200);
+    expect(reopened.data.document).toEqual(preview.data.document);
+    expect(reopened.data.document.careerSource.sourceKinds).toEqual(kinds);
+    const recent = await call('/api/my-roadmaps?status=ACTIVE&origin=CV_JD&page=1&pageSize=5');
+    expect(recent.status).toBe(200);
+    expect(recent.data.entries.map((entry: any) => entry.id)).toContain(created.data.planId);
+    expect(recent.data.entries.every((entry: any, index: number, entries: any[]) => index === 0
+      || Date.parse(entries[index - 1].createdAt) >= Date.parse(entry.createdAt))).toBe(true);
+  }, 60_000);
 
   it('requires authentication and validates public URL/body boundaries', async () => {
     expect((await call('/api/roadmap-intelligence/analyze', 'POST', { sources: [{ kind: 'GOAL', text: 'Learn Java and SQL' }] }, 'guest')).status).toBe(401);
@@ -130,7 +167,7 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
   }, 90_000);
 
   it('keeps unsupported nodes information-only and persists idempotent owner-isolated support requests', async () => {
-    const created = await call('/api/my-roadmaps', 'POST', { commandId: randomUUID(), mode: 'BLANK', title: 'Unsupported information development fixture' });
+    const created = await call('/api/my-roadmaps', 'POST', { commandId: randomUUID(), mode: 'BLANK', title: 'Unsupported information development fixture ' + randomUUID() });
     expect(created.status).toBe(201);
     plans.add(created.data.planId);
     const view = await call(`/api/my-roadmaps/${created.data.planId}`);
@@ -209,7 +246,7 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
     const catalog = (await (await fetch('http://localhost:8000/course/api/public/roadmaps')).json()).data.dataset;
     const source = catalog.roadmaps.find((roadmap: any) => roadmap.placements.some((placement: any) => placement.itemId === 'docker'));
     const sourcePlacement = source.placements.find((placement: any) => placement.itemId === 'docker');
-    const created = await call('/api/my-roadmaps', 'POST', { commandId: randomUUID(), mode: 'BLANK', title: 'Development relink context' });
+    const created = await call('/api/my-roadmaps', 'POST', { commandId: randomUUID(), mode: 'BLANK', title: 'Development relink context ' + randomUUID() });
     expect(created.status).toBe(201);
     const id = created.data.planId;
     plans.add(id);
@@ -230,7 +267,7 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
     const replay = await call(`/api/my-roadmaps/${id}`, 'PUT', input);
     expect(replay.data).toMatchObject({ replayed: true, revision: saved.data.revision });
     const after = (await call(`/api/my-roadmaps/${id}`)).data;
-    expect(after.progress.notes[toPlacementId]).toBe('Preserved development note');
+    expect(after.progress.notes[toPlacementId]).toBe('Preserved development note\n\n[Ghi chú bối cảnh]: Ôn tập: Docker');
     expect(after.progress.skippedPlacementIds).toContain(toPlacementId);
     expect(after.progress.cursorPlacementId).toBe(toPlacementId);
     expect(after.document.placements[0]).toMatchObject({ importance: 'OPTIONAL', context: 'Ôn tập: Docker', origin: { roadmapId: source.id, placementId: sourcePlacement.id } });

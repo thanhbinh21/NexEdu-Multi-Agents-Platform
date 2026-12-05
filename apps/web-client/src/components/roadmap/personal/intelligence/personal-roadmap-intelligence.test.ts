@@ -1,23 +1,77 @@
 import { describe, expect, it } from 'vitest';
-import type { CareerRequirement } from '@lms/types';
+import type { CareerRequirement, CareerRoleHint, CareerSkillSelection, CareerSourceText } from '@lms/types';
 import { setCareerRequirementsIncluded } from '@lms/types';
+import { careerRoadmapDefaultTitle } from '../personal-roadmap-title';
 import {
-  careerRoadmapDefaultTitle,
   installCareerSourceBeforeUnloadWarning,
   redactCareerText,
   validateCareerSources,
 } from './personal-roadmap-intelligence';
 
-describe('career input safety and review', () => {
-  it('incorporates an explicitly accepted role and company into the title', () => {
-    const now = new Date();
-    const today = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
-    const sources = [{ kind: 'CV', text: 'SQL projects' }, { kind: 'JD', text: 'Role: Backend Developer at FPT' }] as const;
-    expect(careerRoadmapDefaultTitle([...sources])).toBe(`Roadmap — CV + JD — ${today}`);
-    expect(careerRoadmapDefaultTitle([...sources], { kind: 'JD', title: 'Backend Developer', company: 'FPT' }))
-      .toBe(`Roadmap — CV + JD — Backend Developer tại FPT — ${today}`);
-    expect(careerRoadmapDefaultTitle([sources[0]], { kind: 'JD', title: 'Backend Developer' })).toBe(`Roadmap — CV — ${today}`);
+function todayLabel() {
+  const now = new Date();
+  return `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+}
+
+describe('careerRoadmapDefaultTitle', () => {
+  const sources = [{ kind: 'JD', text: 'Role: Backend Developer' }, { kind: 'CV', text: 'Frontend Developer' }] satisfies CareerSourceText[];
+
+  it('uses the learner-confirmed role, source suffix, and date without the company', () => {
+    expect(careerRoadmapDefaultTitle(sources, {
+      confirmedHint: { kind: 'CV', title: 'Frontend Developer', company: 'Private Company' },
+      roleHints: [{ kind: 'JD', title: 'Backend Developer' }],
+    })).toBe(`Roadmap — Frontend Developer — CV/JD — ${todayLabel()}`);
   });
+
+  it('prefers a JD hint to a CV hint regardless of source order', () => {
+    expect(careerRoadmapDefaultTitle([...sources].reverse(), {
+      roleHints: [{ kind: 'CV', title: 'Frontend Developer' }, { kind: 'JD', title: 'Backend Developer' }],
+    })).toBe(`Roadmap — Backend Developer — CV/JD — ${todayLabel()}`);
+  });
+
+  it('uses a valid inferred role after hints and ignores an inferred role with no matching source', () => {
+    expect(careerRoadmapDefaultTitle(sources, {
+      roleHints: [{ kind: 'JD', title: '🤷' }], inferredRole: { kind: 'CV', title: 'Data Engineer' },
+    })).toBe(`Roadmap — Data Engineer — CV/JD — ${todayLabel()}`);
+    expect(careerRoadmapDefaultTitle([{ kind: 'CV', text: 'experience' }], {
+      inferredRole: { kind: 'JD', title: 'Backend Developer' },
+    })).toBe(`Roadmap — CV — ${todayLabel()}`);
+  });
+
+  it('uses up to two distinct reviewed skill labels when no role is available', () => {
+    expect(careerRoadmapDefaultTitle([{ kind: 'JD', text: 'needs SQL' }], {
+      selectedSkills: [
+        { id: 'react', label: 'React', priority: 'UNSPECIFIED' },
+        { id: 'sql', label: 'SQL', priority: 'UNSPECIFIED' },
+        { id: 'docker', label: 'Docker', priority: 'UNSPECIFIED' },
+      ],
+    })).toBe(`Roadmap — React, SQL — JD — ${todayLabel()}`);
+  });
+
+  it('keeps a source/date fallback when role and selected-skill context is invalid', () => {
+    expect(careerRoadmapDefaultTitle(sources, {
+      confirmedHint: { kind: 'GOAL', title: 'Backend Developer' } as unknown as CareerRoleHint,
+      inferredRole: { kind: 'JD', title: '🙂' },
+      selectedSkills: [{ id: 'bad', label: '🙂', priority: 'UNSPECIFIED' }],
+    })).toBe(`Roadmap — CV/JD — ${todayLabel()}`);
+    expect(careerRoadmapDefaultTitle([{ kind: 'GOAL', text: 'learn SQL' }])).toBe(`My Roadmap cá nhân — ${todayLabel()}`);
+  });
+
+  it('keeps the date and source suffix within the 200-character title limit without splitting Unicode', () => {
+    const title = careerRoadmapDefaultTitle([{ kind: 'CV', text: 'experience' }, { kind: 'JD', text: 'Backend role' }], {
+      selectedSkills: [
+        { id: 'a', label: '𐐀'.repeat(50), priority: 'UNSPECIFIED' },
+        { id: 'b', label: '𐐁'.repeat(50), priority: 'UNSPECIFIED' },
+      ],
+    });
+
+    expect(title).toHaveLength(199);
+    expect(title).toMatch(new RegExp(` — CV/JD — ${todayLabel()}$`));
+    expect(title).not.toMatch(/\uD800(?= — CV\/JD — )/u);
+  });
+});
+
+describe('career input safety and review', () => {
 
   it('warns before leaving with source text or a manually selected skill in memory', () => {
     const withSource = new EventTarget();

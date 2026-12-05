@@ -76,6 +76,100 @@ describe('prepareSkillsCreate', () => {
   });
 });
 
+describe('prepareCareerDraft default group order', () => {
+  const react = { ...item, id: 'item.react', title: 'React' };
+  const typescript = { ...item, id: 'item.typescript', title: 'TypeScript' };
+  const javascript = { ...item, id: 'item.javascript', title: 'JavaScript' };
+  const entries = [react, typescript, javascript];
+  const source = { dataset: {
+    ...dataset,
+    items: entries,
+    roadmaps: entries.map(({ id, title }) => ({
+      ...dataset.roadmaps[0], id: `roadmap.${id}`, slug: id, title,
+      placements: [{ ...dataset.roadmaps[0].placements[0], id: `placement.${id}`, itemId: id }],
+    })),
+  } };
+  const draft = { version: 2 as const, sourceKinds: ['JD' as const] };
+  const selected = (label: string, priority: 'MUST' | 'NICE' | 'UNSPECIFIED'): CareerSkillSelection => ({
+    id: label.toLowerCase(), label, priority,
+  });
+  const groupTitles = (result: Awaited<ReturnType<typeof prepareCareerDraft>>) => result.document.groups.map(({ title }) => title);
+
+  it('uses category as a stable tie-break for equal-priority default groups', async () => {
+    const equalPriority = await prepareCareerDraft(source, 'actor', 'Career', [selected('React', 'MUST'), selected('TypeScript', 'MUST')], draft);
+    expect(groupTitles(equalPriority)).toEqual(['Nền tảng & Ngôn ngữ cốt lõi', 'Framework & Phát triển ứng dụng']);
+    expect(equalPriority.document.placements.map(({ ref }) => ref.kind === 'CANONICAL' ? ref.itemId : ref.privateItemId))
+      .toEqual(['item.react', 'item.typescript']);
+  });
+
+  it('puts a MUST framework group before a NICE foundation group', async () => {
+    const priorityWinsCategory = await prepareCareerDraft(source, 'actor', 'Career', [selected('TypeScript', 'NICE'), selected('React', 'MUST')], draft);
+    expect(groupTitles(priorityWinsCategory)).toEqual(['Framework & Phát triển ứng dụng', 'Nền tảng & Ngôn ngữ cốt lõi']);
+  });
+
+  it('orders a group by its highest-priority skill', async () => {
+    const mixedPriorityGroup = await prepareCareerDraft(source, 'actor', 'Career', [
+      selected('React', 'UNSPECIFIED'), selected('TypeScript', 'NICE'), selected('JavaScript', 'MUST'),
+    ], draft);
+    expect(groupTitles(mixedPriorityGroup)).toEqual(['Nền tảng & Ngôn ngữ cốt lõi', 'Framework & Phát triển ứng dụng']);
+  });
+
+  it('uses AI stage suggestion order when it differs from skill selection order', async () => {
+    const aiOrder = await prepareCareerDraft(source, 'actor', 'Career', [selected('React', 'MUST'), selected('TypeScript', 'MUST')], {
+      ...draft, stageSuggestions: [
+        { title: 'Foundation first', skillLabels: ['TypeScript'] }, { title: 'Framework second', skillLabels: ['React'] },
+      ],
+    });
+    expect(groupTitles(aiOrder)).toEqual(['Foundation first', 'Framework second']);
+  });
+
+  it('preserves an explicit section order', async () => {
+    const manuallySelected = [selected('TypeScript', 'MUST'), selected('React', 'MUST')];
+    const manualBase = await prepareCareerDraft(source, 'actor', 'Career', manuallySelected, draft);
+    const manualOrder = await prepareCareerDraft(source, 'actor', 'Career', manuallySelected, {
+      ...draft, sectionOrder: [...manualBase.document.groups].reverse().map(({ id }) => id),
+    });
+    expect(groupTitles(manualOrder)).toEqual(['Framework & Phát triển ứng dụng', 'Nền tảng & Ngôn ngữ cốt lõi']);
+  });
+});
+
+describe('prepareCareerDraft merged canonical placement importance', () => {
+  it('keeps the strongest selected priority when two skills map to one Item in either order', async () => {
+    const sharedItem = { ...item, id: 'item.shared', title: 'Shared web technology', aliases: ['React', 'TypeScript'] };
+    const routes = [
+      ['react', 'React'], ['typescript', 'TypeScript'],
+    ].map(([slug, title]) => ({
+      ...dataset.roadmaps[0], id: `roadmap.${slug}`, slug, title,
+      placements: [{ ...dataset.roadmaps[0].placements[0], id: `placement.${slug}`, itemId: sharedItem.id }],
+    }));
+    const source = { dataset: { ...dataset, items: [sharedItem], roadmaps: routes } };
+    const draft = { version: 2 as const, sourceKinds: ['JD' as const] };
+    const niceThenMust = await prepareCareerDraft(source, 'actor', 'Career', [
+      { id: 'react', label: 'React', priority: 'NICE' }, { id: 'typescript', label: 'TypeScript', priority: 'MUST' },
+    ], draft);
+    const mustThenNice = await prepareCareerDraft(source, 'actor', 'Career', [
+      { id: 'typescript', label: 'TypeScript', priority: 'MUST' }, { id: 'react', label: 'React', priority: 'NICE' },
+    ], draft);
+
+    for (const result of [niceThenMust, mustThenNice]) {
+      expect(result.document.placements).toHaveLength(1);
+      expect(result.document.placements[0]).toMatchObject({ importance: 'REQUIRED', ref: { kind: 'CANONICAL', itemId: sharedItem.id } });
+      expect(result.skillComposition.canonicalItems[0]).toMatchObject({ importance: 'REQUIRED', sourceSkillIds: expect.arrayContaining(['react', 'typescript']) });
+      expect(result.skillComposition.canonicalItems[0]?.sourceSkillIds).toHaveLength(2);
+    }
+  });
+});
+
+describe('prepareCareerDraft explicit cross-stack selections', () => {
+  it('retains explicitly selected technologies without adding unselected adjacent-stack skills', async () => {
+    const labels = ['React', 'Next.js', 'Vue', 'Pinia', 'Node.js', 'FastAPI', 'Angular', 'Docker', 'Ansible', 'Kubernetes'];
+    const skills = labels.map((label, index) => ({ id: `skill-${index}`, label, priority: 'MUST' as const }));
+    const result = await prepareCareerDraft(catalog(), 'actor', 'Technology selection', skills, { version: 2, sourceKinds: ['JD'] });
+
+    expect(result.document.skillSources!.map(({ label }) => label)).toEqual(labels);
+  });
+});
+
 describe('appendSkillRoadmapDocument', () => {
   it('appends only missing public placements to a deterministic new group and preserves private roadmap data', async () => {
     const dockerItem = { ...item, id: 'item.docker', title: 'Docker' };

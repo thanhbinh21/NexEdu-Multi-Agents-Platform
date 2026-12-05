@@ -750,18 +750,31 @@ export class PersonalRoadmapService {
   async list(actor: string, query: PersonalRoadmapListQuery = {}): Promise<PersonalRoadmapListResult> {
     this.requireActor(actor);
     const status = query.status ?? 'ACTIVE'; const page = query.page ?? 1; const pageSize = query.pageSize ?? 20;
-    if (!['ACTIVE', 'ARCHIVED'].includes(status) || query.search !== undefined && (typeof query.search !== 'string' || query.search.length > 100 || /[\u0000-\u001f\u007f]/.test(query.search)) || !Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 50) throw err('INVALID_INPUT', 400, 'The request could not be completed');
-    const where = { ownerId: actor, status };
+    if (!['ACTIVE', 'ARCHIVED'].includes(status) || query.origin !== undefined && query.origin !== 'CV_JD'
+      || query.search !== undefined && (typeof query.search !== 'string' || query.search.length > 100 || /[\u0000-\u001f\u007f]/.test(query.search))
+      || !Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 50) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+    const where: PrismaTypes.PersonalRoadmapWhereInput = {
+      ownerId: actor, status,
+      ...(query.origin === 'CV_JD' ? { AND: [
+        { document: { path: ['careerSource', 'version'], equals: 2 } },
+        { OR: [
+          { document: { path: ['careerSource', 'sourceKinds'], array_contains: ['CV'] } },
+          { document: { path: ['careerSource', 'sourceKinds'], array_contains: ['JD'] } },
+        ] },
+      ] } : {}),
+    };
+    const orderBy = query.origin === 'CV_JD' ? [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
+      : [{ updatedAt: 'desc' as const }, { id: 'desc' as const }];
     const search = query.search === undefined ? '' : normalizePersonalRoadmapTitle(query.search);
     const selectFields = { id: true, title: true, status: true, sourceRoadmapId: true, revision: true, createdAt: true, updatedAt: true, archivedAt: true };
     if (search) {
-      const rows = await this.prisma.personalRoadmap.findMany({ where, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], select: selectFields });
+      const rows = await this.prisma.personalRoadmap.findMany({ where, orderBy, select: selectFields });
       const pagedRows = rows.filter((row: Row) => normalizePersonalRoadmapTitle(row.title).includes(search));
       const slice = pagedRows.slice((page - 1) * pageSize, page * pageSize);
       const { aiPlanIds, cvJdPlanIds } = await this.findOriginPlanIds(actor, slice.map((row: Row) => row.id));
       return { entries: slice.map((row: Row) => this.listEntry(row, this.deriveOrigin(row, aiPlanIds, cvJdPlanIds))), total: pagedRows.length, page, pageSize };
     }
-    const [rows, total] = await Promise.all([this.prisma.personalRoadmap.findMany({ where, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize,
+    const [rows, total] = await Promise.all([this.prisma.personalRoadmap.findMany({ where, orderBy, skip: (page - 1) * pageSize, take: pageSize,
       select: selectFields }), this.prisma.personalRoadmap.count({ where })]);
     const { aiPlanIds, cvJdPlanIds } = await this.findOriginPlanIds(actor, rows.map((row: Row) => row.id));
     return { entries: rows.map(row => this.listEntry(row, this.deriveOrigin(row, aiPlanIds, cvJdPlanIds))), total, page, pageSize };
