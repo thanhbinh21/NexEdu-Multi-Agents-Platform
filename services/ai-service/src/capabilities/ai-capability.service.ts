@@ -107,11 +107,22 @@ export type ResearchDispatchFence = {
   permitValidUntil?: number;
 };
 
+export type UnifiedConsentDisclosureSection = {
+  slot: string;
+  providerId: string;
+  modelId: string;
+  disclosure: string;
+  region: string;
+  retention: string;
+};
 type UnifiedDisclosure = Pick<ProviderProfile,'profileVersion'|'termsVersion'|'disclosure'>;
 export type UnifiedConsentProfile = UnifiedDisclosure & {
+  consentSummary: string;
+  disclosureSections: UnifiedConsentDisclosureSection[];
   routeSet:AiProviderRouteSetConsentV1;
   routeDisclosures:Array<AiProviderRouteSetConsentV1['approvedRoutes'][number]&{disclosure:string;region:string;retention:string}>;
 };
+const UNIFIED_CONSENT_SUMMARY = 'NexEdu AI sử dụng câu hỏi và thông tin học tập bạn cho phép chia sẻ để hỗ trợ học tập. AI có thể mắc lỗi. Bạn có thể xem và quản lý dữ liệu đã lưu.';
 function unifiedDisclosure({profileVersion,termsVersion,disclosure}: ProviderProfile): UnifiedDisclosure {
   return {profileVersion,termsVersion,disclosure};
 }
@@ -130,10 +141,26 @@ function unifiedRouteSetDisclosure(profiles:ProviderProfile[]):UnifiedConsentPro
     const profile=routes.find(candidate=>candidate.canonicalRoute?.slot===binding.slot&&candidate.profileVersion===binding.profileVersion);
     return profile?[{...binding,disclosure:profile.disclosure,region:profile.canonicalRoute!.region,retention:profile.canonicalRoute!.retention}]:[];
   });
+  const disclosureSections: UnifiedConsentDisclosureSection[] = routeDisclosures.map(route => ({
+    slot: route.slot,
+    providerId: route.providerId,
+    modelId: route.modelId,
+    disclosure: route.disclosure,
+    region: route.region,
+    retention: route.retention,
+  }));
   const disclosure=routeDisclosures.map(route=>`${route.slot} ${route.providerId} (${route.modelId}): ${route.disclosure} Region: ${route.region}. Retention: ${route.retention}.`).join('\n');
   const termsMaterial=routeDisclosures.map(({bindingId,disclosure:routeDisclosure,region,retention})=>({bindingId,disclosure:routeDisclosure,region,retention}));
   const termsVersion='unified-terms-v1.'+createHash('sha256').update(JSON.stringify(termsMaterial)).digest('hex').slice(0,32);
-  return {profileVersion:unifiedRouteSetProfileVersion(routeSet),termsVersion,disclosure,routeSet,routeDisclosures};
+  return {
+    profileVersion:unifiedRouteSetProfileVersion(routeSet),
+    termsVersion,
+    disclosure,
+    consentSummary: UNIFIED_CONSENT_SUMMARY,
+    disclosureSections,
+    routeSet,
+    routeDisclosures,
+  };
 }
 type UnifiedSourceRevalidation = (packet: AiContextPacketV1, signal: AbortSignal) => Promise<AiContextPacketV1>;
 
@@ -148,8 +175,10 @@ export class AiCapabilityError extends Error {
   }
 }
 
+export type AiProviderFailureDiagnosticCode = 'FINISH_LENGTH' | 'INVALID_UNIFIED_RESULT';
 export type AiProviderFailureDiagnostic = { provider: 'gemini' | 'openrouter' | 'groq' | 'deepseek' | 'vibi' | 'openai-compatible'; phase: 'COUNT_TOKENS' | 'GENERATE'; category: string;
-  errorOrigin: 'PROVIDER' | 'LOCAL_RUNTIME' | 'NETWORK' | 'ACCOUNTING' | 'AUTHORIZATION' | 'VALIDATION' | 'UNKNOWN'; providerStatus?: number };
+  errorOrigin: 'PROVIDER' | 'LOCAL_RUNTIME' | 'NETWORK' | 'ACCOUNTING' | 'AUTHORIZATION' | 'VALIDATION' | 'UNKNOWN'; providerStatus?: number;
+  diagnostic?: AiProviderFailureDiagnosticCode };
 export type AiAccountingCertainty =
   | 'ZERO_NOT_DISPATCHED'
   | 'REPORTED'
@@ -240,6 +269,13 @@ function providerFailureDiagnostic(phase: unknown, outcome: unknown, provider: u
   }
   if (provider === 'openrouter' || provider === 'groq' || provider === 'deepseek' || provider === 'vibi' || provider === 'openai-compatible') {
     if (phase !== 'GENERATE') return undefined;
+    const settledDiagnostic = outcome.startsWith('SETTLED|') && outcome.includes('|PROVIDER_FAILURE=MALFORMED_RESPONSE|')
+      ? /(?:^|\|)DIAG=(FINISH_LENGTH|INVALID_UNIFIED_RESULT)(?:\||$)/u.exec(outcome)?.[1]
+      : undefined;
+    if (settledDiagnostic) {
+      return { provider, phase, category: 'MALFORMED_RESPONSE', errorOrigin: 'VALIDATION',
+        diagnostic: settledDiagnostic as AiProviderFailureDiagnosticCode };
+    }
     const match = /^GENERATE_(OPENROUTER|GROQ|DEEPSEEK|VIBI|OPENAI_COMPATIBLE)_([A-Z_]+)_HTTP_(NONE|\d{3})/u.exec(outcome);
     const originValue = /(?:^|\|)ORIGIN=(PROVIDER|LOCAL_RUNTIME|NETWORK|ACCOUNTING|AUTHORIZATION|VALIDATION|UNKNOWN)(?:\||$)/u.exec(outcome)?.[1];
     const errorOrigin: AiProviderFailureDiagnostic['errorOrigin'] | undefined = originValue &&
@@ -1960,7 +1996,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const providerFailure = perRequest.at(-1)!.filter((attempt) =>
       attempt.dispatchState === 'UNKNOWN'
       || attempt.dispatchState === 'NOT_SENT' && typeof attempt.outcome === 'string' && attempt.outcome.startsWith('GEMINI_PRE_DISPATCH_')
-      || (attempt.dispatchState === 'SETTLED' && typeof attempt.outcome === 'string' && attempt.outcome.startsWith('GENERATE_')))
+      || (attempt.dispatchState === 'SETTLED' && typeof attempt.outcome === 'string'
+        && (attempt.outcome.startsWith('GENERATE_') || attempt.outcome.startsWith('SETTLED|')
+          && attempt.outcome.includes('|PROVIDER_FAILURE=MALFORMED_RESPONSE|'))))
       .map((attempt) => providerFailureDiagnostic(attempt.phase, attempt.outcome, terminal.provider)).filter((failure) => failure !== undefined).at(-1);
     for (const attempt of attempts) {
       if (attempt.phase === 'GENERATE' && ['RESERVED', 'DISPATCHING', 'UNKNOWN', 'SETTLED'].includes(attempt.dispatchState)) {
@@ -2397,9 +2435,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         }
         const extracted = { result: {}, usage: knownUsage, responseHash: generated.responseHash,
           actualUsdMicros: actual, reportedCostStatus: costStatus, tokenDetails, providerRequestId: providerError.providerRequestId };
+        const failureDiagnostic = providerError.category === 'MALFORMED_RESPONSE'
+          && (providerError.malformedDetail === 'FINISH_LENGTH' || providerError.malformedDetail === 'INVALID_UNIFIED_RESULT')
+          ? providerError.malformedDetail : undefined;
         await this.settleBudget(row, attempt, authority.generation, budget, actual, extracted, generated.responseHash, generated.rateLimit,
           (qualifyingDeepSeek || vibi && !vibiServing) && cost.overrun || (vibi || qualifyingDeepSeek) && overEstimate,
-          true, undefined, costAnomaly);
+          true, undefined, costAnomaly, failureDiagnostic);
         qualificationBudget?.settle(request, 'GENERATE', { ...knownUsage, usdMicros: Number(actual) }, meteredProvider);
         return this.finishWithoutDispatch(row, 'FAILED', costAnomaly ? 'POLICY_DENIED' : errorReason(error), knownUsage);
       }
@@ -4599,7 +4640,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 
   private async settleBudget(row: any, attempt: any, generation: number, budget: BudgetReservation, actual: bigint,
     extracted: ExtractedProviderResult, responseHash: string, rateLimit?: string, accountingLimitExceeded = false,
-    usageObserved = true, outcomeOverride?: string, costAnomaly = false): Promise<void> {
+    usageObserved = true, outcomeOverride?: string, costAnomaly = false,
+    failureDiagnostic?: AiProviderFailureDiagnosticCode): Promise<void> {
     if (extracted.reportedCostStatus === 'MALFORMED') {
       await this.holdProviderUsageUnknown(row, attempt, generation, budget,
         new OpenAiCompatibleProviderError('GENERATE', 'MALFORMED_RESPONSE', 200, 'SENT', extracted.usage,
@@ -4640,7 +4682,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         observedOutputTokens: usageObserved ? extracted.usage.outputTokens : null,
         observedUsdMicros: deepseekCost === 'MISSING' || deepseekCost === 'MALFORMED' ? null : actual,
         responseHash, providerRequestId: extracted.providerRequestId ?? null,
-        outcome: `${outcome}${costAnomaly && !outcome.includes('|COST_ANOMALY=UNRECONCILED')
+        outcome: `${outcome}${failureDiagnostic ? `|PROVIDER_FAILURE=MALFORMED_RESPONSE|DIAG=${failureDiagnostic}` : ''}${costAnomaly && !outcome.includes('|COST_ANOMALY=UNRECONCILED')
           ? '|COST_ANOMALY=UNRECONCILED' : ''}`,
         settledAt: new Date(this.now()),
       } });

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import {
-  AI_REQUEST_MAX_BYTES, COMPANION_BOUNDS, RESEARCH_BOUNDS, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, aiCapabilitySchema, aiRunDecisionV1Schema, companionGenerationInputSchema,
+  AI_REQUEST_MAX_BYTES, COMPANION_BOUNDS, RESEARCH_BOUNDS, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, aiCapabilitySchema, aiRunDecisionV1Schema, aiRunDecisionV2Schema, companionGenerationInputSchema,
   companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, projectConstraintsV1Schema,
   researchEvidenceV1Schema, researchModeSchema, researchObservationV1Schema, researchOutputProfileSchema,
   researchDecisionV1Schema, researchLegacyPlanV2Schema, researchPlanV1Schema, researchPlanV2QualityWriterSchema, researchPlanV2BriefWriterSchema,
@@ -111,7 +111,13 @@ export function normalizeNullishStudyCoachFields(raw: unknown): unknown {
 
 export const unifiedModelOutputs = new Map<string,z.ZodType<Record<string,unknown>>>([
   ['ai.main.decision.v1', aiRunDecisionV1Schema],
+  ['ai.main.decision.v2', aiRunDecisionV2Schema],
   ['ai.study.turn.v1', z.preprocess(normalizeNullishStudyCoachFields, z.object({schemaVersion:z.literal(1),stage:z.enum(['QUESTION','FEEDBACK','REVEALED','SUMMARY']),
+    question:z.object({prompt:modelText(2000),choices:z.array(modelText(500)).min(2).max(8).optional()}).strict().optional(),
+    feedback:modelText(3000).optional(),hint:modelText(2000).optional(),explanation:modelText(4000).optional(),summary:modelText(4000).optional(),
+    sourceRefIds,limitations}).strict().refine(v => (v.stage === 'REVEALED' || v.explanation === undefined)
+      && ({QUESTION:v.question,FEEDBACK:v.feedback,REVEALED:v.explanation,SUMMARY:v.summary})[v.stage] !== undefined))],
+  ['ai.study.turn.v2', z.preprocess(normalizeNullishStudyCoachFields, z.object({schemaVersion:z.literal(2),stage:z.enum(['QUESTION','FEEDBACK','REVEALED','SUMMARY']),
     question:z.object({prompt:modelText(2000),choices:z.array(modelText(500)).min(2).max(8).optional()}).strict().optional(),
     feedback:modelText(3000).optional(),hint:modelText(2000).optional(),explanation:modelText(4000).optional(),summary:modelText(4000).optional(),
     sourceRefIds,limitations}).strict().refine(v => (v.stage === 'REVEALED' || v.explanation === undefined)

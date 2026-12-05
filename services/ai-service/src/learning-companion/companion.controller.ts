@@ -27,11 +27,15 @@ import type { InternalScope } from '@lms/nestjs-common';
 import {
   aiLearnerPreferenceConfirmV1Schema,
   aiLearnerPreferenceForgetV1Schema,
+  aiPreferencesQuerySchema,
+  aiProfileBatchSaveV2Schema,
   aiStudySessionCancelV1Schema,
+  aiStudySessionFinishV2Schema,
   aiStudySessionHintV1Schema,
+  aiStudySessionNextV2Schema,
   aiStudySessionResponseV1Schema,
   aiStudySessionRevealV1Schema,
-  aiStudySessionStartV1Schema,
+  aiStudySessionStartRequestSchema,
   aiUnifiedCancelV1Schema,
   aiUnifiedDeleteV1Schema,
   aiUnifiedListQueryV1Schema,
@@ -593,7 +597,7 @@ export class CompanionController {
   ) {
     const actor = actorFrom(req);
     try {
-      const data = await this.requireStudy().start(actor, uuidSchema.parse(conversationId), aiStudySessionStartV1Schema.parse(body));
+      const data = await this.requireStudy().start(actor, uuidSchema.parse(conversationId), aiStudySessionStartRequestSchema.parse(body));
       this.companion.notifyJobEnqueued?.();
       return { success: true, code: HttpStatus.ACCEPTED, message: 'Study session started', data, trace_id: actor.traceId };
     } catch (error) {
@@ -677,6 +681,48 @@ export class CompanionController {
       const data = await this.requireStudy().reveal(actor, uuidSchema.parse(conversationId), uuidSchema.parse(sessionId), aiStudySessionRevealV1Schema.parse(body));
       this.companion.notifyJobEnqueued?.();
       return { success: true, code: HttpStatus.ACCEPTED, message: 'Study reveal accepted', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/next')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async nextStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireStudy().next(actor, uuidSchema.parse(conversationId), uuidSchema.parse(sessionId), aiStudySessionNextV2Schema.parse(body));
+      this.companion.notifyJobEnqueued?.();
+      return { success: true, code: HttpStatus.ACCEPTED, message: 'Study next accepted', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/finish')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async finishStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireStudy().finish(actor, uuidSchema.parse(conversationId), uuidSchema.parse(sessionId), aiStudySessionFinishV2Schema.parse(body));
+      this.companion.notifyJobEnqueued?.();
+      return { success: true, code: HttpStatus.ACCEPTED, message: 'Study finish accepted', data, trace_id: actor.traceId };
     } catch (error) {
       return mapError(error, actor.traceId);
     }
@@ -781,10 +827,11 @@ export class CompanionController {
   @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('ai:companion:use' as InternalScope)
   @ServicePurpose('ai:companion:use')
-  async getPreferences(@Req() req: CompanionRequest) {
+  async getPreferences(@Req() req: CompanionRequest, @Query('schemaVersion') schemaVersionRaw?: string) {
     const actor = actorFrom(req);
     try {
-      const data = await this.requireWorkspace().preferences(actor);
+      const query = aiPreferencesQuerySchema.parse({ ...(schemaVersionRaw !== undefined ? { schemaVersion: schemaVersionRaw } : {}) });
+      const data = await this.requireWorkspace().preferences(actor, query.schemaVersion === '2' ? 2 : 1);
       return { success: true, code: HttpStatus.OK, message: 'Learner preferences loaded', data, trace_id: actor.traceId };
     } catch (error) {
       return mapError(error, actor.traceId);
@@ -799,7 +846,10 @@ export class CompanionController {
   async confirmPreference(@Req() req: CompanionRequest, @Body() body: unknown) {
     const actor = actorFrom(req);
     try {
-      const data = await this.requireWorkspace().confirmPreference(actor, aiLearnerPreferenceConfirmV1Schema.parse(body));
+      const parsedBody = body && typeof body === 'object' && (body as { schemaVersion?: unknown }).schemaVersion === 2
+        ? aiProfileBatchSaveV2Schema.parse(body)
+        : aiLearnerPreferenceConfirmV1Schema.parse(body);
+      const data = await this.requireWorkspace().confirmPreference(actor, parsedBody);
       return { success: true, code: HttpStatus.OK, message: 'Learner preference saved', data, trace_id: actor.traceId };
     } catch (error) {
       return mapError(error, actor.traceId);

@@ -400,7 +400,7 @@ export function AiGovernancePanel() {
             <p className="text-xs text-muted-foreground">
               Kết quả suy luận từ nhà cung cấp là số request lineage; physical GENERATE UNKNOWN được đếm riêng. Thống kê dùng múi giờ ICT và mã người dùng ẩn danh.
             </p>
-            <p className="text-xs text-muted-foreground">Physical GENERATE attempts đang UNKNOWN: <strong>{formatAiUsageMetric(usage?.physicalUnknownAttempts)}</strong></p>
+            <p className="text-xs text-muted-foreground">Physical GENERATE attempts đang UNKNOWN (theo bộ lọc ngày/năng lực): <strong>{formatAiUsageMetric(usage?.physicalUnknownAttempts)}</strong></p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {[

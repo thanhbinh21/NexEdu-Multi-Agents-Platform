@@ -33,6 +33,7 @@ function projectStatuses(rows: StatusCountRow[] | null) {
 export function projectUnifiedRuntimeWorkload(input: {
   runRows: UnifiedRunCountRow[] | null;
   studyRows: StatusCountRow[] | null;
+  studyChildRows?: StatusCountRow[] | null;
   analysisRows: StatusCountRow[] | null;
   conversationCount: number | null;
   from: string;
@@ -48,10 +49,15 @@ export function projectUnifiedRuntimeWorkload(input: {
     conversationCount: input.conversationCount,
     roles: {
       MAIN: { runs: runStatuses('MAIN'), work: null },
-      STUDY: { runs: runStatuses('STUDY'), work: projectStatuses(input.studyRows) },
+      STUDY: {
+        runs: runStatuses('STUDY'),
+        work: projectStatuses(input.studyRows),
+        ...(input.studyChildRows !== undefined ? { childTasks: projectStatuses(input.studyChildRows) } : {}),
+      },
       ANALYSIS: { runs: runStatuses('ANALYSIS'), work: projectStatuses(input.analysisRows) },
     },
-    partial: input.runRows === null || input.studyRows === null || input.analysisRows === null || input.conversationCount === null,
+    partial: input.runRows === null || input.studyRows === null || input.analysisRows === null || input.conversationCount === null
+      || input.studyChildRows === null,
   };
 }
 
@@ -167,7 +173,7 @@ export class AdminAiController {
   private async readUnifiedRuntimeProjection() {
     const asOf = new Date();
     const from = new Date(asOf.getTime() - 7 * 86_400_000);
-    const [runs, study, analysis, conversations] = await Promise.allSettled([
+    const [runs, study, studyChildren, analysis, conversations] = await Promise.allSettled([
       Promise.resolve().then(() => this.prisma.aiUnifiedRun.groupBy({
         by: ['purpose', 'status'], where: { createdAt: { gte: from, lt: asOf }, tombstonedAt: null }, _count: { _all: true },
       })),
@@ -175,7 +181,10 @@ export class AdminAiController {
         by: ['status'], where: { createdAt: { gte: from, lt: asOf }, tombstonedAt: null }, _count: { _all: true },
       })),
       Promise.resolve().then(() => this.prisma.aiChildTask.groupBy({
-        by: ['status'], where: { createdAt: { gte: from, lt: asOf }, tombstonedAt: null }, _count: { _all: true },
+        by: ['status'], where: { kind: 'STUDY_COACH', createdAt: { gte: from, lt: asOf }, tombstonedAt: null }, _count: { _all: true },
+      })),
+      Promise.resolve().then(() => this.prisma.aiChildTask.groupBy({
+        by: ['status'], where: { kind: 'KNOWLEDGE_ANALYST', createdAt: { gte: from, lt: asOf }, tombstonedAt: null }, _count: { _all: true },
       })),
       Promise.resolve().then(() => this.prisma.$queryRaw<Array<{ count: bigint }>>(Prisma.sql`
         SELECT COUNT(DISTINCT conversation_id)::bigint AS count
@@ -192,6 +201,7 @@ export class AdminAiController {
     return projectUnifiedRuntimeWorkload({
       runRows,
       studyRows: statusRows(study),
+      studyChildRows: statusRows(studyChildren),
       analysisRows: statusRows(analysis),
       conversationCount: conversationCount !== null && Number.isSafeInteger(conversationCount) ? conversationCount : null,
       from: from.toISOString(),

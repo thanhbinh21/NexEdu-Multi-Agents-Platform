@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { getCacheClient } from '@lms/cache';
-import { companionDraftAnswerSchema, type CompanionDraftAnswer } from '@lms/types';
+import { companionDraftAnswerSchema, companionKnowledgeBundleSchema, type CompanionDraftAnswer, type CompanionKnowledgeBundle } from '@lms/types';
 
 export type OptimizerAgentKind = 'AGENT_1_COMPANION' | 'AGENT_2_RESEARCH';
 export type DeterministicIntentKind =
@@ -11,6 +11,37 @@ export type DeterministicIntentKind =
   | 'PLATFORM_INFO'
   | 'USER_IDENTITY'
   | 'GRATITUDE';
+
+export type UnifiedSystemIntentKind =
+  | 'GREETING'
+  | 'GRATITUDE'
+  | 'FAREWELL'
+  | 'ASSISTANT_INFO'
+  | 'CAPABILITIES'
+  | 'MODEL_INFO'
+  | 'USER_IDENTITY'
+  | 'PROFILE_READ'
+  | 'LEARNING_DATA_READ';
+
+export interface UnifiedSystemAuthorizedData {
+  language?: 'vi' | 'en';
+  query: string;
+  actor: { authenticated: boolean; role?: string; displayName?: string };
+  currentWorkflow?: { mode?: 'CHAT' | 'ROADMAP'; activeGoal?: string };
+  capabilities?: { hasRoadmapWorkflow?: boolean; hasCoach?: boolean; hasAnalyst?: boolean };
+  modelDisclosure?: {
+    sections?: Array<{ slot: string; providerId: string; modelId: string; region: string; retention: string }>;
+  };
+  profile?: {
+    available: boolean;
+    setupComplete?: boolean;
+    activeFields?: Array<{ label: string; valueSummary: string; expiresAt?: string }>;
+  };
+  learning?: {
+    available: boolean;
+    roadmaps?: Array<{ title: string; progressSummary?: string }>;
+  };
+}
 
 export const AI_RESPONSE_CACHE_VERSION = 'v1';
 export const AI_RESPONSE_CACHE_TTL_SECONDS = 86_400;
@@ -230,6 +261,221 @@ const GRATITUDE_PHRASES = new Set([
   'thanks a lot',
   'thank you very much',
 ]);
+
+const FAREWELL_PHRASES = new Set([
+  'tam biet',
+  'chao tam biet',
+  'hen gap lai',
+  'bye',
+  'bye bye',
+  'goodbye',
+  'see you',
+  'see you later',
+]);
+
+const MODEL_INFO_PHRASES = new Set([
+  'ban dung model gi',
+  'ban dung model nao',
+  'ban su dung model nao',
+  'ban su dung model gi',
+  'dung model nao',
+  'dung model gi',
+  'model nao',
+  'model gi',
+  'ban dung mo hinh nao',
+  'ban dung mo hinh gi',
+  'mo hinh ai nao',
+  'dung ai nao',
+  'ban la model gi',
+  'what model are you',
+  'what model do you use',
+  'which model do you use',
+  'which ai model',
+  'what ai model',
+]);
+
+const PROFILE_READ_PHRASES = new Set([
+  'ban nho gi ve toi',
+  'ban biet gi ve toi',
+  'ban luu gi ve toi',
+  'ho so ai cua toi',
+  'ai profile cua toi',
+  'thong tin ho so ai',
+  'nhung gi ban nho ve toi',
+  'what do you remember about me',
+  'what do you know about me',
+  'my ai profile',
+  'what have you saved about me',
+]);
+
+const LEARNING_DATA_READ_PHRASES = new Set([
+  'toi dang hoc gi',
+  'minh dang hoc gi',
+  'lo trinh cua toi',
+  'cac lo trinh cua toi',
+  'tien do hoc cua toi',
+  'tien do hoc tap cua toi',
+  'my roadmaps',
+  'my learning progress',
+  'what am i learning',
+]);
+
+const UNIFIED_GREETING_EXTRA = new Set(['helllo', 'helo', 'hii', 'alo', 'chao nhe', 'chao ad nhe', 'xin chao ban', 'xin chao tro ly']);
+
+const UNIFIED_WORKFLOW_OR_SUBSTANCE_PATTERN =
+  /\b(?:tao lo trinh|lap lo trinh|xay dung lo trinh|sua lo trinh|chinh sua lo trinh|cap nhat lo trinh|them ky nang|them muc|xoa muc|on tap|kiem tra kien thuc|phan tich sau|phan tich nhieu nguon|so sanh|giai thich|chi tiet|huong dan lam|viet code|sua loi|debug|review)\b/u;
+
+export function resolveUnifiedSystemIntent(
+  text: string,
+  _currentWorkflow?: { mode?: 'CHAT' | 'ROADMAP'; activeGoal?: string },
+): UnifiedSystemIntentKind | undefined {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 110) return undefined;
+  if (trimmed.startsWith('/') || /```|https?:\/\//iu.test(trimmed)) return undefined;
+
+  const { folded } = normalizeIntentText(trimmed);
+  if (!folded) return undefined;
+  const words = folded.split(' ').filter(Boolean);
+  if (words.length === 0 || words.length > 16) return undefined;
+
+  if (LEARNING_DATA_READ_PHRASES.has(folded)) return 'LEARNING_DATA_READ';
+  if (PROFILE_READ_PHRASES.has(folded)) return 'PROFILE_READ';
+  if (MODEL_INFO_PHRASES.has(folded)) return 'MODEL_INFO';
+  if (USER_IDENTITY_PHRASES.has(folded)) return 'USER_IDENTITY';
+
+  if (SUBSTANCE_OR_TECH_PATTERN.test(folded) || UNIFIED_WORKFLOW_OR_SUBSTANCE_PATTERN.test(folded)) {
+    return undefined;
+  }
+
+  if (GREETING_PHRASES.has(folded) || UNIFIED_GREETING_EXTRA.has(folded)) return 'GREETING';
+  if (GRATITUDE_PHRASES.has(folded)) return 'GRATITUDE';
+  if (FAREWELL_PHRASES.has(folded)) return 'FAREWELL';
+  if (IDENTITY_PHRASES.has(folded) || PLATFORM_INFO_PHRASES.has(folded)) return 'ASSISTANT_INFO';
+  if (CAPABILITIES_PHRASES.has(folded)) return 'CAPABILITIES';
+
+  // Conservative single-clause paraphrase normalization for model / memory / greeting
+  if (/^(?:xin )?chao(?: ban| tro ly| ai| minh)?(?: nhe| nha| a)?$/u.test(folded)) return 'GREETING';
+  if (/^(?:cam on|thank(?:s| you))(?: ban| tro ly| nhieu| nhe| a)?$/u.test(folded)) return 'GRATITUDE';
+  if (/^(?:tam biet|hen gap lai|bye)(?: ban| tro ly| nhe)?$/u.test(folded)) return 'FAREWELL';
+  if (/^(?:ban )?(?:dang )?(?:dung|su dung) (?:model|mo hinh)(?: ai)? (?:gi|nao)(?: vay| the| a)?$/u.test(folded)) return 'MODEL_INFO';
+  if (/^(?:ban )?(?:co )?nho (?:duoc )?(?:gi|thong tin gi) ve (?:toi|minh)(?: khong| ko)?$/u.test(folded)) return 'PROFILE_READ';
+
+  return undefined;
+}
+
+export function buildUnifiedSystemAnswer(
+  intent: UnifiedSystemIntentKind,
+  data: UnifiedSystemAuthorizedData,
+): { answer: CompanionDraftAnswer; bundle: CompanionKnowledgeBundle } {
+  const language = data.language ?? detectQueryLanguage(data.query);
+  let replyText = '';
+
+  if (intent === 'GREETING') {
+    const goalHint = data.currentWorkflow?.mode === 'ROADMAP' && data.currentWorkflow.activeGoal
+      ? (language === 'en' ? ` Active roadmap goal: “${data.currentWorkflow.activeGoal}”.` : ` Mục tiêu lộ trình hiện tại: “${data.currentWorkflow.activeGoal}”.`)
+      : '';
+    replyText = language === 'en'
+      ? `Hello! I am NexEdu AI.${goalHint} Would you like to explore a concept, practice with Study Coach, analyze sources, or build a personal Roadmap?`
+      : `Xin chào! Mình là **NexEdu AI**.${goalHint} Bạn muốn hỏi đáp kiến thức, ôn tập, phân tích nguồn học hay xây dựng & chỉnh sửa lộ trình học hôm nay?`;
+  } else if (intent === 'GRATITUDE') {
+    replyText = language === 'en'
+      ? 'You are welcome! Let me know whenever you want to continue learning or refining your roadmap.'
+      : 'Không có chi! Bất cứ khi nào bạn cần giải thích kiến thức, ôn tập hoặc điều chỉnh lộ trình học, cứ nhắn mình nhé.';
+  } else if (intent === 'FAREWELL') {
+    replyText = language === 'en'
+      ? 'Goodbye! Your saved conversations, AI Profile, and My Roadmaps will be here whenever you come back.'
+      : 'Tạm biệt bạn! Hội thoại, Hồ sơ AI và My Roadmap đã lưu của bạn vẫn được giữ theo đúng quyền và thời hạn khi bạn quay lại.';
+  } else if (intent === 'ASSISTANT_INFO') {
+    replyText = language === 'en'
+      ? 'I am **NexEdu AI**, the unified learning assistant on NexEdu. I help you understand tech concepts grounded in the NexEdu Catalog, practice with multi-question Study Coach sessions, analyze selected sources, and prepare/edit personal My Roadmaps with explicit confirmation.'
+      : 'Mình là **NexEdu AI**, trợ lý học tập thống nhất trên nền tảng NexEdu. Mình hỗ trợ giải thích kiến thức công nghệ bám sát nguồn học NexEdu, ôn tập nhiều câu hỏi với Study Coach, phân tích nguồn học đã chọn và đề xuất Tạo & Sửa **My Roadmap** có bước xem trước và xác nhận rõ ràng.';
+  } else if (intent === 'CAPABILITIES') {
+    const itemsVi = [
+      '- **Hỏi đáp kiến thức:** Giải thích khái niệm công nghệ, phân biệt nguồn hỗ trợ trực tiếp với kiến thức chung và tra cứu Roadmap/Skill/Item công khai.',
+      ...(data.capabilities?.hasCoach !== false ? ['- **Ôn tập (Study Coach):** Luyện tập theo 3 mức độ (Đơn giản / Trung bình / Chi tiết) với gợi ý, phản hồi từng câu và tổng kết phiên.'] : []),
+      ...(data.capabilities?.hasAnalyst !== false ? ['- **Phân tích chuyên sâu:** Tổng hợp nhiều nguồn học hoặc so sánh khái niệm thành kết quả có trích dẫn ngay trong workspace.'] : []),
+      ...(data.capabilities?.hasRoadmapWorkflow !== false ? ['- **Tạo & Sửa Roadmap:** Chuyển sang chế độ Lộ trình để đề xuất cấu trúc nhiều giai đoạn, xem trước đồ thị và xác nhận lưu vào **My Roadmap**.'] : []),
+      '- **Hồ sơ AI:** Quản lý mục tiêu, nền tảng và sở thích học tập; bạn có thể sửa hoặc quên từng trường bất kỳ lúc nào.',
+    ];
+    const itemsEn = [
+      '- **Concept & Catalog Q&A:** Explain technical concepts, separate grounded Catalog evidence from general knowledge, and discover public Roadmaps/Skills/Items.',
+      ...(data.capabilities?.hasCoach !== false ? ['- **Study Coach:** Multi-question practice at 3 depth levels (Simple / Standard / Detailed) with hints, feedback, and session summary.'] : []),
+      ...(data.capabilities?.hasAnalyst !== false ? ['- **Deep Analysis:** Synthesize or compare selected sources into a cited workspace artifact.'] : []),
+      ...(data.capabilities?.hasRoadmapWorkflow !== false ? ['- **Create & Edit Roadmap:** Switch to Roadmap mode to curate multi-stage proposals, preview the graph, and confirm saving to **My Roadmap**.'] : []),
+      '- **AI Profile:** Manage learning goals, background, and study preferences with per-field forget.',
+    ];
+    replyText = language === 'en'
+      ? `Here is what NexEdu AI can help you with:\n${itemsEn.join('\n')}`
+      : `Mình có thể hỗ trợ bạn các tác vụ sau ngay trong workspace này:\n${itemsVi.join('\n')}`;
+  } else if (intent === 'MODEL_INFO') {
+    const sections = data.modelDisclosure?.sections ?? [];
+    if (sections.length > 0) {
+      const uniqueModels = [...new Map(sections.map(s => [`${s.providerId}:${s.modelId}`, s])).values()];
+      const list = uniqueModels.map(s => `- ${s.providerId} (\`${s.modelId}\`) — khu vực xử lý: ${s.region}`).join('\n');
+      replyText = language === 'en'
+        ? `NexEdu AI routes requests dynamically through the currently approved processing routes:\n${list}\nThe exact route for an individual reply depends on the task type and live availability.`
+        : `NexEdu AI điều phối yêu cầu qua các tuyến mô hình đã được phê duyệt trong cấu hình hiện tại:\n${list}\nTuyến cụ thể cho từng câu trả lời phụ thuộc loại tác vụ và khả năng đáp ứng tại thời điểm gửi; câu trả lời hệ thống cục bộ hiện tại không gọi mô hình ngoài.`;
+    } else {
+      replyText = language === 'en'
+        ? 'NexEdu AI uses the currently approved provider routes configured for this workspace. Detailed route disclosures are available in the consent details.'
+        : 'NexEdu AI sử dụng các tuyến mô hình đã được phê duyệt theo cấu hình hiện hành của hệ thống. Bạn có thể xem chi tiết nhà cung cấp, khu vực xử lý và chính sách lưu giữ trong mục xác nhận sử dụng AI.';
+    }
+  } else if (intent === 'USER_IDENTITY') {
+    if (!data.actor.authenticated) {
+      replyText = language === 'en'
+        ? 'You are browsing as a guest. Please sign in to use your AI Profile and save My Roadmaps.'
+        : 'Bạn hiện chưa đăng nhập. Hãy đăng nhập để dùng Hồ sơ AI và lưu My Roadmap cá nhân.';
+    } else {
+      const roleLabel = language === 'en' ? roleLabelEn(data.actor.role) : roleLabelVi(data.actor.role);
+      const namePart = data.actor.displayName ? ` (${data.actor.displayName})` : '';
+      replyText = language === 'en'
+        ? `You are signed in as **${roleLabel}**${namePart}. You can review or edit your learning preferences in **AI Profile** (/ai?view=preferences).`
+        : `Bạn đang đăng nhập với vai trò **${roleLabel}**${namePart}. Bạn có thể xem hoặc cập nhật thông tin học tập tại **Hồ sơ AI**.`;
+    }
+  } else if (intent === 'PROFILE_READ') {
+    if (!data.profile?.available) {
+      replyText = language === 'en'
+        ? 'I could not read your AI Profile right now. Please open AI Profile to view or manage your saved fields.'
+        : 'Hiện chưa thể đọc Hồ sơ AI từ máy chủ. Bạn hãy mở mục **Hồ sơ AI** hoặc thử lại sau nhé.';
+    } else if (!data.profile.activeFields?.length) {
+      replyText = language === 'en'
+        ? 'I currently have no confirmed AI Profile facts saved for your account. NexEdu AI only remembers fields you explicitly confirm in **AI Profile** (retained up to 90 days unless forgotten earlier).'
+        : 'Hiện chưa có thông tin nào được lưu trong **Hồ sơ AI** của bạn. NexEdu AI chỉ ghi nhớ những trường bạn tự xác nhận trong Hồ sơ AI (lưu tối đa 90 ngày và có thể xóa từng trường bất cứ lúc nào).';
+    } else {
+      const lines = data.profile.activeFields.map(f => `- **${f.label}:** ${f.valueSummary}`);
+      replyText = language === 'en'
+        ? `Here are the confirmed facts currently active in your **AI Profile** (retained up to 90 days, editable or forgettable per field):\n${lines.join('\n')}`
+        : `Dưới đây là các thông tin bạn đã xác nhận và đang còn hiệu lực trong **Hồ sơ AI** (hiệu lực 90 ngày, có thể sửa hoặc quên từng mục):\n${lines.join('\n')}`;
+    }
+  } else if (intent === 'LEARNING_DATA_READ') {
+    if (!data.learning?.available) {
+      replyText = language === 'en'
+        ? 'I could not read your My Roadmaps right now. Please open My Roadmaps directly to view your saved roadmaps.'
+        : 'Hiện chưa thể đọc dữ liệu **My Roadmap** từ máy chủ lúc này. Bạn có thể mở trực tiếp trang My Roadmap hoặc thử lại sau.';
+    } else if (!data.learning.roadmaps?.length) {
+      replyText = language === 'en'
+        ? 'You do not have any saved My Roadmaps yet. Switch to **Create & Edit Roadmap** mode whenever you want to build one.'
+        : 'Bạn chưa có **My Roadmap** nào được lưu. Bạn có thể chuyển sang chế độ **Tạo & Sửa Roadmap** để bắt đầu xây dựng lộ trình cá nhân.';
+    } else {
+      const lines = data.learning.roadmaps.map(r => r.progressSummary ? `- **${r.title}** (${r.progressSummary})` : `- **${r.title}**`);
+      replyText = language === 'en'
+        ? `Your current **My Roadmaps** from NexEdu:\n${lines.join('\n')}`
+        : `Các **My Roadmap** hiện có của bạn trên NexEdu:\n${lines.join('\n')}`;
+    }
+  }
+
+  const answer = companionDraftAnswerSchema.parse({
+    groundingStatus: 'GENERAL',
+    blocks: [{ text: replyText, evidence: 'GENERAL', citationRefs: [] }],
+  });
+  const bundle = companionKnowledgeBundleSchema.parse({
+    query: data.query,
+    passages: [],
+    relatedResources: [],
+    retrievalReason: 'NO_MATCH',
+  });
+  return { answer, bundle };
+}
 
 function roleLabelVi(role?: string): string {
   const normalized = (role ?? '').trim().toUpperCase();

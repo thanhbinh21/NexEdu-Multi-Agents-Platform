@@ -6,6 +6,7 @@ import type {
   CompanionRoadmapReadSummaryV1,
   CompanionTurnView,
   OperatorCapabilities,
+  OwnerComposedRoadmapInputV3,
   PersonalRoadmapPreview,
   SelectComposedActionV1,
 } from '@lms/types';
@@ -97,7 +98,11 @@ export const operatorWorkflowStatusLabels: Record<string, string> = {
   UNKNOWN: 'Chưa xác định được kết quả',
 };
 
-export type CompanionRoadmapDecision = Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }> & { unifiedTurnId?: string; expectedRevision?: number };
+export type CompanionRoadmapDecision = Extract<CompanionActionDecision, { kind: 'PREPARE_ROADMAP' }> & {
+  unifiedTurnId?: string;
+  expectedRevision?: number;
+  compositionDraft?: OwnerComposedRoadmapInputV3;
+};
 
 export function companionRoadmapDecisionForTurn(turn: CompanionTurnView): CompanionRoadmapDecision | null {
   if (isTaintedCompanionTurn(turn)) return null;
@@ -110,7 +115,13 @@ export function companionRoadmapDecisionForTurn(turn: CompanionTurnView): Compan
   }
   if (turn.actionDecision?.kind === 'PREPARE_CREATE') {
     if (turn.status !== 'COMPLETED') return null;
-    return { kind: 'PREPARE_ROADMAP', goal: turn.actionDecision.goal, destination: { kind: 'CREATE' }, unifiedTurnId: turn.turnId };
+    return {
+      kind: 'PREPARE_ROADMAP',
+      goal: turn.actionDecision.goal,
+      destination: { kind: 'CREATE' },
+      unifiedTurnId: turn.turnId,
+      ...(turn.actionDecision.compositionDraft ? { compositionDraft: turn.actionDecision.compositionDraft } : {}),
+    };
   }
   return null;
 }

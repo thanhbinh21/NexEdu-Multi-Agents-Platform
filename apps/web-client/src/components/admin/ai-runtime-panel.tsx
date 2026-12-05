@@ -24,7 +24,7 @@ export function AdminAiRuntimePanel({ status, error }: Props) {
               Hệ thống thực thi AI: <strong className="text-foreground">{status.providerDispatchEnabled == null ? 'CHƯA XÁC ĐỊNH' : status.providerDispatchEnabled ? 'ĐANG BẬT' : 'ĐANG TẮT'}</strong>
             </p>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>Operator tasks đang chờ/chạy: {status.activeTasks ?? 'Chưa xác định'} · Physical attempts đang HOLD do UNKNOWN: {status.heldUnknownAttempts ?? 'Chưa xác định'}</span>
+              <span>Operator tasks đang chờ/chạy: {status.activeTasks ?? 'Chưa xác định'} · Physical attempts đang HOLD toàn hệ thống (UNKNOWN): {status.heldUnknownAttempts ?? 'Chưa xác định'}</span>
               <Link href="/admin/system-config" className="font-semibold text-primary underline">Chi tiết trạng thái</Link>
             </div>
             <section aria-label="NexEdu AI workload" className="space-y-3 rounded-xl border border-white/70 bg-white/60 p-4">
@@ -37,7 +37,9 @@ export function AdminAiRuntimePanel({ status, error }: Props) {
               <div className="grid gap-3 sm:grid-cols-3">
                 {(['MAIN', 'STUDY', 'ANALYSIS'] as const).map((purpose) => {
                   const role = status.unified?.roles[purpose];
-                  const workLabel = purpose === 'STUDY' ? 'Phiên Coach' : 'Tác vụ Analyst';
+                  const runLabel = purpose === 'MAIN' ? 'Lượt điều phối (Main)' : purpose === 'STUDY' ? 'Lượt Coach (Runs)' : 'Lượt Analyst (Runs)';
+                  const workLabel = purpose === 'STUDY' ? 'Phiên Coach' : 'Tác vụ KNOWLEDGE_ANALYST';
+                  const studyChildren = purpose === 'STUDY' ? status.unified?.roles.STUDY.childTasks : undefined;
                   const value = (counts: { statuses: Record<string, number> | null; total: number | null } | null | undefined) => {
                     if (!counts || counts.total == null || counts.statuses == null) return 'Chưa xác định';
                     if (counts.total === 0) return '0';
@@ -47,8 +49,9 @@ export function AdminAiRuntimePanel({ status, error }: Props) {
                   return (
                     <div key={purpose} className="rounded-lg border border-white/70 bg-white/70 p-3">
                       <h4 className="font-mono text-xs font-bold">{purpose}</h4>
-                      <p className="mt-2 text-xs text-muted-foreground">Lượt AI: <strong className="text-foreground">{value(role?.runs)}</strong></p>
+                      <p className="mt-2 text-xs text-muted-foreground">{runLabel}: <strong className="text-foreground">{value(role?.runs)}</strong></p>
                       {role?.work && <p className="mt-1 text-xs text-muted-foreground">{workLabel}: <strong className="text-foreground">{value(role.work)}</strong></p>}
+                      {studyChildren && <p className="mt-1 text-xs text-muted-foreground">Tác vụ con Coach: <strong className="text-foreground">{value(studyChildren)}</strong></p>}
                     </div>
                   );
                 })}
@@ -88,7 +91,7 @@ export function AdminAiRuntimePanel({ status, error }: Props) {
                       <dd className="text-right font-semibold">{capacity}</dd>
                     </dl>
                     {unavailable && (
-                      <p className="mt-3 text-xs text-amber-900">AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.</p>
+                      <p className="mt-3 text-xs text-amber-900">Năng lực {capability.capability} hiện tạm thời không khả dụng. Vui lòng thử lại sau.</p>
                     )}
                   </div>
                 );

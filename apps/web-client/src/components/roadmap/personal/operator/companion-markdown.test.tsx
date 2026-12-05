@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CompanionMarkdown } from './companion-markdown';
+import { CompanionMarkdown, formatCompanionDisplayText } from './companion-markdown';
 
 describe('CompanionMarkdown (R03 & R08 regressions)', () => {
   it('renders headings 1 through 6 correctly without hanging', () => {
@@ -111,5 +111,31 @@ describe('CompanionMarkdown (R03 & R08 regressions)', () => {
     const html = renderToStaticMarkup(<CompanionMarkdown text={text} />);
     expect(html).toContain('Giai đoạn &quot;Cơ bản Backend&quot; bao gồm');
     expect(html).toContain('String s = &quot;\\&quot;&quot;;');
+  });
+
+  it('WP5: formats [uuid] and (ref uuid) into numbered displaySources, dedupes contiguous badge groups, and preserves separate claims and code', () => {
+    const refA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const refB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const refUnknown = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const text = `Nhận định 1 [${refA}] (ref ${refA}) [${refB}] [${refUnknown}]. Nhận định 2 [${refA}] (source 3299fe2b) (nguồn 770f351f, 4e912e64). \`code [${refA}] (source 3299fe2b)\``;
+    const formatted = formatCompanionDisplayText(text, {
+      displaySources: [{ refId: refA }, { refId: refB }],
+    });
+    expect(formatted).toBe(`Nhận định 1 [1] [2]. Nhận định 2 [1]. \`code [${refA}] (source 3299fe2b)\``);
+  });
+
+  it('renders issued citation markers as links to their resolved public source and preserves literal numbers and code', () => {
+    const ref = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const text = formatCompanionDisplayText(
+      `Có căn cứ [${ref}] (ref ${ref}) nhưng [8] chưa có nguồn. \`[${ref}] [1]\``,
+      { displaySources: [{ refId: ref, href: '/roadmaps/backend/items/item-http' }] },
+    );
+    const html = renderToStaticMarkup(<CompanionMarkdown text={text} />);
+
+    expect(html).toContain('href="/roadmaps/backend/items/item-http"');
+    expect(html).toContain('>1</a>');
+    expect(html.match(/href="\/roadmaps\/backend\/items\/item-http"/gu)).toHaveLength(1);
+    expect(html).toContain('[8] chưa có nguồn');
+    expect(html).toContain(`[${ref}] [1]</code>`);
   });
 });

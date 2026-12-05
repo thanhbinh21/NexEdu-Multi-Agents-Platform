@@ -215,7 +215,7 @@ describe('Companion Gemini tool routing', () => {
       maxPromptBytes: 24_000, maxInputTokens: 12_000 } as any);
     const detailCall = JSON.parse(detailPrepared.generationBody).tools[0].functionDeclarations[0].parameters.properties.calls.items.properties.read_public_roadmap;
     expect(detailCall).toMatchObject({ required: ['roadmapId'],
-      properties: { roadmapId: { maxLength: 120 }, cursor: { maxLength: 512 }, limit: { maximum: 20 } } });
+      properties: { roadmapId: { maxLength: 120 }, cursor: { maxLength: 512 }, limit: { maximum: 30 } } });
     expect(detailCall.properties.roadmapId).not.toHaveProperty('pattern');
     expect(detailCall.properties).not.toHaveProperty('itemQuery');
 
