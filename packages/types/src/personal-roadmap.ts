@@ -237,6 +237,7 @@ export type PersonalRoadmapCloneProposalView = z.infer<typeof personalRoadmapClo
 
 export interface PersonalRoadmapListQuery {
   status?: 'ACTIVE' | 'ARCHIVED';
+  origin?: 'CV_JD';
   search?: string;
   page?: number;
   pageSize?: number;

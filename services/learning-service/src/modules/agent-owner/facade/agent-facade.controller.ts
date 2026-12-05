@@ -29,11 +29,15 @@ import {
   acceptResearchDelegationV1Schema,
   aiLearnerPreferenceConfirmV1Schema,
   aiLearnerPreferenceForgetV1Schema,
+  aiPreferencesQuerySchema,
+  aiProfileBatchSaveV2Schema,
   aiStudySessionCancelV1Schema,
+  aiStudySessionFinishV2Schema,
   aiStudySessionHintV1Schema,
+  aiStudySessionNextV2Schema,
   aiStudySessionResponseV1Schema,
   aiStudySessionRevealV1Schema,
-  aiStudySessionStartV1Schema,
+  aiStudySessionStartRequestSchema,
   aiUnifiedCancelV1Schema,
   aiUnifiedDeleteV1Schema,
   aiUnifiedListQueryV1Schema,
@@ -213,7 +217,7 @@ export class LearningOperatorFacadeController {
         allowApply,
         ...(nativeOperations.length ? { supportedKinds: ['GOAL_TO_SKILLS',
           ...(nativeOperations.some(operation => ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS',
-            'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'].includes(operation))
+            'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'EDIT_COMPOSED_STRUCTURE'].includes(operation))
             ? ['EDIT_OWNED_ROADMAP'] : []), ...(nativeOperations.includes('ARCHIVE') ? ['ARCHIVE_CREATED_PLAN'] : [])] }
           : Array.isArray(raw?.supportedKinds) ? { supportedKinds: raw.supportedKinds } : {}),
         createAuthorized: allowApply && (operationalCreate || raw?.enabled === true && availabilityState === 'CREATE_READY'),
@@ -1414,7 +1418,7 @@ export class LearningCompanionFacadeController {
     const actor = actorFrom(req);
     try {
       const parsedConvId = z.string().uuid().parse(conversationId);
-      const input = aiStudySessionStartV1Schema.parse(body);
+      const input = aiStudySessionStartRequestSchema.parse(body);
       const data = await this.ai.request({
         method: 'POST',
         path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/sessions`,
@@ -1538,6 +1542,64 @@ export class LearningCompanionFacadeController {
         actor,
       });
       return res.status(202).json({ success: true, code: 202, message: 'Đã gửi yêu cầu xem giải thích.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/next')
+  @Header('Cache-Control', 'private, no-store')
+  async nextStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedSessionId = z.string().uuid().parse(sessionId);
+      const input = aiStudySessionNextV2Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/sessions/${encodeURIComponent(parsedSessionId)}/next`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã chuyển sang câu tiếp theo.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/finish')
+  @Header('Cache-Control', 'private, no-store')
+  async finishStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedSessionId = z.string().uuid().parse(sessionId);
+      const input = aiStudySessionFinishV2Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/sessions/${encodeURIComponent(parsedSessionId)}/finish`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã yêu cầu tổng kết phiên ôn tập.', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -1687,9 +1749,11 @@ export class LearningCompanionFacadeController {
   async getPreferences(@Req() req: Request, @Res() res: Response) {
     const actor = actorFrom(req);
     try {
+      const query = aiPreferencesQuerySchema.parse(req.query ?? {});
+      const suffix = query.schemaVersion ? `?schemaVersion=${query.schemaVersion}` : '';
       const data = await this.ai.request({
         method: 'GET',
-        path: '/internal/learning-companion/preferences',
+        path: `/internal/learning-companion/preferences${suffix}`,
         requestId: randomUUID(),
         purpose: 'ai:companion:use',
         scope: 'ai:companion:use',
@@ -1706,7 +1770,9 @@ export class LearningCompanionFacadeController {
   async confirmPreference(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
     const actor = actorFrom(req);
     try {
-      const input = aiLearnerPreferenceConfirmV1Schema.parse(body);
+      const input = body && typeof body === 'object' && (body as { schemaVersion?: unknown }).schemaVersion === 2
+        ? aiProfileBatchSaveV2Schema.parse(body)
+        : aiLearnerPreferenceConfirmV1Schema.parse(body);
       const data = await this.ai.request({
         method: 'POST',
         path: '/internal/learning-companion/preferences',

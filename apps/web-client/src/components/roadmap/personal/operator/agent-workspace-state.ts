@@ -35,7 +35,7 @@ export type ItemReorderEditPreview = {
 
 export function ownedEditMenuOperations(unified: boolean): OwnerRoadmapActionOperation[] {
   return unified
-    ? ['RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER']
+    ? ['RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'EDIT_COMPOSED_STRUCTURE']
     : ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS'];
 }
 
@@ -117,7 +117,25 @@ export type UnifiedWorkspaceUrl = {
 
 export const workspaceLinkUnavailable = 'Không thể mở nội dung theo liên kết này.';
 
-export function unifiedHistoryHref(item: Pick<AiUnifiedHistoryRefV1, 'kind' | 'id' | 'conversationId'>): string | null {
+export function unifiedHistoryHref(item: Pick<AiUnifiedHistoryRefV1, 'kind' | 'id' | 'conversationId' | 'openTarget'>): string | null {
+  if (item.openTarget) {
+    switch (item.openTarget.kind) {
+      case 'LEGACY_RESEARCH_ARCHIVE':
+        return `/research?${new URLSearchParams({ task: item.openTarget.taskId })}`;
+      case 'LEGACY_OPERATOR_ARCHIVE':
+        return `/my-roadmaps/operator?${new URLSearchParams({ task: item.openTarget.taskId })}`;
+      case 'CONVERSATION':
+        return `/ai?${new URLSearchParams({ conversation: item.openTarget.conversationId })}`;
+      case 'SESSION':
+        return `/ai?${new URLSearchParams({ conversation: item.openTarget.conversationId, session: item.openTarget.sessionId })}`;
+      case 'ARTIFACT':
+        return `/ai?${new URLSearchParams({ conversation: item.openTarget.conversationId, artifact: item.openTarget.artifactId })}`;
+      case 'JOB':
+        return `/ai?${new URLSearchParams({ conversation: item.openTarget.conversationId, job: item.openTarget.jobId })}`;
+      case 'WORKFLOW':
+        return `/ai?${new URLSearchParams({ conversation: item.openTarget.conversationId, workflow: item.openTarget.taskId })}`;
+    }
+  }
   if (item.kind === 'LEGACY_RESEARCH') return `/research?${new URLSearchParams({ task: item.id })}`;
   if (item.kind === 'LEGACY_OPERATOR') return `/my-roadmaps/operator?${new URLSearchParams({ task: item.id })}`;
   if (item.kind === 'CONVERSATION') return `/ai?${new URLSearchParams({ conversation: item.id })}`;
@@ -126,9 +144,18 @@ export function unifiedHistoryHref(item: Pick<AiUnifiedHistoryRefV1, 'kind' | 'i
   return `/ai?${new URLSearchParams({ conversation: item.conversationId, [key]: item.id })}`;
 }
 
-export function unifiedTaskHref(item: Pick<AiUnifiedTaskRefV1, 'id' | 'conversationId' | 'status' | 'artifactId'>): string {
+export function unifiedTaskHref(item: Pick<AiUnifiedTaskRefV1, 'id' | 'conversationId' | 'status' | 'artifactId' | 'openTarget' | 'sessionId' | 'workflowTaskId'> & { kind?: AiUnifiedTaskRefV1['kind'] }): string {
+  if (item.openTarget) {
+    if (item.status === 'COMPLETED' && item.artifactId) {
+      return `/ai?${new URLSearchParams({ conversation: item.conversationId, artifact: item.artifactId })}`;
+    }
+    const href = unifiedHistoryHref({ kind: 'CHILD_TASK', id: item.id, conversationId: item.conversationId, openTarget: item.openTarget });
+    if (href) return href;
+  }
   const query = new URLSearchParams({ conversation: item.conversationId });
-  if (item.status === 'COMPLETED' && item.artifactId) query.set('artifact', item.artifactId);
+  if (item.kind === 'STUDY_SESSION') query.set('session', item.sessionId ?? item.id);
+  else if (item.kind === 'ROADMAP_WORKFLOW') query.set('workflow', item.workflowTaskId ?? item.id);
+  else if (item.status === 'COMPLETED' && item.artifactId) query.set('artifact', item.artifactId);
   else query.set('job', item.id);
   return `/ai?${query}`;
 }

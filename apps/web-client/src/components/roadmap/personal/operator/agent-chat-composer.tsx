@@ -483,6 +483,8 @@ export function AgentChatComposer({
                     type="button"
                     variant="ghost"
                     size="sm"
+                    aria-label="Chọn nguồn học"
+                    title="Chọn nguồn học"
                     className="h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
                     disabled={busy || Boolean(selectedImage)}
                     onClick={onOpenContextPicker}

@@ -171,6 +171,63 @@ describe('CareerIntelligenceService', () => {
     expect(ai.generateCapability).toHaveBeenCalledTimes(1);
   });
 
+  it('does not accept V2 scopes that the reviewed source does not support', async () => {
+    const ai = configureAi();
+    const text = 'Required SQL and Docker.';
+    const mentions = ['SQL', 'Docker'].map((label) => {
+      const start = text.indexOf(label);
+      return { sourceIndex: 0, start, end: start + label.length, label,
+        priority: 'MUST', negated: false, alternativeGroup: '', scope: label === 'SQL' ? 'technology' : 'tool', ambiguityReason: '' };
+    });
+    ai.generateCapability.mockResolvedValueOnce(providerResponse({
+      documentAssessment: { valid: true, status: 'VALID', reason: 'JD công nghệ hợp lệ.' },
+      inferredRole: { title: 'Backend Developer', company: '' }, mentions, learningOrder: [], stageSuggestions: [],
+    }));
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      version: 2, sourceRevision: 11, sources: [{ kind: 'JD', text }], useAi: true, requestId,
+      consent: careerConsent({ sourceRevision: 11 }),
+    });
+
+    expect(result.requirements.map(({ label, scope }) => [label, scope])).toEqual([['SQL', undefined], ['Docker', undefined]]);
+  });
+
+  it('keeps V2 scopes derived from explicit source wording', async () => {
+    const ai = configureAi();
+    const text = 'Required SQL and Docker. Advanced Java. Python for data pipelines.';
+    const mentions = ['SQL', 'Docker', 'Java', 'Python'].map((label) => {
+      const start = text.indexOf(label);
+      return { sourceIndex: 0, start, end: start + label.length, label,
+        priority: 'MUST', negated: false, alternativeGroup: '', scope: 'skill', ambiguityReason: '' };
+    });
+    ai.generateCapability.mockResolvedValueOnce(providerResponse({
+      documentAssessment: { valid: true, status: 'VALID', reason: 'JD công nghệ hợp lệ.' },
+      inferredRole: { title: 'Backend Developer', company: '' }, mentions, learningOrder: [], stageSuggestions: [],
+    }));
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      version: 2, sourceRevision: 12, sources: [{ kind: 'JD', text }], useAi: true, requestId,
+      consent: careerConsent({ sourceRevision: 12 }),
+    });
+
+    expect(result.requirements.map(({ label, scope }) => [label, scope])).toEqual([
+      ['SQL', undefined], ['Docker', undefined], ['Java', 'Advanced'], ['Python', 'data pipelines'],
+    ]);
+  });
+
+  it('preserves provider scopes for V1 compatibility', async () => {
+    const ai = configureAi();
+    const text = 'Required SQL.';
+    const start = text.indexOf('SQL');
+    ai.generateCapability.mockResolvedValueOnce(providerResponse({ mentions: [{
+      sourceIndex: 0, start, end: start + 3, label: 'SQL', priority: 'MUST', negated: false,
+      alternativeGroup: '', scope: 'backend data access', ambiguityReason: '',
+    }] }));
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      sources: [{ kind: 'JD', text }], useAi: true, requestId, consent: careerConsent(),
+    });
+
+    expect(result.requirements[0]?.scope).toBe('backend data access');
+  });
+
   it('keeps public JD URL import disabled unless explicitly enabled', async () => {
     const service = new CareerIntelligenceService({} as never);
     await expect(service.importJd('learner-1', 'https://jobs.example.test/role'))

@@ -34,7 +34,7 @@ export function verifiedAgentCreatedPlanIds(
   const candidates = new Set(candidatePlanIds);
   const verified = new Set<string>();
   for (const command of commands) {
-    if (command.state !== 'COMMITTED' || command.kind !== 'SKILLS') continue;
+    if (command.state !== 'COMMITTED' || (command.kind !== 'SKILLS' && command.kind !== 'COMPOSED_ROADMAP')) continue;
     const proof = ownerProof(command.commitProof);
     const readback = command.readback;
     if (!proof || proof.ownerId !== ownerId || !candidates.has(proof.planId) || !record(readback)) continue;

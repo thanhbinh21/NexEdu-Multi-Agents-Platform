@@ -45,6 +45,8 @@ const POLICY_VERSION = 'delivery-runtime-policy-v1';
 const MANIFEST_VERSION = 'delivery-runtime-manifest-v1';
 const PROFILE_VERSION = 'delivery-runtime-profile-v1';
 const TERMS_VERSION = 'delivery-runtime-terms-v1';
+const runtimePromptMarker = `[delivery-runtime-${randomUUID()}]`;
+const runtimePrompt = (text: string) => `${text} ${runtimePromptMarker}`;
 
 const CANONICAL_DATASET = JSON.parse(
   readFileSync(new URL('../../../../../data/generated/CANONICAL-CORPUS.json', import.meta.url), 'utf8'),
@@ -170,7 +172,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
   function buildStack(jobIds: Iterable<string> = []) {
     let companionProviderCalls = 0;
     let operatorProviderCalls = 0;
-    let researchProviderCalls = 0;
+    let scriptedResearchCalls = 0;
 
     const companionProvider = {
       generateCompanionAnswer: vi.fn(async (input?: any) => {
@@ -255,7 +257,6 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       ownerClient,
       async () => {},
     );
-    const researchTasks = new ResearchTaskService(prisma);
     const researchHandoff = new ResearchHandoffService(prisma);
     const scriptedEvidence = {
       evidenceId: 'ev-pg16-rt',
@@ -272,15 +273,16 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       stale: false,
     };
     const researchCapSvc = {
-      assertCapabilityAvailable: vi.fn(async () => undefined),
-      submitCapability: vi.fn(async (_caller: string, req: any) => {
-        researchProviderCalls += 1;
-        if (req.inputSchema === 'research.plan.v2') {
-          return {
-            status: 'SETTLED',
-            provider: 'gemini',
-            model: 'synthetic-research',
-            result: {
+      evaluateCapabilityRoutes: vi.fn(async () => ({
+        routes: [{ provider: 'deepseek', capacityState: 'AVAILABLE', profile: {
+          enabled: true, configured: true, provider: 'deepseek', logicalModelId: 'synthetic-delivery-test',
+          profileVersion: PROFILE_VERSION, termsVersion: TERMS_VERSION,
+        } }],
+      })),
+      submitResearchV2Step: vi.fn(async (_caller: string, req: any) => {
+        scriptedResearchCalls += 1;
+        const result = req.inputSchema === 'research.plan.v2'
+          ? {
               plan: {
                 version: 2,
                 researchMode: 'TECH_DECISION',
@@ -290,69 +292,71 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
                 initialActions: [{ kind: 'SEARCH_INDEX', query: 'postgresql 16 standby logical replication', questionIds: ['q1'], publisherFamilies: ['postgresql-docs'] }],
                 clarificationNeeded: false,
               },
-            },
-            usage: { inputTokens: 80, outputTokens: 60 },
-          };
-        }
-        if (req.inputSchema === 'research.next-action.v1') {
-          return {
-            status: 'SETTLED',
-            provider: 'gemini',
-            model: 'synthetic-research',
-            result: { decision: { kind: 'FINISH', reason: 'SUFFICIENT_EVIDENCE' } },
-            usage: { inputTokens: 60, outputTokens: 20 },
-          };
-        }
+            }
+          : req.inputSchema === 'research.analyze.v2'
+            ? { artifact: {
+                stepId: req.input.stepId,
+                phase: 'ANALYZE',
+                basisHash: req.input.basisHash,
+                questionIds: ['q1'],
+                claims: [{
+                  claimId: 'f-pg16', questionId: 'q1',
+                  statement: 'PostgreSQL 16 supports standby logical replication when wal_level=logical.',
+                  status: 'SUPPORTED', evidenceIds: [scriptedEvidence.evidenceId],
+                  locators: [scriptedEvidence.locator], scopeOrVersion: '16',
+                }],
+                coverage: { q1: 'COVERED' }, limitations: [], validatedAt: new Date().toISOString(),
+              } }
+            : req.inputSchema === 'research.next-action.v1'
+              ? { decision: { kind: 'STOP', reason: 'SUFFICIENT_EVIDENCE' } }
+              : {
+                  result: {
+                    version: 1,
+                    status: 'COMPLETE',
+                    summary: 'PostgreSQL 16 supports standby logical replication with wal_level=logical.',
+                    findings: [{
+                      findingId: 'f-pg16', questionId: 'q1',
+                      candidateId: 'pg-16',
+                      claim: 'PostgreSQL 16 allows logical replication from standby servers when wal_level=logical.',
+                      status: 'SUPPORTED', evidenceIds: [scriptedEvidence.evidenceId], scopeOrVersion: '16',
+                    }],
+                    sources: [{
+                      evidenceId: scriptedEvidence.evidenceId, publisherKey: scriptedEvidence.publisherKey,
+                      title: scriptedEvidence.title, url: scriptedEvidence.normalizedUrl,
+                      retrievedAt: scriptedEvidence.retrievedAt, publishedAtOrVersion: '16', rightsRef: scriptedEvidence.rightsRef,
+                    }],
+                    conflicts: [], limitations: [], asOf: scriptedEvidence.retrievedAt,
+                  },
+                };
         return {
-          status: 'SETTLED',
-          provider: 'gemini',
-          model: 'synthetic-research',
-          result: {
-            result: {
-              version: 1,
-              status: 'COMPLETE',
-              summary: 'PostgreSQL 16 supports standby logical replication with wal_level=logical.',
-              findings: [
-                {
-                  findingId: 'f-pg16',
-                  questionId: 'q1',
-                  candidateId: 'pg-16',
-                  claim: 'PostgreSQL 16 allows logical replication from standby servers when wal_level=logical.',
-                  status: 'SUPPORTED',
-                  evidenceIds: ['ev-pg16-rt'],
-                  scopeOrVersion: '16',
-                },
-              ],
-              sources: [
-                {
-                  evidenceId: 'ev-pg16-rt',
-                  publisherKey: 'postgresql-docs',
-                  title: scriptedEvidence.title,
-                  url: scriptedEvidence.normalizedUrl,
-                  retrievedAt: scriptedEvidence.retrievedAt,
-                  publishedAtOrVersion: '16',
-                  rightsRef: scriptedEvidence.rightsRef,
-                },
-              ],
-              conflicts: [],
-              limitations: [],
-              asOf: '2026-11-22T00:00:00Z',
-            },
+          kind: 'SETTLED',
+          provider: 'deepseek',
+          model: 'synthetic-delivery-test',
+          view: {
+            requestId: req.requestId,
+            purpose: 'research-text',
+            status: 'SETTLED',
+            usage: { inputTokens: 80, outputTokens: 60 },
+            result,
           },
-          usage: { inputTokens: 120, outputTokens: 90 },
+          tokenDetails: { cachedTokens: 0 },
         };
       }),
     };
+    const researchTasks = new ResearchTaskService(prisma, undefined, researchCapSvc as never);
     const rawResearchRunner = new ResearchRunnerService(prisma, researchCapSvc as never, researchTasks, new ResearchGraphService());
     const origRunClaimed = rawResearchRunner.runClaimed.bind(rawResearchRunner);
     rawResearchRunner.runClaimed = (lease, signal, deps = {}) =>
       origRunClaimed(lease, signal, {
         searchIndex: async () => [{
           evidenceId: scriptedEvidence.evidenceId,
+          sourceKind: scriptedEvidence.sourceKind,
           publisherKey: scriptedEvidence.publisherKey,
           normalizedUrl: scriptedEvidence.normalizedUrl,
           title: scriptedEvidence.title,
           locator: scriptedEvidence.locator,
+          rightsRef: scriptedEvidence.rightsRef,
+          score: 100,
         } as any],
         collectExternal: async () => ({ evidence: [scriptedEvidence], failedUrls: [], sourceGets: 1 }),
         collectCatalog: async () => [],
@@ -391,7 +395,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       recovery,
       worker,
       getCounts: () => ({ companionProviderCalls, operatorProviderCalls }),
-      getResearchCalls: () => researchProviderCalls,
+      getScriptedResearchCalls: () => scriptedResearchCalls,
     };
   }
 
@@ -487,7 +491,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       })).rejects.toMatchObject({ code: 'REQUEST_MISMATCH' });
 
       const turnReqId = randomUUID();
-      const turnBody = { requestId: turnReqId, expectedRevision: 1, text: 'SQL SELECT là gì?' };
+      const turnBody = { requestId: turnReqId, expectedRevision: 1, text: runtimePrompt('SQL SELECT là gì?') };
       const [t1, t2] = await Promise.all([
         companion.createTurn(actor, c1.conversationId, turnBody),
         companion.createTurn(actor, c1.conversationId, turnBody),
@@ -555,7 +559,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       const turnAccepted = await workerStackA.companion.createTurn(compActor, conv.conversationId, {
         requestId: randomUUID(),
         expectedRevision: 1,
-        text: 'Giải thích câu lệnh SELECT',
+        text: runtimePrompt('Giải thích câu lệnh SELECT'),
       });
       tracker.turnIds.add(turnAccepted.turnId);
       const turnJobIds = await tracker.trackJobForTarget(turnAccepted.turnId);
@@ -661,7 +665,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       const turn = await stack1.companion.createTurn(compActor, conv.conversationId, {
         requestId: randomUUID(),
         expectedRevision: 1,
-        text: 'Học SQL bắt đầu từ đâu?',
+        text: runtimePrompt('Học SQL bắt đầu từ đâu?'),
       });
       tracker.turnIds.add(turn.turnId);
       const turnJobIds = await tracker.trackJobForTarget(turn.turnId);
@@ -755,7 +759,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       });
       tracker.conversationIds.add(conversation.conversationId);
       const turn = await stack.companion.createTurn(actor, conversation.conversationId, {
-        requestId: randomUUID(), expectedRevision: 1, text: 'What does SELECT do in SQL?',
+        requestId: randomUUID(), expectedRevision: 1, text: runtimePrompt('What does SELECT do in SQL?'),
       });
       tracker.turnIds.add(turn.turnId);
       const [id] = await tracker.trackJobForTarget(turn.turnId);
@@ -809,7 +813,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       const turn = await stack.companion.createTurn(compActor, conv.conversationId, {
         requestId: randomUUID(),
         expectedRevision: 1,
-        text: 'SQL SELECT có vai trò gì?',
+        text: runtimePrompt('SQL SELECT có vai trò gì?'),
       });
       tracker.turnIds.add(turn.turnId);
       const turnJobIds = await tracker.trackJobForTarget(turn.turnId);
@@ -887,10 +891,12 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
     const stack = buildStack(tracker.jobIds);
     const prevFlag = process.env.NEXEDU_RESEARCH_GRAPH_ENABLED;
     const prevV2Flag = process.env.NEXEDU_RESEARCH_V2_ENABLED;
-    const prevGeminiFlag = process.env.NEXEDU_GEMINI_ENABLED;
+    const prevResearchEnabled = process.env.NEXEDU_RESEARCH_ENABLED;
+    const prevQualityFlag = process.env.NEXEDU_RESEARCH_QUALITY_ENABLED;
+    process.env.NEXEDU_RESEARCH_ENABLED = 'true';
     process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = 'true';
-    process.env.NEXEDU_RESEARCH_V2_ENABLED = 'false';
-    process.env.NEXEDU_GEMINI_ENABLED = 'true';
+    process.env.NEXEDU_RESEARCH_V2_ENABLED = 'true';
+    process.env.NEXEDU_RESEARCH_QUALITY_ENABLED = 'false';
 
     try {
       const conv = await stack.companion.createConversation(actor, {
@@ -927,14 +933,14 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
 
       const [runRec] = await publishToRealKafka(runEnvelopes);
       await expect(stack.worker.handle(runRec!.encoded, { topic: runRec!.topic, partition: runRec!.partition, offset: runRec!.offset })).resolves.toBe('ACK');
-      // Duplicate Kafka delivery returns ACK idempotently with zero extra provider calls
-      const callsAfterRun = stack.getResearchCalls();
+      // Duplicate Kafka delivery returns ACK idempotently with no extra scripted inference.
+      const callsAfterRun = stack.getScriptedResearchCalls();
       await expect(stack.worker.handle(runRec!.encoded, { topic: runRec!.topic, partition: runRec!.partition, offset: runRec!.offset })).resolves.toBe('ACK');
-      expect(stack.getResearchCalls()).toBe(callsAfterRun);
+      expect(stack.getScriptedResearchCalls()).toBe(callsAfterRun);
 
       const doneTask = await prisma.researchTask.findUniqueOrThrow({ where: { id: researchView.id } });
       expect(doneTask.status).toBe('COMPLETED');
-      expect((doneTask.usageJournal as any)?.engine).toBe('LANGGRAPH_V1');
+      expect((doneTask.usageJournal as any)?.engine).toBe('LANGGRAPH_V2');
 
       const allJobsAfterRun = await tracker.trackJobForTarget(researchView.id);
       expect(allJobsAfterRun.length).toBeGreaterThanOrEqual(2);
@@ -966,7 +972,7 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       const followUp = await stack.companion.createTurn(actor, conv.conversationId, {
         requestId: randomUUID(),
         expectedRevision: convAfterJoin.revision,
-        text: 'Giải thích thêm tham số PostgreSQL 16 từ kết quả nghiên cứu trước.',
+        text: runtimePrompt('Giải thích thêm tham số PostgreSQL 16 từ kết quả nghiên cứu trước.'),
       });
       tracker.turnIds.add(followUp.turnId);
       await tracker.trackJobForTarget(followUp.turnId);
@@ -994,8 +1000,10 @@ describe.skipIf(!enabled)('RS-1 Set D real DB/Redis/Kafka worker delivery & rest
       else process.env.NEXEDU_RESEARCH_GRAPH_ENABLED = prevFlag;
       if (prevV2Flag === undefined) delete process.env.NEXEDU_RESEARCH_V2_ENABLED;
       else process.env.NEXEDU_RESEARCH_V2_ENABLED = prevV2Flag;
-      if (prevGeminiFlag === undefined) delete process.env.NEXEDU_GEMINI_ENABLED;
-      else process.env.NEXEDU_GEMINI_ENABLED = prevGeminiFlag;
+      if (prevResearchEnabled === undefined) delete process.env.NEXEDU_RESEARCH_ENABLED;
+      else process.env.NEXEDU_RESEARCH_ENABLED = prevResearchEnabled;
+      if (prevQualityFlag === undefined) delete process.env.NEXEDU_RESEARCH_QUALITY_ENABLED;
+      else process.env.NEXEDU_RESEARCH_QUALITY_ENABLED = prevQualityFlag;
       await tracker.cleanup();
     }
   }, 120_000);

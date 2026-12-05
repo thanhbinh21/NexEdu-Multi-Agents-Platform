@@ -1,10 +1,13 @@
 ﻿import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
-  AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiStudySessionCancelV1Schema, aiStudySessionHintV1Schema,
-  aiStudySessionResponseV1Schema, aiStudySessionRevealV1Schema, aiStudySessionStageV1Schema, aiStudySessionStartV1Schema,
-  childTaskBindingV1Schema, companionContextRefsSchema, type AiContextPacketV1, type AiRunDecisionV1, type AiStudySessionCancelV1,
-  type AiStudySessionHintV1, type AiStudySessionResponseV1, type AiStudySessionRevealV1, type AiStudySessionStartV1, type AiStudySessionViewV1,
+  AI_STUDY_DEPTH_PRESETS, AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiStudySessionCancelV1Schema,
+  aiStudySessionFinishV2Schema, aiStudySessionHintV1Schema, aiStudySessionNextV2Schema, aiStudySessionResponseV1Schema,
+  aiStudySessionRevealV1Schema, aiStudySessionStageV1Schema, aiStudySessionStartRequestSchema, aiStudySessionStartV1Schema,
+  aiStudyStateV2Schema, childTaskBindingV1Schema, companionContextRefsSchema, orderedRoadmapGroups,
+  type AiContextPacketV1, type AiRunDecisionV1, type AiStudyDepthV1, type AiStudyEvidenceModeV1, type AiStudySessionCancelV1,
+  type AiStudySessionFinishV2, type AiStudySessionHintV1, type AiStudySessionNextV2, type AiStudySessionResponseV1,
+  type AiStudySessionRevealV1, type AiStudySessionStartRequest, type AiStudySessionViewV1, type AiStudyStateV2,
   type CompanionContextRef, type CompanionDraftAnswer, type CompanionKnowledgeBundle,
 } from '@lms/types';
 import { Prisma, type AiStudySession, type LearningCompanionTurn, type AiUnifiedRun } from '../generated/prisma/index.js';
@@ -12,19 +15,21 @@ import type { AiInferenceIntentV1 } from '../agent-core/policies/canonical-route
 import { operatorAdmissionLock, operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { readBackgroundTransportLane } from '../learning-operator/jobs/background-job-lane.js';
 import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
+import { extractQueryConceptTokens } from './companion-grounding.js';
 import type { CompanionLease } from './companion.service.js';
 import { UnifiedCompanionService, persistUnifiedInvocation } from './unified-companion.service.js';
-import { applyCoachOutput, coachMessages, nextStudyStage, projectStudySession, type StudyInvocation } from './study-coach.js';
+import { publicRoadmapSnapshotFingerprint } from './unified-context.js';
+import { applyCoachOutput, coachMessages, nextStudyStage, parseStudyStateV2, projectStudySession, type StudyInvocation } from './study-coach.js';
 
 type Tx = Prisma.TransactionClient;
 type StudyCommand = StudyInvocation | 'CANCEL';
-type StudyRequest = AiStudySessionStartV1 | AiStudySessionResponseV1 | AiStudySessionCancelV1;
+type StudyRequest = AiStudySessionStartRequest | AiStudySessionResponseV1 | AiStudySessionCancelV1 | AiStudySessionNextV2 | AiStudySessionFinishV2;
 type StudyOutcome = { status: 'COMPLETED' | 'FAILED' | 'UNKNOWN'; reason?: string; dispatchState: 'SENT' | 'UNKNOWN' | 'NOT_SENT';
   answer?: CompanionDraftAnswer; bundle?: CompanionKnowledgeBundle };
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 const code = (error: unknown) => error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
 const unavailable = () => operatorError('SOURCE_UNAVAILABLE');
-const noPayload = { goal: null, sourceRefs: Prisma.DbNull, question: Prisma.DbNull, openQuestionId: null, feedback: null,
+const noPayload = { goal: null, sourceRefs: Prisma.DbNull, studyState: Prisma.DbNull, question: Prisma.DbNull, openQuestionId: null, feedback: null,
   hint: null, explanation: null, summary: null, pendingTurnId: null };
 const sessionLink = (conversationId: string, sessionId: string) => '/ai?conversation=' + conversationId + '&session=' + sessionId;
 
@@ -34,6 +39,50 @@ function publicItems(input: unknown) {
   const refs = parsed.data as { kind: 'ITEM'; id: string }[];
   if (refs.length > 3 || new Set(refs.map(ref => ref.id)).size !== refs.length) throw unavailable();
   return refs;
+}
+
+function v2StoredRefs(input: unknown): CompanionContextRef[] {
+  const parsed = companionContextRefsSchema.safeParse(input);
+  return parsed.success ? parsed.data : [];
+}
+
+function goalSegments(goal: string): string[] {
+  return goal
+    .split(/\s*(?:,|;|và|\bvới\b|\band\b|vs\.?|so sánh|\+)\s*/iu)
+    .map(p => p.trim())
+    .filter(p => p.length >= 2);
+}
+
+function studyGoalConcepts(goal: string): string[][] {
+  return goalSegments(goal.replace(/^\s*(?:quiz|test)\s+(?:me\s+)?(?:on|about)\s+/iu, ''))
+    .map(extractQueryConceptTokens)
+    .filter(tokens => tokens.length > 0);
+}
+
+function splitGoalConcepts(goal: string, targetCount: number, fallbackTitles: string[]): string[] {
+  const rawParts = goalSegments(goal);
+  const pool = [...new Set([...rawParts, ...fallbackTitles])];
+  const result: string[] = [];
+  for (let i = 0; i < targetCount; i++) {
+    const topic = pool[i % Math.max(1, pool.length)] ?? goal;
+    result.push(topic.slice(0, 200));
+  }
+  return result.length ? result : [goal.slice(0, 200)];
+}
+
+function containsTokenPhrase(tokens: string[], phrase: string[]): boolean {
+  return tokens.some((_, start) => phrase.every((token, offset) => tokens[start + offset] === token));
+}
+
+function supportedStudyConcepts(
+  concepts: string[][],
+  item: { title: string; aliases?: string[]; tags?: string[] },
+  passages: Array<{ text: string }>,
+): Set<number> {
+  const itemTokens = new Set(extractQueryConceptTokens([item.title, ...(item.aliases ?? []), ...(item.tags ?? [])].join(' ')));
+  const passageTokens = passages.map(passage => extractQueryConceptTokens(passage.text));
+  return new Set(concepts.flatMap((concept, index) => concept.every(token => itemTokens.has(token))
+    || passageTokens.some(tokens => containsTokenPhrase(tokens, concept)) ? [index] : []));
 }
 
 function packetSources(packet: AiContextPacketV1) {
@@ -50,6 +99,25 @@ function packetSources(packet: AiContextPacketV1) {
     hash: serviceBodyHash([...items.entries()].sort(([a], [b]) => a.localeCompare(b))) };
 }
 
+function packetSourcesV2(packet: AiContextPacketV1, state: AiStudyStateV2) {
+  const items = new Map<string, string>();
+  if (!packet.passages.length && state.evidenceMode !== 'GENERAL') throw unavailable();
+  for (const { rights, sourceRef, text } of packet.passages) {
+    if (rights.accessScope !== 'PUBLIC' || rights.exportScope !== 'APPROVED' || rights.releaseStage !== 'CONTENT'
+      || sourceRef.sourceOwner !== 'CATALOG' || !text
+      || !/^(?:item\.(?:summary|scope)|(?:public_roadmap|skill_roadmap)\.(?:summary|relations|overview)|coreIdea:|example:)/u.test(sourceRef.sectionLocator)) {
+      throw unavailable();
+    }
+    const prior = items.get(sourceRef.entityId);
+    if (prior && prior !== sourceRef.contentFingerprint) throw unavailable();
+    items.set(sourceRef.entityId, sourceRef.contentFingerprint);
+  }
+  return {
+    refs: state.selectedSources ?? v2StoredRefs(state.resolvedItemIds?.slice(0, 5).map(id => ({ kind: 'ITEM' as const, id }))),
+    hash: serviceBodyHash({ version: 2, evidenceMode: state.evidenceMode, passages: [...items.entries()].sort(([a], [b]) => a.localeCompare(b)) }),
+  };
+}
+
 function completed(session: AiStudySession, dispatchState: StudyOutcome['dispatchState']): StudyOutcome {
   return { status: 'COMPLETED', dispatchState, answer: { groundingStatus: 'GENERAL', blocks: [{ evidence: 'GENERAL', citationRefs: [],
     text: 'Mở phiên ôn tập để xem tiến độ: ' + sessionLink(session.conversationId, session.id) }] },
@@ -64,6 +132,31 @@ export class StudySessionService {
     const row = await db.aiStudySession.findFirst({ where: { id, ownerId, conversationId } });
     if (!row) throw operatorError('NOT_FOUND', 404);
     return row;
+  }
+
+  private async priorResponses(actor: TaskActor, session: AiStudySession) {
+    const expiresAt = new Date();
+    const runs = await this.db.aiUnifiedRun.findMany({
+      where: { ownerId: actor.userId, conversationId: session.conversationId, sessionId: session.id, purpose: 'STUDY',
+        status: 'COMPLETED', tombstonedAt: null, payloadExpiresAt: { gt: expiresAt } },
+      orderBy: { createdAt: 'desc' }, take: AI_UNIFIED_LIMITS.sessionGenerates, select: { turnId: true },
+    });
+    if (!runs.length) return [];
+    const turns = await this.db.learningCompanionTurn.findMany({
+      where: { id: { in: runs.map(run => run.turnId) }, ownerId: actor.userId, conversationId: session.conversationId,
+        status: 'COMPLETED', payloadExpiresAt: { gt: expiresAt } },
+      orderBy: { sequence: 'asc' }, select: { sequence: true, input: true },
+    });
+    const responses: Array<{ responseNumber: number; text: string; truncated?: true }> = [];
+    for (const turn of turns) {
+      const input = turn.input && typeof turn.input === 'object' && !Array.isArray(turn.input)
+        ? turn.input as { text?: unknown; unified?: { sessionId?: unknown; commandKind?: unknown } } : undefined;
+      if (input?.unified?.sessionId !== session.id || input.unified.commandKind !== 'RESPOND'
+        || typeof input.text !== 'string' || !input.text.trim()) continue;
+      const text = input.text.trim();
+      responses.push({ responseNumber: responses.length + 1, text: text.slice(0, 1_000), ...(text.length > 1_000 ? { truncated: true } : {}) });
+    }
+    return responses.slice(-AI_STUDY_DEPTH_PRESETS.DETAILED.maxResponses);
   }
 
   private async sources(actor: TaskActor, goal: string, input: CompanionContextRef[] | undefined, signal: AbortSignal) {
@@ -86,15 +179,184 @@ export class StudySessionService {
     return { refs, hash: serviceBodyHash(fingerprints.sort(([a], [b]) => a.localeCompare(b))) };
   }
 
+  private async sourcesV2(
+    actor: TaskActor,
+    goal: string,
+    depthInput: AiStudyDepthV1 | undefined,
+    inputRefs: CompanionContextRef[] | undefined,
+    signal: AbortSignal,
+  ): Promise<{
+    depth: AiStudyDepthV1;
+    questionTarget: number;
+    maxResponses: number;
+    maxGenerates: number;
+    evidenceMode: AiStudyEvidenceModeV1;
+    contextRefs: CompanionContextRef[];
+    resolvedItemIds: string[];
+    agenda: AiStudyStateV2['agenda'];
+    coverageNotes: string[];
+    hash: string;
+  }> {
+    let depth: AiStudyDepthV1 = depthInput ?? 'STANDARD';
+    if (!depthInput && typeof this.db.aiLearnerPreference?.findFirst === 'function') {
+      const depthRow = await this.db.aiLearnerPreference.findFirst({
+        where: { ownerId: actor.userId, kind: 'STUDY_DEPTH', tombstonedAt: null, expiresAt: { gt: new Date() } },
+      }).catch(() => null);
+      if (depthRow && (depthRow.value === 'SIMPLE' || depthRow.value === 'STANDARD' || depthRow.value === 'DETAILED')) {
+        depth = depthRow.value;
+      }
+    }
+    const preset = AI_STUDY_DEPTH_PRESETS[depth];
+    const catalog = await getPublicRoadmapCatalog(signal, { fresh: true });
+    const itemById = new Map(catalog.dataset.items.map(item => [item.id, item]));
+    const roadmapById = new Map(catalog.dataset.roadmaps.filter(r => ['SUPPORTED', 'PREVIEW'].includes(r.status)).map(r => [r.id, r]));
+
+    const resolvedItemIds: string[] = [];
+    const fallbackTitles: string[] = [];
+    const coverageNotes: string[] = [];
+    let fingerprints: Array<[string, string]> = [];
+    let contextRefs: CompanionContextRef[] = [];
+    let evidenceMode: AiStudyEvidenceModeV1 = 'CATALOG';
+    const eligibleItems: Array<{ item: (typeof catalog.dataset.items)[number]; passages: Array<{ text: string }> }> = [];
+
+    if (inputRefs?.length) {
+      if (inputRefs.some(ref => ref.kind !== 'ITEM' && ref.kind !== 'PUBLIC_ROADMAP' && ref.kind !== 'SKILL_ROADMAP')) {
+        throw unavailable();
+      }
+      contextRefs = inputRefs;
+      const resolved = await this.runtime.contexts.resolveCompanionContexts(actor, inputRefs, signal);
+      for (const ref of inputRefs) {
+        const match = resolved.contexts.find(c => JSON.stringify(c.ref) === JSON.stringify(ref));
+        if (!match || !match.readable || (ref.kind !== 'MY_ROADMAP' && match.providerDisposition !== 'ELIGIBLE')) {
+          throw unavailable();
+        }
+        let sourceItemCount = 0;
+        if (ref.kind === 'ITEM') {
+          const item = itemById.get(ref.id);
+          if (!item) throw unavailable();
+          sourceItemCount = 1;
+          if (!resolvedItemIds.includes(item.id)) resolvedItemIds.push(item.id);
+          fallbackTitles.push(item.title);
+          fingerprints.push([`ITEM:${item.id}`, serviceBodyHash(item)]);
+        } else if (ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP') {
+          const roadmap = roadmapById.get(ref.id);
+          if (!roadmap) throw unavailable();
+          fallbackTitles.push(roadmap.title);
+          const orderedGroups = orderedRoadmapGroups(roadmap.groups ?? []);
+          const groupOrder = new Map(orderedGroups.map((g, idx) => [g.id, idx]));
+          const sortedPlacements = [...roadmap.placements].sort((a, b) =>
+            (groupOrder.get(a.groupId ?? '') ?? 999) - (groupOrder.get(b.groupId ?? '') ?? 999) || a.order - b.order);
+          for (const pl of sortedPlacements) {
+            const item = itemById.get(pl.itemId);
+            if (item) {
+              sourceItemCount += 1;
+              if (resolvedItemIds.length < 60 && !resolvedItemIds.includes(pl.itemId)) {
+                resolvedItemIds.push(pl.itemId);
+                fallbackTitles.push(item.title);
+              }
+            }
+          }
+          fingerprints.push([`${ref.kind}:${roadmap.id}`, publicRoadmapSnapshotFingerprint(ref, roadmap, catalog.dataset)]);
+        }
+        if (sourceItemCount === 0) throw unavailable();
+      }
+    } else {
+      const retrieval = typeof this.runtime.grounding.retrieveCompanionKnowledgeWithDiagnostics === 'function'
+        ? await this.runtime.grounding.retrieveCompanionKnowledgeWithDiagnostics(goal, signal, { purpose: 'STUDY' })
+        : { bundle: await this.runtime.grounding.retrieveCompanionKnowledge(goal, signal) };
+      const concepts = studyGoalConcepts(goal);
+      const passagesByItem = new Map<string, Array<{ text: string }>>();
+      for (const passage of retrieval.bundle.passages) {
+        if (passage.target.kind !== 'ITEM' || !passage.providerUseEligible || passage.access !== 'PUBLIC') continue;
+        const id = passage.target.itemId;
+        passagesByItem.set(id, [...(passagesByItem.get(id) ?? []), passage]);
+      }
+      const conceptSupportByItem = new Map<string, Set<number>>();
+      const matchedIds = [...passagesByItem.keys()].filter(id => {
+        const item = itemById.get(id);
+        if (!item) return false;
+        const support = supportedStudyConcepts(concepts, item, passagesByItem.get(id)!);
+        if (!support.size) return false;
+        conceptSupportByItem.set(id, support);
+        return true;
+      }).slice(0, 12);
+      if (matchedIds.length) {
+        const candidateRefs = matchedIds.slice(0, 5).map(id => ({ kind: 'ITEM' as const, id }));
+        const resolved = await this.runtime.contexts.resolveCompanionContexts(actor, candidateRefs, signal);
+        const eligibleIds = matchedIds.filter(id => resolved.contexts.some(c =>
+          c.ref.kind === 'ITEM' && c.ref.id === id && c.readable && c.providerDisposition === 'ELIGIBLE'));
+        for (const id of eligibleIds) {
+          resolvedItemIds.push(id);
+          const item = itemById.get(id);
+          if (item) {
+            eligibleItems.push({ item, passages: passagesByItem.get(id) ?? [] });
+            fallbackTitles.push(item.title);
+            fingerprints.push([`ITEM:${id}`, serviceBodyHash(item)]);
+          }
+        }
+        contextRefs = resolvedItemIds.slice(0, 5).map(id => ({ kind: 'ITEM' as const, id }));
+        const coveredConcepts = new Set(eligibleIds.flatMap(id => [...(conceptSupportByItem.get(id) ?? [])]));
+        if (coveredConcepts.size < concepts.length) evidenceMode = 'MIXED';
+      }
+      if (!resolvedItemIds.length) {
+        evidenceMode = 'GENERAL';
+        coverageNotes.push('Chủ đề chưa có nguồn giáo trình NexEdu khớp trực tiếp; câu hỏi sử dụng kiến thức nền tảng chung.');
+      } else if (evidenceMode === 'MIXED') {
+        coverageNotes.push('Một phần khái niệm trong mục tiêu được kết hợp giữa nguồn NexEdu và kiến thức nền tảng chung.');
+      }
+    }
+
+    const agendaTopics = splitGoalConcepts(goal, preset.questionTarget, fallbackTitles);
+    const agenda = agendaTopics.map((topic, idx) => {
+      if (evidenceMode !== 'MIXED') return { index: idx + 1, topic, evidenceMode };
+      const topicConcepts = studyGoalConcepts(topic);
+      const conceptsToCheck = topicConcepts.length ? topicConcepts : [extractQueryConceptTokens(topic)].filter(t => t.length > 0);
+      const backed = fallbackTitles.includes(topic) || (conceptsToCheck.length > 0 && eligibleItems.some(entry =>
+        supportedStudyConcepts(conceptsToCheck, entry.item, entry.passages).size > 0));
+      return {
+        index: idx + 1,
+        topic,
+        evidenceMode: backed ? 'CATALOG' as const : 'GENERAL' as const,
+      };
+    });
+    const hash = serviceBodyHash({
+      version: 2,
+      refs: contextRefs,
+      fingerprints: fingerprints.sort(([a], [b]) => a.localeCompare(b)),
+    });
+    return {
+      depth,
+      questionTarget: preset.questionTarget,
+      maxResponses: preset.maxResponses,
+      maxGenerates: preset.maxGenerates,
+      evidenceMode,
+      contextRefs,
+      resolvedItemIds,
+      agenda,
+      coverageNotes,
+      hash,
+    };
+  }
+
   async get(actor: TaskActor, conversationId: string, id: string): Promise<AiStudySessionViewV1> {
     await this.runtime.options.assertActive(actor);
     const session = await this.findSession(this.db, actor.userId, conversationId, id);
+    const isV2 = (session as { sessionVersion?: unknown }).sessionVersion === 2;
     try {
       await this.runtime.assertConversation(actor, conversationId);
       if (['CANCELLED', 'REVOKED', 'EXPIRED'].includes(session.status) || session.tombstonedAt || session.payloadExpiresAt <= new Date())
         return projectStudySession(session);
-      if (!session.goal || (await this.sources(actor, session.goal, publicItems(session.sourceRefs), AbortSignal.timeout(10_000))).hash !== session.sourcePacketHash)
-        throw unavailable();
+      if (isV2) {
+        const state = parseStudyStateV2(session as { sessionVersion?: unknown; studyState?: unknown });
+        if (!session.goal || !state) throw unavailable();
+        if (state.selectedSources?.length) {
+          const check = await this.sourcesV2(actor, session.goal, state.depth, state.selectedSources, AbortSignal.timeout(10_000));
+          if (check.hash !== session.sourcePacketHash) throw unavailable();
+        }
+      } else {
+        if (!session.goal || (await this.sources(actor, session.goal, publicItems(session.sourceRefs), AbortSignal.timeout(10_000))).hash !== session.sourcePacketHash)
+          throw unavailable();
+      }
     } catch (error) {
       if (code(error) === 'EXPIRED') return projectStudySession(session, 'EXPIRED');
       if (['CONSENT_STALE','SOURCE_UNAVAILABLE','NOT_FOUND','FORBIDDEN'].includes(code(error))) return projectStudySession(session, 'REVOKED');
@@ -105,11 +367,27 @@ export class StudySessionService {
     return projectStudySession(current);
   }
 
-  start(actor: TaskActor, c: string, body: AiStudySessionStartV1) { return this.command(actor, c, undefined, 'START', aiStudySessionStartV1Schema.parse(body)); }
-  respond(actor: TaskActor, c: string, s: string, body: AiStudySessionResponseV1) { return this.command(actor, c, s, 'RESPOND', aiStudySessionResponseV1Schema.parse(body)); }
-  hint(actor: TaskActor, c: string, s: string, body: AiStudySessionHintV1) { return this.command(actor, c, s, 'HINT', aiStudySessionHintV1Schema.parse(body)); }
-  reveal(actor: TaskActor, c: string, s: string, body: AiStudySessionRevealV1) { return this.command(actor, c, s, 'REVEAL', aiStudySessionRevealV1Schema.parse(body)); }
-  cancel(actor: TaskActor, c: string, s: string, body: AiStudySessionCancelV1) { return this.command(actor, c, s, 'CANCEL', aiStudySessionCancelV1Schema.parse(body)); }
+  start(actor: TaskActor, c: string, body: AiStudySessionStartRequest) {
+    return this.command(actor, c, undefined, 'START', aiStudySessionStartRequestSchema.parse(body));
+  }
+  respond(actor: TaskActor, c: string, s: string, body: AiStudySessionResponseV1) {
+    return this.command(actor, c, s, 'RESPOND', aiStudySessionResponseV1Schema.parse(body));
+  }
+  hint(actor: TaskActor, c: string, s: string, body: AiStudySessionHintV1) {
+    return this.command(actor, c, s, 'HINT', aiStudySessionHintV1Schema.parse(body));
+  }
+  reveal(actor: TaskActor, c: string, s: string, body: AiStudySessionRevealV1) {
+    return this.command(actor, c, s, 'REVEAL', aiStudySessionRevealV1Schema.parse(body));
+  }
+  next(actor: TaskActor, c: string, s: string, body: AiStudySessionNextV2) {
+    return this.command(actor, c, s, 'NEXT', aiStudySessionNextV2Schema.parse(body));
+  }
+  finish(actor: TaskActor, c: string, s: string, body: AiStudySessionFinishV2) {
+    return this.command(actor, c, s, 'FINISH', aiStudySessionFinishV2Schema.parse(body));
+  }
+  cancel(actor: TaskActor, c: string, s: string, body: AiStudySessionCancelV1) {
+    return this.command(actor, c, s, 'CANCEL', aiStudySessionCancelV1Schema.parse(body));
+  }
 
   private async command(actor: TaskActor, conversationId: string, id: string | undefined, kind: StudyCommand, request: StudyRequest) {
     const conversation = await this.runtime.assertConversation(actor, conversationId);
@@ -124,7 +402,13 @@ export class StudySessionService {
       checkReplay(previous);
       return this.replay(actor, conversationId, previous);
     }
-    const selected = 'goal' in request ? await this.sources(actor, request.goal, request.sourceRefs, AbortSignal.timeout(10_000)) : undefined;
+    const isStartV2 = kind === 'START' && 'schemaVersion' in request && request.schemaVersion === 2;
+    const selectedV1 = kind === 'START' && !isStartV2 && 'goal' in request
+      ? await this.sources(actor, request.goal, request.sourceRefs, AbortSignal.timeout(10_000))
+      : undefined;
+    const selectedV2 = isStartV2 && 'goal' in request
+      ? await this.sourcesV2(actor, request.goal, request.depth, request.sourceRefs, AbortSignal.timeout(10_000))
+      : undefined;
     if (id && kind !== 'CANCEL') {
       const current = await this.get(actor, conversationId, id);
       if (current.status !== 'ACTIVE' || current.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
@@ -153,20 +437,68 @@ export class StudySessionService {
         if (!authority || authority.state !== 'ACTIVE' || !await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE',503);
         if (await tx.learningCompanionTurn.findFirst({ where: { ownerId: actor.userId, status: { in: ['QUEUED','RUNNING'] } }, select:{id:true} }))
           throw operatorError('BUSY',429);
-        if (!session && 'goal' in request && selected) {
-          session = await tx.aiStudySession.create({ data: { ownerId: actor.userId, conversationId, requestId: request.requestId, requestHash,
-            goal: request.goal, goalHash: serviceBodyHash(request.goal), sourceRefs: json(selected.refs), sourcePacketHash: selected.hash,
+        if (!session && 'goal' in request && selectedV2) {
+          const studyState: AiStudyStateV2 = {
+            schemaVersion: 2,
+            depth: selectedV2.depth,
+            evidenceMode: selectedV2.evidenceMode,
+            questionTarget: selectedV2.questionTarget,
+            currentQuestionIndex: 0,
+            completedQuestionIds: [],
+            currentQuestionAttemptCount: 0,
+            agenda: selectedV2.agenda,
+            ...(selectedV2.contextRefs.length ? { selectedSources: selectedV2.contextRefs } : {}),
+            ...(selectedV2.resolvedItemIds.length ? { resolvedItemIds: selectedV2.resolvedItemIds } : {}),
+            ...(selectedV2.coverageNotes.length ? { coverageNotes: selectedV2.coverageNotes } : {}),
+          };
+          session = await tx.aiStudySession.create({ data: {
+            ownerId: actor.userId, conversationId, requestId: request.requestId, requestHash,
+            goal: request.goal, goalHash: serviceBodyHash(request.goal),
+            sourceRefs: json(selectedV2.contextRefs), sourcePacketHash: selectedV2.hash,
+            sessionVersion: 2, studyState: json(studyState),
+            maxResponses: selectedV2.maxResponses, maxGenerates: selectedV2.maxGenerates,
             writerGeneration: authority.generation, profileVersion: current.profileVersion, termsVersion: current.termsVersion,
             policyVersion: 'unified-ai-v1', consentRevision: current.revision, metadataExpiresAt: current.metadataExpiresAt,
-            payloadExpiresAt: new Date(Math.min(+current.payloadExpiresAt, request.timeboxMinutes ? Date.now() + request.timeboxMinutes * 60_000 : Infinity)) } });
+            payloadExpiresAt: current.payloadExpiresAt,
+          } });
+        } else if (!session && 'goal' in request && selectedV1) {
+          const parsedV1 = aiStudySessionStartV1Schema.parse(request);
+          session = await tx.aiStudySession.create({ data: { ownerId: actor.userId, conversationId, requestId: request.requestId, requestHash,
+            goal: parsedV1.goal, goalHash: serviceBodyHash(parsedV1.goal), sourceRefs: json(selectedV1.refs), sourcePacketHash: selectedV1.hash,
+            writerGeneration: authority.generation, profileVersion: current.profileVersion, termsVersion: current.termsVersion,
+            policyVersion: 'unified-ai-v1', consentRevision: current.revision, metadataExpiresAt: current.metadataExpiresAt,
+            payloadExpiresAt: new Date(Math.min(+current.payloadExpiresAt, parsedV1.timeboxMinutes ? Date.now() + parsedV1.timeboxMinutes * 60_000 : Infinity)) } });
         } else if (session && kind !== 'START' && kind !== 'CANCEL') {
+          const isV2Session = (session as { sessionVersion?: unknown }).sessionVersion === 2;
+          if ((kind === 'NEXT' || kind === 'FINISH') && !isV2Session) throw operatorError('STALE_TASK');
+          if ('questionId' in request && request.questionId && session.openQuestionId !== request.questionId) {
+            throw operatorError('STALE_TASK');
+          }
           const stage = nextStudyStage(session, kind);
-          session = await tx.aiStudySession.update({ where: { id: session.id }, data: { stage, explanation: null,
+          let nextStateUpdate: Prisma.InputJsonValue | undefined;
+          if (isV2Session) {
+            const state = parseStudyStateV2(session as { sessionVersion?: unknown; studyState?: unknown });
+            if (state && kind === 'NEXT' && 'selfExplanation' in request && request.selfExplanation) {
+              nextStateUpdate = json({
+                ...state,
+                selfExplanations: [...(state.selfExplanations ?? []), { questionId: request.questionId, note: request.selfExplanation }].slice(-6),
+              });
+            }
+          }
+          session = await tx.aiStudySession.update({ where: { id: session.id }, data: {
+            stage,
+            explanation: null,
+            ...(kind === 'NEXT' || kind === 'FINISH' ? { feedback: null, hint: null } : {}),
+            ...(nextStateUpdate ? { studyState: nextStateUpdate } : {}),
             revision: { increment: 1 }, consentRevision: current.revision, writerGeneration: authority.generation,
-            ...(kind === 'RESPOND' ? { responseCount: { increment: 1 } } : {}) } });
+            ...(kind === 'RESPOND' ? { responseCount: { increment: 1 } } : {}),
+          } });
         } else throw operatorError('INVALID_INPUT',400);
+        const turnRefs = (session as { sessionVersion?: unknown }).sessionVersion === 2
+          ? v2StoredRefs(session.sourceRefs)
+          : publicItems(session.sourceRefs);
         const admitted = await persistUnifiedInvocation(tx, actor, current, { requestId: request.requestId, requestHash,
-          text: 'response' in request ? request.response : session.goal!, contextRefs: publicItems(session.sourceRefs), purpose: 'STUDY', commandKind: kind,
+          text: 'response' in request ? request.response : session.goal!, contextRefs: turnRefs, purpose: 'STUDY', commandKind: kind,
           session: { id: session.id, revision: session.revision, stage: session.stage, sourcePacketHash: session.sourcePacketHash } }, authority.generation);
         ({turnId, runId} = admitted);
         session = await tx.aiStudySession.update({ where: { id: session.id }, data: { pendingTurnId: turnId } });
@@ -182,7 +514,17 @@ export class StudySessionService {
     if (view.status === 'ACTIVE' && saved.turnId && view.revision !== saved.resultRevision) {
       const run = await this.db.aiUnifiedRun.findUnique({where:{turnId:saved.turnId}});
       if (run?.sessionId === view.id) return {schemaVersion: 1 as const, id:view.id, conversationId, createdAt:view.createdAt, expiresAt:view.expiresAt,
-        revision:saved.resultRevision, status:'ACTIVE' as const, stage:aiStudySessionStageV1Schema.parse(run.sessionStage), pendingTurnId:saved.turnId};
+        revision:saved.resultRevision, status:'ACTIVE' as const, stage:aiStudySessionStageV1Schema.parse(run.sessionStage), pendingTurnId:saved.turnId,
+        ...(view.sessionVersion ? { sessionVersion: view.sessionVersion } : {}),
+        ...(view.depth ? { depth: view.depth } : {}),
+        ...(view.evidenceMode ? { evidenceMode: view.evidenceMode } : {}),
+        ...(view.questionTarget ? { questionTarget: view.questionTarget } : {}),
+        ...(view.currentQuestionIndex !== undefined ? { currentQuestionIndex: view.currentQuestionIndex } : {}),
+        ...(view.completedQuestionIds ? { completedQuestionIds: view.completedQuestionIds } : {}),
+        ...(view.currentQuestionAttemptCount !== undefined ? { currentQuestionAttemptCount: view.currentQuestionAttemptCount } : {}),
+        ...(view.agenda ? { agenda: view.agenda } : {}),
+        ...(view.coverageNotes ? { coverageNotes: view.coverageNotes } : {}),
+      };
     }
     return view;
   }
@@ -340,11 +682,21 @@ export class StudySessionService {
       await this.runtime.assertConversation(actor, run.conversationId);
       const command = await this.db.aiStudySessionCommand.findFirst({where:{sessionId:session.id, ownerId:actor.userId, runId:run.id, turnId:row.id}});
       const kind = command?.kind;
-      if (kind !== 'START' && kind !== 'RESPOND' && kind !== 'HINT' && kind !== 'REVEAL') throw operatorError('STALE_TASK');
+      const isV2 = (session as { sessionVersion?: unknown }).sessionVersion === 2;
+      const v2State = isV2 ? parseStudyStateV2(session as { sessionVersion?: unknown; studyState?: unknown }) : undefined;
+      if (kind !== 'START' && kind !== 'RESPOND' && kind !== 'HINT' && kind !== 'REVEAL'
+        && (!isV2 || (kind !== 'NEXT' && kind !== 'FINISH'))) throw operatorError('STALE_TASK');
+      if (isV2 && !v2State) throw unavailable();
       const stage = aiStudySessionStageV1Schema.parse(session.stage);
+      const packetRefs = isV2 ? v2StoredRefs(session.sourceRefs) : publicItems(session.sourceRefs);
       const packet = run.contextPacket ? aiContextPacketV1Schema.parse(run.contextPacket) :
-        (await this.runtime.buildContext(actor, run, session.goal, publicItems(session.sourceRefs), boundedSignal)).packet;
-      if (packetSources(packet).hash !== session.sourcePacketHash || packet.goalHash !== session.goalHash) throw unavailable();
+        (await this.runtime.buildContext(actor, run, session.goal, packetRefs, boundedSignal)).packet;
+      if (isV2 && v2State) {
+        packetSourcesV2(packet, v2State);
+        if (packet.goalHash !== session.goalHash) throw unavailable();
+      } else {
+        if (packetSources(packet).hash !== session.sourcePacketHash || packet.goalHash !== session.goalHash) throw unavailable();
+      }
       const claimed = run;
       await this.db.$transaction(async tx => {
         await this.checkLease(tx,lease);
@@ -356,14 +708,40 @@ export class StudySessionService {
       run = {...run,status:'RUNNING',goalHash:packet.goalHash,contextHash:packet.packetHash};
       const input = row.input && typeof row.input === 'object' && !Array.isArray(row.input) ? row.input : {};
       if (kind === 'RESPOND' && typeof input.text !== 'string') throw operatorError('INVALID_INPUT');
-      const specification = { purpose:'STUDY' as const, taskClass:'STUDY_TURN' as const, outputSchemaRef:'ai.study.turn.v1' as const,
-        maxOutputTokens:AI_UNIFIED_LIMITS.childOutputTokens, messages:coachMessages(kind,stage,packet,session,kind === 'RESPOND' ? String(input.text) : undefined) };
+      const priorResponses = isV2 && stage === 'SUMMARY' ? await this.priorResponses(actor, session) : [];
+      const specification = {
+        purpose:'STUDY' as const,
+        taskClass:'STUDY_TURN' as const,
+        outputSchemaRef: (isV2 ? 'ai.study.turn.v2' : 'ai.study.turn.v1') as 'ai.study.turn.v1' | 'ai.study.turn.v2',
+        maxOutputTokens:AI_UNIFIED_LIMITS.childOutputTokens,
+        messages:coachMessages(kind as StudyInvocation,stage,packet,session,kind === 'RESPOND' ? String(input.text) : undefined, priorResponses),
+      };
       const result = existing?.status === 'SETTLED' && existing.providerRequestId
         ? await this.runtime.cpm.getCapabilityRequest('ai-service','companion-text',existing.providerRequestId,['ai:companion:use'])
         : await this.runtime.invoke(actor,run,packet,logicalStepId,specification,boundedSignal);
       outcome.dispatchState = result.status === 'SETTLED' ? 'SENT' : result.harness?.dispatchCertainty ?? 'UNKNOWN';
       if (result.status !== 'SETTLED') throw operatorError(outcome.dispatchState === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : 'UNAVAILABLE');
-      update = applyCoachOutput(kind,stage,result.result,packet.passages.map(p => p.sourceRef.refId));
+      const targetIndex = kind === 'NEXT'
+        ? Math.min((v2State?.currentQuestionIndex ?? 0) + 1, v2State?.questionTarget ?? 1)
+        : Math.max(1, v2State?.currentQuestionIndex ?? 1);
+      const currentAgenda = v2State?.agenda.find(a => a.index === targetIndex) ?? v2State?.agenda[0];
+      const questionEvidenceMode = stage === 'SUMMARY' ? v2State?.evidenceMode : (currentAgenda?.evidenceMode ?? v2State?.evidenceMode);
+      const allowedRefs = isV2 && v2State && questionEvidenceMode === 'GENERAL'
+        ? []
+        : packet.passages.map(p => p.sourceRef.refId);
+      update = applyCoachOutput(
+        kind as StudyInvocation,
+        stage,
+        result.result,
+        allowedRefs,
+        isV2 && v2State ? {
+          sessionVersion: 2,
+          evidenceMode: v2State.evidenceMode,
+          questionEvidenceMode,
+          stage,
+          legacyMixedAgenda: stage !== 'SUMMARY' && currentAgenda?.evidenceMode === 'MIXED',
+        } : undefined,
+      );
       await this.runtime.assertPacketCurrent(actor,packet,boundedSignal);
       boundedSignal.throwIfAborted();
       outcome = completed(session,'SENT');
@@ -392,11 +770,50 @@ export class StudySessionService {
         revision:boundRun.revision, workflowEpoch:boundRun.workflowEpoch, writerGeneration:lease.writerGeneration},
         data:{ status:outcome.status, revision:{increment:1} }});
       if (changed.count !== 1) throw operatorError('STALE_TASK');
-      const closed = current.stage === 'SUMMARY' || current.usedGenerates + current.reservedGenerates >= current.maxGenerates;
+      const currentIsV2 = (current as { sessionVersion?: unknown }).sessionVersion === 2;
+      const currentState = currentIsV2 ? parseStudyStateV2(current as { sessionVersion?: unknown; studyState?: unknown }) : undefined;
+      const command = update && currentIsV2 && typeof tx.aiStudySessionCommand?.findFirst === 'function'
+        ? await tx.aiStudySessionCommand.findFirst({ where: { sessionId: session.id, ownerId: actor.userId, runId: boundRun.id, turnId: row.id } })
+        : null;
+      const cmdKind = command?.kind;
+      let nextStateJson: Prisma.InputJsonValue | undefined;
+      if (update && currentIsV2 && currentState) {
+        let nextState = { ...currentState };
+        if (update.question && (cmdKind === 'START' || cmdKind === 'NEXT')) {
+          nextState = {
+            ...nextState,
+            currentQuestionIndex: Math.min(nextState.questionTarget, nextState.currentQuestionIndex + 1),
+            currentQuestionAttemptCount: 0,
+          };
+        }
+        if (cmdKind === 'RESPOND') {
+          const completedIds = current.openQuestionId && !nextState.completedQuestionIds.includes(current.openQuestionId)
+            ? [...nextState.completedQuestionIds, current.openQuestionId]
+            : nextState.completedQuestionIds;
+          nextState = {
+            ...nextState,
+            currentQuestionAttemptCount: Math.min(2, nextState.currentQuestionAttemptCount + 1),
+            completedQuestionIds: completedIds.slice(0, 6),
+          };
+        }
+        if (current.stage === 'REVEALED' && current.openQuestionId && !nextState.completedQuestionIds.includes(current.openQuestionId)) {
+          nextState = {
+            ...nextState,
+            completedQuestionIds: [...nextState.completedQuestionIds, current.openQuestionId].slice(0, 6),
+          };
+        }
+        nextStateJson = json(nextState);
+      }
+      const closed = current.stage === 'SUMMARY' || (!currentIsV2 && current.usedGenerates + current.reservedGenerates >= current.maxGenerates);
       const stale = outcome.reason === 'SOURCE_UNAVAILABLE' || outcome.reason === 'CONSENT_STALE';
-      const data: Prisma.AiStudySessionUpdateManyMutationInput = update ? { ...update, ...(update.question ? {openQuestionId:update.question.id} : {}),
-        pendingTurnId:null, status:closed ? 'COMPLETED' : 'ACTIVE' } : stale ? {...noPayload,status:'REVOKED',tombstonedAt:now} :
-        {...noPayload,status:'CANCELLED',tombstonedAt:now};
+      const data: Prisma.AiStudySessionUpdateManyMutationInput = update ? {
+        ...update,
+        ...(update.question ? { openQuestionId: update.question.id } : {}),
+        ...(nextStateJson ? { studyState: nextStateJson } : {}),
+        pendingTurnId: null,
+        status: closed ? 'COMPLETED' : 'ACTIVE',
+      } : stale ? { ...noPayload, status: 'REVOKED', tombstonedAt: now }
+        : { ...noPayload, status: 'CANCELLED', tombstonedAt: now };
       await tx.aiStudySession.updateMany({where:{id:session.id,status:'ACTIVE',revision:boundRun.sessionRevision!,pendingTurnId:row.id},
         data:{...data, revision:{increment:1}}});
       return outcome;

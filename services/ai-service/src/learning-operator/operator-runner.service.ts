@@ -1,8 +1,8 @@
 import { isAgentPolicyEnabled } from '../agent-core/policies/actor-policy.js';
 import { randomUUID } from 'node:crypto';
 import type { OnModuleInit, OnModuleDestroy } from '@nestjs/common';
-import { operatorDecisionSchema, startOperatorTaskInputSchema, ownerPrepareRequestSchema, type OwnerPrepareRequest,
-  type OperatorDecision, type OperatorTaskMessage, type ProviderDecisionResult } from '@lms/types';
+import { operatorDecisionSchema, ownerComposedRoadmapInputV3Schema, startOperatorTaskInputSchema, ownerPrepareRequestSchema,
+  type OwnerComposedRoadmapInputV3, type OwnerPrepareRequest, type OperatorDecision, type OperatorTaskMessage, type ProviderDecisionResult } from '@lms/types';
 import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
 import { Prisma, type LearningOperatorTask } from '../generated/prisma/index.js';
 import { serviceBodyHash } from '@lms/nestjs-common';
@@ -352,6 +352,10 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       }
       if (task.kind === 'ARCHIVE_CREATED_PLAN') { await this.prepareArchive(actor, task, lease); return; }
       if ((task.payload as Record<string, unknown> | null)?.append) { await this.prepareAppend(actor, task, lease); return; }
+      if ((task.payload as Record<string, unknown> | null)?.compositionDraft
+        && !(task.checkpoint && record(task.checkpoint) && task.checkpoint.pendingOwnerPrepare)) {
+        await this.prepareComposedRoadmap(actor, task, lease); return;
+      }
       const checkpoint: Checkpoint = task.checkpoint as unknown as Checkpoint ?? {
         context: { actorId: actor.userId, taskId: task.id, traceId: actor.traceId, ownerControlEpoch: 1, nextProposalRevision: 1,
           observedRefs: [], observedSkills: {}, observedItems: [], readSkills: [], candidates: {} }, observations: [],
@@ -375,11 +379,17 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
       if (checkpoint.pendingOwnerPrepare) {
         pendingOwnerPrepareInFlight = true;
         const pendingMode = checkpoint.pendingOwnerPrepare.request.recipe.mode;
+        if (pendingMode === 'COMPOSED_ROADMAP') {
+          await this.prepareComposedRoadmap(actor, task, lease, checkpoint.pendingOwnerPrepare.request.recipe);
+          pendingOwnerPrepareInFlight = false;
+          return;
+        }
         if (pendingMode === 'REMOVE_PLACEMENTS' || pendingMode === 'RENAME_TITLE' || pendingMode === 'REORDER_PLACEMENTS'
-          || pendingMode === 'ITEM_ADD' || pendingMode === 'ITEM_REMOVE' || pendingMode === 'ITEM_UPDATE' || pendingMode === 'ITEM_REORDER') {
+          || pendingMode === 'ITEM_ADD' || pendingMode === 'ITEM_REMOVE' || pendingMode === 'ITEM_UPDATE' || pendingMode === 'ITEM_REORDER'
+          || pendingMode === 'EDIT_COMPOSED_STRUCTURE') {
           let prepared: RemotePreparedEdit;
           try { prepared = await this.tools.reconcilePendingEdit(checkpoint.context, checkpoint.pendingOwnerPrepare, directRecipeForRecovery,
-            pendingMode.startsWith('ITEM_') ? () => this.reserveOwnerRead(lease, checkpoint) : undefined); }
+            pendingMode.startsWith('ITEM_') || pendingMode === 'EDIT_COMPOSED_STRUCTURE' ? () => this.reserveOwnerRead(lease, checkpoint) : undefined); }
           catch { await this.release(lease, 'PARTIAL', { reason: 'UNKNOWN_OUTCOME' }); return; }
           await this.presentEdit(actor, task, lease, checkpoint, prepared);
           pendingOwnerPrepareInFlight = false;
@@ -470,7 +480,7 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
         await this.tasks.updateLease(lease, { checkpoint: operatorJson(checkpoint) });
         pendingOwnerPrepareInFlight = true;
       };
-      if (correction && ('title' in correction || 'skillRoadmapIds' in correction)) {
+      if (correction && ('title' in correction || 'skillRoadmapIds' in correction || 'compositionDraft' in correction)) {
         await this.prepareRevision(actor, task, lease, checkpoint, correction, persistOwnerPrepare);
         return;
       }
@@ -1092,18 +1102,36 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
 
   private async presentEdit(actor: TaskActor, task: LearningOperatorTask, lease: OperatorLease, checkpoint: Checkpoint,
     prepared: RemotePreparedEdit) {
-    if (task.kind !== 'EDIT_OWNED_ROADMAP' || prepared.preview.operation.kind !== prepared.recipe.mode
-      || prepared.preview.planId !== prepared.recipe.planId || prepared.preview.revision !== prepared.recipe.expectedRevision) {
-      throw operatorError('INTEGRITY_FAILURE', 500);
+    if (task.kind !== 'EDIT_OWNED_ROADMAP') throw operatorError('INTEGRITY_FAILURE', 500);
+    let sourceRefs: string[];
+    let projection: Record<string, unknown>;
+    if (prepared.preview.kind === 'EDIT_COMPOSED_STRUCTURE') {
+      if (prepared.recipe.mode !== 'EDIT_COMPOSED_STRUCTURE'
+        || prepared.preview.planId !== prepared.recipe.planId
+        || prepared.preview.sourceRevision !== prepared.recipe.expectedRevision) {
+        throw operatorError('INTEGRITY_FAILURE', 500);
+      }
+      sourceRefs = [`MY_ROADMAP:${prepared.preview.planId}`];
+      projection = {
+        title: prepared.preview.title,
+        status: 'ACTIVE',
+        revision: prepared.preview.sourceRevision,
+        structureEdit: prepared.preview,
+      };
+    } else {
+      if (prepared.preview.operation.kind !== prepared.recipe.mode
+        || prepared.preview.planId !== prepared.recipe.planId || prepared.preview.revision !== prepared.recipe.expectedRevision) {
+        throw operatorError('INTEGRITY_FAILURE', 500);
+      }
+      sourceRefs = [`MY_ROADMAP:${prepared.preview.planId}`,
+        ...(prepared.recipe.mode === 'ITEM_ADD' ? [`ROADMAP:${prepared.recipe.sourceRoadmapId}`, `ITEM:${prepared.recipe.itemId}`] : [])];
+      projection = { title: prepared.preview.title, status: prepared.preview.status,
+        revision: prepared.preview.revision, edit: prepared.preview };
     }
     delete checkpoint.pendingOwnerPrepare;
-    const sourceRefs = [`MY_ROADMAP:${prepared.preview.planId}`,
-      ...(prepared.recipe.mode === 'ITEM_ADD' ? [`ROADMAP:${prepared.recipe.sourceRoadmapId}`, `ITEM:${prepared.recipe.itemId}`] : [])];
     checkpoint.observations.push({ name: prepared.recipe.mode, observation: {
       status: 'data', sourceRefs, truncated: false,
     } });
-    const projection = { title: prepared.preview.title, status: prepared.preview.status,
-      revision: prepared.preview.revision, edit: prepared.preview };
     await this.tasks.prisma.$transaction(async tx => {
       const current = await lockOperatorTask(tx, task.id); assertOperatorLease(current, lease);
       if (current.kind !== 'EDIT_OWNED_ROADMAP') throw operatorError('INTEGRITY_FAILURE', 500);
@@ -1131,9 +1159,75 @@ export class OperatorRunnerService implements OnModuleInit, OnModuleDestroy {
     await this.tasks.finishOwnerOperation(actor, task.id, operationId, lease, evidence);
   }
 
+  private async prepareComposedRoadmap(actor: TaskActor, task: LearningOperatorTask, lease: OperatorLease,
+    draftOverride?: Record<string, unknown>) {
+    const payload = (task.payload ?? {}) as Record<string, unknown>;
+    const rawDraft = draftOverride ?? payload.compositionDraft;
+    const draft = ownerComposedRoadmapInputV3Schema.parse(rawDraft);
+    const controls = (task.controls ?? {}) as Record<string, unknown>;
+    const controlEpoch = Number(controls.ownerControlEpoch);
+    if (!Number.isSafeInteger(controlEpoch) || controlEpoch < 1) throw operatorError('INTEGRITY_FAILURE', 500);
+    const proposalRevision = await this.tasks.prisma.learningOperatorOperation.count({ where: { taskId: task.id } }) + 1;
+    const recipe = { commandId: stableOwnerCommandId(task.id, proposalRevision), ...draft };
+    const prepared = await this.prepareNativeDelta(actor, task, lease, {
+      taskId: task.id,
+      operationId: stableOwnerOperationId(task.id, proposalRevision),
+      proposalRevision,
+      expectedControlEpoch: controlEpoch,
+      recipe,
+    });
+    if (prepared.preview.kind !== 'COMPOSED_ROADMAP') throw operatorError('UNKNOWN_OUTCOME');
+    const projection = {
+      title: prepared.preview.title,
+      status: 'ACTIVE',
+      revision: 1,
+      document: prepared.preview.document,
+      composition: prepared.preview,
+    };
+    const preview = prepared.preview;
+    await this.tasks.prisma.$transaction(async tx => {
+      const row = await lockOperatorTask(tx, task.id); assertOperatorLease(row, lease);
+      const op = await tx.learningOperatorOperation.create({ data: {
+        id: prepared.operationId, taskId: task.id, ownerId: actor.userId,
+        proposalRevision, kind: task.kind, payload: operatorJson(recipe), projection: operatorJson(projection),
+        commandId: prepared.commandId, recipeHash: prepared.recipeHash, effectiveHash: prepared.effectiveHash,
+        sourceFingerprint: prepared.sourceFingerprint, documentHash: prepared.documentHash, initStateHash: prepared.initStateHash,
+      } });
+      const currentPayload = (row.payload ?? {}) as Record<string, unknown>;
+      const nextPayload = {
+        ...appendOperatorTaskMessage(currentPayload, {
+          id: randomUUID(),
+          role: 'assistant',
+          text: `Đã chuẩn bị bản xem trước lộ trình "${preview.title}" (${preview.coverage.includedItems} mục từ ${preview.coverage.sourceRoadmapCount} lộ trình công khai). Hãy kiểm tra từng giai đoạn trước khi xác nhận lưu.`,
+          createdAt: new Date().toISOString(),
+        }, { optional: true }),
+      };
+      await tx.learningOperatorTask.update({ where: { id: task.id }, data: {
+        currentOperationId: op.id,
+        checkpoint: Prisma.DbNull,
+        payload: operatorJson(nextPayload),
+      } });
+    }).catch(() => { throw operatorError('UNKNOWN_OUTCOME'); });
+    await this.release(lease, 'WAITING_CONFIRMATION');
+  }
+
   private async prepareRevision(actor: TaskActor, task: LearningOperatorTask, lease: OperatorLease, checkpoint: Checkpoint,
     correction: Record<string, unknown>, persistOwnerPrepare: (pending: PendingOwnerPrepare) => Promise<void>) {
+    if ('compositionDraft' in correction && correction.compositionDraft) {
+      await this.prepareComposedRoadmap(actor, task, lease, correction.compositionDraft as Record<string, unknown>);
+      return;
+    }
     const prior = await this.tasks.prisma.learningOperatorOperation.findFirst({ where: { taskId: task.id, ownerId: actor.userId, kind: 'GOAL_TO_SKILLS' }, orderBy: { proposalRevision: 'desc' } });
+    const oldPayload = prior?.payload as Record<string, unknown> | null;
+    if (oldPayload?.mode === 'COMPOSED_ROADMAP') {
+      const { commandId: _ignored, ...rest } = oldPayload;
+      const revisedDraft = {
+        ...rest,
+        ...(typeof correction.title === 'string' && correction.title.trim() ? { title: correction.title.trim() } : {}),
+      };
+      await this.prepareComposedRoadmap(actor, task, lease, revisedDraft);
+      return;
+    }
     const old = prior?.payload as { title?: string; excludedCanonicalItemIds?: string[]; skills?: { catalogRef?: { kind: string; id: string } }[] } | null;
     const oldIds = old?.skills?.flatMap(skill => skill.catalogRef?.kind === 'ROADMAP' ? [skill.catalogRef.id] : []) ?? [];
     const ids = (correction.skillRoadmapIds ?? oldIds) as string[];

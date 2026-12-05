@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   AI_RESPONSE_CACHE_TTL_SECONDS,
   AiRequestOptimizerService,
+  buildUnifiedSystemAnswer,
+  resolveUnifiedSystemIntent,
   type CacheClientLike,
 } from '../../src/capabilities/ai-request-optimizer.service.js';
 
@@ -224,5 +226,48 @@ describe('AiRequestOptimizerService', () => {
       }),
     ).toBe(false);
     expect(degradedOptimizer.getStats().cacheErrors).toBe(2);
+  });
+
+  it('resolves standalone Unified system intents conservatively and builds grounded local answers without leaking secrets', () => {
+    expect(resolveUnifiedSystemIntent('Xin chào')).toBe('GREETING');
+    expect(resolveUnifiedSystemIntent('helo')).toBe('GREETING');
+    expect(resolveUnifiedSystemIntent('Cảm ơn bạn')).toBe('GRATITUDE');
+    expect(resolveUnifiedSystemIntent('Tạm biệt nhé')).toBe('FAREWELL');
+    expect(resolveUnifiedSystemIntent('Bạn là ai?')).toBe('ASSISTANT_INFO');
+    expect(resolveUnifiedSystemIntent('Bạn hỗ trợ gì?')).toBe('CAPABILITIES');
+    expect(resolveUnifiedSystemIntent('Bạn dùng model gì?')).toBe('MODEL_INFO');
+    expect(resolveUnifiedSystemIntent('Tôi là ai?')).toBe('USER_IDENTITY');
+    expect(resolveUnifiedSystemIntent('Bạn nhớ gì về tôi?')).toBe('PROFILE_READ');
+    expect(resolveUnifiedSystemIntent('Tôi đang học gì?')).toBe('LEARNING_DATA_READ');
+
+    // Composite / technical / workflow prompts must bypass to Main
+    expect(resolveUnifiedSystemIntent('Xin chào, giải thích INNER JOIN trong SQL')).toBeUndefined();
+    expect(resolveUnifiedSystemIntent('Tạo lộ trình Backend từ đầu')).toBeUndefined();
+    expect(resolveUnifiedSystemIntent('Chào bạn, so sánh Redis và Kafka giúp mình')).toBeUndefined();
+
+    const caps = buildUnifiedSystemAnswer('CAPABILITIES', {
+      query: 'Bạn hỗ trợ gì?',
+      actor: { authenticated: true, role: 'LEARNER' },
+    });
+    expect(caps.answer.blocks[0]?.text).not.toContain('/create-roadmap');
+    expect(caps.answer.blocks[0]?.text).toContain('Study Coach');
+
+    const model = buildUnifiedSystemAnswer('MODEL_INFO', {
+      query: 'Bạn dùng model gì?',
+      actor: { authenticated: true, role: 'LEARNER' },
+      modelDisclosure: {
+        sections: [{ slot: 'PRIMARY', providerId: 'deepseek', modelId: 'deepseek-v4.1-flash', region: 'Global', retention: '30 ngày' }],
+      },
+    });
+    expect(model.answer.blocks[0]?.text).toContain('deepseek-v4.1-flash');
+    expect(model.answer.blocks[0]?.text).not.toMatch(/api[_-]?key|baseUrl|secret/iu);
+
+    const profile = buildUnifiedSystemAnswer('PROFILE_READ', {
+      query: 'Bạn nhớ gì về tôi?',
+      actor: { authenticated: true, role: 'LEARNER' },
+      profile: { available: true, activeFields: [{ label: 'Mục tiêu học tập', valueSummary: 'Học Backend' }] },
+    });
+    expect(profile.answer.blocks[0]?.text).toContain('Học Backend');
+    expect(profile.answer.blocks[0]?.text).toContain('90 ngày');
   });
 });

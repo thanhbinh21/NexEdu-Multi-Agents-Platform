@@ -10,6 +10,104 @@ const plans = new Set<string>();
 const supportRequests = new Set<string>();
 const actors = new Set<string>();
 const origin = process.env.E2E_BASE_URL || 'http://localhost:3000';
+
+for (const kinds of [['CV'], ['JD'], ['CV', 'JD']]) {
+  test(`AI LIVE ${kinds.join('+')} analyzes, organizes, saves and reopens`, async ({ page }) => {
+    test.skip(process.env.CAREER_AI_LIVE_TEST !== 'true', 'Requires explicit Development LIVE authorization.');
+    await login(page);
+    if (kinds.includes('CV')) await page.getByTestId('career-source-cv').fill('Frontend Developer\nSkills: React, TypeScript, Node.js, SQL. Built web applications and REST APIs with Docker.');
+    if (kinds.includes('JD')) await page.getByTestId('career-source-jd').fill('Role: Full Stack Developer\nRequired React, TypeScript, Node.js and SQL. Docker preferred. Build web applications and REST APIs.');
+    const ai = page.getByRole('radio', { name: /^Phân tích bằng AI/ });
+    await expect(ai).toBeEnabled();
+    await ai.check();
+    await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
+    await page.getByRole('button', { name: 'Xem thông tin xử lý AI', exact: true }).click();
+    const consent = page.getByRole('dialog', { name: 'Dùng AI để phân tích và gợi ý lộ trình?' });
+    await consent.getByRole('checkbox').check();
+    await consent.getByRole('button', { name: 'Đồng ý dùng AI', exact: true }).click();
+    const analyzedWait = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
+    await page.getByTestId('career-analyze').click();
+    const analyzed = await analyzedWait;
+    const analysis = await analyzed.json();
+    expect(analyzed.status(), JSON.stringify({ status: analyzed.status(), provider: analysis.data?.provider })).toBe(200);
+    expect(analyzed.request().postDataJSON().useAi).toBe(true);
+    expect(analysis.data.provider.used).toBe(true);
+    await page.getByTestId('career-select-all').check();
+    const generatedWait = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/generate-roadmap') && response.request().method() === 'POST');
+    await page.getByTestId('career-match').click();
+    const generated = await generatedWait;
+    const generation = await generated.json();
+    expect(generated.status(), JSON.stringify({ status: generated.status(), reason: generation.data?.reason })).toBe(200);
+    expect(generation.data.provider.used).toBe(true);
+    const save = page.getByTestId('career-create-my-roadmap');
+    await expect(save).toBeEnabled();
+    await save.click();
+    await page.getByRole('dialog', { name: 'Lưu lộ trình cá nhân?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
+    await page.waitForURL(url => /^\/my-roadmaps\/[^/]+$/.test(url.pathname) && !url.pathname.endsWith('/intelligence') && !url.searchParams.has('edit'));
+    const id = new URL(page.url()).pathname.split('/').at(-1)!;
+    plans.add(id);
+    const readback = await page.request.get(`/api/my-roadmaps/${id}`);
+    expect(readback.status()).toBe(200);
+    const document = (await readback.json()).data.document;
+    expect(document.careerSource.sourceKinds).toEqual(kinds);
+    expect(document.placements.length).toBeGreaterThan(0);
+    await page.reload();
+    await expect(page.locator('a[href*="/items/"]').first()).toBeVisible();
+    console.info(JSON.stringify({ scope: 'career-ai-live', kinds, planId: id,
+      analysisTraceId: analysis.trace_id, analysisModel: analysis.data.provider.model,
+      generationRequestId: generation.data.requestId, generationModel: generation.data.provider.model }));
+  });
+}
+
+for (const kinds of [['CV'], ['JD'], ['CV', 'JD']]) {
+  test(`standard ${kinds.join('+')} saves and reopens through the builder`, async ({ page }) => {
+    await login(page);
+    if (kinds.includes('CV')) await page.getByTestId('career-source-cv').fill('Frontend Developer\nSkills: React, Next.js, TypeScript, Node.js, Docker, CI/CD.');
+    if (kinds.includes('JD')) await page.getByTestId('career-source-jd').fill('Role: Full Stack Developer\nRequired: React, Next.js, TypeScript, SQL. Docker preferred.');
+    await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
+    const analysisWait = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
+    await page.getByTestId('career-analyze').click();
+    const analyzed = await analysisWait;
+    expect(analyzed.status()).toBe(200);
+    expect(analyzed.request().postDataJSON().useAi).toBe(false);
+    const master = page.getByTestId('career-select-all');
+    const eligible = page.getByTestId('career-skill-row').locator('input[type="checkbox"]:enabled');
+    await eligible.first().check();
+    await expect(master).toHaveJSProperty('indeterminate', true);
+    await expect(master).toHaveAttribute('aria-checked', 'mixed');
+    await master.focus();
+    await page.keyboard.press('Space');
+    await expect(master).toBeChecked();
+    await expect(master).toHaveJSProperty('indeterminate', false);
+    await page.getByTestId('career-match').click();
+    const save = page.getByTestId('career-create-my-roadmap');
+    await expect(save).toBeEnabled();
+    if (kinds.length === 2) {
+      await expect(page.getByText('Đang đối chiếu các lộ trình công khai…', { exact: true })).toHaveCount(0);
+      for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await expect.poll(() => save.evaluate(element => {
+          const box = element.getBoundingClientRect();
+          return box.top >= 0 && box.bottom <= window.innerHeight ? 'visible' : JSON.stringify({ top: box.top, bottom: box.bottom, viewportHeight: window.innerHeight });
+        }), { message: `Save remains visible at viewport width ${width}` }).toBe('visible');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      }
+    }
+    await save.click();
+    await page.getByRole('dialog', { name: 'Lưu lộ trình cá nhân?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
+    await page.waitForURL(url => /^\/my-roadmaps\/[^/]+$/.test(url.pathname) && !url.pathname.endsWith('/intelligence') && !url.searchParams.has('edit'));
+    const id = new URL(page.url()).pathname.split('/').at(-1)!;
+    plans.add(id);
+    const readback = await page.request.get(`/api/my-roadmaps/${id}`);
+    expect(readback.status()).toBe(200);
+    expect((await readback.json()).data.document.careerSource.sourceKinds).toEqual(kinds);
+    await page.reload();
+    await expect(page.locator('a[href*="/items/"]').first()).toBeVisible();
+    await page.goto('/my-roadmaps/intelligence');
+    await expect(page.locator(`a[href="/my-roadmaps/${id}"]`)).toBeVisible();
+  });
+}
 test.setTimeout(180_000);
 // This suite can process a private CV; never capture source text in artifacts.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
@@ -466,13 +564,12 @@ test('V2 reviews both sources together and opens a system roadmap before any sav
     status: 503, contentType: 'application/json', body: JSON.stringify({ success: false, code: 503, message: 'Unavailable', data: null, trace_id: 'career-preview-retry' }),
   }), { times: 1 });
   await page.getByTestId('career-match').click();
-  await expect(page.getByRole('heading', { name: 'Bản xem trước lộ trình cá nhân' })).toBeVisible();
-  const recommendation = page.getByRole('link', { name: /Mở lộ trình NexEdu/ }).first();
-  await expect(recommendation).toHaveAttribute('href', /^\/roadmaps\//);
+  await expect(page.getByText('Chưa thể tạo bản xem trước. Lựa chọn vẫn được giữ để bạn kiểm tra và thử lại.', { exact: false })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Mở trình tạo lộ trình thủ công' })).toBeVisible();
-  const retryPreview = page.getByRole('button', { name: 'Thử lại bản xem trước' });
-  await expect(retryPreview).toBeEnabled();
-  await retryPreview.click();
+  await page.getByTestId('career-match').click();
+  await expect(page.getByRole('heading', { name: 'Bản xem trước lộ trình cá nhân' })).toBeVisible();
+  const recommendation = page.getByRole('link', { name: /^Mở lộ trình /  }).first();
+  await expect(recommendation).toHaveAttribute('href', /^\/roadmaps\//);
   await expect(page.getByTestId('career-create-my-roadmap')).toBeEnabled();
   const previewGraph = page.getByRole('region', { name: 'Kỹ năng và các phần trong bản xem trước' });
   await expect(previewGraph.getByText('Chủ đề sql', { exact: true })).toHaveCount(0);
