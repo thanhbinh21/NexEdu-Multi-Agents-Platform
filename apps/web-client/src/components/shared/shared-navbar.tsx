@@ -49,31 +49,27 @@ const creatorNavItems = [
 
 const aiNavItems = [
   {
-    label: 'Trợ lý học tập',
-    description: 'Hỏi đáp kiến thức & lập My Roadmap',
-    href: '/my-roadmaps/operator',
-    kind: 'agent1' as const,
-  },
-  {
-    label: 'Nghiên cứu công nghệ',
-    description: 'Phân tích chuyên sâu, so sánh & kiến trúc',
-    href: '/research',
-    kind: 'agent2' as const,
+    label: 'NexEdu AI',
+    description: 'Hỏi đáp kiến thức, ôn tập, phân tích đa nguồn & lập My Roadmap',
+    href: '/ai',
+    kind: 'agent1' as 'agent1' | 'agent2' | 'cvjd',
   },
   {
     label: 'Lộ trình từ CV / JD',
     description: 'Trích xuất kỹ năng từ CV/JD tạo lộ trình',
     href: '/my-roadmaps/intelligence',
-    kind: 'cvjd' as const,
+    kind: 'cvjd' as 'agent1' | 'agent2' | 'cvjd',
   },
 ];
 
-export function getAiNavItemsForPath(pathname: string) {
-  return isActive(pathname, '/creator') ? aiNavItems.filter(item => item.kind !== 'agent1') : aiNavItems;
+export function getAiNavItemsForPath(_pathname: string) {
+  return aiNavItems;
 }
 
 function isAiRouteActive(pathname: string) {
-  return aiNavItems.some((item) => isActive(pathname, item.href));
+  return aiNavItems.some((item) => isActive(pathname, item.href))
+    || isActive(pathname, '/my-roadmaps/operator')
+    || isActive(pathname, '/research');
 }
 
 function isCreatorRouteActive(pathname: string) {

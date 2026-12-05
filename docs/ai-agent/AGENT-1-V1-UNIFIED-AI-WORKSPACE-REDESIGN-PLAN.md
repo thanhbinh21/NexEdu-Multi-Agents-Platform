@@ -1,5 +1,8 @@
 # Agent 1 v1 — Unified AI Workspace Redesign Implementation Plan
 
+<!-- UNIFIED-AI-SUPERSESSION-20261203 -->
+> **SUPERSEDED for future AI product/architecture/backlog - PO decision 2026-12-03.** Use the [Unified NexEdu AI Learning Assistant Master Plan](NEXEDU-UNIFIED-AI-LEARNING-ASSISTANT-MASTER-PLAN.md). One user-facing AI with Main, internal specialists, capabilities and workflows replaces independent Agent 1/Agent 2 product plans. This document retains historical source findings, acceptance, recovery and execution ledgers; it grants no continuation or LIVE allowance. Prior Single-Agent-only and SSRC-preservation-as-architecture-constraint recommendations are superseded; scientific records/results remain preserved. New work is research/design/planning only until separately authorized.
+
 > **For agentic workers:** Sau PO phê duyệt implementation, dùng `subagent-driven-development` hoặc `executing-plans` theo phương thức được giao; thực hiện các checkbox trong §9, TDD cho behavior changes và independent review. **Tài liệu này chỉ là PLAN; không thực thi từ checklist. Không commit/push/deploy nếu chưa được yêu cầu.**
 
 **Ngày:** 20/11/2026. **Disposition:** `W1–W3 IMPLEMENTED & REVIEWED — SAFE_OFF RUNTIME VERIFIED — D4 LIVE/OWNER VALIDATION PENDING`.

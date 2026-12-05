@@ -24,6 +24,9 @@ import {
 } from '@lms/types';
 import { BoundedHttpError, fetchBounded, serviceBodyHash, validatePublicHttpsUrl } from '@lms/nestjs-common';
 import { getEncoding } from 'js-tiktoken';
+import { aiInferenceIntentV1Schema, isCurrentAiProviderRouteSetConsent, routeMeetsRequirements,
+  unifiedRouteSetProfileVersion, type TaskClass } from '../../agent-core/policies/canonical-routes.js';
+export type { UnifiedProviderResultV1 } from '../../agent-core/policies/canonical-routes.js';
 import {
   DEFAULT_GROQ_COMPLETIONS_URL,
   DEFAULT_GROQ_MODEL,
@@ -43,6 +46,7 @@ import { normalizeOptionalFields } from '../../agent-core/tools/operator-provide
 import {
   AiProviderInputError,
   AiProviderRegistry,
+  unifiedModelOutputs,
   cleanCompanionAnswerText,
   normalizeResearchDecisionProviderOutput,
   normalizeResearchPlanBriefWriter,
@@ -65,6 +69,20 @@ const MAX_RESPONSE_BYTES = AI_REQUEST_MAX_BYTES;
 const sharedTokenizer = getEncoding('o200k_base');
 type RecordValue = Record<string, unknown>;
 const isRecord = (value: unknown): value is RecordValue => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function intentAllowsRoute(intent: z.infer<typeof aiInferenceIntentV1Schema>, request: AiCapabilityRequest, profile: ProviderProfile) {
+  const route = profile.canonicalRoute;
+  if (!route || request.consent.profileVersion !== intent.consent.profileVersion || request.consent.termsVersion !== intent.consent.termsVersion) return false;
+  const dataClass = intent.dataClass ?? 'GENERAL';
+  if (request.dataPolicy !== dataClass || !route.dataClasses.includes(dataClass)) return false;
+  const routeSet = intent.consent.routeSet;
+  if (!routeSet) return intent.consent.profileVersion === profile.profileVersion && intent.consent.termsVersion === profile.termsVersion;
+  if (!isCurrentAiProviderRouteSetConsent(routeSet) || intent.consent.profileVersion !== unifiedRouteSetProfileVersion(routeSet)) return false;
+  const purpose = intent.purpose;
+  return routeSet.approvedRoutes.some(binding => binding.slot === route.slot && binding.providerId === route.processorId
+    && binding.modelId === route.model && binding.profileVersion === route.profileVersion && binding.termsVersion === route.termsVersion
+    && binding.purposes.includes(purpose) && binding.dataClasses.includes(dataClass));
+}
 
 export type OpenAiCompatibleProviderErrorCategory =
   | 'BAD_REQUEST'
@@ -506,9 +524,62 @@ export class OpenAiCompatibleProviderAdapter {
     profile: ProviderProfile,
     options?: { qualificationArm?: 'B0' | 'P' | 'Q' | 'PQ'; maxOutputTokens?: number },
   ): PreparedProviderRequest {
-    if (!profile.enabled || !profile.configured || !matchesCompletionEndpoint(profile) || request.dataPolicy !== 'GENERAL'
+    const intent = aiInferenceIntentV1Schema.safeParse(request.input);
+    const dataClass = intent.success ? intent.data.dataClass ?? 'GENERAL' : 'GENERAL';
+    if (!profile.enabled || !profile.configured || !matchesCompletionEndpoint(profile) || request.dataPolicy !== dataClass
       || !request.consent.accepted) throw new AiProviderInputError('POLICY_DENIED');
+    if (profile.canonicalRoute) {
+      return this.prepareUnifiedForAdmission(request,profile);
+    }
     return this.prepareCompletion(this.registry.prepare(request, profile, options), profile);
+  }
+
+  // Pure local wire sizing permits disclosure selection before the learner consents to a distinct processor.
+  prepareUnifiedForAdmission(request: AiCapabilityRequest, profile: ProviderProfile): PreparedProviderRequest {
+    const route = profile.canonicalRoute;
+    const intent = aiInferenceIntentV1Schema.safeParse(request.input);
+    const legacyInput=isRecord(request.input)?request.input:undefined;
+    const legacyMessages=z.array(z.object({role:z.enum(['system','user','assistant']),content:z.string().min(1).max(96_000)}).strict()).min(1).max(32)
+      .safeParse(legacyInput?.messages);
+    const supportsLegacy=Boolean(!intent.success&&legacyInput&&['GROUNDED_CHAT','STUDY_TURN','KNOWLEDGE_SYNTHESIS','NATIVE_DECISION'].includes(String(legacyInput.taskClass))
+      &&request.dataPolicy==='GENERAL'&&legacyMessages.success&&request.consent.profileVersion===profile.profileVersion&&request.consent.termsVersion===profile.termsVersion);
+    const input=intent.success?intent.data:supportsLegacy?legacyInput:undefined;
+    const schema = unifiedModelOutputs.get(request.inputSchema);
+    const dataClass = intent.success ? intent.data.dataClass ?? 'GENERAL' : 'GENERAL';
+    if (!route || !profile.enabled || !profile.configured || !matchesCompletionEndpoint(profile) || request.dataPolicy !== dataClass
+      || !route.dataClasses.includes(dataClass)
+      || request.resource?.kind !== 'UNIFIED_RUN' || !schema || !input
+      || intent.success && intent.data.outputSchemaRef !== request.inputSchema
+      || (intent.success ? !intentAllowsRoute(intent.data,request,profile) : !supportsLegacy)
+      || (route.options.unifiedWireMode === 'NATIVE_TOOLS'
+        ? !route.capabilities.tools || !intent.success || !intent.data.tools?.length : route.capabilities.structuredOutput === 'NONE')) {
+      throw new AiProviderInputError('POLICY_DENIED');
+    }
+    const nativeTools = route.options.unifiedWireMode === 'NATIVE_TOOLS';
+    const toolDefinitions=intent.success?intent.data.tools:undefined;
+    const outputSchema = z.toJSONSchema(schema,{unrepresentable:'any',io:'input'});
+    const jsonObject = route.capabilities.structuredOutput === 'JSON_OBJECT';
+    const instructions = !nativeTools && jsonObject ? [{role:'system',content:'Return one JSON object matching this schema.\n' + json(outputSchema)}] : [];
+    const messages = [...instructions,...input.messages as Array<{role:'system'|'user'|'assistant';content:string}>];
+    const maxOutputTokens = request.options.maxOutputTokens;
+    const responseFormat = jsonObject ? {type:'json_object'} : {
+      type:'json_schema',json_schema:{name:'nexedu_output',strict:false,schema:outputSchema} };
+    const body = {model:profile.model,messages,
+      ...(!nativeTools ? {response_format:responseFormat} : {tools:toolDefinitions!.map(tool=>({type:'function',function:tool})),tool_choice:'required'}),
+      [route.options.outputTokenField]:maxOutputTokens,
+      ...(route.options.reasoningEffort && route.options.reasoningEffort !== 'none' ? {reasoning_effort:route.options.reasoningEffort} : {}),
+      ...(route.options.temperature !== undefined ? {temperature:route.options.temperature} : {}),
+      stream:route.options.streaming === true,...(route.options.streaming ? {stream_options:{include_usage:true}} : {})};
+    const generationBody = json(body);
+    // Compatible providers can tokenize the same wire body differently from the local tokenizer.
+    const inputEstimateTokens = Math.ceil(sharedTokenizer.encode(generationBody,[],[]).length * 1.1) + route.limits.headroom;
+    if (!routeMeetsRequirements(route,{taskClass:input.taskClass as TaskClass,inputTokens:inputEstimateTokens,maxOutputTokens,
+      wireBytes:Buffer.byteLength(generationBody),structuredOutput:'JSON_OBJECT',tools:nativeTools,streaming:route.options.streaming === true,
+      deadlineAt:request.deadlineAt})) {
+      throw new AiProviderInputError('POLICY_DENIED');
+    }
+    return {kind:'UNIFIED',generationBody,countTokensBody:'',maxOutputTokens,inputEstimateTokens,
+      unifiedWireMode:nativeTools?'NATIVE_TOOLS':'JSON_INTENT'};
   }
 
   prepareGroqQualification(
@@ -617,6 +688,13 @@ export class OpenAiCompatibleProviderAdapter {
       'GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT', usage, responseId,
       actualUsdMicros, undefined, reportedCostStatus, detail, undefined, tokenDetails, 'POST_GENERATION',
     );
+    if (prepared.kind === 'UNIFIED' && (!usage || !isRecord(response) || !isRecord(response.usage)
+      || (response.usage.total_tokens !== undefined && response.usage.total_tokens !== usage.inputTokens + usage.outputTokens)
+      || !Number.isSafeInteger(usage.inputTokens + usage.outputTokens)
+      || (tokenDetails?.cachedTokens ?? 0) > usage.inputTokens || (tokenDetails?.reasoningTokens ?? 0) > usage.outputTokens)) {
+      throw new OpenAiCompatibleProviderError('GENERATE','MALFORMED_RESPONSE',200,'SENT',undefined,responseId,
+        actualUsdMicros,'VALIDATION',reportedCostStatus,'UNTRUSTED_TOKEN_ACCOUNTING');
+    }
     if (isRecord(response) && isRecord(response.error) && response.error.code === 'STREAM_GENERATION_FAILED') {
       throw new OpenAiCompatibleProviderError(
         'GENERATE', 'TRANSIENT_SERVER_ERROR', 200, 'SENT', usage, responseId,
@@ -630,6 +708,40 @@ export class OpenAiCompatibleProviderAdapter {
     const choice = response.choices[0];
     const message = isRecord(choice) && isRecord(choice.message) ? choice.message : undefined;
     if (!message) throw malformed('INVALID_ENVELOPE');
+    if (prepared.kind === 'UNIFIED') {
+      if (response.retainedContentOverflow || response.responseModelHash || message.refusal) throw malformed('INVALID_UNIFIED_RESULT');
+      if (prepared.unifiedWireMode === 'NATIVE_TOOLS') {
+        const intent = aiInferenceIntentV1Schema.safeParse(request.input);
+        const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+        if (!intent.success || !intent.data.tools?.length || choice.finish_reason !== 'tool_calls' || calls.length !== 1
+          || (message.content !== null && typeof message.content !== 'string')
+          || typeof message.content === 'string' && Buffer.byteLength(message.content,'utf8') > 4_000) {
+          throw malformed('INVALID_NATIVE_TOOL_CALL');
+        }
+        const call = isRecord(calls[0]) ? calls[0] : undefined;
+        const fn = isRecord(call?.function) ? call.function : undefined;
+        if (call?.type !== 'function' || typeof call.id !== 'string' || call.id.length > 128 || !safeId(call.id)
+          || !fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string'
+          || Buffer.byteLength(fn.arguments,'utf8') > 16_384) throw malformed('INVALID_NATIVE_TOOL_CALL');
+        const definition = intent.data.tools.find(tool=>tool.name===fn.name);
+        if (!definition) throw malformed('UNKNOWN_NATIVE_TOOL');
+        let argumentsValue: unknown;
+        try { argumentsValue = parseStrictToolArguments(fn.arguments); } catch { throw malformed('INVALID_NATIVE_TOOL_ARGUMENTS'); }
+        if (!isRecord(argumentsValue) || Buffer.byteLength(json(argumentsValue),'utf8') > 16_384) throw malformed('INVALID_NATIVE_TOOL_ARGUMENTS');
+        const toolCalls=[{id:call.id,name:fn.name,arguments:argumentsValue}] as const;
+        const textValue=typeof message.content==='string'&&message.content.trim()?message.content:undefined;
+        return withDetails({result:{mode:'NATIVE_TOOLS',toolCalls,...(textValue?{text:textValue}:{})},usage,
+          providerRequestId:responseId,responseHash,actualUsdMicros,reportedCostStatus});
+      }
+      if (message.tool_calls !== undefined || choice.finish_reason !== 'stop' || typeof message.content !== 'string') {
+        throw malformed('INVALID_UNIFIED_RESULT');
+      }
+      let value: unknown;
+      try { value = JSON.parse(message.content); } catch { throw malformed('INVALID_JSON'); }
+      const result = unifiedModelOutputs.get(request.inputSchema)?.safeParse(value);
+      if (!result?.success) throw malformed('INVALID_UNIFIED_RESULT');
+      return withDetails({result:{mode:'JSON_INTENT',decision:result.data},usage,providerRequestId:responseId,responseHash,actualUsdMicros,reportedCostStatus});
+    }
     const qualityPlan = prepared.kind === 'RESEARCH_PLAN_V2' && prepared.canonicalStep?.qualityVersion === 1;
     const contentVersion = isRecord(request.input) && request.input.contentVersion === 1;
     const qualityStage = qualityPlan ? 'PLAN' : prepared.kind === 'RESEARCH_ANALYZE_V2' ? 'ANALYZE'
@@ -1287,6 +1399,7 @@ class OpenAiCompatibleEventStream {
     this.usage = {
       prompt_tokens: tokens.inputTokens,
       completion_tokens: tokens.outputTokens,
+      ...(raw.total_tokens === undefined ? {} : {total_tokens:typeof raw.total_tokens === 'number' ? raw.total_tokens : 'INVALID'}),
       ...(details?.cachedTokens === undefined ? {} : { prompt_tokens_details: { cached_tokens: details.cachedTokens } }),
       ...(details?.reasoningTokens === undefined ? {} : { completion_tokens_details: { reasoning_tokens: details.reasoningTokens } }),
       ...(raw.cost === undefined ? {} : { cost: typeof raw.cost === 'number' || typeof raw.cost === 'string' && raw.cost.length <= 80 ? raw.cost : 'MALFORMED' }),

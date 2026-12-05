@@ -61,6 +61,15 @@ export function formatContextScope(kind: string, scope: string): string {
   return 'Thông tin đã được kiểm tra.';
 }
 
+export function contextProviderDisclosure(context: Pick<ResolvedCompanionContext, 'providerDisposition' | 'learnerFacts' | 'ref' | 'scope'>): string {
+  if (context.providerDisposition === 'LOCAL_ONLY') {
+    return context.learnerFacts
+      ? 'Nội dung riêng được giữ trong NexEdu; dữ liệu học chỉ được gửi nếu hồ sơ quyền AI của bạn cho phép.'
+      : 'Chỉ dùng trong NexEdu; chưa gửi tới AI.';
+  }
+  return formatContextScope(context.ref.kind, context.scope);
+}
+
 export function CompanionContextPicker({
   actorId,
   disabled,

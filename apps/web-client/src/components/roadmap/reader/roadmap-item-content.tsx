@@ -11,7 +11,6 @@ import {
   Terminal,
   Lightbulb,
   ChevronDown,
-  ArrowRight,
   Target,
   FileCode,
 } from 'lucide-react';
@@ -19,6 +18,8 @@ import type { RoadmapItemView } from '@lms/types';
 import { Badge } from '@/components/ui/badge';
 import { CodeCopyButton } from '@/components/shared/code-copy-button';
 import { CreatorResourceList, type ReturnContext } from './creator-resource-list';
+import { RoadmapQuestionBank } from './roadmap-question-bank';
+import { RoadmapRichText } from './roadmap-rich-text';
 
 const resourceKinds = {
   ARTICLE: 'Bài viết',
@@ -45,12 +46,6 @@ export function safeRoadmapSourceUrl(value: string): string | null {
   } catch {
     return null;
   }
-}
-
-function KnowledgeText({ text }: { text: string }) {
-  return text.split(/(`[^`\n]+`)/g).map((part, index) => part.startsWith('`') && part.endsWith('`')
-    ? <code key={index} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.88em] font-semibold text-primary">{part.slice(1, -1)}</code>
-    : part);
 }
 
 export interface RoadmapItemContentProps {
@@ -136,9 +131,7 @@ export function RoadmapItemContent({
                 </span>
               </div>
               <h3 className="text-base sm:text-lg font-bold tracking-tight text-foreground">{idea.title}</h3>
-              <p className="whitespace-pre-line text-sm sm:text-base leading-relaxed text-foreground/90 font-normal">
-                <KnowledgeText text={idea.explanation} />
-              </p>
+              <RoadmapRichText text={idea.explanation} />
               {idea.sourceIds.length > 0 && (
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/50 pt-3 text-xs text-muted-foreground">
                   <span className="font-semibold text-foreground/80">Đọc sâu:</span>
@@ -197,46 +190,26 @@ export function RoadmapItemContent({
                       </Badge>
                     )}
                   </div>
-                  <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/90 font-normal">
-                    <KnowledgeText text={example.explanation} />
-                  </p>
-                  {example.code && (
-                    <div className="relative overflow-hidden rounded-xl border border-slate-800 bg-slate-950 shadow-md">
-                      <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/60 px-4 py-2 text-xs font-mono text-slate-400">
-                        <div className="flex items-center gap-2">
-                          <span className="size-2.5 rounded-full bg-rose-500/80" />
-                          <span className="size-2.5 rounded-full bg-amber-500/80" />
-                          <span className="size-2.5 rounded-full bg-emerald-500/80" />
-                          <span className="ml-2 flex items-center gap-1.5 text-slate-300 font-medium">
-                            <Terminal className="size-3.5 text-slate-400" aria-hidden="true" />
-                            <span>Code snippet</span>
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {example.language && (
-                            <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">{example.language}</span>
-                          )}
+                  <RoadmapRichText text={example.explanation} />
+                  {(example.code || example.expectedResult) && <details className="rounded-xl border border-border/70 bg-background/60">
+                    <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-3 py-2 text-sm font-semibold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <span>{example.code ? 'Mở lời giải' : 'Mở kết quả mong đợi'}</span>
+                      {example.language && example.code && <Badge variant="outline" className="font-mono text-xs uppercase">{example.language}</Badge>}
+                    </summary>
+                    <div className="space-y-3 border-t border-border/60 p-3.5">
+                      {example.code && <div className="relative overflow-hidden rounded-xl border border-slate-800 bg-slate-950 shadow-md">
+                        <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/60 px-4 py-2 text-xs font-mono text-slate-400">
+                          <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium"><Terminal className="size-3.5 text-slate-400" aria-hidden="true" />Lời giải</span>
                           <CodeCopyButton code={example.code} />
                         </div>
-                      </div>
-                      <pre
-                        tabIndex={0}
-                        aria-label={`Code snippet: ${example.title}`}
-                        className="max-w-full overflow-x-auto p-4 font-mono text-xs sm:text-[13px] leading-relaxed text-slate-100 selection:bg-primary/40 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-primary/50"
-                      >
-                        <code>{example.code}</code>
-                      </pre>
+                        <pre tabIndex={0} aria-label={`Mã nguồn: ${example.title}`} className="max-w-full overflow-x-auto p-4 font-mono text-xs sm:text-[13px] leading-relaxed text-slate-100 selection:bg-primary/40 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-primary/50"><code>{example.code}</code></pre>
+                      </div>}
+                      {example.expectedResult && <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.07] p-3.5 text-xs sm:text-sm leading-relaxed text-emerald-950">
+                        <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                        <div><strong className="mr-1 font-bold text-emerald-800">Kết quả mong đợi:</strong><RoadmapRichText text={example.expectedResult} /></div>
+                      </div>}
                     </div>
-                  )}
-                  {example.expectedResult && (
-                    <div className="flex items-start gap-2.5 rounded-xl bg-emerald-500/[0.07] p-3.5 text-xs sm:text-sm leading-relaxed border border-emerald-500/25 text-emerald-950">
-                      <CheckCircle2 className="size-4 text-emerald-600 mt-0.5 shrink-0" aria-hidden="true" />
-                      <div>
-                        <strong className="text-emerald-800 font-bold mr-1">Kết quả mong đợi:</strong>
-                        <span className="text-foreground/90 font-medium">{example.expectedResult}</span>
-                      </div>
-                    </div>
-                  )}
+                  </details>}
                 </article>
               ))}
             </div>
@@ -401,45 +374,17 @@ export function RoadmapItemContent({
             <p className="text-xs leading-relaxed text-muted-foreground">
               Câu hỏi tự ôn tập, không chấm điểm và không xác nhận mastery hoặc hoàn thành Course.
             </p>
-            <div className="flex flex-col gap-3.5">
-              {item.content.reviewQuestions.map((question, qIdx) => (
-                <details
-                  key={question.id}
-                  className="group rounded-2xl border border-border/80 bg-card/90 shadow-2xs transition-all duration-200 hover:border-primary/40"
-                >
-                  <summary className="flex cursor-pointer list-none items-start sm:items-center justify-between gap-3 p-4 sm:p-5 select-none font-semibold text-sm sm:text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-2xl">
-                    <div className="flex items-start gap-3">
-                      <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-mono font-bold text-primary">
-                        {String(qIdx + 1).padStart(2, '0')}
-                      </span>
-                      <span className="leading-relaxed pt-0.5">
-                        <KnowledgeText text={question.prompt} />
-                      </span>
-                    </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-bold text-blue-700 group-open:bg-muted group-open:text-foreground/80 group-open:border-border transition-all">
-                      <span className="group-open:hidden">Xem đáp án →</span>
-                      <span className="hidden group-open:inline">Đóng lại</span>
-                    </span>
-                  </summary>
-                  <div className="border-t border-border/50 p-4 sm:p-5 pt-3.5">
-                    <div className="space-y-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4 text-sm leading-relaxed text-foreground">
-                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-700">
-                        <CheckCircle2 className="size-4 text-emerald-600" aria-hidden="true" />
-                        <span>Đáp án tham khảo</span>
-                      </div>
-                      <p className="whitespace-pre-line font-medium text-foreground/90">
-                        <KnowledgeText text={question.answer} />
-                      </p>
-                      {question.explanation && (
-                        <p className="text-xs text-muted-foreground leading-relaxed border-t border-emerald-500/15 pt-2.5">
-                          <KnowledgeText text={question.explanation} />
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </details>
-              ))}
-            </div>
+            <RoadmapQuestionBank
+              key={item.content.reviewQuestions.map(question => question.id).join('|')}
+              initialMode="all"
+              questions={item.content.reviewQuestions.map(question => ({
+                key: `${item.id}:${question.id}`,
+                prompt: question.prompt,
+                answer: question.answer,
+                explanation: question.explanation,
+                options: question.options,
+              }))}
+            />
           </div>
         )}
 
@@ -457,9 +402,7 @@ export function RoadmapItemContent({
                     <Sparkles className="size-4 text-amber-500" aria-hidden="true" />
                     <span>{p.title}</span>
                   </h4>
-                  <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-foreground/90 font-medium">
-                    <KnowledgeText text={p.instructions} />
-                  </p>
+                  <div className="mt-2.5 font-medium"><RoadmapRichText text={p.instructions} /></div>
                 </article>
               ))}
             </div>

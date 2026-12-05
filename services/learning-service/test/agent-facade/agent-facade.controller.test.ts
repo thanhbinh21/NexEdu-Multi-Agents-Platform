@@ -109,6 +109,23 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     }));
   });
 
+  it('exposes only the versioned operational Owner action kinds for normal Development use', async () => {
+    const req = { headers: actorHeaders } as any;
+    const res = mockRes();
+    const operationalOwnerActions = { version: 1, approvalRef: 'PO-unified-ai-core-development-owner-actions-2026-12-04',
+      operations: ['APPEND', 'RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'] };
+    dummyAi.request.mockResolvedValueOnce({ enabled: true, allowApply: true, createAuthorized: true,
+      availabilityState: 'CREATE_READY' });
+    const operationalOwners = { ...dummyOwners, policy: { enabled: true, allowApply: true, developmentCreateGrant: {
+      operational: true, startsAt: '2026-11-20T08:00:00.000Z', expiresAt: null, operationalOwnerActions,
+    } }, hasDevelopmentCreateAllowance: vi.fn(async () => true) };
+    await new LearningOperatorFacadeController(dummyAi, operationalOwners as any).capabilities(req, res);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      allowApply: true, createAuthorized: true, availabilityState: 'CREATE_READY',
+      supportedKinds: ['GOAL_TO_SKILLS', 'EDIT_OWNED_ROADMAP'],
+    }) }));
+  });
+
   it('intersects AI allowApply with Learning owner policy and downgrades CREATE_READY to INFERENCE_READY when create is not authorized', async () => {
     const req = { headers: actorHeaders } as any;
     const res = mockRes();
@@ -392,6 +409,44 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     expect(res.status).toHaveBeenCalledWith(202);
   });
 
+  it('replays the same PREPARE body through AI prepare, Owner admit, and AI bind', async () => {
+    const conversationId = '11111111-1111-4111-8111-111111111111';
+    const body = {
+      requestId: '22222222-2222-4222-8222-222222222222',
+      expectedRevision: 1,
+      goal: 'Learn Kubernetes',
+      operatorConsent: { termsVersion: 'operator-gemini-development-v1', profileVersion: 'part2-gemini-free-v1', accepted: true },
+    };
+    const defaultAiRequest = dummyAi.request.getMockImplementation();
+    dummyAi.request.mockImplementation(async (options: any) => options.path.endsWith('/prepare')
+      ? { actorId: actorHeaders['x-user-id'], conversationId, turnId: '33333333-3333-4333-8333-333333333333',
+          requestId: options.body.requestId, taskId: '44444444-4444-4444-8444-444444444444', taskRequestHash: 'a'.repeat(64),
+          consent: { termsVersion: 'operator-gemini-development-v1', profileVersion: 'part2-gemini-free-v1', accepted: true } }
+      : { actionId: 'action-1', accepted: true });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const res = mockRes();
+      await companionController.roadmapAction(conversationId, { headers: actorHeaders } as any, res, body);
+      expect(res.status).toHaveBeenCalledWith(202);
+    }
+
+    const calls = dummyAi.request.mock.calls.map(([options]) => options as any);
+    const prepares = calls.filter(({ path }) => path.endsWith('/actions/roadmap/prepare'));
+    const binds = calls.filter(({ path }) => path.endsWith('/actions/roadmap/bind'));
+    expect(prepares).toHaveLength(2);
+    expect(prepares.map(({ requestId, body: forwarded }) => ({ requestId, body: forwarded })))
+      .toEqual([{ requestId: body.requestId, body }, { requestId: body.requestId, body }]);
+    expect(dummyOwners.admit).toHaveBeenCalledTimes(2);
+    const admissionInputs = dummyOwners.admit.mock.calls.map(([, input]) => input);
+    expect(admissionInputs[0]).toEqual(admissionInputs[1]);
+    expect(binds).toHaveLength(2);
+    expect(binds.map(({ requestId, body: forwarded }) => ({ requestId, body: forwarded })))
+      .toEqual([
+        { requestId: body.requestId, body: expect.objectContaining({ requestId: body.requestId }) },
+        { requestId: body.requestId, body: expect.objectContaining({ requestId: body.requestId }) },
+      ]);
+    if (defaultAiRequest) dummyAi.request.mockImplementation(defaultAiRequest);
+  });
+
   it('routes exact composed CLONE selection without admitting an Operator write', async () => {
     const res = mockRes();
     dummyAi.request.mockResolvedValueOnce({ composition: { revision: 2 }, action: {
@@ -429,7 +484,7 @@ describe('AgentFacade Controllers (Learning Service)', () => {
     expect(res.status).toHaveBeenCalledWith(202);
   });
 
-  it('admits a composed Operator preparation before binding its original child', async () => {
+  it('admits a composed APPEND target before binding and returns the prepared selection shape', async () => {
     const prepared = { actorId: actorHeaders['x-user-id'], conversationId: '11111111-1111-4111-8111-111111111111',
       turnId: '22222222-2222-4222-8222-222222222222', requestId: '33333333-3333-4333-8333-333333333333',
       taskId: '44444444-4444-4444-8444-444444444444', taskRequestHash: 'a'.repeat(64),
@@ -440,13 +495,16 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       action: 'SELECT_COMPOSED_ACTION', requestId: prepared.requestId, expectedRevision: 2,
       selection: { originTurnId: prepared.turnId, expectedTurnRevision: 2, compositionRevision: 1,
         displayedSetFingerprint: 'a'.repeat(64), ref: { kind: 'SKILL_ROADMAP', id: 'roadmap.docker' } },
-      operation: 'CREATE', operatorConsent: prepared.consent,
+      operation: 'APPEND', operatorConsent: prepared.consent,
+      destination: { kind: 'APPEND', planId: '55555555-5555-4555-8555-555555555555', expectedRevision: 7 },
     });
     expect(dummyOwners.admit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ taskId: prepared.taskId,
-      requestHash: prepared.taskRequestHash, kind: 'GOAL_TO_SKILLS' }));
+      requestHash: prepared.taskRequestHash, kind: 'GOAL_TO_SKILLS', nativeOperation: 'APPEND',
+      targetPlanId: '55555555-5555-4555-8555-555555555555' }));
     expect(dummyAi.request).toHaveBeenLastCalledWith(expect.objectContaining({ path:
       `/internal/learning-companion/conversations/${prepared.conversationId}/actions/roadmap/bind` }));
     expect(res.status).toHaveBeenCalledWith(202);
+    expect(res.json.mock.calls[0][0].data).toMatchObject({ action: { lane: 'OPERATOR', prepared: { taskId: prepared.taskId } } });
   });
 
   it('forwards context resolution with trusted actor identity', async () => {
@@ -696,5 +754,154 @@ describe('AgentFacade Controllers (Learning Service)', () => {
       method: 'GET',
       path: '/internal/learning-research/tasks?scope=active&limit=5',
     }));
+  });
+
+  it('routes unified AI history, tasks, sessions, artifacts, and preferences through facade validation', async () => {
+    const convId = '11111111-1111-4111-8111-111111111111';
+    const sessionId = '22222222-2222-4222-8222-222222222222';
+    const reqId = '33333333-3333-4333-8333-333333333333';
+    const artifactId = '44444444-4444-4444-8444-444444444444';
+    const prefId = '55555555-5555-4555-8555-555555555555';
+    const taskId = '66666666-6666-4666-8666-666666666666';
+
+    const histRes = mockRes();
+    await companionController.getUnifiedHistory({ headers: actorHeaders } as any, histRes, { limit: '10', kind: 'CONVERSATION' });
+    expect(histRes.status).toHaveBeenCalledWith(200);
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET',
+      path: '/internal/learning-companion/history?limit=10&kind=CONVERSATION',
+    }));
+    await expect(
+      companionController.getUnifiedHistory({ headers: actorHeaders } as any, mockRes(), { ownerId: 'evil' }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    const taskListRes = mockRes();
+    await companionController.getUnifiedTasks({ headers: actorHeaders } as any, taskListRes, { limit: '5' });
+    expect(taskListRes.status).toHaveBeenCalledWith(200);
+
+    const startRes = mockRes();
+    await companionController.startStudySession(convId, { headers: actorHeaders } as any, startRes, {
+      schemaVersion: 1, requestId: reqId, expectedRevision: 1, goal: 'Ôn SQL',
+    });
+    expect(startRes.status).toHaveBeenCalledWith(202);
+
+    const respRes = mockRes();
+    await companionController.respondStudySession(convId, sessionId, { headers: actorHeaders } as any, respRes, {
+      schemaVersion: 1, requestId: reqId, expectedRevision: 1, response: 'INNER JOIN',
+    });
+    expect(respRes.status).toHaveBeenCalledWith(202);
+
+    const hintRes = mockRes();
+    await companionController.hintStudySession(convId, sessionId, { headers: actorHeaders } as any, hintRes, {
+      schemaVersion: 1, requestId: reqId, expectedRevision: 1,
+    });
+    expect(hintRes.status).toHaveBeenCalledWith(202);
+
+    const revealRes = mockRes();
+    await companionController.revealStudySession(convId, sessionId, { headers: actorHeaders } as any, revealRes, {
+      schemaVersion: 1, requestId: reqId, expectedRevision: 1,
+    });
+    expect(revealRes.status).toHaveBeenCalledWith(202);
+
+    const cancelSessionRes = mockRes();
+    await companionController.cancelStudySession(convId, sessionId, { headers: actorHeaders } as any, cancelSessionRes, {
+      schemaVersion: 1, requestId: reqId, expectedRevision: 1,
+    });
+    expect(cancelSessionRes.status).toHaveBeenCalledWith(200);
+
+    const getTaskRes = mockRes();
+    await companionController.getUnifiedTask(convId, taskId, { headers: actorHeaders } as any, getTaskRes);
+    expect(getTaskRes.status).toHaveBeenCalledWith(200);
+
+    const cancelTaskRes = mockRes();
+    await companionController.cancelUnifiedTask(convId, taskId, { headers: actorHeaders } as any, cancelTaskRes, {
+      schemaVersion: 1, requestId: reqId, expectedRevision: 1,
+    });
+    expect(cancelTaskRes.status).toHaveBeenCalledWith(200);
+
+    const artRes = mockRes();
+    await companionController.getUnifiedArtifact(convId, artifactId, { headers: actorHeaders } as any, artRes);
+    expect(artRes.status).toHaveBeenCalledWith(200);
+
+    const delArtRes = mockRes();
+    await companionController.deleteUnifiedArtifact(convId, artifactId, { headers: actorHeaders } as any, delArtRes, {
+      schemaVersion: 1, requestId: reqId, expectedRevision: 1,
+    });
+    expect(delArtRes.status).toHaveBeenCalledWith(200);
+    expect(dummyAi.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'DELETE',
+      path: `/internal/learning-companion/conversations/${convId}/artifacts/${artifactId}`,
+      requestId: reqId,
+    }));
+
+    const prefListRes = mockRes();
+    await companionController.getPreferences({ headers: actorHeaders } as any, prefListRes);
+    expect(prefListRes.status).toHaveBeenCalledWith(200);
+
+    const prefConfirmRes = mockRes();
+    await companionController.confirmPreference({ headers: actorHeaders } as any, prefConfirmRes, {
+      schemaVersion: 1, requestId: reqId, expectedRevision: 0, confirmed: true, preference: { kind: 'AVAILABILITY', value: 20 },
+    });
+    expect(prefConfirmRes.status).toHaveBeenCalledWith(200);
+
+    const prefForgetRes = mockRes();
+    await companionController.forgetPreference(prefId, { headers: actorHeaders } as any, prefForgetRes, {
+      schemaVersion: 1, requestId: reqId, expectedRevision: 1,
+    });
+    expect(prefForgetRes.status).toHaveBeenCalledWith(200);
+  });
+
+  it('admits EDIT_OWNED_ROADMAP through Owner when companion roadmapAction prepares PREPARE_ITEM_EDIT', async () => {
+    const convId = '11111111-1111-4111-8111-111111111111';
+    const reqId = '22222222-2222-4222-8222-222222222222';
+    const turnId = '33333333-3333-4333-8333-333333333333';
+    const planId = '1682db3a-7e53-4b86-b55c-11706c35e9b6';
+    const commandId = 'f159aa8a-56e8-4493-844c-ce4736133e56';
+    const groupId = 'bc7924e0-2983-46e6-b7d7-ae8aeefb6d26';
+    const preparedEdit = {
+      actorId: actorHeaders['x-user-id'],
+      conversationId: convId,
+      turnId,
+      requestId: reqId,
+      taskId: '44444444-4444-4444-8444-444444444444',
+      taskRequestHash: 'b'.repeat(64),
+      kind: 'EDIT_OWNED_ROADMAP' as const,
+      operations: ['ITEM_ADD' as const],
+      consent: { termsVersion: 'operator-v4', profileVersion: 'public-goal-v2', accepted: true },
+    };
+    dummyAi.request.mockResolvedValueOnce(preparedEdit).mockResolvedValueOnce({ conversationId: convId, turnId, taskId: preparedEdit.taskId, revision: 2 });
+
+    const res = mockRes();
+    await companionController.roadmapAction(convId, { headers: actorHeaders } as any, res, {
+      action: 'PREPARE_ITEM_EDIT',
+      requestId: reqId,
+      expectedRevision: 1,
+      unifiedTurnId: turnId,
+      operation: 'ITEM_ADD',
+      recipe: {
+        schemaVersion: 2,
+        planId,
+        expectedRevision: 1,
+        mode: 'ITEM_ADD',
+        itemId: 'docker',
+        sourceRoadmapId: 'roadmap.backend',
+        sourcePlacementId: 'placement.docker',
+        groupId,
+        importance: 'RECOMMENDED',
+      },
+      operatorConsent: { termsVersion: 'operator-v4', profileVersion: 'public-goal-v2', accepted: true },
+    });
+
+    expect(dummyOwners.admit).toHaveBeenCalledWith(
+      expect.objectContaining({ actorId: actorHeaders['x-user-id'] }),
+      expect.objectContaining({
+        taskId: preparedEdit.taskId,
+        requestHash: preparedEdit.taskRequestHash,
+        kind: 'EDIT_OWNED_ROADMAP',
+        operations: ['ITEM_ADD'],
+        profileVersion: 'public-goal-v2',
+      }),
+    );
+    expect(res.status).toHaveBeenCalledWith(202);
   });
 });

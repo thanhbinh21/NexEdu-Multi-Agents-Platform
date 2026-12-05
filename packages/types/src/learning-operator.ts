@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import type { PersonalRoadmapDocument, PersonalRoadmapEditPreviewV1 } from './personal-roadmap.js';
+import type { PersonalRoadmapDocument, PersonalRoadmapEditPreviewV1, PersonalRoadmapItemActionPreviewV2 } from './personal-roadmap.js';
 import type { OwnerItemPruning } from './ai-owner.js';
-import { ownerEditOperationV1Schema, ownerEditRecipeInputV1Schema } from './owner-edit.js';
+import { ownerEditOperationV1Schema, ownerEditRecipeInputV1Schema, ownerItemActionInputV2Schema,
+  ownerRoadmapActionOperationSchema } from './owner-edit.js';
 import { agentAvailabilityStateSchema, aiHarnessReasonSchema, backupConsentProfileSchema, type AiHarnessObservation, type AiHarnessProjection,
   type AiPendingActionV1 } from './ai-harness.js';
 
@@ -53,6 +54,8 @@ export const readItemArgsSchema = z.object({ itemId: safeCatalogId }).strict();
 export const previewSkillsArgsSchema = z.object({ roadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length),
   title: z.string().trim().min(1).max(200).optional(), excludedCanonicalItemIds: z.array(safeCatalogId).max(100).optional() }).strict();
 const editPlan = { planId: uuid, expectedRevision: z.number().int().min(1).max(2_147_483_647) };
+export const roadmapActionIntentV2Schema = ownerItemActionInputV2Schema;
+export type RoadmapActionIntentV2 = z.infer<typeof roadmapActionIntentV2Schema>;
 export const prepareRemovePlacementsArgsSchema = z.object({ ...editPlan,
   placementIds: z.array(z.string().min(1).max(160)).min(1).max(20).refine(ids => new Set(ids).size === ids.length) }).strict();
 export const prepareRenameTitleArgsSchema = z.object({ ...editPlan,
@@ -88,7 +91,7 @@ export const operatorToolCallSchema = z.union([
 export type OperatorToolCall = z.infer<typeof operatorToolCallSchema>;
 
 const consentSchema = z.object({ termsVersion: z.string().trim().min(1).max(100), profileVersion: z.string().trim().min(1).max(100), accepted: z.literal(true) }).strict();
-const editOperationsSchema = z.array(ownerEditOperationV1Schema).min(1).max(3).refine(operations => new Set(operations).size === operations.length);
+const editOperationsSchema = z.array(ownerRoadmapActionOperationSchema).min(1).max(4).refine(operations => new Set(operations).size === operations.length);
 const editTargetSchema = z.object({ planId: uuid, expectedRevision: z.number().int().positive().max(2_147_483_647) }).strict();
 export const startOperatorTaskInputSchema = z.union([
   z.object({ requestId: uuid, kind: z.literal('GOAL_TO_SKILLS'), goal: z.string().trim().min(1).max(4000), consent: consentSchema,
@@ -100,10 +103,17 @@ export const startOperatorTaskInputSchema = z.union([
     operations: editOperationsSchema,
     recipe: ownerEditRecipeInputV1Schema, consent: consentSchema }).strict(),
   z.object({ requestId: uuid, kind: z.literal('EDIT_OWNED_ROADMAP'), operations: editOperationsSchema,
+    recipe: ownerItemActionInputV2Schema, consent: consentSchema }).strict(),
+  z.object({ requestId: uuid, kind: z.literal('EDIT_OWNED_ROADMAP'), operations: editOperationsSchema,
     goal: z.string().trim().min(2).max(4000), target: editTargetSchema, consent: consentSchema }).strict(),
 ]).superRefine((value, context) => {
-  if (value.kind === 'EDIT_OWNED_ROADMAP' && 'recipe' in value && !value.operations.includes(value.recipe.mode)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['operations'], message: 'Recipe operation must be admitted' });
+  if (value.kind === 'EDIT_OWNED_ROADMAP' && 'recipe' in value) {
+    if (!value.operations.includes(value.recipe.mode)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['operations'], message: 'Recipe operation must be admitted' });
+    }
+    if ('schemaVersion' in value.recipe && (value.operations.length !== 1 || value.operations[0] !== value.recipe.mode)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['operations'], message: 'V2 recipes require their exact single operation' });
+    }
   }
 });
 export type StartOperatorTaskInput = z.infer<typeof startOperatorTaskInputSchema>;
@@ -146,7 +156,7 @@ export interface OperatorTaskView {
       sourceTaskId: string; planId: string; title: string; revision: number; status: 'ARCHIVED';
       changesSinceCreate: { documentChanged: boolean; localStateChanged: boolean; learningProgressChanged: boolean; titleChanged: boolean };
     };
-    edit?: PersonalRoadmapEditPreviewV1;
+    edit?: PersonalRoadmapEditPreviewV1 | PersonalRoadmapItemActionPreviewV2;
   };
   budget: { reservedUsdMicros: string; actualUsdMicros: string };
   counters: { decisions: number; tools: number };

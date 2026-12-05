@@ -1,8 +1,6 @@
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   aiBackgroundJobAnySchema,
-  aiBackgroundJobSchema,
-  aiBackgroundJobV3Schema,
   researchCapacityPolicyV1Schema,
   type AiBackgroundJobAny,
   type ResearchCapacityPolicyV1,
@@ -108,17 +106,8 @@ export function backgroundJobMatches(row: { id: string; schemaVersion: number; s
 }
 
 export function backgroundJobRefsMatch(row: { id: string; schemaVersion: number; status: string; job: unknown }, job: AiBackgroundJobAny) {
-  if (row.id !== job.jobId) return false;
-  if (job.schemaVersion === 2) {
-    if (row.schemaVersion !== 2 || row.status !== 'V2') return false;
-    const canonical = aiBackgroundJobSchema.safeParse(row.job);
-    if (!canonical.success) return false;
-    const { deliveryRevision: _canonicalRevision, ...canonicalRefs } = canonical.data;
-    const { deliveryRevision: _eventRevision, ...eventRefs } = job;
-    return serviceBodyHash(canonicalRefs) === serviceBodyHash(eventRefs);
-  }
-  if (row.schemaVersion !== 3 || row.status !== 'V3') return false;
-  const canonical = aiBackgroundJobV3Schema.safeParse(row.job);
+  if (row.id !== job.jobId || row.schemaVersion !== job.schemaVersion || row.status !== `V${job.schemaVersion}`) return false;
+  const canonical = aiBackgroundJobAnySchema.safeParse(row.job);
   if (!canonical.success) return false;
   const { deliveryRevision: _canonicalRevision, ...canonicalRefs } = canonical.data;
   const { deliveryRevision: _eventRevision, ...eventRefs } = job;
@@ -134,7 +123,7 @@ export async function lockBackgroundJob(tx: Prisma.TransactionClient, job: AiBac
 export async function bindBackgroundJob(tx: Prisma.TransactionClient, job: AiBackgroundJobAny, leaseToken: number): Promise<boolean> {
   const row = await lockBackgroundJob(tx, job);
   if (!row || !['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'].includes(row.deliveryState ?? '')) return false;
-  const expectedStatus = job.schemaVersion === 3 ? 'V3' : 'V2';
+  const expectedStatus = `V${job.schemaVersion}`;
   const updated = await tx.aiAgentJobOutbox.updateMany({
     where: {
       id: row.id,

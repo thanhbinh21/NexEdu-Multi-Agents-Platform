@@ -51,7 +51,8 @@ async function main() {
   if (process.argv.includes('--publish')) {
     state = await call('/course/api/admin/roadmaps/state', 'GET', undefined, editor);
     if (hash(state.dataset) !== summary.hash) throw new Error('Stored draft differs from reviewed dataset');
-    const reviewer = await login('knowledge-reviewer@nexedu.test');
+    const reviewerEmail = identities.find(i => i.id === 'nexedu-knowledge-reviewer')?.email ?? 'knowledge-reviewer@nexedu.test';
+    const reviewer = await login(reviewerEmail);
     await call('/course/api/admin/roadmaps/review', 'POST', { expectedRevision: state.revision, note }, reviewer);
     const published = await call('/course/api/admin/roadmaps/publish', 'POST', { expectedRevision: state.revision }, editor);
     const publicCatalog = await call('/course/api/public/roadmaps');

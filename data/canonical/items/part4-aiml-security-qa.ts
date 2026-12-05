@@ -1,6 +1,5 @@
 import type { RoadmapItem } from '../../../packages/types/src/roadmap.js';
-export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
-[
+export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=[
   {
     "id": "redis-data-structures",
     "title": "Cấu trúc dữ liệu trong bộ nhớ Redis và Các mẫu thiết kế Caching",
@@ -862,12 +861,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
   {
     "id": "software-testing",
     "title": "Nền tảng Kiểm thử Phần mềm",
-    "summary": "Thiết kế kiểm thử có ích để thu thập bằng chứng về hành vi qua phạm vi phù hợp, ranh giới, dữ liệu thử, assertion và vòng phản hồi.",
+    "summary": "Thiết kế kiểm thử có ích để thu thập bằng chứng về hành vi qua phạm vi phù hợp, phân vùng tương đương/giá trị biên, dữ liệu thử, assertion và vòng phản hồi.",
     "content": {
-      "scope": "Nền tảng trung lập ngôn ngữ cho kiểm thử hành vi phần mềm, gồm cấp độ test, cách ly, fixture, assertion, test double, ranh giới tích hợp và bảo trì.",
+      "scope": "Nền tảng trung lập ngôn ngữ cho kiểm thử hành vi phần mềm, gồm cấp độ test, phân vùng tương đương và giá trị biên, cách ly, fixture, assertion, test double, ranh giới tích hợp và bảo trì.",
       "inScope": [
-        "Mục đích kiểm thử, rủi ro và chọn phạm vi",
-        "Assertion, fixture, cách ly và test double",
+        "Mục đích kiểm thử, rủi ro, phân vùng tương đương và phân tích giá trị biên",
+        "Assertion, fixture, cách ly và phân biệt test double (Dummy, Fake, Stub, Spy, Mock)",
         "Bằng chứng tích hợp/end-to-end, flaky test và giới hạn coverage"
       ],
       "outOfScope": [
@@ -897,10 +896,24 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "test.behavior",
           "title": "Test là ví dụ thực thi của hành vi",
-          "explanation": "Một test tốt nêu điều kiện, hành động và kết quả quan sát được theo ngôn ngữ của hành vi cần giữ. Assertion có ích khi thất bại chỉ ra khác biệt có ý nghĩa; kiểm tra quá nhiều chi tiết triển khai làm test dễ vỡ khi cấu trúc nội bộ đổi.",
+          "explanation": "Một test tốt nêu điều kiện, hành động và kết quả quan sát được theo ngôn ngữ của hành vi cần giữ. Thiết kế ca kiểm thử từ phân vùng tương đương (equivalence partitioning) và phân tích giá trị biên (boundary-value analysis) giúp chọn đầu vào đại diện và các điểm chuyển ngưỡng dễ lỗi off-by-one. Assertion có ích khi thất bại chỉ ra khác biệt có ý nghĩa (ví dụ phân biệt `TypeError` cho sai kiểu với `RangeError` cho sai miền giá trị); kiểm tra quá nhiều chi tiết triển khai làm test dễ vỡ.",
           "sourceIds": [
             "src.learn.test-pyramid",
-            "src.learn.test-e2e-cost"
+            "src.learn.test-e2e-cost",
+            "src.testing-syllabus-v4-0-1",
+            "demo.node.assert"
+          ],
+          "outcomeIds": [
+            "software-testing.outcome.1"
+          ]
+        },
+        {
+          "id": "test.boundary-equivalence",
+          "title": "Phân vùng tương đương và phân tích giá trị biên",
+          "explanation": "Phân vùng tương đương chia miền đầu vào thành các lớp hợp lệ và không hợp lệ sao cho mỗi lớp có hành vi xử lý giống nhau; phân tích giá trị biên tập trung vào các điểm ngay tại ranh giới và sát hai bên ranh giới (ví dụ `499_999` và `500_000` cho ngưỡng miễn phí vận chuyển `>= 500_000`, hoặc `0` và `1` cho số lượng nguyên dương). Kỹ thuật này phát hiện lỗi so sánh `<` vs `<=` hoặc xử lý đầu vào không hợp lệ mà không phải thử vét cạn mọi giá trị.",
+          "sourceIds": [
+            "src.testing-syllabus-v4-0-1",
+            "demo.node.assert"
           ],
           "outcomeIds": [
             "software-testing.outcome.1"
@@ -912,7 +925,8 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "explanation": "Test đơn vị nhanh cô lập quy tắc nhỏ; test tích hợp kiểm tra ranh giới thật giữa thành phần; end-to-end xác nhận một hành trình qua hệ thống. Mỗi mức có chi phí và loại lỗi phát hiện khác nhau, nên chọn theo rủi ro chứ không theo tỷ lệ cố định.",
           "sourceIds": [
             "src.learn.test-pyramid",
-            "src.learn.test-e2e-cost"
+            "src.learn.test-e2e-cost",
+            "src.testing-syllabus-v4-0-1"
           ],
           "outcomeIds": [
             "software-testing.outcome.2"
@@ -921,7 +935,7 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "test.isolation",
           "title": "Fixture, cách ly và tính xác định",
-          "explanation": "Fixture cung cấp trạng thái cần thiết cho test. Trạng thái dùng chung có thể khiến thứ tự chạy ảnh hưởng kết quả; thời gian, random và mạng cũng tạo nguồn không xác định. Hãy cô lập dữ liệu và làm các phụ thuộc này tường minh.",
+          "explanation": "Fixture cung cấp trạng thái cần thiết cho test. Trạng thái dùng chung có thể khiến thứ tự chạy ảnh hưởng kết quả; thời gian, random và mạng cũng tạo nguồn không xác định. Hãy cô lập dữ liệu, kiểm tra an toàn trước khi dọn dẹp (`if (fixture)`) và làm các phụ thuộc như đồng hồ/ngẫu nhiên trở nên tường minh.",
           "sourceIds": [
             "src.learn.test-pyramid",
             "src.learn.test-e2e-cost"
@@ -933,10 +947,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "test.doubles",
           "title": "Test double và ranh giới thật",
-          "explanation": "Test double là đối tượng thay thế collaborator để cô lập hành vi; stub cung cấp câu trả lời, spy ghi nhận tương tác, mock có expectation, fake có triển khai đơn giản. Dùng double tại ranh giới khó/không ổn định và giữ một số integration test cho wiring/contract thật. Mock từng method nội bộ dễ khóa test vào cấu trúc hiện tại thay vì behavior.",
+          "explanation": "Test double là đối tượng thay thế collaborator để cô lập hành vi: Dummy chỉ lấp tham số, Fake có triển khai đơn giản hoạt động được (như in-memory store), Stub trả về dữ liệu định sẵn, Spy ghi nhận lượt gọi và Mock mang theo expectation tương tác. Dùng double tại ranh giới chậm hoặc không xác định (như đồng hồ hệ thống, tỷ giá bên ngoài) và giữ integration test cho wiring/serialization/schema thật. Mock quá sâu vào method nội bộ dễ khóa test vào cấu trúc hiện tại thay vì behavior.",
           "sourceIds": [
             "src.learn.test-pyramid",
-            "src.learn.test-e2e-cost"
+            "src.learn.test-e2e-cost",
+            "demo.testing.test-double"
           ],
           "outcomeIds": [
             "software-testing.outcome.3"
@@ -945,10 +960,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "test.limits",
           "title": "Coverage, flaky test và giới hạn bằng chứng",
-          "explanation": "Coverage đo phần mã được chạy chứ không đo chất lượng assertion hay mọi trạng thái đã kiểm tra. Test chập chờn làm giảm niềm tin và khiến nhóm quen bỏ qua tín hiệu. Mỗi test chỉ cung cấp bằng chứng trong phạm vi đầu vào, môi trường và thuộc tính nó kiểm tra.",
+          "explanation": "Coverage đo phần mã được chạy chứ không đo chất lượng assertion hay mọi trạng thái biên đã kiểm tra. Test chập chờn (flaky) làm giảm niềm tin và khiến nhóm quen bỏ qua tín hiệu. Mỗi test chỉ cung cấp bằng chứng trong phạm vi đầu vào, môi trường và thuộc tính nó kiểm tra, không thay thế kiểm chứng tải thực tế hay phản hồi người dùng thật.",
           "sourceIds": [
             "src.learn.test-pyramid",
-            "src.learn.test-e2e-cost"
+            "src.learn.test-e2e-cost",
+            "src.testing-syllabus-v4-0-1"
           ],
           "outcomeIds": [
             "software-testing.outcome.4"
@@ -957,31 +973,53 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       ],
       "sourceIds": [
         "src.learn.test-pyramid",
-        "src.learn.test-e2e-cost"
+        "src.learn.test-e2e-cost",
+        "demo.testing.test-double",
+        "demo.node.assert",
+        "src.testing-syllabus-v4-0-1"
       ],
       "granularityRationale": "Chiến lược kiểm thử và cách diễn giải bằng chứng dùng lại được giữa ngôn ngữ và vai trò. Assertion hay API framework riêng lẻ là nội dung bên trong năng lực chung này.",
       "reviewQuestionRationale": "Câu hỏi tự ôn tập kiểm tra cơ chế, tình huống áp dụng và đánh đổi; đáp án giải thích ngắn và gắn với khái niệm tương ứng.",
       "learningReferences": [
         {
           "sourceId": "src.learn.test-pyramid",
-          "supports": "Test là ví dụ thực thi của hành vi; Phạm vi test và mức tin cậy; Fixture, cách ly và tính xác định; Test double và ranh giới thật; Coverage, flaky test và giới hạn bằng chứng",
+          "supports": "Tháp kiểm thử, phân bổ phạm vi unit/integration/E2E và cách ly fixture theo chi phí/tốc độ",
           "coreIdeaIds": [
-            "test.behavior",
             "test.scope",
-            "test.isolation",
-            "test.doubles",
-            "test.limits"
+            "test.isolation"
           ]
         },
         {
           "sourceId": "src.learn.test-e2e-cost",
-          "supports": "Test là ví dụ thực thi của hành vi; Phạm vi test và mức tin cậy; Fixture, cách ly và tính xác định; Test double và ranh giới thật; Coverage, flaky test và giới hạn bằng chứng",
+          "supports": "Chi phí bảo trì, tính flaky của E2E và giới hạn bằng chứng của bộ kiểm thử tự động",
+          "coreIdeaIds": [
+            "test.scope",
+            "test.limits"
+          ]
+        },
+        {
+          "sourceId": "src.testing-syllabus-v4-0-1",
+          "supports": "Phân vùng tương đương, phân tích giá trị biên, mục tiêu kiểm thử và giới hạn coverage theo CTFL v4.0.1",
           "coreIdeaIds": [
             "test.behavior",
+            "test.boundary-equivalence",
             "test.scope",
-            "test.isolation",
-            "test.doubles",
             "test.limits"
+          ]
+        },
+        {
+          "sourceId": "demo.testing.test-double",
+          "supports": "Phân loại Dummy, Fake, Stub, Spy và Mock cùng nguyên tắc dùng double tại ranh giới phù hợp",
+          "coreIdeaIds": [
+            "test.doubles"
+          ]
+        },
+        {
+          "sourceId": "demo.node.assert",
+          "supports": "Kiểm chứng giá trị trả về và loại ngoại lệ mong đợi bằng node:assert/strict",
+          "coreIdeaIds": [
+            "test.behavior",
+            "test.boundary-equivalence"
           ]
         }
       ],
@@ -1024,11 +1062,165 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         },
         {
           "id": "software-testing.review.05",
-          "prompt": "Synthetic learner journey đã pass. Điều đó chưa chứng minh điều gì?",
-          "answer": "Chưa chứng minh usefulness, learning effectiveness hay năng lực reviewer ngoài thực tế.",
-          "explanation": "Test kỹ thuật xác minh contract/state, không thay thế đánh giá với người thật.",
+          "prompt": "Bộ E2E test tự động chạy trên môi trường staging đều pass. Kết quả này chưa chứng minh được điều gì?",
+          "answer": "Chưa chứng minh hệ thống chịu tải thực tế, không còn lỗi biên chưa được viết test, hay mức độ hữu dụng với người dùng thật.",
+          "explanation": "Kiểm thử chức năng tự động chỉ xác nhận các kịch bản và assertion đã định nghĩa trong điều kiện staging; hiệu năng dưới tải thật và trải nghiệm người dùng cần phép đo riêng.",
           "coreIdeaIds": [
             "test.limits"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.1",
+          "prompt": "Test chỉ so cùng hàm với chính nó có phát hiện bug không?",
+          "answer": "Gần như không; cần expected behavior độc lập.",
+          "explanation": "Assertion phải có oracle rõ thay vì lặp implementation.",
+          "coreIdeaIds": [
+            "test.behavior"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.2",
+          "prompt": "Chính sách miễn phí vận chuyển áp dụng cho đơn từ 500.000đ (`>= 500_000`). Vì sao test tại 499.999đ và 500.000đ có giá trị hơn test tại 100.000đ và 900.000đ?",
+          "answer": "Vì 499.999đ và 500.000đ nằm sát hai phía ngưỡng chuyển đổi, giúp phát hiện lỗi so sánh nhầm `>` thành `>=`.",
+          "explanation": "Phân tích giá trị biên (BVA) đánh trúng lỗi off-by-one ngay tại ranh giới, trong khi các điểm nằm sâu trong phân vùng không phân biệt được `>` với `>=`.",
+          "coreIdeaIds": [
+            "test.boundary-equivalence"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.3",
+          "prompt": "Test dùng shared fixture và phụ thuộc thứ tự gây gì?",
+          "answer": "Flaky và khó tái hiện khi chạy riêng/song song.",
+          "explanation": "Tạo tiền đề độc lập, cleanup chỉ fixture thuộc run.",
+          "coreIdeaIds": [
+            "test.isolation"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.4",
+          "prompt": "Mock payment API có chứng minh tiền thật đã chuyển không?",
+          "answer": "Không.",
+          "explanation": "Phải gắn claim với evidence đã chạy, không đánh tráo simulation thành settlement.",
+          "coreIdeaIds": [
+            "test.doubles"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.5",
+          "prompt": "Coverage 100% có chứng minh không còn bug không?",
+          "answer": "Không; coverage đo đoạn mã được chạy, không đo chất lượng oracle hay mọi tổ hợp đầu vào.",
+          "explanation": "Ưu tiên kiểm chứng nhánh rủi ro, giá trị biên và điều kiện lỗi có ý nghĩa.",
+          "coreIdeaIds": [
+            "test.limits"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.6",
+          "prompt": "Test bugfix nên thất bại trước sửa vì sao?",
+          "answer": "Để chứng minh nó tái hiện regression thay vì chỉ chạy qua.",
+          "explanation": "RED đúng lý do rồi GREEN giúp đánh giá test có giá trị.",
+          "coreIdeaIds": [
+            "test.behavior"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.7",
+          "prompt": "Test flaky có nên retry mãi để lấy xanh không?",
+          "answer": "Không; tìm root cause về synchronization, state hoặc runtime.",
+          "explanation": "Retry có giới hạn có thể giảm noise, không xóa defect hoặc evidence failure.",
+          "coreIdeaIds": [
+            "test.limits"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.8",
+          "prompt": "E2E nên bao mọi phép tính nhỏ không?",
+          "answer": "Không; dùng cấp test phù hợp, giữ journeys quan trọng ở E2E.",
+          "explanation": "E2E tốn setup và khó định vị lỗi, nhưng cần cho boundary thực.",
+          "coreIdeaIds": [
+            "test.scope"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.9",
+          "prompt": "Clock thực làm test expiry không ổn định: giải pháp unit nào?",
+          "answer": "Kiểm soát thời gian qua clock fixture/fake timer đúng semantics.",
+          "explanation": "Integration vẫn cần xác minh deadline thực theo phạm vi phù hợp.",
+          "coreIdeaIds": [
+            "test.isolation"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.10",
+          "prompt": "Stub luôn success có kiểm error handling không?",
+          "answer": "Không; thêm failure cases đúng contract quan trọng.",
+          "explanation": "Không cần mọi tổ hợp giả định, nhưng không bỏ đường mất dữ liệu/quyền.",
+          "coreIdeaIds": [
+            "test.doubles"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.11",
+          "prompt": "Trong phân loại test double, loại nào cung cấp triển khai đơn giản nhưng chạy thật được (ví dụ repository lưu trong bộ nhớ) thay cho dependency phức tạp?",
+          "answer": "Fake.",
+          "explanation": "Fake có logic hoạt động thực sự nhưng đơn giản hóa cho test; Stub chỉ trả giá trị định sẵn còn Mock kiểm tra kỳ vọng lời gọi.",
+          "options": [
+            "Dummy",
+            "Stub",
+            "Fake",
+            "Spy"
+          ],
+          "correctOption": 2,
+          "coreIdeaIds": [
+            "test.doubles"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.12",
+          "prompt": "Một ô nhập tuổi hợp lệ nhận số nguyên trong đoạn `[1, 120]`. Bộ giá trị biên 2-point tối thiểu quanh ranh giới gồm những giá trị nào?",
+          "answer": "0, 1, 120, 121.",
+          "explanation": "Giá trị biên 2-point lấy đúng tại biên (1, 120) và giá trị sát ngoài biên (0, 121) để kiểm tra cả cận dưới và cận trên.",
+          "options": [
+            "1, 50, 100, 120",
+            "0, 1, 120, 121",
+            "-100, 0, 60, 200",
+            "1, 2, 119, 120"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "test.boundary-equivalence"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.13",
+          "prompt": "Khi kiểm tra `validateQuantity(0)` với `node:assert/strict`, cách assert nào đảm bảo hàm ném đúng loại lỗi `RangeError` thay vì bỏ sót khi hàm không ném lỗi?",
+          "answer": "`assert.throws(() => validateQuantity(0), RangeError)`.",
+          "explanation": "Truyền callback vào `assert.throws` cùng lớp lỗi kỳ vọng giúp bắt chính xác loại exception và fail ngay nếu hàm trả về bình thường.",
+          "options": [
+            "assert.equal(validateQuantity(0), RangeError)",
+            "assert.throws(validateQuantity(0), RangeError)",
+            "assert.throws(() => validateQuantity(0), RangeError)",
+            "assert.doesNotThrow(() => validateQuantity(0))"
+          ],
+          "correctOption": 2,
+          "coreIdeaIds": [
+            "test.behavior"
+          ]
+        },
+        {
+          "id": "software-testing.demo.review.14",
+          "prompt": "Nếu `beforeEach` ném lỗi trước khi gán `fixture`, tại sao `afterEach` cần kiểm tra `if (fixture)` trước khi gọi `removeFixture(fixture)`?",
+          "answer": "Để tránh lỗi thứ cấp `TypeError` khi cleanup che mất nguyên nhân lỗi ban đầu trong `beforeEach`.",
+          "explanation": "Cleanup không an toàn trên biến `undefined` sẽ sinh exception mới trong hook `afterEach`, làm khó chẩn đoán lỗi gốc.",
+          "options": [
+            "Để bỏ qua hoàn toàn mọi lỗi xảy ra trong test case",
+            "Để tránh lỗi thứ cấp khi dọn dẹp tài nguyên chưa được khởi tạo che mất lỗi gốc",
+            "Để chia sẻ cùng một fixture cho các test chạy sau",
+            "Để framework tự động chuyển unit test thành integration test"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "test.isolation"
           ]
         }
       ],
@@ -1041,9 +1233,28 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         },
         {
           "title": "Fixture độc lập",
-          "explanation": "Mỗi test tạo resource riêng và dọn nó, không phụ thuộc thứ tự chạy.",
-          "code": "beforeEach(async () => { fixture = await seedCourse() })\nafterEach(async () => { await removeFixture(fixture) })",
+          "explanation": "Mỗi test tạo resource riêng và kiểm tra an toàn trước khi dọn dẹp, tránh lỗi cleanup nếu setup thất bại giữa chừng.",
+          "code": "let fixture: CourseFixture | undefined;\nbeforeEach(async () => {\n  fixture = await seedCourse();\n});\nafterEach(async () => {\n  if (fixture) {\n    await removeFixture(fixture);\n    fixture = undefined;\n  }\n});",
           "language": "typescript"
+        },
+        {
+          "title": "Regression cho quantity bằng 0",
+          "explanation": "Hàm giỏ hàng từng nhận quantity = 0 và báo tổng hợp lệ. Yêu cầu: phân biệt TypeError khi không phải số nguyên an toàn với RangeError khi <= 0; viết test mong reject, quan sát RED trên bản lỗi rồi GREEN sau fix.",
+          "language": "javascript",
+          "code": "import assert from \"node:assert/strict\";\n\nfunction validateQuantity(quantity) {\n  if (!Number.isSafeInteger(quantity)) {\n    throw new TypeError(\"Quantity must be a safe integer\");\n  }\n  if (quantity <= 0) {\n    throw new RangeError(\"Quantity must be greater than 0\");\n  }\n  return quantity;\n}\n\nassert.equal(validateQuantity(1), 1);\nassert.throws(() => validateQuantity(0), RangeError);\nassert.throws(() => validateQuantity(-1), RangeError);\nassert.throws(() => validateQuantity(1.5), TypeError);",
+          "expectedResult": "Các assertions pass với contract quantity nguyên dương. Để kiểm giá trị regression, thử bỏ nhánh kiểm tra `<= 0` trong lab: assertion cho 0 phải fail vì không ném RangeError; đây là unit evidence, không thay thế HTTP/persistence test."
+        }
+      ],
+      "practice": [
+        {
+          "id": "software-testing.demo.practice",
+          "title": "Thực hành: Boundary test phí ship, fake clock và rủi ro tích hợp",
+          "instructions": "1) Viết hàm `calculateShippingFee(orderTotal, isVip)` miễn phí vận chuyển (0đ) khi `isVip` hoặc `orderTotal >= 500_000`, ngược lại 30_000đ, và ném `RangeError`/`TypeError` khi `orderTotal` âm hoặc không phải số hữu hạn; dùng `node:assert/strict` viết test phủ các phân vùng tương đương và giá trị biên (`499_999`, `500_000`, `0`, `-1`, `NaN`). 2) Thiết kế unit test dùng fake clock hoặc stub cho hàm `isPromoActive(now, expiresAt)` để test trước biên, đúng mốc hết hạn và sau biên mà không phụ thuộc đồng hồ thật. 3) Liệt kê 2 rủi ro ở boundary tích hợp (như làm tròn kiểu numeric trong DB hoặc serialization JSON) mà bộ unit test trên không chứng minh được và nêu integration test hẹp tương ứng.",
+          "sourceIds": [
+            "src.testing-syllabus-v4-0-1",
+            "demo.testing.test-double",
+            "demo.node.assert"
+          ]
         }
       ]
     },
@@ -1052,10 +1263,13 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "topic": "Nền tảng Kiểm thử Phần mềm",
       "sourceIds": [
         "src.learn.test-pyramid",
-        "src.learn.test-e2e-cost"
+        "src.learn.test-e2e-cost",
+        "demo.testing.test-double",
+        "demo.node.assert",
+        "src.testing-syllabus-v4-0-1"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -1211,15 +1425,15 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
     "title": "Xử lý Dữ liệu lớn Phân tán với Apache Spark và Spark SQL",
     "summary": "Tính toán dữ liệu quy mô lớn trên bộ nhớ phân tán bằng Spark DataFrame API, Catalyst Optimizer và xử lý lỗi shuffle.",
     "content": {
-      "scope": "Apache Spark, Driver vs Executors, RDD, DataFrames, Spark SQL, Transformations vs Actions, Narrow vs Wide dependencies, Shuffle.",
+      "scope": "Apache Spark: kiến trúc Driver + Cluster Manager + Executors, RDD vs DataFrames, Spark SQL, Catalyst Optimizer, AQE, Transformations vs Actions, Narrow vs Wide dependencies, Shuffle.",
       "inScope": [
-        "Kiến trúc phân tán Master-Worker: Driver quản lý và Executors tính toán",
-        "Sử dụng DataFrame API với biểu thức tối ưu Catalyst",
-        "Phân biệt phép biến đổi hẹp (Map, Filter) và phép biến đổi rộng gây xáo trộn dữ liệu (GroupByKey, Join)",
-        "Tối ưu hóa bộ nhớ và phân vùng dữ liệu để tránh lỗi OutOfMemory trên Executor"
+        "Kiến trúc phân tán Driver + Cluster Manager + Executors: Cluster Manager cấp phát tài nguyên, Driver lập DAG/điều phối và Executors thực thi task trên partition",
+        "Sử dụng DataFrame API với Catalyst Optimizer (4 pha tối ưu) và Adaptive Query Execution (AQE)",
+        "Phân biệt narrow transformation (map, filter) và wide transformation gây shuffle (RDD groupByKey so với DataFrame groupBy().agg(), join)",
+        "Tối ưu hóa bộ nhớ, phân vùng dữ liệu và broadcast join (`spark.sql.autoBroadcastJoinThreshold`) để tránh lỗi OutOfMemory trên Executor"
       ],
       "outOfScope": [
-        "Lập trình Spark GraphX đồ thị nâng cao."
+        "Lập trình Spark GraphX đồ thị nâng cao; phần phân tích sâu tối ưu Catalyst, Tungsten và xử lý skew nâng cao được tách sang mục spark-catalyst-optimization."
       ],
       "outcomes": [
         {
@@ -1235,10 +1449,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "spark.lazy-transformations",
           "title": "Spark không thực thi ngay mà xây dựng đồ thị có hướng DAG các phép toán",
-          "explanation": "Driver điều phối ứng dụng và xây plan/stage; executors thực hiện task trên partition và giữ dữ liệu đã persist. RDD là abstraction phân tán linh hoạt, còn DataFrame có schema để Spark SQL/Catalyst tối ưu. Transformation thường lazy; action như count/write kích hoạt thực thi, nhưng collect kéo kết quả về driver và có thể gây OOM. Catalyst tối ưu plan quan hệ của SQL/DataFrame, không mọi hàm RDD tùy ý. Narrow dependency dùng partition cục bộ; wide dependency như group/join có thể shuffle dữ liệu qua mạng. Persist hữu ích khi reuse đủ nhiều, cần chọn storage level và unpersist sau dùng.",
+          "explanation": "Ứng dụng Spark gồm ba vai trò: Driver lập SparkContext/SparkSession và điều phối DAG, Cluster Manager (YARN, Kubernetes, Standalone) cấp phát tài nguyên, còn Executors chạy task và giữ dữ liệu cache trên từng partition. RDD là abstraction phân tán bậc thấp (trong đó `groupByKey()` trên RDD shuffle toàn bộ các cặp `(key, value)` qua mạng trước khi gộp nên dễ gây OOM, khác với DataFrame `groupBy().agg()` hoặc `reduceByKey()` có gộp cục bộ trước shuffle). DataFrame có schema để Catalyst Optimizer tối ưu qua 4 pha: Analysis (phân giải cột/kiểu), Logical Optimization (predicate pushdown, constant folding), Physical Planning (chọn chiến lược scan/join) và Code Generation. Transformation chạy lazy; chỉ action (`count`, `write`, `collect`) mới kích hoạt thực thi, và tránh `collect()` trên dữ liệu lớn vì kéo hết về Driver. Narrow dependency dùng partition cục bộ; wide dependency tạo shuffle boundary. Persist khi lineage được tái sử dụng nhiều lần và `unpersist()` sau khi xong.",
           "sourceIds": [
             "src.official.spark",
-            "enrich.p4.spark.overview"
+            "enrich.p4.spark.overview",
+            "demo.spark.sql-guide",
+            "demo.spark.cluster-overview"
           ],
           "outcomeIds": [
             "spark.outcome.dataframe"
@@ -1247,10 +1463,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "spark.broadcast-join",
           "title": "Broadcast join đổi shuffle phía lớn lấy truyền và giữ bảng nhỏ",
-          "explanation": "Broadcast join gửi phía build nhỏ tới executors để mỗi nơi nối với partition phía lớn, thường tránh shuffle phía lớn cho join phù hợp. Vẫn có truyền bảng nhỏ qua mạng và sử dụng memory trên nhiều executors; không có ngưỡng vài chục MB đúng cho mọi workload. Strategy phụ thuộc join type, estimate, threshold/config và version; hint không sửa dữ liệu quá lớn. So plan và Spark UI về shuffle bytes, task duration, skew và memory; giảm cột/dòng trước join có thể tốt hơn ép hint. Dữ liệu lệch khiến một partition chiếm phần lớn thời gian dù average thấp.",
+          "explanation": "Broadcast hash join gửi bảng build nhỏ tới toàn bộ Executors để nối cục bộ với từng partition của bảng lớn, loại bỏ shuffle trên bảng lớn. Ngưỡng tự động mặc định được kiểm soát bởi `spark.sql.autoBroadcastJoinThreshold` (mặc định 10MB; đặt `-1` để tắt auto-broadcast), nhưng quyết định phụ thuộc kích thước bảng ước lượng và không miễn nhiễm OOM nếu bảng giải nén phình to trên Executor. Broadcast hash join cũng bị giới hạn theo loại outer join: ví dụ `LEFT OUTER JOIN` chỉ broadcast được bảng bên phải (không thể broadcast bảng giữ bên trái), còn `FULL OUTER JOIN` không dùng được broadcast hash join. Từ Spark 3+, Adaptive Query Execution (AQE) dùng thống kê thực tế lúc chạy để tự chuyển join sang broadcast khi một nhánh sau filter đủ nhỏ, gộp shuffle partition quá nhỏ và tự tách skew partition. Luôn kiểm tra `.explain('formatted')` và Spark UI thay vì ép hint mù quáng.",
           "sourceIds": [
             "src.official.spark",
-            "enrich.p4.spark.tuning"
+            "enrich.p4.spark.tuning",
+            "demo.spark.sql-guide",
+            "demo.spark.cluster-overview"
           ],
           "outcomeIds": [
             "spark.outcome.shuffle-tuning"
@@ -1260,27 +1478,45 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "sourceIds": [
         "src.official.spark",
         "enrich.p4.spark.overview",
-        "enrich.p4.spark.tuning"
+        "enrich.p4.spark.tuning",
+        "demo.spark.sql-guide",
+        "demo.spark.cluster-overview"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.spark",
-          "supports": "Spark RDD guide: RDD operations, transformations, actions, and execution behavior.",
+          "supports": "Spark RDD guide: RDD operations, transformations, actions, groupByKey vs reduceByKey và hành vi thực thi DAG.",
           "coreIdeaIds": [
             "spark.lazy-transformations"
           ]
         },
         {
           "sourceId": "enrich.p4.spark.overview",
-          "supports": "Spark không thực thi ngay mà xây dựng đồ thị có hướng DAG các phép toán",
+          "supports": "DAG lazy transformations, actions, persistence và ranh giới shuffle giữa narrow và wide dependencies.",
           "coreIdeaIds": [
             "spark.lazy-transformations"
           ]
         },
         {
           "sourceId": "enrich.p4.spark.tuning",
-          "supports": "Broadcast join strategy, resource trade-offs and runtime tuning.",
+          "supports": "Ngưỡng spark.sql.autoBroadcastJoinThreshold, join hints, AQE và xử lý skew.",
           "coreIdeaIds": [
+            "spark.broadcast-join"
+          ]
+        },
+        {
+          "sourceId": "demo.spark.sql-guide",
+          "supports": "DataFrame API, schema, 4 pha Catalyst Optimizer, Adaptive Query Execution (AQE) và giới hạn outer-join broadcast.",
+          "coreIdeaIds": [
+            "spark.lazy-transformations",
+            "spark.broadcast-join"
+          ]
+        },
+        {
+          "sourceId": "demo.spark.cluster-overview",
+          "supports": "Kiến trúc cụm Driver + Cluster Manager + Executors và phân phối task/memory trên cluster.",
+          "coreIdeaIds": [
+            "spark.lazy-transformations",
             "spark.broadcast-join"
           ]
         }
@@ -1331,20 +1567,197 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "spark.lazy-transformations"
           ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.1",
+          "prompt": "Vì sao `rdd.groupByKey()` dễ gây OOM hơn DataFrame `groupBy().agg()` khi cùng tính tổng theo key?",
+          "answer": "`rdd.groupByKey()` shuffle toàn bộ value của từng key qua mạng trước khi xử lý; còn `groupBy().agg()` được Catalyst tối ưu với partial aggregation cục bộ trước khi shuffle.",
+          "explanation": "Gộp cục bộ tại map-side làm giảm mạnh lượng dữ liệu truyền qua mạng và bộ nhớ giữ danh sách giá trị trên Executor.",
+          "coreIdeaIds": [
+            "spark.lazy-transformations"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.2",
+          "prompt": "Vì sao count rồi write có thể đọc nguồn hai lần?",
+          "answer": "Hai actions có thể thực thi lineage riêng khi chưa cache/persist thích hợp.",
+          "explanation": "Cache phải được materialize và chỉ đáng dùng khi tái sử dụng bù được chi phí bộ nhớ/ghi đĩa.",
+          "coreIdeaIds": [
+            "spark.lazy-transformations"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.3",
+          "prompt": "collect trên dataset hàng trăm GB nguy hiểm ở đâu?",
+          "answer": "Đưa mọi row về driver, có thể hết bộ nhớ.",
+          "explanation": "Dùng aggregation phân tán hoặc lấy mẫu/limit có chủ đích, không tăng driver memory như giải pháp mặc định.",
+          "coreIdeaIds": [
+            "spark.lazy-transformations"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.4",
+          "prompt": "Bảng dimension 10GB có nên broadcast chỉ vì nhỏ hơn fact?",
+          "answer": "Không; kích thước sau giải mã và bộ nhớ mỗi executor mới quyết định tính phù hợp.",
+          "explanation": "Broadcast nhân bản dữ liệu tới executors; hint không miễn rủi ro OOM.",
+          "coreIdeaIds": [
+            "spark.broadcast-join"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.5",
+          "prompt": "Join bị chậm vì một key chiếm 60% dữ liệu: thêm partitions đủ không?",
+          "answer": "Chưa chắc; skew key vẫn dồn nhiều dữ liệu, cần đo và cân nhắc AQE, preaggregation hoặc salting.",
+          "explanation": "Salting làm đổi cách join và có thể nhân dữ liệu nếu không thiết kế đúng.",
+          "coreIdeaIds": [
+            "spark.broadcast-join"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.6",
+          "prompt": "repartition khác coalesce khi giảm số file ra sao?",
+          "answer": "repartition thường shuffle để phân phối lại; coalesce thường giảm partitions mà hạn chế shuffle.",
+          "explanation": "Coalesce quá mạnh có thể làm ít task và mất parallelism.",
+          "coreIdeaIds": [
+            "spark.lazy-transformations"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.7",
+          "prompt": "Với `fact_orders.join(dim_users, 'user_id', 'left')`, tại sao Spark không thể broadcast `fact_orders` dù `dim_users` lớn hơn?",
+          "answer": "Trong `LEFT OUTER JOIN`, toàn bộ hàng của bảng trái (`fact_orders`) phải được giữ lại ngay cả khi không khớp; broadcast bảng trái sẽ không phát hiện được hàng nào của bảng trái không khớp trên mọi partition.",
+          "explanation": "Broadcast hash join chỉ áp dụng cho build side có thể đóng vai trò bảng tra cứu (bên phải của LEFT JOIN, bên trái của RIGHT JOIN, và không hỗ trợ FULL OUTER JOIN).",
+          "coreIdeaIds": [
+            "spark.broadcast-join"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.8",
+          "prompt": "dropDuplicates theo order_id có chọn bản cập nhật mới nhất không?",
+          "answer": "Không có bảo đảm đó; cần thứ tự version/time và tie-breaker rõ ràng.",
+          "explanation": "Deduplication khác việc chọn latest record theo nghiệp vụ.",
+          "coreIdeaIds": [
+            "spark.lazy-transformations"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.9",
+          "prompt": "Broadcast hint có chứng minh query nhanh hơn không?",
+          "answer": "Không; đo representative data và đọc physical plan cùng runtime metrics.",
+          "explanation": "Chiến lược tối ưu thay đổi theo kích thước, skew và cấu hình.",
+          "coreIdeaIds": [
+            "spark.broadcast-join"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.10",
+          "prompt": "Cache rồi bỏ tham chiếu Python có chắc giải phóng cache không?",
+          "answer": "Không; chủ động unpersist khi không còn dùng.",
+          "explanation": "Cache do Spark quản lý trên executors, không chỉ theo tuổi biến ở driver.",
+          "coreIdeaIds": [
+            "spark.lazy-transformations"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.11",
+          "prompt": "Trong kiến trúc cụm Apache Spark, thành phần nào cấp phát tài nguyên cụm (CPU/memory cho Executor) cho ứng dụng?",
+          "answer": "Cluster Manager.",
+          "explanation": "Cluster Manager (YARN, Kubernetes, Standalone) cấp phát Executors; Driver biên dịch DAG và giao task cho Executors chạy.",
+          "options": [
+            "Driver",
+            "Cluster Manager",
+            "Executor",
+            "Catalyst Optimizer"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "spark.lazy-transformations"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.12",
+          "prompt": "Thứ tự 4 pha chuẩn của Catalyst Optimizer trong Spark SQL là gì?",
+          "answer": "Analysis → Logical Optimization → Physical Planning → Code Generation.",
+          "explanation": "Catalyst phân giải schema trước (Analysis), áp rule tối ưu logic, sinh và chọn physical plan tốt nhất rồi sinh bytecode (Code Generation).",
+          "options": [
+            "Code Generation → Analysis → Physical Planning → Logical Optimization",
+            "Analysis → Logical Optimization → Physical Planning → Code Generation",
+            "Physical Planning → Analysis → Code Generation → Logical Optimization",
+            "Logical Optimization → Physical Planning → Analysis → Code Generation"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "spark.lazy-transformations"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.13",
+          "prompt": "Loại join nào KHÔNG thể thực hiện bằng Broadcast Hash Join trong Spark SQL?",
+          "answer": "FULL OUTER JOIN.",
+          "explanation": "FULL OUTER JOIN cần giữ các hàng không khớp từ cả hai phía nên không thể broadcast một phía lên từng Executor độc lập.",
+          "options": [
+            "INNER JOIN",
+            "LEFT OUTER JOIN (broadcast bảng phải)",
+            "RIGHT OUTER JOIN (broadcast bảng trái)",
+            "FULL OUTER JOIN"
+          ],
+          "correctOption": 3,
+          "coreIdeaIds": [
+            "spark.broadcast-join"
+          ]
+        },
+        {
+          "id": "spark-rdd-dataframes.demo.review.14",
+          "prompt": "Tham số `spark.sql.autoBroadcastJoinThreshold` dùng để kiểm soát điều gì?",
+          "answer": "Kích thước tối đa (tính theo byte, mặc định 10MB) của một bảng để Spark tự động chọn Broadcast Join.",
+          "explanation": "Nếu ước lượng kích thước bảng nhỏ hơn hoặc bằng ngưỡng này (và không bị `-1`), planner chọn BroadcastHashJoin thay vì SortMergeJoin.",
+          "options": [
+            "Số lượng partition tối đa sau khi shuffle",
+            "Kích thước tối đa của bảng để Spark tự động dùng Broadcast Join (đặt -1 để tắt)",
+            "Dung lượng RAM tối đa của Driver khi gọi collect()",
+            "Thời gian timeout tối đa cho mỗi Executor task"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "spark.broadcast-join"
+          ]
         }
       ],
       "examples": [
         {
           "title": "Transformation lazy tới action",
-          "explanation": "Các bước tạo plan; write là action thực thi và không cần collect dữ liệu lớn về driver.",
+          "explanation": "Khi gọi `filter` và `groupBy().count()`, Spark chỉ xây dựng và tối ưu logical/physical plan (Catalyst đẩy điều kiện lọc xuống trước shuffle); job chỉ thực sự chạy trên Executors khi action `write.parquet` được gọi và ghi thẳng ra lưu trữ phân tán mà không kéo dữ liệu về Driver.",
           "code": "result = events.filter(\"valid = true\").groupBy(\"type\").count()\nresult.write.parquet(output_path)",
-          "language": "python"
+          "language": "python",
+          "expectedResult": "Thư mục `output_path` nhận các tệp Parquet chứa cột `(type, count)` chỉ tính trên các bản ghi `valid = true`; Driver không giữ toàn bộ dữ liệu kết quả trong RAM."
         },
         {
           "title": "Persist khi cùng lineage được dùng lại",
-          "explanation": "Persist chỉ có lợi khi các action tái sử dụng kết quả đủ nhiều; giải phóng sau khi hoàn tất.",
+          "explanation": "Nếu gọi hai action độc lập trên `expensive` mà không `persist()`, Spark sẽ chạy lại toàn bộ DAG từ nguồn hai lần. `persist()` lưu kết quả trung gian trên Executors để tái sử dụng cho báo cáo và cảnh báo, rồi `unpersist()` giải phóng bộ nhớ sau khi xong.",
           "code": "cached = expensive.persist()\nuse_for_report(cached)\nuse_for_alerts(cached)\ncached.unpersist()",
-          "language": "python"
+          "language": "python",
+          "expectedResult": "Lineage `expensive` chỉ được tính một lần ở action đầu (`use_for_report`), action thứ hai đọc lại partition đã cache và bộ nhớ Executor được giải phóng sau `unpersist()`."
+        },
+        {
+          "title": "Tổng đơn hàng và kiểm tra grain trước join",
+          "explanation": "Phân tích hai khách có nhiều dòng hàng; cần một hàng doanh thu trên mỗi khách. Yêu cầu: aggregate trước khi join dimension, kiểm unique key dimension bằng `F.col('count') > 1` và tránh collect dữ liệu lớn. Chạy với PySpark đã cài và SparkSession hiện có.",
+          "language": "python",
+          "code": "from pyspark.sql import functions as F\n\nlines = spark.createDataFrame([(1, 100), (1, 50), (2, 80)], ['customer_id', 'amount'])\ncustomers = spark.createDataFrame([(1, 'An'), (2, 'Binh')], ['customer_id', 'name'])\nassert customers.groupBy('customer_id').count().filter(F.col('count') > 1).count() == 0\ntotals = lines.groupBy('customer_id').agg(F.sum('amount').alias('revenue'))\nresult = totals.join(customers, 'customer_id')\nassert result.count() == 2\nresult.orderBy('customer_id').show()",
+          "expectedResult": "Bảng `.show()` in ra 2 hàng theo cột `customer_id | revenue | name`: `(1, 150, 'An')` (khách 1 doanh thu 150) và `(2, 80, 'Binh')` (khách 2 doanh thu 80). Check uniqueness trước join ngăn fan-out. Các `count()` là actions có chi phí; workload thật nên đặt kiểm tra chất lượng ở boundary phù hợp và không ép broadcast khi chưa đo kích thước."
+        }
+      ],
+      "practice": [
+        {
+          "id": "spark-rdd-dataframes.demo.practice",
+          "title": "Thực hành: Deduplicate đơn hàng bằng Window và đọc Explain Plan",
+          "instructions": "Tạo DataFrame `order_events` gồm nhiều bản ghi trùng `order_id` với các cột `(order_id, customer_id, status, updated_at, event_id)` và DataFrame nhỏ `customers(customer_id, tier)`. 1) Dùng `Window.partitionBy('order_id').orderBy(F.col('updated_at').desc(), F.col('event_id').desc())` cùng `F.row_number()` để giữ đúng bản ghi mới nhất mỗi `order_id` (lọc `rn == 1` rồi drop cột phụ). 2) Join kết quả với `customers` theo `customer_id` và gọi `.explain('formatted')`. 3) Quan sát sự xuất hiện của node `Exchange` (shuffle cho Window) và `BroadcastHashJoin` hoặc `SortMergeJoin`; thử đặt `spark.conf.set('spark.sql.autoBroadcastJoinThreshold', '-1')` rồi chạy lại `.explain('formatted')` để đối chiếu kế hoạch thực thi.",
+          "sourceIds": [
+            "src.official.spark",
+            "enrich.p4.spark.overview",
+            "enrich.p4.spark.tuning",
+            "demo.spark.sql-guide",
+            "demo.spark.cluster-overview"
+          ]
         }
       ]
     },
@@ -1354,11 +1767,13 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "sourceIds": [
         "src.official.spark",
         "enrich.p4.spark.overview",
-        "enrich.p4.spark.tuning"
+        "enrich.p4.spark.tuning",
+        "demo.spark.sql-guide",
+        "demo.spark.cluster-overview"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; independently authored practical enrichment 2026-12-04, existing source/version boundaries retained",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {
@@ -2639,21 +3054,20 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
   {
     "id": "sql",
     "title": "SQL",
-    "summary": "Truy vấn và cập nhật dữ liệu quan hệ bằng join, lọc, tổng hợp, constraint và transaction; suy luận tường minh về NULL và hình dạng kết quả.",
+    "summary": "Truy vấn dữ liệu quan hệ bằng lọc WHERE, NULL ba giá trị logic, join bảo toàn grain và tổng hợp GROUP BY/HAVING; các phần DML, transaction, schema evolution và index được đào sâu ở các mục SQL chuyên biệt.",
     "content": {
-      "scope": "Nền tảng truy vấn quan hệ và transaction cho lập trình viên ứng dụng cùng người làm dữ liệu. Các khái niệm dùng chung được ưu tiên; hành vi riêng của PostgreSQL được ghi rõ khi cần.",
+      "scope": "Nền tảng truy vấn SELECT quan hệ cho lập trình viên ứng dụng và người làm dữ liệu (ưu tiên chuẩn ISO SQL, ghi rõ đặc thù PostgreSQL/SQLite khi cần). Thao tác DML, transaction/isolation, tiến hóa schema, query plan/index và truy vấn nâng cao được tách sang các mục SQL kế tiếp.",
       "inScope": [
-        "Table, khóa, constraint, lọc, join và tổng hợp",
-        "NULL và logic ba trị",
-        "DML, transaction cơ bản và index như khái niệm lập kế hoạch truy vấn",
-        "Dự đoán hàng được chọn với WHERE, NULL và ba giá trị logic; dùng IS NULL thay vì so sánh NULL bằng dấu bằng.",
-        "Chọn khóa join và nêu grain đầu vào/đầu ra để phát hiện hàng bị nhân hoặc bị loại ngoài ý muốn.",
-        "Nhóm và tổng hợp theo grain được nói rõ; phân biệt điều kiện lọc hàng trước nhóm với điều kiện lọc nhóm sau aggregation."
+        "Cấu trúc bảng, khóa chính/ngoại cơ bản và truy vấn SELECT, ORDER BY, LIMIT",
+        "Logic ba trị với NULL (TRUE, FALSE, UNKNOWN), IS NULL và cạm bẫy NOT IN",
+        "INNER JOIN, LEFT JOIN, phân biệt điều kiện trong ON với WHERE và bảo toàn row grain",
+        "Tổng hợp với GROUP BY, HAVING, COUNT(*)/COUNT(col) và COALESCE(SUM(...), 0)"
       ],
       "outOfScope": [
-        "Quản trị database và sao lưu",
-        "Kiến trúc database phân tán",
-        "Toàn bộ cú pháp theo dialect hoặc tối ưu truy vấn chuyên sâu"
+        "Transaction, isolation và ràng buộc ghi chuyên sâu (xem mục sql-transactions)",
+        "DDL tiến hóa schema, backfill và migration (xem mục sql-schema-evolution)",
+        "Index, đọc EXPLAIN plan và tham số hóa chống SQL Injection (xem sql-query-plans, sql-safe-queries)",
+        "Window function, CTE đệ quy và quản trị/kiến trúc database phân tán (xem sql-advanced-queries)"
       ],
       "outcomes": [
         {
@@ -2673,10 +3087,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "sql.select-null",
           "title": "NULL làm predicate có giá trị chưa biết",
-          "explanation": "`NULL` biểu thị giá trị chưa biết/thiếu, nên phép so sánh thông thường cho `UNKNOWN`; `WHERE` chỉ giữ biểu thức `TRUE`. Dùng `IS NULL`, và kiểm tra kỹ `NOT IN` vì một phần tử NULL có thể làm kết quả thành UNKNOWN. Quyết định rõ missing nghĩa là gì thay vì thay NULL bằng sentinel không phân biệt được.",
+          "explanation": "`NULL` biểu thị giá trị chưa biết/thiếu, nên phép so sánh thông thường (`=`, `<>`) cho `UNKNOWN`; `WHERE` chỉ giữ biểu thức `TRUE`. Dùng `IS NULL` (hoặc `IS NOT DISTINCT FROM` khi so sánh null-safe trong SQL chuẩn/PostgreSQL, `IS` trong SQLite), và kiểm tra kỹ `NOT IN` vì một phần tử NULL trong tập con làm toàn bộ điều kiện thành UNKNOWN. Luôn đặt `ORDER BY` với tie-breaker duy nhất trước `LIMIT` nếu cần thứ tự xác định.",
           "sourceIds": [
             "postgresql.18.tutorial.select",
-            "postgresql.18.tutorial"
+            "postgresql.18.tutorial",
+            "demo.sql.exercises.basic",
+            "demo.sqlite.select"
           ],
           "outcomeIds": [
             "sql.outcome.select-null"
@@ -2685,9 +3101,10 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "sql.joins-grain",
           "title": "Join có thể đổi số hàng dù cú pháp hợp lệ",
-          "explanation": "Xác định grain và key trước join. Nếu một đơn hàng có nhiều dòng, join orders sang lines tạo một hàng mỗi line; tổng amount của order bị lặp nếu cộng sau join. Aggregate child về grain phù hợp hoặc tính từ đúng bảng, rồi kiểm tra count/key và cardinality. `LEFT JOIN` giữ hàng trái khi không có match, nhưng lọc cột phải trong WHERE có thể loại chúng.",
+          "explanation": "Xác định grain và key trước khi join. Nếu một đơn hàng có nhiều dòng hàng, join `orders` sang `order_items` tạo một hàng cho mỗi line; tổng tiền trên `orders` sẽ bị nhân bản nếu cộng sau join. Hãy aggregate bảng con về đúng grain hoặc tính từ bảng chi tiết trước, rồi kiểm tra count/key và cardinality. `LEFT JOIN` giữ hàng bên trái khi không khớp, nhưng đặt điều kiện lọc cột bên phải vào `WHERE` sẽ loại bỏ cả các hàng không khớp vốn có giá trị `NULL` ở phía phải.",
           "sourceIds": [
-            "postgresql.18.joins"
+            "postgresql.18.joins",
+            "demo.sqlite.select"
           ],
           "outcomeIds": [
             "sql.outcome.joins-grain"
@@ -2696,10 +3113,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "sql.aggregation",
           "title": "GROUP BY gom hàng ở một grain mới",
-          "explanation": "`WHERE` lọc hàng đầu vào trước nhóm; `GROUP BY` tạo một hàng mỗi nhóm; `HAVING` lọc kết quả nhóm. Cột non-aggregate phải phù hợp quy tắc dialect. Nếu join trước đó nhân bản hàng, sum/count sẽ sai dù syntax đúng; kiểm tra grain và dùng `COUNT(DISTINCT ...)` chỉ khi nó đúng nghĩa nghiệp vụ.",
+          "explanation": "`WHERE` lọc hàng đầu vào trước nhóm; `GROUP BY` tạo một hàng mỗi nhóm; `HAVING` lọc kết quả nhóm sau khi tổng hợp. Theo chuẩn SQL, mọi cột không nằm trong hàm tổng hợp ở `SELECT` phải có mặt trong `GROUP BY` (một số engine như SQLite cho phép chọn cột ngoài `GROUP BY` với kết quả không xác định ngoài `MIN`/`MAX`). Theo chuẩn ISO SQL, `SUM()` trên tập rỗng trả về `NULL` (trong khi `COUNT(*)` trả `0`), nên dùng `COALESCE(SUM(...), 0)` khi nghiệp vụ cần `0`.",
           "sourceIds": [
             "postgresql.18.tutorial.aggregation",
-            "postgresql.18.tutorial"
+            "postgresql.18.tutorial",
+            "demo.sql.exercises.basic",
+            "demo.sqlite.select"
           ],
           "outcomeIds": [
             "sql.outcome.aggregation"
@@ -2710,21 +3129,23 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         "postgresql.18.tutorial.select",
         "postgresql.18.tutorial",
         "postgresql.18.joins",
-        "postgresql.18.tutorial.aggregation"
+        "postgresql.18.tutorial.aggregation",
+        "demo.sql.exercises.basic",
+        "demo.sqlite.select"
       ],
-      "granularityRationale": "Truy vấn quan hệ, NULL, aggregation, constraint và transaction tạo thành một gói SQL dùng chung giữa các vai trò. Quản trị, hệ phân tán và tối ưu chuyên sâu có mục tiêu riêng.",
+      "granularityRationale": "Truy vấn quan hệ (SELECT, NULL ba trị, JOIN bảo toàn grain và GROUP BY/HAVING) tạo thành nền tảng SQL dùng chung giữa các vai trò; transaction, schema migration, query plan và bảo mật tham số được tách thành các mục chuyên sâu.",
       "reviewQuestionRationale": "Câu hỏi tự ôn tập kiểm tra cơ chế, tình huống áp dụng và đánh đổi; đáp án giải thích ngắn và gắn với khái niệm tương ứng.",
       "learningReferences": [
         {
           "sourceId": "postgresql.18.tutorial.select",
-          "supports": "NULL làm predicate có giá trị chưa biết",
+          "supports": "NULL làm predicate có giá trị chưa biết, lọc WHERE và thứ tự ORDER BY",
           "coreIdeaIds": [
             "sql.select-null"
           ]
         },
         {
           "sourceId": "postgresql.18.tutorial",
-          "supports": "NULL làm predicate có giá trị chưa biết; GROUP BY gom hàng ở một grain mới",
+          "supports": "Nền tảng đọc bảng, lọc ba giá trị logic và tổng hợp trong SQL",
           "coreIdeaIds": [
             "sql.select-null",
             "sql.aggregation"
@@ -2732,15 +3153,32 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         },
         {
           "sourceId": "postgresql.18.joins",
-          "supports": "Join có thể đổi số hàng dù cú pháp hợp lệ",
+          "supports": "INNER JOIN, LEFT JOIN, ON vs WHERE và bảo toàn grain khi nối bảng",
           "coreIdeaIds": [
             "sql.joins-grain"
           ]
         },
         {
           "sourceId": "postgresql.18.tutorial.aggregation",
-          "supports": "GROUP BY gom hàng ở một grain mới",
+          "supports": "GROUP BY, HAVING, COUNT(*)/COUNT(col) và chuẩn NULL của SUM",
           "coreIdeaIds": [
+            "sql.aggregation"
+          ]
+        },
+        {
+          "sourceId": "demo.sql.exercises.basic",
+          "supports": "Bài tập thực hành SELECT, WHERE, NULL và aggregation trên bộ dữ liệu câu lạc bộ (pgexercises)",
+          "coreIdeaIds": [
+            "sql.select-null",
+            "sql.aggregation"
+          ]
+        },
+        {
+          "sourceId": "demo.sqlite.select",
+          "supports": "Đặc tả SELECT, JOIN, GROUP BY và đối chiếu điểm giống/khác giữa các SQL dialect",
+          "coreIdeaIds": [
+            "sql.select-null",
+            "sql.joins-grain",
             "sql.aggregation"
           ]
         }
@@ -2790,6 +3228,162 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "sql.aggregation"
           ]
+        },
+        {
+          "id": "sql.demo.review.1",
+          "prompt": "WHERE status <> 'cancelled' có giữ status NULL không?",
+          "answer": "Không; so sánh với NULL cho unknown và WHERE chỉ giữ true.",
+          "explanation": "Nếu cần giữ NULL phải viết rõ OR status IS NULL theo nghiệp vụ.",
+          "coreIdeaIds": [
+            "sql.select-null"
+          ]
+        },
+        {
+          "id": "sql.demo.review.2",
+          "prompt": "Khi cần kiểm tra hai cột có thể chứa `NULL` bằng nhau (coi `NULL` bằng `NULL` và `NULL` khác `'paid'`), toán tử chuẩn SQL nào an toàn hơn `=`?",
+          "answer": "`IS NOT DISTINCT FROM` (hoặc `IS` trong SQLite); không viết `a = b` vì `NULL = NULL` trả `UNKNOWN`.",
+          "explanation": "`IS NOT DISTINCT FROM` trả về boolean `TRUE`/`FALSE` xác định thay vì `UNKNOWN`, tránh bỏ sót hàng có cả hai phía đều `NULL`.",
+          "coreIdeaIds": [
+            "sql.select-null"
+          ]
+        },
+        {
+          "id": "sql.demo.review.3",
+          "prompt": "Viết `FROM orders JOIN customers` mà quên điều kiện `ON` (hoặc dùng `CROSS JOIN` nhầm) gây ra kết quả gì?",
+          "answer": "Tích Descartes (Cartesian product): mỗi hàng của `orders` ghép với toàn bộ hàng của `customers`, làm số hàng tăng thành `M * N`.",
+          "explanation": "Luôn dùng cú pháp ANSI `JOIN ... ON ...` tường minh và kiểm tra cardinality đầu ra so với grain mong muốn.",
+          "coreIdeaIds": [
+            "sql.joins-grain"
+          ]
+        },
+        {
+          "id": "sql.demo.review.4",
+          "prompt": "Trong PostgreSQL và chuẩn ISO SQL, điều gì xảy ra nếu `SELECT customer_id, status, SUM(total)` chỉ `GROUP BY customer_id` mà `status` không phụ thuộc hàm vào `customer_id`?",
+          "answer": "Câu lệnh bị từ chối với lỗi cú pháp/nhóm (`must appear in the GROUP BY clause or be used in an aggregate function`).",
+          "explanation": "Mỗi nhóm có thể có nhiều giá trị `status`; SQL chuẩn chặn sự mơ hồ này thay vì chọn ngẫu nhiên một hàng như SQLite hoặc MySQL chế độ cũ.",
+          "coreIdeaIds": [
+            "sql.aggregation"
+          ]
+        },
+        {
+          "id": "sql.demo.review.5",
+          "prompt": "Vì sao không thể dùng alias vừa đặt ở `SELECT` (ví dụ `SELECT price * qty AS line_total`) bên trong mệnh đề `WHERE line_total > 100`?",
+          "answer": "Vì theo thứ tự đánh giá logic của SQL, `FROM/JOIN` và `WHERE` chạy trước `SELECT`, nên alias của `SELECT` chưa tồn tại ở bước `WHERE`.",
+          "explanation": "Thứ tự logic là `FROM/JOIN → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT`; dùng lại biểu thức gốc trong `WHERE` hoặc bọc qua CTE/subquery.",
+          "coreIdeaIds": [
+            "sql.select-null",
+            "sql.aggregation"
+          ]
+        },
+        {
+          "id": "sql.demo.review.6",
+          "prompt": "NOT IN có một giá trị NULL trong subquery có thể gây gì?",
+          "answer": "Các phép so sánh có thể trở thành unknown nên loại cả hàng tưởng là không khớp.",
+          "explanation": "Dùng NOT EXISTS với điều kiện tương quan rõ và quy định null semantics.",
+          "coreIdeaIds": [
+            "sql.select-null"
+          ]
+        },
+        {
+          "id": "sql.demo.review.7",
+          "prompt": "LIMIT 10 không ORDER BY trả cùng 10 hàng mỗi lần không?",
+          "answer": "Không có bảo đảm; thêm ORDER BY có tie-breaker duy nhất nếu cần ổn định.",
+          "explanation": "Thứ tự vật lý hoặc index không là hợp đồng thứ tự của kết quả SQL.",
+          "coreIdeaIds": [
+            "sql.select-null"
+          ]
+        },
+        {
+          "id": "sql.demo.review.8",
+          "prompt": "DISTINCT có phải cách chuẩn sửa join bị nhân không?",
+          "answer": "Không; phải kiểm tra cardinality và grain trước.",
+          "explanation": "DISTINCT có thể che lỗi và xóa những dòng nghiệp vụ thực sự khác nhau.",
+          "coreIdeaIds": [
+            "sql.joins-grain"
+          ]
+        },
+        {
+          "id": "sql.demo.review.9",
+          "prompt": "SUM trên tập không có hàng trả 0 không?",
+          "answer": "Không; theo chuẩn ISO SQL (bao gồm PostgreSQL, SQLite, MySQL), SUM trên tập rỗng trả NULL; dùng COALESCE(SUM(...), 0) khi nghiệp vụ cần 0.",
+          "explanation": "COUNT(*) trả 0 còn SUM/AVG/MIN/MAX trả NULL; không suy mọi hàm aggregate đều cho 0.",
+          "coreIdeaIds": [
+            "sql.aggregation"
+          ]
+        },
+        {
+          "id": "sql.demo.review.10",
+          "prompt": "So sánh created_at = ngày có lấy toàn bộ ngày không?",
+          "answer": "Nếu cột timestamp, thường không; dùng khoảng từ đầu ngày tới đầu ngày kế tiếp theo timezone đã chọn.",
+          "explanation": "Khoảng nửa mở xử lý phần giây tốt hơn chốt 23:59:59.",
+          "coreIdeaIds": [
+            "sql.select-null"
+          ]
+        },
+        {
+          "id": "sql.demo.review.11",
+          "prompt": "Bảng `users` có 3 hàng với `role` lần lượt là `'admin'`, `'member'` và `NULL`. Câu lệnh `SELECT COUNT(*) FROM users WHERE role <> 'admin';` trả về mấy hàng?",
+          "answer": "1 hàng (`'member'`).",
+          "explanation": "So sánh `NULL <> 'admin'` cho kết quả `UNKNOWN`, nên `WHERE` loại bỏ hàng `NULL` và chỉ giữ `'member'`.",
+          "options": [
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "sql.select-null"
+          ]
+        },
+        {
+          "id": "sql.demo.review.12",
+          "prompt": "Khi không có hàng nào thỏa `WHERE`, biểu thức `SELECT COUNT(*), SUM(amount) FROM orders WHERE 1 = 0;` trả về gì theo chuẩn ISO SQL?",
+          "answer": "COUNT(*) = 0 và SUM(amount) = NULL.",
+          "explanation": "`COUNT(*)` luôn trả số nguyên `0` trên tập rỗng, còn `SUM` trả `NULL` nên cần `COALESCE` nếu muốn `0`.",
+          "options": [
+            "COUNT(*) = 0, SUM(amount) = 0",
+            "COUNT(*) = NULL, SUM(amount) = NULL",
+            "COUNT(*) = 0, SUM(amount) = NULL",
+            "Không trả về hàng nào"
+          ],
+          "correctOption": 2,
+          "coreIdeaIds": [
+            "sql.aggregation"
+          ]
+        },
+        {
+          "id": "sql.demo.review.13",
+          "prompt": "Muốn liệt kê TẤT CẢ khách hàng (kể cả khách chưa có đơn `paid`), cách viết nào giữ đúng các khách chưa có đơn `paid`?",
+          "answer": "`FROM customers c LEFT JOIN orders o ON o.customer_id = c.id AND o.status = 'paid'`.",
+          "explanation": "Đặt `o.status = 'paid'` trong `ON` chỉ lọc phía nối; nếu đặt ở `WHERE`, các hàng có `o.status IS NULL` sẽ bị loại sạch.",
+          "options": [
+            "FROM customers c LEFT JOIN orders o ON o.customer_id = c.id WHERE o.status = 'paid'",
+            "FROM customers c INNER JOIN orders o ON o.customer_id = c.id AND o.status = 'paid'",
+            "FROM customers c LEFT JOIN orders o ON o.customer_id = c.id AND o.status = 'paid'",
+            "FROM orders o LEFT JOIN customers c ON o.customer_id = c.id WHERE o.status = 'paid'"
+          ],
+          "correctOption": 2,
+          "coreIdeaIds": [
+            "sql.joins-grain"
+          ]
+        },
+        {
+          "id": "sql.demo.review.14",
+          "prompt": "Bảng `orders` (1) nối 1-nhiều với `order_items` (N) và nối 1-nhiều với `payments` (M). Để tính tổng tiền hàng và tổng tiền đã trả của mỗi đơn không bị nhân chéo, cách nào đúng?",
+          "answer": "Tổng hợp `order_items` theo `order_id` và tổng hợp `payments` theo `order_id` trong hai subquery/CTE riêng rồi mới `LEFT JOIN` vào `orders`.",
+          "explanation": "Pre-aggregate từng nhánh nhiều về grain `order_id` giúp hai phép join thành 1-1, loại bỏ nhân chéo `N * M`.",
+          "options": [
+            "JOIN cả 3 bảng trực tiếp rồi dùng SUM(DISTINCT ...)",
+            "Tổng hợp từng bảng con theo order_id trước rồi mới LEFT JOIN vào orders",
+            "Dùng CROSS JOIN rồi chia cho số dòng",
+            "Chỉ dùng GROUP BY theo payment_id"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "sql.joins-grain",
+            "sql.aggregation"
+          ]
         }
       ],
       "examples": [
@@ -2804,6 +3398,28 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "explanation": "WHERE lọc hàng trước nhóm, HAVING lọc kết quả aggregate sau nhóm.",
           "code": "SELECT customer_id, SUM(total)\nFROM orders\nWHERE status = 'paid'\nGROUP BY customer_id\nHAVING SUM(total) > 100;",
           "language": "sql"
+        },
+        {
+          "title": "[PostgreSQL] Báo cáo đơn kể cả chưa có thanh toán",
+          "explanation": "Bộ phận chăm sóc khách cần mọi đơn và số tiền đã thanh toán: order 1 có cả paid và pending, order 2 chưa có bản ghi payment nào, order 3 chỉ có payment trạng thái pending. Yêu cầu: giữ đủ cả order 2 và order 3 với tổng 0, không cộng pending payment. Tự dự đoán điều gì xảy ra nếu chuyển `p.status = 'paid'` xuống `WHERE`.",
+          "language": "sql",
+          "code": "WITH orders(id) AS (VALUES (1), (2), (3)),\npayments(order_id, status, amount) AS (\n  VALUES (1, 'paid', 100), (1, 'pending', 20), (3, 'pending', 50)\n)\nSELECT o.id, COALESCE(SUM(p.amount), 0) AS paid\nFROM orders o\nLEFT JOIN payments p\n  ON p.order_id = o.id AND p.status = 'paid'\nGROUP BY o.id\nORDER BY o.id;",
+          "expectedResult": "id 1 paid 100; id 2 paid 0; id 3 paid 0. Predicate trong ON giữ cả đơn chưa có payment (order 2) lẫn đơn chỉ có payment pending (order 3). Nếu chuyển `p.status = 'paid'` xuống WHERE, cả order 2 và order 3 đều bị loại vì cột phía phải sau LEFT JOIN là NULL."
+        }
+      ],
+      "practice": [
+        {
+          "id": "sql.demo.practice",
+          "title": "Thực hành: Truy vấn doanh thu nhiều bảng và bài tập pgexercises",
+          "instructions": "1) Với lược đồ `customers(id, name)`, `orders(id, customer_id, status)` và `order_items(id, order_id, qty, unit_price)`, hãy viết truy vấn trả về mọi khách hàng cùng tổng doanh thu từ các đơn `status = 'paid'` (khách chưa có đơn trả 0 nhờ `LEFT JOIN` + `COALESCE`, không bị nhân bản khi một đơn có nhiều `order_items`), và một biến thể dùng `HAVING` chỉ lọc khách có doanh thu > 500. 2) Hoàn thành các bài tập `SELECT`, `WHERE`, `NULL` và `Aggregate` trong mục Basic của PostgreSQL Exercises (`https://pgexercises.com/questions/basic/`) trước khi xem đáp án, đồng thời ghi chú điểm khác biệt nhỏ giữa dialect PostgreSQL và SQLite (như `GROUP BY` strictness và `IS NOT DISTINCT FROM` vs `IS`).",
+          "sourceIds": [
+            "postgresql.18.tutorial.select",
+            "postgresql.18.tutorial",
+            "postgresql.18.joins",
+            "postgresql.18.tutorial.aggregation",
+            "demo.sql.exercises.basic",
+            "demo.sqlite.select"
+          ]
         }
       ]
     },
@@ -2814,26 +3430,28 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         "postgresql.18.tutorial.select",
         "postgresql.18.tutorial",
         "postgresql.18.joins",
-        "postgresql.18.tutorial.aggregation"
+        "postgresql.18.tutorial.aggregation",
+        "demo.sql.exercises.basic",
+        "demo.sqlite.select"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; independently authored practical enrichment 2026-12-04, existing source/version boundaries retained",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {
     "id": "sql-advanced-queries",
     "title": "Subquery, CTE và window function",
-    "summary": "Chia truy vấn nhiều bước mà vẫn giữ grain đầu ra và phân biệt phép tổng hợp với phép tính trên cửa sổ.",
+    "summary": "Chia truy vấn nhiều bước với CTE/WITH RECURSIVE, LATERAL và window function (PARTITION/ORDER/ROWS-RANGE-GROUPS) mà vẫn giữ đúng grain đầu ra.",
     "content": {
-      "scope": "Subquery, CTE thường/đệ quy và window function trong PostgreSQL 18; dùng nguyên tắc row grain trước khi tối ưu query. Không bao gồm tuning planner nâng cao.",
+      "scope": "Subquery, LATERAL table expressions, CTE thường/đệ quy (WITH RECURSIVE) và window function trong PostgreSQL 18; giữ nguyên tắc row grain trước khi tối ưu query.",
       "inScope": [
-        "Subquery và CTE",
-        "CTE đệ quy theo quan hệ",
-        "PARTITION/ORDER/frame cho window function"
+        "Subquery, CTE (`WITH`) và `LATERAL` subquery tham chiếu hàng trước đó trong `FROM`",
+        "CTE đệ quy (`WITH RECURSIVE` dùng `UNION ALL` kèm điều kiện dừng độ sâu / `CYCLE`)",
+        "Window function với `PARTITION BY`, `ORDER BY` và frame `ROWS`, `RANGE`, `GROUPS`"
       ],
       "outOfScope": [
-        "Tuning vật hóa CTE, query rewrite nâng cao và planner-specific optimization."
+        "Tuning vật hóa CTE (`MATERIALIZED` vs `NOT MATERIALIZED`), query rewrite nâng cao và planner-specific optimization."
       ],
       "outcomes": [
         {
@@ -2849,10 +3467,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "saq.intermediate-grain",
           "title": "Bước trung gian cần có khóa và grain tường minh",
-          "explanation": "Subquery giúp lọc/tổng hợp trước khi join; CTE đặt tên cho tập kết quả có thể dùng tiếp và có thể đệ quy khi lần theo quan hệ. Ghi grain và key của mỗi bước để phát hiện join nhân hàng. PostgreSQL có quy tắc planner/materialization theo phiên bản; CTE là công cụ tổ chức truy vấn, không phải cam kết tăng tốc.",
+          "explanation": "Subquery và CTE (`WITH`) đặt tên cho bước lọc/tổng hợp trung gian theo grain và khóa rõ ràng trước khi join (đặc biệt khi tổng hợp theo nhóm để tránh nhân hàng). `LATERAL` cho phép subquery hoặc hàm trả tập trong `FROM` tham chiếu cột của bảng đứng trước nó (ví dụ lấy top-N giao dịch gần nhất cho từng khách). `WITH RECURSIVE` gồm nhánh neo (anchor) nối `UNION ALL` với nhánh đệ quy để duyệt cây/đồ thị; luôn đặt giới hạn độ sâu (`depth < N`) hoặc mệnh đề `CYCLE` (PostgreSQL 14+) để chặn vòng lặp vô hạn. PostgreSQL có quy tắc inline/materialize CTE theo phiên bản nên không mặc định CTE tự nhanh hơn subquery.",
           "sourceIds": [
             "sql.postgresql18.with",
-            "postgresql.18.tutorial.select"
+            "postgresql.18.tutorial.select",
+            "postgresql.18.tutorial.aggregation",
+            "demo.pg18.table-expressions"
           ],
           "outcomeIds": [
             "sql-advanced-queries.outcome.subquery-cte"
@@ -2861,10 +3481,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "saq.window",
           "title": "Window function tính trên nhóm nhưng không gộp dòng",
-          "explanation": "Khác `GROUP BY`, window function thêm giá trị tính được cho mỗi hàng hiện có. `PARTITION BY` chia nhóm; `ORDER BY` chọn trật tự; frame quy định các hàng trong cửa sổ tính tại vị trí hiện tại. Nếu bài toán cần running total, rank hoặc hàng trước/sau, viết frame/order rõ để kết quả không phụ thuộc default ngoài ý định.",
+          "explanation": "Khác `GROUP BY`, window function giữ nguyên từng hàng đầu vào và gắn thêm giá trị tính trên cửa sổ. `PARTITION BY` chia nhóm; `ORDER BY` định thứ tự; còn frame chọn tập hàng trong cửa sổ: `ROWS` đếm số dòng vật lý, `RANGE` gom theo khoảng giá trị `ORDER BY` (mặc định khi có `ORDER BY` là `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, nên các dòng đồng giá trị — peer rows — bị cộng gộp cùng lúc), còn `GROUPS` đếm theo số nhóm peer rows riêng biệt. Luôn chỉ định `ROWS BETWEEN ...` và tie-breaker duy nhất khi cần running total hay moving sum xác định.",
           "sourceIds": [
             "postgresql.18.tutorial.windows",
-            "postgresql.18.tutorial.aggregation"
+            "postgresql.18.tutorial.aggregation",
+            "demo.pg18.window-syntax"
           ],
           "outcomeIds": [
             "sql-advanced-queries.outcome.window"
@@ -2875,35 +3496,52 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         "sql.postgresql18.with",
         "postgresql.18.tutorial.select",
         "postgresql.18.tutorial.windows",
-        "postgresql.18.tutorial.aggregation"
+        "postgresql.18.tutorial.aggregation",
+        "demo.pg18.window-syntax",
+        "demo.pg18.table-expressions"
       ],
       "learningReferences": [
         {
           "sourceId": "sql.postgresql18.with",
-          "supports": "Bước trung gian cần có khóa và grain tường minh",
+          "supports": "Cú pháp CTE, WITH RECURSIVE dùng UNION ALL và bảo vệ chống chu trình/CYCLE",
           "coreIdeaIds": [
             "saq.intermediate-grain"
           ]
         },
         {
           "sourceId": "postgresql.18.tutorial.select",
-          "supports": "Bước trung gian cần có khóa và grain tường minh",
+          "supports": "Subquery và cấu trúc SELECT làm bước trung gian theo grain",
           "coreIdeaIds": [
             "saq.intermediate-grain"
           ]
         },
         {
+          "sourceId": "postgresql.18.tutorial.aggregation",
+          "supports": "Tổng hợp theo nhóm ở bước trung gian để bảo toàn grain trước khi join hoặc đối chiếu với window",
+          "coreIdeaIds": [
+            "saq.intermediate-grain",
+            "saq.window"
+          ]
+        },
+        {
           "sourceId": "postgresql.18.tutorial.windows",
-          "supports": "Window function tính trên nhóm nhưng không gộp dòng",
+          "supports": "Giới thiệu window function OVER, PARTITION BY, ORDER BY không gộp dòng",
           "coreIdeaIds": [
             "saq.window"
           ]
         },
         {
-          "sourceId": "postgresql.18.tutorial.aggregation",
-          "supports": "Window function tính trên nhóm nhưng không gộp dòng",
+          "sourceId": "demo.pg18.window-syntax",
+          "supports": "Đặc tả chính thức frame ROWS, RANGE và GROUPS cùng xử lý peer rows",
           "coreIdeaIds": [
             "saq.window"
+          ]
+        },
+        {
+          "sourceId": "demo.pg18.table-expressions",
+          "supports": "Subquery trong FROM, LATERAL join và kiểm soát grain biểu thức bảng",
+          "coreIdeaIds": [
+            "saq.intermediate-grain"
           ]
         }
       ],
@@ -2953,13 +3591,167 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "saq.intermediate-grain"
           ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.1",
+          "prompt": "ROW_NUMBER và DENSE_RANK khác gì khi đồng điểm?",
+          "answer": "ROW_NUMBER cấp số riêng từng hàng; DENSE_RANK cho cùng hạng và không để khoảng trống hạng tiếp theo.",
+          "explanation": "ROW_NUMBER cần tie-breaker ổn định nếu phải chọn duy nhất một người.",
+          "coreIdeaIds": [
+            "saq.window"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.2",
+          "prompt": "Window SUM mặc định có thể tăng theo nhóm đồng giá trị không?",
+          "answer": "Có; frame mặc định khi có ORDER BY là RANGE nên gồm các peer rows đồng giá trị.",
+          "explanation": "Dùng ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW và tie-breaker khi muốn cộng theo từng dòng xác định.",
+          "coreIdeaIds": [
+            "saq.window"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.3",
+          "prompt": "CTE có tự làm query nhanh hơn không?",
+          "answer": "Không; đó là công cụ tổ chức biểu thức, kế hoạch còn phụ thuộc engine và cách optimizer xử lý.",
+          "explanation": "Đọc EXPLAIN và đo, không lấy việc tách CTE làm bằng chứng hiệu năng.",
+          "coreIdeaIds": [
+            "saq.intermediate-grain"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.4",
+          "prompt": "Có lọc ROW_NUMBER() trực tiếp trong WHERE cùng SELECT ở PostgreSQL không?",
+          "answer": "Không; tính trong subquery/CTE rồi lọc ở query ngoài.",
+          "explanation": "Window được tính sau WHERE của cấp query đó.",
+          "coreIdeaIds": [
+            "saq.window"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.5",
+          "prompt": "LAG(amount) của dòng đầu partition trả gì khi không có default?",
+          "answer": "NULL.",
+          "explanation": "Nếu thay bằng 0 phải giải thích ý nghĩa vì không có hàng trước khác một hàng có giá trị 0.",
+          "coreIdeaIds": [
+            "saq.window"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.6",
+          "prompt": "Tính doanh thu và số refund bằng hai JOIN nhiều-nhiều gây lỗi gì?",
+          "answer": "Hai tập con nhân chéo; preaggregate từng tập về order_id rồi join.",
+          "explanation": "Grain trung gian giúp lập luận đúng trước khi tối ưu.",
+          "coreIdeaIds": [
+            "saq.intermediate-grain"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.7",
+          "prompt": "Lấy giao dịch mới nhất mỗi khách cần gì ngoài ORDER BY thời gian?",
+          "answer": "PARTITION BY khách và tie-breaker như transaction_id khi timestamp trùng.",
+          "explanation": "Không có tie-breaker thì kết quả có thể thay đổi giữa các kế hoạch.",
+          "coreIdeaIds": [
+            "saq.window"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.8",
+          "prompt": "EXISTS khác JOIN khi chỉ cần khách có ít nhất một đơn?",
+          "answer": "EXISTS kiểm tra tồn tại mà không nhân hàng khách theo số đơn.",
+          "explanation": "JOIN vẫn phù hợp nếu cần dữ liệu từng đơn, nhưng mục tiêu truy vấn phải rõ.",
+          "coreIdeaIds": [
+            "saq.intermediate-grain"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.9",
+          "prompt": "Tỷ lệ trên tổng dùng window giúp gì?",
+          "answer": "Giữ từng dòng và tính mẫu số trên partition, ví dụ amount / SUM(amount) OVER (...).",
+          "explanation": "Phải tránh chia 0 và kiểm soát numeric/integer division theo engine.",
+          "coreIdeaIds": [
+            "saq.window"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.10",
+          "prompt": "Recursive CTE duyệt cây cần chống điều gì?",
+          "answer": "Chu trình và độ sâu/khối lượng ngoài dự kiến bằng depth guard hoặc CYCLE.",
+          "explanation": "Dữ liệu không bảo đảm là cây thì traversal không giới hạn có thể chạy quá lâu hoặc lặp vô hạn.",
+          "coreIdeaIds": [
+            "saq.intermediate-grain"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.11",
+          "prompt": "Hai dòng liên tiếp có cùng ngày `2026-01-01` với `amount` là 100 và 150. Khi chạy `SUM(amount) OVER (ORDER BY created_at)` (không viết frame tường minh), giá trị cộng dồn ở dòng thứ nhất là bao nhiêu?",
+          "answer": "250, vì frame mặc định khi có `ORDER BY` là `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, gộp mọi peer rows cùng `created_at`.",
+          "explanation": "Muốn cộng tuần tự từng dòng riêng biệt phải viết rõ `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` và bổ sung tie-breaker trong `ORDER BY`.",
+          "options": [
+            "100",
+            "150",
+            "250",
+            "NULL"
+          ],
+          "correctOption": 2,
+          "coreIdeaIds": [
+            "saq.window"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.12",
+          "prompt": "Khi cần truy vấn 3 đơn hàng gần nhất cho từng khách hàng bằng subquery có `LIMIT 3` tham chiếu `c.id` của bảng `customers c` đứng trước trong `FROM`, từ khóa nào bắt buộc phải dùng?",
+          "answer": "`LEFT JOIN LATERAL (...) ON true` (hoặc `CROSS JOIN LATERAL`).",
+          "explanation": "`LATERAL` cho phép subquery trong `FROM` truy cập cột của bảng đứng trước nó trong cùng mệnh đề `FROM`.",
+          "options": [
+            "NATURAL JOIN",
+            "LATERAL",
+            "WITH RECURSIVE",
+            "CROSS APPLY WITHOUT ON"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "saq.intermediate-grain"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.13",
+          "prompt": "Trong PostgreSQL `WITH RECURSIVE`, hai thành phần cấu trúc bắt buộc và cách bảo vệ khỏi dữ liệu có chu trình là gì?",
+          "answer": "Nhánh neo (non-recursive term) nối bằng `UNION`/`UNION ALL` với nhánh đệ quy tự tham chiếu CTE, kèm điều kiện giới hạn `depth` hoặc mệnh đề `CYCLE`.",
+          "explanation": "Dùng `UNION ALL` khi không cần khử trùng ở mỗi bước để tránh tốn sort/hash, kết hợp `WHERE depth < max_depth` hoặc `CYCLE id SET is_cycle USING path`.",
+          "options": [
+            "Chỉ có nhánh đệ quy, không cần nhánh neo",
+            "Nhánh neo + UNION/UNION ALL + nhánh đệ quy, kèm depth limit hoặc CYCLE",
+            "Hai câu SELECT nối bằng INTERSECT",
+            "Window function OVER (PARTITION BY parent_id)"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "saq.intermediate-grain"
+          ]
+        },
+        {
+          "id": "sql-advanced-queries.demo.review.14",
+          "prompt": "Sự khác biệt giữa frame `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW` và `GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW` là gì?",
+          "answer": "`ROWS` lấy 1 dòng vật lý đứng trước dòng hiện tại; `GROUPS` lấy toàn bộ nhóm giá trị `ORDER BY` đứng trước (có thể gồm nhiều dòng đồng giá trị) cộng với nhóm hiện tại.",
+          "explanation": "PostgreSQL hỗ trợ cả `ROWS`, `RANGE` (khoảng chênh giá trị) và `GROUPS` (số nhóm peer rows).",
+          "options": [
+            "Không khác nhau, cả hai đều đếm số dòng vật lý",
+            "ROWS đếm dòng vật lý; GROUPS đếm số nhóm giá trị ORDER BY (peer groups)",
+            "GROUPS chỉ dùng được với GROUP BY",
+            "ROWS luôn bao gồm tất cả peer rows trùng giá trị"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "saq.window"
+          ]
         }
       ],
       "examples": [
         {
           "title": "Window giữ lại từng hàng",
           "explanation": "Partition theo phòng ban và xếp thứ tự mà không gộp employee rows.",
-          "code": "SELECT employee_id, department_id,\n  ROW_NUMBER() OVER (PARTITION BY department_id ORDER BY salary DESC) AS rank\nFROM employees;",
+          "code": "SELECT employee_id, department_id,\n  ROW_NUMBER() OVER (PARTITION BY department_id ORDER BY salary DESC, employee_id ASC) AS rn\nFROM employees;",
           "language": "sql"
         },
         {
@@ -2967,6 +3759,35 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "explanation": "LAG giúp so sánh kỳ hiện tại với kỳ liền trước trong cùng nhóm.",
           "code": "SELECT month, revenue,\n  revenue - LAG(revenue) OVER (ORDER BY month) AS change\nFROM monthly_sales;",
           "language": "sql"
+        },
+        {
+          "title": "[PostgreSQL] Giao dịch mới nhất có timestamp trùng",
+          "explanation": "Hai giao dịch cùng khách có cùng thời gian nhập; dashboard cần đúng một giao dịch mới nhất, xác định ổn định. Yêu cầu: ROW_NUMBER partition theo khách, tie-break theo ID và lọc ở cấp ngoài.",
+          "language": "sql",
+          "code": "WITH tx(id, customer_id, created_at, amount) AS (VALUES\n  (10, 1, TIMESTAMP '2026-01-01 10:00', 100),\n  (11, 1, TIMESTAMP '2026-01-01 10:00', 150),\n  (12, 2, TIMESTAMP '2026-01-02 10:00', 80)\n),\nranked AS (\n  SELECT tx.*, ROW_NUMBER() OVER (\n    PARTITION BY customer_id ORDER BY created_at DESC, id DESC\n  ) AS rn\n  FROM tx\n)\nSELECT customer_id, id, amount FROM ranked WHERE rn = 1 ORDER BY customer_id;",
+          "expectedResult": "Khách 1 chọn id 11, amount 150; khách 2 chọn id 12, amount 80. Đây là quy ước ID lớn thắng khi timestamp bằng nhau, không phải bằng chứng nghiệp vụ event xảy ra sau."
+        },
+        {
+          "title": "[PostgreSQL] Running total với ROWS BETWEEN và duyệt cây với WITH RECURSIVE",
+          "explanation": "Phần 1 minh họa sự khác biệt giữa `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` (tính tuần tự từng dòng) với mặc định `RANGE` khi trùng `created_at`. Phần 2 minh họa `WITH RECURSIVE` dùng `UNION ALL` kèm `depth < 5` và `CYCLE` để duyệt cây danh mục an toàn.",
+          "language": "sql",
+          "code": "WITH tx(id, customer_id, created_at, amount) AS (VALUES\n  (1, 1, DATE '2026-01-01', 100),\n  (2, 1, DATE '2026-01-01', 150),\n  (3, 1, DATE '2026-01-02', 50)\n)\nSELECT id, amount,\n  SUM(amount) OVER (PARTITION BY customer_id ORDER BY created_at, id\n    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_rows,\n  SUM(amount) OVER (PARTITION BY customer_id ORDER BY created_at) AS running_range_default\nFROM tx ORDER BY id;\n\nWITH RECURSIVE categories(id, parent_id, name) AS (VALUES\n  (1, NULL::int, 'Tech'), (2, 1, 'Backend'), (3, 2, 'SQL')\n),\ntree AS (\n  SELECT id, parent_id, name, 0 AS depth FROM categories WHERE parent_id IS NULL\n  UNION ALL\n  SELECT c.id, c.parent_id, c.name, t.depth + 1\n  FROM categories c JOIN tree t ON c.parent_id = t.id\n  WHERE t.depth < 5\n) CYCLE id SET is_cycle USING path\nSELECT id, name, depth FROM tree WHERE NOT is_cycle ORDER BY depth, id;",
+          "expectedResult": "Ở phần 1, `running_rows` cho kết quả 100, 250, 300; còn `running_range_default` cho 250, 250, 300 vì id 1 và id 2 trùng ngày `2026-01-01`. Ở phần 2, `tree` trả về `(1, 'Tech', 0)`, `(2, 'Backend', 1)`, `(3, 'SQL', 2)` và dừng an toàn nếu dữ liệu có vòng lặp."
+        }
+      ],
+      "practice": [
+        {
+          "id": "sql-advanced-queries.demo.practice",
+          "title": "Thực hành: Moving sum với ROWS BETWEEN và duyệt cây danh mục với WITH RECURSIVE",
+          "instructions": "1) Trên bảng giao dịch `(id, customer_id, created_at, amount)` có nhiều giao dịch trùng ngày, viết truy vấn tính tổng trượt 3 giao dịch gần nhất bằng `SUM(amount) OVER (PARTITION BY customer_id ORDER BY created_at, id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)` và đối chiếu kết quả nếu thay `ROWS` bằng `RANGE` hoặc `GROUPS`. 2) Viết truy vấn `WITH RECURSIVE` với `UNION ALL` để duyệt cây `categories(id, parent_id, name)` xuất kèm đường dẫn phân cấp và `depth`; thử chèn thêm một cạnh tạo chu trình và kiểm chứng điều kiện `depth < 10` hoặc mệnh đề `CYCLE` ngăn vòng lặp vô hạn.",
+          "sourceIds": [
+            "sql.postgresql18.with",
+            "postgresql.18.tutorial.select",
+            "postgresql.18.tutorial.windows",
+            "postgresql.18.tutorial.aggregation",
+            "demo.pg18.window-syntax",
+            "demo.pg18.table-expressions"
+          ]
         }
       ]
     },
@@ -2977,11 +3798,13 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         "sql.postgresql18.with",
         "postgresql.18.tutorial.select",
         "postgresql.18.tutorial.windows",
-        "postgresql.18.tutorial.aggregation"
+        "postgresql.18.tutorial.aggregation",
+        "demo.pg18.window-syntax",
+        "demo.pg18.table-expressions"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; independently authored practical enrichment 2026-12-04, existing source/version boundaries retained",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {
@@ -3143,16 +3966,16 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
   {
     "id": "sql-query-plans",
     "title": "Index và đọc query plan",
-    "summary": "Dùng EXPLAIN để hiểu lựa chọn planner và so số đo đại diện trước khi thêm index.",
+    "summary": "Dùng EXPLAIN để hiểu lựa chọn planner, thiết kế composite/expression index theo selectivity và so số đo đại diện trước khi thêm index.",
     "content": {
-      "scope": "Index như cấu trúc tăng tốc một số lần đọc và PostgreSQL EXPLAIN/EXPLAIN ANALYZE để so plan với workload. Thiết kế index chuyên sâu và tuning production nằm ngoài scope.",
+      "scope": "Index trên bảng heap (B-Tree, composite index, expression index), thống kê planner (`ANALYZE`) và đọc `EXPLAIN` / `EXPLAIN (ANALYZE, BUFFERS)` trong PostgreSQL 18. Cấu trúc B-Tree chi tiết và tuning planner production nâng cao nằm ngoài phạm vi mục này.",
       "inScope": [
-        "Chi phí đọc/ghi/lưu trữ của index",
-        "EXPLAIN estimates và plan nodes",
-        "Đo actual execution có chủ đích"
+        "Chi phí đọc/ghi/lưu trữ của index trên bảng heap, composite index và expression index (`lower(email)`)",
+        "EXPLAIN estimates, plan nodes, chiến lược join (Nested Loop, Hash Join, Merge Join) và thống kê `ANALYZE`",
+        "Đo actual execution và `BUFFERS` (mặc định bật cùng `EXPLAIN (ANALYZE)` từ PostgreSQL 18)"
       ],
       "outOfScope": [
-        "Tối ưu index đa workload production và tuning cấu hình planner."
+        "Tối ưu index đa workload production và tuning cấu hình planner nâng cao; cấu trúc cây B-Tree chi tiết và kỹ thuật đọc EXPLAIN chuyên sâu được mở rộng ở mục sql-indexing-query-plans."
       ],
       "outcomes": [
         {
@@ -3168,9 +3991,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "sqp.index",
           "title": "Index đổi chi phí ghi lấy khả năng tìm đọc nhanh hơn",
-          "explanation": "Index phụ được cập nhật khi dữ liệu đổi, chiếm dung lượng và đôi khi làm tăng write latency. Planner có thể chọn sequential scan nếu bảng nhỏ hoặc điều kiện trả nhiều hàng. Chọn index theo truy vấn thật, cardinality và thứ tự cột; không tạo một index cho mỗi column theo thói quen.",
+          "explanation": "Index trên bảng heap được cập nhật mỗi khi `INSERT`/`UPDATE`/`DELETE` chạm tới cột được đánh index, làm tăng dung lượng lưu trữ, WAL và write latency. Với composite B-Tree index `(tenant_id, created_at)`, thứ tự cột quyết định phạm vi sử dụng: đặt cột lọc bằng (`=`) và có tính chọn lọc phù hợp trước cột lọc khoảng (`>=`, `<`) hoặc `ORDER BY`. Khi truy vấn lọc trên biểu thức như `WHERE lower(email) = $1`, index thường trên `email` không tự khớp mà cần expression index `(lower(email))`. Planner có thể chọn `Seq Scan` nếu bảng nhỏ hoặc điều kiện trả tỷ lệ hàng lớn.",
           "sourceIds": [
-            "postgresql.18.indexes"
+            "postgresql.18.indexes",
+            "demo.pg18.indexes-multicolumn",
+            "demo.pg18.indexes-expressional"
           ],
           "outcomeIds": [
             "sql-query-plans.outcome.index-tradeoff"
@@ -3179,9 +4004,10 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "sqp.explain",
           "title": "EXPLAIN estimate không phải thời gian chạy",
-          "explanation": "`EXPLAIN` cho biết plan node cùng ước lượng rows/cost mà planner dùng; cost không phải millisecond. `EXPLAIN ANALYZE` thực thi query và đưa actual rows/time, nên tránh chạy mù với statement có side effect. So estimated/actual rows, buffer và plan dưới dữ liệu đại diện; statistics, cache và concurrency ảnh hưởng phép đo.",
+          "explanation": "`EXPLAIN` chỉ hiển thị cây plan ước lượng cùng cost/rows theo thống kê (`pg_statistic`), không phải milliseconds; autovacuum không tự phân tích `TEMP TABLE`, nên cần chạy `ANALYZE` thủ công trên bảng tạm trước khi đọc plan. `EXPLAIN (ANALYZE)` thực sự chạy câu lệnh để trả actual rows/time — và từ PostgreSQL 18, `EXPLAIN (ANALYZE)` mặc định bật `BUFFERS` để thấy ngay số block `shared hit`/`read`. Đọc các chiến lược join (`Nested Loop` cho tập ngoài nhỏ + index tra cứu trong, `Hash Join` cho tập vừa/lớn không có thứ tự sẵn, `Merge Join` khi hai phía đã sắp xếp) cùng chênh lệch `estimated` vs `actual rows`.",
           "sourceIds": [
-            "postgresql.18.explain"
+            "postgresql.18.explain",
+            "demo.pg18.planner-stats"
           ],
           "outcomeIds": [
             "sql-query-plans.outcome.explain"
@@ -3190,19 +4016,43 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       ],
       "sourceIds": [
         "postgresql.18.indexes",
-        "postgresql.18.explain"
+        "postgresql.18.explain",
+        "demo.pg18.indexes-multicolumn",
+        "demo.pg18.indexes-expressional",
+        "demo.pg18.planner-stats"
       ],
       "learningReferences": [
         {
           "sourceId": "postgresql.18.indexes",
-          "supports": "Index đổi chi phí ghi lấy khả năng tìm đọc nhanh hơn",
+          "supports": "Tổng quan index trên bảng heap, chi phí ghi/lưu trữ và lựa chọn scan",
           "coreIdeaIds": [
             "sqp.index"
           ]
         },
         {
           "sourceId": "postgresql.18.explain",
-          "supports": "EXPLAIN estimate không phải thời gian chạy",
+          "supports": "Đọc EXPLAIN estimates vs EXPLAIN (ANALYZE, BUFFERS) và các node scan/join",
+          "coreIdeaIds": [
+            "sqp.explain"
+          ]
+        },
+        {
+          "sourceId": "demo.pg18.indexes-multicolumn",
+          "supports": "Quy tắc thiết kế thứ tự cột trong B-Tree composite index theo selectivity và range/order",
+          "coreIdeaIds": [
+            "sqp.index"
+          ]
+        },
+        {
+          "sourceId": "demo.pg18.indexes-expressional",
+          "supports": "Tạo expression index như lower(email) khớp với biểu thức trong WHERE",
+          "coreIdeaIds": [
+            "sqp.index"
+          ]
+        },
+        {
+          "sourceId": "demo.pg18.planner-stats",
+          "supports": "Thống kê phân bố dữ liệu (ANALYZE, pg_statistic), selectivity và cách planner chọn join/scan",
           "coreIdeaIds": [
             "sqp.explain"
           ]
@@ -3254,20 +4104,195 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "sqp.explain"
           ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.1",
+          "prompt": "EXPLAIN ANALYZE UPDATE có chỉ xem plan không?",
+          "answer": "Không; ANALYZE thực sự chạy câu lệnh.",
+          "explanation": "Chỉ thử trên target được phép; rollback không đảo mọi side effect ngoài transaction.",
+          "coreIdeaIds": [
+            "sqp.explain"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.2",
+          "prompt": "Bảng 20 hàng chọn sequential scan có chắc thiếu index không?",
+          "answer": "Không; quét ít hàng có thể rẻ hơn truy cập index rồi heap.",
+          "explanation": "Mục tiêu là chi phí và latency phù hợp, không ép mọi plan thành index scan.",
+          "coreIdeaIds": [
+            "sqp.index"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.3",
+          "prompt": "estimated rows=10 nhưng actual rows=100000 gợi ý gì?",
+          "answer": "Ước lượng selectivity sai; xem statistics, phân phối dữ liệu, tương quan và predicate.",
+          "explanation": "Đừng chỉ tăng bộ nhớ trước khi hiểu cardinality.",
+          "coreIdeaIds": [
+            "sqp.explain"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.4",
+          "prompt": "Composite index (tenant_id, created_at) có tối ưu mọi filter created_at không?",
+          "answer": "Không thể bảo đảm; thứ tự cột và điều kiện query quyết định phạm vi hữu ích.",
+          "explanation": "Kiểm tra plan theo workload thực thay vì suy từ việc cột có trong index.",
+          "coreIdeaIds": [
+            "sqp.index"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.5",
+          "prompt": "Thêm 10 index cho một bảng ghi nhiều có chi phí gì?",
+          "answer": "Tăng lưu trữ, cập nhật index, WAL và bảo trì.",
+          "explanation": "Chọn index dựa trên query quan trọng và bỏ index dư sau khi đo ảnh hưởng.",
+          "coreIdeaIds": [
+            "sqp.index"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.6",
+          "prompt": "actual time của node có loops=100 nên đọc thế nào?",
+          "answer": "Thời gian/rows hiển thị thường là trung bình mỗi lần thực thi; phải xét loops.",
+          "explanation": "Không cộng mù thời gian cha và con vì chúng có thể bao hàm nhau.",
+          "coreIdeaIds": [
+            "sqp.explain"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.7",
+          "prompt": "Một lần chạy nhanh sau warm cache chứng minh production nhanh không?",
+          "answer": "Không; cần dữ liệu đại diện, nhiều lần đo và điều kiện cache/concurrency rõ.",
+          "explanation": "Latency chịu ảnh hưởng I/O, locks và tải đồng thời, không chỉ plan shape.",
+          "coreIdeaIds": [
+            "sqp.explain"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.8",
+          "prompt": "WHERE lower(email)=... có luôn dùng index email thường không?",
+          "answer": "Không mặc định; cân nhắc expression index `(lower(email))` hoặc chuẩn hóa dữ liệu khi lưu.",
+          "explanation": "Biểu thức truy vấn và index phải khớp nhau; uniqueness còn phụ thuộc quy tắc nghiệp vụ.",
+          "coreIdeaIds": [
+            "sqp.index"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.9",
+          "prompt": "Sort tràn đĩa trong plan nên xử lý ngay bằng tăng work_mem toàn cục không?",
+          "answer": "Không; xem kích thước tập, index/thứ tự, query và concurrency trước.",
+          "explanation": "work_mem có thể nhân theo nhiều thao tác và sessions, dễ làm tổng bộ nhớ vượt dự kiến.",
+          "coreIdeaIds": [
+            "sqp.explain"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.10",
+          "prompt": "Index-only scan có bảo đảm không đọc heap không?",
+          "answer": "Không; PostgreSQL còn kiểm visibility và có thể phải heap fetch.",
+          "explanation": "Đọc Heap Fetches và visibility map, không suy từ tên node.",
+          "coreIdeaIds": [
+            "sqp.index"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.11",
+          "prompt": "Truy vấn phổ biến nhất là `WHERE tenant_id = $1 AND status = 'paid' AND created_at >= $2 ORDER BY created_at`. Thứ tự cột nào cho composite B-Tree index tối ưu nhất cho điều kiện lọc và sắp xếp này?",
+          "answer": "`(tenant_id, status, created_at)`.",
+          "explanation": "Đặt hai cột lọc bằng (`=`) lên đầu để thu hẹp vào một dải liên tục duy nhất theo `created_at`, vừa lọc khoảng vừa giữ sẵn thứ tự.",
+          "options": [
+            "(created_at, status, tenant_id)",
+            "(tenant_id, status, created_at)",
+            "(status, created_at, tenant_id)",
+            "Tạo 3 index đơn lẻ tách biệt cho từng cột"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "sqp.index"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.12",
+          "prompt": "Khi truy vấn tìm người dùng bằng `WHERE lower(email) = lower($1)` trên bảng đã có `INDEX (email)`, cần tạo gì để PostgreSQL dùng được index?",
+          "answer": "Tạo expression index `CREATE INDEX users_lower_email_idx ON users (lower(email));`.",
+          "explanation": "B-Tree trên `email` lưu giá trị phân biệt hoa/thường nên không khớp biểu thức `lower(email)` trong `WHERE`.",
+          "options": [
+            "Dùng thêm từ khóa ANALYZE trước câu SELECT",
+            "Tạo expression index trên (lower(email))",
+            "Đổi ORDER BY email ASC",
+            "Tăng work_mem lên gấp đôi"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "sqp.index"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.13",
+          "prompt": "Trong PostgreSQL, chiến lược join nào thường phù hợp nhất khi hai bảng kích thước vừa/lớn nối với nhau theo điều kiện bằng (`=`) và không có index hay thứ tự sắp xếp sẵn ở phía tra cứu?",
+          "answer": "Hash Join.",
+          "explanation": "Hash Join dựng bảng băm trên phía nhỏ hơn trong bộ nhớ (`work_mem`) rồi quét phía còn lại một lượt; Nested Loop hợp với tập ngoài rất nhỏ có index ở trong, còn Merge Join cần hai đầu vào đã sắp xếp.",
+          "options": [
+            "Nested Loop không có index",
+            "Hash Join",
+            "Index Only Scan",
+            "Bitmap Heap Scan"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "sqp.explain"
+          ]
+        },
+        {
+          "id": "sql-query-plans.demo.review.14",
+          "prompt": "Tại sao phải chạy `ANALYZE` thủ công ngay sau khi nạp dữ liệu vào `TEMP TABLE`, và từ PostgreSQL 18 `EXPLAIN (ANALYZE)` có thêm mặc định nào?",
+          "answer": "Vì autovacuum bỏ qua `TEMP TABLE` nên không tự cập nhật thống kê; từ PG 18 `EXPLAIN (ANALYZE)` mặc định bật `BUFFERS`.",
+          "explanation": "Không có `ANALYZE`, planner dùng thống kê mặc định lệch xa thực tế; bật `BUFFERS` giúp đọc ngay số page đọc từ cache (`shared hit`) hay đĩa (`shared read`).",
+          "options": [
+            "Autovacuum bỏ qua TEMP TABLE; PG 18 bật sẵn BUFFERS trong EXPLAIN (ANALYZE)",
+            "TEMP TABLE tự động tạo mọi composite index; PG 18 tắt cost estimate",
+            "ANALYZE khóa bảng vĩnh viễn; PG 18 biến EXPLAIN thành chỉ ước lượng",
+            "TEMP TABLE không dùng được EXPLAIN; PG 18 chỉ hỗ trợ JSON format"
+          ],
+          "correctOption": 0,
+          "coreIdeaIds": [
+            "sqp.explain"
+          ]
         }
       ],
       "examples": [
         {
           "title": "[PostgreSQL] Cost là estimate, không phải milliseconds",
-          "explanation": "Cú pháp EXPLAIN (ANALYZE, BUFFERS) thuộc PostgreSQL; đọc node, rows, buffers và thời gian thực trên data đại diện.",
+          "explanation": "Cú pháp `EXPLAIN (ANALYZE, BUFFERS)` thuộc PostgreSQL (từ PG 18, `EXPLAIN (ANALYZE)` bật sẵn `BUFFERS`); đọc node, actual rows, buffers và thời gian thực trên dữ liệu đại diện.",
           "code": "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM events WHERE account_id = 7;",
           "language": "sql"
         },
         {
           "title": "Index có write/storage cost",
-          "explanation": "Đo read benefit so với tăng dung lượng và chi phí duy trì khi ghi.",
+          "explanation": "Đo read benefit so với tăng dung lượng và chi phí duy trì khi ghi; đặt cột lọc bằng trước cột khoảng thời gian.",
           "code": "CREATE INDEX events_account_created_idx ON events (account_id, created_at);",
           "language": "sql"
+        },
+        {
+          "title": "[PostgreSQL] Đọc estimate với ANALYZE trên TEMP TABLE",
+          "explanation": "API lọc tenant và khoảng thời gian bị chậm trên bảng lớn. Yêu cầu: chạy `ANALYZE demo_orders;` vì autovacuum bỏ qua `TEMP TABLE`, xem `EXPLAIN` estimate và cân nhắc composite index theo workload. Snippet chỉ dùng `EXPLAIN`, không `ANALYZE` khi thực thi; không suy latency cố định từ fixture hai hàng.",
+          "language": "sql",
+          "code": "CREATE TEMP TABLE demo_orders(id integer, tenant_id integer, created_at timestamp);\nINSERT INTO demo_orders VALUES (1, 7, '2026-01-01'), (2, 8, '2026-01-02');\nCREATE INDEX demo_orders_tenant_time ON demo_orders(tenant_id, created_at);\nANALYZE demo_orders;\nEXPLAIN SELECT id FROM demo_orders\nWHERE tenant_id = 7\n  AND created_at >= TIMESTAMP '2026-01-01'\n  AND created_at < TIMESTAMP '2026-02-01';",
+          "expectedResult": "Kết quả là plan ước lượng với thống kê thực từ `ANALYZE demo_orders;`, không phải milliseconds thực. Trên bảng 2 hàng, planner vẫn có thể chọn `Seq Scan` hợp lý vì đọc 1 page rẻ hơn đi qua index. Để đo actual buffers/time cần `EXPLAIN (ANALYZE, BUFFERS)` trên dữ liệu đại diện."
+        }
+      ],
+      "practice": [
+        {
+          "id": "sql-query-plans.demo.practice",
+          "title": "Thực hành: So sánh EXPLAIN (ANALYZE, BUFFERS) trên bảng 50.000 dòng bị lệch phân bố",
+          "instructions": "Tạo bảng tạm `orders_bench(id, tenant_id, email, created_at)` và nạp 50.000 dòng bằng `generate_series`, trong đó `tenant_id = 1` chiếm 90% số dòng và `tenant_id = 2` chiếm 1% số dòng. 1) Chạy `ANALYZE orders_bench;` rồi chạy `EXPLAIN (ANALYZE, BUFFERS)` cho truy vấn tìm theo `tenant_id` và khoảng `created_at` cũng như truy vấn `WHERE lower(email) = 'vip@example.com'` trước khi tạo index. 2) Tạo composite index `(tenant_id, created_at)` và expression index `(lower(email))`, chạy `ANALYZE orders_bench;`, rồi chạy lại `EXPLAIN (ANALYZE, BUFFERS)` cho cả `tenant_id = 1` và `tenant_id = 2`. 3) Ghi nhận sự chuyển đổi giữa `Seq Scan`, `Index Scan` và `Bitmap Heap Scan`, so sánh `shared hit`/`read` buffers và giải thích vì sao `tenant_id = 1` (90% bảng) có thể vẫn chọn `Seq Scan`.",
+          "sourceIds": [
+            "postgresql.18.indexes",
+            "postgresql.18.explain",
+            "demo.pg18.indexes-multicolumn",
+            "demo.pg18.indexes-expressional",
+            "demo.pg18.planner-stats"
+          ]
         }
       ]
     },
@@ -3276,26 +4301,29 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "topic": "SQL indexes and query execution plans",
       "sourceIds": [
         "postgresql.18.indexes",
-        "postgresql.18.explain"
+        "postgresql.18.explain",
+        "demo.pg18.indexes-multicolumn",
+        "demo.pg18.indexes-expressional",
+        "demo.pg18.planner-stats"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; independently authored practical enrichment 2026-12-04, existing source/version boundaries retained",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {
     "id": "sql-safe-queries",
     "title": "Parameter binding và SQL injection",
-    "summary": "Truyền giá trị bằng prepared statement và xử lý identifier động bằng allow-list tường minh.",
+    "summary": "Truyền giá trị bằng prepared statement/parameter binding và xử lý identifier động, LIKE wildcard, mảng tham số cùng phạm vi authorization.",
     "content": {
-      "scope": "Ranh giới query/data, parameterized query và identifier động trong SQL ứng dụng. Phân quyền nghiệp vụ/database và query authorization nằm ngoài mục này.",
+      "scope": "Ranh giới query/data (CWE-89), parameterized query (`$1`, `PREPARE`), array binding (`ANY($1::int[])`), LIKE escaping và allow-list identifier/sort direction trong SQL ứng dụng.",
       "inScope": [
-        "Prepared statements cho value",
-        "Allow-list table/column/sort identifiers động",
-        "Không dùng escaping thủ công làm biện pháp chính"
+        "Prepared statements và parameter binding cho giá trị (Node.js `node-postgres` `$1` và `PREPARE`)",
+        "Allow-list cho table/column/sort direction, escape ký tự wildcard `LIKE` và array binding `ANY($1::int[])`",
+        "Phân biệt phòng chống SQL Injection (CWE-89) với authorization/tenant scope"
       ],
       "outOfScope": [
-        "Thiết kế authorization đầy đủ, secrets management và database privilege review."
+        "Thiết kế hệ thống phân quyền RBAC/ABAC đầy đủ, secrets management và database privilege review."
       ],
       "outcomes": [
         {
@@ -3307,9 +4335,25 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "ssq.bind-values",
           "title": "Tách SQL code khỏi dữ liệu đầu vào",
-          "explanation": "Prepared/parameterized query gửi statement structure và user values riêng để value không bị diễn giải thành cú pháp SQL. Placeholder không thay được tên bảng, cột hoặc từ khóa; chọn các identifier động từ tập enum/allow-list do ứng dụng sở hữu. Escaping thủ công khó đúng cho mọi encoding/context và không là biện pháp thay thế parameter binding.",
+          "explanation": "Prepared/parameterized query (như `PREPARE` ở tầng SQL hoặc `$1, $2` trong `node-postgres`) gửi cấu trúc câu lệnh để parser lập cây cú pháp trước, sau đó truyền giá trị bind riêng nên đầu vào không thể thay đổi ngữ nghĩa lệnh SQL (ngăn chặn CWE-89). Placeholder chỉ đại diện cho giá trị dữ liệu (literals), không dùng được cho tên bảng, tên cột hay từ khóa. Tự escape chuỗi thủ công dễ sai theo encoding và dialect nên không thay thế parameter binding.",
           "sourceIds": [
-            "sql.owasp.injection-prevention"
+            "sql.owasp.injection-prevention",
+            "demo.node-pg.params",
+            "demo.pg18.prepare",
+            "demo.cwe89"
+          ],
+          "outcomeIds": [
+            "sql-safe-queries.outcome.parameterization"
+          ]
+        },
+        {
+          "id": "ssq.identifiers-and-scope",
+          "title": "Allow-list identifier, xử lý LIKE/mảng và tách biệt authorization",
+          "explanation": "Với thành phần không bind được như tên cột `ORDER BY` hay chiều sắp xếp `ASC`/`DESC`, ứng dụng phải ánh xạ từ allow-list/enum cố định do server sở hữu (`Object.hasOwn`). Bind tham số cho `LIKE`/`ILIKE` vẫn coi `%`, `_` và ký tự thoát là wildcard, nên cần escape chúng kèm `ESCAPE '\\'` khi tìm chuỗi literal. Với danh sách lọc động trong PostgreSQL, truyền mảng qua `WHERE category_id = ANY($1::int[])` (có kiểm tra kích thước tối đa) thay vì nối chuỗi `IN (...)`. Cuối cùng, parameterized query chỉ khóa biên cú pháp SQL; kiểm soát tenant và quyền sở hữu (`WHERE tenant_id = $1`) phải lấy từ actor đã xác thực trên server.",
+          "sourceIds": [
+            "sql.owasp.injection-prevention",
+            "demo.node-pg.params",
+            "demo.cwe89"
           ],
           "outcomeIds": [
             "sql-safe-queries.outcome.parameterization"
@@ -3317,14 +4361,41 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         }
       ],
       "sourceIds": [
-        "sql.owasp.injection-prevention"
+        "sql.owasp.injection-prevention",
+        "demo.node-pg.params",
+        "demo.pg18.prepare",
+        "demo.cwe89"
       ],
       "learningReferences": [
         {
           "sourceId": "sql.owasp.injection-prevention",
-          "supports": "Tách SQL code khỏi dữ liệu đầu vào",
+          "supports": "Tách code và data, prepared statements, allow-list identifier và xử lý ORDER BY/LIKE",
+          "coreIdeaIds": [
+            "ssq.bind-values",
+            "ssq.identifiers-and-scope"
+          ]
+        },
+        {
+          "sourceId": "demo.node-pg.params",
+          "supports": "Truyền tham số $1 và array binding trong Node.js với node-postgres",
+          "coreIdeaIds": [
+            "ssq.bind-values",
+            "ssq.identifiers-and-scope"
+          ]
+        },
+        {
+          "sourceId": "demo.pg18.prepare",
+          "supports": "Cơ chế PREPARE và tách cấu trúc câu lệnh SQL với giá trị bind trong PostgreSQL",
           "coreIdeaIds": [
             "ssq.bind-values"
+          ]
+        },
+        {
+          "sourceId": "demo.cwe89",
+          "supports": "Phân loại điểm yếu SQL Injection (CWE-89), bề mặt sink động và giới hạn so với authorization",
+          "coreIdeaIds": [
+            "ssq.bind-values",
+            "ssq.identifiers-and-scope"
           ]
         }
       ],
@@ -3345,7 +4416,7 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "answer": "Thường không; ánh xạ lựa chọn vào allow-list identifier hợp lệ.",
           "explanation": "Parameter đại diện value, không thay tên cột hoặc keyword.",
           "coreIdeaIds": [
-            "ssq.bind-values"
+            "ssq.identifiers-and-scope"
           ]
         },
         {
@@ -3354,7 +4425,7 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "answer": "Không; binding ngăn injection, authorization/tenant scope phải enforce riêng.",
           "explanation": "An toàn cú pháp không đồng nghĩa dữ liệu nằm trong phạm vi được phép.",
           "coreIdeaIds": [
-            "ssq.bind-values"
+            "ssq.identifiers-and-scope"
           ]
         },
         {
@@ -3374,20 +4445,196 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "ssq.bind-values"
           ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.1",
+          "prompt": "Cơ chế `PREPARE` hoặc extended query protocol bảo vệ khỏi CWE-89 bằng cách nào?",
+          "answer": "Parse và lập kế hoạch cấu trúc câu lệnh SQL trước, sau đó mới truyền giá trị tham số ở pha bind nên giá trị không thể biến thành cú pháp lệnh.",
+          "explanation": "Dù chuỗi giá trị chứa `' OR 1=1 --`, server vẫn chỉ xử lý nó như một scalar literal trong cây cú pháp đã khóa.",
+          "coreIdeaIds": [
+            "ssq.bind-values"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.2",
+          "prompt": "Escape dấu nháy thủ công có thay prepared statement không?",
+          "answer": "Không; dùng API bind của driver cho values.",
+          "explanation": "Tự escape dễ sai theo encoding, dialect và context.",
+          "coreIdeaIds": [
+            "ssq.bind-values"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.3",
+          "prompt": "Bind chuỗi tìm kiếm có tự vô hiệu wildcard LIKE không?",
+          "answer": "Không; phần SQL an toàn hơn nhưng % và _ vẫn có nghĩa pattern nếu không escape theo yêu cầu.",
+          "explanation": "Injection safety khác semantics tìm kiếm literal.",
+          "coreIdeaIds": [
+            "ssq.identifiers-and-scope"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.4",
+          "prompt": "Dùng ORM có tự động miễn nhiễm SQL Injection không nếu gọi API kiểu `rawUnsafe` / `knex.raw(\"... ${input}\")`?",
+          "answer": "Không; mọi hàm thực thi raw SQL có nối/nội suy chuỗi JS đều mở lại lỗ hổng CWE-89.",
+          "explanation": "Khi bắt buộc viết raw SQL trong ORM, phải dùng API hỗ trợ tham số bind hoặc tagged template parameterization chứ không nội suy chuỗi.",
+          "coreIdeaIds": [
+            "ssq.bind-values"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.5",
+          "prompt": "Khi tìm sản phẩm theo tên chứa chuỗi người dùng nhập `100%_off` bằng `ILIKE`, cần xử lý tham số ra sao để không khớp nhầm mọi ký tự?",
+          "answer": "Escape các ký tự `\\`, `%`, `_` thành `\\\\`, `\\%`, `\\_` ở tham số bind và ghi rõ `ESCAPE '\\'` trong mệnh đề `ILIKE`.",
+          "explanation": "Nếu không escape wildcard, dấu `_` khớp mọi ký tự đơn còn `%` khớp mọi chuỗi dài, dễ gây sai kết quả hoặc quét bảng tốn tài nguyên.",
+          "coreIdeaIds": [
+            "ssq.identifiers-and-scope"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.6",
+          "prompt": "Query IN với danh sách động có nên join chuỗi ID không?",
+          "answer": "Không; trong PostgreSQL dùng array parameter như `WHERE id = ANY($1::int[])` (hoặc placeholders theo driver) và validate mảng rỗng cùng kích thước tối đa.",
+          "explanation": "Nối chuỗi ID mở nguy cơ injection khi thiếu kiểm kiểu và tạo ra vô số plan cache khác nhau; `ANY($1::int[])` giữ câu lệnh cố định và kiểm soát độ dài mảng.",
+          "coreIdeaIds": [
+            "ssq.identifiers-and-scope"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.7",
+          "prompt": "Câu query đã bind có an toàn để log toàn bộ parameters không?",
+          "answer": "Không; parameters có thể chứa dữ liệu nhạy cảm hoặc secrets.",
+          "explanation": "Log metadata đã redact và correlation ID thay dữ liệu nguyên bản.",
+          "coreIdeaIds": [
+            "ssq.bind-values"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.8",
+          "prompt": "Second-order injection xảy ra khi dữ liệu đã lưu được dùng thế nào?",
+          "answer": "Dữ liệu lấy từ DB bị nối thành SQL mới như cú pháp.",
+          "explanation": "Nguồn đã lưu không tự biến untrusted value thành trusted SQL.",
+          "coreIdeaIds": [
+            "ssq.bind-values"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.9",
+          "prompt": "Cho phép người dùng chạy SELECT tùy ý có an toàn chỉ vì read-only không?",
+          "answer": "Không; có thể đọc dữ liệu ngoài quyền hoặc chạy query tốn tài nguyên.",
+          "explanation": "Cần allowlist, quyền DB tối thiểu, isolation, timeout và giới hạn kết quả theo scope.",
+          "coreIdeaIds": [
+            "ssq.identifiers-and-scope"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.10",
+          "prompt": "Vì sao không nên gộp nhiều cột khác kiểu dữ liệu (như `price` số và `name` chuỗi) vào cùng một biểu thức `ORDER BY CASE WHEN $1 = 'price' THEN price ELSE name END`?",
+          "answer": "Vì hai nhánh `CASE` phải ép về cùng một kiểu dữ liệu (thường lỗi runtime hoặc ép số thành chuỗi làm '9' > '10').",
+          "explanation": "Allow-list từng cặp cột/hướng sắp xếp hợp lệ ở ứng dụng rõ ràng, đúng kiểu và tận dụng được index theo cột sắp xếp.",
+          "coreIdeaIds": [
+            "ssq.identifiers-and-scope"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.11",
+          "prompt": "Tại sao `client.query('SELECT * FROM orders ORDER BY $1', ['created_at'])` không sắp xếp theo cột `created_at` như mong đợi?",
+          "answer": "Vì `$1` được bind như một hằng chuỗi `'created_at'` chứ không phải tên cột identifier.",
+          "explanation": "Database đánh giá mọi hàng với cùng một hằng chuỗi (hoặc báo lỗi vị trí số nguyên), nên không thể dùng placeholder cho tên cột/bảng.",
+          "options": [
+            "Do PostgreSQL chỉ hỗ trợ placeholder `$1` trong mệnh đề `WHERE`",
+            "Do `$1` được bind như hằng giá trị `'created_at'` chứ không phải identifier cột",
+            "Do thiếu `ASC` hoặc `DESC` sau `$1`",
+            "Do `node-postgres` tự động xóa mệnh đề `ORDER BY`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "ssq.bind-values",
+            "ssq.identifiers-and-scope"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.12",
+          "prompt": "Cách truyền một mảng `categoryIds: number[]` an toàn và tái sử dụng query plan tốt nhất trong PostgreSQL với `node-postgres` là gì?",
+          "answer": "Dùng `WHERE category_id = ANY($1::int[])` với tham số `[categoryIds]` (sau khi kiểm tra độ dài mảng).",
+          "explanation": "So với nối chuỗi hoặc sinh `($1, $2, ...)` biến thiên theo độ dài, `ANY($1::int[])` giữ nguyên văn bản SQL và tách biệt hoàn toàn mảng dữ liệu.",
+          "options": [
+            "`WHERE category_id IN (${categoryIds.join(',')})`",
+            "`WHERE category_id IN ($1)` với chuỗi `'1,2,3'`",
+            "`WHERE category_id = ANY($1::int[])` truyền mảng số nguyên qua `[categoryIds]`",
+            "`PREPARE` câu SQL mới cho từng độ dài mảng bằng ghép chuỗi"
+          ],
+          "correctOption": 2,
+          "coreIdeaIds": [
+            "ssq.identifiers-and-scope"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.13",
+          "prompt": "Một endpoint nhận `orderId` từ URL và chạy `SELECT * FROM orders WHERE id = $1`. Lỗ hổng nào VẪN có thể xảy ra dù câu SQL không bị SQL Injection?",
+          "answer": "Broken Object-Level Authorization (IDOR): người dùng có thể đọc đơn hàng của tenant/user khác nếu thiếu `AND tenant_id = $2` lấy từ phiên xác thực tin cậy.",
+          "explanation": "Parameter binding chống CWE-89 (thay đổi cú pháp SQL), không tự động thực thi kiểm quyền dữ liệu.",
+          "options": [
+            "Không thể có lỗ hổng nào vì đã dùng `$1`",
+            "Người dùng đọc được đơn hàng của tenant/tài khoản khác do thiếu điều kiện authorization/tenant scope",
+            "PostgreSQL tự động nối chuỗi `$1` thành dynamic SQL",
+            "Driver bỏ qua `WHERE` khi dùng prepared statement"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "ssq.identifiers-and-scope"
+          ]
+        },
+        {
+          "id": "sql-safe-queries.demo.review.14",
+          "prompt": "Khi người dùng nhập từ khóa `50%` vào ô tìm kiếm dùng `WHERE title ILIKE $1 ESCAPE '\\'`, chuỗi tham số nên truyền vào `$1` là gì để tìm đúng chữ `50%`?",
+          "answer": "`'%50\\%%'` (escape `%` người dùng nhập thành `\\%` rồi mới bọc `%` ở hai đầu).",
+          "explanation": "Escape ký tự đặc biệt trước khi thêm wildcard bao ngoài giúp `%` trong input được hiểu là ký tự thường.",
+          "options": [
+            "`'%50%%'`",
+            "`'%50\\%%'`",
+            "`'50%'`",
+            "`'%50\\%'`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "ssq.identifiers-and-scope"
+          ]
         }
       ],
       "examples": [
         {
-          "title": "[PostgreSQL] Bind dữ liệu người dùng",
-          "explanation": "Driver truyền value riêng với query structure (PostgreSQL dùng $1; MySQL/SQLite thường dùng ?).",
-          "code": "SELECT * FROM users WHERE email = $1;",
-          "language": "sql"
+          "title": "[PostgreSQL] Bind dữ liệu người dùng với node-postgres",
+          "explanation": "Driver gửi câu lệnh với `$1` và mảng tham số riêng biệt tới protocol PostgreSQL (tương tự `PREPARE`), đảm bảo giá trị người dùng nhập không bao giờ bị diễn giải thành cú pháp SQL.",
+          "code": "const { rows } = await pool.query(\n  'SELECT id, email FROM users WHERE email = $1',\n  [emailInput]\n);",
+          "language": "typescript",
+          "expectedResult": "Chuỗi `emailInput` dù chứa `' OR 1=1 --` vẫn chỉ được so sánh như giá trị chuỗi thuần túy với cột `email`."
         },
         {
-          "title": "Allow-list cho sort key",
-          "explanation": "Identifier động cần chọn từ danh sách do ứng dụng định nghĩa, không nối input tùy ý.",
-          "code": "const columns = { newest: \"created_at\", name: \"display_name\" } as const",
+          "title": "Allow-list cho cả cột sort và chiều sắp xếp",
+          "explanation": "Identifier và từ khóa `ASC`/`DESC` không bind được qua `$1`; ánh xạ cả hai từ allow-list cố định phía server với fallback hoặc từ chối rõ ràng.",
+          "code": "const SORT_COLUMNS = { newest: 'created_at', price: 'price_cents', name: 'title' } as const;\nconst SORT_DIRS = { asc: 'ASC', desc: 'DESC' } as const;\n\nfunction resolveOrderBy(sortKey: string, dirKey: string): string {\n  const col = Object.hasOwn(SORT_COLUMNS, sortKey) ? SORT_COLUMNS[sortKey as keyof typeof SORT_COLUMNS] : SORT_COLUMNS.newest;\n  const dir = Object.hasOwn(SORT_DIRS, dirKey) ? SORT_DIRS[dirKey as keyof typeof SORT_DIRS] : SORT_DIRS.desc;\n  return `${col} ${dir}, id ${dir}`;\n}",
           "language": "typescript"
+        },
+        {
+          "title": "[PostgreSQL] Danh sách đơn theo actor, ANY($2) và sort allow-list",
+          "explanation": "API nhận sort key, danh sách trạng thái lọc và cần giới hạn đúng đơn của actor đã xác thực. Yêu cầu: bind `actorId` từ session server, bind mảng `statuses` qua `ANY($2::text[])` và chọn identifier từ allow-list.",
+          "language": "typescript",
+          "code": "async function listOrders(pool: Pool, actorId: string, statuses: string[], sortKey: string, dirKey: string) {\n  const columns = { newest: 'created_at', amount: 'total_cents' } as const;\n  const dirs = { asc: 'ASC', desc: 'DESC' } as const;\n  if (!Object.hasOwn(columns, sortKey) || !Object.hasOwn(dirs, dirKey)) {\n    throw new Error('Invalid sort option');\n  }\n  if (statuses.length === 0 || statuses.length > 10) {\n    throw new Error('Invalid status filter');\n  }\n  const col = columns[sortKey as keyof typeof columns];\n  const dir = dirs[dirKey as keyof typeof dirs];\n  return pool.query(\n    `SELECT id, total_cents FROM orders WHERE owner_id = $1 AND status = ANY($2::text[]) ORDER BY ${col} ${dir}, id ${dir} LIMIT 20`,\n    [actorId, statuses]\n  );\n}",
+          "expectedResult": "`actorId` và `statuses` được bind như dữ liệu; `sortKey`/`dirKey` chỉ map sang các token cố định đã duyệt. Không dùng `actorId` lấy từ query string thay actor tin cậy."
+        }
+      ],
+      "practice": [
+        {
+          "id": "sql-safe-queries.demo.practice",
+          "title": "Thực hành: Refactor truy vấn tìm kiếm sản phẩm đa điều kiện an toàn",
+          "instructions": "Cho đoạn mã lỗi nối chuỗi sau: ``pool.query(`SELECT id, name, price_cents FROM products WHERE tenant_id = ${req.query.tenantId} AND name ILIKE '%${req.query.q}%' AND category_id IN (${req.query.cats}) ORDER BY ${req.query.sort} ${req.query.dir}`)``. Hãy viết lại hàm `searchProducts(pool, actorTenantId, input)` sửa đồng thời 4 điểm: 1) Lấy `actorTenantId` từ phiên xác thực phía server và bind `$1` (bỏ `req.query.tenantId`). 2) Escape `\\`, `%`, `_` trong `input.q` trước khi bọc `%...%` với `name ILIKE $2 ESCAPE '\\'`. 3) Chuyển danh sách `categoryIds` thành `category_id = ANY($3::int[])` kèm kiểm tra mảng số nguyên hợp lệ và giới hạn độ dài. 4) Map `sort` và `dir` qua allow-list tĩnh phía server rồi kiểm thử với input chứa `' OR 1=1 --`, `100%_off` và `sort = '1; DROP TABLE products'`. ",
+          "sourceIds": [
+            "sql.owasp.injection-prevention",
+            "demo.node-pg.params",
+            "demo.pg18.prepare",
+            "demo.cwe89"
+          ]
         }
       ]
     },
@@ -3395,23 +4642,26 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "derivation": "BOOTSTRAP_PARAPHRASE",
       "topic": "SQL parameterization and injection prevention",
       "sourceIds": [
-        "sql.owasp.injection-prevention"
+        "sql.owasp.injection-prevention",
+        "demo.node-pg.params",
+        "demo.pg18.prepare",
+        "demo.cwe89"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; independently authored practical enrichment 2026-12-04, existing source/version boundaries retained",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {
     "id": "sql-schema-evolution",
     "title": "DDL và migration an toàn",
-    "summary": "Tạo constraint và tiến hóa schema theo bước tương thích với ứng dụng đang chạy.",
+    "summary": "Tạo constraint, kiểm soát ACCESS EXCLUSIVE lock và tiến hóa schema qua expand/backfill/validate/contract tương thích với ứng dụng đang chạy.",
     "content": {
-      "scope": "DDL/DML cơ bản, lịch sử migration có thứ tự, backfill và expand/contract khi cần nhiều phiên bản ứng dụng cùng tồn tại. Khôi phục backup và zero-downtime guarantee không nằm trong scope.",
+      "scope": "DDL/DML cơ bản, kiểm soát lock (`ACCESS EXCLUSIVE`, `lock_timeout`), constraint hai pha (`NOT VALID` + `VALIDATE CONSTRAINT`), `CREATE INDEX CONCURRENTLY`, lịch sử migration có thứ tự, backfill theo batch và expand/contract.",
       "inScope": [
-        "CREATE/ALTER và thay đổi row bằng DML",
-        "Versioned migration/schema history",
-        "Expand, chuyển code/backfill rồi contract"
+        "DDL vs DML, `ACCESS EXCLUSIVE` lock queue starvation, `lock_timeout` và PG 11+ metadata-only constant `DEFAULT`",
+        "Đặt ràng buộc an toàn bằng `CHECK ... NOT VALID` + `VALIDATE CONSTRAINT` và `CREATE INDEX CONCURRENTLY`",
+        "Versioned migration và quy trình Expand -> Backfill/Dual-compatibility -> Contract"
       ],
       "outOfScope": [
         "Cam kết zero downtime cho mọi DDL, disaster recovery và migration nhiều database/vendor."
@@ -3430,10 +4680,13 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "sse.ddl-dml",
           "title": "DDL và DML thay đổi hai lớp khác nhau",
-          "explanation": "`INSERT`, `UPDATE` và `DELETE` sửa hàng dữ liệu; `CREATE TABLE`, `ALTER TABLE` và `DROP` sửa cấu trúc/schema. DDL có thể cần lock hoặc ảnh hưởng đến application version đang chạy. Trước khi đổi, kiểm tra consumer đang dùng cột/index nào, giới hạn transaction duration và xác nhận ràng buộc mới có thể áp dụng lên dữ liệu hiện hữu.",
+          "explanation": "`INSERT`, `UPDATE` và `DELETE` sửa hàng dữ liệu; `CREATE TABLE`, `ALTER TABLE` và `DROP` sửa cấu trúc/schema. Nhiều lệnh `ALTER TABLE` trong PostgreSQL cần `ACCESS EXCLUSIVE` lock: nếu lệnh DDL bị kẹt chờ một giao dịch đọc dài kết thúc, mọi `SELECT`/`INSERT` đến sau sẽ bị xếp hàng chờ phía sau nó (lock queue starvation), nên luôn đặt `SET lock_timeout = '2s'` để fail-fast. Từ PostgreSQL 11+, `ADD COLUMN ... DEFAULT <constant>` chỉ cập nhật metadata mà không rewrite toàn bảng (khác với biểu thức volatile như `random()` hoặc `clock_timestamp()`). Để thêm constraint trên bảng lớn mà không chặn ghi lâu, dùng `ADD CONSTRAINT ... CHECK (...) NOT VALID` (chỉ giữ lock ngắn kiểm hàng mới) rồi chạy `VALIDATE CONSTRAINT` (chỉ cần `SHARE UPDATE EXCLUSIVE` cho phép đọc/ghi song song); khi dựng index dùng `CREATE INDEX CONCURRENTLY` ngoài transaction block.",
           "sourceIds": [
             "postgresql.18.constraints",
-            "sql.gitlab.expand-contract"
+            "sql.gitlab.expand-contract",
+            "demo.pg18.explicit-locking",
+            "demo.pg18.alter-table",
+            "demo.pg18.create-index-concurrently"
           ],
           "outcomeIds": [
             "sql-schema-evolution.outcome.ddl-dml"
@@ -3442,10 +4695,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "sse.migrations",
           "title": "Compatibility phải tồn tại trong cả thời gian rollout",
-          "explanation": "Versioned migration ghi bước schema đã áp dụng để môi trường tiến theo cùng thứ tự. Với thay đổi không tương thích trực tiếp, expand bằng cấu trúc mới còn tương thích, deploy code đọc/ghi theo giai đoạn, backfill và xác minh dữ liệu, rồi chỉ drop phần cũ sau khi mọi consumer đã chuyển. Rollback schema không tự hoàn nguyên dữ liệu đã biến đổi.",
+          "explanation": "Versioned migration ghi bước schema đã áp dụng để môi trường tiến theo cùng thứ tự. Với thay đổi phá tương thích (đổi tên/tách cột hoặc siết NOT NULL), chia thành 3 pha: Expand (thêm cột mới nullable, giữ cột cũ để app cũ vẫn chạy), Backfill & Validate (chuyển dữ liệu theo batch nhỏ tránh lock dài/WAL bloat, triển khai code đọc/ghi chuyển tiếp, đặt `CHECK (col IS NOT NULL) NOT VALID` rồi `VALIDATE CONSTRAINT`, tạo index bằng `CONCURRENTLY`), và Contract (chỉ drop cột cũ sau khi mọi web/worker/job đã chuyển và qua cửa sổ theo dõi). Rollback DDL không tự hoàn nguyên dữ liệu đã mất.",
           "sourceIds": [
             "sql.flyway.migrations",
-            "sql.gitlab.expand-contract"
+            "sql.gitlab.expand-contract",
+            "demo.pg18.alter-table",
+            "demo.pg18.create-index-concurrently"
           ],
           "outcomeIds": [
             "sql-schema-evolution.outcome.migrations"
@@ -3455,19 +4710,22 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "sourceIds": [
         "postgresql.18.constraints",
         "sql.gitlab.expand-contract",
-        "sql.flyway.migrations"
+        "sql.flyway.migrations",
+        "demo.pg18.explicit-locking",
+        "demo.pg18.alter-table",
+        "demo.pg18.create-index-concurrently"
       ],
       "learningReferences": [
         {
           "sourceId": "postgresql.18.constraints",
-          "supports": "DDL và DML thay đổi hai lớp khác nhau",
+          "supports": "Cơ chế ràng buộc CHECK/NOT NULL/FOREIGN KEY và xác thực tính toàn vẹn dữ liệu",
           "coreIdeaIds": [
             "sse.ddl-dml"
           ]
         },
         {
           "sourceId": "sql.gitlab.expand-contract",
-          "supports": "DDL và DML thay đổi hai lớp khác nhau; Compatibility phải tồn tại trong cả thời gian rollout",
+          "supports": "Quy trình Expand-Migrate-Contract, backfill theo batch và tương thích ngược khi rolling deploy",
           "coreIdeaIds": [
             "sse.ddl-dml",
             "sse.migrations"
@@ -3475,8 +4733,31 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         },
         {
           "sourceId": "sql.flyway.migrations",
-          "supports": "Compatibility phải tồn tại trong cả thời gian rollout",
+          "supports": "Versioned migration theo thứ tự, checksum lịch sử và không sửa file đã chạy",
           "coreIdeaIds": [
+            "sse.migrations"
+          ]
+        },
+        {
+          "sourceId": "demo.pg18.explicit-locking",
+          "supports": "ACCESS EXCLUSIVE lock, hiện tượng lock queue starvation và dùng SET lock_timeout",
+          "coreIdeaIds": [
+            "sse.ddl-dml"
+          ]
+        },
+        {
+          "sourceId": "demo.pg18.alter-table",
+          "supports": "ADD COLUMN với constant DEFAULT không rewrite bảng (PG 11+) và CHECK ... NOT VALID / VALIDATE CONSTRAINT",
+          "coreIdeaIds": [
+            "sse.ddl-dml",
+            "sse.migrations"
+          ]
+        },
+        {
+          "sourceId": "demo.pg18.create-index-concurrently",
+          "supports": "Dựng index không chặn đọc/ghi ngoài transaction block và xử lý index INVALID nếu lỗi",
+          "coreIdeaIds": [
+            "sse.ddl-dml",
             "sse.migrations"
           ]
         }
@@ -3527,6 +4808,161 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "sse.ddl-dml"
           ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.1",
+          "prompt": "Vì sao chạy `ALTER TABLE` trên bảng bận mà không đặt `lock_timeout` có thể làm tê liệt cả traffic đọc (`SELECT`) lẫn ghi (`INSERT/UPDATE`)?",
+          "answer": "Vì `ALTER TABLE` xin `ACCESS EXCLUSIVE` lock; nếu phải chờ một query dài đang giữ lock nhẹ hơn, mọi truy vấn `SELECT`/`INSERT` đến sau đều bị kẹt xếp hàng phía sau `ALTER TABLE` (lock queue starvation).",
+          "explanation": "Đặt `SET lock_timeout = '2s'` giúp DDL thất bại nhanh và thử lại ở khung giờ thấp tải thay vì làm nghẽn toàn bộ connection pool.",
+          "coreIdeaIds": [
+            "sse.ddl-dml"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.2",
+          "prompt": "Thêm NOT NULL vào cột có dữ liệu NULL nên làm ngay không?",
+          "answer": "Không; kiểm dữ liệu, backfill có kiểm soát rồi áp `CHECK (col IS NOT NULL) NOT VALID` và `VALIDATE CONSTRAINT` trước khi siết `NOT NULL`.",
+          "explanation": "Cách hai pha giảm thời gian giữ `ACCESS EXCLUSIVE` lock vì `VALIDATE CONSTRAINT` chỉ cần `SHARE UPDATE EXCLUSIVE`.",
+          "coreIdeaIds": [
+            "sse.migrations",
+            "sse.ddl-dml"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.3",
+          "prompt": "Từ PostgreSQL 11+, vì sao `ALTER TABLE ... ADD COLUMN status text NOT NULL DEFAULT 'pending'` diễn ra rất nhanh trên bảng hàng chục triệu dòng, còn `DEFAULT random()` lại chậm?",
+          "answer": "Vì với hằng số (constant) như `'pending'`, PostgreSQL 11+ chỉ lưu giá trị mặc định vào catalog metadata mà không cần rewrite toàn bộ bảng; còn biểu thức volatile như `random()` buộc phải tính riêng cho từng hàng nên phải rewrite toàn bảng.",
+          "explanation": "Nhận biết tính chất metadata-only của constant `DEFAULT` giúp tránh rewrite bảng ngoài ý muốn trong giờ cao điểm.",
+          "coreIdeaIds": [
+            "sse.ddl-dml"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.4",
+          "prompt": "Rollback migration xóa cột có khôi phục dữ liệu cột đó không?",
+          "answer": "Không tự động; cần backup/snapshot hoặc kế hoạch phục hồi dữ liệu đã được thử.",
+          "explanation": "Down migration không đồng nghĩa data recovery.",
+          "coreIdeaIds": [
+            "sse.ddl-dml"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.5",
+          "prompt": "Dual write sang cột cũ/mới có tự bảo đảm nhất quán không?",
+          "answer": "Không; phải định nghĩa atomicity, source of truth và đối soát.",
+          "explanation": "Một phía ghi lỗi có thể tạo divergence ngay trong giai đoạn tương thích.",
+          "coreIdeaIds": [
+            "sse.migrations"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.6",
+          "prompt": "CREATE INDEX CONCURRENTLY PostgreSQL có chạy trong transaction block không?",
+          "answer": "Không; cần bước triển khai riêng ngoài transaction và kiểm tra trạng thái `indisvalid` nếu thất bại.",
+          "explanation": "Concurrent không có nghĩa không tốn I/O/CPU hoặc không cần theo dõi.",
+          "coreIdeaIds": [
+            "sse.ddl-dml"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.7",
+          "prompt": "Khi nào được xóa cột cũ trong expand-contract?",
+          "answer": "Sau khi mọi readers/writers/jobs đã chuyển, backfill được đối soát và recovery window được chấp nhận.",
+          "explanation": "Không chỉ xét web app; batch, reporting và integrations cũng là consumers.",
+          "coreIdeaIds": [
+            "sse.migrations"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.8",
+          "prompt": "Migration chạy hai lần có nên tạo dữ liệu trùng không?",
+          "answer": "Không; dùng migration ledger hoặc điều kiện idempotent phù hợp và kiểm tra partial failure.",
+          "explanation": "IF NOT EXISTS không chứng minh object đã có đúng định nghĩa mong muốn.",
+          "coreIdeaIds": [
+            "sse.migrations"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.9",
+          "prompt": "Đổi cents sang decimal currency cần kiểm gì?",
+          "answer": "Quy tắc đơn vị, rounding, precision, overflow và đối soát tổng trước/sau.",
+          "explanation": "Schema type hợp lệ vẫn có thể chứa số tiền sai 100 lần.",
+          "coreIdeaIds": [
+            "sse.migrations"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.10",
+          "prompt": "Transaction DDL có giúp bỏ qua kiểm tra lock không?",
+          "answer": "Không; DDL vẫn có thể chờ và giữ locks ảnh hưởng traffic.",
+          "explanation": "Cần lock timeout, kế hoạch rollout và điều kiện dừng phù hợp.",
+          "coreIdeaIds": [
+            "sse.ddl-dml"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.11",
+          "prompt": "Tại sao khi thêm `CHECK (total_cents >= 0)` lên bảng lớn trong PostgreSQL, ta nên chạy `ADD CONSTRAINT ... NOT VALID` trước rồi mới chạy `VALIDATE CONSTRAINT`?",
+          "answer": "`ADD CONSTRAINT ... NOT VALID` không quét dữ liệu cũ nên chỉ giữ `ACCESS EXCLUSIVE` rất ngắn; `VALIDATE CONSTRAINT` quét bảng với `SHARE UPDATE EXCLUSIVE` nên không chặn `SELECT`, `INSERT`, `UPDATE`, `DELETE`.",
+          "explanation": "Hàng mới ghi sau bước 1 vẫn bị kiểm tra ràng buộc ngay lập tức trong khi dữ liệu lịch sử được xác thực dần ở bước 2.",
+          "options": [
+            "`NOT VALID` bỏ qua việc kiểm tra dữ liệu mới chèn sau đó",
+            "`NOT VALID` tránh quét bảng dưới `ACCESS EXCLUSIVE`, còn `VALIDATE CONSTRAINT` chỉ cần `SHARE UPDATE EXCLUSIVE` cho phép đọc/ghi song song",
+            "`VALIDATE CONSTRAINT` tự động xóa mọi hàng vi phạm điều kiện",
+            "`NOT VALID` biến constraint thành chỉ mục B-Tree"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "sse.ddl-dml"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.12",
+          "prompt": "Lệnh `SET lock_timeout = '2s';` đặt ngay trước `ALTER TABLE` có tác dụng gì?",
+          "answer": "Hủy lệnh `ALTER TABLE` nếu nó không lấy được lock trong 2 giây, ngăn tình trạng xếp hàng làm nghẽn các truy vấn đọc/ghi đến sau.",
+          "explanation": "Thất bại nhanh giúp deploy tự động dừng an toàn thay vì gây nghẽn toàn bộ hệ thống.",
+          "options": [
+            "Tăng thời gian giữ lock của `ALTER TABLE` lên 2 giây",
+            "Hủy câu lệnh nếu chờ lock quá 2 giây để tránh lock queue starvation cho traffic khác",
+            "Tự động bỏ qua mọi lock khi sửa bảng",
+            "Giới hạn thời gian chạy tối đa của câu `SELECT` sau khi migration xong"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "sse.ddl-dml"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.13",
+          "prompt": "Nếu `CREATE INDEX CONCURRENTLY` bị hủy hoặc gặp lỗi giữa chừng (ví dụ lỗi trùng khóa với `UNIQUE`), index để lại trong hệ thống có trạng thái gì và cần xử lý ra sao?",
+          "answer": "Index bị đánh dấu `INVALID` (vẫn tốn chi phí cập nhật khi ghi nhưng planner không dùng cho truy vấn); cần `DROP INDEX CONCURRENTLY` và dựng lại sau khi sửa nguyên nhân.",
+          "explanation": "Kiểm tra `pg_index.indisvalid = false` sau sự cố thay vì để sót index `INVALID` âm thầm làm chậm mọi thao tác ghi.",
+          "options": [
+            "PostgreSQL tự động xóa index dở dang ngay lập tức",
+            "Index vẫn ở trạng thái `INVALID`, làm chậm thao tác ghi nhưng không phục vụ đọc; cần `DROP INDEX CONCURRENTLY` rồi tạo lại",
+            "Index tự chuyển sang hợp lệ ở lần `VACUUM` kế tiếp",
+            "Planner vẫn dùng index đó cho các câu `SELECT` bình thường"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "sse.ddl-dml"
+          ]
+        },
+        {
+          "id": "sql-schema-evolution.demo.review.14",
+          "prompt": "Trong quy trình Expand -> Backfill/Dual-compatibility -> Contract để thay thế cột `full_name` bằng `display_name`, bước nào KHÔNG được thực hiện cùng đợt deploy với bước thêm cột mới?",
+          "answer": "`ALTER TABLE ... DROP COLUMN full_name` (pha Contract).",
+          "explanation": "Phải giữ `full_name` cho đến khi mọi phiên bản app cũ tắt hẳn, backfill được đối soát hoàn tất và qua cửa sổ theo dõi rollback an toàn.",
+          "options": [
+            "`ALTER TABLE ... ADD COLUMN display_name text`",
+            "Deploy code mới đọc ưu tiên `display_name` (fallback `full_name`) và ghi đồng bộ cả hai cột",
+            "Backfill dữ liệu lịch sử theo từng batch nhỏ",
+            "`ALTER TABLE ... DROP COLUMN full_name`"
+          ],
+          "correctOption": 3,
+          "coreIdeaIds": [
+            "sse.migrations"
+          ]
         }
       ],
       "examples": [
@@ -3541,6 +4977,28 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "explanation": "Khung minh họa; :last_id và :batch_end là tên tham số giả lập, không phải cú pháp chạy trực tiếp. Khi triển khai, bind giá trị an toàn bằng placeholder của driver/database.",
           "code": "UPDATE courses SET published_at = created_at\nWHERE published_at IS NULL\n  AND id > :last_id AND id <= :batch_end;",
           "language": "sql"
+        },
+        {
+          "title": "[PostgreSQL] Tách tên hiển thị theo 3 pha Expand -> Validate -> Contract",
+          "explanation": "Phiên bản cũ dùng `full_name`, phiên bản mới chuyển sang `display_name`. Mã SQL dưới đây tách thành 3 pha với `lock_timeout`, backfill theo batch, ràng buộc `NOT VALID` + `VALIDATE CONSTRAINT` và `CONCURRENTLY` (lưu ý chạy `CREATE INDEX CONCURRENTLY` ngoài block transaction DDL).",
+          "language": "sql",
+          "code": "-- Pha 1 (Expand): tương thích ngược với app cũ\nSET lock_timeout = '2s';\nALTER TABLE users ADD COLUMN IF NOT EXISTS display_name text;\n\n-- Pha 2 (Backfill theo batch + Validate không chặn ghi)\n-- Chạy lặp từng batch qua worker với tham số bind $1, $2:\nUPDATE users SET display_name = full_name\nWHERE id > $1 AND id <= $2 AND display_name IS NULL;\n\nSET lock_timeout = '2s';\nALTER TABLE users ADD CONSTRAINT users_display_name_not_null\n  CHECK (display_name IS NOT NULL) NOT VALID;\nALTER TABLE users VALIDATE CONSTRAINT users_display_name_not_null;\n-- Chạy ngoài transaction block:\n-- CREATE INDEX CONCURRENTLY IF NOT EXISTS users_display_name_idx ON users (display_name);\n\n-- Pha 3 (Contract): chỉ chạy sau khi mọi app/job đã ngừng đọc/ghi full_name\n-- SET lock_timeout = '2s';\n-- ALTER TABLE users DROP COLUMN full_name;",
+          "expectedResult": "Ở Pha 1 và Pha 2, cả app cũ (dùng `full_name`) lẫn app mới (dùng `display_name`) đều chạy an toàn; ràng buộc `NOT NULL` được kiểm tra mà không khóa đọc/ghi toàn bảng. Pha 3 được giữ ở trạng thái comment cho đến khi mọi consumer chuyển xong và qua cửa sổ rollback."
+        }
+      ],
+      "practice": [
+        {
+          "id": "sql-schema-evolution.demo.practice",
+          "title": "Thực hành: Thiết kế bộ migration 3 file Expand -> Backfill & Validate -> Contract",
+          "instructions": "Xây dựng 3 file SQL cho bảng `users(id, full_name, created_at)` khi cần tách/thay thế `full_name` sang `display_name NOT NULL` có index tìm kiếm: 1) `V001_expand.sql`: đặt `lock_timeout = '2s'`, thêm cột `display_name text` (nullable), và nêu cách cập nhật tầng ứng dụng để dual-write và fallback đọc `COALESCE(display_name, full_name)`. 2) `V002_backfill_and_validate.sql`: viết truy vấn backfill phân trang theo keyset `(id > $1 AND id <= $2)`, kiểm tra `COUNT(*) WHERE display_name IS NULL` bằng 0, sau đó áp `CHECK (display_name IS NOT NULL) NOT VALID`, chạy `VALIDATE CONSTRAINT`, và đặt lệnh `CREATE INDEX CONCURRENTLY` (kèm ghi chú không bọc trong `BEGIN/COMMIT`). 3) `V003_contract.sql`: viết lệnh `DROP COLUMN full_name` kèm checklist điều kiện tiên quyết (không còn query/worker/view phụ thuộc `full_name`, đã qua cửa sổ rollback an toàn).",
+          "sourceIds": [
+            "postgresql.18.constraints",
+            "sql.gitlab.expand-contract",
+            "sql.flyway.migrations",
+            "demo.pg18.explicit-locking",
+            "demo.pg18.alter-table",
+            "demo.pg18.create-index-concurrently"
+          ]
         }
       ]
     },
@@ -3550,26 +5008,29 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "sourceIds": [
         "postgresql.18.constraints",
         "sql.gitlab.expand-contract",
-        "sql.flyway.migrations"
+        "sql.flyway.migrations",
+        "demo.pg18.explicit-locking",
+        "demo.pg18.alter-table",
+        "demo.pg18.create-index-concurrently"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; independently authored practical enrichment 2026-12-04, existing source/version boundaries retained",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {
     "id": "sql-transactions",
     "title": "Transaction, isolation và ràng buộc dữ liệu",
-    "summary": "Giữ invariant qua commit/rollback, nhận biết cạnh tranh giao dịch và đặt integrity rule trong schema.",
+    "summary": "Giữ invariant qua commit/rollback/savepoint, chọn mức isolation cùng khóa dòng `SELECT ... FOR UPDATE` và đặt integrity rule trong schema.",
     "content": {
-      "scope": "Transaction block, isolation behavior và constraint phổ biến theo PostgreSQL 18; dùng transaction ngắn và tách network I/O ra ngoài. Không bao gồm distributed transaction.",
+      "scope": "Transaction block (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`), mức isolation trong PostgreSQL (`READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`), khóa dòng `SELECT ... FOR UPDATE` và các constraint phổ biến; giữ transaction ngắn và tách network I/O ra ngoài.",
       "inScope": [
-        "COMMIT/ROLLBACK",
-        "Isolation và concurrency anomalies",
-        "Primary/foreign/unique/check constraints"
+        "`BEGIN`, `COMMIT`, `ROLLBACK` và `SAVEPOINT` / `ROLLBACK TO SAVEPOINT`",
+        "Isolation (`READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`), `SELECT ... FOR UPDATE` và concurrency anomalies",
+        "Primary/foreign/unique/check constraints và `ON CONFLICT DO NOTHING`"
       ],
       "outOfScope": [
-        "Distributed/XA transaction, saga pattern và tuning lock production."
+        "Distributed/XA transaction, saga pattern, tuning lock production; phần lý thuyết chuyên sâu về 4 mức isolation chuẩn SQL và MVCC được trình bày riêng ở mục sql-transactions-acid."
       ],
       "outcomes": [
         {
@@ -3585,9 +5046,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "stx.atomicity",
           "title": "Transaction kết thúc một đơn vị thay đổi",
-          "explanation": "Đặt nhiều statement liên quan trong transaction để commit cùng nhau hoặc rollback khi invariant không thể giữ. Transaction ở trạng thái lỗi trong PostgreSQL phải được rollback/savepoint trước khi tiếp tục. Isolation quyết định các transaction đồng thời có thể quan sát dữ liệu thay đổi ra sao; ứng dụng cần xử lý serialization/deadlock failure thay vì cho rằng mọi câu lệnh luôn thành công.",
+          "explanation": "Đặt nhiều statement liên quan trong `BEGIN ... COMMIT` để commit nguyên tử hoặc `ROLLBACK` khi invariant không giữ được; dùng `SAVEPOINT` và `ROLLBACK TO SAVEPOINT` khi cần khôi phục cục bộ một bước trong transaction đang mở (savepoint không tự commit độc lập). Về isolation trong PostgreSQL: `READ COMMITTED` (mặc định) lấy snapshot mới cho từng statement; `REPEATABLE READ` giữ một snapshot xuyên suốt transaction và báo lỗi serialization (`40001`) nếu ghi xung đột; `SERIALIZABLE` dùng SSI để ngăn cả write skew. Khi cần đọc rồi cập nhật cùng hàng trong giao dịch nhiều bước, dùng `SELECT ... FOR UPDATE` (theo thứ tự khóa nhất quán để tránh deadlock) và retry toàn bộ transaction có giới hạn nếu gặp `40001`/`40P01`.",
           "sourceIds": [
-            "postgresql.18.isolation"
+            "postgresql.18.isolation",
+            "demo.pg18.tutorial-tx",
+            "demo.pg18.savepoint"
           ],
           "outcomeIds": [
             "sql-transactions.outcome.transaction"
@@ -3596,7 +5059,7 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "stx.constraints",
           "title": "Constraint bảo vệ dữ liệu tại nơi lưu",
-          "explanation": "Primary key định danh hàng, foreign key yêu cầu quan hệ tồn tại, unique ngăn trùng theo cột/nhóm, còn CHECK và NOT NULL giới hạn miền. Database áp dụng các ràng buộc này cho mọi client có quyền ghi, giúp bảo vệ invariant cấu trúc khi nhiều service hoặc job cùng cập nhật. Constraint không thay authorization hoặc quy tắc cross-row phức tạp.",
+          "explanation": "Primary key định danh hàng, foreign key yêu cầu quan hệ tồn tại, unique ngăn trùng theo cột/nhóm (có thể kết hợp `ON CONFLICT DO NOTHING` cho idempotency), còn `CHECK` và `NOT NULL` giới hạn miền (ví dụ `CHECK (balance >= 0)`). Database áp dụng các ràng buộc này cho mọi client có quyền ghi, giúp bảo vệ invariant cấu trúc khi nhiều service hoặc job cùng cập nhật. Constraint không thay authorization hoặc quy tắc cross-row phức tạp.",
           "sourceIds": [
             "postgresql.18.constraints"
           ],
@@ -3607,21 +5070,37 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       ],
       "sourceIds": [
         "postgresql.18.isolation",
-        "postgresql.18.constraints"
+        "postgresql.18.constraints",
+        "demo.pg18.tutorial-tx",
+        "demo.pg18.savepoint"
       ],
       "learningReferences": [
         {
           "sourceId": "postgresql.18.isolation",
-          "supports": "Transaction kết thúc một đơn vị thay đổi",
+          "supports": "Mức READ COMMITTED, REPEATABLE READ, SERIALIZABLE và khóa dòng SELECT ... FOR UPDATE",
           "coreIdeaIds": [
             "stx.atomicity"
           ]
         },
         {
           "sourceId": "postgresql.18.constraints",
-          "supports": "Constraint bảo vệ dữ liệu tại nơi lưu",
+          "supports": "Constraint bảo vệ dữ liệu tại nơi lưu (PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK, NOT NULL)",
           "coreIdeaIds": [
             "stx.constraints"
+          ]
+        },
+        {
+          "sourceId": "demo.pg18.tutorial-tx",
+          "supports": "Cú pháp và vòng đời BEGIN, COMMIT, ROLLBACK trong PostgreSQL",
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "sourceId": "demo.pg18.savepoint",
+          "supports": "Đặc tả SAVEPOINT và ROLLBACK TO SAVEPOINT bên trong một transaction đang mở",
+          "coreIdeaIds": [
+            "stx.atomicity"
           ]
         }
       ],
@@ -3669,7 +5148,162 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "answer": "Thường không; giữ transaction ngắn và phối hợp bằng idempotency/outbox.",
           "explanation": "Remote latency giữ khóa/connection và không rollback cùng database.",
           "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.1",
+          "prompt": "Hai request cùng đọc stock=1 rồi ghi stock=0 có bán vượt không?",
+          "answer": "Có thể; dùng conditional atomic update hoặc locking cùng transaction nghiệp vụ.",
+          "explanation": "Read-check-write ở ứng dụng không tự chống race.",
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.2",
+          "prompt": "Transaction có thay được UNIQUE(order_id, payment_ref) không?",
+          "answer": "Không; transaction đơn lẻ không tự cấm hai transactions tạo cùng khóa nghiệp vụ.",
+          "explanation": "Constraint bảo vệ invariant giữa các writers.",
+          "coreIdeaIds": [
             "stx.constraints"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.3",
+          "prompt": "Serializable conflict nên retry mỗi câu SQL hay toàn transaction?",
+          "answer": "Thường retry toàn transaction bằng snapshot mới, với bounded policy và side effects được bảo vệ.",
+          "explanation": "Retry một statement có thể dùng quyết định đã tính từ snapshot cũ.",
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.4",
+          "prompt": "Read Committed PostgreSQL có giữ cùng snapshot cho mọi SELECT trong transaction không?",
+          "answer": "Không; mỗi statement có thể thấy committed data mới.",
+          "explanation": "Nếu cần snapshot ổn định phải chọn isolation phù hợp và hiểu anomaly còn lại.",
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.5",
+          "prompt": "Khi cần đọc số dư hiện tại rồi thực hiện nhiều bước kiểm tra trước khi `UPDATE` trong PostgreSQL, `SELECT ... FOR UPDATE` giải quyết vấn đề gì?",
+          "answer": "Khóa hàng đã chọn đến khi transaction kết thúc để các transaction khác không sửa hoặc khóa chồng lên cùng hàng đó trước khi ta ghi xong.",
+          "explanation": "Nếu chỉ `SELECT` thường ở `READ COMMITTED`, dữ liệu có thể bị thay đổi ngay sau khi đọc; vẫn cần thứ tự khóa nhất quán để tránh deadlock.",
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.6",
+          "prompt": "Giữ transaction mở khi người dùng suy nghĩ gây gì?",
+          "answer": "Locks và tài nguyên bị giữ lâu, tăng contention và timeout.",
+          "explanation": "Thu thập input trước; transaction chỉ bao phần thay đổi dữ liệu cần atomic.",
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.7",
+          "prompt": "CHECK(balance >= 0) có thay mọi kiểm tra chuyển tiền không?",
+          "answer": "Không; còn ownership, currency, đủ tiền, hai tài khoản và ledger invariants.",
+          "explanation": "Constraint là lớp bảo vệ cuối cùng, không toàn bộ nghiệp vụ.",
+          "coreIdeaIds": [
+            "stx.constraints"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.8",
+          "prompt": "Hai transaction lock tài khoản theo thứ tự ngược nhau có thể gặp gì?",
+          "answer": "Deadlock; lock theo thứ tự nhất quán và xử lý deadlock retry có giới hạn.",
+          "explanation": "Database chọn một transaction làm nạn nhân; ứng dụng vẫn cần recovery đúng.",
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.9",
+          "prompt": "Client timeout khi COMMIT có nghĩa rollback chắc chắn không?",
+          "answer": "Không; kết quả có thể bất định và cần lookup bằng idempotency key/receipt.",
+          "explanation": "Retry effect mới có thể tạo bản ghi hoặc thanh toán trùng.",
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.10",
+          "prompt": "Savepoint có commit độc lập phần trước nó không?",
+          "answer": "Không; rollback to savepoint chỉ quay lại một phần, toàn transaction vẫn phải commit.",
+          "explanation": "Savepoint hỗ trợ phục hồi cục bộ nhưng không tạo durability riêng.",
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.11",
+          "prompt": "Trong PostgreSQL, điểm khác biệt chính giữa `READ COMMITTED` và `REPEATABLE READ` là gì?",
+          "answer": "`READ COMMITTED` lấy snapshot mới cho mỗi statement, còn `REPEATABLE READ` giữ cố định snapshot từ đầu transaction và ném lỗi serialization (`40001`) nếu ghi vào hàng đã bị transaction khác sửa và commit sau đó.",
+          "explanation": "Vì `REPEATABLE READ` có thể thất bại với `40001`, tầng ứng dụng cần retry toàn transaction một cách an toàn/idempotent.",
+          "options": [
+            "`READ COMMITTED` luôn khóa toàn bộ bảng khi chạy `SELECT`",
+            "`READ COMMITTED` thấy dữ liệu commit mới ở mỗi statement; `REPEATABLE READ` giữ snapshot đầu transaction và báo lỗi khi xung đột ghi",
+            "`REPEATABLE READ` tự động gộp hai transaction xung đột mà không báo lỗi",
+            "Cả hai mức hoạt động giống hệt nhau trong PostgreSQL"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.12",
+          "prompt": "Transaction 1 chuyển tiền từ ví 1 sang ví 2, cùng lúc Transaction 2 chuyển từ ví 2 sang ví 1. Cách nào phòng tránh deadlock hiệu quả nhất khi dùng `SELECT ... FOR UPDATE`?",
+          "answer": "Luôn khóa các hàng theo thứ tự ID tăng dần (`LEAST(from_id, to_id)` trước, `GREATEST(from_id, to_id)` sau) hoặc dùng một câu `SELECT ... WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`.",
+          "explanation": "Khóa theo thứ tự toàn phần nhất quán loại bỏ chu trình chờ vòng tròn giữa các transaction đồng thời.",
+          "options": [
+            "Tắt tất cả ràng buộc `CHECK` trên bảng ví",
+            "Luôn khóa tài khoản nguồn trước, tài khoản đích sau",
+            "Khóa các tài khoản theo thứ tự ID tăng dần (`ORDER BY id FOR UPDATE`)",
+            "Chuyển sang mức `READ UNCOMMITTED`"
+          ],
+          "correctOption": 2,
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.13",
+          "prompt": "Trong một transaction đang mở, bạn chạy `INSERT A`, tạo `SAVEPOINT sp1`, chạy `INSERT B` bị lỗi, rồi chạy `ROLLBACK TO SAVEPOINT sp1; INSERT C; COMMIT;`. Kết quả cuối cùng trong DB là gì?",
+          "answer": "Cả `A` và `C` được lưu; `B` bị hủy.",
+          "explanation": "`ROLLBACK TO SAVEPOINT` xóa lỗi của transaction state để tiếp tục phần còn lại của transaction, sau đó `COMMIT` ghi bền vững `A` và `C`.",
+          "options": [
+            "Chỉ `A` được lưu, `C` không chạy được",
+            "Cả `A` và `C` được lưu, `B` bị hoàn tác",
+            "Toàn bộ transaction bị rollback, không có gì được lưu",
+            "Chỉ `C` được lưu"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "stx.atomicity"
+          ]
+        },
+        {
+          "id": "sql-transactions.demo.review.14",
+          "prompt": "Sự kết hợp `CHECK (balance >= 0)` trên bảng `wallets` và `UNIQUE (idempotency_key)` kèm `ON CONFLICT DO NOTHING` trên bảng `transfers` bảo vệ được điều gì?",
+          "answer": "Database chặn số dư âm ngay cả khi có bug ứng dụng/race, đồng thời tránh xử lý lặp một yêu cầu chuyển tiền gửi lại cùng `idempotency_key`.",
+          "explanation": "Ràng buộc ở tầng lưu trữ giữ invariant bất kể bao nhiêu worker hoặc request đồng thời chạy.",
+          "options": [
+            "Tự động giải quyết vấn đề hết timeout mạng với bên thứ ba",
+            "Ngăn số dư âm và chống ghi trùng giao dịch khi retry cùng `idempotency_key`",
+            "Thay thế hoàn toàn `BEGIN ... COMMIT`",
+            "Tăng tốc độ đọc cho mọi truy vấn `SELECT`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "stx.constraints",
+            "stx.atomicity"
           ]
         }
       ],
@@ -3685,6 +5319,26 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "explanation": "Dùng constraint ở database và map conflict thành kết quả API phù hợp.",
           "code": "ALTER TABLE users ADD CONSTRAINT users_email_unique UNIQUE (email);",
           "language": "sql"
+        },
+        {
+          "title": "[PostgreSQL] Đặt chỗ không bán vượt tồn kho",
+          "explanation": "Hai người tranh một chỗ học cuối cùng. Yêu cầu: chỉ request cập nhật được một hàng mới được tạo reservation trong cùng transaction; request còn lại báo hết chỗ. Thêm `DROP TABLE IF EXISTS` để chạy lặp lại an toàn trong cùng session.",
+          "language": "sql",
+          "code": "DROP TABLE IF EXISTS demo_seat;\nCREATE TEMP TABLE demo_seat(course_id integer PRIMARY KEY, remaining integer NOT NULL CHECK (remaining >= 0));\nINSERT INTO demo_seat VALUES (1, 1);\n\nBEGIN;\nUPDATE demo_seat SET remaining = remaining - 1\nWHERE course_id = 1 AND remaining > 0\nRETURNING remaining;\nCOMMIT;\n\nBEGIN;\nUPDATE demo_seat SET remaining = remaining - 1\nWHERE course_id = 1 AND remaining > 0\nRETURNING remaining;\nCOMMIT;",
+          "expectedResult": "Lần đầu trả remaining 0, lần sau không trả hàng. Ứng dụng phải kiểm rowCount, tạo reservation atomic và dùng idempotency key để retry không trừ hai lần; demo tuần tự không chứng minh mọi race đã được kiểm thử."
+        }
+      ],
+      "practice": [
+        {
+          "id": "sql-transactions.demo.practice",
+          "title": "Thực hành: Chuyển tiền ví đồng thời 2 phiên với CHECK, ON CONFLICT và ordered locking",
+          "instructions": "Tạo bảng `wallets(id int PRIMARY KEY, balance bigint NOT NULL CHECK (balance >= 0))` và `transfers(idempotency_key text PRIMARY KEY, from_id int, to_id int, amount bigint NOT NULL CHECK (amount > 0))`. 1) Viết khối SQL transaction chuyển tiền an toàn: chèn `transfers` với `ON CONFLICT (idempotency_key) DO NOTHING RETURNING idempotency_key` (nếu không trả hàng thì dừng idempotent), sau đó khóa cả hai ví theo thứ tự tăng dần (`SELECT id, balance FROM wallets WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`), kiểm tra `balance >= amount` trên ví nguồn rồi mới trừ ví nguồn và cộng ví đích. 2) Mở 2 phiên `psql` song song chạy chuyển chéo `1 -> 2` và `2 -> 1` (tạm dừng trước khi commit ở phiên 1) để xác minh không xảy ra deadlock và `CHECK (balance >= 0)` từ chối khi rút quá số dư. 3) Thử thêm `SAVEPOINT` cho một bước ghi log tùy chọn có thể lỗi mà vẫn `COMMIT` phần chuyển tiền chính.",
+          "sourceIds": [
+            "postgresql.18.isolation",
+            "postgresql.18.constraints",
+            "demo.pg18.tutorial-tx",
+            "demo.pg18.savepoint"
+          ]
         }
       ]
     },
@@ -3693,11 +5347,13 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "topic": "SQL transactions, isolation and data integrity constraints",
       "sourceIds": [
         "postgresql.18.isolation",
-        "postgresql.18.constraints"
+        "postgresql.18.constraints",
+        "demo.pg18.tutorial-tx",
+        "demo.pg18.savepoint"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
-      "editorId": "nexedu.knowledge-enrichment"
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; independently authored practical enrichment 2026-12-04, existing source/version boundaries retained",
+      "editorId": "nexedu.knowledge-demo-enrichment"
     }
   },
   {
@@ -4220,17 +5876,16 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
   {
     "id": "tailwind-utility-first",
     "title": "Thiết kế giao diện với Tailwind CSS: Triết lý Utility-First",
-    "summary": "Xây dựng giao diện nhanh chóng, nhất quán mà không cần rời khỏi file HTML/JSX bằng các lớp tiện ích (utility classes).",
+    "summary": "Xây dựng giao diện nhất quán bằng utility classes, mobile-first breakpoints, dark mode và design tokens (@theme trong Tailwind v4 / tailwind.config ở v3).",
     "content": {
-      "scope": "Tailwind CSS, Utility-first concept, Responsive variants (sm, md, lg), State variants (hover, focus), Dark mode.",
+      "scope": "Tailwind CSS v3/v4, Utility-first, CSS cascade layers (`@layer utilities`), xử lý xung đột class (`tailwind-merge`), Responsive mobile-first variants (`sm`, `md`, `lg`), State variants (`hover`, `focus-visible`), Dark mode và Design Tokens (`@import \"tailwindcss\"; @theme` ở v4 và `tailwind.config.*` ở v3).",
       "inScope": [
-        "Áp dụng utility classes cho spacing, typography, flexbox",
-        "Responsive prefixes: sm:, md:, lg:",
-        "Tương tác với hover:, focus:, active:",
-        "Tùy biến theme và màu sắc trong tailwind.config"
+        "Áp dụng utility classes cho spacing, typography, flexbox/grid và hiểu CSS cascade layers (`@layer`) cùng xử lý xung đột class",
+        "Responsive mobile-first prefixes (`sm:`, `md:`, `lg:` theo `min-width`) và state variants (`hover:`, `focus-visible:`, `dark:`)",
+        "Khai báo design tokens bằng `@theme` trong Tailwind v4 (và `tailwind.config.*` ở dự án v3) kèm static class mapping cho scanner"
       ],
       "outOfScope": [
-        "Viết hàng ngàn dòng CSS tùy biến ghi đè !important."
+        "Viết hàng ngàn dòng CSS tùy biến ghi đè `!important` hoặc xây hệ thống CSS-in-JS riêng."
       ],
       "outcomes": [
         {
@@ -4246,10 +5901,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "tw.utility-first",
           "title": "Utility-first xây dựng giao diện từ các khối nguyên tử thay vì các class trừu tượng",
-          "explanation": "Tailwind ghép utility như flex, gap-4, text-sm để thể hiện CSS ngay tại markup. Build phát hiện class token trong nguồn đã cấu hình để sinh style phù hợp; không đảm bảo CSS chỉ vài chục KB hoặc tự hiểu mọi string được tạo động. Dùng tên class đầy đủ trong mapping thay vì bg-${color}-500, vì scanner thường không phân tích logic runtime. Utility giảm việc đặt tên class nhưng markup có thể dài; tách component/pattern khi lặp, không tạo wrapper abstraction chỉ để che vài class. Responsive/state variants diễn đạt điều kiện của CSS, không thay test layout.",
+          "explanation": "Tailwind ghép utility như `flex`, `gap-4`, `text-sm` ngay tại markup. Scanner chỉ sinh CSS cho tên class hoàn chỉnh xuất hiện trong mã nguồn, nên không ghép chuỗi động kiểu `bg-${color}-500` mà dùng bảng ánh xạ tĩnh đầy đủ. Hệ thống tuân theo mobile-first progression (`grid-cols-1` cho màn hình nhỏ, nâng dần ở `md:grid-cols-2`, `lg:grid-cols-3` theo `min-width`). Về CSS cascade, Tailwind đặt utilities trong `@layer utilities`: khi hai class cùng thuộc tính xuất hiện trên một phần tử (ví dụ `p-4 p-2` hoặc component nhận prop `className`), thứ tự khai báo trong stylesheet do build sinh ra — chứ không phải thứ tự trong chuỗi `className` — mới quyết định thắng thua; dùng `tailwind-merge` (hoặc variant props tách bạch) để loại bỏ xung đột có chủ đích.",
           "sourceIds": [
             "src.official.tailwindcss",
-            "enrich.p4.tailwind.detection"
+            "enrich.p4.tailwind.detection",
+            "demo.tailwind.responsive"
           ],
           "outcomeIds": [
             "tailwind.outcome.utilities"
@@ -4258,10 +5914,13 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "tw.constraints-system",
           "title": "Tailwind cung cấp một hệ thống thiết kế có ràng buộc (Design Tokens)",
-          "explanation": "Utility theo breakpoint như `md:grid-cols-2` áp dụng khi viewport đạt ngưỡng đã cấu hình; variant dark phụ thuộc dark-mode strategy của dự án. Semantic token như `bg-surface`/`text-foreground` giúp theme đổi tập trung hơn mã màu lặp, còn contrast phải đo ở từng theme/state. Scanner chỉ sinh class có thể phát hiện trong nguồn đã cấu hình; class ghép động cần mapping đầy đủ hoặc safelist. Hệ token và component nên phản ánh quyết định lặp lại thật, không biến mọi chuỗi utility thành abstraction.",
+          "explanation": "Trong Tailwind v4 (CSS-first), các token được khai báo trực tiếp trong file CSS bằng `@import \"tailwindcss\";` và `@theme { --color-surface: #ffffff; --color-foreground: #0f172a; }` để tự sinh utility tương ứng (`bg-surface`, `text-foreground`), khác với cách cấu hình JavaScript/TypeScript qua `tailwind.config.*` ở Tailwind v3. Về `dark:`, mặc định Tailwind dựa trên `prefers-color-scheme`, hoặc cấu hình theo class/attribute (v4 dùng `@custom-variant dark (&:where(.dark, .dark *));`, v3 dùng `darkMode: 'class'`). Dùng semantic tokens giúp đổi theme tập trung và vẫn phải kiểm tra contrast trên mọi trạng thái.",
           "sourceIds": [
             "src.official.tailwindcss",
-            "enrich.p4.tailwind.detection"
+            "enrich.p4.tailwind.detection",
+            "demo.tailwind.theme",
+            "demo.tailwind.responsive",
+            "demo.tailwind.dark-mode"
           ],
           "outcomeIds": [
             "tailwind.outcome.variants"
@@ -4270,12 +5929,15 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       ],
       "sourceIds": [
         "src.official.tailwindcss",
-        "enrich.p4.tailwind.detection"
+        "enrich.p4.tailwind.detection",
+        "demo.tailwind.theme",
+        "demo.tailwind.responsive",
+        "demo.tailwind.dark-mode"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.tailwindcss",
-          "supports": "Utility-first xây dựng giao diện từ các khối nguyên tử thay vì các class trừu tượng; Tailwind cung cấp một hệ thống thiết kế có ràng buộc (Design Tokens)",
+          "supports": "Triết lý utility-first, CSS cascade layers và cấu hình Tailwind v3/v4",
           "coreIdeaIds": [
             "tw.utility-first",
             "tw.constraints-system"
@@ -4283,9 +5945,30 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         },
         {
           "sourceId": "enrich.p4.tailwind.detection",
-          "supports": "Utility-first xây dựng giao diện từ các khối nguyên tử thay vì các class trừu tượng; Tailwind cung cấp một hệ thống thiết kế có ràng buộc (Design Tokens)",
+          "supports": "Cơ chế static content scanning và quy tắc không nối chuỗi tên class động",
+          "coreIdeaIds": [
+            "tw.utility-first"
+          ]
+        },
+        {
+          "sourceId": "demo.tailwind.theme",
+          "supports": "Khai báo design tokens bằng @theme trong Tailwind CSS v4 (so với tailwind.config ở v3)",
+          "coreIdeaIds": [
+            "tw.constraints-system"
+          ]
+        },
+        {
+          "sourceId": "demo.tailwind.responsive",
+          "supports": "Mobile-first breakpoints (sm, md, lg) và xây dựng lưới responsive",
           "coreIdeaIds": [
             "tw.utility-first",
+            "tw.constraints-system"
+          ]
+        },
+        {
+          "sourceId": "demo.tailwind.dark-mode",
+          "supports": "Chiến lược dark: theo prefers-color-scheme hoặc class/data attribute",
+          "coreIdeaIds": [
             "tw.constraints-system"
           ]
         }
@@ -4336,13 +6019,167 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "tw.constraints-system"
           ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.1",
+          "prompt": "Component Button có sẵn `px-4 py-2` và nhận thêm prop `className=\"px-8\"`, nhưng nút vẫn giữ padding `px-4`. Vì sao và xử lý ra sao?",
+          "answer": "Do CSS cascade quyết định theo thứ tự rule trong stylesheet chứ không theo thứ tự chuỗi trong HTML `className`; dùng `tailwind-merge` (hoặc API `variant`/`size` riêng) để loại bỏ class bị ghi đè.",
+          "explanation": "Trong cùng `@layer utilities`, class nào xuất hiện sau trong file CSS sinh ra sẽ thắng nếu có cùng specificity; `tailwind-merge` hiểu nhóm thuộc tính Tailwind để giữ lại `px-8` và bỏ `px-4`.",
+          "coreIdeaIds": [
+            "tw.utility-first"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.2",
+          "prompt": "Dùng arbitrary hex khắp app có ảnh hưởng gì?",
+          "answer": "Làm màu rời design tokens và khó đổi theme nhất quán.",
+          "explanation": "Ưu tiên semantic tokens hiện hữu trước giá trị tùy ý.",
+          "coreIdeaIds": [
+            "tw.constraints-system"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.3",
+          "prompt": "md:flex nghĩa chỉ flex ở màn hình mobile không?",
+          "answer": "Không; breakpoint modifier thường áp min-width từ ngưỡng cấu hình.",
+          "explanation": "Đọc theme/breakpoint project, không suy tên thiết bị.",
+          "coreIdeaIds": [
+            "tw.utility-first"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.4",
+          "prompt": "Class focus-visible giúp gì cho button?",
+          "answer": "Hiển thị focus rõ cho keyboard theo cơ chế browser.",
+          "explanation": "Không xóa outline mà thiếu thay thế truy cập được.",
+          "coreIdeaIds": [
+            "tw.utility-first"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.5",
+          "prompt": "Dark mode có thể chỉ đổi text nhưng giữ nền trắng không?",
+          "answer": "Cần kiểm toàn bộ cặp nền/chữ và states theo tokens.",
+          "explanation": "Đổi một thuộc tính không bảo đảm contrast hoặc identity theme.",
+          "coreIdeaIds": [
+            "tw.constraints-system"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.6",
+          "prompt": "Utility nhiều có nên tạo wrapper cho từng div không?",
+          "answer": "Không; chỉ trích component khi có vai trò/reuse thực.",
+          "explanation": "Không đổi lớp abstraction chỉ vì class string dài.",
+          "coreIdeaIds": [
+            "tw.utility-first"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.7",
+          "prompt": "Spacing scale chung giúp gì?",
+          "answer": "Giữ nhịp khoảng cách và các quyết định thiết kế nhất quán.",
+          "explanation": "Token là constraint hữu ích, không bảo đảm layout đúng mọi viewport.",
+          "coreIdeaIds": [
+            "tw.constraints-system"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.8",
+          "prompt": "hidden và sr-only có cùng tác động accessibility không?",
+          "answer": "Không; hidden thường loại khỏi layout/tree, sr-only giữ nội dung cho screen reader.",
+          "explanation": "Chọn theo mục đích thông tin, tránh nội dung focusable bị ẩn sai.",
+          "coreIdeaIds": [
+            "tw.utility-first"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.9",
+          "prompt": "overflow-x-auto đặt body có sửa root cause card tràn không?",
+          "answer": "Không; có thể chỉ che lỗi container/intrinsic sizing.",
+          "explanation": "Đặt scroll tại vùng code/table cần thiết và min-width đúng nơi.",
+          "coreIdeaIds": [
+            "tw.utility-first"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.10",
+          "prompt": "Copy class từ version khác có chắc tương thích không?",
+          "answer": "Không; đối chiếu version/config và migration docs.",
+          "explanation": "Tên utility/theme API có thể thay, cần build và kiểm rendering.",
+          "coreIdeaIds": [
+            "tw.constraints-system"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.11",
+          "prompt": "Trong Tailwind CSS v4, cách chuẩn để khai báo semantic token `--color-brand` sao cho tự sinh utility `bg-brand`, `text-brand` là gì?",
+          "answer": "Khai báo trong block `@theme { --color-brand: ...; }` ngay trong file CSS sau `@import \"tailwindcss\";`.",
+          "explanation": "Tailwind v4 chuyển sang cấu hình CSS-first qua `@theme`, thay thế phần lớn nhu cầu viết `theme.extend` trong `tailwind.config.js` ở v3.",
+          "options": [
+            "Tạo file `tailwind.config.js` là cách duy nhất trong v4",
+            "Dùng `@import \"tailwindcss\";` kèm `@theme { --color-brand: #2563eb; }` trong CSS",
+            "Viết trực tiếp CSS inline `style={{ '--color-brand': ... }}` để sinh utility class",
+            "Dùng `!important` trên class `.brand`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "tw.constraints-system"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.12",
+          "prompt": "Phần tử có `class=\"p-3 md:p-6 lg:p-8\"`. Theo cơ chế mobile-first của Tailwind, ở màn hình rộng `375px` giá trị padding áp dụng là gì?",
+          "answer": "`p-3` (0.75rem), vì class không có tiền tố áp dụng cho mọi kích thước và chỉ bị ghi đè khi đạt ngưỡng `min-width` của `md:` trở lên.",
+          "explanation": "Không nên dùng `sm:` cho mobile; `sm:` áp dụng từ `min-width: 40rem` (640px) trở lên.",
+          "options": [
+            "Không có padding nào vì thiếu `xs:p-3`",
+            "`p-3`, sau đó `md:p-6` ghi đè từ ngưỡng `md` và `lg:p-8` ghi đè từ ngưỡng `lg`",
+            "`p-8`, vì `lg:p-8` đứng cuối chuỗi",
+            "Chỉ áp dụng `md:p-6`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "tw.utility-first"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.13",
+          "prompt": "Đoạn JSX `className={\\`text-${tone}-700 bg-${tone}-100\\`}` chạy tốt ở dev nếu tình cờ có chỗ khác dùng, nhưng mất style khi đổi màu mới. Cách sửa chuẩn là gì?",
+          "answer": "Tạo bảng ánh xạ tĩnh với tên class viết đầy đủ (ví dụ `{ ok: 'bg-emerald-100 text-emerald-800', warn: 'bg-amber-100 text-amber-800' }`).",
+          "explanation": "Scanner phân tích mã nguồn tĩnh theo token hoàn chỉnh nên không tự suy diễn kết quả nội suy chuỗi runtime.",
+          "options": [
+            "Giữ nguyên nội suy chuỗi và thêm `console.log(className)`",
+            "Ánh xạ trạng thái sang object chứa chuỗi utility viết đầy đủ nguyên vẹn",
+            "Chuyển sang nối chuỗi bằng `+` thay vì template literal",
+            "Xóa `@import \"tailwindcss\";`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "tw.utility-first"
+          ]
+        },
+        {
+          "id": "tailwind-utility-first.demo.review.14",
+          "prompt": "Trong Tailwind v4, nếu muốn `dark:` kích hoạt theo class `.dark` gắn trên `<html>` (nút gạt thủ công) thay vì chỉ theo `prefers-color-scheme` của hệ điều hành, cần khai báo chỉ thị CSS nào?",
+          "answer": "`@custom-variant dark (&:where(.dark, .dark *));`.",
+          "explanation": "Ở Tailwind v3 dùng `darkMode: 'class'` trong `tailwind.config.*`; ở Tailwind v4 cấu hình ngay trong CSS bằng `@custom-variant`.",
+          "options": [
+            "`@theme dark { ... }`",
+            "`@custom-variant dark (&:where(.dark, .dark *));`",
+            "`@layer dark { .dark {} }`",
+            "`@media (dark-mode: true)`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "tw.constraints-system"
+          ]
         }
       ],
       "examples": [
         {
-          "title": "Responsive layout và theme",
-          "explanation": "Grid đổi số cột theo breakpoint; semantic token giữ màu nền/chữ nhất quán giữa theme.",
-          "code": "<main class=\"grid grid-cols-1 gap-4 md:grid-cols-2 bg-surface text-foreground dark:bg-surface-dark\">...</main>",
+          "title": "Responsive layout và @theme tokens (Tailwind v4)",
+          "explanation": "Khai báo semantic tokens trong `@theme` để sinh `bg-surface` / `text-foreground`; grid chuyển từ 1 cột (mobile) sang 2 cột từ breakpoint `md:` và hỗ trợ `dark:`.",
+          "code": "/* styles.css (Tailwind v4) */\n@import \"tailwindcss\";\n@theme {\n  --color-surface: #ffffff;\n  --color-foreground: #0f172a;\n}\n\n<!-- markup -->\n<main class=\"grid grid-cols-1 gap-4 md:grid-cols-2 bg-surface text-foreground dark:bg-slate-950 dark:text-slate-100\">\n  <section class=\"rounded-lg border border-slate-200 p-4 dark:border-slate-800\">Nội dung</section>\n</main>",
           "language": "html"
         },
         {
@@ -4350,6 +6187,27 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "explanation": "Scanner thấy từng class hoàn chỉnh; tránh ghép tên class từ chuỗi runtime không nằm trong source.",
           "code": "const tone = { success: 'bg-green-600', danger: 'bg-red-600' } as const\nconst className = tone[result]",
           "language": "typescript"
+        },
+        {
+          "title": "Map trạng thái sang classes hoàn chỉnh",
+          "explanation": "Badge trạng thái dùng `bg-${status}-500` nên build thiếu CSS. Yêu cầu: map state hữu hạn sang các utility palette chuẩn viết đầy đủ (kèm biến thể `dark:`) để chạy trực tiếp trong dự án Tailwind mà không phụ thuộc token tùy chỉnh chưa định nghĩa.",
+          "language": "tsx",
+          "code": "type BadgeState = \"ready\" | \"waiting\";\n\nconst variants: Record<BadgeState, string> = {\n  ready: \"bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200\",\n  waiting: \"bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200\",\n};\n\nexport function StatusBadge({ state }: { state: BadgeState }) {\n  const classes = Object.hasOwn(variants, state) ? variants[state] : variants.waiting;\n  return (\n    <span className={`inline-flex rounded-md px-2 py-1 text-xs font-medium ${classes}`}>\n      {state === \"ready\" ? \"Sẵn sàng\" : \"Đang chờ\"}\n    </span>\n  );\n}",
+          "expectedResult": "Scanner phát hiện đủ mọi utility class trong `variants`; state lạ fallback an toàn sang `waiting`. Vẫn cần build và kiểm contrast thực tế ở cả light và dark mode."
+        }
+      ],
+      "practice": [
+        {
+          "id": "tailwind-utility-first.demo.practice",
+          "title": "Thực hành: Xây dựng lưới CourseCard responsive với @theme tokens và static lookup map",
+          "instructions": "1) Tạo file CSS Tailwind v4 khai báo `@import \"tailwindcss\";` cùng `@theme` định nghĩa tối thiểu `--color-surface`, `--color-brand` và `--color-ink`, kèm `@custom-variant dark (&:where(.dark, .dark *));`. 2) Xây dựng component `CourseCard` trong lưới `grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3`, hỗ trợ `dark:`, dùng `focus-visible:ring-2` cho nút hành động và nhận `className` tùy chọn được gộp qua `tailwind-merge` (`twMerge`). 3) Dùng bảng ánh xạ tĩnh `Record<'published' | 'draft' | 'archived', string>` chứa tên class hoàn chỉnh cho badge trạng thái (không nội suy chuỗi động) và xác minh qua build thực tế rằng toàn bộ utility xuất hiện trong CSS đầu ra.",
+          "sourceIds": [
+            "src.official.tailwindcss",
+            "enrich.p4.tailwind.detection",
+            "demo.tailwind.theme",
+            "demo.tailwind.responsive",
+            "demo.tailwind.dark-mode"
+          ]
         }
       ]
     },
@@ -4358,27 +6216,30 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "topic": "Thiết kế giao diện với Tailwind CSS: Triết lý Utility-First",
       "sourceIds": [
         "src.official.tailwindcss",
-        "enrich.p4.tailwind.detection"
+        "enrich.p4.tailwind.detection",
+        "demo.tailwind.theme",
+        "demo.tailwind.responsive",
+        "demo.tailwind.dark-mode"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
     "id": "terraform-hcl-state",
     "title": "Hạ tầng dưới dạng mã với Terraform: Ngôn ngữ HCL và State Management",
-    "summary": "Khởi tạo và quản lý hạ tầng đám mây khai báo bằng HashiCorp Configuration Language (HCL), hiểu vai trò của terraform.tfstate và khóa trạng thái.",
+    "summary": "Khởi tạo và quản lý hạ tầng đám mây khai báo bằng HCL (`resource`, `variable`, `output`, `for_each`, `depends_on`, `moved`), hiểu `terraform.tfstate` và native S3 state locking (`use_lockfile = true`).",
     "content": {
-      "scope": "Terraform, HCL syntax, providers, resources, variables, outputs, terraform state, remote backend S3/DynamoDB.",
+      "scope": "Terraform, HCL syntax (`resource`, `variable`, `output`, `for_each`, `depends_on`, `moved`), providers, chu trình `init`/`plan`/`apply`/`destroy`, và remote state S3 với native state locking (`use_lockfile = true` từ Terraform 1.10+; `dynamodb_table` đã deprecated).",
       "inScope": [
-        "Khai báo tài nguyên hạ tầng bằng HCL",
-        "Hiểu chu trình: terraform init, plan, apply, destroy",
-        "Lưu trữ remote state trên S3 với khóa phân tán bằng DynamoDB",
-        "Xử lý drift hạ tầng giữa mã nguồn và thực tế"
+        "Khai báo tài nguyên hạ tầng bằng HCL (`resource`, `variable`, `output`, `for_each`, `depends_on`)",
+        "Chu trình `terraform fmt`, `validate`, `init`, `plan`, `apply`, `destroy` và refactor địa chỉ bằng block `moved {}`",
+        "Lưu trữ remote state trên S3 với native locking (`use_lockfile = true`, Terraform 1.10+; lưu ý `dynamodb_table` đã deprecated)",
+        "Xử lý drift hạ tầng giữa mã nguồn, tệp state và thực tế trên cloud"
       ],
       "outOfScope": [
-        "Viết custom Terraform Provider bằng Go."
+        "Viết custom Terraform Provider bằng Go; kiến trúc child modules tái sử dụng và chiến lược tách nhiều môi trường bằng workspaces/directory được trình bày ở mục terraform-modules-workspaces."
       ],
       "outcomes": [
         {
@@ -4394,9 +6255,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "tf.declarative-iac",
           "title": "Terraform mô tả trạng thái mong muốn (desired state), không phải các bước thực hiện mệnh lệnh",
-          "explanation": "Terraform so desired configuration với state/refresh để tạo plan; kết quả là đề xuất tại thời điểm đó, không phải bảo đảm provider state sẽ đứng yên đến lúc apply. Saved plan giảm chênh lệch giữa review và apply nhưng cần bảo vệ vì có thể chứa dữ liệu nhạy cảm. Với thay đổi phá hủy, kiểm tra resource address, dữ liệu, backup/recovery và dependency trước khi áp dụng. Automation cần policy/approval phù hợp môi trường thay vì tin rằng plan luôn chính xác tuyệt đối.",
+          "explanation": "Terraform so desired configuration trong HCL với state và provider refresh để tạo plan. Phụ thuộc giữa các resource phần lớn được suy ra tự động qua biểu thức tham chiếu thuộc tính; chỉ dùng `depends_on` khi có phụ thuộc ngầm ngoài tham chiếu trực tiếp (như IAM policy phải có hiệu lực trước khi chạy tài nguyên phụ thuộc). Dùng `for_each` với `map`/`set` ổn định theo key thay cho `count` khi tạo nhiều bản sao để việc xóa một phần tử ở giữa không làm dịch index và recreate hàng loạt. Khi đổi tên resource address hoặc chuyển vào `for_each`/module, khai báo block `moved { from = ... to = ... }` để Terraform cập nhật state mà không destroy/recreate tài nguyên. Với thay đổi phá hủy (`-/+`), luôn kiểm tra saved plan và backup trước khi apply.",
           "sourceIds": [
-            "src.official.terraform"
+            "src.official.terraform",
+            "src.terraform",
+            "demo.terraform.resources-syntax",
+            "demo.terraform.refactoring"
           ],
           "outcomeIds": [
             "terraform.outcome.plan-apply"
@@ -4405,9 +6269,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "tf.state-single-source-truth",
           "title": "Tệp state là bản đồ liên kết giữa mã nguồn Terraform và tài nguyên thực trên đám mây",
-          "explanation": "State liên kết resource address với object provider và có thể chứa giá trị nhạy cảm; backend remote cần access control, encryption, version/recovery và locking nếu backend hỗ trợ. Lock tuần tự hóa state operation, không cô lập IAM account hay xác nhận plan an toàn. Dùng backend-specific locking được tài liệu hóa cho Terraform/provider version đang chạy; không giả định mọi backend có cùng cơ chế hoặc bật khóa mặc định.",
+          "explanation": "State ánh xạ resource address với ID thực trên provider và có thể lưu cả giá trị nhạy cảm ở dạng plain text trong JSON (nên không commit state lên Git và không coi `sensitive = true` trên variable/output là mã hóa state). Với S3 remote backend, bật `encrypt = true`, S3 Bucket Versioning, phân quyền IAM tối thiểu và dùng native S3 locking `use_lockfile = true` (được hỗ trợ từ Terraform 1.10+ thông qua tệp `.tflock` dùng conditional write trên S3, trong khi `dynamodb_table` đã deprecated). State lock chỉ tuần tự hóa thao tác state, không tự cô lập IAM account hay thay thế tách riêng backend key/account giữa staging và production.",
           "sourceIds": [
-            "src.official.terraform"
+            "src.official.terraform",
+            "src.terraform",
+            "enrich.p4.terraform.state",
+            "demo.terraform.backend-s3"
           ],
           "outcomeIds": [
             "terraform.outcome.state"
@@ -4415,15 +6282,56 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         }
       ],
       "sourceIds": [
-        "src.official.terraform"
+        "src.official.terraform",
+        "src.terraform",
+        "enrich.p4.terraform.state",
+        "demo.terraform.resources-syntax",
+        "demo.terraform.backend-s3",
+        "demo.terraform.refactoring"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.terraform",
-          "supports": "Terraform mô tả trạng thái mong muốn (desired state), không phải các bước thực hiện mệnh lệnh; Tệp state là bản đồ liên kết giữa mã nguồn Terraform và tài nguyên thực trên đám mây",
+          "supports": "Tổng quan HCL, chu trình init/plan/apply và ranh giới cấu hình với state",
           "coreIdeaIds": [
             "tf.declarative-iac",
             "tf.state-single-source-truth"
+          ]
+        },
+        {
+          "sourceId": "src.terraform",
+          "supports": "Tài liệu ngôn ngữ Terraform về biểu thức, desired state và quản lý state",
+          "coreIdeaIds": [
+            "tf.declarative-iac",
+            "tf.state-single-source-truth"
+          ]
+        },
+        {
+          "sourceId": "enrich.p4.terraform.state",
+          "supports": "Vai trò của state, lưu ý dữ liệu nhạy cảm trong state và drift",
+          "coreIdeaIds": [
+            "tf.state-single-source-truth"
+          ]
+        },
+        {
+          "sourceId": "demo.terraform.resources-syntax",
+          "supports": "Cú pháp resource, variable, output, depends_on, for_each và lifecycle trong HCL",
+          "coreIdeaIds": [
+            "tf.declarative-iac"
+          ]
+        },
+        {
+          "sourceId": "demo.terraform.backend-s3",
+          "supports": "Cấu hình S3 backend với use_lockfile = true (Terraform 1.10+), deprecation của dynamodb_table và phân quyền",
+          "coreIdeaIds": [
+            "tf.state-single-source-truth"
+          ]
+        },
+        {
+          "sourceId": "demo.terraform.refactoring",
+          "supports": "Dùng block moved {} để refactor địa chỉ resource hoặc for_each mà không phá hủy tài nguyên",
+          "coreIdeaIds": [
+            "tf.declarative-iac"
           ]
         }
       ],
@@ -4473,6 +6381,160 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "tf.declarative-iac"
           ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.1",
+          "prompt": "terraform plan có tự apply resources không?",
+          "answer": "Không; plan mô tả hành động dự kiến.",
+          "explanation": "Apply vẫn cần quyền và kiểm target/freshness theo policy.",
+          "coreIdeaIds": [
+            "tf.declarative-iac"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.2",
+          "prompt": "State lưu gì ngoài tên resources?",
+          "answer": "Mapping identity và attributes có thể nhạy cảm.",
+          "explanation": "Không publish state hoặc output secret chỉ vì variable đánh sensitive.",
+          "coreIdeaIds": [
+            "tf.state-single-source-truth"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.3",
+          "prompt": "Từ Terraform 1.10+, khi cấu hình `backend \"s3\"`, vì sao nên dùng `use_lockfile = true` thay cho `dynamodb_table`?",
+          "answer": "Vì S3 backend đã hỗ trợ native state locking trực tiếp trên S3 bằng conditional writes (`use_lockfile = true`), không cần tạo và vận hành bảng DynamoDB riêng (thuộc tính `dynamodb_table` đã bị deprecated).",
+          "explanation": "Giảm hạ tầng phụ thuộc ngoài S3 trong khi vẫn đảm bảo tuần tự hóa khóa state; vẫn cần bật S3 Versioning và quyền IAM phù hợp trên bucket.",
+          "coreIdeaIds": [
+            "tf.state-single-source-truth"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.4",
+          "prompt": "Resource hiển thị -/+ trong plan cần chú ý gì?",
+          "answer": "Có thể là replacement gồm destroy/create.",
+          "explanation": "Kiểm dữ liệu/dependencies và lifecycle trước khi cho phép.",
+          "coreIdeaIds": [
+            "tf.declarative-iac"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.5",
+          "prompt": "State lock có phải DB transaction bao mọi cloud effect không?",
+          "answer": "Không; provider operations ngoài state backend.",
+          "explanation": "Partial apply có thể cần reconcile, không giả rollback tự động.",
+          "coreIdeaIds": [
+            "tf.state-single-source-truth"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.6",
+          "prompt": "depends_on thay thế mọi reference dependency không?",
+          "answer": "Không; references thường tạo dependency; explicit chỉ cho dependency ẩn có lý do.",
+          "explanation": "Thêm quá rộng làm plan serial hoặc data unknown không cần thiết.",
+          "coreIdeaIds": [
+            "tf.declarative-iac"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.7",
+          "prompt": "Sửa state JSON bằng tay để plan đẹp hơn có an toàn không?",
+          "answer": "Không; dùng công cụ owner phù hợp, backup và review scope.",
+          "explanation": "Sai mapping có thể gây destroy/recreate nhầm tài nguyên.",
+          "coreIdeaIds": [
+            "tf.state-single-source-truth"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.8",
+          "prompt": "Đổi for_each key có giữ nguyên identity resource không?",
+          "answer": "Không tự động; cần moved/import mapping khi phù hợp.",
+          "explanation": "Key tham gia địa chỉ resource trong state.",
+          "coreIdeaIds": [
+            "tf.declarative-iac"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.9",
+          "prompt": "Mark output sensitive có mã hóa state không?",
+          "answer": "Không; chủ yếu kiểm hiển thị output.",
+          "explanation": "Backend vẫn cần access control/encryption/retention.",
+          "coreIdeaIds": [
+            "tf.state-single-source-truth"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.10",
+          "prompt": "Provider version không pin gây gì?",
+          "answer": "Plan/behavior có thể đổi khi nâng dependency.",
+          "explanation": "Lock và constraints phù hợp giúp tái lập; vẫn kiểm provider updates.",
+          "coreIdeaIds": [
+            "tf.declarative-iac"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.11",
+          "prompt": "Từ Terraform 1.10+, cấu hình nào bật native S3 state locking ngay trong `backend \"s3\"` mà không cần DynamoDB?",
+          "answer": "`use_lockfile = true`.",
+          "explanation": "Terraform dùng S3 conditional writes tạo lockfile `.tflock` bên cạnh file state; thuộc tính `dynamodb_table` đã được đánh dấu deprecated.",
+          "options": [
+            "`dynamodb_lock = true`",
+            "`use_lockfile = true`",
+            "`enable_s3_mutex = true`",
+            "`state_lock = \"native\"`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "tf.state-single-source-truth"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.12",
+          "prompt": "Khi quản lý danh sách bucket `[\"logs\", \"assets\", \"backups\"]`, vì sao `for_each = toset(var.buckets)` an toàn hơn `count = length(var.buckets)` nếu sau này bạn xóa `\"logs\"` ở đầu danh sách?",
+          "answer": "Với `for_each`, địa chỉ resource gắn với key chuỗi (`[\"assets\"]`, `[\"backups\"]`) nên chỉ `[\"logs\"]` bị xóa; còn `count` đánh index `[0]`, `[1]`, `[2]` làm các phần tử sau bị dịch index và có thể bị destroy/recreate.",
+          "explanation": "`for_each` giữ định danh tài nguyên ổn định theo map key hoặc set value.",
+          "options": [
+            "`for_each` không lưu tài nguyên vào `terraform.tfstate`",
+            "`for_each` định danh theo key ổn định nên không làm dịch index các phần tử còn lại",
+            "`count` chỉ tạo được tối đa 2 resource",
+            "`for_each` tự động bỏ qua `terraform plan`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "tf.declarative-iac"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.13",
+          "prompt": "Khi muốn đổi tên một resource từ `aws_s3_bucket.app_data` sang `aws_s3_bucket.course_assets` trong mã HCL mà KHÔNG làm Terraform xóa bucket cũ và tạo mới, bạn nên thêm block nào vào code?",
+          "answer": "`moved { from = aws_s3_bucket.app_data  to = aws_s3_bucket.course_assets }`.",
+          "explanation": "Block `moved {}` khai báo việc đổi địa chỉ ngay trong code HCL để kiểm duyệt qua PR và chạy an toàn trong `plan`/`apply` tiếp theo.",
+          "options": [
+            "`lifecycle { prevent_destroy = false }`",
+            "`moved { from = aws_s3_bucket.app_data  to = aws_s3_bucket.course_assets }`",
+            "`depends_on = [aws_s3_bucket.app_data]`",
+            "`terraform destroy -target=aws_s3_bucket.app_data`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "tf.declarative-iac"
+          ]
+        },
+        {
+          "id": "terraform-hcl-state.demo.review.14",
+          "prompt": "Hạn chế quan trọng của `terraform workspace` khi dùng để phân tách `staging` và `production` là gì?",
+          "answer": "`terraform workspace` chỉ tách tệp state trong cùng một backend, không tự tách AWS account, IAM credentials hay cấu hình bảo mật giữa staging và production.",
+          "explanation": "Môi trường production thường cần tách backend/bucket riêng, role IAM riêng và tài khoản riêng thay vì chỉ đổi tên workspace.",
+          "options": [
+            "Workspace không hỗ trợ `terraform plan`",
+            "Workspace chỉ tách file state trên cùng backend, không tự cô lập IAM credentials hay cloud account",
+            "Workspace tự động mã hóa mọi secret thành KMS key riêng",
+            "Workspace chỉ dùng được với local backend"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "tf.state-single-source-truth"
+          ]
         }
       ],
       "examples": [
@@ -4483,10 +6545,32 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "language": "shell"
         },
         {
-          "title": "Tách môi trường và quyền truy cập",
-          "explanation": "Backend key/workspace giúp tách state context; account, credentials và IAM boundary vẫn phải cấu hình riêng.",
-          "code": "terraform workspace select staging\nterraform plan",
+          "title": "Tách môi trường, state backend và quyền truy cập",
+          "explanation": "`terraform workspace` chỉ đổi khóa state trên cùng một backend chứ không tự tách IAM credentials hay AWS account; với môi trường nhạy cảm (như production), ưu tiên cấu hình backend riêng (`-backend-config`), credentials và IAM role độc lập.",
+          "code": "terraform init -reconfigure -backend-config=env/staging.s3.tfbackend\nterraform plan -var-file=env/staging.tfvars",
           "language": "shell"
+        },
+        {
+          "title": "Cấu hình HCL hoàn chỉnh với S3 use_lockfile, for_each và block moved",
+          "explanation": "Minh họa cấu hình HCL chuẩn dùng S3 backend với native locking (`use_lockfile = true`, Terraform 1.10+), `variable`, `resource` dùng `for_each`, `output` và block `moved {}` để refactor tên resource mà không destroy tài nguyên.",
+          "language": "hcl",
+          "code": "terraform {\n  required_version = \">= 1.10\"\n  backend \"s3\" {\n    bucket       = \"nexedu-tfstate-dev\"\n    key          = \"network/terraform.tfstate\"\n    region       = \"ap-southeast-1\"\n    encrypt      = true\n    use_lockfile = true\n  }\n}\n\nvariable \"bucket_names\" {\n  type    = set(string)\n  default = [\"assets\", \"logs\"]\n}\n\nresource \"aws_s3_bucket\" \"storage\" {\n  for_each = var.bucket_names\n  bucket   = \"nexedu-${each.key}-dev\"\n}\n\nmoved {\n  from = aws_s3_bucket.legacy_assets\n  to   = aws_s3_bucket.storage[\"assets\"]\n}\n\noutput \"bucket_arns\" {\n  value = { for k, b in aws_s3_bucket.storage : k => b.arn }\n}",
+          "expectedResult": "`terraform fmt -check` và `terraform validate` hợp lệ; khi chạy `terraform plan` (trên state đã có `aws_s3_bucket.legacy_assets`), Terraform báo di chuyển (`moved`) sang `aws_s3_bucket.storage[\"assets\"]` thay vì destroy/create mới."
+        }
+      ],
+      "practice": [
+        {
+          "id": "terraform-hcl-state.demo.practice",
+          "title": "Thực hành: Viết HCL hoàn chỉnh, kiểm tra fmt/validate và refactor bằng moved {}",
+          "instructions": "Tạo một thư mục HCL độc lập (chạy cục bộ không cần gọi cloud apply thật hoặc dùng `terraform init -backend=false`): 1) Khai báo `terraform { required_version = \">= 1.10\" backend \"s3\" { ... encrypt = true  use_lockfile = true } }` (không dùng `dynamodb_table` đã deprecated). 2) Khai báo `variable` có `validation` cho danh sách dịch vụ (`set(string)`), `resource` dùng `for_each` và `depends_on` cho một tài nguyên phụ thuộc ngầm, cùng `output` trả về map tên/ID. 3) Thêm block `moved {}` mô phỏng đổi tên resource address sang `for_each[\"key\"]`. 4) Chạy `terraform fmt -check` và `terraform validate` để xác nhận cú pháp hợp lệ, đồng thời kiểm tra `.gitignore` không bao giờ commit `*.tfstate` hoặc `*.tfplan`.",
+          "sourceIds": [
+            "src.official.terraform",
+            "src.terraform",
+            "enrich.p4.terraform.state",
+            "demo.terraform.resources-syntax",
+            "demo.terraform.backend-s3",
+            "demo.terraform.refactoring"
+          ]
         }
       ]
     },
@@ -4494,10 +6578,15 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Hạ tầng dưới dạng mã với Terraform: Ngôn ngữ HCL và State Management",
       "sourceIds": [
-        "src.official.terraform"
+        "src.official.terraform",
+        "src.terraform",
+        "enrich.p4.terraform.state",
+        "demo.terraform.resources-syntax",
+        "demo.terraform.backend-s3",
+        "demo.terraform.refactoring"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -4775,13 +6864,13 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
   {
     "id": "typescript-fundamentals",
     "title": "Nền tảng TypeScript",
-    "summary": "Dùng hệ kiểu structural của TypeScript để mô hình hóa giá trị và ranh giới hàm, đồng thời hiểu kiểu bị xóa và dữ liệu runtime vẫn cần kiểm tra.",
+    "summary": "Dùng hệ kiểu structural, discriminated union/narrowing, generic và strict TSConfig của TypeScript để mô hình hóa hợp đồng hàm/module, đồng thời xác thực dữ liệu runtime từ nguồn `unknown`.",
     "content": {
-      "scope": "Nền tảng thực hành cho ứng dụng TypeScript: suy luận kiểu, union, kiểu object và hàm, narrowing, generic, module và ranh giới giữa biên dịch với runtime.",
+      "scope": "Nền tảng thực hành cho ứng dụng TypeScript: suy luận kiểu, object structural (`readonly`), union và narrowing (`never`), generic, module (`import type`/`export type`), cờ `strict` trong `tsconfig.json` và xác thực dữ liệu runtime.",
       "inScope": [
-        "Type inference, object structural, union và narrowing",
-        "Hàm, generic và ranh giới module",
-        "Dữ liệu bên ngoài chưa tin cậy và trách nhiệm kiểm tra runtime"
+        "Type inference, object structural (`readonly`), `satisfies`, `noUncheckedIndexedAccess`",
+        "Union, narrowing, exhaustive check với `never`, hàm và generic",
+        "Ranh giới module (`import type`/`export type`), `tsconfig` (`strict`) và xác thực dữ liệu runtime từ `unknown`"
       ],
       "outOfScope": [
         "Nội bộ JavaScript engine",
@@ -4810,11 +6899,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "ts.structural",
           "title": "Kiểu structural và suy luận kiểu",
-          "explanation": "TypeScript kiểm tra các thành viên tương thích của giá trị thay vì bắt buộc khai báo cùng một tên kiểu. Inference suy ra nhiều kiểu từ biểu thức để giảm chú thích lặp lại. Kiểu mô tả cấu trúc chương trình mong đợi nhưng không tạo object hay bảo đảm dữ liệu runtime.",
+          "explanation": "TypeScript kiểm tra các thành viên tương thích của giá trị (structural typing) thay vì bắt buộc trùng tên type. Inference suy kiểu từ biểu thức, còn toán tử `satisfies` kiểm tra biểu thức khớp hợp đồng mà vẫn giữ nguyên kiểu cụ thể đã suy luận. Dùng `readonly` (như `readonly T[]`) để ngăn mutation ngoài ý muốn lúc biên dịch, lưu ý đây là kiểm tra tĩnh chứ không deep-freeze lúc chạy.",
           "sourceIds": [
             "src.typescript",
-            "enrich.ts.narrowing",
-            "enrich.ts.generics"
+            "src.official.typescript",
+            "src.learn.ts-everyday",
+            "demo.ts.objects"
           ],
           "outcomeIds": [
             "typescript-fundamentals.outcome.1"
@@ -4823,11 +6913,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "ts.unions",
           "title": "Union và narrowing",
-          "explanation": "Union mô tả một trong nhiều hình dạng giá trị có thể có. Kiểm tra tag phân biệt hoặc typeof giúp luồng điều khiển xác định biến thể hiện tại trước khi truy cập thành viên riêng của nó.",
+          "explanation": "Discriminated union mô tả một trong nhiều biến thể hữu hạn qua thuộc tính tag (như `kind` hoặc `ok`). Kiểm tra tag, `typeof`, `in` giúp control-flow narrowing thu hẹp kiểu trước khi đọc field riêng; kết hợp hàm `assertNever(x: never): never` trong nhánh `default` để compiler báo lỗi ngay khi thêm biến thể mới mà quên xử lý.",
           "sourceIds": [
             "src.typescript",
-            "enrich.ts.narrowing",
-            "enrich.ts.generics"
+            "src.official.typescript",
+            "src.learn.ts-everyday"
           ],
           "outcomeIds": [
             "typescript-fundamentals.outcome.2"
@@ -4836,11 +6926,10 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "ts.generics",
           "title": "Generic và hợp đồng dùng lại",
-          "explanation": "Generic tham số hóa kiểu của hàm hoặc cấu trúc dữ liệu nhưng vẫn giữ quan hệ giữa đầu vào và đầu ra. Chúng hữu ích khi cùng một mẫu cấu trúc thật sự lặp lại; trừu tượng generic quá mức khiến hợp đồng cục bộ khó hiểu.",
+          "explanation": "Generic tham số hóa kiểu của hàm hoặc cấu trúc dữ liệu (`<T>`, constraint `extends`) để bảo toàn mối quan hệ giữa đầu vào và đầu ra thay vì rơi về `any`. Type parameter bị xóa khi biên dịch sang JavaScript nên không thể dùng `T` để kiểm tra `instanceof` lúc chạy; chỉ dùng generic khi mẫu cấu trúc thực sự tái sử dụng.",
           "sourceIds": [
             "src.typescript-generics",
-            "enrich.ts.narrowing",
-            "enrich.ts.generics"
+            "src.official.typescript"
           ],
           "outcomeIds": [
             "typescript-fundamentals.outcome.3"
@@ -4849,11 +6938,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "ts.runtime",
           "title": "Kiểu lúc biên dịch và dữ liệu runtime",
-          "explanation": "TypeScript type bị xóa khi emit và không kiểm tra JSON nhận từ mạng. Parse dữ liệu thành `unknown`, validate shape/tag và giá trị ở runtime rồi mới dùng; type assertion chỉ ép compiler tin, không sửa hay xác minh dữ liệu. Test malformed input ở boundary để lỗi cấu trúc thành lỗi có kiểm soát.",
+          "explanation": "Kiểu TypeScript bị xóa khi emit nên không kiểm tra JSON từ mạng hoặc file. Bật `\"strict\": true` (gồm `strictNullChecks`, `noImplicitAny`) và cân nhắc `noUncheckedIndexedAccess` để bắt truy cập mảng/record có thể `undefined`. Parse dữ liệu ngoài biên thành `unknown`, validate hình dạng/giá trị bằng hàm kiểm tra runtime rồi mới trả về kiểu đã thu hẹp; tránh `as` hoặc `!` để ép compiler tin dữ liệu chưa kiểm chứng.",
           "sourceIds": [
             "src.typescript",
-            "enrich.ts.narrowing",
-            "enrich.ts.generics"
+            "src.official.typescript",
+            "demo.ts.tsconfig-strict"
           ],
           "outcomeIds": [
             "typescript-fundamentals.outcome.4"
@@ -4862,11 +6951,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "ts.modules",
           "title": "Module và ranh giới API",
-          "explanation": "Module tổ chức tên và dependency; kiểu được export tạo hợp đồng giữa các phần của chương trình. Đặt kiểu gần miền nghiệp vụ và tránh khai báo ambient quá rộng, vốn có thể hứa hẹn điều runtime không cung cấp.",
+          "explanation": "Module tổ chức dependency và hợp đồng API giữa các tệp. Dùng `import type` và `export type` để tách phụ thuộc chỉ tồn tại lúc biên dịch khỏi mã JavaScript phát sinh (quan trọng khi bật `verbatimModuleSyntax` hoặc `isolatedModules`), và giữ kiểu gần miền nghiệp vụ thay vì khai báo ambient toàn cục dễ lệch thực tế runtime.",
           "sourceIds": [
             "src.typescript",
-            "enrich.ts.narrowing",
-            "enrich.ts.generics"
+            "src.official.typescript",
+            "demo.ts.modules"
           ],
           "outcomeIds": [
             "typescript-fundamentals.outcome.4"
@@ -4876,49 +6965,68 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "sourceIds": [
         "src.typescript",
         "src.typescript-generics",
-        "enrich.ts.narrowing",
-        "enrich.ts.generics"
+        "src.official.typescript",
+        "src.learn.ts-everyday",
+        "demo.ts.objects",
+        "demo.ts.modules",
+        "demo.ts.tsconfig-strict"
       ],
       "granularityRationale": "Mô hình kiểu và module chung của TypeScript phục vụ cả ứng dụng trình duyệt lẫn máy chủ. Hook của framework, build pipeline và API runtime có phạm vi riêng, không phải các Unit nhỏ của ngôn ngữ.",
       "reviewQuestionRationale": "Câu hỏi tự ôn tập kiểm tra cơ chế, tình huống áp dụng và đánh đổi; đáp án giải thích ngắn và gắn với khái niệm tương ứng.",
       "learningReferences": [
         {
-          "sourceId": "src.typescript",
-          "supports": "Kiểu structural và suy luận kiểu; Union và narrowing; Kiểu lúc biên dịch và dữ liệu runtime; Module và ranh giới API",
+          "sourceId": "src.official.typescript",
+          "supports": "Tổng quan hệ kiểu TypeScript 5.x, ranh giới biên dịch/runtime và tổ chức chương trình",
           "coreIdeaIds": [
             "ts.structural",
             "ts.unions",
+            "ts.generics",
             "ts.runtime",
             "ts.modules"
           ]
         },
         {
+          "sourceId": "src.learn.ts-everyday",
+          "supports": "Kiểu cơ bản, suy luận kiểu, object type và union type hằng ngày",
+          "coreIdeaIds": [
+            "ts.structural",
+            "ts.unions"
+          ]
+        },
+        {
+          "sourceId": "src.typescript",
+          "supports": "Control-flow narrowing, discriminated unions, exhaustive never và thu hẹp unknown",
+          "coreIdeaIds": [
+            "ts.unions",
+            "ts.runtime"
+          ]
+        },
+        {
           "sourceId": "src.typescript-generics",
-          "supports": "Generic và hợp đồng dùng lại",
+          "supports": "Type parameters, constraints và bảo toàn quan hệ kiểu trong generic",
           "coreIdeaIds": [
             "ts.generics"
           ]
         },
         {
-          "sourceId": "enrich.ts.narrowing",
-          "supports": "Kiểu structural và suy luận kiểu; Union và narrowing; Generic và hợp đồng dùng lại; Kiểu lúc biên dịch và dữ liệu runtime; Module và ranh giới API",
+          "sourceId": "demo.ts.objects",
+          "supports": "Structural object types, thuộc tính readonly và index signatures",
           "coreIdeaIds": [
-            "ts.structural",
-            "ts.unions",
-            "ts.generics",
-            "ts.runtime",
+            "ts.structural"
+          ]
+        },
+        {
+          "sourceId": "demo.ts.modules",
+          "supports": "Cú pháp ESM/module trong TypeScript và import type / export type",
+          "coreIdeaIds": [
             "ts.modules"
           ]
         },
         {
-          "sourceId": "enrich.ts.generics",
-          "supports": "Kiểu structural và suy luận kiểu; Union và narrowing; Generic và hợp đồng dùng lại; Kiểu lúc biên dịch và dữ liệu runtime; Module và ranh giới API",
+          "sourceId": "demo.ts.tsconfig-strict",
+          "supports": "Nhóm cờ strict trong tsconfig.json (strictNullChecks, noImplicitAny) tại ranh giới an toàn kiểu",
           "coreIdeaIds": [
-            "ts.structural",
-            "ts.unions",
-            "ts.generics",
-            "ts.runtime",
-            "ts.modules"
+            "ts.runtime"
           ]
         }
       ],
@@ -4967,6 +7075,161 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "ts.modules"
           ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.1",
+          "prompt": "Cờ `noUncheckedIndexedAccess` và toán tử `satisfies` giải quyết hai vấn đề khác nhau nào?",
+          "answer": "`noUncheckedIndexedAccess` buộc kết quả truy cập `arr[i]` hoặc `dict[key]` có thêm `| undefined` để tránh lỗi runtime khi khóa vắng mặt; `satisfies` kiểm tra biểu thức khớp một type mà vẫn giữ nguyên kiểu literal chi tiết được suy luận.",
+          "explanation": "Ví dụ `const routes = { home: '/' } satisfies Record<string, string>` vẫn giữ key `'home'` thay vì mở rộng thành `string` như khai báo `: Record<string, string>`.",
+          "coreIdeaIds": [
+            "ts.structural",
+            "ts.runtime"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.2",
+          "prompt": "Discriminated union giúp xử lý result thế nào?",
+          "answer": "Narrow theo tag như success để chỉ truy cập fields hợp lệ.",
+          "explanation": "Tag phải được validate nếu đến từ boundary ngoài chương trình.",
+          "coreIdeaIds": [
+            "ts.unions"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.3",
+          "prompt": "Object có fields thừa luôn không gán được type không?",
+          "answer": "Không; structural typing và excess-property checks phụ thuộc context.",
+          "explanation": "Đừng coi TypeScript là exact-object validation runtime.",
+          "coreIdeaIds": [
+            "ts.structural"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.4",
+          "prompt": "Generic T có tự tồn tại runtime để kiểm instance không?",
+          "answer": "Không; type parameters bị erase.",
+          "explanation": "Cần runtime value/schema nếu muốn kiểm dữ liệu.",
+          "coreIdeaIds": [
+            "ts.generics"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.5",
+          "prompt": "Non-null assertion ! có ngăn null runtime không?",
+          "answer": "Không.",
+          "explanation": "Nó bỏ cảnh báo checker, nên chỉ dùng khi invariant đã được chứng minh.",
+          "coreIdeaIds": [
+            "ts.unions"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.6",
+          "prompt": "unknown khác any khi xử lý API response thế nào?",
+          "answer": "unknown đòi narrowing trước dùng; any bỏ nhiều kiểm tra.",
+          "explanation": "unknown khuyến khích validation nhưng vẫn cần code kiểm thật.",
+          "coreIdeaIds": [
+            "ts.runtime"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.7",
+          "prompt": "Hàm generic trả T có thể trả object tùy ý rồi cast không?",
+          "answer": "Không an toàn; T có thể có yêu cầu chặt hơn object đó.",
+          "explanation": "Giữ quan hệ input/output thật thay vì dùng cast che mismatch.",
+          "coreIdeaIds": [
+            "ts.generics"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.8",
+          "prompt": "import type giúp gì?",
+          "answer": "Khai báo dependency chỉ cho type, không cần runtime import tương ứng.",
+          "explanation": "Còn phụ thuộc compiler/module config, không thay package export contract.",
+          "coreIdeaIds": [
+            "ts.modules"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.9",
+          "prompt": "switch xử lý union thiếu nhánh mới phát hiện thế nào?",
+          "answer": "Dùng exhaustive check với never khi phù hợp.",
+          "explanation": "Điều này bảo vệ compile-time union; data runtime lạ vẫn cần validation.",
+          "coreIdeaIds": [
+            "ts.unions"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.10",
+          "prompt": "Readonly object có deep-freeze runtime không?",
+          "answer": "Không; readonly là kiểm tra type và thường nông theo khai báo.",
+          "explanation": "Không suy security/immutability runtime từ annotation.",
+          "coreIdeaIds": [
+            "ts.structural"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.11",
+          "prompt": "Vì sao nên gán kiểu `unknown` thay vì `any` cho kết quả `JSON.parse(raw)`?",
+          "answer": "`unknown` bắt buộc phải narrow/validate cấu trúc trước khi truy cập thuộc tính, trong khi `any` cho phép truy cập mọi thuộc tính mà không có kiểm tra kiểu.",
+          "explanation": "`unknown` là top type an toàn tại ranh giới dữ liệu ngoài.",
+          "options": [
+            "`unknown` tự động chạy schema validation lúc chạy",
+            "`unknown` buộc kiểm tra/narrow trước khi dùng thuộc tính, còn `any` tắt kiểm tra kiểu",
+            "`unknown` tạo class runtime cho dữ liệu JSON",
+            "`any` không biên dịch được sang JavaScript"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "ts.runtime"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.12",
+          "prompt": "Khi thêm một biến thể mới vào `type Status = 'idle' | 'loading' | 'error' | 'success'`, cấu trúc nào giúp trình biên dịch báo lỗi ngay tại các câu `switch (status)` chưa xử lý `'success'`?",
+          "answer": "Nhánh `default: return assertNever(status)` với `function assertNever(x: never): never`.",
+          "explanation": "Nếu mọi nhánh cũ đã xử lý hết, chỉ còn `'success'` lọt vào `default`; `'success'` không gán được cho `never` nên compiler báo lỗi.",
+          "options": [
+            "Viết `default: return undefined as any`",
+            "Đặt `default: return assertNever(status)` với tham số kiểu `never`",
+            "Dùng `if (status)` thay cho `switch`",
+            "Tắt cờ `strictNullChecks` trong `tsconfig.json`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "ts.unions"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.13",
+          "prompt": "Khi bật `verbatimModuleSyntax` trong `tsconfig.json`, `export type { ApiResult } from './types'` có tác dụng gì?",
+          "answer": "Xóa hoàn toàn dòng export này khỏi file `.js` phát sinh, tránh giữ lại import/export runtime rỗng hoặc gây lỗi khi file đích chỉ chứa type.",
+          "explanation": "`import type` / `export type` đánh dấu rõ ranh giới chỉ phục vụ type-checking.",
+          "options": [
+            "Giữ nguyên object `ApiResult` trong bundle JavaScript để dùng runtime",
+            "Đảm bảo symbol chỉ dùng ở tầng type bị loại bỏ sạch khỏi JavaScript phát sinh",
+            "Tự động tạo validator JSON cho `ApiResult`",
+            "Biến interface thành class tại runtime"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "ts.modules"
+          ]
+        },
+        {
+          "id": "typescript-fundamentals.demo.review.14",
+          "prompt": "Trong `tsconfig.json`, bật `\"strict\": true` đồng thời kích hoạt những cờ quan trọng nào dưới đây?",
+          "answer": "`strictNullChecks`, `noImplicitAny`, `strictFunctionTypes`, `strictBindCallApply`, v.v. (nhưng KHÔNG tự bật `noUncheckedIndexedAccess`).",
+          "explanation": "`strict: true` là bộ cờ nền tảng bắt buộc cho code TypeScript an toàn; `noUncheckedIndexedAccess` là cờ bổ sung riêng nếu muốn an toàn khi index mảng/object.",
+          "options": [
+            "`strictNullChecks` và `noImplicitAny`",
+            "Tự động bật cả `allowJs` và tắt kiểm tra kiểu",
+            "Chỉ bật kiểm tra syntax ESLint",
+            "Bật sẵn `noUncheckedIndexedAccess` và tắt `strictNullChecks`"
+          ],
+          "correctOption": 0,
+          "coreIdeaIds": [
+            "ts.runtime"
+          ]
         }
       ],
       "examples": [
@@ -4977,10 +7240,40 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "language": "typescript"
         },
         {
-          "title": "Generic giữ quan hệ kiểu",
-          "explanation": "Generic bảo toàn kiểu đầu vào/đầu ra lúc biên dịch; nó không validate JSON hay tạo runtime schema.",
-          "code": "function first<T>(items: T[]): T | undefined {\n  return items[0];\n}\nconst id = first([1, 2, 3]); // number | undefined",
+          "title": "Generic giữ quan hệ kiểu với readonly array",
+          "explanation": "Nhận `readonly T[]` giúp hàm dùng được cho cả mảng thường lẫn `as const` tuple mà vẫn bảo toàn kiểu phần tử đầu vào/đầu ra lúc biên dịch.",
+          "code": "function first<T>(items: readonly T[]): T | undefined {\n  return items[0];\n}\nconst id = first([1, 2, 3] as const); // 1 | 2 | 3 | undefined",
           "language": "typescript"
+        },
+        {
+          "title": "Parse response trước khi narrowing",
+          "explanation": "API trả `unknown` cho số chỗ còn lại. Yêu cầu: chấp nhận object có `remaining` nguyên không âm, từ chối `null`/array/sai kiểu; kiểm tra kết quả bằng điều kiện ném lỗi tường minh thay cho `console.assert`.",
+          "language": "typescript",
+          "code": "function parseRemaining(value: unknown): { remaining: number } {\n  if (!value || typeof value !== \"object\" || Array.isArray(value) || !(\"remaining\" in value)) {\n    throw new TypeError(\"Invalid payload\");\n  }\n  const remaining = value.remaining;\n  if (typeof remaining !== \"number\" || !Number.isSafeInteger(remaining) || remaining < 0) {\n    throw new TypeError(\"Invalid remaining\");\n  }\n  return { remaining };\n}\n\nconst parsed = parseRemaining({ remaining: 2 });\nif (parsed.remaining !== 2) {\n  throw new Error(\"Expected remaining to equal 2\");\n}",
+          "expectedResult": "Payload hợp lệ trả `{ remaining: 2 }`; giá trị không hợp lệ (`null`, `[]`, `-1`, `1.5`, thiếu trường) ném `TypeError` thực sự. Hàm xác thực hình dạng/giá trị, không chứng minh quyền truy cập của caller."
+        },
+        {
+          "title": "Exhaustive check với never cho discriminated union",
+          "explanation": "Khi mở rộng union `ApiResult<T>`, hàm `assertNever` ép compiler phát hiện nhánh bị thiếu ngay lúc kiểm tra kiểu.",
+          "language": "typescript",
+          "code": "type ApiResult<T> =\n  | { ok: true; data: T }\n  | { ok: false; error: string };\n\nfunction assertNever(value: never): never {\n  throw new Error(`Unhandled variant: ${JSON.stringify(value)}`);\n}\n\nfunction formatResult<T>(res: ApiResult<T>, render: (v: T) => string): string {\n  switch (res.ok) {\n    case true:\n      return render(res.data);\n    case false:\n      return `Lỗi: ${res.error}`;\n    default:\n      return assertNever(res);\n  }\n}",
+          "expectedResult": "Kiểu trả về được kiểm tra đầy đủ mọi biến thể; nếu thêm `{ ok: 'pending' }` vào `ApiResult` mà chưa cập nhật `switch`, `tsc` báo lỗi ngay tại dòng `assertNever(res)`."
+        }
+      ],
+      "practice": [
+        {
+          "id": "typescript-fundamentals.demo.practice",
+          "title": "Thực hành: Xây dựng parseApiResult<T>, assertNever và export type với strict: true",
+          "instructions": "Tạo hai module TypeScript biên dịch dưới `tsconfig.json` bật `\"strict\": true` (và thử bật thêm `\"noUncheckedIndexedAccess\": true`): 1) Trong `contracts.ts`, định nghĩa và `export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string }`, cùng hàm `assertNever(x: never): never`. 2) Trong `parser.ts` (dùng `import type { ApiResult } from './contracts'`), viết hàm generic `parseApiResult<T>(raw: unknown, validateData: (v: unknown) => T): ApiResult<T>` kiểm tra `raw` không dùng `as`, thu hẹp nhánh `ok === true` (gọi `validateData`) và `ok === false` (`typeof error === 'string'`), ném `TypeError` nếu payload sai cấu trúc. 3) Viết một hàm tiêu thụ dùng `switch (result.ok)` kết thúc bằng `default: return assertNever(result)` và kiểm chứng với `tsc --noEmit` rằng bỏ sót nhánh sẽ lỗi biên dịch.",
+          "sourceIds": [
+            "src.typescript",
+            "src.typescript-generics",
+            "src.official.typescript",
+            "src.learn.ts-everyday",
+            "demo.ts.objects",
+            "demo.ts.modules",
+            "demo.ts.tsconfig-strict"
+          ]
         }
       ]
     },
@@ -4990,25 +7283,28 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "sourceIds": [
         "src.typescript",
         "src.typescript-generics",
-        "enrich.ts.narrowing",
-        "enrich.ts.generics"
+        "src.official.typescript",
+        "src.learn.ts-everyday",
+        "demo.ts.objects",
+        "demo.ts.modules",
+        "demo.ts.tsconfig-strict"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
   {
     "id": "vue-reactivity-composition",
     "title": "Hệ thống phản ứng Vue 3 và Composition API",
-    "summary": "Nắm vững cơ chế Reactivity dựa trên Proxy, hàm ref, reactive, computed và watch trong Vue 3.",
+    "summary": "Nắm vững cơ chế Reactivity dựa trên Proxy, chọn `ref()` làm API chính, sử dụng `computed`, `watch`/`watchEffect` kèm cleanup và đóng gói logic thành composable trong `<script setup>`.",
     "content": {
-      "scope": "Vue 3 Reactivity system, ref, reactive, computed, watch/watchEffect, script setup syntax.",
+      "scope": "Vue 3 Reactivity system, `ref` (API khuyến nghị chính cho cả giá trị nguyên thủy và object), cạm bẫy của `reactive`, `computed`, `watch`/`watchEffect` với `onCleanup`, `<script setup>` và composables.",
       "inScope": [
-        "Hiểu cách Proxy theo dõi truy cập và biến đổi thuộc tính",
-        "Sử dụng ref cho giá trị nguyên thủy và reactive cho object",
-        "Computed properties tự động lưu bộ nhớ đệm (cached)",
-        "Theo dõi thay đổi trạng thái với watch và watchEffect"
+        "Hiểu cách JavaScript Proxy theo dõi truy cập và biến đổi thuộc tính trong Vue 3",
+        "Dùng `ref()` làm API chính cho cả giá trị nguyên thủy lẫn object, và nhận diện cạm bẫy của `reactive()` (mất tracking khi destructure hoặc gán lại cả object)",
+        "`computed()` tự động lưu bộ nhớ đệm (cached) cho trạng thái dẫn xuất",
+        "Theo dõi side effect với `watch`/`watchEffect`, `onCleanup` và đóng gói composables trong `<script setup>`"
       ],
       "outOfScope": [
         "Options API cũ của Vue 2."
@@ -5027,9 +7323,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "vue.reactivity-proxy",
           "title": "Vue 3 sử dụng JavaScript Proxy để chặn các thao tác đọc và ghi trên đối tượng",
-          "explanation": "`ref()` bọc giá trị qua `.value` trong script (template tự unwrap ở nhiều ngữ cảnh); `reactive()` tạo proxy cho object và destructuring property primitive có thể mất tracking. `computed()` cache giá trị suy ra theo dependency; `watch()` dành cho side effect theo nguồn được chọn và hỗ trợ cleanup. Trong `setup`/`<script setup>`, đăng ký listener hoặc request cần cleanup theo lifecycle/scope. Chọn API theo dạng state và dùng `toRefs`/`storeToRefs` khi cần tách property mà vẫn giữ liên kết.",
+          "explanation": "Tài liệu chính thức Vue 3 khuyến nghị `ref()` làm API chính cho cả primitive lẫn object/array: trong `<script setup>` truy cập qua `.value` (giúp thấy rõ tham chiếu phản ứng và thay được cả object mà không mất liên kết), còn trong template tự động unwrap. `reactive()` chỉ bọc được object/array, dễ mất reactive tracking khi destructure thuộc tính primitive (trừ khi dùng `toRefs`/`toRef`) hoặc khi gán đè cả biến. `computed()` tính và cache giá trị dẫn xuất theo các dependency được đọc, tránh tính lặp không cần thiết.",
           "sourceIds": [
-            "src.official.vue"
+            "src.official.vue",
+            "enrich.p4.vue.reactivity",
+            "demo.vue.computed"
           ],
           "outcomeIds": [
             "vue-reactivity.outcome.ref-reactive"
@@ -5038,9 +7336,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "vue.composition-api",
           "title": "Composition API nhóm các đoạn mã có cùng tính năng lại với nhau",
-          "explanation": "Composition API gom state và side effect theo capability trong `setup`/composable thay vì bắt buộc theo option; composable nên làm rõ input, output và lifecycle. Dùng `computed` cho giá trị dẫn xuất, `watch`/`watchEffect` cho side effect cần phản ứng; không mirror derived value vào state rồi đồng bộ thủ công. Cleanup timer/listener/subscription khi scope kết thúc để tránh rò rỉ và handler lặp.",
+          "explanation": "Composition API trong `<script setup>` gom state, `computed` và side effect theo từng tính năng và cho phép tách thành composable (`useXxx`) tái sử dụng giữa nhiều component mà mỗi lần gọi tạo state riêng. Dùng `watch` (chỉ định nguồn rõ, mặc định lazy) hoặc `watchEffect` (tự theo dõi dependency, chạy ngay) cho side effect như gọi API/timer; đăng ký `onCleanup` (ví dụ `controller.abort()`, `clearTimeout`) và xử lý ngoại lệ `AbortError` để không để lại unhandled rejection hoặc race condition khi nguồn đổi liên tục.",
           "sourceIds": [
-            "src.official.vue"
+            "src.official.vue",
+            "enrich.p4.vue.watch",
+            "demo.vue.composables"
           ],
           "outcomeIds": [
             "vue-reactivity.outcome.composables"
@@ -5048,14 +7348,46 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         }
       ],
       "sourceIds": [
-        "src.official.vue"
+        "src.official.vue",
+        "enrich.p4.vue.reactivity",
+        "enrich.p4.vue.watch",
+        "demo.vue.computed",
+        "demo.vue.composables"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.vue",
-          "supports": "Vue 3 sử dụng JavaScript Proxy để chặn các thao tác đọc và ghi trên đối tượng; Composition API nhóm các đoạn mã có cùng tính năng lại với nhau",
+          "supports": "Tổng quan hệ thống phản ứng Vue 3, <script setup> và Composition API",
           "coreIdeaIds": [
             "vue.reactivity-proxy",
+            "vue.composition-api"
+          ]
+        },
+        {
+          "sourceId": "enrich.p4.vue.reactivity",
+          "supports": "Cơ chế Proxy, khuyến nghị dùng ref() làm API chính và cạm bẫy destructure của reactive()",
+          "coreIdeaIds": [
+            "vue.reactivity-proxy"
+          ]
+        },
+        {
+          "sourceId": "demo.vue.computed",
+          "supports": "Computed properties có cache theo dependency và phân biệt với method/watcher",
+          "coreIdeaIds": [
+            "vue.reactivity-proxy"
+          ]
+        },
+        {
+          "sourceId": "enrich.p4.vue.watch",
+          "supports": "Phân biệt watch vs watchEffect và cơ chế hủy side effect với onCleanup",
+          "coreIdeaIds": [
+            "vue.composition-api"
+          ]
+        },
+        {
+          "sourceId": "demo.vue.composables",
+          "supports": "Quy ước thiết kế composable (useXxx), cô lập state theo lời gọi và cleanup vòng đời",
+          "coreIdeaIds": [
             "vue.composition-api"
           ]
         }
@@ -5106,6 +7438,161 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "vue.composition-api"
           ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.1",
+          "prompt": "Vì sao tài liệu chính thức Vue 3 khuyến nghị `ref()` làm API chính cho cả object thay vì chỉ `reactive()`?",
+          "answer": "`ref()` hoạt động với mọi kiểu dữ liệu, giữ được reactivity khi gán lại cả object (`state.value = newObj`), truyền qua tham số hàm hoặc destructure từ composable mà không bị đứt tracking.",
+          "explanation": "`reactive()` không gán lại được cả tham chiếu gốc và dễ mất kết nối khi destructure thuộc tính nguyên thủy, nên dùng `ref()` làm mặc định ít bẫy hơn.",
+          "coreIdeaIds": [
+            "vue.reactivity-proxy"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.2",
+          "prompt": "ref primitive được đọc trong script thế nào?",
+          "answer": "Qua .value; template có cơ chế unwrapping theo ngữ cảnh.",
+          "explanation": "Không suy mọi nested ref đều unwrap giống nhau.",
+          "coreIdeaIds": [
+            "vue.reactivity-proxy"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.3",
+          "prompt": "computed có nên gửi request POST trong getter không?",
+          "answer": "Không; getter nên biểu diễn derived state không side effects.",
+          "explanation": "Dùng event/action/watch đúng mục đích cho effects.",
+          "coreIdeaIds": [
+            "vue.composition-api"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.4",
+          "prompt": "Composable được dùng ở hai components có mặc định shared state không?",
+          "answer": "Không nếu mỗi call tạo state mới bên trong.",
+          "explanation": "State ngoài function có thể chia sẻ; ownership phải tường minh.",
+          "coreIdeaIds": [
+            "vue.composition-api"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.5",
+          "prompt": "reactive object bị thay reference ngoài tracking có vấn đề gì?",
+          "answer": "Consumers giữ proxy cũ có thể không nhận liên kết mới mong muốn.",
+          "explanation": "Dùng ref khi cần thay cả object hoặc cập nhật đúng proxy.",
+          "coreIdeaIds": [
+            "vue.reactivity-proxy"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.6",
+          "prompt": "watch async search cần xử lý kết quả cũ thế nào?",
+          "answer": "Cleanup/cancel hoặc kiểm generation trước cập nhật.",
+          "explanation": "Response đến ngược thứ tự không được ghi đè search mới.",
+          "coreIdeaIds": [
+            "vue.composition-api"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.7",
+          "prompt": "DOM có cập nhật ngay sau mỗi assignment reactive không?",
+          "answer": "Vue batch updates; chờ nextTick khi cần DOM sau flush.",
+          "explanation": "Không dùng sleep cố định làm thay thế synchronization.",
+          "coreIdeaIds": [
+            "vue.reactivity-proxy"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.8",
+          "prompt": "Composition API có bắt buộc bỏ Options API cũ không?",
+          "answer": "Không; có thể cùng tồn tại theo component/project constraints.",
+          "explanation": "Chọn cấu trúc theo tổ chức logic và compatibility, không chạy theo cú pháp.",
+          "coreIdeaIds": [
+            "vue.composition-api"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.9",
+          "prompt": "Sửa props object trong child có phù hợp one-way flow không?",
+          "answer": "Không nên; emit event hoặc action qua owner state.",
+          "explanation": "Nested mutation vẫn có thể xảy ra nhưng làm ownership khó kiểm soát.",
+          "coreIdeaIds": [
+            "vue.reactivity-proxy"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.10",
+          "prompt": "Watcher đăng ký ngoài lifecycle phù hợp cần lưu ý gì?",
+          "answer": "Chủ động stop/cleanup khi không được scope tự quản.",
+          "explanation": "Tránh leak effects khi component hoặc tác vụ kết thúc.",
+          "coreIdeaIds": [
+            "vue.composition-api"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.11",
+          "prompt": "Khác biệt chính giữa `computed` và method thông thường khi hiển thị dữ liệu dẫn xuất trong template là gì?",
+          "answer": "`computed` lưu cache theo các reactive dependency và chỉ tính lại khi dependency thay đổi; còn method chạy lại mỗi lần component re-render.",
+          "explanation": "Với phép tính lọc/sắp xếp mảng lớn, `computed` giúp tránh tính toán dư thừa khi các phần khác của component re-render.",
+          "options": [
+            "`computed` gửi API tự động còn method thì không",
+            "`computed` cache kết quả theo reactive dependencies; method luôn chạy lại ở mỗi lần re-render",
+            "Method chỉ dùng được trong Options API",
+            "`computed` không đọc được giá trị từ `ref()`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "vue.reactivity-proxy"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.12",
+          "prompt": "Trong callback `watch` có gọi `fetch(url, { signal: controller.signal })` và `onCleanup(() => controller.abort())`, tại sao vẫn phải bọc `try/catch` và bỏ qua `AbortError`?",
+          "answer": "Vì khi `controller.abort()` chạy, `fetch` reject promise bằng `AbortError`; nếu không bắt lỗi này sẽ tạo unhandled promise rejection hoặc hiển thị nhầm thông báo lỗi lên UI.",
+          "explanation": "Hủy request cũ là hành vi bình thường khi input thay đổi nhanh, không phải lỗi nghiệp vụ để báo cho người dùng.",
+          "options": [
+            "Để ngăn `onCleanup` chạy ở lần cập nhật tiếp theo",
+            "Vì `abort()` làm `fetch` reject với `AbortError`, cần bắt và bỏ qua để không thành unhandled rejection hoặc lỗi giả trên UI",
+            "Vì Vue không cho dùng `async/await` bên trong `watch`",
+            "Để ép request cũ vẫn ghi đè dữ liệu mới"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "vue.composition-api"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.13",
+          "prompt": "So với `watch(source, cb)`, `watchEffect(cb)` khác ở điểm nào?",
+          "answer": "`watchEffect` tự động theo dõi mọi reactive property được đọc trong lúc thực thi và mặc định chạy ngay lập tức; `watch` chỉ định nguồn theo dõi tường minh và mặc định lazy.",
+          "explanation": "`watch` cung cấp cả giá trị mới và cũ `(newVal, oldVal)`, phù hợp khi cần kiểm soát chính xác nguồn kích hoạt.",
+          "options": [
+            "`watchEffect` không hỗ trợ `onCleanup`",
+            "`watchEffect` tự thu thập dependency khi chạy và mặc định chạy ngay; `watch` chỉ định nguồn tường minh và mặc định lazy",
+            "`watch` luôn chạy trước khi component được khởi tạo còn `watchEffect` thì không",
+            "Hai hàm hoạt động giống hệt nhau"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "vue.composition-api"
+          ]
+        },
+        {
+          "id": "vue-reactivity-composition.demo.review.14",
+          "prompt": "Nếu một composable đang giữ `const state = reactive({ page: 1, loading: false })` và muốn component gọi có thể destructure `const { page, loading } = usePagination()` mà không mất reactivity, composable nên trả về gì?",
+          "answer": "`return toRefs(state)` (hoặc khai báo `page` và `loading` bằng `ref()` ngay từ đầu).",
+          "explanation": "`toRefs` chuyển mỗi property của `reactive` object thành một `ref` đồng bộ hai chiều với object gốc.",
+          "options": [
+            "`return { ...state }`",
+            "`return toRefs(state)`",
+            "`return JSON.parse(JSON.stringify(state))`",
+            "`return computed(() => state.page)`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "vue.reactivity-proxy",
+            "vue.composition-api"
+          ]
         }
       ],
       "examples": [
@@ -5116,10 +7603,38 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "language": "typescript"
         },
         {
-          "title": "watch với cleanup",
-          "explanation": "Dùng watch cho side effect theo nguồn cụ thể; hủy request cũ khi id đổi hoặc scope kết thúc.",
-          "code": "watch(userId, async (id, _old, onCleanup) => {\n  const controller = new AbortController()\n  onCleanup(() => controller.abort())\n  profile.value = await loadProfile(id, controller.signal)\n})",
+          "title": "watch với cleanup và xử lý AbortError",
+          "explanation": "Dùng `watch` cho side effect theo `userId`; hủy request cũ qua `onCleanup` và bắt `AbortError` trong `try/catch` để tránh unhandled rejection hoặc ghi nhầm lỗi lên UI.",
+          "code": "import { ref, watch } from \"vue\";\n\nconst userId = ref(1);\nconst profile = ref<Profile | null>(null);\nconst error = ref<string | null>(null);\n\nwatch(userId, async (id, _old, onCleanup) => {\n  const controller = new AbortController();\n  onCleanup(() => controller.abort());\n  try {\n    error.value = null;\n    profile.value = await loadProfile(id, controller.signal);\n  } catch (err) {\n    if (err instanceof Error && err.name === \"AbortError\") return;\n    error.value = \"Không thể tải hồ sơ người dùng\";\n  }\n});",
           "language": "typescript"
+        },
+        {
+          "title": "Derived total không cần watcher sao chép",
+          "explanation": "Giỏ hàng Vue có `quantity` và `price`. Yêu cầu: tính `total` bằng `computed` và không dùng watcher để đồng bộ thêm biến `total`; snippet chạy trong Vue Composition API setup.",
+          "language": "javascript",
+          "code": "import { ref, computed } from \"vue\";\n\nconst quantity = ref(2);\nconst price = ref(150);\nconst total = computed(() => quantity.value * price.value);\nif (total.value !== 300) throw new Error(\"Expected 300\");\nquantity.value = 3;\nif (total.value !== 450) throw new Error(\"Expected 450\");",
+          "expectedResult": "Total chuyển 300 → 450 khi quantity đổi, không có nguồn state total thứ hai. Nếu cập nhật DOM cần chờ flush/nextTick đúng lúc; computed getter không chứa request hoặc side effect."
+        },
+        {
+          "title": "Composable tái sử dụng trong <script setup>",
+          "explanation": "Đóng gói state phản ứng bằng `ref`, `computed` và dọn dẹp listener theo lifecycle vào composable `useWindowWidth`, rồi dùng trực tiếp trong `<script setup>`.",
+          "language": "vue",
+          "code": "<!-- useWindowWidth.ts -->\nimport { ref, computed, onMounted, onUnmounted } from \"vue\";\n\nexport function useWindowWidth() {\n  const width = ref(typeof window === \"undefined\" ? 1024 : window.innerWidth);\n  const isMobile = computed(() => width.value < 768);\n  const onResize = () => { width.value = window.innerWidth; };\n  onMounted(() => window.addEventListener(\"resize\", onResize));\n  onUnmounted(() => window.removeEventListener(\"resize\", onResize));\n  return { width, isMobile };\n}\n\n<!-- Component.vue -->\n<script setup lang=\"ts\">\nimport { useWindowWidth } from \"./useWindowWidth\";\nconst { width, isMobile } = useWindowWidth();\n</script>\n<template>\n  <p>{{ width }}px ({{ isMobile ? \"Mobile\" : \"Desktop\" }})</p>\n</template>",
+          "expectedResult": "Mỗi component gọi `useWindowWidth()` nhận bộ `ref` và `computed` độc lập, tự động gỡ listener `resize` khi component unmount mà không bị rò rỉ bộ nhớ."
+        }
+      ],
+      "practice": [
+        {
+          "id": "vue-reactivity-composition.demo.practice",
+          "title": "Thực hành: Xây dựng composable useDebouncedSearch trong <script setup>",
+          "instructions": "Tạo composable `useDebouncedSearch(query: Ref<string>, delayMs = 300)` dùng `ref`, `computed`, `watch` và `onCleanup`: 1) Khai báo `results = ref<Course[]>([])`, `loading = ref(false)`, `error = ref<string | null>(null)`, và `hasResults = computed(() => results.value.length > 0)`. 2) Trong `watch(query, (q, _old, onCleanup) => { ... })`, thiết lập `setTimeout` theo `delayMs` và `AbortController`; dùng `onCleanup` để `clearTimeout` lẫn `controller.abort()` khi `query` đổi hoặc component unmount. 3) Bọc `fetch` trong `try/catch` bỏ qua `AbortError`, cập nhật `loading` an toàn ở `finally`. 4) Tích hợp composable vào một component `<script setup lang=\"ts\">` có `<input v-model=\"query\" />` và kiểm chứng khi gõ nhanh liên tiếp không bị response cũ ghi đè response mới.",
+          "sourceIds": [
+            "src.official.vue",
+            "enrich.p4.vue.reactivity",
+            "enrich.p4.vue.watch",
+            "demo.vue.computed",
+            "demo.vue.composables"
+          ]
         }
       ]
     },
@@ -5127,10 +7642,14 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
       "derivation": "NEXEDU_AUTHORED",
       "topic": "Hệ thống phản ứng Vue 3 và Composition API",
       "sourceIds": [
-        "src.official.vue"
+        "src.official.vue",
+        "enrich.p4.vue.reactivity",
+        "enrich.p4.vue.watch",
+        "demo.vue.computed",
+        "demo.vue.composables"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },
@@ -5139,12 +7658,12 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
     "title": "Quản lý trạng thái và Điều hướng trong Vue: Pinia và Vue Router",
     "summary": "Tổ chức store trạng thái toàn cục với Pinia và cấu hình định tuyến đơn trang (SPA) với Vue Router.",
     "content": {
-      "scope": "Pinia stores (state, getters, actions), Vue Router (routes, nested routes, navigation guards).",
+      "scope": "Pinia stores (Option & Setup Store, state, getters, actions, `storeToRefs`, `$reset`), Vue Router (`createWebHistory` và server fallback, dynamic params reuse, nested routes, `beforeEach` navigation guards).",
       "inScope": [
-        "Tạo Pinia store dạng defineStore",
-        "Actions đồng bộ và bất đồng bộ trong store",
-        "Cấu hình router history mode và dynamic route parameters",
-        "Bảo vệ route đăng nhập với Navigation Guards (beforeEach)"
+        "Tạo Pinia store (`defineStore` dạng Option Store vs Setup Store, `storeToRefs`, `$reset`)",
+        "Actions đồng bộ/bất đồng bộ, quản lý lỗi và xóa state user khi logout",
+        "Cấu hình `createWebHistory()` (kèm server fallback `index.html`), nested routes và dynamic route params khi component bị reuse",
+        "Bảo vệ điều hướng với `router.beforeEach` (gọi `useStore()` bên trong guard) và ranh giới với authorization backend"
       ],
       "outOfScope": [
         "Vuex 3/4 cũ."
@@ -5163,10 +7682,11 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "vue.pinia-stores",
           "title": "Pinia là thư viện quản lý trạng thái chuẩn mực, nhẹ và an toàn kiểu cho Vue",
-          "explanation": "Pinia store khai báo state làm nguồn dữ liệu, getters cho giá trị dẫn xuất và actions cho thao tác đồng bộ/bất đồng bộ. Tách store theo miền dùng chung nhưng tránh biến mọi trạng thái cục bộ thành singleton toàn ứng dụng. Action có thể thất bại nên giữ error/loading state và đồng bộ dữ liệu server một cách tường minh; clear dữ liệu gắn user khi logout.",
+          "explanation": "Pinia hỗ trợ hai cú pháp `defineStore`: Option Store (`state`, `getters`, `actions` — có sẵn hàm `$reset()` để khôi phục `state` gốc) và Setup Store (`ref`, `computed`, `function` — linh hoạt dùng composable nhưng không có `$reset()` sẵn nên cần tự viết hàm `reset()`). Khi destructure từ store trong component, phải bọc bằng `storeToRefs(store)` để giữ reactivity cho `state` và `getters`, còn `actions` destructure trực tiếp. Tách store theo miền dùng chung, giữ loading/error state tường minh khi gọi async action và reset dữ liệu người dùng khi logout.",
           "sourceIds": [
             "src.official.vue",
-            "enrich.p4.pinia.store"
+            "enrich.p4.pinia.store",
+            "demo.pinia.state"
           ],
           "outcomeIds": [
             "vue-pinia.outcome.store"
@@ -5175,11 +7695,13 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         {
           "id": "vue.router-guards",
           "title": "Navigation Guards chặn và kiểm tra quyền trước khi component được mount",
-          "explanation": "`router.beforeEach` chạy trước khi điều hướng được xác nhận; guard có thể cho qua, redirect hoặc chờ quyết định bất đồng bộ. Dùng guard cho luồng đăng nhập và điều hướng, tránh redirect loop khi trang đích cũng bị chặn. Route record lồng nhau kết hợp layout cha/con; `router-view` trong layout cha render component con khớp URL. Route meta có thể khai báo chính sách để guard sử dụng. Guard phía client có thể bị bỏ qua và không thay xác thực hay kiểm quyền tài nguyên trên server.",
+          "explanation": "`createWebHistory()` tạo URL sạch không có `#`, nhưng đòi hỏi web server (Nginx/Caddy/SPA host) fallback mọi đường dẫn không phải static asset về `index.html` để tránh lỗi 404 khi F5 hoặc mở link trực tiếp. Khi chuyển giữa hai dynamic params của cùng một route (như `/courses/1` sang `/courses/2`), Vue Router tái sử dụng component hiện có nên `onMounted` không chạy lại; hãy dùng `watch(() => route.params.id, ...)` hoặc `onBeforeRouteUpdate`. Trong `router.beforeEach`, luôn gọi `useAuthStore()` bên trong callback (sau khi `app.use(pinia)` đã cài đặt), chặn vòng lặp redirect tới trang `login` và validate internal redirect path; lưu ý guard phía client chỉ phục vụ UX, không thay xác thực và kiểm quyền 401/403 trên server.",
           "sourceIds": [
             "enrich.p4.router.guards",
             "enrich.p4.router.nested",
-            "src.official.vue"
+            "src.official.vue",
+            "demo.vue-router.dynamic",
+            "demo.vue-router.history"
           ],
           "outcomeIds": [
             "vue-router.outcome.guards"
@@ -5190,12 +7712,15 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         "src.official.vue",
         "enrich.p4.pinia.store",
         "enrich.p4.router.guards",
-        "enrich.p4.router.nested"
+        "enrich.p4.router.nested",
+        "demo.vue-router.dynamic",
+        "demo.vue-router.history",
+        "demo.pinia.state"
       ],
       "learningReferences": [
         {
           "sourceId": "src.official.vue",
-          "supports": "Ngữ cảnh ứng dụng Vue và tích hợp routing/Pinia; cơ chế nested route và guard tra các chương Vue Router riêng bên dưới.",
+          "supports": "Ngữ cảnh ứng dụng Vue và tích hợp routing/Pinia; cơ chế chi tiết xem ở tài liệu Pinia và Vue Router",
           "coreIdeaIds": [
             "vue.pinia-stores",
             "vue.router-guards"
@@ -5203,21 +7728,42 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         },
         {
           "sourceId": "enrich.p4.pinia.store",
-          "supports": "State, getter, action và cách tổ chức store Pinia.",
+          "supports": "Cấu trúc Option Store vs Setup Store, getters, actions và vòng đời store Pinia",
+          "coreIdeaIds": [
+            "vue.pinia-stores"
+          ]
+        },
+        {
+          "sourceId": "demo.pinia.state",
+          "supports": "Quản lý state trong Pinia, giữ reactivity bằng storeToRefs() và reset state ($reset)",
           "coreIdeaIds": [
             "vue.pinia-stores"
           ]
         },
         {
           "sourceId": "enrich.p4.router.guards",
-          "supports": "Vòng đời navigation guard và quyết định điều hướng phía client.",
+          "supports": "Vòng đời navigation guard (beforeEach), tránh redirect loop và ranh giới với server authorization",
           "coreIdeaIds": [
             "vue.router-guards"
           ]
         },
         {
           "sourceId": "enrich.p4.router.nested",
-          "supports": "Route record lồng nhau và router-view render component con.",
+          "supports": "Route record lồng nhau và router-view render component con",
+          "coreIdeaIds": [
+            "vue.router-guards"
+          ]
+        },
+        {
+          "sourceId": "demo.vue-router.dynamic",
+          "supports": "Dynamic route params và phản ứng khi component bị reuse (watch route.params / beforeRouteUpdate)",
+          "coreIdeaIds": [
+            "vue.router-guards"
+          ]
+        },
+        {
+          "sourceId": "demo.vue-router.history",
+          "supports": "Chế độ createWebHistory() và yêu cầu fallback index.html trên web server",
           "coreIdeaIds": [
             "vue.router-guards"
           ]
@@ -5269,20 +7815,199 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
           "coreIdeaIds": [
             "vue.router-guards"
           ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.1",
+          "prompt": "Khi deploy ứng dụng Vue Router dùng `createWebHistory()`, người dùng bấm F5 ở `/courses/42` thì web server trả lỗi 404. Nguyên nhân và cách sửa là gì?",
+          "answer": "Server tìm file vật lý `/courses/42` không tồn tại; cần cấu hình web server fallback mọi route SPA không khớp file tĩnh về `index.html` (và xử lý trang 404 bằng catch-all route trong Vue Router).",
+          "explanation": "Khác với `createWebHashHistory()` dùng phần sau dấu `#` vốn không gửi lên server, `createWebHistory()` đổi đường dẫn URL thật nên cần server hỗ trợ.",
+          "coreIdeaIds": [
+            "vue.router-guards"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.2",
+          "prompt": "Pinia store singleton phía server có thể gây gì?",
+          "answer": "Lẫn state giữa SSR requests nếu scope không đúng.",
+          "explanation": "Tạo/bind store theo request theo hướng dẫn SSR.",
+          "coreIdeaIds": [
+            "vue.pinia-stores"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.3",
+          "prompt": "Destructure state trực tiếp từ store có giữ reactive binding không?",
+          "answer": "Có thể mất; dùng storeToRefs cho reactive state/getters khi phù hợp.",
+          "explanation": "Actions có thể destructure theo semantics store, không xử lý mọi field giống nhau.",
+          "coreIdeaIds": [
+            "vue.pinia-stores"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.4",
+          "prompt": "Khi viết Pinia store theo cú pháp Setup Store (`defineStore('auth', () => { ... })`) và gọi `store.$reset()`, chuyện gì xảy ra?",
+          "answer": "Pinia ném lỗi vì `$reset()` chỉ được tạo tự động cho Option Store; với Setup Store, bạn phải tự định nghĩa và export hàm `reset()` khôi phục từng `ref` về giá trị ban đầu.",
+          "explanation": "Setup Store không có hàm `state()` tách riêng để Pinia tự gọi lại, nên reset state phải viết tường minh.",
+          "coreIdeaIds": [
+            "vue.pinia-stores"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.5",
+          "prompt": "Guard redirect login liên tục thường do đâu?",
+          "answer": "Điều kiện chưa loại route login hoặc trạng thái auth chưa được xử lý rõ.",
+          "explanation": "Thiết kế public/protected/loading và redirect target được validate.",
+          "coreIdeaIds": [
+            "vue.router-guards"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.6",
+          "prompt": "Lưu token vào store có làm token bí mật khỏi JavaScript không?",
+          "answer": "Không; state client có thể truy cập từ cùng origin script.",
+          "explanation": "Auth storage phải theo threat model và policy, không coi store là vault.",
+          "coreIdeaIds": [
+            "vue.pinia-stores"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.7",
+          "prompt": "Tại sao gọi `const auth = useAuthStore()` ở top-level file `router/index.ts` thường gây lỗi runtime, và phải đặt ở đâu mới đúng?",
+          "answer": "Vì lúc module `router/index.ts` được import để tạo router, `app.use(createPinia())` có thể chưa chạy nên Pinia chưa active; phải gọi `useAuthStore()` bên trong callback `router.beforeEach(...)`.",
+          "explanation": "Khi guard `beforeEach` thực thi lúc điều hướng, `main.ts` đã cài đặt Pinia instance lên `app` nên `useAuthStore()` luôn tìm thấy active Pinia.",
+          "coreIdeaIds": [
+            "vue.pinia-stores",
+            "vue.router-guards"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.8",
+          "prompt": "Nested route có tự biết quyền mọi child không?",
+          "answer": "Không; metadata/guards và server permission phải được thiết kế đầy đủ.",
+          "explanation": "Đường dẫn phân cấp không tạo authorization tự động.",
+          "coreIdeaIds": [
+            "vue.router-guards"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.9",
+          "prompt": "Persist toàn bộ store vào localStorage có rủi ro gì?",
+          "answer": "Lưu dữ liệu nhạy cảm, stale actor state và schema lỗi phiên bản.",
+          "explanation": "Chỉ persist trường cần, có reset khi logout và migration/validation.",
+          "coreIdeaIds": [
+            "vue.pinia-stores"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.10",
+          "prompt": "Redirect từ query next nên chấp nhận URL bất kỳ không?",
+          "answer": "Không; validate target theo allowlist/internal route policy.",
+          "explanation": "Tránh open redirect và navigation ngoài phạm vi tin cậy.",
+          "coreIdeaIds": [
+            "vue.router-guards"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.11",
+          "prompt": "Khi trích xuất state `user`, getter `isAdmin` và action `logout` từ `const auth = useAuthStore()`, cách viết nào giữ đúng reactivity mà không làm hỏng hàm action?",
+          "answer": "`const { user, isAdmin } = storeToRefs(auth); const { logout } = auth;`.",
+          "explanation": "`storeToRefs` chỉ bọc các reactive property/getter thành `ref`, bỏ qua action và thuộc tính không phải reactive.",
+          "options": [
+            "`const { user, isAdmin, logout } = auth;`",
+            "`const { user, isAdmin } = storeToRefs(auth); const { logout } = auth;`",
+            "`const { user, isAdmin, logout } = toRaw(auth);`",
+            "`const { logout } = storeToRefs(auth);`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "vue.pinia-stores"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.12",
+          "prompt": "Lỗi `getActivePinia() was called but there was no active Pinia` trong file cấu hình router thường bắt nguồn từ đâu?",
+          "answer": "Gọi `useAuthStore()` ở phạm vi top-level của module trước khi `app.use(createPinia())` được thực thi.",
+          "explanation": "Đặt lời gọi `useAuthStore()` bên trong `router.beforeEach(...)` đảm bảo Pinia đã được khởi tạo và gắn vào ứng dụng.",
+          "options": [
+            "Do Pinia không hỗ trợ `defineStore` dạng arrow function",
+            "Do gọi `useXxxStore()` ở top-level trước khi `app.use(pinia)` chạy",
+            "Do thiếu `createWebHistory()` trong router",
+            "Do chưa cài Vue Router nested routes"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "vue.pinia-stores",
+            "vue.router-guards"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.13",
+          "prompt": "Người dùng đang xem `/courses/1` rồi bấm link sang `/courses/2` (cùng dùng `CourseDetail.vue`). Vì sao dữ liệu vẫn hiển thị khóa học 1 nếu bạn chỉ gọi `fetchCourse()` trong `onMounted`, và cách khắc phục chuẩn trong Composition API là gì?",
+          "answer": "Vì Vue Router tái sử dụng component instance hiện có; cần dùng `watch(() => route.params.courseId, loadCourse, { immediate: true })` hoặc `onBeforeRouteUpdate`.",
+          "explanation": "Không tạo instance mới giúp hiệu năng tốt hơn, nhưng buộc component phải phản ứng khi param thay đổi.",
+          "options": [
+            "`onMounted` luôn tự chạy lại mỗi khi `route.params` đổi",
+            "Component bị reuse nên cần `watch(() => route.params.courseId, ..., { immediate: true })` hoặc `onBeforeRouteUpdate`",
+            "Phải chuyển sang `createWebHashHistory()` mới đổi được dữ liệu",
+            "Gọi `store.$reset()` trong `onUnmounted`"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "vue.router-guards"
+          ]
+        },
+        {
+          "id": "vue-router-pinia.demo.review.14",
+          "prompt": "Khi cấu hình Vue Router với `createWebHistory()` trên Nginx/production, điều gì xảy ra nếu server KHÔNG có rule fallback `try_files $uri $uri/ /index.html;`?",
+          "answer": "Truy cập từ trang chủ rồi click `<router-link>` vẫn chạy, nhưng tải lại trang (F5) hoặc mở trực tiếp một deep-link như `/admin/users` sẽ trả về HTTP 404 từ server.",
+          "explanation": "Browser gửi request GET trực tiếp tới `/admin/users` lên web server; server phải trả `index.html` để Vue Router phía client tiếp quản định tuyến.",
+          "options": [
+            "Trang chủ cũng không mở được",
+            "Click `<router-link>` hoạt động, nhưng F5 hoặc mở trực tiếp deep-link sẽ gặp lỗi 404 từ web server",
+            "Pinia tự động lưu state vào URL hash",
+            "Vue Router tự chuyển sang chế độ memory history"
+          ],
+          "correctOption": 1,
+          "coreIdeaIds": [
+            "vue.router-guards"
+          ]
         }
       ],
       "examples": [
         {
           "title": "Pinia state/getter/action",
-          "explanation": "State giữ nguồn dữ liệu, getter suy ra giá trị và action thực hiện mutation/async work.",
+          "explanation": "State giữ nguồn dữ liệu, getter suy ra giá trị và action thực hiện mutation/async work; trích xuất state bằng `storeToRefs` ở component.",
           "code": "export const useCart = defineStore(\"cart\", {\n  state: () => ({ items: [] as Item[] }),\n  getters: { count: (s) => s.items.length },\n  actions: { clear() { this.items = [] } }\n})",
           "language": "typescript"
         },
         {
-          "title": "Router guard cho điều hướng",
-          "explanation": "Guard điều hướng UX; backend vẫn kiểm quyền trên resource.",
-          "code": "router.beforeEach((to) => {\n  if (to.meta.requiresAuth && !auth.isSignedIn) return { name: \"login\" }\n})",
+          "title": "Router guard gọi useAuthStore() bên trong beforeEach và tránh loop",
+          "explanation": "Gọi `useAuthStore()` bên trong `beforeEach` (sau khi Pinia đã active) và loại trừ route `login` để tránh vòng lặp redirect vô hạn.",
+          "code": "router.beforeEach((to) => {\n  const auth = useAuthStore();\n  if (to.meta.requiresAuth && !auth.isSignedIn && to.name !== \"login\") {\n    return { name: \"login\", query: { next: to.fullPath } };\n  }\n  if (to.name === \"login\" && auth.isSignedIn) {\n    return { name: \"dashboard\" };\n  }\n});",
           "language": "typescript"
+        },
+        {
+          "title": "Guard route là UX, owner API vẫn giữ quyền truy cập",
+          "explanation": "Màn quản lý cần đăng nhập và role `admin`; người dùng có thể sửa state Pinia trong DevTools. Mã dưới đây minh họa Setup Store (`useAuthStore` có `reset()`), `createWebHistory()`, kiểm tra redirect nội bộ an toàn trong `beforeEach` và xử lý phản hồi `403` từ backend.",
+          "language": "typescript",
+          "code": "import { ref, computed } from \"vue\";\nimport { defineStore } from \"pinia\";\nimport { createRouter, createWebHistory } from \"vue-router\";\n\nexport const useAuthStore = defineStore(\"auth\", () => {\n  const user = ref<{ id: string; role: \"student\" | \"admin\" } | null>(null);\n  const isSignedIn = computed(() => user.value !== null);\n  function reset() { user.value = null; }\n  return { user, isSignedIn, reset };\n});\n\nexport const router = createRouter({\n  history: createWebHistory(),\n  routes: [\n    { path: \"/login\", name: \"login\", component: () => import(\"./LoginView.vue\") },\n    { path: \"/admin\", name: \"admin\", meta: { requiresAuth: true, role: \"admin\" }, component: () => import(\"./AdminView.vue\") },\n  ],\n});\n\nrouter.beforeEach((to) => {\n  const auth = useAuthStore();\n  if (to.meta.requiresAuth && !auth.isSignedIn && to.name !== \"login\") {\n    const nextPath = to.fullPath.startsWith(\"/\") && !to.fullPath.startsWith(\"//\") ? to.fullPath : \"/\";\n    return { name: \"login\", query: { next: nextPath } };\n  }\n  if (to.meta.role && auth.user?.role !== to.meta.role) {\n    return { name: \"login\" };\n  }\n});",
+          "expectedResult": "Sửa store/URL trên trình duyệt không mở được dữ liệu API vì server vẫn xác thực phiên và role. Guard chỉ ngăn navigation không phù hợp mà không tạo redirect loop hay open redirect; phản hồi backend 403 được xử lý an toàn với thông báo thân thiện, không đẩy payload nội bộ lên UI."
+        }
+      ],
+      "practice": [
+        {
+          "id": "vue-router-pinia.demo.practice",
+          "title": "Thực hành: Kết hợp useAuthStore, nested route /courses/:courseId, beforeEach và watch param",
+          "instructions": "1) Tạo Setup Store `useAuthStore` (bằng `defineStore('auth', () => { ... })`) quản lý `user`, `isSignedIn`, hàm `logout()` tự reset state về `null`; ở component header dùng `storeToRefs(useAuthStore())` để đọc `user` mà giữ reactivity. 2) Cấu hình router với `createWebHistory()` (ghi chú cấu hình server fallback `index.html`) gồm nested route `/courses` chứa child `:courseId` (`meta: { requiresAuth: true }`) render qua `<router-view />`. 3) Viết `router.beforeEach` gọi `useAuthStore()` bên trong guard, chuyển hướng sang `login` nếu chưa đăng nhập (không tạo loop và chỉ nhận đường dẫn `next` nội bộ hợp lệ). 4) Trong component `CourseDetail.vue`, dùng `watch(() => route.params.courseId, ..., { immediate: true })` (kèm hủy request cũ) để tải lại đúng dữ liệu khi người dùng chuyển từ `/courses/1` sang `/courses/2` mà không mount lại component.",
+          "sourceIds": [
+            "src.official.vue",
+            "enrich.p4.pinia.store",
+            "enrich.p4.router.guards",
+            "enrich.p4.router.nested",
+            "demo.vue-router.dynamic",
+            "demo.vue-router.history",
+            "demo.pinia.state"
+          ]
         }
       ]
     },
@@ -5293,10 +8018,13 @@ export const CANDIDATE_ITEMS_PART4:RoadmapItem[]=
         "src.official.vue",
         "enrich.p4.pinia.store",
         "enrich.p4.router.guards",
-        "enrich.p4.router.nested"
+        "enrich.p4.router.nested",
+        "demo.vue-router.dynamic",
+        "demo.vue-router.history",
+        "demo.pinia.state"
       ],
-      "accessedAt": "2026-10-14",
-      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references",
+      "accessedAt": "2026-12-04",
+      "sourceRevision": "NexEdu independently authored Vietnamese knowledge enrichment and review corrections 2026-10-14; direct references checked, legacy source access limitations disclosed in learning references; practical enrichment independently authored 2026-12-04",
       "editorId": "nexedu.knowledge-enrichment"
     }
   },

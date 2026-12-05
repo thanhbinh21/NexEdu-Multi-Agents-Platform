@@ -39,13 +39,14 @@ test('Unified AI Workspace guest smoke renders single workspace without dual mod
     { width: 320, height: 740 },
   ] as const;
 
-  await page.goto(`${origin}/my-roadmaps/operator`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${origin}/ai`, { waitUntil: 'domcontentloaded' });
+  await expect(page).toHaveTitle('NexEdu AI');
   for (const vp of viewports) {
     await page.setViewportSize(vp);
-    await expect(page.getByRole('heading', { name: /Hôm nay bạn muốn học hay lập lộ trình nào\?/i })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('heading', { name: 'NexEdu AI', exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole('navigation', { name: 'Chế độ Trợ lý AI' })).toHaveCount(0);
 
-    await expect(page.getByRole('main').getByRole('link', { name: 'Đăng nhập', exact: true })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('link', { name: 'Đăng nhập để tiếp tục', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vp.width);
   }
 

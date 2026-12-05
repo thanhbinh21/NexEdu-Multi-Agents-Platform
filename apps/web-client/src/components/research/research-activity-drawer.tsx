@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import Link from 'next/link';
 import { FocusTrap } from 'focus-trap-react';
 import {
@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ResearchViewV1 } from '@lms/types';
-import { Agent2Avatar } from '@/components/ai/agent-identities';
+import { Agent1Avatar, Agent2Avatar } from '@/components/ai/agent-identities';
 import { Button } from '@/components/ui/button';
 import { DialogPortal } from '@/components/ui/dialog';
 import { getResearchStatusLabel, PHASE_LABELS } from '@/components/roadmap/personal/operator/research/research-labels';
@@ -31,6 +31,7 @@ export interface ResearchActivityDrawerProps {
   currentConversationId?: string | null;
   onSelectConversation?: (conversationId: string) => void;
   onRequestCancelTask?: (task: ResearchViewV1) => void;
+  unifiedTaskList?: ReactNode;
 }
 
 export function ResearchActivityDrawer({
@@ -39,6 +40,7 @@ export function ResearchActivityDrawer({
   currentConversationId,
   onSelectConversation,
   onRequestCancelTask,
+  unifiedTaskList,
 }: ResearchActivityDrawerProps) {
   const { resolvedTheme } = useAiWorkspaceTheme();
   const { activeTasks, recentTasks, loading, error, refreshNow } = useResearchActivity();
@@ -197,17 +199,17 @@ export function ResearchActivityDrawer({
             <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3.5">
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-info/15">
-                  <Agent2Avatar className="size-5" />
+                  {unifiedTaskList ? <Agent1Avatar className="size-5" /> : <Agent2Avatar className="size-5" />}
                 </div>
                 <div className="min-w-0">
                   <h2 id={titleId} className="truncate text-sm font-bold text-foreground">
-                    Các nghiên cứu đang hỗ trợ
+                    {unifiedTaskList ? 'Tác vụ AI' : 'Các nghiên cứu đang hỗ trợ'}
                   </h2>
-                  <p className="text-[11px] text-muted-foreground">
+                  {!unifiedTaskList && <p className="text-[11px] text-muted-foreground">
                     {activeTasks.length > 0
                       ? `${activeTasks.length} nghiên cứu đang chạy hoặc chờ lượt`
                       : 'Không có nghiên cứu đang chạy'}
-                  </p>
+                  </p>}
                 </div>
               </div>
 
@@ -227,7 +229,7 @@ export function ResearchActivityDrawer({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="Đóng bảng hoạt động nghiên cứu"
+                  aria-label={unifiedTaskList ? 'Đóng bảng tác vụ' : 'Đóng bảng hoạt động nghiên cứu'}
                   onClick={onClose}
                   className="min-h-11 min-w-11 rounded-xl text-muted-foreground hover:text-foreground"
                 >
@@ -237,6 +239,7 @@ export function ResearchActivityDrawer({
             </div>
 
             <div className="flex-1 space-y-5 overflow-y-auto p-4">
+              {unifiedTaskList}
               {error && (
                 <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                   {error}

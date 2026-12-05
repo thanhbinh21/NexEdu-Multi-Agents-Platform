@@ -1,12 +1,24 @@
 import { describe, expect, it } from 'vitest';
+import type { PersonalRoadmapView } from '@lms/types';
 import {
   canRecoverRoadmapAction,
+  canStartWorkspaceConversation,
   composeSlotFromIntent,
   isWorkspaceSubmitReady,
   normalizeWorkspaceUrlParams,
+  parseUnifiedWorkspaceUrl,
+  followWorkspaceUrlSelection,
   parseWorkspaceCommand,
   resetWorkspaceStateForActorSwitch,
   verifyWorkflowLinkage,
+  unifiedHistoryHref,
+  unifiedTaskHref,
+  selectUnifiedWorkspaceFocusSource,
+  clearUnifiedWorkspaceFocusSource,
+  type ItemReorderEditPreview,
+  unifiedWorkspaceFocusRequestRefs,
+  ownedEditMenuOperations,
+  resolveItemReorderPreviewLabels,
 } from './agent-workspace-state';
 
 const convId = '11111111-1111-4111-8111-111111111111';
@@ -15,6 +27,130 @@ const taskId = '33333333-3333-4333-8333-333333333333';
 const taskOther = '44444444-4444-4444-8444-444444444444';
 
 describe('agent-workspace-state', () => {
+  it('offers only supported owner edit operations from the unified workspace', () => {
+    expect(ownedEditMenuOperations(true)).toEqual(['RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER']);
+    expect(ownedEditMenuOperations(false)).toEqual(['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS']);
+  });
+
+  it('resolves reorder preview names from the exact fresh target revision', () => {
+    const edit: ItemReorderEditPreview = {
+      planId: 'plan.backend', revision: 9,
+      operation: {
+        kind: 'ITEM_REORDER', noOp: false, groupId: 'group.backend',
+        before: [{ placementId: 'placement.pg-types', order: 7 }, { placementId: 'placement.pg-indexes', order: 8 }],
+        after: [{ placementId: 'placement.pg-types', order: 6 }, { placementId: 'placement.pg-indexes', order: 7 }],
+      },
+    };
+    const target = {
+      id: 'plan.backend', status: 'ACTIVE', revision: 9,
+      document: {
+        groups: [{ id: 'group.backend', title: 'PostgreSQL nâng cao', order: 0 }],
+        placements: [
+          { id: 'placement.pg-types', groupId: 'group.backend', order: 7, ref: { kind: 'CANONICAL', itemId: 'canonical.postgresql-advanced-types' }, context: '' },
+          { id: 'placement.pg-indexes', groupId: 'group.backend', order: 8, ref: { kind: 'CANONICAL', itemId: 'canonical.postgresql-indexes' }, context: '' },
+        ],
+        privateItems: [],
+      },
+      resolutions: [
+        { itemId: 'canonical.postgresql-advanced-types', state: 'AVAILABLE', title: 'PostgreSQL Advanced Types' },
+        { itemId: 'canonical.postgresql-indexes', state: 'AVAILABLE', title: 'PostgreSQL Indexes' },
+      ],
+    } as unknown as PersonalRoadmapView;
+
+    expect(resolveItemReorderPreviewLabels(edit, target, null)).toEqual({
+      placementLabels: {
+        'placement.pg-types': 'PostgreSQL Advanced Types',
+        'placement.pg-indexes': 'PostgreSQL Indexes',
+      },
+      groupLabels: { 'group.backend': 'PostgreSQL nâng cao' },
+    });
+    expect(resolveItemReorderPreviewLabels(edit, { ...target, revision: 8 }, null)).toBeNull();
+    expect(resolveItemReorderPreviewLabels(edit, { ...target, resolutions: [] }, null)).toBeNull();
+  });
+
+  it('binds exactly one unified focus to its URL conversation and preserves safe return intent', () => {
+    expect(parseUnifiedWorkspaceUrl(new URLSearchParams({
+      conversation: convId, artifact: taskId, view: 'tasks', returnTo: '/my-roadmaps',
+    }))).toEqual({ conversationId: convId, focus: { kind: 'artifact', id: taskId }, view: 'tasks', returnTo: '/my-roadmaps' });
+    expect(parseUnifiedWorkspaceUrl(new URLSearchParams({
+      conversation: convOther, job: taskOther,
+    }))).toEqual({ conversationId: convOther, focus: { kind: 'job', id: taskOther } });
+    expect(parseUnifiedWorkspaceUrl(new URLSearchParams({ requestId: taskId }))).toEqual({ requestRecoveryId: taskId });
+  });
+
+  it('rejects combined or unbound focus without exposing any selection to the workspace', () => {
+    for (const query of [
+      `conversation=${convId}&task=${taskId}`,
+      `conversation=${convId}&session=${taskId}&workflow=${taskOther}`,
+      `conversation=${convId}&artifact=${taskId}&artifact=${taskOther}`,
+      `job=${taskId}`,
+      `conversation=${convId}&workflow=`,
+    ]) {
+      expect(parseUnifiedWorkspaceUrl(new URLSearchParams(query))).toEqual({
+        invalidMessage: 'Không thể mở nội dung theo liên kết này.',
+      });
+    }
+  });
+
+  it('keeps Item and placement ownership references on an unsent contextual entry', () => {
+    expect(parseUnifiedWorkspaceUrl(new URLSearchParams({
+      contextKind: 'ITEM', id: 'sql-joins', roadmapId: taskId, returnTo: `/my-roadmaps/${taskId}`,
+    }))).toEqual({
+      preselect: { kind: 'ITEM', id: 'sql-joins', roadmapId: taskId }, returnTo: `/my-roadmaps/${taskId}`,
+    });
+  });
+
+  it('keeps an in-flight local conversation binding but resets the workspace on back and forward', () => {
+    const unsent = { seen: 'draft', mount: 0, local: '' };
+    const admitted = followWorkspaceUrlSelection({ ...unsent, local: 'conversation-a' }, 'conversation-a');
+    expect(admitted.mount).toBe(0);
+    const back = followWorkspaceUrlSelection(admitted, 'draft');
+    const forward = followWorkspaceUrlSelection(back, 'conversation-a');
+    expect(back.mount).toBe(1);
+    expect(forward.mount).toBe(2);
+  });
+
+  it('requires explicit unified availability without altering legacy chat availability', () => {
+    const unifiedConsentProfile = { termsVersion: 'unified-terms', profileVersion: 'unified-profile', disclosure: 'Quyền chia sẻ' };
+    expect(canStartWorkspaceConversation('UNIFIED_V1', { enabled: true })).toBe(false);
+    expect(canStartWorkspaceConversation('UNIFIED_V1', { enabled: true, unifiedEnabled: false, unifiedConsentProfile })).toBe(false);
+    expect(canStartWorkspaceConversation('UNIFIED_V1', { enabled: true, unifiedEnabled: true })).toBe(false);
+    expect(canStartWorkspaceConversation('UNIFIED_V1', { enabled: false, unifiedEnabled: true, unifiedConsentProfile })).toBe(true);
+    expect(canStartWorkspaceConversation(undefined, { enabled: true })).toBe(true);
+  });
+
+  it('retains legacy record URLs and binds child links to their original conversation', () => {
+    expect(unifiedHistoryHref({ kind: 'LEGACY_RESEARCH', id: taskId, conversationId: convId })).toBe(`/research?task=${taskId}`);
+    expect(unifiedHistoryHref({ kind: 'LEGACY_OPERATOR', id: taskId, conversationId: convId })).toBe(`/my-roadmaps/operator?task=${taskId}`);
+    expect(unifiedHistoryHref({ kind: 'ARTIFACT', id: taskId })).toBeNull();
+    expect(unifiedHistoryHref({ kind: 'STUDY_SESSION', id: taskId, conversationId: convOther })).toBe(`/ai?conversation=${convOther}&session=${taskId}`);
+    expect(unifiedTaskHref({ id: taskId, conversationId: convOther, status: 'RUNNING' })).toBe(`/ai?conversation=${convOther}&job=${taskId}`);
+    expect(unifiedTaskHref({ id: taskId, conversationId: convOther, status: 'COMPLETED', artifactId: taskOther })).toBe(`/ai?conversation=${convOther}&artifact=${taskOther}`);
+  });
+
+  it('keeps selected Coach and Analyst sources together only within their conversation', () => {
+    const coach = selectUnifiedWorkspaceFocusSource(null, {
+      kind: 'session', conversationId: convId, id: taskId, label: 'Ôn authentication và authorization',
+    });
+    const both = selectUnifiedWorkspaceFocusSource(coach, {
+      kind: 'artifact', conversationId: convId, id: taskOther, label: 'Kết quả phân tích SQL',
+    });
+    expect(both).toEqual({
+      conversationId: convId,
+      session: { id: taskId, label: 'Ôn authentication và authorization' },
+      artifact: { id: taskOther, label: 'Kết quả phân tích SQL' },
+    });
+    expect(clearUnifiedWorkspaceFocusSource(both, 'session', taskId)).toEqual({
+      conversationId: convId,
+      artifact: { id: taskOther, label: 'Kết quả phân tích SQL' },
+    });
+    expect(selectUnifiedWorkspaceFocusSource(both, {
+      kind: 'session', conversationId: convOther, id: taskId, label: 'Ôn SQL',
+    })).toEqual({ conversationId: convOther, session: { id: taskId, label: 'Ôn SQL' } });
+    expect(unifiedWorkspaceFocusRequestRefs(both, convId)).toEqual({ selectedSessionId: taskId, selectedArtifactId: taskOther });
+    expect(unifiedWorkspaceFocusRequestRefs(both, convOther)).toEqual({});
+  });
+
   it('waits for draft and selected conversation hydration before enabling submit', () => {
     expect(isWorkspaceSubmitReady({ conversationId: convId, loadedConversationId: undefined, draftReady: true })).toBe(false);
     expect(isWorkspaceSubmitReady({ conversationId: convId, loadedConversationId: convOther, draftReady: true })).toBe(false);
@@ -96,7 +232,7 @@ describe('agent-workspace-state', () => {
     expect(verifyWorkflowLinkage({
       requestedConversationId: convId,
       requestedWorkflowTaskId: taskId,
-      loadedConversationTurns: [],
+      loadedConversationTurns: [{ actionRef: { kind: 'ROADMAP', taskId } }],
       loadedTaskOrigin: { conversationId: convOther, turnId: '55555555-5555-4555-8555-555555555555' },
     })).toEqual({ linked: false });
 

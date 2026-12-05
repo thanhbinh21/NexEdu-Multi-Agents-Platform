@@ -1,6 +1,8 @@
 ﻿import { validateRoadmapDataset, type RoadmapDataset, type RoadmapItem, type Roadmap } from '@lms/types';
 export const cloneRoadmapDraft=(data:RoadmapDataset):RoadmapDataset=>structuredClone(data);
 export const validateEditableRoadmapDraft=validateRoadmapDataset;
+export function updateRoadmapDraftValue(root:unknown,path:string[],value:unknown):unknown { if(!path.length)return value;const [head,...tail]=path;if(Array.isArray(root))return root.map((item,index)=>index===Number(head)?updateRoadmapDraftValue(item,tail,value):item);return {...(root as object),[head]:updateRoadmapDraftValue((root as Record<string,unknown>)[head],tail,value)}; }
+export function retireRoadmapDraft(dataset:RoadmapDataset,roadmapId:string,retire=true):RoadmapDataset|null { const next=cloneRoadmapDraft(dataset);const roadmap=next.roadmaps.find(value=>value.id===roadmapId);if(!roadmap)return null;roadmap.status=retire?'RETIRED':'PREVIEW';return next; }
 export function isSavedRoadmapRecordId(savedDataset:RoadmapDataset,currentDataset:RoadmapDataset,path:string[],id:string):boolean {
   const collection=path[0] as keyof Pick<RoadmapDataset,'roadmaps'|'items'|'sources'|'resources'|'itemResourceMappings'>|undefined;
   if(!collection)return false;

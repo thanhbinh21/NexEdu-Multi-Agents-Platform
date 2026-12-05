@@ -421,17 +421,17 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "css-layouts.outcome.flexbox",
       "css-layouts.outcome.grid"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "css-responsive-media",
     "resourceId": "resource.src.official.css",
-    "supports": "Mobile-first bắt đầu từ giao diện đơn giản nhất cho màn hình nhỏ; CSS Variables cho phép thay đổi theme trong thời gian chạy",
+    "supports": "Mobile-first bắt đầu từ lớp nền cho màn hình hẹp; CSS Custom Properties hỗ trợ chuyển đổi theme tại runtime",
     "outcomeIds": [
       "css-responsive.outcome.mobile-first",
       "css-responsive.outcome.variables"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "data-engineering-fundamentals",
@@ -500,7 +500,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "data-pipeline-quality",
     "resourceId": "resource.src.learn.de-quality",
-    "supports": "dbt data tests: assertion, generic tests, warn/error severity and stored failure rows.",
+    "supports": "Kiểm thử dữ liệu theo hợp đồng schema, kiểm tra giá trị hợp lệ và lưu dòng lỗi để đối soát",
     "outcomeIds": [
                     "data-pipeline-quality.outcome.2"
                   ],
@@ -622,32 +622,32 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "docker-compose-orchestration",
     "resourceId": "resource.src.official.docker",
-    "supports": "Docker Compose khai báo toàn bộ hạ tầng phát triển dưới dạng mã nguồn (IaC); Docker Compose tự động cấp phát máy chủ DNS nội bộ cho mạng bridged",
+    "supports": "Compose khai báo stack đa dịch vụ và thứ tự khởi động; user-defined bridge network cung cấp DNS nội bộ theo tên service",
     "outcomeIds": [
       "docker-compose.outcome.stack",
       "docker-compose.outcome.healthcheck"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "docker-security-best-practices",
     "resourceId": "resource.src.official.docker",
-    "supports": "Multi-stage builds tách biệt môi trường biên dịch khỏi môi trường chạy thực tế; Mặc định tiến trình trong container chạy với quyền root của máy chủ host",
+    "supports": "Multi-stage build tách giai đoạn biên dịch khỏi runtime; chạy non-root giúp giảm đặc quyền khi tiến trình trong container bị khai thác",
     "outcomeIds": [
       "docker-sec.outcome.multistage",
       "docker-sec.outcome.nonroot"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "e2e-testing-playwright",
     "resourceId": "resource.src.official.playwright",
-    "supports": "Playwright tự động chờ đợi phần tử có thể tương tác trước khi hành động; Tìm kiếm phần tử theo góc nhìn của người dùng thực tế",
+    "supports": "Playwright thực hiện actionability checks trước nhiều thao tác và ưu tiên locator theo vai trò/nhãn nhìn thấy bởi người dùng",
     "outcomeIds": [
       "playwright.outcome.e2e-flow",
       "playwright.outcome.pom"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "eda-visualization",
@@ -694,13 +694,13 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "frontend-performance-delivery",
     "resourceId": "resource.src.web-vitals",
-    "supports": "Đo trải nghiệm thực tế của người dùng; Ưu tiên nội dung thiết yếu; Giới hạn công việc trong lúc tương tác",
+    "supports": "Đo trải nghiệm thực tế của người dùng (LCP, CLS, INP); Ưu tiên tài nguyên thiết yếu; Giới hạn long task trong lúc tương tác",
     "outcomeIds": [
       "frontend-performance-delivery.outcome.1",
       "frontend-performance-delivery.outcome.2",
       "frontend-performance-delivery.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "git-branching-strategies",
@@ -865,12 +865,12 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "html5-semantic-structure",
     "resourceId": "resource.src.official.html",
-    "supports": "Thẻ ngữ nghĩa truyền tải ý nghĩa tài liệu, không dùng chỉ để hiển thị; Mỗi input cần liên kết tường minh với một `<label>`",
+    "supports": "Thẻ ngữ nghĩa truyền tải cấu trúc tài liệu cho trình duyệt và trình đọc màn hình; Mỗi input cần liên kết tường minh với label",
     "outcomeIds": [
       "html5.outcome.semantics",
       "html5.outcome.forms"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "http-api-fundamentals",
@@ -1195,7 +1195,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "kafka-event-streaming",
     "resourceId": "resource.src.official.kafka",
-    "supports": "Kafka chỉ đảm bảo thứ tự thông điệp tuyệt đối trong phạm vi một Partition duy nhất; Kafka sử dụng mô hình kéo (Pull model) cho phép Consumer tự kiểm soát tốc độ xử lý",
+    "supports": "Kafka lưu thông điệp theo thứ tự ghi vào từng partition và cho phép consumer group đọc theo offset độc lập",
     "outcomeIds": [
       "kafka.outcome.partitions",
       "kafka.outcome.consumer-group"
@@ -1215,7 +1215,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "kubernetes-fundamentals",
     "resourceId": "resource.src.learn.k8s-services",
-    "supports": "Service và discovery ổn định",
+    "supports": "Service và discovery ổn định cho Pod có vòng đời động",
     "outcomeIds": [
       "kubernetes-fundamentals.outcome.3"
     ],
@@ -1224,7 +1224,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "kubernetes-fundamentals",
     "resourceId": "resource.src.learn.k8s-probes",
-    "supports": "Probe sức khỏe và readiness",
+    "supports": "Readiness, liveness, startup probes và chẩn đoán sự cố",
     "outcomeIds": [
       "kubernetes-fundamentals.outcome.4"
     ],
@@ -1233,7 +1233,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "kubernetes-fundamentals",
     "resourceId": "resource.src.learn.k8s-resources",
-    "supports": "Tài nguyên và cấu hình",
+    "supports": "Requests/limits tài nguyên và cấu hình tách biệt",
     "outcomeIds": [
       "kubernetes-fundamentals.outcome.4"
     ],
@@ -1734,12 +1734,12 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "nextjs-app-router",
     "resourceId": "resource.src.official.nextjs",
-    "supports": "Server Components chạy hoàn toàn trên server và không gửi mã JS về client; \"use client\" đánh dấu ranh giới bắt đầu của tương tác người dùng",
+    "supports": "Server Components mặc định thực thi phía server; \"use client\" đánh dấu ranh giới client tương tác và định tuyến theo thư mục App Router",
     "outcomeIds": [
       "nextjs-app.outcome.rsc",
       "nextjs-app.outcome.routing"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "nextjs-rendering-strategies",
@@ -1772,7 +1772,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "nodejs-backend-fundamentals",
     "resourceId": "resource.src.node",
-    "supports": "Ranh giới HTTP và kiểm tra input; Lỗi và quản lý tài nguyên",
+    "supports": "Vòng đời process, tín hiệu dừng và xử lý lỗi boundary",
     "outcomeIds": [
       "nodejs-backend-fundamentals.outcome.2",
       "nodejs-backend-fundamentals.outcome.4"
@@ -1782,7 +1782,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "nodejs-backend-fundamentals",
     "resourceId": "resource.src.http",
-    "supports": "Ranh giới HTTP và kiểm tra input",
+    "supports": "Ranh giới HTTP, kích thước payload và kiểm tra input",
     "outcomeIds": [
       "nodejs-backend-fundamentals.outcome.2"
     ],
@@ -1791,7 +1791,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "nodejs-backend-fundamentals",
     "resourceId": "resource.src.learn.node-env",
-    "supports": "Vòng đời process và cấu hình",
+    "supports": "Cấu hình môi trường và đóng tài nguyên an toàn",
     "outcomeIds": [
       "nodejs-backend-fundamentals.outcome.3"
     ],
@@ -1800,7 +1800,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "nodejs-backend-fundamentals",
     "resourceId": "resource.src.learn.node-modules",
-    "supports": "Module và ranh giới service",
+    "supports": "Module và ranh giới tổ chức mã",
     "outcomeIds": [
       "nodejs-backend-fundamentals.outcome.4"
     ],
@@ -1919,7 +1919,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "python-fundamentals",
     "resourceId": "resource.src.python-typing",
-    "supports": "Hàm và hợp đồng đối số",
+    "supports": "Hàm, hợp đồng đối số và type hints",
     "outcomeIds": [
       "python-fundamentals.outcome.4"
     ],
@@ -1928,7 +1928,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "python-fundamentals",
     "resourceId": "resource.src.python-errors",
-    "supports": "Exception và module",
+    "supports": "Xử lý exception ở ranh giới phục hồi",
     "outcomeIds": [
       "python-fundamentals.outcome.4"
     ],
@@ -1937,7 +1937,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "python-fundamentals",
     "resourceId": "resource.src.python-modules",
-    "supports": "Exception và module",
+    "supports": "Module, import và đóng gói mã",
     "outcomeIds": [
       "python-fundamentals.outcome.4"
     ],
@@ -1962,7 +1962,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
       "qa-risk-testing.outcome.2",
       "qa-risk-testing.outcome.3"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "react-fundamentals",
@@ -2117,12 +2117,12 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "spark-rdd-dataframes",
     "resourceId": "resource.src.official.spark",
-    "supports": "Spark không thực thi ngay mà xây dựng đồ thị có hướng DAG các phép toán; Broadcast Join loại bỏ việc xáo trộn mạng tốn kém khi kết hợp bảng nhỏ với bảng lớn",
+    "supports": "Spark thực thi lazy theo đồ thị DAG; Broadcast Join đổi shuffle bảng lớn lấy truyền và giữ bản sao bảng nhỏ phù hợp bộ nhớ executor",
     "outcomeIds": [
       "spark.outcome.dataframe",
       "spark.outcome.shuffle-tuning"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "spring-boot-foundations",
@@ -2493,12 +2493,12 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "terraform-hcl-state",
     "resourceId": "resource.src.official.terraform",
-    "supports": "Terraform mô tả trạng thái mong muốn (desired state), không phải các bước thực hiện mệnh lệnh; Tệp state là bản đồ liên kết giữa mã nguồn Terraform và tài nguyên thực trên đám mây",
+    "supports": "Terraform mô tả trạng thái mong muốn bằng HCL; tệp state ánh xạ cấu hình với tài nguyên thực tế",
     "outcomeIds": [
       "terraform.outcome.plan-apply",
       "terraform.outcome.state"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "terraform-modules-workspaces",
@@ -2543,22 +2543,22 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "vue-reactivity-composition",
     "resourceId": "resource.src.official.vue",
-    "supports": "Vue 3 sử dụng JavaScript Proxy để chặn các thao tác đọc và ghi trên đối tượng; Composition API nhóm các đoạn mã có cùng tính năng lại với nhau",
+    "supports": "Vue 3 theo dõi reactivity qua ref/reactive (Proxy) và đóng gói logic tái sử dụng bằng Composition API",
     "outcomeIds": [
       "vue-reactivity.outcome.ref-reactive",
       "vue-reactivity.outcome.composables"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "vue-router-pinia",
     "resourceId": "resource.src.official.vue",
-    "supports": "Pinia là thư viện quản lý trạng thái chuẩn mực, nhẹ và an toàn kiểu cho Vue; Navigation Guards chặn và kiểm tra quyền trước khi component được mount",
+    "supports": "Quản lý trạng thái ứng dụng Vue bằng Pinia và điều hướng kèm navigation guards với Vue Router",
     "outcomeIds": [
       "vue-pinia.outcome.store",
       "vue-router.outcome.guards"
     ],
-    "status": "PENDING"
+    "status": "REVIEWED"
   },
   {
     "itemId": "web-accessibility-responsive",
@@ -2785,7 +2785,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "data-pipeline-quality",
     "resourceId": "resource.postgresql.18.constraints",
-    "supports": "PostgreSQL CHECK, UNIQUE and foreign-key constraints enforce selected invariants at the write boundary.",
+    "supports": "Ràng buộc CHECK, UNIQUE và khóa ngoại của PostgreSQL bảo vệ bất biến dữ liệu tại ranh giới ghi.",
     "outcomeIds": [
       "data-pipeline-quality.outcome.1"
     ],
@@ -2794,7 +2794,7 @@ export const ITEM_RESOURCE_MAPPINGS:RoadmapItemResourceMapping[]=[
   {
     "itemId": "data-pipeline-quality",
     "resourceId": "resource.src.airflow",
-    "supports": "Airflow DagRun history and backfill select runs to recreate for a bounded date interval; they do not guarantee idempotent transformations.",
+    "supports": "Lịch sử DagRun và backfill của Airflow chọn các lượt chạy theo khoảng thời gian để chạy lại, không tự bảo đảm phép biến đổi có tính idempotent.",
     "outcomeIds": [
       "data-pipeline-quality.outcome.3"
     ],

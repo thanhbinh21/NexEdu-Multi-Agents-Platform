@@ -42,15 +42,9 @@ const CROSS_WORKSPACE_LINKS: Array<{
 }> = [
   {
     id: 'agent1',
-    href: '/my-roadmaps/operator',
-    label: 'Trợ lý học tập',
+    href: '/ai',
+    label: 'NexEdu AI',
     renderIcon: () => <Agent1Avatar className="size-4" />,
-  },
-  {
-    id: 'research',
-    href: '/research',
-    label: 'Nghiên cứu công nghệ',
-    renderIcon: () => <Agent2Avatar className="size-4" />,
   },
   {
     id: 'career',

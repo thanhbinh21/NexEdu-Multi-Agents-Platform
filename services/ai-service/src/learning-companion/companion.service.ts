@@ -62,6 +62,7 @@ import {
   updateCompanionConversationConsentRequestSchema,
   COMPANION_SHARED_CONSENT_SCOPE,
   createCompanionRoadmapActionRequestSchema,
+  prepareCompanionItemEditActionRequestSchema,
   recoverCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
   agentOwnedRoadmapReadArgsV1Schema,
@@ -113,6 +114,7 @@ import type {
   CreateCompanionConversationRequest,
   UpdateCompanionConversationConsentRequest,
   CreateCompanionRoadmapActionRequest,
+  PrepareCompanionItemEditActionRequest,
   AgentCompositionV1,
   ResearchHandoffV1,
   ResearchEvidenceV1,
@@ -139,6 +141,8 @@ import { agentPublicRoadmapDetailEntryV1Schema } from '../integrations/course/co
 import { agentOwnedRoadmapDetailEntryV1Schema } from '../integrations/learning/remote-owner.client.js';
 import { AiCapabilityError, type AiProviderFailureDiagnostic } from '../capabilities/ai-capability.service.js';
 import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
+import type { UnifiedCompanionService } from './unified-companion.service.js';
+import type { StudySessionService } from './study-session.service.js';
 import { attachCompanionRecoveryLocator, companionReadRequestCertainty, readCompanionRecoveryLocator, reconcileCompanionReadJournal,
   type CompanionReadBudgetJournalV2, type CompanionReadUsageProjection, type CompanionRecoveryLocator } from './companion-read-journal.js';
 import { mergeReadViewCandidateLedger, resolvePriorReadView, resolveRequestedReadRefs, type PriorReadTurn } from './companion-read-continuity.js';
@@ -160,6 +164,8 @@ const compositionChildBudgetSchema = z.object({ version: z.literal(1), parentTur
     generationSlots: z.number().int().min(0).max(8), readSlots: z.number().int().min(0).max(8),
     toolSlots: z.number().int().min(0).max(12), activeMs: z.number().int().min(0).max(120_000),
   }).strict() }).strict();
+const companionAppendBindingSchema = z.object({ planId: z.string().uuid(), expectedRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  skillRoadmapId: z.string().trim().min(1).max(120) }).strict();
 
 type CompanionDispatchState = 'SENT' | 'NOT_SENT' | 'UNKNOWN';
 type CompanionReadPhase = 'DECIDE' | 'REFINE' | 'SYNTHESIZE';
@@ -327,6 +333,10 @@ export type PreparedCompanionActionAdmission = {
   taskRequestHash: string;
   consent: { termsVersion: string; profileVersion: string; accepted: true };
   selectedSkillRoadmapIds?: string[];
+  append?: CreateCompanionRoadmapActionRequest['append'];
+  kind?: 'GOAL_TO_SKILLS' | 'EDIT_OWNED_ROADMAP';
+  operations?: string[];
+  recipe?: Record<string, unknown>;
 };
 type ComposedSelectionContext = {
   originTurnId: string;
@@ -1190,7 +1200,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     private readonly optimizer: AiRequestOptimizerService = new AiRequestOptimizerService(),
     private readonly currentRuntimeProfile?: (actor?: TaskActor) => Promise<{ enabled: boolean; profileVersion: string | null; termsVersion: string | null }>,
     private readonly researchDelegations?: ResearchDelegationService,
-    private readonly researchTasks?: ResearchTaskService) {
+    private readonly researchTasks?: ResearchTaskService,
+    private readonly unified?: UnifiedCompanionService,
+    private readonly study?: StudySessionService) {
     this.catalog = catalog;
     this.publicPageReader = publicPageReader;
     this.publicDetailReader = publicDetailReader;
@@ -1205,6 +1217,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     for (const listener of this.jobEnqueuedListeners) {
       try { listener(); } catch { /* Wakeup listeners must not break turn admission. */ }
     }
+  }
+
+  notifyJobEnqueued(): void {
+    this.emitJobEnqueued();
   }
 
   private async currentContextCitations(actor: TaskActor, refs: CompanionContextRef[], bundle: CompanionKnowledgeBundle,
@@ -2924,14 +2940,14 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       this.startupCleanupTimer = setTimeout(() => {
         this.startupCleanupTimer = undefined;
         if (this.stopping) return;
-        void this.cleanupExpired().catch(() => {
-          console.warn('[CompanionService] Startup cleanup failed', { code: 'CLEANUP_FAILED' });
+        void this.cleanupExpired().then(result => console.info('[CompanionService] Cleanup completed', { stage: 'startup', ...result })).catch((error: unknown) => {
+          this.logCleanupFailure('startup', error);
         });
       }, 1_500);
       this.startupCleanupTimer.unref();
       this.cleanupTimer = setInterval(() => {
-        void this.cleanupExpired().catch(() => {
-          console.warn('[CompanionService] Periodic cleanup failed', { code: 'CLEANUP_FAILED' });
+        void this.cleanupExpired().then(result => console.info('[CompanionService] Cleanup completed', { stage: 'periodic', ...result })).catch((error: unknown) => {
+          this.logCleanupFailure('periodic', error);
         });
       }, 900_000);
       this.cleanupTimer.unref();
@@ -2944,6 +2960,18 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }, 1000);
       this.timer.unref();
     }
+  }
+
+  private logCleanupFailure(stage: 'startup' | 'periodic', error: unknown) {
+    const rawCode = record(error) ? error.code : undefined;
+    const errorCode = typeof rawCode === 'string' && /^(?:P\d{4}|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE)$/u.test(rawCode)
+      ? rawCode : 'UNCLASSIFIED';
+    const detail = error instanceof Error ? error.message : '';
+    const transactionReason = /unable to start|acquisition|start a transaction/iu.test(detail) ? 'START_TIMEOUT'
+      : /expired|timeout|already closed/iu.test(detail) ? 'EXPIRED' : undefined;
+    console.warn(`[CompanionService] ${stage === 'startup' ? 'Startup' : 'Periodic'} cleanup failed`, {
+      code: 'CLEANUP_FAILED', stage, errorCode, ...(transactionReason ? { transactionReason } : {}),
+    });
   }
 
   beginDrain() {
@@ -3025,7 +3053,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const actionsEnabled = false;
     const imagesEnabled = false;
     const backupConsentProfile = baseEnabled ? await this.provider.getBackupConsentProfile?.() : undefined;
+    const unifiedConsentRaw = await this.unified?.consentProfile(actor).catch(() => undefined);
+    const unifiedConsentProfile = unifiedConsentRaw ? {
+      termsVersion: unifiedConsentRaw.termsVersion,
+      profileVersion: unifiedConsentRaw.profileVersion,
+      disclosure: unifiedConsentRaw.disclosure,
+    } : undefined;
     return companionCapabilitiesSchema.parse({
+      unifiedEnabled: Boolean(unifiedConsentProfile),
+      ...(unifiedConsentProfile ? { unifiedConsentProfile } : {}),
       enabled, mode: enabled ? 'READ_ONLY' : 'OFF', developmentPreview: enabled && this.config.mode === 'SCRIPTED',
       reason,
       availabilityState,
@@ -3065,6 +3101,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const parsed = createCompanionConversationRequestSchema.safeParse(input);
     if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
     const request = parsed.data;
+    if (request.engineVersion === 'UNIFIED_V1') {
+      if (!this.unified) throw operatorError('UNAVAILABLE', 503);
+      return this.unified.createConversation(actor, request);
+    }
     const requestHash = personalFingerprint({ actorId: actor.userId, request });
     return this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
@@ -3192,9 +3232,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       }
     }
     let currentCitations: CompanionContextCitation[] = contextCitations ?? [];
-    if (!contextCitations && actor && contextRefs && contextRefs.length > 0) {
+    const answerContextRefs = [...new Map([...(contextRefs ?? []), ...envelope.knowledgeBundle.passages.flatMap((passage) =>
+      passage.target.kind === 'CONTEXT' ? [passage.target.ref] : [])].map((ref) => [contextRefKey(ref), ref])).values()];
+    if (!contextCitations && actor && answerContextRefs.length > 0) {
       try {
-        currentCitations = await this.currentContextCitations(actor, contextRefs, envelope.knowledgeBundle, signal, undefined, allowArchived);
+        currentCitations = await this.currentContextCitations(actor, answerContextRefs, envelope.knowledgeBundle, signal, undefined, allowArchived);
       } catch {
         currentCitations = [];
       }
@@ -3484,6 +3526,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
             } } : {}),
         expiresAt: conversation.payloadExpiresAt.toISOString() } : undefined;
     return companionConversationViewSchema.parse({ conversationId: conversation.id, revision: conversation.revision, status,
+      engineVersion: conversation.engineVersion,
       turns, nextCursor, ...(consent ? { consent } : {}) });
   }
 
@@ -3670,6 +3713,14 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const parsed = createCompanionTurnRequestSchema.safeParse(input);
     if (!parsed.success || !UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
     const request = parsed.data;
+    if (this.unified) {
+      const conversation = await this.prisma.learningCompanionConversation.findFirst({ where: { id: conversationId, ownerId: actor.userId }, select: { engineVersion: true } });
+      if (conversation?.engineVersion === 'UNIFIED_V1') {
+        const accepted = await this.unified.createTurn(actor, conversationId, request);
+        this.emitJobEnqueued();
+        return accepted;
+      }
+    }
     const browser = browserLiveSession();
     if (browser && (!browser.allows(actor.userId, undefined, 'COMPANION') || request.backupConsent || request.contextRefs?.some((ref: CompanionContextRef) =>
       ref.kind !== 'SKILL_ROADMAP' || !browser.definition.publicRoadmapIds.includes(ref.id)))) {
@@ -3795,11 +3846,18 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (binding.phase !== 'PREPARED') throw operatorError('RECOVERY_UNAVAILABLE');
       const task = await tx.learningOperatorTask.findFirst({ where: { id: taskId, ownerId: actor.userId, requestId } });
       const payload = record(task?.payload) ? task.payload : undefined;
-      if (!task || task.kind !== 'GOAL_TO_SKILLS' || payload?.goal !== maskOperatorGoal(goal)
-        || serviceBodyHash(payload?.append ?? null) !== serviceBodyHash(binding.append ?? null)) throw operatorError('RECOVERY_UNAVAILABLE');
+      const isEditOwnedBinding = binding.kind === 'EDIT_OWNED_ROADMAP';
+      const payloadMatches = isEditOwnedBinding
+        ? Boolean(task && task.kind === 'EDIT_OWNED_ROADMAP'
+          && serviceBodyHash({ operations: payload?.operations ?? null, recipe: payload?.recipe ?? null })
+          === serviceBodyHash({ operations: binding.operations ?? null, recipe: binding.recipe ?? null }))
+        : Boolean(task && task.kind === 'GOAL_TO_SKILLS' && payload?.goal === maskOperatorGoal(goal)
+          && serviceBodyHash(payload?.append ?? null) === serviceBodyHash(binding.append ?? null));
+      if (!payloadMatches) throw operatorError('RECOVERY_UNAVAILABLE');
       await tx.learningCompanionTurn.update({ where: { id: current.id }, data: {
         input: operatorJson({ kind: 'ACTION_HANDOFF', goal: maskOperatorGoal(goal), actionBinding: {
           phase: 'BOUND', goal: maskOperatorGoal(goal), requestHash, operatorRequestId: requestId, taskId,
+          ...(isEditOwnedBinding ? { kind: 'EDIT_OWNED_ROADMAP', operations: binding.operations, recipe: binding.recipe } : {}),
           ...(typeof binding.taskRequestHash === 'string' ? { taskRequestHash: binding.taskRequestHash } : {}),
           ...(expectedRevision !== undefined ? { expectedRevision } : {}), ...(operatorConsent ? { operatorConsent } : {}),
           ...(replayHash ? { replayHash } : {}),
@@ -3810,6 +3868,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           ...(binding.compositionChild ? { compositionChild: binding.compositionChild } : {}),
           ...(binding.compositionOriginTurnId ? { compositionOriginTurnId: binding.compositionOriginTurnId } : {}),
           ...(binding.compositionSelection ? { compositionSelection: binding.compositionSelection } : {}),
+          ...(binding.compositionSelectionRequest ? { compositionSelectionRequest: binding.compositionSelectionRequest } : {}),
         } }),
       } });
     }, { timeout: 15_000 });
@@ -4293,7 +4352,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       || current.conversation.payloadExpiresAt <= new Date()) throw operatorError('NOT_FOUND', 404);
     if (['UNKNOWN', 'PARTIAL', 'CANCELLED', 'EXPIRED'].includes(initialComposition.status)) throw operatorError('RECOVERY_UNAVAILABLE');
     if (initialComposition.selectionReceipt?.phase !== 'SELECTED') {
-      if (request.operation !== 'CLONE') throw operatorError('UNAVAILABLE', 503);
+      if (request.operation === 'CREATE') throw operatorError('UNAVAILABLE', 503);
       let reservation = await this.reserveCompositionSelectionRead(actor, conversationId, request, requestHash);
       if (reservation.composition.selectionReceipt?.phase === 'REVALIDATING') {
         const revalidated = await this.revalidateComposedRead(reservation.composition, reservation.readView, reservation.origin.result);
@@ -4302,6 +4361,17 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         reservation = await this.markComposedSelectionValidated(actor, conversationId, request, requestHash, reservation);
       }
       if (reservation.composition.selectionReceipt?.phase === 'VALIDATED') {
+        if (request.operation === 'APPEND') {
+          const committed = await this.commitComposedAppendSelection(actor, conversationId, request, requestHash, reservation);
+          const actionTurn = await this.prisma.learningCompanionTurn.findUnique({
+            where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+          });
+          if (!actionTurn) throw operatorError('RECOVERY_UNAVAILABLE');
+          const prepared = this.actionAdmissionDescriptor(actor.userId, conversationId, actionTurn);
+          const { append: _append, ...composedPrepared } = prepared;
+          return selectComposedActionResultV1Schema.parse({ composition: compositionProgress(committed),
+            action: { lane: 'OPERATOR', prepared: composedPrepared } });
+        }
         const committed = await this.commitNativeComposedSelection(actor, conversationId, request, requestHash, reservation);
         return selectComposedActionResultV1Schema.parse({
           composition: compositionProgress(committed.composition),
@@ -4318,7 +4388,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       || initialComposition.selectionReceipt?.requestHash !== requestHash || !initialComposition.selection
       || initialComposition.selection.operation !== request.operation
       || initialComposition.selection.ref.kind !== request.selection.ref.kind
-      || initialComposition.selection.ref.id !== request.selection.ref.id) throw operatorError('REQUEST_MISMATCH');
+      || initialComposition.selection.ref.id !== request.selection.ref.id
+      || serviceBodyHash(initialComposition.selection.destination ?? null) !== serviceBodyHash(request.destination ?? null)) throw operatorError('REQUEST_MISMATCH');
     const selectedComposition = await this.verifySelectedCompositionReplay(actor, conversationId, request, requestHash);
     if (request.operation === 'CLONE') return selectComposedActionResultV1Schema.parse({
       composition: compositionProgress(selectedComposition), action: { lane: 'NATIVE_CLONE', originatingTurnId: selectedComposition.id,
@@ -4328,8 +4399,101 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
     });
     if (!actionTurn) throw operatorError('RECOVERY_UNAVAILABLE');
+    const prepared = this.actionAdmissionDescriptor(actor.userId, conversationId, actionTurn);
+    const { append: _append, ...composedPrepared } = prepared;
     return selectComposedActionResultV1Schema.parse({ composition: compositionProgress(selectedComposition),
-      action: { lane: 'OPERATOR', prepared: this.actionAdmissionDescriptor(actor.userId, conversationId, actionTurn) } });
+      action: { lane: 'OPERATOR', prepared: composedPrepared } });
+  }
+  private async commitComposedAppendSelection(actor: TaskActor, conversationId: string, request: SelectComposedActionV1,
+    requestHash: string, reservation: { conversation: LearningCompanionConversation; origin: LearningCompanionTurn;
+      composition: AgentCompositionV1; readView: CompanionReadViewV1 }) {
+    if (request.operation !== 'APPEND' || !request.destination || request.selection.ref.kind !== 'SKILL_ROADMAP'
+      || !this.contexts || !this.operatorTasks) throw operatorError('OUTSIDE_SCOPE', 403);
+    const operatorTasks = this.operatorTasks;
+    const operatorConsent = request.operatorConsent;
+    if (!operatorConsent) throw operatorError('CONSENT_STALE');
+    const destination = request.destination;
+    const targetResolution = await this.contexts.resolveCompanionContexts(actor,
+      [{ kind: 'MY_ROADMAP', id: destination.planId }], AbortSignal.timeout(8_000));
+    const target = targetResolution.contexts.length === 1 && targetResolution.rejected.length === 0
+      ? targetResolution.contexts[0] : undefined;
+    if (!target || target.ref.kind !== 'MY_ROADMAP' || !target.readable
+      || target.freshness.roadmapRevision !== destination.expectedRevision) throw operatorError('STALE_TASK');
+
+    await this.assertAdmission(actor);
+    await this.assertActive(actor);
+    const policy = operatorTasks.policy;
+    if (!policy.enabled || !isAgentPolicyEnabled(policy)) throw operatorError('UNAVAILABLE', 503);
+    const expectedTermsVersion = policy.providerEnabled ? policy.provider?.termsVersion : policy.version;
+    if (operatorConsent.profileVersion !== policy.profileVersion || operatorConsent.termsVersion !== expectedTermsVersion) {
+      throw operatorError('CONSENT_STALE');
+    }
+    if (policy.providerEnabled !== false && policy.evaluationProfile?.mode !== 'DETERMINISTIC') {
+      await this.assertProviderCapacity('operator-decision');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      const origin = await lockCompanionTurn(tx, request.selection.originTurnId);
+      const composition = storedComposition(origin.result);
+      const stored = storedAnswerEnvelope(origin.result);
+      const readView = stored?.readState?.readView ?? stored?.readView;
+      if (conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()
+        || conversation.revision !== reservation.conversation.revision || origin.ownerId !== actor.userId
+        || origin.conversationId !== conversationId || origin.status !== 'COMPLETED' || origin.payloadExpiresAt <= new Date()
+        || origin.revision !== reservation.origin.revision || !composition || !readView
+        || composition.revision !== reservation.composition.revision
+        || composition.selectionReceipt?.phase !== 'VALIDATED' || composition.selectionReceipt.requestId !== request.requestId
+        || composition.selectionReceipt.requestHash !== requestHash) throw operatorError('STALE_TASK');
+      const resolved = resolveCompositionSelection({ ...composition, revision: request.selection.compositionRevision }, readView, request.selection);
+      if (!resolved || resolved.candidate.type !== 'PUBLIC_ROADMAP' || resolved.candidate.kind !== 'SKILL_BASED') throw operatorError('STALE_TASK');
+      if (conversation.consentScope !== COMPANION_SHARED_CONSENT_SCOPE
+        || conversation.operatorConsentProfileVersion !== operatorConsent.profileVersion
+        || conversation.operatorConsentTermsVersion !== operatorConsent.termsVersion) throw operatorError('CONSENT_STALE');
+      const liveTurn = await tx.learningCompanionTurn.findFirst({
+        where: { ownerId: actor.userId, status: { in: [...TURN_PAYLOAD_STATUSES] } }, select: { id: true },
+      });
+      if (liveTurn) throw operatorError('BUSY', 429);
+      const skillRoadmapId = resolved.candidate.id;
+      const append = { planId: destination.planId, expectedRevision: destination.expectedRevision, skillRoadmapId };
+      const goal = maskOperatorGoal(`Add ${resolved.candidate.title} to My Roadmap`);
+      const taskInput = { requestId: request.requestId, kind: 'GOAL_TO_SKILLS' as const, goal,
+        consent: operatorConsent, append };
+      const taskRequestHash = operatorRequestHash(taskInput);
+      const admitted = await operatorTasks.assertAdmissionInTransaction?.(tx, actor, taskInput, Prisma.empty, new Date());
+      const writerGeneration = admitted?.writerGeneration ?? await this.activeGeneration(tx);
+      const selection = { operation: 'APPEND' as const, ref: request.selection.ref,
+        sourceFingerprint: serviceBodyHash(resolved.candidate), destination };
+      const nextComposition = await this.commitComposedSelection(tx, origin, composition, requestHash, selection, 'OPERATOR');
+      const actionTurnId = randomUUID();
+      const nextConversationRevision = conversation.revision + 1;
+      const childBudget = compositionChildBudgetSchema.parse({ version: 1, parentTurnId: origin.id, stepId: 'prepare',
+        compositionRevision: nextComposition.revision,
+        remaining: {
+          generationSlots: Math.max(0, 8 - nextComposition.budget.generationSlotsReserved),
+          readSlots: Math.max(0, 8 - nextComposition.budget.readsUsed),
+          toolSlots: Math.max(0, 12 - nextComposition.budget.toolsUsed),
+          activeMs: Math.max(0, 120_000 - nextComposition.budget.activeUsedMs),
+        } });
+      await tx.learningCompanionTurn.create({ data: {
+        id: actionTurnId, conversationId, ownerId: actor.userId, requestId: request.requestId,
+        requestHash: personalFingerprint({ actorId: actor.userId, conversationId, request }),
+        sequence: conversation.nextSequence, conversationRevision: nextConversationRevision, backgroundRevision: 1,
+        status: 'COMPLETED', revision: 1, writerGeneration, dispatchState: 'NOT_SENT',
+        payloadExpiresAt: conversation.payloadExpiresAt, metadataExpiresAt: conversation.metadataExpiresAt,
+        input: operatorJson({ kind: 'ACTION_HANDOFF', goal, actionBinding: {
+          phase: 'PREPARED', goal, requestHash: personalFingerprint({ actorId: actor.userId, conversationId, request }),
+          operatorRequestId: request.requestId, taskRequestHash, expectedRevision: nextConversationRevision,
+          operatorConsent, replayHash: requestHash, append, compositionChild: childBudget,
+          compositionOriginTurnId: origin.id, compositionSelection: selection, compositionSelectionRequest: request,
+        } }),
+      } });
+      await tx.learningCompanionConversation.update({ where: { id: conversationId }, data: {
+        revision: { increment: 1 }, nextSequence: { increment: 1 },
+      } });
+      return nextComposition;
+    }, { timeout: 15_000 });
   }
   private computeActionBindingFields(actorId: string, conversationId: string, request: CreateCompanionRoadmapActionRequest) {
     const maskedGoal = maskOperatorGoal(request.goal);
@@ -4352,17 +4516,21 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         goal: maskedGoal,
         operatorConsent: request.operatorConsent,
         ...(request.selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds: request.selectedSkillRoadmapIds } : {}),
+        ...(request.append ? { append: request.append } : {}),
         ...(request.backupConsent ? { backupConsent: request.backupConsent } : {}),
       },
     });
     return { maskedGoal, taskInput, taskRequestHash, replayHash };
   }
 
-  async prepareRoadmapAction(actor: TaskActor, conversationId: string, input: CreateCompanionRoadmapActionRequest,
+  async prepareRoadmapAction(actor: TaskActor, conversationId: string, input: CreateCompanionRoadmapActionRequest | PrepareCompanionItemEditActionRequest,
     _internal?: { composition: ComposedSelectionContext }): Promise<PreparedCompanionActionAdmission> {
     validRole(actor);
     if (browserLiveSession()) throw operatorError('OUTSIDE_SCOPE', 403);
     if (!UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
+    if ('action' in input && input.action === 'PREPARE_ITEM_EDIT') {
+      return this.prepareItemEditRoadmapAction(actor, conversationId, input);
+    }
     const parsed = createCompanionRoadmapActionRequestSchema.safeParse(input);
     if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
     const request = parsed.data;
@@ -4378,7 +4546,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       // Check idempotency BEFORE conversation.revision so lost-ACK retries succeed even after revision incremented.
       return this.actionAdmissionDescriptor(actor.userId, conversationId, existing);
     }
-    if (request.append) throw operatorError('OUTSIDE_SCOPE', 403);
+    if (request.unifiedTurnId && (request.selectedSkillRoadmapIds || request.backupConsent)) throw operatorError('OUTSIDE_SCOPE', 403);
     await this.assertAdmission(actor);
     await this.assertActive(actor);
     if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
@@ -4389,6 +4557,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       || request.operatorConsent.termsVersion !== expectedTermsVersion) {
       throw operatorError('CONSENT_STALE');
     }
+    const unifiedProfile = request.unifiedTurnId ? await this.unified?.consentProfile(actor) : undefined;
+    if (request.unifiedTurnId && !unifiedProfile) throw operatorError('UNAVAILABLE', 503);
     if (request.backupConsent) {
       const currentBackup = await (this.operatorTasks.getBackupConsentProfile?.() ?? this.provider.getBackupConsentProfile?.());
       if (!currentBackup || request.backupConsent.profileVersion !== currentBackup.profileVersion
@@ -4416,10 +4586,38 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
       const now = new Date();
       if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= now) throw operatorError('EXPIRED');
-      if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) {
+      if (!request.unifiedTurnId && (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion)) {
         throw operatorError('CONSENT_STALE');
       }
-      if (conversation.consentScope !== COMPANION_SHARED_CONSENT_SCOPE
+      if (request.unifiedTurnId) {
+        if (conversation.engineVersion !== 'UNIFIED_V1' || conversation.consentScope !== 'CHAT_ONLY'
+          || conversation.profileVersion !== unifiedProfile!.profileVersion || conversation.termsVersion !== unifiedProfile!.termsVersion) {
+          throw operatorError('CONSENT_STALE');
+        }
+        const sourceTurn = await tx.learningCompanionTurn.findFirst({ where: { id: request.unifiedTurnId, ownerId: actor.userId,
+          conversationId, status: 'COMPLETED', payloadExpiresAt: { gt: now } } });
+        const sourceRun = await tx.aiUnifiedRun.findUnique({ where: { turnId: request.unifiedTurnId } });
+        if (!sourceTurn || sourceTurn.id !== request.unifiedTurnId || sourceTurn.ownerId !== actor.userId
+          || sourceTurn.conversationId !== conversationId || sourceTurn.status !== 'COMPLETED' || sourceTurn.payloadExpiresAt <= now
+          || !sourceRun || sourceRun.turnId !== sourceTurn.id || sourceRun.ownerId !== actor.userId
+          || sourceRun.conversationId !== conversationId || sourceRun.status !== 'COMPLETED' || sourceRun.purpose !== 'MAIN'
+          || sourceRun.payloadExpiresAt <= now || sourceRun.tombstonedAt) throw operatorError('STALE_TASK');
+        if (sourceRun.profileVersion !== unifiedProfile!.profileVersion || sourceRun.termsVersion !== unifiedProfile!.termsVersion) {
+          throw operatorError('CONSENT_STALE');
+        }
+        const unifiedInput = record(sourceTurn.input) && record(sourceTurn.input.unified) ? sourceTurn.input.unified : undefined;
+        const result = record(sourceTurn.result) ? sourceTurn.result : undefined;
+        const answer = result ? companionDraftAnswerSchema.safeParse(result.answer) : undefined;
+        const action = answer?.success ? answer.data.actionDecision : undefined;
+        const matchesAction = request.append
+          ? action?.kind === 'PREPARE_APPEND' && action.roadmapId === request.append.planId
+            && action.expectedRevision === request.append.expectedRevision && action.skillRoadmapId === request.append.skillRoadmapId
+          : action?.kind === 'PREPARE_CREATE' && action.goal === request.goal;
+        if (!unifiedInput || unifiedInput.runId !== sourceRun.id || unifiedInput.purpose !== 'MAIN' || !answer?.success
+          || !matchesAction) {
+          throw operatorError('STALE_TASK');
+        }
+      } else if (conversation.consentScope !== COMPANION_SHARED_CONSENT_SCOPE
         || conversation.operatorConsentProfileVersion !== request.operatorConsent.profileVersion
         || conversation.operatorConsentTermsVersion !== request.operatorConsent.termsVersion) throw operatorError('CONSENT_STALE');
       if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
@@ -4457,6 +4655,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
               phase: 'PREPARED',
               goal: maskedGoal,
               requestHash,
+              ...(request.unifiedTurnId ? { unifiedTurnId: request.unifiedTurnId } : {}),
               operatorRequestId: request.requestId,
               taskRequestHash,
               expectedRevision: request.expectedRevision,
@@ -4464,6 +4663,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
               replayHash,
               ...(request.selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds: request.selectedSkillRoadmapIds } : {}),
               ...(request.backupConsent ? { backupConsent: request.backupConsent } : {}),
+              ...(request.append ? { append: request.append } : {}),
             },
           }),
         },
@@ -4490,6 +4690,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       && binding.selectedSkillRoadmapIds.every((id): id is string => typeof id === 'string')
       && binding.selectedSkillRoadmapIds.length > 0
       ? binding.selectedSkillRoadmapIds : undefined;
+    const append = companionAppendBindingSchema.safeParse(binding.append);
+    if (binding.append !== undefined && !append.success) throw operatorError('RECOVERY_UNAVAILABLE');
     return {
       actorId,
       conversationId,
@@ -4499,7 +4701,153 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       taskRequestHash: binding.taskRequestHash,
       consent,
       ...(selectedSkillRoadmapIds ? { selectedSkillRoadmapIds } : {}),
+      ...(append.success ? { append: append.data } : {}),
+      ...(binding.kind === 'EDIT_OWNED_ROADMAP' && Array.isArray(binding.operations) && record(binding.recipe)
+        ? { kind: 'EDIT_OWNED_ROADMAP' as const, operations: binding.operations.filter((op): op is string => typeof op === 'string'), recipe: binding.recipe }
+        : {}),
     };
+  }
+
+  private async prepareItemEditRoadmapAction(
+    actor: TaskActor,
+    conversationId: string,
+    rawInput: PrepareCompanionItemEditActionRequest,
+  ): Promise<PreparedCompanionActionAdmission> {
+    const parsed = prepareCompanionItemEditActionRequestSchema.safeParse(rawInput);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    const request = parsed.data;
+    const requestHash = personalFingerprint({ actorId: actor.userId, conversationId, request });
+    const existing = await this.prisma.learningCompanionTurn.findUnique({
+      where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+    });
+    if (existing) {
+      if (existing.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+      if (!record(existing.input) || existing.input.kind !== 'ACTION_HANDOFF' || !record(existing.input.actionBinding)) {
+        throw operatorError('RECOVERY_UNAVAILABLE');
+      }
+      return this.actionAdmissionDescriptor(actor.userId, conversationId, existing);
+    }
+    await this.assertAdmission(actor);
+    await this.assertActive(actor);
+    if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
+    const operatorPolicy = this.operatorTasks.policy;
+    if (!operatorPolicy.enabled || !isAgentPolicyEnabled(operatorPolicy)) throw operatorError('UNAVAILABLE', 503);
+    const expectedTermsVersion = operatorPolicy.providerEnabled ? operatorPolicy.provider?.termsVersion : operatorPolicy.version;
+    if (request.operatorConsent.profileVersion !== operatorPolicy.profileVersion
+      || request.operatorConsent.termsVersion !== expectedTermsVersion) {
+      throw operatorError('CONSENT_STALE');
+    }
+    const unifiedProfile = await this.unified?.consentProfile(actor);
+    if (!unifiedProfile) throw operatorError('UNAVAILABLE', 503);
+
+    const taskInput = {
+      requestId: request.requestId,
+      kind: 'EDIT_OWNED_ROADMAP' as const,
+      operations: [request.operation],
+      recipe: request.recipe,
+      consent: request.operatorConsent,
+    };
+    const taskRequestHash = operatorRequestHash(taskInput);
+    const replayHash = personalFingerprint({
+      actorId: actor.userId,
+      conversationId,
+      request: {
+        action: 'PREPARE_ITEM_EDIT',
+        requestId: request.requestId,
+        expectedRevision: request.expectedRevision,
+        unifiedTurnId: request.unifiedTurnId,
+        operation: request.operation,
+        recipe: request.recipe,
+        operatorConsent: request.operatorConsent,
+      },
+    });
+    return this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const lockedPrior = await tx.learningCompanionTurn.findUnique({
+        where: { ownerId_requestId: { ownerId: actor.userId, requestId: request.requestId } },
+      });
+      if (lockedPrior) {
+        if (lockedPrior.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+        return this.actionAdmissionDescriptor(actor.userId, conversationId, lockedPrior);
+      }
+      const conversation = await this.lockConversation(tx, conversationId);
+      if (conversation.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
+      const now = new Date();
+      if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= now) throw operatorError('EXPIRED');
+      if (conversation.engineVersion !== 'UNIFIED_V1' || conversation.consentScope !== 'CHAT_ONLY'
+        || conversation.profileVersion !== unifiedProfile.profileVersion || conversation.termsVersion !== unifiedProfile.termsVersion) {
+        throw operatorError('CONSENT_STALE');
+      }
+      const sourceTurn = await tx.learningCompanionTurn.findFirst({
+        where: { id: request.unifiedTurnId, ownerId: actor.userId, conversationId, status: 'COMPLETED', payloadExpiresAt: { gt: now } },
+      });
+      const sourceRun = await tx.aiUnifiedRun.findUnique({ where: { turnId: request.unifiedTurnId } });
+      if (!sourceTurn || sourceTurn.status !== 'COMPLETED' || sourceTurn.payloadExpiresAt <= now
+        || !sourceRun || sourceRun.turnId !== sourceTurn.id || sourceRun.ownerId !== actor.userId
+        || sourceRun.conversationId !== conversationId || sourceRun.status !== 'COMPLETED' || sourceRun.purpose !== 'MAIN'
+        || sourceRun.payloadExpiresAt <= now || sourceRun.tombstonedAt) throw operatorError('STALE_TASK');
+      if (sourceRun.profileVersion !== unifiedProfile.profileVersion || sourceRun.termsVersion !== unifiedProfile.termsVersion) {
+        throw operatorError('CONSENT_STALE');
+      }
+      const unifiedInput = record(sourceTurn.input) && record(sourceTurn.input.unified) ? sourceTurn.input.unified : undefined;
+      const result = record(sourceTurn.result) ? sourceTurn.result : undefined;
+      const answer = result ? companionDraftAnswerSchema.safeParse(result.answer) : undefined;
+      const decision = answer?.success ? answer.data.actionDecision : undefined;
+      if (!unifiedInput || unifiedInput.runId !== sourceRun.id || unifiedInput.purpose !== 'MAIN' || !decision
+        || decision.kind !== 'PREPARE_ITEM_EDIT' || decision.target.planId !== request.recipe.planId) {
+        throw operatorError('STALE_TASK');
+      }
+      if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
+      const liveTurn = await tx.learningCompanionTurn.findFirst({
+        where: { ownerId: actor.userId, status: { in: [...TURN_PAYLOAD_STATUSES] } },
+        select: { id: true },
+      });
+      if (liveTurn) throw operatorError('BUSY', 429);
+      const admitted = await this.operatorTasks!.assertAdmissionInTransaction?.(tx, actor, taskInput as any, Prisma.empty, now);
+      const writerGeneration = admitted?.writerGeneration ?? await this.activeGeneration(tx);
+      const maskedGoal = maskOperatorGoal(decision.summary);
+      const turn = await tx.learningCompanionTurn.create({
+        data: {
+          id: randomUUID(),
+          conversationId,
+          ownerId: actor.userId,
+          requestId: request.requestId,
+          requestHash,
+          sequence: conversation.nextSequence,
+          conversationRevision: conversation.revision + 1,
+          backgroundRevision: 1,
+          status: 'COMPLETED',
+          revision: 1,
+          writerGeneration,
+          dispatchState: 'NOT_SENT',
+          payloadExpiresAt: conversation.payloadExpiresAt,
+          metadataExpiresAt: conversation.metadataExpiresAt,
+          input: operatorJson({
+            kind: 'ACTION_HANDOFF',
+            goal: maskedGoal,
+            actionBinding: {
+              phase: 'PREPARED',
+              kind: 'EDIT_OWNED_ROADMAP',
+              goal: maskedGoal,
+              operations: [request.operation],
+              recipe: request.recipe,
+              requestHash,
+              unifiedTurnId: request.unifiedTurnId,
+              operatorRequestId: request.requestId,
+              taskRequestHash,
+              expectedRevision: request.expectedRevision,
+              operatorConsent: request.operatorConsent,
+              replayHash,
+            },
+          }),
+        },
+      });
+      await tx.learningCompanionConversation.update({
+        where: { id: conversation.id },
+        data: { revision: { increment: 1 }, nextSequence: { increment: 1 } },
+      });
+      return this.actionAdmissionDescriptor(actor.userId, conversationId, turn);
+    }, { timeout: 15_000 });
   }
 
   async bindAdmittedRoadmapAction(actor: TaskActor, conversationId: string, requestId: string, rawAdmission: OwnerAdmission): Promise<CompanionRoadmapActionAccepted> {
@@ -4514,7 +4862,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const actionBinding = input.actionBinding as Record<string, unknown>;
     const goal = typeof actionBinding.goal === 'string' ? actionBinding.goal : '';
     if (!goal) throw operatorError('RECOVERY_UNAVAILABLE');
-    const append = record(actionBinding.append) ? actionBinding.append as NonNullable<CreateCompanionRoadmapActionRequest['append']> : undefined;
+    const appendParsed = companionAppendBindingSchema.safeParse(actionBinding.append);
+    if (actionBinding.append !== undefined && !appendParsed.success) throw operatorError('RECOVERY_UNAVAILABLE');
+    const append = appendParsed.success ? appendParsed.data : undefined;
     const backupConsent = record(actionBinding.backupConsent) && actionBinding.backupConsent.accepted === true
       && typeof actionBinding.backupConsent.termsVersion === 'string' && typeof actionBinding.backupConsent.profileVersion === 'string'
       ? {
@@ -4527,15 +4877,24 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const compositionChildParsed = compositionChildBudgetSchema.safeParse(compositionChildRaw);
     if (compositionChildRaw !== undefined && !compositionChildParsed.success) throw operatorError('RECOVERY_UNAVAILABLE');
     const compositionChild: CompositionChildBudgetV1 | undefined = compositionChildParsed.success ? compositionChildParsed.data : undefined;
-    const task = await this.operatorTasks.start(actor, {
-      requestId,
-      kind: 'GOAL_TO_SKILLS',
-      goal,
-      consent: descriptor.consent,
-      ...(descriptor.selectedSkillRoadmapIds ? { selectedSkillRoadmapIds: descriptor.selectedSkillRoadmapIds } : {}),
-      ...(backupConsent ? { backupConsent } : {}),
-      ...(append ? { append } : {}),
-    },
+    const startPayload = actionBinding.kind === 'EDIT_OWNED_ROADMAP' && descriptor.operations?.length && descriptor.recipe
+      ? {
+          requestId,
+          kind: 'EDIT_OWNED_ROADMAP' as const,
+          operations: descriptor.operations as any,
+          recipe: descriptor.recipe as any,
+          consent: descriptor.consent,
+        }
+      : {
+          requestId,
+          kind: 'GOAL_TO_SKILLS' as const,
+          goal,
+          consent: descriptor.consent,
+          ...(descriptor.selectedSkillRoadmapIds ? { selectedSkillRoadmapIds: descriptor.selectedSkillRoadmapIds } : {}),
+          ...(backupConsent ? { backupConsent } : {}),
+          ...(append ? { append } : {}),
+        };
+    const task = await this.operatorTasks.start(actor, startPayload,
       { conversationId, turnId: turn.id, requestHash: String(actionBinding.requestHash), ...(compositionChild ? { compositionChild } : {}) },
       admission, descriptor.taskRequestHash);
     if (actionBinding.phase === 'PREPARED') {
@@ -4543,7 +4902,31 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         task.id, Number.isSafeInteger(actionBinding.expectedRevision) ? Number(actionBinding.expectedRevision) : undefined,
         descriptor.consent, typeof actionBinding.replayHash === 'string' ? actionBinding.replayHash : undefined);
     } else if (actionBinding.phase !== 'BOUND' || actionBinding.taskId !== task.id) throw operatorError('REQUEST_MISMATCH');
+    if (typeof actionBinding.compositionOriginTurnId === 'string') {
+      await this.attachCompositionOperatorChild(actor.userId, conversationId, actionBinding.compositionOriginTurnId,
+        task.id, actionBinding.compositionSelection);
+    }
     return companionRoadmapActionAcceptedSchema.parse({ conversationId, turnId: turn.id, taskId: task.id, revision: turn.conversationRevision });
+  }
+
+  private async attachCompositionOperatorChild(actorId: string, conversationId: string, originTurnId: string,
+    childTaskId: string, rawSelection: unknown): Promise<void> {
+    if (!record(rawSelection)) throw operatorError('RECOVERY_UNAVAILABLE');
+    await this.prisma.$transaction(async (tx) => {
+      await operatorAdmissionLock(tx);
+      const conversation = await this.lockConversation(tx, conversationId);
+      const origin = await lockCompanionTurn(tx, originTurnId);
+      const composition = storedComposition(origin.result);
+      if (conversation.ownerId !== actorId || conversation.status !== 'ACTIVE' || origin.ownerId !== actorId
+        || origin.conversationId !== conversationId || origin.status !== 'COMPLETED' || !composition
+        || serviceBodyHash(composition.selection ?? null) !== serviceBodyHash(rawSelection)) throw operatorError('STALE_TASK');
+      const journal = record(origin.usageJournal) ? origin.usageJournal : {};
+      const prior = readCompanionRecoveryLocator(journal);
+      if (prior && (prior.originTurnId !== originTurnId || prior.childTaskId !== childTaskId)) throw operatorError('REQUEST_MISMATCH');
+      await tx.learningCompanionTurn.update({ where: { id: origin.id }, data: {
+        usageJournal: operatorJson(attachCompanionRecoveryLocator(journal, { version: 1, originTurnId, childTaskId })),
+      } });
+    }, { timeout: 15_000 });
   }
   async recoverRoadmapAction(actor: TaskActor, conversationId: string, input: RecoverCompanionRoadmapActionRequest): Promise<PreparedCompanionActionAdmission | CompanionRoadmapActionAccepted> {
     validRole(actor);
@@ -4577,6 +4960,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       && binding.selectedSkillRoadmapIds.every((id): id is string => typeof id === 'string')
       && binding.selectedSkillRoadmapIds.length > 0
       ? binding.selectedSkillRoadmapIds : undefined;
+    const parsedAppend = companionAppendBindingSchema.safeParse(binding.append);
+    if (binding.append !== undefined && !parsedAppend.success) throw operatorError('RECOVERY_UNAVAILABLE');
+    const append = parsedAppend.success ? parsedAppend.data : undefined;
     const backupConsent = record(binding.backupConsent) && binding.backupConsent.accepted === true
       && typeof binding.backupConsent.termsVersion === 'string' && typeof binding.backupConsent.profileVersion === 'string'
       ? { termsVersion: binding.backupConsent.termsVersion, profileVersion: binding.backupConsent.profileVersion, accepted: true as const } : undefined;
@@ -4588,21 +4974,64 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         || request.operatorConsent.profileVersion !== operatorConsent.profileVersion)) {
         throw operatorError('REQUEST_MISMATCH');
       }
-      const replayRequest = {
-        requestId: request.requestId,
-        expectedRevision,
-        goal: binding.goal,
-        operatorConsent,
-        ...(selectedSkillRoadmapIds ? { selectedSkillRoadmapIds } : {}),
-        ...(backupConsent ? { backupConsent } : {}),
-      };
-      const replayHash = personalFingerprint({ actorId: actor.userId, conversationId, request: replayRequest });
+      const isEditOwnedBinding = binding.kind === 'EDIT_OWNED_ROADMAP';
+      const replayRequest = isEditOwnedBinding
+        ? {
+            action: 'PREPARE_ITEM_EDIT',
+            requestId: request.requestId,
+            expectedRevision,
+            unifiedTurnId: binding.unifiedTurnId,
+            operation: Array.isArray(binding.operations) ? binding.operations[0] : undefined,
+            recipe: binding.recipe,
+            operatorConsent,
+          }
+        : {
+            requestId: request.requestId,
+            expectedRevision,
+            goal: binding.goal,
+            operatorConsent,
+            ...(selectedSkillRoadmapIds ? { selectedSkillRoadmapIds } : {}),
+            ...(append ? { append } : {}),
+            ...(backupConsent ? { backupConsent } : {}),
+          };
+      const composedSelectionRequest = binding.compositionSelectionRequest === undefined
+        ? undefined : selectComposedActionV1Schema.safeParse(binding.compositionSelectionRequest);
+      if (composedSelectionRequest && !composedSelectionRequest.success) throw operatorError('RECOVERY_UNAVAILABLE');
+      const replayHash = composedSelectionRequest?.success
+        ? personalFingerprint({ actorId: actor.userId, conversationId, request: composedSelectionRequest.data })
+        : personalFingerprint({ actorId: actor.userId, conversationId, request: replayRequest });
       if (replayHash !== binding.replayHash) throw operatorError('RECOVERY_UNAVAILABLE');
       if (binding.phase === 'PREPARED') {
         await this.assertAdmission(actor);
         if (turn.conversation.ownerId !== actor.userId || turn.conversation.status !== 'ACTIVE'
           || turn.conversation.payloadExpiresAt <= new Date()) throw operatorError('RECOVERY_UNAVAILABLE');
-        if (turn.conversation.termsVersion !== this.config.termsVersion
+        if (typeof binding.unifiedTurnId === 'string') {
+          const unifiedProfile = await this.unified?.consentProfile(actor);
+          if (!unifiedProfile || turn.conversation.engineVersion !== 'UNIFIED_V1' || turn.conversation.consentScope !== 'CHAT_ONLY'
+            || turn.conversation.termsVersion !== unifiedProfile.termsVersion
+            || turn.conversation.profileVersion !== unifiedProfile.profileVersion) throw operatorError('CONSENT_STALE');
+          const sourceTurn = await this.prisma.learningCompanionTurn.findFirst({ where: { id: binding.unifiedTurnId,
+            ownerId: actor.userId, conversationId, status: 'COMPLETED', payloadExpiresAt: { gt: new Date() } } });
+          const sourceRun = await this.prisma.aiUnifiedRun.findUnique({ where: { turnId: binding.unifiedTurnId } });
+          const unifiedInput = record(sourceTurn?.input) && record(sourceTurn.input.unified) ? sourceTurn.input.unified : undefined;
+          const sourceResult = record(sourceTurn?.result) ? sourceTurn.result : undefined;
+          const answer = sourceResult ? companionDraftAnswerSchema.safeParse(sourceResult.answer) : undefined;
+          const action = answer?.success ? answer.data.actionDecision : undefined;
+          const editPlanMatches = isEditOwnedBinding && action?.kind === 'PREPARE_ITEM_EDIT'
+            && record(binding.recipe) && action.target.planId === binding.recipe.planId;
+          const createGoalMatches = !isEditOwnedBinding && action?.kind === 'PREPARE_CREATE' && maskOperatorGoal(action.goal) === binding.goal;
+          const appendMatches = !isEditOwnedBinding && action?.kind === 'PREPARE_APPEND' && record(binding.append)
+            && action.roadmapId === binding.append.planId && action.expectedRevision === binding.append.expectedRevision
+            && action.skillRoadmapId === binding.append.skillRoadmapId;
+          if (!sourceTurn || sourceTurn.ownerId !== actor.userId || sourceTurn.conversationId !== conversationId
+            || sourceTurn.status !== 'COMPLETED' || sourceTurn.payloadExpiresAt <= new Date() || !unifiedInput
+            || unifiedInput.runId !== sourceRun?.id || unifiedInput.purpose !== 'MAIN'
+            || !sourceRun || sourceRun.ownerId !== actor.userId || sourceRun.conversationId !== conversationId
+            || sourceRun.turnId !== sourceTurn.id || sourceRun.status !== 'COMPLETED' || sourceRun.purpose !== 'MAIN'
+            || sourceRun.payloadExpiresAt <= new Date() || sourceRun.tombstonedAt
+            || sourceRun.profileVersion !== unifiedProfile.profileVersion || sourceRun.termsVersion !== unifiedProfile.termsVersion
+            || (!editPlanMatches && !createGoalMatches && !appendMatches)) throw operatorError('STALE_TASK');
+        } else if (turn.conversation.termsVersion !== this.config.termsVersion
           || turn.conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
         return this.actionAdmissionDescriptor(actor.userId, conversationId, turn);
       }
@@ -4618,6 +5047,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     try { task = await this.operatorTasks.getByRequestId(actor, request.requestId); }
     catch { throw operatorError('RECOVERY_UNAVAILABLE'); }
     const payload = record(task.payload) ? task.payload : undefined;
+    const isEditOwnedTask = binding.kind === 'EDIT_OWNED_ROADMAP';
     const taskRequestHash = typeof binding.taskRequestHash === 'string' ? binding.taskRequestHash : binding.goal === maskOperatorGoal(binding.goal)
       ? operatorRequestHash({
           requestId: request.requestId,
@@ -4627,8 +5057,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           ...(selectedSkillRoadmapIds ? { selectedSkillRoadmapIds } : {}),
           ...(backupConsent ? { backupConsent } : {}),
         }) : undefined;
-    if (task.ownerId !== actor.userId || task.requestId !== request.requestId || task.kind !== 'GOAL_TO_SKILLS'
-      || payload?.goal !== binding.goal || task.profileVersion !== policy.profileVersion
+    const recoveredKindMatches = isEditOwnedTask
+      ? (task.kind === 'EDIT_OWNED_ROADMAP'
+        && serviceBodyHash({ operations: payload?.operations ?? null, recipe: payload?.recipe ?? null })
+        === serviceBodyHash({ operations: binding.operations ?? null, recipe: binding.recipe ?? null }))
+      : (task.kind === 'GOAL_TO_SKILLS' && payload?.goal === binding.goal);
+    if (task.ownerId !== actor.userId || task.requestId !== request.requestId || !recoveredKindMatches
+      || task.profileVersion !== policy.profileVersion
       || task.consentVersion !== expectedTermsVersion || task.policyVersion !== policy.version
       || task.manifestVersion !== policy.manifestVersion || task.requestHash !== taskRequestHash
       || binding.phase === 'BOUND' && binding.taskId !== task.id) throw operatorError('RECOVERY_UNAVAILABLE');
@@ -4653,6 +5088,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const row = await this.prisma.learningCompanionTurn.findFirst({ where: { id: turnId, conversationId, ownerId: actor.userId },
       include: { conversation: true } });
     if (!row) throw operatorError('NOT_FOUND', 404);
+    if (row.status === 'UNKNOWN' && this.unified
+      && await this.unified.ledger.reconcileKnownStudyFailure(actor.userId, conversationId, turnId)) {
+      const reconciled = await this.prisma.learningCompanionTurn.findUnique({ where: { id: turnId } });
+      if (reconciled) return this.readTurnView(reconciled, row.conversation.status);
+    }
     const current = await this.reconcileVisibleComposition(actor, row);
     return this.readTurnView(current, row.conversation.status);
   }
@@ -5071,8 +5511,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           }
         }
         await tx.learningCompanionTurn.updateMany({ where: { conversationId: id, ownerId: actor.userId }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
+        await this.scrubUnifiedConversationPayloads(tx, id, actor.userId, now, true);
         const updatedConversation = await tx.learningCompanionConversation.update({ where: { id }, data: {
-          status: 'DELETED', revision: { increment: 1 }, payloadExpiresAt: now,
+          status: 'DELETED', revision: { increment: 1 }, payloadExpiresAt: now, workingState: Prisma.DbNull,
         } });
         return { conversation: updatedConversation, runningTurns };
       });
@@ -5126,10 +5567,89 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       } });
     }
     await tx.learningCompanionTurn.updateMany({ where: { conversationId: conversation.id, writerGeneration }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
+    await this.scrubUnifiedConversationPayloads(tx, conversation.id, conversation.ownerId, now, true);
     await tx.learningCompanionConversation.update({ where: { id: conversation.id }, data: {
-      status: 'EXPIRED', revision: { increment: 1 },
+      status: 'EXPIRED', revision: { increment: 1 }, workingState: Prisma.DbNull,
     } });
     return true;
+  }
+
+  private async scrubUnifiedConversationPayloads(
+    tx: PrismaTypes.TransactionClient,
+    conversationId: string,
+    ownerId: string,
+    now: Date,
+    cancelActive: boolean,
+  ) {
+    if (typeof tx.aiUnifiedRun?.findMany === 'function') {
+      const runs = await tx.aiUnifiedRun.findMany({
+        where: { conversationId, ownerId },
+        select: { id: true, status: true },
+      });
+      const runIds = runs.map((r) => r.id);
+      if (runIds.length && typeof tx.aiRunStepReservation?.updateMany === 'function') {
+        await tx.aiRunStepReservation.updateMany({
+          where: { runId: { in: runIds }, inputSnapshot: { not: Prisma.DbNull } },
+          data: { inputSnapshot: Prisma.DbNull },
+        });
+      }
+      if (cancelActive) {
+        await tx.aiUnifiedRun.updateMany({
+          where: { conversationId, ownerId, status: { in: ['QUEUED', 'RUNNING'] } },
+          data: { status: 'CANCELLED', tombstonedAt: now, contextPacket: Prisma.DbNull, revision: { increment: 1 }, workflowEpoch: { increment: 1 } },
+        });
+      }
+      await tx.aiUnifiedRun.updateMany({
+        where: { conversationId, ownerId, OR: [{ tombstonedAt: null }, { contextPacket: { not: Prisma.DbNull } }] },
+        data: { tombstonedAt: now, contextPacket: Prisma.DbNull },
+      });
+    }
+    if (typeof tx.aiStudySession?.updateMany === 'function') {
+      await tx.aiStudySession.updateMany({
+        where: { conversationId, ownerId },
+        data: {
+          ...(cancelActive ? { status: 'CANCELLED' } : {}),
+          tombstonedAt: now,
+          goal: null,
+          sourceRefs: Prisma.DbNull,
+          question: Prisma.DbNull,
+          openQuestionId: null,
+          feedback: null,
+          hint: null,
+          explanation: null,
+          summary: null,
+          pendingTurnId: null,
+          revision: { increment: 1 },
+          writerGeneration: { increment: 1 },
+        },
+      });
+    }
+    if (typeof tx.aiChildTask?.updateMany === 'function') {
+      if (cancelActive) {
+        await tx.aiChildTask.updateMany({
+          where: { conversationId, ownerId, status: { in: ['QUEUED', 'RUNNING'] } },
+          data: {
+            status: 'CANCELLED',
+            tombstonedAt: now,
+            result: Prisma.DbNull,
+            leaseUntil: null,
+            leaseToken: { increment: 1 },
+            revision: { increment: 1 },
+            workflowEpoch: { increment: 1 },
+          },
+        });
+      }
+      await tx.aiChildTask.updateMany({
+        where: { conversationId, ownerId, OR: [{ tombstonedAt: null }, { result: { not: Prisma.DbNull } }] },
+        data: { tombstonedAt: now, result: Prisma.DbNull, leaseUntil: null },
+      });
+    }
+    if (typeof tx.aiUnifiedArtifact?.updateMany === 'function') {
+      await tx.aiUnifiedArtifact.updateMany({
+        where: { conversationId, ownerId, OR: [{ tombstonedAt: null }, { payload: { not: Prisma.DbNull } }, { sourceRefs: { not: Prisma.DbNull } }] },
+        data: { status: 'DELETED', tombstonedAt: now, payload: Prisma.DbNull, sourceRefs: Prisma.DbNull, revision: { increment: 1 } },
+      });
+    }
   }
 
   private async expireConversationIfDue(actor: TaskActor, id: string, now: Date) {
@@ -5164,7 +5684,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  async cleanupExpired(now = new Date(), limit = 100): Promise<{ expiredConversations: number; purgedPayloads: number; purgedMetadata: number; releasedSlots: number }> {
+  async cleanupExpired(now = new Date(), limit = 10): Promise<{ expiredConversations: number; purgedPayloads: number; purgedMetadata: number; releasedSlots: number }> {
     if (!Number.isFinite(now.getTime()) || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw operatorError('INVALID_INPUT', 400);
     const preflight = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
@@ -5237,6 +5757,36 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (payloadRows.length) {
         await tx.learningCompanionTurn.updateMany({ where: { id: { in: payloadRows.map((row) => row.id) }, writerGeneration }, data: { input: Prisma.DbNull, result: Prisma.DbNull } });
         purgedPayloads = payloadRows.length;
+      }
+      if (typeof tx.aiLearnerPreference?.updateMany === 'function') {
+        await tx.aiLearnerPreference.updateMany({
+          where: { expiresAt: { lte: now }, OR: [{ tombstonedAt: null }, { value: { not: Prisma.DbNull } }] },
+          data: { tombstonedAt: now, value: Prisma.DbNull, revision: { increment: 1 } },
+        });
+      }
+      if (typeof tx.aiUnifiedRun?.updateMany === 'function') {
+        await tx.aiUnifiedRun.updateMany({
+          where: { payloadExpiresAt: { lte: now }, OR: [{ tombstonedAt: null }, { contextPacket: { not: Prisma.DbNull } }] },
+          data: { tombstonedAt: now, contextPacket: Prisma.DbNull },
+        });
+      }
+      if (typeof tx.aiStudySession?.updateMany === 'function') {
+        await tx.aiStudySession.updateMany({
+          where: { payloadExpiresAt: { lte: now }, tombstonedAt: null },
+          data: { status: 'EXPIRED', tombstonedAt: now, goal: null, sourceRefs: Prisma.DbNull, question: Prisma.DbNull, openQuestionId: null, feedback: null, hint: null, explanation: null, summary: null, pendingTurnId: null },
+        });
+      }
+      if (typeof tx.aiChildTask?.updateMany === 'function') {
+        await tx.aiChildTask.updateMany({
+          where: { payloadExpiresAt: { lte: now }, OR: [{ tombstonedAt: null }, { result: { not: Prisma.DbNull } }] },
+          data: { tombstonedAt: now, result: Prisma.DbNull, leaseUntil: null },
+        });
+      }
+      if (typeof tx.aiUnifiedArtifact?.updateMany === 'function') {
+        await tx.aiUnifiedArtifact.updateMany({
+          where: { payloadExpiresAt: { lte: now }, OR: [{ tombstonedAt: null }, { payload: { not: Prisma.DbNull } }, { sourceRefs: { not: Prisma.DbNull } }] },
+          data: { status: 'EXPIRED', tombstonedAt: now, payload: Prisma.DbNull, sourceRefs: Prisma.DbNull },
+        });
       }
       for (const candidate of metadataCandidates) {
         const snapshot = metadataSnapshots.get(candidate.id);
@@ -5330,9 +5880,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     if (backgroundJob && (backgroundJob.kind !== 'RUN_COMPANION' || backgroundJob.targetId !== turnId)) return null;
     const profileVersion = this.config.profileVersion;
     const termsVersion = this.config.termsVersion;
+    const unifiedProfile = await this.unified?.consentProfile().catch(() => undefined);
+    const legacyEnabled = Boolean(this.config.enabled && this.config.mode !== 'OFF' && profileVersion && termsVersion);
     const exactTarget = turnId !== undefined;
     const exactJob = backgroundJob !== undefined;
-    if (!this.config.enabled || this.config.mode === 'OFF' || this.stopping || !profileVersion || !termsVersion) return null;
+    if (this.stopping || (!legacyEnabled && !unifiedProfile)) return null;
     const preflight = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       let writerGeneration: number;
@@ -5424,10 +5976,21 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (!preliminarySlot) return null;
       const busyOwnerIds = [...new Set([...busyTasks.map((row) => row.ownerId), ...busyTurns.map((row) => row.ownerId)])];
 
+      const conversationFilter = legacyEnabled && unifiedProfile
+        ? {
+            status: 'ACTIVE',
+            OR: [
+              { engineVersion: { not: 'UNIFIED_V1' }, profileVersion: profileVersion!, termsVersion: termsVersion! },
+              { engineVersion: 'UNIFIED_V1', profileVersion: unifiedProfile.profileVersion, termsVersion: unifiedProfile.termsVersion },
+            ],
+          }
+        : unifiedProfile
+          ? { status: 'ACTIVE', engineVersion: 'UNIFIED_V1', profileVersion: unifiedProfile.profileVersion, termsVersion: unifiedProfile.termsVersion }
+          : { status: 'ACTIVE', engineVersion: { not: 'UNIFIED_V1' }, profileVersion: profileVersion!, termsVersion: termsVersion! };
       const turn = await tx.learningCompanionTurn.findFirst({ where: { writerGeneration, status: 'QUEUED', workerSlot: null, payloadExpiresAt: { gt: now },
         ...(scopedQualification ? { id: turnId } : {}),
         ...(busyOwnerIds.length ? { ownerId: { notIn: busyOwnerIds } } : {}),
-        conversation: { status: 'ACTIVE', profileVersion, termsVersion } },
+        conversation: conversationFilter },
         orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }], select: { id: true, ownerId: true, acceptedAt: true, leaseToken: true,
           backgroundRevision: true, writerGeneration: true, conversation: { select: { profileVersion: true } } } });
       if (!turn) return null;
@@ -5607,11 +6170,22 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       console.info('[CompanionService] Turn dequeued', { code: 'TURN_DEQUEUED', turnId: lease.turnId,
         traceId: correlationId, workerSlot: lease.workerSlot });
       await this.processTurn(lease, controller.signal, deadlineAt, preloadedRow);
-    } catch {
+    } catch (error) {
       const queuedTurn = preloadedRow ?? await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { input: true } }).catch(() => null);
       const correlationId = safeCompanionTraceId(record(queuedTurn?.input) ? queuedTurn.input.traceId : undefined, lease.turnId);
-      console.warn('[CompanionService] Turn execution failed', { turnId: lease.turnId, traceId: correlationId,
-        code: 'TURN_EXECUTION_FAILED', timedOut: controller.signal.aborted });
+      console.warn('[CompanionService] Turn execution failed', {
+        turnId: lease.turnId,
+        traceId: correlationId,
+        code: 'TURN_EXECUTION_FAILED',
+        timedOut: controller.signal.aborted,
+        errorName: error instanceof Error ? error.name : undefined,
+        errorCode: (error as { code?: string; status?: number } | null | undefined)?.code,
+        errorStatus: (error as { status?: number } | null | undefined)?.status,
+        errorAt: error instanceof Error ? error.stack?.split('\n')[1]?.trim().slice(0, 160) : undefined,
+        ...(error && typeof error === 'object' && 'issues' in error && Array.isArray((error as { issues?: unknown[] }).issues)
+          ? { zodPaths: (error as { issues: Array<{ path?: unknown[]; code?: string }> }).issues.slice(0, 4).map(i => `${i.code}:${(i.path ?? []).join('.')}`) }
+          : {}),
+      });
       const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId } }).catch(() => null);
       if (turn?.dispatchState === 'NOT_SENT') {
         await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
@@ -5664,6 +6238,18 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     await this.refreshRuntimeConfig({ userId: lease.ownerId, userRole: 'learner', traceId: '' });
     const row = preloadedRow !== undefined ? preloadedRow : await this.loadRunningTurn(lease);
     if (!row || row.status !== 'RUNNING' || row.conversation.status !== 'ACTIVE' || row.conversation.payloadExpiresAt <= new Date()) throw operatorError('STALE_TASK');
+    if (row.conversation.engineVersion === 'UNIFIED_V1') {
+      if (!this.unified) throw operatorError('UNAVAILABLE', 503);
+      const stored = row.input as { unified?: { purpose?: string } } | null;
+      const outcome = stored?.unified?.purpose === 'STUDY'
+        ? await this.study?.runTurn(lease, row, signal, Date.parse(deadlineAt))
+        : await this.unified.runTurn(lease, row, signal);
+      if (!outcome) throw operatorError('UNAVAILABLE', 503);
+      await this.finish(lease, outcome.status, outcome.reason, outcome.dispatchState, outcome.answer, undefined, outcome.bundle,
+        false, undefined, undefined, 'answerPurpose' in outcome && outcome.answerPurpose === 'PERSONAL_ROADMAP_READ'
+          ? 'PERSONAL_ROADMAP_READ' : undefined);
+      return;
+    }
     if (!this.config.enabled || this.config.mode === 'OFF' || row.conversation.profileVersion !== this.config.profileVersion || row.conversation.termsVersion !== this.config.termsVersion) {
       await this.finish(lease, 'FAILED', 'CONSENT_STALE', 'NOT_SENT');
       return;

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { agentAvailabilityStateSchema, aiHarnessProjectionSchema, aiHarnessStateSchema, aiPendingActionV1Schema, backupConsentProfileSchema } from './ai-harness.js';
 import { companionReadCallsV1Schema } from './companion-read-contract.js';
+import { ownerEditRecipeInputV1Schema, ownerItemActionInputV2Schema } from './owner-edit.js';
 import { researchUseSelectionV1Schema, researchUseV1Schema } from './learning-research.js';
 import {
   companionTurnPresentationV1Schema,
@@ -78,6 +79,7 @@ const conversationConsentSchema = z.object({
 
 export const createCompanionConversationRequestSchema = requestBody(z.object({
   requestId: uuid,
+  engineVersion: z.literal('UNIFIED_V1').optional(),
   consent: conversationConsentSchema,
 }).strict());
 export type CreateCompanionConversationRequest = z.input<typeof createCompanionConversationRequestSchema>;
@@ -97,6 +99,8 @@ export const createCompanionTurnRequestSchema = requestBody(z.object({
   contextRefs: z.array(companionContextRefSchemaBase).min(1).max(COMPANION_BOUNDS.contextRefs).optional(),
   contextSnapshot: z.array(z.object({ ref: companionContextRefSchemaBase, contentHash, roadmapRevision: positiveRevision.optional() }).strict()).min(1).max(COMPANION_BOUNDS.contextRefs).optional(),
   practice: z.object({ count: z.number().int().min(1).max(5), format: z.enum(['MCQ', 'SHORT_ANSWER']) }).strict().optional(),
+  selectedSessionId: uuid.optional(),
+  selectedArtifactId: uuid.optional(),
   imageRefs: z.array(z.object({ attachmentId: uuid }).strict()).length(1).optional(),
   imageConsent: consentSchema.optional(),
 }).strict().superRefine((value, context) => {
@@ -410,6 +414,12 @@ export const companionContextSnapshotSchema = z.object({
 export type CompanionContextSnapshot = z.infer<typeof companionContextSnapshotSchema>;
 export const companionProviderDispositionSchema = z.enum(['LOCAL_ONLY', 'ELIGIBLE']);
 export const companionContextRejectionReasonSchema = z.enum(['NOT_FOUND_OR_UNAVAILABLE', 'PROVIDER_POLICY_REQUIRED', 'SOURCE_UNAVAILABLE']);
+export const companionLearnerFactsV1Schema = z.object({
+  schemaVersion: z.literal(1), approvalRef: z.literal('po-unified-personalization-development-20261204'),
+  progressRevision: z.number().int().min(0).max(2_147_483_647),
+  total: z.number().int().min(0).max(2_000), completed: z.number().int().min(0).max(2_000), inProgress: z.number().int().min(0).max(2_000),
+  cursorItemId: boundedNonblank(120).optional(), nextItemIds: z.array(boundedNonblank(120)).max(3),
+}).strict().refine(value => value.completed + value.inProgress <= value.total);
 export const resolvedCompanionContextSchema = z.object({
   ref: companionContextRefSchema,
   title: boundedNonblank(200),
@@ -417,6 +427,7 @@ export const resolvedCompanionContextSchema = z.object({
   freshness: z.object({ contentHash, roadmapRevision: positiveRevision.optional() }).strict(),
   readable: z.literal(true),
   providerDisposition: companionProviderDispositionSchema,
+  learnerFacts: companionLearnerFactsV1Schema.optional(),
   omittedFields: z.array(boundedNonblank(80)).max(32),
   sourceSummary: z.array(z.object({ id: boundedNonblank(140), kind: z.enum(['ROADMAP', 'SKILL', 'ITEM', 'LESSON']), locator: boundedNonblank(160) }).strict()).max(6),
 }).strict();
@@ -450,6 +461,7 @@ export const createCompanionRoadmapActionRequestSchema = requestBody(z.object({
   requestId: uuid,
   expectedRevision: positiveRevision,
   goal: boundedText,
+  unifiedTurnId: uuid.optional(),
   selectedSkillRoadmapIds: z.array(safeSkillCatalogId).min(1).max(3).refine((ids) => new Set(ids).size === ids.length).optional(),
   append: z.object({ planId: uuid, expectedRevision: positiveRevision, skillRoadmapId: catalogId }).strict().optional(),
   operatorConsent: z.object({
@@ -472,10 +484,27 @@ export const recoverCompanionRoadmapActionRequestSchema = requestBody(z.object({
   }).strict().optional(),
 }).strict());
 export type RecoverCompanionRoadmapActionRequest = z.infer<typeof recoverCompanionRoadmapActionRequestSchema>;
+
+export const prepareCompanionItemEditActionRequestSchema = requestBody(z.object({
+  action: z.literal('PREPARE_ITEM_EDIT'),
+  requestId: uuid,
+  expectedRevision: positiveRevision,
+  unifiedTurnId: uuid,
+  operation: z.enum(['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'RENAME_TITLE', 'REMOVE_PLACEMENTS', 'REORDER_PLACEMENTS']),
+  recipe: z.union([ownerItemActionInputV2Schema, ownerEditRecipeInputV1Schema]),
+  operatorConsent: z.object({
+    termsVersion: z.string().trim().min(1).max(100),
+    profileVersion: z.string().trim().min(1).max(100),
+    accepted: z.literal(true),
+  }).strict(),
+}).strict().refine((req) => req.recipe.mode === req.operation));
+export type PrepareCompanionItemEditActionRequest = z.infer<typeof prepareCompanionItemEditActionRequestSchema>;
+
 export const companionRoadmapActionRequestSchema = z.union([
   createCompanionRoadmapActionRequestSchema,
   recoverCompanionRoadmapActionRequestSchema,
   selectComposedActionV1Schema,
+  prepareCompanionItemEditActionRequestSchema,
 ]);
 export type CompanionRoadmapActionRequest = z.infer<typeof companionRoadmapActionRequestSchema>;
 
@@ -558,11 +587,17 @@ export const companionActionDecisionV2Schema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('READ'), calls: companionReadCallsV1Schema }).strict(),
   z.object({ kind: z.literal('READ_MY_ROADMAPS'), scope: z.enum(['ACTIVE', 'ARCHIVED', 'ALL']).optional() }).strict(),
   z.object({ kind: z.literal('PREPARE_CREATE'), goal: boundedNonblank(COMPANION_BOUNDS.textChars) }).strict(),
+  z.object({
+    kind: z.literal('PREPARE_ITEM_EDIT'),
+    operation: z.enum(['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'RENAME_TITLE']),
+    summary: boundedNonblank(1_000),
+    target: z.object({ kind: z.literal('MY_ROADMAP'), planId: uuid, expectedRevision: positiveRevision }).strict(),
+  }).strict(),
   z.object({ kind: z.literal('PREPARE_CLONE'), sourceRef: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('PUBLIC_ROADMAP'), id: catalogId }).strict(),
     z.object({ kind: z.literal('SKILL_ROADMAP'), id: catalogId }).strict(),
   ]), targetTitle: boundedNonblank(200).optional() }).strict(),
-  z.object({ kind: z.literal('PREPARE_APPEND'), roadmapId: uuid, skillRoadmapId: catalogId }).strict(),
+  z.object({ kind: z.literal('PREPARE_APPEND'), roadmapId: uuid, skillRoadmapId: catalogId, expectedRevision: z.number().int().positive().optional() }).strict(),
   z.object({
     kind: z.literal('CLARIFY'),
     operation: z.enum(['CREATE', 'CLONE', 'APPEND', 'UNKNOWN']).optional(),
@@ -861,6 +896,7 @@ export function hasValidCompanionAnswerReferences(
 
 export const companionConversationViewSchema = z.object({
   conversationId: uuid,
+  engineVersion: z.enum(['LEGACY_V1', 'UNIFIED_V1']).optional(),
   revision: positiveRevision,
   status: companionConversationStatusSchema,
   consent: z.object({ profileVersion: boundedNonblank(120), termsVersion: boundedNonblank(120),
@@ -1025,6 +1061,8 @@ const companionBoundsSchema = z.object({
 
 export const companionCapabilitiesSchema = z.object({
   enabled: z.boolean(),
+  unifiedEnabled: z.boolean().optional(),
+  unifiedConsentProfile: z.object({ termsVersion: boundedNonblank(100), profileVersion: boundedNonblank(100), disclosure: boundedNonblank(2_000) }).strict().optional(),
   mode: z.enum(['OFF', 'READ_ONLY']),
   reason: z.enum(['OFF', 'POLICY_NOT_APPROVED', 'CONFIG_MISSING', 'DEPENDENCY_UNAVAILABLE', 'READY']),
   availabilityState: agentAvailabilityStateSchema.optional(),

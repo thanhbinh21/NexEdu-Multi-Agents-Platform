@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { getEncoding } from 'js-tiktoken';
 import { describe, expect, it, vi } from 'vitest';
 import { AiProviderRegistry } from '../../../src/infrastructure/llm/provider-registry.js';
 import { OpenAiCompatibleProviderAdapter, OpenAiCompatibleProviderTransport, toStrictJsonSchema } from '../../../src/infrastructure/llm/openai-compatible-provider.js';
 import { type fetchBounded } from '@lms/nestjs-common';
 import { loadDeepSeekServingProfile, VIBI_COMPLETIONS_URL, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
+import { loadAiPolicy } from '../../../src/agent-core/policies/ai-policy.js';
+import { catalog, capabilities, configured } from '../../agent-core/policies/canonical-routes.fixture.js';
 
 const profile = {
   capability: 'operator-decision', enabled: true, configured: true, provider: 'groq', model: 'openai/gpt-oss-120b',
@@ -27,6 +30,118 @@ const prepared = adapter.prepare(request, profile);
 const completion = (calls: unknown[] = [{ id: 'call-1', type: 'function', function: { name: 'reply_to_user', arguments: '{"text":"Use SELECT 1 for a constant result."}' } }]) => ({
   id: 'gen_01', model: profile.model, choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: calls } }],
   usage: { prompt_tokens: 12, completion_tokens: 8, completion_tokens_details: { reasoning_tokens: 2 }, cost: '0.0000031' },
+});
+
+function unifiedProfile(mode: 'JSON_INTENT' | 'NATIVE_TOOLS' = 'JSON_INTENT') {
+  const env = configured();
+  const approved = { ...catalog, profiles: catalog.profiles.map((entry) => ({ ...entry,
+    capabilities: mode === 'NATIVE_TOOLS' ? { ...capabilities, tools: true, structuredOutput: 'JSON_SCHEMA' as const } : capabilities,
+    options: { ...entry.options, unifiedWireMode: mode },
+  })) };
+  for (const slot of ['PRIMARY','SECONDARY']) {
+    env[`NEXEDU_AI_${slot}_CAPABILITIES_JSON`] = JSON.stringify(approved.profiles[slot === 'PRIMARY' ? 0 : 1]!.capabilities);
+    env[`NEXEDU_AI_${slot}_OPTIONS_JSON`] = JSON.stringify(approved.profiles[slot === 'PRIMARY' ? 0 : 1]!.options);
+  }
+  const routes = loadAiPolicy(env, true, approved).canonicalRoutes;
+  if (routes?.status !== 'READY') throw new Error('TEST_ROUTE_FIXTURE_INVALID');
+  return routes.candidates('GROUNDED_CHAT')[0]!;
+}
+
+const unifiedDecision = { schemaVersion: 1, kind: 'ANSWER', text: 'Sorting puts items in order.', sourceRefIds: [] };
+function unifiedRequest(profile: ProviderProfile, tools = false): any {
+  const consent={ accepted: true, profileVersion: profile.profileVersion, termsVersion: profile.termsVersion };
+  const input={ schemaVersion:1,requestId:randomUUID(),runId:randomUUID(),logicalStepId:'initial',ownerId:'learner-a',conversationId:randomUUID(),
+    runRevision:1,workflowEpoch:1,purpose:'MAIN',taskClass:'GROUNDED_CHAT',contextHash:'a'.repeat(64),outputSchemaRef:'ai.main.decision.v1',
+    consent,messages:[{role:'user',content:'Explain sorting.'}],
+      ...(tools ? { tools: [{ name: 'record_answer', description: 'Prepare an answer for review.', parameters: { type: 'object', properties: {
+        text: { type: 'string' } }, required: ['text'], additionalProperties: false } }] } : {}),
+    maxOutputTokens:128,deadlineAt:new Date(Date.now()+20_000).toISOString() };
+  return { requestId: input.requestId, callerService: 'ai-service', purpose: 'companion-text',
+    resource: { kind: 'UNIFIED_RUN', id: input.runId, revision: 1 }, inputSchema: 'ai.main.decision.v1', dataPolicy: 'GENERAL',
+    consent,input,options: { maxOutputTokens: 128 }, deadlineAt: input.deadlineAt };
+}
+
+describe('unified provider wire modes', () => {
+  it('reserves tokenizer variation before admitting a Unified request', () => {
+    const selected = unifiedProfile();
+    const unified = unifiedRequest(selected);
+    const prepared = adapter.prepareUnifiedForAdmission(unified, selected);
+    const localTokens = getEncoding('o200k_base').encode(prepared.generationBody, [], []).length;
+    expect(prepared.inputEstimateTokens).toBeGreaterThanOrEqual(Math.ceil(localTokens * 1.1) + 256);
+    const bounded = { ...selected, canonicalRoute: { ...selected.canonicalRoute!, limits: {
+      ...selected.canonicalRoute!.limits, maxInputTokens: localTokens + 256,
+    } } };
+    expect(() => adapter.prepareUnifiedForAdmission(unified, bounded)).toThrow('POLICY_DENIED');
+  });
+
+  it('normalizes null unused Coach fields before strict output validation without weakening the stage schema', () => {
+    const selected = unifiedProfile();
+    const runId = randomUUID(), conversationId = randomUUID();
+    const intent = { schemaVersion:1, requestId:randomUUID(), runId, logicalStepId:'study-turn', ownerId:'learner-a', conversationId,
+      runRevision:1, workflowEpoch:1, purpose:'STUDY', taskClass:'STUDY_TURN', contextHash:'a'.repeat(64),
+      outputSchemaRef:'ai.study.turn.v1', consent:{accepted:true,profileVersion:selected.profileVersion,termsVersion:selected.termsVersion},
+      messages:[{role:'user',content:'Ask a recall question.'}], maxOutputTokens:64, deadlineAt:new Date(Date.now()+20_000).toISOString() };
+    const studyRequest: any = {requestId:intent.requestId,callerService:'ai-service',purpose:'companion-text',
+      resource:{kind:'UNIFIED_RUN',id:runId,revision:1},inputSchema:intent.outputSchemaRef,dataPolicy:'GENERAL',
+      consent:intent.consent,input:intent,options:{maxOutputTokens:64},deadlineAt:intent.deadlineAt};
+    const preparedStudy = adapter.prepareUnifiedForAdmission(studyRequest,selected);
+    const response = (decision: unknown) => ({id:'study-response',model:selected.model,
+      choices:[{finish_reason:'stop',message:{content:JSON.stringify(decision)}}],
+      usage:{prompt_tokens:20,completion_tokens:12,total_tokens:32,cost:'0.0001'}});
+    const raw = {schemaVersion:1,stage:'QUESTION',question:{prompt:'Which join keeps unmatched left rows?',choices:null},
+      feedback:null,hint:null,explanation:null,summary:null,sourceRefIds:['source.sql'],limitations:[]};
+    expect(adapter.extract(studyRequest,selected,preparedStudy,response(raw)).result).toEqual({mode:'JSON_INTENT',decision:{
+      schemaVersion:1,stage:'QUESTION',question:{prompt:'Which join keeps unmatched left rows?'},sourceRefIds:['source.sql'],limitations:[]}});
+    expect(() => adapter.extract(studyRequest,selected,preparedStudy,response({...raw,unknown:null}))).toThrow();
+    expect(() => adapter.extract(studyRequest,selected,preparedStudy,response({...raw,question:null}))).toThrow();
+    expect(() => adapter.extract(studyRequest,selected,preparedStudy,response({...raw,stage:'FEEDBACK',question:null,feedback:null}))).toThrow();
+  });
+
+  it('normalizes JSON structured intent into the shared discriminated result', () => {
+    const selected = unifiedProfile();
+    const unified = unifiedRequest(selected);
+    const preparedUnified = adapter.prepareUnifiedForAdmission(unified, selected);
+    const response = { id: 'json-result', model: selected.model, choices: [{ finish_reason: 'stop',
+      message: { content: JSON.stringify(unifiedDecision) } }], usage: { prompt_tokens: 20, completion_tokens: 12, total_tokens: 32, cost: '0.0001' } };
+
+    expect(JSON.parse(preparedUnified.generationBody)).toHaveProperty('response_format.type', 'json_object');
+    expect(adapter.extract(unified, selected, preparedUnified, response).result)
+      .toEqual({ mode: 'JSON_INTENT', decision: unifiedDecision });
+  });
+
+  it('sends trusted native tools without any structured response schema and normalizes one call', () => {
+    const selected = unifiedProfile('NATIVE_TOOLS');
+    const unified = unifiedRequest(selected, true);
+    const preparedUnified = adapter.prepareUnifiedForAdmission(unified, selected);
+    const body = JSON.parse(preparedUnified.generationBody);
+    const response = { id: 'native-result', model: selected.model, choices: [{ finish_reason: 'tool_calls', message: {
+      content: null, tool_calls: [{ id: 'call_01', type: 'function', function: { name: 'record_answer', arguments: '{"text":"Ready for review."}' } }],
+    } }], usage: { prompt_tokens: 20, completion_tokens: 12, total_tokens: 32, cost: '0.0001' } };
+
+    expect(body).toMatchObject({ tool_choice: 'required', tools: [{ type: 'function', function: { name: 'record_answer' } }] });
+    expect(body).not.toHaveProperty('response_format');
+    expect(body).not.toHaveProperty('parallel_tool_calls');
+    expect(adapter.extract(unified, selected, preparedUnified, response).result)
+      .toEqual({ mode: 'NATIVE_TOOLS', toolCalls: [{ id: 'call_01', name: 'record_answer', arguments: { text: 'Ready for review.' } }] });
+  });
+
+  it('rejects empty, multiple, unknown and oversized native calls without JSON fallback', () => {
+    const native = unifiedProfile('NATIVE_TOOLS');
+    const unified = unifiedRequest(native, true);
+    const nativePrepared = adapter.prepareUnifiedForAdmission(unified, native);
+    const json = unifiedProfile();
+    const jsonRequest = unifiedRequest(json, true);
+    const jsonPrepared = adapter.prepareUnifiedForAdmission(jsonRequest, json);
+    const response = (calls: unknown[]) => ({ id: 'bad-native-result', model: native.model, choices: [{ finish_reason: 'tool_calls',
+      message: { content: null, tool_calls: calls } }], usage: { prompt_tokens: 20, completion_tokens: 12, total_tokens: 32 } });
+    const call = { id: 'call_01', type: 'function', function: { name: 'record_answer', arguments: '{"text":"Ready."}' } };
+
+    for (const calls of [[], [call, { ...call, id: 'call_02' }], [{ ...call, function: { ...call.function, name: 'unknown' } }],
+      [{ ...call, function: { ...call.function, arguments: JSON.stringify({ text: 'x'.repeat(16_385) }) } }]]) {
+      expect(() => adapter.extract(unified, native, nativePrepared, response(calls))).toThrow();
+    }
+    expect(() => adapter.extract(jsonRequest, json, jsonPrepared, { ...response([call]), model: json.model })).toThrow();
+  });
 });
 
 describe('Groq provider adapter', () => {

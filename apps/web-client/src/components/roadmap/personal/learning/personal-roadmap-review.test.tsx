@@ -44,9 +44,15 @@ describe('read-only personal review', () => {
   it('keeps the canonical answer hidden initially with its exact Item Reader provenance', () => {
     const html = renderToStaticMarkup(<PersonalRoadmapReview view={view} items={[item]} mode="questions" />);
     expect(html).toContain('Canonical prompt');
-    expect(html).toContain('id="review-answer" hidden=""');
+    expect(html).toContain('Mở đáp án');
     expect(html).toContain('Canonical answer');
     expect(html).toContain('/my-roadmaps/plan/items/canonical.a');
+  });
+  it('offers individual, all, and non-repeating random question modes', () => {
+    const html = renderToStaticMarkup(<PersonalRoadmapReview view={view} items={[item]} mode="questions" />);
+    expect(html).toContain('Từng câu');
+    expect(html).toContain('Tất cả');
+    expect(html).toContain('Ngẫu nhiên');
   });
   it('reuses canonical ideas and examples without synthesizing content', () => {
     const html = renderToStaticMarkup(<PersonalRoadmapReview view={view} items={[item]} mode="knowledge" />);

@@ -1,5 +1,8 @@
 # Agent 1 — Root-Cause Research, Solution Assessment & Next Stabilization Plan
 
+<!-- UNIFIED-AI-SUPERSESSION-20261203 -->
+> **SUPERSEDED for future AI product/architecture/backlog - PO decision 2026-12-03.** Use the [Unified NexEdu AI Learning Assistant Master Plan](NEXEDU-UNIFIED-AI-LEARNING-ASSISTANT-MASTER-PLAN.md). One user-facing AI with Main, internal specialists, capabilities and workflows replaces independent Agent 1/Agent 2 product plans. This document retains historical source findings, acceptance, recovery and execution ledgers; it grants no continuation or LIVE allowance. Prior Single-Agent-only and SSRC-preservation-as-architecture-constraint recommendations are superseded; scientific records/results remain preserved. New work is research/design/planning only until separately authorized.
+
 > **Trạng thái: RESEARCH & SOLUTION PLAN ONLY — 2026-11-13 (Chờ PO quyết định & cấp phép triển khai).**
 > Tài liệu này tổng hợp kết quả nghiên cứu chuyên sâu (mã nguồn hiện hành, lịch sử kiểm thử Wave 1–3 và đặc tả Gemini `v1beta` bên ngoài) theo chỉ đạo PO ngày 2026-11-13, đặt cạnh [Agent 1 Stabilization Plan](AGENT-1-STABILIZATION-IMPLEMENTATION-PLAN.md) và [Technology Adoption Assessment](AGENT-1-TECHNOLOGY-ADOPTION-ASSESSMENT.md) để làm cơ sở quyết định và triển khai trực tiếp cho đợt tiếp theo.
 > **Không sửa source, test, config, DB, credentials; không gọi provider/Gemini; không replay hay xóa historical UNKNOWN/outbox trong lượt nghiên cứu này.**

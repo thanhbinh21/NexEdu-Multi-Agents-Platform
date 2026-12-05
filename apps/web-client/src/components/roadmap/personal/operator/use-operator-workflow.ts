@@ -5,14 +5,16 @@ import type {
   OperatorCapabilities,
   OperatorTaskList,
   OperatorTaskView,
-  OwnerEditOperationV1,
+  OwnerItemActionInputV2,
+  OwnerRoadmapActionOperation,
   PersonalRoadmapListResult,
   PersonalRoadmapResolutions,
   PersonalRoadmapView,
+  PrepareCompanionItemEditActionRequest,
   RoadmapDataset,
   StartOperatorTaskInput,
 } from '@lms/types';
-import { operatorCapabilitiesSchema, operatorTaskListSchema } from '@lms/types';
+import { operatorCapabilitiesSchema, operatorTaskListSchema, ownerItemActionInputV2Schema } from '@lms/types';
 import { newPersonalCommandId, notifyPersonalRoadmapMutation, personalApi } from '../personal-client';
 import {
   agentBackupConsent,
@@ -30,7 +32,12 @@ import {
   operatorOutcomeMessage,
   operatorTaskNeedsRecovery,
 } from './learning-operator-state';
-import { shouldPersistOperatorTaskDraft, shouldRestoreOperatorDraftTask } from './agent-workspace-state';
+import {
+  resolveItemReorderPreviewLabels,
+  type ItemReorderEditPreview,
+  shouldPersistOperatorTaskDraft,
+  shouldRestoreOperatorDraftTask,
+} from './agent-workspace-state';
 
 function parseOperatorTaskView(data: unknown): OperatorTaskView | null {
   if (!data || typeof data !== 'object') return null;
@@ -38,6 +45,70 @@ function parseOperatorTaskView(data: unknown): OperatorTaskView | null {
   return typeof candidate.taskId === 'string' && typeof candidate.status === 'string' ? (candidate as OperatorTaskView) : null;
 }
 import { useAgentWorkspaceDraft, isDeepLinkWorkspaceDraftDetached, type WorkspaceDraftContent } from './use-agent-workspace-draft';
+
+type OwnerItemActionMode = OwnerItemActionInputV2['mode'];
+type OwnerItemActionStartDraft = {
+  requestId: string;
+  plan: PersonalRoadmapView;
+  mode: OwnerItemActionMode;
+  consent: { accepted: true; profileVersion: string; termsVersion: string };
+  source?: { roadmapId: string; placementId: string; itemId: string };
+  groupId?: string;
+  importance?: 'REQUIRED' | 'RECOMMENDED' | 'OPTIONAL';
+  context?: string;
+  placementIds?: string[];
+  placementId?: string;
+  privateTitle?: string;
+  privateDescription?: string;
+  placementIdsInOrder?: string[];
+};
+
+export function buildOwnerItemActionStartInput(draft: OwnerItemActionStartDraft): StartOperatorTaskInput | null {
+  const { requestId, plan, mode, consent } = draft;
+  let recipe: OwnerItemActionInputV2;
+  if (mode === 'ITEM_ADD') {
+    if (!draft.source || !draft.groupId || !plan.document.groups.some(group => group.id === draft.groupId)
+      || plan.document.placements.some(placement => placement.ref.kind === 'CANONICAL' && placement.ref.itemId === draft.source!.itemId)) return null;
+    recipe = { schemaVersion: 2, mode, planId: plan.id, expectedRevision: plan.revision, itemId: draft.source.itemId,
+      sourceRoadmapId: draft.source.roadmapId, sourcePlacementId: draft.source.placementId,
+      groupId: draft.groupId, importance: draft.importance ?? 'RECOMMENDED', ...(draft.context ? { context: draft.context } : {}) };
+  } else if (mode === 'ITEM_REMOVE') {
+    const ids = draft.placementIds ?? [];
+    if (!ids.length || ids.length > 20 || new Set(ids).size !== ids.length
+      || ids.some(id => !plan.document.placements.some(placement => placement.id === id))) return null;
+    recipe = { schemaVersion: 2, mode, planId: plan.id, expectedRevision: plan.revision, placementIds: ids };
+  } else if (mode === 'ITEM_UPDATE') {
+    const placement = plan.document.placements.find(row => row.id === draft.placementId);
+    if (!placement) return null;
+    const privateItemId = placement.ref.kind === 'PRIVATE' ? placement.ref.privateItemId : undefined;
+    const privateItem = privateItemId ? plan.document.privateItems.find(item => item.id === privateItemId) : undefined;
+    if (privateItemId && !privateItem) return null;
+    const privateOverride: { title?: string; description?: string } = {};
+    if (privateItem && draft.privateTitle !== undefined && draft.privateTitle.trim() !== privateItem.title) {
+      if (!draft.privateTitle.trim()) return null;
+      privateOverride.title = draft.privateTitle.trim();
+    }
+    if (privateItem && draft.privateDescription !== undefined && draft.privateDescription !== privateItem.description) {
+      privateOverride.description = draft.privateDescription;
+    }
+    const importance = draft.importance !== placement.importance ? draft.importance : undefined;
+    const context = draft.context !== placement.context ? draft.context : undefined;
+    if (importance === undefined && context === undefined && !Object.keys(privateOverride).length) return null;
+    recipe = { schemaVersion: 2, mode, planId: plan.id, expectedRevision: plan.revision, placementId: placement.id,
+      ...(importance ? { importance } : {}), ...(context !== undefined ? { context } : {}),
+      ...(Object.keys(privateOverride).length ? { privateOverride } : {}) };
+  } else {
+    const groupId = draft.groupId;
+    const ids = draft.placementIdsInOrder ?? [];
+    const groupPlacements = plan.document.placements.filter(placement => placement.groupId === groupId);
+    if (!groupId || !plan.document.groups.some(group => group.id === groupId) || !ids.length || ids.length > 20
+      || ids.length !== groupPlacements.length || new Set(ids).size !== ids.length
+      || ids.some(id => !groupPlacements.some(placement => placement.id === id))) return null;
+    recipe = { schemaVersion: 2, mode, planId: plan.id, expectedRevision: plan.revision, groupId, placementIdsInOrder: ids };
+  }
+  const parsed = ownerItemActionInputV2Schema.safeParse(recipe);
+  return parsed.success ? { requestId, kind: 'EDIT_OWNED_ROADMAP', operations: [mode], recipe: parsed.data, consent } : null;
+}
 
 type PendingOperatorCommand = {
   path: string;
@@ -53,8 +124,12 @@ export function useOperatorWorkflow(params: {
   editModeRequested?: boolean;
   editOperationParam?: string | null;
   assistedEditRequested?: boolean;
+  enableOwnerItemActions?: boolean;
   dataset: RoadmapDataset | null;
-  onSyncUrlTask: (taskId: string | null) => void;
+  onSyncUrlTask: (taskId: string | null, pushUrl?: boolean) => void;
+  onPrepareConversationItemEdit?: (input: {
+    conversationId: string; goal: string; request: PrepareCompanionItemEditActionRequest;
+  }) => Promise<boolean>;
 }) {
   const {
     actorId,
@@ -64,8 +139,10 @@ export function useOperatorWorkflow(params: {
     editModeRequested = false,
     editOperationParam = null,
     assistedEditRequested = false,
+    enableOwnerItemActions = false,
     dataset,
     onSyncUrlTask,
+    onPrepareConversationItemEdit,
   } = params;
 
   const [capabilities, setCapabilities] = useState<OperatorCapabilities | null>(null);
@@ -103,14 +180,27 @@ export function useOperatorWorkflow(params: {
   const [ownedEditError, setOwnedEditError] = useState('');
   const [ownedEditPlanId, setOwnedEditPlanId] = useState('');
   const [ownedEditPlan, setOwnedEditPlan] = useState<PersonalRoadmapView | null>(null);
-  const [ownedEditModeManual, setOwnedEditMode] = useState<OwnerEditOperationV1 | null | undefined>(undefined);
+  const [ownedEditModeManual, setOwnedEditMode] = useState<OwnerRoadmapActionOperation | null | undefined>(undefined);
   const [ownedEditAssistedManual, setOwnedEditAssisted] = useState<boolean | undefined>(undefined);
   const [ownedEditGoal, setOwnedEditGoal] = useState('');
   const [ownedEditPlacementIds, setOwnedEditPlacementIds] = useState<string[]>([]);
   const [ownedEditTitle, setOwnedEditTitle] = useState('');
   const [ownedEditGroupId, setOwnedEditGroupId] = useState('');
   const [ownedEditOrder, setOwnedEditOrder] = useState<string[]>([]);
+  const [ownedEditSourceRoadmapId, setOwnedEditSourceRoadmapId] = useState('');
+  const [ownedEditSourcePlacementId, setOwnedEditSourcePlacementId] = useState('');
+  const [ownedEditUpdatePlacementId, setOwnedEditUpdatePlacementId] = useState('');
+  const [ownedEditImportance, setOwnedEditImportance] = useState<'REQUIRED' | 'RECOMMENDED' | 'OPTIONAL'>('RECOMMENDED');
+  const [ownedEditItemContext, setOwnedEditItemContext] = useState('');
+  const [ownedEditPrivateTitle, setOwnedEditPrivateTitle] = useState('');
+  const [ownedEditPrivateDescription, setOwnedEditPrivateDescription] = useState('');
   const [ownedEditConsent, setOwnedEditConsent] = useState(false);
+  const [ownedEditTurnBinding, setOwnedEditTurnBinding] = useState<{ conversationId: string; turnId: string; conversationRevision: number } | null>(null);
+  const [itemReorderPreviewRead, setItemReorderPreviewRead] = useState<{
+    key: string;
+    labels: { placementLabels: Record<string, string>; groupLabels: Record<string, string> } | null;
+  } | null>(null);
+  const itemReorderPreviewReadKey = useRef('');
 
   const actorRef = useRef(actorId);
   actorRef.current = actorId;
@@ -453,7 +543,7 @@ export function useOperatorWorkflow(params: {
     }
   }, [actorId, busy, invalidateSession, loadActiveTasks, loadTask, onSyncUrlTask, syncTask, taskId, workspaceDraft]);
 
-  const selectTask = useCallback((nextTaskId: string) => {
+  const selectTask = useCallback((nextTaskId: string, pushUrl = false) => {
     taskSelectionGeneration.current += 1;
     setRestoredFromDraft(false);
     setEditBaseline(draftEditVersion);
@@ -462,7 +552,7 @@ export function useOperatorWorkflow(params: {
     setTaskLookupTerminal(false);
     setError('');
     setCommandError('');
-    onSyncUrlTask(nextTaskId);
+    onSyncUrlTask(nextTaskId, pushUrl);
   }, [draftEditVersion, onSyncUrlTask]);
 
   const startAnotherTask = useCallback((options?: { syncUrl?: boolean; clearPersistedDraft?: boolean }) => {
@@ -601,8 +691,10 @@ export function useOperatorWorkflow(params: {
   }, [actorId, invalidateSession, ownedEditLoading]);
 
   const editRequested = editModeRequested && canEditOwnedRoadmap(capabilities);
-  const requestedValidEditMode: OwnerEditOperationV1 | null = editRequested && !initialTaskId
-    && (editOperationParam === 'REMOVE_PLACEMENTS' || editOperationParam === 'RENAME_TITLE' || editOperationParam === 'REORDER_PLACEMENTS')
+  const requestedValidEditMode: OwnerRoadmapActionOperation | null = editRequested && !initialTaskId
+    && (editOperationParam === 'REMOVE_PLACEMENTS' || editOperationParam === 'RENAME_TITLE' || editOperationParam === 'REORDER_PLACEMENTS'
+      || enableOwnerItemActions && (editOperationParam === 'ITEM_ADD' || editOperationParam === 'ITEM_REMOVE'
+        || editOperationParam === 'ITEM_UPDATE' || editOperationParam === 'ITEM_REORDER'))
     ? editOperationParam : null;
   const editFormOpen = editFormManualOpen ?? (editRequested && !initialTaskId);
   const ownedEditMode = ownedEditModeManual !== undefined ? ownedEditModeManual : requestedValidEditMode;
@@ -620,6 +712,7 @@ export function useOperatorWorkflow(params: {
     const req = new AbortController();
     requests.current.add(req);
     setOwnedEditPlanId(planId); setOwnedEditPlan(null); setOwnedEditPlacementIds([]);
+    setOwnedEditSourceRoadmapId(''); setOwnedEditSourcePlacementId(''); setOwnedEditUpdatePlacementId('');
     setOwnedEditLoading(true); setOwnedEditPlanLoading(true); setOwnedEditError('');
     try {
       const result = await personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(planId)}`, { signal: req.signal }, actor);
@@ -633,7 +726,10 @@ export function useOperatorWorkflow(params: {
       const data = result.data;
       setOwnedEditPlan(data);
       setOwnedEditTitle(data.title);
-      const group = data.document.groups.find(row => data.document.placements.some(p => p.groupId === row.id));
+      const group = data.document.groups.find(row => {
+        const count = data.document.placements.filter(placement => placement.groupId === row.id).length;
+        return count > 0 && (ownedEditMode !== 'ITEM_REORDER' || count <= 20);
+      }) ?? data.document.groups[0];
       setOwnedEditGroupId(group?.id ?? '');
       setOwnedEditOrder(group ? data.document.placements.filter(p => p.groupId === group.id).sort((a, b) => a.order - b.order).map(p => p.id) : []);
     } catch {
@@ -642,37 +738,150 @@ export function useOperatorWorkflow(params: {
       requests.current.delete(req);
       if (generation.current === run && !sessionInvalidated.current) { setOwnedEditPlanLoading(false); setOwnedEditLoading(false); }
     }
-  }, [actorId, invalidateSession]);
+  }, [actorId, invalidateSession, ownedEditMode]);
+
+  const ownedEditSourceRoadmaps = useMemo(
+    () => (dataset?.roadmaps ?? []).filter(roadmap => roadmap.status === 'SUPPORTED' || roadmap.status === 'PREVIEW'),
+    [dataset],
+  );
+  const ownedEditSourcePlacements = useMemo(() => {
+    const source = ownedEditSourceRoadmaps.find(roadmap => roadmap.id === ownedEditSourceRoadmapId);
+    if (!source || !ownedEditPlan) return [];
+    return source.placements.filter(placement => !placement.branchId && !placement.choiceMembership
+      && dataset?.items.some(item => item.id === placement.itemId)
+      && !ownedEditPlan.document.placements.some(target => target.ref.kind === 'CANONICAL' && target.ref.itemId === placement.itemId));
+  }, [dataset, ownedEditPlan, ownedEditSourceRoadmapId, ownedEditSourceRoadmaps]);
+  const ownedEditGroups = useMemo(() => (ownedEditPlan?.document.groups ?? []).filter(group => {
+    if (ownedEditMode !== 'ITEM_REORDER') return true;
+    const count = ownedEditPlan!.document.placements.filter(placement => placement.groupId === group.id).length;
+    return count > 0 && count <= 20;
+  }), [ownedEditMode, ownedEditPlan]);
+  const ownedEditUpdatePlacement = ownedEditPlan?.document.placements.find(placement => placement.id === ownedEditUpdatePlacementId);
+
+  const selectOwnedEditGroup = useCallback((groupId: string) => {
+    setOwnedEditGroupId(groupId);
+    const placements = ownedEditPlan?.document.placements.filter(placement => placement.groupId === groupId)
+      .sort((a, b) => a.order - b.order).map(placement => placement.id) ?? [];
+    setOwnedEditOrder(placements);
+  }, [ownedEditPlan]);
+
+  const selectOwnedEditMode = useCallback((mode: OwnerRoadmapActionOperation | null) => {
+    setOwnedEditMode(mode);
+    setOwnedEditPlacementIds([]);
+    setOwnedEditSourceRoadmapId('');
+    setOwnedEditSourcePlacementId('');
+    setOwnedEditUpdatePlacementId('');
+    setOwnedEditError('');
+    if (mode === 'ITEM_REORDER') {
+      const group = ownedEditPlan?.document.groups.find(candidate => {
+        const count = ownedEditPlan.document.placements.filter(placement => placement.groupId === candidate.id).length;
+        return count > 0 && count <= 20;
+      });
+      if (group) {
+        setOwnedEditGroupId(group.id);
+        setOwnedEditOrder(ownedEditPlan!.document.placements.filter(placement => placement.groupId === group.id)
+          .sort((a, b) => a.order - b.order).map(placement => placement.id));
+      }
+    }
+  }, [ownedEditPlan]);
+
+  const selectOwnedEditUpdatePlacement = useCallback((placementId: string) => {
+    setOwnedEditUpdatePlacementId(placementId);
+    const placement = ownedEditPlan?.document.placements.find(row => row.id === placementId);
+    if (!placement) return;
+    setOwnedEditImportance(placement.importance);
+    setOwnedEditItemContext(placement.context);
+    const privateItemId = placement.ref.kind === 'PRIVATE' ? placement.ref.privateItemId : undefined;
+    const privateItem = privateItemId ? ownedEditPlan?.document.privateItems.find(item => item.id === privateItemId) : undefined;
+    setOwnedEditPrivateTitle(privateItem?.title ?? '');
+    setOwnedEditPrivateDescription(privateItem?.description ?? '');
+  }, [ownedEditPlan]);
 
   const startOwnedRoadmapEdit = useCallback(async () => {
     if (sessionInvalidated.current || !actorId || !capabilities?.enabled || !capabilities.termsVersion || !capabilities.profileVersion
       || !ownedEditMode || !ownedEditPlan || ownedEditPlan.id !== ownedEditPlanId || !ownedEditConsent || busy || pending) return false;
+    setOwnedEditError('');
     const consent = { accepted: true as const, profileVersion: capabilities.profileVersion, termsVersion: capabilities.termsVersion };
     const common = { requestId: newPersonalCommandId(), kind: 'EDIT_OWNED_ROADMAP' as const, operations: [ownedEditMode], consent };
     let body: StartOperatorTaskInput;
     if (ownedEditAssisted) {
       if (ownedEditGoal.trim().length < 2) return false;
       body = { ...common, goal: ownedEditGoal.trim(), target: { planId: ownedEditPlan.id, expectedRevision: ownedEditPlan.revision } };
+    } else if (ownedEditMode.startsWith('ITEM_')) {
+      const sourceRoadmap = ownedEditSourceRoadmaps.find(roadmap => roadmap.id === ownedEditSourceRoadmapId);
+      const sourcePlacement = ownedEditSourcePlacements.find(placement => placement.id === ownedEditSourcePlacementId);
+      const itemAction = buildOwnerItemActionStartInput({
+        requestId: common.requestId, plan: ownedEditPlan, mode: ownedEditMode as OwnerItemActionMode, consent,
+        ...(sourceRoadmap && sourcePlacement ? { source: { roadmapId: sourceRoadmap.id, placementId: sourcePlacement.id, itemId: sourcePlacement.itemId } } : {}),
+        groupId: ownedEditGroupId, importance: ownedEditImportance, context: ownedEditItemContext,
+        placementIds: ownedEditPlacementIds, placementId: ownedEditUpdatePlacementId,
+        privateTitle: ownedEditPrivateTitle, privateDescription: ownedEditPrivateDescription,
+        placementIdsInOrder: ownedEditOrder,
+      });
+      if (!itemAction) {
+        setOwnedEditError(ownedEditMode === 'ITEM_UPDATE' && !ownedEditUpdatePlacementId
+          ? 'Chọn mục cần cập nhật.' : 'Kiểm tra lựa chọn và bảo đảm chỉ yêu cầu thay đổi được hỗ trợ.');
+        return false;
+      }
+      body = itemAction;
     } else if (ownedEditMode === 'REMOVE_PLACEMENTS') {
-      if (!ownedEditPlacementIds.length) return false;
+      if (!ownedEditPlacementIds.length || ownedEditPlacementIds.length > 20) {
+        setOwnedEditError('Chọn từ 1 đến 20 mục cần xóa.');
+        return false;
+      }
       body = { ...common, recipe: { mode: ownedEditMode, planId: ownedEditPlan.id, expectedRevision: ownedEditPlan.revision, placementIds: ownedEditPlacementIds } };
     } else if (ownedEditMode === 'RENAME_TITLE') {
       if (!ownedEditTitle.trim()) return false;
       body = { ...common, recipe: { mode: ownedEditMode, planId: ownedEditPlan.id, expectedRevision: ownedEditPlan.revision, title: ownedEditTitle.trim() } };
-    } else {
+    } else if (ownedEditMode === 'REORDER_PLACEMENTS') {
       if (!ownedEditOrder.length) return false;
       body = { ...common, recipe: { mode: ownedEditMode, planId: ownedEditPlan.id, expectedRevision: ownedEditPlan.revision, groupId: ownedEditGroupId, placementIdsInOrder: ownedEditOrder } };
-    }
-    const created = await sendCommand({ path: '/api/learning-operator/tasks', body: body as unknown as Record<string, unknown> });
+    } else return false;
+    const created = ownedEditTurnBinding && !ownedEditAssisted && body.kind === 'EDIT_OWNED_ROADMAP' && 'recipe' in body && body.recipe
+      ? await onPrepareConversationItemEdit?.({
+            conversationId: ownedEditTurnBinding.conversationId,
+            goal: ownedEditGoal,
+            request: {
+                action: 'PREPARE_ITEM_EDIT',
+                requestId: body.requestId,
+                expectedRevision: ownedEditTurnBinding.conversationRevision,
+                unifiedTurnId: ownedEditTurnBinding.turnId,
+                operation: body.operations[0]!,
+                recipe: body.recipe,
+                operatorConsent: consent,
+            },
+          }) ?? false
+      : await sendCommand({ path: '/api/learning-operator/tasks', body: body as unknown as Record<string, unknown> });
     if (created) {
       setEditFormOpen(false);
+      setOwnedEditTurnBinding(null);
       return true;
     }
     return false;
   }, [
     actorId, busy, capabilities, ownedEditAssisted, ownedEditConsent, ownedEditGoal, ownedEditGroupId,
-    ownedEditMode, ownedEditOrder, ownedEditPlacementIds, ownedEditPlan, ownedEditPlanId, ownedEditTitle, pending, sendCommand,
+    ownedEditImportance, ownedEditItemContext, ownedEditMode, ownedEditOrder, ownedEditPlacementIds,
+    ownedEditPlan, ownedEditPlanId, ownedEditPrivateDescription, ownedEditPrivateTitle, ownedEditSourcePlacementId,
+    ownedEditSourcePlacements, ownedEditSourceRoadmapId, ownedEditSourceRoadmaps, ownedEditTitle,
+    ownedEditTurnBinding, ownedEditUpdatePlacementId, pending, onPrepareConversationItemEdit, sendCommand,
   ]);
+
+  const openOwnedEditForTarget = useCallback((
+    planId: string,
+    mode: OwnerRoadmapActionOperation,
+    summary?: string,
+    turnBinding?: { conversationId: string; turnId: string; conversationRevision: number },
+  ) => {
+    setOwnedEditTurnBinding(turnBinding ?? null);
+    setOwnedEditError('');
+    setOwnedEditConsent(false);
+    setOwnedEditAssisted(false);
+    setOwnedEditGoal(summary ?? '');
+    setOwnedEditMode(mode);
+    setEditFormOpen(true);
+    void loadOwnedEditPlans();
+    void loadOwnedEditPlan(planId);
+  }, [loadOwnedEditPlan, loadOwnedEditPlans]);
 
   const ownedEditPlacementLabel = useCallback((placementId: string, index?: number) => {
     const placement = ownedEditPlan?.document.placements.find(row => row.id === placementId);
@@ -687,12 +896,70 @@ export function useOperatorWorkflow(params: {
 
   // Derived proposal preview metadata
   const documentData = task?.proposal?.document;
-  const previewLabels = useMemo(() => Object.fromEntries((documentData?.placements ?? []).map((placement) => {
+  const proposalPreviewLabels = useMemo(() => Object.fromEntries((documentData?.placements ?? []).map((placement) => {
     const ref = placement.ref;
     return [placement.id, ref.kind === 'CANONICAL'
       ? dataset?.items.find((item) => item.id === ref.itemId)?.title ?? placement.context
       : documentData?.privateItems.find((item) => item.id === ref.privateItemId)?.title ?? placement.context];
   })), [dataset, documentData]);
+
+  const selectedEditPreview = task?.proposal?.edit;
+  const itemReorderEdit = selectedEditPreview?.operation.kind === 'ITEM_REORDER'
+    ? selectedEditPreview as ItemReorderEditPreview
+    : null;
+  const itemReorderPreviewKey = itemReorderEdit && task
+    ? JSON.stringify([actorId, task.taskId, task.revision, task.proposal?.revision, itemReorderEdit]) : '';
+  useEffect(() => {
+    const selectedEdit = task?.proposal?.edit;
+    if (!actorId || !task || !selectedEdit || selectedEdit.operation.kind !== 'ITEM_REORDER') {
+      itemReorderPreviewReadKey.current = '';
+      setItemReorderPreviewRead(null);
+      return;
+    }
+    const edit = selectedEdit as ItemReorderEditPreview;
+
+    const key = JSON.stringify([actorId, task.taskId, task.revision, task.proposal?.revision, edit]);
+    if (itemReorderPreviewReadKey.current === key) return;
+    itemReorderPreviewReadKey.current = key;
+    const actor = actorId;
+    const run = generation.current;
+    let active = true;
+    const req = new AbortController();
+    requests.current.add(req);
+    setItemReorderPreviewRead({ key, labels: null });
+    void personalApi<PersonalRoadmapView>(`/api/my-roadmaps/${encodeURIComponent(edit.planId)}`, { signal: req.signal }, actor)
+      .then((result) => {
+        if (!active || req.signal.aborted || actorRef.current !== actor || generation.current !== run || sessionInvalidated.current) return;
+        if (isOperatorAuthContextChanged(result)) { invalidateSession(); return; }
+        const labels = result.success && result.data
+          ? resolveItemReorderPreviewLabels(edit, result.data, dataset)
+          : null;
+        setItemReorderPreviewRead({ key, labels });
+      })
+      .catch(() => {
+        if (active && actorRef.current === actor && generation.current === run && !sessionInvalidated.current) {
+          setItemReorderPreviewRead({ key, labels: null });
+        }
+      })
+      .finally(() => requests.current.delete(req));
+
+    return () => {
+      active = false;
+      req.abort();
+      requests.current.delete(req);
+      if (itemReorderPreviewReadKey.current === key) itemReorderPreviewReadKey.current = '';
+    };
+  }, [actorId, dataset, invalidateSession, task?.proposal?.edit, task?.proposal?.revision, task?.revision, task?.taskId]);
+
+  const itemReorderPreviewLabels = itemReorderPreviewRead?.key === itemReorderPreviewKey
+    ? itemReorderPreviewRead.labels : null;
+  const previewLabels = itemReorderEdit && itemReorderPreviewLabels
+    ? { ...proposalPreviewLabels, ...itemReorderPreviewLabels.placementLabels }
+    : proposalPreviewLabels;
+  const previewGroupLabels = itemReorderPreviewLabels?.groupLabels ?? {};
+  const previewEditIdentityReady = !itemReorderEdit || Boolean(itemReorderPreviewLabels
+    && itemReorderEdit.operation.after.every((row) => Boolean(itemReorderPreviewLabels.placementLabels[row.placementId]))
+    && Boolean(itemReorderPreviewLabels.groupLabels[itemReorderEdit.operation.groupId]));
 
   const previewResolutions: PersonalRoadmapResolutions[] = useMemo(
     () => [...new Set((documentData?.placements ?? []).flatMap((p) => p.ref.kind === 'CANONICAL' ? [p.ref.itemId] : []))]
@@ -757,6 +1024,8 @@ export function useOperatorWorkflow(params: {
     },
     sessionChanged,
     previewLabels,
+    previewGroupLabels,
+    previewEditIdentityReady,
     previewResolutions,
     previewCatalogComplete,
     outcomeMessage,
@@ -778,7 +1047,7 @@ export function useOperatorWorkflow(params: {
     ownedEditPlanId,
     ownedEditPlan,
     ownedEditMode,
-    setOwnedEditMode,
+    setOwnedEditMode: selectOwnedEditMode,
     ownedEditAssisted,
     setOwnedEditAssisted,
     ownedEditGoal,
@@ -788,13 +1057,33 @@ export function useOperatorWorkflow(params: {
     ownedEditTitle,
     setOwnedEditTitle,
     ownedEditGroupId,
+    ownedEditGroups,
     setOwnedEditGroupId,
     ownedEditOrder,
     setOwnedEditOrder,
+    selectOwnedEditGroup,
+    ownedEditSourceRoadmapId,
+    setOwnedEditSourceRoadmapId,
+    ownedEditSourceRoadmaps,
+    ownedEditSourcePlacementId,
+    setOwnedEditSourcePlacementId,
+    ownedEditSourcePlacements,
+    ownedEditImportance,
+    setOwnedEditImportance,
+    ownedEditItemContext,
+    setOwnedEditItemContext,
+    ownedEditUpdatePlacementId,
+    selectOwnedEditUpdatePlacement,
+    ownedEditUpdatePlacement,
+    ownedEditPrivateTitle,
+    setOwnedEditPrivateTitle,
+    ownedEditPrivateDescription,
+    setOwnedEditPrivateDescription,
     ownedEditConsent,
     setOwnedEditConsent,
     loadOwnedEditPlans,
     loadOwnedEditPlan,
+    openOwnedEditForTarget,
     startOwnedRoadmapEdit,
     ownedEditPlacementLabel,
     moveOwnedEditPlacement: (index: number, dir: -1 | 1) => setOwnedEditOrder(cur => moveOperatorSkill(cur, index, dir)),
