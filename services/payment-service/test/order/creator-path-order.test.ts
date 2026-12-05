@@ -160,6 +160,51 @@ describe('Creator Path server-priced checkout', () => {
     });
   });
 
+  it('quotes all 12 Content entries in manifest order within ownership lookup capacity', async () => {
+    const expectedContentIds = Array.from({ length: 12 }, (_, index) =>
+      `90000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
+    const ownedContentIds = new Set([expectedContentIds[1], expectedContentIds[10]]);
+    catalog.fetchCreatorPathPurchaseCatalog.mockResolvedValueOnce({ kind: 'FOUND', catalog: {
+      pathId, pathSlug: 'creator-path-example', pathRevision: 7, pathFingerprint: 'published-fingerprint',
+      creatorId: 'creator-1', title: 'Creator Path Example', contents: expectedContentIds.map((contentId, index) => ({
+        contentId,
+        courseVersionId: versionIds[index % versionIds.length],
+        title: `Content ${index + 1}`,
+        slug: `content-${index + 1}`,
+        priceVnd: 100,
+        available: true,
+      })),
+    } });
+
+    let activeLookups = 0;
+    let peakLookups = 0;
+    learning.checkEnrollmentStatus.mockImplementation(async (_userId: string, contentId: string) => {
+      if (activeLookups >= 8) return 'UNAVAILABLE';
+      activeLookups += 1;
+      peakLookups = Math.max(peakLookups, activeLookups);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return ownedContentIds.has(contentId) ? 'ACTIVE' : 'NOT_ENROLLED';
+      } finally {
+        activeLookups -= 1;
+      }
+    });
+
+    const response = createResponse();
+    await controller.quoteCreatorPath(pathId, { headers: { 'x-trace-id': 'trace-many-contents' }, query: {} } as any, response as any);
+
+    expect(response.status).toHaveBeenCalledWith(200);
+    const quoteDto = response.json.mock.calls[0][0].data;
+    expect(quoteDto.contents.map((content: { contentId: string }) => content.contentId)).toEqual(expectedContentIds);
+    expect(quoteDto.contents).toHaveLength(12);
+    expect(quoteDto.contents.map((content: { accessAtQuote: string }) => content.accessAtQuote)).toEqual(
+      expectedContentIds.map((contentId) => ownedContentIds.has(contentId) ? 'ALREADY_OWNED' : 'NEW'),
+    );
+    expect(quoteDto.amount).toBe(1_000);
+    expect(learning.checkEnrollmentStatus).toHaveBeenCalledTimes(12);
+    expect(peakLookups).toBeLessThanOrEqual(8);
+  });
+
   it('preserves an issued quote without creating an order during Catalog unavailability and recovers once it returns', async () => {
     await controller.quoteCreatorPath(pathId, { headers: { 'x-trace-id': 'trace-catalog-recovery' }, query: {} } as any, createResponse() as any);
     catalog.fetchCreatorPathPurchaseCatalog.mockResolvedValueOnce({ kind: 'UNAVAILABLE' });

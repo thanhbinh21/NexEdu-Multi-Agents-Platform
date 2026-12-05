@@ -266,6 +266,73 @@ describe('Creator Path order entitlement consumer', () => {
     ]);
   });
 
+  it('grants every Content in a 12-entry paid Path without exceeding the Course read capacity', async () => {
+    const entries = Array.from({ length: 12 }, (_, index) => {
+      const suffix = String(index + 1).padStart(12, '0');
+      return {
+        line_id: `line-${index + 1}`,
+        content_id: `30000000-0000-4000-8000-${suffix}`,
+        course_version_id: `40000000-0000-4000-8000-${suffix}`,
+        content_title: `Content ${index + 1}`,
+        content_slug: `content-${index + 1}`,
+        unit_price_vnd: 1000,
+        charged_amount_vnd: 1000,
+        access_at_quote: 'NEW' as const,
+      };
+    });
+    const event = {
+      ...completedEvent(),
+      data: {
+        ...completedEvent().data,
+        entries,
+        content_order: entries.map((entry) => entry.content_id),
+        amount: entries.length * 1000,
+      },
+    } as const;
+
+    let activeLookups = 0;
+    let peakLookups = 0;
+    mocks.getCourseVersionById.mockImplementation(async (requestedVersionId: string) => {
+      if (activeLookups >= 8) return null;
+      activeLookups += 1;
+      peakLookups = Math.max(peakLookups, activeLookups);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const requestedEntry = entries.find((entry) => entry.course_version_id === requestedVersionId)!;
+        return {
+          id: requestedVersionId,
+          courseId: requestedEntry.content_id,
+          status: 'PUBLISHED',
+          creatorContentDocument: contentDocument(),
+        };
+      } finally {
+        activeLookups -= 1;
+      }
+    });
+    mocks.enrollmentCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: `enrollment-${String(data.courseId)}`,
+      ...data,
+      revokedAt: null,
+    }));
+
+    await handleCreatorPathOrderCompletedEvent(prisma, event);
+
+    expect(peakLookups).toBeLessThanOrEqual(4);
+    expect(mocks.getCourseVersionById).toHaveBeenCalledTimes(12);
+    expect(mocks.enrollmentCreate).toHaveBeenCalledTimes(12);
+    expect(mocks.sourceCreate).toHaveBeenCalledTimes(12);
+    expect(mocks.outboxUpsert).toHaveBeenCalledTimes(12);
+    expect(mocks.manifestCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      requestKey: orderId,
+      manifest: expect.objectContaining({ entries: expect.arrayContaining(entries.map((entry) => expect.objectContaining({
+        contentId: entry.content_id,
+        requestedCourseVersionId: entry.course_version_id,
+        learnedCourseVersionId: entry.course_version_id,
+        accessAtPurchase: 'GRANTED',
+      }))) }),
+    }) });
+  });
+
   it('refunds only this Path source and preserves access supplied by another purchase', async () => {
     mocks.enrollmentFindUnique.mockResolvedValue({
       id: 'enrollment-1', userId: 'learner-1', courseId: contentId, courseVersionId: versionId, orderId: null, revokedAt: null,

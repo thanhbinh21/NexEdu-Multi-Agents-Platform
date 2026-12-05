@@ -170,14 +170,15 @@ export function SharedNavbar() {
       return;
     }
 
-    if (event.target !== creatorMenuTriggerRef.current || !creatorMenuOpen) return;
-    if (event.key === 'ArrowDown') {
+    if (event.target !== creatorMenuTriggerRef.current) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      creatorMenuLinksRef.current?.querySelector<HTMLElement>('a')?.focus();
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      creatorMenuLinksRef.current?.querySelectorAll<HTMLElement>('a').item(creatorNavItems.length - 1)?.focus();
+      setCreatorMenuOpen(true);
+      const focusLast = event.key === 'ArrowUp';
+      window.requestAnimationFrame(() => {
+        const links = creatorMenuLinksRef.current?.querySelectorAll<HTMLElement>('a');
+        links?.item(focusLast ? links.length - 1 : 0)?.focus();
+      });
     }
   };
 
@@ -232,16 +233,6 @@ export function SharedNavbar() {
           <div
             ref={creatorMenuRef}
             className="relative"
-            onMouseEnter={() => setCreatorMenuOpen(true)}
-            onMouseLeave={() => {
-              if (!creatorMenuRef.current?.contains(document.activeElement)) setCreatorMenuOpen(false);
-            }}
-            onFocusCapture={(event) => {
-              const previousTarget = event.relatedTarget;
-              if (!(previousTarget instanceof Node) || !event.currentTarget.contains(previousTarget)) {
-                setCreatorMenuOpen(true);
-              }
-            }}
             onBlurCapture={(event) => {
               const nextTarget = event.relatedTarget;
               if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) setCreatorMenuOpen(false);
@@ -257,7 +248,7 @@ export function SharedNavbar() {
                 'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
                 isCreatorRouteActive(pathname) ? 'bg-primary/10 text-primary font-bold shadow-xs' : 'text-primary/90',
               )}
-              onClick={() => setCreatorMenuOpen(true)}
+              onClick={() => setCreatorMenuOpen((open) => !open)}
             >
               <Clapperboard className="size-4 shrink-0 text-primary" aria-hidden="true" />
               <span>Creator</span>

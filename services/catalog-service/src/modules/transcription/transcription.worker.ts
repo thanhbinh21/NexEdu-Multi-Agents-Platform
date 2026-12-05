@@ -140,7 +140,8 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
       const duration = await extractTranscriptionAudio(source, audio, control.signal);
       await this.current(job);
       const config = readTranscriptionConfig();
-      if (!config.enabled || config.mode !== (job.provider === 'mock' ? 'mock' : 'openai-compatible')) throw new Error('TRANSCRIPTION_DISABLED');
+      const jobMode = job.provider === 'mock' ? 'mock' : job.provider === 'gemini' ? 'gemini' : 'openai-compatible';
+      if (!config.enabled || config.mode !== jobMode) throw new Error('TRANSCRIPTION_DISABLED');
       const seconds = Math.ceil(duration); const quotaDate = new Date().toISOString().slice(0, 10);
       // Reserve quota and commit dispatch intent before any provider side effect.
       await this.prisma.$transaction(async tx => {

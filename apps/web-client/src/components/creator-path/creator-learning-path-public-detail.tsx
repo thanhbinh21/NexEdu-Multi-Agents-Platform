@@ -2,9 +2,10 @@
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, BookOpen, Clock3, ExternalLink, List, LockKeyhole, Network, RefreshCw } from 'lucide-react';
+import { ArrowLeft, BookOpen, Clock3, ExternalLink, List, LockKeyhole, Network, RefreshCw, Route } from 'lucide-react';
 import type { CreatorLearningPathPublicDto, CreatorLearningPathPublicEntryView } from '@lms/types';
 import {
   createCreatorPathOrderAction,
@@ -18,7 +19,7 @@ import { InstructorAvatar } from '@/components/creator-directory/instructor-avat
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { PublicPageShell } from '@/components/shared/public-page';
+import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-page';
 import type { CreatorPathPurchaseQuoteDto } from '@lms/types';
 import { getCreatorPathContentLessonHref, withCreatorPathReturnContext } from '@/lib/creator/creator-path-reader-navigation';
 import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
@@ -256,6 +257,13 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
     : listedPrice === null
       ? 'Kiểm tra giá lộ trình'
       : 'Mua lộ trình';
+  const publicContentCount = path
+    ? path.schemaVersion === 2
+      ? new Set(path.stages.flatMap((stage) => stage.entries.flatMap((entry) => (
+        entry.kind === 'CONTENT' && entry.contentId ? [entry.contentId] : []
+      )))).size
+      : path.stages.reduce((total, stage) => total + stage.entries.length, 0)
+    : 0;
 
   useEffect(() => {
     const syncViewFromUrl = () => setSectionsView(new URLSearchParams(window.location.search).get('view') === 'sections');
@@ -606,26 +614,59 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   }, [path, searchParams]);
 
   return (
-    <PublicPageShell withFooter={path?.schemaVersion !== 2} mainClassName={cn('max-w-5xl py-8', path?.schemaVersion === 2 && 'pb-28 md:pb-8')}>
+    <PublicPageShell withFooter={path?.schemaVersion !== 2} mainClassName={cn('max-w-6xl py-8', path?.schemaVersion === 2 && 'pb-28 md:pb-8')}>
       <div className="space-y-6">
-        <Button asChild variant="ghost" size="sm"><Link href="/creator-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình Creator</Link></Button>
         {!path ? (
-          <div role="alert" className="space-y-3 rounded-xl border border-destructive/30 bg-white/65 p-6"><h1 className="text-xl font-semibold">Chưa tải được lộ trình</h1><p className="text-sm text-muted-foreground">{pathError || 'Lộ trình này không còn công khai.'}</p><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={refreshing} onClick={refreshPage}><RefreshCw className="mr-2 size-4" aria-hidden="true" />{refreshing ? 'Đang tải lại…' : 'Thử lại'}</Button><Button asChild variant="ghost"><Link href="/creator-paths">Quay lại Lộ trình Creator</Link></Button></div></div>
+          <div role="alert" className="space-y-3 rounded-xl border border-destructive/30 bg-white/65 p-6"><Button asChild variant="ghost" size="sm"><Link href="/creator-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình Creator</Link></Button><h1 className="text-xl font-semibold">Chưa tải được lộ trình</h1><p className="text-sm text-muted-foreground">{pathError || 'Lộ trình này không còn công khai.'}</p><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={refreshing} onClick={refreshPage}><RefreshCw className="mr-2 size-4" aria-hidden="true" />{refreshing ? 'Đang tải lại…' : 'Thử lại'}</Button><Button asChild variant="ghost"><Link href="/creator-paths">Quay lại Lộ trình Creator</Link></Button></div></div>
         ) : <>
-          <header className="space-y-3">
-            <span className="inline-flex rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{path.schemaVersion === 2 ? 'Lộ trình Content Creator' : 'Lộ trình Creator lịch sử'}</span>
-            <h1 className="text-3xl font-bold tracking-tight sm:text-5xl">{path.title}</h1>
-            <p className="max-w-3xl text-muted-foreground">{path.description}</p>
-            <div className="flex items-center gap-3">
-              <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-primary text-sm font-bold text-primary-foreground" aria-hidden="true">
-                <InstructorAvatar src={path.creatorAvatar} alt="" fallback={path.creatorName?.trim().charAt(0).toLocaleUpperCase() || 'C'} />
-              </span>
-              <p className="text-sm text-muted-foreground">
-                {path.creatorProfileSlug ? (
-                  <>Tác giả: <Link className="rounded-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" href={withNestedReturnIntent(`/creators/${encodeURIComponent(path.creatorProfileSlug)}`, `/creator-paths/${encodeURIComponent(path.slug)}`)}>{path.creatorName || 'Xem hồ sơ Creator'}</Link></>
-                ) : path.creatorName ? `Tác giả: ${path.creatorName}` : 'Tác giả Creator'}
-                {path.targetAudience ? ` · Dành cho ${path.targetAudience}` : ''}
-              </p>
+          <header className="relative isolate grid overflow-hidden rounded-3xl border border-primary/10 bg-gradient-to-br from-primary/[0.06] via-white to-sky-50/80 shadow-sm md:grid-cols-[minmax(0,1.15fr)_minmax(16rem,0.85fr)]">
+            <div className="relative z-10 min-w-0 p-5 sm:p-7 lg:p-8">
+              <Button asChild variant="ghost" size="sm"><Link href="/creator-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình Creator</Link></Button>
+              <PublicPageHeader
+                eyebrow={path.schemaVersion === 2 ? 'Lộ trình Content Creator' : 'Lộ trình Creator lịch sử'}
+                title={<span className="break-words">{path.title}</span>}
+                description={path.description}
+                className="py-2"
+              />
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-white bg-white shadow-sm" aria-hidden="true">
+                  <InstructorAvatar src={path.creatorAvatar} alt="" fallback={path.creatorName?.trim().charAt(0).toLocaleUpperCase() || 'C'} />
+                </span>
+                <p className="min-w-0 text-sm leading-6 text-muted-foreground">
+                  {path.creatorProfileSlug ? (
+                    <>Tác giả: <Link className="rounded-sm font-semibold text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" href={withNestedReturnIntent(`/creators/${encodeURIComponent(path.creatorProfileSlug)}`, `/creator-paths/${encodeURIComponent(path.slug)}`)}>{path.creatorName || 'Xem hồ sơ Creator'}</Link></>
+                  ) : path.creatorName ? `Tác giả: ${path.creatorName}` : 'Tác giả Creator'}
+                  {path.targetAudience ? ` · Dành cho ${path.targetAudience}` : ''}
+                </p>
+              </div>
+              <ul aria-label="Thông tin lộ trình" className="mt-5 flex flex-wrap gap-2">
+                <li className="inline-flex min-h-9 items-center gap-2 rounded-full border border-primary/10 bg-white/85 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm">
+                  <Route className="size-4 text-primary" aria-hidden="true" />{path.stages.length} chặng
+                </li>
+                <li className="inline-flex min-h-9 items-center gap-2 rounded-full border border-primary/10 bg-white/85 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm">
+                  <BookOpen className="size-4 text-primary" aria-hidden="true" />{publicContentCount} {path.schemaVersion === 2 ? 'Content' : 'nội dung'}
+                </li>
+                {typeof path.estimatedHours === 'number' && Number.isFinite(path.estimatedHours) ? (
+                  <li className="inline-flex min-h-9 items-center gap-2 rounded-full border border-primary/10 bg-white/85 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm">
+                    <Clock3 className="size-4 text-primary" aria-hidden="true" />Ước lượng {path.estimatedHours.toLocaleString('vi-VN')} giờ
+                  </li>
+                ) : null}
+                <li className="inline-flex min-h-9 items-center gap-2 rounded-full border border-primary/10 bg-white/85 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm">
+                  {path.learningMode === 'SEQUENTIAL' ? <List className="size-4 text-primary" aria-hidden="true" /> : <Network className="size-4 text-primary" aria-hidden="true" />}
+                  {path.learningMode === 'SEQUENTIAL' ? 'Học theo thứ tự' : 'Tự chọn bài'}
+                </li>
+              </ul>
+            </div>
+            <div className="pointer-events-none relative hidden min-h-64 items-center justify-center p-5 md:flex lg:p-7">
+              <Image
+                src="/illustrations/creator-workflow.png"
+                alt=""
+                width={1536}
+                height={1024}
+                sizes="(max-width: 1024px) 38vw, 520px"
+                preload
+                className="h-auto w-full max-w-[32rem] object-contain"
+              />
             </div>
           </header>
           {path.schemaVersion === 2 && <section aria-labelledby="path-purchase-title" className="rounded-2xl border border-primary/20 bg-white/80 p-5 shadow-sm sm:p-6">

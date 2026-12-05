@@ -42,6 +42,8 @@ const continuePaymentSchema = z.object({
 const PAYMENT_INSTRUCTIONS_TTL_MS = 15 * 60_000;
 const DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE = 'Thanh toán có phí hiện chưa khả dụng. Hãy thử lại sau.';
 const CREATOR_PATH_PURCHASE_DISABLED_MESSAGE = 'Thanh toán lộ trình Creator hiện chưa khả dụng. Hãy thử lại sau.';
+// Leave room below the shared read bulkhead while resolving one Creator Path quote.
+const CREATOR_PATH_ENROLLMENT_CHECK_CONCURRENCY = 4;
 const DEVELOPMENT_REFUND_CONFIRM_DISABLED_MESSAGE = 'Xác nhận hoàn tiền hiện chưa khả dụng. Hãy thử lại sau.';
 
 class SePayConfigurationUnavailableError extends Error {
@@ -473,8 +475,18 @@ export class OrderController {
       return { kind: 'CONTENT_UNAVAILABLE' };
     }
 
-      const [accessStates, priorPathPurchases, priorContentPurchases] = await Promise.all([
-      Promise.all(catalog.contents.map((content) => checkEnrollmentStatus(userId, content.contentId, traceId))),
+    const accessStatesPromise = (async () => {
+      const states: Awaited<ReturnType<typeof checkEnrollmentStatus>>[] = [];
+      for (let offset = 0; offset < catalog.contents.length; offset += CREATOR_PATH_ENROLLMENT_CHECK_CONCURRENCY) {
+        const batch = await Promise.all(catalog.contents
+          .slice(offset, offset + CREATOR_PATH_ENROLLMENT_CHECK_CONCURRENCY)
+          .map((content) => checkEnrollmentStatus(userId, content.contentId, traceId)));
+        states.push(...batch);
+      }
+      return states;
+    })();
+    const [accessStates, priorPathPurchases, priorContentPurchases] = await Promise.all([
+      accessStatesPromise,
       this.prisma.orderLine.findMany({
         where: {
           contentId: { in: catalog.contents.map((content) => content.contentId) },
@@ -483,18 +495,18 @@ export class OrderController {
         },
         select: { contentId: true },
       }),
-        this.prisma.order.findMany({
-          where: {
-            userId, productType: 'COURSE', courseId: { in: catalog.contents.map((content) => content.contentId) }, status: 'COMPLETED',
-          },
-          select: { courseId: true },
-        }),
+      this.prisma.order.findMany({
+        where: {
+          userId, productType: 'COURSE', courseId: { in: catalog.contents.map((content) => content.contentId) }, status: 'COMPLETED',
+        },
+        select: { courseId: true },
+      }),
     ]);
     if (accessStates.some((state) => state === 'UNAVAILABLE')) return { kind: 'UNAVAILABLE' };
     const alreadyPurchased = new Set(priorPathPurchases.map((line) => line.contentId));
-      for (const order of priorContentPurchases) {
-        if (order.courseId) alreadyPurchased.add(order.courseId);
-      }
+    for (const order of priorContentPurchases) {
+      if (order.courseId) alreadyPurchased.add(order.courseId);
+    }
     const manifest: CreatorPathQuoteManifest = {
       pathId: catalog.pathId,
       pathSlug: catalog.pathSlug,

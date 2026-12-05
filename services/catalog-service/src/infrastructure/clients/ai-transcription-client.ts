@@ -6,8 +6,8 @@ const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:3007').r
 export type AiTranscriptionProfile = {
   enabled: boolean;
   configured: boolean;
-  mode: 'disabled' | 'openai-compatible';
-  provider: 'disabled' | 'groq';
+  mode: 'disabled' | 'openai-compatible' | 'gemini';
+  provider: 'disabled' | 'groq' | 'gemini';
   model: string | null;
   qualified: boolean;
   unqualifiedTest: boolean;
@@ -25,8 +25,8 @@ function isProfile(value: unknown): value is AiTranscriptionProfile {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const profile = value as Record<string, unknown>;
   return typeof profile.enabled === 'boolean' && typeof profile.configured === 'boolean'
-    && (profile.mode === 'disabled' || profile.mode === 'openai-compatible')
-    && (profile.provider === 'disabled' || profile.provider === 'groq')
+    && (profile.mode === 'disabled' || profile.mode === 'openai-compatible' || profile.mode === 'gemini')
+    && (profile.provider === 'disabled' || profile.provider === 'groq' || profile.provider === 'gemini')
     && (profile.model === null || typeof profile.model === 'string')
     && typeof profile.qualified === 'boolean' && typeof profile.unqualifiedTest === 'boolean'
     && typeof profile.message === 'string';
@@ -54,7 +54,7 @@ export async function requestAiTranscription(input: {
   traceId?: string;
   signal?: AbortSignal;
   deadlineAt?: number;
-}): Promise<{ provider: 'groq'; model: string; fullText: string; segments: Array<{ start: number; end: number; text: string }> }> {
+}): Promise<{ provider: 'groq' | 'gemini'; model: string; fullText: string; segments: Array<{ start: number; end: number; text: string }> }> {
   let response: Response;
   try {
     response = await fetchWithTimeout(`${AI_SERVICE_URL}/internal/ai/transcriptions/generate`, {
@@ -77,12 +77,12 @@ export async function requestAiTranscription(input: {
     throw new AiTranscriptionClientError();
   }
   const result = envelope.data as Record<string, unknown>;
-  if (result.provider !== 'groq' || typeof result.model !== 'string' || typeof result.fullText !== 'string'
+  if ((result.provider !== 'groq' && result.provider !== 'gemini') || typeof result.model !== 'string' || typeof result.fullText !== 'string'
     || !Array.isArray(result.segments) || !result.segments.every((segment) => segment && typeof segment === 'object'
       && typeof (segment as Record<string, unknown>).start === 'number'
       && typeof (segment as Record<string, unknown>).end === 'number'
       && typeof (segment as Record<string, unknown>).text === 'string')) throw new AiTranscriptionClientError();
-  return result as { provider: 'groq'; model: string; fullText: string; segments: Array<{ start: number; end: number; text: string }> };
+  return result as { provider: 'groq' | 'gemini'; model: string; fullText: string; segments: Array<{ start: number; end: number; text: string }> };
 }
 
 export async function deleteAiTranscriptionProviderFile(name: string, traceId?: string): Promise<boolean> {

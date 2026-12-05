@@ -4,13 +4,14 @@ import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { isAiQualificationRuntime } from '../process-role.js';
 import { AiGovernanceError, AiGovernanceService } from '../capabilities/ai-governance.service.js';
-import { MAX_TRANSCRIPTION_AUDIO_BYTES, transcribeOpenAiCompatibleAudio, type Segment } from './transcription-provider.js';
+import { deleteGeminiFile, GEMINI_TEXT_TRANSCRIPTION_MODEL, MAX_TRANSCRIPTION_AUDIO_BYTES,
+  transcribeGeminiCaptions, transcribeOpenAiCompatibleAudio, type Segment } from './transcription-provider.js';
 
 export type AiTranscriptionProfile = {
   enabled: boolean;
   configured: boolean;
-  mode: 'disabled' | 'openai-compatible';
-  provider: 'disabled' | 'groq';
+  mode: 'disabled' | 'gemini' | 'openai-compatible';
+  provider: 'disabled' | 'gemini' | 'groq';
   model: string | null;
   qualified: boolean;
   unqualifiedTest: boolean;
@@ -21,31 +22,38 @@ export class AiTranscriptionError extends Error {
   constructor(readonly code: string, readonly statusCode: number) { super(code); this.name = 'AiTranscriptionError'; }
 }
 
-const TRANSCRIPTION_MODEL = 'whisper-large-v3';
+const GROQ_TRANSCRIPTION_MODEL = 'whisper-large-v3';
 const RESULT_RETENTION_MS = 15 * 60_000;
 const REQUEST_CALLER = 'course-service';
 
 function profile(env: NodeJS.ProcessEnv = process.env): AiTranscriptionProfile {
   const development = ['development', 'test'].includes(env.NODE_ENV || '');
-  const requested = env.AI_TRANSCRIPTION_MODE === 'openai-compatible' && env.AI_TRANSCRIPTION_ENABLED === 'true';
-  const hasKey = Boolean(env.AI_TRANSCRIPTION_API_KEY?.trim());
+  const selectedMode = env.AI_TRANSCRIPTION_MODE;
+  const requested = (selectedMode === 'gemini' || selectedMode === 'openai-compatible')
+    && env.AI_TRANSCRIPTION_ENABLED === 'true';
+  const hasKey = selectedMode === 'gemini'
+    ? Boolean(env.AI_TRANSCRIPTION_GEMINI_API_KEY?.trim())
+    : Boolean(env.AI_TRANSCRIPTION_API_KEY?.trim());
   const qualified = env.AI_TRANSCRIPTION_QUALIFIED === 'true';
   const unqualifiedTest = development && requested && !qualified && env.AI_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED === 'true';
   const configured = requested && hasKey;
   const enabled = development && configured && (qualified || unqualifiedTest);
+  const selectedProvider = selectedMode === 'gemini' ? 'gemini' : 'groq';
   return {
     enabled,
     configured,
-    mode: enabled ? 'openai-compatible' : 'disabled',
-    provider: enabled ? 'groq' : 'disabled',
-    model: enabled ? TRANSCRIPTION_MODEL : null,
+    mode: enabled ? selectedMode as 'gemini' | 'openai-compatible' : 'disabled',
+    provider: enabled ? selectedProvider : 'disabled',
+    model: enabled ? selectedProvider === 'gemini' ? GEMINI_TEXT_TRANSCRIPTION_MODEL : GROQ_TRANSCRIPTION_MODEL : null,
     qualified: enabled && qualified,
     unqualifiedTest: enabled && unqualifiedTest,
     message: !enabled
       ? 'Chưa thể tạo transcript tự động. Bạn vẫn có thể nhập transcript thủ công.'
       : unqualifiedTest
         ? 'Hãy nghe lại và rà soát transcript do AI tạo trước khi sử dụng.'
-        : 'Âm thanh sẽ được gửi tới Groq để tạo bản nháp transcript; Creator cần rà soát trước khi sử dụng.',
+        : selectedProvider === 'gemini'
+          ? 'Âm thanh sẽ được gửi tới Gemini để tạo bản nháp transcript; Creator cần rà soát trước khi sử dụng.'
+          : 'Âm thanh sẽ được gửi tới Groq để tạo bản nháp transcript; Creator cần rà soát trước khi sử dụng.',
   };
 }
 
@@ -58,9 +66,11 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     if (isAiQualificationRuntime()) return;
     this.cleanupTimer = setInterval(() => {
+      void this.cleanupPendingFiles().catch(() => undefined);
       void this.expireStoredResults().catch(() => undefined);
     }, 30_000);
     this.cleanupTimer.unref();
+    void this.cleanupPendingFiles().catch(() => undefined);
     void this.expireStoredResults().catch(() => undefined);
   }
 
@@ -68,14 +78,22 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
 
   getProfile(): AiTranscriptionProfile { return profile(); }
 
-  async deleteProviderFile(_name: string): Promise<boolean> { return false; }
+  async deleteProviderFile(name: string): Promise<boolean> {
+    if (isAiQualificationRuntime()) return false;
+    const key = process.env.AI_TRANSCRIPTION_GEMINI_API_KEY?.trim();
+    if (!key || !/^files\/[A-Za-z0-9_-]+$/.test(name)) return false;
+    const deleted = await deleteGeminiFile(name, key);
+    if (deleted) await this.prisma.aiTranscriptionRequest.updateMany({ where: { cleanupFile: name }, data: { cleanupFile: null } });
+    return deleted;
+  }
 
   async transcribe(input: { requestId: string; audioBase64: string; duration: number; language: 'vi' | 'en' | 'auto'; expectedModel: string }): Promise<{
-    provider: 'groq'; model: string; fullText: string; segments: Segment[];
+    provider: 'gemini' | 'groq'; model: string; fullText: string; segments: Segment[];
   }> {
     if (isAiQualificationRuntime()) throw new AiTranscriptionError('UNAVAILABLE', 503);
     const current = profile();
-    const key = process.env.AI_TRANSCRIPTION_API_KEY?.trim();
+    const key = current.provider === 'gemini' ? process.env.AI_TRANSCRIPTION_GEMINI_API_KEY?.trim()
+      : process.env.AI_TRANSCRIPTION_API_KEY?.trim();
     if (!current.enabled || !current.model || !key) throw new AiTranscriptionError('UNAVAILABLE', 503);
     const model = current.model;
     if (!/^[0-9a-f-]{36}$/iu.test(input.requestId) || input.expectedModel !== model
@@ -119,9 +137,17 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      const segments = await transcribeOpenAiCompatibleAudio({ audio, key, duration: input.duration,
-        language: input.language, signal: AbortSignal.timeout(600_000) });
-      const response = { provider: 'groq' as const, model: current.model, fullText: segments.map(segment => segment.text).join(' '), segments };
+      const response = current.provider === 'gemini'
+        ? { provider: 'gemini' as const, model, ...await transcribeGeminiCaptions({ audio, key, duration: input.duration,
+          language: input.language, signal: AbortSignal.timeout(600_000),
+          onFileUploaded: async name => { await this.prisma.aiTranscriptionRequest.update({ where: { id: admitted.id }, data: { cleanupFile: name } }); },
+          onFileCleanup: async (name, deleted) => {
+            if (deleted) await this.prisma.aiTranscriptionRequest.updateMany({ where: { id: admitted.id, cleanupFile: name }, data: { cleanupFile: null } });
+          },
+        }) }
+        : await transcribeOpenAiCompatibleAudio({ audio, key, duration: input.duration,
+          language: input.language, signal: AbortSignal.timeout(600_000) }).then(segments => ({ provider: 'groq' as const,
+          model, fullText: segments.map(segment => segment.text).join(' '), segments }));
       await this.prisma.aiTranscriptionRequest.update({ where: { id: admitted.id }, data: {
         status: 'COMPLETED', result: response as Prisma.InputJsonValue, resultExpiresAt: new Date(Date.now() + RESULT_RETENTION_MS),
       } });
@@ -132,12 +158,25 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private readPrior(prior: any, inputHash: string): { provider: 'groq'; model: string; fullText: string; segments: Segment[] } {
+  private readPrior(prior: any, inputHash: string): { provider: 'gemini' | 'groq'; model: string; fullText: string; segments: Segment[] } {
     if (prior.inputHash !== inputHash) throw new AiTranscriptionError('IDEMPOTENCY_CONFLICT', 409);
     if (prior.status === 'COMPLETED' && prior.result && prior.resultExpiresAt && prior.resultExpiresAt > new Date()) {
-      return prior.result as { provider: 'groq'; model: string; fullText: string; segments: Segment[] };
+      return prior.result as { provider: 'gemini' | 'groq'; model: string; fullText: string; segments: Segment[] };
     }
     throw new AiTranscriptionError(prior.status === 'COMPLETED' ? 'RESULT_EXPIRED' : 'DISPATCH_OUTCOME_UNKNOWN', 409);
+  }
+
+  private async cleanupPendingFiles() {
+    const key = process.env.AI_TRANSCRIPTION_GEMINI_API_KEY?.trim();
+    if (!key) return;
+    const rows = await this.prisma.aiTranscriptionRequest.findMany({ where: { cleanupFile: { not: null } },
+      take: 10, orderBy: { updatedAt: 'asc' }, select: { id: true, cleanupFile: true } });
+    for (const row of rows) {
+      if (!row.cleanupFile) continue;
+      if (await deleteGeminiFile(row.cleanupFile, key)) {
+        await this.prisma.aiTranscriptionRequest.updateMany({ where: { id: row.id, cleanupFile: row.cleanupFile }, data: { cleanupFile: null } });
+      }
+    }
   }
 
   private async expireStoredResults() {

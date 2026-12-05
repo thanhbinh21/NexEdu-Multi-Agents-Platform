@@ -1,5 +1,13 @@
 # Creator video transcription — contract và disposition
 
+## PO amendment — 2026-12-05: giữ văn bản khi timestamp không hợp lệ
+
+Theo lựa chọn của PO sau khi chẩn đoán lỗi `INVALID_PROVIDER_TIMESTAMPS`, phản hồi Gemini hoàn tất có lời nói hợp lệ được giữ thành transcript thuần (`fullText`, `segments=[]`) nếu mốc thời gian không đạt validation. Không sửa, nội suy hoặc tạo timestamp; caption chỉ dùng các đoạn có mốc hợp lệ. JSON sai cấu trúc, lời nói rỗng/không hợp lệ, phản hồi bị chặn hoặc chưa hoàn tất vẫn bị từ chối. Transcript mới vẫn `READY/PENDING`, cần Creator chọn và duyệt; không đổi snapshot đã xuất bản hoặc qualification. Ngoại lệ này thay yêu cầu từ chối toàn bộ transcript chỉ vì timestamp sai trong checkpoint timestamp Flash-Lite cũ. Không replay các yêu cầu `UNKNOWN`; mỗi lượt mới vẫn cần consent và quota hiện hành.
+
+Kiểm chứng Development cùng ngày: PO cấp riêng hai lượt transcription liên tiếp, mỗi lượt tối đa một command mới và không retry. Lượt chẩn đoán `9e00f692-b48e-4f0b-8a8c-b92775853837` xác định `INVALID_PROVIDER_TIMESTAMPS`; lượt sau bản sửa `4caee77e-489f-4ead-82c0-713bb625f694` hoàn tất bằng Gemini hiện cấu hình trên bản sao nguyên byte của video Selection Sort 240,448542 giây. Authenticated owner readback hai lần xác nhận 3.983 ký tự, `segments=[]`, `READY/PENDING`, chưa selected. Chạy normal Web BFF upload → Kong → Platform/Catalog worker → AI Service/provider → owner persistence; không claim browser UI acceptance, ASR accuracy/qualification hoặc human validation. AI transcription tests 45/45 (provider 13, service/controller 32), Catalog transport/contract/lifecycle 13/13, AI build và focused diff check đạt.
+
+Giữ fixture Course `cdc3e009-0abf-4461-ab97-c873e7f90b78`, lesson `61b76038-1516-4c17-abc5-f63c468abb75`, media `bf7f3b81-d37f-43dd-af4e-f1fc8109bc78` và actor `nexedu-scenario-facf2af756b7b8201c7de6fc1b73b74b` vì lượt chẩn đoán còn ledger `UNKNOWN`; không xóa lịch sử, refund, replay hoặc tự cleanup nghĩa vụ này. Các fixture chuẩn bị không dispatch AI đã được archive/suspend bằng owner lifecycle. Hai lượt được PO cấp đã kết thúc; không còn quyền tự chạy lượt provider bổ sung từ task này.
+
 ## Cập nhật ownership — 2026-11-01
 
 - Course tiếp tục sở hữu TranscriptJob, quota, transcript revisions/selections và quyết định review/publish. Course gửi yêu cầu nội bộ có `requestId` tới AI Service; AI Service sở hữu provider credentials, Gemini upload/generation và cleanup.
