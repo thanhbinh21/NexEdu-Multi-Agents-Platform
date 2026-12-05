@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerRequirement, CareerRequirementMapping, CareerRoadmapRecommendation, CareerSkillSelection, PersonalRoadmapCreateInput } from '@lms/types';
+import type { CareerCapabilities, CareerConfirmedMapping, CareerMatchResult, CareerRequirement, CareerRequirementMapping, CareerReviewedSkill, CareerRoadmapRecommendation, CareerSkillSelection, PersonalRoadmapCreateInput } from '@lms/types';
 import { careerReviewedDemand } from '@lms/types';
 import * as careerDraft from './personal-career-draft';
 import { appendBoundedCareerSourceText, buildCareerAnalysisCommand, buildCareerCompositionPreview, buildCareerCreateComposition, buildSkillSupportCommand, careerMatchState, careerProviderConsent, careerRecommendationSelection, careerUnmetSkills, hasCareerRequirementLabel, parseCareerCreateRecovery, selectedCareerSkills, serializeCareerCreateRecovery, updateCareerMappingOverride, unsupportedCareerSkillLabels } from './personal-career-draft';
@@ -28,9 +28,78 @@ describe('career create composition', () => {
     const provider = { id: 'groq', name: 'NexEdu AI', configured: true, consentTermsAvailable: true, consentDisclosure: 'Approved primary',
       model: 'openai/gpt-oss-120b', consentTermsVersion: 'groq-terms', profileVersion: 'chain-1',
       backupConsentProfile: { provider: 'deepseek', model: 'gateway-model', profileVersion: 'backup-1', termsVersion: 'deepseek-terms', disclosure: 'Approved fallback' } } as CareerCapabilities['provider'];
-    expect(careerProviderConsent(provider, true, true)).toMatchObject({ backupConsent: { accepted: true, profileVersion: 'backup-1', termsVersion: 'deepseek-terms' } });
+    expect(careerProviderConsent(provider, true, true)).not.toHaveProperty('backupConsent');
+    const acceptedBackup = careerDraft.careerBackupConsentGrant(provider);
+    expect(acceptedBackup).toEqual({ accepted: true, profileVersion: 'backup-1', termsVersion: 'deepseek-terms' });
+    expect(careerProviderConsent(provider, true, true, acceptedBackup)).toMatchObject({ backupConsent: acceptedBackup });
+    expect(careerProviderConsent({ ...provider, backupConsentProfile: { ...provider.backupConsentProfile!, profileVersion: 'backup-2' } },
+      true, true, acceptedBackup)).not.toHaveProperty('backupConsent');
     expect(careerDraft.careerConsentProfileKey(provider)).not.toBe(careerDraft.careerConsentProfileKey({ ...provider,
       backupConsentProfile: { ...provider.backupConsentProfile!, profileVersion: 'backup-2' } }));
+  });
+  it('binds one AI choice to both operation profiles and requires both current terms', () => {
+    const analysis = { id: 'groq', model: 'analysis-model', consentTermsVersion: 'analysis-terms', profileVersion: 'analysis-p1',
+      configured: true, consentTermsAvailable: true } as CareerCapabilities['provider'];
+    const generation = { id: 'deepseek', model: 'generation-model', consentTermsVersion: 'generation-terms', profileVersion: 'generation-p1',
+      configured: true, consentTermsAvailable: true } as CareerCapabilities['provider'];
+    const binding = (careerDraft as unknown as { careerAiConsentBindingKey?: (a: CareerCapabilities['provider'] | null, g: CareerCapabilities['provider'] | null) => string | null })
+      .careerAiConsentBindingKey;
+
+    expect(binding?.(analysis, generation)).toBe(JSON.stringify([
+      JSON.stringify(['groq', 'analysis-model', 'analysis-terms', 'analysis-p1']),
+      JSON.stringify(['deepseek', 'generation-model', 'generation-terms', 'generation-p1']),
+    ]));
+    expect(binding?.(analysis, { ...generation, consentTermsAvailable: false })).toBeNull();
+    const acceptedBinding = binding?.(analysis, generation) ?? null;
+    const analysisWithBackup = { ...analysis, backupConsentProfile: {
+      provider: 'groq', model: 'backup-model', profileVersion: 'backup-p1', termsVersion: 'backup-terms', disclosure: 'Approved backup',
+    } } as CareerCapabilities['provider'];
+    const analysisWithBackupBinding = binding?.(analysisWithBackup, generation) ?? null;
+    expect(acceptedBinding).not.toBe(analysisWithBackupBinding);
+    expect(careerDraft.careerBackupConsentGrant(analysis)).toBeUndefined();
+    expect(careerDraft.careerBackupConsentGrant(analysisWithBackup)).toEqual({ accepted: true, profileVersion: 'backup-p1', termsVersion: 'backup-terms' });
+  });
+  it('includes backup consent only for the operation profiles the learner accepted', async () => {
+    const analysis = { id: 'groq', model: 'analysis-model', consentTermsVersion: 'analysis-terms', profileVersion: 'analysis-p1',
+      configured: true, consentTermsAvailable: true, aiAnalysisEnabled: true,
+      backupConsentProfile: { provider: 'deepseek', model: 'analysis-backup', profileVersion: 'analysis-b1', termsVersion: 'analysis-backup-terms', disclosure: 'Analysis backup' } } as CareerCapabilities['provider'];
+    const generation = { id: 'deepseek', model: 'generation-model', consentTermsVersion: 'generation-terms', profileVersion: 'generation-p1',
+      configured: true, consentTermsAvailable: true,
+      backupConsentProfile: { provider: 'groq', model: 'generation-backup', profileVersion: 'generation-b1', termsVersion: 'generation-backup-terms', disclosure: 'Generation backup' } } as CareerCapabilities['provider'];
+    const sources = [{ kind: 'CV' as const, text: 'Reviewed experience' }];
+    const recipe = { title: 'Reviewed', skills: [{ id: 'sql', label: 'SQL', priority: 'MUST' as const }], careerDraft: { version: 2 as const, sourceKinds: ['CV' as const] },
+      sourceFingerprint: 'a'.repeat(64), draftFingerprint: 'b'.repeat(64) };
+
+    const analysisWithoutBackup = await careerDraft.buildReviewedCareerAnalysisCommand(sources, 'analysis-request', 1, analysis);
+    const analysisWithBackup = await careerDraft.buildReviewedCareerAnalysisCommand(sources, 'analysis-request-2', 1, analysis,
+      careerDraft.careerBackupConsentGrant(analysis));
+    const generationWithoutBackup = careerDraft.buildCareerRoadmapGenerationCommand(recipe, 'generation-request', generation);
+    const generationWithBackup = careerDraft.buildCareerRoadmapGenerationCommand(recipe, 'generation-request-2', generation, undefined,
+      careerDraft.careerBackupConsentGrant(generation));
+
+    expect(analysisWithoutBackup.consent).not.toHaveProperty('backupConsent');
+    expect(analysisWithBackup.consent).toMatchObject({ backupConsent: { profileVersion: 'analysis-b1', termsVersion: 'analysis-backup-terms' } });
+    expect(generationWithoutBackup.consent).not.toHaveProperty('backupConsent');
+    expect(generationWithBackup.consent).toMatchObject({ backupConsent: { profileVersion: 'generation-b1', termsVersion: 'generation-backup-terms' } });
+  });
+  it('bulk selection changes eligible visible evidence and preserves ineligible evidence in the same skill', () => {
+    const eligible = requirement('eligible', 'SQL', { confirmed: false, intent: 'UNDECIDED' });
+    const negated = requirement('negated', 'SQL', { negated: true, confirmed: true, intent: 'LEARN' });
+    const unknown = requirement('unknown', 'SQL', { evidenceState: 'UNKNOWN', confirmed: true, intent: 'REVIEW' });
+    const visibleSkill: CareerReviewedSkill = {
+      skillKey: 'sql', label: 'SQL', category: 'OTHER', confidence: 'VERIFIED_ALIAS', gap: 'MISSING',
+      evidence: [eligible, negated, unknown],
+    };
+    const selected = careerDraft.setVisibleCareerSkillsIncluded([eligible, negated, unknown], [visibleSkill], true);
+
+    expect(selected.find(({ id }) => id === 'eligible')).toMatchObject({ confirmed: true, intent: 'LEARN' });
+    expect(selected.find(({ id }) => id === 'negated')).toEqual(negated);
+    expect(selected.find(({ id }) => id === 'unknown')).toEqual(unknown);
+
+    const deselected = careerDraft.setVisibleCareerSkillsIncluded(selected, [visibleSkill], false);
+    expect(deselected.find(({ id }) => id === 'eligible')).toMatchObject({ confirmed: false, intent: 'UNDECIDED' });
+    expect(deselected.find(({ id }) => id === 'negated')).toEqual(negated);
+    expect(deselected.find(({ id }) => id === 'unknown')).toEqual(unknown);
   });
   it('binds roadmap generation to the owner preview and its separately reviewed provider profile', () => {
     const provider = { id: 'deepseek', model: 'deepseek-v4-flash', profileVersion: 'gateway-profile-2', consentTermsVersion: 'terms-2' } as CareerCapabilities['provider'];
