@@ -41,6 +41,7 @@ import {
   isSavedRoadmapRecordId,
   parseErrorTarget,
   prepareRoadmapItemDeletion,
+  updateRoadmapDraftValue,
   searchRoadmapItems,
 } from './roadmap-editor-helpers';
 import { RoadmapEditorPreview } from './roadmap-editor-preview';
@@ -54,13 +55,6 @@ const labels: Record<Collection, string> = {
   resources: 'Resources',
   itemResourceMappings: 'Resource Mappings',
 };
-
-function update(root: unknown, path: string[], value: unknown): unknown {
-  if (!path.length) return value;
-  const [head, ...tail] = path;
-  if (Array.isArray(root)) return root.map((v, i) => (i === Number(head) ? update(v, tail, value) : v));
-  return { ...(root as object), [head]: update((root as Record<string, unknown>)[head], tail, value) };
-}
 
 export function RoadmapEditor({
   initial,
@@ -176,7 +170,7 @@ export function RoadmapEditor({
   const canPublish = !dirty && state.status === 'REVIEW' && !!state.reviewedBy && !state.editedBy.includes(state.reviewedBy);
 
   function change(path: string[], value: unknown) {
-    setDataset((current) => update(current, [collection, String(index), ...path], value) as RoadmapDataset);
+    setDataset((current) => updateRoadmapDraftValue(current, [collection, String(index), ...path], value) as RoadmapDataset);
   }
 
   function handleSelectCollection(key: Collection) {

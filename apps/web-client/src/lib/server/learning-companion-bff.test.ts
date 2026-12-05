@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 vi.mock('@/lib/server/api-client', () => ({ callApi: vi.fn(), fetchAuthenticatedCompanionAttachment: vi.fn(), uploadAuthenticatedCompanionAttachment: vi.fn() }));
 import { callApi, fetchAuthenticatedCompanionAttachment, uploadAuthenticatedCompanionAttachment } from '@/lib/server/api-client';
-import { companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionLookupTurn, companionDelete, companionList, companionRoadmapAction, companionAttachment, companionConsent, companionDelegationList, companionDelegationAccept, companionDelegationDecline, companionResearchList, standaloneResearchList } from './learning-companion-bff';
+import {
+  companionResolveContexts, companionRevealPractice, companionCommand, companionRead, companionLookupTurn, companionDelete, companionList, companionRoadmapAction, companionAttachment, companionConsent, companionDelegationList, companionDelegationAccept, companionDelegationDecline, companionResearchList, standaloneResearchList,
+  companionUnifiedList, companionStudySessionStart, companionStudySessionRead, companionStudySessionCommand, companionUnifiedTaskRead, companionUnifiedTaskCancel, companionUnifiedArtifactRead, companionUnifiedArtifactDelete, companionPreferencesList, companionPreferencesConfirm, companionPreferencesForget,
+} from './learning-companion-bff';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const origin = 'http://localhost:3000';
@@ -95,6 +98,22 @@ describe('Companion BFF trust boundary', () => {
     const actionRes = await companionRoadmapAction(actionReq, id);
     expect(actionRes.status).toBe(202);
     expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/actions/roadmap`, { method: 'POST', body: JSON.stringify(roadmapBody) }, true, undefined, 'student');
+  });
+
+  it('forwards the Unified PREPARE_CREATE turn binding through the action request schema', async () => {
+    const body = {
+      requestId: id, expectedRevision: 3, goal: 'Learn Postgres safely', unifiedTurnId: id,
+      operatorConsent: { termsVersion: 'operator-terms-v1', profileVersion: 'operator-profile-v1', accepted: true },
+    };
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 202, message: 'Accepted', data: { turnId: id, taskId: id }, trace_id: '' });
+
+    const accepted = await companionRoadmapAction(request(body), id);
+    expect(accepted.status).toBe(202);
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-companion/conversations/${id}/actions/roadmap`,
+      { method: 'POST', body: JSON.stringify(body) }, true, undefined, 'student');
+    vi.mocked(callApi).mockClear();
+    expect((await companionRoadmapAction(request({ ...body, unifiedTurnId: 'not-a-uuid' }), id)).status).toBe(400);
+    expect(callApi).not.toHaveBeenCalled();
   });
 
   it('forwards five resolved context refs and rejects a sixth before proxying', async () => {
@@ -272,4 +291,49 @@ it('proxies Multi-Agent V1 delegation list/accept/decline and allowlisted resear
   expect((await standaloneResearchList(new NextRequest(`${origin}/api/learning-research/tasks?scope=evil`))).status).toBe(400);
   expect((await standaloneResearchList(new NextRequest(`${origin}/api/learning-research/tasks?limit=21`))).status).toBe(400);
   expect(callApi).toHaveBeenCalledTimes(1);
+});
+
+it('validates and proxies unified history, tasks, sessions, artifacts, and preferences', async () => {
+  vi.mocked(callApi).mockClear();
+  const reqId = '00000000-0000-4000-8000-000000000012';
+  const sessionId = '00000000-0000-4000-8000-000000000013';
+  const taskId = '00000000-0000-4000-8000-000000000014';
+  const artifactId = '00000000-0000-4000-8000-000000000015';
+  const prefId = '00000000-0000-4000-8000-000000000016';
+
+  vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'OK', data: { schemaVersion: 1, items: [], nextCursor: null }, trace_id: '' });
+  expect((await companionUnifiedList(new NextRequest(`${origin}/api/learning-companion/history?limit=15&kind=CONVERSATION`, { headers: { 'x-expected-user-id': 'student' } }), 'history')).status).toBe(200);
+  expect(callApi).toHaveBeenLastCalledWith('/learning/api/learning-companion/history?limit=15&kind=CONVERSATION', { method: 'GET' }, true, undefined, 'student');
+  expect((await companionUnifiedList(new NextRequest(`${origin}/api/learning-companion/history?ownerId=other`), 'history')).status).toBe(400);
+  expect((await companionUnifiedList(new NextRequest(`${origin}/api/learning-companion/tasks?limit=abc`), 'tasks')).status).toBe(400);
+
+  vi.mocked(callApi).mockResolvedValueOnce({ success: true, code: 202, message: 'Accepted', data: { id: sessionId }, trace_id: '' });
+  const startBody = { schemaVersion: 1, requestId: reqId, expectedRevision: 1, goal: 'Ôn SQL' };
+  expect((await companionStudySessionStart(request(startBody), id)).status).toBe(202);
+  expect((await companionStudySessionStart(request(startBody, 'https://evil.test'), id)).status).toBe(403);
+  expect((await companionStudySessionRead(new NextRequest(`${origin}/api/learning-companion/conversations/${id}/sessions/${sessionId}`, { headers: { 'x-expected-user-id': 'student' } }), id, sessionId)).status).toBe(200);
+  expect((await companionStudySessionCommand(request({ schemaVersion: 1, requestId: reqId, expectedRevision: 1, response: 'JOIN' }), id, sessionId, 'responses')).status).toBe(200);
+  expect((await companionStudySessionCommand(request({ schemaVersion: 1, requestId: reqId, expectedRevision: 1 }), id, sessionId, 'hints')).status).toBe(200);
+  expect((await companionStudySessionCommand(request({ schemaVersion: 1, requestId: reqId, expectedRevision: 1 }), id, sessionId, 'reveal')).status).toBe(200);
+  expect((await companionStudySessionCommand(request({ schemaVersion: 1, requestId: reqId, expectedRevision: 1 }), id, sessionId, 'cancel')).status).toBe(200);
+
+  expect((await companionUnifiedTaskRead(new NextRequest(origin), id, taskId)).status).toBe(200);
+  expect((await companionUnifiedTaskCancel(request({ schemaVersion: 1, requestId: reqId, expectedRevision: 1 }), id, taskId)).status).toBe(200);
+
+  expect((await companionUnifiedArtifactRead(new NextRequest(origin), id, artifactId)).status).toBe(200);
+  const delArtReq = new NextRequest(`${origin}/api/learning-companion/conversations/${id}/artifacts/${artifactId}`, {
+    method: 'DELETE', headers: { origin, 'content-type': 'application/json', 'x-expected-user-id': 'student' },
+    body: JSON.stringify({ schemaVersion: 1, requestId: reqId, expectedRevision: 1 }),
+  });
+  expect((await companionUnifiedArtifactDelete(delArtReq, id, artifactId)).status).toBe(200);
+  expect(callApi).toHaveBeenLastCalledWith(`/learning/api/learning-companion/conversations/${id}/artifacts/${artifactId}`,
+    { method: 'DELETE', body: JSON.stringify({ schemaVersion: 1, requestId: reqId, expectedRevision: 1 }) }, true, undefined, 'student');
+
+  expect((await companionPreferencesList(new NextRequest(origin))).status).toBe(200);
+  expect((await companionPreferencesConfirm(request({ schemaVersion: 1, requestId: reqId, expectedRevision: 0, confirmed: true, preference: { kind: 'AVAILABILITY', value: 20 } }))).status).toBe(200);
+  const delPrefReq = new NextRequest(`${origin}/api/learning-companion/preferences/${prefId}`, {
+    method: 'DELETE', headers: { origin, 'content-type': 'application/json', 'x-expected-user-id': 'student' },
+    body: JSON.stringify({ schemaVersion: 1, requestId: reqId, expectedRevision: 1 }),
+  });
+  expect((await companionPreferencesForget(delPrefReq, prefId)).status).toBe(200);
 });

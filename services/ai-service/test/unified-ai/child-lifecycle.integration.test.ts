@@ -1,0 +1,476 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { closeCache, initCache } from '@lms/cache';
+import { createProducer, type Producer } from '@lms/kafka-client';
+import { serviceBodyHash } from '@lms/nestjs-common';
+import { aiBackgroundJobV4Schema, parseAiBackgroundJobEnvelope, type ChildTaskBindingV1 } from '@lms/types';
+import { resolveDevelopmentTarget, verifyDevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
+import { loadLocalEnv } from '../../src/runtime-bootstrap.js';
+import { PrismaService } from '../../src/infrastructure/prisma/prisma.service.js';
+import { ChildTaskService } from '../../src/agent-core/child-task.service.js';
+import { UnifiedRunLedger } from '../../src/agent-core/unified-run.js';
+import { AI_BACKGROUND_TOPICS, enqueueBackgroundJobV4 } from '../../src/learning-operator/jobs/background-job-outbox.js';
+import { RedisBackgroundWorkerPermitStore } from '../../src/learning-operator/jobs/background-worker-permit.store.js';
+import { analysisIntent, bindAnalysisResult } from '../../src/learning-research/knowledge-analyst.js';
+import { buildAiProviderRouteSetConsent } from '../../src/agent-core/policies/canonical-routes.js';
+import { Prisma } from '../../src/generated/prisma/index.js';
+import { CompanionService } from '../../src/learning-companion/companion.service.js';
+
+const routeSet = buildAiProviderRouteSetConsent(['PRIMARY', 'SECONDARY'].map((slot, index) => ({
+  slot: slot as 'PRIMARY' | 'SECONDARY',
+  processorId: index ? 'groq' : 'deepseek',
+  model: index ? 'openai/gpt-oss-120b' : 'deepseek-v4.1-flash',
+  profileVersion: `processing-v1.${(index ? 'b' : 'a').repeat(32)}`,
+  termsVersion: `${slot.toLowerCase()}-terms-v1`,
+  taskClasses: ['GROUNDED_CHAT', 'STUDY_TURN', 'KNOWLEDGE_SYNTHESIS'],
+  dataClasses: ['GENERAL'],
+}))) as ReturnType<typeof buildAiProviderRouteSetConsent>;
+
+describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lifecycle real Postgres + Redis + Kafka integration', () => {
+  const createdConversationIds: string[] = [];
+  const createdProviderRequestIds: string[] = [];
+  const createdOutboxIds: string[] = [];
+  let prisma: PrismaService;
+  let producer: Producer;
+  let permits: RedisBackgroundWorkerPermitStore;
+  let writerGeneration = 1;
+
+  beforeAll(async () => {
+    loadLocalEnv();
+    await verifyDevelopmentTarget(resolveDevelopmentTarget('ai', { env: { ...process.env, NODE_ENV: 'development' } }));
+    prisma = new PrismaService();
+    await prisma.$connect();
+    const authority = await prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } });
+    writerGeneration = authority?.generation ?? 1;
+    if (process.env.CACHE_REDIS_URL) {
+      await initCache(process.env.CACHE_REDIS_URL);
+    }
+    permits = new RedisBackgroundWorkerPermitStore();
+    producer = await createProducer({ allowAutoTopicCreation: false });
+  }, 30_000);
+
+  afterAll(async () => {
+    if (prisma) {
+      if (createdOutboxIds.length) {
+        await prisma.aiAgentJobOutbox.deleteMany({ where: { id: { in: createdOutboxIds } } });
+      }
+      if (createdConversationIds.length) {
+        await prisma.aiUnifiedArtifact.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
+        await prisma.aiChildTask.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
+        const runs = await prisma.aiUnifiedRun.findMany({ where: { conversationId: { in: createdConversationIds } }, select: { id: true } });
+        const runIds = runs.map(r => r.id);
+        if (runIds.length) {
+          await prisma.aiRunStepReservation.deleteMany({ where: { runId: { in: runIds } } });
+        }
+        await prisma.aiUnifiedRun.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
+        await prisma.aiStudySession.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
+        await prisma.learningCompanionTurn.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
+        await prisma.learningCompanionConversation.deleteMany({ where: { id: { in: createdConversationIds } } });
+      }
+      if (createdProviderRequestIds.length) {
+        await prisma.aiProviderRequest.deleteMany({ where: { requestId: { in: createdProviderRequestIds } } });
+      }
+      await prisma.$disconnect();
+    }
+    await producer?.disconnect().catch(() => undefined);
+    await closeCache().catch(() => undefined);
+  }, 30_000);
+
+  async function seedParentAndChild(opts: { childStatus?: 'QUEUED' | 'RUNNING' | 'CANCELLED'; expiredLease?: boolean; allocationStatus?: 'RESERVED' | 'SENT'; deliveryExpired?: boolean } = {}) {
+    const ownerId = randomUUID();
+    const conversationId = randomUUID();
+    const turnId = randomUUID();
+    const runId = randomUUID();
+    const childId = randomUUID();
+    const providerRequestId = randomUUID();
+    const now = Date.now();
+    const expiresAt = new Date(now + 10 * 60_000);
+    const deadlineAt = new Date(now + 120_000);
+    const deliveryUntil = opts.deliveryExpired ? new Date(now - 5_000) : expiresAt;
+    createdConversationIds.push(conversationId);
+    createdProviderRequestIds.push(providerRequestId);
+
+    const packet = {
+      schemaVersion: 1 as const,
+      packetId: randomUUID(),
+      ownerId,
+      conversationId,
+      turnId,
+      runId,
+      purpose: 'MAIN' as const,
+      goal: 'Compare SQL JOIN and PostgreSQL CTEs',
+      goalHash: serviceBodyHash('Compare SQL JOIN and PostgreSQL CTEs'),
+      constraints: [],
+      selectedRefIds: [],
+      candidateOrder: [],
+      passages: [],
+      ownerState: [],
+      allowedCapabilities: ['ANSWER', 'KNOWLEDGE_ANALYST'] as const,
+      omissions: [],
+      policyVersion: 'unified-ai-v1',
+      termsVersion: routeSet.approvedRoutes[0]!.termsVersion,
+      profileVersion: routeSet.routeSetVersion,
+      consentRevision: 1,
+      createdAt: new Date(now).toISOString(),
+      expiresAt: expiresAt.toISOString(),
+    };
+    const packetHash = serviceBodyHash(packet);
+    const fullPacket = { ...packet, packetHash };
+
+    await prisma.learningCompanionConversation.create({
+      data: {
+        id: conversationId,
+        ownerId,
+        requestId: randomUUID(),
+        requestHash: randomUUID(),
+        engineVersion: 'UNIFIED_V1',
+        status: 'ACTIVE',
+        revision: 2,
+        nextSequence: 2,
+        termsVersion: routeSet.approvedRoutes[0]!.termsVersion,
+        profileVersion: routeSet.routeSetVersion,
+        consentScope: 'CHAT_ONLY',
+        payloadExpiresAt: expiresAt,
+        metadataExpiresAt: expiresAt,
+      },
+    });
+    await prisma.learningCompanionTurn.create({
+      data: {
+        id: turnId,
+        conversationId,
+        ownerId,
+        requestId: randomUUID(),
+        requestHash: randomUUID(),
+        sequence: 1,
+        conversationRevision: 2,
+        backgroundRevision: 1,
+        status: 'RUNNING',
+        revision: 1,
+        writerGeneration,
+        input: { text: packet.goal },
+        payloadExpiresAt: expiresAt,
+        metadataExpiresAt: expiresAt,
+      },
+    });
+    const parentRun = await prisma.aiUnifiedRun.create({
+      data: {
+        id: runId,
+        ownerId,
+        conversationId,
+        turnId,
+        requestId: randomUUID(),
+        requestHash: randomUUID(),
+        engineVersion: 'UNIFIED_V1',
+        purpose: 'MAIN',
+        phase: 'MAIN_INVOKE_V1',
+        goalHash: packet.goalHash,
+        contextHash: packetHash,
+        contextPacket: fullPacket as unknown as Prisma.InputJsonValue,
+        status: 'RUNNING',
+        writerGeneration,
+        profileVersion: routeSet.routeSetVersion,
+        termsVersion: routeSet.approvedRoutes[0]!.termsVersion,
+        policyVersion: 'unified-ai-v1',
+        consentRevision: 1,
+        reservedGenerates: 1,
+        usedGenerates: 0,
+        deadlineAt,
+        payloadExpiresAt: expiresAt,
+        metadataExpiresAt: expiresAt,
+      },
+    });
+
+    const intent = analysisIntent(parentRun, fullPacket as any, providerRequestId, routeSet);
+    const allocation = await prisma.aiRunStepReservation.create({
+      data: {
+        id: randomUUID(),
+        runId,
+        logicalStepId: 'knowledge-analysis',
+        requestHash: serviceBodyHash(intent),
+        generateCount: 1,
+        status: opts.allocationStatus ?? 'RESERVED',
+        providerRequestId,
+        providerAttemptId: opts.allocationStatus === 'SENT' ? randomUUID() : null,
+        inputSnapshot: { messages: intent.messages } as unknown as Prisma.InputJsonValue,
+      },
+    });
+    if (opts.allocationStatus === 'SENT') {
+      await prisma.aiProviderRequest.create({
+        data: {
+          id: randomUUID(),
+          callerService: 'ai-service',
+          requestId: providerRequestId,
+          capability: 'companion-text',
+          provider: 'deepseek',
+          status: 'SENT',
+          purpose: 'unified-inference',
+          inputHash: serviceBodyHash(intent),
+          profileVersion: intent.consent.profileVersion,
+          policyVersion: 'unified-ai-v1',
+          deadlineAt,
+        },
+      });
+    }
+
+    const binding: ChildTaskBindingV1 = {
+      schemaVersion: 1,
+      taskId: childId,
+      revision: 1,
+      parentRunId: runId,
+      conversationId,
+      ownerId,
+      kind: 'KNOWLEDGE_ANALYST',
+      purpose: 'ANALYSIS',
+      goalHash: packet.goalHash,
+      inputHash: serviceBodyHash(intent.messages),
+      contextHash: packetHash,
+      parentEpoch: parentRun.workflowEpoch,
+      workflowEpoch: 1,
+      writerGeneration,
+      sourceRefIds: [],
+      profileVersion: routeSet.routeSetVersion,
+      allocationId: allocation.id,
+      deadlineAt: deadlineAt.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+    };
+    const child = await prisma.aiChildTask.create({
+      data: {
+        id: childId,
+        parentRunId: runId,
+        ownerId,
+        conversationId,
+        kind: 'KNOWLEDGE_ANALYST',
+        purpose: 'ANALYSIS',
+        revision: 1,
+        parentEpoch: parentRun.workflowEpoch,
+        workflowEpoch: 1,
+        writerGeneration,
+        goalHash: binding.goalHash,
+        inputHash: binding.inputHash,
+        contextHash: binding.contextHash,
+        binding: binding as unknown as Prisma.InputJsonValue,
+        allocationId: allocation.id,
+        requestId: parentRun.requestId,
+        requestHash: randomUUID(),
+        profileVersion: routeSet.routeSetVersion,
+        backgroundRevision: 1,
+        status: opts.childStatus ?? 'QUEUED',
+        leaseToken: opts.expiredLease ? 1 : 0,
+        leaseUntil: opts.expiredLease ? new Date(now - 10_000) : null,
+        deadlineAt,
+        deliveryUntil,
+        payloadExpiresAt: expiresAt,
+        metadataExpiresAt: expiresAt,
+      },
+    });
+    const enqueued = await prisma.$transaction(tx => enqueueBackgroundJobV4(tx, {
+      kind: 'RUN_CHILD',
+      targetId: child.id,
+      targetRevision: child.backgroundRevision,
+      writerGeneration,
+      workflowEpoch: child.workflowEpoch,
+      profileVersion: routeSet.routeSetVersion,
+      expiresAt: deadlineAt.toISOString(),
+      traceId: child.id,
+    }));
+    const outboxRow = await prisma.aiAgentJobOutbox.update({
+      where: { id: enqueued.jobId },
+      data: { deliveryState: 'DELIVERED' },
+    });
+    const runJob = aiBackgroundJobV4Schema.parse(outboxRow.job);
+    createdOutboxIds.push(runJob.jobId);
+    return { ownerId, conversationId, runId, childId, providerRequestId, fullPacket, binding, runJob };
+  }
+
+  function childServiceWithScriptedCpm(opts: {
+    onSubmit?: () => Promise<unknown>;
+    onLookup?: () => Promise<unknown>;
+  } = {}) {
+    const ledger = new UnifiedRunLedger(prisma);
+    const runtime = {
+      prisma,
+      ledger,
+      assertConversation: vi.fn(async () => ({})),
+      assertPacketCurrent: vi.fn(async (_actor: unknown, pkt: unknown) => pkt),
+      routeConsentFor: vi.fn(async () => routeSet),
+      cpm: {
+        submitUnifiedInference: vi.fn(opts.onSubmit ?? (async () => ({}))),
+        getCapabilityRequest: vi.fn(opts.onLookup ?? (async () => ({ status: 'UNKNOWN' }))),
+      },
+    };
+    return { service: new ChildTaskService(runtime as never), runtime };
+  }
+
+  it('expires run-owned payloads in Postgres while retaining reservation accounting', async () => {
+    const ctx = await seedParentAndChild();
+    const expiresAt = new Date(Date.now() - 1000);
+    await prisma.learningCompanionConversation.update({ where: { id: ctx.conversationId },
+      data: { payloadExpiresAt: expiresAt, workingState: { privateFact: 'fixture' } } });
+    await prisma.aiStudySession.create({ data: {
+      ownerId: ctx.ownerId, conversationId: ctx.conversationId, requestId: randomUUID(), requestHash: 'fixture',
+      goalHash: 'fixture', sourcePacketHash: 'fixture', goal: 'private fixture', question: { text: 'fixture' },
+      profileVersion: routeSet.routeSetVersion, termsVersion: 'fixture', policyVersion: 'unified-ai-v1', consentRevision: 1,
+      payloadExpiresAt: expiresAt, metadataExpiresAt: new Date(Date.now() + 60_000),
+    } });
+    await prisma.aiUnifiedArtifact.create({ data: {
+      ownerId: ctx.ownerId, conversationId: ctx.conversationId, parentRunId: ctx.runId, childTaskId: ctx.childId,
+      kind: 'ANALYSIS', resultRevision: 1, resultHash: 'fixture', goalHash: 'fixture', contextHash: 'fixture',
+      payload: { text: 'fixture' }, sourceRefs: [], payloadExpiresAt: expiresAt, metadataExpiresAt: new Date(Date.now() + 60_000),
+    } });
+    await prisma.aiChildTask.update({ where: { id: ctx.childId }, data: { result: { text: 'fixture' } } });
+    const before = await prisma.aiRunStepReservation.findFirstOrThrow({ where: { runId: ctx.runId } });
+    const service = new CompanionService(prisma, { enabled: true } as never, {} as never, {} as never, async () => {}, {} as never);
+    await prisma.$transaction(async tx => {
+      const conversation = await tx.learningCompanionConversation.findUniqueOrThrow({ where: { id: ctx.conversationId } });
+      expect(await (service as any).expireConversation(tx, conversation, new Date(), writerGeneration)).toBe(true);
+    }, { timeout: 15_000 });
+    const conversation = await prisma.learningCompanionConversation.findUniqueOrThrow({ where: { id: ctx.conversationId } });
+    expect(conversation).toMatchObject({ status: 'EXPIRED', workingState: null });
+    expect(await prisma.aiUnifiedRun.findUniqueOrThrow({ where: { id: ctx.runId } })).toMatchObject({ contextPacket: null });
+    const after = await prisma.aiRunStepReservation.findUniqueOrThrow({ where: { id: before.id } });
+    expect(after).toMatchObject({ inputSnapshot: null, status: before.status, generateCount: before.generateCount,
+      providerRequestId: before.providerRequestId });
+    expect(await prisma.aiStudySession.findFirstOrThrow({ where: { conversationId: ctx.conversationId } }))
+      .toMatchObject({ goal: null, question: null });
+    expect(await prisma.aiChildTask.findUniqueOrThrow({ where: { id: ctx.childId } })).toMatchObject({ result: null });
+    expect(await prisma.aiUnifiedArtifact.findFirstOrThrow({ where: { conversationId: ctx.conversationId } }))
+      .toMatchObject({ payload: null, sourceRefs: null });
+  });
+
+  it('publishes real Kafka envelope, claims real Redis permit, handles duplicate RUN_CHILD delivery, and joins once with single debit', async () => {
+    const ctx = await seedParentAndChild();
+    const { service, runtime } = childServiceWithScriptedCpm({
+      onSubmit: async () => ({
+        requestId: ctx.providerRequestId,
+        status: 'SETTLED',
+        result: {
+          mode: 'JSON_INTENT',
+          decision: {
+            schemaVersion: 1,
+            title: 'SQL JOIN vs PostgreSQL CTEs',
+            summary: 'Comparison summary',
+            body: 'JOIN relates rows across tables; CTEs name subqueries.',
+            sourceRefIds: [],
+            limitations: [],
+          },
+        },
+      }),
+    });
+
+    const envelope = parseAiBackgroundJobEnvelope(JSON.stringify({
+      event_id: `${ctx.runJob.jobId}:1`,
+      event_type: AI_BACKGROUND_TOPICS.jobs,
+      schema_version: 1,
+      timestamp: new Date().toISOString(),
+      trace_id: ctx.childId,
+      correlation_id: ctx.childId,
+      data: ctx.runJob,
+    }));
+    await producer.send({
+      topic: AI_BACKGROUND_TOPICS.jobs,
+      acks: -1,
+      messages: [{ key: ctx.childId, value: JSON.stringify(envelope) }],
+    });
+
+    await service.handle(ctx.runJob, permits);
+    await service.handle(ctx.runJob, permits);
+    expect(runtime.cpm.submitUnifiedInference).toHaveBeenCalledTimes(1);
+
+    const completedChild = await prisma.aiChildTask.findUniqueOrThrow({ where: { id: ctx.childId } });
+    expect(completedChild.status).toBe('COMPLETED');
+    const settledRun = await prisma.aiUnifiedRun.findUniqueOrThrow({ where: { id: ctx.runId } });
+    expect(settledRun.reservedGenerates).toBe(0);
+    expect(settledRun.usedGenerates).toBe(1);
+
+    const joinOutbox = await prisma.aiAgentJobOutbox.findUniqueOrThrow({
+      where: { dedupeKey: `v4:JOIN_CHILD:${ctx.childId}:${completedChild.backgroundRevision}:${completedChild.workflowEpoch}` },
+    });
+    createdOutboxIds.push(joinOutbox.id);
+    const joinJob = aiBackgroundJobV4Schema.parse(joinOutbox.job);
+    await prisma.aiAgentJobOutbox.update({ where: { id: joinOutbox.id }, data: { deliveryState: 'DELIVERED' } });
+
+    await service.handle(joinJob, permits);
+    await service.handle(joinJob, permits);
+
+    const artifacts = await prisma.aiUnifiedArtifact.findMany({ where: { childTaskId: ctx.childId } });
+    expect(artifacts).toHaveLength(1);
+    expect(artifacts[0]!.status).toBe('AVAILABLE');
+  }, 30_000);
+
+  it('recovers crashed SENT lease by lookup without duplicate submit and holds UNKNOWN without replay', async () => {
+    const settledCrash = await seedParentAndChild({ childStatus: 'RUNNING', expiredLease: true, allocationStatus: 'SENT' });
+    const recoveredSvc = childServiceWithScriptedCpm({
+      onLookup: async () => ({
+        requestId: settledCrash.providerRequestId,
+        status: 'SETTLED',
+        result: {
+          schemaVersion: 1,
+          title: 'Crash Recovered Analysis',
+          summary: 'Recovered summary',
+          body: 'Recovered body without re-submitting.',
+          sourceRefIds: [],
+          limitations: [],
+        },
+      }),
+    });
+    await recoveredSvc.service.handle(settledCrash.runJob, permits);
+    expect(recoveredSvc.runtime.cpm.submitUnifiedInference).not.toHaveBeenCalled();
+    expect(recoveredSvc.runtime.cpm.getCapabilityRequest).toHaveBeenCalledOnce();
+    const afterRecovery = await prisma.aiChildTask.findUniqueOrThrow({ where: { id: settledCrash.childId } });
+    expect(afterRecovery.status).toBe('COMPLETED');
+    const joinOutbox = await prisma.aiAgentJobOutbox.findUnique({
+      where: { dedupeKey: `v4:JOIN_CHILD:${settledCrash.childId}:${afterRecovery.backgroundRevision}:${afterRecovery.workflowEpoch}` },
+    });
+    if (joinOutbox) createdOutboxIds.push(joinOutbox.id);
+
+    const unknownCase = await seedParentAndChild({ childStatus: 'RUNNING', expiredLease: true, allocationStatus: 'SENT' });
+    const unknownSvc = childServiceWithScriptedCpm({
+      onLookup: async () => ({ requestId: unknownCase.providerRequestId, status: 'UNKNOWN' }),
+    });
+    await unknownSvc.service.handle(unknownCase.runJob, permits);
+    await unknownSvc.service.handle(unknownCase.runJob, permits);
+    expect(unknownSvc.runtime.cpm.submitUnifiedInference).not.toHaveBeenCalled();
+    const unknownChild = await prisma.aiChildTask.findUniqueOrThrow({ where: { id: unknownCase.childId } });
+    expect(unknownChild.status).toBe('UNKNOWN');
+    const unknownRun = await prisma.aiUnifiedRun.findUniqueOrThrow({ where: { id: unknownCase.runId } });
+    expect(unknownRun.reservedGenerates).toBe(1);
+    expect(unknownRun.usedGenerates).toBe(0);
+  }, 30_000);
+
+  it('withholds late JOIN_CHILD when child is cancelled or expired before join', async () => {
+    const ctx = await seedParentAndChild({ childStatus: 'CANCELLED' });
+    const { service } = childServiceWithScriptedCpm();
+    const bound = bindAnalysisResult(ctx.binding, {
+      schemaVersion: 1,
+      title: 'Late result',
+      summary: 'Should not join',
+      body: 'Cancelled before join.',
+      sourceRefIds: [],
+      limitations: [],
+    });
+    await prisma.aiChildTask.update({
+      where: { id: ctx.childId },
+      data: { result: bound as unknown as Prisma.InputJsonValue, resultHash: serviceBodyHash(bound), resultRevision: 1 },
+    });
+    const enqueuedLate = await prisma.$transaction(tx => enqueueBackgroundJobV4(tx, {
+      kind: 'JOIN_CHILD',
+      targetId: ctx.childId,
+      targetRevision: 1,
+      workflowEpoch: 1,
+      writerGeneration,
+      profileVersion: routeSet.routeSetVersion,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      traceId: ctx.childId,
+    }));
+    await prisma.aiAgentJobOutbox.update({
+      where: { id: enqueuedLate.jobId },
+      data: { deliveryState: 'DELIVERED' },
+    });
+    const lateJoinJob = aiBackgroundJobV4Schema.parse((await prisma.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: enqueuedLate.jobId } })).job);
+    createdOutboxIds.push(lateJoinJob.jobId);
+
+    await service.handle(lateJoinJob, permits);
+    const artifacts = await prisma.aiUnifiedArtifact.findMany({ where: { childTaskId: ctx.childId } });
+    expect(artifacts).toHaveLength(0);
+  }, 30_000);
+});

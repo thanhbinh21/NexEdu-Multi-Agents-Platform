@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID, createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { aiHarnessReasonSchema, buildCareerSkillComposition, searchCareerCatalog, operatorDecisionSchema, ownerEditRecipeInputV1Schema,
-  ownerEditRecipeV1Schema, ownerPrepareRequestSchema, type OwnerItemPruning } from '@lms/types';
+  ownerEditRecipeV1Schema, ownerItemActionInputV2Schema, ownerItemActionV2Schema, ownerPrepareRequestSchema,
+  type OwnerItemActionInputV2, type OwnerItemActionV2, type OwnerItemPruning, type OwnerRoadmapActionOperation } from '@lms/types';
 import { parseOperatorToolCall } from '../agent-core/tools/capability-definitions.js';
 import type { AgentPublicRoadmapSnapshot, AgentRoadmapDetailQueryV1, AgentRoadmapReadDetailRowV1, CareerSkillSelection,
   OperatorObservation, OwnerEditOperationV1, OwnerEditRecipeInputV1, OwnerPrepareRequest, OwnerPreparedProposal, OwnerRecipe, RoadmapCatalogSnapshot } from '@lms/types';
@@ -39,7 +40,7 @@ export type RemotePreparedEdit = {
   proposalRevision: number;
   controlEpoch: number;
   commandId: string;
-  recipe: Extract<OwnerRecipe, { mode: OwnerEditOperationV1 }>;
+  recipe: Extract<OwnerRecipe, { mode: OwnerEditOperationV1 | OwnerItemActionV2['mode'] }>;
   recipeHash: string;
   effectiveHash: string;
   sourceFingerprint: string;
@@ -65,7 +66,7 @@ export interface OperatorToolContext {
   candidates: Record<string, RemotePreparedSkills>;
   observedSkillItems?: Record<string, string[]>;
   observedSkillSnapshots?: Record<string, string>;
-  ownerEditOperations?: OwnerEditOperationV1[];
+  ownerEditOperations?: OwnerRoadmapActionOperation[];
   editTarget?: ObservedEditTarget;
   editIntentGoal?: string;
   observedOwnedRoadmaps?: Record<string, ObservedOwnedRoadmap>;
@@ -320,9 +321,11 @@ export class OperatorTools {
     }
   }
 
-  async prepareEditRecipe(ctx: OperatorToolContext, recipeInput: { mode: OwnerEditOperationV1; planId: string; expectedRevision: number;
-    placementIds?: string[]; title?: string; groupId?: string; placementIdsInOrder?: string[] },
-    persistOwnerPrepare: (pending: PendingOwnerPrepare) => Promise<void>): Promise<RemotePreparedEdit> {
+  async prepareEditRecipe(ctx: OperatorToolContext, recipeInput: OwnerEditRecipeInputV1 | OwnerItemActionInputV2,
+    persistOwnerPrepare: (pending: PendingOwnerPrepare) => Promise<void>, reserveOwnerRead?: () => Promise<void>): Promise<RemotePreparedEdit> {
+    if ('schemaVersion' in recipeInput) {
+      return this.prepareItemActionRecipe(ctx, recipeInput, persistOwnerPrepare, reserveOwnerRead);
+    }
     const recipe = ownerEditRecipeInputV1Schema.safeParse(recipeInput);
     if (!recipe.success) throw new Error('INVALID_INPUT');
     if (!ctx.ownerEditOperations?.includes(recipe.data.mode)) throw new Error('OUTSIDE_SCOPE');
@@ -336,6 +339,24 @@ export class OperatorTools {
       expectedControlEpoch: ctx.ownerControlEpoch,
       recipe: { commandId: stableOwnerCommandId(ctx.taskId, ctx.nextProposalRevision), ...recipe.data } });
     await persistOwnerPrepare({ request, requestHash: serviceBodyHash(request), args: parsed.data });
+    const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
+    return this.projectPreparedEdit(ctx, request, proposal);
+  }
+
+  private async prepareItemActionRecipe(ctx: OperatorToolContext, rawRecipe: OwnerItemActionInputV2,
+    persistOwnerPrepare: (pending: PendingOwnerPrepare) => Promise<void>, reserveOwnerRead?: () => Promise<void>): Promise<RemotePreparedEdit> {
+    const parsed = ownerItemActionInputV2Schema.safeParse(rawRecipe);
+    if (!parsed.success) throw new Error('INVALID_INPUT');
+    const recipe = parsed.data;
+    if (!ctx.ownerEditOperations?.includes(recipe.mode)) throw new Error('OUTSIDE_SCOPE');
+    if (!reserveOwnerRead) throw new Error('INTEGRITY_FAILURE');
+    await this.assertCurrentItemActionTarget(ctx, recipe, reserveOwnerRead);
+
+    const request = ownerPrepareRequestSchema.parse({ taskId: ctx.taskId,
+      operationId: stableOwnerOperationId(ctx.taskId, ctx.nextProposalRevision), proposalRevision: ctx.nextProposalRevision,
+      expectedControlEpoch: ctx.ownerControlEpoch,
+      recipe: { commandId: stableOwnerCommandId(ctx.taskId, ctx.nextProposalRevision), ...recipe } });
+    await persistOwnerPrepare({ request, requestHash: serviceBodyHash(request), args: { kind: 'V2_RECIPE', recipe } });
     const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
     return this.projectPreparedEdit(ctx, request, proposal);
   }
@@ -361,19 +382,40 @@ export class OperatorTools {
     [sourceRef('MY_ROADMAP', target.planId)], { truncated: !complete });
   }
 
-  async reconcilePendingEdit(ctx: OperatorToolContext, rawPending: unknown, directRecipeInput?: OwnerEditRecipeInputV1): Promise<RemotePreparedEdit> {
+  async reconcilePendingEdit(ctx: OperatorToolContext, rawPending: unknown,
+    directRecipeInput?: OwnerEditRecipeInputV1 | OwnerItemActionInputV2, reserveOwnerRead?: () => Promise<void>): Promise<RemotePreparedEdit> {
     const pending = rawPending as Partial<PendingOwnerPrepare> | null;
     const parsed = ownerPrepareRequestSchema.safeParse(pending?.request);
+    if (!parsed.success) throw new Error('UNKNOWN_OUTCOME');
+    const request = parsed.data;
+    const directItemAction = ['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'].includes(request.recipe.mode);
+    if (directItemAction) {
+      const v2Recipe = ownerItemActionV2Schema.safeParse(request.recipe);
+      const directRecipe = ownerItemActionInputV2Schema.safeParse(directRecipeInput);
+      if (!v2Recipe.success || !directRecipe.success || !pending?.args || pending.args.kind !== 'V2_RECIPE'
+        || pending.requestHash !== serviceBodyHash(request)
+        || serviceBodyHash(pending.args) !== serviceBodyHash({ kind: 'V2_RECIPE', recipe: directRecipe.data })
+        || request.taskId !== ctx.taskId || request.operationId !== stableOwnerOperationId(ctx.taskId, request.proposalRevision)
+        || v2Recipe.data.commandId !== stableOwnerCommandId(ctx.taskId, request.proposalRevision)
+        || request.proposalRevision !== ctx.nextProposalRevision || request.expectedControlEpoch !== ctx.ownerControlEpoch
+        || serviceBodyHash({ commandId: v2Recipe.data.commandId, ...directRecipe.data }) !== serviceBodyHash(v2Recipe.data)
+        || !ctx.ownerEditOperations?.includes(v2Recipe.data.mode) || !reserveOwnerRead) throw new Error('UNKNOWN_OUTCOME');
+      delete ctx.observedOwnedRoadmaps?.[v2Recipe.data.planId];
+      ctx.observedRefs = ctx.observedRefs.filter(ref => ref !== sourceRef('MY_ROADMAP', v2Recipe.data.planId));
+      await this.assertCurrentItemActionTarget(ctx, directRecipe.data, reserveOwnerRead);
+      const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
+      return this.projectPreparedEdit(ctx, request, proposal);
+    }
     const call = operatorDecisionSchema.safeParse(pending?.args);
-    if (!parsed.success || parsed.data.recipe.mode === 'SKILLS' || parsed.data.recipe.mode === 'ADD_SKILL'
-      || parsed.data.recipe.mode === 'ARCHIVE' || !call.success || call.data.kind !== 'tool' || !isEditToolCall(call.data)
-      || pending?.requestHash !== serviceBodyHash(parsed.data)) throw new Error('UNKNOWN_OUTCOME');
-    const request = { ...parsed.data, recipe: ownerEditRecipeV1Schema.parse(parsed.data.recipe) };
-    if (request.taskId !== ctx.taskId || request.operationId !== stableOwnerOperationId(ctx.taskId, request.proposalRevision)
-      || request.recipe.commandId !== stableOwnerCommandId(ctx.taskId, request.proposalRevision)
-      || request.proposalRevision !== ctx.nextProposalRevision || request.expectedControlEpoch !== ctx.ownerControlEpoch
-      || !ctx.ownerEditOperations?.includes(request.recipe.mode)) throw new Error('UNKNOWN_OUTCOME');
-    const recipe = request.recipe;
+    if (request.recipe.mode === 'SKILLS' || request.recipe.mode === 'ADD_SKILL'
+      || request.recipe.mode === 'ARCHIVE' || !call.success || call.data.kind !== 'tool' || !isEditToolCall(call.data)
+      || pending?.requestHash !== serviceBodyHash(request)) throw new Error('UNKNOWN_OUTCOME');
+    const v1Request = { ...request, recipe: ownerEditRecipeV1Schema.parse(request.recipe) };
+    if (v1Request.taskId !== ctx.taskId || v1Request.operationId !== stableOwnerOperationId(ctx.taskId, v1Request.proposalRevision)
+      || v1Request.recipe.commandId !== stableOwnerCommandId(ctx.taskId, v1Request.proposalRevision)
+      || v1Request.proposalRevision !== ctx.nextProposalRevision || v1Request.expectedControlEpoch !== ctx.ownerControlEpoch
+      || !ctx.ownerEditOperations?.includes(v1Request.recipe.mode)) throw new Error('UNKNOWN_OUTCOME');
+    const recipe = v1Request.recipe;
     const args = call.data.args as Record<string, unknown>;
     if (args.planId !== recipe.planId || args.expectedRevision !== recipe.expectedRevision
       || recipe.mode === 'REMOVE_PLACEMENTS' && (call.data.name !== 'prepare_remove_placements'
@@ -389,8 +431,53 @@ export class OperatorTools {
       const expectedRecipe = ownerEditRecipeV1Schema.parse({ commandId: stableOwnerCommandId(ctx.taskId, ctx.nextProposalRevision), ...directRecipe.data });
       if (serviceBodyHash(expectedRecipe) !== serviceBodyHash(recipe)) throw new Error('UNKNOWN_OUTCOME');
     } else this.assertObservedEditRecipe(ctx, recipe);
-    const proposal = await this.owner.prepare(request, { traceId: ctx.traceId });
-    return this.projectPreparedEdit(ctx, request, proposal);
+    const proposal = await this.owner.prepare(v1Request, { traceId: ctx.traceId });
+    return this.projectPreparedEdit(ctx, v1Request, proposal);
+  }
+
+  private async assertCurrentItemActionTarget(ctx: OperatorToolContext, recipe: OwnerItemActionInputV2,
+    reserveOwnerRead: () => Promise<void>): Promise<void> {
+    if (!ctx.editTarget || ctx.editTarget.planId !== recipe.planId || ctx.editTarget.expectedRevision !== recipe.expectedRevision) {
+      throw new Error('OUTSIDE_SCOPE');
+    }
+    await this.readOwnedRoadmap(ctx, recipe.planId, recipe.expectedRevision, reserveOwnerRead);
+    const observed = ctx.observedOwnedRoadmaps?.[recipe.planId];
+    if (!observed?.complete || observed.revision !== recipe.expectedRevision
+      || !ctx.observedRefs.includes(sourceRef('MY_ROADMAP', recipe.planId))
+      || !ctx.ownerEditOperations?.includes(recipe.mode)) throw new Error('OUTSIDE_SCOPE');
+
+    if (recipe.mode !== 'ITEM_ADD' && (!Number.isSafeInteger(observed.privatePlacementOmissions) || observed.privatePlacementOmissions > 0)) {
+      throw new Error('OUTSIDE_SCOPE');
+    }
+    if (recipe.mode === 'ITEM_REMOVE' && recipe.placementIds.some(id => !observed.placements.some(row => row.placementId === id))) {
+      throw new Error('OUTSIDE_SCOPE');
+    }
+    if (recipe.mode === 'ITEM_UPDATE' && !observed.placements.some(row => row.placementId === recipe.placementId)) {
+      throw new Error('OUTSIDE_SCOPE');
+    }
+    if (recipe.mode === 'ITEM_REORDER') {
+      const groupPlacements = observed.placements.filter(row => row.groupId === recipe.groupId);
+      const knownIds = new Set(groupPlacements.map(row => row.placementId));
+      if (!groupPlacements.length || recipe.placementIdsInOrder.length !== groupPlacements.length
+        || recipe.placementIdsInOrder.some(id => !knownIds.has(id))) throw new Error('OUTSIDE_SCOPE');
+    }
+    if (recipe.mode === 'ITEM_ADD') await this.assertCurrentItemActionSource(ctx, recipe);
+  }
+
+  private async assertCurrentItemActionSource(ctx: OperatorToolContext, recipe: Extract<OwnerItemActionInputV2, { mode: 'ITEM_ADD' }>) {
+    if (!this.allowsRoadmap(recipe.sourceRoadmapId)) throw new Error('OUTSIDE_SCOPE');
+    let snapshot: RoadmapCatalogSnapshot;
+    try { snapshot = await this.readSnapshot(ctx); }
+    catch { throw new Error('UNAVAILABLE'); }
+    const source = snapshot.dataset.roadmaps.find(roadmap => roadmap.id === recipe.sourceRoadmapId
+      && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status));
+    const sourcePlacement = source?.placements.find(placement => placement.id === recipe.sourcePlacementId
+      && placement.itemId === recipe.itemId && !placement.branchId && !placement.choiceMembership);
+    if (!source || !sourcePlacement || !snapshot.dataset.items.some(item => item.id === recipe.itemId)) {
+      throw new Error('STALE_PROPOSAL');
+    }
+    add(ctx.observedRefs, sourceRef('ROADMAP', recipe.sourceRoadmapId));
+    add(ctx.observedRefs, sourceRef('ITEM', recipe.itemId));
   }
 
   private async prepareEdit(ctx: OperatorToolContext, call: Extract<ToolCall, { name: 'prepare_remove_placements' | 'prepare_rename_title' | 'prepare_reorder_placements' }>,
@@ -490,7 +577,7 @@ export class OperatorTools {
       || proposal.preview.revision !== recipe.expectedRevision || proposal.preview.operation.kind !== recipe.mode
       || !ctx.ownerEditOperations?.includes(recipe.mode)) throw new Error('UNKNOWN_OUTCOME');
     return { operationId: proposal.operationId, proposalRevision: proposal.proposalRevision, controlEpoch: proposal.controlEpoch,
-      commandId: proposal.commandId, recipe: recipe as Extract<OwnerRecipe, { mode: OwnerEditOperationV1 }>,
+      commandId: proposal.commandId, recipe: recipe as Extract<OwnerRecipe, { mode: OwnerEditOperationV1 | OwnerItemActionV2['mode'] }>,
       recipeHash: proposal.recipeHash, effectiveHash: proposal.effectiveHash, sourceFingerprint: proposal.sourceFingerprint,
       documentHash: proposal.documentHash, initStateHash: proposal.initStateHash, preview: proposal.preview };
   }

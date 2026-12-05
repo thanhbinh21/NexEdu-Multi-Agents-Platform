@@ -1,7 +1,39 @@
 import { describe, expect, it } from 'vitest';
 import { loginDestination, normalizeReturnIntent, withNestedReturnIntent, withReturnIntent } from '../src/return-intent.js';
 
+const conversationId = '11111111-1111-4111-8111-111111111111';
+const focusId = '22222222-2222-4222-8222-222222222222';
+
 describe('return intent policy', () => {
+  it.each([
+    '/ai',
+    `/ai?conversation=${conversationId}&session=${focusId}&view=tasks`,
+    `/ai?conversation=${conversationId}&workflow=${focusId}`,
+    `/ai?requestId=${focusId}`,
+    `/ai?task=${focusId}`,
+    `/ai?contextKind=ITEM&id=item.sql&roadmapId=${conversationId}&returnTo=%2Fmy-roadmaps`,
+    `/ai?contextKind=LESSON&courseId=${conversationId}&lessonId=lesson.sql`,
+  ])('preserves safe NexEdu AI selection through login (%s)', (url) => {
+    expect(withReturnIntent('/login', url)).toBe(`/login?returnTo=${encodeURIComponent(url)}`);
+    expect(loginDestination('STUDENT', url)).toBe(url);
+  });
+
+  it.each([
+    `/ai?conversation=${conversationId}&task=${focusId}`,
+    `/ai?conversation=${conversationId}&requestId=${focusId}`,
+    `/ai?conversation=${conversationId}&session=${focusId}&artifact=${focusId}`,
+    `/ai?conversation=${conversationId}&job=${focusId}&job=${focusId}`,
+    `/ai?artifact=${focusId}`,
+    `/ai?conversation=${conversationId}&session=`,
+    '/ai?requestId=not-a-request-id',
+    '/ai?provider=untrusted',
+    '/ai?contextKind=ITEM&id=item.sql&returnTo=https%3A%2F%2Fexample.com',
+    `/ai?conversation=${conversationId}&contextKind=ITEM&id=item.sql`,
+    `/ai?contextKind=LESSON&courseId=${conversationId}&lessonId=`,
+  ])('rejects unsafe or ambiguous NexEdu AI selections (%s)', (url) => {
+    expect(normalizeReturnIntent(url)).toBeNull();
+  });
+
   it.each(['/technology', '/learning-packs/foundation-pack', '/knowledge', '/dashboard/knowledge-paths', '/dashboard/paths', '/admin/archive', '/creator/studio/learning-packs'])
     ('does not continue into a retired product slice (%s)', (value) => {
       expect(normalizeReturnIntent(value)).toBeNull();

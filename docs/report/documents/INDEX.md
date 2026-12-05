@@ -1,5 +1,42 @@
 # Danh mục tài liệu báo cáo
 
+## SSRC-030 — Scientific manuscript consolidation
+
+Bài SSRC được viết lại thành nghiên cứu độc lập với các nhóm có kiểm soát, LLM thực tế và tích hợp; giữ số liệu và validity, bỏ nhật ký phát triển. [Workspace](../../research/ssrc-2026/manuscript-v2/README.md) · [reviewer response](../../research/ssrc-2026/manuscript-v2/REVIEWER-RESPONSE.md) · [nghiệm thu](../../research/ssrc-2026/33-final-scientific-consolidation-and-acceptance.md). Không chỉnh luận văn Google Docs; R8 và hồ sơ cũ được giữ.
+
+## SSRC-029 — Manuscript R8 title update, 04/12/2026
+
+PO chốt tên mới: *Criterion-Level Evidence Verification for AI Agent Decision-Making: A Case Study of NexEdu*. [Workspace hiện hành](../../research/ssrc-2026/manuscript-v2/README.md) · [ZIP R8](../../research/ssrc-2026/manuscript-v2/dist/nexedu-ssrc-v2-final-20261204-r8.zip) · [review](../../research/ssrc-2026/32-r8-title-and-editorial-review.md). Tác giả/phương pháp/kết quả giữ nguyên; R7 bất biến. Không sửa luận văn Google Docs.
+
+## SSRC-028 — Manuscript R7, 04/12/2026
+
+Hồ sơ SSRC riêng: [manuscript hiện hành](../../research/ssrc-2026/manuscript-v2/README.md), [ZIP R7](../../research/ssrc-2026/manuscript-v2/dist/nexedu-ssrc-v2-final-20261204-r7.zip), [reviewer response](../../research/ssrc-2026/manuscript-v2/REVIEWER-RESPONSE.md). Giữ title/tác giả/affiliation; local PDF QA 10 trang, không chỉnh luận văn Google Docs. Nội dung và hình SSRC tiếp tục ở workspace nghiên cứu hiện có, không tạo bản luận văn song song. [Audit/evidence/bàn giao](../../research/ssrc-2026/31-unified-audit-and-final-submission.md).
+
+## RPT-030 — DBML đã bàn giao, chưa sửa Docs — 04/12/2026
+
+Đã đọc Docs revision RPT-029, đối chiếu 50 bảng với source/migrations mới nhất và tạo sáu DBML theo service, không gộp/chia nhóm. [Danh sách file, caption và vị trí chèn](../figures/DBML-HANDOFF.md). Bao phủ đầy đủ 836 cột của 50 bảng, 6 bảng tham chiếu rút gọn, 37 FK nội bộ; không FK xuyên DB. Cú pháp đã kiểm bằng CLI/core và review chéo theo owner. PO tự render/chèn; không sửa báo cáo/nội dung đã hoàn thiện/source/database. Các số hình dự kiến trong handoff chưa được áp dụng vào Docs.
+
+## RPT-029 — Mô tả dữ liệu đã chuẩn hóa, 04/12/2026
+
+Đã sửa trực tiếp đủ 50 bảng theo Mô tả hai câu / Khóa chính / Ràng buộc trước bảng thuộc tính, nhãn đậm và giữ cùng đầu bảng. Ba subagents soạn theo owner, main review và ghi, cross-review 36 bảng không có finding. API xác nhận 462 dòng thuộc tính, toàn bộ định dạng native tables và mọi phần ngoài khối mô tả giữ nguyên. PDF QA cuối 213 trang; vùng dữ liệu 138–198 không trang trắng, đã kiểm trang đại diện. [Chi tiết nghiệm thu](nexedu-main/CHAPTER-03-FINAL-MASTER-IMPLEMENTATION-PLAN.md) và bằng chứng research/rpt029-*.json. Không source/DB mutation; không kiểm bản in giấy.
+
+## RPT-028 — Dữ liệu và sơ đồ kỹ thuật đã triển khai, 04/12/2026
+
+Đã chuẩn hóa 50 bảng/462 thuộc tính; chức năng ngắn, PK riêng, tên cột vật lý/kiểu PostgreSQL, giữ NULL/default/UNIQUE ghép và quan hệ. Chi tiết kỹ thuật chuyển vào [từ điển dữ liệu](nexedu-main/DATA-DICTIONARY-TECHNICAL-NOTES.md). Đã tạo/render/review/chèn 5 hình thực: C4, Redis, nhất quán/Outbox/Retry/DLQ, Knowledge Evidence, bảo mật. Caption hình 3.1–3.61 liên tục; UC tổng quát/ERD trống. PDF QA cuối 207 trang, không trang trắng trước Chương 4; giữ toàn bộ UC/Chương 1–2/Chương 4+ theo so cấu trúc. Chi tiết bằng chứng, review và giới hạn tại đầu [Master Plan](nexedu-main/CHAPTER-03-FINAL-MASTER-IMPLEMENTATION-PLAN.md). TOC/danh mục tự động còn thao tác native; kiến trúc Single-Agent hoãn.
+
+## RPT-027 — Final refinement, 04/12/2026 — đang thực hiện
+
+Checkpoint: đã ghi và đọc lại 3 sửa định dạng cuối Chương 2 cùng 2 đoạn chuyên sâu Chương 3; toàn bộ bảng/ảnh và Chương 4+ bằng baseline khi bỏ index. PDF QA cuối 228 trang, không trang trắng trước Chương 4; bản QA tạm đã dọn. Danh mục tự động còn thao tác native theo [hướng dẫn](nexedu-main/AUTOMATIC-CAPTIONS-HANDOFF.md); mục lục hiện còn cũ, chưa nghiệm thu final toàn báo cáo. Chi tiết và phạm vi visual review ở đầu Master Plan.
+
+PO mở phạm vi đầu tài liệu đến hết Chương 3: bố cục A4, đồng bộ ngược, chiều sâu kỹ thuật bám source, danh mục tự động. Bảo toàn 25 UC, thứ tự bảng → Activity → Sequence và 612 thao tác định dạng ChatGPT Web. Không vẽ lại UC khi chưa có lỗi; giữ trống Use Case tổng quát/ERD; không source/DB/Chương 4/Chrome automation.
+
+Baseline đọc trực tiếp: Docs modified 2026-12-04T07:52:01.387Z, revision AHj4eMT8VyJPmtufiAwaFTEpidYA3DabikwVwPk0jTdQiFe5HvEuRFp9dh2f3dKWC58A_jUfHFOUGJmC5Xm2pdNh4QMILk4QSnjVxupE4s4. Mọi ghi tiếp theo dùng revision guard từ bản đọc mới.
+
+Thực hiện: audit cấu trúc/PDF → sửa lỗi bố cục có căn cứ, ưu tiên 3.4 → bổ sung kỹ thuật/hình ngoài UC có giá trị → kiểm API captions/TOC và hướng dẫn phần UI thiếu → review/readback/PDF. Chương 3 đổi thì rà Chương 1–2; Chương 2 đổi thì rà Chương 1. Chưa nghiệm thu toàn phạm vi.
+
+Hoãn phần phụ thuộc kiến trúc một AI đến khi source chốt: tên đề tài/bìa/Abstract, mục tiêu và phạm vi Chương 1, phần AI Chương 2, UC AI/kiến trúc/data/workflow/UI và các hình Chương 3. Không trình bày target như năng lực đã hoàn tất.
+
+
 ## RPT-026 — Nghiệm thu cuối Chương 3, 03/12/2026
 
 Đã hoàn thiện trực tiếp [REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0). Đây là trạng thái hiện hành, thay các ghi chú “đang làm/chưa đồng bộ” ở nhật ký lịch sử phía dưới.

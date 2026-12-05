@@ -375,6 +375,26 @@ export interface PersonalRoadmapEditPreviewV1 {
   operation: PersonalRoadmapEditPreviewOperationV1;
 }
 
+export type PersonalRoadmapItemActionPreviewOperationV2 =
+  | { kind: 'ITEM_ADD'; noOp: false; addedPlacement: { placementId: string; itemId: string; groupId: string; order: number; importance: RoadmapImportance; context: string } }
+  | { kind: 'ITEM_REMOVE'; noOp: false; removedPlacements: { placementId: string; itemId?: string; private: boolean; groupId: string; order: number; importance: RoadmapImportance; contextLength: number }[];
+      removedRelations: { id: string; type: 'PREREQUISITE' | 'RECOMMENDED_BEFORE'; fromPlacementId: string; toPlacementId: string }[];
+      removedChoiceCandidates: { choiceSetId: string; candidateId: string }[];
+      archivedResourceSelections: { selectionId: string; placementId: string; resourceId: string }[];
+      orderChanges: { placementId: string; beforeOrder: number; afterOrder: number }[];
+      learningRetention: { contextNotesRetained: number; existingNotesRetained: number; cursorWillBeFiltered: boolean;
+        skippedPlacementsWillBeFiltered: number; selectedChoicesWillBeFiltered: number; globalCanonicalProgressPreserved: true } }
+  | { kind: 'ITEM_UPDATE'; noOp: boolean; placementId: string; importanceChanged: boolean; contextChanged: boolean;
+      before: { importance: RoadmapImportance; contextLength: number; privateTitleChanged: boolean; privateDescriptionLength: number };
+      after: { importance: RoadmapImportance; contextLength: number; privateTitleChanged: boolean; privateDescriptionLength: number;
+        context?: string; privateTitle?: string; privateDescription?: string } }
+  | { kind: 'ITEM_REORDER'; noOp: boolean; groupId: string;
+      before: { placementId: string; order: number }[]; after: { placementId: string; order: number }[] };
+export interface PersonalRoadmapItemActionPreviewV2 {
+  kind: 'EDIT_OWNED_ROADMAP'; planId: string; title: string; status: 'ACTIVE'; revision: number;
+  operation: PersonalRoadmapItemActionPreviewOperationV2;
+}
+
 export interface PersonalRoadmapExpectedMapping {
   itemIds: string[];
   fingerprint: string;

@@ -1,5 +1,6 @@
 import { Controller, Get, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AdminGuard, readHeaderValue, verifyAdminCapability } from '@lms/nestjs-common';
+import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { readAiUsageSummary, usageRange } from './ai-usage-summary.js';
@@ -12,6 +13,75 @@ interface AiRequest {
 
 interface AiResponse {
   status(code: number): unknown;
+}
+
+type StatusCountRow = { status: string; count: number };
+type UnifiedRunCountRow = StatusCountRow & { purpose: string };
+const safeWorkStatuses = new Set(['ACTIVE', 'BLOCKED', 'CANCELLED', 'COMPLETED', 'EXPIRED', 'FAILED', 'PENDING',
+  'QUEUED', 'RUNNING', 'WAITING', 'WAITING_INPUT', 'WAITING_CONSENT', 'UNKNOWN']);
+
+function projectStatuses(rows: StatusCountRow[] | null) {
+  if (!rows) return { statuses: null, total: null };
+  const statuses: Record<string, number> = {};
+  for (const row of rows) {
+    const status = safeWorkStatuses.has(row.status) ? row.status : 'OTHER';
+    statuses[status] = (statuses[status] ?? 0) + row.count;
+  }
+  return { statuses, total: Object.values(statuses).reduce((sum, count) => sum + count, 0) };
+}
+
+export function projectUnifiedRuntimeWorkload(input: {
+  runRows: UnifiedRunCountRow[] | null;
+  studyRows: StatusCountRow[] | null;
+  analysisRows: StatusCountRow[] | null;
+  conversationCount: number | null;
+  from: string;
+  asOf: string;
+}) {
+  const runStatuses = (purpose: string) => projectStatuses(
+    input.runRows?.filter((row) => row.purpose === purpose) ?? (input.runRows ? [] : null),
+  );
+  return {
+    windowHours: 168,
+    from: input.from,
+    asOf: input.asOf,
+    conversationCount: input.conversationCount,
+    roles: {
+      MAIN: { runs: runStatuses('MAIN'), work: null },
+      STUDY: { runs: runStatuses('STUDY'), work: projectStatuses(input.studyRows) },
+      ANALYSIS: { runs: runStatuses('ANALYSIS'), work: projectStatuses(input.analysisRows) },
+    },
+    partial: input.runRows === null || input.studyRows === null || input.analysisRows === null || input.conversationCount === null,
+  };
+}
+
+function unknownUnifiedRuntimeWorkload() {
+  const asOf = new Date();
+  const from = new Date(asOf.getTime() - 7 * 86_400_000);
+  return projectUnifiedRuntimeWorkload({ runRows: null, studyRows: null, analysisRows: null, conversationCount: null,
+    from: from.toISOString(), asOf: asOf.toISOString() });
+}
+
+type RuntimeCapabilitiesRead = Awaited<ReturnType<AiCapabilityService['getRuntimeCapabilities']>>;
+type UnifiedRoutesRead = Awaited<ReturnType<AiCapabilityService['getUnifiedRuntimeRoutes']>>;
+type UnifiedWorkloadRead = ReturnType<typeof projectUnifiedRuntimeWorkload>;
+
+export function projectAdminRuntimeReadResults(input: {
+  capabilities: PromiseSettledResult<RuntimeCapabilitiesRead>;
+  activeTasks: PromiseSettledResult<number>;
+  heldUnknownAttempts: PromiseSettledResult<number>;
+  unifiedRoutes: PromiseSettledResult<UnifiedRoutesRead>;
+  unified: PromiseSettledResult<UnifiedWorkloadRead>;
+}) {
+  const capabilities = input.capabilities.status === 'fulfilled' ? input.capabilities.value : null;
+  return {
+    providerDispatchEnabled: capabilities?.providerDispatchEnabled ?? null,
+    capabilities: capabilities?.capabilities ?? null,
+    activeTasks: input.activeTasks.status === 'fulfilled' ? input.activeTasks.value : null,
+    heldUnknownAttempts: input.heldUnknownAttempts.status === 'fulfilled' ? input.heldUnknownAttempts.value : null,
+    unifiedRoutes: input.unifiedRoutes.status === 'fulfilled' ? input.unifiedRoutes.value : null,
+    unified: input.unified.status === 'fulfilled' ? input.unified.value : unknownUnifiedRuntimeWorkload(),
+  };
 }
 
 @Controller('api/admin')
@@ -49,12 +119,17 @@ export class AdminAiController {
     if (!authz.ok) return authz.body;
 
     try {
-      const [capabilities, authority, activeTasks, heldUnknownAttempts] = await Promise.all([
-        this.ai.getRuntimeCapabilities(),
-        this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } }),
-        this.prisma.learningOperatorTask.count({ where: { status: { in: ['QUEUED', 'RUNNING'] } } }),
-        this.prisma.aiProviderAttempt.count({ where: { dispatchState: 'UNKNOWN' } }),
+      const [capabilitiesResult, authorityResult, activeTasksResult, heldUnknownAttemptsResult, routeResult, unifiedResult] = await Promise.allSettled([
+        Promise.resolve().then(() => this.ai.getRuntimeCapabilities()),
+        Promise.resolve().then(() => this.prisma.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } })),
+        Promise.resolve().then(() => this.prisma.learningOperatorTask.count({ where: { status: { in: ['QUEUED', 'RUNNING'] } } })),
+        Promise.resolve().then(() => this.prisma.aiProviderAttempt.count({ where: { dispatchState: 'UNKNOWN' } })),
+        Promise.resolve().then(() => this.ai.getUnifiedRuntimeRoutes()),
+        Promise.resolve().then(() => this.readUnifiedRuntimeProjection()),
       ]);
+      const authority = authorityResult.status === 'fulfilled' ? authorityResult.value : undefined;
+      const runtimeProjection = projectAdminRuntimeReadResults({ capabilities: capabilitiesResult, activeTasks: activeTasksResult,
+        heldUnknownAttempts: heldUnknownAttemptsResult, unifiedRoutes: routeResult, unified: unifiedResult });
 
       res.status(200);
       return {
@@ -62,8 +137,8 @@ export class AdminAiController {
         code: 200,
         message: 'Đã tải trạng thái vận hành AI.',
         data: {
-          ...capabilities,
-          authority: authority
+          ...runtimeProjection,
+          authority: authority === undefined ? undefined : authority
             ? {
                 state: authority.state,
                 generation: authority.generation,
@@ -72,8 +147,6 @@ export class AdminAiController {
                 updatedAt: authority.updatedAt.toISOString(),
               }
             : null,
-          activeTasks,
-          heldUnknownAttempts,
           alwaysEnabledPolicy: true,
           asOf: new Date().toISOString(),
         },
@@ -89,6 +162,41 @@ export class AdminAiController {
         trace_id: traceId,
       };
     }
+  }
+
+  private async readUnifiedRuntimeProjection() {
+    const asOf = new Date();
+    const from = new Date(asOf.getTime() - 7 * 86_400_000);
+    const [runs, study, analysis, conversations] = await Promise.allSettled([
+      Promise.resolve().then(() => this.prisma.aiUnifiedRun.groupBy({
+        by: ['purpose', 'status'], where: { createdAt: { gte: from, lt: asOf }, tombstonedAt: null }, _count: { _all: true },
+      })),
+      Promise.resolve().then(() => this.prisma.aiStudySession.groupBy({
+        by: ['status'], where: { createdAt: { gte: from, lt: asOf }, tombstonedAt: null }, _count: { _all: true },
+      })),
+      Promise.resolve().then(() => this.prisma.aiChildTask.groupBy({
+        by: ['status'], where: { createdAt: { gte: from, lt: asOf }, tombstonedAt: null }, _count: { _all: true },
+      })),
+      Promise.resolve().then(() => this.prisma.$queryRaw<Array<{ count: bigint }>>(Prisma.sql`
+        SELECT COUNT(DISTINCT conversation_id)::bigint AS count
+        FROM ai_unified_runs
+        WHERE created_at >= ${from} AND created_at < ${asOf} AND tombstoned_at IS NULL
+      `)),
+    ]);
+    const statusRows = (result: PromiseSettledResult<Array<{ status: string; _count: { _all: number } }>>): StatusCountRow[] | null =>
+      result.status === 'fulfilled' ? result.value.map((row) => ({ status: row.status, count: row._count._all })) : null;
+    const runRows: UnifiedRunCountRow[] | null = runs.status === 'fulfilled'
+      ? runs.value.map((row) => ({ purpose: row.purpose, status: row.status, count: row._count._all })) : null;
+    const conversationCount = conversations.status === 'fulfilled' && conversations.value[0]
+      ? Number(conversations.value[0].count) : conversations.status === 'fulfilled' ? 0 : null;
+    return projectUnifiedRuntimeWorkload({
+      runRows,
+      studyRows: statusRows(study),
+      analysisRows: statusRows(analysis),
+      conversationCount: conversationCount !== null && Number.isSafeInteger(conversationCount) ? conversationCount : null,
+      from: from.toISOString(),
+      asOf: asOf.toISOString(),
+    });
   }
 
   @Get('providers')

@@ -1,12 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { agentWorkspaceDraftViewSchema, type CompanionContextRef } from '@lms/types';
+import { agentWorkspaceDraftViewSchema, type CompanionContextRef, type CompanionRoadmapActionRequest } from '@lms/types';
 import { newPersonalCommandId, personalApi } from '../personal-client';
 
 export type WorkspaceMode = 'COMPANION' | 'OPERATOR';
 export type WorkspaceDraftContent =
-  | { mode: 'COMPANION'; text: string; contextRefs?: CompanionContextRef[]; conversationId?: string; pendingSubmit?: { requestId: string; turnId?: string; taskId?: string; kind?: 'TURN' | 'ROADMAP_ACTION' } }
+  | { mode: 'COMPANION'; text: string; contextRefs?: CompanionContextRef[]; conversationId?: string; pendingSubmit?: { requestId: string; turnId?: string; taskId?: string; kind?: 'TURN' | 'ROADMAP_ACTION'; command?: CompanionRoadmapActionRequest } }
   | { mode: 'OPERATOR'; text: string; selectedSkillRoadmapIds?: string[]; taskId?: string; proposalEdit?: { taskId: string; taskRevision: number; operationId: string; proposalRevision: number; title: string; skillRoadmapIds: string[] }; pendingSubmit?: { requestId: string; turnId?: string; taskId?: string } };
 export type WorkspaceDraftView = { id: string; mode: WorkspaceMode; revision: number; content: WorkspaceDraftContent | null; expiresAt: string };
 type SaveDraftInput = { expectedDraftId: string | null; expectedRevision: number; requestId: string; content: WorkspaceDraftContent };

@@ -1,12 +1,21 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { companionKnowledgeBundleSchema } from '@lms/types';
-import { projectCompanionAnswer, retrieveCompanionKnowledge } from '../../src/learning-companion/companion-grounding.js';
+import {
+  projectCompanionAnswer,
+  resetApprovedKnowledgeExportCacheForTests,
+  retrieveCompanionKnowledge,
+  retrieveCompanionKnowledgeWithDiagnostics,
+  sourceMetadataHash,
+  lookupCompanionRoadmaps,
+  rankCompanionItemIds,
+} from '../../src/learning-companion/companion-grounding.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from '../../src/learning-companion/course-roadmap.source.js';
 
 vi.mock('../../src/learning-companion/course-roadmap.source.js', () => ({
   getPublicRoadmapCatalog: vi.fn(), getPublicRoadmapItem: vi.fn(),
 }));
-afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); resetApprovedKnowledgeExportCacheForTests(); });
 
 const refId = 'f395a798-da34-4623-801c-6eca4166183c';
 const roadmapId = '5748d044-4b56-41c4-b057-63e92dde44ac';
@@ -22,6 +31,74 @@ function bundle() {
 }
 
 describe('Companion context grounding projection', () => {
+  it('ranks a matching passage above unrelated passages from a highly ranked selected Item', async () => {
+    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
+    const item = { id: 'sql', title: 'SQL', summary: 'Relational queries', content: { sourceIds: ['source.sql'],
+      scope: 'Database overview', inScope: [], outOfScope: [], outcomes: [], examples: [],
+      coreIdeas: [
+        { id: 'a', title: 'Index', explanation: 'B-tree access path', sourceIds: ['source.sql'] },
+        { id: 'b', title: 'Join', explanation: 'Combine tables', sourceIds: ['source.sql'] },
+        { id: 'null', title: 'NULL', explanation: 'NULL uses three-valued logic', sourceIds: ['source.sql'] },
+      ] } };
+    const roadmap = { id: 'roadmap.sql', kind: 'SKILL_BASED', slug: 'sql', title: 'SQL', description: '', status: 'SUPPORTED',
+      scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] }, placements: [{ itemId: 'sql' }] };
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items: [item], roadmaps: [roadmap] } } as any);
+    vi.mocked(getPublicRoadmapItem).mockResolvedValue({ item, sources: [{ id: 'source.sql', useBasis: 'APPROVED' }], resources: [], resourceMappings: [] } as any);
+    const result = await retrieveCompanionKnowledge('NULL', new AbortController().signal, { selectedItemIds: ['sql'] });
+    expect(result.passages[0]?.locator).toBe('coreIdea:null');
+  });
+
+  it('reads the selected public Item body when the current question has no lexical topic', async () => {
+    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
+    const item = { id: 'item.auth', title: 'Authentication and authorization', summary: 'Identity and permissions', aliases: [], tags: [],
+      content: { sourceIds: ['source.auth'], scope: 'Application access', inScope: [], outOfScope: [], outcomes: [],
+        coreIdeas: [{ id: 'distinction', title: 'Separate concerns', explanation: 'Authentication identifies the actor. Authorization checks access to a resource.', sourceIds: ['source.auth'] }],
+        examples: [], reviewQuestions: [{ prompt: 'A hidden question', answer: 'SECRET_SOLUTION', explanation: 'SECRET_RATIONALE', correctOption: 2 }] } };
+    const dataset = { items: [item], roadmaps: [{ id: 'roadmap.backend', slug: 'backend', title: 'Backend', description: '', kind: 'SKILL_BASED',
+      status: 'SUPPORTED', scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] }, placements: [{ itemId: item.id }] }] };
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    vi.mocked(getPublicRoadmapItem).mockResolvedValue({ item, sources: [{ id: 'source.auth', useBasis: 'APPROVED' }], resources: [], resourceMappings: [] } as any);
+
+    const result = await retrieveCompanionKnowledge('Explain this part again.', new AbortController().signal, { selectedItemIds: [item.id] } as any);
+
+    expect(result.retrievalReason).toBe('MATCH');
+    expect(result.passages.some(passage => passage.locator === 'coreIdea:distinction' && passage.text.includes('Authorization checks access'))).toBe(true);
+    expect(result.passages.every(passage => passage.target.kind === 'ITEM' && passage.target.itemId === item.id)).toBe(true);
+    expect(JSON.stringify(result)).not.toMatch(/SECRET_|A hidden question/);
+  });
+
+  it('withholds a selected Item whose source use basis is not approved', async () => {
+    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
+    const item = { id: 'item.private-source', title: 'Access control', summary: 'Permissions', aliases: [], tags: [],
+      content: { sourceIds: ['source.private'], scope: 'Access control', inScope: [], outOfScope: [], outcomes: [],
+        coreIdeas: [{ id: 'rule', title: 'Authorization', explanation: 'SECRET_BODY', sourceIds: ['source.private'] }],
+        examples: [] } };
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items: [item], roadmaps: [{ id: 'roadmap.access', slug: 'access', title: 'Access',
+      description: 'Access control', kind: 'SKILL_BASED', status: 'SUPPORTED', scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
+      placements: [{ itemId: item.id }] }] } } as any);
+    vi.mocked(getPublicRoadmapItem).mockResolvedValue({ item, sources: [{ id: 'source.private', useBasis: 'OWNER_ONLY' }], resources: [], resourceMappings: [] } as any);
+
+    const result = await retrieveCompanionKnowledge('Explain this part again.', new AbortController().signal, { selectedItemIds: [item.id] });
+
+    expect(result.passages).toEqual([]);
+    expect(result.retrievalReason).toBe('SOURCE_UNAVAILABLE');
+    expect(JSON.stringify(result)).not.toContain('SECRET_BODY');
+  });
+
+  it('does not use lexical matches from another Item when the explicitly selected Item is unavailable', async () => {
+    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
+    const item = { id: 'item.sql', title: 'SQL', summary: 'SQL JOIN', aliases: [], tags: [],
+      content: { sourceIds: ['source.sql'], scope: 'SQL JOIN', inScope: [], outOfScope: [], outcomes: [], coreIdeas: [] } };
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items: [item], roadmaps: [{ id: 'roadmap.sql', slug: 'sql', title: 'SQL', description: '',
+      kind: 'SKILL_BASED', status: 'SUPPORTED', scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] }, placements: [{ itemId: item.id }] }] } } as any);
+    vi.mocked(getPublicRoadmapItem).mockResolvedValue({ item, sources: [{ id: 'source.sql', useBasis: 'APPROVED' }], resources: [], resourceMappings: [] } as any);
+
+    const result = await retrieveCompanionKnowledge('SQL JOIN', new AbortController().signal, { selectedItemIds: ['item.missing'] } as any);
+
+    expect(result.passages).toEqual([]);
+    expect(result.retrievalReason).toBe('SOURCE_UNAVAILABLE');
+  });
+
   it.each(['GENERAL', 'GROUNDED'] as const)('filters unrelated resources inside a SQL item for a %s answer', async (evidence) => {
     vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
     const item: any = { id: 'item.sql', title: 'SQL', summary: 'SQL JOIN', aliases: [], tags: ['sql'],
@@ -88,5 +165,236 @@ describe('Companion context grounding projection', () => {
     expect(projected.groundingStatus).toBe('GROUNDED');
     expect(projected.supportingSources).toEqual([{ kind: 'ITEM', sourceId: itemId, title: 'HTTP',
       href: '/roadmaps/backend/items/skill.http', citationRefs: [refId] }]);
+  });
+});
+
+describe('Approved knowledge export manifest and 8+4 retrieval regressions', () => {
+  const realManifest = JSON.parse(readFileSync(new URL('../../config/approved-knowledge-export.v1.json', import.meta.url), 'utf8'));
+  const firstEntry = realManifest.sources[0];
+
+  function buildCatalogFixture() {
+    const makeSource = (id: string, title: string) => ({
+      id,
+      title,
+      publisher: 'NexEdu Test Ref',
+      url: `https://docs.example.com/${id}`,
+      version: '2026-12-01',
+      accessedAt: '2026-12-01',
+      useBasis: `Reference documentation for ${title}`,
+      language: 'en',
+    });
+    const srcs = [
+      makeSource('src.sql.join', 'SQL JOIN Docs'),
+      makeSource('src.react.state', 'React State Docs'),
+      makeSource('src.pg.tx', 'PostgreSQL Transaction Docs'),
+      makeSource('src.ml.feat', 'Feature Engineering Docs'),
+      makeSource('src.py', 'Python Docs'),
+      makeSource('src.ml.core', 'ML Core Docs'),
+      makeSource('src.unapproved', 'Unapproved Source'),
+    ];
+    const exportPolicy = {
+      version: 1 as const,
+      approvalId: 'test-export-v1',
+      approvalRef: 'test-ref',
+      purposes: ['MAIN' as const, 'STUDY' as const, 'ANALYSIS' as const],
+      profileIds: ['deepseek-v4-flash-dev', 'groq-gpt-oss-120b-dev'],
+      validFrom: '2026-01-01T00:00:00Z',
+      validUntil: '2028-01-01T00:00:00Z',
+      sources: srcs.filter((s) => s.id !== 'src.unapproved').map((s) => ({
+        sourceId: s.id,
+        metadataHash: sourceMetadataHash(s),
+        allowedFields: ['summary' as const, 'scope' as const, 'coreIdeas' as const, 'examples' as const],
+      })),
+    };
+    const mkItem = (id: string, title: string, summary: string, idea: string, sourceId: string, aliases: string[] = []) => ({
+      id, title, summary, aliases, tags: [],
+      content: {
+        sourceIds: [sourceId], scope: summary, inScope: [summary], outOfScope: [],
+        outcomes: [{ id: 'o1', description: summary }],
+        coreIdeas: [{ id: 'core', title, explanation: idea, sourceIds: [sourceId] }],
+        examples: [],
+      },
+    });
+    const items = [
+      mkItem('sql-joins', 'SQL JOIN và kết hợp bảng', 'SQL JOIN kết hợp dữ liệu từ nhiều bảng quan hệ.', 'INNER JOIN, LEFT JOIN và điều kiện nối bảng trong SQL.', 'src.sql.join', ['SQL JOIN']),
+      mkItem('react-state-hooks', 'Quản lý trạng thái React state và Hooks', 'React state lưu dữ liệu thay đổi theo tương tác giao diện.', 'useState và cập nhật trạng thái bất biến trong React component.', 'src.react.state', ['React state']),
+      mkItem('postgres-transactions', 'PostgreSQL transaction và ACID', 'PostgreSQL transaction đảm bảo tính nguyên tử ACID khi ghi dữ liệu.', 'BEGIN, COMMIT, ROLLBACK và mức cô lập giao dịch trong PostgreSQL.', 'src.pg.tx', ['PostgreSQL transaction', 'giao dịch PostgreSQL']),
+      mkItem('ml-python', 'Python cơ bản', 'Lập trình Python cho khoa học dữ liệu.', 'Biến, hàm và cấu trúc dữ liệu Python.', 'src.py'),
+      mkItem('ml-core', 'Học máy cốt lõi', 'Thuật toán học máy có giám sát.', 'Hồi quy và phân loại cơ bản.', 'src.ml.core'),
+      mkItem('ml-feature-engineering', 'Kỹ thuật trích xuất đặc trưng (Feature Engineering)', 'Biến đổi dữ liệu thô thành đặc trưng cho mô hình học máy.', 'Chuẩn hóa và mã hóa đặc trưng đầu vào.', 'src.ml.feat'),
+      mkItem('hidden-unapproved', 'Nội dung chưa cấp quyền', 'Nguồn chưa được duyệt xuất.', 'Không được phép xuất sang provider.', 'src.unapproved'),
+    ];
+    const roadmaps = [
+      {
+        id: 'roadmap.backend', slug: 'backend', title: 'Backend', description: 'SQL và PostgreSQL', kind: 'ROLE_BASED', status: 'SUPPORTED',
+        scope: { audience: 'Backend', inScope: ['SQL'], outOfScope: [], entryAssumptions: [], outcomes: [] },
+        placements: [{ id: 'p1', itemId: 'sql-joins' }, { id: 'p2', itemId: 'postgres-transactions' }],
+        relations: [],
+      },
+      {
+        id: 'roadmap.ai-ml', slug: 'ai-ml', title: 'Kỹ sư AI/ML', description: 'AI/ML', kind: 'ROLE_BASED', status: 'SUPPORTED',
+        scope: { audience: 'AI', inScope: ['ML'], outOfScope: [], entryAssumptions: [], outcomes: [] },
+        placements: [
+          { id: 'ai.p.py', itemId: 'ml-python' },
+          { id: 'ai.p.core', itemId: 'ml-core' },
+          { id: 'ai.p.sql', itemId: 'sql-joins' },
+          { id: 'ai.p.feat', itemId: 'ml-feature-engineering' },
+        ],
+        relations: [{ id: 'r1', type: 'PREREQUISITE', fromPlacementId: 'ai.p.py', toPlacementId: 'ai.p.core', reason: 'Cần Python trước khi học máy.' }],
+      },
+      {
+        id: 'roadmap.react', slug: 'react', title: 'React', description: 'React state', kind: 'SKILL_BASED', status: 'SUPPORTED',
+        scope: { audience: 'Frontend', inScope: ['React'], outOfScope: [], entryAssumptions: [], outcomes: [] },
+        placements: [{ id: 'rp1', itemId: 'react-state-hooks' }],
+        relations: [],
+      },
+      {
+        id: 'roadmap.unapproved', slug: 'unapproved', title: 'Unapproved', description: 'Unapproved', kind: 'SKILL_BASED', status: 'PREVIEW',
+        scope: { audience: 'Test', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
+        placements: [{ id: 'up1', itemId: 'hidden-unapproved' }],
+        relations: [],
+      },
+    ];
+    return { dataset: { roadmaps, items, sources: srcs, resources: [], itemResourceMappings: [] }, srcs, exportPolicy };
+  }
+
+  it('keeps an explicit React topic ahead of unrelated Vietnamese management titles', () => {
+    const { dataset } = buildCatalogFixture();
+    const react = dataset.items.find(item => item.id === 'react-state-hooks')!;
+    react.title = 'Nền tảng React'; react.aliases = [];
+    const decoys = [{ ...react, id: 'vue-router-pinia', title: 'Quản lý trạng thái và Điều hướng trong Vue: Pinia và Vue Router' },
+      { ...react, id: 'cpp-memory-management', title: 'Quản lý bộ nhớ và RAII trong C++' }];
+    dataset.items.push(...decoys);
+    dataset.roadmaps[0]!.placements.push(...decoys.map((item, index) => ({ id: `decoy-${index}`, itemId: item.id })));
+    expect(rankCompanionItemIds(dataset as any, 'Quản lý trạng thái trong React hoạt động ra sao?')[0]).toBe('react-state-hooks');
+  });
+
+  it('uses the active technical topic to rank passage candidates in long and negated questions', () => {
+    const { dataset } = buildCatalogFixture();
+    const queries = [
+      'Đổi chủ đề sang React. Giải thích state khác biến cục bộ thế nào và đề xuất một bài tập ngắn; không liên hệ với SQL hay lộ trình cũ.',
+      'Theo thời lượng học mỗi ngày tôi vừa xác nhận, chia một buổi ôn React thành ba bước có tổng thời gian đúng giới hạn đó. Nêu giới hạn đã xác nhận và không sửa lộ trình.',
+    ];
+
+    for (const query of queries) {
+      const ranked = rankCompanionItemIds(dataset as any, query);
+      expect(ranked[0]).toBe('react-state-hooks');
+      expect(ranked).not.toEqual(expect.arrayContaining(['sql-joins', 'postgres-transactions']));
+    }
+  });
+
+  it('keeps related learning cards on the explicitly switched topic despite negated old-topic terms', async () => {
+    const { dataset } = buildCatalogFixture();
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+
+    const cards = await lookupCompanionRoadmaps(
+      'Đổi chủ đề sang React. Giải thích state khác biến cục bộ thế nào và đề xuất một bài tập ngắn; không liên hệ với SQL hay lộ trình cũ.',
+      new AbortController().signal,
+    );
+
+    expect(cards.map(card => card.slug)).toEqual(['react']);
+    expect((await lookupCompanionRoadmaps('Đổi chủ đề sang React state.', new AbortController().signal)).map(card => card.slug))
+      .toEqual(['react']);
+  });
+
+  it('mounts a non-empty wildcard-free approved-knowledge-export.v1.json manifest', () => {
+    expect(realManifest.version).toBe(1);
+    expect(realManifest.sources.length).toBeGreaterThan(100);
+    expect(realManifest.profileIds).toEqual(expect.arrayContaining(['deepseek-v4-flash-dev', 'groq-gpt-oss-120b-dev']));
+    expect(realManifest.profileIds).not.toContain('*');
+    expect(firstEntry.sourceId).toBeTruthy();
+    expect(firstEntry.metadataHash).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('covers 8 positive retrieval cases and 4 negative retrieval cases, plus citation readback', async () => {
+    const { dataset, srcs, exportPolicy } = buildCatalogFixture();
+    vi.stubEnv('NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON', JSON.stringify(exportPolicy));
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    vi.mocked(getPublicRoadmapItem).mockImplementation(async (itemId: string) => {
+      const item = dataset.items.find((i) => i.id === itemId);
+      if (!item) return null;
+      return { item, sources: srcs.filter((s) => item.content.sourceIds.includes(s.id)), resources: [], resourceMappings: [] } as any;
+    });
+
+    // 3 anchors + 3 Vietnamese paraphrases
+    const positiveQueries: Array<[string, string]> = [
+      ['SQL JOIN', 'sql-joins'],
+      ['React state', 'react-state-hooks'],
+      ['PostgreSQL transaction', 'postgres-transactions'],
+      ['Cách kết hợp nhiều bảng bằng SQL JOIN như thế nào?', 'sql-joins'],
+      ['Quản lý trạng thái trong React hoạt động ra sao?', 'react-state-hooks'],
+      ['Giải thích giao dịch và tính ACID trong PostgreSQL', 'postgres-transactions'],
+    ];
+    for (const [query, expectedItemId] of positiveQueries) {
+      const { bundle, diagnostics } = await retrieveCompanionKnowledgeWithDiagnostics(query, new AbortController().signal);
+      expect(bundle.retrievalReason).toBe('MATCH');
+      expect(bundle.passages.length).toBeGreaterThan(0);
+      expect(bundle.passages[0]?.target).toEqual({ kind: 'ITEM', itemId: expectedItemId });
+      expect(diagnostics.rightsEligibleCount).toBeGreaterThan(0);
+    }
+
+    // 7th positive: explicitly selected Item is the fourth placement, beyond the initial three.
+    const fourth = await retrieveCompanionKnowledgeWithDiagnostics(
+      'Explain this selected Item.',
+      new AbortController().signal,
+      { selectedItemIds: ['ml-feature-engineering'] },
+    );
+    expect(fourth.bundle.retrievalReason).toBe('MATCH');
+    expect(fourth.bundle.passages[0]?.target).toEqual({ kind: 'ITEM', itemId: 'ml-feature-engineering' });
+    expect(fourth.diagnostics.rightsEligibleCount).toBeGreaterThan(0);
+
+    // 8th positive: a selected-roadmap overview may use its first placements when the query has no lexical match.
+    const overview = await retrieveCompanionKnowledgeWithDiagnostics(
+      'Give me an overview of this learning roadmap.',
+      new AbortController().signal,
+      { selectedRoadmapIds: ['roadmap.ai-ml'] },
+    );
+    expect(overview.bundle.retrievalReason).toBe('MATCH');
+    expect(overview.bundle.passages.length).toBeGreaterThan(0);
+    expect(overview.bundle.passages.every(passage => ['ml-python', 'ml-core', 'sql-joins'].includes(
+      passage.target.kind === 'ITEM' ? passage.target.itemId : '',
+    ))).toBe(true);
+    expect(overview.diagnostics.rightsEligibleCount).toBeGreaterThan(0);
+
+    // Citation readback is a separate freshness check, not a positive retrieval query.
+    const readback = await projectCompanionAnswer(
+      { groundingStatus: 'GROUNDED', blocks: [{ text: 'SQL JOIN nối bảng.', evidence: 'GROUNDED', citationRefs: [fourth.bundle.passages[0]!.refId] }] },
+      fourth.bundle,
+      new AbortController().signal,
+    );
+    expect(readback.groundingStatus).toBe('GROUNDED');
+    expect(readback.supportingSources).toHaveLength(1);
+
+    // Negative 1: absent topic -> NO_MATCH
+    const absent = await retrieveCompanionKnowledgeWithDiagnostics('Quantum chromodynamics lattice gauge theory', new AbortController().signal);
+    expect(absent.bundle.passages).toEqual([]);
+    expect(absent.bundle.retrievalReason).toBe('NO_MATCH');
+    expect(absent.diagnostics.candidateCount).toBe(0);
+    expect(absent.bundle.relatedLearning ?? []).toEqual([]);
+
+    // Negative 2: unapproved/revoked export -> diagnostics records RIGHTS_REQUIRED (distinguished from absent)
+    const unapproved = await retrieveCompanionKnowledgeWithDiagnostics('Nội dung chưa cấp quyền', new AbortController().signal, { selectedItemIds: ['hidden-unapproved'] });
+    expect(unapproved.bundle.passages).toEqual([]);
+    expect(unapproved.bundle.retrievalReason).toBe('SOURCE_UNAVAILABLE');
+    expect(unapproved.diagnostics.candidateCount).toBe(1);
+    expect(unapproved.diagnostics.omissions[0]?.reason).toBe('RIGHTS_REQUIRED');
+
+    // Negative 3: a changed current source fingerprint is omitted as STALE.
+    vi.mocked(getPublicRoadmapItem).mockImplementationOnce(async (itemId: string) => {
+      const item = dataset.items.find((i) => i.id === itemId);
+      if (!item) return null;
+      return { item, sources: srcs.filter((s) => item.content.sourceIds.includes(s.id)).map((s) =>
+        s.id === 'src.sql.join' ? { ...s, version: '2026-12-99-changed' } : s), resources: [], resourceMappings: [] } as any;
+    });
+    const stale = await retrieveCompanionKnowledgeWithDiagnostics('SQL JOIN', new AbortController().signal, { selectedItemIds: ['sql-joins'] });
+    expect(stale.bundle.passages).toEqual([]);
+    expect(stale.bundle.retrievalReason).toBe('SOURCE_UNAVAILABLE');
+    expect(stale.diagnostics.omissions.some((omission) => omission.reason === 'STALE')).toBe(true);
+
+    // Negative 4: unavailable Catalog owner -> SOURCE_UNAVAILABLE
+    vi.mocked(getPublicRoadmapCatalog).mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    const unavailable = await retrieveCompanionKnowledgeWithDiagnostics('SQL JOIN', new AbortController().signal);
+    expect(unavailable.bundle.passages).toEqual([]);
+    expect(unavailable.bundle.retrievalReason).toBe('SOURCE_UNAVAILABLE');
   });
 });

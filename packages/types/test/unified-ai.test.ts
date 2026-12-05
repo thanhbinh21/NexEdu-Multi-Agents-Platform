@@ -1,0 +1,200 @@
+import { describe, expect, it } from 'vitest';
+import * as contracts from '../src/index.js';
+
+const id = '11111111-1111-4111-8111-111111111111';
+const otherId = '22222222-2222-4222-8222-222222222222';
+const hash = 'a'.repeat(64);
+const otherHash = 'b'.repeat(64);
+const at = '2026-12-03T01:00:00.000Z';
+const expiresAt = '2026-12-03T01:03:00.000Z';
+const v1 = { schemaVersion: 1 };
+const sourceRef = {
+  ...v1, refId: 'item-1', sourceOwner: 'CATALOG', entityId: 'typescript',
+  sectionLocator: 'reviewQuestions.0', contentFingerprint: hash,
+};
+const rights = {
+  ...v1, accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'QUESTION_ONLY', fetchedAt: at, expiresAt,
+};
+const question = { prompt: 'What is type narrowing?', choices: ['A type check', 'A cast'] };
+const packet = {
+  ...v1, packetId: id, packetHash: hash, ownerId: 'learner-1', conversationId: id, turnId: id, runId: id,
+  purpose: 'STUDY', goal: 'Study narrowing', goalHash: hash, constraints: [],
+  selectionRevision: 1, selectionHash: hash, selectedRefIds: ['item-1'], candidateOrder: ['item-1'],
+  passages: [{ sourceRef, rights, question }], ownerState: [], allowedCapabilities: ['STUDY_COACH'], omissions: [],
+  policyVersion: 'v1', termsVersion: 'v1', profileVersion: 'v1', consentRevision: 1, createdAt: at, expiresAt,
+};
+const binding = {
+  ...v1, taskId: id, parentRunId: id, conversationId: id, ownerId: 'learner-1', kind: 'KNOWLEDGE_ANALYST',
+  revision: 1, parentEpoch: 1, workflowEpoch: 1, writerGeneration: 1, goalHash: hash, inputHash: hash, contextHash: hash,
+  sourceRefIds: ['item-1'], purpose: 'ANALYSIS', profileVersion: 'v1', allocationId: id, deadlineAt: expiresAt, expiresAt,
+};
+const result = {
+  ...v1, taskId: id, revision: 1, parentEpoch: 1, workflowEpoch: 1, writerGeneration: 1, goalHash: hash,
+  contextHash: hash, disposition: 'COMPLETE', answer: 'Narrowing follows type checks.', sourceRefIds: ['item-1'], limitations: [],
+};
+const current = {
+  taskId: id, childStatus: 'COMPLETED', childCancelled: false,
+  ownerId: 'learner-1', parentRunId: id, conversationId: id, parentEpoch: 1, workflowEpoch: 1, writerGeneration: 1,
+  revision: 1, contextHash: hash, goalHash: hash, profileVersion: 'v1', purpose: 'ANALYSIS', now: at,
+  parentActive: true, rightsValid: true, sourceRefIds: ['item-1'],
+};
+const command = { ...v1, requestId: id, expectedRevision: 1 };
+const configuredBudget = { maxGenerates: 6, maxCorrectiveRounds: 2, maxChildDepth: 1, maxActiveChildren: 1, deadlineMs: 180_000 };
+
+describe('unified AI versioned contracts', () => {
+  it('accepts only a catalog Skill identity for a prepared append suggestion', () => {
+    expect(contracts.aiRunDecisionV1Schema.safeParse({ ...v1, kind: 'PREPARE', intent: {
+      kind: 'APPEND_SKILL', skillRoadmapId: 'skill.postgresql', summary: 'Add PostgreSQL',
+    } }).success).toBe(true);
+    expect(contracts.aiRunDecisionV1Schema.safeParse({ ...v1, kind: 'PREPARE', intent: {
+      kind: 'APPEND_SKILL', skillRoadmapId: '__proto__', summary: 'Add PostgreSQL',
+    } }).success).toBe(false);
+  });
+
+  it('validates selected and ordered context refs against authorized passages', () => {
+    expect(contracts).toHaveProperty('aiContextPacketV1Schema');
+    const schema = contracts.aiContextPacketV1Schema;
+    expect(schema.safeParse(packet).success).toBe(true);
+    expect(schema.safeParse({ ...packet, selectedRefIds: ['invented'] }).success).toBe(false);
+    expect(schema.safeParse({ ...packet, candidateOrder: ['item-1', 'item-1'] }).success).toBe(false);
+    expect(schema.safeParse({ ...packet, selectionHash: undefined }).success).toBe(false);
+    expect(schema.safeParse({ ...packet, expiresAt: '2026-12-03T01:04:00.000Z' }).success).toBe(false);
+  });
+
+  it('allows a question-only owner projection without solution fields', () => {
+    expect(contracts).toHaveProperty('aiContextPacketV1Schema');
+    const schema = contracts.aiContextPacketV1Schema;
+    for (const passage of [
+      { sourceRef, rights, question: { ...question, correctOption: 0 } },
+      { sourceRef, rights, question: { ...question, explanation: 'private' } },
+      { sourceRef, rights, text: 'Answer key', question },
+      { sourceRef, rights, text: 'Answer key' },
+    ]) {
+      expect(schema.safeParse({ ...packet, passages: [passage] }).success).toBe(false);
+    }
+  });
+
+  it('validates Catalog locators against their ordinary, question and revealed projections', () => {
+    const schema = contracts.aiContextPassageV1Schema;
+    const ordinary = { sourceRef, rights: { ...rights, releaseStage: 'CONTENT' }, text: 'Type narrowing.' };
+    for (const sectionLocator of [
+      'item.summary', 'item.scope', 'coreIdea:discriminated-unions', 'example:0', 'public_roadmap.summary', 'skill_roadmap.summary',
+    ]) {
+      expect(schema.safeParse({ ...ordinary, sourceRef: { ...sourceRef, sectionLocator } }).success).toBe(true);
+    }
+    for (const sectionLocator of [
+      'reviewQuestions.0', 'reviewQuestions.0.answer', 'reviewQuestions.0.explanation', 'reviewQuestions.0.correctOption', 'public_roadmap.scope',
+    ]) {
+      expect(schema.safeParse({ ...ordinary, sourceRef: { ...sourceRef, sectionLocator } }).success).toBe(false);
+    }
+    expect(schema.safeParse({ ...ordinary, sourceRef: { ...sourceRef, sectionLocator: 'reviewQuestions.0.explanation' },
+      rights: { ...rights, releaseStage: 'RELEASED' } }).success).toBe(true);
+    expect(schema.safeParse({ ...ordinary, sourceRef: { ...sourceRef, sectionLocator: 'reviewQuestions.0.correctOption' },
+      rights: { ...rights, releaseStage: 'RELEASED' } }).success).toBe(false);
+  });
+
+  it('validates scoped learner commands without granting client control of authority', () => {
+    expect(contracts).toHaveProperty('aiStudySessionStartV1Schema');
+    const { aiStudySessionStartV1Schema, aiStudySessionResponseV1Schema } = contracts;
+    const start = { ...command, goal: 'Practice a concept', sourceRefs: [{ kind: 'ITEM', id: 'typescript' }] };
+    expect(aiStudySessionStartV1Schema.safeParse(start).success).toBe(true);
+    expect(aiStudySessionResponseV1Schema.safeParse({ ...command, response: 'An answer' }).success).toBe(true);
+    for (const patch of [
+      { ownerId: 'learner-2' }, { provider: 'private' }, { budget: { maxGenerates: 100 } },
+      { payloadHash: hash }, { hiddenState: { correctOption: 1 } }, { profileVersion: 'client-selected' }, { expectedRevision: 0 },
+    ]) {
+      expect(aiStudySessionStartV1Schema.safeParse({ ...start, ...patch }).success).toBe(false);
+      expect(aiStudySessionResponseV1Schema.safeParse({ ...command, response: 'Answer', ...patch }).success).toBe(false);
+    }
+  });
+
+  it('accepts a child result only under the current parent scope, epochs and rights', () => {
+    expect(contracts).toHaveProperty('validateChildResult');
+    const validate = contracts.validateChildResult;
+    expect(validate(binding, result, current)).toBe('ACCEPT');
+    for (const patch of [{ ownerId: 'learner-2' }, { conversationId: otherId }, { rightsValid: false }, { sourceRefIds: [] }]) {
+      expect(validate(binding, result, { ...current, ...patch })).toBe('FORBIDDEN');
+    }
+    for (const patch of [{ parentEpoch: 2 }, { workflowEpoch: 2 }, { writerGeneration: 2 },
+      { contextHash: otherHash }, { goalHash: otherHash }, { now: expiresAt }, { parentActive: false }]) {
+      expect(validate(binding, result, { ...current, ...patch })).toBe('STALE');
+    }
+    for (const patch of [{ taskId: otherId }, { contextHash: otherHash }, { workflowEpoch: 2 }, { answer: ' ' },
+      { sourceRefIds: ['invented'] }, { reasoning: 'private' }, { confirmation: true }]) {
+      expect(validate(binding, { ...result, ...patch }, current)).toBe('INVALID');
+    }
+    expect(validate({ ...binding, kind: 'GRADER' }, result, current)).toBe('INVALID');
+  });
+
+  it('fences a sibling, a cancelled child, and an incomplete child under the same active parent', () => {
+    const validate = contracts.validateChildResult;
+    expect(validate(binding, result, { ...current, taskId: otherId })).toBe('FORBIDDEN');
+    expect(validate(binding, result, { ...current, childStatus: 'CANCELLED' })).toBe('STALE');
+    expect(validate(binding, result, { ...current, childStatus: 'RUNNING' })).toBe('STALE');
+    expect(validate(binding, result, { ...current, childCancelled: true })).toBe('STALE');
+  });
+
+  it('accepts only bounded run and study budgets', () => {
+    expect(contracts).toHaveProperty('aiUnifiedRunBudgetV1Schema');
+    const { aiUnifiedRunBudgetV1Schema, aiStudySessionBudgetV1Schema } = contracts;
+    expect(aiUnifiedRunBudgetV1Schema.safeParse({ ...v1, ...configuredBudget }).success).toBe(true);
+    for (const patch of [{ maxGenerates: 7 }, { maxCorrectiveRounds: 3 }, { maxChildDepth: 2 },
+      { maxActiveChildren: 2 }, { deadlineMs: 180_001 }]) {
+      expect(aiUnifiedRunBudgetV1Schema.safeParse({ ...v1, ...configuredBudget, ...patch }).success).toBe(false);
+    }
+    expect(aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 24, maxResponses: 12 }).success).toBe(true);
+    expect(aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 25, maxResponses: 12 }).success).toBe(false);
+    expect(aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 24, maxResponses: 13 }).success).toBe(false);
+  });
+
+  it('allows a bounded decision and rejects model-authored tool or actor authority', () => {
+    expect(contracts).toHaveProperty('aiRunDecisionV1Schema');
+    const schema = contracts.aiRunDecisionV1Schema;
+    expect(schema.safeParse({ ...v1, kind: 'ANSWER', text: 'Learner-facing answer.', sourceRefIds: [] }).success).toBe(true);
+    expect(schema.safeParse({ ...v1, kind: 'ANSWER', text: '   ', sourceRefIds: [] }).success).toBe(false);
+    expect(schema.safeParse({ ...v1, kind: 'DELEGATE', childKind: 'KNOWLEDGE_ANALYST', goal: 'Compare examples', ownerId: id }).success).toBe(false);
+    expect(schema.safeParse({ ...v1, kind: 'READ', calls: [{ name: 'sql', args: {} }] }).success).toBe(false);
+    expect(schema.safeParse({ ...v1, kind: 'PREPARE', intent: { kind: 'ROADMAP', commandId: id } }).success).toBe(false);
+    for (const operation of ['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER']) {
+      expect(schema.safeParse({ ...v1, kind: 'PREPARE', intent: { kind: 'ROADMAP_ITEM_ACTION', operation,
+        summary: 'Add a Docker placement' } }).success).toBe(true);
+      expect(schema.safeParse({ ...v1, kind: 'PREPARE', intent: { kind: 'ROADMAP_ITEM_ACTION', operation,
+        summary: 'Add a Docker placement', planId: id, expectedRevision: 3 } }).success).toBe(false);
+    }
+    expect(schema.safeParse({ ...v1, kind: 'PREPARE', intent: { kind: 'ROADMAP_ITEM_ACTION', operation: 'DELETE_ROADMAP',
+      summary: 'Delete roadmap' } }).success).toBe(false);
+  });
+
+  it('accepts an owner-bound item-edit action only with the exact roadmap revision', () => {
+    expect(contracts.companionActionDecisionV2Schema.safeParse({ kind: 'PREPARE_ITEM_EDIT', operation: 'ITEM_REMOVE',
+      summary: 'Remove the completed placement', target: { kind: 'MY_ROADMAP', planId: id, expectedRevision: 4 } }).success).toBe(true);
+    for (const target of [
+      { kind: 'MY_ROADMAP', planId: otherId, expectedRevision: 0 },
+      { kind: 'PUBLIC_ROADMAP', planId: id, expectedRevision: 4 },
+      { kind: 'MY_ROADMAP', planId: id, expectedRevision: 4, ownerId: 'another-learner' },
+    ]) {
+      expect(contracts.companionActionDecisionV2Schema.safeParse({ kind: 'PREPARE_ITEM_EDIT', operation: 'ITEM_REMOVE',
+        summary: 'Remove the completed placement', target }).success).toBe(false);
+    }
+  });
+
+  it('withholds explanations before reveal and payloads after expiry', () => {
+    expect(contracts).toHaveProperty('aiStudySessionViewV1Schema');
+    const schema = contracts.aiStudySessionViewV1Schema;
+    const view = { ...v1, id, conversationId: id, revision: 1, status: 'ACTIVE', stage: 'QUESTION', goal: 'Study', createdAt: at, expiresAt };
+    expect(schema.safeParse(view).success).toBe(true);
+    expect(schema.safeParse({ ...view, explanation: 'Secret' }).success).toBe(false);
+    expect(schema.safeParse({ ...view, stage: 'REVEALED', explanation: 'Source example' }).success).toBe(true);
+    expect(schema.safeParse({ ...view, status: 'EXPIRED' }).success).toBe(false);
+  });
+
+  it('prevents withheld artifacts from serializing content and learner preferences from bypassing confirmation', () => {
+    expect(contracts).toHaveProperty('aiUnifiedArtifactViewV1Schema');
+    const artifact = { ...v1, id, conversationId: id, revision: 1, kind: 'KNOWLEDGE_ANALYSIS', createdAt: at, expiresAt };
+    expect(contracts.aiUnifiedArtifactViewV1Schema.safeParse({ ...artifact, status: 'REVOKED' }).success).toBe(true);
+    expect(contracts.aiUnifiedArtifactViewV1Schema.safeParse({ ...artifact, status: 'REVOKED', body: 'Private' }).success).toBe(false);
+    expect(contracts.aiLearnerPreferenceConfirmV1Schema.safeParse({ ...command, preference: { kind: 'STYLE', value: 'BRIEF' }, confirmed: true }).success).toBe(true);
+    expect(contracts.aiLearnerPreferenceConfirmV1Schema.safeParse({ ...command, preference: { kind: 'STYLE', value: 'BRIEF' }, confirmed: false }).success).toBe(false);
+    expect(contracts.aiLearnerPreferenceConfirmV1Schema.safeParse({ ...command, preference: { kind: 'INFERRED_MASTERY', value: 'EXPERT' }, confirmed: true }).success).toBe(false);
+  });
+});

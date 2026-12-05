@@ -14,6 +14,7 @@ export interface AiUsageMetrics {
   knownOutputTokens?: number;
   knownTotalTokens?: number;
   knownPhysicalGenerateAttempts?: number;
+  physicalUnknownAttempts?: number;
   usageKnownAttempts?: number;
   usageUnknownAttempts?: number;
   succeeded?: number;
@@ -27,8 +28,9 @@ export interface AiUsageMetrics {
   unmeteredRequests: number;
 }
 export interface AiUsageOverview extends AiUsageMetrics {
+  outcomeBasis?: 'PROVIDER_INFERENCE';
   asOf?: string;
-  groups: (AiUsageMetrics & { day: string; userKey: string | null; capability: string; logicalModel: string | null; model: string | null })[];
+  groups: (AiUsageMetrics & { day: string; userKey: string | null; capability: string; purpose?: string; logicalModel: string | null; model: string | null })[];
 }
 
 export async function getAiGovernanceAction() {

@@ -658,6 +658,11 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
     expect(JSON.parse(nativeEnv.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON!)).not.toHaveProperty('nativeOperations');
     expect(() => parseAgentDevProfile(JSON.stringify({ ...nativeProfile, approvalHash: computeAgentDevProfileHash(createUnsigned) }),
       Date.parse('2026-11-20T10:00:00.000Z'))).toThrow('TAMPERED_AGENT_DEV_PROFILE');
+    const itemNativeProfile = { ...createUnsigned, nativeOperations: ['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'],
+      nativeTaskIds: nativeProfile.nativeTaskIds, nativeTargetPlanIds: nativeProfile.nativeTargetPlanIds, maxNativeEffects: 4 };
+    const parsedItemNativeProfile = parseAgentDevProfile(JSON.stringify({ ...itemNativeProfile,
+      approvalHash: computeAgentDevProfileHash(itemNativeProfile) }), Date.parse('2026-11-20T10:00:00.000Z'));
+    expect(parsedItemNativeProfile.nativeOperations).toEqual(itemNativeProfile.nativeOperations);
     const legacyNativeTasks = [{ taskId: '11111111-1111-4111-8111-111111111111', operations: ['ADD_SKILL'] }];
     const legacyNativeProfile = { ...createUnsigned, nativeTasks: legacyNativeTasks };
     expect(() => parseAgentDevProfile(JSON.stringify({ ...legacyNativeProfile,
@@ -696,6 +701,35 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
     expect(JSON.parse(operationalEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON!)).toMatchObject({ expiresAt: null, operational: true });
     expect(JSON.parse(operationalEnv.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON!)).not.toHaveProperty('allowedActors');
     expect(JSON.parse(operationalEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON!)).not.toHaveProperty('allowedActors');
+    expect(JSON.parse(operationalEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON!)).not.toHaveProperty('operationalOwnerActions');
+
+    const operationalOwnerActions = {
+      version: 1,
+      approvalRef: 'PO-unified-ai-core-development-owner-actions-2026-12-04',
+      operations: ['APPEND', 'RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'],
+    };
+    const operationalWithOwnerActions = { ...operational, operationalOwnerActions };
+    const operationalWithOwnerActionsHash = computeAgentDevProfileHash(operationalWithOwnerActions);
+    expect(operationalWithOwnerActionsHash).not.toBe(computeAgentDevProfileHash(operational));
+    const ownerActionsProfile = parseAgentDevProfile(JSON.stringify({ ...operationalWithOwnerActions,
+      approvalHash: operationalWithOwnerActionsHash }), Date.parse('2027-11-20T10:00:00.000Z'));
+    const ownerActionsEnv = deriveAgentProfileEnvironment(ownerActionsProfile, baseEnv);
+    expect(JSON.parse(ownerActionsEnv.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON!).operationalOwnerActions).toEqual(operationalOwnerActions);
+    expect(JSON.parse(ownerActionsEnv.NEXEDU_AGENT_DEVELOPMENT_SESSION_JSON!)).not.toHaveProperty('operationalOwnerActions');
+    const tamperedOwnerActions = { ...ownerActionsProfile, operationalOwnerActions: {
+      ...operationalOwnerActions, operations: [...operationalOwnerActions.operations].reverse(),
+    } };
+    expect(() => parseAgentDevProfile(JSON.stringify(tamperedOwnerActions), Date.parse('2027-11-20T10:00:00.000Z')))
+      .toThrow('TAMPERED_AGENT_DEV_PROFILE');
+    const unapprovedOwnerActions = { ...operationalWithOwnerActions,
+      operationalOwnerActions: { ...operationalOwnerActions, operations: [...operationalOwnerActions.operations, 'ARCHIVE'] } };
+    expect(() => parseAgentDevProfile(JSON.stringify({ ...unapprovedOwnerActions,
+      approvalHash: computeAgentDevProfileHash(unapprovedOwnerActions) }), Date.parse('2027-11-20T10:00:00.000Z')))
+      .toThrow('INVALID_AGENT_DEV_OPERATIONAL_OWNER_ACTIONS');
+    const finiteOwnerActions = { ...createUnsigned, operationalOwnerActions };
+    expect(() => parseAgentDevProfile(JSON.stringify({ ...finiteOwnerActions,
+      approvalHash: computeAgentDevProfileHash(finiteOwnerActions) }), Date.parse('2026-11-20T10:00:00.000Z')))
+      .toThrow('INVALID_AGENT_DEV_OPERATIONAL_OWNER_ACTIONS');
     const unapproved = { ...operational, id: '22222222-2222-4222-8222-222222222222' };
     expect(() => parseAgentDevProfile(JSON.stringify({ ...unapproved, approvalHash: computeAgentDevProfileHash(unapproved) })))
       .toThrow('INVALID_AGENT_DEV_OPERATIONAL_SCOPE');

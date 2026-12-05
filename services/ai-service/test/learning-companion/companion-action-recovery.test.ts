@@ -94,9 +94,10 @@ describe('Companion roadmap action recovery', () => {
     expect(test.start).toHaveBeenCalledOnce();
   });
 
-  it('creates a fresh GOAL_TO_SKILLS handoff with selectedSkillRoadmapIds and preserves lookup-only recovery across PREPARED and BOUND phases', async () => {
+  it('creates a fresh GOAL_TO_SKILLS handoff with selected skills and exact APPEND target, preserving lookup-only recovery across PREPARED and BOUND phases', async () => {
     const freshRequestId = 'd1d2d3d4-1111-4111-8111-111111111111';
     const selectedSkills = ['skill.sql', 'skill.postgres'];
+    const append = { planId: 'f1f2f3f4-1111-4111-8111-111111111111', expectedRevision: 7, skillRoadmapId: 'skill.docker' };
     const backupConsent = { termsVersion: 'bk-v1', profileVersion: 'bk-p1@11111111111111111111111111111111', accepted: true as const };
     const operatorConsent = { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true as const };
     const createdTurnId = 'e1e2e3e4-2222-4222-8222-222222222222';
@@ -236,6 +237,7 @@ describe('Companion roadmap action recovery', () => {
       expectedRevision: 3,
       goal: 'Học SQL phân tích dữ liệu',
       selectedSkillRoadmapIds: selectedSkills,
+      append,
       operatorConsent,
       backupConsent,
     };
@@ -248,6 +250,7 @@ describe('Companion roadmap action recovery', () => {
       requestId: freshRequestId,
       taskId: expectedTaskId,
       selectedSkillRoadmapIds: selectedSkills,
+      append,
     });
     expect(conversationRow.revision).toBe(4);
     expect(operatorTasks.assertAdmissionInTransaction).toHaveBeenCalledOnce();
@@ -282,6 +285,7 @@ describe('Companion roadmap action recovery', () => {
       expect.objectContaining({
         requestId: freshRequestId,
         selectedSkillRoadmapIds: selectedSkills,
+        append,
         backupConsent,
       }),
       expect.objectContaining({ conversationId, turnId: createdTurnId }),
@@ -301,5 +305,367 @@ describe('Companion roadmap action recovery', () => {
       availabilityState: 'DEGRADED_CAPACITY',
       availabilityReason: 'POOL_UNAVAILABLE',
     });
+  });
+});
+
+const unifiedTurnId = '9c7a20e1-52e4-4fb5-81ec-b0fb2f2c77ef';
+const unifiedRunId = 'b0c487e7-1ad7-4e88-8c02-b926e38c8adc';
+
+function setupUnifiedCreate(overrides: {
+  conversation?: Record<string, unknown>;
+  turn?: Record<string, unknown>;
+  run?: Record<string, unknown>;
+  profile?: Record<string, unknown>;
+  goal?: string;
+  request?: Record<string, unknown>;
+} = {}) {
+  const goal = 'Learn Postgres safely';
+  const requestBody = {
+    requestId: '9f43a722-21b5-4604-b679-9df7756e6279',
+    expectedRevision: 3,
+    goal: overrides.goal ?? goal,
+    unifiedTurnId,
+    operatorConsent: { termsVersion: 'operator-terms-v1', profileVersion: 'operator-profile-v1', accepted: true as const },
+    ...overrides.request,
+  };
+  const profile = { profileVersion: 'unified-profile-v1', termsVersion: 'unified-terms-v1', ...overrides.profile };
+  const conversation = {
+    id: conversationId, ownerId: actor.userId, engineVersion: 'UNIFIED_V1', status: 'ACTIVE', revision: 3, nextSequence: 4,
+    consentScope: 'CHAT_ONLY', termsVersion: profile.termsVersion, profileVersion: profile.profileVersion,
+    payloadExpiresAt: new Date(Date.now() + 60_000), metadataExpiresAt: new Date(Date.now() + 120_000),
+    ...overrides.conversation,
+  };
+  const sourceTurn = {
+    id: unifiedTurnId, ownerId: actor.userId, conversationId, status: 'COMPLETED',
+    payloadExpiresAt: new Date(Date.now() + 60_000),
+    input: { unified: { runId: unifiedRunId, purpose: 'MAIN' } },
+    result: { answer: { groundingStatus: 'GENERAL', blocks: [{ text: 'Review access control', evidence: 'GENERAL', citationRefs: [] }],
+      actionDecision: { kind: 'PREPARE_CREATE', goal } } },
+    ...overrides.turn,
+  };
+  const run = { id: unifiedRunId, turnId: unifiedTurnId, ownerId: actor.userId, conversationId, purpose: 'MAIN', status: 'COMPLETED',
+    profileVersion: profile.profileVersion, termsVersion: profile.termsVersion, payloadExpiresAt: new Date(Date.now() + 60_000), ...overrides.run };
+  let createdAction: any;
+  const tx = {
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+      const sql = strings.join(' ');
+      if (sql.includes('ai_runtime_authorities')) return [{ generation: 1, state: 'ACTIVE' }];
+      if (sql.includes('learning_companion_conversations')) return [{ id: conversationId }];
+      return [];
+    }),
+    $executeRaw: vi.fn(async () => 1),
+    learningCompanionConversation: {
+      findUnique: vi.fn(async () => conversation),
+      update: vi.fn(async ({ data }: any) => {
+        if (data.revision?.increment) conversation.revision += data.revision.increment;
+        if (data.nextSequence?.increment) conversation.nextSequence += data.nextSequence.increment;
+        return conversation;
+      }),
+    },
+    learningCompanionTurn: {
+      findFirst: vi.fn(async ({ where }: any) => where.id === unifiedTurnId ? sourceTurn : null),
+      findUnique: vi.fn(async () => null),
+      create: vi.fn(async ({ data }: any) => {
+        createdAction = { ...data, id: '4dff325b-7066-4595-97c3-97fb6c490810' };
+        return createdAction;
+      }),
+    },
+    aiUnifiedRun: { findUnique: vi.fn(async () => run) },
+  };
+  const prisma: any = {
+    learningCompanionTurn: {
+      findUnique: vi.fn(async () => null),
+      findFirst: vi.fn(async ({ where }: any) => where.id === unifiedTurnId ? sourceTurn : null),
+    },
+    aiUnifiedRun: { findUnique: vi.fn(async () => run) },
+    $transaction: vi.fn(async (fn: any) => fn(tx)),
+  };
+  const operatorTasks: any = {
+    policy: { enabled: true, evaluationProfile: { allowedActors: [actor.userId] }, providerEnabled: false,
+      version: 'operator-terms-v1', profileVersion: 'operator-profile-v1' },
+    assertAdmissionInTransaction: vi.fn(async () => ({ writerGeneration: 1 })),
+  };
+  const unified: any = { consentProfile: vi.fn(async () => profile) };
+  const service = new CompanionService(prisma,
+    { enabled: true, mode: 'PROVIDER', termsVersion: 'legacy-terms-v1', profileVersion: 'legacy-profile-v1' } as never,
+    {} as never, {} as never, async () => {}, operatorTasks, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, unified);
+  return { service, request: requestBody, conversation, sourceTurn, run, profile, tx, prisma, operatorTasks, get createdAction() { return createdAction; } };
+}
+
+describe('Unified PREPARE_CREATE operator handoff', () => {
+  it('admits and recovers only an exact completed Unified APPEND decision', async () => {
+    const append = { planId: 'f1f2f3f4-1111-4111-8111-111111111111', expectedRevision: 7, skillRoadmapId: 'skill.postgresql' };
+    const test = setupUnifiedCreate({ request: { append }, turn: { result: { answer: {
+      groundingStatus: 'GENERAL', blocks: [{ text: 'Add PostgreSQL', evidence: 'GENERAL', citationRefs: [] }],
+      actionDecision: { kind: 'PREPARE_APPEND', roadmapId: append.planId, expectedRevision: append.expectedRevision, skillRoadmapId: append.skillRoadmapId },
+    } } } });
+    await expect(test.service.prepareRoadmapAction(actor, conversationId, test.request as any)).resolves.toMatchObject({ requestId: test.request.requestId });
+    expect(test.createdAction.input.actionBinding.append).toEqual(append);
+    const handoff = { ...test.createdAction, conversation: test.conversation };
+    test.prisma.learningCompanionTurn.findFirst.mockImplementation(async ({ where }: any) => where.id === unifiedTurnId ? test.sourceTurn : handoff);
+    await expect(test.service.recoverRoadmapAction(actor, conversationId, { recovery: true, requestId: test.request.requestId,
+      expectedRevision: test.request.expectedRevision, operatorConsent: test.request.operatorConsent })).resolves.toMatchObject({ requestId: test.request.requestId });
+  });
+
+  it.each(['planId', 'expectedRevision', 'skillRoadmapId'])('rejects changed Unified APPEND %s', async field => {
+    const append = { planId: 'f1f2f3f4-1111-4111-8111-111111111111', expectedRevision: 7, skillRoadmapId: 'skill.postgresql' };
+    const changed = { ...append, [field]: field === 'expectedRevision' ? 8 : field === 'planId' ? conversationId : 'skill.react' };
+    const test = setupUnifiedCreate({ request: { append: changed }, turn: { result: { answer: {
+      groundingStatus: 'GENERAL', blocks: [{ text: 'Add PostgreSQL', evidence: 'GENERAL', citationRefs: [] }],
+      actionDecision: { kind: 'PREPARE_APPEND', roadmapId: append.planId, expectedRevision: append.expectedRevision, skillRoadmapId: append.skillRoadmapId },
+    } } } });
+    await expect(test.service.prepareRoadmapAction(actor, conversationId, test.request as any)).rejects.toMatchObject({ code: 'STALE_TASK' });
+    expect(test.tx.learningCompanionTurn.create).not.toHaveBeenCalled();
+  });
+  it('admits only the exact completed Unified create turn using the dialog operator consent', async () => {
+    const test = setupUnifiedCreate();
+
+    await expect(test.service.prepareRoadmapAction(actor, conversationId, test.request as any))
+      .resolves.toMatchObject({ actorId: actor.userId, conversationId, requestId: test.request.requestId });
+
+    expect(test.conversation.consentScope).toBe('CHAT_ONLY');
+    expect(test.createdAction.input.actionBinding.unifiedTurnId).toBe(unifiedTurnId);
+    expect(test.createdAction.input.actionBinding.operatorConsent).toEqual(test.request.operatorConsent);
+    expect(test.operatorTasks.assertAdmissionInTransaction).toHaveBeenCalledOnce();
+  });
+
+  it('recovers the exact PREPARED Unified handoff against the current Unified profile', async () => {
+    const test = setupUnifiedCreate();
+    const prepared = await test.service.prepareRoadmapAction(actor, conversationId, test.request as any);
+    const handoff = { ...test.createdAction, conversation: test.conversation };
+    test.prisma.learningCompanionTurn.findFirst.mockImplementation(async ({ where }: any) => where.id === unifiedTurnId ? test.sourceTurn : handoff);
+
+    await expect(test.service.recoverRoadmapAction(actor, conversationId, {
+      recovery: true, requestId: test.request.requestId,
+      expectedRevision: test.request.expectedRevision, operatorConsent: test.request.operatorConsent,
+    })).resolves.toMatchObject({ actorId: actor.userId, conversationId, requestId: test.request.requestId });
+    expect(prepared).toMatchObject({ actorId: actor.userId, conversationId, requestId: test.request.requestId });
+  });
+
+  it('rejects Unified handoff recovery after the conversation route profile changes', async () => {
+    const test = setupUnifiedCreate();
+    await test.service.prepareRoadmapAction(actor, conversationId, test.request as any);
+    const handoff = { ...test.createdAction, conversation: test.conversation };
+    test.prisma.learningCompanionTurn.findFirst.mockImplementation(async ({ where }: any) => where.id === unifiedTurnId ? test.sourceTurn : handoff);
+    (test.service as any).config.profileVersion = test.profile.profileVersion;
+    (test.service as any).config.termsVersion = test.profile.termsVersion;
+    test.profile.profileVersion = 'new-unified-profile';
+
+    await expect(test.service.recoverRoadmapAction(actor, conversationId, {
+      recovery: true, requestId: test.request.requestId,
+      expectedRevision: test.request.expectedRevision, operatorConsent: test.request.operatorConsent,
+    })).rejects.toMatchObject({ code: 'CONSENT_STALE' });
+  });
+
+  it.each([
+    ['turn belongs to another actor', { turn: { ownerId: 'learner-2' } }, 'STALE_TASK'],
+    ['turn belongs to another conversation', { turn: { conversationId: 'different-conversation' } }, 'STALE_TASK'],
+    ['turn is not complete', { turn: { status: 'RUNNING' } }, 'STALE_TASK'],
+    ['run belongs to another actor', { run: { ownerId: 'learner-2' } }, 'STALE_TASK'],
+    ['run belongs to another conversation', { run: { conversationId: 'different-conversation' } }, 'STALE_TASK'],
+    ['run is not complete', { run: { status: 'RUNNING' } }, 'STALE_TASK'],
+    ['run is expired', { run: { payloadExpiresAt: new Date(Date.now() - 60_000) } }, 'STALE_TASK'],
+    ['turn input names a different run', { turn: { input: { unified: { runId: 'different-run', purpose: 'MAIN' } } } }, 'STALE_TASK'],
+    ['decision goal differs from request', { goal: 'Learn Java' }, 'STALE_TASK'],
+    ['conversation profile is stale', { conversation: { profileVersion: 'old-profile' } }, 'CONSENT_STALE'],
+    ['run profile is stale', { run: { profileVersion: 'old-profile' } }, 'CONSENT_STALE'],
+  ])('rejects when the %s', async (_name, overrides, code) => {
+    const test = setupUnifiedCreate(overrides as any);
+
+    await expect(test.service.prepareRoadmapAction(actor, conversationId, test.request as any))
+      .rejects.toMatchObject({ code });
+
+    expect(test.tx.learningCompanionTurn.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps CHAT_ONLY conversations blocked when the source turn binding is omitted', async () => {
+    const test = setupUnifiedCreate();
+    const { unifiedTurnId: _ignored, ...legacyRequest } = test.request;
+
+    await expect(test.service.prepareRoadmapAction(actor, conversationId, legacyRequest as any))
+      .rejects.toMatchObject({ code: 'CONSENT_STALE' });
+
+    expect(test.tx.learningCompanionTurn.create).not.toHaveBeenCalled();
+  });
+
+  it('does not accept extra roadmap IDs or backup consent on a turn-bound create', async () => {
+    for (const extra of [
+      { selectedSkillRoadmapIds: ['skill.react'] },
+      { backupConsent: { termsVersion: 'backup-v1', profileVersion: 'backup-profile-v1', accepted: true } },
+    ]) {
+      const test = setupUnifiedCreate({ request: extra });
+      await expect(test.service.prepareRoadmapAction(actor, conversationId, test.request as any))
+        .rejects.toMatchObject({ code: 'OUTSIDE_SCOPE' });
+      expect(test.tx.learningCompanionTurn.create).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('Unified PREPARE_ITEM_EDIT operator handoff', () => {
+  const editPlanId = '1682db3a-7e53-4b86-b55c-11706c35e9b6';
+  const groupId = 'bc7924e0-2983-46e6-b7d7-ae8aeefb6d26';
+
+  function setupUnifiedItemEdit(overrides: { planIdInTurn?: string; turnStatus?: string; actionBindingOverrides?: Record<string, unknown> } = {}) {
+    const summary = 'Them Docker vao lo trinh Backend';
+    const requestBody = {
+      action: 'PREPARE_ITEM_EDIT' as const,
+      requestId: '7b43a722-21b5-4604-b679-9df7756e6271',
+      expectedRevision: 3,
+      unifiedTurnId,
+      operation: 'ITEM_ADD' as const,
+      recipe: {
+        schemaVersion: 2 as const,
+        planId: editPlanId,
+        expectedRevision: 2,
+        mode: 'ITEM_ADD' as const,
+        itemId: 'docker',
+        sourceRoadmapId: 'roadmap.backend',
+        sourcePlacementId: 'placement.docker',
+        groupId,
+        importance: 'RECOMMENDED' as const,
+      },
+      operatorConsent: { termsVersion: 'operator-terms-v1', profileVersion: 'operator-profile-v1', accepted: true as const },
+    };
+    const base = setupUnifiedCreate({
+      turn: {
+        status: overrides.turnStatus ?? 'COMPLETED',
+        result: {
+          answer: {
+            groundingStatus: 'GENERAL',
+            blocks: [{ text: 'De xuat them Docker vao nhom nen tang.', evidence: 'GENERAL', citationRefs: [] }],
+            actionDecision: {
+              kind: 'PREPARE_ITEM_EDIT',
+              operation: 'ITEM_ADD',
+              summary,
+              target: { kind: 'MY_ROADMAP', planId: overrides.planIdInTurn ?? editPlanId, expectedRevision: 2 },
+            },
+          },
+        },
+      },
+    });
+    const startedTasks: any[] = [];
+    const bindUpdatedTurns: any[] = [];
+    (base.operatorTasks as any).start = vi.fn(async (_actor: any, input: any) => {
+      startedTasks.push(input);
+      return { id: '5a555555-5555-4555-8555-555555555555' };
+    });
+    (base.tx as any).learningOperatorTask = {
+      findFirst: vi.fn(async () => ({
+        id: '5a555555-5555-4555-8555-555555555555',
+        ownerId: actor.userId,
+        requestId: requestBody.requestId,
+        kind: 'EDIT_OWNED_ROADMAP',
+        payload: { operations: ['ITEM_ADD'], recipe: requestBody.recipe },
+      })),
+    };
+    (base.tx as any).learningCompanionTurn.updateMany = vi.fn(async (args: any) => {
+      bindUpdatedTurns.push(args);
+      return { count: 1 };
+    });
+    (base.tx as any).learningCompanionTurn.update = vi.fn(async (args: any) => {
+      bindUpdatedTurns.push(args);
+      return args.data;
+    });
+    return {
+      service: base.service,
+      conversation: base.conversation,
+      sourceTurn: base.sourceTurn,
+      tx: base.tx,
+      prisma: base.prisma,
+      get createdAction() { return base.createdAction; },
+      request: requestBody,
+      startedTasks,
+      bindUpdatedTurns,
+    };
+  }
+
+  it('prepares and binds EDIT_OWNED_ROADMAP handoff for exact matching target planId', async () => {
+    const test = setupUnifiedItemEdit();
+    const prepared = await test.service.prepareRoadmapAction(actor, conversationId, test.request as any);
+
+    expect(prepared).toMatchObject({
+      actorId: actor.userId,
+      conversationId,
+      requestId: test.request.requestId,
+      kind: 'EDIT_OWNED_ROADMAP',
+      operations: ['ITEM_ADD'],
+    });
+    expect(test.createdAction.input.actionBinding).toMatchObject({
+      kind: 'EDIT_OWNED_ROADMAP',
+      operations: ['ITEM_ADD'],
+      recipe: test.request.recipe,
+    });
+
+    test.prisma.learningCompanionTurn.findUnique = vi.fn(async () => test.createdAction);
+    await expect(test.service.prepareRoadmapAction(actor, conversationId, test.request as any)).resolves.toEqual(prepared);
+    expect(test.tx.learningCompanionTurn.create).toHaveBeenCalledOnce();
+
+    const handoff = { ...test.createdAction, conversation: test.conversation };
+    test.prisma.learningCompanionTurn.findFirst = vi.fn(async ({ where }: any) => (where.id === unifiedTurnId ? test.sourceTurn : handoff));
+    test.tx.learningCompanionTurn.findUnique = vi.fn(async () => handoff);
+
+    const bound = await test.service.bindAdmittedRoadmapAction(actor, conversationId, test.request.requestId, {
+      taskId: prepared.taskId,
+      requestId: test.request.requestId,
+      status: 'QUEUED',
+      controlEpoch: 1,
+      replayed: false,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    expect(bound).toMatchObject({ conversationId, taskId: '5a555555-5555-4555-8555-555555555555' });
+    expect(test.startedTasks[0]).toMatchObject({
+      kind: 'EDIT_OWNED_ROADMAP',
+      operations: ['ITEM_ADD'],
+      recipe: test.request.recipe,
+    });
+    expect(test.bindUpdatedTurns[0].data.input.actionBinding.phase).toBe('BOUND');
+  });
+
+  it('rejects PREPARE_ITEM_EDIT when target planId differs or source turn is stale', async () => {
+    const mismatch = setupUnifiedItemEdit({ planIdInTurn: '2682db3a-7e53-4b86-b55c-11706c35e9b6' });
+    await expect(mismatch.service.prepareRoadmapAction(actor, conversationId, mismatch.request as any))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+
+    const incomplete = setupUnifiedItemEdit({ turnStatus: 'RUNNING' });
+    await expect(incomplete.service.prepareRoadmapAction(actor, conversationId, incomplete.request as any))
+      .rejects.toMatchObject({ code: 'STALE_TASK' });
+    expect(mismatch.tx.learningCompanionTurn.create).not.toHaveBeenCalled();
+    expect(incomplete.tx.learningCompanionTurn.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('Unified payload scrub on delete and expiry', () => {
+  it('tombstones unified runs, sessions, child tasks, artifacts and clears reservation snapshots without deleting accounting', async () => {
+    const stepUpdates: any[] = [];
+    const runUpdates: any[] = [];
+    const sessionUpdates: any[] = [];
+    const childUpdates: any[] = [];
+    const artifactUpdates: any[] = [];
+    const tx = {
+      aiUnifiedRun: {
+        findMany: vi.fn(async () => [{ id: 'run-1', status: 'RUNNING' }]),
+        updateMany: vi.fn(async (args) => { runUpdates.push(args); return { count: 1 }; }),
+      },
+      aiRunStepReservation: {
+        updateMany: vi.fn(async (args) => { stepUpdates.push(args); return { count: 1 }; }),
+      },
+      aiStudySession: {
+        updateMany: vi.fn(async (args) => { sessionUpdates.push(args); return { count: 1 }; }),
+      },
+      aiChildTask: {
+        updateMany: vi.fn(async (args) => { childUpdates.push(args); return { count: 1 }; }),
+      },
+      aiUnifiedArtifact: {
+        updateMany: vi.fn(async (args) => { artifactUpdates.push(args); return { count: 1 }; }),
+      },
+    };
+    const service = new CompanionService({} as never, { enabled: true } as never, {} as never, {} as never, async () => {}, {} as never);
+    await (service as any).scrubUnifiedConversationPayloads(tx, conversationId, actor.userId, new Date('2026-12-04T12:00:00Z'), true);
+    expect(stepUpdates[0].data.inputSnapshot).toBeDefined();
+    expect(runUpdates.some(u => u.data.status === 'CANCELLED' && u.data.contextPacket !== undefined)).toBe(true);
+    expect(sessionUpdates[0].data).toMatchObject({ status: 'CANCELLED', goal: null, feedback: null, hint: null, explanation: null, summary: null });
+    expect(childUpdates.some(u => u.data.status === 'CANCELLED' && u.data.result !== undefined)).toBe(true);
+    expect(artifactUpdates[0].data).toMatchObject({ status: 'DELETED' });
   });
 });

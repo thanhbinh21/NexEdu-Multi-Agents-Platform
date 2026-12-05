@@ -32,9 +32,16 @@ export const aiBackgroundJobV3Schema = z.object({
 
 export type AiBackgroundJobV3 = z.infer<typeof aiBackgroundJobV3Schema>;
 
+export const aiBackgroundJobV4Schema = aiBackgroundJobV3Schema.extend({
+  schemaVersion: z.literal(4),
+  kind: z.enum(['RUN_CHILD', 'JOIN_CHILD']),
+}).strict();
+export type AiBackgroundJobV4 = z.infer<typeof aiBackgroundJobV4Schema>;
+
 export const aiBackgroundJobAnySchema = z.discriminatedUnion('schemaVersion', [
   aiBackgroundJobSchema,
   aiBackgroundJobV3Schema,
+  aiBackgroundJobV4Schema,
 ]);
 export type AiBackgroundJobAny = z.infer<typeof aiBackgroundJobAnySchema>;
 

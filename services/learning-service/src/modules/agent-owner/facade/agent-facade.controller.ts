@@ -27,6 +27,16 @@ import {
 } from '@lms/nestjs-common';
 import {
   acceptResearchDelegationV1Schema,
+  aiLearnerPreferenceConfirmV1Schema,
+  aiLearnerPreferenceForgetV1Schema,
+  aiStudySessionCancelV1Schema,
+  aiStudySessionHintV1Schema,
+  aiStudySessionResponseV1Schema,
+  aiStudySessionRevealV1Schema,
+  aiStudySessionStartV1Schema,
+  aiUnifiedCancelV1Schema,
+  aiUnifiedDeleteV1Schema,
+  aiUnifiedListQueryV1Schema,
   declineResearchDelegationV1Schema,
   researchTasksListQueryV1Schema,
   operatorTaskControlContextSchema as operatorControlContextSchema,
@@ -189,9 +199,9 @@ export class LearningOperatorFacadeController {
       const operationalCreate = developmentGrant?.operational === true && raw?.createAuthorized === true;
       const allowApply = (raw?.enabled === true || operationalCreate) && aiAllowApply && ownerPolicyAllowApply && grantAvailable;
       const now = Date.now();
-      const nativeOperations = allowApply && developmentGrant?.expiresAt && Date.parse(developmentGrant.startsAt) <= now
-        && now < Date.parse(developmentGrant.expiresAt)
-        ? developmentGrant.nativeOperations ?? [] : [];
+      const nativeOperations = allowApply && developmentGrant && Date.parse(developmentGrant.startsAt) <= now
+        && (developmentGrant.expiresAt === null || now < Date.parse(developmentGrant.expiresAt))
+        ? developmentGrant.operationalOwnerActions?.operations ?? developmentGrant.nativeOperations ?? [] : [];
       const rawState = typeof raw?.availabilityState === 'string' ? raw.availabilityState : undefined;
       const availabilityState = allowApply
         ? (rawState ?? 'CREATE_READY')
@@ -202,8 +212,10 @@ export class LearningOperatorFacadeController {
         ...raw,
         allowApply,
         ...(nativeOperations.length ? { supportedKinds: ['GOAL_TO_SKILLS',
-          ...(nativeOperations.some(operation => ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS'].includes(operation))
-            ? ['EDIT_OWNED_ROADMAP'] : []), ...(nativeOperations.includes('ARCHIVE') ? ['ARCHIVE_CREATED_PLAN'] : [])] } : {}),
+          ...(nativeOperations.some(operation => ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS',
+            'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'].includes(operation))
+            ? ['EDIT_OWNED_ROADMAP'] : []), ...(nativeOperations.includes('ARCHIVE') ? ['ARCHIVE_CREATED_PLAN'] : [])] }
+          : Array.isArray(raw?.supportedKinds) ? { supportedKinds: raw.supportedKinds } : {}),
         createAuthorized: allowApply && (operationalCreate || raw?.enabled === true && availabilityState === 'CREATE_READY'),
         availabilityState,
         ...(rawState === 'CREATE_READY' && !allowApply
@@ -500,6 +512,28 @@ export class LearningOperatorFacadeController {
       return handleFacadeError(error, actor.traceId);
     }
   }
+}
+
+const unifiedListQuerySchema = z.object({
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.union([z.number(), z.string().regex(/^\d+$/u).transform(Number)]).optional(),
+  conversationId: z.string().uuid().optional(),
+  kind: z.string().optional(),
+  status: z.string().optional(),
+}).strict();
+
+function buildUnifiedQueryString(rawQuery: Record<string, unknown> | undefined): string {
+  const parsed = aiUnifiedListQueryV1Schema.parse({
+    schemaVersion: 1,
+    ...unifiedListQuerySchema.parse(rawQuery ?? {}),
+  });
+  const params = new URLSearchParams();
+  if (parsed.cursor) params.set('cursor', parsed.cursor);
+  if (parsed.limit !== undefined) params.set('limit', String(parsed.limit));
+  if (parsed.conversationId) params.set('conversationId', parsed.conversationId);
+  if (parsed.kind) params.set('kind', parsed.kind);
+  if (parsed.status) params.set('status', parsed.status);
+  return params.toString() ? `?${params.toString()}` : '';
 }
 
 @Controller('api/learning-companion')
@@ -1213,6 +1247,8 @@ export class LearningCompanionFacadeController {
       type Selection = import('@lms/types').SelectComposedActionResultV1;
       type PreparedAction = Extract<Selection['action'], { lane: 'OPERATOR' }>['prepared'] & {
         selectedSkillRoadmapIds?: string[];
+        kind?: 'GOAL_TO_SKILLS' | 'EDIT_OWNED_ROADMAP';
+        operations?: import('@lms/types').OwnerRoadmapActionOperation[];
       };
       let selectedPreparation: PreparedAction | undefined;
       let composition: unknown;
@@ -1246,20 +1282,38 @@ export class LearningCompanionFacadeController {
 
       const selectedSkillRoadmapIds = prep.selectedSkillRoadmapIds
         ?? ('selectedSkillRoadmapIds' in input ? input.selectedSkillRoadmapIds : undefined);
+      const append = 'append' in input ? input.append : undefined;
+      const appendTargetPlanId = append?.planId
+        ?? ('operation' in input && input.operation === 'APPEND' && 'destination' in input ? input.destination?.planId : undefined);
       // Step 2: Admit task fence on Learning Owner
-      const admissionPayload = {
-        taskId: prep.taskId,
-        requestId: prep.requestId,
-        requestHash: prep.taskRequestHash,
-        kind: 'GOAL_TO_SKILLS' as const,
-        profileVersion: prep.consent.profileVersion,
-        consent: {
-          termsVersion: prep.consent.termsVersion,
-          profileVersion: prep.consent.profileVersion,
-          accepted: true as const,
-        },
-        ...(selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds } : {}),
-      };
+      const admissionPayload = prep.kind === 'EDIT_OWNED_ROADMAP' && prep.operations?.length
+        ? {
+            taskId: prep.taskId,
+            requestId: prep.requestId,
+            requestHash: prep.taskRequestHash,
+            kind: 'EDIT_OWNED_ROADMAP' as const,
+            operations: prep.operations,
+            profileVersion: prep.consent.profileVersion,
+            consent: {
+              termsVersion: prep.consent.termsVersion,
+              profileVersion: prep.consent.profileVersion,
+              accepted: true as const,
+            },
+          }
+        : {
+            taskId: prep.taskId,
+            requestId: prep.requestId,
+            requestHash: prep.taskRequestHash,
+            kind: 'GOAL_TO_SKILLS' as const,
+            profileVersion: prep.consent.profileVersion,
+            consent: {
+              termsVersion: prep.consent.termsVersion,
+              profileVersion: prep.consent.profileVersion,
+              accepted: true as const,
+            },
+            ...(appendTargetPlanId ? { nativeOperation: 'APPEND' as const, targetPlanId: appendTargetPlanId } : {}),
+            ...(selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds } : {}),
+          };
       const intent = userIntentFor(actor.userId, prep.taskId, prep.requestId, 'agent-owner:admit', '/internal/agent-owner/tasks/admit', admissionPayload);
       const admission = await this.owners.admit(intent, admissionPayload);
 
@@ -1274,7 +1328,7 @@ export class LearningCompanionFacadeController {
         actor,
       });
       return res.status(202).json({ success: true, code: 202, message: 'Đã chuẩn bị thay đổi. Hãy kiểm tra và xác nhận.',
-        data: composition ? { composition, action: { lane: 'OPERATOR', ...(data as Record<string, unknown>) } } : data, trace_id: actor.traceId });
+        data: composition && selectedPreparation ? { composition, action: { lane: 'OPERATOR', prepared: selectedPreparation } } : data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }
@@ -1304,6 +1358,392 @@ export class LearningCompanionFacadeController {
         actor,
       });
       return res.status(200).json({ success: true, code: 200, message: 'Companion practice revealed', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('history')
+  @Header('Cache-Control', 'private, no-store')
+  async getUnifiedHistory(@Req() req: Request, @Res() res: Response, @Query() rawQuery: Record<string, unknown>) {
+    const actor = actorFrom(req);
+    try {
+      const query = buildUnifiedQueryString(rawQuery);
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/history${query}`,
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải lịch sử NexEdu AI.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('tasks')
+  @Header('Cache-Control', 'private, no-store')
+  async getUnifiedTasks(@Req() req: Request, @Res() res: Response, @Query() rawQuery: Record<string, unknown>) {
+    const actor = actorFrom(req);
+    try {
+      const query = buildUnifiedQueryString(rawQuery);
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/tasks${query}`,
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải danh sách tác vụ NexEdu AI.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions')
+  @Header('Cache-Control', 'private, no-store')
+  async startStudySession(
+    @Param('conversationId') conversationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const input = aiStudySessionStartV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/sessions`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã bắt đầu phiên ôn tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/sessions/:sessionId')
+  @Header('Cache-Control', 'private, no-store')
+  async getStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedSessionId = z.string().uuid().parse(sessionId);
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/sessions/${encodeURIComponent(parsedSessionId)}`,
+        requestId: parsedSessionId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải phiên ôn tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/responses')
+  @Header('Cache-Control', 'private, no-store')
+  async respondStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedSessionId = z.string().uuid().parse(sessionId);
+      const input = aiStudySessionResponseV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/sessions/${encodeURIComponent(parsedSessionId)}/responses`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã ghi nhận câu trả lời ôn tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/hints')
+  @Header('Cache-Control', 'private, no-store')
+  async hintStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedSessionId = z.string().uuid().parse(sessionId);
+      const input = aiStudySessionHintV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/sessions/${encodeURIComponent(parsedSessionId)}/hints`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã gửi yêu cầu gợi ý.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/reveal')
+  @Header('Cache-Control', 'private, no-store')
+  async revealStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedSessionId = z.string().uuid().parse(sessionId);
+      const input = aiStudySessionRevealV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/sessions/${encodeURIComponent(parsedSessionId)}/reveal`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(202).json({ success: true, code: 202, message: 'Đã gửi yêu cầu xem giải thích.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/sessions/:sessionId/cancel')
+  @Header('Cache-Control', 'private, no-store')
+  async cancelStudySession(
+    @Param('conversationId') conversationId: string,
+    @Param('sessionId') sessionId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedSessionId = z.string().uuid().parse(sessionId);
+      const input = aiStudySessionCancelV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/sessions/${encodeURIComponent(parsedSessionId)}/cancel`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã dừng phiên ôn tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/tasks/:taskId')
+  @Header('Cache-Control', 'private, no-store')
+  async getUnifiedTask(
+    @Param('conversationId') conversationId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedTaskId = z.string().uuid().parse(taskId);
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/tasks/${encodeURIComponent(parsedTaskId)}`,
+        requestId: parsedTaskId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải trạng thái tác vụ.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/tasks/:taskId/cancel')
+  @Header('Cache-Control', 'private, no-store')
+  async cancelUnifiedTask(
+    @Param('conversationId') conversationId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedTaskId = z.string().uuid().parse(taskId);
+      const input = aiUnifiedCancelV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/tasks/${encodeURIComponent(parsedTaskId)}/cancel`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã cập nhật yêu cầu hủy tác vụ.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('conversations/:conversationId/artifacts/:artifactId')
+  @Header('Cache-Control', 'private, no-store')
+  async getUnifiedArtifact(
+    @Param('conversationId') conversationId: string,
+    @Param('artifactId') artifactId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedArtifactId = z.string().uuid().parse(artifactId);
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/artifacts/${encodeURIComponent(parsedArtifactId)}`,
+        requestId: parsedArtifactId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải kết quả học tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Delete('conversations/:conversationId/artifacts/:artifactId')
+  @Header('Cache-Control', 'private, no-store')
+  async deleteUnifiedArtifact(
+    @Param('conversationId') conversationId: string,
+    @Param('artifactId') artifactId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedConvId = z.string().uuid().parse(conversationId);
+      const parsedArtifactId = z.string().uuid().parse(artifactId);
+      const input = aiUnifiedDeleteV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'DELETE',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedConvId)}/artifacts/${encodeURIComponent(parsedArtifactId)}`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã xóa kết quả học tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Get('preferences')
+  @Header('Cache-Control', 'private, no-store')
+  async getPreferences(@Req() req: Request, @Res() res: Response) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.ai.request({
+        method: 'GET',
+        path: '/internal/learning-companion/preferences',
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải tùy chọn học tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('preferences')
+  @Header('Cache-Control', 'private, no-store')
+  async confirmPreference(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const input = aiLearnerPreferenceConfirmV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: '/internal/learning-companion/preferences',
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã lưu tùy chọn học tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Delete('preferences/:preferenceId')
+  @Header('Cache-Control', 'private, no-store')
+  async forgetPreference(
+    @Param('preferenceId') preferenceId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedPrefId = z.string().uuid().parse(preferenceId);
+      const input = aiLearnerPreferenceForgetV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'DELETE',
+        path: `/internal/learning-companion/preferences/${encodeURIComponent(parsedPrefId)}`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã xóa tùy chọn học tập.', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }

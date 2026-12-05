@@ -1,5 +1,6 @@
 // Process boundaries supplement service-local loaders; shell overrides within an owner remain valid.
 const providerOwners = [
+  [/^NEXEDU_AI_(PRIMARY_|SECONDARY_|SECRET_|ROUTING_POLICY_JSON$)/i, ['ai']],
   [/^AUTH_OTP_SECRET$/, ['auth']],
   [/^(AUTH_EMAIL_MODE|EMAIL_DEV_REDIRECT|AUTH_DEV_EMAIL_REDIRECT|DEMO_NOTIFICATION_FAIL_ATTEMPTS)$/, ['platform']],
   [/^RESEND_/, ['platform']],
@@ -34,6 +35,8 @@ const serviceClientCredentialOwners = new Set(['ai', 'learning', 'course']);
 export function ownerCommandEnvironment(owner, env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key, value]) => {
     if (value === undefined) return false;
+    if (owner === 'ai' && env.AI_PROCESS_ROLE === 'dispatcher'
+      && /^(?:NEXEDU_AI_SECRET_|(?:GROQ|DEEPSEEK|VIBI)_API_KEY$)/i.test(key)) return false;
     if (key === 'SERVICE_CLIENT_AUTH_KEYS' && !serviceClientCredentialOwners.has(owner)) return false;
     if (owner === 'ai' && /^(DATABASE_URL|DIRECT_URL)$/i.test(key)) return false;
     if (owner === 'ai' && key === 'DIRECT_URL_AI') return false;

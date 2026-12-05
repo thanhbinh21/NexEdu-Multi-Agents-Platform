@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { validatePublicHttpsUrl } from '@lms/nestjs-common';
 import type { AiCapability } from '@lms/types';
 import { loadDeepSeekBinding } from './deepseek-binding.js';
+import { parseCanonicalRoutes, type CanonicalRoutes } from './canonical-routes.js';
 
 type Env = Record<string, string | undefined>;
 
@@ -325,7 +326,10 @@ export function resolveConfiguredProviderForCapability(
   return { overrideActive: true, ...result };
 }
 
-export function validateProviderConfiguration(env: Env = process.env): ProviderConfigValidationResult {
+export function validateProviderConfiguration(env: Env = process.env,
+  canonicalStatus: CanonicalRoutes['status'] | null = parseCanonicalRoutes(env)?.status ?? null): ProviderConfigValidationResult {
+  if (canonicalStatus) return canonicalStatus === 'INVALID'
+    ? {valid:false,errors:['INVALID_CANONICAL_PROVIDER_CONFIGURATION']} : {valid:true,errors:[]};
   const errors: string[] = [];
   const capabilities: AiCapability[] = [
     'companion-text', 'operator-decision', 'research-text',

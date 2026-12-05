@@ -1,5 +1,7 @@
 # NexEdu V1 Completion Master Plan
 
+**AI scope amendment — 2026-12-03, planning only.** PO đã chọn [Unified NexEdu AI Learning Assistant](../ai-agent/NEXEDU-UNIFIED-AI-LEARNING-ASSISTANT-MASTER-PLAN.md) với Hybrid Main/Subagents thay hướng Agent 1/Agent 2 độc lập. Plan AI mới điều khiển architecture/work packages tương lai; các Agent V1 closure/evidence ở dưới giữ lịch sử, không phải lệnh tiếp tục tối ưu Research Advisor hay chứng minh target unified đã implement. Hệ thống completion/stabilization ngoài AI giữ scope hiện hành; chưa mở implementation/LIVE/deploy hoặc đổi owner contracts.
+
 > **V1.2 L06 · 25/11/2026 · Development PARTIAL.** Đã hoàn thiện UX 3 bước CV/JD → My Roadmap, đồng bộ `PersonalRoadmapGraph` với Graph chuẩn và mở LIVE AI `career-intelligence` (`gemini-3.5-flash-lite`, fallback deterministic khi upstream `AI_PROVIDER_FAILED`). [Checkpoint & cập nhật UX/AI](../superpowers/plans/2026-11-25-cv-jd-my-roadmap-completion-implementation-plan.md#84-cập-nhật-hoàn-thiện-uxai-25112026) ghi benchmark v2/v3, E2E 12/12 và lý do giữ PARTIAL (chờ gate §6, LIVE Gemini `USED` và PO UAT).
 
 **25/11/2026 ICT · Đề xuất để PO duyệt · Audit và master planning**

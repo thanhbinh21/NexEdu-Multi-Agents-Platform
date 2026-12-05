@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { callApi } from '@/lib/server/api-client';
-import { GET as lookupOperatorTask } from '@/app/api/learning-operator/tasks/route';
+import { GET as lookupOperatorTask, POST as startOperatorTask } from '@/app/api/learning-operator/tasks/route';
+import { GET as loadOperatorTask } from '@/app/api/learning-operator/tasks/[taskId]/route';
 import { POST as sendOperatorMessage } from '@/app/api/learning-operator/tasks/[taskId]/messages/route';
 import { POST as recoverOperatorTask } from '@/app/api/learning-operator/tasks/[taskId]/recover/route';
 import { invalidOperatorTaskId, operatorSchemas, parseOperatorBody, proxyOperator, validateOperatorTaskId } from './learning-operator-bff';
@@ -57,6 +58,58 @@ describe('Learning Operator BFF boundary', () => {
     const result = await proxyOperator(new NextRequest(`${origin}/api/learning-operator/tasks`, { headers: { 'x-expected-user-id': 'actor-1' } }), '/learning/api/learning-operator/tasks', 'POST', parsed.data);
     expect(callApi).toHaveBeenCalledWith('/learning/api/learning-operator/tasks', { method: 'POST', body: JSON.stringify(parsed.data), signal: expect.any(AbortSignal) }, true, undefined, 'actor-1');
     expect(result.status).toBe(429);
+    expect(result.headers.get('cache-control')).toBe('no-store, private');
+    expect(await result.json()).toEqual(upstream);
+  });
+
+  it('forwards a strict V2 item action through the authenticated owner task boundary', async () => {
+    const recipe = { schemaVersion: 2, mode: 'ITEM_ADD', planId: uuid, expectedRevision: 4, itemId: 'item.docker',
+      sourceRoadmapId: 'roadmap.backend', sourcePlacementId: 'placement.docker', groupId: 'group.backend', importance: 'RECOMMENDED' };
+    const body = { requestId: 'f159aa8a-56e8-4493-844c-ce4736133e56', kind: 'EDIT_OWNED_ROADMAP', operations: ['ITEM_ADD'], recipe,
+      consent: { accepted: true, profileVersion: 'profile-v1', termsVersion: 'terms-v1' } };
+    const upstream = { success: true, code: 202, message: 'Accepted', data: { taskId: uuid, status: 'QUEUED' }, trace_id: 'trace' };
+    vi.mocked(callApi).mockResolvedValue(upstream);
+    const result = await startOperatorTask(request(JSON.stringify(body), { ...headers, 'x-expected-user-id': 'learner-1' }));
+
+    const call = vi.mocked(callApi).mock.calls[0]!;
+    expect(call[0]).toBe('/learning/api/learning-operator/tasks');
+    expect(JSON.parse(call[1]?.body as string)).toEqual(body);
+    expect(call[1]).toMatchObject({ method: 'POST' });
+    expect(call[1]?.signal).toBeInstanceOf(AbortSignal);
+    expect([call[2], call[4]]).toEqual([true, 'learner-1']);
+    expect(result.status).toBe(202);
+    expect(result.headers.get('cache-control')).toBe('no-store, private');
+
+    vi.clearAllMocks();
+    for (const invalidBody of [
+      { ...body, recipe: { ...recipe, commandId: uuid } },
+      { ...body, recipe: { ...recipe, actorId: 'learner-2' } },
+      { ...body, operations: ['ITEM_REMOVE'] },
+    ]) {
+      expect((await startOperatorTask(request(JSON.stringify(invalidBody)))).status).toBe(400);
+    }
+    expect(callApi).not.toHaveBeenCalled();
+  });
+
+  it('returns the V2 owner preview and readback from an authenticated private task read', async () => {
+    const data = { taskId: uuid, kind: 'EDIT_OWNED_ROADMAP', revision: 5, status: 'COMPLETED',
+      proposal: { operationId: '22222222-2222-4222-8222-222222222222', revision: 2, recipeHash: 'a'.repeat(64),
+        effectiveHash: 'b'.repeat(64), operationStatus: 'COMMITTED', edit: {
+          kind: 'EDIT_OWNED_ROADMAP', planId: '33333333-3333-4333-8333-333333333333', title: 'Backend', status: 'ACTIVE', revision: 4,
+          operation: { kind: 'ITEM_ADD', noOp: false, addedPlacement: { placementId: 'placement.docker', itemId: 'item.docker',
+            groupId: 'group.backend', order: 2, importance: 'RECOMMENDED', context: '' } },
+        } },
+      outcome: { kind: 'COMPLETE', reason: 'COMMITTED', planId: '33333333-3333-4333-8333-333333333333', committedRevision: 4, currentRevision: 4 },
+    };
+    const upstream = { success: true, code: 200, message: 'OK', data, trace_id: 'trace' };
+    vi.mocked(callApi).mockResolvedValue(upstream);
+    const result = await loadOperatorTask(
+      new NextRequest(`${origin}/api/learning-operator/tasks/${uuid}`, { headers: { 'x-expected-user-id': 'learner-1' } }),
+      { params: Promise.resolve({ taskId: uuid }) },
+    );
+
+    expect(callApi).toHaveBeenCalledWith(`/learning/api/learning-operator/tasks/${uuid}`, { method: 'GET' }, true, undefined, 'learner-1');
+    expect(result.status).toBe(200);
     expect(result.headers.get('cache-control')).toBe('no-store, private');
     expect(await result.json()).toEqual(upstream);
   });

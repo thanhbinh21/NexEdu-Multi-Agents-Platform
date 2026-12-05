@@ -3,8 +3,10 @@ import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   aiBackgroundJobSchema,
   aiBackgroundJobV3Schema,
+  aiBackgroundJobV4Schema,
   type AiBackgroundJob,
   type AiBackgroundJobV3,
+  type AiBackgroundJobV4,
 } from '@lms/types';
 import type { Prisma } from '../../generated/prisma/index.js';
 
@@ -49,21 +51,33 @@ export async function enqueueBackgroundJob(tx: Prisma.TransactionClient, input: 
   return { jobId: row.id, targetId: job.targetId, backgroundRevision: job.targetRevision, deliveryRevision: row.deliveryRevision };
 }
 
-export async function enqueueBackgroundJobV3(tx: Prisma.TransactionClient, input: BackgroundJobV3Input) {
+export function enqueueBackgroundJobV3(tx: Prisma.TransactionClient, input: BackgroundJobV3Input) {
+  return enqueueWorkflowJob(tx, input, 3);
+}
+
+type BackgroundJobV4Input = Omit<AiBackgroundJobV4, 'jobId' | 'schemaVersion' | 'deliveryRevision'> & {
+  traceId: string; causationId?: string; dedupeKey?: never;
+};
+export function enqueueBackgroundJobV4(tx: Prisma.TransactionClient, input: BackgroundJobV4Input) {
+  return enqueueWorkflowJob(tx, input, 4);
+}
+
+async function enqueueWorkflowJob(tx: Prisma.TransactionClient, input: BackgroundJobV3Input | BackgroundJobV4Input, version: 3 | 4) {
   const { traceId, causationId, dedupeKey: customDedupeKey, ...refs } = input;
   if (typeof traceId !== 'string' || !traceId || traceId.length > 256
     || causationId !== undefined && (typeof causationId !== 'string' || causationId.length > 256)
     || customDedupeKey !== undefined && (typeof customDedupeKey !== 'string' || !customDedupeKey || customDedupeKey.length > 256)) {
     throw new Error('INVALID_BACKGROUND_METADATA');
   }
-  const job = aiBackgroundJobV3Schema.parse({ ...refs, schemaVersion: 3, jobId: randomUUID(), deliveryRevision: 1 });
-  const dedupeKey = customDedupeKey ?? `v3:${job.kind}:${job.targetId}:${job.targetRevision}:${job.workflowEpoch}`;
+  const schema = version === 3 ? aiBackgroundJobV3Schema : aiBackgroundJobV4Schema;
+  const job = schema.parse({ ...refs, schemaVersion: version, jobId: randomUUID(), deliveryRevision: 1 });
+  const dedupeKey = customDedupeKey ?? `v${version}:${job.kind}:${job.targetId}:${job.targetRevision}:${job.workflowEpoch}`;
   await tx.aiAgentJobOutbox.createMany({
     data: {
       id: job.jobId,
       dedupeKey,
-      schemaVersion: 3,
-      status: 'V3',
+      schemaVersion: version,
+      status: `V${version}`,
       deliveryState: 'PENDING',
       job: job as unknown as Prisma.InputJsonValue,
       traceId,
@@ -71,9 +85,9 @@ export async function enqueueBackgroundJobV3(tx: Prisma.TransactionClient, input
     },
     skipDuplicates: true,
   });
-  const row = await tx.aiAgentJobOutbox.findUnique({ where: { dedupeKey, schemaVersion: 3 } });
+  const row = await tx.aiAgentJobOutbox.findUnique({ where: { dedupeKey, schemaVersion: version } });
   if (!row) throw new Error('BACKGROUND_JOB_CONFLICT');
-  const existing = aiBackgroundJobV3Schema.safeParse(row.job);
+  const existing = schema.safeParse(row.job);
   if (!existing.success || serviceBodyHash({ ...existing.data, deliveryRevision: 1 }) !== serviceBodyHash({ ...job, jobId: row.id })) {
     throw new Error('BACKGROUND_JOB_CONFLICT');
   }

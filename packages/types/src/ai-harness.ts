@@ -84,9 +84,13 @@ const pendingActionShared = {
   }).strict().optional(),
 };
 
+const ownerRoadmapEditOperations = ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS',
+  'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'] as const;
+const ownerItemActionOperations = ['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'] as const;
+
 export const aiPendingActionV1Schema = z.discriminatedUnion('lane', [
   z.object({ ...pendingActionShared, lane: z.literal('OPERATOR'), operation: z.enum([
-    'CREATE', 'APPEND', 'REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS',
+    'CREATE', 'APPEND', ...ownerRoadmapEditOperations,
   ]),
     taskId: uuid, taskRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), operationId: uuid,
     proposalRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), recipeHash: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -101,15 +105,20 @@ export const aiPendingActionV1Schema = z.discriminatedUnion('lane', [
   if (action.lane === 'OPERATOR' && (action.planId === undefined) !== (action.expectedRevision === undefined)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['expectedRevision'], message: 'Plan target and expected revision must be paired' });
   }
-  if (action.lane === 'OPERATOR' && ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS'].includes(action.operation)
+  if (action.lane === 'OPERATOR' && ownerRoadmapEditOperations.includes(action.operation as typeof ownerRoadmapEditOperations[number])
     && (action.planId === undefined || action.expectedRevision === undefined)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Roadmap edits require their exact plan and revision' });
   }
-  if (action.lane === 'OPERATOR' && ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS'].includes(action.operation)) {
+  if (action.lane === 'OPERATOR' && ownerRoadmapEditOperations.includes(action.operation as typeof ownerRoadmapEditOperations[number])) {
     const roadmapRefs = action.targetRefs.filter((ref) => ref.kind === 'MY_ROADMAP');
     if (roadmapRefs.length !== 1 || roadmapRefs[0]?.id !== action.planId || roadmapRefs[0]?.revision !== action.expectedRevision) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetRefs'], message: 'Roadmap edits require one exact target reference' });
     }
+  }
+  if (action.lane === 'OPERATOR' && ownerItemActionOperations.includes(action.operation as typeof ownerItemActionOperations[number])
+    && (action.targetRefs.length !== 1 || action.targetRefs[0]?.kind !== 'MY_ROADMAP'
+      || action.targetRefs[0].id !== action.planId || action.targetRefs[0].revision !== action.expectedRevision)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetRefs'], message: 'V2 item actions require one exact owner roadmap target' });
   }
   if (action.lane === 'OPERATOR' && action.operation === 'CREATE' && action.planId !== undefined) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['planId'], message: 'Create actions cannot carry an existing plan target' });

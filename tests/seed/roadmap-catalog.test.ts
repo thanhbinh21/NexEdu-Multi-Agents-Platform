@@ -5,6 +5,26 @@ import {ROADMAP_DATASET} from '../../data/canonical/dataset.js';
 import {validateRoadmapDataset,roadmapNextItem,publicRoadmapDataset} from '../../packages/types/src/roadmap.js';
 import {CANDIDATE_ITEMS} from '../../data/canonical/items/index.js';
 describe('canonical Roadmap seed',()=>{
+  it('keeps the demo selection reusable with practical examples and a substantive review bank',()=>{
+    const data=buildRoadmapCatalog();
+    const selected=['frontend','full-stack','devops','data-engineer','qa','javascript','react','sql','git-github','docker'];
+    const roadmaps=data.roadmaps.filter(r=>selected.includes(r.slug));
+    expect(roadmaps.filter(r=>r.kind==='ROLE_BASED')).toHaveLength(5);
+    expect(roadmaps.filter(r=>r.kind==='SKILL_BASED')).toHaveLength(5);
+    const ids=new Set(roadmaps.flatMap(r=>r.placements.map(p=>p.itemId)));
+    expect(ids.size).toBe(45);
+    for(const item of data.items.filter(i=>ids.has(i.id))){
+      const questions=item.content.reviewQuestions??[];
+      expect(questions.length,item.id).toBeGreaterThanOrEqual(15);
+      expect(questions.length,item.id).toBeLessThanOrEqual(25);
+      expect(new Set(questions.map(q=>q.prompt.trim().toLocaleLowerCase())).size,item.id).toBe(questions.length);
+      expect(questions.every(q=>q.answer.trim()&&q.explanation.trim()&&q.coreIdeaIds.length),item.id).toBe(true);
+      expect(item.content.examples?.some(e=>e.expectedResult&&e.explanation),item.id).toBe(true);
+      expect(item.content.practice?.length,item.id).toBeGreaterThan(0);
+    }
+    // Stable graph/lifecycle is compared with the published-input baseline until export.
+    expect(data.roadmaps).toEqual(ROADMAP_DATASET.roadmaps);
+  });
   it('rejects ambiguous public routes and invalid optional learning evidence',()=>{
     const data=buildRoadmapCatalog();
     const supported=structuredClone(data);supported.roadmaps.find(r=>r.slug==='backend')!.status='SUPPORTED';supported.roadmaps.find(r=>r.slug==='backend')!.branches[0].status='PREVIEW';expect(validateRoadmapDataset(supported)).toContain('Supported roadmap offers unsupported branch: roadmap.backend/backend.java');
