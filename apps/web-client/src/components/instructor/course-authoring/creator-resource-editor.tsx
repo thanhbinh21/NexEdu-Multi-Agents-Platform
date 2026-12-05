@@ -32,6 +32,7 @@ import { CreatorItemMappingPanel } from '@/components/instructor/course-authorin
 import { CreatorSkillCompositionPanel } from '@/components/instructor/course-authoring/creator-skill-composition-panel';
 import { CreatorMetadataAssistancePanel } from '@/components/instructor/course-authoring/creator-metadata-assistance-panel';
 import { CreatorThumbnailPicker } from '@/components/instructor/course-authoring/creator-thumbnail-picker';
+import { CreatorPracticeTextField } from '@/components/instructor/course-authoring/creator-practice-text-field';
 import { PdfLessonViewer } from '@/components/learning/lesson/pdf-lesson-viewer';
 import { groupCourseChapters, moveCourseChapterGroup } from '@/components/instructor/course-authoring/course-chapter-order';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -2698,11 +2699,38 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                                   <Trash2 className="size-4 text-destructive" />
                                                 </Button>
                                               </div>
-                                              <textarea className="min-h-20 w-full rounded-xl border border-input bg-background/80 p-3 text-sm" aria-label={`Đề bài thực hành ${practiceIndex + 1}`} value={practice.prompt} onChange={(event) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, prompt: event.target.value } : item))} placeholder="Mô tả việc learner cần thực hiện" />
-                                              <textarea className="min-h-16 w-full rounded-xl border border-input bg-background/80 p-3 text-sm" aria-label={`Tiêu chí tham khảo ${practiceIndex + 1}`} value={practice.successCriteria.join('\n')} onChange={(event) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, successCriteria: event.target.value.split('\n') } : item))} placeholder="Mỗi dòng là một tiêu chí tham khảo" />
+                                              <CreatorPracticeTextField
+                                                label={`Đề bài thực hành ${practiceIndex + 1}`}
+                                                value={practice.prompt}
+                                                onChange={(value) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, prompt: value } : item))}
+                                                placeholder="Mô tả việc learner cần thực hiện"
+                                                maxLength={10_000}
+                                              />
+                                              <CreatorPracticeTextField
+                                                label={`Tiêu chí tham khảo ${practiceIndex + 1}`}
+                                                value={practice.successCriteria.join('\n')}
+                                                onChange={(value) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, successCriteria: value.split('\n') } : item))}
+                                                placeholder="Mỗi dòng là một tiêu chí tham khảo"
+                                                description="Mỗi dòng được lưu thành một tiêu chí riêng."
+                                                maxLength={12_011}
+                                                rows={3}
+                                              />
                                               <div className="grid gap-3 md:grid-cols-2">
-                                                <textarea className="min-h-16 w-full rounded-xl border border-input bg-background/80 p-3 text-sm" aria-label={`Gợi ý thực hành ${practiceIndex + 1}`} value={practice.hint ?? ''} onChange={(event) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, hint: event.target.value } : item))} placeholder="Gợi ý (không bắt buộc)" />
-                                                <textarea className="min-h-16 w-full rounded-xl border border-input bg-background/80 p-3 text-sm" aria-label={`Lời giải tham khảo ${practiceIndex + 1}`} value={practice.solution ?? ''} onChange={(event) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, solution: event.target.value } : item))} placeholder="Lời giải tham khảo (chỉ hiển thị khi học viên chủ động yêu cầu)" />
+                                                <CreatorPracticeTextField
+                                                  label={`Gợi ý thực hành ${practiceIndex + 1}`}
+                                                  value={practice.hint ?? ''}
+                                                  onChange={(value) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, hint: value } : item))}
+                                                  placeholder="Gợi ý (không bắt buộc)"
+                                                  maxLength={10_000}
+                                                  rows={3}
+                                                />
+                                                <CreatorPracticeTextField
+                                                  label={`Lời giải tham khảo ${practiceIndex + 1}`}
+                                                  value={practice.solution ?? ''}
+                                                  onChange={(value) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, solution: value } : item))}
+                                                  placeholder="Lời giải tham khảo (chỉ hiển thị khi học viên chủ động yêu cầu)"
+                                                  maxLength={20_000}
+                                                />
                                               </div>
                                               <div className="flex flex-wrap items-center gap-2">
                                                 <label className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-primary hover:text-primary">

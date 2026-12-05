@@ -132,11 +132,11 @@ export function CreatorPracticeSubmissionForm({
     setRecoveryAllowed(false);
     setOtherAnswerConflict(false);
     dispatch({ type: 'started' });
-    const previousAttemptNumber = history[0]?.attemptNumber ?? 0;
+    const previousAttemptNumber = history.find(item => item.courseVersionId === courseVersionId && item.lessonVersionId === lessonVersionId)?.attemptNumber ?? 0;
 
     const retainOrRecoverSubmission = async () => {
       const refreshedHistory = await loadHistory();
-      const latestRefreshed = refreshedHistory?.[0];
+      const latestRefreshed = refreshedHistory?.find(item => item.courseVersionId === courseVersionId && item.lessonVersionId === lessonVersionId);
       if (latestRefreshed && latestRefreshed.attemptNumber > previousAttemptNumber) {
         if (creatorPracticeSubmissionMatchesInput(validated.data, latestRefreshed)) {
           idempotencyKeyRef.current = null;
@@ -163,7 +163,7 @@ export function CreatorPracticeSubmissionForm({
       setHistoryLoading(false);
       setHistoryError(false);
       setHistory((current) => [result.data, ...current.filter((item) => item.id !== result.data.id)]
-        .sort((left, right) => right.attemptNumber - left.attemptNumber || right.submittedAt.localeCompare(left.submittedAt)));
+        .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt) || right.attemptNumber - left.attemptNumber));
       setHistoryLoaded(true);
       idempotencyKeyRef.current = null;
       setOtherAnswerConflict(false);
@@ -176,7 +176,7 @@ export function CreatorPracticeSubmissionForm({
     }
   };
 
-  const latestSubmission = history[0] ?? null;
+  const latestSubmission = history.find(item => item.courseVersionId === courseVersionId && item.lessonVersionId === lessonVersionId) ?? null;
   const showForm = !latestSubmission || latestSubmission.status === 'NEEDS_REVISION';
   const recoverPreviousAttempt = () => {
     idempotencyKeyRef.current = null;

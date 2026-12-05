@@ -29,6 +29,10 @@ The Product Owner authorized existing learners to receive updated supplementary 
 
 Creator Content practices support learner text/link submissions and owner-Creator feedback with `PASSED` or `NEEDS_REVISION`, as approved by the Product Owner. Each submission retains the exact enrollment, CourseVersion, LessonVersion and practice key, together with its answer and attempt number. Republishing Content does not replace the learner's practice definition or alter previous answers/reviews. Resubmission after a request for revision creates a new attempt and preserves the earlier feedback. Submission retries are idempotent; review writes reject stale state. Existing self-check history remains intact. These review results do not produce numeric scores, mastery, certificates or additional completion requirements.
 
+### Published practice updates for existing learners — 2026-12-05
+
+The Product Owner approved a read-time overlay of the latest published practices for an already-enrolled learner of the same Creator Content, matched by stable lesson key. This supersedes the earlier practice-display pinning rule above. Do not repin the enrollment or replace primary lesson content, progress, completion requirements or certificates. Drafts and unrelated Content/lessons remain inaccessible. Learning practice views carry source CourseVersion/LessonVersion references, and submission, self-check and solution access must validate those references against the learner's entitlement. Retain historical practice states, answers and feedback with their original source versions.
+
 ## Consequences
 - Guarantees predictable progress denominators and stable completion criteria.
 - Prevents syllabus updates from breaking in-progress enrollments.

@@ -2,6 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { isCreatorStudioNavItemActive, resolveCreatorBreadcrumb } from './studio-navigation';
 
 describe('Creator Studio navigation', () => {
+  it('places the Path FAQ editor in Q&A navigation and breadcrumbs', () => {
+    const path = '/creator/studio/learning-paths/abc/faqs/?from=inbox';
+    expect(isCreatorStudioNavItemActive(path, '/creator/studio/qa')).toBe(true);
+    expect(isCreatorStudioNavItemActive(path, '/creator/studio/learning-paths')).toBe(false);
+    expect(isCreatorStudioNavItemActive(path, '/creator/studio')).toBe(false);
+    expect(resolveCreatorBreadcrumb(path)).toEqual([
+      { label: 'Creator Studio', href: '/creator/studio' },
+      { label: 'Hỏi & Đáp (Q&A)', href: '/creator/studio/qa' },
+      { label: 'Kho FAQ', href: '/creator/studio/qa/faqs' },
+      { label: 'Biên tập FAQ' },
+    ]);
+    expect(resolveCreatorBreadcrumb('/creator/studio/qa/faqs').at(-1)?.label).toBe('Kho FAQ');
+  });
   it('resolves the dashboard and normalizes a trailing slash', () => {
     expect(resolveCreatorBreadcrumb('/creator/studio/')).toEqual([
       { label: 'Creator Studio', href: '/creator/studio' },

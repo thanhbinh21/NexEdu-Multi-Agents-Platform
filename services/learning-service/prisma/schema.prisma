@@ -733,6 +733,7 @@ model CourseFaq {
   courseVersionId  String?   @map("course_version_id")
   creatorPathId    String?   @map("creator_path_id")
   creatorPathRevision Int?   @map("creator_path_revision")
+  targetContentId  String?   @map("target_content_id")
   lessonId         String?   @map("lesson_id")
   question         String    @db.Text
   answer           String    @db.Text
@@ -756,6 +757,7 @@ model CourseFaq {
 
   @@index([courseId, courseVersionId, isPublished, hiddenAt, displayOrder])
   @@index([creatorPathId, creatorPathRevision, isPublished, hiddenAt, displayOrder], map: "course_faqs_path_revision_published_hidden_order_idx")
+  @@index([creatorPathId, targetContentId, isPublished, hiddenAt, displayOrder], map: "course_faqs_path_target_published_hidden_order_idx")
   @@index([sourceQuestionId, sourceAnswerId])
   @@map("course_faqs")
 }

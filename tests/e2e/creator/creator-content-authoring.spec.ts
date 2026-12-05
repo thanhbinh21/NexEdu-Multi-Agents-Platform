@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { creatorScenario } from '../helpers/creator-scenario';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -7,6 +7,10 @@ test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 function removeDeletedScenarioCourse(scenario: Awaited<ReturnType<typeof creatorScenario>>, courseId: string) {
   const cleanupIndex = scenario.courses.indexOf(courseId);
   if (cleanupIndex >= 0) scenario.courses.splice(cleanupIndex, 1);
+}
+
+async function expectTextareaFits(textarea: Locator) {
+  await expect.poll(() => textarea.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(2);
 }
 
 test('Creator saves information once and authors Content in three steps', async ({ page }) => {
@@ -73,6 +77,110 @@ test('Creator saves information once and authors Content in three steps', async 
     expect(draft.authoringDraft.creatorContentDocument.lesson.source).toEqual({ kind: 'TEXT', body });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    await scenario.cleanup();
+  }
+});
+
+test('Creator practice Markdown fields grow, preview safely, and preserve long text', async ({ page }) => {
+  test.setTimeout(180_000);
+  const scenario = await creatorScenario();
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__practiceMarkdownXss', { configurable: true, value: false, writable: true });
+  });
+  try {
+    const draft = await scenario.article('CONTENT', false, 'practice Markdown authoring');
+    await scenario.signIn(page, scenario.creator.email, `/creator/studio/contents/${draft.id}?step=2`);
+    await page.getByRole('button', { name: 'Thêm thực hành', exact: true }).click();
+    await page.getByLabel('Tên thực hành 1', { exact: true }).fill('Long Markdown exercise');
+
+    const repeatedLines = (label: string) => Array.from({ length: 30 }, (_, index) =>
+      `${label} detail ${index + 1}: this line stays visible while the Markdown field grows.`);
+    const prompt = [
+      '## Practice brief', '', 'A **bold prompt marker** explains the task.', '',
+      '- Prompt list marker remains readable.', '',
+      '<img src=x onerror="window.__practiceMarkdownXss = true">',
+      '',
+      ...repeatedLines('Prompt'),
+    ].join('\n');
+    const criteria = Array.from({ length: 10 }, (_, index) =>
+      `- ${index === 0 ? '**Bold criterion marker**: ' : 'Criterion '}${index + 1}: ${'expected output and evidence '.repeat(10)}`,
+    ).join('\n');
+    const hint = ['**Bold hint marker**', '', '- Hint list marker.', '', ...repeatedLines('Hint')].join('\n');
+    const solution = [
+      '**Bold solution marker**', '', '- Solution list marker.', '', '```ts',
+      'const safeResult = true;', '```', ...repeatedLines('Solution'),
+    ].join('\n');
+    const fields = [
+      { label: 'Đề bài thực hành 1', value: prompt },
+      { label: 'Tiêu chí tham khảo 1', value: criteria },
+      { label: 'Gợi ý thực hành 1', value: hint },
+      { label: 'Lời giải tham khảo 1', value: solution },
+    ];
+
+    for (const field of fields) await page.getByLabel(field.label, { exact: true }).fill(field.value);
+    for (const field of fields) await expectTextareaFits(page.getByLabel(field.label, { exact: true }));
+    await expect(page.getByRole('button', { name: 'Soạn', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Xem trước Markdown', exact: true })).toHaveCount(0);
+    const promptPreview = page.getByRole('region', { name: 'Đề bài thực hành 1 — Markdown đã định dạng' });
+    const criteriaPreview = page.getByRole('region', { name: 'Tiêu chí tham khảo 1 — Markdown đã định dạng' });
+    const hintPreview = page.getByRole('region', { name: 'Gợi ý thực hành 1 — Markdown đã định dạng' });
+    const solutionPreview = page.getByRole('region', { name: 'Lời giải tham khảo 1 — Markdown đã định dạng' });
+    await expect(promptPreview.locator('strong').filter({ hasText: 'bold prompt marker' })).toBeVisible();
+    await expect(promptPreview.locator('ul li').filter({ hasText: 'Prompt list marker remains readable.' })).toBeVisible();
+    await expect(promptPreview.getByText(/<img src=x onerror=/)).toBeVisible();
+    await expect(promptPreview.locator('img[src="x"]')).toHaveCount(0);
+    await expect(criteriaPreview.locator('strong').filter({ hasText: 'Bold criterion marker' })).toBeVisible();
+    await expect(criteriaPreview.locator('ul li').filter({ hasText: 'Criterion 2:' })).toBeVisible();
+    await expect(hintPreview.locator('strong').filter({ hasText: 'Bold hint marker' })).toBeVisible();
+    await expect(hintPreview.locator('ul li').filter({ hasText: 'Hint list marker.' })).toBeVisible();
+    await expect(solutionPreview.locator('strong').filter({ hasText: 'Bold solution marker' })).toBeVisible();
+    await expect(solutionPreview.locator('ul li').filter({ hasText: 'Solution list marker.' })).toBeVisible();
+    await expect(solutionPreview.locator('pre[data-language="ts"] code')).toHaveText('const safeResult = true;');
+    await expect.poll(() => page.evaluate(() => (window as Window & { __practiceMarkdownXss?: boolean }).__practiceMarkdownXss)).toBe(false);
+    await page.getByRole('button', { name: 'Lưu thực hành', exact: true }).click();
+    await expect.poll(async () => (await scenario.readCourse(draft.id)).authoringDraft.creatorContentDocument.practice.length).toBe(1);
+    await page.reload();
+    for (const field of fields) {
+      const textarea = page.getByLabel(field.label, { exact: true });
+      await expect(textarea).toHaveValue(field.value);
+      await expectTextareaFits(textarea);
+    }
+
+    const promptField = page.getByLabel('Đề bài thực hành 1', { exact: true });
+    const expandedPrompt = `${prompt}\n${repeatedLines('Additional prompt').join('\n')}`;
+    await promptField.fill(expandedPrompt);
+    await expectTextareaFits(promptField);
+    const expandedHeight = await promptField.evaluate((element) => element.clientHeight);
+    const shortPrompt = [
+      '## Practice brief', '', 'A **bold prompt marker** explains the task.', '',
+      '- Prompt list marker remains readable.', '',
+      '<img src=x onerror="window.__practiceMarkdownXss = true">',
+    ].join('\n');
+    await promptField.fill(shortPrompt);
+    await expect.poll(() => promptField.evaluate((element) => element.clientHeight)).toBeLessThan(expandedHeight);
+    await expectTextareaFits(promptField);
+    await expect(promptPreview.locator('strong').filter({ hasText: 'bold prompt marker' })).toBeVisible();
+    await expect(promptPreview.locator('ul li').filter({ hasText: 'Prompt list marker remains readable.' })).toBeVisible();
+    await expect(promptPreview.getByText(/<img src=x onerror=/)).toBeVisible();
+    await expect(promptPreview.locator('img[src="x"]')).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => (window as Window & { __practiceMarkdownXss?: boolean }).__practiceMarkdownXss)).toBe(false);
+    for (const field of fields) await expectTextareaFits(page.getByLabel(field.label, { exact: true }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const field of fields) await expectTextareaFits(page.getByLabel(field.label, { exact: true }));
+
+    await page.getByRole('button', { name: 'Lưu thực hành', exact: true }).click();
+    await expect.poll(async () => (await scenario.readCourse(draft.id)).authoringDraft.creatorContentDocument.practice[0].prompt).toBe(shortPrompt);
+    await page.reload();
+    for (const field of fields) {
+      const expected = field.label === 'Đề bài thực hành 1' ? shortPrompt : field.value;
+      await expect(page.getByLabel(field.label, { exact: true })).toHaveValue(expected);
+      await expectTextareaFits(page.getByLabel(field.label, { exact: true }));
+    }
+    const saved = (await scenario.readCourse(draft.id)).authoringDraft.creatorContentDocument.practice[0];
+    expect(saved).toMatchObject({
+      title: 'Long Markdown exercise', prompt: shortPrompt, successCriteria: criteria.split('\n'), hint, solution,
+    });
   } finally {
     await scenario.cleanup();
   }

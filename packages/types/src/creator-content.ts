@@ -105,6 +105,8 @@ export type CreatorContentLesson = z.infer<typeof lessonSchema>;
 export type CreatorContentPractice = z.infer<typeof practiceSchema>;
 export type CreatorContentDocument = z.infer<typeof creatorContentSchema>;
 export type CreatorContentPracticeLearningView = Omit<CreatorContentPractice, 'solution'> & {
+  sourceCourseVersionId?: string;
+  sourceLessonVersionId?: string;
   solutionAvailable: boolean;
   selfChecked: boolean;
   solutionViewed: boolean;

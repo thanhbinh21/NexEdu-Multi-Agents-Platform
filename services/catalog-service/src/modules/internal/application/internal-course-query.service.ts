@@ -221,9 +221,8 @@ export class InternalCourseQueryService {
       const attachmentMediaIds = document.attachments.map((attachment) => attachment.mediaAssetId);
       const practiceSourceIds = document.practice.flatMap((practice) => practice.starterMaterials.map((material) => material.mediaAssetId));
       if (lessonSourceId !== mediaAssetId && !attachmentMediaIds.includes(mediaAssetId) && !practiceSourceIds.includes(mediaAssetId)) continue;
-      const isSupplementaryAttachment = attachmentMediaIds.includes(mediaAssetId)
-        && lessonSourceId !== mediaAssetId
-        && !practiceSourceIds.includes(mediaAssetId);
+      const isSupplementaryAttachment = (attachmentMediaIds.includes(mediaAssetId) || practiceSourceIds.includes(mediaAssetId))
+        && lessonSourceId !== mediaAssetId;
       if (isSupplementaryAttachment) {
         directAttachmentVersionIds.add(version.id);
         if (version.status === 'PUBLISHED') {
