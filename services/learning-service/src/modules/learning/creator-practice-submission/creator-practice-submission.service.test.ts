@@ -164,7 +164,7 @@ describe('CreatorPracticeSubmissionService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clients.getCourseById.mockResolvedValue({
-      id: courseId, title: 'Bubble Sort', instructorId: creatorId, creatorResourceKind: 'CONTENT',
+      id: courseId, title: 'Bubble Sort', instructorId: creatorId, creatorResourceKind: 'CONTENT', servingStatus: 'AVAILABLE',
     });
     clients.getCourseVersionById.mockResolvedValue(createVersion());
     clients.getCreatorCourseCatalog.mockResolvedValue([{ id: courseId, title: 'Bubble Sort' }]);
@@ -189,6 +189,15 @@ describe('CreatorPracticeSubmissionService', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ creatorId, practiceTitle: 'Explain the algorithm', practicePrompt: 'Explain how this algorithm sorts values.' });
     expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 10_000 });
+  });
+
+  it('accepts a published practice update without repinning the enrollment', async () => {
+    const { service, rows } = serviceWithRows();
+    const latest = { ...createVersion(), id: 'latest-version', sections: createVersion().sections.map(section => ({ ...section, lessons: section.lessons.map(lesson => ({ ...lesson, id: 'latest-lesson' })) })) };
+    clients.getCourseVersionById.mockImplementation(async (id: string) => id === 'latest-version' ? latest : createVersion());
+    const result = await service.submit(submissionInput({ input: { courseVersionId: 'latest-version', lessonVersionId: 'latest-lesson', textContent: 'The updated answer.' } }));
+    expect(result.submission).toMatchObject({ courseVersionId: 'latest-version', lessonVersionId: 'latest-lesson', status: 'SUBMITTED' });
+    expect(rows[0].enrollmentId).toBe('enrollment-1');
   });
 
   it('replays the exact idempotent request but rejects key reuse with a different answer', async () => {
@@ -217,11 +226,11 @@ describe('CreatorPracticeSubmissionService', () => {
       .rejects.toMatchObject({ statusCode: 409, code: 'SUBMISSION_NOT_REVISABLE' });
   });
 
-  it('rejects a learner whose enrollment is pinned to another Content version', async () => {
+  it('rejects a source when the enrolled Content snapshot cannot be verified', async () => {
     const { service, prisma } = serviceWithRows();
     prisma.enrollment.findUnique.mockResolvedValueOnce({ id: 'enrollment-1', userId: learnerId, courseId, courseVersionId: 'other-version', revokedAt: null });
 
-    await expect(service.submit(submissionInput())).rejects.toMatchObject({ statusCode: 403, code: 'PRACTICE_ACCESS_REQUIRED' });
+    await expect(service.submit(submissionInput())).rejects.toMatchObject({ statusCode: 404, code: 'PRACTICE_NOT_FOUND' });
   });
 
   it('reviews with a status and note, using an updatedAt compare-and-set without scores', async () => {

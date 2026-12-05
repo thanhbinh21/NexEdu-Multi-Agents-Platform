@@ -37,15 +37,20 @@ export type CourseFaqReportDto = {
 export type CreatorPathFaqDto = Omit<CourseFaqDto, 'courseId' | 'courseVersionId' | 'lessonId'> & {
   creatorPathId: string;
   creatorPathRevision: number;
+  targetContentId: string | null;
 };
 
-export async function listCreatorPathFaqsAction(pathId: string, creatorPathRevision?: number) {
-  const query = creatorPathRevision ? `?creatorPathRevision=${creatorPathRevision}` : '';
+export async function listCreatorPathFaqsAction(pathId: string, creatorPathRevision?: number, contentId?: string) {
+  const params = new URLSearchParams();
+  if (creatorPathRevision) params.set('creatorPathRevision', String(creatorPathRevision));
+  if (contentId) params.set('contentId', contentId);
+  const query = params.size ? `?${params.toString()}` : '';
   return callApi<CreatorPathFaqDto[]>(`/learning/api/creator-paths/${encodeURIComponent(pathId)}/faqs${query}`, { method: 'GET' }, true);
 }
 
 export async function createCreatorPathFaqAction(pathId: string, input: {
   commandId: string; creatorPathRevision: number; question: string; answer: string;
+  targetContentId?: string | null;
   sourceQuestionId?: string | null; sourceAnswerId?: string | null;
 }) {
   return callApi<CreatorPathFaqDto>(`/learning/api/creator-paths/${encodeURIComponent(pathId)}/faqs`, { method: 'POST', body: JSON.stringify(input) }, true);
@@ -53,6 +58,7 @@ export async function createCreatorPathFaqAction(pathId: string, input: {
 
 export async function updateCreatorPathFaqAction(pathId: string, faqId: string, input: {
   expectedRevision: number; question: string; answer: string; displayOrder: number; isPublished: boolean;
+  targetContentId?: string | null;
   sourceQuestionId?: string | null; sourceAnswerId?: string | null;
 }) {
   return callApi<CreatorPathFaqDto>(`/learning/api/creator-paths/${encodeURIComponent(pathId)}/faqs/${encodeURIComponent(faqId)}`, { method: 'PUT', body: JSON.stringify(input) }, true);
