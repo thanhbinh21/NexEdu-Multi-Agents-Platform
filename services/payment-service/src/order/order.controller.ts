@@ -474,7 +474,15 @@ export class OrderController {
     }
 
       const [accessStates, priorPathPurchases, priorContentPurchases] = await Promise.all([
-      Promise.all(catalog.contents.map((content) => checkEnrollmentStatus(userId, content.contentId, traceId))),
+      (async () => {
+        const states: Awaited<ReturnType<typeof checkEnrollmentStatus>>[] = [];
+        // Leave Learning connection capacity for concurrent checkout requests.
+        for (let index = 0; index < catalog.contents.length; index += 4) {
+          states.push(...await Promise.all(catalog.contents.slice(index, index + 4)
+            .map((content) => checkEnrollmentStatus(userId, content.contentId, traceId))));
+        }
+        return states;
+      })(),
       this.prisma.orderLine.findMany({
         where: {
           contentId: { in: catalog.contents.map((content) => content.contentId) },
