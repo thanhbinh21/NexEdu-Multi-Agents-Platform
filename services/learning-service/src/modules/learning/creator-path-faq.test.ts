@@ -27,6 +27,9 @@ const creatorId = 'creator-1';
 const learnerId = 'learner-1';
 const faqId = '44444444-4444-4444-8444-444444444444';
 const commandId = '55555555-5555-4555-8555-555555555555';
+const contentId = '66666666-6666-4666-8666-666666666666';
+const otherContentId = '88888888-8888-4888-8888-888888888888';
+const contentVersionId = '77777777-7777-4777-8777-777777777777';
 const pinnedRevision = 7;
 
 function faqRow(overrides: Record<string, unknown> = {}) {
@@ -36,6 +39,7 @@ function faqRow(overrides: Record<string, unknown> = {}) {
     courseVersionId: null,
     creatorPathId: pathId,
     creatorPathRevision: pinnedRevision,
+    targetContentId: null,
     lessonId: null,
     question: 'How does this Path work?',
     answer: 'Follow the published Path steps.',
@@ -123,8 +127,8 @@ describe('LearningController Creator Path FAQ scope', () => {
       title: 'A Creator Path',
       learningMode: 'FREE',
       contents: [{
-        contentId: '66666666-6666-4666-8666-666666666666',
-        courseVersionId: '77777777-7777-4777-8777-777777777777',
+        contentId,
+        courseVersionId: contentVersionId,
         title: 'Content',
         slug: 'content',
         priceVnd: 0,
@@ -155,7 +159,7 @@ describe('LearningController Creator Path FAQ scope', () => {
     }));
   });
 
-  it('limits a learner to the exact Creator Path revision in their enrollment manifest', async () => {
+  it('requires the learner requested revision to match an active enrollment manifest', async () => {
     const { controller, prisma } = createController();
     prisma.creatorPathEnrollmentManifest.findFirst.mockResolvedValue({
       pathId,
@@ -182,7 +186,111 @@ describe('LearningController Creator Path FAQ scope', () => {
       where: expect.objectContaining({ userId: learnerId, revokedAt: null }),
     }));
     expect(prisma.courseFaq.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ creatorPathId: pathId, creatorPathRevision: pinnedRevision, isPublished: true, hiddenAt: null }),
+      where: expect.objectContaining({ creatorPathId: pathId, targetContentId: null, isPublished: true, hiddenAt: null }),
+    }));
+  });
+
+  it('returns whole-Path and matching Content FAQs to an entitled learner', async () => {
+    const { controller, prisma } = createController();
+    prisma.creatorPathEnrollmentManifest.findFirst.mockResolvedValue({
+      pathId,
+      userId: learnerId,
+      pathRevision: pinnedRevision,
+      manifest: { entries: [
+        { contentId, learnedCourseVersionId: contentVersionId },
+        { contentId: otherContentId, learnedCourseVersionId: '99999999-9999-4999-8999-999999999999' },
+      ] },
+    });
+    const pathwide = faqRow();
+    const matching = faqRow({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', targetContentId: contentId });
+    // Prisma applies the OR filter in the database; the mock returns matching rows only.
+    prisma.courseFaq.findMany.mockResolvedValue([pathwide, matching]);
+    const req = createRequest({
+      method: 'GET',
+      userId: learnerId,
+      userRole: 'STUDENT',
+      query: { contentId },
+    });
+
+    const response = await (controller as any).listCreatorPathFaqs(req);
+
+    expect(req.responseStatusCode).toBe(200);
+    expect(response.data.map((faq: { id: string }) => faq.id)).toEqual([pathwide.id, matching.id]);
+    expect(response.data[0]).toMatchObject({ targetContentId: null });
+    expect(response.data[1]).toMatchObject({ targetContentId: contentId });
+    expect(prisma.enrollment.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: learnerId, revokedAt: null, OR: [{ courseId: contentId, courseVersionId: contentVersionId }] }),
+    }));
+    expect(prisma.courseFaq.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ creatorPathId: pathId, OR: [{ targetContentId: null }, { targetContentId: contentId }] }),
+    }));
+  });
+
+  it('requires the requested Content to have an active matching enrollment', async () => {
+    const { controller, prisma } = createController();
+    prisma.creatorPathEnrollmentManifest.findFirst.mockResolvedValue({
+      pathId,
+      userId: learnerId,
+      pathRevision: pinnedRevision,
+      manifest: { entries: [
+        { contentId, learnedCourseVersionId: contentVersionId },
+        { contentId: otherContentId, learnedCourseVersionId: '99999999-9999-4999-8999-999999999999' },
+      ] },
+    });
+    prisma.enrollment.findFirst.mockResolvedValue(null);
+    const req = createRequest({ method: 'GET', userId: learnerId, userRole: 'STUDENT', query: { contentId } });
+
+    const response = await (controller as any).listCreatorPathFaqs(req);
+
+    expect(req.responseStatusCode).toBe(403);
+    expect(response).toMatchObject({ success: false, data: null });
+    expect(prisma.enrollment.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ OR: [{ courseId: contentId, courseVersionId: contentVersionId }] }),
+    }));
+    expect(prisma.courseFaq.findMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a malformed learner Content query before reading FAQs', async () => {
+    const { controller, prisma } = createController();
+    const req = createRequest({ method: 'GET', userId: learnerId, userRole: 'STUDENT', query: { contentId: 'not-a-uuid' } });
+
+    const response = await (controller as any).listCreatorPathFaqs(req);
+
+    expect(req.responseStatusCode).toBe(400);
+    expect(response).toMatchObject({ success: false, data: null });
+    expect(prisma.creatorPathEnrollmentManifest.findFirst).not.toHaveBeenCalled();
+    expect(prisma.courseFaq.findMany).not.toHaveBeenCalled();
+  });
+
+  it('shows published Path FAQs from newer revisions to a learner pinned to an older revision', async () => {
+    const { controller, prisma } = createController();
+    const faqFromNewerRevision = faqRow({ creatorPathRevision: 3 });
+    prisma.creatorPathEnrollmentManifest.findFirst.mockResolvedValue({
+      pathId,
+      userId: learnerId,
+      pathRevision: 2,
+      manifest: { entries: [{ contentId: '66666666-6666-4666-8666-666666666666', learnedCourseVersionId: '77777777-7777-4777-8777-777777777777' }] },
+    });
+    prisma.courseFaq.findMany.mockResolvedValue([faqFromNewerRevision]);
+    const req = createRequest({
+      method: 'GET',
+      userId: learnerId,
+      userRole: 'STUDENT',
+      query: { creatorPathRevision: '2' },
+    });
+
+    const response = await (controller as any).listCreatorPathFaqs(req);
+
+    expect(req.responseStatusCode).toBe(200);
+    expect(response).toMatchObject({ success: true, data: [{ creatorPathId: pathId, creatorPathRevision: 3 }] });
+    expect(prisma.creatorPathEnrollmentManifest.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: learnerId, pathId, pathRevision: 2 },
+    }));
+    expect(prisma.enrollment.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: learnerId, revokedAt: null }),
+    }));
+    expect(prisma.courseFaq.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { creatorPathId: pathId, isPublished: true, hiddenAt: null, targetContentId: null },
     }));
   });
 
@@ -200,6 +308,9 @@ describe('LearningController Creator Path FAQ scope', () => {
 
     expect(req.responseStatusCode).toBe(403);
     expect(response).toMatchObject({ success: false, data: null });
+    expect(prisma.creatorPathEnrollmentManifest.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: learnerId, pathId, pathRevision: pinnedRevision },
+    }));
     expect(prisma.courseFaq.findMany).not.toHaveBeenCalled();
   });
 
@@ -230,6 +341,77 @@ describe('LearningController Creator Path FAQ scope', () => {
       courseId: null,
       courseVersionId: null,
     }) });
+  });
+
+  it('creates a Content-targeted FAQ only for Content in the current published Path manifest', async () => {
+    const { controller, prisma } = createController();
+    const req = createRequest({
+      method: 'POST',
+      userId: creatorId,
+      userRole: 'CREATOR',
+      body: {
+        commandId,
+        creatorPathRevision: pinnedRevision,
+        targetContentId: contentId,
+        question: 'How does this Content work?',
+        answer: 'Follow the steps inside this Content.',
+      },
+    });
+
+    const response = await (controller as any).createCreatorPathFaq(req);
+
+    expect(req.responseStatusCode).toBe(201);
+    expect(response.data).toMatchObject({ targetContentId: contentId });
+    expect(prisma.courseFaq.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      targetContentId: contentId,
+      courseId: null,
+      courseVersionId: null,
+    }) });
+  });
+
+  it('rejects a new Content target outside the current published Path manifest', async () => {
+    const { controller, prisma } = createController();
+    const req = createRequest({
+      method: 'POST',
+      userId: creatorId,
+      userRole: 'CREATOR',
+      body: {
+        commandId,
+        creatorPathRevision: pinnedRevision,
+        targetContentId: otherContentId,
+        question: 'How does this Content work?',
+        answer: 'Follow the steps inside this Content.',
+      },
+    });
+
+    const response = await (controller as any).createCreatorPathFaq(req);
+
+    expect(req.responseStatusCode).toBe(400);
+    expect(response).toMatchObject({ success: false, data: null });
+    expect(prisma.courseFaq.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects reusing a create command with a different FAQ target', async () => {
+    const { controller, prisma } = createController();
+    prisma.courseFaq.findUnique.mockResolvedValue(faqRow({ createdById: creatorId, isPublished: false }));
+    const req = createRequest({
+      method: 'POST',
+      userId: creatorId,
+      userRole: 'CREATOR',
+      body: {
+        commandId,
+        creatorPathRevision: pinnedRevision,
+        targetContentId: contentId,
+        question: 'How does this Path work?',
+        answer: 'Follow the published Path steps.',
+      },
+    });
+
+    const response = await (controller as any).createCreatorPathFaq(req);
+
+    expect(req.responseStatusCode).toBe(409);
+    expect(response).toMatchObject({ success: false, data: null });
+    expect(prisma.courseFaq.create).not.toHaveBeenCalled();
   });
 
   it('replays the same create command without creating a second Path FAQ', async () => {
@@ -447,21 +629,74 @@ describe('LearningController Creator Path FAQ scope', () => {
     }));
   });
 
-  it('accepts a learner FAQ report only for their enrolled Path revision', async () => {
+  it('preserves an existing Content target when an update omits targetContentId', async () => {
+    const { controller, prisma } = createController();
+    prisma.courseFaq.findUnique.mockResolvedValue(faqRow({ targetContentId: otherContentId, isPublished: false }));
+    prisma.courseFaq.updateMany.mockResolvedValue({ count: 1 });
+    prisma.courseFaq.findUniqueOrThrow.mockResolvedValue(faqRow({ targetContentId: otherContentId }));
+    const req = createRequest({
+      method: 'PUT',
+      userId: creatorId,
+      userRole: 'CREATOR',
+      params: { pathId, faqId },
+      body: {
+        expectedRevision: 0,
+        question: 'Updated Path question?',
+        answer: 'Updated Path answer.',
+        displayOrder: 1,
+        isPublished: false,
+      },
+    });
+
+    const response = await (controller as any).updateCreatorPathFaq(req);
+
+    expect(req.responseStatusCode).toBe(200);
+    expect(response.data).toMatchObject({ targetContentId: otherContentId });
+    expect(prisma.courseFaq.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ targetContentId: otherContentId }),
+    }));
+    expect(courseClient.getCreatorPathPurchaseManifest).not.toHaveBeenCalled();
+  });
+
+  it('rejects changing an FAQ to a Content outside the current published Path manifest', async () => {
+    const { controller, prisma } = createController();
+    prisma.courseFaq.findUnique.mockResolvedValue(faqRow({ targetContentId: null }));
+    const req = createRequest({
+      method: 'PUT',
+      userId: creatorId,
+      userRole: 'CREATOR',
+      params: { pathId, faqId },
+      body: {
+        expectedRevision: 0,
+        targetContentId: otherContentId,
+        question: 'Updated Path question?',
+        answer: 'Updated Path answer.',
+        displayOrder: 1,
+        isPublished: false,
+      },
+    });
+
+    const response = await (controller as any).updateCreatorPathFaq(req);
+
+    expect(req.responseStatusCode).toBe(400);
+    expect(response).toMatchObject({ success: false, data: null });
+    expect(prisma.courseFaq.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('accepts a report for a live Path FAQ when the learner has an active enrollment in another Path revision', async () => {
     const { controller, prisma } = createController();
     prisma.creatorPathEnrollmentManifest.findFirst.mockResolvedValue({
       pathId,
       userId: learnerId,
-      pathRevision: pinnedRevision,
+      pathRevision: 2,
       manifest: { entries: [{ contentId: '66666666-6666-4666-8666-666666666666', learnedCourseVersionId: '77777777-7777-4777-8777-777777777777' }] },
     });
-    prisma.courseFaq.findUnique.mockResolvedValue(faqRow());
+    prisma.courseFaq.findUnique.mockResolvedValue(faqRow({ creatorPathRevision: 3, targetContentId: contentId }));
     const req = createRequest({
       method: 'POST',
       userId: learnerId,
       userRole: 'STUDENT',
       params: { pathId, faqId },
-      query: { creatorPathRevision: String(pinnedRevision) },
       body: { reason: 'The answer is unclear.', idempotencyKey: '99999999-9999-4999-8999-999999999999' },
     });
 
@@ -470,12 +705,39 @@ describe('LearningController Creator Path FAQ scope', () => {
     expect(req.responseStatusCode).toBe(200);
     expect(response).toMatchObject({ success: true, data: { status: 'OPEN' } });
     expect(prisma.creatorPathEnrollmentManifest.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { userId: learnerId, pathId, pathRevision: pinnedRevision },
+      where: { userId: learnerId, pathId },
     }));
     expect(prisma.courseFaqReport.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { faqId_reporterId: { faqId, reporterId: learnerId } },
       create: expect.objectContaining({ faqId, reporterId: learnerId }),
     }));
+    expect(prisma.enrollment.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: learnerId, revokedAt: null, OR: [{ courseId: contentId, courseVersionId: contentVersionId }] }),
+    }));
+  });
+
+  it('rejects reporting a Content FAQ outside the learner pinned Path manifest', async () => {
+    const { controller, prisma } = createController();
+    prisma.creatorPathEnrollmentManifest.findFirst.mockResolvedValue({
+      pathId,
+      userId: learnerId,
+      pathRevision: pinnedRevision,
+      manifest: { entries: [{ contentId, learnedCourseVersionId: contentVersionId }] },
+    });
+    prisma.courseFaq.findUnique.mockResolvedValue(faqRow({ targetContentId: otherContentId }));
+    const req = createRequest({
+      method: 'POST',
+      userId: learnerId,
+      userRole: 'STUDENT',
+      params: { pathId, faqId },
+      body: { reason: 'The answer is unclear.', idempotencyKey: '99999999-9999-4999-8999-999999999999' },
+    });
+
+    const response = await (controller as any).reportCreatorPathFaq(req);
+
+    expect(req.responseStatusCode).toBe(403);
+    expect(response).toMatchObject({ success: false, data: null });
+    expect(prisma.courseFaqReport.upsert).not.toHaveBeenCalled();
   });
 
   it('does not serve preserved legacy Course FAQ rows through the removed course endpoint', async () => {

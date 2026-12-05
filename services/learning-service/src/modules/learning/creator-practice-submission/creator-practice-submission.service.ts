@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   creatorPracticeSubmissionStatusSchema,
-  parseCreatorContentDocument,
   type CreatorPracticeSubmissionDto,
   type CreatorPracticeSubmissionInput,
   type CreatorPracticeSubmissionQueueItemDto,
@@ -13,14 +12,13 @@ import {
 import { Prisma } from '../../../generated/prisma/index.js';
 import { checkCreatorMutationEligibility, getUsersBatch } from '../../../infrastructure/clients/auth-client.js';
 import {
-  getCourseById,
-  getCourseVersionById,
   getCreatorCourseCatalog,
-  type CourseVersionInfo,
 } from '../../../infrastructure/clients/course-client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
+import { authorizedPracticeSource } from '../creator-practice-source.js';
 
 type PracticeSnapshot = {
+  enrollmentVersionId: string;
   courseTitle: string;
   creatorId: string;
   courseVersionId: string;
@@ -126,21 +124,6 @@ function toDto(row: {
   };
 }
 
-function contentPracticeForLesson(version: CourseVersionInfo, lessonVersionId: string, practiceKey: string) {
-  const lesson = version.sections.flatMap((section) => section.lessons).find((entry) => entry.id === lessonVersionId);
-  if (!lesson) return null;
-
-  try {
-    const document = version.creatorContentDocument
-      ? parseCreatorContentDocument(version.creatorContentDocument)
-      : null;
-    if (!document || document.lesson.stableLessonKey !== lesson.stableLessonKey) return null;
-    return document.practice.find((practice) => practice.key === practiceKey) ?? null;
-  } catch {
-    return null;
-  }
-}
-
 @Injectable()
 export class CreatorPracticeSubmissionService {
   constructor(private readonly prisma: PrismaService) {}
@@ -169,7 +152,7 @@ export class CreatorPracticeSubmissionService {
         where: { userId_courseId: { userId: input.actorId, courseId: input.courseId } },
         select: { id: true, courseVersionId: true, revokedAt: true },
       });
-      this.assertEnrollment(enrollment, input.input.courseVersionId);
+      this.assertEnrollment(enrollment, snapshot.enrollmentVersionId);
 
       const priorRequest = await tx.creatorPracticeSubmission.findUnique({
         where: { submissionIdempotencyKey: input.idempotencyKey },
@@ -240,7 +223,7 @@ export class CreatorPracticeSubmissionService {
       where: { userId_courseId: { userId: input.actorId, courseId: input.courseId } },
       select: { id: true, courseVersionId: true, revokedAt: true },
     });
-    this.assertEnrollment(enrollment, input.courseVersionId);
+    this.assertEnrollment(enrollment, enrollment?.courseVersionId ?? '');
     await this.resolvePinnedPractice(input.actorId, input.courseId, input.practiceKey, {
       courseVersionId: input.courseVersionId,
       lessonVersionId: input.lessonVersionId,
@@ -248,11 +231,9 @@ export class CreatorPracticeSubmissionService {
     const rows = await this.prisma.creatorPracticeSubmission.findMany({
       where: {
         enrollmentId: enrollment.id,
-        courseVersionId: input.courseVersionId,
-        lessonVersionId: input.lessonVersionId,
         practiceKey: input.practiceKey,
       },
-      orderBy: { attemptNumber: 'desc' },
+      orderBy: [{ submittedAt: 'desc' }, { attemptNumber: 'desc' }],
     });
     return rows.map(toDto);
   }
@@ -398,25 +379,19 @@ export class CreatorPracticeSubmissionService {
       where: { userId_courseId: { userId: actorId, courseId } },
       select: { id: true, courseVersionId: true, revokedAt: true },
     });
-    this.assertEnrollment(enrollment, input.courseVersionId);
-
-    let course;
-    let version: CourseVersionInfo | null;
+    this.assertEnrollment(enrollment, enrollment?.courseVersionId ?? '');
+    let resolved;
     try {
-      [course, version] = await Promise.all([
-        getCourseById(courseId, { throwOnUnavailable: true }),
-        getCourseVersionById(input.courseVersionId, { throwOnUnavailable: true }),
-      ]);
+      resolved = await authorizedPracticeSource(courseId, enrollment.courseVersionId, input.courseVersionId, input.lessonVersionId);
     } catch {
-      throw failure('CATALOG_UNAVAILABLE', 503, 'Chưa xác minh được phiên bản bài thực hành. Hãy thử lại sau.');
+      throw failure('CATALOG_UNAVAILABLE', 503, 'Chưa xác minh được bài thực hành. Hãy thử lại sau.');
     }
-    if (!course || course.id !== courseId || course.creatorResourceKind !== 'CONTENT' || !course.instructorId
-      || !version || version.courseId !== courseId || !['PUBLISHED', 'RETIRED'].includes(version.status)) {
-      throw failure('PRACTICE_NOT_FOUND', 404, 'Không tìm thấy bài thực hành trong phiên bản Content đã xuất bản.');
-    }
-    const practice = contentPracticeForLesson(version, input.lessonVersionId, practiceKey);
-    if (!practice) throw failure('PRACTICE_NOT_FOUND', 404, 'Không tìm thấy bài thực hành trong phiên bản Content đã xuất bản.');
+    if (!resolved) throw failure('PRACTICE_NOT_FOUND', 404, 'Không tìm thấy bài thực hành được phép truy cập.');
+    const { course } = resolved;
+    const practice = resolved.document.practice.find(item => item.key === practiceKey);
+    if (!practice) throw failure('PRACTICE_NOT_FOUND', 404, 'Không tìm thấy bài thực hành trong phiên bản đã xuất bản.');
     return {
+      enrollmentVersionId: enrollment.courseVersionId,
       courseTitle: course.title,
       creatorId: course.instructorId,
       courseVersionId: input.courseVersionId,

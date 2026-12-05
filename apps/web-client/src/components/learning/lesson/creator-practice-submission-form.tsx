@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useReducer, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentPropsWithoutRef, type FormEvent } from 'react';
 import { ExternalLink, Send } from 'lucide-react';
 import {
   creatorPracticeSubmissionInputSchema,
@@ -25,6 +25,34 @@ interface CreatorPracticeSubmissionFormProps {
   practiceKey: string;
   practiceTitle: string;
   canSubmit: boolean;
+}
+
+function AnswerTextarea(props: ComponentPropsWithoutRef<'textarea'>) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const resize = useCallback(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || textarea.getBoundingClientRect().width === 0) return;
+    textarea.style.height = '0px';
+    const borderHeight = textarea.offsetHeight - textarea.clientHeight;
+    textarea.style.height = `${textarea.scrollHeight + borderHeight}px`;
+  }, []);
+
+  useLayoutEffect(() => resize(), [resize, props.value]);
+
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || typeof ResizeObserver === 'undefined') return;
+    let previousWidth = textarea.getBoundingClientRect().width;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry || entry.contentRect.width === previousWidth) return;
+      previousWidth = entry.contentRect.width;
+      resize();
+    });
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [resize]);
+
+  return <textarea {...props} ref={textareaRef} />;
 }
 
 function statusLabel(status: CreatorPracticeSubmissionDto['status']) {
@@ -132,11 +160,11 @@ export function CreatorPracticeSubmissionForm({
     setRecoveryAllowed(false);
     setOtherAnswerConflict(false);
     dispatch({ type: 'started' });
-    const previousAttemptNumber = history[0]?.attemptNumber ?? 0;
+    const previousAttemptNumber = history.find(item => item.courseVersionId === courseVersionId && item.lessonVersionId === lessonVersionId)?.attemptNumber ?? 0;
 
     const retainOrRecoverSubmission = async () => {
       const refreshedHistory = await loadHistory();
-      const latestRefreshed = refreshedHistory?.[0];
+      const latestRefreshed = refreshedHistory?.find(item => item.courseVersionId === courseVersionId && item.lessonVersionId === lessonVersionId);
       if (latestRefreshed && latestRefreshed.attemptNumber > previousAttemptNumber) {
         if (creatorPracticeSubmissionMatchesInput(validated.data, latestRefreshed)) {
           idempotencyKeyRef.current = null;
@@ -163,7 +191,7 @@ export function CreatorPracticeSubmissionForm({
       setHistoryLoading(false);
       setHistoryError(false);
       setHistory((current) => [result.data, ...current.filter((item) => item.id !== result.data.id)]
-        .sort((left, right) => right.attemptNumber - left.attemptNumber || right.submittedAt.localeCompare(left.submittedAt)));
+        .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt) || right.attemptNumber - left.attemptNumber));
       setHistoryLoaded(true);
       idempotencyKeyRef.current = null;
       setOtherAnswerConflict(false);
@@ -176,7 +204,7 @@ export function CreatorPracticeSubmissionForm({
     }
   };
 
-  const latestSubmission = history[0] ?? null;
+  const latestSubmission = history.find(item => item.courseVersionId === courseVersionId && item.lessonVersionId === lessonVersionId) ?? null;
   const showForm = !latestSubmission || latestSubmission.status === 'NEEDS_REVISION';
   const recoverPreviousAttempt = () => {
     idempotencyKeyRef.current = null;
@@ -229,7 +257,7 @@ export function CreatorPracticeSubmissionForm({
         <form className="space-y-3" onSubmit={(event) => void handleSubmit(event)} noValidate>
           <div className="space-y-1.5">
             <label htmlFor={`${formId}-text`} className="block text-sm font-semibold text-slate-800">Nội dung bài làm</label>
-            <textarea
+            <AnswerTextarea
               id={`${formId}-text`}
               value={formState.draft.textContent}
               onChange={(event) => { dispatch({ type: 'fieldChanged', field: 'textContent', value: event.target.value }); setValidationError(null); }}
@@ -237,7 +265,7 @@ export function CreatorPracticeSubmissionForm({
               disabled={formState.isSubmitting || formState.retryLocked}
               aria-invalid={Boolean(validationError)}
               aria-describedby={`${formId}-help${validationError ? ` ${formId}-error` : ''}`}
-              className="min-h-28 w-full rounded-xl border border-input bg-white p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-slate-50"
+              className="block min-h-28 w-full resize-none overflow-hidden rounded-xl border border-input bg-white p-3 text-sm leading-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-slate-50"
               placeholder="Viết câu trả lời hoặc mô tả sản phẩm của bạn"
             />
           </div>

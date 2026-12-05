@@ -178,7 +178,7 @@ describe('LearningController Creator Content supplementary attachments', () => {
     ));
   });
 
-  it('updates only attachments from the latest available published version for the pinned stable lesson', async () => {
+  it('updates published attachments and practices while preserving the pinned primary lesson', async () => {
     const { controller } = createController();
     const req = createRequest();
 
@@ -194,7 +194,7 @@ describe('LearningController Creator Content supplementary attachments', () => {
             title: 'Bubble Sort pinned',
             lesson: { title: 'Bubble Sort pinned', source: { body: 'Pinned primary reading.' } },
             attachments: [{ mediaAssetId: '22222222-2222-4222-8222-222222222222' }],
-            practice: [{ prompt: 'Explain the pinned practice.', selfChecked: true, solutionAvailable: true }],
+            practice: [{ prompt: 'Latest practice must not replace the pin.', selfChecked: false, solutionAvailable: true, sourceCourseVersionId: latestVersionId, sourceLessonVersionId: `lesson-version-${latestVersionId}` }],
           },
         },
         chapters: [{ lessons: [{
@@ -274,7 +274,7 @@ describe('LearningController Creator Content supplementary attachments', () => {
           creatorContentDocument: {
             lesson: { title: 'Pinned Bubble Sort video', source: { mediaAssetId: '33333333-3333-4333-8333-333333333333' } },
             attachments: [{ mediaAssetId: '22222222-2222-4222-8222-222222222222' }],
-            practice: [{ prompt: 'Explain the pinned practice.', selfChecked: true }],
+            practice: [{ prompt: 'Latest practice must not replace the pin.', selfChecked: false }],
           },
         },
         chapters: [{ lessons: [{

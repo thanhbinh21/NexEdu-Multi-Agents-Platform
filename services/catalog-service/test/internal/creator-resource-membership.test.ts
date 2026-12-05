@@ -112,7 +112,7 @@ describe('Creator resource immutable version membership', () => {
     ] } }));
   });
 
-  it('adds enrollment-only references to prior versions of the same Content lesson for its latest attachment', async () => {
+  it.each(['attachment', 'practice'])('adds enrollment-only references to prior versions for the latest %s material', async (kind) => {
     const assetId = '44444444-4444-4444-8444-444444444444';
     const contentDocument = (stableLessonKey: string, attachments: Array<{ title: string; filename: string; mediaAssetId: string }> = []) => ({
       title: 'Published Content', description: 'A published lesson with enough descriptive text.', priceVnd: 0,
@@ -120,6 +120,10 @@ describe('Creator resource immutable version membership', () => {
       attachments, practice: [],
     });
     const latestDocument = contentDocument('lesson:stable', [{ title: 'Workbook', filename: 'workbook.pdf', mediaAssetId: assetId }]);
+    if (kind === 'practice') {
+      latestDocument.attachments = [];
+      (latestDocument as any).practice = [{ key: 'practice:workbook', title: 'Workbook exercise', prompt: 'Complete the workbook.', successCriteria: ['Explain the result.'], starterMaterials: [{ title: 'Workbook', mediaAssetId: assetId }], order: 0 }];
+    }
     const unrelatedLatestDocument = contentDocument('lesson:foreign');
     const prisma = {
       lessonVersion: { findMany: vi.fn().mockResolvedValue([]) },
@@ -165,7 +169,7 @@ describe('Creator resource immutable version membership', () => {
     }));
   });
 
-  it.each(['primary PDF', 'practice starter material'])('does not mark a %s as an enrollment-only attachment', async (kind) => {
+  it.each(['primary PDF', 'practice starter material'])('keeps primary delivery separate and requires enrollment for a %s', async (kind) => {
     const assetId = '55555555-5555-4555-8555-555555555555';
     const baseDocument = {
       title: 'Published Content', description: 'A published lesson with enough descriptive text.', priceVnd: 0,
@@ -192,7 +196,7 @@ describe('Creator resource immutable version membership', () => {
 
     await internalController(prisma).getCourseVersionsForMediaAsset({ headers: {}, params: { id: assetId } } as any, res);
 
-    expect(res.json.mock.calls[0][0].data.versions.every((version: { enrollmentOnly?: boolean }) => version.enrollmentOnly !== true)).toBe(true);
+    expect(res.json.mock.calls[0][0].data.versions.every((version: { enrollmentOnly?: boolean }) => version.enrollmentOnly === true)).toBe(kind === 'practice starter material');
   });
 
   it('does not extend a stale attachment to other Content snapshots', async () => {
