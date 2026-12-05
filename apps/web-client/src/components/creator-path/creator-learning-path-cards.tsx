@@ -11,11 +11,12 @@ import { CreatorLearningPathCardThumbnail } from './creator-learning-path-card-t
 type CreatorLearningPathCardProps = {
   paths: Array<CreatorLearningPathPublicDto | CreatorLearningPathPublicCardDto>;
   headingLevel?: 2 | 3;
-  viewMode?: 'grid' | 'list';
+  viewMode?: 'grid' | 'list' | 'compact';
 };
 
 export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = 'grid' }: CreatorLearningPathCardProps) {
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
+  const isCompact = viewMode === 'compact';
 
   return paths.map((path, index) => {
     const cardSummary = 'stageCount' in path;
@@ -51,30 +52,40 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = '
         key={path.id}
         className={cn(
           'group relative flex min-w-0 overflow-hidden rounded-xl border border-border/70 bg-white shadow-sm transition-colors hover:border-primary/35 hover:shadow-md',
-          viewMode === 'grid' ? 'h-full flex-col' : 'flex-col md:flex-row',
+          viewMode === 'grid' ? 'h-full flex-col' : isCompact ? 'flex-row items-stretch' : 'flex-col md:flex-row',
         )}
       >
+        {isCompact ? (
+          <Link
+            href={detailHref}
+            aria-label={`Mở lộ trình ${path.title}`}
+            className="absolute inset-0 z-10 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60"
+          />
+        ) : null}
         <CreatorLearningPathCardThumbnail
           src={path.thumbnailUrl}
           title={path.title}
           index={index}
           viewMode={viewMode}
-          badgeLabel={isLegacyPath ? 'Lộ trình lịch sử' : 'Lộ trình Creator'}
+          badgeLabel={isCompact ? '' : isLegacyPath ? 'Lộ trình lịch sử' : 'Lộ trình Creator'}
         />
 
         <CardContent className={cn(
           'flex min-w-0 flex-1 flex-col gap-2.5 p-3.5 sm:p-4',
+          isCompact && 'flex-row items-center gap-3 p-3',
           viewMode === 'list' && 'md:flex-row md:items-center md:justify-between md:gap-6',
         )}>
-          <div className="min-w-0 space-y-2">
+          <div className={cn('min-w-0 space-y-2', isCompact && 'flex-1 space-y-1')}>
             <Heading className="line-clamp-2 min-h-10 text-sm font-bold leading-5 tracking-tight text-foreground transition-colors group-hover:text-primary">
               {path.title}
             </Heading>
-            <p className="line-clamp-2 min-h-8 text-xs leading-4 text-muted-foreground">
-              {path.goal || path.description || 'Lộ trình học do Creator biên soạn.'}
-            </p>
+            {!isCompact && (
+              <p className="line-clamp-2 min-h-8 text-xs leading-4 text-muted-foreground">
+                {path.goal || path.description || 'Lộ trình học do Creator biên soạn.'}
+              </p>
+            )}
 
-            <div className="flex min-w-0 items-center gap-2 pt-0.5">
+            {!isCompact && <div className="flex min-w-0 items-center gap-2 pt-0.5">
               <InstructorAvatar
                 src={path.creatorAvatar}
                 alt={path.creatorName ? `Ảnh đại diện ${path.creatorName}` : ''}
@@ -90,9 +101,9 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = '
               ) : (
                 <span className="min-w-0 truncate text-xs font-semibold text-foreground">{creatorName}</span>
               )}
-            </div>
+            </div>}
 
-            <ul aria-label="Thông tin lộ trình" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-4 text-muted-foreground">
+            <ul aria-label="Thông tin lộ trình" className={cn('flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-4 text-muted-foreground', isCompact && 'gap-x-2 text-[10px]')}>
               <li className="inline-flex items-center gap-1">
                 <Route className="size-3.5 shrink-0" aria-hidden="true" />
                 {stageCount} chặng
@@ -116,12 +127,14 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = '
           <div className={cn(
             'mt-auto flex min-w-0 items-center justify-between gap-3 border-t border-border/70 pt-2.5',
             viewMode === 'list' && 'md:w-56 md:shrink-0 md:flex-col md:items-stretch md:justify-center md:border-l md:border-t-0 md:pl-5 md:pt-0',
+            isCompact && 'mt-0 w-auto shrink-0 flex-col items-end justify-center gap-2 border-0 pt-0',
           )}>
             {path.schemaVersion === 2 && (
               <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Tổng giá niêm yết</p>
+                {!isCompact && <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Giá trọn lộ trình</p>}
                 <p className={cn(
-                  'mt-0.5 truncate text-lg font-bold leading-6 tabular-nums',
+                  'truncate font-bold leading-6 tabular-nums',
+                  isCompact ? 'text-xs' : 'mt-0.5 text-lg',
                   listedPrice === 0 ? 'text-emerald-700' : listedPrice === null ? 'text-muted-foreground' : 'text-foreground',
                 )}>
                   {listedPrice === null ? 'Đang cập nhật' : listedPrice === 0 ? 'Miễn phí' : `${listedPrice.toLocaleString('vi-VN')}đ`}
@@ -129,12 +142,18 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = '
               </div>
             )}
 
-            <Button asChild size="sm" className={cn('h-8 shrink-0 rounded-lg px-3 text-xs', path.schemaVersion === 2 && 'ml-auto')}>
-              <Link href={detailHref} aria-label={isLegacyPath ? 'Xem lộ trình' : 'Xem chi tiết & giá'}>
-                {isLegacyPath ? 'Xem lộ trình' : 'Xem chi tiết'}
-                <ArrowRight className="size-3.5" aria-hidden="true" />
-              </Link>
-            </Button>
+            {isCompact ? (
+              <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 text-primary" aria-hidden="true">
+                <ArrowRight className="size-4" />
+              </span>
+            ) : (
+              <Button asChild size="sm" className={cn('h-8 shrink-0 rounded-lg px-3 text-xs', path.schemaVersion === 2 && 'ml-auto')}>
+                <Link href={detailHref} aria-label={isLegacyPath ? 'Xem lộ trình' : 'Xem chi tiết & giá'}>
+                  {isLegacyPath ? 'Xem lộ trình' : 'Xem chi tiết'}
+                  <ArrowRight className="size-3.5" aria-hidden="true" />
+                </Link>
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>

@@ -367,7 +367,11 @@ export async function handleCreatorPathOrderCompletedEvent(
     return;
   }
 
-  const versions = await Promise.all(validated.entries.map((entry) => getCourseVersionById(entry.course_version_id)));
+  const versions: Array<Awaited<ReturnType<typeof getCourseVersionById>>> = [];
+  for (let index = 0; index < validated.entries.length; index += 4) {
+    versions.push(...await Promise.all(validated.entries.slice(index, index + 4)
+      .map((entry) => getCourseVersionById(entry.course_version_id))));
+  }
   const validVersions = versions.every((version, index) => {
     const entry = validated.entries[index];
     if (!version || version.id !== entry.course_version_id || version.courseId !== entry.content_id
@@ -392,7 +396,19 @@ export async function handleCreatorPathOrderCompletedEvent(
       for (const entry of validated.entries) {
         await tx.$queryRaw`SELECT id FROM "enrollments" WHERE user_id = ${validated.user_id} AND course_id = ${entry.content_id} FOR UPDATE`;
         const current = await tx.enrollment.findUnique({ where: { userId_courseId: { userId: validated.user_id, courseId: entry.content_id } } });
-        if (entry.access_at_quote === 'ALREADY_OWNED' || (current && !current.revokedAt)) {
+        if ((validated.pricing_model !== 'PATH_FIXED' && entry.access_at_quote === 'ALREADY_OWNED') || (current && !current.revokedAt)) {
+          if (validated.pricing_model === 'PATH_FIXED' && current && !current.revokedAt) {
+            await tx.enrollmentEntitlementSource.create({ data: {
+              enrollmentId: current.id, sourceType: 'PATH_ORDER', sourceId: validated.order_id,
+              sourceLineId: entry.line_id, courseVersionId: current.courseVersionId,
+              grantedAt: new Date(validated.paid_at),
+            } });
+            manifestEntries.push({ contentId: entry.content_id, requestedCourseVersionId: entry.course_version_id,
+              learnedCourseVersionId: current.courseVersionId, accessAtPurchase: 'GRANTED',
+              source: { kind: 'PATH_ORDER', id: validated.order_id, lineId: entry.line_id } });
+            continue;
+          }
+          if (validated.pricing_model === 'PATH_FIXED') throw new Error('Purchased Content access is unavailable');
           manifestEntries.push({
             contentId: entry.content_id,
             requestedCourseVersionId: entry.course_version_id,
@@ -446,6 +462,7 @@ export async function handleCreatorPathOrderCompletedEvent(
           pathFingerprint: validated.path_fingerprint,
           sourceOrderId: validated.order_id,
           manifest: {
+            ...(validated.pricing_model === 'PATH_FIXED' ? { pricingModel: 'PATH_FIXED' } : {}),
             pathId: validated.creator_path_id,
             pathRevision: validated.path_revision,
             pathFingerprint: validated.path_fingerprint,
@@ -475,7 +492,17 @@ export async function handleCreatorPathOrderRefundedEvent(
   if (!validated) throw new Error('Invalid payment.creator-path.order.refunded.v1 payload');
   const refundedAt = new Date(validated.refunded_at);
   await prisma.$transaction(async (tx) => {
-    for (const entry of validated.entries.filter((line) => line.access_at_quote === 'NEW')) {
+    await tx.$queryRaw`SELECT id FROM "creator_path_enrollment_manifests" WHERE source_order_id = ${validated.order_id} FOR UPDATE`;
+    const orderSources = await tx.enrollmentEntitlementSource.findMany({
+        where: { sourceType: 'PATH_ORDER', sourceId: validated.order_id,
+          ...(validated.pricing_model === 'PATH_FIXED' ? {} : { sourceLineId: { startsWith: 'path-update:' } }) },
+        include: { enrollment: { select: { courseId: true } } },
+      });
+    const sourceEntries = orderSources.map(source => ({ line_id: source.sourceLineId, content_id: source.enrollment.courseId,
+      course_version_id: source.courseVersionId, access_at_quote: 'NEW' as const }));
+    const refundEntries = validated.pricing_model === 'PATH_FIXED' ? sourceEntries
+      : [...validated.entries.filter(line => line.access_at_quote === 'NEW'), ...sourceEntries];
+    for (const entry of refundEntries) {
       await tx.$queryRaw`SELECT id FROM "enrollments" WHERE user_id = ${validated.user_id} AND course_id = ${entry.content_id} FOR UPDATE`;
       const enrollment = await tx.enrollment.findUnique({ where: { userId_courseId: { userId: validated.user_id, courseId: entry.content_id } } });
       if (!enrollment) throw new EnrollmentUnavailableForRefundError(validated.order_id);

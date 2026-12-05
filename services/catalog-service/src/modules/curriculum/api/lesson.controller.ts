@@ -236,7 +236,8 @@ export class LessonController {
       const isCreatorOwner = hasCurrentIdentity && version.course.instructorId === userId && actorRole === 'CREATOR';
       let creatorPreview = false;
 
-      if (hasCurrentIdentity && (!lesson.isFree || version.course.servingStatus === 'UNAVAILABLE')) {
+      const requiresEntitlement = version.creatorResourceKind === 'CONTENT' || !lesson.isFree;
+      if (hasCurrentIdentity && (requiresEntitlement || version.course.servingStatus === 'UNAVAILABLE')) {
         const account = await checkCurrentAccountAccess(userId, actorRole, traceId);
         if (!account.allowed) {
           return res.status(account.statusCode).json({
@@ -261,7 +262,7 @@ export class LessonController {
       }
 
       let activeExactEnrollment = false;
-      if (!lesson.isFree && !isAdmin && !creatorPreview) {
+      if (requiresEntitlement && !isAdmin && !creatorPreview) {
         if (!userId) {
           const unauthorized: ApiResponse<null> = {
             success: false, code: 401, message: 'Login required for paid lesson playback', data: null, trace_id: traceId,

@@ -125,20 +125,18 @@ export async function fetchCreatorPathPurchaseCatalog(pathId: string, traceId?: 
     for (const raw of value.contents) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { kind: 'UNAVAILABLE' };
       const content = raw as Record<string, unknown>;
-      const priceValid = content.priceVnd === null || (typeof content.priceVnd === 'number' && Number.isSafeInteger(content.priceVnd) && content.priceVnd >= 0);
       if (typeof content.contentId !== 'string' || !content.contentId
         || contentIds.has(content.contentId)
         || (content.courseVersionId !== null && typeof content.courseVersionId !== 'string')
         || typeof content.title !== 'string' || !content.title
         || (content.slug !== null && typeof content.slug !== 'string')
-        || !priceValid || typeof content.available !== 'boolean') return { kind: 'UNAVAILABLE' };
+        || typeof content.available !== 'boolean') return { kind: 'UNAVAILABLE' };
       contentIds.add(content.contentId);
       contents.push({
         contentId: content.contentId,
         courseVersionId: typeof content.courseVersionId === 'string' ? content.courseVersionId : null,
         title: content.title,
         slug: typeof content.slug === 'string' ? content.slug : null,
-        priceVnd: typeof content.priceVnd === 'number' ? content.priceVnd : null,
         available: content.available,
       });
     }
@@ -151,6 +149,9 @@ export async function fetchCreatorPathPurchaseCatalog(pathId: string, traceId?: 
         pathFingerprint: value.pathFingerprint,
         creatorId: value.creatorId,
         title: value.title,
+        pricingModel: 'PATH_FIXED',
+        priceVnd: typeof value.priceVnd === 'number' && Number.isSafeInteger(value.priceVnd) && value.priceVnd >= 0 ? value.priceVnd : null,
+        trialContentId: typeof value.trialContentId === 'string' ? value.trialContentId : '',
         learningMode: value.learningMode === 'SEQUENTIAL' ? 'SEQUENTIAL' : 'FREE',
         contentOrder: Array.isArray(value.contentOrder) && value.contentOrder.every((id) => typeof id === 'string')
           ? value.contentOrder as string[]

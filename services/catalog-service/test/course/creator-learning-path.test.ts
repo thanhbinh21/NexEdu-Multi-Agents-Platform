@@ -187,7 +187,7 @@ describe('Creator learning path owner API service', () => {
     }));
   });
 
-  it('returns the currently published Content versions and prices for a bundle manifest', async () => {
+  it('returns a fixed Path offer and the first Content as a compatibility trial for a legacy publication', async () => {
     const { service, prisma, path } = setup();
     const contentId = '11111111-1111-4111-8111-111111111111';
     const courseVersionId = '22222222-2222-4222-8222-222222222222';
@@ -215,18 +215,58 @@ describe('Creator learning path owner API service', () => {
 
     expect(manifest).toMatchObject({
       pathId: path.id, pathRevision: 3, pathFingerprint: 'public-fingerprint',
-      contents: [{ contentId, courseVersionId, priceVnd: 49_000, available: true }],
+      pricingModel: 'PATH_FIXED', priceVnd: 49_000, trialContentId: contentId,
+      contents: [{ contentId, courseVersionId, available: true }],
     });
+    expect(manifest.contents[0]).not.toHaveProperty('priceVnd');
     expect(prisma.creatorLearningPath.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ moderationStatus: 'VISIBLE' }),
     }));
+  });
+
+  it('uses the published Path price and explicit trial selection instead of Content prices', async () => {
+    const { service, prisma, path } = setup();
+    const contentId = '11111111-1111-4111-8111-111111111111';
+    const trialContentId = '33333333-3333-4333-8333-333333333333';
+    const courseVersionId = '22222222-2222-4222-8222-222222222222';
+    const trialVersionId = '44444444-4444-4444-8444-444444444444';
+    prisma.creatorLearningPath.findFirst.mockResolvedValue({
+      ...path, status: 'PUBLISHED', publicRevision: 3, publicFingerprint: 'fixed-path-fingerprint',
+      publishedAt: new Date('2026-10-20T00:00:00.000Z'),
+      publicSnapshot: {
+        schemaVersion: 2, pricingModel: 'PATH_FIXED', priceVnd: 125_000, trialContentId,
+        title: 'Lộ trình Content', description: '', goal: '', targetAudience: '',
+        prerequisites: [], estimatedHours: null,
+        stages: [{ id: 'stage-content', title: 'Cơ bản', entries: [
+          { id: 'entry-content', kind: 'CONTENT', contentId, context: 'Học bài nền tảng.' },
+          { id: 'entry-trial', kind: 'CONTENT', contentId: trialContentId, context: 'Học thử bài này.' },
+        ] }],
+      },
+    });
+    prisma.course.findMany.mockResolvedValue([
+      { id: contentId, title: 'HTTP nền tảng', slug: 'http-nen-tang', price: 49_000, status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE', saleStatus: 'PAUSED', creatorResourceKind: 'CONTENT', instructorId: path.creatorId,
+        versions: [{ id: courseVersionId, title: 'HTTP nền tảng v1', creatorContentDocument: { title: 'HTTP', description: 'Một bài học.', priceVnd: 49_000, lesson: { stableLessonKey: 'lesson:http', title: 'HTTP', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Requests.' } }, practice: [] } }] },
+      { id: trialContentId, title: 'TLS nền tảng', slug: 'tls-nen-tang', price: 0, status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE', saleStatus: 'PAUSED', creatorResourceKind: 'CONTENT', instructorId: path.creatorId,
+        versions: [{ id: trialVersionId, title: 'TLS nền tảng v1', creatorContentDocument: { title: 'TLS', description: 'Một bài học.', priceVnd: 0, lesson: { stableLessonKey: 'lesson:tls', title: 'TLS', format: 'ARTICLE', source: { kind: 'TEXT', body: 'Certificates.' } }, practice: [] } }] },
+    ]);
+
+    const manifest = await service.getPurchaseManifest(path.id);
+
+    expect(manifest).toMatchObject({
+      pricingModel: 'PATH_FIXED', priceVnd: 125_000, trialContentId,
+      contents: [
+        { contentId, courseVersionId, available: true },
+        { contentId: trialContentId, courseVersionId: trialVersionId, available: true },
+      ],
+    });
+    expect(manifest.contents.every((entry) => !('priceVnd' in entry))).toBe(true);
   });
 
   it('self-publishes the current validated draft without an Admin submission and preserves Admin hidden state', async () => {
     const { service, prisma, tx, path } = setup();
     const contentId = '11111111-1111-4111-8111-111111111111';
     const document = {
-      schemaVersion: 2 as const, learningMode: 'FREE' as const,
+      schemaVersion: 2 as const, pricingModel: 'PATH_FIXED' as const, priceVnd: 0, learningMode: 'FREE' as const,
       title: 'Lộ trình tự xuất bản', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
       stages: [{ id: 'stage-content', title: 'Nền tảng', entries: [{ id: 'entry-content', kind: 'CONTENT' as const, contentId, context: 'Bắt đầu tại đây.' }] }],
     };
@@ -261,7 +301,7 @@ describe('Creator learning path owner API service', () => {
     const { service, prisma, tx, path } = setup();
     const contentId = '11111111-1111-4111-8111-111111111111';
     const document = {
-      schemaVersion: 2 as const, learningMode: 'FREE' as const,
+      schemaVersion: 2 as const, pricingModel: 'PATH_FIXED' as const, priceVnd: 50_000, learningMode: 'FREE' as const,
       title: 'Lộ trình đã đăng', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
       stages: [{ id: 'stage-content', title: 'Nền tảng', entries: [{ id: 'entry-content', kind: 'CONTENT' as const, contentId, context: 'Bắt đầu tại đây.' }] }],
     };

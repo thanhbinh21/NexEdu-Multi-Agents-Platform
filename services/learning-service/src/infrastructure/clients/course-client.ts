@@ -300,9 +300,11 @@ function isCreatorPathPurchaseManifest(value: unknown, expectedPathId: string): 
     && (item.courseVersionId === null || (typeof item.courseVersionId === 'string' && /^[0-9a-f-]{36}$/i.test(item.courseVersionId)))
     && typeof item.title === 'string'
     && (item.slug === null || typeof item.slug === 'string')
-    && (item.priceVnd === null || (typeof item.priceVnd === 'number' && Number.isFinite(item.priceVnd) && item.priceVnd >= 0))
     && typeof item.available === 'boolean'
-    && (!item.available || (item.courseVersionId !== null && item.slug !== null && item.priceVnd !== null)));
+    && (!item.available || (item.courseVersionId !== null && item.slug !== null)))
+    && value.pricingModel === 'PATH_FIXED'
+    && (value.priceVnd === null || (Number.isSafeInteger(value.priceVnd) && Number(value.priceVnd) >= 0))
+    && typeof value.trialContentId === 'string' && seen.has(value.trialContentId);
 }
 
 type CreatorPathOwnerMetadata = { pathId: string; creatorId: string };

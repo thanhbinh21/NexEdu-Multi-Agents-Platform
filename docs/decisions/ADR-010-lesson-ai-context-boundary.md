@@ -26,6 +26,10 @@ NexEdu cần grounded context cho capability AI trong tương lai, nhưng không
 
 ## Consequences
 
+### Transcript text fallback amendment — 2026-12-05
+
+PO cho phép giữ phần lời nói hợp lệ của phản hồi Gemini đã hoàn tất thành transcript thuần (`segments=[]`) khi timestamp không hợp lệ, thay vì từ chối cả transcript. Caption vẫn yêu cầu timestamp qua validation; không tự sửa hoặc nội suy mốc thời gian. Phản hồi sai cấu trúc/lời nói không hợp lệ/bị chặn/chưa hoàn tất vẫn bị từ chối. Giữ provenance, media binding, trạng thái chờ Creator chọn/duyệt, immutable published versions, qualification và no-replay/quota. Amendment này supersede yêu cầu từ chối toàn bộ kết quả chỉ vì timestamp sai ở checkpoint Flash-Lite bên dưới.
+
 ### Creator STT amendment — 2026-10-24
 
 Theo implementation plan được người dùng authorize, [Creator video transcription](../development/CREATOR-VIDEO-TRANSCRIPTION.md) bổ sung execution/review boundary cho upload ≤30 phút: Course sở hữu queue, quota ledger, immutable AI source và edited child; Media cung cấp private bytes qua internal binding/authorization. Transcript bind asset ID + SHA-256 nội dung, pending review và explicit draft selection theo ngôn ngữ. Chỉ selected READY + APPROVED đúng media digest được copy vào LessonVersion; không sửa published transcript và không thay transcript-optional publication policy. Legacy manual/subtitle vẫn là verbatim sources riêng; AUTO_CONTEXT tiếp tục bị loại.

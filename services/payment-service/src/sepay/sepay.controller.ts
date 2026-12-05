@@ -76,6 +76,7 @@ async function buildCreatorPathCompletedEvent(
   const lines = await tx.orderLine.findMany({ where: { orderId: order.id }, orderBy: { createdAt: 'asc' } });
   if (lines.length === 0) throw new Error('Creator Path payment order has no purchased Content lines');
   return {
+    ...(manifest.pricingModel === 'PATH_FIXED' ? { pricing_model: 'PATH_FIXED' as const, path_price_vnd: Number(manifest.pathPriceVnd) } : {}),
     order_id: order.id,
     user_id: order.userId,
     creator_id: order.instructorId,
