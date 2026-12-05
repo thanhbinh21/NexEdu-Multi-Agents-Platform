@@ -28,7 +28,7 @@ const taskOther = '44444444-4444-4444-8444-444444444444';
 
 describe('agent-workspace-state', () => {
   it('offers only supported owner edit operations from the unified workspace', () => {
-    expect(ownedEditMenuOperations(true)).toEqual(['RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER']);
+    expect(ownedEditMenuOperations(true)).toEqual(['RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'EDIT_COMPOSED_STRUCTURE']);
     expect(ownedEditMenuOperations(false)).toEqual(['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS']);
   });
 
@@ -126,6 +126,8 @@ describe('agent-workspace-state', () => {
     expect(unifiedHistoryHref({ kind: 'STUDY_SESSION', id: taskId, conversationId: convOther })).toBe(`/ai?conversation=${convOther}&session=${taskId}`);
     expect(unifiedTaskHref({ id: taskId, conversationId: convOther, status: 'RUNNING' })).toBe(`/ai?conversation=${convOther}&job=${taskId}`);
     expect(unifiedTaskHref({ id: taskId, conversationId: convOther, status: 'COMPLETED', artifactId: taskOther })).toBe(`/ai?conversation=${convOther}&artifact=${taskOther}`);
+    expect(unifiedTaskHref({ id: taskId, kind: 'STUDY_SESSION', conversationId: convOther, status: 'RUNNING', sessionId: taskId })).toBe(`/ai?conversation=${convOther}&session=${taskId}`);
+    expect(unifiedTaskHref({ id: taskId, kind: 'ROADMAP_WORKFLOW', conversationId: convOther, status: 'QUEUED', workflowTaskId: taskId })).toBe(`/ai?conversation=${convOther}&workflow=${taskId}`);
   });
 
   it('keeps selected Coach and Analyst sources together only within their conversation', () => {

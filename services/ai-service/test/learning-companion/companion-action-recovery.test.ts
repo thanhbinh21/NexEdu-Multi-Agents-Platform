@@ -383,6 +383,7 @@ function setupUnifiedCreate(overrides: {
   const operatorTasks: any = {
     policy: { enabled: true, evaluationProfile: { allowedActors: [actor.userId] }, providerEnabled: false,
       version: 'operator-terms-v1', profileVersion: 'operator-profile-v1' },
+    refreshRuntimePolicy: vi.fn(async () => {}),
     assertAdmissionInTransaction: vi.fn(async () => ({ writerGeneration: 1 })),
   };
   const unified: any = { consentProfile: vi.fn(async () => profile) };
@@ -577,8 +578,31 @@ describe('Unified PREPARE_ITEM_EDIT operator handoff', () => {
       request: requestBody,
       startedTasks,
       bindUpdatedTurns,
+      operatorTasks: base.operatorTasks,
     };
   }
+
+  it('refreshes the current operator consent profile before preparing a structural edit', async () => {
+    const test = setupUnifiedItemEdit();
+    test.operatorTasks.policy = {
+      ...test.operatorTasks.policy,
+      profileVersion: 'stale-profile',
+      provider: { ...test.operatorTasks.policy.provider, termsVersion: 'stale-terms' },
+    };
+    test.operatorTasks.refreshRuntimePolicy = vi.fn(async () => {
+      test.operatorTasks.policy = {
+        ...test.operatorTasks.policy,
+        profileVersion: test.request.operatorConsent.profileVersion,
+        provider: { ...test.operatorTasks.policy.provider, termsVersion: test.request.operatorConsent.termsVersion },
+      };
+    });
+
+    await expect(test.service.prepareRoadmapAction(actor, conversationId, test.request as any))
+      .resolves.toMatchObject({ requestId: test.request.requestId, kind: 'EDIT_OWNED_ROADMAP' });
+
+    expect(test.operatorTasks.refreshRuntimePolicy).toHaveBeenCalledOnce();
+    expect(test.operatorTasks.refreshRuntimePolicy).toHaveBeenCalledWith(actor);
+  });
 
   it('prepares and binds EDIT_OWNED_ROADMAP handoff for exact matching target planId', async () => {
     const test = setupUnifiedItemEdit();

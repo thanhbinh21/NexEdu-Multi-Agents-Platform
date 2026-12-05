@@ -35,7 +35,7 @@ describe('Companion unified engine integration', () => {
     const row = { status: 'RUNNING', conversation: { status: 'ACTIVE', engineVersion: 'UNIFIED_V1', payloadExpiresAt: new Date(Date.now() + 60_000) }, input: { text: 'Explain authentication' } };
     await (service as any).processTurn(lease, signal, undefined, row);
     expect(runtime.runTurn).toHaveBeenCalledWith(lease, row, signal);
-    expect(finish).toHaveBeenCalledWith(lease, 'COMPLETED', undefined, 'SENT', { blocks: [] }, undefined, {}, false, undefined, undefined, undefined);
+    expect(finish).toHaveBeenCalledWith(lease, 'COMPLETED', undefined, 'SENT', { blocks: [] }, undefined, {}, false, undefined, undefined, undefined, undefined, undefined, undefined);
   });
 
   it('claims queued UNIFIED_V1 turns using unified consent profile versions without requiring legacy profile match', async () => {

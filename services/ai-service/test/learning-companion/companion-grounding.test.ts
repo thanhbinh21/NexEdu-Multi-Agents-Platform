@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { companionKnowledgeBundleSchema } from '@lms/types';
 import {
+  CompanionGrounding,
+  isCompanionSourcePolicyConfigured,
   projectCompanionAnswer,
   resetApprovedKnowledgeExportCacheForTests,
   retrieveCompanionKnowledge,
@@ -10,6 +12,7 @@ import {
   lookupCompanionRoadmaps,
   rankCompanionItemIds,
 } from '../../src/learning-companion/companion-grounding.js';
+import { HealthController } from '../../src/health/health.controller.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from '../../src/learning-companion/course-roadmap.source.js';
 
 vi.mock('../../src/learning-companion/course-roadmap.source.js', () => ({
@@ -396,5 +399,105 @@ describe('Approved knowledge export manifest and 8+4 retrieval regressions', () 
     const unavailable = await retrieveCompanionKnowledgeWithDiagnostics('SQL JOIN', new AbortController().signal);
     expect(unavailable.bundle.passages).toEqual([]);
     expect(unavailable.bundle.retrievalReason).toBe('SOURCE_UNAVAILABLE');
+  });
+
+  it('WP3/B06: abstains when candidate passages have zero direct concept overlap and prefers ROLE_BASED for role queries', async () => {
+    const { dataset, srcs, exportPolicy } = buildCatalogFixture();
+    // Add an unrelated item mentioning mobile/core plus a Backend ROLE_BASED roadmap
+    dataset.items.push({
+      id: 'mobile-cross-platform-core',
+      title: 'Mobile Cross-Platform Core',
+      summary: 'Tổng quan phát triển ứng dụng di động đa nền tảng.',
+      content: {
+        scope: 'React Native và Flutter cơ bản',
+        inScope: ['Giao diện di động'],
+        outOfScope: [],
+        outcomes: [{ id: 'm.o1', description: 'Tạo giao diện mobile.' }],
+        coreIdeas: [{ id: 'm.c1', title: 'Component di động', explanation: 'Xây dựng màn hình đa nền tảng.', sourceIds: ['src.sql.join'], outcomeIds: ['m.o1'] }],
+        examples: [],
+        sourceIds: ['src.sql.join'],
+      },
+    } as any);
+    dataset.roadmaps.push(
+      {
+        id: 'roadmap.backend',
+        slug: 'backend',
+        kind: 'ROLE_BASED',
+        status: 'SUPPORTED',
+        title: 'Lập trình viên Backend — Java, Spring Boot, PostgreSQL',
+        description: 'Lộ trình nghề nghiệp Backend Developer',
+        scope: { audience: 'Người muốn làm Backend', inScope: ['Backend API', 'Database'], outOfScope: [], entryAssumptions: [], outcomes: [] },
+        groups: [{ id: 'g.be', title: 'Nền tảng', order: 1 }],
+        placements: [{ id: 'p.be.1', itemId: 'sql-joins', groupId: 'g.be', order: 1 }],
+        relations: [],
+      } as any,
+      {
+        id: 'roadmap.mobile',
+        slug: 'mobile',
+        kind: 'ROLE_BASED',
+        status: 'SUPPORTED',
+        title: 'Mobile Core',
+        description: 'Phát triển mobile',
+        scope: { audience: 'Mobile', inScope: ['Authentication basics'], outOfScope: [], entryAssumptions: [], outcomes: [] },
+        groups: [{ id: 'g.mob', title: 'Core', order: 1 }],
+        placements: [{ id: 'p.mob.1', itemId: 'mobile-cross-platform-core', groupId: 'g.mob', order: 1 }],
+        relations: [],
+      } as any,
+    );
+    vi.stubEnv('NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON', JSON.stringify(exportPolicy));
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    vi.mocked(getPublicRoadmapItem).mockImplementation(async (itemId: string) => {
+      const item = dataset.items.find((i) => i.id === itemId);
+      if (!item) return null;
+      return { item, sources: srcs.filter((s) => item.content.sourceIds.includes(s.id)), resources: [], resourceMappings: [] } as any;
+    });
+
+    // B06: authentication/authorization query must NOT force mobile-cross-platform-core via roadmap scope affinity
+    const authRes = await retrieveCompanionKnowledgeWithDiagnostics('Giải thích authentication và authorization khác nhau thế nào?', new AbortController().signal);
+    expect(authRes.bundle.passages.some(p => p.target.kind === 'ITEM' && p.target.itemId === 'mobile-cross-platform-core')).toBe(false);
+    expect(authRes.bundle.retrievalReason).toBe('NO_MATCH');
+
+    // Role roadmap discovery prefers ROLE_BASED Backend roadmap over unrelated SKILL_BASED items
+    const roleCards = await lookupCompanionRoadmaps('Lộ trình nghề nghiệp Backend Developer gồm những gì?', new AbortController().signal);
+    expect(roleCards[0]?.kind).toBe('ROADMAP');
+    expect(roleCards[0]?.slug).toBe('backend');
+  });
+
+  it('S1: detects unconfigured/expired grounding policy, logs structured warning on init, and reports on /readyz', async () => {
+    delete process.env.COMPANION_APPROVED_SOURCE_USE_BASES;
+    delete process.env.NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON;
+    expect(isCompanionSourcePolicyConfigured()).toBe(true);
+
+    vi.stubEnv('NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON', JSON.stringify({
+      ...realManifest,
+      validFrom: '2020-01-01T00:00:00Z',
+      validUntil: '2021-01-01T00:00:00Z',
+    }));
+    expect(isCompanionSourcePolicyConfigured()).toBe(false);
+
+    vi.stubEnv('NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON', '{}');
+    expect(isCompanionSourcePolicyConfigured()).toBe(false);
+
+    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '[]');
+    expect(isCompanionSourcePolicyConfigured()).toBe(false);
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const grounding = new CompanionGrounding() as unknown as { onModuleInit?: () => void };
+    expect(typeof grounding.onModuleInit).toBe('function');
+    grounding.onModuleInit?.();
+    expect(warnSpy).toHaveBeenCalled();
+
+    const health = new HealthController(
+      { $queryRaw: vi.fn(async () => [{ ready: true }]) } as any,
+      {} as any,
+    );
+    const degraded = await health.ready({ headers: {} }, { status: vi.fn() } as any);
+    expect(degraded.data).toMatchObject({ service: 'ai-service', ready: true, groundingPolicyConfigured: false });
+
+    vi.unstubAllEnvs();
+    delete process.env.COMPANION_APPROVED_SOURCE_USE_BASES;
+    delete process.env.NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON;
+    const healthy = await health.ready({ headers: {} }, { status: vi.fn() } as any);
+    expect(healthy.data).toMatchObject({ service: 'ai-service', ready: true, groundingPolicyConfigured: true });
   });
 });

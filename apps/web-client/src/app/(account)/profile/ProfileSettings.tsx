@@ -443,7 +443,7 @@ export function ProfileSettings() {
                         <Button asChild variant="outline" className="gap-2 rounded-xl border-primary/30 font-bold">
                           <Link href="/ai?view=preferences">
                             <Settings className="size-4 shrink-0" />
-                            Tùy chọn AI và học tập
+                            Hồ sơ AI
                           </Link>
                         </Button>
                     </div>

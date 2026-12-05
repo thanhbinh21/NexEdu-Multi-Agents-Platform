@@ -3,9 +3,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeCache, initCache } from '@lms/cache';
 import { createProducer, type Producer } from '@lms/kafka-client';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { aiBackgroundJobV4Schema, parseAiBackgroundJobEnvelope, type ChildTaskBindingV1 } from '@lms/types';
+import { aiBackgroundJobSchema, aiBackgroundJobV4Schema, parseAiBackgroundJobEnvelope, type ChildTaskBindingV1 } from '@lms/types';
 import { resolveDevelopmentTarget, verifyDevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
-import { loadLocalEnv } from '../../src/runtime-bootstrap.js';
+import { configureAiRuntimeEnvironment, loadLocalEnv } from '../../src/runtime-bootstrap.js';
 import { PrismaService } from '../../src/infrastructure/prisma/prisma.service.js';
 import { ChildTaskService } from '../../src/agent-core/child-task.service.js';
 import { UnifiedRunLedger } from '../../src/agent-core/unified-run.js';
@@ -15,6 +15,8 @@ import { analysisIntent, bindAnalysisResult } from '../../src/learning-research/
 import { buildAiProviderRouteSetConsent } from '../../src/agent-core/policies/canonical-routes.js';
 import { Prisma } from '../../src/generated/prisma/index.js';
 import { CompanionService } from '../../src/learning-companion/companion.service.js';
+import { StudySessionService } from '../../src/learning-companion/study-session.service.js';
+import { UnifiedCompanionService } from '../../src/learning-companion/unified-companion.service.js';
 
 const routeSet = buildAiProviderRouteSetConsent(['PRIMARY', 'SECONDARY'].map((slot, index) => ({
   slot: slot as 'PRIMARY' | 'SECONDARY',
@@ -30,6 +32,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
   const createdConversationIds: string[] = [];
   const createdProviderRequestIds: string[] = [];
   const createdOutboxIds: string[] = [];
+  const pendingCoachCases: Promise<void>[] = [];
   let prisma: PrismaService;
   let producer: Producer;
   let permits: RedisBackgroundWorkerPermitStore;
@@ -37,6 +40,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
 
   beforeAll(async () => {
     loadLocalEnv();
+    configureAiRuntimeEnvironment();
     await verifyDevelopmentTarget(resolveDevelopmentTarget('ai', { env: { ...process.env, NODE_ENV: 'development' } }));
     prisma = new PrismaService();
     await prisma.$connect();
@@ -50,9 +54,22 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
   }, 30_000);
 
   afterAll(async () => {
+    // Vitest timeouts do not cancel an async case; wait before deleting its fixture rows.
+    await Promise.allSettled(pendingCoachCases);
     if (prisma) {
+      if (createdConversationIds.length) {
+        const turns = await prisma.learningCompanionTurn.findMany({
+          where: { conversationId: { in: createdConversationIds } }, select: { id: true },
+        });
+        if (turns.length) {
+          const outboxRows = await prisma.aiAgentJobOutbox.findMany({
+            where: { dedupeKey: { in: turns.map(turn => `v2:RUN_COMPANION:${turn.id}:1`) } }, select: { id: true },
+          });
+          createdOutboxIds.push(...outboxRows.map(row => row.id));
+        }
+      }
       if (createdOutboxIds.length) {
-        await prisma.aiAgentJobOutbox.deleteMany({ where: { id: { in: createdOutboxIds } } });
+        await prisma.aiAgentJobOutbox.deleteMany({ where: { id: { in: [...new Set(createdOutboxIds)] } } });
       }
       if (createdConversationIds.length) {
         await prisma.aiUnifiedArtifact.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
@@ -62,6 +79,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
         if (runIds.length) {
           await prisma.aiRunStepReservation.deleteMany({ where: { runId: { in: runIds } } });
         }
+        await prisma.aiStudySessionCommand.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
         await prisma.aiUnifiedRun.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
         await prisma.aiStudySession.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
         await prisma.learningCompanionTurn.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
@@ -74,7 +92,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     }
     await producer?.disconnect().catch(() => undefined);
     await closeCache().catch(() => undefined);
-  }, 30_000);
+  }, 180_000);
 
   async function seedParentAndChild(opts: { childStatus?: 'QUEUED' | 'RUNNING' | 'CANCELLED'; expiredLease?: boolean; allocationStatus?: 'RESERVED' | 'SENT'; deliveryExpired?: boolean } = {}) {
     const ownerId = randomUUID();
@@ -301,6 +319,49 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     return { service: new ChildTaskService(runtime as never), runtime };
   }
 
+  function scriptedStudyServices(ownerId: string) {
+    const termsVersion = 'unified-terms-v1';
+    const cpm = {
+      getUnifiedConsentProfile: vi.fn(async () => ({ profileVersion: routeSet.routeSetVersion, termsVersion, routeSet })),
+      submitUnifiedInference: vi.fn(async (_caller: string, intent: { requestId: string; messages: Array<{ content: string }> }) => {
+        const input = JSON.parse(intent.messages[1]!.content) as { stage: string; questionNumber?: number; currentAgenda?: { topic?: string } };
+        const decision = input.stage === 'QUESTION'
+          ? { schemaVersion: 2, stage: 'QUESTION', question: { prompt: `Scripted ${input.questionNumber}: ${input.currentAgenda?.topic ?? 'topic'}` }, sourceRefIds: [], limitations: ['GENERAL'] }
+          : input.stage === 'FEEDBACK'
+            ? { schemaVersion: 2, stage: 'FEEDBACK', feedback: 'Scripted formative feedback.', sourceRefIds: [], limitations: ['GENERAL'] }
+            : { schemaVersion: 2, stage: 'SUMMARY', summary: 'Scripted session summary.', sourceRefIds: [], limitations: ['GENERAL'] };
+        return { requestId: intent.requestId, status: 'SETTLED', result: { mode: 'JSON_INTENT', decision } };
+      }),
+    };
+    const grounding = {
+      retrieveCompanionKnowledgeWithDiagnostics: async (query: string) => ({
+        bundle: { query, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' }, diagnostics: { omissions: [] },
+      }),
+      retrieveCompanionKnowledge: async (query: string) => ({ query, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' }),
+    };
+    const unified = new UnifiedCompanionService(prisma, cpm as never, grounding as never,
+      { resolveCompanionContexts: async () => ({ contexts: [], rejected: [] }) } as never,
+      { enabled: () => true, assertActive: async actor => { if (actor.userId !== ownerId) throw new Error('fixture actor mismatch'); } });
+    const study = new StudySessionService(unified);
+    const worker = new CompanionService(prisma, { enabled: true, mode: 'SCRIPTED', profileVersion: routeSet.routeSetVersion,
+      termsVersion, maxSlots: 2, maxLiveJobs: 2, leaseMs: 60_000, turnTimeoutMs: 60_000 } as never,
+    {} as never, {} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, unified, study);
+    return { unified, study, worker, cpm };
+  }
+
+  async function runAdmittedCoachTurn(
+    worker: CompanionService,
+    turnId: string,
+  ) {
+    const outbox = await prisma.aiAgentJobOutbox.findUniqueOrThrow({ where: { dedupeKey: `v2:RUN_COMPANION:${turnId}:1` } });
+    createdOutboxIds.push(outbox.id);
+    const job = aiBackgroundJobSchema.parse(outbox.job);
+    const lease = await worker.claim(turnId, job, true);
+    expect(lease).not.toBeNull();
+    await worker.runClaimed(lease!, new AbortController().signal, new Date(Date.now() + 60_000));
+  }
+
   it('expires run-owned payloads in Postgres while retaining reservation accounting', async () => {
     const ctx = await seedParentAndChild();
     const expiresAt = new Date(Date.now() - 1000);
@@ -473,4 +534,61 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     const artifacts = await prisma.aiUnifiedArtifact.findMany({ where: { childTaskId: ctx.childId } });
     expect(artifacts).toHaveLength(0);
   }, 30_000);
+
+  it.each([
+    ['SIMPLE', 2, 4, 8],
+    ['STANDARD', 4, 8, 16],
+    ['DETAILED', 6, 12, 24],
+  ] as const)('persists scripted Coach V2 %s progression, summary, and exact counters through real admission and lease', (depth, target, maxResponses, maxGenerates) => {
+    const execution = (async () => {
+      const ownerId = randomUUID();
+      const actor = { userId: ownerId, userRole: 'learner' as const, traceId: randomUUID() };
+      const { unified, study, worker, cpm } = scriptedStudyServices(ownerId);
+      const conversation = await unified.createConversation(actor, {
+        requestId: randomUUID(), engineVersion: 'UNIFIED_V1',
+        consent: { accepted: true, scope: 'CHAT_ONLY', profileVersion: routeSet.routeSetVersion, termsVersion: 'unified-terms-v1' },
+      });
+      createdConversationIds.push(conversation.conversationId);
+      const started = await study.start(actor, conversation.conversationId, {
+        schemaVersion: 2, requestId: randomUUID(), expectedRevision: conversation.revision,
+        goal: `Fixture-only topic ${depth}`, depth,
+      });
+      const questionIds: string[] = [];
+      const prompts: string[] = [];
+      let current = started;
+      await runAdmittedCoachTurn(worker, current.pendingTurnId!);
+      current = await study.get(actor, conversation.conversationId, started.id);
+      for (let index = 1; index <= target; index++) {
+        expect(current).toMatchObject({ status: 'ACTIVE', depth, questionTarget: target, currentQuestionIndex: index });
+        questionIds.push(current.question!.id);
+        prompts.push(current.question!.prompt);
+
+        const feedback = await study.respond(actor, conversation.conversationId, started.id, {
+          schemaVersion: 1, requestId: randomUUID(), expectedRevision: current.revision, response: `Answer ${index}`,
+        });
+        await runAdmittedCoachTurn(worker, feedback.pendingTurnId!);
+        current = await study.get(actor, conversation.conversationId, started.id);
+        expect(current.stage).toBe('FEEDBACK');
+
+        const next = await study.next(actor, conversation.conversationId, started.id, {
+          schemaVersion: 2, requestId: randomUUID(), expectedRevision: current.revision,
+          questionId: questionIds[index - 1]!, selfExplanation: `Self explanation ${index}`,
+        });
+        await runAdmittedCoachTurn(worker, next.pendingTurnId!);
+        current = await study.get(actor, conversation.conversationId, started.id);
+      }
+
+      expect(new Set(questionIds).size).toBe(target);
+      expect(new Set(prompts).size).toBe(target);
+      expect(current).toMatchObject({ status: 'COMPLETED', stage: 'SUMMARY', depth, questionTarget: target,
+        currentQuestionIndex: target, summary: 'Scripted session summary.' });
+      expect(current.completedQuestionIds).toHaveLength(target);
+      const persisted = await prisma.aiStudySession.findUniqueOrThrow({ where: { id: started.id } });
+      expect(persisted).toMatchObject({ sessionVersion: 2, responseCount: target, usedGenerates: 2 * target + 1,
+        reservedGenerates: 0, maxResponses, maxGenerates, status: 'COMPLETED', stage: 'SUMMARY' });
+      expect(cpm.submitUnifiedInference).toHaveBeenCalledTimes(2 * target + 1);
+    })();
+    pendingCoachCases.push(execution);
+    return execution;
+  }, 180_000);
 });

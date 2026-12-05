@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { companionReadCallV1Schema } from './companion-read-contract.js';
-import { COMPANION_BOUNDS, companionContextRefSchema, companionContextRefsSchema } from './learning-companion.js';
+import { COMPANION_BOUNDS, companionContextRefSchema, companionContextRefsSchema, roadmapWorkflowV1Schema } from './learning-companion.js';
+import { ownerStructureEditChangeV3Schema } from './owner-edit.js';
 
 export const AI_LEGACY_ENGINE_VERSION = 'LEGACY_V1';
 export const AI_UNIFIED_ENGINE_VERSION = 'UNIFIED_V1';
@@ -22,6 +23,20 @@ export const AI_UNIFIED_LIMITS = {
   childOutputTokens: 4_000,
 } as const;
 
+export const AI_PROFILE_V2_KEYS = [
+  'GOAL',
+  'BACKGROUND',
+  'SELF_ASSESSED_LEVEL',
+  'INTERESTS',
+  'RESPONSE_DETAIL',
+  'EXPLANATION_STYLE',
+  'STUDY_DEPTH',
+  'AVAILABILITY',
+  'ADDITIONAL_INSTRUCTIONS',
+] as const;
+export const aiProfileFieldKeyV2Schema = z.enum(AI_PROFILE_V2_KEYS);
+export type AiProfileFieldKeyV2 = z.infer<typeof aiProfileFieldKeyV2Schema>;
+
 const v1 = { schemaVersion: z.literal(1) };
 const uuid = z.string().uuid();
 const revision = z.number().int().positive().max(2_147_483_647);
@@ -38,7 +53,7 @@ const contextDataClass = z.enum(['GENERAL', 'OWNER_SCOPED_READ']);
 const snapshotOwner = z.enum(['CATALOG', 'LEARNING', 'PLATFORM']);
 const question = z.object({ prompt: text(2_000), choices: z.array(text(500)).min(2).max(8).optional() }).strict();
 const taskStatus = z.enum(['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN', 'STALE', 'EXPIRED']);
-const catalogContentLocator = /^(?:item\.(?:summary|scope)|(?:public_roadmap|skill_roadmap)\.(?:summary|relations)|coreIdea:[a-zA-Z0-9][a-zA-Z0-9._:-]*|example:(?:0|[1-9]\d*))$/;
+const catalogContentLocator = /^(?:item\.(?:summary|scope)|(?:public_roadmap|skill_roadmap)\.(?:summary|relations|overview)|coreIdea:[a-zA-Z0-9][a-zA-Z0-9._:-]*|example:(?:0|[1-9]\d*))$/;
 const questionLocator = /^reviewQuestions\.(?:0|[1-9]\d*)$/;
 const releasedReviewLocator = /^reviewQuestions\.(?:0|[1-9]\d*)\.(?:answer|explanation)$/;
 
@@ -110,11 +125,65 @@ export type AiContextPassageV2 = z.infer<typeof aiContextPassageV2Schema>;
 export const aiAnyContextPassageSchema = z.union([aiContextPassageV1Schema, aiContextPassageV2Schema]);
 export type AiAnyContextPassage = z.infer<typeof aiAnyContextPassageSchema>;
 
+export const aiProfilePreferenceRefV2Schema = z.object({
+  id: uuid,
+  key: z.enum([...AI_PROFILE_V2_KEYS, 'STYLE']),
+  revision,
+  expiresAt: timestamp,
+}).strict();
+export type AiProfilePreferenceRefV2 = z.infer<typeof aiProfilePreferenceRefV2Schema>;
+
+export const aiQueryPurposeV1Schema = z.enum([
+  'GENERAL_EXPLANATION',
+  'ROLE_ROADMAP_DISCOVERY',
+  'SKILL_ROADMAP_DISCOVERY',
+  'ITEM_DISCOVERY',
+  'OWNED_ROADMAP_READ',
+  'NEXT_CONTENT',
+  'ROADMAP_COMPOSITION',
+  'SELECTED_SOURCE_OVERVIEW',
+]);
+export type AiQueryPurposeV1 = z.infer<typeof aiQueryPurposeV1Schema>;
+
+export const aiSelectedSourceProjectionV2Schema = z.object({
+  ref: companionContextRefSchema,
+  fingerprint: hash,
+  totalItemCount: z.number().int().min(0),
+  includedItemCount: z.number().int().min(0),
+  omittedItemCount: z.number().int().min(0),
+  includedItems: z.array(z.object({
+    id: identifier,
+    title: text(200),
+    groupTitle: text(200).optional(),
+    summary: text(500).optional(),
+    outcome: text(500).optional(),
+  }).strict()).max(60),
+  omittedItems: z.array(identifier).max(20),
+  groups: z.array(z.object({
+    id: identifier.optional(),
+    title: text(200),
+    itemCount: z.number().int().min(0),
+  }).strict()).max(20).optional(),
+  coverage: z.enum(['COMPLETE', 'PARTIAL']),
+  manifestRef: z.object({
+    entityRef: companionContextRefSchema,
+    fingerprint: hash,
+    projectionVersion: z.literal(2),
+    cursor: text(512).optional(),
+  }).strict(),
+}).strict();
+export type AiSelectedSourceProjectionV2 = z.infer<typeof aiSelectedSourceProjectionV2Schema>;
+
 export const aiContextPacketV1Schema = z.object({
   ...v1, packetId: uuid, packetHash: hash, ownerId: identifier, conversationId: uuid, turnId: uuid, runId: uuid,
-  purpose, dataClass: contextDataClass.optional(), goal: learnerText, goalHash: hash, constraints: z.array(text(1_000)).max(16), selectionRevision: revision.optional(),
+  purpose, dataClass: contextDataClass.optional(), goal: learnerText, goalHash: hash, constraints: z.array(text(1_200)).max(16), selectionRevision: revision.optional(),
   selectionHash: hash.optional(), selectedRefIds: refIds, candidateOrder: refIds, passages: z.array(aiAnyContextPassageSchema).max(24),
   ownerState: z.array(z.object({ owner: snapshotOwner, entityId: identifier, revision: revision.optional(), contentHash: hash.optional() }).strict()).max(16),
+  preferenceRefs: z.array(aiProfilePreferenceRefV2Schema).max(10).optional(),
+  sourceMode: z.enum(['AUTO', 'SELECTED']).optional(),
+  sourceProjection: z.enum(['OVERVIEW', 'FOCUSED']).optional(),
+  queryPurpose: aiQueryPurposeV1Schema.optional(),
+  selectedSources: z.array(aiSelectedSourceProjectionV2Schema).max(5).optional(),
   allowedCapabilities: z.array(z.enum(['ANSWER', 'OWNER_READ', 'PREPARE', 'STUDY_COACH', 'KNOWLEDGE_ANALYST'])).max(5),
   omissions: z.array(z.object({ refId: identifier.optional(), reason: z.enum([
     'UNAVAILABLE', 'STALE', 'RIGHTS_REQUIRED', 'NOT_RELEASED', 'BUDGET',
@@ -176,9 +245,10 @@ export const childTaskBindingV1Schema = z.object({
     : binding.purpose === 'ANALYSIS' && binding.session === undefined));
 export type ChildTaskBindingV1 = z.infer<typeof childTaskBindingV1Schema>;
 
+const unifiedReadCatalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
 const artifactContent = { title: text(200), summary: text(2_000), body: answerText };
 const suggestedIntent = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('APPEND_SKILL'), skillRoadmapId: text(200), summary: text(1_000) }).strict(),
+  z.object({ kind: z.literal('APPEND_SKILL'), skillRoadmapId: unifiedReadCatalogId, summary: text(1_000) }).strict(),
   z.object({ kind: z.enum(['CONTINUE_STUDY', 'ROADMAP']), summary: text(1_000) }).strict(),
   z.object({ kind: z.literal('ROADMAP_ITEM_ACTION'), operation: z.enum(['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'RENAME_TITLE']),
     summary: text(1_000) }).strict(),
@@ -236,7 +306,6 @@ export function validateChildResult(bindingInput: unknown, resultInput: unknown,
   return 'ACCEPT';
 }
 
-const unifiedReadCatalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
 export const unifiedReadCallV1Schema = z.union([
   companionReadCallV1Schema,
   z.discriminatedUnion('name', [
@@ -268,21 +337,114 @@ export const aiRunDecisionV1Schema = z.discriminatedUnion('kind', [
 ]);
 export type AiRunDecisionV1 = z.infer<typeof aiRunDecisionV1Schema>;
 
+const suggestedIntentV2 = z.discriminatedUnion('kind', [
+  ...suggestedIntent.options,
+  z.object({
+    kind: z.literal('ROADMAP_COMPOSITION'),
+    title: text(200),
+    planNote: text(2_000),
+    sourceFingerprint: hash.optional(),
+    groups: z.array(z.object({
+      key: z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{0,79}$/u),
+      title: text(200),
+      itemIds: z.array(unifiedReadCatalogId).min(1).max(60),
+    }).strict()).min(1).max(8),
+    items: z.array(z.object({
+      itemId: unifiedReadCatalogId,
+      sourceRoadmapId: unifiedReadCatalogId,
+      sourcePlacementId: text(160),
+      importance: z.enum(['REQUIRED', 'RECOMMENDED', 'OPTIONAL']),
+      context: z.string().max(5_000).optional(),
+    }).strict()).min(1).max(60),
+  }).strict(),
+  z.object({
+    kind: z.literal('ROADMAP_STRUCTURE_EDIT'),
+    summary: text(1_000),
+    changes: z.array(ownerStructureEditChangeV3Schema).min(1).max(28),
+  }).strict(),
+]);
+
+const v2 = { schemaVersion: z.literal(2) };
+export const aiRunDecisionV2Schema = z.discriminatedUnion('kind', [
+  z.object({ ...v2, kind: z.literal('ANSWER'), text: answerText, sourceRefIds: refIds, queryPurpose: aiQueryPurposeV1Schema.optional() }).strict(),
+  z.object({ ...v2, kind: z.literal('CLARIFY'), question: text(2_000) }).strict(),
+  z.object({ ...v2, kind: z.literal('READ'), calls: unifiedReadCallsV1Schema, queryPurpose: aiQueryPurposeV1Schema.optional() }).strict(),
+  z.object({ ...v2, kind: z.literal('PREPARE'), intent: suggestedIntentV2 }).strict(),
+  z.object({ ...v2, kind: z.literal('DELEGATE'), childKind: aiUnifiedChildKindV1Schema, goal: learnerText }).strict(),
+  z.object({ ...v2, kind: z.literal('STOP'), reason: z.enum(['BUDGET', 'INSUFFICIENT_EVIDENCE', 'UNAVAILABLE']) }).strict(),
+]);
+export type AiRunDecisionV2 = z.infer<typeof aiRunDecisionV2Schema>;
+
+export const aiStudyDepthV1Schema = z.enum(['SIMPLE', 'STANDARD', 'DETAILED']);
+export type AiStudyDepthV1 = z.infer<typeof aiStudyDepthV1Schema>;
+export const aiStudyEvidenceModeV1Schema = z.enum(['CATALOG', 'GENERAL', 'MIXED']);
+export type AiStudyEvidenceModeV1 = z.infer<typeof aiStudyEvidenceModeV1Schema>;
+
+export const AI_STUDY_DEPTH_PRESETS = {
+  SIMPLE: { questionTarget: 2, maxResponses: 4, maxGenerates: 8 },
+  STANDARD: { questionTarget: 4, maxResponses: 8, maxGenerates: 16 },
+  DETAILED: { questionTarget: 6, maxResponses: 12, maxGenerates: 24 },
+} as const;
+
 const command = { ...v1, requestId: uuid, expectedRevision: revision };
+const commandV2 = { schemaVersion: z.literal(2), requestId: uuid, expectedRevision: revision };
 const revisionCommand = z.object(command).strict();
 export const aiStudySessionStartV1Schema = z.object({
   ...command, goal: learnerText, sourceRefs: companionContextRefsSchema.optional(),
   timeboxMinutes: z.number().int().min(1).max(120).optional(),
 }).strict();
+export const aiStudySessionStartV2Schema = z.object({
+  ...commandV2,
+  goal: learnerText,
+  depth: aiStudyDepthV1Schema.optional(),
+  sourceRefs: companionContextRefsSchema.optional(),
+}).strict();
+export const aiStudySessionStartRequestSchema = z.union([aiStudySessionStartV1Schema, aiStudySessionStartV2Schema]);
 export const aiStudySessionResponseV1Schema = z.object({ ...command, response: learnerText }).strict();
 export const aiStudySessionHintV1Schema = revisionCommand;
 export const aiStudySessionRevealV1Schema = revisionCommand;
 export const aiStudySessionCancelV1Schema = revisionCommand;
+export const aiStudySessionNextV2Schema = z.object({
+  ...commandV2,
+  questionId: uuid,
+  selfExplanation: text(2_000).optional(),
+}).strict();
+export const aiStudySessionFinishV2Schema = z.object({
+  ...commandV2,
+  questionId: uuid.optional(),
+}).strict();
 export type AiStudySessionStartV1 = z.infer<typeof aiStudySessionStartV1Schema>;
+export type AiStudySessionStartV2 = z.infer<typeof aiStudySessionStartV2Schema>;
+export type AiStudySessionStartRequest = z.infer<typeof aiStudySessionStartRequestSchema>;
 export type AiStudySessionResponseV1 = z.infer<typeof aiStudySessionResponseV1Schema>;
 export type AiStudySessionHintV1 = z.infer<typeof aiStudySessionHintV1Schema>;
 export type AiStudySessionRevealV1 = z.infer<typeof aiStudySessionRevealV1Schema>;
 export type AiStudySessionCancelV1 = z.infer<typeof aiStudySessionCancelV1Schema>;
+export type AiStudySessionNextV2 = z.infer<typeof aiStudySessionNextV2Schema>;
+export type AiStudySessionFinishV2 = z.infer<typeof aiStudySessionFinishV2Schema>;
+
+export const aiStudyAgendaItemV2Schema = z.object({
+  index: z.number().int().min(1).max(6),
+  topic: text(200),
+  evidenceMode: aiStudyEvidenceModeV1Schema,
+}).strict();
+export type AiStudyAgendaItemV2 = z.infer<typeof aiStudyAgendaItemV2Schema>;
+
+export const aiStudyStateV2Schema = z.object({
+  schemaVersion: z.literal(2),
+  depth: aiStudyDepthV1Schema,
+  evidenceMode: aiStudyEvidenceModeV1Schema,
+  questionTarget: z.number().int().min(1).max(6),
+  currentQuestionIndex: z.number().int().min(0).max(6),
+  completedQuestionIds: z.array(uuid).max(6),
+  currentQuestionAttemptCount: z.number().int().min(0).max(2),
+  agenda: z.array(aiStudyAgendaItemV2Schema).min(1).max(6),
+  selectedSources: z.array(companionContextRefSchema).max(5).optional(),
+  resolvedItemIds: z.array(identifier).max(60).optional(),
+  coverageNotes: z.array(text(300)).max(8).optional(),
+  selfExplanations: z.array(z.object({ questionId: uuid, note: text(2_000) }).strict()).max(6).optional(),
+}).strict();
+export type AiStudyStateV2 = z.infer<typeof aiStudyStateV2Schema>;
 
 const scopedRef = { ...v1, id: uuid, conversationId: uuid, revision, createdAt: timestamp };
 export const aiStudySessionViewV1Schema = z.object({
@@ -290,32 +452,101 @@ export const aiStudySessionViewV1Schema = z.object({
   goal: learnerText.optional(), expiresAt: timestamp, question: question.extend({ id: uuid }).strict().optional(),
   feedback: answerText.optional(), hint: text(2_000).optional(), explanation: answerText.optional(), summary: answerText.optional(),
   pendingTurnId: uuid.optional(),
+  sessionVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  depth: aiStudyDepthV1Schema.optional(),
+  evidenceMode: aiStudyEvidenceModeV1Schema.optional(),
+  questionTarget: z.number().int().min(1).max(6).optional(),
+  currentQuestionIndex: z.number().int().min(0).max(6).optional(),
+  completedQuestionIds: z.array(uuid).max(6).optional(),
+  currentQuestionAttemptCount: z.number().int().min(0).max(2).optional(),
+  agenda: z.array(aiStudyAgendaItemV2Schema).max(6).optional(),
+  coverageNotes: z.array(text(300)).max(8).optional(),
 }).strict().refine((view) => (view.stage === 'REVEALED' || view.explanation === undefined)
   && (view.status === 'ACTIVE' || view.status === 'COMPLETED' || (view.goal === undefined && view.question === undefined
     && view.feedback === undefined && view.hint === undefined && view.explanation === undefined
-    && view.summary === undefined && view.pendingTurnId === undefined)));
+    && view.summary === undefined && view.pendingTurnId === undefined && view.agenda === undefined && view.coverageNotes === undefined)));
 export type AiStudySessionViewV1 = z.infer<typeof aiStudySessionViewV1Schema>;
 
+export const aiDisplayOpenTargetV1Schema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('CONVERSATION'), conversationId: uuid }).strict(),
+  z.object({ kind: z.literal('SESSION'), conversationId: uuid, sessionId: uuid }).strict(),
+  z.object({ kind: z.literal('ARTIFACT'), conversationId: uuid, artifactId: uuid }).strict(),
+  z.object({ kind: z.literal('JOB'), conversationId: uuid, jobId: uuid }).strict(),
+  z.object({ kind: z.literal('WORKFLOW'), conversationId: uuid, taskId: uuid }).strict(),
+  z.object({ kind: z.literal('LEGACY_RESEARCH_ARCHIVE'), taskId: uuid }).strict(),
+  z.object({ kind: z.literal('LEGACY_OPERATOR_ARCHIVE'), taskId: uuid }).strict(),
+]);
+export type AiDisplayOpenTargetV1 = z.infer<typeof aiDisplayOpenTargetV1Schema>;
+
+export const aiDisplayAllowedActionV1Schema = z.enum(['OPEN', 'CANCEL', 'RETRY', 'VIEW_RESULT', 'DELETE']);
+export type AiDisplayAllowedActionV1 = z.infer<typeof aiDisplayAllowedActionV1Schema>;
+
+export const aiDisplaySourceV1Schema = z.object({
+  refId: identifier,
+  label: text(200),
+  sectionLabel: text(200),
+  href: z.string().max(500).optional(),
+  kind: z.enum(['CATALOG_ITEM', 'PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'EXTERNAL_DOC', 'OTHER']),
+}).strict();
+export type AiDisplaySourceV1 = z.infer<typeof aiDisplaySourceV1Schema>;
+
+export const aiDisplayLimitationKindV1Schema = z.enum([
+  'SOURCE_UNAVAILABLE',
+  'SOURCE_CHANGED',
+  'PERMISSION_REQUIRED',
+  'NOT_RELEASED',
+  'PARTIAL_COVERAGE',
+  'CONTENT_LIMIT',
+  'GENERAL_KNOWLEDGE',
+  'OTHER',
+]);
+export type AiDisplayLimitationKindV1 = z.infer<typeof aiDisplayLimitationKindV1Schema>;
+
+export const aiDisplayLimitationV1Schema = z.object({
+  kind: aiDisplayLimitationKindV1Schema,
+  text: text(600),
+}).strict();
+export type AiDisplayLimitationV1 = z.infer<typeof aiDisplayLimitationV1Schema>;
+
+const displayProjectionFields = {
+  title: text(120).optional(),
+  goalSummary: text(240).optional(),
+  conversationTitle: text(120).optional(),
+  updatedAt: timestamp.optional(),
+  activityAt: timestamp.optional(),
+  allowedActions: z.array(aiDisplayAllowedActionV1Schema).max(6).optional(),
+  openTarget: aiDisplayOpenTargetV1Schema.optional(),
+  sessionId: uuid.optional(),
+  workflowTaskId: uuid.optional(),
+};
+
+export const aiUnifiedTaskKindV1Schema = z.enum(['STUDY_COACH', 'KNOWLEDGE_ANALYST', 'STUDY_SESSION', 'ROADMAP_WORKFLOW']);
+export type AiUnifiedTaskKindV1 = z.infer<typeof aiUnifiedTaskKindV1Schema>;
+
 export const aiUnifiedTaskRefV1Schema = z.object({
-  ...scopedRef, kind: aiUnifiedChildKindV1Schema, status: taskStatus, artifactId: uuid.optional(),
+  ...scopedRef, kind: aiUnifiedTaskKindV1Schema, status: taskStatus, artifactId: uuid.optional(),
+  ...displayProjectionFields,
 }).strict().refine((task) => task.status === 'COMPLETED' || task.artifactId === undefined);
 export type AiUnifiedTaskRefV1 = z.infer<typeof aiUnifiedTaskRefV1Schema>;
 
 const artifactRef = {
   ...scopedRef, kind: z.enum(['STUDY_SUMMARY', 'KNOWLEDGE_ANALYSIS']),
-  status: z.enum(['AVAILABLE', 'STALE', 'REVOKED', 'EXPIRED', 'DELETED']), expiresAt: timestamp,
+  status: z.enum(['AVAILABLE', 'STALE', 'REVOKED', 'EXPIRED', 'DELETED', 'UNAVAILABLE']), expiresAt: timestamp,
 };
 export const aiUnifiedArtifactRefV1Schema = z.object(artifactRef).strict();
 export type AiUnifiedArtifactRefV1 = z.infer<typeof aiUnifiedArtifactRefV1Schema>;
 export const aiUnifiedArtifactViewV1Schema = z.object({
   ...artifactRef, resultHash: hash.optional(), title: artifactContent.title.optional(), summary: artifactContent.summary.optional(),
   body: artifactContent.body.optional(), sources: z.array(aiAnySourceRefSchema).max(24).optional(), limitations: limitations.optional(),
+  displaySources: z.array(aiDisplaySourceV1Schema).max(24).optional(),
+  displayLimitations: z.array(aiDisplayLimitationV1Schema).max(12).optional(),
 }).strict().refine((artifact) => artifact.status === 'AVAILABLE'
   ? artifact.resultHash !== undefined && artifact.title !== undefined && artifact.summary !== undefined
     && artifact.body !== undefined && artifact.sources !== undefined && artifact.limitations !== undefined
     && new Set(artifact.sources.map((source) => source.refId)).size === artifact.sources.length
   : artifact.resultHash === undefined && artifact.title === undefined && artifact.summary === undefined
-    && artifact.body === undefined && artifact.sources === undefined && artifact.limitations === undefined);
+    && artifact.body === undefined && artifact.sources === undefined && artifact.limitations === undefined
+    && artifact.displaySources === undefined && artifact.displayLimitations === undefined);
 export type AiUnifiedArtifactViewV1 = z.infer<typeof aiUnifiedArtifactViewV1Schema>;
 
 const historyKind = z.enum(['CONVERSATION', 'LEGACY_RESEARCH', 'LEGACY_OPERATOR', 'STUDY_SESSION', 'ARTIFACT', 'CHILD_TASK']);
@@ -324,6 +555,8 @@ const historyStatus = z.enum([
 ]);
 export const aiUnifiedHistoryRefV1Schema = z.object({
   ...scopedRef, conversationId: uuid.optional(), kind: historyKind, status: historyStatus,
+  ...displayProjectionFields,
+  artifactId: uuid.optional(),
 }).strict();
 export type AiUnifiedHistoryRefV1 = z.infer<typeof aiUnifiedHistoryRefV1Schema>;
 
@@ -365,12 +598,97 @@ export type AiLearnerPreferenceConfirmV1 = z.infer<typeof aiLearnerPreferenceCon
 export type AiLearnerPreferenceForgetV1 = z.infer<typeof aiLearnerPreferenceForgetV1Schema>;
 export type AiLearnerPreferenceViewV1 = z.infer<typeof aiLearnerPreferenceViewV1Schema>;
 
+const profileInterestsSchema = z.array(text(80)).min(1).max(8)
+  .refine((items) => new Set(items.map((item) => item.toLocaleLowerCase('en'))).size === items.length, 'Interests must be distinct');
+
+export const aiProfileValueByKeyV2Schemas = {
+  GOAL: text(500),
+  BACKGROUND: text(500),
+  SELF_ASSESSED_LEVEL: z.enum(['BEGINNER', 'FAMILIAR', 'EXPERIENCED']),
+  INTERESTS: profileInterestsSchema,
+  RESPONSE_DETAIL: z.enum(['BRIEF', 'BALANCED', 'DETAILED']),
+  EXPLANATION_STYLE: z.enum(['CONCEPT_FIRST', 'STEP_BY_STEP', 'PRACTICE_FIRST']),
+  STUDY_DEPTH: z.enum(['SIMPLE', 'STANDARD', 'DETAILED']),
+  AVAILABILITY: z.number().int().min(1).max(1_440),
+  ADDITIONAL_INSTRUCTIONS: text(1_000),
+} as const;
+
+export const aiLearnerPreferenceValueV2Schema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('GOAL'), value: aiProfileValueByKeyV2Schemas.GOAL }).strict(),
+  z.object({ kind: z.literal('BACKGROUND'), value: aiProfileValueByKeyV2Schemas.BACKGROUND }).strict(),
+  z.object({ kind: z.literal('SELF_ASSESSED_LEVEL'), value: aiProfileValueByKeyV2Schemas.SELF_ASSESSED_LEVEL }).strict(),
+  z.object({ kind: z.literal('INTERESTS'), value: aiProfileValueByKeyV2Schemas.INTERESTS }).strict(),
+  z.object({ kind: z.literal('RESPONSE_DETAIL'), value: aiProfileValueByKeyV2Schemas.RESPONSE_DETAIL }).strict(),
+  z.object({ kind: z.literal('EXPLANATION_STYLE'), value: aiProfileValueByKeyV2Schemas.EXPLANATION_STYLE }).strict(),
+  z.object({ kind: z.literal('STUDY_DEPTH'), value: aiProfileValueByKeyV2Schemas.STUDY_DEPTH }).strict(),
+  z.object({ kind: z.literal('AVAILABILITY'), value: aiProfileValueByKeyV2Schemas.AVAILABILITY }).strict(),
+  z.object({ kind: z.literal('ADDITIONAL_INSTRUCTIONS'), value: aiProfileValueByKeyV2Schemas.ADDITIONAL_INSTRUCTIONS }).strict(),
+  z.object({ kind: z.literal('STYLE'), value: z.enum(['BRIEF', 'STEP_BY_STEP', 'PRACTICE_FIRST']) }).strict(),
+]);
+export type AiLearnerPreferenceValueV2 = z.infer<typeof aiLearnerPreferenceValueV2Schema>;
+
+export const aiProfileFieldStateV2Schema = z.enum(['ACTIVE', 'EXPIRED', 'FORGOTTEN', 'NEVER_SET']);
+export const aiProfileFieldOriginV2Schema = z.enum(['LEARNER_CONFIRMED', 'LEGACY_STYLE', 'DEFAULT', 'UNSET']);
+export const aiProfileFieldViewV2Schema = z.object({
+  key: aiProfileFieldKeyV2Schema,
+  id: uuid.optional(),
+  revision: z.number().int().min(0).max(2_147_483_647),
+  value: z.unknown().optional(),
+  state: aiProfileFieldStateV2Schema,
+  origin: aiProfileFieldOriginV2Schema,
+  confirmedAt: timestamp.optional(),
+  expiresAt: timestamp.optional(),
+  legacyDependency: z.object({ id: uuid, revision }).strict().optional(),
+}).strict();
+export type AiProfileFieldViewV2 = z.infer<typeof aiProfileFieldViewV2Schema>;
+
+export const aiProfileViewV2Schema = z.object({
+  schemaVersion: z.literal(2),
+  setupComplete: z.boolean(),
+  fields: z.array(aiProfileFieldViewV2Schema).length(9),
+}).strict();
+export type AiProfileViewV2 = z.infer<typeof aiProfileViewV2Schema>;
+
+export const aiProfileBatchUpdateItemV2Schema = z.object({
+  key: aiProfileFieldKeyV2Schema,
+  expectedRevision: z.number().int().min(0).max(2_147_483_647),
+  operation: z.enum(['SET', 'FORGET']),
+  value: z.unknown().optional(),
+  expectedLegacyStyleRevision: revision.optional(),
+}).strict().superRefine((item, ctx) => {
+  if (item.operation === 'FORGET') {
+    if (item.value !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['value'], message: 'FORGET operation must not include a value' });
+    }
+    return;
+  }
+  const valueSchema = aiProfileValueByKeyV2Schemas[item.key];
+  const parsed = valueSchema.safeParse(item.value);
+  if (!parsed.success) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['value'], message: `Invalid value for ${item.key}` });
+  }
+});
+export type AiProfileBatchUpdateItemV2 = z.infer<typeof aiProfileBatchUpdateItemV2Schema>;
+
+export const aiProfileBatchSaveV2Schema = z.object({
+  schemaVersion: z.literal(2),
+  requestId: uuid,
+  confirmed: z.literal(true),
+  updates: z.array(aiProfileBatchUpdateItemV2Schema).min(1).max(10)
+    .refine((updates) => new Set(updates.map((u) => u.key)).size === updates.length, 'Updates must target distinct keys'),
+}).strict();
+export type AiProfileBatchSaveV2 = z.infer<typeof aiProfileBatchSaveV2Schema>;
+
+export const aiPreferencesQuerySchema = z.object({
+  schemaVersion: z.enum(['1', '2']).optional(),
+}).strict();
+
 export const aiConversationWorkingStateV1Schema = z.object({
   ...v1,
   workingRevision: revision,
   selectionEpoch: revision,
   currentGoal: learnerText.optional(),
-  explicitConstraints: z.array(text(500)).max(16),
+  explicitConstraints: z.array(text(1_200)).max(16),
   orderedObservedRefs: z.array(z.object({
     ordinal: z.number().int().min(1).max(24),
     ref: companionContextRefSchema,
@@ -398,9 +716,11 @@ export const aiConversationWorkingStateV1Schema = z.object({
   summaryHash: hash.optional(),
   preferenceRefs: z.array(z.object({
     id: uuid,
-    kind: z.enum(['GOAL', 'AVAILABILITY', 'STYLE']),
+    kind: z.enum(['GOAL', 'AVAILABILITY', 'STYLE', ...AI_PROFILE_V2_KEYS]),
     revision,
     expiresAt: timestamp,
-  }).strict()).max(8),
+  }).strict()).max(10),
+  workflowMode: z.enum(['CHAT', 'ROADMAP']).optional(),
+  roadmapWorkflow: roadmapWorkflowV1Schema.optional(),
 }).strict();
 export type AiConversationWorkingStateV1 = z.infer<typeof aiConversationWorkingStateV1Schema>;

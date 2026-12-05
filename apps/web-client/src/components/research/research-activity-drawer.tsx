@@ -34,6 +34,19 @@ export interface ResearchActivityDrawerProps {
   unifiedTaskList?: ReactNode;
 }
 
+export function getUnifiedDrawerLegacyVisibility(
+  hasUnifiedTasks: boolean,
+  activeLegacyCount: number,
+  loading = false,
+  hasError = false,
+) {
+  return {
+    showActiveLegacySection: !hasUnifiedTasks || activeLegacyCount > 0 || loading || hasError,
+    showRecentLegacySection: !hasUnifiedTasks,
+    footerArchiveLabel: hasUnifiedTasks ? 'Báo cáo cũ' : 'Lịch sử nghiên cứu',
+  };
+}
+
 export function ResearchActivityDrawer({
   open,
   onClose,
@@ -171,6 +184,9 @@ export function ResearchActivityDrawer({
       </li>
     );
   };
+  const legacyVisibility = getUnifiedDrawerLegacyVisibility(
+    Boolean(unifiedTaskList), activeTasks.length, loading, Boolean(error),
+  );
 
   return (
     <DialogPortal>
@@ -240,26 +256,36 @@ export function ResearchActivityDrawer({
 
             <div className="flex-1 space-y-5 overflow-y-auto p-4">
               {unifiedTaskList}
-              {error && (
-                <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                  {error}
-                </p>
+
+              {legacyVisibility.showActiveLegacySection && (
+                <section aria-label={unifiedTaskList ? 'Nghiên cứu cũ đang xử lý' : 'Đang thực hiện'}>
+                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {unifiedTaskList ? `Nghiên cứu cũ đang xử lý (${activeTasks.length})` : `Đang hỗ trợ (${activeTasks.length})`}
+                  </h3>
+                  {loading && (
+                    <p role="status" className="mb-2 text-xs text-muted-foreground">
+                      {activeTasks.length ? 'Đang làm mới trạng thái; dữ liệu gần nhất vẫn đang hiển thị.' : 'Đang tải trạng thái nghiên cứu cũ…'}
+                    </p>
+                  )}
+                  {error && (
+                    <div role="alert" className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">
+                      <span>Chưa thể làm mới trạng thái. Đang giữ dữ liệu gần nhất.</span>
+                      <Button type="button" size="sm" variant="link" disabled={loading} className="h-auto px-0 text-xs" onClick={() => void refreshNow({ scope: 'all' })}>
+                        Thử lại
+                      </Button>
+                    </div>
+                  )}
+                  {activeTasks.length > 0 ? (
+                    <ul className="space-y-2.5">{activeTasks.map(renderTaskRow)}</ul>
+                  ) : !loading && !error ? (
+                    <p className="rounded-xl border border-dashed border-border/80 bg-muted/30 p-3.5 text-xs text-muted-foreground">
+                      Hiện chưa có yêu cầu nghiên cứu sâu nào đang chạy nền.
+                    </p>
+                  ) : null}
+                </section>
               )}
 
-              <section aria-label="Đang thực hiện">
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Đang hỗ trợ ({activeTasks.length})
-                </h3>
-                {activeTasks.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-border/80 bg-muted/30 p-3.5 text-xs text-muted-foreground">
-                    Hiện chưa có yêu cầu nghiên cứu sâu nào đang chạy nền.
-                  </p>
-                ) : (
-                  <ul className="space-y-2.5">{activeTasks.map(renderTaskRow)}</ul>
-                )}
-              </section>
-
-              {recentTasks.length > 0 && (
+              {legacyVisibility.showRecentLegacySection && recentTasks.length > 0 && (
                 <section aria-label="Hoàn tất gần đây">
                   <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     Gần đây ({recentTasks.length})
@@ -275,7 +301,7 @@ export function ResearchActivityDrawer({
                 onClick={onClose}
                 className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <span>Lịch sử nghiên cứu</span>
+                <span>{legacyVisibility.footerArchiveLabel}</span>
                 <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </Link>
             </div>

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { creatorSelectorKey, validatePersonalRoadmapDocument } from '@lms/types';
-import type { OwnerEditRecipeV1, OwnerItemActionV2, PersonalPlacementOrigin, PersonalRoadmapDocument,
+import { composedRoadmapSourcePayloadV3, creatorSelectorKey, ownerComposedRoadmapRecipeV3Schema, ownerStructureEditRecipeV3Schema, personalPlacementId, validatePersonalRoadmapDocument } from '@lms/types';
+import type { OwnerComposedRoadmapRecipeV3, OwnerEditRecipeV1, OwnerItemActionV2, OwnerPreparedProposal, OwnerStructureEditRecipeV3, PersonalPlacementOrigin, PersonalRoadmapDocument,
   PersonalRoadmapEditPreviewOperationV1, Roadmap, RoadmapCatalogSnapshot } from '@lms/types';
 import { PersonalRoadmapError, personalFingerprint, personalRecord } from './personal-roadmap-command.js';
 
@@ -351,4 +351,368 @@ export function preparePersonalRoadmapEdit(document: PersonalRoadmapDocument, ra
     removedPlacements: removed.map(placement => ({ placementId: placement.id, itemId: placement.ref.kind === 'CANONICAL' ? placement.ref.itemId : '',
       groupId: placement.groupId, order: placement.order, importance: placement.importance, contextLength: placement.context.trim().length })),
     ...operationDetails } };
+}
+
+function deterministicComposedUuid(purpose: string, seed: string, key: string): string {
+  const digest = personalFingerprint({ purpose, seed, key });
+  const variant = ((Number.parseInt(digest[16]!, 16) & 0x3) | 0x8).toString(16);
+  return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-${variant}${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+}
+
+export interface PreparedComposedCreate {
+  recipe: OwnerComposedRoadmapRecipeV3;
+  recipeHash: string;
+  sourceFingerprint: string;
+  projection: {
+    title: string;
+    status: 'ACTIVE';
+    revision: 1;
+    sourceRoadmapId: null;
+    document: PersonalRoadmapDocument;
+    learningState: {
+      cursorPlacementId: null;
+      selectedChoices: Record<string, string>;
+      skippedPlacementIds: string[];
+      notes: Record<string, string>;
+      privateStatuses: Record<string, never>;
+    };
+  };
+  effectiveHash: string;
+  documentHash: string;
+  initStateHash: string;
+  preview: Extract<OwnerPreparedProposal['preview'], { kind: 'COMPOSED_ROADMAP' }>;
+}
+
+export function prepareComposedRoadmapCreate(catalog: RoadmapCatalogSnapshot, rawRecipe: OwnerComposedRoadmapRecipeV3): PreparedComposedCreate {
+  const recipe = ownerComposedRoadmapRecipeV3Schema.parse(rawRecipe);
+  const title = recipe.title.trim();
+  if (!title || title.length > 200 || /[\u0000-\u001f\u007f]/u.test(title)) {
+    throw new PersonalRoadmapError('INVALID_INPUT', 400, 'Plan title must contain 1 to 200 characters');
+  }
+  const publicRoadmaps = new Map(
+    catalog.dataset.roadmaps
+      .filter((roadmap) => ['PREVIEW', 'SUPPORTED'].includes(roadmap.status))
+      .map((roadmap) => [roadmap.id, roadmap]),
+  );
+  const itemsById = new Map(catalog.dataset.items.map((item) => [item.id, item]));
+  const recipeItemById = new Map(recipe.items.map((entry) => [entry.itemId, entry]));
+
+  for (const item of recipe.items) {
+    const source = publicRoadmaps.get(item.sourceRoadmapId);
+    const placement = source?.placements.find((candidate) => candidate.id === item.sourcePlacementId && candidate.itemId === item.itemId);
+    if (!source || !placement) {
+      throw new PersonalRoadmapError('SOURCE_CHANGED', 409, 'Selected source roadmap or placement is no longer publicly available');
+    }
+    if (!itemsById.has(item.itemId)) {
+      throw new PersonalRoadmapError('ITEM_UNAVAILABLE', 409, 'Selected canonical item is unavailable');
+    }
+  }
+
+  const sourceFingerprint = personalFingerprint(composedRoadmapSourcePayloadV3(catalog.dataset, recipe.items));
+  if (sourceFingerprint !== recipe.sourceFingerprint) {
+    throw new PersonalRoadmapError('STALE_PROPOSAL', 409, 'Selected catalog sources changed; review the preview and retry');
+  }
+
+  const groups: PersonalRoadmapDocument['groups'] = [];
+  const placements: PersonalRoadmapDocument['placements'] = [];
+  const warnings: Array<{ code: string; reason: string; placementId?: string; relatedId?: string }> = [];
+  let placementOrder = 0;
+
+  for (const [groupOrder, groupInput] of recipe.groups.entries()) {
+    const groupId = deterministicComposedUuid('composed-group-v3', recipe.commandId, groupInput.key);
+    groups.push({ id: groupId, title: groupInput.title, order: groupOrder });
+    for (const itemId of groupInput.itemIds) {
+      const itemInput = recipeItemById.get(itemId)!;
+      const sourceRoadmap = publicRoadmaps.get(itemInput.sourceRoadmapId)!;
+      const sourcePlacement = sourceRoadmap.placements.find((candidate) => candidate.id === itemInput.sourcePlacementId && candidate.itemId === itemId)!;
+      const ref = { kind: 'CANONICAL' as const, itemId };
+      const placementId = personalPlacementId(ref);
+      const origin = personalOrigin(sourceRoadmap, sourcePlacement.id);
+      if (sourcePlacement.choiceMembership || sourcePlacement.branchId) {
+        warnings.push({
+          code: 'PARTIAL_CHOICE_SOURCE',
+          reason: 'Mục này thuộc một nhánh lựa chọn ở lộ trình gốc và được đưa vào lộ trình ghép dưới dạng mục đơn lẻ.',
+          placementId,
+          relatedId: sourcePlacement.choiceMembership?.choiceSetId ?? sourcePlacement.branchId,
+        });
+      }
+      placements.push({
+        id: placementId,
+        ref,
+        groupId,
+        order: placementOrder++,
+        importance: itemInput.importance,
+        context: itemInput.context ?? '',
+        origin,
+      });
+    }
+  }
+
+  const document: PersonalRoadmapDocument = {
+    planNote: recipe.planNote,
+    groups,
+    placements,
+    relations: [],
+    branches: [],
+    choiceSets: [],
+    privateItems: [],
+  };
+
+  const canonicalPlacements = new Map(placements.map((entry) => [
+    entry.ref.kind === 'CANONICAL' ? entry.ref.itemId : '',
+    entry,
+  ]));
+  const outgoing = new Map<string, Set<string>>();
+  function reaches(from: string, to: string, seen = new Set<string>()): boolean {
+    if (from === to) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return [...(outgoing.get(from) ?? [])].some((id) => reaches(id, to, seen));
+  }
+
+  for (const entry of placements) {
+    for (const prerequisite of entry.origin?.prerequisites ?? []) {
+      const prior = canonicalPlacements.get(prerequisite.itemId);
+      if (!prior) {
+        warnings.push({
+          code: 'MISSING_PREREQUISITE',
+          reason: 'Một kiến thức tiên quyết từ lộ trình gốc chưa có mặt trong lộ trình ghép này.',
+          placementId: entry.id,
+          relatedId: prerequisite.itemId,
+        });
+        continue;
+      }
+      if (prior.order >= entry.order) {
+        warnings.push({
+          code: 'PREREQUISITE_ORDER_WARNING',
+          reason: 'Thứ tự giai đoạn hiện tại đặt mục này trước một kiến thức tiên quyết gợi ý.',
+          placementId: entry.id,
+          relatedId: prior.id,
+        });
+        continue;
+      }
+      if (reaches(entry.id, prior.id) || outgoing.get(prior.id)?.has(entry.id)) continue;
+      const next = outgoing.get(prior.id) ?? new Set<string>();
+      next.add(entry.id);
+      outgoing.set(prior.id, next);
+      document.relations.push({
+        id: `composed.edge.${personalFingerprint([prior.id, entry.id]).slice(0, 24)}`,
+        type: 'RECOMMENDED_BEFORE',
+        fromPlacementId: prior.id,
+        toPlacementId: entry.id,
+        reason: prerequisite.reason,
+      });
+    }
+  }
+
+  const validation = validatePersonalRoadmapDocument(document);
+  if (validation.errors.length) {
+    throw new PersonalRoadmapError(
+      validation.errors.some((error) => error.reason === 'DOCUMENT_TOO_LARGE') ? 'DOCUMENT_TOO_LARGE' : 'INVALID_GRAPH',
+      validation.errors.some((error) => error.reason === 'DOCUMENT_TOO_LARGE') ? 413 : 400,
+      validation.errors[0]!.reason,
+    );
+  }
+
+  const learningState: PreparedComposedCreate['projection']['learningState'] = {
+    cursorPlacementId: null,
+    selectedChoices: {},
+    skippedPlacementIds: [],
+    notes: {},
+    privateStatuses: {},
+  };
+  const projection: PreparedComposedCreate['projection'] = {
+    title,
+    status: 'ACTIVE',
+    revision: 1,
+    sourceRoadmapId: null,
+    document,
+    learningState,
+  };
+  const publicSources = {
+    roadmapIds: [...new Set(recipe.items.map((item) => item.sourceRoadmapId))].sort(),
+    itemIds: [...new Set(recipe.items.map((item) => item.itemId))].sort(),
+  };
+  return {
+    recipe,
+    recipeHash: personalFingerprint(recipe),
+    sourceFingerprint,
+    projection,
+    effectiveHash: personalFingerprint({ sourceFingerprint, projection }),
+    documentHash: personalFingerprint(document),
+    initStateHash: personalFingerprint(learningState),
+    preview: {
+      kind: 'COMPOSED_ROADMAP',
+      title,
+      document,
+      publicSources,
+      warnings: warnings.slice(0, 100),
+      coverage: {
+        requestedItems: recipe.items.length,
+        includedItems: placements.length,
+        sourceRoadmapCount: publicSources.roadmapIds.length,
+        preservedRelations: document.relations.length,
+      },
+    },
+  };
+}
+
+export function prepareStructureEditDocument(
+  document: PersonalRoadmapDocument,
+  rawState: unknown,
+  rawRecipe: OwnerStructureEditRecipeV3,
+) {
+  const recipe = ownerStructureEditRecipeV3Schema.parse(rawRecipe);
+  const initialValidation = validatePersonalRoadmapDocument(document);
+  if (initialValidation.errors.length) {
+    throw new PersonalRoadmapError('INVALID_GRAPH', 409, 'The owned roadmap has invalid structure');
+  }
+  const sourceDocumentHash = personalFingerprint(document);
+  if (sourceDocumentHash !== recipe.sourceDocumentHash) {
+    throw new PersonalRoadmapError('REVISION_CONFLICT', 409, 'The roadmap structure changed before applying this edit');
+  }
+
+  const next = structuredClone(document);
+  const newGroupIds = new Map<string, string>();
+
+  const renumberGroups = (parentId?: string) => {
+    const siblings = next.groups
+      .filter((group) => (group.parentId ?? undefined) === parentId)
+      .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+    siblings.forEach((group, index) => { group.order = index; });
+  };
+
+  for (const change of recipe.changes) {
+    if (change.kind === 'GROUP_ADD') {
+      if (next.groups.length >= 100) {
+        throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'Roadmap has reached maximum group count');
+      }
+      const groupId = deterministicComposedUuid('composed-edit-group-v3', recipe.commandId, change.key);
+      if (next.groups.some((group) => group.id === groupId)) {
+        throw new PersonalRoadmapError('INVALID_INPUT', 400, 'Group already exists');
+      }
+      const roots = next.groups
+        .filter((group) => !group.parentId)
+        .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+      let insertIndex = roots.length;
+      if (change.afterGroupId === null) {
+        insertIndex = 0;
+      } else if (typeof change.afterGroupId === 'string') {
+        const idx = roots.findIndex((group) => group.id === change.afterGroupId);
+        if (idx < 0) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Target afterGroupId does not exist');
+        insertIndex = idx + 1;
+      }
+      const added = { id: groupId, title: change.title, order: 0 };
+      roots.splice(insertIndex, 0, added);
+      roots.forEach((group, index) => { group.order = index; });
+      const nonRoots = next.groups.filter((group) => Boolean(group.parentId));
+      next.groups = [...roots, ...nonRoots];
+      newGroupIds.set(change.key, groupId);
+    } else if (change.kind === 'GROUP_RENAME') {
+      const target = next.groups.find((group) => group.id === change.groupId);
+      if (!target) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Target group does not exist');
+      target.title = change.title;
+    } else if (change.kind === 'GROUP_MOVE') {
+      const target = next.groups.find((group) => group.id === change.groupId);
+      if (!target) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Target group does not exist');
+      if (change.afterGroupId === change.groupId) {
+        throw new PersonalRoadmapError('INVALID_INPUT', 400, 'A group cannot follow itself');
+      }
+      const parentKey = target.parentId ?? undefined;
+      const siblings = next.groups
+        .filter((group) => (group.parentId ?? undefined) === parentKey && group.id !== target.id)
+        .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+      let insertIndex = 0;
+      if (change.afterGroupId !== null) {
+        const idx = siblings.findIndex((group) => group.id === change.afterGroupId);
+        if (idx < 0) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Target afterGroupId does not exist in sibling scope');
+        insertIndex = idx + 1;
+      }
+      siblings.splice(insertIndex, 0, target);
+      siblings.forEach((group, index) => { group.order = index; });
+    } else if (change.kind === 'PLACEMENT_MOVE') {
+      const placement = next.placements.find((candidate) => candidate.id === change.placementId);
+      if (!placement) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Target placement does not exist');
+      const targetGroupId = change.groupRef.kind === 'EXISTING'
+        ? change.groupRef.id
+        : newGroupIds.get(change.groupRef.id);
+      const targetGroup = targetGroupId ? next.groups.find((group) => group.id === targetGroupId) : undefined;
+      if (!targetGroup || !targetGroupId) {
+        throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Target destination group does not exist');
+      }
+      if (change.afterPlacementId === placement.id) {
+        throw new PersonalRoadmapError('INVALID_INPUT', 400, 'A placement cannot follow itself');
+      }
+      const sorted = [...next.placements]
+        .filter((candidate) => candidate.id !== placement.id)
+        .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+      placement.groupId = targetGroupId;
+      let insertIndex = sorted.length;
+      if (typeof change.afterPlacementId === 'string') {
+        const idx = sorted.findIndex((candidate) => candidate.id === change.afterPlacementId && candidate.groupId === targetGroupId);
+        if (idx < 0) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Target afterPlacementId does not exist in destination group');
+        insertIndex = idx + 1;
+      } else if (change.afterPlacementId === null) {
+        const firstInGroup = sorted.findIndex((candidate) => candidate.groupId === targetGroupId);
+        if (firstInGroup >= 0) {
+          insertIndex = firstInGroup;
+        } else {
+          const groupOrderById = new Map(next.groups.map((group) => [group.id, group.order]));
+          const targetOrder = targetGroup.order;
+          const nextGroupIdx = sorted.findIndex((candidate) => (groupOrderById.get(candidate.groupId) ?? Number.MAX_SAFE_INTEGER) > targetOrder);
+          insertIndex = nextGroupIdx >= 0 ? nextGroupIdx : sorted.length;
+        }
+      } else {
+        const lastInGroup = [...sorted].reverse().findIndex((candidate) => candidate.groupId === targetGroupId);
+        if (lastInGroup >= 0) {
+          insertIndex = sorted.length - lastInGroup;
+        } else {
+          const groupOrderById = new Map(next.groups.map((group) => [group.id, group.order]));
+          const targetOrder = targetGroup.order;
+          const nextGroupIdx = sorted.findIndex((candidate) => (groupOrderById.get(candidate.groupId) ?? Number.MAX_SAFE_INTEGER) > targetOrder);
+          insertIndex = nextGroupIdx >= 0 ? nextGroupIdx : sorted.length;
+        }
+      }
+      sorted.splice(insertIndex, 0, placement);
+      next.placements = sorted.map((entry, order) => ({ ...entry, order }));
+    } else if (change.kind === 'GROUP_REMOVE_EMPTY') {
+      const target = next.groups.find((group) => group.id === change.groupId);
+      if (!target) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Target group does not exist');
+      if (next.groups.length <= 1) {
+        throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'Roadmap must retain at least one group');
+      }
+      if (next.placements.some((placement) => placement.groupId === target.id)
+        || next.groups.some((group) => group.parentId === target.id)) {
+        throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'Only empty groups without placements or subgroups can be removed');
+      }
+      const parentId = target.parentId ?? undefined;
+      next.groups = next.groups.filter((group) => group.id !== target.id);
+      renumberGroups(parentId);
+    }
+  }
+
+  const validation = validatePersonalRoadmapDocument(next);
+  if (validation.errors.length) {
+    throw new PersonalRoadmapError(
+      validation.errors.some((error) => error.reason === 'DOCUMENT_TOO_LARGE') ? 'DOCUMENT_TOO_LARGE' : 'INVALID_GRAPH',
+      validation.errors.some((error) => error.reason === 'DOCUMENT_TOO_LARGE') ? 413 : 400,
+      validation.errors[0]!.reason,
+    );
+  }
+  const orderByPlacement = new Map(next.placements.map((placement) => [placement.id, placement.order]));
+  if (next.relations.some((relation) => relation.type === 'PREREQUISITE'
+    && (orderByPlacement.get(relation.fromPlacementId) ?? 0) >= (orderByPlacement.get(relation.toPlacementId) ?? 0))) {
+    throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'Structural move would violate a hard prerequisite ordering relation');
+  }
+  const warnings = validation.warnings.slice(0, 50).map((warning) => ({
+    code: warning.reason,
+    reason: warning.placementId ? `${warning.reason}:${warning.placementId}` : warning.reason,
+  }));
+  return {
+    document: next,
+    learningState: rawState,
+    sourceDocumentHash,
+    resultingDocumentHash: personalFingerprint(next),
+    warnings,
+  };
 }

@@ -123,6 +123,38 @@ describe('Creator Path server-priced checkout', () => {
 
   afterEach(() => vi.unstubAllEnvs());
 
+  it('quotes a 12-content path without exhausting the Learning connection limit', async () => {
+    const lookup = await catalog.fetchCreatorPathPurchaseCatalog();
+    lookup.catalog.contents = Array.from({ length: 12 }, (_, index) => ({
+      ...lookup.catalog.contents[0], contentId: `content-${index}`,
+    }));
+    let active = 0;
+    learning.checkEnrollmentStatus.mockImplementation(async () => {
+      active++;
+      const admitted = active <= 8;
+      await new Promise(resolve => setTimeout(resolve, 1));
+      active--;
+      return admitted ? 'NOT_ENROLLED' : 'UNAVAILABLE';
+    });
+    const response = createResponse();
+
+    await controller.quoteCreatorPath(pathId, { headers: {} } as any, response);
+
+    expect(response.status).toHaveBeenCalledWith(200);
+    expect(learning.checkEnrollmentStatus).toHaveBeenCalledTimes(12);
+    expect(response.json.mock.calls[0][0].data.amount).toBe(lookup.catalog.priceVnd);
+  });
+
+  it('does not issue a quote when a Content ownership check is unavailable', async () => {
+    learning.checkEnrollmentStatus.mockResolvedValueOnce('UNAVAILABLE');
+    const response = createResponse();
+
+    await controller.quoteCreatorPath(pathId, { headers: {} } as any, response);
+
+    expect(response.status).toHaveBeenCalledWith(503);
+    expect(quoteCreate).not.toHaveBeenCalled();
+  });
+
   it('charges the fixed Path price without subtracting owned or trial Content', async () => {
     const quoteResponse = createResponse();
     await controller.quoteCreatorPath(pathId, { headers: { 'x-trace-id': 'trace-1' }, query: {} } as any, quoteResponse as any);

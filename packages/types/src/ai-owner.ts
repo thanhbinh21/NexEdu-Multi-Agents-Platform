@@ -18,12 +18,19 @@ import { companionContextRefsSchema, companionGenerationInputSchema, companionRe
   companionOwnedRoadmapReadSummaryV1Schema, companionPublicRoadmapReadSummaryV1Schema, companionReadAnswerV1Schema,
   companionRoadmapReadSummaryV1Schema, resolvedCompanionContextSchema } from './learning-companion.js';
 import { validateRoadmapDataset, type RoadmapDataset } from './roadmap.js';
-import { OWNER_ITEM_ACTION_MAX_PLACEMENTS, ownerEditRecipeV1Schema, ownerItemActionV2Schema,
-  ownerRoadmapActionOperationSchema } from './owner-edit.js';
-export { OWNER_ITEM_ACTION_MAX_PLACEMENTS, ownerEditOperationV1Schema, ownerEditRecipeInputV1Schema, ownerEditRecipeV1Schema,
-  ownerItemActionInputV2Schema, ownerItemActionV2Schema, ownerRoadmapActionOperationSchema } from './owner-edit.js';
-export type { OwnerEditOperationV1, OwnerEditRecipeInputV1, OwnerEditRecipeV1, OwnerItemActionInputV2, OwnerItemActionV2,
-  OwnerRoadmapActionOperation } from './owner-edit.js';
+import { OWNER_ITEM_ACTION_MAX_PLACEMENTS, ownerComposedRoadmapGroupV3Schema, ownerComposedRoadmapItemV3Schema,
+  ownerComposedRoadmapRecipeV3BaseSchema, ownerEditRecipeV1Schema, ownerItemActionV2Schema,
+  ownerRoadmapActionOperationSchema, ownerStructureEditChangeV3Schema, ownerStructureEditRecipeV3BaseSchema,
+  ownerStructureEditRecipeV3Schema, validateComposedRoadmapRecipeV3Fields } from './owner-edit.js';
+export { OWNER_ITEM_ACTION_MAX_PLACEMENTS, ownerComposedRoadmapGroupV3Schema, ownerComposedRoadmapInputV3Schema,
+  ownerComposedRoadmapItemV3Schema, ownerComposedRoadmapRecipeV3BaseSchema, ownerEditOperationV1Schema,
+  ownerEditRecipeInputV1Schema, ownerEditRecipeV1Schema, ownerItemActionInputV2Schema, ownerItemActionV2Schema,
+  ownerRoadmapActionOperationSchema, ownerStructureEditChangeV3Schema, ownerStructureEditInputV3Schema,
+  ownerStructureEditRecipeV3Schema, validateComposedRoadmapRecipeV3Fields, validateStructureEditChanges } from './owner-edit.js';
+import { validateStructureEditChanges } from './owner-edit.js';
+export type { OwnerComposedRoadmapInputV3, OwnerEditOperationV1, OwnerEditRecipeInputV1, OwnerEditRecipeV1,
+  OwnerItemActionInputV2, OwnerItemActionV2, OwnerRoadmapActionOperation, OwnerStructureEditChangeV3,
+  OwnerStructureEditInputV3, OwnerStructureEditRecipeV3 } from './owner-edit.js';
 
 const uuid = z.string().uuid();
 export const authUserIdSchema = z.string().min(1).max(120);
@@ -62,8 +69,69 @@ const archiveRecipeSchema = z.object({
   planId: uuid,
   expectedRevision: revision,
 }).strict();
-export const ownerRecipeSchema = z.discriminatedUnion('mode', [skillsRecipeSchema, addSkillRecipeSchema, archiveRecipeSchema,
-  ...ownerEditRecipeV1Schema.options, ...ownerItemActionV2Schema.options]);
+export const ownerComposedRoadmapRecipeV3Schema = ownerComposedRoadmapRecipeV3BaseSchema.superRefine(validateComposedRoadmapRecipeV3Fields);
+export type OwnerComposedRoadmapRecipeV3 = z.infer<typeof ownerComposedRoadmapRecipeV3Schema>;
+
+/** Deterministic canonical payload hashed for COMPOSED_ROADMAP `sourceFingerprint` across Learning and AI. */
+export function composedRoadmapSourcePayloadV3(
+  dataset: RoadmapDataset,
+  items: ReadonlyArray<Pick<z.infer<typeof ownerComposedRoadmapItemV3Schema>, 'itemId' | 'sourceRoadmapId' | 'sourcePlacementId'>>,
+) {
+  const publicRoadmaps = new Map(
+    dataset.roadmaps
+      .filter((roadmap) => roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED')
+      .map((roadmap) => [roadmap.id, roadmap]),
+  );
+  const itemsById = new Map(dataset.items.map((item) => [item.id, item]));
+  const sortedRefs = [...items].sort((left, right) => left.itemId.localeCompare(right.itemId));
+  return {
+    kind: 'COMPOSED_ROADMAP_SOURCE_V3' as const,
+    items: sortedRefs.map((ref) => {
+      const roadmap = publicRoadmaps.get(ref.sourceRoadmapId);
+      const placement = roadmap?.placements.find(
+        (candidate) => candidate.id === ref.sourcePlacementId && candidate.itemId === ref.itemId,
+      );
+      const item = itemsById.get(ref.itemId);
+      if (!roadmap || !placement || !item) {
+        throw new TypeError(`Unavailable canonical composed source ref: ${ref.itemId}`);
+      }
+      const placementsById = new Map(roadmap.placements.map((candidate) => [candidate.id, candidate]));
+      const prerequisites = roadmap.relations
+        .filter((relation) => relation.type === 'PREREQUISITE' && relation.toPlacementId === placement.id)
+        .map((relation) => ({
+          itemId: placementsById.get(relation.fromPlacementId)?.itemId ?? '',
+          reason: relation.reason,
+        }))
+        .sort((left, right) => left.itemId.localeCompare(right.itemId));
+      return {
+        itemId: ref.itemId,
+        itemTitle: item.title,
+        sourceRoadmapId: roadmap.id,
+        roadmapStatus: roadmap.status,
+        sourcePlacementId: placement.id,
+        choiceMembership: placement.choiceMembership ?? null,
+        branchId: placement.branchId ?? null,
+        prerequisites,
+      };
+    }),
+  };
+}
+
+export const ownerRecipeSchema = z.discriminatedUnion('mode', [
+  skillsRecipeSchema,
+  addSkillRecipeSchema,
+  archiveRecipeSchema,
+  ownerComposedRoadmapRecipeV3BaseSchema,
+  ownerStructureEditRecipeV3BaseSchema,
+  ...ownerEditRecipeV1Schema.options,
+  ...ownerItemActionV2Schema.options,
+]).superRefine((recipe, ctx) => {
+  if (recipe.mode === 'COMPOSED_ROADMAP') {
+    validateComposedRoadmapRecipeV3Fields(recipe, ctx);
+  } else if (recipe.mode === 'EDIT_COMPOSED_STRUCTURE') {
+    validateStructureEditChanges(recipe.changes, ctx);
+  }
+});
 export type OwnerRecipe = z.infer<typeof ownerRecipeSchema>;
 
 const ownerAdmissionRequestBaseSchema = z.discriminatedUnion('kind', [
@@ -173,10 +241,45 @@ const editRoadmapPreviewV1Schema = z.object({ kind: z.literal('EDIT_OWNED_ROADMA
       before: z.array(editOrderRowV1Schema).min(1).max(OWNER_ITEM_ACTION_MAX_PLACEMENTS),
       after: z.array(editOrderRowV1Schema).min(1).max(OWNER_ITEM_ACTION_MAX_PLACEMENTS) }).strict(),
   ]) }).strict();
+const composedRoadmapPreviewSchema = z.object({
+  kind: z.literal('COMPOSED_ROADMAP'),
+  title: boundedLabel,
+  document: z.unknown().refine((value) => validatePersonalRoadmapDocument(value).errors.length === 0),
+  publicSources: z.object({ roadmapIds: z.array(catalogId).max(100), itemIds: z.array(catalogId).max(1500) }).strict(),
+  warnings: z.array(z.object({
+    code: boundedLabel,
+    reason: boundedLabel,
+    placementId: z.string().max(160).optional(),
+    relatedId: z.string().max(160).optional(),
+  }).strict()).max(100),
+  coverage: z.object({
+    requestedItems: z.number().int().min(1).max(60),
+    includedItems: z.number().int().min(1).max(60),
+    sourceRoadmapCount: z.number().int().min(1).max(100),
+    preservedRelations: z.number().int().min(0).max(500),
+  }).strict(),
+}).strict();
+
+const editComposedStructurePreviewSchema = z.object({
+  kind: z.literal('EDIT_COMPOSED_STRUCTURE'),
+  planId: uuid,
+  title: boundedLabel,
+  sourceRevision: revision,
+  sourceDocumentHash: hash,
+  resultingDocument: z.unknown().refine((value) => validatePersonalRoadmapDocument(value).errors.length === 0),
+  resultingDocumentHash: hash,
+  previewHash: hash,
+  changes: z.array(ownerStructureEditChangeV3Schema).min(1).max(28),
+  warnings: z.array(z.object({ code: boundedLabel, reason: boundedLabel }).strict()).max(50).optional(),
+}).strict();
+
 export const ownerPreparedProposalSchema = z.object({
   taskId: uuid, operationId: uuid, proposalRevision: revision, controlEpoch: epoch, commandId: uuid,
   sourceFingerprint: hash, recipeHash: hash, effectiveHash: hash, documentHash: hash, initStateHash: hash,
-  expiresAt: isoDateTime, preview: z.discriminatedUnion('kind', [skillsPreviewSchema, addSkillPreviewSchema, archivePreviewSchema, editRoadmapPreviewV1Schema]),
+  expiresAt: isoDateTime, preview: z.discriminatedUnion('kind', [
+    skillsPreviewSchema, addSkillPreviewSchema, archivePreviewSchema, editRoadmapPreviewV1Schema,
+    composedRoadmapPreviewSchema, editComposedStructurePreviewSchema,
+  ]),
 }).strict();
 export type OwnerPreparedProposal = z.infer<typeof ownerPreparedProposalSchema>;
 

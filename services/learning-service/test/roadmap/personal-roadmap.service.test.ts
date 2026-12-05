@@ -791,6 +791,43 @@ describe('PersonalRoadmapService', () => {
     expect(prisma.personalRoadmap.findMany).toHaveBeenCalledWith(expect.objectContaining({ select: {
       id: true, title: true, status: true, sourceRoadmapId: true, revision: true, createdAt: true, updatedAt: true, archivedAt: true,
     } }));
+    expect(prisma.personalRoadmap.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }] }));
+  });
+
+  it('filters explicit V2 CV/JD provenance in the database before pagination and count', async () => {
+    const { service, prisma } = serviceWith();
+    prisma.personalRoadmap.findMany = vi.fn(async () => []);
+    prisma.personalRoadmap.count = vi.fn(async () => 8);
+
+    await expect(service.list('learner-a', { status: 'ACTIVE', origin: 'CV_JD', page: 2, pageSize: 5 }))
+      .resolves.toEqual({ entries: [], total: 8, page: 2, pageSize: 5 });
+
+    const provenance = {
+      ownerId: 'learner-a', status: 'ACTIVE',
+      AND: [
+        { document: { path: ['careerSource', 'version'], equals: 2 } },
+        { OR: [
+          { document: { path: ['careerSource', 'sourceKinds'], array_contains: ['CV'] } },
+          { document: { path: ['careerSource', 'sourceKinds'], array_contains: ['JD'] } },
+        ] },
+      ],
+    };
+    expect(prisma.personalRoadmap.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: provenance,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: 5,
+      take: 5,
+      select: { id: true, title: true, status: true, sourceRoadmapId: true, revision: true, createdAt: true, updatedAt: true, archivedAt: true },
+    }));
+    expect(prisma.personalRoadmap.count).toHaveBeenCalledWith({ where: provenance });
+  });
+
+  it('rejects an unsupported list origin before querying the database', async () => {
+    const { service, prisma } = serviceWith();
+
+    await expect(service.list('learner-a', { origin: 'SKILLS' } as any)).rejects.toMatchObject({ code: 'INVALID_INPUT', statusCode: 400 });
+    expect(prisma.personalRoadmap.findMany).not.toHaveBeenCalled();
+    expect(prisma.personalRoadmap.count).not.toHaveBeenCalled();
   });
 
   it('archives through revision CAS and rejects a stale structure save', async () => {

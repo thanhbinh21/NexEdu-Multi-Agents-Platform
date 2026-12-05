@@ -100,7 +100,9 @@ export function AgentWorkspaceSidebar({
           <Agent1Avatar className="size-8" />
           <div>
             <p className="text-sm font-bold tracking-tight text-foreground">{workspaceTitle ?? 'Trợ lý học tập'}</p>
-            <p className="text-[11px] font-medium text-muted-foreground">Hỏi đáp &amp; Lập lộ trình</p>
+            <p className="text-[11px] font-medium text-muted-foreground">
+              {workspaceTitle === 'NexEdu AI' ? 'Hỏi đáp, ôn tập & lộ trình' : 'Hỏi đáp & Lập lộ trình'}
+            </p>
           </div>
         </div>
         <Button
