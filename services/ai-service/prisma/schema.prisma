@@ -615,6 +615,8 @@ model AiStudySession {
   termsVersion      String    @map("terms_version")
   policyVersion     String    @map("policy_version")
   consentRevision   Int       @map("consent_revision")
+  sessionVersion    Int       @default(1) @map("session_version")
+  studyState        Json?     @map("study_state")
   payloadExpiresAt  DateTime  @map("payload_expires_at")
   metadataExpiresAt DateTime  @map("metadata_expires_at")
   tombstonedAt      DateTime? @map("tombstoned_at")

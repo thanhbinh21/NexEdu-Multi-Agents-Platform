@@ -126,14 +126,23 @@ export async function findOperatorTaskHandoff(loadPage: (cursor?: string) => Pro
 function operatorPendingActionMatchesTask(task: OperatorTaskView) {
   const action = task.pendingAction;
   if (!action) return true;
+  if (action.lane !== 'OPERATOR') return false;
   const append = task.proposal?.append;
   const edit = task.proposal?.edit;
-  const target = edit ?? append;
-  return action.lane === 'OPERATOR' && action.operation === (edit ? edit.operation.kind : append ? 'APPEND' : 'CREATE')
+  const structureEdit = task.proposal?.structureEdit;
+  const expectedOp = structureEdit ? 'EDIT_COMPOSED_STRUCTURE' : edit ? edit.operation.kind : append ? 'APPEND' : 'CREATE';
+  const targetMatches = structureEdit
+    ? action.planId === structureEdit.planId && action.expectedRevision === structureEdit.sourceRevision
+    : edit
+      ? action.planId === edit.planId && action.expectedRevision === edit.revision
+      : append
+        ? action.planId === append.planId && action.expectedRevision === append.revision
+        : !action.planId && !action.expectedRevision;
+  return action.operation === expectedOp
     && action.taskId === task.taskId && action.taskRevision === task.revision
     && action.operationId === task.proposal?.operationId && action.proposalRevision === task.proposal?.revision
     && action.recipeHash === task.proposal?.recipeHash && action.effectiveHash === task.proposal?.effectiveHash
-    && (target ? action.planId === target.planId && action.expectedRevision === target.revision : !action.planId && !action.expectedRevision);
+    && targetMatches;
 }
 
 export function operatorTaskNeedsRecovery(task: OperatorTaskView) {
@@ -254,10 +263,15 @@ export function operatorCommandHasTask(data: OperatorTaskView | { taskId: string
 export function canConfirmOperatorTask(task: OperatorTaskView | null, allowApply: boolean) {
   const append = task?.proposal?.append;
   const edit = task?.proposal?.edit;
+  const structureEdit = task?.proposal?.structureEdit;
   const editReady = task?.kind === 'EDIT_OWNED_ROADMAP'
-    ? !!edit && !edit.operation.noOp && !!edit.planId && !!edit.title
-      && edit.status === 'ACTIVE' && Number.isSafeInteger(edit.revision) && edit.revision > 0
-    : !edit;
+    ? structureEdit
+      ? !!structureEdit.planId && !!structureEdit.title
+        && Number.isSafeInteger(structureEdit.sourceRevision) && structureEdit.sourceRevision > 0
+        && structureEdit.resultingDocumentHash !== structureEdit.sourceDocumentHash
+      : !!edit && !edit.operation.noOp && !!edit.planId && !!edit.title
+        && edit.status === 'ACTIVE' && Number.isSafeInteger(edit.revision) && edit.revision > 0
+    : !edit && !structureEdit;
   const action = task?.pendingAction;
   const appendReady = !append || (task?.kind === 'GOAL_TO_SKILLS'
     && !!append.planId && !!append.title && Number.isSafeInteger(append.revision) && append.revision > 0

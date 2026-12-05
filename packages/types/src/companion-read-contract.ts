@@ -35,7 +35,11 @@ export type AgentOwnedRoadmapReadQueryV1 = z.infer<typeof agentOwnedRoadmapReadQ
 export const agentRoadmapReadQueryV1Schema = z.union([agentPublicRoadmapReadQueryV1Schema, agentOwnedRoadmapReadQueryV1Schema]);
 export type AgentRoadmapReadQueryV1 = z.infer<typeof agentRoadmapReadQueryV1Schema>;
 
-const roadmapDetailArgsBaseSchema = z.object({ cursor: cursor.optional(), limit }).strict();
+const roadmapDetailArgsBaseSchema = z.object({
+  cursor: cursor.optional(),
+  limit: z.number().int().min(1).max(30).default(10),
+  projection: z.enum(['OVERVIEW', 'FOCUSED']).optional(),
+}).strict();
 export const agentRoadmapDetailArgsV1Schema = roadmapDetailArgsBaseSchema;
 export type AgentRoadmapDetailArgsV1 = z.infer<typeof agentRoadmapDetailArgsV1Schema>;
 export const agentRoadmapDetailQueryV1Schema = roadmapDetailArgsBaseSchema.extend({ version: z.literal(1) }).strict();

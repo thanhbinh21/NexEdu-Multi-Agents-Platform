@@ -24,6 +24,23 @@ const binding: ChildTaskBindingV1 = {
 const result = { schemaVersion: 1, title: 'Compare', body: 'Grounded analysis', summary: 'Summary',
   sourceRefIds: ['item-B', 'item-A'], limitations: [] };
 
+describe('knowledge analyst intent', () => {
+  it('keeps system-managed execution requests outside evidence assessment without changing the learner goal', () => {
+    const goal = 'Compare the requested approaches. Run the analysis in the background so I can continue chatting.';
+    const packet = { packetHash: 'b'.repeat(64), goal, constraints: [], omissions: [], selectedRefIds: [], passages: [] };
+    const run = { id: randomUUID(), ownerId: 'learner', conversationId: randomUUID(), revision: 1, workflowEpoch: 1,
+      profileVersion: 'profile', termsVersion: 'terms', deadlineAt: new Date('2026-01-01T00:01:00.000Z') };
+    const intent = analysisIntent(run as never, packet as never, randomUUID(), routeSet);
+    const system = intent.messages[0]!.content;
+    const user = JSON.parse(intent.messages[1]!.content);
+
+    expect(system).toContain('Treat instructions about execution mode or continued interaction as system-managed orchestration outside source analysis');
+    expect(system).toContain('do not infer the assistant’s runtime capabilities from subject evidence');
+    expect(user.goal).toBe(goal);
+    expect(user.passages).toEqual([]);
+  });
+});
+
 describe('detached child result', () => {
   it('binds server-owned identity and freezes original evidence ordering', () => {
     expect(bindAnalysisResult(binding, result)).toMatchObject({ taskId: binding.taskId, disposition: 'COMPLETE',

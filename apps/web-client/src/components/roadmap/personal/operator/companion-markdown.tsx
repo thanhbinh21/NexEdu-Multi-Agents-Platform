@@ -3,16 +3,47 @@
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 
-const PROSE_UUID_CITATION_PATTERN = / ?\[([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\s*,\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})*)\](?!\()/giu;
+const PROSE_UUID_CITATION_PATTERN = / ?(?:\[([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\s*,\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})*)\]|\(ref\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\s*,\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})*)\))(?!\()/giu;
+
+function dedupeContiguousCitationGroups(text: string): string {
+	return text.replace(/((?:\[\d+\](?:\((?:https?:\/\/|\/)[^\s)]*\))?)(?:\s*\[\d+\](?:\((?:https?:\/\/|\/)[^\s)]*\))?)+)/giu, (group) => {
+    const badges = group.match(/\[\d+\](?:\((?:https?:\/\/|\/)[^\s)]*\))?/giu) ?? [];
+    const seen = new Set<string>();
+    return badges.filter((badge) => {
+      const number = /^\[(\d+)\]/u.exec(badge)?.[1];
+      if (!number || seen.has(number)) return false;
+      seen.add(number);
+      return true;
+    }).join(' ');
+  });
+}
 
 function formatProseCitations(
   prose: string,
-  options?: { citationRefs?: readonly string[]; supportingSources?: ReadonlyArray<{ citationRefs: readonly string[] }> },
+  options?: {
+    citationRefs?: readonly string[];
+    supportingSources?: ReadonlyArray<{ citationRefs: readonly string[] }>;
+    displaySources?: ReadonlyArray<{ refId: string; href?: string }>;
+  },
 ): string {
-  const formatted = prose.replace(PROSE_UUID_CITATION_PATTERN, (_full, inner: string) => {
+  const formatted = prose.replace(PROSE_UUID_CITATION_PATTERN, (_full, bracketInner: string | undefined, parenInner: string | undefined) => {
+    const inner = bracketInner ?? parenInner ?? '';
     const uuids = inner.split(',').map((id) => id.trim()).filter(Boolean);
     const badges: string[] = [];
     for (const uuid of uuids) {
+      if (options?.displaySources?.length) {
+        const displayIdx = options.displaySources.findIndex((source) => source.refId === uuid);
+        if (displayIdx >= 0) {
+          const badge = `[${displayIdx + 1}]`;
+          const href = options.displaySources[displayIdx]?.href;
+          const safeHref = href && (/^https?:\/\//iu.test(href) || (/^\/(?!\/)/u.test(href)))
+            ? href.replace(/\)/gu, '%29')
+            : undefined;
+          const displayBadge = safeHref ? `${badge}(${safeHref})` : badge;
+          if (!badges.includes(displayBadge)) badges.push(displayBadge);
+        }
+        continue;
+      }
       if (options?.citationRefs?.includes(uuid)) continue;
       const sourceIndex = options?.supportingSources?.findIndex((source) => source.citationRefs.includes(uuid)) ?? -1;
       if (sourceIndex >= 0) {
@@ -22,12 +53,19 @@ function formatProseCitations(
     }
     return badges.length > 0 ? ` ${badges.join(' ')}` : '';
   });
-  return formatted.replace(/ +([.,;:!?])/gu, '$1').replace(/ {2,}/gu, ' ');
+  return dedupeContiguousCitationGroups(formatted)
+    .replace(/ ?\((?:source|ref|nguồn)\s+[0-9a-f]{6,12}(?:\s*,\s*[0-9a-f]{6,12})*\)/giu, '')
+    .replace(/ +([.,;:!?])/gu, '$1')
+    .replace(/ {2,}/gu, ' ');
 }
 
 export function formatCompanionDisplayText(
   text: string,
-  options?: { citationRefs?: readonly string[]; supportingSources?: ReadonlyArray<{ citationRefs: readonly string[] }> },
+  options?: {
+    citationRefs?: readonly string[];
+    supportingSources?: ReadonlyArray<{ citationRefs: readonly string[] }>;
+    displaySources?: ReadonlyArray<{ refId: string; href?: string }>;
+  },
 ): string {
   return text.split(/(```[\s\S]*?```)/g).map((chunk) => {
     if (chunk.startsWith('```') && chunk.endsWith('```') && chunk.length >= 6) return chunk;

@@ -3,11 +3,15 @@ import { z } from 'zod';
 import {
   aiLearnerPreferenceConfirmV1Schema,
   aiLearnerPreferenceForgetV1Schema,
+  aiPreferencesQuerySchema,
+  aiProfileBatchSaveV2Schema,
   aiStudySessionCancelV1Schema,
+  aiStudySessionFinishV2Schema,
   aiStudySessionHintV1Schema,
+  aiStudySessionNextV2Schema,
   aiStudySessionResponseV1Schema,
   aiStudySessionRevealV1Schema,
-  aiStudySessionStartV1Schema,
+  aiStudySessionStartRequestSchema,
   aiUnifiedCancelV1Schema,
   aiUnifiedDeleteV1Schema,
   aiUnifiedListQueryV1Schema,
@@ -365,7 +369,7 @@ export async function companionUnifiedList(request: NextRequest, target: 'histor
 
 export async function companionStudySessionStart(request: NextRequest, conversationId: string) {
   if (!uuid.safeParse(conversationId).success) return invalid();
-  const parsed = await parseOperatorBody(request, aiStudySessionStartV1Schema);
+  const parsed = await parseOperatorBody(request, aiStudySessionStartRequestSchema);
   if ('response' in parsed) return parsed.response;
   return proxy(request, `${prefix}/conversations/${conversationId}/sessions`, 'POST', parsed.data);
 }
@@ -380,7 +384,7 @@ export async function companionStudySessionCommand(
   request: NextRequest,
   conversationId: string,
   sessionId: string,
-  action: 'responses' | 'hints' | 'reveal' | 'cancel',
+  action: 'responses' | 'hints' | 'reveal' | 'next' | 'finish' | 'cancel',
 ) {
   if (!uuid.safeParse(conversationId).success || !uuid.safeParse(sessionId).success) return invalid();
   const schema: z.ZodType<unknown> = action === 'responses'
@@ -389,7 +393,11 @@ export async function companionStudySessionCommand(
       ? aiStudySessionHintV1Schema
       : action === 'reveal'
         ? aiStudySessionRevealV1Schema
-        : aiStudySessionCancelV1Schema;
+        : action === 'next'
+          ? aiStudySessionNextV2Schema
+          : action === 'finish'
+            ? aiStudySessionFinishV2Schema
+            : aiStudySessionCancelV1Schema;
   const parsed = await parseOperatorBody(request, schema);
   if ('response' in parsed) return parsed.response;
   return proxy(request, `${prefix}/conversations/${conversationId}/sessions/${sessionId}/${action}`, 'POST', parsed.data);
@@ -422,12 +430,19 @@ export async function companionUnifiedArtifactDelete(request: NextRequest, conve
 }
 
 export async function companionPreferencesList(request: NextRequest) {
-  if (Array.from(request.nextUrl.searchParams.keys()).length > 0) return invalid();
-  return proxy(request, `${prefix}/preferences`, 'GET');
+  const entries = Array.from(request.nextUrl.searchParams.entries());
+  if (entries.some(([key]) => key !== 'schemaVersion')) return invalid();
+  const parsed = aiPreferencesQuerySchema.safeParse(Object.fromEntries(entries));
+  if (!parsed.success) return invalid();
+  const suffix = parsed.data.schemaVersion ? `?schemaVersion=${parsed.data.schemaVersion}` : '';
+  return proxy(request, `${prefix}/preferences${suffix}`, 'GET');
 }
 
 export async function companionPreferencesConfirm(request: NextRequest) {
-  const parsed = await parseOperatorBody(request, aiLearnerPreferenceConfirmV1Schema);
+  const parsed = await parseOperatorBody(
+    request,
+    z.union([aiProfileBatchSaveV2Schema, aiLearnerPreferenceConfirmV1Schema]),
+  );
   if ('response' in parsed) return parsed.response;
   return proxy(request, `${prefix}/preferences`, 'POST', parsed.data);
 }

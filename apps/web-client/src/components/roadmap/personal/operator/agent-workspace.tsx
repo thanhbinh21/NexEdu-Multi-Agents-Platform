@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BookOpen, ChevronDown, GraduationCap, Monitor, Moon, PencilLine, Plus, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
-import type { AiLearnerPreferenceValueV1, AiLearnerPreferenceViewV1, CompanionContextRef, OwnerRoadmapActionOperation, ResearchViewV1, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
-import { aiLearnerPreferenceViewV1Schema, aiStudySessionViewV1Schema, companionContextRefSchema, companionConversationViewSchema, withReturnIntent } from '@lms/types';
+import { Archive, BookOpen, ChevronDown, GraduationCap, Monitor, Moon, MoreHorizontal, PencilLine, Plus, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
+import type { AiLearnerPreferenceValueV1, AiProfileBatchUpdateItemV2, AiProfileFieldKeyV2, AiProfileFieldViewV2, AiProfileViewV2, CompanionContextRef, OwnerRoadmapActionOperation, OwnerStructureEditChangeV3, PersonalRoadmapView, ResearchViewV1, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
+import { aiProfileViewV2Schema, aiStudySessionViewV1Schema, companionContextRefSchema, companionConversationViewSchema, withReturnIntent } from '@lms/types';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { AiWorkspaceAuthLoading, AiWorkspaceFrame } from '@/components/ai/ai-workspace-shell';
 import {
@@ -45,7 +45,7 @@ import {
 import { CompanionContextPicker } from './companion-context-picker';
 import { isTaintedCompanionTurn } from './companion-turn-privacy';
 import { canEditOwnedRoadmap, isOperatorTaskId } from './learning-operator-state';
-import { UnifiedWorkspaceFocusPanel } from './unified-workspace-focus';
+import { safeFocusErrorMessage, UnifiedWorkspaceFocusPanel } from './unified-workspace-focus';
 import { UnifiedWorkspaceHistory, UnifiedWorkspaceTaskList, useUnifiedWorkspaceHistory } from './unified-workspace-projections';
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
 import { useCompanionSession } from './use-companion-session';
@@ -60,6 +60,17 @@ type WorkspaceParsedUrl = UnifiedWorkspaceUrl & {
 
 type WorkspacePath = '/ai' | '/my-roadmaps/operator';
 type NavigateWorkspace = (params: URLSearchParams, push?: boolean, preserveSelection?: boolean) => void;
+const ROADMAP_WORKFLOW_STAGE_LABELS: Record<string, string> = {
+  BRIEF: 'Nhập mục tiêu',
+  DISCOVERY: 'Tìm nguồn phù hợp',
+  DRAFT: 'Đang chuẩn bị đề xuất',
+  WAITING_INPUT: 'Chờ bổ sung thông tin',
+  WAITING_CONFIRMATION: 'Chờ xác nhận',
+  VERIFYING: 'Đang kiểm chứng',
+  SAVED: 'Đã lưu lộ trình',
+  UNKNOWN: 'Chờ kiểm chứng trạng thái',
+};
+
 const unifiedRoadmapPrompt = 'Giúp tôi lập lộ trình học cho mục tiêu sau: ';
 const ownedEditOperationLabels: Record<OwnerRoadmapActionOperation, string> = {
   REMOVE_PLACEMENTS: 'Xóa mục đã chọn',
@@ -69,7 +80,260 @@ const ownedEditOperationLabels: Record<OwnerRoadmapActionOperation, string> = {
   ITEM_REMOVE: 'Xóa tối đa 20 mục đã chọn',
   ITEM_UPDATE: 'Cập nhật một mục',
   ITEM_REORDER: 'Sắp xếp tối đa 20 mục trong nhóm',
+  EDIT_COMPOSED_STRUCTURE: 'Tổ chức lại giai đoạn & mục',
 };
+
+export function openItemEditDecisionInWorkspace(
+  openOwnedEditForTarget: (
+    planId: string,
+    mode: OwnerRoadmapActionOperation,
+    summary?: string,
+    turnBinding?: { conversationId: string; turnId: string; conversationRevision: number },
+    structureChanges?: OwnerStructureEditChangeV3[],
+  ) => void,
+  setOwnedEditStructureChanges: (changes: OwnerStructureEditChangeV3[]) => void,
+  decision: {
+    target: { planId: string };
+    operation: OwnerRoadmapActionOperation;
+    summary: string;
+    changes?: OwnerStructureEditChangeV3[];
+  },
+  turnBinding?: { conversationId: string; turnId: string; conversationRevision: number },
+) {
+  openOwnedEditForTarget(decision.target.planId, decision.operation, decision.summary, turnBinding, decision.changes);
+  // Opening the generic editor loads the roadmap and clears its draft state; restore this trusted decision afterward.
+  setOwnedEditStructureChanges(decision.changes ?? []);
+}
+
+export function workspaceDialogFocusTrapOptions(menuTriggerRef: { current: HTMLElement | null }) {
+  return { setReturnFocus: () => menuTriggerRef.current ?? false };
+}
+
+function ComposedStructureEditFields({
+  plan,
+  changes,
+  onChange,
+  placementLabel,
+}: {
+  plan: PersonalRoadmapView;
+  changes: OwnerStructureEditChangeV3[];
+  onChange: (next: OwnerStructureEditChangeV3[]) => void;
+  placementLabel: (placementId: string) => string;
+}) {
+  const [kind, setKind] = useState<'GROUP_ADD' | 'GROUP_RENAME' | 'PLACEMENT_MOVE' | 'GROUP_REMOVE_EMPTY'>('GROUP_ADD');
+  const [groupTitle, setGroupTitle] = useState('');
+  const [selectedGroupId, setSelectedGroupId] = useState(plan.document.groups[0]?.id ?? '');
+  const [afterGroupId, setAfterGroupId] = useState<string>('END');
+  const [selectedPlacementId, setSelectedPlacementId] = useState(plan.document.placements[0]?.id ?? '');
+  const [targetGroupId, setTargetGroupId] = useState(plan.document.groups[0]?.id ?? '');
+
+  const groupTitleById = useCallback(
+    (id: string) => plan.document.groups.find((group) => group.id === id)?.title ?? 'Giai đoạn đã chọn',
+    [plan.document.groups],
+  );
+
+  const emptyGroups = useMemo(
+    () => plan.document.groups.filter((group) => !plan.document.placements.some((p) => p.groupId === group.id)),
+    [plan.document.groups, plan.document.placements],
+  );
+
+  const describeChange = (change: OwnerStructureEditChangeV3) => {
+    if (change.kind === 'GROUP_ADD') return `Thêm giai đoạn "${change.title}"`;
+    if (change.kind === 'GROUP_RENAME') return `Đổi tên "${groupTitleById(change.groupId)}" → "${change.title}"`;
+    if (change.kind === 'GROUP_MOVE') return `Di chuyển giai đoạn "${groupTitleById(change.groupId)}"`;
+    if (change.kind === 'GROUP_REMOVE_EMPTY') return `Xóa giai đoạn trống "${groupTitleById(change.groupId)}"`;
+    const destLabel = change.groupRef.kind === 'EXISTING' ? groupTitleById(change.groupRef.id) : change.groupRef.id;
+    return `Chuyển "${placementLabel(change.placementId)}" → "${destLabel}"`;
+  };
+
+  const addChange = () => {
+    if (changes.length >= 28) return;
+    if (kind === 'GROUP_ADD') {
+      const trimmed = groupTitle.trim();
+      if (!trimmed) return;
+      const existingKeys = new Set(changes.filter((c): c is Extract<OwnerStructureEditChangeV3, { kind: 'GROUP_ADD' }> => c.kind === 'GROUP_ADD').map((c) => c.key));
+      let idx = changes.length + 1;
+      while (existingKeys.has(`stage-${idx}`)) idx += 1;
+      onChange([
+        ...changes,
+        {
+          kind: 'GROUP_ADD',
+          key: `stage-${idx}`,
+          title: trimmed,
+          ...(afterGroupId === 'START' ? { afterGroupId: null } : afterGroupId !== 'END' ? { afterGroupId } : {}),
+        },
+      ]);
+      setGroupTitle('');
+      return;
+    }
+    if (kind === 'GROUP_RENAME') {
+      const trimmed = groupTitle.trim();
+      if (!selectedGroupId || !trimmed) return;
+      onChange([...changes, { kind: 'GROUP_RENAME', groupId: selectedGroupId, title: trimmed }]);
+      setGroupTitle('');
+      return;
+    }
+    if (kind === 'PLACEMENT_MOVE') {
+      if (!selectedPlacementId || !targetGroupId) return;
+      onChange([...changes, { kind: 'PLACEMENT_MOVE', placementId: selectedPlacementId, groupRef: { kind: 'EXISTING', id: targetGroupId } }]);
+      return;
+    }
+    if (kind === 'GROUP_REMOVE_EMPTY' && emptyGroups.some((g) => g.id === selectedGroupId)) {
+      onChange([...changes, { kind: 'GROUP_REMOVE_EMPTY', groupId: selectedGroupId }]);
+    }
+  };
+
+  return (
+    <div className="grid gap-3 rounded-lg border border-border/70 p-3 text-xs">
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label htmlFor="owned-edit-struct-kind" className="grid gap-1 font-medium">
+          Loại thay đổi
+          <select
+            id="owned-edit-struct-kind"
+            value={kind}
+            onChange={(e) => setKind(e.target.value as typeof kind)}
+            className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm font-normal"
+          >
+            <option value="GROUP_ADD">Thêm giai đoạn mới</option>
+            <option value="GROUP_RENAME">Đổi tên giai đoạn</option>
+            <option value="PLACEMENT_MOVE">Chuyển mục sang giai đoạn khác</option>
+            <option value="GROUP_REMOVE_EMPTY">Xóa giai đoạn trống</option>
+          </select>
+        </label>
+
+        {kind === 'GROUP_ADD' && (
+          <>
+            <label htmlFor="owned-edit-struct-after" className="grid gap-1 font-medium">
+              Vị trí giai đoạn
+              <select
+                id="owned-edit-struct-after"
+                value={afterGroupId}
+                onChange={(e) => setAfterGroupId(e.target.value)}
+                className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm font-normal"
+              >
+                <option value="END">Cuối lộ trình</option>
+                <option value="START">Đầu lộ trình</option>
+                {plan.document.groups.map((group) => (
+                  <option key={group.id} value={group.id}>Sau: {group.title}</option>
+                ))}
+              </select>
+            </label>
+            <label htmlFor="owned-edit-struct-title" className="grid gap-1 font-medium sm:col-span-2">
+              Tên giai đoạn mới
+              <Input
+                id="owned-edit-struct-title"
+                maxLength={200}
+                value={groupTitle}
+                onChange={(e) => setGroupTitle(e.target.value)}
+                placeholder="Ví dụ: Giai đoạn thực hành dự án"
+              />
+            </label>
+          </>
+        )}
+
+        {kind === 'GROUP_RENAME' && (
+          <>
+            <label htmlFor="owned-edit-struct-group" className="grid gap-1 font-medium">
+              Giai đoạn cần đổi tên
+              <select
+                id="owned-edit-struct-group"
+                value={selectedGroupId}
+                onChange={(e) => setSelectedGroupId(e.target.value)}
+                className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm font-normal"
+              >
+                {plan.document.groups.map((group) => (
+                  <option key={group.id} value={group.id}>{group.title}</option>
+                ))}
+              </select>
+            </label>
+            <label htmlFor="owned-edit-struct-rename" className="grid gap-1 font-medium sm:col-span-2">
+              Tên mới cho giai đoạn
+              <Input
+                id="owned-edit-struct-rename"
+                maxLength={200}
+                value={groupTitle}
+                onChange={(e) => setGroupTitle(e.target.value)}
+                placeholder="Nhập tên giai đoạn mới"
+              />
+            </label>
+          </>
+        )}
+
+        {kind === 'PLACEMENT_MOVE' && (
+          <>
+            <label htmlFor="owned-edit-struct-placement" className="grid gap-1 font-medium">
+              Mục học cần chuyển
+              <select
+                id="owned-edit-struct-placement"
+                value={selectedPlacementId}
+                onChange={(e) => setSelectedPlacementId(e.target.value)}
+                className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm font-normal"
+              >
+                {plan.document.placements.map((placement) => (
+                  <option key={placement.id} value={placement.id}>{placementLabel(placement.id)}</option>
+                ))}
+              </select>
+            </label>
+            <label htmlFor="owned-edit-struct-dest" className="grid gap-1 font-medium sm:col-span-2">
+              Chuyển đến giai đoạn
+              <select
+                id="owned-edit-struct-dest"
+                value={targetGroupId}
+                onChange={(e) => setTargetGroupId(e.target.value)}
+                className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm font-normal"
+              >
+                {plan.document.groups.map((group) => (
+                  <option key={group.id} value={group.id}>{group.title}</option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+
+        {kind === 'GROUP_REMOVE_EMPTY' && (
+          <label htmlFor="owned-edit-struct-empty" className="grid gap-1 font-medium">
+            Giai đoạn trống cần xóa
+            <select
+              id="owned-edit-struct-empty"
+              value={selectedGroupId}
+              onChange={(e) => setSelectedGroupId(e.target.value)}
+              className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm font-normal"
+            >
+              {!emptyGroups.length && <option value="">Không có giai đoạn trống</option>}
+              {emptyGroups.map((group) => (
+                <option key={group.id} value={group.id}>{group.title}</option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+
+      <div className="flex justify-end">
+        <Button type="button" size="sm" variant="outline" onClick={addChange}>
+          Thêm thao tác vào danh sách ({changes.length}/28)
+        </Button>
+      </div>
+
+      {changes.length > 0 && (
+        <ul aria-label="Danh sách thay đổi cấu trúc" className="grid gap-1.5 border-t border-border/50 pt-2">
+          {changes.map((change, idx) => (
+            <li key={`${change.kind}-${idx}`} className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2.5 py-1.5">
+              <span>{idx + 1}. {describeChange(change)}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => onChange(changes.filter((_, index) => index !== idx))}
+              >
+                Xóa
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 function workspaceSelectionKey(url: UnifiedWorkspaceUrl) {
   return JSON.stringify([url.conversationId, url.taskId, url.requestRecoveryId, url.preselect, url.focus?.kind === 'workflow' ? url.focus.id : null]);
@@ -140,37 +404,96 @@ function AgentWorkspaceForActor({
   const [activeTurnCancelChanged, setActiveTurnCancelChanged] = useState(false);
   const [studyDialogOpen, setStudyDialogOpen] = useState(false);
   const [studyGoal, setStudyGoal] = useState('');
-  const [studyTimebox, setStudyTimebox] = useState('10');
+  const [studyDepth, setStudyDepth] = useState<'SIMPLE' | 'STANDARD' | 'DETAILED'>('STANDARD');
   const [studyBusy, setStudyBusy] = useState(false);
   const [studyError, setStudyError] = useState('');
   const [prefsDialogOpen, setPrefsDialogOpen] = useState(false);
-  const [prefsItems, setPrefsItems] = useState<AiLearnerPreferenceViewV1[]>([]);
+  const [profileView, setProfileView] = useState<AiProfileViewV2 | null>(null);
+  const [profileDraft, setProfileDraft] = useState<Record<AiProfileFieldKeyV2, string>>({
+    GOAL: '',
+    BACKGROUND: '',
+    SELF_ASSESSED_LEVEL: '',
+    INTERESTS: '',
+    RESPONSE_DETAIL: 'BALANCED',
+    EXPLANATION_STYLE: 'CONCEPT_FIRST',
+    STUDY_DEPTH: 'STANDARD',
+    AVAILABILITY: '',
+    ADDITIONAL_INSTRUCTIONS: '',
+  });
   const [prefsLoading, setPrefsLoading] = useState(false);
   const [prefsBusy, setPrefsBusy] = useState(false);
   const [prefsError, setPrefsError] = useState('');
-  const [editingPreferenceId, setEditingPreferenceId] = useState<string | null>(null);
-  const [prefKind, setPrefKind] = useState<AiLearnerPreferenceValueV1['kind']>('GOAL');
-  const [prefGoalValue, setPrefGoalValue] = useState('');
-  const [prefAvailValue, setPrefAvailValue] = useState('20');
-  const [prefStyleValue, setPrefStyleValue] = useState<'BRIEF' | 'STEP_BY_STEP' | 'PRACTICE_FIRST'>('STEP_BY_STEP');
+  const [prefsNotice, setPrefsNotice] = useState('');
   const [prefConfirmed, setPrefConfirmed] = useState(false);
   const prefsLoadGeneration = useRef(0);
   const prefsActorIdRef = useRef(actorId);
   prefsActorIdRef.current = actorId;
-  const clearPreferenceDraft = useCallback(() => {
-    const empty = emptyPreferenceEditValues();
-    setEditingPreferenceId(null);
-    setPrefKind(empty.kind);
-    setPrefGoalValue(empty.goal);
-    setPrefAvailValue(empty.availability);
-    setPrefStyleValue(empty.style);
-    setPrefConfirmed(false);
+  const syncProfileDraftFromView = useCallback((view: AiProfileViewV2) => {
+    const mapField = (key: AiProfileFieldKeyV2) => view.fields.find((f) => f.key === key);
+    const valStr = (key: AiProfileFieldKeyV2, fallback = '') => {
+      const f = mapField(key);
+      if (!f || (f.state !== 'ACTIVE' && f.origin !== 'DEFAULT')) return fallback;
+      if (Array.isArray(f.value)) return f.value.join(', ');
+      if (typeof f.value === 'number') return String(f.value);
+      return typeof f.value === 'string' ? f.value : fallback;
+    };
+    setProfileDraft({
+      GOAL: valStr('GOAL'),
+      BACKGROUND: valStr('BACKGROUND'),
+      SELF_ASSESSED_LEVEL: valStr('SELF_ASSESSED_LEVEL'),
+      INTERESTS: valStr('INTERESTS'),
+      RESPONSE_DETAIL: valStr('RESPONSE_DETAIL', 'BALANCED'),
+      EXPLANATION_STYLE: valStr('EXPLANATION_STYLE', 'CONCEPT_FIRST'),
+      STUDY_DEPTH: valStr('STUDY_DEPTH', 'STANDARD'),
+      AVAILABILITY: valStr('AVAILABILITY'),
+      ADDITIONAL_INSTRUCTIONS: valStr('ADDITIONAL_INSTRUCTIONS'),
+    });
   }, []);
+  const clearPreferenceDraft = useCallback(() => {
+    setPrefsError('');
+    setPrefsNotice('');
+    setPrefConfirmed(false);
+    if (profileView) syncProfileDraftFromView(profileView);
+  }, [profileView, syncProfileDraftFromView]);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const focusReturnRequested = useRef(false);
   const projectedSelection = useRef(0);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const headerMenuRef = useRef<HTMLDivElement>(null);
+  const headerMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const dialogReturnFocusRef = useRef<HTMLElement | null>(null);
+  const captureDialogReturnFocus = useCallback((target?: EventTarget | null) => {
+    dialogReturnFocusRef.current = target instanceof HTMLElement ? target : (composerRef.current ?? null);
+  }, []);
+  const menuDialogFocusTrapOptions = useMemo(() => ({
+    setReturnFocus: () => {
+      const target = dialogReturnFocusRef.current;
+      return target && target.isConnected ? target : (composerRef.current ?? false);
+    },
+  }), []);
   useEffect(() => () => { projectedSelection.current += 1; }, []);
+  useEffect(() => {
+    if (!headerMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setHeaderMenuOpen(false);
+        headerMenuTriggerRef.current?.focus();
+      }
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      if (headerMenuRef.current && event.target instanceof Node && !headerMenuRef.current.contains(event.target)) {
+        setHeaderMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [headerMenuOpen]);
 
   const openContextPicker = () => {
     setContextSelectionDraft(companion.selectedContexts);
@@ -221,19 +544,19 @@ function AgentWorkspaceForActor({
     const requestGeneration = ++prefsLoadGeneration.current;
     setPrefsLoading(true);
     setPrefsError('');
-    const result = await personalApi<{ items?: unknown[] }>('/api/learning-companion/preferences', { method: 'GET' }, requestActorId);
+    const result = await personalApi<unknown>('/api/learning-companion/preferences?schemaVersion=2', { method: 'GET' }, requestActorId);
     if (requestGeneration !== prefsLoadGeneration.current || prefsActorIdRef.current !== requestActorId) return;
     setPrefsLoading(false);
-    if (!result.success || !Array.isArray(result.data?.items)) {
-      setPrefsError(result.code < 500 && result.message ? result.message : 'Chưa thể tải tùy chọn học tập lúc này.');
+    const parsed = result.success ? aiProfileViewV2Schema.safeParse(result.data) : null;
+    if (!parsed?.success) {
+      setPrefsError(!result.success
+        ? safeFocusErrorMessage({ code: result.code, message: '' })
+        : 'Chưa thể tải Hồ sơ AI lúc này.');
       return;
     }
-    const parsed = result.data.items.flatMap((item) => {
-      const check = aiLearnerPreferenceViewV1Schema.safeParse(item);
-      return check.success ? [check.data] : [];
-    });
-    setPrefsItems(parsed);
-  }, [actorId]);
+    setProfileView(parsed.data);
+    syncProfileDraftFromView(parsed.data);
+  }, [actorId, syncProfileDraftFromView]);
 
   const openPreferencesDialog = useCallback(() => {
     setPrefsError('');
@@ -256,7 +579,10 @@ function AgentWorkspaceForActor({
     else {
       setActiveOverlay((prev) => prev === 'RESEARCH_ACTIVITY' ? 'NONE' : prev);
       if (urlParams.view === 'history') setSidebarOpen(true);
-      if (urlParams.view === 'preferences') openPreferencesDialog();
+      if (urlParams.view === 'preferences') {
+        captureDialogReturnFocus(null);
+        openPreferencesDialog();
+      }
     }
   }, [openPreferencesDialog, openResearchActivity, unified, urlParams.view]);
 
@@ -340,6 +666,10 @@ function AgentWorkspaceForActor({
         itemEdit: request, operatorConsentAccepted: true });
     },
   });
+
+  const selectInlineWorkflowTask = useCallback((taskId: string) => {
+    if (operatorWorkflow.taskId !== taskId) operatorWorkflow.selectTask(taskId, false, false);
+  }, [operatorWorkflow.selectTask, operatorWorkflow.taskId]);
 
   const companion = useCompanionSession({
     actorId,
@@ -512,14 +842,26 @@ function AgentWorkspaceForActor({
 
   const startRoadmapPrompt = (goal: string) => {
     if (companion.usesUnifiedEngine) {
-      setIntentKind('chat');
-      companion.setDraft(goal.startsWith(unifiedRoadmapPrompt) ? goal : `${unifiedRoadmapPrompt}${goal}`);
+      const cleanedGoal = goal.startsWith(unifiedRoadmapPrompt)
+        ? goal.slice(unifiedRoadmapPrompt.length).trim()
+        : goal.trim();
+      companion.startRoadmapWorkflow({ goal: cleanedGoal || undefined });
+      setIntentKind('create-roadmap');
     } else {
       setIntentKind('create-roadmap');
       companion.setDraft(goal);
     }
     composerRef.current?.focus();
   };
+
+  const isUnifiedRoadmapMode = Boolean(
+    unified && companion.usesUnifiedEngine && (
+      companion.conversation?.workflowMode === 'ROADMAP' || Boolean(companion.pendingRoadmapConfig)
+    ),
+  );
+  const composerIntentKind: ComposerIntent['kind'] = companion.usesUnifiedEngine
+    ? (isUnifiedRoadmapMode ? 'create-roadmap' : 'chat')
+    : intentKind;
 
   const prepareRoadmapFromFocus = (kind: 'session' | 'artifact', id: string, label: string, summary: string) => {
     if (!unified || !companion.usesUnifiedEngine || !focusConversationId || companion.conversationId !== focusConversationId) return;
@@ -536,15 +878,10 @@ function AgentWorkspaceForActor({
       setStudyError('Hãy nhập mục tiêu hoặc nội dung bạn muốn ôn tập.');
       return;
     }
-    const minutes = studyTimebox.trim() ? Number(studyTimebox.trim()) : undefined;
-    if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > 120)) {
-      setStudyError('Thời lượng ôn tập phải từ 1 đến 120 phút.');
-      return;
-    }
     const sourceRefs = companion.selectedContexts
       .map((ctx) => ctx.ref)
-      .filter((ref): ref is { kind: 'ITEM'; id: string } => ref.kind === 'ITEM' && !ref.roadmapId)
-      .slice(0, 3);
+      .filter((ref) => (ref.kind === 'ITEM' && !ref.roadmapId) || ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP')
+      .slice(0, 5);
     setStudyBusy(true);
     setStudyError('');
     const result = await personalApi<unknown>(
@@ -552,12 +889,12 @@ function AgentWorkspaceForActor({
       {
         method: 'POST',
         body: JSON.stringify({
-          schemaVersion: 1,
+          schemaVersion: 2,
           requestId: newPersonalCommandId(),
           expectedRevision: companion.conversation.revision,
           goal: trimmedGoal,
+          depth: studyDepth,
           ...(sourceRefs.length ? { sourceRefs } : {}),
-          ...(minutes !== undefined ? { timeboxMinutes: minutes } : {}),
         }),
       },
       actorId,
@@ -565,8 +902,8 @@ function AgentWorkspaceForActor({
     setStudyBusy(false);
     const parsed = result.success ? aiStudySessionViewV1Schema.safeParse(result.data) : null;
     if (!parsed?.success) {
-      setStudyError(!result.success && result.code < 500 && result.message
-        ? result.message
+      setStudyError(!result.success
+        ? safeFocusErrorMessage({ code: result.code, message: '' })
         : 'Chưa thể bắt đầu phiên ôn tập lúc này. Hãy kiểm tra nguồn học hoặc thử lại.');
       return;
     }
@@ -577,86 +914,151 @@ function AgentWorkspaceForActor({
     selectFocus({ kind: 'session', id: parsed.data.id });
   };
 
-  const handleSavePreference = async () => {
-    if (!actorId || prefsBusy || !prefConfirmed) return;
-    let preference: AiLearnerPreferenceValueV1;
-    if (prefKind === 'GOAL') {
-      const value = prefGoalValue.trim();
-      if (!value) {
-        setPrefsError('Hãy nhập mục tiêu học tập.');
+  const handleSaveProfileV2 = async () => {
+    if (!actorId || prefsBusy || !prefConfirmed || !profileView) return;
+    setPrefsError('');
+    setPrefsNotice('');
+    const updates: AiProfileBatchUpdateItemV2[] = [];
+    const currentByKey = new Map(profileView.fields.map((f) => [f.key, f]));
+
+    const pushIfChanged = (key: AiProfileFieldKeyV2, nextValue: unknown) => {
+      const field = currentByKey.get(key);
+      if (!field) return;
+      const isCurrentlyActive = field.state === 'ACTIVE';
+      const currentComparable = isCurrentlyActive ? field.value : (field.origin === 'DEFAULT' ? field.value : undefined);
+      if (nextValue === undefined || nextValue === '') {
         return;
       }
-      preference = { kind: 'GOAL', value };
-    } else if (prefKind === 'AVAILABILITY') {
-      const value = Number(prefAvailValue.trim());
-      if (!Number.isInteger(value) || value < 1 || value > 1440) {
+      if (JSON.stringify(currentComparable) === JSON.stringify(nextValue) && isCurrentlyActive) {
+        return;
+      }
+      // Do not send untouched default enums unless user changed them from default
+      if (!isCurrentlyActive && field.origin === 'DEFAULT' && JSON.stringify(field.value) === JSON.stringify(nextValue)) {
+        return;
+      }
+      updates.push({
+        key,
+        expectedRevision: field.revision,
+        operation: 'SET',
+        value: nextValue,
+        ...(field.legacyDependency ? { expectedLegacyStyleRevision: field.legacyDependency.revision } : {}),
+      });
+    };
+
+    const goalText = profileDraft.GOAL.trim();
+    if (goalText) {
+      if (goalText.length > 500) { setPrefsError('Mục tiêu học tập tối đa 500 ký tự.'); return; }
+      pushIfChanged('GOAL', goalText);
+    }
+    const bgText = profileDraft.BACKGROUND.trim();
+    if (bgText) {
+      if (bgText.length > 500) { setPrefsError('Nền tảng hiện tại tối đa 500 ký tự.'); return; }
+      pushIfChanged('BACKGROUND', bgText);
+    }
+    if (profileDraft.SELF_ASSESSED_LEVEL) {
+      pushIfChanged('SELF_ASSESSED_LEVEL', profileDraft.SELF_ASSESSED_LEVEL);
+    }
+    const interestsRaw = profileDraft.INTERESTS.split(',').map((s) => s.trim()).filter(Boolean);
+    if (interestsRaw.length > 0) {
+      if (interestsRaw.length > 8 || interestsRaw.some((t) => t.length > 80)) {
+        setPrefsError('Tối đa 8 chủ đề quan tâm, mỗi nhãn tối đa 80 ký tự.');
+        return;
+      }
+      const deduped = [...new Map(interestsRaw.map((t) => [t.toLocaleLowerCase('en'), t])).values()];
+      pushIfChanged('INTERESTS', deduped);
+    }
+    pushIfChanged('RESPONSE_DETAIL', profileDraft.RESPONSE_DETAIL || 'BALANCED');
+    pushIfChanged('EXPLANATION_STYLE', profileDraft.EXPLANATION_STYLE || 'CONCEPT_FIRST');
+    pushIfChanged('STUDY_DEPTH', profileDraft.STUDY_DEPTH || 'STANDARD');
+    if (profileDraft.AVAILABILITY.trim()) {
+      const minutes = Number(profileDraft.AVAILABILITY.trim());
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
         setPrefsError('Thời gian học mỗi ngày phải từ 1 đến 1440 phút.');
         return;
       }
-      preference = { kind: 'AVAILABILITY', value };
-    } else {
-      preference = { kind: 'STYLE', value: prefStyleValue };
+      pushIfChanged('AVAILABILITY', minutes);
     }
-    const existing = prefsItems.find((item) => item.preference.kind === prefKind);
+    const addInst = profileDraft.ADDITIONAL_INSTRUCTIONS.trim();
+    if (addInst) {
+      if (addInst.length > 1000) { setPrefsError('Hướng dẫn bổ sung tối đa 1000 ký tự.'); return; }
+      pushIfChanged('ADDITIONAL_INSTRUCTIONS', addInst);
+    }
+
+    if (updates.length === 0) {
+      setPrefsNotice('Chưa có thay đổi nào cần lưu.');
+      return;
+    }
+    const goalField = currentByKey.get('GOAL');
+    const willHaveGoal = updates.some((u) => u.key === 'GOAL' && u.operation === 'SET')
+      || (goalField?.state === 'ACTIVE' && goalField.origin === 'LEARNER_CONFIRMED');
+    if (!profileView.setupComplete && goalField?.state === 'NEVER_SET' && !willHaveGoal) {
+      setPrefsError('Vui lòng nhập Mục tiêu học tập khi thiết lập Hồ sơ AI lần đầu.');
+      return;
+    }
+
     setPrefsBusy(true);
-    setPrefsError('');
-    const result = await personalApi<{ items?: unknown[] }>(
+    const result = await personalApi<unknown>(
       '/api/learning-companion/preferences',
       {
         method: 'POST',
         body: JSON.stringify({
-          schemaVersion: 1,
+          schemaVersion: 2,
           requestId: newPersonalCommandId(),
-          expectedRevision: existing?.revision ?? 0,
           confirmed: true,
-          preference,
+          updates,
         }),
       },
       actorId,
     );
     setPrefsBusy(false);
-    if (!result.success) {
-      setPrefsError(result.code < 500 && result.message ? result.message : 'Chưa thể lưu tùy chọn lúc này.');
+    const parsed = result.success ? aiProfileViewV2Schema.safeParse(result.data) : null;
+    if (!parsed?.success) {
+      setPrefsError(!result.success
+        ? safeFocusErrorMessage({ code: result.code, message: '' })
+        : 'Chưa thể lưu Hồ sơ AI lúc này. Nội dung đã nhập vẫn được giữ lại.');
       return;
     }
-    clearPreferenceDraft();
-    void loadPreferences();
-  };
-
-  const handleEditPreference = (item: AiLearnerPreferenceViewV1) => {
-    const values = preferenceEditValues(item.preference);
-    setEditingPreferenceId(item.id);
-    setPrefKind(values.kind);
-    setPrefGoalValue(values.goal);
-    setPrefAvailValue(values.availability);
-    setPrefStyleValue(values.style);
+    setProfileView(parsed.data);
+    syncProfileDraftFromView(parsed.data);
     setPrefConfirmed(false);
-    setPrefsError('');
+    setPrefsNotice('Đã lưu Hồ sơ AI.');
   };
 
-  const handleForgetPreference = async (item: AiLearnerPreferenceViewV1) => {
+  const handleForgetProfileField = async (field: AiProfileFieldViewV2) => {
     if (!actorId || prefsBusy) return;
+    if (field.state !== 'ACTIVE') return;
     setPrefsBusy(true);
     setPrefsError('');
+    setPrefsNotice('');
     const result = await personalApi<unknown>(
-      `/api/learning-companion/preferences/${encodeURIComponent(item.id)}`,
+      '/api/learning-companion/preferences',
       {
-        method: 'DELETE',
+        method: 'POST',
         body: JSON.stringify({
-          schemaVersion: 1,
+          schemaVersion: 2,
           requestId: newPersonalCommandId(),
-          expectedRevision: item.revision,
+          confirmed: true,
+          updates: [{
+            key: field.key,
+            expectedRevision: field.revision,
+            operation: 'FORGET',
+            ...(field.legacyDependency ? { expectedLegacyStyleRevision: field.legacyDependency.revision } : {}),
+          }],
         }),
       },
       actorId,
     );
     setPrefsBusy(false);
-    if (!result.success) {
-      setPrefsError(result.code < 500 && result.message ? result.message : 'Chưa thể xóa tùy chọn lúc này.');
+    const parsed = result.success ? aiProfileViewV2Schema.safeParse(result.data) : null;
+    if (!parsed?.success) {
+      setPrefsError(!result.success
+        ? safeFocusErrorMessage({ code: result.code, message: '' })
+        : 'Chưa thể quên mục này lúc này.');
       return;
     }
-    if (editingPreferenceId === item.id) clearPreferenceDraft();
-    void loadPreferences();
+    setProfileView(parsed.data);
+    syncProfileDraftFromView(parsed.data);
+    setPrefsNotice('Đã xóa mục khỏi Hồ sơ AI.');
   };
 
   const setActiveValue = (next: string) => {
@@ -883,7 +1285,7 @@ function AgentWorkspaceForActor({
             void companion.beforeSwitch().then((ok) => {
               if (!ok) return;
               operatorWorkflow.startAnotherTask({ syncUrl: false });
-              if (companion.usesUnifiedEngine) startRoadmapPrompt(companion.draft);
+              if (companion.usesUnifiedEngine) startRoadmapPrompt('');
               else {
                 setIntentKind('create-roadmap');
                 composerRef.current?.focus();
@@ -966,7 +1368,7 @@ function AgentWorkspaceForActor({
           ? `${companion.selectedContexts.length} nguồn học đã chọn`
           : companion.conversation?.turns.length
             ? `${companion.conversation.turns.length} lượt trao đổi`
-            : 'Hỏi đáp kiến thức & lập My Roadmap'
+            : unified ? 'Hỏi đáp, ôn tập & lộ trình' : 'Hỏi đáp kiến thức & lập My Roadmap'
       }
       headerActions={
         <>
@@ -975,6 +1377,7 @@ function AgentWorkspaceForActor({
             variant={researchActivity.activeTasks.length > 0 ? 'secondary' : 'ghost'}
             size="sm"
             data-testid="workspace-research-activity-trigger"
+            aria-label={unified ? 'Mở danh sách tác vụ AI' : 'Xem các yêu cầu nghiên cứu sâu'}
             className="inline-flex h-8 gap-1.5 px-2.5 text-xs"
             title={unified ? 'Xem các tác vụ AI' : 'Xem các yêu cầu nghiên cứu sâu'}
             aria-expanded={researchActivityOpen}
@@ -989,27 +1392,9 @@ function AgentWorkspaceForActor({
           </Button>
           <Button
             type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="workspace-theme-toggle"
-            aria-label={`Giao diện: ${AI_WORKSPACE_THEME_LABELS[themePreference]}. Bấm để đổi giao diện`}
-            title={`Giao diện: ${AI_WORKSPACE_THEME_LABELS[themePreference]}`}
-            onClick={cyclePreference}
-            className="inline-flex h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
-          >
-            {themePreference === 'dark' ? (
-              <Moon className="size-3.5 shrink-0" aria-hidden="true" />
-            ) : themePreference === 'system' ? (
-              <Monitor className="size-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <Sun className="size-3.5 shrink-0" aria-hidden="true" />
-            )}
-            <span className="hidden md:inline">Giao diện</span>
-          </Button>
-          <Button
-            type="button"
             variant="secondary"
             size="sm"
+            aria-label={`Quản lý nguồn học đã chọn (${companion.selectedContexts.length}/5)`}
             className="inline-flex h-8 gap-1.5 px-2 text-xs"
             title="Quản lý nguồn học đã chọn"
             onClick={openContextPicker}
@@ -1023,15 +1408,20 @@ function AgentWorkspaceForActor({
               variant="outline"
               size="sm"
               data-testid="workspace-study-trigger"
-              className="inline-flex h-8 gap-1.5 px-2 text-xs"
+              aria-label="Bắt đầu phiên ôn tập"
+              className="hidden sm:inline-flex h-8 gap-1.5 px-2 text-xs"
               title="Bắt đầu phiên ôn tập"
-              onClick={() => {
+              onClick={(event) => {
+                captureDialogReturnFocus(event.currentTarget);
                 setStudyError('');
+                if (profileDraft.STUDY_DEPTH === 'SIMPLE' || profileDraft.STUDY_DEPTH === 'STANDARD' || profileDraft.STUDY_DEPTH === 'DETAILED') {
+                  setStudyDepth(profileDraft.STUDY_DEPTH);
+                }
                 setStudyDialogOpen(true);
               }}
             >
               <GraduationCap className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span className="hidden sm:inline">Ôn tập</span>
+              <span>Ôn tập</span>
             </Button>
           )}
           {unified && actorId && (
@@ -1040,34 +1430,22 @@ function AgentWorkspaceForActor({
               variant="ghost"
               size="sm"
               data-testid="workspace-preferences-trigger"
-              className="inline-flex h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
-              title="Quản lý tùy chọn học tập"
-              onClick={openPreferencesDialog}
+              aria-label="Mở Hồ sơ AI"
+              className="hidden md:inline-flex h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+              title="Mở Hồ sơ AI"
+              onClick={(event) => {
+                captureDialogReturnFocus(event.currentTarget);
+                openPreferencesDialog();
+              }}
             >
               <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">Tùy chọn</span>
+              <span>Hồ sơ AI</span>
             </Button>
           )}
           {returnTo && (
             <Link href={returnTo} className={cn('text-xs font-medium text-primary underline', !unified && 'hidden sm:inline-flex')}>
               Quay lại
             </Link>
-          )}
-          {canEditOwnedRoadmap(operatorWorkflow.capabilities) && (!unified || companion.newConversationEnabled) && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              title="Chỉnh sửa My Roadmap hiện có"
-              onClick={() => {
-                operatorWorkflow.setEditFormOpen(true);
-                if (!operatorWorkflow.ownedEditPlansLoaded) void operatorWorkflow.loadOwnedEditPlans();
-              }}
-            >
-              <PencilLine className="size-3.5 text-primary" aria-hidden="true" />
-              <span className="hidden sm:inline">Sửa My Roadmap</span>
-            </Button>
           )}
           {!sidebarOpen && (
             <Button
@@ -1079,56 +1457,145 @@ function AgentWorkspaceForActor({
               className="size-8"
               onClick={handleNewChat}
             >
-              <Plus className="size-4" />
+              <Plus className="size-4" aria-hidden="true" />
             </Button>
           )}
+          <div ref={headerMenuRef} className="relative">
+            <Button
+              ref={headerMenuTriggerRef}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="workspace-more-actions"
+              aria-label="Tùy chọn trợ lý"
+              aria-haspopup="menu"
+              aria-expanded={headerMenuOpen}
+              className="size-8 text-muted-foreground hover:text-foreground"
+              onClick={() => setHeaderMenuOpen((open) => !open)}
+            >
+              <MoreHorizontal className="size-4" aria-hidden="true" />
+            </Button>
+            {headerMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Tùy chọn bổ sung"
+                className="absolute right-0 top-full z-40 mt-1.5 min-w-52 rounded-xl border border-border bg-popover p-1.5 text-xs shadow-lg"
+              >
+                {unified && companion.conversation && companion.usesUnifiedEngine && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      dialogReturnFocusRef.current = headerMenuTriggerRef.current;
+                      setHeaderMenuOpen(false);
+                      setStudyError('');
+                      if (profileDraft.STUDY_DEPTH === 'SIMPLE' || profileDraft.STUDY_DEPTH === 'STANDARD' || profileDraft.STUDY_DEPTH === 'DETAILED') {
+                        setStudyDepth(profileDraft.STUDY_DEPTH);
+                      }
+                      setStudyDialogOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground hover:bg-muted sm:hidden"
+                  >
+                    <GraduationCap className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                    <span>Bắt đầu ôn tập</span>
+                  </button>
+                )}
+                {unified && actorId && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      dialogReturnFocusRef.current = headerMenuTriggerRef.current;
+                      setHeaderMenuOpen(false);
+                      openPreferencesDialog();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground hover:bg-muted md:hidden"
+                  >
+                    <SlidersHorizontal className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                    <span>Hồ sơ AI</span>
+                  </button>
+                )}
+                {canEditOwnedRoadmap(operatorWorkflow.capabilities) && (!unified || companion.newConversationEnabled) && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      dialogReturnFocusRef.current = headerMenuTriggerRef.current;
+                      setHeaderMenuOpen(false);
+                      operatorWorkflow.setEditFormOpen(true);
+                      if (!operatorWorkflow.ownedEditPlansLoaded) void operatorWorkflow.loadOwnedEditPlans();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground hover:bg-muted"
+                  >
+                    <PencilLine className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                    <span>Sửa My Roadmap</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="workspace-theme-toggle"
+                  aria-label={`Giao diện: ${AI_WORKSPACE_THEME_LABELS[themePreference]}. Bấm để đổi giao diện`}
+                  onClick={() => {
+                    cyclePreference();
+                    setHeaderMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground hover:bg-muted"
+                >
+                  {themePreference === 'dark' ? (
+                    <Moon className="size-3.5 shrink-0" aria-hidden="true" />
+                  ) : themePreference === 'system' ? (
+                    <Monitor className="size-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Sun className="size-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>Giao diện: {AI_WORKSPACE_THEME_LABELS[themePreference]}</span>
+                </button>
+                {unified && (
+                  <Link
+                    href="/research"
+                    role="menuitem"
+                    onClick={() => setHeaderMenuOpen(false)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground hover:bg-muted"
+                  >
+                    <Archive className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span>Báo cáo cũ</span>
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
         </>
       }
     >
-      {readbackFocus && readbackFocus.kind !== 'workflow' && focusConversationId && actorId ? (
-        <UnifiedWorkspaceFocusPanel
-          key={JSON.stringify([actorId, focusConversationId, readbackFocus.kind, readbackFocus.id])}
-          actorId={actorId}
-          conversationId={focusConversationId}
-          kind={readbackFocus.kind}
-          id={readbackFocus.id}
-          onClose={() => {
-            focusReturnRequested.current = true;
-            selectFocus();
-          }}
-          onSelectArtifact={(id) => selectFocus({ kind: 'artifact', id })}
-          onUseStudySummary={canUseUnifiedFocusAction
-            ? (summary, id, label) => prepareRoadmapFromFocus('session', id, label, summary)
-            : undefined}
-          onPrepareRoadmapFromArtifact={canUseUnifiedFocusAction
-            ? (summary, id, label) => prepareRoadmapFromFocus('artifact', id, label, summary)
-            : undefined}
-          onArtifactDeleted={() => void unifiedHistory.loadPage()}
-        />
-      ) : <>
-          {workflowFocusId && unified ? (
-            <section aria-label="Yêu cầu lộ trình" className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
-              <div className="mx-auto flex max-w-4xl flex-col gap-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-h2">Yêu cầu lộ trình</h2>
-                  <Button type="button" size="sm" variant="outline" onClick={() => selectFocus()}>Quay lại hội thoại</Button>
-                </div>
-                {workflowLinked && activeWorkflowTask && operatorSharedHandlers ? (
-                  <RoadmapWorkflowCard
-                    task={activeWorkflowTask}
-                    actorId={actorId}
-                    capabilities={operatorWorkflow.capabilities}
-                    catalog={catalog}
-                    {...operatorSharedHandlers}
-                  />
-                ) : (
-                  <p role={workflowReadPending ? 'status' : 'alert'} className="text-sm text-muted-foreground">
-                    {workflowReadPending ? 'Đang tải yêu cầu lộ trình…' : workspaceLinkUnavailable}
-                  </p>
-                )}
-              </div>
-            </section>
-          ) : (
+      {(() => {
+        const showFocusSplit = Boolean(readbackFocus && readbackFocus.kind !== 'workflow' && focusConversationId && actorId);
+        return (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+            <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', showFocusSplit && 'hidden lg:flex')}>
+              {workflowFocusId && unified ? (
+                <section aria-label="Yêu cầu lộ trình" className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+                  <div className="mx-auto flex max-w-4xl flex-col gap-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-h2">Yêu cầu lộ trình</h2>
+                      <Button type="button" size="sm" variant="outline" onClick={() => selectFocus()}>Quay lại hội thoại</Button>
+                    </div>
+                    {workflowLinked && activeWorkflowTask && operatorSharedHandlers ? (
+                      <RoadmapWorkflowCard
+                        task={activeWorkflowTask}
+                        actorId={actorId}
+                        capabilities={operatorWorkflow.capabilities}
+                        catalog={catalog}
+                        {...operatorSharedHandlers}
+                      />
+                    ) : (
+                      <p role={workflowReadPending ? 'status' : 'alert'} className="text-sm text-muted-foreground">
+                        {workflowReadPending ? 'Đang tải yêu cầu lộ trình…' : workspaceLinkUnavailable}
+                      </p>
+                    )}
+                  </div>
+                </section>
+              ) : (
           <AgentChatTimeline
             actorId={actorId}
             authReady
@@ -1155,6 +1622,7 @@ function AgentWorkspaceForActor({
             error={showStandaloneOperator ? (companion.error || operatorWorkflow.error) : companion.error}
             operatorTask={showStandaloneOperator || operatorTaskLinkedInConversation ? operatorWorkflow.task : null}
             operatorWorkflowHandlers={showStandaloneOperator || operatorTaskLinkedInConversation ? operatorSharedHandlers : undefined}
+            onSelectSharedTask={selectInlineWorkflowTask}
             operatorCommandError={showStandaloneOperator ? operatorWorkflow.commandError : ''}
             operatorRecoveryNotFound={operatorWorkflow.recoveryNotFound}
             requestRecoveryId={urlParams.requestRecoveryId}
@@ -1212,10 +1680,11 @@ function AgentWorkspaceForActor({
               companion.setRoadmapDialogOpen(true);
             }}
             onOpenItemEditDecision={(turn, decision) => {
-              operatorWorkflow.openOwnedEditForTarget(
-                decision.target.planId,
-                decision.operation,
-                decision.summary,
+              captureDialogReturnFocus(typeof document !== 'undefined' ? document.activeElement : null);
+              openItemEditDecisionInWorkspace(
+                operatorWorkflow.openOwnedEditForTarget,
+                operatorWorkflow.setOwnedEditStructureChanges,
+                decision,
                 companion.conversation
                   ? { conversationId: companion.conversation.conversationId, turnId: turn.turnId, conversationRevision: companion.conversation.revision }
                   : undefined,
@@ -1246,10 +1715,77 @@ function AgentWorkspaceForActor({
               Chưa thể mở hội thoại mới lúc này. Bạn vẫn có thể xem lại lịch sử hội thoại.
             </p>
           )}
+          {isUnifiedRoadmapMode && !inWorkflowReply && !companion.feedbackTask && (
+            <div
+              data-testid="roadmap-workflow-strip"
+              className="mx-auto mb-1.5 flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs"
+            >
+              {companion.conversation?.roadmapWorkflow ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-primary">
+                    {ROADMAP_WORKFLOW_STAGE_LABELS[companion.conversation.roadmapWorkflow.stage] ?? 'Đang xử lý'}
+                  </span>
+                  <span className="text-foreground">
+                    Mục tiêu: {companion.conversation.roadmapWorkflow.activeGoal}
+                  </span>
+                  {companion.conversation.roadmapWorkflow.assumptions.length > 0 && (
+                    <span className="rounded-full bg-background/80 px-2 py-0.5 text-[11px] text-muted-foreground">
+                      {companion.conversation.roadmapWorkflow.assumptions[0]}
+                    </span>
+                  )}
+                </div>
+              ) : companion.pendingRoadmapConfig ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-primary">Tạo &amp; Sửa Roadmap</span>
+                    <button
+                      type="button"
+                      onClick={() => companion.setPendingRoadmapConfig((prev) => prev
+                        ? { ...prev, sourcePreference: prev.sourcePreference === 'SUGGESTED' ? 'SELECTED' : 'SUGGESTED' }
+                        : prev)}
+                      className={cn(
+                        'rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                        companion.pendingRoadmapConfig.sourcePreference === 'SUGGESTED'
+                          ? 'border-primary/40 bg-primary/15 text-primary'
+                          : 'border-border bg-background text-muted-foreground',
+                      )}
+                    >
+                      {companion.pendingRoadmapConfig.sourcePreference === 'SUGGESTED' ? 'Bạn tự đề xuất' : 'Dùng nguồn đã chọn'}
+                    </button>
+                    <select
+                      aria-label="Mức độ chi tiết lộ trình"
+                      value={companion.pendingRoadmapConfig.targetDepth}
+                      onChange={(e) => {
+                        const depth = e.target.value as 'SIMPLE' | 'STANDARD' | 'DETAILED';
+                        companion.setPendingRoadmapConfig((prev) => prev ? { ...prev, targetDepth: depth } : prev);
+                      }}
+                      className="rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
+                    >
+                      <option value="SIMPLE">Đơn giản</option>
+                      <option value="STANDARD">Trung bình</option>
+                      <option value="DETAILED">Chi tiết</option>
+                    </select>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto px-0 text-[11px]"
+                    onClick={(event) => {
+                      captureDialogReturnFocus(event.currentTarget);
+                      openPreferencesDialog();
+                    }}
+                  >
+                    Cập nhật Hồ sơ AI
+                  </Button>
+                </>
+              ) : null}
+            </div>
+          )}
           {(!workflowFocusId || !unified || inWorkflowReply) && <AgentChatComposer
             textareaRef={composerRef}
             value={activeValue}
-            intentKind={intentKind}
+            intentKind={composerIntentKind}
             actorId={actorId}
             busy={companion.busy || operatorWorkflow.busy}
             hasPending={companion.hasPending || Boolean(operatorWorkflow.pending)}
@@ -1292,8 +1828,14 @@ function AgentWorkspaceForActor({
             onCloseCommandMenu={() => setCommandMenuOpen(false)}
             onMoveCommandMenu={setCommandMenuIndex}
             onToggleIntent={(kind) => {
-              if (kind === 'create-roadmap' && companion.usesUnifiedEngine) {
-                startRoadmapPrompt(companion.draft);
+              if (companion.usesUnifiedEngine) {
+                if (kind === 'create-roadmap') {
+                  startRoadmapPrompt('');
+                } else {
+                  companion.switchToChatMode();
+                  setIntentKind('chat');
+                  composerRef.current?.focus();
+                }
                 return;
               }
               setIntentKind(kind);
@@ -1325,7 +1867,33 @@ function AgentWorkspaceForActor({
               void executeSubmit(false);
             }}
           />}
-      </>}
+            </div>
+            {showFocusSplit && readbackFocus && readbackFocus.kind !== 'workflow' && focusConversationId && actorId && (
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:max-w-[52%] lg:border-l lg:border-border/60">
+                <UnifiedWorkspaceFocusPanel
+                  key={JSON.stringify([actorId, focusConversationId, readbackFocus.kind, readbackFocus.id])}
+                  actorId={actorId}
+                  conversationId={focusConversationId}
+                  kind={readbackFocus.kind}
+                  id={readbackFocus.id}
+                  onClose={() => {
+                    focusReturnRequested.current = true;
+                    selectFocus();
+                  }}
+                  onSelectArtifact={(id) => selectFocus({ kind: 'artifact', id })}
+                  onUseStudySummary={canUseUnifiedFocusAction
+                    ? (summary, id, label) => prepareRoadmapFromFocus('session', id, label, summary)
+                    : undefined}
+                  onPrepareRoadmapFromArtifact={canUseUnifiedFocusAction
+                    ? (summary, id, label) => prepareRoadmapFromFocus('artifact', id, label, summary)
+                    : undefined}
+                  onArtifactDeleted={() => void unifiedHistory.loadPage()}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </AiWorkspaceFrame>
 
         <Dialog
@@ -1363,8 +1931,8 @@ function AgentWorkspaceForActor({
         isOpen={combinedConsentOpen}
         onClose={() => setCombinedConsentOpen(false)}
         workspaceTheme={resolvedTheme}
-        title="Xác nhận sử dụng AI"
-        message={companion.consentDisclosure ?? 'Một số thông tin học tập có thể được gửi đến dịch vụ AI để hỗ trợ trả lời câu hỏi và đề xuất lộ trình phù hợp với bạn.'}
+        title="Đồng ý sử dụng NexEdu AI"
+        message={companion.consentSummary ?? 'NexEdu AI sử dụng câu hỏi và thông tin học tập bạn cho phép chia sẻ để hỗ trợ học tập. AI có thể mắc lỗi. Bạn có thể xem và quản lý dữ liệu đã lưu.'}
         cancelLabel="Không đồng ý"
         confirmLabel="Đồng ý và tiếp tục"
         confirmDisabled={consentProfileAtOpen !== consentProfile()
@@ -1375,6 +1943,31 @@ function AgentWorkspaceForActor({
           void executeSubmit(true).catch(() => companion.setError('Không thể gửi yêu cầu lúc này. Nội dung vẫn được giữ để bạn thử lại.'));
         }}
       >
+        <details className="rounded-xl border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          <summary className="cursor-pointer select-none font-semibold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded">
+            Chi tiết xử lý dữ liệu
+          </summary>
+          <div className="mt-2 space-y-2 leading-relaxed">
+            {companion.consentDisclosureSections && companion.consentDisclosureSections.length > 0 ? (
+              companion.consentDisclosureSections.map((section, idx) => (
+                <div key={`${section.slot}-${section.providerId}-${idx}`} className="rounded-lg border border-border/50 bg-background/70 p-2">
+                  <p className="font-semibold text-foreground">
+                    {section.providerId} ({section.modelId}) · {section.slot}
+                  </p>
+                  <p className="mt-0.5">{section.disclosure}</p>
+                  <p className="mt-0.5 text-[11px] opacity-90">
+                    Khu vực xử lý: {section.region} · Lưu giữ: {section.retention}
+                  </p>
+                </div>
+              ))
+            ) : (
+              <p className="whitespace-pre-line">{companion.consentDisclosure ?? 'Dữ liệu học tập chỉ được gửi theo phạm vi bạn cho phép.'}</p>
+            )}
+            <p className="text-[11px] text-muted-foreground">
+              Bạn có thể sửa hoặc xóa từng mục đã lưu trong Hồ sơ AI bất kỳ lúc nào.
+            </p>
+          </div>
+        </details>
       </ConfirmDialog>
 
       <ConfirmDialog
@@ -1393,6 +1986,7 @@ function AgentWorkspaceForActor({
         open={companion.roadmapDialogOpen}
         workspaceTheme={resolvedTheme}
         onOpenChange={(open) => {
+          if (!open && companion.busy) return;
           companion.setRoadmapDialogOpen(open);
           if (!open) {
             companion.setRecoveryAction(null);
@@ -1402,7 +1996,7 @@ function AgentWorkspaceForActor({
         }}
         aria-labelledby="composed-roadmap-title"
       >
-        <DialogContent className="max-w-md">
+        <DialogContent onClose={companion.busy ? undefined : () => companion.setRoadmapDialogOpen(false)} className="max-w-md">
           <DialogTitle id="composed-roadmap-title">
             {companion.recoveryAction ? 'Khôi phục chuẩn bị My Roadmap'
               : companion.composedOperatorSelection?.operation === 'APPEND' ? 'Thêm Skill vào My Roadmap'
@@ -1443,7 +2037,7 @@ function AgentWorkspaceForActor({
           {operatorWorkflow.capabilities?.disclosure &&
             <p className="mb-2 text-xs text-muted-foreground">{operatorWorkflow.capabilities.disclosure}</p>}
           <DialogFooter>
-            <Button type="button" variant="outline" size="sm" onClick={() => companion.setRoadmapDialogOpen(false)}>Hủy</Button>
+            <Button type="button" variant="outline" size="sm" disabled={companion.busy} onClick={() => companion.setRoadmapDialogOpen(false)}>Hủy</Button>
             <Button
               type="button"
               size="sm"
@@ -1458,11 +2052,16 @@ function AgentWorkspaceForActor({
                   const decisionGoal = companion.companionRoadmapAction?.decision && 'goal' in companion.companionRoadmapAction.decision
                     ? companion.companionRoadmapAction.decision.goal
                     : '';
+                  const decisionDraft = companion.companionRoadmapAction?.decision
+                    && 'compositionDraft' in companion.companionRoadmapAction.decision
+                    ? companion.companionRoadmapAction.decision.compositionDraft
+                    : undefined;
                   void companion.prepareRoadmapInConversation({
                     goalText: decisionGoal || companion.draft,
                     unifiedTurnId: companion.companionRoadmapAction?.decision.unifiedTurnId,
                     operatorConsentAccepted: operatorConsentChecked,
                     recovery: companion.recoveryAction ?? undefined,
+                    compositionDraft: decisionDraft,
                   });
                 }
               }}
@@ -1475,7 +2074,7 @@ function AgentWorkspaceForActor({
 
       {/* Privacy & Data Dialog */}
       <Dialog open={privacyDialogOpen} onOpenChange={setPrivacyDialogOpen} workspaceTheme={resolvedTheme} aria-labelledby="privacy-info-title">
-        <DialogContent className="max-w-md">
+        <DialogContent onClose={() => setPrivacyDialogOpen(false)} className="max-w-md">
           <DialogTitle id="privacy-info-title">Quyền riêng tư &amp; dữ liệu</DialogTitle>
           <div className="my-2 space-y-2.5 text-xs leading-relaxed text-muted-foreground">
             <p>• Nội dung câu hỏi được dùng để trả lời và tra cứu Skill công khai trong catalog NexEdu.</p>
@@ -1503,8 +2102,17 @@ function AgentWorkspaceForActor({
       </Dialog>
 
       {/* Owned Roadmap Edit Modal (preserves full EDIT_OWNED_ROADMAP feature parity) */}
-      <Dialog open={operatorWorkflow.editFormOpen} onOpenChange={operatorWorkflow.setEditFormOpen} workspaceTheme={resolvedTheme} aria-labelledby="owned-edit-title">
-        <DialogContent className="max-h-[88dvh] max-w-2xl overflow-y-auto">
+      <Dialog
+        open={operatorWorkflow.editFormOpen}
+        onOpenChange={(open) => {
+          if (!open && operatorWorkflow.busy) return;
+          operatorWorkflow.setEditFormOpen(open);
+        }}
+        workspaceTheme={resolvedTheme}
+        focusTrapOptions={menuDialogFocusTrapOptions}
+        aria-labelledby="owned-edit-title"
+      >
+        <DialogContent onClose={operatorWorkflow.busy ? undefined : () => operatorWorkflow.setEditFormOpen(false)} className="max-h-[88dvh] max-w-2xl overflow-y-auto">
           <DialogTitle id="owned-edit-title">Chỉnh sửa My Roadmap hiện có</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             Chọn My Roadmap đang hoạt động và thao tác cụ thể. Mọi thay đổi đều phải qua bản xem trước trước khi lưu.
@@ -1740,6 +2348,15 @@ function AgentWorkspaceForActor({
               </>
             )}
 
+            {unified && operatorWorkflow.ownedEditPlan && !operatorWorkflow.ownedEditAssisted && operatorWorkflow.ownedEditMode === 'EDIT_COMPOSED_STRUCTURE' && (
+              <ComposedStructureEditFields
+                plan={operatorWorkflow.ownedEditPlan}
+                changes={operatorWorkflow.ownedEditStructureChanges}
+                onChange={operatorWorkflow.setOwnedEditStructureChanges}
+                placementLabel={operatorWorkflow.ownedEditPlacementLabel}
+              />
+            )}
+
             {operatorWorkflow.ownedEditPlan && (
               <>
                 <label className="flex items-center gap-2 text-xs font-medium">
@@ -1845,13 +2462,15 @@ function AgentWorkspaceForActor({
       <Dialog
         open={studyDialogOpen}
         onOpenChange={(open) => {
+          if (!open && studyBusy) return;
           setStudyDialogOpen(open);
           if (!open) setStudyError('');
         }}
         workspaceTheme={resolvedTheme}
+        focusTrapOptions={menuDialogFocusTrapOptions}
         aria-labelledby="unified-study-dialog-title"
       >
-        <DialogContent className="max-w-md">
+        <DialogContent onClose={studyBusy ? undefined : () => setStudyDialogOpen(false)} className="max-w-md">
           <DialogTitle id="unified-study-dialog-title">Bắt đầu phiên ôn tập</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             Study Coach sẽ đặt câu hỏi tình huống, gợi ý theo câu trả lời của bạn và dẫn lại nguồn kiến thức đã chọn.
@@ -1867,24 +2486,26 @@ function AgentWorkspaceForActor({
                 rows={3}
               />
             </label>
-            <label htmlFor="unified-study-timebox" className="grid gap-1 font-medium">
-              Thời lượng dự kiến (phút, tùy chọn)
-              <Input
-                id="unified-study-timebox"
-                type="number"
-                min={1}
-                max={120}
-                value={studyTimebox}
-                onChange={(e) => setStudyTimebox(e.target.value)}
-              />
+            <label htmlFor="unified-study-depth" className="grid gap-1 font-medium">
+              Mức độ ôn tập
+              <select
+                id="unified-study-depth"
+                value={studyDepth}
+                onChange={(e) => setStudyDepth(e.target.value as 'SIMPLE' | 'STANDARD' | 'DETAILED')}
+                className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm font-normal"
+              >
+                <option value="SIMPLE">Đơn giản (2 câu hỏi trọng tâm)</option>
+                <option value="STANDARD">Trung bình (4 câu hỏi · mặc định)</option>
+                <option value="DETAILED">Chi tiết (6 câu hỏi chuyên sâu)</option>
+              </select>
             </label>
             <p className="text-muted-foreground">
-              Nguồn đang chọn: {companion.selectedContexts.filter((c) => c.ref.kind === 'ITEM' && !c.ref.roadmapId).length}/3 mục kiến thức công khai (nếu bỏ trống hệ thống tự tìm mục phù hợp).
+              Nguồn đang chọn: {companion.selectedContexts.filter((c) => (c.ref.kind === 'ITEM' && !c.ref.roadmapId) || c.ref.kind === 'PUBLIC_ROADMAP' || c.ref.kind === 'SKILL_ROADMAP').length}/5 nguồn công khai (nếu bỏ trống hệ thống tự tìm mục phù hợp).
             </p>
             {studyError && <p role="alert" className="text-destructive">{studyError}</p>}
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" size="sm" onClick={() => setStudyDialogOpen(false)}>Hủy</Button>
+            <Button type="button" variant="outline" size="sm" disabled={studyBusy} onClick={() => setStudyDialogOpen(false)}>Hủy</Button>
             <Button type="button" size="sm" disabled={studyBusy} loading={studyBusy} onClick={() => void handleStartStudySession()}>
               Bắt đầu ôn tập
             </Button>
@@ -1892,111 +2513,217 @@ function AgentWorkspaceForActor({
         </DialogContent>
       </Dialog>
 
-      {/* Unified Learner Preferences Dialog */}
+      {/* Unified AI Profile Dialog */}
       <Dialog
         open={prefsDialogOpen}
         onOpenChange={(open) => {
+          if (!open && prefsBusy) return;
           if (open) setPrefsDialogOpen(true);
           else closePreferencesDialog();
         }}
         workspaceTheme={resolvedTheme}
+        focusTrapOptions={menuDialogFocusTrapOptions}
         aria-labelledby="unified-prefs-dialog-title"
       >
-        <DialogContent className="max-h-[85dvh] max-w-lg overflow-y-auto">
-          <DialogTitle id="unified-prefs-dialog-title">Tùy chọn AI và học tập</DialogTitle>
+        <DialogContent onClose={prefsBusy ? undefined : closePreferencesDialog} className="max-h-[85dvh] max-w-xl overflow-y-auto">
+          <DialogTitle id="unified-prefs-dialog-title">Hồ sơ AI</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Chỉ lưu mục tiêu, thời lượng và phong cách giải thích bạn xác nhận (tối đa 90 ngày). Đây không phải nơi quản lý hội thoại hoặc lịch sử sử dụng.
+            Chỉ lưu thông tin bạn chủ động xác nhận (hiệu lực 90 ngày, có thể sửa hoặc quên từng trường). Yêu cầu hiện tại trong hội thoại luôn ưu tiên hơn Hồ sơ AI.
           </DialogDescription>
-          <div className="my-2 space-y-4 text-xs">
-            {prefsLoading && <p role="status" className="text-muted-foreground">Đang tải tùy chọn…</p>}
-            {!prefsLoading && prefsItems.length === 0 && <p className="text-muted-foreground">Chưa có tùy chọn nào được lưu.</p>}
-            {prefsItems.length > 0 && (
-              <ul className="space-y-2">
-                {prefsItems.map((item) => (
-                  <li key={item.id} className="flex items-center justify-between gap-2 rounded-lg border border-border p-2.5">
-                    <div>
-                      <p className="font-medium">
-                        {item.preference.kind === 'GOAL' ? `Mục tiêu: ${item.preference.value}`
-                          : item.preference.kind === 'AVAILABILITY' ? `Thời gian học: ${item.preference.value} phút/ngày`
-                            : `Phong cách: ${item.preference.value === 'BRIEF' ? 'Ngắn gọn' : item.preference.value === 'STEP_BY_STEP' ? 'Từng bước' : 'Thực hành trước'}`}
-                      </p>
-                      <p className="text-[11px] text-muted-foreground">
-                        Hết hạn: {new Date(item.expiresAt).toLocaleDateString('vi-VN')}
-                      </p>
+          <div className="my-2 space-y-3 text-xs">
+            {prefsLoading && <p role="status" className="text-muted-foreground">Đang tải Hồ sơ AI…</p>}
+            {profileView && (() => {
+              const fieldMeta = (key: AiProfileFieldKeyV2) => profileView.fields.find((f) => f.key === key);
+              const renderForget = (key: AiProfileFieldKeyV2, label: string) => {
+                const field = fieldMeta(key);
+                if (!field || field.state !== 'ACTIVE') return null;
+                return (
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    {field.expiresAt && <span>Hết hạn: {new Date(field.expiresAt).toLocaleDateString('vi-VN')}</span>}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-2 text-[11px]"
+                      disabled={prefsBusy}
+                      aria-label={`Quên ${label}`}
+                      onClick={() => void handleForgetProfileField(field)}
+                    >
+                      Quên
+                    </Button>
+                  </div>
+                );
+              };
+              return (
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="profile-v2-goal" className="font-medium">
+                        Mục tiêu học tập {!profileView.setupComplete && <span className="text-destructive">*</span>}
+                      </label>
+                      {renderForget('GOAL', 'Mục tiêu học tập')}
                     </div>
-                    <div className="flex shrink-0 gap-1">
-                      <Button type="button" size="sm" variant="ghost" disabled={prefsBusy} aria-label={`Sửa tùy chọn ${item.preference.kind}`} onClick={() => handleEditPreference(item)}>
-                        Sửa
-                      </Button>
-                      <Button type="button" size="sm" variant="ghost" disabled={prefsBusy} onClick={() => void handleForgetPreference(item)}>
-                        Quên
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
+                    <Input
+                      id="profile-v2-goal"
+                      maxLength={500}
+                      value={profileDraft.GOAL}
+                      onChange={(e) => setProfileDraft((prev) => ({ ...prev, GOAL: e.target.value }))}
+                      placeholder="Ví dụ: Trở thành Backend Developer trong 3 tháng"
+                    />
+                  </div>
 
-            <div className="space-y-2.5 border-t border-border/60 pt-3">
-              <p className="font-semibold">{editingPreferenceId ? 'Sửa tùy chọn đã lưu' : 'Thêm tùy chọn'}</p>
-              <label htmlFor="pref-kind-select" className="grid gap-1 font-medium">
-                Loại tùy chọn
-                <select
-                  id="pref-kind-select"
-                  value={prefKind}
-                  disabled={Boolean(editingPreferenceId)}
-                  onChange={(e) => setPrefKind(e.target.value as AiLearnerPreferenceValueV1['kind'])}
-                  className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm font-normal"
-                >
-                  <option value="GOAL">Mục tiêu học tập</option>
-                  <option value="AVAILABILITY">Thời gian học mỗi ngày (phút)</option>
-                  <option value="STYLE">Phong cách giải thích</option>
-                </select>
-              </label>
-              {prefKind === 'GOAL' && (
-                <Input
-                  aria-label="Giá trị mục tiêu học tập"
-                  value={prefGoalValue}
-                  onChange={(e) => setPrefGoalValue(e.target.value)}
-                  placeholder="Ví dụ: Ôn phỏng vấn Backend Java trong 4 tuần"
-                />
-              )}
-              {prefKind === 'AVAILABILITY' && (
-                <Input
-                  aria-label="Số phút học mỗi ngày"
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={prefAvailValue}
-                  onChange={(e) => setPrefAvailValue(e.target.value)}
-                />
-              )}
-              {prefKind === 'STYLE' && (
-                <select
-                  aria-label="Phong cách giải thích"
-                  value={prefStyleValue}
-                  onChange={(e) => setPrefStyleValue(e.target.value as 'BRIEF' | 'STEP_BY_STEP' | 'PRACTICE_FIRST')}
-                  className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm"
-                >
-                  <option value="STEP_BY_STEP">Từng bước rõ ràng</option>
-                  <option value="BRIEF">Ngắn gọn trọng tâm</option>
-                  <option value="PRACTICE_FIRST">Thực hành trước</option>
-                </select>
-              )}
-              <label className="flex items-start gap-2 text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={prefConfirmed}
-                  onChange={(e) => setPrefConfirmed(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>Tôi xác nhận lưu tùy chọn này để cá nhân hóa gợi ý học tập.</span>
-              </label>
-              {prefsError && <p role="alert" className="text-destructive">{prefsError}</p>}
-              <Button type="button" size="sm" disabled={!prefConfirmed || prefsBusy} loading={prefsBusy} onClick={() => void handleSavePreference()}>
-                {editingPreferenceId ? 'Cập nhật tùy chọn' : 'Lưu tùy chọn'}
-              </Button>
-            </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="profile-v2-bg" className="font-medium">Nền tảng & kinh nghiệm hiện tại</label>
+                      {renderForget('BACKGROUND', 'Nền tảng hiện tại')}
+                    </div>
+                    <Textarea
+                      id="profile-v2-bg"
+                      rows={2}
+                      maxLength={500}
+                      value={profileDraft.BACKGROUND}
+                      onChange={(e) => setProfileDraft((prev) => ({ ...prev, BACKGROUND: e.target.value }))}
+                      placeholder="Ví dụ: Đã biết JS cơ bản, chưa quen SQL và Docker"
+                    />
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="profile-v2-level" className="font-medium">Mức tự đánh giá</label>
+                        {renderForget('SELF_ASSESSED_LEVEL', 'Mức tự đánh giá')}
+                      </div>
+                      <select
+                        id="profile-v2-level"
+                        value={profileDraft.SELF_ASSESSED_LEVEL}
+                        onChange={(e) => setProfileDraft((prev) => ({ ...prev, SELF_ASSESSED_LEVEL: e.target.value }))}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm"
+                      >
+                        <option value="">Chưa chọn</option>
+                        <option value="BEGINNER">Mới bắt đầu (tự đánh giá)</option>
+                        <option value="FAMILIAR">Đã làm quen (tự đánh giá)</option>
+                        <option value="EXPERIENCED">Có kinh nghiệm (tự đánh giá)</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="profile-v2-avail" className="font-medium">Thời gian học mỗi ngày (phút)</label>
+                        {renderForget('AVAILABILITY', 'Thời gian học mỗi ngày')}
+                      </div>
+                      <Input
+                        id="profile-v2-avail"
+                        type="number"
+                        min={1}
+                        max={1440}
+                        value={profileDraft.AVAILABILITY}
+                        onChange={(e) => setProfileDraft((prev) => ({ ...prev, AVAILABILITY: e.target.value }))}
+                        placeholder="Ví dụ: 45"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="profile-v2-interests" className="font-medium">Chủ đề / công nghệ quan tâm (tối đa 8, ngăn cách bằng dấu phẩy)</label>
+                      {renderForget('INTERESTS', 'Chủ đề quan tâm')}
+                    </div>
+                    <Input
+                      id="profile-v2-interests"
+                      value={profileDraft.INTERESTS}
+                      onChange={(e) => setProfileDraft((prev) => ({ ...prev, INTERESTS: e.target.value }))}
+                      placeholder="Ví dụ: PostgreSQL, Spring Boot, Docker"
+                    />
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <label htmlFor="profile-v2-detail" className="font-medium">Độ chi tiết</label>
+                        {renderForget('RESPONSE_DETAIL', 'Độ chi tiết')}
+                      </div>
+                      <select
+                        id="profile-v2-detail"
+                        value={profileDraft.RESPONSE_DETAIL}
+                        onChange={(e) => setProfileDraft((prev) => ({ ...prev, RESPONSE_DETAIL: e.target.value }))}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                      >
+                        <option value="BRIEF">Ngắn gọn</option>
+                        <option value="BALANCED">Cân bằng</option>
+                        <option value="DETAILED">Chi tiết</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <label htmlFor="profile-v2-style" className="font-medium">Cách giải thích</label>
+                        {renderForget('EXPLANATION_STYLE', 'Cách giải thích')}
+                      </div>
+                      <select
+                        id="profile-v2-style"
+                        value={profileDraft.EXPLANATION_STYLE}
+                        onChange={(e) => setProfileDraft((prev) => ({ ...prev, EXPLANATION_STYLE: e.target.value }))}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                      >
+                        <option value="CONCEPT_FIRST">Khái niệm trước</option>
+                        <option value="STEP_BY_STEP">Từng bước</option>
+                        <option value="PRACTICE_FIRST">Thực hành trước</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <label htmlFor="profile-v2-depth" className="font-medium">Mức ôn tập</label>
+                        {renderForget('STUDY_DEPTH', 'Mức ôn tập')}
+                      </div>
+                      <select
+                        id="profile-v2-depth"
+                        value={profileDraft.STUDY_DEPTH}
+                        onChange={(e) => setProfileDraft((prev) => ({ ...prev, STUDY_DEPTH: e.target.value }))}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                      >
+                        <option value="SIMPLE">Đơn giản</option>
+                        <option value="STANDARD">Trung bình</option>
+                        <option value="DETAILED">Chi tiết</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="profile-v2-instructions" className="font-medium">Hướng dẫn trình bày bổ sung</label>
+                      {renderForget('ADDITIONAL_INSTRUCTIONS', 'Hướng dẫn bổ sung')}
+                    </div>
+                    <Textarea
+                      id="profile-v2-instructions"
+                      rows={2}
+                      maxLength={1000}
+                      value={profileDraft.ADDITIONAL_INSTRUCTIONS}
+                      onChange={(e) => setProfileDraft((prev) => ({ ...prev, ADDITIONAL_INSTRUCTIONS: e.target.value }))}
+                      placeholder="Ví dụ: Ưu tiên giải thích thuật ngữ bằng tiếng Việt kèm ví dụ ngắn"
+                    />
+                    <p className="text-[11px] text-muted-foreground">Chỉ dùng cho sở thích trình bày; không thể thay đổi quyền hoặc bỏ qua bước xác nhận hệ thống.</p>
+                  </div>
+
+                  <label className="flex items-start gap-2 pt-1 text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={prefConfirmed}
+                      onChange={(e) => setPrefConfirmed(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>Tôi xác nhận lưu các thay đổi trong Hồ sơ AI (tối đa 90 ngày).</span>
+                  </label>
+                  {prefsError && <p role="alert" className="text-destructive">{prefsError}</p>}
+                  {prefsNotice && <p role="status" className="text-emerald-700 dark:text-emerald-400">{prefsNotice}</p>}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button type="button" size="sm" disabled={!prefConfirmed || prefsBusy} loading={prefsBusy} onClick={() => void handleSaveProfileV2()}>
+                      Lưu Hồ sơ AI
+                    </Button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" size="sm" onClick={closePreferencesDialog}>Đóng</Button>

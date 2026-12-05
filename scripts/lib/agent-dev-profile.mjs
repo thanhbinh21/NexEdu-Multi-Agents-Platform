@@ -13,7 +13,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-
 const HASH_REGEX = /^[a-f0-9]{64}$/u;
 const VALID_MODES = new Set(['SAFE_OFF', 'INFERENCE_READY', 'CREATE_AUTHORIZED']);
 const NATIVE_OPERATIONS = new Set(['APPEND', 'ARCHIVE', 'RENAME_TITLE', 'REORDER_PLACEMENTS', 'REMOVE_PLACEMENTS',
-  'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER']);
+  'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'EDIT_COMPOSED_STRUCTURE']);
 const OPERATIONAL_OWNER_ACTIONS = {
   version: 1,
   approvalRef: 'PO-unified-ai-core-development-owner-actions-2026-12-04',
@@ -126,7 +126,7 @@ export function parseAgentDevProfile(raw, nowMs = Date.now()) {
   }
   const nativeFields = [parsed.nativeOperations, parsed.nativeTaskIds, parsed.nativeTargetPlanIds, parsed.maxNativeEffects];
   const hasNativeGrant = nativeFields.some(value => value !== undefined);
-  if (parsed.nativeTasks !== undefined || hasNativeGrant && (parsed.mode !== 'CREATE_AUTHORIZED' || operational
+  if (parsed.nativeTasks !== undefined || hasNativeGrant && (parsed.mode !== 'CREATE_AUTHORIZED'
     || !Array.isArray(parsed.nativeOperations) || !isPositiveInt(parsed.nativeOperations.length, NATIVE_OPERATIONS.size)
     || new Set(parsed.nativeOperations).size !== parsed.nativeOperations.length
     || parsed.nativeOperations.some(operation => !NATIVE_OPERATIONS.has(operation))
@@ -138,6 +138,9 @@ export function parseAgentDevProfile(raw, nowMs = Date.now()) {
     || !isPositiveInt(parsed.maxNativeEffects, 20))) {
     throw new Error('INVALID_AGENT_DEV_PROFILE_NATIVE_GRANT');
   }
+  if (operational && hasNativeGrant && (parsed.nativeOperations.length !== 1
+    || parsed.nativeOperations[0] !== 'EDIT_COMPOSED_STRUCTURE' || parsed.nativeTaskIds.length !== 1
+    || parsed.maxNativeEffects !== 1)) throw new Error('INVALID_AGENT_DEV_PROFILE_NATIVE_GRANT');
   if (typeof parsed.approvalHash !== 'string' || !HASH_REGEX.test(parsed.approvalHash)) {
     throw new Error('MISSING_AGENT_DEV_PROFILE_APPROVAL_HASH');
   }

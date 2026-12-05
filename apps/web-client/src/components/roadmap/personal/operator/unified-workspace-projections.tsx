@@ -37,7 +37,7 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
     if (controller.signal.aborted) return;
     const parsed = result.success ? schema.safeParse(result.data) : null;
     if (!parsed?.success) {
-      setState({ items: [], nextCursor: null, loading: false, error: true });
+      setState((previous) => ({ ...previous, loading: false, error: true }));
       return;
     }
     setState((previous) => {
@@ -64,6 +64,18 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
       window.removeEventListener('online', reload);
     };
   }, [actorId, loadPage, refreshKey]);
+
+  const hasActiveTasks = path === 'tasks' && state.items.some((item) => {
+    const status = (item as { status?: string }).status;
+    return status === 'QUEUED' || status === 'RUNNING';
+  });
+
+  useEffect(() => {
+    if (!actorId || !hasActiveTasks || state.loading) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const timer = setTimeout(() => void loadPage(), 3000);
+    return () => clearTimeout(timer);
+  }, [actorId, hasActiveTasks, loadPage, state.loading]);
 
   return { ...state, loadPage };
 }
@@ -99,6 +111,14 @@ export function UnifiedWorkspaceHistory({ history, conversations, currentConvers
   return (
     <section aria-label="Lịch sử NexEdu AI">
       <h2 className="px-2 py-1 font-semibold text-muted-foreground">Lịch sử NexEdu AI</h2>
+      {history.error && (
+        <div role="alert" className="mx-2 mb-1 flex items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[11px] text-foreground">
+          <span>Chưa thể làm mới danh sách. Đang hiển thị dữ liệu gần nhất.</span>
+          <Button type="button" size="sm" variant="link" className="h-auto px-0 text-[11px]" onClick={() => void history.loadPage()}>
+            Thử lại
+          </Button>
+        </div>
+      )}
       {history.loading && <p role="status" className="px-2 py-1 text-muted-foreground">Đang tải lịch sử…</p>}
       {!history.loading && !history.items.length && <p className="px-2 py-1 text-muted-foreground">Chưa có hoạt động nào.</p>}
       <ul className="space-y-1">
@@ -107,7 +127,8 @@ export function UnifiedWorkspaceHistory({ history, conversations, currentConvers
           if (!href) return null;
           const conversation = item.kind === 'CONVERSATION' ? details.get(item.id) : undefined;
           const active = item.kind === 'CONVERSATION' && item.id === currentConversationId;
-          const title = conversation?.title || historyLabels[item.kind];
+          const title = conversation?.title || item.title || historyLabels[item.kind];
+          const timestamp = conversation?.lastActivity ?? item.activityAt ?? item.createdAt;
           return (
             <li key={`${item.kind}:${item.id}`} className={cn('flex items-center gap-1 rounded-xl px-2.5 py-1.5 hover:bg-muted/60', active && 'bg-primary/10 text-primary')}>
               <Link href={href} aria-current={active ? 'page' : undefined} className="flex min-w-0 flex-1 items-start gap-2 py-1.5"
@@ -115,8 +136,8 @@ export function UnifiedWorkspaceHistory({ history, conversations, currentConvers
                 <MessageSquare className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{title}</span>
-                  <time dateTime={conversation?.lastActivity ?? item.createdAt} className="text-[11px] text-muted-foreground">
-                    {new Date(conversation?.lastActivity ?? item.createdAt).toLocaleDateString('vi-VN')}
+                  <time dateTime={timestamp} className="text-[11px] text-muted-foreground">
+                    {new Date(timestamp).toLocaleDateString('vi-VN')}
                   </time>
                 </span>
               </Link>
@@ -141,20 +162,41 @@ export function UnifiedWorkspaceTaskList({ actorId, onOpen }: { actorId: string;
     <section aria-label="Tác vụ NexEdu AI" className="space-y-2">
       <h3 className="text-xs font-semibold text-muted-foreground">Tác vụ NexEdu AI</h3>
       {tasks.loading && <p role="status" className="text-xs text-muted-foreground">Đang tải tác vụ…</p>}
-      {tasks.error && <p role="alert" className="text-xs text-destructive">Không thể tải danh sách tác vụ.</p>}
+      {tasks.error && (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+          <span>Không thể làm mới danh sách tác vụ.</span>
+          <Button type="button" size="sm" variant="link" className="h-auto px-0 text-xs text-destructive" onClick={() => void tasks.loadPage()}>
+            Thử lại
+          </Button>
+        </div>
+      )}
       {!tasks.loading && !tasks.error && !tasks.items.length && <p className="text-xs text-muted-foreground">Chưa có tác vụ nào.</p>}
       <ul className="space-y-2">
         {tasks.items.map((task) => {
           const href = unifiedTaskHref(task);
+          const taskTitle = task.title
+            || (task.kind === 'STUDY_COACH' || task.kind === 'STUDY_SESSION'
+              ? 'Ôn tập'
+              : task.kind === 'ROADMAP_WORKFLOW'
+                ? 'Lộ trình cá nhân'
+                : 'Phân tích kiến thức');
+          const actionLabel = task.artifactId
+            ? 'Xem kết quả'
+            : task.kind === 'STUDY_SESSION'
+              ? 'Mở phiên ôn'
+              : task.kind === 'ROADMAP_WORKFLOW'
+                ? 'Mở yêu cầu'
+                : 'Mở tác vụ';
           return (
-            <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-xs">
-              <div>
-                <p className="font-semibold">{task.kind === 'STUDY_COACH' ? 'Ôn tập' : 'Phân tích kiến thức'}</p>
+            <li key={`${task.kind}:${task.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-xs">
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold">{taskTitle}</p>
+                {task.goalSummary && <p className="truncate text-[11px] text-muted-foreground">{task.goalSummary}</p>}
                 <p className="text-muted-foreground">{unifiedTaskStatusText[task.status]}</p>
               </div>
               <Button asChild size="sm" variant="outline">
                 <Link href={href} onClick={(event) => followLink(event, () => onOpen(href))}>
-                  {task.artifactId ? 'Xem kết quả' : 'Mở tác vụ'}
+                  {actionLabel}
                 </Link>
               </Button>
             </li>

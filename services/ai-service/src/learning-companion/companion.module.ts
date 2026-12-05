@@ -129,9 +129,12 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         unified.attachDelegation({
           readSession: (actor, conversationId, id) => study.get(actor, conversationId, id),
           readArtifact: (actor, conversationId, id) => workspace.artifact(actor, conversationId, id),
-          delegate: (actor, run, decision, packet, signal) => decision.childKind === 'STUDY_COACH'
-          ? study.delegateFromMain(actor, run, decision, packet, signal)
-          : children.delegate(actor, run, decision, packet) });
+          delegate: (actor, run, decision, packet, signal) => {
+          const normalized = { schemaVersion: 1 as const, kind: 'DELEGATE' as const, childKind: decision.childKind, goal: decision.goal };
+          return decision.childKind === 'STUDY_COACH'
+            ? study.delegateFromMain(actor, run, normalized, packet, signal)
+            : children.delegate(actor, run, normalized, packet);
+        } });
         return new CompanionService(
           prisma,
           config,

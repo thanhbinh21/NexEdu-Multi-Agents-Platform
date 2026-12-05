@@ -1,10 +1,12 @@
 import { z } from 'zod';
-import type { PersonalRoadmapDocument, PersonalRoadmapEditPreviewV1, PersonalRoadmapItemActionPreviewV2 } from './personal-roadmap.js';
 import type { OwnerItemPruning } from './ai-owner.js';
-import { ownerEditOperationV1Schema, ownerEditRecipeInputV1Schema, ownerItemActionInputV2Schema,
-  ownerRoadmapActionOperationSchema } from './owner-edit.js';
+import { ownerComposedRoadmapInputV3Schema, ownerEditOperationV1Schema, ownerEditRecipeInputV1Schema,
+  ownerItemActionInputV2Schema, ownerRoadmapActionOperationSchema, ownerStructureEditInputV3Schema,
+  type OwnerComposedRoadmapInputV3, type OwnerStructureEditChangeV3 } from './owner-edit.js';
 import { agentAvailabilityStateSchema, aiHarnessReasonSchema, backupConsentProfileSchema, type AiHarnessObservation, type AiHarnessProjection,
   type AiPendingActionV1 } from './ai-harness.js';
+
+import type { PersonalRoadmapDocument, PersonalRoadmapEditPreviewV1, PersonalRoadmapItemActionPreviewV2 } from './personal-roadmap.js';
 
 export const operatorReasonSchema = aiHarnessReasonSchema;
 export type OperatorReason = z.infer<typeof operatorReasonSchema>;
@@ -93,9 +95,13 @@ export type OperatorToolCall = z.infer<typeof operatorToolCallSchema>;
 const consentSchema = z.object({ termsVersion: z.string().trim().min(1).max(100), profileVersion: z.string().trim().min(1).max(100), accepted: z.literal(true) }).strict();
 const editOperationsSchema = z.array(ownerRoadmapActionOperationSchema).min(1).max(4).refine(operations => new Set(operations).size === operations.length);
 const editTargetSchema = z.object({ planId: uuid, expectedRevision: z.number().int().positive().max(2_147_483_647) }).strict();
+export { ownerComposedRoadmapInputV3Schema };
+export type { OwnerComposedRoadmapInputV3 };
+
 export const startOperatorTaskInputSchema = z.union([
   z.object({ requestId: uuid, kind: z.literal('GOAL_TO_SKILLS'), goal: z.string().trim().min(1).max(4000), consent: consentSchema,
     selectedSkillRoadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length).optional(),
+    compositionDraft: ownerComposedRoadmapInputV3Schema.optional(),
     backupConsent: consentSchema.optional(),
     append: z.object({ planId: uuid, expectedRevision: z.number().int().positive().max(2_147_483_647), skillRoadmapId: safeCatalogId }).strict().optional() }).strict(),
   z.object({ requestId: uuid, kind: z.literal('ARCHIVE_CREATED_PLAN'), sourceTaskId: uuid }).strict(),
@@ -105,6 +111,8 @@ export const startOperatorTaskInputSchema = z.union([
   z.object({ requestId: uuid, kind: z.literal('EDIT_OWNED_ROADMAP'), operations: editOperationsSchema,
     recipe: ownerItemActionInputV2Schema, consent: consentSchema }).strict(),
   z.object({ requestId: uuid, kind: z.literal('EDIT_OWNED_ROADMAP'), operations: editOperationsSchema,
+    recipe: ownerStructureEditInputV3Schema, consent: consentSchema }).strict(),
+  z.object({ requestId: uuid, kind: z.literal('EDIT_OWNED_ROADMAP'), operations: editOperationsSchema,
     goal: z.string().trim().min(2).max(4000), target: editTargetSchema, consent: consentSchema }).strict(),
 ]).superRefine((value, context) => {
   if (value.kind === 'EDIT_OWNED_ROADMAP' && 'recipe' in value) {
@@ -112,7 +120,7 @@ export const startOperatorTaskInputSchema = z.union([
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['operations'], message: 'Recipe operation must be admitted' });
     }
     if ('schemaVersion' in value.recipe && (value.operations.length !== 1 || value.operations[0] !== value.recipe.mode)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ['operations'], message: 'V2 recipes require their exact single operation' });
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['operations'], message: 'V2/V3 recipes require their exact single operation' });
     }
   }
 });
@@ -123,7 +131,13 @@ export type RespondOperatorTaskInput = z.infer<typeof respondOperatorTaskInputSc
 export const sendOperatorMessageInputSchema = z.object({ requestId: uuid, expectedTaskRevision: z.number().int().positive(), text: z.string().trim().min(1).max(4000) }).strict();
 export type SendOperatorMessageInput = z.infer<typeof sendOperatorMessageInputSchema>;
 export interface OperatorTaskMessage { id: string; role: 'user' | 'assistant'; text: string; createdAt: string }
-export const reviseOperatorProposalInputSchema = z.object({ requestId: uuid, expectedTaskRevision: z.number().int().positive(), title: z.string().trim().min(1).max(200).optional(), skillRoadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length).optional() }).strict();
+export const reviseOperatorProposalInputSchema = z.object({
+  requestId: uuid,
+  expectedTaskRevision: z.number().int().positive(),
+  title: z.string().trim().min(1).max(200).optional(),
+  skillRoadmapIds: z.array(safeCatalogId).min(1).max(3).refine(ids => new Set(ids).size === ids.length).optional(),
+  compositionDraft: ownerComposedRoadmapInputV3Schema.optional(),
+}).strict();
 export type ReviseOperatorProposalInput = z.infer<typeof reviseOperatorProposalInputSchema>;
 export const confirmOperatorTaskInputSchema = z.object({ requestId: uuid, expectedTaskRevision: z.number().int().positive(), operationId: uuid, proposalRevision: z.number().int().positive(), recipeHash: hash, effectiveHash: hash }).strict();
 export type ConfirmOperatorTaskInput = z.infer<typeof confirmOperatorTaskInputSchema>;
@@ -157,6 +171,24 @@ export interface OperatorTaskView {
       changesSinceCreate: { documentChanged: boolean; localStateChanged: boolean; learningProgressChanged: boolean; titleChanged: boolean };
     };
     edit?: PersonalRoadmapEditPreviewV1 | PersonalRoadmapItemActionPreviewV2;
+    composition?: {
+      title: string;
+      document: PersonalRoadmapDocument;
+      publicSources: { roadmapIds: string[]; itemIds: string[] };
+      warnings: Array<{ code: string; reason: string; placementId?: string; relatedId?: string }>;
+      coverage: { requestedItems: number; includedItems: number; sourceRoadmapCount: number; preservedRelations: number };
+    };
+    structureEdit?: {
+      planId: string;
+      title: string;
+      sourceRevision: number;
+      sourceDocumentHash: string;
+      resultingDocument: PersonalRoadmapDocument;
+      resultingDocumentHash: string;
+      previewHash: string;
+      changes: OwnerStructureEditChangeV3[];
+      warnings?: Array<{ code: string; reason: string }>;
+    };
   };
   budget: { reservedUsdMicros: string; actualUsdMicros: string };
   counters: { decisions: number; tools: number };

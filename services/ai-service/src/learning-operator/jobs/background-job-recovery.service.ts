@@ -691,6 +691,12 @@ export class BackgroundJobRecoveryService {
       revision: target.revision, backgroundRevision: job.targetRevision, writerGeneration: job.writerGeneration,
       leaseToken: target.leaseToken, workerSlot: target.workerSlot ?? null, leaseUntil: target.leaseUntil ?? null }, data: { status: 'FAILED', reason: 'SOURCE_UNAVAILABLE',
       workerSlot: null, leaseToken: { increment: 1 }, leaseUntil: null, heartbeatAt: null, revision: { increment: 1 } } });
+    if (changed.count === 1 && typeof tx.aiUnifiedRun?.updateMany === 'function') {
+      await tx.aiUnifiedRun.updateMany({
+        where: { turnId: target.id, status: { in: ['QUEUED', 'RUNNING'] }, writerGeneration: job.writerGeneration },
+        data: { status: 'FAILED' },
+      });
+    }
     return changed.count === 1;
   }
 
@@ -715,6 +721,12 @@ export class BackgroundJobRecoveryService {
           : status === 'CANCELLED' ? { reason: 'EXPIRED' } : {}), workerSlot: null, leaseToken: { increment: 1 },
         leaseUntil: null, heartbeatAt: null, revision: { increment: 1 },
       } });
+      if (changed.count === 1 && status !== 'QUEUED' && typeof tx.aiUnifiedRun?.updateMany === 'function') {
+        await tx.aiUnifiedRun.updateMany({
+          where: { turnId: target.id, status: { in: ['QUEUED', 'RUNNING'] }, writerGeneration: job.writerGeneration },
+          data: { status: status === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED' },
+        });
+      }
       return changed.count === 1;
     }
   }

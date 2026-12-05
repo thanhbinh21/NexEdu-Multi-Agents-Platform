@@ -5,6 +5,7 @@ import {
   aiStudySessionViewV1Schema,
   aiUnifiedArtifactViewV1Schema,
   aiUnifiedTaskRefV1Schema,
+  type AiAnySourceRef,
   type AiStudySessionViewV1,
   type AiUnifiedArtifactViewV1,
   type AiUnifiedTaskRefV1,
@@ -12,7 +13,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { newPersonalCommandId, personalApi } from '../personal-client';
-import { CompanionMarkdown } from './companion-markdown';
+import { CompanionMarkdown, formatCompanionDisplayText } from './companion-markdown';
 import { workspaceLinkUnavailable, type UnifiedWorkspaceFocus } from './agent-workspace-state';
 
 type FocusKind = Exclude<UnifiedWorkspaceFocus['kind'], 'workflow'>;
@@ -76,6 +77,11 @@ const sessionStatusText: Record<AiStudySessionViewV1['status'], string> = {
 export const canRespondToStudyStage = (stage: AiStudySessionViewV1['stage']) =>
   stage === 'QUESTION' || stage === 'FEEDBACK' || stage === 'REVEALED';
 
+export const canRevealCoachExplanation = (session: AiStudySessionViewV1) =>
+  session.sessionVersion === 2 && session.status === 'ACTIVE' && !session.pendingTurnId
+  && (session.stage === 'QUESTION' || session.stage === 'FEEDBACK')
+  && (session.currentQuestionAttemptCount ?? 0) >= 2 && Boolean(session.question);
+
 export const studyResponseActionLabel = (stage: AiStudySessionViewV1['stage']) =>
   stage === 'REVEALED' ? 'Kết thúc & xem tổng kết' : 'Gửi câu trả lời';
 
@@ -85,8 +91,31 @@ export function studySummaryAction(session: AiStudySessionViewV1): { sessionId: 
     : null;
 }
 
-const safeFocusError = (code: number, message: string) =>
-  code < 500 && message ? message : 'Chưa thể thực hiện yêu cầu lúc này. Vui lòng thử lại.';
+type SafeFocusErrorStatus = 400 | 401 | 403 | 404 | 409 | 422 | 429 | 503;
+const SAFE_FOCUS_ERROR_MESSAGES: Record<SafeFocusErrorStatus, string> = {
+  400: 'Yêu cầu chưa hợp lệ. Hãy kiểm tra thông tin rồi thử lại.',
+  401: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+  403: 'Bạn không có quyền thực hiện thao tác này.',
+  404: 'Nội dung này không còn khả dụng.',
+  409: 'Nội dung đã thay đổi. Hãy tải lại rồi thử lại.',
+  422: 'Thông tin chưa hợp lệ. Hãy kiểm tra rồi thử lại.',
+  429: 'Có quá nhiều yêu cầu. Vui lòng chờ rồi thử lại.',
+  503: 'Dịch vụ tạm thời chưa khả dụng. Vui lòng thử lại sau.',
+};
+const isSafeFocusErrorStatus = (code: number): code is SafeFocusErrorStatus =>
+  code === 400 || code === 401 || code === 403 || code === 404 || code === 409 || code === 422 || code === 429 || code === 503;
+
+export function safeFocusErrorMessage(error: { code: number; message: string }): string {
+  return isSafeFocusErrorStatus(error.code)
+    ? SAFE_FOCUS_ERROR_MESSAGES[error.code]
+    : 'Chưa thể thực hiện yêu cầu lúc này. Vui lòng thử lại.';
+}
+
+export function legacyFocusSourceLabel(source: AiAnySourceRef): string {
+  return source.sourceOwner === 'EXTERNAL'
+    ? source.normalizedUrl ?? source.publisherKey ?? 'Tài liệu tham khảo'
+    : 'Nguồn NexEdu chưa thể xác minh';
+}
 
 export function UnifiedWorkspaceFocusPanel({
   actorId, conversationId, kind, id, onClose, onSelectArtifact, onUseStudySummary,
@@ -108,6 +137,7 @@ export function UnifiedWorkspaceFocusPanel({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [responseText, setResponseText] = useState('');
+  const [selfExplanationText, setSelfExplanationText] = useState('');
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const view = loaded?.request === request ? loaded.result : undefined;
   const completedStudyAction = view?.kind === 'session' ? studySummaryAction(view.data) : null;
@@ -141,27 +171,29 @@ export function UnifiedWorkspaceFocusPanel({
   }, [request, shouldPollJob, shouldPollSession]);
 
   const runSessionAction = async (
-    action: 'responses' | 'hints' | 'reveal' | 'cancel',
+    action: 'responses' | 'hints' | 'reveal' | 'next' | 'finish' | 'cancel',
     expectedRevision: number,
     payload?: Record<string, unknown>,
   ) => {
     if (busy) return;
     setBusy(true);
     setErrorMsg('');
+    const schemaVersion = action === 'next' || action === 'finish' ? 2 : 1;
     const result = await personalApi<unknown>(
       `/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/sessions/${encodeURIComponent(id)}/${action}`,
       {
         method: 'POST',
-        body: JSON.stringify({ schemaVersion: 1, requestId: newPersonalCommandId(), expectedRevision, ...payload }),
+        body: JSON.stringify({ schemaVersion, requestId: newPersonalCommandId(), expectedRevision, ...payload }),
       },
       actorId,
     );
     setBusy(false);
     if (!result.success) {
-      setErrorMsg(safeFocusError(result.code, result.message));
+      setErrorMsg(safeFocusErrorMessage(result));
       return;
     }
     if (action === 'responses') setResponseText('');
+    if (action === 'next' || action === 'finish') setSelfExplanationText('');
     setRequest((value) => value + 1);
   };
 
@@ -179,7 +211,7 @@ export function UnifiedWorkspaceFocusPanel({
     );
     setBusy(false);
     if (!result.success) {
-      setErrorMsg(safeFocusError(result.code, result.message));
+      setErrorMsg(safeFocusErrorMessage(result));
       return;
     }
     setRequest((value) => value + 1);
@@ -199,7 +231,7 @@ export function UnifiedWorkspaceFocusPanel({
     );
     setBusy(false);
     if (!result.success) {
-      setErrorMsg(safeFocusError(result.code, result.message));
+      setErrorMsg(safeFocusErrorMessage(result));
       return;
     }
     setDeleteConfirmOpen(false);
@@ -232,40 +264,126 @@ export function UnifiedWorkspaceFocusPanel({
             </div>
           </>
         )}
-        {view?.kind === 'session' && (
+        {view?.kind === 'session' && (() => {
+          const s = view.data;
+          const isV2 = s.sessionVersion === 2;
+          const attemptCount = s.currentQuestionAttemptCount ?? 0;
+          const canRevealAtLimit = canRevealCoachExplanation(s);
+          const canAdvanceNext = isV2 && s.status === 'ACTIVE' && !s.pendingTurnId
+            && (s.stage === 'FEEDBACK' || s.stage === 'REVEALED') && Boolean(s.question?.id);
+          const evidenceLabel = s.evidenceMode === 'CATALOG'
+            ? 'Theo nguồn NexEdu'
+            : s.evidenceMode === 'GENERAL'
+              ? 'Kiến thức nền tảng chung'
+              : s.evidenceMode === 'MIXED'
+                ? 'Kết hợp nguồn & kiến thức chung'
+                : undefined;
+          return (
           <>
-            <p role="status" className="text-sm text-muted-foreground">{sessionStatusText[view.data.status]}</p>
-            {view.data.goal && <p className="text-sm font-medium">{view.data.goal}</p>}
-            {view.data.question && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <p role="status" className="text-sm text-muted-foreground">{sessionStatusText[s.status]}</p>
+              {isV2 && s.questionTarget && (
+                <span className="rounded-full bg-primary/10 px-2.5 py-0.5 font-semibold text-primary">
+                  Câu {Math.min(s.questionTarget, Math.max(1, s.currentQuestionIndex ?? 1))}/{s.questionTarget}
+                </span>
+              )}
+              {evidenceLabel && (
+                <span className="rounded-full border border-border bg-secondary/50 px-2.5 py-0.5 text-muted-foreground">
+                  {evidenceLabel}
+                </span>
+              )}
+            </div>
+            {s.goal && <p className="text-sm font-medium">{s.goal}</p>}
+            {!!s.coverageNotes?.length && (
+              <div className="rounded-lg border border-border/70 bg-secondary/30 px-3 py-2 text-xs text-muted-foreground">
+                {s.coverageNotes.map((note, idx) => <p key={idx}>{note}</p>)}
+              </div>
+            )}
+            {s.question && (
               <div className="space-y-2 rounded-xl border border-border p-4">
-                <h3 className="font-semibold">Câu hỏi</h3>
-                <CompanionMarkdown text={view.data.question.prompt} />
-                {view.data.question.choices && <ol className="list-decimal space-y-1 pl-6 text-sm">
-                  {view.data.question.choices.map((choice, index) => <li key={index}>{choice}</li>)}
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-semibold">
+                    {isV2 && s.questionTarget ? `Câu hỏi ${Math.min(s.questionTarget, Math.max(1, s.currentQuestionIndex ?? 1))}` : 'Câu hỏi'}
+                  </h3>
+                  {isV2 && s.status === 'ACTIVE' && (
+                    <span className="text-[11px] text-muted-foreground">Lượt trả lời: {attemptCount}/2</span>
+                  )}
+                </div>
+                <CompanionMarkdown text={s.question.prompt} />
+                {s.question.choices && <ol className="list-decimal space-y-1 pl-6 text-sm">
+                  {s.question.choices.map((choice, index) => <li key={index}>{choice}</li>)}
                 </ol>}
               </div>
             )}
-            {view.data.feedback && <CompanionMarkdown text={view.data.feedback} />}
-            {view.data.hint && <CompanionMarkdown text={view.data.hint} />}
-            {view.data.explanation && <CompanionMarkdown text={view.data.explanation} />}
-            {view.data.summary && <CompanionMarkdown text={view.data.summary} />}
+            {s.feedback && <CompanionMarkdown text={s.feedback} />}
+            {s.hint && <CompanionMarkdown text={s.hint} />}
+            {s.explanation && <CompanionMarkdown text={s.explanation} />}
+            {s.summary && (
+              <div className="space-y-2 rounded-xl border border-primary/20 bg-primary/5 p-4">
+                <CompanionMarkdown text={s.summary} />
+                {isV2 && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Tổng kết mang tính ôn tập hình thành để định hướng tự học, không phải điểm số chính thức.
+                  </p>
+                )}
+              </div>
+            )}
             {completedStudyAction && onUseStudySummary && (
-              <Button type="button" size="sm" onClick={() => onUseStudySummary(completedStudyAction.summary, completedStudyAction.sessionId, view.data.goal || 'Phiên ôn tập')}>
+              <Button type="button" size="sm" onClick={() => onUseStudySummary(completedStudyAction.summary, completedStudyAction.sessionId, s.goal || 'Phiên ôn tập')}>
                 Dùng tổng kết để chuẩn bị lộ trình
               </Button>
             )}
-            {view.data.pendingTurnId && <p role="status" className="text-sm text-muted-foreground">Đang xử lý câu trả lời…</p>}
-            {view.data.status === 'ACTIVE' && !view.data.pendingTurnId && canRespondToStudyStage(view.data.stage) && (
+            {s.pendingTurnId && <p role="status" className="text-sm text-muted-foreground">Đang xử lý yêu cầu…</p>}
+            {canAdvanceNext && s.question && (
+              <div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
+                <label htmlFor="study-session-self-explain" className="block text-xs font-medium text-foreground">
+                  Tự giải thích lại bằng lời của bạn (tùy chọn, lưu làm ghi chú cá nhân)
+                </label>
+                <Textarea
+                  id="study-session-self-explain"
+                  value={selfExplanationText}
+                  disabled={busy}
+                  onChange={(e) => setSelfExplanationText(e.target.value)}
+                  placeholder="Tóm tắt ngắn điều bạn vừa rút ra trước khi sang câu tiếp theo..."
+                  rows={2}
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy}
+                    loading={busy}
+                    onClick={() => void runSessionAction('next', s.revision, {
+                      questionId: s.question!.id,
+                      ...(selfExplanationText.trim() ? { selfExplanation: selfExplanationText.trim() } : {}),
+                    })}
+                  >
+                    {(s.currentQuestionIndex ?? 1) >= (s.questionTarget ?? 1) ? 'Hoàn thành & Tổng kết' : 'Tiếp câu khác'}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void runSessionAction('finish', s.revision, { questionId: s.question!.id })}
+                  >
+                    Kết thúc &amp; Tổng kết
+                  </Button>
+                </div>
+              </div>
+            )}
+            {s.status === 'ACTIVE' && !s.pendingTurnId && canRespondToStudyStage(s.stage)
+              && (!isV2 || (s.stage !== 'REVEALED' && attemptCount < 2)) && (
               <div className="space-y-3 rounded-xl border border-border/80 bg-card/60 p-4">
                 <label htmlFor="study-session-response" className="block text-xs font-medium text-foreground">
-                  {view.data.stage === 'REVEALED' ? 'Tự giải thích lại bằng lời của bạn' : 'Câu trả lời của bạn'}
+                  {s.stage === 'REVEALED' ? 'Tự giải thích lại bằng lời của bạn' : 'Câu trả lời của bạn'}
                 </label>
                 <Textarea
                   id="study-session-response"
                   value={responseText}
                   disabled={busy}
                   onChange={(e) => setResponseText(e.target.value)}
-                  placeholder={view.data.stage === 'REVEALED'
+                  placeholder={s.stage === 'REVEALED'
                     ? 'Nêu lại ý chính sau khi xem phần giải thích...'
                     : 'Nhập câu trả lời hoặc cách bạn giải thích khái niệm...'}
                   rows={3}
@@ -276,18 +394,18 @@ export function UnifiedWorkspaceFocusPanel({
                     size="sm"
                     disabled={busy || !responseText.trim()}
                     loading={busy}
-                    onClick={() => void runSessionAction('responses', view.data.revision, { response: responseText.trim() })}
+                    onClick={() => void runSessionAction('responses', s.revision, { response: responseText.trim() })}
                   >
-                    {studyResponseActionLabel(view.data.stage)}
+                    {studyResponseActionLabel(s.stage)}
                   </Button>
-                  {view.data.stage !== 'REVEALED' && (
+                  {s.stage !== 'REVEALED' && (
                     <>
                       <Button
                         type="button"
                         size="sm"
                         variant="secondary"
                         disabled={busy}
-                        onClick={() => void runSessionAction('hints', view.data.revision)}
+                        onClick={() => void runSessionAction('hints', s.revision)}
                       >
                         Gợi ý
                       </Button>
@@ -296,11 +414,22 @@ export function UnifiedWorkspaceFocusPanel({
                         size="sm"
                         variant="outline"
                         disabled={busy}
-                        onClick={() => void runSessionAction('reveal', view.data.revision)}
+                        onClick={() => void runSessionAction('reveal', s.revision)}
                       >
                         Xem giải thích
                       </Button>
                     </>
+                  )}
+                  {isV2 && s.question && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => void runSessionAction('finish', s.revision, { questionId: s.question!.id })}
+                    >
+                      Kết thúc &amp; Tổng kết
+                    </Button>
                   )}
                 </div>
                 <div>
@@ -309,32 +438,95 @@ export function UnifiedWorkspaceFocusPanel({
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    onClick={() => void runSessionAction('cancel', view.data.revision)}
+                    onClick={() => void runSessionAction('cancel', s.revision)}
                   >
                     Thoát phần ôn
                   </Button>
                 </div>
               </div>
             )}
+            {canRevealAtLimit && (
+              <div className="rounded-xl border border-border/80 bg-card/60 p-4">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  loading={busy}
+                  onClick={() => void runSessionAction('reveal', s.revision)}
+                >
+                  Xem giải thích
+                </Button>
+              </div>
+            )}
           </>
-        )}
+          );
+        })()}
         {view?.kind === 'artifact' && (view.data.status === 'AVAILABLE' ? (
           <article className="space-y-3">
             <h3 className="text-h3">{view.data.title}</h3>
             <p className="text-sm text-muted-foreground">{view.data.summary}</p>
-            {view.data.body && <CompanionMarkdown text={view.data.body} />}
-            {!!view.data.sources?.length && <section aria-label="Nguồn đã dùng" className="space-y-1 text-sm">
-              <h4 className="font-semibold">Nguồn đã dùng</h4>
-              <ul className="list-disc pl-6">
-                {view.data.sources.map((source) => <li key={source.refId}>{source.sectionLocator}</li>)}
-              </ul>
-            </section>}
-            {!!view.data.limitations?.length && <section aria-label="Giới hạn của kết quả" className="space-y-1 text-sm">
-              <h4 className="font-semibold">Giới hạn của kết quả</h4>
-              <ul className="list-disc pl-6">
-                {view.data.limitations.map((limitation, index) => <li key={index}>{limitation}</li>)}
-              </ul>
-            </section>}
+            {view.data.body && (
+              <CompanionMarkdown
+                text={formatCompanionDisplayText(view.data.body, {
+                  displaySources: view.data.displaySources ?? view.data.sources,
+                })}
+              />
+            )}
+            {!!(view.data.displaySources?.length || view.data.sources?.length) && (
+              <section aria-label="Nguồn đã dùng" className="space-y-1.5 text-sm">
+                <h4 className="font-semibold">Nguồn đã dùng</h4>
+                <ol className="list-decimal space-y-1 pl-6">
+                  {view.data.displaySources?.length
+                    ? view.data.displaySources.map((source) => (
+                        <li key={source.refId} className="leading-relaxed">
+                          {source.href ? (
+                            <a
+                              href={source.href}
+                              target={source.href.startsWith('http') ? '_blank' : undefined}
+                              rel={source.href.startsWith('http') ? 'noopener noreferrer' : undefined}
+                              className="font-medium text-primary underline underline-offset-2 hover:text-primary/80"
+                            >
+                              {source.label}
+                            </a>
+                          ) : (
+                            <span className="font-medium">{source.label}</span>
+                          )}
+                          {source.sectionLabel && (
+                            <span className="text-xs text-muted-foreground"> — {source.sectionLabel}</span>
+                          )}
+                        </li>
+                      ))
+                    : view.data.sources!.map((source) => (
+                        <li key={source.refId} className="text-xs text-muted-foreground">
+                          {legacyFocusSourceLabel(source)}
+                        </li>
+                      ))}
+                </ol>
+              </section>
+            )}
+            {!!(view.data.displayLimitations?.length || view.data.limitations?.length) && (
+              <section aria-label="Giới hạn của kết quả" className="space-y-1 text-sm">
+                <h4 className="font-semibold">Giới hạn của kết quả</h4>
+                <ul className="list-disc space-y-1 pl-6">
+                  {view.data.displayLimitations?.length
+                    ? view.data.displayLimitations.map((limitation, index) => (
+                        <li key={index}>{limitation.text}</li>
+                      ))
+                    : view.data.limitations!.map((limitation, index) => (
+                        <li key={index}>
+                          {limitation === 'BUDGET'
+                            ? 'Một phần nội dung chưa được đưa vào phân tích; kết quả có thể chưa bao phủ đầy đủ.'
+                            : limitation === 'STALE'
+                              ? 'Một phần nguồn đã thay đổi hoặc hết hiệu lực so với thời điểm đọc trước đó.'
+                              : limitation === 'RIGHTS_REQUIRED'
+                                ? 'Một phần nguồn bị giới hạn quyền sử dụng nên không được đưa vào phân tích.'
+                                : limitation}
+                        </li>
+                      ))}
+                </ul>
+              </section>
+            )}
             <div className="flex flex-wrap items-center gap-2 pt-2">
               {onPrepareRoadmapFromArtifact && (
                 <Button
@@ -369,7 +561,16 @@ export function UnifiedWorkspaceFocusPanel({
               )}
             </div>
           </article>
-        ) : <p role="status" className="text-sm text-muted-foreground">Kết quả này không còn khả dụng.</p>)}
+        ) : view.data.status === 'UNAVAILABLE' ? (
+          <div role="status" className="space-y-2 rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm">
+            <p className="font-medium text-foreground">Tạm thời chưa thể xác minh lại nguồn lúc này.</p>
+            <p className="text-xs text-muted-foreground">
+              Kết quả được tạm ẩn để đảm bảo tính chính xác. Bấm &ldquo;Kiểm tra lại&rdquo; để thử đọc lại kết quả gốc.
+            </p>
+          </div>
+        ) : (
+          <p role="status" className="text-sm text-muted-foreground">Kết quả này không còn khả dụng.</p>
+        ))}
         {view !== undefined && (
           <Button type="button" size="sm" variant="ghost" className="self-start" onClick={() => setRequest((value) => value + 1)}>Kiểm tra lại</Button>
         )}

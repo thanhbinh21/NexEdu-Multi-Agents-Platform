@@ -5,7 +5,7 @@ import type { AiStudySessionViewV1, CompanionConversationView, OperatorCapabilit
 import { AgentChatTimeline } from './agent-chat-timeline';
 import type { AgentChatTimelineProps } from './agent-chat-timeline';
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
-import { canRespondToStudyStage, readUnifiedWorkspaceFocus, studyResponseActionLabel, studySummaryAction } from './unified-workspace-focus';
+import { canRevealCoachExplanation, canRespondToStudyStage, legacyFocusSourceLabel, readUnifiedWorkspaceFocus, safeFocusErrorMessage, studyResponseActionLabel, studySummaryAction } from './unified-workspace-focus';
 import { operatorOutcomeMessage, operatorTaskNeedsRecovery, operatorVisibleStatus } from './learning-operator-state';
 import {
   resolveWorkspaceHeaderTitle,
@@ -67,6 +67,41 @@ describe('unified focus readback', () => {
     expect(canRespondToStudyStage('REVEALED')).toBe(true);
     expect(canRespondToStudyStage('SUMMARY')).toBe(false);
     expect(studyResponseActionLabel('REVEALED')).toBe('Kết thúc & xem tổng kết');
+  });
+
+  it('keeps explanation available after the second Coach response while respecting the stage and pending state', () => {
+    const session = {
+      schemaVersion: 1, sessionVersion: 2, id: focus.id, conversationId, revision: 8, status: 'ACTIVE', stage: 'FEEDBACK',
+      createdAt: '2026-12-03T08:00:00.000Z', expiresAt: '2099-12-04T08:00:00.000Z',
+      question: { id: 'question-1', prompt: 'Explain the answer.' }, currentQuestionAttemptCount: 2,
+      questionTarget: 4, currentQuestionIndex: 1,
+    } as AiStudySessionViewV1;
+    expect(canRevealCoachExplanation(session)).toBe(true);
+    expect(canRevealCoachExplanation({ ...session, currentQuestionAttemptCount: 1 })).toBe(false);
+    expect(canRevealCoachExplanation({ ...session, pendingTurnId: 'turn-1' })).toBe(false);
+    expect(canRevealCoachExplanation({ ...session, stage: 'REVEALED' })).toBe(false);
+    expect(canRevealCoachExplanation({ ...session, stage: 'SUMMARY' })).toBe(false);
+    expect(canRevealCoachExplanation({ ...session, status: 'COMPLETED' })).toBe(false);
+  });
+
+  it('maps focus failures to safe status copy and never renders raw service messages', () => {
+    const privateMessage = 'database password=private; SQL details';
+    const safe = safeFocusErrorMessage({ code: 409, message: privateMessage });
+    expect(safe).toBe('Nội dung đã thay đổi. Hãy tải lại rồi thử lại.');
+    expect(safe).not.toContain(privateMessage);
+    expect(safeFocusErrorMessage({ code: 418, message: privateMessage })).not.toContain(privateMessage);
+  });
+
+  it('uses a generic label when legacy source display metadata is absent', () => {
+    const entityId = 'private-entity-id';
+    const locator = 'private.locator.name';
+    const label = legacyFocusSourceLabel({
+      schemaVersion: 1, refId: 'private-ref-id', sourceOwner: 'CATALOG', entityId,
+      sectionLocator: locator, contentFingerprint: 'a'.repeat(64),
+    });
+    expect(label).toBe('Nguồn NexEdu chưa thể xác minh');
+    expect(label).not.toContain(entityId);
+    expect(label).not.toContain(locator);
   });
 
   it('offers the completed Coach summary with its selected session reference', () => {
@@ -281,6 +316,7 @@ function renderChatTimeline(overrides: Partial<AgentChatTimelineProps> = {}) {
     onPrepareRoadmapRecovery: vi.fn(),
     onOpenRoadmapDecision: vi.fn(),
     onSelectFeedbackTask: vi.fn(),
+    onSelectSharedTask: vi.fn(),
     onPracticeReveal: vi.fn(),
   };
   return renderToStaticMarkup(<AgentChatTimeline {...props} {...overrides} />);
@@ -522,6 +558,7 @@ describe('Conversation / Draft / Task isolation & Scroll state (Bugs #1, #2, #3)
         onPrepareRoadmapRecovery={vi.fn()}
         onOpenRoadmapDecision={vi.fn()}
         onSelectFeedbackTask={vi.fn()}
+        onSelectSharedTask={vi.fn()}
         onPracticeReveal={vi.fn()}
       />,
     );

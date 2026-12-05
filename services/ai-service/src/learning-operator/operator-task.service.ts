@@ -1184,7 +1184,11 @@ export class OperatorTaskService {
             + OPERATOR_ASSISTANT_REPLY_RESERVE_BYTES > OPERATOR_TRANSCRIPT_MAX_BYTES) throw operatorError('QUOTA_EXCEEDED', 429);
         } else {
           const answers = Array.isArray(oldPayload.answers) ? oldPayload.answers : [];
-          if (JSON.stringify([...answers, storedInput]).length > 8000) throw operatorError('INVALID_INPUT', 400);
+          const hasDraft = isOperatorRecord(storedInput) && 'compositionDraft' in storedInput && storedInput.compositionDraft !== undefined;
+          const nextAnswers = hasDraft
+            ? [...answers.filter(entry => !(isOperatorRecord(entry) && 'compositionDraft' in entry)), storedInput]
+            : [...answers, storedInput];
+          if (JSON.stringify(nextAnswers).length > (hasDraft ? 32_000 : 8000)) throw operatorError('INVALID_INPUT', 400);
         }
         if ((action === 'message' || action === 'proposal') && task.currentOperationId) {
           await tx.learningOperatorOperation.update({ where: { id: task.currentOperationId }, data: { status: 'REJECTED' } });
@@ -1194,8 +1198,13 @@ export class OperatorTaskService {
       }
       let nextPayload: Record<string, unknown> = oldPayload;
       if ((action === 'message' || action === 'input') && acceptedMessage) nextPayload = appendOperatorTaskMessage(messagePayload, acceptedMessage);
-      if (action === 'input' || action === 'proposal') nextPayload = { ...nextPayload,
-        answers: [...((Array.isArray(oldPayload.answers) ? oldPayload.answers : []) as unknown[]), storedInput] };
+      if (action === 'input' || action === 'proposal') {
+        const answers = Array.isArray(oldPayload.answers) ? oldPayload.answers : [];
+        const hasDraft = action === 'proposal' && isOperatorRecord(storedInput) && 'compositionDraft' in storedInput && storedInput.compositionDraft !== undefined;
+        nextPayload = { ...nextPayload, answers: hasDraft
+          ? [...answers.filter(entry => !(isOperatorRecord(entry) && 'compositionDraft' in entry)), storedInput]
+          : [...answers, storedInput] };
+      }
       let nextCheckpoint: Record<string, unknown> | undefined;
       if (action === 'message' && task.status === 'WAITING_CONFIRMATION' && task.currentOperationId) {
         const checkpoint = (task.checkpoint ?? {}) as Record<string, unknown>;
