@@ -51,6 +51,8 @@ export class CourseManagementService {
     }
 
     if (validated.creatorResourceKind === 'CONTENT') {
+      if (validated.price > 0) throw new BadRequestException('Content không có giá riêng. Hãy đặt giá trong lộ trình.');
+      validated.price = 0;
       const id = validated.idempotencyKey!;
       const contentFormat = validated.contentFormat!;
       const matches = (course: any) => {
@@ -73,7 +75,7 @@ export class CourseManagementService {
           });
           const chapter = await tx.chapter.create({ data: { courseId: created.id, title: 'Nội dung chính', order: 0 } });
           await tx.lesson.create({
-            data: { chapterId: chapter.id, title: validated.title, order: 0, sourceType: 'UPLOAD', content: null, isFree: validated.price === 0 },
+            data: { chapterId: chapter.id, title: validated.title, order: 0, sourceType: 'UPLOAD', content: null, isFree: false },
           });
           const authoringDraft = {
             creatorContentFormat: contentFormat,

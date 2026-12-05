@@ -112,19 +112,22 @@ export function CreatorLearningPathCardThumbnail({ src, title, index, viewMode =
   src?: string | null;
   title: string;
   index: number;
-  viewMode?: 'grid' | 'list';
+  viewMode?: 'grid' | 'list' | 'compact';
   badgeLabel?: string;
 }) {
   const palette = getPalette(title, index);
   const normalizedSrc = src?.trim();
-  const sizes = viewMode === 'list'
-    ? '(max-width: 768px) 100vw, 224px'
-    : '(max-width: 768px) 100vw, (max-width: 1280px) 50vw, 33vw';
+  const sizes = viewMode === 'compact'
+    ? '(max-width: 768px) 96px, 112px'
+    : viewMode === 'list'
+      ? '(max-width: 768px) 100vw, 224px'
+      : '(max-width: 768px) 100vw, (max-width: 1280px) 50vw, 33vw';
 
   return (
     <div className={cn(
       'relative isolate aspect-[16/7.5] w-full shrink-0 overflow-hidden',
       palette.background,
+      viewMode === 'compact' && 'aspect-auto min-h-28 w-24 md:w-28',
       viewMode === 'list' && 'md:aspect-auto md:min-h-[13rem] md:w-56',
     )}>
       {normalizedSrc ? (
@@ -132,9 +135,11 @@ export function CreatorLearningPathCardThumbnail({ src, title, index, viewMode =
       ) : (
         <CreatorPathArtwork palette={palette} />
       )}
-      <span className="absolute left-3 top-3 z-10 rounded-full border border-white/80 bg-white/95 px-2.5 py-1 text-[10px] font-semibold leading-4 text-primary shadow-sm backdrop-blur-sm">
-        {badgeLabel}
-      </span>
+      {badgeLabel ? (
+        <span className="absolute left-3 top-3 z-10 rounded-full border border-white/80 bg-white/95 px-2.5 py-1 text-[10px] font-semibold leading-4 text-primary shadow-sm backdrop-blur-sm">
+          {badgeLabel}
+        </span>
+      ) : null}
     </div>
   );
 }

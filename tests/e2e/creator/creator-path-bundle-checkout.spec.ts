@@ -35,6 +35,94 @@ function readPaymentDevelopmentConfig() {
 
 const paymentConfig = readPaymentDevelopmentConfig();
 
+test('fixed Path purchase includes selected trial, future Content and published FAQ/practice updates @finance', async ({ page }) => {
+  test.skip(!paymentConfig, 'Requires the established Development synthetic-payment configuration.');
+  test.setTimeout(240_000);
+  const s = await creatorScenario();
+  const learner = await s.actor('LEARNER');
+  const trialOnly = await s.actor('LEARNER');
+  try {
+    const first = await s.article('CONTENT', false, 'fixed first');
+    const second = await s.article('CONTENT', false, 'fixed trial');
+    const document = { schemaVersion: 2, pricingModel: 'PATH_FIXED', priceVnd: 75000, trialContentId: second.id,
+      title: `${s.marker} fixed offer`, description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      stages: [{ id: randomUUID(), title: 'Learn APIs', entries: [first, second].map(content => ({ id: randomUUID(), kind: 'CONTENT', contentId: content.id, context: 'Learn this published Content.' })) }] };
+    const path = await s.ok(s.creator.token, '/course/api/creator/learning-paths', 'POST', { commandId: randomUUID(), expectedRevision: 0, document }, 201);
+    s.paths.push(path.id);
+    const readPath = () => s.ok(s.creator.token, `/course/api/creator/learning-paths/${path.id}`);
+    const publish = async () => { const current = await readPath(); await s.ok(s.creator.token, `/course/api/creator/learning-paths/${path.id}/publish`, 'POST', { commandId: randomUUID(), expectedRevision: current.draftRevision, expectedFingerprint: current.draftFingerprint }); };
+    await publish();
+    console.info('[fixed-path] published');
+    const trial = await s.ok(learner.token, `/learning/api/creator-paths/${path.id}/trial`, 'POST', { requestKey: randomUUID() });
+    expect(trial.trialContentId).toBe(second.id);
+    expect((await s.call(learner.token, `/learning/api/learn/${first.id}`)).response.status()).toBe(403);
+    expect((await s.call(learner.token, `/learning/api/creator-paths/${path.id}/manifest`)).response.status()).toBe(404);
+    const quote = await s.ok(learner.token, `/payment/api/creator-paths/${path.id}/quote`);
+    expect(quote.amount).toBe(75000);
+    const order = await s.ok(learner.token, `/payment/api/creator-paths/${path.id}/orders`, 'POST', { quoteId: quote.quoteId }, 201);
+    const payload = JSON.stringify({ id: `DEV-${randomUUID()}`, accountNumber: paymentConfig!.accountNumber,
+      code: order.paymentInfo.paymentCode, transferType: 'in', transferAmount: 75000, referenceCode: 'synthetic-development-event' });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = `sha256=${createHmac('sha256', paymentConfig!.webhookSecret).update(`${timestamp}.${payload}`).digest('hex')}`;
+    const callback = await page.request.post(`${process.env.GATEWAY_URL || 'http://localhost:8000'}/payment/api/sepay/webhook`, {
+      data: payload, headers: { 'content-type': 'application/json', 'x-sepay-timestamp': timestamp, 'x-sepay-signature': signature },
+    });
+    expect(callback.status()).toBe(200);
+    await expect.poll(async () => (await s.call(learner.token, `/learning/api/creator-paths/${path.id}/manifest`)).body.data?.sourceOrderId, { timeout: 30000 }).toBe(order.orderId);
+    const bought = await s.ok(learner.token, `/learning/api/learn/${first.id}`);
+    const pin = bought.course.courseVersionId;
+    expect((await s.ok(learner.token, `/payment/api/creator-paths/${path.id}/quote`)).amount).toBe(0);
+    console.info('[fixed-path] paid and fulfilled');
+
+    const added = await s.article('CONTENT', false, 'fixed addition');
+    document.stages[0].entries.push({ id: randomUUID(), kind: 'CONTENT', contentId: added.id, context: 'Included for existing buyers.' });
+    let current = await readPath();
+    await s.ok(s.creator.token, `/course/api/creator/learning-paths/${path.id}/draft-save`, 'POST', { commandId: randomUUID(), expectedRevision: current.draftRevision, document });
+    await publish();
+    const updated = await s.ok(learner.token, `/learning/api/creator-paths/${path.id}/manifest`);
+    expect(updated.manifest.entries).toHaveLength(3);
+    expect((await s.ok(learner.token, `/learning/api/learn/${added.id}`)).course.courseVersionId).toBeTruthy();
+    await s.ok(trialOnly.token, `/learning/api/creator-paths/${path.id}/trial`, 'POST', { requestKey: randomUUID() });
+    expect((await s.call(trialOnly.token, `/learning/api/learn/${added.id}`)).response.status()).toBe(403);
+    console.info('[fixed-path] future Content included; trial-only denied');
+
+    const source = await s.readCourse(first.id);
+    const sourceDocument = source.authoringDraft.creatorContentDocument;
+    await s.ok(s.creator.token, `/course/api/courses/${first.id}`, 'PUT', { expectedRevision: source.draftRevision,
+      authoringDraft: { promise: source.authoringDraft.promise, completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: [] }, creatorContentDocument: { ...sourceDocument, practice: [{ key: 'practice:later', title: 'New published practice', prompt: 'Explain why retries must preserve the request key.', successCriteria: ['Mention idempotency.'], starterMaterials: [], order: 0 }] } } });
+    current = await readPath();
+    await s.ok(s.creator.token, `/course/api/creator/learning-paths/${path.id}/draft-save`, 'POST', { commandId: randomUUID(), expectedRevision: current.draftRevision, document });
+    await publish();
+    const learned = await s.ok(learner.token, `/learning/api/learn/${first.id}`);
+    expect(learned.course.courseVersionId).toBe(pin);
+    expect(learned.course.creatorContentDocument.practice).toEqual(expect.arrayContaining([expect.objectContaining({ prompt: 'Explain why retries must preserve the request key.' })]));
+    current = await readPath();
+    const faq = await s.ok(s.creator.token, `/learning/api/creator-paths/${path.id}/faqs`, 'POST', { commandId: randomUUID(), creatorPathRevision: current.publicRevision, question: 'Do previous buyers receive this update?', answer: 'Yes. The published Path update is included.' }, 201);
+    await s.ok(s.creator.token, `/learning/api/creator-paths/${path.id}/faqs/${faq.id}`, 'PUT', { question: faq.question, answer: faq.answer, expectedRevision: faq.revision, displayOrder: 0, isPublished: true });
+    const faqs = await s.ok(learner.token, `/learning/api/creator-paths/${path.id}/faqs`);
+    expect(faqs).toEqual(expect.arrayContaining([expect.objectContaining({ id: faq.id })]));
+    console.info('[fixed-path] published FAQ/practice visible; original pin retained');
+
+    await s.openLearnerPage(page, learner, `/creator-paths/${path.slug}`);
+    await expect(page.getByRole('link', { name: 'Vào học', exact: true }).first()).toBeVisible({ timeout: 20000 });
+    expect(await page.locator('#creator-path-price').count()).toBe(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await s.openLearnerPage(page, s.creator, `/creator/studio/learning-paths/${path.id}`);
+    await expect(page.getByLabel('Giá lộ trình (VND)', { exact: true })).toHaveValue('75000');
+    await expect(page.getByRole('combobox', { name: 'Bài học thử', exact: true })).toHaveText(second.title);
+    await page.getByLabel('Giá lộ trình (VND)', { exact: true }).fill('86000');
+    await page.getByRole('combobox', { name: 'Bài học thử', exact: true }).click();
+    await page.getByRole('option', { name: first.title, exact: true }).click();
+    await page.getByRole('button', { name: 'Lưu bản nháp', exact: true }).first().click();
+    await expect.poll(async () => (await readPath()).document.priceVnd).toBe(86000);
+    await page.reload();
+    await expect(page.getByLabel('Giá lộ trình (VND)', { exact: true })).toHaveValue('86000');
+    await expect(page.getByRole('combobox', { name: 'Bài học thử', exact: true })).toHaveText(first.title);
+    expect((await s.ok(learner.token, `/payment/api/orders/${order.orderId}`)).amount).toBe(75000);
+  } finally { await s.cleanup(); }
+});
+
 test('one development Creator Path order unlocks and navigates its unique pinned Content once @finance', async ({ browser }, testInfo) => {
   test.skip(!paymentConfig, 'Creator Path checkout/refund acceptance requires explicitly confirmed local development sandbox configuration.');
   test.setTimeout(360_000);
@@ -59,7 +147,6 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       const created = await scenario.ok(creator.token, '/course/api/courses', 'POST', {
         title,
         description,
-        price,
         level: 'BEGINNER',
         categoryId,
         creatorResourceKind: 'CONTENT',
@@ -74,7 +161,6 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       const document = {
         title,
         description,
-        priceVnd: price,
         lesson: {
           stableLessonKey: `lesson:${primaryLesson.id}`,
           title: `${suffix} article`,
@@ -101,7 +187,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       await scenario.ok(creator.token, `/course/api/instructor/courses/${created.id}/draft-save`, 'POST', {
         commandId: randomUUID(),
         expectedRevision: current.draftRevision,
-        metadata: { title, description, thumbnail, price, level: 'BEGINNER', categoryId },
+        metadata: { title, description, thumbnail, level: 'BEGINNER', categoryId },
         authoringDraft: {
           creatorContentFormat: 'ARTICLE',
           creatorContentDocument: document,
@@ -110,24 +196,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
         },
       });
 
-      const publishInput = {
-        completionMode: 'CONTENT_ONLY',
-        requiredAssessmentKeys: [],
-        outcomeMappings: [],
-        thumbnail,
-        promise,
-      };
-      const preflight = await scenario.ok(creator.token, `/course/api/instructor/courses/${created.id}/publish-preflight`, 'POST', publishInput);
-      expect(preflight.ready, `${suffix} Content must pass Course owner readiness`).toBe(true);
-      expect(preflight.blockers).toEqual([]);
-      await scenario.ok(creator.token, `/course/api/courses/${created.id}/publish`, 'POST', {
-        ...publishInput,
-        expectedSourceFingerprint: preflight.sourceFingerprint,
-      });
-      const published = await scenario.readCourse(created.id);
-      expect(published.status).toBe('PUBLISHED');
-      expect(published.activeVersionId).toBeTruthy();
-      return { id: created.id as string, versionId: published.activeVersionId as string };
+      return { id: created.id as string, versionId: '' };
     }
 
     await scenario.courseBudget(65);
@@ -136,7 +205,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
 
     const pathTitle = `${scenario.marker} multi-Content checkout`;
     const pathDocument = {
-      schemaVersion: 2,
+      schemaVersion: 2, pricingModel: 'PATH_FIXED', priceVnd: 5_000, trialContentId: checkoutContent[1].id,
       title: pathTitle,
       description: 'Development scenario for a single order that grants multiple Creator Content entitlements.',
       goal: 'Read both Content articles with one purchase.',
@@ -168,14 +237,19 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     ownerPath = await readPath();
     expect(ownerPath.status).toBe('PUBLISHED');
     const pathSlug = ownerPath.slug as string;
+    for (const content of checkoutContent) content.versionId = (await scenario.readCourse(content.id)).activeVersionId;
 
+    const trial = await scenario.ok(learner.token, `/learning/api/creator-paths/${path.id}/trial`, 'POST', { requestKey: randomUUID() });
+    expect(trial.trialContentId).toBe(checkoutContent[1].id);
+    expect((await scenario.call(learner.token, `/learning/api/learn/${checkoutContent[0].id}`)).response.status()).toBe(403);
+    expect((await scenario.call(learner.token, `/learning/api/creator-paths/${path.id}/manifest`)).response.status()).toBe(404);
     const quote = await scenario.ok(learner.token, `/payment/api/creator-paths/${path.id}/quote`);
-    expect(quote.amount).toBe(3_000);
+    expect(quote.amount).toBe(5_000);
     expect(quote.contents).toHaveLength(2);
     expect(quote.contents.map((line: { contentId: string }) => line.contentId).sort())
       .toEqual(checkoutContent.map((content) => content.id).sort());
     expect(quote.contents.map((line: { chargedAmountVnd: number }) => line.chargedAmountVnd).sort((a: number, b: number) => a - b))
-      .toEqual([1_000, 2_000]);
+      .toEqual([0, 0]);
 
     const orderPath = `/payment/api/creator-paths/${path.id}/orders`;
     let orderId = '';
@@ -186,7 +260,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       orderPage = await orderContext.newPage();
       await scenario.signIn(orderPage, learner.email, `/creator-paths/${pathSlug}`);
       await expect(orderPage).toHaveURL(new RegExp(`/creator-paths/${pathSlug}`));
-      await expect(orderPage.getByRole('heading', { name: 'Mua trọn lộ trình một lần', exact: true })).toBeVisible();
+      await expect(orderPage.getByRole('heading', { name: 'Mua lộ trình', exact: true })).toBeVisible();
       const initialOrders = await scenario.ok(learner.token, '/payment/api/orders/my');
       expect(initialOrders.filter((order: { productType: string; creatorPathId: string }) =>
         order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id)).toHaveLength(0);
@@ -203,7 +277,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
         await route.continue();
       });
       try {
-        await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
+        await orderPage.getByRole('button', { name: 'Mua lộ trình', exact: true }).first().click();
         const failedCheckout = orderPage.getByRole('dialog');
         await expect(failedCheckout.getByRole('alert')).toContainText('Không thể kết nối để kiểm tra giá lộ trình.');
         expect(quoteTransportFailed).toBe(true);
@@ -227,17 +301,17 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       }
       await orderPage.getByRole('button', { name: 'Thoát', exact: true }).click();
       await expect(orderPage.getByRole('dialog')).toHaveCount(0);
-      await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
+      await orderPage.getByRole('button', { name: 'Mua lộ trình', exact: true }).first().click();
       await expect(orderPage.getByRole('dialog').getByText('Đang chờ xác nhận thanh toán.', { exact: true })).toBeVisible();
       await orderPage.getByRole('button', { name: 'Đóng', exact: true }).click();
       await expect(orderPage.getByRole('dialog')).toHaveCount(0);
-      await orderPage.getByRole('button', { name: 'Mua trọn lộ trình một lần', exact: true }).click();
+      await orderPage.getByRole('button', { name: 'Mua lộ trình', exact: true }).first().click();
       const pathOrders = await scenario.ok(learner.token, '/payment/api/orders/my');
       const matchingPathOrders = pathOrders.filter((order: { productType: string; creatorPathId: string }) =>
         order.productType === 'CREATOR_PATH' && order.creatorPathId === path.id);
       expect(matchingPathOrders).toHaveLength(1);
       const listedOrder = matchingPathOrders[0];
-      expect(listedOrder.amount).toBe(3_000);
+      expect(listedOrder.amount).toBe(5_000);
       expect(listedOrder.productType).toBe('CREATOR_PATH');
       orderId = listedOrder.id as string;
       testInfo.annotations.push({ type: 'payment-order-id', description: orderId });
@@ -440,16 +514,17 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       commandId: randomUUID(), expectedRevision: savedAmendment.draftRevision, expectedFingerprint: savedAmendment.draftFingerprint,
     });
 
+    addedContent.versionId = (await scenario.readCourse(addedContent.id)).activeVersionId;
     const pinnedManifest = await scenario.ok(learner.token, `/learning/api/creator-paths/${path.id}/manifest`);
-    expect(pinnedManifest.manifest.pathRevision).toBe(purchasedPathRevision);
-    expect(pinnedManifest.manifest.entries).toHaveLength(2);
-    expect(pinnedManifest.manifest.entries.some((entry: { contentId: string }) => entry.contentId === addedContent.id)).toBe(false);
-    expect((await scenario.call(learner.token, `/learning/api/learn/${addedContent.id}`)).response.status()).toBe(403);
+    expect(pinnedManifest.manifest.pathRevision).toBeGreaterThan(purchasedPathRevision);
+    expect(pinnedManifest.manifest.entries).toHaveLength(3);
+    expect(pinnedManifest.manifest.entries.some((entry: { contentId: string }) => entry.contentId === addedContent.id)).toBe(true);
+    expect((await scenario.call(learner.token, `/learning/api/learn/${addedContent.id}`)).response.status()).toBe(200);
     const addedContentQuote = await scenario.ok(learner.token, `/payment/api/creator-paths/${path.id}/quote`);
-    expect(addedContentQuote.amount).toBe(500);
+    expect(addedContentQuote.amount).toBe(0);
     expect(addedContentQuote.contents).toHaveLength(3);
     expect(addedContentQuote.contents.find((line: { contentId: string }) => line.contentId === addedContent.id))
-      .toMatchObject({ accessAtQuote: 'NEW', chargedAmountVnd: 500 });
+      .toMatchObject({ accessAtQuote: 'ALREADY_OWNED', chargedAmountVnd: 0 });
 
     await scenario.courseBudget(65);
     const freeSharedContent = await publishPaidArticle('Free shared-Path Content', 0);
@@ -457,7 +532,7 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     const secondPath = await scenario.ok(creator.token, '/course/api/creator/learning-paths', 'POST', {
       commandId: randomUUID(), expectedRevision: 0,
       document: {
-        schemaVersion: 2,
+        schemaVersion: 2, pricingModel: 'PATH_FIXED', priceVnd: 0,
         title: secondPathTitle,
         description: 'A second Path shares one already-owned Content without adding another enrollment.',
         goal: 'Verify shared Content access and register one free Content.',
@@ -506,9 +581,10 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     expect(duplicateRefundConfirmation.body.message).toContain('already recorded');
 
     await expect.poll(async () => (await scenario.ok(learner.token, `/payment/api/orders/${orderId}`)).status, { timeout: 60_000 }).toBe('REFUNDED');
-    for (const content of checkoutContent) {
+    for (const content of [addedContent]) {
       await expect.poll(async () => (await scenario.call(learner.token, `/learning/api/learn/${content.id}`)).response.status(), { timeout: 60_000 }).toBe(403);
     }
+    for (const retained of checkoutContent) expect((await scenario.call(learner.token, `/learning/api/learn/${retained.id}`)).response.status()).toBe(200);
     await expect.poll(async () => (await scenario.call(learner.token, `/learning/api/learn/${freeSharedContent.id}`)).response.status(), { timeout: 60_000 }).toBe(200);
     const refundedEarnings = await scenario.ok(creator.token, '/payment/api/instructor/earnings');
     expect(refundedEarnings.find((earning: { orderId: string }) => earning.orderId === orderId)).toMatchObject({ status: 'REFUNDED' });

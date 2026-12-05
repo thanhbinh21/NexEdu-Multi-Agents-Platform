@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   enrollmentCreate: vi.fn(),
   enrollmentUpdateMany: vi.fn(),
   sourceCreate: vi.fn(),
+  sourceFindMany: vi.fn(),
   sourceFindUnique: vi.fn(),
   sourceUpdateMany: vi.fn(),
   sourceCount: vi.fn(),
@@ -95,6 +96,7 @@ describe('Creator Path order entitlement consumer', () => {
       orderId: null, revokedAt: null,
     });
     mocks.sourceCreate.mockResolvedValue({ id: 'source-1' });
+    mocks.sourceFindMany.mockResolvedValue([]);
     mocks.sourceFindUnique.mockResolvedValue({ id: 'source-1', courseVersionId: versionId, revokedAt: null });
     mocks.sourceUpdateMany.mockResolvedValue({ count: 1 });
     mocks.sourceCount.mockResolvedValue(1);
@@ -111,6 +113,7 @@ describe('Creator Path order entitlement consumer', () => {
       enrollment: { findUnique: mocks.enrollmentFindUnique, create: mocks.enrollmentCreate, updateMany: mocks.enrollmentUpdateMany },
       enrollmentEntitlementSource: {
         create: mocks.sourceCreate,
+        findMany: mocks.sourceFindMany,
         findUnique: mocks.sourceFindUnique,
         updateMany: mocks.sourceUpdateMany,
         count: mocks.sourceCount,
@@ -264,6 +267,98 @@ describe('Creator Path order entitlement consumer', () => {
       `learning.enrollment.created:${orderId}:${contentId}`,
       `learning.enrollment.created:${orderId}:${secondContentId}`,
     ]);
+  });
+
+  it('grants every Content in a 12-entry paid Path without exceeding the Course read capacity', async () => {
+    const entries = Array.from({ length: 12 }, (_, index) => {
+      const suffix = String(index + 1).padStart(12, '0');
+      return {
+        line_id: `line-${index + 1}`,
+        content_id: `30000000-0000-4000-8000-${suffix}`,
+        course_version_id: `40000000-0000-4000-8000-${suffix}`,
+        content_title: `Content ${index + 1}`,
+        content_slug: `content-${index + 1}`,
+        unit_price_vnd: 1000,
+        charged_amount_vnd: 1000,
+        access_at_quote: 'NEW' as const,
+      };
+    });
+    const event = {
+      ...completedEvent(),
+      data: {
+        ...completedEvent().data,
+        entries,
+        content_order: entries.map((entry) => entry.content_id),
+        amount: entries.length * 1000,
+      },
+    } as const;
+
+    let activeLookups = 0;
+    let peakLookups = 0;
+    mocks.getCourseVersionById.mockImplementation(async (requestedVersionId: string) => {
+      if (activeLookups >= 8) return null;
+      activeLookups += 1;
+      peakLookups = Math.max(peakLookups, activeLookups);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const requestedEntry = entries.find((entry) => entry.course_version_id === requestedVersionId)!;
+        return {
+          id: requestedVersionId,
+          courseId: requestedEntry.content_id,
+          status: 'PUBLISHED',
+          creatorContentDocument: contentDocument(),
+        };
+      } finally {
+        activeLookups -= 1;
+      }
+    });
+    mocks.enrollmentCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: `enrollment-${String(data.courseId)}`,
+      ...data,
+      revokedAt: null,
+    }));
+
+    await handleCreatorPathOrderCompletedEvent(prisma, event);
+
+    expect(peakLookups).toBeLessThanOrEqual(4);
+    expect(mocks.getCourseVersionById).toHaveBeenCalledTimes(12);
+    expect(mocks.enrollmentCreate).toHaveBeenCalledTimes(12);
+    expect(mocks.sourceCreate).toHaveBeenCalledTimes(12);
+    expect(mocks.outboxUpsert).toHaveBeenCalledTimes(12);
+    expect(mocks.manifestCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+      requestKey: orderId,
+      manifest: expect.objectContaining({ entries: expect.arrayContaining(entries.map((entry) => expect.objectContaining({
+        contentId: entry.content_id,
+        requestedCourseVersionId: entry.course_version_id,
+        learnedCourseVersionId: entry.course_version_id,
+        accessAtPurchase: 'GRANTED',
+      }))) }),
+    }) });
+  });
+
+  it('gives a fixed purchase its own source while retaining an already-owned Content pin', async () => {
+    const event = completedEvent();
+    mocks.enrollmentFindUnique.mockResolvedValue({ id: 'trial-enrollment', userId: 'learner-1', courseId: contentId, courseVersionId: versionId, revokedAt: null });
+    await handleCreatorPathOrderCompletedEvent(prisma, { ...event, data: { ...event.data,
+      pricing_model: 'PATH_FIXED', path_price_vnd: 125000, amount: 125000,
+      entries: event.data.entries.map(entry => ({ ...entry, unit_price_vnd: 0, charged_amount_vnd: 0, access_at_quote: 'ALREADY_OWNED' as const })),
+    } });
+    expect(mocks.enrollmentCreate).not.toHaveBeenCalled();
+    expect(mocks.sourceCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ enrollmentId: 'trial-enrollment', sourceId: orderId, courseVersionId: versionId }) });
+  });
+
+  it.each(['PATH_FIXED', undefined] as const)('refunds later-added Content sources for %s Path purchases', async (pricingModel) => {
+    mocks.sourceFindMany.mockResolvedValue([{ sourceLineId: 'path-update:later', courseVersionId: versionId, enrollment: { courseId: contentId } }]);
+    mocks.enrollmentFindUnique.mockResolvedValue({ id: 'enrollment-1', orderId: null, revokedAt: null });
+    mocks.sourceCount.mockResolvedValue(0);
+    await handleCreatorPathOrderRefundedEvent(prisma, { event_id: 'refund-fixed', trace_id: 'trace', data: {
+      ...(pricingModel ? { pricing_model: pricingModel } : {}), order_id: orderId, user_id: 'learner-1', creator_path_id: pathId,
+      path_revision: 2, path_fingerprint: 'original', entries: [{ line_id: 'original', content_id: contentId, course_version_id: versionId, access_at_quote: 'ALREADY_OWNED' }],
+      refund_reason: 'Development refund', refunded_at: new Date().toISOString(),
+    } });
+    expect(mocks.sourceFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { sourceType: 'PATH_ORDER', sourceId: orderId, ...(pricingModel ? {} : { sourceLineId: { startsWith: 'path-update:' } }) } }));
+    expect(mocks.sourceFindUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { sourceType_sourceId_sourceLineId: expect.objectContaining({ sourceLineId: 'path-update:later' }) } }));
+    expect(mocks.enrollmentUpdateMany).toHaveBeenCalledOnce();
   });
 
   it('refunds only this Path source and preserves access supplied by another purchase', async () => {

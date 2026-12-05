@@ -6,9 +6,10 @@ describe('Creator transcription contracts', () => {
     expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true' }).enabled).toBe(false);
     expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_MODE: 'mock', COURSE_TRANSCRIPTION_ENABLED: 'true' }).enabled).toBe(false);
   });
-  it('fails closed for the retired Gemini mode', () => {
+  it('accepts the restored Gemini lane only in development', () => {
     expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini' }))
-      .toMatchObject({ enabled: false, mode: 'disabled', provider: 'disabled' });
+      .toMatchObject({ enabled: true, mode: 'gemini', provider: 'gemini' });
+    expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini' }).enabled).toBe(false);
   });
   it('keeps Course in charge of job availability while provider qualification stays in AI Service', () => {
     const testEnv = { NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'openai-compatible' };

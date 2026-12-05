@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react';
-import { LessonReading } from '@/components/learning/lesson/lesson-reading';
 
 interface CreatorPracticeTextFieldProps {
   label: string;
@@ -71,11 +70,6 @@ export function CreatorPracticeTextField({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
       />
-      {value.trim() && (
-        <div role="region" aria-label={`${label} — Markdown đã định dạng`} className="min-h-20 min-w-0 break-words rounded-xl border border-input bg-background/80 p-3 text-sm [overflow-wrap:anywhere]">
-          <LessonReading content={value} />
-        </div>
-      )}
       <p id={descriptionId} className="text-xs leading-5 text-muted-foreground">
         {description ? `${description} ` : ''}{markdownHelp}
       </p>

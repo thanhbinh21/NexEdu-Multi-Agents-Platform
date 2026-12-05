@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { transcribeOpenAiCompatibleAudio, TranscriptionProviderError } from '../../src/transcription/transcription-provider.js';
+import { parseGeminiGenerateTranscript, transcribeGeminiCaptions, transcribeOpenAiCompatibleAudio,
+  TranscriptionProviderError } from '../../src/transcription/transcription-provider.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -32,5 +33,72 @@ describe('OpenAI-compatible transcription provider', () => {
     ] })));
     await expect(transcribeOpenAiCompatibleAudio({ audio: Buffer.from('fixture'), key: 'test-key', duration: 3,
       signal: AbortSignal.timeout(5000) })).rejects.toBeInstanceOf(TranscriptionProviderError);
+  });
+});
+
+describe('Gemini transcription provider', () => {
+  it.each([
+    ['blocked', 'STOP', true, 'PROVIDER_BLOCKED'],
+    ['incomplete', 'MAX_TOKENS', false, 'PROVIDER_OUTPUT_INCOMPLETE'],
+  ])('rejects %s responses instead of falling back to text', (_name, finishReason, blocked, code) => {
+    const transcript = JSON.stringify({ segments: [{ start: 5, end: 6, text: 'Valid transcript.' }] });
+    const value = { ...(blocked ? { promptFeedback: { blockReason: 'SAFETY' } } : {}),
+      candidates: [{ finishReason, content: { parts: [{ text: transcript }] } }] };
+
+    expect(() => parseGeminiGenerateTranscript(value, 3)).toThrow(code);
+  });
+
+  it('preserves validated transcript text without captions when Gemini timestamps are invalid', () => {
+    const value = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ segments: [
+      { start: 5, end: 6, text: ' Xin chào. ' }, { start: 1, end: 2, text: ' Tiếp tục.' },
+    ] }) }] } }] };
+
+    expect(parseGeminiGenerateTranscript(value, 3)).toEqual({ fullText: 'Xin chào. Tiếp tục.', segments: [] });
+  });
+
+  it('keeps valid caption timestamps and text unchanged', () => {
+    const value = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ segments: [
+      { start: 0.25, end: 1.8, text: ' Xin chào. ' },
+    ] }) }] } }] };
+
+    expect(parseGeminiGenerateTranscript(value, 3)).toEqual({
+      fullText: 'Xin chào.', segments: [{ start: 0.25, end: 1.8, text: 'Xin chào.' }],
+    });
+  });
+
+  it.each([
+    { start: 5, end: 6, text: '' },
+    { start: 5, end: 6, text: '   ' },
+    { start: 5, end: 6, text: 42 },
+    { start: 5, end: 6 },
+    { start: 5, end: 6, text: 'x'.repeat(2001) },
+    { start: 5, end: 6, text: 'Valid text', speaker: 'unknown shape' },
+  ])('rejects malformed transcript text instead of returning a text-only result: %j', (segment) => {
+    const value = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ segments: [segment] }) }] } }] };
+
+    expect(() => parseGeminiGenerateTranscript(value, 3)).toThrow('INVALID_PROVIDER_TRANSCRIPT');
+  });
+
+  it('uploads audio, requests structured caption timestamps and attempts provider-file cleanup', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { headers: { 'x-goog-upload-url': 'https://generativelanguage.googleapis.com/upload-test' } }))
+      .mockResolvedValueOnce(Response.json({ file: { name: 'files/test_audio', uri: 'https://generativelanguage.googleapis.com/v1beta/files/test_audio' } }))
+      .mockResolvedValueOnce(Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"segments":[{"start":0.25,"end":1.8,"text":"Xin chào."}]}' }] } }] }))
+      .mockResolvedValueOnce(new Response(null));
+    vi.stubGlobal('fetch', fetch);
+    const onFileUploaded = vi.fn(async () => {});
+    const onFileCleanup = vi.fn(async () => {});
+
+    await expect(transcribeGeminiCaptions({ audio: Buffer.from('fixture'), duration: 3, language: 'vi', key: 'test-key',
+      signal: AbortSignal.timeout(5000), onFileUploaded, onFileCleanup }))
+      .resolves.toEqual({ fullText: 'Xin chào.', segments: [{ start: 0.25, end: 1.8, text: 'Xin chào.' }] });
+
+    expect(fetch.mock.calls[2][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
+    const body = JSON.parse(fetch.mock.calls[2][1]?.body as string);
+    expect(body.generationConfig.responseMimeType).toBe('application/json');
+    expect(body.generationConfig.responseSchema.properties.segments.items.required).toEqual(['start', 'end', 'text']);
+    expect(onFileUploaded).toHaveBeenCalledWith('files/test_audio');
+    expect(onFileCleanup).toHaveBeenCalledWith('files/test_audio', true);
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CreatorLearningPathContractError,
   parseCreatorLearningPathDocument,
+  resolveCreatorPathTrialContentId,
   validateCreatorLearningPathForSubmission,
   type CreatorLearningPathDocument,
 } from '../src/creator-learning-path.js';
@@ -89,6 +90,8 @@ describe('Creator Learning Path contract', () => {
     const contentPath = parseCreatorLearningPathDocument({
       ...validDocument,
       schemaVersion: 2,
+      pricingModel: 'PATH_FIXED',
+      priceVnd: 0,
       stages: [{
         id: 'stage-content', title: 'Cơ bản', entries: [{
           id: 'entry-content', kind: 'CONTENT', contentId: '11111111-1111-4111-8111-111111111111',
@@ -124,5 +127,70 @@ describe('Creator Learning Path contract', () => {
       }] }],
     }).learningMode).toBe('FREE');
     expect(() => parseCreatorLearningPathDocument({ ...validDocument, schemaVersion: 2, learningMode: 'UNRECOGNIZED' })).toThrow(/INVALID_LEARNING_MODE/);
+  });
+
+  it('accepts an explicitly priced Path and a selected trial Content', () => {
+    const firstContentId = '11111111-1111-4111-8111-111111111111';
+    const secondContentId = '22222222-2222-4222-8222-222222222222';
+    const document = parseCreatorLearningPathDocument({
+      schemaVersion: 2,
+      pricingModel: 'PATH_FIXED',
+      priceVnd: 125_000,
+      trialContentId: secondContentId,
+      title: 'Lộ trình API', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      stages: [{ id: 'stage-content', title: 'Nền tảng', entries: [
+        { id: 'entry-first', kind: 'CONTENT', contentId: firstContentId, context: 'Bắt đầu.' },
+        { id: 'entry-second', kind: 'CONTENT', contentId: secondContentId, context: 'Thử bài này.' },
+      ] }],
+    });
+
+    expect(document).toMatchObject({ pricingModel: 'PATH_FIXED', priceVnd: 125_000, trialContentId: secondContentId });
+  });
+
+  it('requires an explicit safe Path price when submitting a new Content-only offer', () => {
+    const contentOnly = {
+      ...validDocument,
+      schemaVersion: 2,
+      stages: [{ id: 'stage-content', title: 'Content', entries: [{
+        id: 'entry-content', kind: 'CONTENT', contentId: '11111111-1111-4111-8111-111111111111', context: 'Bài học.',
+      }] }],
+    };
+
+    expect(() => validateCreatorLearningPathForSubmission(contentOnly)).toThrow(/PATH_PRICE_REQUIRED/);
+    expect(() => validateCreatorLearningPathForSubmission({ ...contentOnly, pricingModel: 'PATH_FIXED', priceVnd: 0 })).not.toThrow();
+    expect(() => validateCreatorLearningPathForSubmission({ ...contentOnly, pricingModel: 'PATH_FIXED', priceVnd: -1 })).toThrow(/INVALID_PATH_PRICE/);
+    expect(() => validateCreatorLearningPathForSubmission({ ...contentOnly, pricingModel: 'PATH_FIXED', priceVnd: 1.25 })).toThrow(/INVALID_PATH_PRICE/);
+  });
+
+  it('rejects a trial Content that is not part of the Path', () => {
+    expect(() => parseCreatorLearningPathDocument({
+      schemaVersion: 2,
+      pricingModel: 'PATH_FIXED',
+      priceVnd: 75_000,
+      trialContentId: '99999999-9999-4999-8999-999999999999',
+      title: 'Lộ trình API', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      stages: [{ id: 'stage-content', title: 'Nền tảng', entries: [{
+        id: 'entry-content', kind: 'CONTENT', contentId: '11111111-1111-4111-8111-111111111111', context: 'Bài học.',
+      }] }],
+    })).toThrow(/TRIAL_CONTENT_NOT_IN_PATH/);
+  });
+
+  it('defaults an omitted trial to the first Content in stage and entry order', () => {
+    const firstContentId = '11111111-1111-4111-8111-111111111111';
+    const secondContentId = '22222222-2222-4222-8222-222222222222';
+    const document = parseCreatorLearningPathDocument({
+      schemaVersion: 2, pricingModel: 'PATH_FIXED', priceVnd: 90_000,
+      title: 'Lộ trình API', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      stages: [
+        { id: 'stage-empty', title: 'Mở đầu', entries: [] },
+        { id: 'stage-content', title: 'Bài học', entries: [
+          { id: 'entry-first', kind: 'CONTENT', contentId: firstContentId, context: 'Bắt đầu.' },
+          { id: 'entry-second', kind: 'CONTENT', contentId: secondContentId, context: 'Tiếp tục.' },
+        ] },
+      ],
+    });
+
+    expect(resolveCreatorPathTrialContentId(document)).toBe(firstContentId);
+    expect(resolveCreatorPathTrialContentId({ ...document, trialContentId: secondContentId })).toBe(secondContentId);
   });
 });

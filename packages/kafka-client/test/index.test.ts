@@ -5,6 +5,7 @@ import type { Consumer, EachMessagePayload, Producer } from 'kafkajs';
 import {
   TOPICS,
   CreatorPathOrderCompletedSchema,
+  EnrollmentCreatedSchema,
   PaymentEarningHeldSchema,
   PayoutRequestedSchema,
   PAYOUT_REQUESTED_RETRY,
@@ -449,6 +450,29 @@ describe('Creator Path order event contract', () => {
       ...validEvent,
       entries: [...validEvent.entries, { ...validEvent.entries[0], line_id: 'duplicate', charged_amount_vnd: 0 }],
     }).success).toBe(false);
+  });
+  it('validates fixed Path aggregate prices without pricing the fulfillment lines', () => {
+    const fixed = { ...validEvent, pricing_model: 'PATH_FIXED', path_price_vnd: 125000, amount: 125000,
+      entries: validEvent.entries.map(entry => ({ ...entry, unit_price_vnd: 0, charged_amount_vnd: 0 })) };
+    expect(CreatorPathOrderCompletedSchema.safeParse(fixed).success).toBe(true);
+    expect(CreatorPathOrderCompletedSchema.safeParse({ ...fixed, amount: 1 }).success).toBe(false);
+    expect(CreatorPathOrderCompletedSchema.safeParse({ ...fixed, path_price_vnd: undefined }).success).toBe(false);
+    expect(CreatorPathOrderCompletedSchema.safeParse({ ...fixed, entries: validEvent.entries }).success).toBe(false);
+  });
+});
+
+describe('enrollment created event contract', () => {
+  const validEvent = {
+    user_id: 'learner-1',
+    course_id: '11111111-1111-4111-8111-111111111111',
+    course_version_id: '22222222-2222-4222-8222-222222222222',
+    order_id: 'TRIAL-path:learner-1',
+    enrolled_at: '2026-12-06T12:00:00.000Z',
+  };
+
+  it('preserves the optional trial discriminator and accepts older events without it', () => {
+    expect(EnrollmentCreatedSchema.parse({ ...validEvent, enrollment_kind: 'TRIAL' })).toMatchObject({ enrollment_kind: 'TRIAL' });
+    expect(EnrollmentCreatedSchema.safeParse(validEvent).success).toBe(true);
   });
 });
 

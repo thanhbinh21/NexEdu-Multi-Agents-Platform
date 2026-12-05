@@ -286,12 +286,62 @@ export async function registerFreeCreatorPathAction(pathId: string, requestKey: 
   return manifest;
 }
 
+export interface CreatorPathTrialDto {
+  pathId: string;
+  pathRevision: number;
+  pathFingerprint: string;
+  accessType: 'TRIAL';
+  trialContentId: string;
+  trialCourseVersionId: string;
+  entries: Array<Record<string, unknown>>;
+}
+
+export async function registerCreatorPathTrialAction(pathId: string, requestKey: string): Promise<ApiResponse<CreatorPathTrialDto>> {
+  const expectedUserId = (await readRequestAccountId()) ?? undefined;
+  const result = await callApi<Record<string, unknown>>(
+    `${LEARNING_API_PREFIX}/creator-paths/${encodeURIComponent(pathId)}/trial`,
+    { method: 'POST', body: JSON.stringify({ requestKey }) },
+    true,
+    undefined,
+    expectedUserId,
+  );
+
+  if (!result.success) return result as unknown as ApiResponse<CreatorPathTrialDto>;
+
+  const data = result.data;
+  const pathRevision = data?.pathRevision;
+  const entries = Array.isArray(data?.entries) ? data.entries : null;
+  const selectedEntry = entries?.find((item) => typeof item === 'object' && item !== null
+    && !Array.isArray(item)
+    && (item as Record<string, unknown>).contentId === data?.trialContentId
+    && (item as Record<string, unknown>).learnedCourseVersionId === data?.trialCourseVersionId);
+  if (data?.pathId !== pathId
+    || typeof pathRevision !== 'number' || !Number.isSafeInteger(pathRevision) || pathRevision < 0
+    || typeof data.pathFingerprint !== 'string' || !data.pathFingerprint
+    || data.accessType !== 'TRIAL'
+    || typeof data.trialContentId !== 'string' || !data.trialContentId
+    || typeof data.trialCourseVersionId !== 'string' || !data.trialCourseVersionId
+    || !entries || !selectedEntry) {
+    return {
+      success: false,
+      code: 502,
+      message: 'Không thể xác nhận nội dung học thử. Hãy tải lại lộ trình rồi thử lại.',
+      data: null,
+      trace_id: result.trace_id,
+    };
+  }
+
+  return result as unknown as ApiResponse<CreatorPathTrialDto>;
+}
+
 export interface LearnerCreatorPathManifestDto {
   id: string;
   pathId: string;
   pathRevision: number;
   pathFingerprint: string;
   sourceOrderId: string | null;
+  /** Older manifests omit this field and represent full Path registration. */
+  accessType?: 'FULL_PATH' | 'TRIAL';
   pathTitle?: string;
   pathSlug?: string;
   manifest: Record<string, unknown>;
