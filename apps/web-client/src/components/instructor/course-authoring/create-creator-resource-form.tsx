@@ -17,12 +17,12 @@ import { PageHeader } from '@/components/ui/page-header';
 type ContentFormat = 'VIDEO' | 'ARTICLE';
 
 
-function getIdempotencyKey(storageKey: string, title: string, description: string, price: number, format?: ContentFormat): string {
+function getIdempotencyKey(storageKey: string, title: string, description: string, price: number | undefined, format?: ContentFormat): string {
   const previous = window.localStorage.getItem(storageKey);
   if (previous) {
     try {
       const saved = JSON.parse(previous) as { key?: string; title?: string; description?: string; price?: number; format?: ContentFormat };
-      if (saved.key && saved.title === title && saved.description === description && saved.format === format && (saved.price ?? 0) === price) {
+      if (saved.key && saved.title === title && saved.description === description && saved.format === format && (saved.price ?? 0) === (price ?? 0)) {
         return saved.key;
       }
     } catch {
@@ -45,8 +45,6 @@ export function CreateCreatorResourceForm({ kind }: { kind: 'CONTENT' | 'COURSE'
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [contentFormat, setContentFormat] = useState<ContentFormat>('VIDEO');
-  const [pricingMode, setPricingMode] = useState<'FREE' | 'PAID'>('FREE');
-  const [price, setPrice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -57,18 +55,13 @@ export function CreateCreatorResourceForm({ kind }: { kind: 'CONTENT' | 'COURSE'
     const cleanDescription = description.trim();
     if (cleanTitle.length < 3 || cleanTitle.length > 120) { setError('Tên cần từ 3 đến 120 ký tự.'); return; }
     if (cleanDescription.length < 10) { setError(isContent ? 'Mô tả nội dung cần ít nhất 10 ký tự.' : 'Tóm tắt cần ít nhất 10 ký tự.'); return; }
-    const effectivePrice = isContent && pricingMode === 'PAID' ? Number(price) : 0;
-    if (isContent && pricingMode === 'PAID' && (!Number.isSafeInteger(effectivePrice) || effectivePrice <= 0 || effectivePrice > 99_999_999)) {
-      setError('Giá nội dung phải là số nguyên từ 1 đến 99.999.999 đồng.');
-      return;
-    }
-
     submittingRef.current = true;
     setSubmitting(true);
     setError('');
     try {
       const format = isContent ? contentFormat : undefined;
-      const result = await createCourseAction(cleanTitle, cleanDescription, kind, getIdempotencyKey(storageKey, cleanTitle, cleanDescription, effectivePrice, format), effectivePrice, format);
+      const contentPrice = isContent ? undefined : 0;
+      const result = await createCourseAction(cleanTitle, cleanDescription, kind, getIdempotencyKey(storageKey, cleanTitle, cleanDescription, contentPrice, format), contentPrice, format);
       if (result.success && result.courseId) {
         window.localStorage.removeItem(storageKey);
         toast('success', 'Đã tạo bản nháp ' + label);
@@ -117,21 +110,7 @@ export function CreateCreatorResourceForm({ kind }: { kind: 'CONTENT' | 'COURSE'
               <label htmlFor="creator-content-summary" className="text-sm font-bold text-foreground">{isContent ? 'Mô tả nội dung' : 'Tóm tắt'} <span className="text-destructive">*</span></label>
               <textarea id="creator-content-summary" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={4000} required disabled={submitting} placeholder="Người học sẽ hiểu hoặc làm được gì?" className="min-h-28 w-full rounded-xl border border-input bg-white/80 p-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
             </div>
-            {isContent && <fieldset className="space-y-3" aria-label="Giá nội dung">
-              <legend className="text-sm font-bold text-foreground">Miễn phí hoặc có phí</legend>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {(['FREE', 'PAID'] as const).map((mode) => (
-                  <label key={mode} className={`flex cursor-pointer items-center gap-3 rounded-xl border p-4 focus-within:ring-2 focus-within:ring-ring ${pricingMode === mode ? 'border-primary bg-primary/5' : 'border-slate-200 bg-white/70 hover:border-primary/40'}`}>
-                    <input type="radio" name="content-pricing" value={mode} checked={pricingMode === mode} onChange={() => setPricingMode(mode)} disabled={submitting} className="size-4 accent-primary" />
-                    <span className="text-sm font-semibold">{mode === 'FREE' ? 'Miễn phí' : 'Có phí'}</span>
-                  </label>
-                ))}
-              </div>
-              {pricingMode === 'PAID' && <div className="space-y-2">
-                <label htmlFor="creator-content-price" className="text-sm font-bold text-foreground">Giá nội dung (VNĐ) <span className="text-destructive">*</span></label>
-                <Input id="creator-content-price" type="number" min={1} max={99_999_999} step={1} inputMode="numeric" value={price} onChange={(event) => setPrice(event.target.value)} required disabled={submitting} placeholder="Ví dụ: 99000" className="h-12 rounded-xl bg-white/80" />
-              </div>}
-            </fieldset>}
+            {isContent && <p className="rounded-xl border border-primary/15 bg-primary/5 px-4 py-3 text-sm text-muted-foreground">Content được chọn trong Lộ trình Creator; mức giá (nếu có) được đặt một lần cho toàn bộ lộ trình.</p>}
             {error && <div role="alert"><StatusMessage type="error" message={error} /></div>}
           </form>
         </CardContent>

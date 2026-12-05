@@ -72,7 +72,7 @@ describe('Creator Path server-priced checkout', () => {
     ];
     catalog.fetchCreatorPathPurchaseCatalog.mockResolvedValue({ kind: 'FOUND', catalog: {
       pathId, pathSlug: 'creator-path-example', pathRevision: 7, pathFingerprint: 'published-fingerprint',
-      creatorId: 'creator-1', title: 'Creator Path Example', contents,
+      creatorId: 'creator-1', title: 'Creator Path Example', pricingModel: 'PATH_FIXED', priceVnd: 200_000, trialContentId: contentIds[2], contents,
     } });
     learning.checkEnrollmentStatus.mockImplementation(async (_userId: string, contentId: string) =>
       contentId === contentIds[1] ? 'ACTIVE' : 'NOT_ENROLLED');
@@ -123,7 +123,7 @@ describe('Creator Path server-priced checkout', () => {
 
   afterEach(() => vi.unstubAllEnvs());
 
-  it('prices from the published manifest, subtracts owned Content, and creates one order for the due total', async () => {
+  it('charges the fixed Path price without subtracting owned or trial Content', async () => {
     const quoteResponse = createResponse();
     await controller.quoteCreatorPath(pathId, { headers: { 'x-trace-id': 'trace-1' }, query: {} } as any, quoteResponse as any);
     const quoteDto = quoteResponse.json.mock.calls[0][0].data;
@@ -133,7 +133,7 @@ describe('Creator Path server-priced checkout', () => {
       slug: 'creator-path-example',
       amount: 200_000,
       contents: [
-        { contentId: contentIds[0], accessAtQuote: 'NEW', chargedAmountVnd: 200_000 },
+        { contentId: contentIds[0], accessAtQuote: 'NEW', chargedAmountVnd: 0 },
         { contentId: contentIds[1], accessAtQuote: 'ALREADY_OWNED', chargedAmountVnd: 0 },
         { contentId: contentIds[2], accessAtQuote: 'NEW', chargedAmountVnd: 0 },
       ],
@@ -153,7 +153,7 @@ describe('Creator Path server-priced checkout', () => {
       creatorPathId: pathId,
       amount: 200_000,
       lines: { create: [
-        { contentId: contentIds[0], chargedAmount: 200_000, accessAtQuote: 'NEW' },
+        { contentId: contentIds[0], chargedAmount: 0, accessAtQuote: 'NEW' },
         { contentId: contentIds[1], chargedAmount: 0, accessAtQuote: 'ALREADY_OWNED' },
         { contentId: contentIds[2], chargedAmount: 0, accessAtQuote: 'NEW' },
       ] },
@@ -166,7 +166,7 @@ describe('Creator Path server-priced checkout', () => {
     const ownedContentIds = new Set([expectedContentIds[1], expectedContentIds[10]]);
     catalog.fetchCreatorPathPurchaseCatalog.mockResolvedValueOnce({ kind: 'FOUND', catalog: {
       pathId, pathSlug: 'creator-path-example', pathRevision: 7, pathFingerprint: 'published-fingerprint',
-      creatorId: 'creator-1', title: 'Creator Path Example', contents: expectedContentIds.map((contentId, index) => ({
+      creatorId: 'creator-1', title: 'Creator Path Example', pricingModel: 'PATH_FIXED', priceVnd: 1_000, trialContentId: expectedContentIds[0], contents: expectedContentIds.map((contentId, index) => ({
         contentId,
         courseVersionId: versionIds[index % versionIds.length],
         title: `Content ${index + 1}`,
@@ -243,7 +243,7 @@ describe('Creator Path server-priced checkout', () => {
 
     catalog.fetchCreatorPathPurchaseCatalog.mockResolvedValueOnce({ kind: 'FOUND', catalog: {
       pathId, pathSlug: 'free-creator-path', pathRevision: 7, pathFingerprint: 'free-fingerprint',
-      creatorId: 'creator-1', title: 'Free Creator Path', contents: [
+      creatorId: 'creator-1', title: 'Free Creator Path', pricingModel: 'PATH_FIXED', priceVnd: 0, trialContentId: contentIds[0], contents: [
         { contentId: contentIds[0], courseVersionId: versionIds[0], title: 'Free Content', slug: 'free-content', priceVnd: 0, available: true },
       ],
     } });
@@ -275,7 +275,7 @@ describe('Creator Path server-priced checkout', () => {
 
     catalog.fetchCreatorPathPurchaseCatalog.mockResolvedValueOnce({ kind: 'FOUND', catalog: {
       pathId, pathSlug: 'creator-path-example', pathRevision: 8, pathFingerprint: 'revised-published-fingerprint',
-      creatorId: 'creator-1', title: 'Creator Path Example', contents: [
+      creatorId: 'creator-1', title: 'Creator Path Example', pricingModel: 'PATH_FIXED', priceVnd: 250_000, trialContentId: contentIds[2], contents: [
         { contentId: contentIds[0], courseVersionId: versionIds[0], title: 'Paid Content', slug: 'paid-content', priceVnd: 250_000, available: true },
         { contentId: contentIds[1], courseVersionId: versionIds[1], title: 'Owned Content', slug: 'owned-content', priceVnd: 100_000, available: true },
         { contentId: contentIds[2], courseVersionId: versionIds[2], title: 'Free Content', slug: 'free-content', priceVnd: 0, available: true },
@@ -380,7 +380,7 @@ describe('Creator Path server-priced checkout', () => {
     expect(orderCreate).not.toHaveBeenCalled();
   });
 
-  it('rejects a second path checkout when a paid Content line is pending in another path order', async () => {
+  it('allows a fixed Path purchase independently of another Path pending on shared Content', async () => {
     await controller.quoteCreatorPath(pathId, { headers: { 'x-trace-id': 'trace-1' }, query: {} } as any, createResponse() as any);
     tx.orderLine.findFirst.mockResolvedValue({ orderId: 'pending-path-order' });
 
@@ -389,21 +389,17 @@ describe('Creator Path server-priced checkout', () => {
       headers: { 'x-trace-id': 'trace-2' }, body: { quoteId },
     } as any, response as any);
 
-    expect(response.status).toHaveBeenCalledWith(409);
-    expect(response.json.mock.calls[0][0]).toMatchObject({
-      success: false,
-      message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
-    });
-    expect(orderCreate).not.toHaveBeenCalled();
+    expect(response.status).toHaveBeenCalledWith(201);
+    expect(orderCreate).toHaveBeenCalledOnce();
   });
 
-  it('subtracts a completed individual Content purchase before Learning entitlement syncs', async () => {
-    prisma.order.findMany.mockResolvedValue([{ courseId: contentIds[0] }]);
+  it('keeps the fixed price even when an individual Content purchase is already completed', async () => {
+    prisma.order.findMany.mockImplementation(async ({ where }: any) => where.productType === 'COURSE' ? [{ courseId: contentIds[0] }] : []);
     const response = createResponse();
     await controller.quoteCreatorPath(pathId, { headers: { 'x-trace-id': 'trace-course-owned' }, query: {} } as any, response as any);
 
     const quoteDto = response.json.mock.calls[0][0].data;
-    expect(quoteDto.amount).toBe(0);
+    expect(quoteDto.amount).toBe(200_000);
     expect(quoteDto.contents).toEqual(expect.arrayContaining([
       expect.objectContaining({
         contentId: contentIds[0],
@@ -413,11 +409,10 @@ describe('Creator Path server-priced checkout', () => {
     ]));
   });
 
-  it('rejects a path checkout when one of its paid Content lines has an individual Content order pending', async () => {
+  it('rejects another payment if the same Path was bought during checkout', async () => {
     await controller.quoteCreatorPath(pathId, { headers: { 'x-trace-id': 'trace-1' }, query: {} } as any, createResponse() as any);
     tx.order.findFirst
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'pending-content-order' });
+      .mockResolvedValueOnce({ id: 'completed-same-path' });
 
     const response = createResponse();
     await controller.createCreatorPathOrder(pathId, {
@@ -427,8 +422,23 @@ describe('Creator Path server-priced checkout', () => {
     expect(response.status).toHaveBeenCalledWith(409);
     expect(response.json.mock.calls[0][0]).toMatchObject({
       success: false,
-      message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
+      message: 'Quyền sở hữu lộ trình vừa thay đổi. Hãy xem lại báo giá mới trước khi tiếp tục.',
     });
     expect(orderCreate).not.toHaveBeenCalled();
   });
+  it('keeps the full fixed price when every individual Content is already accessible', async () => {
+    learning.checkEnrollmentStatus.mockResolvedValue('ACTIVE');
+    const response = createResponse();
+    await controller.quoteCreatorPath(pathId, { headers: {}, query: {} } as any, response as any);
+    expect(response.json.mock.calls[0][0].data.amount).toBe(200_000);
+  });
+
+  it('does not issue another paid quote for the same completed Path', async () => {
+    prisma.order.findMany.mockImplementation(async ({ where }: any) => where.creatorPathId === pathId ? [{ id: 'completed-path' }] : []);
+    const response = createResponse();
+    await controller.quoteCreatorPath(pathId, { headers: {}, query: {} } as any, response as any);
+    expect(response.json.mock.calls[0][0].data.amount).toBe(0);
+    expect(quoteCreate).not.toHaveBeenCalled();
+  });
+
 });

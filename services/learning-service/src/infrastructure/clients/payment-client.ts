@@ -3,6 +3,27 @@ import { internalHeaders } from '@lms/nestjs-common';
 
 const PAYMENT_SERVICE_URL = (process.env.PAYMENT_SERVICE_URL || 'http://localhost:3003').replace(/\/$/, '');
 
+export type PaymentCreatorPathOrderProof = {
+  orderId: string; userId: string; creatorPathId: string; status: 'COMPLETED'; authoritative: true;
+};
+
+export async function getPaymentCreatorPathOrderProof(input: {
+  orderId: string; userId: string; creatorPathId: string; traceId: string;
+}): Promise<{ ok: true; data: PaymentCreatorPathOrderProof } | { ok: false; status: number }> {
+  try {
+    const params = new URLSearchParams({ userId: input.userId, creatorPathId: input.creatorPathId });
+    const response = await fetchWithTimeout(`${PAYMENT_SERVICE_URL}/internal/orders/${encodeURIComponent(input.orderId)}/creator-path-entitlement?${params}`, {
+      headers: internalHeaders('learning-service', input.traceId),
+    });
+    if (!response.ok) return { ok: false, status: response.status };
+    const body = await response.json() as { success?: boolean; data?: PaymentCreatorPathOrderProof };
+    const data = body.data;
+    if (body.success !== true || !data || data.orderId !== input.orderId || data.userId !== input.userId
+      || data.creatorPathId !== input.creatorPathId || data.status !== 'COMPLETED' || data.authoritative !== true) return { ok: false, status: 503 };
+    return { ok: true, data };
+  } catch { return { ok: false, status: 503 }; }
+}
+
 export type PaymentEntitlementEvidence = {
   orderId: string;
   userId: string;

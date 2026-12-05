@@ -92,7 +92,7 @@ export async function createCourseAction(
   description: string,
   creatorResourceKind: 'COURSE' | 'SKILL' | 'CONTENT' = 'COURSE',
   idempotencyKey?: string,
-  price = 0,
+  price?: number,
   contentFormat?: 'VIDEO' | 'ARTICLE',
   information?: { categoryId: string; level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED'; language: string },
 ) {
@@ -100,7 +100,15 @@ export async function createCourseAction(
     '/course/api/courses',
     {
       method: 'POST',
-      body: JSON.stringify({ title, description, creatorResourceKind, ...(idempotencyKey ? { idempotencyKey } : {}), price, ...(contentFormat ? { contentFormat } : {}), ...(information ? { categoryId: information.categoryId, level: information.level } : {}) }),
+      body: JSON.stringify({
+        title,
+        description,
+        creatorResourceKind,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        ...(creatorResourceKind === 'CONTENT' ? {} : { price: price ?? 0 }),
+        ...(contentFormat ? { contentFormat } : {}),
+        ...(information ? { categoryId: information.categoryId, level: information.level } : {}),
+      }),
     },
     true,
   );

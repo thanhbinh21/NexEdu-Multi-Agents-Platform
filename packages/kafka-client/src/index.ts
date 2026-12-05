@@ -409,6 +409,8 @@ const CreatorPathOrderLineSchema = z.object({
 });
 
 export const CreatorPathOrderCompletedSchema = z.object({
+  pricing_model: z.literal('PATH_FIXED').optional(),
+  path_price_vnd: z.number().int().positive().optional(),
   order_id: z.string().uuid(),
   user_id: z.string().min(1),
   creator_id: z.string().min(1),
@@ -437,7 +439,7 @@ export const CreatorPathOrderCompletedSchema = z.object({
     }
     lineIds.add(entry.line_id);
     contentIds.add(entry.content_id);
-    if ((entry.access_at_quote === 'ALREADY_OWNED' && entry.charged_amount_vnd !== 0)
+    if (event.pricing_model === 'PATH_FIXED' ? (entry.unit_price_vnd !== 0 || entry.charged_amount_vnd !== 0) : (entry.access_at_quote === 'ALREADY_OWNED' && entry.charged_amount_vnd !== 0)
       || (entry.access_at_quote === 'NEW' && entry.charged_amount_vnd !== entry.unit_price_vnd)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['entries', index], message: 'INVALID_PATH_ORDER_LINE_AMOUNT' });
     }
@@ -448,10 +450,15 @@ export const CreatorPathOrderCompletedSchema = z.object({
     || event.content_order.some((contentId) => !contentIds.has(contentId)))) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['content_order'], message: 'PATH_ORDER_CONTENTS_MISMATCH' });
   }
-  if (total !== event.amount) context.addIssue({ code: z.ZodIssueCode.custom, path: ['amount'], message: 'PATH_ORDER_TOTAL_MISMATCH' });
+  if (event.pricing_model === 'PATH_FIXED'
+    ? event.path_price_vnd !== event.amount
+    : total !== event.amount || event.path_price_vnd !== undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['amount'], message: 'PATH_ORDER_TOTAL_MISMATCH' });
+  }
 });
 
 export const CreatorPathOrderRefundedSchema = z.object({
+  pricing_model: z.literal('PATH_FIXED').optional(),
   order_id: z.string().uuid(),
   user_id: z.string().min(1),
   creator_path_id: z.string().uuid(),

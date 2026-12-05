@@ -32,6 +32,13 @@ describe('Creator Content contract', () => {
     expect(parseCreatorContentDocument(validDocument)).toEqual(validDocument);
   });
 
+  it('accepts new Content documents without an individual price while preserving historical price data', () => {
+    const { priceVnd: _legacyPrice, ...newDocument } = validDocument;
+
+    expect(parseCreatorContentDocument(newDocument)).not.toHaveProperty('priceVnd');
+    expect(parseCreatorContentDocument(validDocument).priceVnd).toBe(validDocument.priceVnd);
+  });
+
   it('preserves line breaks and tabs in article text while rejecting other control characters', () => {
     const body = 'First paragraph.\r\n\tSecond paragraph.';
     expect(parseCreatorContentDocument({

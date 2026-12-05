@@ -1525,7 +1525,6 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       const document: CreatorContentDocument = {
         title: course.title,
         description: course.description?.trim() || `Bài học ${course.title}`,
-        priceVnd: Number(course.draftPrice ?? course.price),
         attachments: course.authoringDraft?.creatorContentDocument?.attachments ?? contentAttachments,
         lesson: {
           stableLessonKey: `lesson:${payload.lesson.id}`,
@@ -1584,7 +1583,6 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       const document: CreatorContentDocument = {
         title: course.title,
         description: course.description?.trim() || `Bài học ${course.title}`,
-        priceVnd: Number(course.draftPrice ?? course.price),
         attachments: course.authoringDraft?.creatorContentDocument?.attachments ?? contentAttachments,
         lesson: {
           stableLessonKey: `lesson:${payload.lesson.id}`,
@@ -1643,7 +1641,6 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     return {
       title: course.title,
       description: course.description?.trim() || `Bài học ${course.title}`,
-      priceVnd: Number(course.draftPrice ?? course.price),
       lesson,
       attachments: course.authoringDraft?.creatorContentDocument?.attachments ?? contentAttachments,
       practice: practice.map((item, index) => ({ ...item, order: index })),

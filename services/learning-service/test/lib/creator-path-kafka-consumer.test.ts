@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   enrollmentCreate: vi.fn(),
   enrollmentUpdateMany: vi.fn(),
   sourceCreate: vi.fn(),
+  sourceFindMany: vi.fn(),
   sourceFindUnique: vi.fn(),
   sourceUpdateMany: vi.fn(),
   sourceCount: vi.fn(),
@@ -95,6 +96,7 @@ describe('Creator Path order entitlement consumer', () => {
       orderId: null, revokedAt: null,
     });
     mocks.sourceCreate.mockResolvedValue({ id: 'source-1' });
+    mocks.sourceFindMany.mockResolvedValue([]);
     mocks.sourceFindUnique.mockResolvedValue({ id: 'source-1', courseVersionId: versionId, revokedAt: null });
     mocks.sourceUpdateMany.mockResolvedValue({ count: 1 });
     mocks.sourceCount.mockResolvedValue(1);
@@ -111,6 +113,7 @@ describe('Creator Path order entitlement consumer', () => {
       enrollment: { findUnique: mocks.enrollmentFindUnique, create: mocks.enrollmentCreate, updateMany: mocks.enrollmentUpdateMany },
       enrollmentEntitlementSource: {
         create: mocks.sourceCreate,
+        findMany: mocks.sourceFindMany,
         findUnique: mocks.sourceFindUnique,
         updateMany: mocks.sourceUpdateMany,
         count: mocks.sourceCount,
@@ -331,6 +334,31 @@ describe('Creator Path order entitlement consumer', () => {
         accessAtPurchase: 'GRANTED',
       }))) }),
     }) });
+  });
+
+  it('gives a fixed purchase its own source while retaining an already-owned Content pin', async () => {
+    const event = completedEvent();
+    mocks.enrollmentFindUnique.mockResolvedValue({ id: 'trial-enrollment', userId: 'learner-1', courseId: contentId, courseVersionId: versionId, revokedAt: null });
+    await handleCreatorPathOrderCompletedEvent(prisma, { ...event, data: { ...event.data,
+      pricing_model: 'PATH_FIXED', path_price_vnd: 125000, amount: 125000,
+      entries: event.data.entries.map(entry => ({ ...entry, unit_price_vnd: 0, charged_amount_vnd: 0, access_at_quote: 'ALREADY_OWNED' as const })),
+    } });
+    expect(mocks.enrollmentCreate).not.toHaveBeenCalled();
+    expect(mocks.sourceCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ enrollmentId: 'trial-enrollment', sourceId: orderId, courseVersionId: versionId }) });
+  });
+
+  it.each(['PATH_FIXED', undefined] as const)('refunds later-added Content sources for %s Path purchases', async (pricingModel) => {
+    mocks.sourceFindMany.mockResolvedValue([{ sourceLineId: 'path-update:later', courseVersionId: versionId, enrollment: { courseId: contentId } }]);
+    mocks.enrollmentFindUnique.mockResolvedValue({ id: 'enrollment-1', orderId: null, revokedAt: null });
+    mocks.sourceCount.mockResolvedValue(0);
+    await handleCreatorPathOrderRefundedEvent(prisma, { event_id: 'refund-fixed', trace_id: 'trace', data: {
+      ...(pricingModel ? { pricing_model: pricingModel } : {}), order_id: orderId, user_id: 'learner-1', creator_path_id: pathId,
+      path_revision: 2, path_fingerprint: 'original', entries: [{ line_id: 'original', content_id: contentId, course_version_id: versionId, access_at_quote: 'ALREADY_OWNED' }],
+      refund_reason: 'Development refund', refunded_at: new Date().toISOString(),
+    } });
+    expect(mocks.sourceFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { sourceType: 'PATH_ORDER', sourceId: orderId, ...(pricingModel ? {} : { sourceLineId: { startsWith: 'path-update:' } }) } }));
+    expect(mocks.sourceFindUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { sourceType_sourceId_sourceLineId: expect.objectContaining({ sourceLineId: 'path-update:later' }) } }));
+    expect(mocks.enrollmentUpdateMany).toHaveBeenCalledOnce();
   });
 
   it('refunds only this Path source and preserves access supplied by another purchase', async () => {

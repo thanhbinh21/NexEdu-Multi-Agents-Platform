@@ -14,7 +14,7 @@ import {
   type CreateOrderResult,
   type OrderStatus,
 } from '@/app/actions/payment';
-import { enrollFreeAction, getEnrollmentStatusAction, getLearnerCreatorPathManifestAction, registerFreeCreatorPathAction } from '@/app/actions/learning';
+import { getEnrollmentStatusAction, getLearnerCreatorPathManifestAction, registerFreeCreatorPathAction, registerCreatorPathTrialAction } from '@/app/actions/learning';
 import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
@@ -71,8 +71,8 @@ function TransferCountdown({ expiresAt, orderId, onExpire }: {
 }
 
 function formatPrice(price: number | null, access: string): string {
-  if (access === 'FREE') return 'Miễn phí';
-  if (access === 'PAID' && price !== null) return `${price.toLocaleString('vi-VN')}đ`;
+  if (access === 'FREE') return 'Học thử miễn phí';
+  if (access === 'PAID') return 'Trong lộ trình';
   if (access === 'EXTERNAL') return 'Tài liệu ngoài miễn phí';
   return 'Quyền truy cập được kiểm tra tại Course';
 }
@@ -186,14 +186,14 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   const isPaidPath = listedPrice !== null && listedPrice > 0;
   const freeContent = path?.schemaVersion === 2
     ? path.stages.flatMap((stage) => stage.entries)
-      .find((entry) => entry.kind === 'CONTENT' && entry.availability === 'AVAILABLE' && entry.access === 'FREE' && entry.href)
+      .find((entry) => entry.kind === 'CONTENT' && entry.availability === 'AVAILABLE' && entry.contentId === path.trialContentId && entry.href)
     : undefined;
   const pathContentIds = path?.schemaVersion === 2
     ? path.stages.flatMap((stage) => stage.entries)
       .flatMap((entry) => entry.kind === 'CONTENT' && entry.contentId ? [entry.contentId] : [])
     : [];
   const registeredPathContentIds = enrollmentProgress?.contentOrder ?? pathContentIds;
-  const hasFullPathAccess = registeredPathContentIds.length > 0
+  const hasFullPathAccess = Boolean(access?.manifest) && registeredPathContentIds.length > 0
     && registeredPathContentIds.every((contentId) => enrolledContentIds.includes(contentId));
   const completedContentIds = new Set(enrollmentProgress?.completedContentIds ?? []);
   const pathContentEntries = path?.schemaVersion === 2 ? path.stages.flatMap((stage) => stage.entries) : [];
@@ -401,7 +401,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
       }
 
       if (!courseVersionId && isPaidPath) {
-        const enrollment = await enrollFreeAction(entry.contentId, { pathId: path.id, courseVersionId: entry.courseVersionId });
+        const enrollment = await registerCreatorPathTrialAction(path.id, globalThis.crypto.randomUUID());
         if (!enrollment.success) {
           if (enrollment.code === 401) {
             readerTab.location.replace(loginHref);
@@ -702,7 +702,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 className="mt-4 h-auto p-0 text-sm"
                 onClick={() => { requestFreeContentInReader(freeContent); }}
               >
-                {openingContentId === freeContent.id ? 'Đang mở bài học…' : 'Xem Content miễn phí trước'} <ExternalLink className="size-4" aria-hidden="true" />
+                {openingContentId === freeContent.id ? 'Đang mở bài học…' : 'Học thử miễn phí'} <ExternalLink className="size-4" aria-hidden="true" />
               </Button>}
             </section>}
           {freeContentError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{freeContentError}</p>}
@@ -835,7 +835,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
           {checkoutAccessReady && learningHref && <DialogFooter className="border-t-0 pt-2"><Button asChild className="w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button></DialogFooter>}
           {quote && !activeOrder && !checkoutLoading && <div className="space-y-4">
             <div className="flex items-end justify-between border-b pb-3"><div><p className="text-sm text-muted-foreground">Cần thanh toán</p><p className="text-3xl font-bold">{quote.amount.toLocaleString('vi-VN')}đ</p></div><p className="text-xs text-muted-foreground">Báo giá có hiệu lực đến {quote.expiresAt ? new Date(quote.expiresAt).toLocaleTimeString('vi-VN') : '—'}</p></div>
-            <ul className="max-h-64 space-y-2 overflow-y-auto">{quote.contents.map((content) => <li key={content.contentId} className="flex items-center justify-between gap-3 rounded-lg border bg-white p-3 text-sm"><span className="min-w-0"><span className="block truncate font-medium">{content.title}</span><span className="text-xs text-muted-foreground">{content.accessAtQuote === 'ALREADY_OWNED' ? 'Đã sở hữu' : 'Content trong lộ trình'}</span></span><span className="shrink-0 font-medium">{content.chargedAmountVnd === 0 ? '0đ' : `${content.chargedAmountVnd.toLocaleString('vi-VN')}đ`}</span></li>)}</ul>
+            <ul className="max-h-64 space-y-2 overflow-y-auto">{quote.contents.map((content) => <li key={content.contentId} className="flex items-center justify-between gap-3 rounded-lg border bg-white p-3 text-sm"><span className="min-w-0"><span className="block truncate font-medium">{content.title}</span><span className="text-xs text-muted-foreground">{content.accessAtQuote === 'ALREADY_OWNED' ? 'Đã sở hữu' : 'Content trong lộ trình'}</span></span><span className="shrink-0 text-xs text-muted-foreground">Trong gói lộ trình</span></li>)}</ul>
             <p className="text-xs text-muted-foreground">Nội dung và giá được lưu tại thời điểm tạo đơn. Nếu giá hoặc quyền sở hữu thay đổi, máy chủ sẽ yêu cầu xác nhận báo giá mới.</p>
             <Button className="w-full" disabled={checkoutLoading || Boolean(checkoutError) || !quote.quoteId} onClick={() => { void createOrder(); }}>Tạo đơn và thanh toán một lần</Button>
           </div>}
