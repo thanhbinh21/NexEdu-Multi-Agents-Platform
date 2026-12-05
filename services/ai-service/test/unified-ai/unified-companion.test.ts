@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { UnifiedCompanionService, projectUnifiedDecision } from '../../src/learning-companion/unified-companion.service.js';
-import { buildAiContextPacket, projectLearnerPreferenceConstraints } from '../../src/learning-companion/unified-context.js';
+import { buildAiContextPacket, buildSelectedSourceProjections, projectLearnerPreferenceConstraints } from '../../src/learning-companion/unified-context.js';
 import { acquireApprovedExternalEvidence, rebuildPacketWithPassages } from '../../src/learning-companion/unified-external-acquisition.js';
 import * as externalAcquisition from '../../src/learning-companion/unified-external-acquisition.js';
 import { APPROVED_PUBLISHERS } from '../../src/learning-research/publisher-manifest.js';
@@ -191,10 +191,12 @@ describe('Unified Main persisted invocation', () => {
       turnId: '00000000-0000-4000-8000-000000000044', purpose: 'MAIN', policyVersion: 'unified-ai-v1', termsVersion: 'terms-v1',
       profileVersion: 'profile-v1', consentRevision: 1, payloadExpiresAt: new Date(Date.now() + 60_000) };
 
-    await service.buildContext(actor, run as any, 'Explain this Item', [ref], new AbortController().signal);
+    const { packet } = await service.buildContext(actor, run as any, 'Explain this Item', [ref], new AbortController().signal);
 
     expect(retrieve).toHaveBeenCalledWith('Explain this Item', expect.any(AbortSignal), { selectedItemIds: ['item.public'] });
     expect(JSON.stringify(retrieve.mock.calls[0])).not.toContain(privateRoadmapId);
+    expect(packet.selectedSources).toBeUndefined();
+    expect(JSON.stringify(packet)).not.toContain(privateRoadmapId);
   });
 
   it.each([false, true])('keeps private target details local and projects only approved coarse progress (scoped=%s)', async (scoped) => {
@@ -256,8 +258,9 @@ describe('Unified Main persisted invocation', () => {
     const routeSet = buildAiProviderRouteSetConsent([route('PRIMARY', 'deepseek', 'deepseek-v4.1-flash'),
       route('SECONDARY', 'groq', 'openai/gpt-oss-120b')] as any);
     Object.assign(service.prisma, { aiRunStepReservation: { findUnique: vi.fn(async () => undefined) },
-      aiProviderRequest: { findUnique: vi.fn(async () => ({ status: 'FAILED', attempts: [{ phase: 'GENERATE',
-        dispatchState: status === 'UNCERTAIN' ? 'UNKNOWN' : 'SETTLED', observedInputTokens: 15, observedOutputTokens: 10 }] })) } });
+      aiProviderRequest: { findUnique: vi.fn(async () => ({ status: 'FAILED',
+        result: { reason: 'PROVIDER_RESPONSE_INVALID', usage: { inputTokens: 15, outputTokens: 10 } }, attempts: [{ phase: 'GENERATE',
+          dispatchState: status === 'UNCERTAIN' ? 'UNKNOWN' : 'SETTLED', observedInputTokens: 15, observedOutputTokens: 10 }] })) } });
     cpm.getUnifiedConsentProfile = vi.fn(async () => ({ profileVersion: routeSet.routeSetVersion,
       termsVersion: 'unified-terms-v1', routeSet }));
     vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue({ packetHash: 'a'.repeat(64) } as any);
@@ -265,6 +268,7 @@ describe('Unified Main persisted invocation', () => {
     vi.spyOn(service.ledger, 'settleInference').mockResolvedValue(undefined as any);
     const decision = { schemaVersion: 1, kind: 'ANSWER', text: 'Use an owner boundary.', sourceRefIds: [] };
     const submit = vi.fn(async (_caller: string, intent: any) => ({ status: status === 'UNCERTAIN' ? 'FAILED' : status,
+      ...(status !== 'SETTLED' ? { reason: 'PROVIDER_RESPONSE_INVALID' } : {}),
       result: status === 'SETTLED' ? { mode: 'JSON_INTENT', decision } : undefined,
       harness: { dispatchCertainty: 'UNKNOWN' } } as any));
     cpm.submitUnifiedInference = submit;
@@ -283,6 +287,7 @@ describe('Unified Main persisted invocation', () => {
       expect(view.status).toBe('FAILED');
       expect(view.harness.dispatchCertainty).toBe(status === 'UNCERTAIN' ? 'UNKNOWN' : 'SENT');
     }
+    expect(Boolean((view as any).authoritativeSettledInvalidResponse)).toBe(status === 'FAILED');
   });
 
   it('stops before reservation or dispatch when the provider route changes after conversation consent', async () => {
@@ -329,6 +334,75 @@ describe('Unified Main persisted invocation', () => {
     expect(result.status).toBe('COMPLETED');
     expect(result.answer?.blocks[0].text).toBe('Authentication identifies the actor.');
     expect(run.status).toBe('COMPLETED');
+  });
+
+  it('classifies an authoritatively settled invalid provider response as FAILED with SENT dispatch', async () => {
+    const { service } = fixture();
+    const run = { id: 'run', turnId: 'turn', ownerId: actor.userId, conversationId: 'conversation', status: 'QUEUED', revision: 1,
+      writerGeneration: 1, deadlineAt: new Date(Date.now() + 60_000) };
+    Object.assign(service.prisma, { aiUnifiedRun: { findUnique: vi.fn(async () => run),
+      updateMany: vi.fn(async ({ data }) => { Object.assign(run, data); return { count: 1 }; }) },
+      learningCompanionTurn: { findMany: vi.fn(async () => []) } });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    const packet = { packetHash: 'a'.repeat(64), goalHash: 'b'.repeat(64), passages: [], goal: 'Explain authentication' } as any;
+    vi.spyOn(service, 'buildContext').mockResolvedValue({ packet,
+      bundle: { query: 'Explain authentication', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } });
+    vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
+    vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID',
+      authoritativeSettledInvalidResponse: true, harness: { dispatchCertainty: 'SENT' } } as any);
+
+    const outcome = await service.runTurn({ turnId: 'turn', conversationId: 'conversation', ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: 'turn', sequence: 1, input: { text: 'Explain authentication' } } as any, new AbortController().signal);
+
+    expect(outcome).toMatchObject({ status: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID', dispatchState: 'SENT' });
+    expect(run.status).toBe('FAILED');
+  });
+
+  it('keeps a SENT invalid response UNKNOWN when original request settlement is unproven', async () => {
+    const { service } = fixture();
+    const run = { id: 'run', turnId: 'turn', ownerId: actor.userId, conversationId: 'conversation', status: 'QUEUED', revision: 1,
+      writerGeneration: 1, deadlineAt: new Date(Date.now() + 60_000) };
+    Object.assign(service.prisma, { aiUnifiedRun: { findUnique: vi.fn(async () => run),
+      updateMany: vi.fn(async ({ data }) => { Object.assign(run, data); return { count: 1 }; }) },
+      learningCompanionTurn: { findMany: vi.fn(async () => []) } });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    const packet = { packetHash: 'a'.repeat(64), goalHash: 'b'.repeat(64), passages: [], goal: 'Explain authentication' } as any;
+    vi.spyOn(service, 'buildContext').mockResolvedValue({ packet,
+      bundle: { query: 'Explain authentication', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } });
+    vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
+    vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID',
+      harness: { dispatchCertainty: 'SENT' } } as any);
+
+    const outcome = await service.runTurn({ turnId: 'turn', conversationId: 'conversation', ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: 'turn', sequence: 1, input: { text: 'Explain authentication' } } as any, new AbortController().signal);
+
+    expect(outcome).toMatchObject({ status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME', dispatchState: 'UNKNOWN' });
+    expect(run.status).toBe('UNKNOWN');
+  });
+
+  it('terminalizes a settled answer with an invalid citation as FAILED and preserves SENT certainty', async () => {
+    const { service } = fixture();
+    const run = { id: 'run', turnId: 'turn', ownerId: actor.userId, conversationId: 'conversation', status: 'QUEUED', revision: 1,
+      workflowEpoch: 1, writerGeneration: 1, deadlineAt: new Date(Date.now() + 60_000), payloadExpiresAt: new Date(Date.now() + 60_000),
+      profileVersion: 'profile-v1', termsVersion: 'terms-v1', policyVersion: 'policy-v1', consentRevision: 1 };
+    const updateRun = vi.fn(async ({ data }: { data: Record<string, unknown> }) => { Object.assign(run, data); return { count: 1 }; });
+    Object.assign(service.prisma, { aiUnifiedRun: { findUnique: vi.fn(async () => run), findMany: vi.fn(async () => []), updateMany: updateRun },
+      learningCompanionTurn: { findMany: vi.fn(async () => []) } });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    const packet = { packetHash: 'a'.repeat(64), goalHash: 'b'.repeat(64), passages: [], goal: 'Explain authentication' } as any;
+    vi.spyOn(service, 'buildContext').mockResolvedValue({ packet,
+      bundle: { query: 'Explain authentication', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } });
+    vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
+    vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'SETTLED', requestId: 'request', result: { schemaVersion: 1,
+      kind: 'ANSWER', text: 'Unsupported citation.', sourceRefIds: ['missing-passage'] } } as any);
+
+    const outcome = await service.runTurn({ turnId: 'turn', conversationId: 'conversation', ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: 'turn', sequence: 1, input: { text: 'Explain authentication' } } as any, new AbortController().signal);
+
+    expect(outcome).toMatchObject({ status: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID', dispatchState: 'SENT' });
+    expect(run.status).toBe('FAILED');
+    expect(updateRun).toHaveBeenCalledWith({ where: { id: 'run', revision: 1, workflowEpoch: 1, writerGeneration: 1, status: 'RUNNING' },
+      data: { status: 'FAILED' } });
   });
 
   it('uses validated prior assistant answers for follow-up and drops them after an explicit topic switch', async () => {
@@ -784,6 +858,24 @@ describe('Unified Main persisted invocation', () => {
     if (artifactStatus === 'SCOPED') vi.mocked(service.routeConsentFor).mockResolvedValue({
       approvedRoutes: [{ dataClasses: ['GENERAL', 'OWNER_SCOPED_READ'] }],
     } as any);
+    const ownedStructureRead = vi.fn(async () => ({
+      version: 1 as const,
+      status: 'OK' as const,
+      complete: true,
+      data: [
+        { placementId: 'placement-one', group: { id: 'stage-one', title: 'Stage 1', order: 0 },
+          itemRef: { kind: 'ITEM' as const, id: 'sql' }, itemTitle: 'SQL', itemSummary: 'PRIVATE_ITEM_BODY PRIVATE_NOTE https://private.example HIDDEN_ANSWER',
+          order: 0, importance: 'REQUIRED' as const, relations: [], itemExamples: [{ title: 'PRIVATE_EXAMPLE', explanation: 'PRIVATE_EXPLANATION' }] },
+        { placementId: 'placement-two', group: { id: 'stage-two', title: 'Stage 2', order: 1 },
+          itemRef: { kind: 'ITEM' as const, id: 'postgresql' }, itemTitle: 'PostgreSQL', itemSummary: 'PRIVATE_ITEM_BODY',
+          order: 1, importance: 'RECOMMENDED' as const, relations: [] },
+      ],
+      provenance: { owner: 'LEARNING' as const, entityRefs: [{ kind: 'MY_ROADMAP' as const, id: planId }],
+        revisionOrFingerprint: 'c'.repeat(64), roadmapRevision: 5, fetchedAt: new Date(now).toISOString(),
+        exportDisposition: 'OWNER_SCOPED_READ' as const },
+      omissions: [],
+    }));
+    Object.assign(service, { contexts: { getUserRoadmapDetail: ownedStructureRead } });
     const buildSpy = vi.spyOn(service, 'buildContext').mockResolvedValue({
       packet,
       bundle: { query: 'Sửa tiếp lộ trình vừa tạo', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
@@ -792,12 +884,17 @@ describe('Unified Main persisted invocation', () => {
     vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
     const infer = vi.spyOn(service, 'invoke').mockResolvedValue({
       status: 'SETTLED',
-      result: { schemaVersion: 1, kind: 'PREPARE', intent: { kind: 'ROADMAP_ITEM_ACTION', operation: 'ITEM_UPDATE', summary: 'Update SQL item context' } },
+      result: artifactStatus === 'SCOPED'
+        ? { schemaVersion: 2, kind: 'PREPARE', intent: { kind: 'ROADMAP_STRUCTURE_EDIT', summary: 'Rename the second stage',
+            changes: [{ kind: 'GROUP_RENAME', groupId: 'stage-two', title: 'Advanced SQL' }] } }
+        : { schemaVersion: 1, kind: 'PREPARE', intent: { kind: 'ROADMAP_ITEM_ACTION', operation: 'ITEM_UPDATE', summary: 'Update SQL item context' } },
     } as any);
 
     const outcome = await service.runTurn(
       { turnId: packet.turnId, conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
-      { id: packet.turnId, sequence: 2, input: { text: 'Sửa tiếp lộ trình vừa tạo', selectedArtifactId: artifactId, selectedSessionId: sessionId } } as any,
+      { id: packet.turnId, sequence: 2, input: { text: artifactStatus === 'SCOPED'
+        ? 'Rename the second stage and keep its items in order.' : 'Sửa tiếp lộ trình vừa tạo',
+        selectedArtifactId: artifactId, selectedSessionId: sessionId } } as any,
       new AbortController().signal,
     );
 
@@ -809,6 +906,31 @@ describe('Unified Main persisted invocation', () => {
     expect(JSON.stringify(userPayload)).not.toContain(planId);
     expect(JSON.stringify(userPayload)).not.toContain(actor.userId);
     expect(JSON.stringify(userPayload)).not.toContain('20 phút/ngày');
+    expect(ownedStructureRead).toHaveBeenCalledTimes(artifactStatus === 'SCOPED' ? 1 : 0);
+    if (artifactStatus === 'SCOPED') {
+      expect(ownedStructureRead).toHaveBeenCalledWith({ ...actor, traceId: packet.turnId }, planId, expect.any(AbortSignal), { limit: 20 });
+      expect(userPayload.observations).toContainEqual({
+        capability: 'read_owned_roadmap',
+        status: 'OK',
+        data: {
+          revision: 5,
+          complete: true,
+          groups: [
+            { id: 'stage-one', title: 'Stage 1', order: 0 },
+            { id: 'stage-two', title: 'Stage 2', order: 1 },
+          ],
+          placements: [
+            { placementId: 'placement-one', itemId: 'sql', itemTitle: 'SQL', groupId: 'stage-one', order: 0 },
+            { placementId: 'placement-two', itemId: 'postgresql', itemTitle: 'PostgreSQL', groupId: 'stage-two', order: 1 },
+          ],
+        },
+      });
+      expect(JSON.stringify(userPayload)).not.toContain('PRIVATE_ITEM_BODY');
+      expect(JSON.stringify(userPayload)).not.toContain('PRIVATE_NOTE');
+      expect(JSON.stringify(userPayload)).not.toContain('https://private.example');
+      expect(JSON.stringify(userPayload)).not.toContain('HIDDEN_ANSWER');
+      expect(JSON.stringify(userPayload)).not.toContain('PRIVATE_EXPLANATION');
+    }
     if (['AVAILABLE', 'SCOPED'].includes(artifactStatus)) {
       expect(outcome.bundle?.passages.some(p => p.refId === 'artifact-current-sql')).toBe(true);
       expect(userPayload.working.selectedArtifactSummary).toMatchObject({ id: artifactId, title: 'SQL Analysis' });
@@ -818,7 +940,13 @@ describe('Unified Main persisted invocation', () => {
       expect(userPayload.working.selectedSessionSummary).toBeUndefined();
       expect(conversationUpdates[0].data.workingState.selectedArtifactRef).toBeUndefined();
     }
-    expect(outcome.answer?.actionDecision).toEqual({
+    expect(outcome.answer?.actionDecision).toEqual(artifactStatus === 'SCOPED' ? {
+      kind: 'PREPARE_ITEM_EDIT',
+      operation: 'EDIT_COMPOSED_STRUCTURE',
+      summary: 'Rename the second stage',
+      target: { kind: 'MY_ROADMAP', planId, expectedRevision: 5 },
+      changes: [{ kind: 'GROUP_RENAME', groupId: 'stage-two', title: 'Advanced SQL' }],
+    } : {
       kind: 'PREPARE_ITEM_EDIT',
       operation: 'ITEM_UPDATE',
       summary: 'Update SQL item context',
@@ -985,5 +1113,645 @@ describe('Unified Main persisted invocation', () => {
     const balanced = rebuildPacketWithPassages(externalFirst, [], true);
     expect(balanced.passages[0]?.sourceRef.sourceOwner).toBe('CATALOG');
     expect(balanced.passages[1]?.sourceRef.sourceOwner).toBe('EXTERNAL');
+  });
+
+  it('preserves preference and source provenance when rebuilding a packet', () => {
+    const expiresAt = new Date(Date.now() + 120_000).toISOString();
+    const itemRef = { kind: 'ITEM' as const, id: 'sql-joins' };
+    const fingerprint = 'a'.repeat(64);
+    const preferenceRefs = [{ id: '00000000-0000-4000-8000-000000000099', key: 'BACKGROUND' as const, revision: 1, expiresAt }];
+    const selectedSources = [{ ref: itemRef, fingerprint, totalItemCount: 1, includedItemCount: 1, omittedItemCount: 0,
+      includedItems: [{ id: 'sql-joins', title: 'SQL joins' }], omittedItems: [], coverage: 'COMPLETE' as const,
+      manifestRef: { entityRef: itemRef, fingerprint, projectionVersion: 2 as const } }];
+    const base = buildAiContextPacket({
+      ownerId: 'learner-1', conversationId: '00000000-0000-4000-8000-000000000096',
+      turnId: '00000000-0000-4000-8000-000000000097', runId: '00000000-0000-4000-8000-000000000098',
+      purpose: 'MAIN', dataClass: 'OWNER_SCOPED_READ', goal: 'Explain SQL joins',
+      constraints: ['Nền tảng tự khai của người học (dữ liệu tham khảo): PostgreSQL'], preferenceRefs,
+      sourceMode: 'SELECTED', sourceProjection: 'FOCUSED', queryPurpose: 'ITEM_DISCOVERY', selectedSources,
+      policyVersion: 'p1', termsVersion: 't1', profileVersion: 'pr1', consentRevision: 1,
+      createdAt: new Date().toISOString(), expiresAt, passages: [],
+    });
+
+    const rebuilt = rebuildPacketWithPassages(base, []);
+
+    expect(rebuilt).toMatchObject({
+      dataClass: 'OWNER_SCOPED_READ', preferenceRefs, sourceMode: 'SELECTED', sourceProjection: 'FOCUSED',
+      queryPurpose: 'ITEM_DISCOVERY', selectedSources,
+    });
+  });
+
+  it('WP1: executes standalone Unified system intents locally with NOT_SENT, zero CPM calls, and LOCAL origin', async () => {
+    const { service, cpm } = fixture();
+    const invokeSpy = vi.spyOn(service, 'invoke');
+    const updateRun = vi.fn(async () => ({ count: 1 }));
+    Object.assign(service.prisma, {
+      aiUnifiedRun: {
+        findUnique: vi.fn(async () => ({
+          id: '00000000-0000-4000-8000-000000000201',
+          ownerId: actor.userId,
+          conversationId: '00000000-0000-4000-8000-000000000202',
+          turnId: '00000000-0000-4000-8000-000000000203',
+          status: 'QUEUED',
+          revision: 1,
+          writerGeneration: 1,
+          deadlineAt: new Date(Date.now() + 60_000),
+          policyVersion: 'unified-ai-v1',
+          termsVersion: 'terms-v1',
+          profileVersion: 'profile-v1',
+          consentRevision: 1,
+          payloadExpiresAt: new Date(Date.now() + 60_000),
+        })),
+        updateMany: updateRun,
+      },
+      aiLearnerPreference: {
+        findMany: vi.fn(async () => [{
+          id: '00000000-0000-4000-8000-000000000204',
+          kind: 'GOAL',
+          value: 'Trở thành Backend Engineer',
+          revision: 1,
+          expiresAt: new Date(Date.now() + 60_000),
+          tombstonedAt: null,
+        }]),
+      },
+    });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    const outcome = await service.runTurn(
+      { ownerId: actor.userId, conversationId: '00000000-0000-4000-8000-000000000202', turnId: '00000000-0000-4000-8000-000000000203', writerGeneration: 1, leaseToken: 1, workerSlot: 0 } as any,
+      { id: '00000000-0000-4000-8000-000000000203', ownerId: actor.userId, conversationId: '00000000-0000-4000-8000-000000000202', sequence: 1, input: { text: 'Bạn nhớ gì về tôi?' } } as any,
+      new AbortController().signal,
+    );
+    expect(outcome.status).toBe('COMPLETED');
+    expect(outcome.dispatchState).toBe('NOT_SENT');
+    expect(outcome.answerOrigin).toBe('LOCAL');
+    expect(outcome.answer?.blocks[0]?.text).toContain('Trở thành Backend Engineer');
+    expect(invokeSpy).not.toHaveBeenCalled();
+    expect(cpm.getUnifiedConsentProfile).not.toHaveBeenCalled();
+  });
+
+  it('keeps a citeable overview passage when a complete 32-item selected manifest is near the packet budget', async () => {
+    const { service } = fixture();
+    const roadmapId = '00000000-0000-4000-8000-000000000331';
+    const items = Array.from({ length: 32 }, (_, idx) => ({
+      id: `be-item-${idx + 1}`,
+      title: `Backend Step ${idx + 1}`,
+      summary: `Summary ${idx + 1} `.padEnd(240, 'x'),
+      content: { scope: 'scope', inScope: [], outOfScope: [], outcomes: [], coreIdeas: [], sourceIds: ['src.1'] },
+    }));
+    const dataset = {
+      items,
+      roadmaps: [{
+        id: roadmapId,
+        slug: 'backend',
+        kind: 'ROLE_BASED',
+        status: 'SUPPORTED',
+        title: 'Backend Developer',
+        description: 'Role roadmap',
+        groups: [{ id: 'g1', title: 'Core', order: 1 }],
+        placements: items.map((item, idx) => ({ id: `pl-${idx + 1}`, itemId: item.id, groupId: 'g1', order: idx + 1 })),
+        relations: [],
+      }],
+    };
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    const context = { ref: { kind: 'PUBLIC_ROADMAP', id: roadmapId }, title: 'Backend Developer', providerDisposition: 'ELIGIBLE', freshness: { contentHash: 'a'.repeat(64) } };
+    Object.assign(service, { contexts: { resolveCompanionContexts: vi.fn(async (_actor: unknown, refs: any[]) => ({ contexts: refs.map(() => context), rejected: [] })) } });
+    Object.assign(service, { grounding: { retrieveCompanionKnowledgeWithDiagnostics: vi.fn(async () => ({ bundle: { query: 'Tổng quan lộ trình', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' }, diagnostics: { omissions: [] } })) } });
+    const run = {
+      id: '00000000-0000-4000-8000-000000000332',
+      conversationId: '00000000-0000-4000-8000-000000000333',
+      turnId: '00000000-0000-4000-8000-000000000334',
+      purpose: 'MAIN',
+      policyVersion: 'unified-ai-v1',
+      termsVersion: 'terms-v1',
+      profileVersion: 'profile-v1',
+      consentRevision: 1,
+      payloadExpiresAt: new Date(Date.now() + 60_000),
+    };
+    const { packet } = await service.buildContext(actor, run as any, 'Tổng quan lộ trình này gồm những bài nào?', [{ kind: 'PUBLIC_ROADMAP', id: roadmapId }], new AbortController().signal);
+    expect(packet.sourceMode).toBe('SELECTED');
+    expect(packet.sourceProjection).toBe('OVERVIEW');
+    expect(packet.selectedSources?.[0]?.totalItemCount).toBe(32);
+    expect(packet.selectedSources?.[0]?.includedItemCount).toBe(32);
+    expect(packet.selectedSources?.[0]?.coverage).toBe('COMPLETE');
+    expect(packet.passages.some(p => p.sourceRef.sectionLocator === 'public_roadmap.overview' && p.text?.includes('Backend Step 32'))).toBe(true);
+
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).resolves.toEqual(packet);
+    items[31]!.title = 'Mutated Backend Step 32';
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+  });
+
+  it('revalidates metadata-only selected source fingerprints and export eligibility before provider use', async () => {
+    const { service } = fixture();
+    const roadmapRef = { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.metadata-only' };
+    const roadmap: any = { id: roadmapRef.id, kind: 'ROLE_BASED', status: 'SUPPORTED', title: 'Current roadmap',
+      description: 'Public roadmap', groups: [], placements: [{ id: 'placement-1', itemId: 'item-1', order: 1 }], relations: [] };
+    const dataset: any = { roadmaps: [roadmap], items: [{ id: 'item-1', title: 'Current item', summary: 'Summary' }] };
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    const context: any = { ref: roadmapRef, title: 'Current roadmap', providerDisposition: 'ELIGIBLE', freshness: { contentHash: 'a'.repeat(64) } };
+    const resolve = vi.fn(async (_actor: unknown, refs: any[]) => ({ contexts: refs.map(() => context), rejected: [] }));
+    Object.assign(service, { contexts: { resolveCompanionContexts: resolve } });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    const expiresAt = new Date(Date.now() + 60_000).toISOString();
+    const selectedSources = buildSelectedSourceProjections([context], dataset, 'OVERVIEW');
+    const packet = buildAiContextPacket({ ownerId: actor.userId, conversationId: '00000000-0000-4000-8000-000000000351',
+      turnId: '00000000-0000-4000-8000-000000000352', runId: '00000000-0000-4000-8000-000000000353',
+      purpose: 'MAIN', goal: 'Describe the selected source', sourceMode: 'SELECTED', sourceProjection: 'OVERVIEW', selectedSources,
+      policyVersion: 'p1', termsVersion: 't1', profileVersion: 'pr1', consentRevision: 1,
+      createdAt: new Date().toISOString(), expiresAt, passages: [] });
+
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).resolves.toEqual(packet);
+    expect(resolve).toHaveBeenCalledWith(actor, [roadmapRef], expect.any(AbortSignal));
+
+    roadmap.title = 'Changed roadmap';
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+    roadmap.title = 'Current roadmap';
+    context.providerDisposition = 'LOCAL_ONLY';
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+  });
+
+  it('drops old selected-source metadata when an explicit topic switch changes the packet to AUTO', async () => {
+    const { service } = fixture();
+    const roadmapId = '00000000-0000-4000-8000-000000000361';
+    const context: any = { ref: { kind: 'PUBLIC_ROADMAP', id: roadmapId }, title: 'Old topic', providerDisposition: 'ELIGIBLE',
+      freshness: { contentHash: 'a'.repeat(64) } };
+    const dataset: any = { items: [{ id: 'item.old', title: 'Old topic item' }], roadmaps: [{ id: roadmapId, kind: 'ROLE_BASED',
+      status: 'SUPPORTED', title: 'Old topic', groups: [], placements: [{ id: 'placement-old', itemId: 'item.old', order: 1 }], relations: [] }] };
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    Object.assign(service, { contexts: { resolveCompanionContexts: vi.fn(async () => ({ contexts: [context], rejected: [] })) } });
+    Object.assign(service, { grounding: { retrieveCompanionKnowledgeWithDiagnostics: vi.fn(async (query: string) => ({
+      bundle: { query, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' }, diagnostics: { omissions: [] },
+    })) } });
+    const run = { id: '00000000-0000-4000-8000-000000000362', conversationId: '00000000-0000-4000-8000-000000000363',
+      turnId: '00000000-0000-4000-8000-000000000364', purpose: 'MAIN', policyVersion: 'p1', termsVersion: 't1',
+      profileVersion: 'pr1', consentRevision: 1, payloadExpiresAt: new Date(Date.now() + 60_000) };
+
+    const { packet } = await service.buildContext(actor, run as any, 'Switch to a different topic: explain SQL joins',
+      [context.ref], new AbortController().signal);
+
+    expect(packet.sourceMode).toBe('AUTO');
+    expect(packet.selectedSources).toBeUndefined();
+    expect(service.grounding.retrieveCompanionKnowledgeWithDiagnostics).toHaveBeenCalledOnce();
+  });
+
+  it('WP4: persists ROADMAP workflow on createConversation and preserves activeGoal across clarification replies', async () => {
+    const { service, rows } = fixture();
+    const created = await service.createConversation(actor, {
+      requestId: '00000000-0000-4000-8000-000000000442',
+      engineVersion: 'UNIFIED_V1',
+      workflowMode: 'ROADMAP',
+      initialGoal: 'Trở thành Backend Engineer',
+      sourcePreference: 'SUGGESTED',
+      targetDepth: 'STANDARD',
+      consent: { termsVersion: 'terms-v1', profileVersion: 'profile-v1', scope: 'CHAT_ONLY', accepted: true },
+    });
+    const convId = created.conversationId;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].workingState).toMatchObject({
+      workflowMode: 'ROADMAP',
+      roadmapWorkflow: {
+        mode: 'ROADMAP',
+        workflowRevision: 1,
+        stage: 'DISCOVERY',
+        activeGoal: 'Trở thành Backend Engineer',
+        sourceMode: 'SUGGESTED',
+        targetDepth: 'STANDARD',
+      },
+    });
+
+    const updates: any[] = [];
+    const runId = '00000000-0000-4000-8000-000000000443';
+    const turnId = '00000000-0000-4000-8000-000000000444';
+    const packet = buildAiContextPacket({
+      ownerId: actor.userId,
+      conversationId: convId,
+      turnId,
+      runId,
+      purpose: 'MAIN',
+      goal: 'Mình có 45 phút mỗi ngày',
+      constraints: [],
+      policyVersion: 'unified-ai-v1',
+      termsVersion: 'terms-v1',
+      profileVersion: 'profile-v1',
+      consentRevision: 1,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      passages: [],
+    });
+    const existingWorking = {
+      ...rows[0].workingState,
+      roadmapWorkflow: {
+        ...rows[0].workingState.roadmapWorkflow,
+        stage: 'WAITING_INPUT',
+        pendingQuestion: { originatingTurnId: '00000000-0000-4000-8000-000000000440', field: 'goal_details', candidateRefs: [] },
+      },
+    };
+    Object.assign(service.prisma, {
+      learningCompanionConversation: {
+        findUnique: vi.fn(async () => ({ id: convId, ownerId: actor.userId, workingState: existingWorking })),
+        updateMany: vi.fn(async (args) => { updates.push(args); return { count: 1 }; }),
+      },
+      aiUnifiedRun: {
+        findUnique: vi.fn(async () => ({
+          id: runId, turnId, ownerId: actor.userId, conversationId: convId, status: 'QUEUED', revision: 1,
+          writerGeneration: 1, deadlineAt: new Date(Date.now() + 60_000), payloadExpiresAt: new Date(Date.now() + 120_000),
+          policyVersion: 'unified-ai-v1', termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentRevision: 1,
+        })),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      learningCompanionTurn: { findMany: vi.fn(async () => []) },
+    });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    vi.spyOn(service, 'buildContext').mockResolvedValue({
+      packet,
+      bundle: { query: 'Mình có 45 phút mỗi ngày', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+    });
+    vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
+    const infer = vi.spyOn(service, 'invoke').mockResolvedValue({
+      status: 'SETTLED',
+      result: { schemaVersion: 1, kind: 'ANSWER', text: 'Đã ghi nhận lịch học và gợi ý hướng đi.', sourceRefIds: [] },
+    } as any);
+
+    await service.runTurn(
+      { turnId, conversationId: convId, ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: turnId, sequence: 2, input: { text: 'Mình có 45 phút mỗi ngày' } } as any,
+      new AbortController().signal,
+    );
+    const wire = JSON.parse(infer.mock.calls[0]![4].messages[1]!.content);
+    expect(wire.working.workflowMode).toBe('ROADMAP');
+    expect(wire.working.roadmapWorkflow.activeGoal).toBe('Trở thành Backend Engineer');
+    expect(wire.working.roadmapWorkflow.clarificationReply).toBe('Mình có 45 phút mỗi ngày');
+    expect(updates[0].data.workingState.roadmapWorkflow.activeGoal).toBe('Trở thành Backend Engineer');
+    expect(updates[0].data.workingState.roadmapWorkflow.pendingQuestion).toBeUndefined();
+    expect(updates[0].data.workingState.roadmapWorkflow.workflowRevision).toBe(2);
+  });
+
+  it('projects V2 ROADMAP_COMPOSITION only with observed Catalog items and abstains via CLARIFY when fabricated', () => {
+    const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const packet = buildAiContextPacket({
+      packetId: uid(1), ownerId: actor.userId, conversationId: uid(2), turnId: uid(3), runId: uid(4),
+      purpose: 'MAIN', goal: 'Lập lộ trình Web Backend', constraints: [],
+      passages: [], allowedCapabilities: ['ANSWER', 'PREPARE'], omissions: [],
+      policyVersion: 'p', termsVersion: 't', profileVersion: 'pr', consentRevision: 1,
+      createdAt: '2026-12-05T00:00:00.000Z', expiresAt: '2026-12-06T00:00:00.000Z',
+    });
+    const fp = 'a'.repeat(64);
+    const observedRead = [{
+      capability: 'read_public_roadmap',
+      status: 'OK',
+      data: {
+        id: 'rm-node',
+        items: [
+          { itemId: 'item-node', sourceRoadmapId: 'rm-node', sourcePlacementId: 'place-node' },
+          { itemId: 'item-sql', sourceRoadmapId: 'rm-node', sourcePlacementId: 'place-sql' },
+        ],
+      },
+    }];
+
+    const okAnswer = projectUnifiedDecision({
+      schemaVersion: 2,
+      kind: 'PREPARE',
+      intent: {
+        kind: 'ROADMAP_COMPOSITION',
+        title: 'Lộ trình Backend Node & SQL',
+        planNote: 'Ghép 2 giai đoạn từ Catalog',
+        sourceFingerprint: fp,
+        groups: [
+          { key: 'g1', title: 'Giai đoạn 1', itemIds: ['item-node'] },
+          { key: 'g2', title: 'Giai đoạn 2', itemIds: ['item-sql'] },
+        ],
+        items: [
+          { itemId: 'item-node', sourceRoadmapId: 'rm-node', sourcePlacementId: 'place-node', importance: 'REQUIRED' },
+          { itemId: 'item-sql', sourceRoadmapId: 'rm-node', sourcePlacementId: 'place-sql', importance: 'RECOMMENDED' },
+        ],
+      },
+    }, packet, undefined, observedRead);
+    expect(okAnswer.actionDecision?.kind).toBe('PREPARE_CREATE');
+    expect((okAnswer.actionDecision as any).compositionDraft?.groups).toHaveLength(2);
+
+    const fabricated = projectUnifiedDecision({
+      schemaVersion: 2,
+      kind: 'PREPARE',
+      intent: {
+        kind: 'ROADMAP_COMPOSITION',
+        title: 'Lộ trình bịa',
+        planNote: 'Ghép item không có',
+        sourceFingerprint: fp,
+        groups: [{ key: 'g1', title: 'G1', itemIds: ['item-fake-not-observed'] }],
+        items: [{ itemId: 'item-fake-not-observed', sourceRoadmapId: 'rm-node', sourcePlacementId: 'p-fake', importance: 'REQUIRED' }],
+      },
+    }, packet, undefined, observedRead);
+    expect(fabricated.actionDecision?.kind).toBe('CLARIFY');
+  });
+
+  it('does not accept an observed Item and a separately observed roadmap as an exact source placement', () => {
+    const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const packet = buildAiContextPacket({
+      ownerId: actor.userId, conversationId: uid(1), turnId: uid(2), runId: uid(3),
+      purpose: 'MAIN', goal: 'Compose a roadmap', constraints: [], passages: [],
+      allowedCapabilities: ['ANSWER', 'PREPARE'], omissions: [], policyVersion: 'p', termsVersion: 't',
+      profileVersion: 'pr', consentRevision: 1, createdAt: '2026-12-05T00:00:00.000Z', expiresAt: '2026-12-06T00:00:00.000Z',
+    });
+    const answer = projectUnifiedDecision({
+      schemaVersion: 2,
+      kind: 'PREPARE',
+      intent: {
+        kind: 'ROADMAP_COMPOSITION', title: 'Composed', planNote: 'Stages', sourceFingerprint: 'a'.repeat(64),
+        groups: [{ key: 'g1', title: 'Stage 1', itemIds: ['item-known'] }],
+        items: [{ itemId: 'item-known', sourceRoadmapId: 'roadmap-searched-only', sourcePlacementId: 'placement-guessed', importance: 'REQUIRED' }],
+      },
+    }, packet, undefined, [
+      { capability: 'read_public_roadmap', status: 'OK', data: { id: 'roadmap-read', items: [
+        { itemId: 'item-known', sourceRoadmapId: 'roadmap-read', sourcePlacementId: 'placement-read' },
+      ] } },
+      { capability: 'search_public_roadmaps', status: 'OK', data: [{ id: 'roadmap-searched-only' }] },
+    ]);
+
+    expect(answer.actionDecision?.kind).toBe('CLARIFY');
+  });
+
+  it('projects V2 ROADMAP_STRUCTURE_EDIT with active ownerActionTarget into EDIT_COMPOSED_STRUCTURE actionDecision', () => {
+    const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const packet = buildAiContextPacket({
+      packetId: uid(1), ownerId: actor.userId, conversationId: uid(2), turnId: uid(3), runId: uid(4),
+      purpose: 'MAIN', goal: 'Chuyển mục SQL sang giai đoạn 2', constraints: [],
+      passages: [], allowedCapabilities: ['ANSWER', 'PREPARE'], omissions: [],
+      policyVersion: 'p', termsVersion: 't', profileVersion: 'pr', consentRevision: 1,
+      createdAt: '2026-12-05T00:00:00.000Z', expiresAt: '2026-12-06T00:00:00.000Z',
+    });
+    const planId = uid(10);
+    const changes = [
+      { kind: 'GROUP_ADD' as const, key: 'stage-2', title: 'Giai đoạn 2', afterGroupId: null },
+      { kind: 'PLACEMENT_MOVE' as const, placementId: 'placement-sql', groupRef: { kind: 'NEW' as const, id: 'stage-2' }, afterPlacementId: null },
+    ];
+    const structure = [{ capability: 'read_owned_roadmap', status: 'OK', data: {
+      revision: 3, complete: true,
+      groups: [{ id: 'stage-one', title: 'Giai đoạn 1', order: 0 }],
+      placements: [{ placementId: 'placement-sql', itemId: 'sql', itemTitle: 'SQL', groupId: 'stage-one', order: 0 }],
+    } }];
+    const edited = projectUnifiedDecision({
+      schemaVersion: 2,
+      kind: 'PREPARE',
+      intent: { kind: 'ROADMAP_STRUCTURE_EDIT', summary: 'Thêm Giai đoạn 2 và chuyển SQL vào', changes },
+    }, packet, { planId, expectedRevision: 3 }, structure);
+    expect(edited.actionDecision).toMatchObject({
+      kind: 'PREPARE_ITEM_EDIT',
+      operation: 'EDIT_COMPOSED_STRUCTURE',
+      target: { kind: 'MY_ROADMAP', planId, expectedRevision: 3 },
+      changes,
+    });
+
+    const missingStructure = projectUnifiedDecision({
+      schemaVersion: 2, kind: 'PREPARE', intent: { kind: 'ROADMAP_STRUCTURE_EDIT', summary: 'Sửa', changes },
+    }, packet, { planId, expectedRevision: 3 }, []);
+    expect(missingStructure.actionDecision?.kind).toBe('CLARIFY');
+    const inventedPlacement = projectUnifiedDecision({
+      schemaVersion: 2, kind: 'PREPARE', intent: { kind: 'ROADMAP_STRUCTURE_EDIT', summary: 'Sửa', changes: [
+        { kind: 'PLACEMENT_MOVE', placementId: 'not-observed', groupRef: { kind: 'NEW', id: 'stage-2' } },
+      ] },
+    }, packet, { planId, expectedRevision: 3 }, structure);
+    expect(inventedPlacement.actionDecision?.kind).toBe('CLARIFY');
+
+    const missingTarget = projectUnifiedDecision({
+      schemaVersion: 2,
+      kind: 'PREPARE',
+      intent: { kind: 'ROADMAP_STRUCTURE_EDIT', summary: 'Sửa', changes },
+    }, packet, undefined, []);
+    expect(missingTarget.actionDecision?.kind).toBe('CLARIFY');
+  });
+
+  it('S2: retries getUserRoadmapDetail once on revision mismatch and recovers when fresh read matches, while keeping persistent mismatch as SOURCE_CHANGED', async () => {
+    const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const planId = uid(51);
+    const conversationId = uid(52);
+    const makeOwnedDetail = (rev: number) => ({
+      version: 1 as const,
+      status: 'OK' as const,
+      complete: true,
+      data: [{
+        placementId: 'placement-1',
+        group: { id: 'stage-1', title: 'Giai đoạn 1', order: 0 },
+        itemRef: { kind: 'ITEM' as const, id: 'sql' },
+        itemTitle: 'SQL',
+        itemSummary: 'PRIVATE',
+        order: 0,
+        importance: 'REQUIRED' as const,
+        relations: [],
+      }],
+      provenance: {
+        owner: 'LEARNING' as const,
+        entityRefs: [{ kind: 'MY_ROADMAP' as const, id: planId }],
+        revisionOrFingerprint: 'c'.repeat(64),
+        roadmapRevision: rev,
+        fetchedAt: new Date().toISOString(),
+        exportDisposition: 'OWNER_SCOPED_READ' as const,
+      },
+      omissions: [],
+    });
+
+    // Case 1: mismatch-then-match (rev 4 then rev 5 while target is rev 5)
+    {
+      const { service } = fixture();
+      const packet = buildAiContextPacket({
+        ownerId: actor.userId, conversationId, turnId: uid(53), runId: uid(54),
+        purpose: 'MAIN', goal: 'Đổi tên giai đoạn', constraints: [], passages: [],
+        ownerState: [{ owner: 'LEARNING', entityId: planId, revision: 5, contentHash: 'c'.repeat(64) }],
+        dataClass: 'OWNER_SCOPED_READ', policyVersion: 'unified-ai-v1', termsVersion: 'terms-v1',
+        profileVersion: 'profile-v1', consentRevision: 1,
+        createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const run = { id: packet.runId, turnId: packet.turnId, ownerId: actor.userId, conversationId, status: 'QUEUED',
+        revision: 1, workflowEpoch: 1, writerGeneration: 1, deadlineAt: new Date(Date.now() + 60_000) };
+      Object.assign(service.prisma, {
+        learningCompanionConversation: { findUnique: vi.fn(async () => ({ id: conversationId, ownerId: actor.userId, workingState: { activeOwnerTarget: { planId, observedRevision: 5 } } })), updateMany: vi.fn(async () => ({ count: 1 })) },
+        aiLearnerPreference: { findMany: vi.fn(async () => []) },
+        aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: vi.fn(async () => ({ count: 1 })) },
+        learningCompanionTurn: { findMany: vi.fn(async () => []) },
+      });
+      vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+      vi.mocked(service.routeConsentFor).mockResolvedValue({ approvedRoutes: [{ dataClasses: ['GENERAL', 'OWNER_SCOPED_READ'] }] } as any);
+      const getUserRoadmapDetail = vi.fn()
+        .mockResolvedValueOnce(makeOwnedDetail(4))
+        .mockResolvedValueOnce(makeOwnedDetail(5));
+      Object.assign(service, { contexts: { getUserRoadmapDetail } });
+      vi.spyOn(service, 'buildContext').mockResolvedValue({
+        packet, bundle: { query: 'Đổi tên giai đoạn', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+        ownerActionTarget: { planId, expectedRevision: 5 },
+      });
+      vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
+      const infer = vi.spyOn(service, 'invoke').mockResolvedValue({
+        status: 'SETTLED', result: { schemaVersion: 2, kind: 'ANSWER', text: 'OK', sourceRefIds: [] },
+      } as any);
+
+      const outcome = await service.runTurn(
+        { turnId: packet.turnId, conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
+        { id: packet.turnId, sequence: 1, input: { text: 'Đổi tên giai đoạn' } } as any,
+        new AbortController().signal,
+      );
+      expect(outcome.status).toBe('COMPLETED');
+      expect(getUserRoadmapDetail).toHaveBeenCalledTimes(2);
+      const userPayload = JSON.parse(infer.mock.calls[0]![4].messages[1]!.content);
+      expect(userPayload.observations).toContainEqual(expect.objectContaining({
+        capability: 'read_owned_roadmap',
+        status: 'OK',
+        data: expect.objectContaining({ revision: 5, complete: true }),
+      }));
+    }
+
+    // Case 2: concurrent edit moves owner target from rev 5 -> rev 6
+    {
+      const { service } = fixture();
+      const makePacketForRev = (rev: number) => buildAiContextPacket({
+        ownerId: actor.userId, conversationId, turnId: uid(55), runId: uid(56),
+        purpose: 'MAIN', goal: 'Đổi tên giai đoạn', constraints: [], passages: [],
+        ownerState: [{ owner: 'LEARNING', entityId: planId, revision: rev, contentHash: 'c'.repeat(64) }],
+        dataClass: 'OWNER_SCOPED_READ', policyVersion: 'unified-ai-v1', termsVersion: 'terms-v1',
+        profileVersion: 'profile-v1', consentRevision: 1,
+        createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const run = { id: uid(56), turnId: uid(55), ownerId: actor.userId, conversationId, status: 'QUEUED',
+        revision: 1, workflowEpoch: 1, writerGeneration: 1, deadlineAt: new Date(Date.now() + 60_000) };
+      Object.assign(service.prisma, {
+        learningCompanionConversation: { findUnique: vi.fn(async () => ({ id: conversationId, ownerId: actor.userId, workingState: { activeOwnerTarget: { planId, observedRevision: 5 } } })), updateMany: vi.fn(async () => ({ count: 1 })) },
+        aiLearnerPreference: { findMany: vi.fn(async () => []) },
+        aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: vi.fn(async () => ({ count: 1 })) },
+        learningCompanionTurn: { findMany: vi.fn(async () => []) },
+      });
+      vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+      vi.mocked(service.routeConsentFor).mockResolvedValue({ approvedRoutes: [{ dataClasses: ['GENERAL', 'OWNER_SCOPED_READ'] }] } as any);
+      const getUserRoadmapDetail = vi.fn().mockResolvedValue(makeOwnedDetail(6));
+      Object.assign(service, { contexts: {
+        resolveCompanionContexts: vi.fn(async () => ({ contexts: [{ ref: { kind: 'MY_ROADMAP', id: planId }, readable: true, freshness: { roadmapRevision: 6, contentHash: 'c'.repeat(64) } }] })),
+        getUserRoadmapDetail,
+      } });
+      vi.spyOn(service, 'buildContext')
+        .mockResolvedValueOnce({
+          packet: makePacketForRev(5), bundle: { query: 'Đổi tên giai đoạn', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+          ownerActionTarget: { planId, expectedRevision: 5 },
+        })
+        .mockResolvedValueOnce({
+          packet: makePacketForRev(6), bundle: { query: 'Đổi tên giai đoạn', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+          ownerActionTarget: { planId, expectedRevision: 6 },
+        });
+      vi.spyOn(service, 'assertPacketCurrent').mockImplementation(async (_a, p) => p as any);
+      const infer = vi.spyOn(service, 'invoke').mockResolvedValue({
+        status: 'SETTLED', result: { schemaVersion: 2, kind: 'ANSWER', text: 'OK', sourceRefIds: [] },
+      } as any);
+
+      const outcome = await service.runTurn(
+        { turnId: uid(55), conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
+        { id: uid(55), sequence: 1, input: { text: 'Đổi tên giai đoạn' } } as any,
+        new AbortController().signal,
+      );
+      expect(outcome.status).toBe('COMPLETED');
+      expect(getUserRoadmapDetail).toHaveBeenCalledTimes(2);
+      const userPayload = JSON.parse(infer.mock.calls[0]![4].messages[1]!.content);
+      expect(userPayload.observations).toContainEqual(expect.objectContaining({
+        capability: 'read_owned_roadmap',
+        status: 'OK',
+        data: expect.objectContaining({ revision: 6, complete: true }),
+      }));
+    }
+
+    // Case 3: persistent mismatch still reports SOURCE_CHANGED after 1 bounded retry
+    {
+      const { service } = fixture();
+      const packet = buildAiContextPacket({
+        ownerId: actor.userId, conversationId, turnId: uid(57), runId: uid(58),
+        purpose: 'MAIN', goal: 'Đổi tên giai đoạn', constraints: [], passages: [],
+        ownerState: [{ owner: 'LEARNING', entityId: planId, revision: 5, contentHash: 'c'.repeat(64) }],
+        dataClass: 'OWNER_SCOPED_READ', policyVersion: 'unified-ai-v1', termsVersion: 'terms-v1',
+        profileVersion: 'profile-v1', consentRevision: 1,
+        createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const run = { id: packet.runId, turnId: packet.turnId, ownerId: actor.userId, conversationId, status: 'QUEUED',
+        revision: 1, workflowEpoch: 1, writerGeneration: 1, deadlineAt: new Date(Date.now() + 60_000) };
+      Object.assign(service.prisma, {
+        learningCompanionConversation: { findUnique: vi.fn(async () => ({ id: conversationId, ownerId: actor.userId, workingState: { activeOwnerTarget: { planId, observedRevision: 5 } } })), updateMany: vi.fn(async () => ({ count: 1 })) },
+        aiLearnerPreference: { findMany: vi.fn(async () => []) },
+        aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: vi.fn(async () => ({ count: 1 })) },
+        learningCompanionTurn: { findMany: vi.fn(async () => []) },
+      });
+      vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+      vi.mocked(service.routeConsentFor).mockResolvedValue({ approvedRoutes: [{ dataClasses: ['GENERAL', 'OWNER_SCOPED_READ'] }] } as any);
+      const getUserRoadmapDetail = vi.fn().mockResolvedValue(makeOwnedDetail(4));
+      Object.assign(service, { contexts: { getUserRoadmapDetail } });
+      vi.spyOn(service, 'buildContext').mockResolvedValue({
+        packet, bundle: { query: 'Đổi tên giai đoạn', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+        ownerActionTarget: { planId, expectedRevision: 5 },
+      });
+      vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
+      const infer = vi.spyOn(service, 'invoke').mockResolvedValue({
+        status: 'SETTLED', result: { schemaVersion: 2, kind: 'ANSWER', text: 'Reopen plan', sourceRefIds: [] },
+      } as any);
+
+      const outcome = await service.runTurn(
+        { turnId: packet.turnId, conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
+        { id: packet.turnId, sequence: 1, input: { text: 'Đổi tên giai đoạn' } } as any,
+        new AbortController().signal,
+      );
+      expect(outcome.status).toBe('COMPLETED');
+      expect(getUserRoadmapDetail).toHaveBeenCalledTimes(2);
+      const userPayload = JSON.parse(infer.mock.calls[0]![4].messages[1]!.content);
+      expect(userPayload.observations).toContainEqual({ capability: 'read_owned_roadmap', status: 'SOURCE_CHANGED' });
+    }
+  });
+
+  it('terminalizes aiUnifiedRun cleanly instead of leaving RUNNING when buildContext throws mid-turn', async () => {
+    const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const { service } = fixture();
+    const run = {
+      id: uid(71), turnId: uid(72), ownerId: actor.userId, conversationId: uid(73),
+      status: 'QUEUED', revision: 1, workflowEpoch: 1, writerGeneration: 1,
+      deadlineAt: new Date(Date.now() + 60_000),
+    };
+    const updateMany = vi.fn(async ({ data }) => {
+      Object.assign(run, data);
+      return { count: 1 };
+    });
+    Object.assign(service.prisma, {
+      learningCompanionConversation: { findUnique: vi.fn(async () => ({ id: uid(73), ownerId: actor.userId, workingState: null })) },
+      aiLearnerPreference: { findMany: vi.fn(async () => []) },
+      aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany },
+      aiRunStepReservation: { findMany: vi.fn(async () => []) },
+    });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    vi.spyOn(service, 'buildContext').mockRejectedValue(Object.assign(new Error('source unavailable'), { code: 'SOURCE_UNAVAILABLE' }));
+
+    const outcome = await service.runTurn(
+      { turnId: run.turnId, conversationId: run.conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: run.turnId, sequence: 1, input: { text: 'Explain SQL' } } as any,
+      new AbortController().signal,
+    );
+
+    expect(outcome).toMatchObject({ status: 'FAILED', reason: 'SOURCE_UNAVAILABLE', dispatchState: 'NOT_SENT' });
+    expect(run.status).toBe('FAILED');
+  });
+
+  it('fails closed to UNKNOWN instead of FAILED/NOT_SENT when step lookup fails inside runTurn catch', async () => {
+    const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const { service } = fixture();
+    const run = {
+      id: uid(81), turnId: uid(82), conversationId: uid(83), ownerId: actor.userId,
+      status: 'QUEUED', revision: 1, workflowEpoch: 1, writerGeneration: 1,
+      deadlineAt: new Date(Date.now() + 60_000),
+    };
+    Object.assign(service.prisma, {
+      learningCompanionConversation: { findUnique: vi.fn(async () => ({ id: uid(83), ownerId: actor.userId, workingState: null })) },
+      aiLearnerPreference: { findMany: vi.fn(async () => []) },
+      aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: vi.fn(async ({ data }) => { Object.assign(run, data); return { count: 1 }; }) },
+      aiRunStepReservation: { findMany: vi.fn().mockRejectedValue(new Error('transient db outage')) },
+    });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    vi.spyOn(service, 'buildContext').mockRejectedValue(new Error('unexpected failure'));
+
+    const outcome = await service.runTurn(
+      { turnId: run.turnId, conversationId: run.conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: run.turnId, sequence: 1, input: { text: 'Explain SQL' } } as any,
+      new AbortController().signal,
+    );
+
+    expect(outcome).toMatchObject({ status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME', dispatchState: 'UNKNOWN' });
+    expect(run.status).toBe('UNKNOWN');
   });
 });

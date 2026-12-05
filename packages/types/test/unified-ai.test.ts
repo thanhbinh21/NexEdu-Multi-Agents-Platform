@@ -197,4 +197,32 @@ describe('unified AI versioned contracts', () => {
     expect(contracts.aiLearnerPreferenceConfirmV1Schema.safeParse({ ...command, preference: { kind: 'STYLE', value: 'BRIEF' }, confirmed: false }).success).toBe(false);
     expect(contracts.aiLearnerPreferenceConfirmV1Schema.safeParse({ ...command, preference: { kind: 'INFERRED_MASTERY', value: 'EXPERT' }, confirmed: true }).success).toBe(false);
   });
+
+  it('WP2: validates 9-field AI Profile V2 batch save and view contracts', () => {
+    expect(contracts.aiProfileBatchSaveV2Schema.safeParse({
+      schemaVersion: 2,
+      requestId: id,
+      confirmed: true,
+      updates: [
+        { key: 'GOAL', expectedRevision: 0, operation: 'SET', value: 'Học Backend' },
+        { key: 'INTERESTS', expectedRevision: 0, operation: 'SET', value: ['PostgreSQL', 'Docker'] },
+        { key: 'STUDY_DEPTH', expectedRevision: 0, operation: 'SET', value: 'DETAILED' },
+      ],
+    }).success).toBe(true);
+    expect(contracts.aiProfileBatchSaveV2Schema.safeParse({
+      schemaVersion: 2,
+      requestId: id,
+      confirmed: true,
+      updates: [{ key: 'GOAL', expectedRevision: 1, operation: 'FORGET', value: 'x' }],
+    }).success).toBe(false);
+    expect(contracts.aiProfileBatchSaveV2Schema.safeParse({
+      schemaVersion: 2,
+      requestId: id,
+      confirmed: true,
+      updates: [
+        { key: 'GOAL', expectedRevision: 0, operation: 'SET', value: 'A' },
+        { key: 'GOAL', expectedRevision: 0, operation: 'SET', value: 'B' },
+      ],
+    }).success).toBe(false);
+  });
 });

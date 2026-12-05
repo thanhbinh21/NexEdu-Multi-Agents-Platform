@@ -232,9 +232,19 @@ describe('Companion provider provenance', () => {
     const test = harness('Explain how PostgreSQL handles transactions.');
     await test.service.processTurn(test.lease, new AbortController().signal);
     test.row.usageJournal = { ...test.row.usageJournal, providerMode: 42 };
+    test.row.result = { ...test.row.result, answerOrigin: undefined };
 
     await expect(test.service.turnView(test.row, 'ACTIVE', new AbortController().signal))
       .resolves.toMatchObject({ status: 'COMPLETED', answerOrigin: 'SCRIPTED' });
+  });
+
+  it('prefers a valid stored answer origin over malformed usage journal metadata', async () => {
+    const test = harness('Explain how PostgreSQL handles transactions.');
+    await test.service.processTurn(test.lease, new AbortController().signal);
+    test.row.usageJournal = { ...test.row.usageJournal, providerMode: 42 };
+
+    await expect(test.service.turnView(test.row, 'ACTIVE', new AbortController().signal))
+      .resolves.toMatchObject({ status: 'COMPLETED', answerOrigin: 'GEMINI' });
   });
 
   it('projects the direct Companion answer origin from the provider that generated it', async () => {

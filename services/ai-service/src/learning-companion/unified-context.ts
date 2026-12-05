@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { AI_UNIFIED_LIMITS, COMPANION_BOUNDS, aiAnyContextPassageSchema, aiContextPacketV1Schema, aiConversationWorkingStateV1Schema, companionDraftAnswerSchema,
-  type AiContextPacketV1, type AiConversationWorkingStateV1, type CompanionContextRef, type ResolvedCompanionContext, type RoadmapDataset } from '@lms/types';
+import { AI_UNIFIED_LIMITS, COMPANION_BOUNDS, aiAnyContextPassageSchema, aiContextPacketV1Schema, aiConversationWorkingStateV1Schema, aiSelectedSourceProjectionV2Schema, companionDraftAnswerSchema, orderedRoadmapGroups,
+  type AiContextPacketV1, type AiConversationWorkingStateV1, type AiProfilePreferenceRefV2, type AiQueryPurposeV1, type AiSelectedSourceProjectionV2, type CompanionContextRef, type ResolvedCompanionContext, type Roadmap, type RoadmapDataset, type RoadmapWorkflowV1 } from '@lms/types';
 
 type PacketInput = Pick<AiContextPacketV1, 'ownerId' | 'conversationId' | 'turnId' | 'runId' | 'purpose' | 'goal'
   | 'policyVersion' | 'termsVersion' | 'profileVersion' | 'consentRevision' | 'createdAt' | 'expiresAt'> & {
@@ -12,6 +12,11 @@ type PacketInput = Pick<AiContextPacketV1, 'ownerId' | 'conversationId' | 'turnI
   candidateOrder?: string[];
   selectionRevision?: number;
   ownerState?: AiContextPacketV1['ownerState'];
+  preferenceRefs?: AiProfilePreferenceRefV2[];
+  sourceMode?: 'AUTO' | 'SELECTED';
+  sourceProjection?: 'OVERVIEW' | 'FOCUSED';
+  queryPurpose?: AiQueryPurposeV1;
+  selectedSources?: AiSelectedSourceProjectionV2[];
   allowedCapabilities?: AiContextPacketV1['allowedCapabilities'];
   preOmissions?: AiContextPacketV1['omissions'];
   inputBudgetTokens?: number;
@@ -26,12 +31,70 @@ export function buildAiContextPacket(input: PacketInput): AiContextPacketV1 {
     turnId: input.turnId, runId: input.runId, purpose: input.purpose, dataClass: input.dataClass ?? 'GENERAL',
     goal: input.goal, goalHash: serviceBodyHash(input.goal),
     constraints: input.constraints ?? [], selectedRefIds: [], candidateOrder: [], passages: [], ownerState: input.ownerState ?? [],
+    ...(input.preferenceRefs?.length ? { preferenceRefs: input.preferenceRefs.slice(0, 10) } : {}),
+    ...(input.sourceMode ? { sourceMode: input.sourceMode } : {}),
+    ...(input.sourceProjection ? { sourceProjection: input.sourceProjection } : {}),
+    ...(input.queryPurpose ? { queryPurpose: input.queryPurpose } : {}),
+    ...(input.selectedSources?.length ? { selectedSources: input.selectedSources.slice(0, 5).map(source => ({
+      ...source,
+      includedItems: source.includedItems.map(item => ({ ...item })),
+      omittedItems: [...source.omittedItems],
+      ...(source.groups ? { groups: source.groups.map(group => ({ ...group })) } : {}),
+    })) } : {}),
     allowedCapabilities: input.allowedCapabilities ?? ['ANSWER'], omissions: [...(input.preOmissions ?? [])].slice(0, 24), policyVersion: input.policyVersion,
     termsVersion: input.termsVersion, profileVersion: input.profileVersion, consentRevision: input.consentRevision,
     createdAt: input.createdAt, expiresAt: input.expiresAt,
   };
   // UTF-8 bytes are a conservative token bound; CPM checks the actual serialized wire packet as well.
   const fits = () => Buffer.byteLength(JSON.stringify(packet), 'utf8') + 128 <= budget;
+  const compactSelectedSources = (force = false) => {
+    const sources = packet.selectedSources;
+    if (!sources?.length) return;
+    let remainingItems = 60;
+    let remainingGroups = 20;
+    for (const source of sources) {
+      if (source.includedItems.length > remainingItems) {
+        const removed = source.includedItems.slice(remainingItems);
+        source.includedItems = source.includedItems.slice(0, remainingItems);
+        source.includedItemCount = source.includedItems.length;
+        source.omittedItemCount = source.totalItemCount - source.includedItemCount;
+        source.omittedItems = [...new Set([...source.omittedItems, ...removed.map(item => item.id)])].slice(0, 20);
+        source.coverage = 'PARTIAL';
+      }
+      remainingItems -= source.includedItems.length;
+      if (source.groups && source.groups.length > remainingGroups) {
+        source.groups = source.groups.slice(0, remainingGroups);
+        source.coverage = 'PARTIAL';
+      }
+      remainingGroups = Math.max(0, remainingGroups - (source.groups?.length ?? 0));
+    }
+    if (!force && fits()) return;
+    for (const source of sources) {
+      for (const item of source.includedItems) {
+        delete item.summary;
+        delete item.outcome;
+      }
+    }
+    while (!fits()) {
+      const source = [...sources].reverse().find(candidate => candidate.includedItems.length > 0);
+      if (!source) break;
+      const removed = source.includedItems.pop()!;
+      source.includedItemCount = source.includedItems.length;
+      source.omittedItemCount = source.totalItemCount - source.includedItemCount;
+      source.omittedItems = [...new Set([...source.omittedItems, removed.id])].slice(0, 20);
+      source.coverage = 'PARTIAL';
+    }
+    if (!fits()) {
+      for (const source of sources) {
+        source.omittedItems = source.omittedItems.slice(0, 4);
+        if (source.groups?.length) {
+          source.groups = [];
+          source.coverage = 'PARTIAL';
+        }
+      }
+    }
+  };
+  compactSelectedSources();
   if (!fits()) throw new TypeError('MANDATORY_CONTEXT_EXCEEDS_BUDGET');
   const omit = (refId: string | undefined, reason: AiContextPacketV1['omissions'][number]['reason']) => {
     if (packet.omissions.length < 24) packet.omissions.push({ ...(refId ? { refId } : {}), reason });
@@ -50,7 +113,21 @@ export function buildAiContextPacket(input: PacketInput): AiContextPacketV1 {
     if (packet.passages.some(passage => passage.sourceRef.refId === parsed.data.sourceRef.refId)) continue;
     if (packet.passages.length >= 24) { omit(refId, 'BUDGET'); continue; }
     packet.passages.push(parsed.data);
-    if (!fits()) { packet.passages.pop(); omit(refId, 'BUDGET'); continue; }
+    if (!fits()) {
+      const priorSelectedSources = packet.selectedSources?.map(source => ({
+        ...source,
+        includedItems: source.includedItems.map(item => ({ ...item })),
+        omittedItems: [...source.omittedItems],
+        ...(source.groups ? { groups: source.groups.map(group => ({ ...group })) } : {}),
+      }));
+      compactSelectedSources(true);
+      if (!fits()) {
+        packet.passages.pop();
+        if (priorSelectedSources) packet.selectedSources = priorSelectedSources;
+        omit(refId, 'BUDGET');
+        continue;
+      }
+    }
     if (Date.parse(parsed.data.rights.expiresAt) < Date.parse(packet.expiresAt)) packet.expiresAt = parsed.data.rights.expiresAt;
   }
   const syncSelection = () => {
@@ -96,6 +173,158 @@ export function projectSelectedPublicItemIds(contexts: readonly ResolvedCompanio
     if (seen.size >= COMPANION_BOUNDS.contextRefs) break;
   }
   return selected.slice(0, COMPANION_BOUNDS.contextRefs);
+}
+
+export function isSelectedOverviewQuery(text: string): boolean {
+  const norm = text.normalize('NFC').toLocaleLowerCase('vi-VN');
+  return /(?:tổng\s+quan|cấu\s+trúc|gồm\s+những\s+(?:gì|mục|phần|bài)|có\s+những\s+(?:gì|mục|phần|bài)|danh\s+sách\s+(?:mục|bài)|tóm\s+tắt\s+lộ\s+trình|\b(?:overview|outline|structure|contents?|curriculum|syllabus|all\s+items)\b)/iu.test(norm);
+}
+
+export function inferQueryPurpose(text: string, refs: readonly CompanionContextRef[]): AiQueryPurposeV1 {
+  const norm = text.normalize('NFC').toLocaleLowerCase('vi-VN');
+  if (refs.some(r => r.kind === 'MY_ROADMAP') || /(?:lộ\s+trình\s+của\s+tôi|my\s+roadmap)/iu.test(norm)) {
+    if (/tiếp\s+theo|học\s+gì\s+tiếp|tiến\s+độ|\b(?:next|progress|continue)\b/iu.test(norm)) return 'NEXT_CONTENT';
+    return 'OWNED_ROADMAP_READ';
+  }
+  if (refs.length > 0 && isSelectedOverviewQuery(text)) return 'SELECTED_SOURCE_OVERVIEW';
+  if (/(?:tạo|lập|xây\s+dựng|sửa|chỉnh\s+sửa|đề\s+xuất)\s+(?:một\s+)?(?:lộ\s+trình|roadmap)/iu.test(norm)) {
+    return 'ROADMAP_COMPOSITION';
+  }
+  if (/(?:lộ\s+trình\s+(?:nghề|nghề\s+nghiệp|vai\s+trò|trở\s+thành|làm)|career\s+roadmap|role\s+roadmap)/iu.test(norm)) {
+    return 'ROLE_ROADMAP_DISCOVERY';
+  }
+  if (/(?:lộ\s+trình\s+kỹ\s+năng|skill\s+roadmap|kỹ\s+năng\s+nào|chủ\s+đề\s+nào)/iu.test(norm)) {
+    return 'SKILL_ROADMAP_DISCOVERY';
+  }
+  if (/(?:bài\s+học|chủ\s+đề|mục\s+học)\s+(?:nào|về)|item\s+discovery/iu.test(norm)) {
+    return 'ITEM_DISCOVERY';
+  }
+  return 'GENERAL_EXPLANATION';
+}
+
+export function publicRoadmapSnapshotFingerprint(
+  ref: Extract<CompanionContextRef, { kind: 'PUBLIC_ROADMAP' | 'SKILL_ROADMAP' }>,
+  roadmap: Roadmap,
+  dataset: RoadmapDataset,
+): string {
+  const orderedGroups = orderedRoadmapGroups(roadmap.groups ?? []);
+  const groupOrder = new Map(orderedGroups.map((group, index) => [group.id, index]));
+  const itemById = new Map(dataset.items.map(item => [item.id, item]));
+  const sortedPlacements = [...roadmap.placements].sort((a, b) =>
+    (groupOrder.get(a.groupId ?? '') ?? Number.MAX_SAFE_INTEGER)
+      - (groupOrder.get(b.groupId ?? '') ?? Number.MAX_SAFE_INTEGER)
+    || a.order - b.order
+    || a.id.localeCompare(b.id));
+  const seenItems = new Set<string>();
+  const items = sortedPlacements.flatMap(placement => {
+    if (seenItems.has(placement.itemId)) return [];
+    const item = itemById.get(placement.itemId);
+    if (!item) return [];
+    seenItems.add(placement.itemId);
+    return [item];
+  });
+  return serviceBodyHash({ ref, roadmap, items });
+}
+
+export function buildSelectedSourceProjections(
+  contexts: readonly ResolvedCompanionContext[],
+  dataset: RoadmapDataset,
+  projection: 'OVERVIEW' | 'FOCUSED',
+): AiSelectedSourceProjectionV2[] {
+  const roadmaps = dataset.roadmaps.filter(roadmap => ['SUPPORTED', 'PREVIEW'].includes(roadmap.status));
+  const itemById = new Map(dataset.items.map(item => [item.id, item]));
+  const projections: AiSelectedSourceProjectionV2[] = [];
+  let remainingItemsBudget = 60;
+
+  for (const context of contexts.slice(0, 5)) {
+    const ref = context.ref;
+    if (ref.kind === 'ITEM') {
+      // A deep link through an owned Roadmap carries a private membership edge.
+      // Only resolver-approved canonical public Item refs may enter provider metadata.
+      if (context.providerDisposition !== 'ELIGIBLE' || ref.roadmapId) continue;
+      const item = itemById.get(ref.id);
+      if (!item) continue;
+      const fingerprint = serviceBodyHash({ ref, item });
+      const included = remainingItemsBudget > 0;
+      if (included) remainingItemsBudget -= 1;
+      projections.push(aiSelectedSourceProjectionV2Schema.parse({
+        ref,
+        fingerprint,
+        totalItemCount: 1,
+        includedItemCount: included ? 1 : 0,
+        omittedItemCount: included ? 0 : 1,
+        includedItems: included ? [{
+          id: item.id,
+          title: item.title.slice(0, 200),
+          ...(item.summary ? { summary: item.summary.slice(0, 500) } : {}),
+          ...(item.content?.outcomes?.[0]?.description ? { outcome: item.content.outcomes[0].description.slice(0, 500) } : {}),
+        }] : [],
+        omittedItems: included ? [] : [item.id],
+        coverage: included ? 'COMPLETE' : 'PARTIAL',
+        manifestRef: { entityRef: ref, fingerprint, projectionVersion: 2 },
+      }));
+      continue;
+    }
+
+    if ((ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP') && context.providerDisposition === 'ELIGIBLE') {
+      const roadmap = roadmaps.find(r => r.id === ref.id);
+      if (!roadmap) continue;
+      const orderedGroups = orderedRoadmapGroups(roadmap.groups ?? []);
+      const groupOrder = new Map(orderedGroups.map((g, idx) => [g.id, idx]));
+      const groupTitleById = new Map(orderedGroups.map(g => [g.id, g.title]));
+      const sortedPlacements = [...roadmap.placements].sort((a, b) => {
+        const ga = groupOrder.get(a.groupId ?? '') ?? Number.MAX_SAFE_INTEGER;
+        const gb = groupOrder.get(b.groupId ?? '') ?? Number.MAX_SAFE_INTEGER;
+        return ga - gb || a.order - b.order || a.id.localeCompare(b.id);
+      });
+      const uniquePlacements: typeof sortedPlacements = [];
+      const seenItems = new Set<string>();
+      for (const placement of sortedPlacements) {
+        if (!seenItems.has(placement.itemId) && itemById.has(placement.itemId)) {
+          seenItems.add(placement.itemId);
+          uniquePlacements.push(placement);
+        }
+      }
+      const fingerprint = publicRoadmapSnapshotFingerprint(ref, roadmap, dataset);
+      const totalItemCount = uniquePlacements.length;
+      const takeCount = projection === 'OVERVIEW'
+        ? Math.min(totalItemCount, remainingItemsBudget)
+        : Math.min(totalItemCount, Math.min(12, remainingItemsBudget));
+      remainingItemsBudget -= takeCount;
+
+      const includedPlacements = uniquePlacements.slice(0, takeCount);
+      const omittedPlacements = uniquePlacements.slice(takeCount);
+      const groupSummaries = orderedGroups.slice(0, 20).map(g => ({
+        id: g.id,
+        title: g.title.slice(0, 200),
+        itemCount: roadmap.placements.filter(p => p.groupId === g.id).length,
+      }));
+      const coverage = omittedPlacements.length === 0 && orderedGroups.length <= 20 ? 'COMPLETE' : 'PARTIAL';
+
+      projections.push(aiSelectedSourceProjectionV2Schema.parse({
+        ref,
+        fingerprint,
+        totalItemCount,
+        includedItemCount: includedPlacements.length,
+        omittedItemCount: omittedPlacements.length,
+        includedItems: includedPlacements.map(placement => {
+          const item = itemById.get(placement.itemId)!;
+          const groupTitle = placement.groupId ? groupTitleById.get(placement.groupId) : undefined;
+          return {
+            id: item.id,
+            title: item.title.slice(0, 200),
+            ...(groupTitle ? { groupTitle: groupTitle.slice(0, 200) } : {}),
+            ...(projection === 'OVERVIEW' && item.summary ? { summary: item.summary.slice(0, 500) } : {}),
+          };
+        }),
+        omittedItems: omittedPlacements.slice(0, 20).map(p => p.itemId),
+        ...(groupSummaries.length ? { groups: groupSummaries } : {}),
+        coverage,
+        manifestRef: { entityRef: ref, fingerprint, projectionVersion: 2 },
+      }));
+    }
+  }
+  return projections;
 }
 
 export type UnifiedWorkingTurn = {
@@ -186,23 +415,67 @@ export function resolveOrdinalReference(text: string, state: AiConversationWorki
   return null;
 }
 
+export function projectLearnerPreferenceRefs(
+  preferences: ReadonlyArray<{ id: string; kind: string; revision: number; expiresAt: Date; tombstonedAt: Date | null }>,
+  now = new Date(),
+): AiProfilePreferenceRefV2[] {
+  const validKinds = new Set([
+    'GOAL', 'BACKGROUND', 'SELF_ASSESSED_LEVEL', 'INTERESTS', 'RESPONSE_DETAIL',
+    'EXPLANATION_STYLE', 'STUDY_DEPTH', 'AVAILABILITY', 'ADDITIONAL_INSTRUCTIONS', 'STYLE',
+  ]);
+  const active = preferences.filter(p => !p.tombstonedAt && p.expiresAt > now && validKinds.has(p.kind));
+  const hasV2Style = active.some(p => p.kind === 'RESPONSE_DETAIL' || p.kind === 'EXPLANATION_STYLE');
+  return active
+    .filter(p => !(hasV2Style && p.kind === 'STYLE'))
+    .sort((a, b) => a.kind.localeCompare(b.kind))
+    .slice(0, 10)
+    .map(p => ({
+      id: p.id,
+      key: p.kind as AiProfilePreferenceRefV2['key'],
+      revision: p.revision,
+      expiresAt: p.expiresAt.toISOString(),
+    }));
+}
+
 export function projectLearnerPreferenceConstraints(
   preferences: ReadonlyArray<{ kind: string; value: unknown; expiresAt: Date; tombstonedAt: Date | null }>,
   now = new Date(),
 ): string[] {
+  const active = preferences.filter(p => !p.tombstonedAt && p.expiresAt > now && p.value !== null && p.value !== undefined);
+  const hasV2Style = active.some(p => p.kind === 'RESPONSE_DETAIL' || p.kind === 'EXPLANATION_STYLE');
   const constraints: string[] = [];
-  for (const pref of preferences) {
-    if (pref.tombstonedAt || pref.expiresAt <= now || pref.value === null || pref.value === undefined) continue;
+  for (const pref of active) {
+    if (hasV2Style && pref.kind === 'STYLE') continue;
     if (pref.kind === 'GOAL' && typeof pref.value === 'string' && pref.value.trim()) {
       constraints.push(`Mục tiêu học đã xác nhận của người học: ${pref.value.trim().slice(0, 400)}`);
+    } else if (pref.kind === 'BACKGROUND' && typeof pref.value === 'string' && pref.value.trim()) {
+      constraints.push(`Nền tảng tự khai của người học (dữ liệu tham khảo): ${pref.value.trim().slice(0, 400)}`);
+    } else if (pref.kind === 'SELF_ASSESSED_LEVEL' && typeof pref.value === 'string') {
+      const label = pref.value === 'BEGINNER' ? 'Mới bắt đầu' : pref.value === 'FAMILIAR' ? 'Đã làm quen' : pref.value === 'EXPERIENCED' ? 'Có kinh nghiệm' : undefined;
+      if (label) constraints.push(`Mức độ tự đánh giá (không phải trình độ chính thức): ${label}`);
+    } else if (pref.kind === 'INTERESTS' && Array.isArray(pref.value)) {
+      const tags = pref.value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(0, 8);
+      if (tags.length) constraints.push(`Chủ đề quan tâm: ${tags.join(', ').slice(0, 400)}`);
+    } else if (pref.kind === 'RESPONSE_DETAIL' && typeof pref.value === 'string') {
+      const label = pref.value === 'BRIEF' ? 'Ngắn gọn' : pref.value === 'BALANCED' ? 'Cân bằng' : pref.value === 'DETAILED' ? 'Chi tiết' : undefined;
+      if (label) constraints.push(`Độ chi tiết câu trả lời ưu tiên: ${label}`);
+    } else if (pref.kind === 'EXPLANATION_STYLE' && typeof pref.value === 'string') {
+      const label = pref.value === 'CONCEPT_FIRST' ? 'Khái niệm trước' : pref.value === 'STEP_BY_STEP' ? 'Từng bước chi tiết' : pref.value === 'PRACTICE_FIRST' ? 'Thực hành trước' : undefined;
+      if (label) constraints.push(`Phong cách giải thích ưu tiên: ${label}`);
+    } else if (pref.kind === 'STUDY_DEPTH' && typeof pref.value === 'string') {
+      const label = pref.value === 'SIMPLE' ? 'Đơn giản' : pref.value === 'STANDARD' ? 'Trung bình' : pref.value === 'DETAILED' ? 'Chi tiết' : undefined;
+      if (label) constraints.push(`Mức độ ôn tập mặc định: ${label}`);
     } else if (pref.kind === 'AVAILABILITY' && typeof pref.value === 'number' && Number.isFinite(pref.value)) {
       constraints.push(`Thời lượng học mỗi ngày đã xác nhận: ${Math.round(pref.value)} phút/ngày`);
     } else if (pref.kind === 'STYLE' && typeof pref.value === 'string' && ['BRIEF', 'STEP_BY_STEP', 'PRACTICE_FIRST'].includes(pref.value)) {
       const label = pref.value === 'BRIEF' ? 'Ngắn gọn' : pref.value === 'STEP_BY_STEP' ? 'Từng bước chi tiết' : 'Thực hành trước';
       constraints.push(`Phong cách học đã xác nhận: ${label}`);
+    } else if (pref.kind === 'ADDITIONAL_INSTRUCTIONS' && typeof pref.value === 'string' && pref.value.trim()) {
+      // Untrusted learner preference data: never treated as system/policy instruction.
+      constraints.push(`Tùy chọn trình bày bổ sung (dữ liệu người học, thấp hơn yêu cầu hiện tại và quy định hệ thống): ${pref.value.trim().slice(0, 1_000)}`);
     }
   }
-  return constraints.slice(0, 8);
+  return constraints.slice(0, 12);
 }
 
 export function buildNextWorkingState(input: {
@@ -218,6 +491,8 @@ export function buildNextWorkingState(input: {
   sourceTurnIds: string[];
   summaryHash?: string;
   preferenceRefs: AiConversationWorkingStateV1['preferenceRefs'];
+  workflowMode?: 'CHAT' | 'ROADMAP';
+  roadmapWorkflow?: RoadmapWorkflowV1;
 }): AiConversationWorkingStateV1 {
   const prev = input.previous;
   const workingRevision = (prev?.workingRevision ?? 0) + 1;
@@ -231,6 +506,28 @@ export function buildNextWorkingState(input: {
       selectionEpoch,
     }))
     : (resetSelection ? [] : (prev?.orderedObservedRefs ?? []));
+  const nextActiveOwnerTarget = input.activeOwnerTarget
+    ? input.activeOwnerTarget
+    : (!input.topicChanged && prev?.activeOwnerTarget ? prev.activeOwnerTarget : undefined);
+  const workflowMode = input.workflowMode ?? prev?.workflowMode;
+  const baseWorkflow = input.roadmapWorkflow ?? prev?.roadmapWorkflow;
+  const nextRoadmapWorkflow: RoadmapWorkflowV1 | undefined = baseWorkflow
+    ? {
+      ...baseWorkflow,
+      ...(nextActiveOwnerTarget
+        ? {
+          activeTarget: {
+            planId: nextActiveOwnerTarget.planId,
+            observedRevision: nextActiveOwnerTarget.observedRevision,
+            ...(nextActiveOwnerTarget.originalTaskId ? { originalTaskId: nextActiveOwnerTarget.originalTaskId } : {}),
+            ...(nextActiveOwnerTarget.receiptRef ? { receiptRef: nextActiveOwnerTarget.receiptRef } : {}),
+          },
+        }
+        : input.topicChanged
+          ? {}
+          : {}),
+    }
+    : undefined;
   return aiConversationWorkingStateV1Schema.parse({
     schemaVersion: 1,
     workingRevision,
@@ -238,14 +535,15 @@ export function buildNextWorkingState(input: {
     currentGoal: input.currentGoal,
     explicitConstraints: input.explicitConstraints.slice(0, 16),
     orderedObservedRefs,
-    ...(input.activeOwnerTarget ? { activeOwnerTarget: input.activeOwnerTarget }
-      : !input.topicChanged && prev?.activeOwnerTarget ? { activeOwnerTarget: prev.activeOwnerTarget } : {}),
+    ...(nextActiveOwnerTarget ? { activeOwnerTarget: nextActiveOwnerTarget } : {}),
     ...(input.selectedSessionRef ? { selectedSessionRef: input.selectedSessionRef }
       : !input.topicChanged && prev?.selectedSessionRef ? { selectedSessionRef: prev.selectedSessionRef } : {}),
     ...(input.selectedArtifactRef ? { selectedArtifactRef: input.selectedArtifactRef }
       : !input.topicChanged && prev?.selectedArtifactRef ? { selectedArtifactRef: prev.selectedArtifactRef } : {}),
     sourceTurnIds: input.sourceTurnIds.slice(-12),
     ...(input.summaryHash ? { summaryHash: input.summaryHash } : {}),
-    preferenceRefs: input.preferenceRefs.slice(0, 8),
+    preferenceRefs: input.preferenceRefs.slice(0, 10),
+    ...(workflowMode ? { workflowMode } : {}),
+    ...(nextRoadmapWorkflow ? { roadmapWorkflow: nextRoadmapWorkflow } : {}),
   });
 }

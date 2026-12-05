@@ -2,11 +2,14 @@ import type { ReactNode } from 'react';
 import { Provider } from 'react-redux';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { OperatorCapabilities, OperatorTaskView, RoadmapCatalogSnapshot } from '@lms/types';
+import type { CompanionConversationView, OperatorCapabilities, OperatorTaskView, OwnerStructureEditChangeV3, RoadmapCatalogSnapshot } from '@lms/types';
 import { setUser } from '@/lib/redux/authSlice';
 import { makeStore } from '@/lib/redux/store';
 import { AppShell } from '@/components/layout/AppShell';
-import { AgentWorkspace, emptyPreferenceEditValues, preferenceEditValues } from './agent-workspace';
+import { getUnifiedDrawerLegacyVisibility } from '@/components/research/research-activity-drawer';
+import { AgentWorkspace, emptyPreferenceEditValues, openItemEditDecisionInWorkspace, preferenceEditValues } from './agent-workspace';
+import * as workspaceModule from './agent-workspace';
+import { AgentChatTimeline, shouldPromoteInlineTaskToShared, type AgentChatTimelineProps } from './agent-chat-timeline';
 import { AgentChatComposer, getNextCommandMenuIndex, shouldSubmitComposerKey } from './agent-chat-composer';
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
 import { RoadmapProposalEditor } from './roadmap-proposal-editor';
@@ -367,5 +370,168 @@ describe('Unified AI Chat Workspace (W2)', () => {
     expect(composerHtml).not.toContain('agent-composer-status');
     expect(composerHtml).not.toContain('Hệ thống đang bận tạm thời');
     expect(composerHtml).toContain('placeholder="Tìm Skill công khai..."');
+    expect(composerHtml).toContain('aria-label="Chọn nguồn học"');
+  });
+
+  it('separates legacy Research empty states from Unified Tasks drawer while preserving Báo cáo cũ archive link (WP9)', () => {
+    expect(getUnifiedDrawerLegacyVisibility(true, 0)).toEqual({
+      showActiveLegacySection: false,
+      showRecentLegacySection: false,
+      footerArchiveLabel: 'Báo cáo cũ',
+    });
+    expect(getUnifiedDrawerLegacyVisibility(true, 2)).toEqual({
+      showActiveLegacySection: true,
+      showRecentLegacySection: false,
+      footerArchiveLabel: 'Báo cáo cũ',
+    });
+    expect(getUnifiedDrawerLegacyVisibility(false, 0)).toEqual({
+      showActiveLegacySection: true,
+      showRecentLegacySection: true,
+      footerArchiveLabel: 'Lịch sử nghiên cứu',
+    });
+  });
+
+  it('keeps the legacy active section visible during load failure or refresh, without mixing archive history into Unified Tasks', () => {
+    expect(getUnifiedDrawerLegacyVisibility(true, 0, true, false)).toMatchObject({
+      showActiveLegacySection: true,
+      showRecentLegacySection: false,
+      footerArchiveLabel: 'Báo cáo cũ',
+    });
+    expect(getUnifiedDrawerLegacyVisibility(true, 0, false, true)).toMatchObject({
+      showActiveLegacySection: true,
+      showRecentLegacySection: false,
+      footerArchiveLabel: 'Báo cáo cũ',
+    });
+    expect(getUnifiedDrawerLegacyVisibility(true, 0, false, false).showActiveLegacySection).toBe(false);
+  });
+
+  it('returns dialog focus to the persistent assistant menu trigger after its menu item unmounts', () => {
+    const trigger = { id: 'assistant-menu-trigger' } as unknown as HTMLButtonElement;
+    const ref: { current: HTMLButtonElement | null } = {
+      current: { id: 'menu-item' } as unknown as HTMLButtonElement,
+    };
+    const createOptions = Reflect.get(workspaceModule, 'workspaceDialogFocusTrapOptions') as
+      | ((target: typeof ref) => { setReturnFocus: () => HTMLButtonElement | false })
+      | undefined;
+    const options = createOptions?.(ref);
+
+    ref.current = trigger;
+    expect(options?.setReturnFocus()).toBe(trigger);
+  });
+
+  it('renders one clickable citation per claim group and preserves code and user literals', () => {
+    const turnId = '11111111-1111-4111-8111-111111111111';
+    const conversationId = '22222222-2222-4222-8222-222222222222';
+    const citationRef = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const conversation = {
+      conversationId,
+      revision: 1,
+      status: 'ACTIVE',
+      turns: [{
+        turnId,
+        sequence: 1,
+        status: 'COMPLETED',
+        revision: 1,
+        createdAt: '2026-12-05T00:00:00.000Z',
+        inputText: `Keep literal [1], [9] and ${citationRef}.`,
+        result: {
+          blocks: [{
+            text: 'Claim one [1][1]. Separate claim [1]. Code `array[1]`; unknown [9].',
+            evidence: 'GROUNDED',
+            citationRefs: [citationRef],
+          }],
+          supportingSources: [{
+            itemId: 'item-postgres',
+            title: 'PostgreSQL documentation',
+            href: '/roadmaps/backend',
+            citationRefs: [citationRef],
+          }],
+          relatedResources: [],
+          modelNarrative: {
+            blocks: [{ text: 'Synthesis [1].', evidence: 'GROUNDED', citationRefs: [citationRef] }],
+            targetRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'backend' }],
+          },
+          groundingStatus: 'GROUNDED',
+        },
+      }],
+      nextCursor: null,
+    } as unknown as CompanionConversationView;
+    const props = {
+      actorId: 'learner-1',
+      authReady: true,
+      loading: false,
+      conversation,
+      conversationId,
+      companionActionsEnabled: false,
+      operatorCapabilities: null,
+      cloneFlows: {},
+      busy: false,
+      actionPending: false,
+      activeTurnPending: false,
+      hasPending: false,
+      optimisticTurn: null,
+      hasPendingFeedback: false,
+      unavailableImages: new Set<string>(),
+      turnsLoading: false,
+      actionRead: 0,
+      error: '',
+      operatorTask: null,
+      operatorWorkflowHandlers: null,
+      operatorCommandError: '',
+      operatorRecoveryNotFound: false,
+      onRetryRecoveryLookup: vi.fn(),
+      onLoadOlderTurns: vi.fn(),
+      onQuickPrompt: vi.fn(),
+      onRetryTurn: vi.fn(),
+      onSetUnavailableImage: vi.fn(),
+      onSaveCloneFlow: vi.fn(),
+      onConfirmClone: vi.fn(),
+      onCancelClone: vi.fn(),
+      onCheckClone: vi.fn(),
+      onPrepareClone: vi.fn(),
+      onSelectComposedClone: vi.fn(),
+      onOpenComposedOperatorSelection: vi.fn(),
+      onPrepareRoadmapRecovery: vi.fn(),
+      onOpenRoadmapDecision: vi.fn(),
+      onSelectFeedbackTask: vi.fn(),
+      onPracticeReveal: vi.fn(),
+    } as unknown as AgentChatTimelineProps;
+
+    const html = renderToStaticMarkup(<AgentChatTimeline {...props} />);
+
+    expect(html.split(`href="/ai?conversation=${conversationId}#source-${turnId}-0"`)).toHaveLength(4);
+    expect(html).not.toContain(`href="#source-${turnId}-0"`);
+    expect(html).toMatch(/<code[^>]*>array\[1\]<\/code>/u);
+    expect(html).toContain(`Keep literal [1], [9] and ${citationRef}.`);
+    expect(html).toContain('nguồn chưa được xác minh');
+  });
+
+  it('promotes only a linked waiting roadmap proposal to the shared editor', () => {
+    const waiting = { kind: 'GOAL_TO_SKILLS', status: 'WAITING_CONFIRMATION' } as OperatorTaskView;
+    expect(shouldPromoteInlineTaskToShared(waiting, true)).toBe(true);
+    expect(shouldPromoteInlineTaskToShared(waiting, false)).toBe(false);
+    expect(shouldPromoteInlineTaskToShared({ ...waiting, status: 'COMPLETED' }, true)).toBe(false);
+    expect(shouldPromoteInlineTaskToShared({ ...waiting, kind: 'EDIT_OWNED_ROADMAP' }, true)).toBe(false);
+  });
+
+  it('restores the exact composed edit changes after opening the existing roadmap editor', () => {
+    const changes: OwnerStructureEditChangeV3[] = [{ kind: 'GROUP_RENAME', groupId: 'group-db', title: 'Query Design' }];
+    let activeChanges: OwnerStructureEditChangeV3[] = [];
+    const openOwnedEditForTarget = vi.fn(() => { activeChanges = []; });
+    const setOwnedEditStructureChanges = vi.fn((next: OwnerStructureEditChangeV3[]) => { activeChanges = next; });
+    const decision = {
+      kind: 'PREPARE_ITEM_EDIT' as const,
+      operation: 'EDIT_COMPOSED_STRUCTURE' as const,
+      summary: 'Rename the database group',
+      target: { kind: 'MY_ROADMAP' as const, planId: 'roadmap-db', expectedRevision: 2 },
+      changes,
+    };
+    const turnBinding = { conversationId: 'conversation-1', turnId: 'turn-2', conversationRevision: 5 };
+
+    openItemEditDecisionInWorkspace(openOwnedEditForTarget, setOwnedEditStructureChanges, decision, turnBinding);
+
+    expect(openOwnedEditForTarget).toHaveBeenCalledWith('roadmap-db', 'EDIT_COMPOSED_STRUCTURE', decision.summary, turnBinding, changes);
+    expect(setOwnedEditStructureChanges).toHaveBeenCalledWith(changes);
+    expect(activeChanges).toEqual(changes);
   });
 });

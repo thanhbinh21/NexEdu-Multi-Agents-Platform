@@ -2681,12 +2681,16 @@ describe('central AI capability requests', () => {
       outcome: 'COST_ANOMALY=UNRECONCILED', semanticFailure: true, accountingUnknown: true },
     { scenario: 'invalid semantic output with missing free cost', actual: 0n, costStatus: 'MISSING' as const, expected: 'FAILED', anomaly: false,
       outcome: 'SETTLED', semanticFailure: true },
+    { scenario: 'unified result truncated at the provider limit', actual: 0n, costStatus: 'MISSING' as const, expected: 'FAILED', anomaly: false,
+      outcome: 'SETTLED', semanticFailure: true, malformedDetail: 'FINISH_LENGTH', expectedDiagnostic: 'FINISH_LENGTH' },
+    { scenario: 'invalid unified result shape', actual: 0n, costStatus: 'MISSING' as const, expected: 'FAILED', anomaly: false,
+      outcome: 'SETTLED', semanticFailure: true, malformedDetail: 'INVALID_UNIFIED_RESULT', expectedDiagnostic: 'INVALID_UNIFIED_RESULT' },
     { scenario: 'omitted cost metadata', actual: 0n, costStatus: 'MISSING' as const, expected: 'SETTLED', anomaly: false,
       outcome: 'SETTLED' },
     { scenario: 'cost settlement database failure', actual: 25n, costStatus: 'REPORTED' as const, expected: 'UNKNOWN', anomaly: false,
       outcome: 'GENERATE_GROQ_UNKNOWN_HTTP_NONE|ORIGIN=UNKNOWN|CERTAINTY=UNKNOWN', failedSettlement: true },
   ])('settles $scenario without claiming provider billing reconciliation', async ({ actual, costStatus, errorEnvelope, semanticFailure, expected,
-    anomaly, outcome, failedSettlement, freeTierViolation, accountingUnknown }) => {
+    anomaly, outcome, failedSettlement, freeTierViolation, accountingUnknown, malformedDetail, expectedDiagnostic }) => {
     const qualificationBudget = new QualificationCallBudget({ maxPhysicalCalls: 48, maxOperatorCalls: 6, maxOperatorTools: 8,
       maxCompanionGenerationsPerTurn: 1, maxGenerateCalls: 42, maxCountTokensCalls: 6, maxGroqGenerateCalls: 36 });
     const { service, profiles, transport, prisma, attempts, usage } = setup({}, qualificationBudget);
@@ -2701,7 +2705,7 @@ describe('central AI capability requests', () => {
       prepare: vi.fn(() => ({ kind: 'OPERATOR', countTokensBody: '{}', generationBody: '{}', maxOutputTokens: 128, inputEstimateTokens: 16 })),
       extract: vi.fn(() => {
         if (errorEnvelope || semanticFailure) throw new OpenAiCompatibleProviderError('GENERATE', 'MALFORMED_RESPONSE', undefined, 'SENT',
-          { inputTokens: 10, outputTokens: 5 }, 'gen-1', actual > 0n ? actual : undefined, undefined, costStatus);
+          { inputTokens: 10, outputTokens: 5 }, 'gen-1', actual > 0n ? actual : undefined, undefined, costStatus, malformedDetail);
         return { result: { decision: { kind: 'reply', text: 'Done' } }, usage: { inputTokens: 10, outputTokens: 5 },
           responseHash: 'b'.repeat(64), providerRequestId: 'gen-1', ...(costStatus === 'REPORTED' ? { actualUsdMicros: actual } : {}),
           reportedCostStatus: costStatus };
@@ -2732,6 +2736,12 @@ describe('central AI capability requests', () => {
       expect(result.usage).toMatchObject({ inputTokens: 10, outputTokens: 5 });
       await expect(service.getCapabilityRequest('ai-service', 'operator-decision', requestId, ['ai:operator:use']))
         .resolves.toMatchObject({ status: 'FAILED', usage: { inputTokens: 10, outputTokens: 5 } });
+    }
+    if (expectedDiagnostic) {
+      expect(attempts[0]?.outcome).toContain(`|DIAG=${expectedDiagnostic}`);
+      await expect(service.getUsageProjection('ai-service', requestId)).resolves.toMatchObject({
+        providerFailure: { category: 'MALFORMED_RESPONSE', errorOrigin: 'VALIDATION', diagnostic: expectedDiagnostic },
+      });
     }
     const accountingHeld = failedSettlement || accountingUnknown;
     expect(usage.some(row => row.actualUsdMicros === (accountingHeld ? 0n : actual)

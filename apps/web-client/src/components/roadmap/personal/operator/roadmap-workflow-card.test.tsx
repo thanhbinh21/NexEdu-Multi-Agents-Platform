@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { OperatorTaskView } from '@lms/types';
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
+import { resolveRoadmapPreviewMetadata } from './roadmap-proposal-editor';
 
 function renderOwnerEdit(
   operation: unknown,
@@ -29,6 +30,49 @@ function renderOwnerEdit(
 }
 
 describe('RoadmapWorkflowCard V2 owner previews', () => {
+  it.each([true, false])('prefers the prepared Item origin only when current catalog membership matches (%s)', (originContainsItem) => {
+    const metadata = resolveRoadmapPreviewMetadata({
+      documentData: { groups: [], placements: [{ id: 'p-http', ref: { kind: 'CANONICAL', itemId: 'http' },
+        origin: { roadmapId: 'roadmap.nodejs', placementId: 'node.http', prerequisites: [] } }], privateItems: [] } as never,
+      dataset: { items: [{ id: 'http', title: 'HTTP' }], roadmaps: [
+        { id: 'roadmap.android', slug: 'android', status: 'SUPPORTED', placements: [{ itemId: 'http' }] },
+        { id: 'roadmap.nodejs', slug: 'nodejs', status: 'SUPPORTED', placements: originContainsItem ? [{ itemId: 'http' }] : [] },
+      ] } as never,
+      previewLabels: {}, previewResolutions: [],
+    });
+    expect(metadata.resolutions[0]?.href).toBe(`/roadmaps/${originContainsItem ? 'nodejs' : 'android'}/items/http`);
+  });
+
+  it('keeps cached canonical titles, hides unresolved IDs, and leaves private items unlinked', () => {
+    const metadata = resolveRoadmapPreviewMetadata({
+      documentData: {
+        groups: [{ id: 'group', title: 'Backend' }],
+        placements: [
+          { id: 'p-missing', groupId: 'group', order: 0, ref: { kind: 'CANONICAL', itemId: 'item.missing' }, importance: 'REQUIRED', context: 'Chủ đề item.missing' },
+          { id: 'p-cached', groupId: 'group', order: 1, ref: { kind: 'CANONICAL', itemId: 'item.cached' }, importance: 'OPTIONAL', context: '' },
+          { id: 'p-private', groupId: 'group', order: 2, ref: { kind: 'PRIVATE', privateItemId: 'private.note' }, importance: 'OPTIONAL', context: '' },
+        ],
+        relations: [], branches: [], choiceSets: [],
+        privateItems: [{ id: 'private.note', title: 'Ghi chú của bạn', description: 'Nội dung riêng tư.' }],
+      } as never,
+      dataset: null,
+      previewLabels: { 'p-missing': 'Chủ đề item.missing' },
+      previewResolutions: [
+        { itemId: 'item.missing', state: 'UNAVAILABLE', title: 'Chủ đề item.missing', href: '/roadmaps/old/items/item.missing' },
+        { itemId: 'item.cached', state: 'AVAILABLE', title: 'Cached HTTP overview', href: 'https://example.test/private' },
+      ],
+    });
+
+    expect(metadata.labels).toEqual({
+      'p-missing': 'Chủ đề chuẩn chưa xác minh',
+      'p-cached': 'Cached HTTP overview',
+      'p-private': 'Ghi chú của bạn',
+    });
+    expect(metadata.resolutions.find((resolution) => resolution.itemId === 'item.missing')).not.toHaveProperty('href');
+    expect(metadata.resolutions.find((resolution) => resolution.itemId === 'item.cached')).not.toHaveProperty('href');
+    expect(metadata.resolutions.map((resolution) => resolution.itemId)).toEqual(['item.missing', 'item.cached']);
+  });
+
   it('shows the exact added item, target group, position, and explicit confirmation action', () => {
     const task = {
       taskId: '11111111-1111-4111-8111-111111111111',
@@ -139,5 +183,169 @@ describe('RoadmapWorkflowCard V2 owner previews', () => {
     const confirmStart = html.lastIndexOf('<button');
     const confirmEnd = html.indexOf('</button>', confirmStart);
     expect(html.slice(confirmStart, confirmEnd)).toContain('disabled=""');
+  });
+
+  it('renders V3 composed roadmap preview and EDIT_COMPOSED_STRUCTURE preview with PersonalRoadmapGraph', () => {
+    const composedTask = {
+      taskId: '11111111-1111-4111-8111-111111111111',
+      revision: 2,
+      kind: 'GOAL_TO_SKILLS',
+      status: 'WAITING_CONFIRMATION',
+      executionMode: 'OPERATOR',
+      proposal: {
+        operationId: '22222222-2222-4222-8222-222222222222',
+        revision: 1,
+        recipeHash: 'a'.repeat(64),
+        effectiveHash: 'b'.repeat(64),
+        operationStatus: 'DRAFT',
+        title: 'Backend Transition',
+        skillRoadmapIds: [],
+        composition: {
+          kind: 'COMPOSED_ROADMAP',
+          title: 'Backend Transition',
+          document: {
+            groups: [{ id: 'g-1', title: 'Nền tảng API', order: 0 }],
+            placements: [{ id: 'p-1', groupId: 'g-1', order: 0, ref: { kind: 'CANONICAL', itemId: 'item.http' }, importance: 'REQUIRED', context: '' }],
+            relations: [],
+            branches: [],
+            choiceSets: [],
+            privateItems: [],
+          },
+          publicSources: { roadmapIds: ['roadmap.backend', 'roadmap.api'], itemIds: ['item.http'] },
+          warnings: [],
+          coverage: { requestedItems: 1, includedItems: 1, sourceRoadmapCount: 2, preservedRelations: 0 },
+        },
+      },
+      toolTrace: [],
+    } as unknown as OperatorTaskView;
+
+    const composedHtml = renderToStaticMarkup(
+      <RoadmapWorkflowCard
+        task={composedTask}
+        actorId="learner-1"
+        capabilities={{ enabled: true, allowApply: true, bounds: { skills: 3 } } as never}
+        catalog={{ dataset: {
+          items: [{ id: 'item.http', title: 'HTTP Basics' }],
+          roadmaps: [
+            { id: 'roadmap.backend', status: 'SUPPORTED', slug: 'backend', title: 'Backend', groups: [], placements: [{ itemId: 'item.http' }], coverageManifest: { requirements: [] } },
+            { id: 'roadmap.api', status: 'SUPPORTED', slug: 'api', title: 'API', groups: [], coverageManifest: { requirements: [] } },
+          ],
+        } as never }}
+        previewLabels={{}}
+        previewCatalogComplete
+        busy={false}
+        pending={false}
+        onEditProposal={() => undefined}
+        onReviseProposal={() => undefined}
+        onConfirm={() => undefined}
+        onCancel={() => undefined}
+        onRecover={() => undefined}
+        onRefresh={() => undefined}
+      />,
+    );
+    expect(composedHtml).toContain('Bản xem trước lộ trình ghép (chưa lưu)');
+    expect(composedHtml).toContain('1 mục từ 2 lộ trình công khai');
+    expect(composedHtml).toContain('HTTP Basics');
+    expect(composedHtml).toContain('href="/roadmaps/backend/items/item.http"');
+    expect(composedHtml).not.toContain('Chủ đề item.http');
+    expect(composedHtml).not.toContain('Skill được chọn (tối đa');
+
+    const completedHtml = renderToStaticMarkup(
+      <RoadmapWorkflowCard
+        task={{ ...composedTask, status: 'COMPLETED', outcome: {
+          kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED', planId: 'plan-1', committedRevision: 1, currentRevision: 1,
+        } }}
+        actorId="learner-1"
+        capabilities={{ enabled: true, allowApply: true, bounds: { skills: 3 } } as never}
+        catalog={{ dataset: {
+          items: [{ id: 'item.http', title: 'HTTP Basics' }],
+          roadmaps: [{ id: 'roadmap.backend', status: 'SUPPORTED', slug: 'backend', title: 'Backend', groups: [], placements: [{ itemId: 'item.http' }], coverageManifest: { requirements: [] } }],
+        } as never }}
+        previewLabels={{}}
+        previewCatalogComplete
+        outcomeMessage="Đã lưu và xác minh My Roadmap mới."
+        busy={false}
+        pending={false}
+        onEditProposal={() => undefined}
+        onReviseProposal={() => undefined}
+        onConfirm={() => undefined}
+        onCancel={() => undefined}
+        onRecover={() => undefined}
+        onRefresh={() => undefined}
+      />,
+    );
+    expect(completedHtml).toContain('Lộ trình ghép đã lưu và xác minh');
+    expect(completedHtml).not.toContain('Bản xem trước lộ trình ghép (chưa lưu)');
+
+    const structureEditTask = {
+      taskId: '11111111-1111-4111-8111-111111111111',
+      revision: 3,
+      kind: 'EDIT_OWNED_ROADMAP',
+      status: 'WAITING_CONFIRMATION',
+      executionMode: 'OPERATOR',
+      proposal: {
+        operationId: '22222222-2222-4222-8222-222222222222',
+        revision: 1,
+        recipeHash: 'a'.repeat(64),
+        effectiveHash: 'b'.repeat(64),
+        operationStatus: 'DRAFT',
+        title: 'Backend Transition',
+        skillRoadmapIds: [],
+        structureEdit: {
+          kind: 'EDIT_COMPOSED_STRUCTURE',
+          planId: '33333333-3333-4333-8333-333333333333',
+          title: 'Backend Transition',
+          sourceRevision: 1,
+          sourceDocumentHash: 'c'.repeat(64),
+          resultingDocumentHash: 'd'.repeat(64),
+          previewHash: 'e'.repeat(64),
+          changes: [{ kind: 'GROUP_ADD', key: 'stage-2', title: 'Thực hành hệ thống' }],
+          resultingDocument: {
+            groups: [
+              { id: 'g-1', title: 'Nền tảng API', order: 0 },
+              { id: 'g-2', title: 'Thực hành hệ thống', order: 1 },
+            ],
+            placements: [{ id: 'p-1', groupId: 'g-1', order: 0, ref: { kind: 'CANONICAL', itemId: 'item.http' }, importance: 'REQUIRED', context: '' }],
+            relations: [],
+            branches: [],
+            choiceSets: [],
+            privateItems: [],
+          },
+        },
+      },
+      toolTrace: [],
+    } as unknown as OperatorTaskView;
+
+    const structureCard = (task: OperatorTaskView) => (
+      <RoadmapWorkflowCard
+        task={task}
+        actorId="learner-1"
+        capabilities={{ enabled: true, allowApply: true } as never}
+        catalog={{ dataset: {
+          items: [{ id: 'item.http', title: 'HTTP Basics' }],
+          roadmaps: [{ id: 'roadmap.backend', slug: 'backend', status: 'SUPPORTED', placements: [{ itemId: 'item.http' }] }],
+        } as never }}
+        previewCatalogComplete
+        busy={false}
+        pending={false}
+        onReviseProposal={() => undefined}
+        onConfirm={() => undefined}
+        onCancel={() => undefined}
+        onRecover={() => undefined}
+        onRefresh={() => undefined}
+      />
+    );
+    const structHtml = renderToStaticMarkup(structureCard(structureEditTask));
+    expect(structHtml).toContain('Thêm giai đoạn mới: &quot;Thực hành hệ thống&quot;');
+    expect(structHtml).toContain('Xác nhận cập nhật cấu trúc My Roadmap');
+    expect(structHtml).toContain('Thực hành hệ thống');
+    expect(structHtml).toContain('HTTP Basics');
+    expect(structHtml).toContain('href="/roadmaps/backend/items/item.http"');
+    expect(structHtml).not.toContain('Chủ đề item.http');
+    const savedStructureHtml = renderToStaticMarkup(structureCard({ ...structureEditTask,
+      status: 'COMPLETED', outcome: { kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED',
+        planId: '33333333-3333-4333-8333-333333333333', committedRevision: 2, currentRevision: 2 } }));
+    expect(savedStructureHtml).not.toContain('Bản xem trước, chưa lưu');
+    expect(savedStructureHtml).toContain('Cấu trúc đã cập nhật');
   });
 });

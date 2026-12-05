@@ -1,6 +1,7 @@
 'use client';
 
 import type { PersonalRoadmapDocument, PersonalProgressView, PersonalRoadmapResolutions } from '@lms/types';
+import Link from 'next/link';
 import { ArrowDown, ArrowDownRight, ArrowUp, BookOpen, Check, Circle, GitBranch, Layers, LockKeyhole, Pencil, Plus, X } from 'lucide-react';
 import { useId, useMemo } from 'react';
 import { learningStatusLabels } from './personal-learning';
@@ -15,6 +16,8 @@ type ProjectedRelation = {
   type: 'PREREQUISITE' | 'RECOMMENDED_BEFORE';
   reason: string;
 };
+
+export type PersonalRoadmapPreviewResolution = PersonalRoadmapResolutions & { href?: string };
 
 export function personalTrackClassName(layout: 'graph' | 'sections', _reorderable: boolean): string {
   if (layout === 'graph') return 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3';
@@ -132,7 +135,7 @@ export function PersonalRoadmapGraph({
   savedPlacementIds: ReadonlySet<string>;
   selectedPlacementId?: string | null;
   progress?: Pick<PersonalProgressView, 'statuses' | 'cursorPlacementId' | 'selectedChoices' | 'skippedPlacementIds'>;
-  resolutions?: PersonalRoadmapResolutions[];
+  resolutions?: PersonalRoadmapPreviewResolution[];
   onOpen: (placementId: string) => void;
   layout?: 'graph' | 'sections';
   onEdit?: (placementId: string) => void;
@@ -267,17 +270,26 @@ export function PersonalRoadmapGraph({
                                   </div>
                                 </div>
 
-                                {saved ? (
+                                {preview ? (
+                                  resolution?.state === 'AVAILABLE' && resolution.href ? (
+                                    <Link prefetch={false} href={resolution.href} target="_blank" rel="noopener noreferrer"
+                                      aria-label={`Mở ${label} trong catalog công khai (tab mới)`}
+                                      className="flex min-w-0 items-start gap-2 text-sm font-semibold text-primary underline underline-offset-2 hover:text-primary/80">
+                                      <span className="min-w-0 break-words">{label}</span>
+                                      <span className="sr-only"> (mở tab mới)</span>
+                                    </Link>
+                                  ) : (
+                                    <p className="flex min-w-0 items-start gap-2 text-sm font-semibold text-foreground">
+                                      <span className="min-w-0 break-words">{label}</span>
+                                    </p>
+                                  )
+                                ) : saved ? (
                                   <button type="button" onClick={() => onOpen(placement.id)}
                                     aria-label={`${label}. ${status ? learningStatusLabels[status] : 'Chưa có trạng thái'}. Mở mục đã lưu.`}
                                     aria-describedby={unsupportedSkill ? unsupportedDescriptionId : undefined}
                                     className="flex min-h-10 w-full min-w-0 items-start gap-2 rounded-lg text-left text-sm font-semibold text-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                                     <span className="min-w-0 break-words">{label}</span>
                                   </button>
-                                ) : preview ? (
-                                  <p className="flex min-w-0 items-start gap-2 text-sm font-semibold text-foreground">
-                                    <span className="min-w-0 break-words">{label}</span>
-                                  </p>
                                 ) : (
                                   <button type="button" disabled aria-label={`${label}. Chưa lưu, không thể mở.`}
                                     aria-describedby={unsupportedSkill ? `${unsavedDescriptionId} ${unsupportedDescriptionId}` : unsavedDescriptionId}
@@ -333,7 +345,7 @@ export function PersonalRoadmapGraph({
                                             <ArrowDownRight className={`mt-0.5 size-3 shrink-0 ${relation.type === 'PREREQUISITE' ? 'text-primary' : 'text-sky-700'}`} aria-hidden="true" />
                                             <span className="min-w-0 break-words text-muted-foreground">
                                               <span className="font-semibold text-foreground">{relation.type === 'PREREQUISITE' ? 'Nền tảng: ' : 'Khuyến nghị: '}</span>
-                                              {savedPlacementIds.has(relation.sourcePlacementId)
+                                              {savedPlacementIds.has(relation.sourcePlacementId) && !preview
                                                 ? <button type="button" onClick={() => onOpen(relation.sourcePlacementId)} className="font-medium text-primary underline">{relation.sourceLabel}</button>
                                                 : <span>{relation.sourceLabel}</span>}
                                             </span>

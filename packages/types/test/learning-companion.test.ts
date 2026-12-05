@@ -634,4 +634,61 @@ describe('Learning Companion shared contracts', () => {
     expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'APPEND', operatorConsent: consent }).success).toBe(false);
     expect(selectComposedActionV1Schema.safeParse({ ...base, operation: 'CLONE', selectedRefs: [base.selection.ref] }).success).toBe(false);
   });
+
+  it('WP1/B08: supports up to 24 passages in persisted knowledgeBundle, LOCAL origin, and structured consent disclosure', () => {
+    const passages = Array.from({ length: 8 }, (_, idx) => ({
+      refId: `00000000-0000-4000-8000-00000000010${idx}`,
+      target: { kind: 'ITEM' as const, itemId: `sql-${idx}` },
+      locator: `coreIdea:${idx}`,
+      text: `SQL concept ${idx}`,
+      contentHash: 'a'.repeat(64),
+      retrievedAt: '2026-12-05T00:00:00.000Z',
+      sourceIds: ['src.sql'],
+      access: 'PUBLIC' as const,
+      providerUseEligible: true as const,
+    }));
+    expect(companionKnowledgeBundleSchema.safeParse({
+      query: 'SQL',
+      passages,
+      relatedResources: [],
+      retrievalReason: 'MATCH',
+    }).success).toBe(true);
+    expect(companionTurnViewSchema.safeParse({
+      turnId,
+      sequence: 1,
+      status: 'COMPLETED',
+      revision: 1,
+      createdAt: '2026-12-05T00:00:00.000Z',
+      answerOrigin: 'LOCAL',
+    }).success).toBe(true);
+    expect(companionCapabilitiesSchema.safeParse({
+      enabled: true,
+      unifiedEnabled: true,
+      unifiedConsentProfile: {
+        termsVersion: 'unified-terms-v1',
+        profileVersion: 'unified-profile-v1',
+        disclosure: 'Primary DeepSeek',
+        consentSummary: 'NexEdu AI sử dụng câu hỏi của bạn.',
+        disclosureSections: [{
+          slot: 'PRIMARY',
+          providerId: 'deepseek',
+          modelId: 'deepseek-v4.1-flash',
+          disclosure: 'Standard',
+          region: 'US',
+          retention: '30 days',
+        }],
+      },
+      mode: 'READ_ONLY',
+      reason: 'READY',
+      termsVersion: 't1',
+      profileVersion: 'p1',
+      features: { history: true, actions: false, context: true, practice: false, images: false, memory: false },
+      bounds: {
+        textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000,
+        historyMessages: 16, inputTokens: 12000, passages: 6, contextRefs: 5,
+        supportingCards: 3, relatedCards: 3, turnTimeoutMs: 90000, retrievalTimeoutMs: 3000,
+        turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 7, metadataRetentionDays: 30,
+      },
+    }).success).toBe(true);
+  });
 });
