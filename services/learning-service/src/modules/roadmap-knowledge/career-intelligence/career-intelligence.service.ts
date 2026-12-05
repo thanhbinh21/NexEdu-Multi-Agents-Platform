@@ -332,7 +332,7 @@ function parseMentions(content: unknown, sources: CareerSourceText[], redactedSo
       evidenceState: sourceEvidence.evidenceState,
       evidenceContext: sourceEvidence.evidenceContext,
       ...(typeof alternativeGroup === 'string' ? { alternativeGroup } : {}),
-      ...(derivedScope ? { scope: derivedScope } : typeof scope === 'string' && scope.trim() ? { scope: scope.trim() } : {}),
+      ...(derivedScope ? { scope: derivedScope } : version !== 2 && typeof scope === 'string' && scope.trim() ? { scope: scope.trim() } : {}),
       statementType,
       intent: 'UNDECIDED',
       confirmed: false,

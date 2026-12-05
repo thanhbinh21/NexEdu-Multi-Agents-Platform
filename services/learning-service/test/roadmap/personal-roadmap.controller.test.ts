@@ -41,6 +41,16 @@ describe('PersonalRoadmapController', () => {
     expect(res.body).toMatchObject({ success: true, code: 200, trace_id: 'trace-1', data: { actor: 'learner-a' } });
   });
 
+  it('passes the CV/JD origin selector with the existing list filters', async () => {
+    const service: any = { list: vi.fn(async (actor: string, query: unknown) => ({ actor, query })) };
+    const controller = new PersonalRoadmapController(service);
+    const { req, res } = http();
+    await controller.list(req, res, 'ACTIVE', '1', '5', undefined, 'CV_JD');
+
+    expect(service.list).toHaveBeenCalledWith('learner-a', expect.objectContaining({ status: 'ACTIVE', page: 1, pageSize: 5, origin: 'CV_JD' }));
+    expect(res.body).toMatchObject({ success: true, code: 200, trace_id: 'trace-1', data: { actor: 'learner-a' } });
+  });
+
   it('returns the same owner not-found API error without leaking private details', async () => {
     const service: any = { get: vi.fn(async () => { throw new PersonalRoadmapError('PLAN_NOT_FOUND', 404, 'not owned'); }) };
     const controller = new PersonalRoadmapController(service);

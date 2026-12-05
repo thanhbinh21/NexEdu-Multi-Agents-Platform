@@ -233,12 +233,12 @@ const CAREER_SKILL_CATEGORIES: Record<Exclude<CareerSkillCategory, 'OTHER'>, str
   FRAMEWORK_RUNTIME: ['React Native', 'React', 'Node.js', 'Vue', 'Angular', 'Svelte', 'Nuxt.js', 'Spring Boot', 'Spring', '.NET', 'Next.js', 'NestJS', 'Express', 'Fastify', 'Django', 'FastAPI', 'Flask', 'Ruby on Rails', 'Laravel', 'Flutter', 'Tailwind CSS', 'Sass'],
   DATABASE: ['Redis', 'PostgreSQL', 'MySQL', 'MongoDB', 'SQLite', 'Oracle', 'SQL Server', 'DynamoDB', 'Cassandra', 'ClickHouse', 'Elasticsearch'],
   CLOUD_DEVOPS: ['Docker', 'Docker Compose', 'Kubernetes', 'Terraform', 'AWS', 'Azure', 'GCP', 'Ansible', 'CI/CD', 'GitHub Actions', 'GitLab CI', 'Jenkins', 'Helm', 'ArgoCD', 'Prometheus', 'Grafana', 'Linux', 'Nginx'],
-  TOOLS: ['Git', 'Webpack', 'Vite', 'Playwright', 'Kafka', 'Kafka Connect', 'RabbitMQ', 'gRPC', 'WebSockets', 'OAuth 2.0', 'JWT'],
+  TOOLS: ['Git', 'Webpack', 'Vite', 'Playwright', 'Kafka', 'Kafka Connect', 'Kafka Streams', 'RabbitMQ', 'gRPC', 'WebSockets', 'OAuth 2.0', 'JWT'],
   AI_DATA: ['Apache Spark', 'Apache Airflow', 'dbt', 'Snowflake', 'BigQuery', 'ETL', 'Machine Learning', 'Deep Learning', 'NLP', 'Computer Vision', 'PyTorch', 'TensorFlow', 'Scikit-learn', 'Pandas', 'NumPy', 'Prompt Engineering', 'LLM', 'RAG', 'Text Embeddings', 'Vector Database'],
   KNOWLEDGE: ['GraphQL', 'HTTP', 'REST API', 'Microservices', 'System Design'],
 };
 const CAREER_ALIAS_GROUPS = [
-  ['Node.js', 'NodeJS', 'Node JS', 'Node'], ['Kafka', 'Apache Kafka', 'Kafka Streams'], ['React Native', 'React-Native'],
+  ['Node.js', 'NodeJS', 'Node JS', 'Node'], ['Kafka', 'Apache Kafka'], ['React Native', 'React-Native'],
   ['React', 'React.js', 'ReactJS'], ['Vue', 'Vue.js', 'VueJS'], ['Express', 'Express.js', 'ExpressJS'],
   ['Ruby on Rails', 'Rails'], ['HTML', 'HTML5'], ['CSS', 'CSS3'], ['PyTorch', 'Torch'],
   ['PostgreSQL', 'Postgres'], ['Kubernetes', 'K8s'], ['Go', 'Golang'], ['Next.js', 'NextJS'], ['NestJS', 'Nest.js'],

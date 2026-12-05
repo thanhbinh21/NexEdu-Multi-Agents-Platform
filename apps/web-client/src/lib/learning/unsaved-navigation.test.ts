@@ -7,6 +7,8 @@ describe('getUnsavedNavigationTarget', () => {
   it('returns a same-origin target for same-tab links that can leave a dirty page', () => {
     expect(getUnsavedNavigationTarget('/profile?tab=notifications', '', false, currentUrl))
       .toBe('/profile?tab=notifications');
+    expect(getUnsavedNavigationTarget('/my-roadmaps/career-plan-1', '', false, currentUrl))
+      .toBe('/my-roadmaps/career-plan-1');
   });
 
   it('ignores external, new-tab, download, and current-page links', () => {

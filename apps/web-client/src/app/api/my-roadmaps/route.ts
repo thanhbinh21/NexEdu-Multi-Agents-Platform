@@ -4,7 +4,7 @@ import { proxyPersonalApi, readPersonalJson, validatePersonalMutation } from '@/
 
 export async function GET(request: NextRequest) {
   const query = new URLSearchParams();
-  for (const key of ['status', 'page', 'pageSize', 'search']) {
+  for (const key of ['status', 'origin', 'page', 'pageSize', 'search']) {
     const value = request.nextUrl.searchParams.get(key);
     if (value !== null) query.set(key, value);
   }
