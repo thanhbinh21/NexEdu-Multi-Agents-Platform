@@ -342,7 +342,8 @@ export class CreatorPathGovernanceService {
         creatorId: String(row.creatorId), creatorName: creator?.name ?? null,
         creatorAvatar: resolveCreatorAvatar(creator, null),
         contentCount: uniqueContentIds.length, learningMode: document?.learningMode ?? 'FREE',
-        priceVnd: allPriced ? validPrices.reduce<number>((total, price) => total + (price ?? 0), 0) : null,
+        priceVnd: document?.pricingModel === 'PATH_FIXED' ? document.priceVnd ?? null
+          : allPriced ? validPrices.reduce<number>((total, price) => total + (price ?? 0), 0) : null,
         status: row.status as CreatorLearningPathAdminListItemDto['status'],
         publicRevision: typeof row.publicRevision === 'number' ? row.publicRevision : null,
         publicFingerprint: row.publicFingerprint ?? null,

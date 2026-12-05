@@ -79,8 +79,9 @@ export class EnrollmentController {
         }
         const manifest = await getCreatorPathPurchaseManifest(creatorPathId, { throwOnUnavailable: true });
         const content = manifest?.contents.find((entry) => entry.contentId === courseId);
-        if (course.creatorResourceKind !== 'CONTENT' || !content?.available || content.priceVnd !== 0
-          || content.courseVersionId !== reqBody.expectedCourseVersionId || course.price !== 0) {
+        if (course.creatorResourceKind !== 'CONTENT' || !content?.available
+          || (manifest?.priceVnd !== 0 && manifest?.trialContentId !== courseId)
+          || content.courseVersionId !== reqBody.expectedCourseVersionId) {
           return res.status(403).json({ success: false, code: 403, message: 'Bài học không khả dụng miễn phí trong lộ trình này.', data: null, trace_id: traceId });
         }
       }
@@ -168,7 +169,7 @@ export class EnrollmentController {
       }
 
       // Chi cho phep enroll mien phi
-      if (course.price && course.price > 0) {
+      if (creatorPathId === undefined && course.price && course.price > 0) {
         const response: ApiResponse<null> = {
           success: false,
           code: 402,
@@ -185,6 +186,12 @@ export class EnrollmentController {
         const enrollment = await tx.enrollment.create({
           data: { userId, courseId, courseVersionId, orderId },
         });
+        if (creatorPathId !== undefined) {
+          await tx.enrollmentEntitlementSource.create({ data: {
+            enrollmentId: enrollment.id, sourceType: 'PATH_TRIAL', sourceId: `${creatorPathId}:${userId}`,
+            sourceLineId: courseId, courseVersionId,
+          } });
+        }
 
         if ((tx as any).learningJourneyEvent) {
           await recordLearningJourneyEvent(tx, {

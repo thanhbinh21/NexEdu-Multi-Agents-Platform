@@ -321,7 +321,7 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
         content: lesson.content,
         duration: lesson.duration,
         isRequired: true,
-        isFree: creatorContent || isCreatorContent ? Number(course.draftPrice ?? course.price) === 0 : lesson.isFree,
+        isFree: isCreatorContent ? false : creatorContent ? Number(course.draftPrice ?? course.price) === 0 : lesson.isFree,
         completionRule: lessonRule(lesson),
       };
     }),

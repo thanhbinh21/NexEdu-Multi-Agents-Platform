@@ -27,7 +27,7 @@ import { type Request, createResponseAdapter } from '../../common/http.js';
 import { CompletionService } from './completion.service.js';
 import { generateCertificateNumber } from './completion-evaluator.js';
 import { computeEvidenceHash, validateLessonCompletionEvidence } from './lesson-evidence.js';
-import { enqueueCertificateIssuedOutbox, enqueueQaAnswerCreatedOutbox, enqueueQaFollowUpCreatedOutbox, enqueueQaQuestionCreatedOutbox } from '../../infrastructure/messaging/outbox.js';
+import { enqueueEnrollmentCreatedOutbox, enqueueCertificateIssuedOutbox, enqueueQaAnswerCreatedOutbox, enqueueQaFollowUpCreatedOutbox, enqueueQaQuestionCreatedOutbox } from '../../infrastructure/messaging/outbox.js';
 import {
   deriveLearnerReportStatus,
   getLearnerAttention,
@@ -42,6 +42,7 @@ import { canTransitionQaState, getQaPermissions, stateAfterOfficialAnswerChange,
 import { getCreatorContentDailySeries } from './creator-content-analytics-series.js';
 import { runCreatorPathFaq } from './creator-path-faq.js';
 import { authorizedPracticeSource, latestPublishedPracticeSource, type CreatorPracticeSource } from './creator-practice-source.js';
+import { syncPurchasedCreatorPathUpdates } from './creator-path-purchase-updates.js';
 
 type RestoreEnrollmentRequest = {
   userId: string;
@@ -622,6 +623,11 @@ export class LearningController {
           await tx.$queryRaw`SELECT id FROM "enrollments" WHERE user_id = ${normalized.userId} AND course_id = ${entry.contentId} FOR UPDATE`;
           const current = await tx.enrollment.findUnique({ where: { userId_courseId: { userId: normalized.userId, courseId: entry.contentId } } });
           if (current && !current.revokedAt) {
+            await tx.enrollmentEntitlementSource.upsert({
+              where: { sourceType_sourceId_sourceLineId: { sourceType, sourceId, sourceLineId: entry.lineId } },
+              create: { enrollmentId: current.id, sourceType, sourceId, sourceLineId: entry.lineId, courseVersionId: current.courseVersionId },
+              update: {},
+            });
             manifestEntries.push({
               contentId: entry.contentId, requestedCourseVersionId: entry.courseVersionId,
               learnedCourseVersionId: current.courseVersionId ?? entry.courseVersionId, accessAtPurchase: 'ALREADY_OWNED',
@@ -2620,6 +2626,44 @@ export class LearningController {
     }
   }
 
+  @Post('api/creator-paths/:pathId/trial')
+  @UseGuards(AuthGuard, ActiveAccountGuard)
+  async registerCreatorPathTrial(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = String(req.headers['x-trace-id'] || '');
+    const userId = req.user?.userId || '';
+    const { pathId } = req.params;
+    if (!userId || !isUuid(pathId)) return res.status(400).json({ success: false, code: 400, message: 'Lộ trình không hợp lệ.', data: null, trace_id: traceId });
+    const catalog = await getCreatorPathPurchaseManifest(pathId, { throwOnUnavailable: true });
+    const trial = catalog?.contents.find(entry => entry.contentId === catalog.trialContentId);
+    if (!catalog || !trial?.available || !trial.courseVersionId) return res.status(409).json({ success: false, code: 409, message: 'Bài học thử chưa khả dụng.', data: null, trace_id: traceId });
+    const enrollment = await this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${userId}:${trial.contentId}`}))`;
+      const current = await tx.enrollment.findUnique({ where: { userId_courseId: { userId, courseId: trial.contentId } } });
+      const pin = current && !current.revokedAt ? current : await tx.enrollment.upsert({
+        where: { userId_courseId: { userId, courseId: trial.contentId } },
+        create: { userId, courseId: trial.contentId, courseVersionId: trial.courseVersionId! },
+        update: { courseVersionId: trial.courseVersionId!, revokedAt: null, revocationReason: null, orderId: null },
+      });
+      await tx.enrollmentEntitlementSource.upsert({
+        where: { sourceType_sourceId_sourceLineId: { sourceType: 'PATH_TRIAL', sourceId: `${pathId}:${userId}`, sourceLineId: trial.contentId } },
+        create: { enrollmentId: pin.id, sourceType: 'PATH_TRIAL', sourceId: `${pathId}:${userId}`, sourceLineId: trial.contentId, courseVersionId: pin.courseVersionId },
+        update: {},
+      });
+      if (!current || current.revokedAt) {
+        await enqueueEnrollmentCreatedOutbox(tx, {
+          user_id: userId, course_id: trial.contentId, course_version_id: pin.courseVersionId!,
+          order_id: `TRIAL-${pathId}:${userId}`, enrolled_at: new Date().toISOString(),
+        }, traceId, pathId);
+      }
+      return pin;
+    });
+    return res.status(200).json({ success: true, code: 200, message: 'Đã mở bài học thử.', trace_id: traceId,
+      data: { pathId, pathRevision: catalog.pathRevision, pathFingerprint: catalog.pathFingerprint,
+        accessType: 'TRIAL', trialContentId: trial.contentId, trialCourseVersionId: enrollment.courseVersionId,
+        entries: [{ contentId: trial.contentId, learnedCourseVersionId: enrollment.courseVersionId }] } });
+  }
+
   @Post('api/creator-paths/:pathId/register')
   @UseGuards(AuthGuard, ActiveAccountGuard)
   async registerFreeCreatorPath(@Req() req: Request) {
@@ -2636,7 +2680,7 @@ export class LearningController {
     try {
       const pathManifest = await getCreatorPathPurchaseManifest(pathId, { throwOnUnavailable: true });
       if (!pathManifest) return res.status(404).json({ success: false, code: 404, message: 'Creator Path not found', data: null, trace_id: traceId });
-      if (pathManifest.contents.some((content) => !content.available || !content.courseVersionId || content.priceVnd === null)) {
+      if (pathManifest.priceVnd === null || pathManifest.contents.some((content) => !content.available || !content.courseVersionId)) {
         return res.status(409).json({ success: false, code: 409, message: 'A Content in this path is not currently available for registration', data: null, trace_id: traceId });
       }
 
@@ -2646,7 +2690,7 @@ export class LearningController {
         select: { courseId: true },
       });
       const owned = new Set(activeEnrollments.map((enrollment) => enrollment.courseId));
-      const paidNotOwned = pathManifest.contents.filter((content) => !owned.has(content.contentId) && (content.priceVnd ?? 0) > 0);
+      const paidNotOwned = pathManifest.priceVnd > 0 ? pathManifest.contents : [];
       if (paidNotOwned.length > 0) {
         return res.status(402).json({
           success: false, code: 402, message: 'This path has paid Content that is not yet owned',
@@ -2684,6 +2728,13 @@ export class LearningController {
       return res.status(401).json({ success: false, code: 401, message: 'Vui lòng đăng nhập để xem lộ trình đã mở khóa.', data: null, trace_id: traceId });
     }
 
+    const purchasedPaths = await this.prisma.creatorPathEnrollmentManifest.findMany({
+      where: { userId, sourceOrderId: { not: null } }, select: { pathId: true }, distinct: ['pathId'],
+    });
+    for (const purchase of purchasedPaths) {
+      try { await syncPurchasedCreatorPathUpdates(this.prisma, { userId, pathId: purchase.pathId, traceId }); }
+      catch { logger.warn({ event: 'creator_path_updates.pending', pathId: purchase.pathId, traceId }, 'Creator Path updates are pending; existing access remains available'); }
+    }
     const registrations = await this.prisma.creatorPathEnrollmentManifest.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
@@ -2691,7 +2742,7 @@ export class LearningController {
     });
     const latestByRevision = new Map<string, (typeof registrations)[number]>();
     for (const registration of registrations) {
-      const key = `${registration.pathId}:${registration.pathRevision}`;
+      const key = registration.pathId;
       if (!latestByRevision.has(key)) latestByRevision.set(key, registration);
     }
 
@@ -2746,12 +2797,21 @@ export class LearningController {
     if (pathRevision !== undefined && (!Number.isSafeInteger(pathRevision) || pathRevision < 0)) {
       return res.status(400).json({ success: false, code: 400, message: 'Creator Path revision is invalid', data: null, trace_id: traceId });
     }
+    let updatesPending = false;
+    if (pathRevision === undefined) {
+      try { await syncPurchasedCreatorPathUpdates(this.prisma, { userId, pathId, traceId }); }
+      catch {
+        updatesPending = true;
+        logger.warn({ event: 'creator_path_updates.pending', pathId, traceId }, 'Creator Path updates are pending; existing access remains available');
+      }
+    }
     const state = await this.creatorPathLearningState(userId, pathId, pathRevision);
+    if (!state && updatesPending) throw new ServiceUnavailableException('Chưa thể cập nhật quyền học. Hãy thử lại sau.');
     if (!state) return res.status(404).json({ success: false, code: 404, message: 'No registration or purchase manifest exists for this path', data: null, trace_id: traceId });
     const { learningMode, contentOrder, completedContentIds, unlockedContentIds, entitledContentIds } = state;
     return res.status(200).json({
       success: true, code: 200, message: 'Creator Path learning manifest loaded',
-      data: { ...state.registration, learningMode, contentOrder, completedContentIds, unlockedContentIds, entitledContentIds }, trace_id: traceId,
+      data: { ...state.registration, learningMode, contentOrder, completedContentIds, unlockedContentIds, entitledContentIds, updatesPending }, trace_id: traceId,
     });
   }
 

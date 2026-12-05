@@ -131,7 +131,7 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = '
           )}>
             {path.schemaVersion === 2 && (
               <div className="min-w-0">
-                {!isCompact && <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Tổng giá niêm yết</p>}
+                {!isCompact && <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Giá trọn lộ trình</p>}
                 <p className={cn(
                   'truncate font-bold leading-6 tabular-nums',
                   isCompact ? 'text-xs' : 'mt-0.5 text-lg',

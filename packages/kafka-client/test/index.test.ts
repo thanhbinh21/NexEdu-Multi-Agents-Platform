@@ -450,6 +450,14 @@ describe('Creator Path order event contract', () => {
       entries: [...validEvent.entries, { ...validEvent.entries[0], line_id: 'duplicate', charged_amount_vnd: 0 }],
     }).success).toBe(false);
   });
+  it('validates fixed Path aggregate prices without pricing the fulfillment lines', () => {
+    const fixed = { ...validEvent, pricing_model: 'PATH_FIXED', path_price_vnd: 125000, amount: 125000,
+      entries: validEvent.entries.map(entry => ({ ...entry, unit_price_vnd: 0, charged_amount_vnd: 0 })) };
+    expect(CreatorPathOrderCompletedSchema.safeParse(fixed).success).toBe(true);
+    expect(CreatorPathOrderCompletedSchema.safeParse({ ...fixed, amount: 1 }).success).toBe(false);
+    expect(CreatorPathOrderCompletedSchema.safeParse({ ...fixed, path_price_vnd: undefined }).success).toBe(false);
+    expect(CreatorPathOrderCompletedSchema.safeParse({ ...fixed, entries: validEvent.entries }).success).toBe(false);
+  });
 });
 
 describe('Kafka topic provisioning', () => {

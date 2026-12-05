@@ -34,6 +34,7 @@ import { fetchInternalMediaReadiness, type InternalMediaReadiness } from '../../
 import { requestCreatorPathThumbnail } from '../../../infrastructure/clients/ai-creator-path-thumbnail-client.js';
 import {
   parseCreatorLearningPathDocument,
+  resolveCreatorPathTrialContentId,
   validateCreatorLearningPathForSubmission,
 } from '@lms/types';
 
@@ -344,7 +345,17 @@ export class CreatorLearningPathService {
     if (!path) throw new NotFoundException('Creator path not found');
     const record = path as unknown as PathRecord;
     const thumbnails = await this.readOwnedThumbnails([record], actor.traceId);
-    return ownerView(record, thumbnails.get(record.id) ?? null);
+    const result = ownerView(record, thumbnails.get(record.id) ?? null);
+    if (result.document.schemaVersion === 2 && result.document.pricingModel === undefined && record.publishedAt) {
+      const ids = [...new Set(result.document.stages.flatMap(stage => stage.entries.flatMap(entry => entry.kind === 'CONTENT' ? [entry.contentId] : [])))];
+      const prices = await this.prisma.course.findMany({ where: { id: { in: ids }, instructorId: actor.id }, select: { id: true, price: true } });
+      const amount = prices.reduce((sum, content) => sum + Number(content.price), 0);
+      if (prices.length === ids.length && Number.isSafeInteger(amount) && amount >= 0) {
+        result.document = { ...result.document, pricingModel: 'PATH_FIXED', priceVnd: amount };
+        result.offerNeedsSave = true;
+      }
+    }
+    return result;
   }
 
   async updateQaConfiguration(
@@ -976,10 +987,7 @@ export class CreatorLearningPathService {
       : query.sortBy === 'price_asc' ? Prisma.sql`listed_price ASC NULLS LAST, id ASC`
         : query.sortBy === 'price_desc' ? Prisma.sql`listed_price DESC NULLS LAST, id ASC`
           : Prisma.sql`published_at DESC, id DESC`;
-    const cardCte = Prisma.sql`
-      WITH path_cards AS (
-        SELECT path.id, path.public_snapshot->>'title' AS title, path.published_at,
-          (SELECT CASE WHEN COUNT(*) = COUNT(available.course_id) THEN COALESCE(SUM(available.price), 0) ELSE NULL END
+    const legacyListedPrice = Prisma.sql`(SELECT CASE WHEN COUNT(*) = COUNT(available.course_id) THEN COALESCE(SUM(available.price), 0) ELSE NULL END
            FROM (
              SELECT DISTINCT entries.entry->>'contentId' AS content_id
              FROM jsonb_array_elements(path.public_snapshot->'stages') AS stages(stage),
@@ -1000,7 +1008,17 @@ export class CreatorLearningPathService {
              WHERE course.id = content_refs.content_id AND course.status = 'PUBLISHED'
                AND course.discovery_status = 'VISIBLE' AND course.serving_status = 'AVAILABLE'
            ) available ON TRUE
-          ) AS listed_price
+          )`;
+    const cardCte = Prisma.sql`
+      WITH path_cards AS (
+        SELECT path.id, path.public_snapshot->>'title' AS title, path.published_at,
+          CASE
+            WHEN path.public_snapshot->>'pricingModel' = 'PATH_FIXED'
+              AND path.public_snapshot->>'priceVnd' ~ '^[0-9]{1,10}$'
+              THEN (path.public_snapshot->>'priceVnd')::numeric
+            WHEN path.public_snapshot->>'pricingModel' IS NULL THEN ${legacyListedPrice}
+            ELSE NULL
+          END AS listed_price
         FROM creator_learning_paths path
         WHERE path.published_at IS NOT NULL AND path.archived_at IS NULL AND path.moderation_status = 'VISIBLE'
           AND path.public_snapshot->>'schemaVersion' = '2'
@@ -1049,21 +1067,26 @@ export class CreatorLearningPathService {
         } catch { return null; }
       });
       const hasCourseEntry = doc.stages.some((stage) => stage.entries.some((entry) => entry.kind === 'COURSE'));
-      const listedPrice = doc.schemaVersion === 2 && !hasCourseEntry && prices.every((price) => price !== null)
+      const legacyListedPrice = doc.schemaVersion === 2 && !hasCourseEntry && prices.every((price) => price !== null)
         ? prices.reduce<number>((sum, price) => sum + (price ?? 0), 0)
         : null;
+      const listedPrice = doc.pricingModel === 'PATH_FIXED' ? doc.priceVnd ?? null : legacyListedPrice;
+      const trialContentId = doc.schemaVersion === 2 ? resolveCreatorPathTrialContentId(doc) : null;
       return {
         id: path.id, slug: path.slug, revision: path.publicRevision ?? path.draftRevision, creatorId: path.creatorId,
         creatorName: authors.get(path.creatorId)?.creatorName ?? null,
         creatorAvatar: authors.get(path.creatorId)?.creatorAvatar ?? null,
         creatorProfileSlug: authors.get(path.creatorId)?.creatorProfileSlug ?? null,
         ...(doc.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
+        ...(doc.schemaVersion === 2 ? { pricingModel: 'PATH_FIXED' as const, priceVnd: listedPrice, trialContentId } : {}),
         learningMode: doc.learningMode ?? 'FREE', title: doc.title, description: doc.description, goal: doc.goal,
         targetAudience: doc.targetAudience, prerequisites: doc.prerequisites, estimatedHours: doc.estimatedHours,
         thumbnailUrl: doc.thumbnailUrl ?? null, stageCount: doc.stages.length,
         stageTitles: doc.stages.slice(0, 3).map((stage) => stage.title),
         contentCount: doc.schemaVersion === 2 ? uniqueContentIds.length : doc.stages.reduce((count, stage) => count + stage.entries.length, 0),
-        freeContentCount: prices.filter((price) => price === 0).length,
+        freeContentCount: doc.schemaVersion === 2
+          ? listedPrice === 0 ? uniqueContentIds.length : Number(Boolean(trialContentId))
+          : prices.filter((price) => price === 0).length,
         listedPrice, publishedAt: path.publishedAt?.toISOString() ?? '', fingerprint: path.publicFingerprint ?? '',
       };
     });
@@ -1093,6 +1116,15 @@ export class CreatorLearningPathService {
       },
     });
     const contentById = new Map(contents.map((content) => [content.id, content]));
+    const legacyPrices = contentIds.map((contentId) => {
+      const content = contentById.get(contentId);
+      const price = content ? Number(content.price) : Number.NaN;
+      return Number.isSafeInteger(price) && price >= 0 ? price : null;
+    });
+    const legacyListedPrice = legacyPrices.length > 0 && legacyPrices.every((price) => price !== null)
+      ? legacyPrices.reduce<number>((total, price) => total + (price ?? 0), 0)
+      : null;
+    const trialContentId = resolveCreatorPathTrialContentId(document);
     return {
       pathId: path.id,
       pathSlug: path.slug,
@@ -1100,6 +1132,9 @@ export class CreatorLearningPathService {
       pathFingerprint: path.publicFingerprint ?? '',
       creatorId: path.creatorId,
       title: document.title,
+      pricingModel: 'PATH_FIXED',
+      priceVnd: document.pricingModel === 'PATH_FIXED' ? document.priceVnd! : legacyListedPrice,
+      trialContentId: trialContentId!,
       learningMode: document.learningMode ?? 'FREE',
       contentOrder: contentIds,
       contents: contentIds.map((contentId) => {
@@ -1112,16 +1147,14 @@ export class CreatorLearningPathService {
             snapshotValid = snapshot.lesson.stableLessonKey.length > 0;
           }
         } catch { /* Keep an invalid or deleted Content visible as unavailable in the manifest. */ }
-        const priceVnd = content ? Number(content.price) : null;
         const available = Boolean(content && content.instructorId === path.creatorId && content.creatorResourceKind === 'CONTENT'
           && content.status === 'PUBLISHED' && content.discoveryStatus === 'VISIBLE' && content.servingStatus === 'AVAILABLE'
-          && (priceVnd === 0 || content.saleStatus === 'OPEN') && Number.isSafeInteger(priceVnd) && version && snapshotValid);
+          && version && snapshotValid);
         return {
           contentId,
           courseVersionId: available && version ? version.id : null,
           title: available && version ? version.title : content?.title ?? 'Content không còn khả dụng',
           slug: content?.slug ?? null,
-          priceVnd: available ? priceVnd : null,
           available,
         };
       }),
@@ -1209,6 +1242,17 @@ export class CreatorLearningPathService {
       },
     });
     const courseById = new Map(courses.map((course) => [course.id, course]));
+    const contentIds = [...new Set(entries.flatMap((entry) => entry.kind === 'CONTENT' ? [entry.contentId] : []))];
+    const trialContentId = document.schemaVersion === 2 ? resolveCreatorPathTrialContentId(document) : null;
+    const legacyContentPrices = contentIds.map((contentId) => {
+      const course = courseById.get(contentId);
+      const price = course ? Number(course.price) : Number.NaN;
+      return Number.isSafeInteger(price) && price >= 0 ? price : null;
+    });
+    const legacyListedPrice = document.schemaVersion === 2 && legacyContentPrices.length > 0 && legacyContentPrices.every((price) => price !== null)
+      ? legacyContentPrices.reduce<number>((total, price) => total + (price ?? 0), 0)
+      : null;
+    const pathPriceVnd = document.pricingModel === 'PATH_FIXED' ? document.priceVnd ?? null : legacyListedPrice;
     const itemIds = [...new Set(entries.filter((entry) => entry.kind === 'SYSTEM_ITEM').map((entry) => entry.itemId))];
     const itemRefs = await Promise.all(itemIds.map(async (id) => [id, await this.roadmaps.getPublicItemReference(id)] as const));
     const itemById = new Map(itemRefs);
@@ -1239,7 +1283,6 @@ export class CreatorLearningPathService {
           } catch { /* A malformed legacy snapshot remains unavailable in this public view. */ }
           const available = Boolean(course && course.status === 'PUBLISHED' && course.discoveryStatus === 'VISIBLE'
             && course.servingStatus === 'AVAILABLE' && version && stableLessonKey);
-          const price = available && course ? Number(course.price) : null;
           const returnTo = `/creator-paths/${path.slug}`;
           const href = available && course && stableLessonKey && version
             ? `/learn/${encodeURIComponent(course.id)}?creatorVersionId=${encodeURIComponent(version.id)}&returnTo=${encodeURIComponent(returnTo)}`
@@ -1249,8 +1292,10 @@ export class CreatorLearningPathService {
             ...(stableLessonKey ? { lessonKey: stableLessonKey } : {}),
             title: available && version ? version.title : 'Content hiện không khả dụng', context: entry.context, href,
             availability: available ? 'AVAILABLE' as const : 'UNAVAILABLE' as const,
-            access: available ? (price === 0 ? 'FREE' as const : 'PAID' as const) : 'UNKNOWN' as const,
-            price, reason: available ? null : 'Content hoặc phiên bản đã chọn không còn khả dụng.',
+            access: available
+              ? pathPriceVnd === 0 || entry.contentId === trialContentId ? 'FREE' as const : 'PAID' as const
+              : 'UNKNOWN' as const,
+            price: null, reason: available ? null : 'Content hoặc phiên bản đã chọn không còn khả dụng.',
           };
         }
         const course = courseById.get(entry.courseId);
@@ -1271,6 +1316,7 @@ export class CreatorLearningPathService {
       creatorAvatar: author?.creatorAvatar ?? null,
       ...(author?.creatorProfileSlug === undefined ? {} : { creatorProfileSlug: author.creatorProfileSlug }),
       ...(document.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
+      ...(document.schemaVersion === 2 ? { pricingModel: 'PATH_FIXED' as const, priceVnd: pathPriceVnd, trialContentId } : {}),
       learningMode: document.learningMode ?? 'FREE',
       title: document.title, description: document.description, goal: document.goal,
       targetAudience: document.targetAudience, prerequisites: document.prerequisites,

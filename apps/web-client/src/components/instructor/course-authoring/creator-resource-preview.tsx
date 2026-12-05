@@ -254,7 +254,6 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
     { label: 'Có mô tả Content', ok: !!course.description?.trim(), action: !course.description?.trim() ? 'Quay lại phần Chi tiết để thêm mô tả.' : undefined },
     { label: 'Có đúng một bài học chính', ok: lessons.length === 1, action: lessons.length !== 1 ? 'Content chỉ có một bài học chính.' : undefined },
     { label: 'Nguồn bài học đã sẵn sàng', ok: contentSourceReady, action: !contentSourceReady ? 'Lưu bài đọc hoặc gắn video ở bước Nội dung.' : undefined },
-    { label: 'Giá Content hợp lệ', ok: Number(course.price) >= 0, action: undefined },
   ];
   const checklist = isContent ? contentChecklist : legacyChecklist;
 
@@ -353,8 +352,8 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
                 <p className="mt-1 font-bold text-foreground">{course.level}</p>
               </div>
               <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Giá</p>
-                <p className="mt-1 font-bold text-foreground">{formatVnd(course.price, { freeLabel: 'Miễn phí' })}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{isContent ? 'Quyền truy cập' : 'Giá'}</p>
+                <p className="mt-1 font-bold text-foreground">{isContent ? 'Học qua lộ trình Creator' : formatVnd(course.price, { freeLabel: 'Miễn phí' })}</p>
               </div>
               {isContent ? (
                 <div>
