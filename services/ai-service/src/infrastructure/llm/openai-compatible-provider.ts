@@ -709,6 +709,7 @@ export class OpenAiCompatibleProviderAdapter {
     const message = isRecord(choice) && isRecord(choice.message) ? choice.message : undefined;
     if (!message) throw malformed('INVALID_ENVELOPE');
     if (prepared.kind === 'UNIFIED') {
+      if (choice.finish_reason === 'length') throw malformed('FINISH_LENGTH');
       if (response.retainedContentOverflow || response.responseModelHash || message.refusal) throw malformed('INVALID_UNIFIED_RESULT');
       if (prepared.unifiedWireMode === 'NATIVE_TOOLS') {
         const intent = aiInferenceIntentV1Schema.safeParse(request.input);

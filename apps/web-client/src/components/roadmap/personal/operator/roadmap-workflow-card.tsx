@@ -8,7 +8,6 @@ import type {
   OperatorTaskView,
   PersonalRoadmapEditPreviewV1,
   PersonalRoadmapItemActionPreviewV2,
-  PersonalRoadmapResolutions,
   RoadmapDataset,
 } from '@lms/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -26,7 +25,8 @@ import {
   operatorVisibleStatus,
 } from './learning-operator-state';
 import { operatorWorkflowStatusLabels } from './companion-workspace-helpers';
-import { RoadmapProposalEditor } from './roadmap-proposal-editor';
+import { PersonalRoadmapGraph, type PersonalRoadmapPreviewResolution } from '../learning/personal-roadmap-graph';
+import { RoadmapProposalEditor, resolveRoadmapPreviewMetadata } from './roadmap-proposal-editor';
 import { isCurrentOperatorConfirmationTarget, operatorConfirmationTarget, type OperatorConfirmationTarget } from './operator-confirmation-target';
 
 const editConfirmationLabels = {
@@ -34,6 +34,7 @@ const editConfirmationLabels = {
   ITEM_REMOVE: 'Xác nhận xóa mục',
   ITEM_UPDATE: 'Xác nhận cập nhật mục',
   ITEM_REORDER: 'Xác nhận sắp xếp mục',
+  EDIT_COMPOSED_STRUCTURE: 'Xác nhận cập nhật cấu trúc My Roadmap',
   REMOVE_PLACEMENTS: 'Xác nhận xóa mục khỏi My Roadmap',
   RENAME_TITLE: 'Xác nhận đổi tên My Roadmap',
   REORDER_PLACEMENTS: 'Xác nhận sắp xếp lại mục',
@@ -180,7 +181,7 @@ export interface RoadmapWorkflowCardProps {
   previewLabels?: Record<string, string>;
   previewGroupLabels?: Record<string, string>;
   previewEditIdentityReady?: boolean;
-  previewResolutions?: PersonalRoadmapResolutions[];
+  previewResolutions?: PersonalRoadmapPreviewResolution[];
   previewCatalogComplete?: boolean;
   outcomeMessage?: string;
   onEditProposal?: (nextTitle: string, nextSkillIds: string[]) => void;
@@ -253,11 +254,22 @@ export function RoadmapWorkflowCard({
   const resolvedStatusLabel = isChangedAfterApply
     ? (isLearningChangedAfterApply ? 'Đã lưu (tiến độ đã cập nhật)' : 'Đã lưu (đã cập nhật sau)')
     : statusLabel;
+  const compositionTitle = showCompleteBanner
+    ? 'Lộ trình ghép đã lưu và xác minh'
+    : isChangedAfterApply
+      ? 'Lộ trình ghép đã lưu; có thay đổi sau đó'
+      : isWaitingConfirm
+        ? 'Bản xem trước lộ trình ghép (chưa lưu)'
+        : needsRecovery || visibleStatus === 'UNKNOWN'
+          ? 'Chưa xác minh trạng thái lưu lộ trình ghép'
+          : 'Đề xuất lộ trình ghép';
   const canEditProposal = isWaitingConfirm && Boolean(capabilities?.enabled) && !busy && !pending && !taskLookupTerminal;
-  const applyConfirmLabel = task.proposal?.edit
-    ? editConfirmationLabels[task.proposal.edit.operation.kind]
-    : task.proposal?.append ? 'Xác nhận thêm Skill'
-      : task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Xác nhận lưu trữ' : 'Xác nhận và lưu lộ trình';
+  const applyConfirmLabel = task.proposal?.structureEdit
+    ? editConfirmationLabels.EDIT_COMPOSED_STRUCTURE
+    : task.proposal?.edit
+      ? editConfirmationLabels[task.proposal.edit.operation.kind]
+      : task.proposal?.append ? 'Xác nhận thêm Skill'
+        : task.kind === 'ARCHIVE_CREATED_PLAN' ? 'Xác nhận lưu trữ' : 'Xác nhận và lưu lộ trình';
   const [confirmationTarget, setConfirmationTarget] = useState<OperatorConfirmationTarget | null>(null);
   const [cancelTarget, setCancelTarget] = useState<{ actorId: string; taskId: string; revision: number } | null>(null);
   const [targetChanged, setTargetChanged] = useState('');
@@ -394,6 +406,69 @@ export function RoadmapWorkflowCard({
           {task.proposal.edit && <EditPreviewBlock edit={task.proposal.edit} dataset={dataset} labels={previewLabels}
             groupLabels={previewGroupLabels} previewIdentityReady={itemReorderPreviewReady} />}
 
+          {task.proposal.structureEdit && (() => {
+            const structureEdit = task.proposal.structureEdit;
+            const previewMetadata = resolveRoadmapPreviewMetadata({
+              documentData: structureEdit.resultingDocument,
+              dataset,
+              previewLabels,
+              previewResolutions,
+            });
+            const groupTitle = (id: string) => structureEdit.resultingDocument.groups.find((group) => group.id === id)?.title
+              ?? 'giai đoạn đã chọn';
+            return (
+              <div className="grid gap-3">
+                <Alert variant="info">
+                  <AlertTitle>
+                    {structureEdit.title} · {showCompleteBanner
+                      ? `phiên bản ${outcome && 'committedRevision' in outcome ? outcome.committedRevision : structureEdit.sourceRevision} (Cấu trúc đã cập nhật)`
+                      : isChangedAfterApply
+                        ? 'Cấu trúc đã cập nhật; có thay đổi sau đó'
+                        : isWaitingConfirm
+                          ? `phiên bản ${structureEdit.sourceRevision} (Bản xem trước, chưa lưu)`
+                          : 'Đề xuất cập nhật cấu trúc'}
+                  </AlertTitle>
+                  <AlertDescription className="grid gap-2 text-xs">
+                    <ul aria-label="Thay đổi cấu trúc My Roadmap" className="grid gap-1">
+                      {structureEdit.changes.map((change, idx) => (
+                        <li key={`${change.kind}-${idx}`}>
+                          {change.kind === 'GROUP_ADD' ? `Thêm giai đoạn mới: "${change.title}"`
+                            : change.kind === 'GROUP_RENAME' ? `Đổi tên giai đoạn thành "${change.title}"`
+                              : change.kind === 'GROUP_MOVE' ? `Sắp xếp lại vị trí giai đoạn "${groupTitle(change.groupId)}"`
+                                : change.kind === 'GROUP_REMOVE_EMPTY' ? 'Xóa một giai đoạn trống'
+                                  : `Chuyển "${previewLabels[change.placementId] ?? 'mục học'}" sang giai đoạn "${
+                                    change.groupRef.kind === 'EXISTING' ? groupTitle(change.groupRef.id) : change.groupRef.id
+                                  }"`}
+                        </li>
+                      ))}
+                    </ul>
+                    {Boolean(structureEdit.warnings?.length) && (
+                      <ul className="list-inside list-disc text-muted-foreground">
+                        {structureEdit.warnings?.map((warning, idx) => (
+                          <li key={`${warning.code}-${idx}`}>{warning.reason}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </AlertDescription>
+                </Alert>
+                <div className="rounded-xl border border-border/70 bg-card/60 p-3.5 text-sm">
+                  <p className="mb-2 font-medium text-foreground">
+                    {showCompleteBanner || isChangedAfterApply ? 'Cấu trúc sau chỉnh sửa' : 'Bản xem trước sau chỉnh sửa'} ({structureEdit.resultingDocument.groups.length} giai đoạn · {structureEdit.resultingDocument.placements.length} mục)
+                  </p>
+                  <PersonalRoadmapGraph
+                    document={structureEdit.resultingDocument}
+                    labels={previewMetadata.labels}
+                    savedPlacementIds={new Set(structureEdit.resultingDocument.placements.map((placement) => placement.id))}
+                    resolutions={previewMetadata.resolutions}
+                    onOpen={onOpenPreviewItem ?? (() => undefined)}
+                    layout="sections"
+                    preview
+                  />
+                </div>
+              </div>
+            );
+          })()}
+
           {Boolean(task.proposal.itemPruning?.removedItems.length) && (
             <Alert variant="info">
               <AlertTitle>Mục đã bỏ theo yêu cầu</AlertTitle>
@@ -401,6 +476,28 @@ export function RoadmapWorkflowCard({
                 <ul className="list-inside list-disc">
                   {task.proposal.itemPruning?.removedItems.map(item => <li key={item.itemId}>{item.title}</li>)}
                 </ul>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {task.proposal.composition && (
+            <Alert variant="info">
+              <AlertTitle>{compositionTitle}</AlertTitle>
+              <AlertDescription className="grid gap-1.5 text-xs">
+                <p>
+                  Bao gồm {task.proposal.composition.coverage.includedItems} mục từ{' '}
+                  {task.proposal.composition.coverage.sourceRoadmapCount} lộ trình công khai
+                  {task.proposal.composition.coverage.preservedRelations > 0
+                    ? ` · ${task.proposal.composition.coverage.preservedRelations} liên kết tiên quyết gợi ý`
+                    : ''}.
+                </p>
+                {Boolean(task.proposal.composition.warnings.length) && (
+                  <ul className="list-inside list-disc text-muted-foreground">
+                    {task.proposal.composition.warnings.slice(0, 6).map((warning, idx) => (
+                      <li key={`${warning.code}-${idx}`}>{warning.reason}</li>
+                    ))}
+                  </ul>
+                )}
               </AlertDescription>
             </Alert>
           )}
@@ -415,9 +512,11 @@ export function RoadmapWorkflowCard({
               canEdit={canEditProposal && Boolean(onEditProposal)}
               busy={busy}
               dataset={dataset}
-              documentData={task.proposal.document}
+              documentData={task.proposal.composition?.document ?? task.proposal.document}
+              hideSkillsSection={Boolean(task.proposal.composition)}
               previewLabels={previewLabels}
               previewResolutions={previewResolutions}
+              previewSourceRoadmapIds={task.proposal.composition?.publicSources.roadmapIds ?? []}
               previewCatalogComplete={previewCatalogComplete}
               reasonClaims={task.proposal.reasonClaims}
               onEdit={onEditProposal ?? (() => undefined)}
@@ -474,13 +573,15 @@ export function RoadmapWorkflowCard({
                   }}
                 >
                   <CheckCircle2 className="mr-1.5 size-4" aria-hidden="true" />
-                  {task.proposal.edit
-                    ? editConfirmationLabels[task.proposal.edit.operation.kind]
-                    : task.proposal.append
-                      ? 'Xác nhận thêm Skill'
-                      : task.kind === 'ARCHIVE_CREATED_PLAN'
-                        ? 'Xác nhận lưu trữ'
-                        : 'Xác nhận và lưu lộ trình'}
+                  {task.proposal.structureEdit
+                    ? editConfirmationLabels.EDIT_COMPOSED_STRUCTURE
+                    : task.proposal.edit
+                      ? editConfirmationLabels[task.proposal.edit.operation.kind]
+                      : task.proposal.append
+                        ? 'Xác nhận thêm Skill'
+                        : task.kind === 'ARCHIVE_CREATED_PLAN'
+                          ? 'Xác nhận lưu trữ'
+                          : 'Xác nhận và lưu lộ trình'}
                 </Button>
               </div>
             </div>

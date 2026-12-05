@@ -76,12 +76,41 @@ export class ChildTaskService {
   async get(actor: TaskActor, conversationId: string, id: string) {
     await this.runtime.assertConversation(actor, conversationId);
     const child = await this.runtime.prisma.aiChildTask.findFirst({ where: { id, conversationId, ownerId: actor.userId },
-      include: { artifacts: { where: { status: 'AVAILABLE', tombstonedAt: null, payloadExpiresAt: { gt: new Date() } }, select: { id: true }, take: 1 } } });
+      include: { artifacts: { where: { status: 'AVAILABLE', tombstonedAt: null, payloadExpiresAt: { gt: new Date() } }, select: { id: true, payload: true }, take: 1 } } });
     if (!child) throw operatorError('NOT_FOUND', 404);
-    return aiUnifiedTaskRefV1Schema.parse({ schemaVersion: 1, id, conversationId, kind: child.kind, revision: child.revision,
-      status: child.payloadExpiresAt <= new Date() || child.tombstonedAt ? 'EXPIRED' : child.status, createdAt: child.createdAt.toISOString(),
-      ...(child.status === 'COMPLETED' && child.joinedAt && child.artifacts.length && child.payloadExpiresAt > new Date() && !child.tombstonedAt
-        ? { artifactId: child.artifacts[0]!.id } : {}) });
+    const now = new Date();
+    const expired = child.payloadExpiresAt <= now || Boolean(child.tombstonedAt);
+    const status = expired ? 'EXPIRED' : child.status;
+    const artifact = child.status === 'COMPLETED' && child.joinedAt && child.artifacts.length && !expired ? child.artifacts[0] : undefined;
+    const artifactPayload = artifact?.payload as { title?: unknown; summary?: unknown } | null | undefined;
+    const title = !expired && typeof artifactPayload?.title === 'string' && artifactPayload.title.trim()
+      ? `Phân tích · ${artifactPayload.title.trim()}`.slice(0, 120)
+      : expired
+        ? 'Tác vụ đã hết hạn'
+        : child.kind === 'STUDY_COACH'
+          ? 'Ôn tập · Phiên học tập'
+          : 'Phân tích kiến thức';
+    const activityAt = (child.updatedAt ?? child.createdAt).toISOString();
+    const allowedActions: Array<'OPEN' | 'CANCEL' | 'VIEW_RESULT'> = ['OPEN'];
+    if ((status === 'QUEUED' || status === 'RUNNING') && !expired) allowedActions.push('CANCEL');
+    if (artifact) allowedActions.push('VIEW_RESULT');
+    return aiUnifiedTaskRefV1Schema.parse({
+      schemaVersion: 1,
+      id,
+      conversationId,
+      kind: child.kind,
+      revision: child.revision,
+      status,
+      createdAt: child.createdAt.toISOString(),
+      updatedAt: activityAt,
+      activityAt,
+      title,
+      ...(typeof artifactPayload?.summary === 'string' && artifactPayload.summary.trim() && !expired
+        ? { goalSummary: artifactPayload.summary.trim().slice(0, 240) } : {}),
+      allowedActions,
+      openTarget: { kind: 'JOB', conversationId, jobId: id },
+      ...(artifact ? { artifactId: artifact.id } : {}),
+    });
   }
 
   async cancel(actor: TaskActor, conversationId: string, id: string, raw: unknown) {
@@ -255,7 +284,19 @@ export class ChildTaskService {
       if (!child || !row || row.deliveryState === 'COMPLETE' || child.leaseToken !== leased.leaseToken) return;
       const allocation = child.allocation;
       if (view && view.requestId !== allocation.providerRequestId) throw operatorError('REQUEST_MISMATCH');
-      const certainty: Certainty = view?.status === 'SETTLED' ? 'SETTLED'
+      let settledFailure = false;
+      if (view?.status === 'FAILED' && allocation.providerRequestId && typeof tx.aiProviderRequest?.findUnique === 'function') {
+        const failedRequest = await tx.aiProviderRequest.findUnique({
+          where: { callerService_requestId: { callerService: 'ai-service', requestId: allocation.providerRequestId } },
+          select: { status: true, attempts: { select: { phase: true, dispatchState: true, observedInputTokens: true, observedOutputTokens: true } } },
+        });
+        settledFailure = Boolean(failedRequest?.status === 'FAILED'
+          && failedRequest.attempts.some(attempt => attempt.phase === 'GENERATE')
+          && failedRequest.attempts.every(attempt => attempt.dispatchState === 'SETTLED'
+            && Number.isSafeInteger(attempt.observedInputTokens) && attempt.observedInputTokens! >= 0
+            && Number.isSafeInteger(attempt.observedOutputTokens) && attempt.observedOutputTokens! >= 0));
+      }
+      const certainty: Certainty = view?.status === 'SETTLED' || settledFailure ? 'SETTLED'
         : (allocation.status === 'RESERVED' || allocation.status === 'NOT_SENT') && !allocation.providerAttemptId ? 'NOT_SENT' : 'UNKNOWN';
       if (allocation.providerRequestId) await this.runtime.ledger.settleInferenceIn(tx, allocation.providerRequestId, certainty);
       if (!active.includes(child.status)) { await this.completeJob(tx, job); return; }
@@ -263,7 +304,7 @@ export class ChildTaskService {
         && child.parentRun.status === 'RUNNING' && child.parentEpoch === child.parentRun.workflowEpoch && child.goalHash === child.parentRun.goalHash
         && child.contextHash === child.parentRun.contextHash && !child.tombstonedAt && !child.parentRun.tombstonedAt;
       let result;
-      if (fresh && certainty === 'SETTLED' && child.deliveryUntil > new Date()) {
+      if (fresh && view?.status === 'SETTLED' && certainty === 'SETTLED' && child.deliveryUntil > new Date()) {
         try { result = bindAnalysisResult(childTaskBindingV1Schema.parse(child.binding), view!.result); } catch { /* Invalid model output has no learner artifact. */ }
       }
       if (result) {

@@ -190,6 +190,18 @@ export function operatorTaskView(
         ? parsed.data as unknown as PersonalRoadmapItemActionPreviewV2
         : parsed.data as unknown as PersonalRoadmapEditPreviewV1 };
     })() : {}),
+    ...(projection.structureEdit !== undefined ? (() => {
+      const parsed = ownerPreparedProposalSchema.shape.preview.safeParse(projection.structureEdit);
+      if (!parsed.success || parsed.data.kind !== 'EDIT_COMPOSED_STRUCTURE') throw operatorError('INTEGRITY_FAILURE', 500);
+      const { kind: _k, ...rest } = parsed.data;
+      return { structureEdit: { ...rest, resultingDocument: parsed.data.resultingDocument as PersonalRoadmapDocument } };
+    })() : {}),
+    ...(projection.composition !== undefined ? (() => {
+      const parsed = ownerPreparedProposalSchema.shape.preview.safeParse(projection.composition);
+      if (!parsed.success || parsed.data.kind !== 'COMPOSED_ROADMAP') throw operatorError('INTEGRITY_FAILURE', 500);
+      const { kind: _k, ...rest } = parsed.data;
+      return { composition: { ...rest, document: parsed.data.document as PersonalRoadmapDocument } };
+    })() : {}),
     ...(typeof projection.sourceRoadmapId === 'string' || projection.sourceRoadmapId === null ? { sourceRoadmapId: projection.sourceRoadmapId } : {}),
     ...(projection.document !== undefined && validatePersonalRoadmapDocument(projection.document).errors.length === 0
       ? { document: projection.document as unknown as PersonalRoadmapDocument } : {}),
@@ -275,12 +287,17 @@ export function operatorTaskView(
     ? (() => {
         const append = recipe?.mode === 'ADD_SKILL';
         const edit = kind === 'EDIT_OWNED_ROADMAP' ? proposal.edit : undefined;
-        if (kind === 'EDIT_OWNED_ROADMAP' && (!edit || edit.operation.kind !== recipe?.mode)) throw operatorError('INTEGRITY_FAILURE', 500);
+        const structureEdit = kind === 'EDIT_OWNED_ROADMAP' ? proposal.structureEdit : undefined;
+        if (kind === 'EDIT_OWNED_ROADMAP' && !edit && !structureEdit) throw operatorError('INTEGRITY_FAILURE', 500);
+        if (edit && edit.operation.kind !== recipe?.mode) throw operatorError('INTEGRITY_FAILURE', 500);
+        if (structureEdit && recipe?.mode !== 'EDIT_COMPOSED_STRUCTURE') throw operatorError('INTEGRITY_FAILURE', 500);
         const planId = append && typeof recipe?.planId === 'string' ? recipe.planId : undefined;
         const expectedRevision = append && Number.isSafeInteger(recipe?.expectedRevision) ? Number(recipe.expectedRevision) : undefined;
-        const skillRefs = Array.isArray(recipe?.skills) ? recipe.skills.flatMap(skill => record(skill) && record(skill.catalogRef)
+        const composedRoadmapIds = proposal.composition?.publicSources.roadmapIds ?? [];
+        const skillRefs = (Array.isArray(recipe?.skills) ? recipe.skills.flatMap(skill => record(skill) && record(skill.catalogRef)
           && skill.catalogRef.kind === 'ROADMAP' && typeof skill.catalogRef.id === 'string'
-          ? [{ kind: 'SKILL_ROADMAP' as const, id: skill.catalogRef.id }] : []) : [];
+          ? [{ kind: 'SKILL_ROADMAP' as const, id: skill.catalogRef.id }] : [])
+          : composedRoadmapIds.slice(0, 20).map(id => ({ kind: 'SKILL_ROADMAP' as const, id })));
         const ownerStatus = outcome?.kind === 'COMPLETE' || outcome?.kind === 'APPLIED_THEN_CHANGED'
           || outcome?.kind === 'APPLIED_THEN_LEARNING_CHANGED' || ownerUnverified;
         const verificationStatus = outcome?.kind === 'UNKNOWN' || outcome?.kind === 'INTEGRITY_FAILURE'
@@ -292,18 +309,22 @@ export function operatorTaskView(
           : verificationStatus === 'UNKNOWN' ? 'UNKNOWN'
           : verificationStatus === 'APPLIED_THEN_CHANGED' || verificationStatus === 'APPLIED_UNVERIFIED' ? 'PARTIAL'
             : state === 'COMPLETED' && verificationStatus !== 'VERIFIED' ? 'UNKNOWN' : state;
-        const targetRefs = edit
+        const targetRefs = structureEdit
+          ? [{ kind: 'MY_ROADMAP' as const, id: structureEdit.planId, revision: structureEdit.sourceRevision }]
+          : edit
           ? [{ kind: 'MY_ROADMAP' as const, id: edit.planId, revision: edit.revision }]
           : append && planId && expectedRevision
           ? [{ kind: 'MY_ROADMAP' as const, id: planId, revision: expectedRevision },
             ...(typeof recipe?.skillRoadmapId === 'string' ? [{ kind: 'SKILL_ROADMAP' as const, id: recipe.skillRoadmapId }] : [])]
           : skillRefs;
-        return projectPendingAction({ version: 1, lane: 'OPERATOR', operation: edit?.operation.kind ?? (append ? 'APPEND' : 'CREATE'), origin,
+        return projectPendingAction({ version: 1, lane: 'OPERATOR',
+          operation: structureEdit ? 'EDIT_COMPOSED_STRUCTURE' : edit?.operation.kind ?? (append ? 'APPEND' : 'CREATE'), origin,
           targetRefs,
           expiresAt: task.expiresAt.toISOString(), state: pendingState, ...(reason.success ? { reason: reason.data } : {}),
           taskId: task.id, taskRevision: task.taskRevision, operationId: op!.id, proposalRevision: op!.proposalRevision,
           recipeHash: op!.recipeHash, effectiveHash: op!.effectiveHash,
-          ...(edit ? { planId: edit.planId, expectedRevision: edit.revision }
+          ...(structureEdit ? { planId: structureEdit.planId, expectedRevision: structureEdit.sourceRevision }
+            : edit ? { planId: edit.planId, expectedRevision: edit.revision }
             : append && planId && expectedRevision ? { planId, expectedRevision } : {}),
           ...(verificationStatus ? { verification: { status: verificationStatus,
             ...(ownerReceiptRef ? { receiptRef: ownerReceiptRef } : {}),

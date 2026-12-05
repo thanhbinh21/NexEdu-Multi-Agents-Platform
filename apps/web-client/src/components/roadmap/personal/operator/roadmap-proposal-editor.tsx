@@ -7,13 +7,12 @@ import {
   searchCareerCatalog,
   type OperatorTaskView,
   type PersonalRoadmapDocument,
-  type PersonalRoadmapResolutions,
   type RoadmapDataset,
 } from '@lms/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { PersonalRoadmapGraph } from '../learning/personal-roadmap-graph';
+import { PersonalRoadmapGraph, type PersonalRoadmapPreviewResolution } from '../learning/personal-roadmap-graph';
 import { formatOperatorSourceRefs, moveOperatorSkill } from './learning-operator-state';
 
 export interface RoadmapProposalEditorProps {
@@ -26,13 +25,74 @@ export interface RoadmapProposalEditorProps {
   busy: boolean;
   dataset: RoadmapDataset | null;
   documentData?: PersonalRoadmapDocument;
+  hideSkillsSection?: boolean;
   previewLabels: Record<string, string>;
-  previewResolutions: PersonalRoadmapResolutions[];
+  previewResolutions: PersonalRoadmapPreviewResolution[];
+  previewSourceRoadmapIds?: readonly string[];
   previewCatalogComplete: boolean;
   reasonClaims?: NonNullable<OperatorTaskView['proposal']>['reasonClaims'];
   onEdit: (nextTitle: string, nextSkillIds: string[]) => void;
   onSaveProposal: () => void;
   onOpenPreviewItem: (placementId: string) => void;
+}
+
+function canonicalFallbackLabel(value: string | undefined, itemId: string): string | undefined {
+  const label = value?.trim();
+  return label && !label.toLowerCase().includes(itemId.toLowerCase()) ? label : undefined;
+}
+
+export function resolveRoadmapPreviewMetadata({
+  documentData,
+  dataset,
+  previewLabels,
+  previewResolutions,
+  previewSourceRoadmapIds = [],
+}: Pick<RoadmapProposalEditorProps, 'documentData' | 'dataset' | 'previewLabels' | 'previewResolutions' | 'previewSourceRoadmapIds'>) {
+  if (!documentData) return { labels: previewLabels, resolutions: previewResolutions, catalogComplete: true };
+  const providedByItem = new Map(previewResolutions.map((resolution) => [resolution.itemId, resolution]));
+  const canonicalItemIds = [...new Set(documentData.placements.flatMap((placement) =>
+    placement.ref.kind === 'CANONICAL' ? [placement.ref.itemId] : []))];
+  const resolutions: PersonalRoadmapPreviewResolution[] = canonicalItemIds.map((itemId) => {
+    const item = dataset?.items.find((candidate) => candidate.id === itemId);
+    const prior = providedByItem.get(itemId);
+    const priorTitle = canonicalFallbackLabel(prior?.title, itemId);
+    const originRoadmapId = documentData.placements.find((placement) =>
+      placement.ref.kind === 'CANONICAL' && placement.ref.itemId === itemId)?.origin?.roadmapId;
+    const sourceRoadmap = item && dataset
+      ? dataset.roadmaps.find((roadmap) => roadmap.id === originRoadmapId
+          && ['SUPPORTED', 'PREVIEW'].includes(roadmap.status)
+          && roadmap.placements.some((placement) => placement.itemId === itemId))
+        ?? previewSourceRoadmapIds.map((id) => dataset.roadmaps.find((roadmap) => roadmap.id === id))
+        .find((roadmap) => roadmap?.placements.some((placement) => placement.itemId === itemId))
+        ?? dataset.roadmaps.find((roadmap) => roadmap.placements.some((placement) => placement.itemId === itemId))
+      : undefined;
+    return {
+      itemId,
+      state: dataset ? item ? 'AVAILABLE' : 'UNAVAILABLE' : prior?.state ?? 'UNVERIFIED',
+      ...(item?.title.trim() || priorTitle ? { title: item?.title.trim() || priorTitle } : {}),
+      ...(sourceRoadmap ? { href: `/roadmaps/${encodeURIComponent(sourceRoadmap.slug)}/items/${encodeURIComponent(itemId)}` } : {}),
+    };
+  });
+  const itemById = new Map((dataset?.items ?? []).map((item) => [item.id, item]));
+  const privateItemById = new Map(documentData.privateItems.map((item) => [item.id, item]));
+  const labels = Object.fromEntries(documentData.placements.map((placement) => {
+    if (placement.ref.kind === 'CANONICAL') {
+      const item = itemById.get(placement.ref.itemId);
+      const priorTitle = canonicalFallbackLabel(providedByItem.get(placement.ref.itemId)?.title, placement.ref.itemId);
+      const fallback = canonicalFallbackLabel(previewLabels[placement.id] || placement.context, placement.ref.itemId);
+      return [placement.id, item?.title.trim() || priorTitle
+        || fallback || (dataset ? 'Chủ đề chuẩn không khả dụng' : 'Chủ đề chuẩn chưa xác minh')];
+    }
+    return [placement.id, privateItemById.get(placement.ref.privateItemId)?.title?.trim()
+      || previewLabels[placement.id]?.trim() || placement.context?.trim() || 'Mục cá nhân'];
+  }));
+  const sourceRoadmapsAvailable = previewSourceRoadmapIds.every((id) =>
+    dataset?.roadmaps.some((roadmap) => roadmap.id === id && (roadmap.status === 'SUPPORTED' || roadmap.status === 'PREVIEW')));
+  return {
+    labels,
+    resolutions,
+    catalogComplete: Boolean(dataset && sourceRoadmapsAvailable && resolutions.every((resolution) => resolution.state === 'AVAILABLE')),
+  };
 }
 
 export function RoadmapProposalEditor({
@@ -45,8 +105,10 @@ export function RoadmapProposalEditor({
   busy,
   dataset,
   documentData,
+  hideSkillsSection = false,
   previewLabels,
   previewResolutions,
+  previewSourceRoadmapIds = [],
   previewCatalogComplete,
   reasonClaims = [],
   onEdit,
@@ -54,6 +116,10 @@ export function RoadmapProposalEditor({
   onOpenPreviewItem,
 }: RoadmapProposalEditorProps) {
   const [skillQuery, setSkillQuery] = useState('');
+
+  const previewMetadata = useMemo(() => {
+    return resolveRoadmapPreviewMetadata({ documentData, dataset, previewLabels, previewResolutions, previewSourceRoadmapIds });
+  }, [dataset, documentData, previewLabels, previewResolutions, previewSourceRoadmapIds]);
 
   const proposalEdited = title.trim() !== (proposalTitle ?? '')
     || selectedSkills.join('|') !== proposalSkillIds.join('|');
@@ -72,7 +138,7 @@ export function RoadmapProposalEditor({
     <div className="grid gap-4">
       <details className="rounded-xl border border-border/70 bg-muted/15 p-3.5 text-sm">
         <summary className="cursor-pointer font-medium text-foreground">
-          Chỉnh sửa tên và danh sách Skill ({selectedSkills.length}/{skillLimit})
+          {hideSkillsSection ? 'Chỉnh sửa tên lộ trình' : `Chỉnh sửa tên và danh sách Skill (${selectedSkills.length}/${skillLimit})`}
         </summary>
         <div className="mt-3.5 grid gap-4">
           <label htmlFor="operator-title" className="grid gap-1.5 text-sm font-medium">
@@ -87,7 +153,8 @@ export function RoadmapProposalEditor({
             />
           </label>
 
-          <fieldset disabled={!canEdit} className="grid gap-2.5 disabled:opacity-70" aria-labelledby="operator-skills-heading">
+          {!hideSkillsSection && (
+            <fieldset disabled={!canEdit} className="grid gap-2.5 disabled:opacity-70" aria-labelledby="operator-skills-heading">
             <legend id="operator-skills-heading" className="text-sm font-medium">
               Skill được chọn (tối đa {skillLimit})
             </legend>
@@ -210,13 +277,14 @@ export function RoadmapProposalEditor({
                 )}
               </ul>
             )}
-          </fieldset>
+            </fieldset>
+          )}
 
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="outline"
-              disabled={!canEdit || !title.trim() || selectedSkills.length === 0 || !proposalEdited}
+              disabled={!canEdit || !title.trim() || (!hideSkillsSection && selectedSkills.length === 0) || !proposalEdited}
               loading={busy}
               onClick={onSaveProposal}
             >
@@ -242,7 +310,7 @@ export function RoadmapProposalEditor({
         </p>
       )}
 
-      {!previewCatalogComplete && (
+      {(!previewCatalogComplete || !previewMetadata.catalogComplete) && (
         <Alert variant="warning">
           <AlertTitle>Chưa thể kiểm tra đầy đủ catalog công khai</AlertTitle>
           <AlertDescription>
@@ -307,11 +375,12 @@ export function RoadmapProposalEditor({
           <div className="mt-3">
             <PersonalRoadmapGraph
               document={documentData}
-              labels={previewLabels}
+              labels={previewMetadata.labels}
               savedPlacementIds={new Set(documentData.placements.map((placement) => placement.id))}
-              resolutions={previewResolutions}
+              resolutions={previewMetadata.resolutions}
               onOpen={onOpenPreviewItem}
               layout="sections"
+              preview
             />
           </div>
         </details>

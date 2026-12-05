@@ -80,10 +80,46 @@ function parseOperatorTaskView(data: unknown): OperatorTaskView | null {
   const candidate = data as Partial<OperatorTaskView>;
   return typeof candidate.taskId === 'string' && typeof candidate.status === 'string' ? (candidate as OperatorTaskView) : null;
 }
+
+export function shouldPromoteInlineTaskToShared(task: OperatorTaskView, linked: boolean): boolean {
+  return linked && task.kind === 'GOAL_TO_SKILLS' && task.status === 'WAITING_CONFIRMATION';
+}
+
+function formatCitationBlock(
+  text: string,
+  citationRefs: readonly string[],
+  supportingSources: ReadonlyArray<{ citationRefs: readonly string[] }>,
+  conversationId: string,
+  turnId: string,
+) {
+  const citedSourceIndexes = new Set(citationRefs.flatMap((ref) => {
+    const index = supportingSources.findIndex((source) => source.citationRefs.includes(ref));
+    return index >= 0 ? [index] : [];
+  }));
+  const inlineSourceIndexes = new Set<number>();
+  const formatted = formatCompanionDisplayText(text, { citationRefs, supportingSources });
+  const linkedText = formatted.split(/(```[\s\S]*?```|`[^`]+`)/g).map((part) => {
+    if (part.startsWith('`')) return part;
+    return part.replace(/\[(\d+)\](?!\()/gu, (_marker, number: string) => {
+      const index = Number(number) - 1;
+      if (!citedSourceIndexes.has(index)) return '[nguồn chưa được xác minh]';
+      inlineSourceIndexes.add(index);
+      return `[${number}](/ai?conversation=${encodeURIComponent(conversationId)}#source-${turnId}-${index})`;
+    });
+  }).join('');
+
+  return {
+    text: linkedText,
+    remainingSourceIndexes: [...citedSourceIndexes].filter((index) => !inlineSourceIndexes.has(index)),
+  };
+}
+
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
 
 function InlineTurnWorkflowLoader({
   taskId,
+  conversationId,
+  turnLink,
   actorId,
   catalog,
   capabilities,
@@ -91,14 +127,18 @@ function InlineTurnWorkflowLoader({
   onSelectFeedback,
   sharedOperatorTask,
   sharedOperatorHandlers,
+  onSelectSharedTask,
 }: {
   taskId: string;
+  conversationId: string;
+  turnLink: Pick<CompanionTurnView, 'actionRef' | 'actionRecovery'>;
   actorId: string | null;
   catalog?: RoadmapCatalogSnapshot | null;
   capabilities: OperatorCapabilities | null;
   actionRead: number;
   onSelectFeedback?: (task: OperatorTaskView) => void;
   sharedOperatorTask?: OperatorTaskView | null;
+  onSelectSharedTask: (taskId: string) => void;
   sharedOperatorHandlers?: {
     busy: boolean;
     pending: boolean;
@@ -127,7 +167,13 @@ function InlineTurnWorkflowLoader({
   const [localReadRevision, setLocalReadRevision] = useState(0);
   const pendingCmd = useRef<{ action: 'cancel' | 'confirm' | 'recover'; body: Record<string, unknown>; expectedRevision: number } | null>(null);
 
-  const usingShared = Boolean(sharedOperatorTask && sharedOperatorTask.taskId === taskId && sharedOperatorHandlers);
+  const sharedTaskLinked = Boolean(sharedOperatorTask?.taskId === taskId && verifyWorkflowLinkage({
+    requestedConversationId: conversationId,
+    requestedWorkflowTaskId: taskId,
+    loadedConversationTurns: [turnLink],
+    loadedTaskOrigin: sharedOperatorTask.pendingAction?.origin ?? null,
+  }).linked);
+  const usingShared = Boolean(sharedTaskLinked && sharedOperatorHandlers);
   const task = usingShared ? sharedOperatorTask! : localTask;
 
   useEffect(() => {
@@ -141,13 +187,15 @@ function InlineTurnWorkflowLoader({
         const res = await personalApi<unknown>(`/api/learning-operator/tasks/${encodeURIComponent(taskId)}`, undefined, actorId);
         if (!active) return;
         const parsed = res.success ? parseOperatorTaskView(res.data) : null;
-        if (parsed && verifyWorkflowLinkage({
-          requestedConversationId: '',
+        const linked = parsed && verifyWorkflowLinkage({
+          requestedConversationId: conversationId,
           requestedWorkflowTaskId: taskId,
-          loadedConversationTurns: [{ actionRef: { kind: 'ROADMAP', taskId: parsed.taskId } }],
-          loadedTaskOrigin: null,
-        }).linked) {
+          loadedConversationTurns: [turnLink],
+          loadedTaskOrigin: parsed.pendingAction?.origin ?? null,
+        }).linked;
+        if (parsed && linked) {
           setLocalTask(parsed);
+          if (shouldPromoteInlineTaskToShared(parsed, linked)) onSelectSharedTask(parsed.taskId);
           if (pendingCmd.current && parsed.revision > pendingCmd.current.expectedRevision) {
             pendingCmd.current = null;
             if (['WAITING_CONFIRMATION', 'WAITING_INPUT'].includes(parsed.status)) {
@@ -172,7 +220,7 @@ function InlineTurnWorkflowLoader({
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [actionRead, actorId, localReadRevision, taskId, usingShared]);
+  }, [actionRead, actorId, conversationId, localReadRevision, onSelectSharedTask, taskId, turnLink, usingShared]);
 
   const runLocalAction = async (action: 'cancel' | 'confirm' | 'recover') => {
     if (!actorId || actionBusy || !localTask) return;
@@ -223,6 +271,14 @@ function InlineTurnWorkflowLoader({
   }
   if (!task) {
     return error ? <div role="alert" className="rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-xs text-destructive">{error}</div> : null;
+  }
+
+  if (!usingShared && shouldPromoteInlineTaskToShared(task, true)) {
+    return (
+      <p role="status" className="rounded-xl border border-border bg-card/80 p-3 text-xs text-muted-foreground">
+        Đang đồng bộ đề xuất để mở phần chỉnh sửa và xác minh nguồn.
+      </p>
+    );
   }
 
   return (
@@ -298,6 +354,7 @@ export interface AgentChatTimelineProps {
   error: string;
   operatorTask: OperatorTaskView | null;
   operatorWorkflowHandlers: React.ComponentProps<typeof InlineTurnWorkflowLoader>['sharedOperatorHandlers'];
+  onSelectSharedTask: (taskId: string) => void;
   operatorCommandError: string;
   operatorRecoveryNotFound: boolean;
   requestRecoveryId?: string;
@@ -350,6 +407,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     error,
     operatorTask,
     operatorWorkflowHandlers,
+    onSelectSharedTask,
     operatorCommandError,
     operatorRecoveryNotFound,
     requestRecoveryId,
@@ -823,6 +881,8 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                   <InlineTurnWorkflowLoader
                     key={`${turn.actionRef.taskId}:${actionRead}`}
                     taskId={turn.actionRef.taskId}
+                    conversationId={conversationId}
+                    turnLink={turn}
                     actorId={actorId}
                     catalog={catalog}
                     capabilities={operatorCapabilities}
@@ -830,6 +890,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                     onSelectFeedback={onSelectFeedbackTask}
                     sharedOperatorTask={operatorTask}
                     sharedOperatorHandlers={operatorWorkflowHandlers}
+                    onSelectSharedTask={onSelectSharedTask}
                   />
                 )}
 
@@ -953,7 +1014,8 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                           : itemEditDecision.operation === 'ITEM_REMOVE' ? 'Xóa mục'
                             : itemEditDecision.operation === 'ITEM_UPDATE' ? 'Cập nhật mục'
                               : itemEditDecision.operation === 'ITEM_REORDER' ? 'Sắp xếp mục'
-                                : 'Đổi tên lộ trình'})
+                                : itemEditDecision.operation === 'EDIT_COMPOSED_STRUCTURE' ? 'Tổ chức lại giai đoạn & mục'
+                                  : 'Đổi tên lộ trình'})
                       </p>
                       <p className="mt-1 text-xs text-muted-foreground">{itemEditDecision.summary}</p>
                       <Button
@@ -1023,28 +1085,42 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                     ) : null}
 
                     <div className="flex flex-col gap-3 text-sm leading-relaxed">
-                      {safeResult.blocks.map((block, index) => (
-                        <div key={index}>
-                          <CompanionMarkdown text={formatCompanionDisplayText(block.text, { citationRefs: block.citationRefs, supportingSources: safeResult.supportingSources })} />
-                          {block.citationRefs.map((citationId) => {
-                            const sourceIndex = safeResult.supportingSources.findIndex((source) => source.citationRefs.includes(citationId));
-                            return sourceIndex >= 0 ? (
-                              <a key={citationId} href={`#source-${turn.turnId}-${sourceIndex}`} className="ml-1 text-xs text-primary underline" aria-label={`Nguồn hỗ trợ ${sourceIndex + 1}`}>
+                      {safeResult.blocks.map((block, index) => {
+                        const citationDisplay = formatCitationBlock(
+                          block.text, block.citationRefs, safeResult.supportingSources, conversationId, turn.turnId,
+                        );
+                        return (
+                          <div key={index}>
+                            <CompanionMarkdown text={citationDisplay.text} />
+                            {citationDisplay.remainingSourceIndexes.map((sourceIndex) => (
+                              <a key={sourceIndex} href={`#source-${turn.turnId}-${sourceIndex}`} className="ml-1 text-xs text-primary underline" aria-label={`Nguồn hỗ trợ ${sourceIndex + 1}`}>
                                 [{sourceIndex + 1}]
                               </a>
-                            ) : null;
-                          })}
-                        </div>
-                      ))}
+                            ))}
+                          </div>
+                        );
+                      })}
                     </div>
 
                     {modelNarrative && (
                       <section aria-label="Phần AI tổng hợp từ nguồn đã đọc" className="mt-4 border-t border-border/40 pt-3">
                         <h3 className="mb-2 text-xs font-semibold text-muted-foreground">AI tổng hợp từ các nguồn đã đọc</h3>
                         <div className="flex flex-col gap-2.5 text-sm">
-                          {modelNarrative.blocks.map((block, index) => (
-                            <CompanionMarkdown key={index} text={formatCompanionDisplayText(block.text, { citationRefs: block.citationRefs, supportingSources: safeResult.supportingSources })} />
-                          ))}
+                          {modelNarrative.blocks.map((block, index) => {
+                            const citationDisplay = formatCitationBlock(
+                              block.text, block.citationRefs, safeResult.supportingSources, conversationId, turn.turnId,
+                            );
+                            return (
+                              <div key={index}>
+                                <CompanionMarkdown text={citationDisplay.text} />
+                                {citationDisplay.remainingSourceIndexes.map((sourceIndex) => (
+                                  <a key={sourceIndex} href={`#source-${turn.turnId}-${sourceIndex}`} className="ml-1 text-xs text-primary underline" aria-label={`Nguồn hỗ trợ ${sourceIndex + 1}`}>
+                                    [{sourceIndex + 1}]
+                                  </a>
+                                ))}
+                              </div>
+                            );
+                          })}
                         </div>
                       </section>
                     )}
@@ -1058,6 +1134,8 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                               id={`source-${turn.turnId}-${index}`}
                               key={'itemId' in source ? `ITEM:${source.itemId}` : `${source.kind}:${source.sourceId}`}
                               href={source.href}
+                              target={source.href.startsWith('http') ? '_blank' : undefined}
+                              rel={source.href.startsWith('http') ? 'noopener noreferrer' : undefined}
                               className="truncate rounded-xl border border-border/60 bg-background/60 p-2.5 text-xs transition-colors hover:bg-secondary"
                             >
                               <span className="font-semibold text-primary">[{index + 1}]</span> {source.title}

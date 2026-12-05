@@ -109,6 +109,20 @@ describe('unified provider wire modes', () => {
       .toEqual({ mode: 'JSON_INTENT', decision: unifiedDecision });
   });
 
+  it('distinguishes a length-truncated unified result from an invalid result shape', () => {
+    const selected = unifiedProfile();
+    const unified = unifiedRequest(selected);
+    const preparedUnified = adapter.prepareUnifiedForAdmission(unified, selected);
+    const response = (finish_reason: string, content: string) => ({ id: 'invalid-json-result', model: selected.model,
+      choices: [{ finish_reason, message: { content } }],
+      usage: { prompt_tokens: 20, completion_tokens: 12, total_tokens: 32, cost: '0.0001' } });
+
+    expect(() => adapter.extract(unified, selected, preparedUnified, response('length', '{"schemaVersion":1')))
+      .toThrowError(expect.objectContaining({ category: 'MALFORMED_RESPONSE', malformedDetail: 'FINISH_LENGTH' }));
+    expect(() => adapter.extract(unified, selected, preparedUnified, response('stop', '{}')))
+      .toThrowError(expect.objectContaining({ category: 'MALFORMED_RESPONSE', malformedDetail: 'INVALID_UNIFIED_RESULT' }));
+  });
+
   it('sends trusted native tools without any structured response schema and normalizes one call', () => {
     const selected = unifiedProfile('NATIVE_TOOLS');
     const unified = unifiedRequest(selected, true);

@@ -148,3 +148,44 @@ it('checks the current ENV Admin before reading the usage ledger', async () => {
   expect(result).toMatchObject({ success: false, code: 403, data: null, trace_id: 'trace-usage' });
   expect(prisma.$queryRaw).not.toHaveBeenCalled();
 });
+
+it('A02: separates KNOWLEDGE_ANALYST from STUDY_COACH childTasks in runtime workload', async () => {
+  const aiChildTaskGroupBy = vi.fn().mockImplementation(async ({ where }: { where: { kind?: string } }) => {
+    if (where.kind === 'STUDY_COACH') return [{ status: 'RUNNING', _count: { _all: 3 } }];
+    if (where.kind === 'KNOWLEDGE_ANALYST') return [{ status: 'COMPLETED', _count: { _all: 2 } }];
+    return [];
+  });
+  const prisma = {
+    aiRuntimeAuthority: { findUnique: vi.fn().mockResolvedValue(null) },
+    learningOperatorTask: { count: vi.fn().mockResolvedValue(1) },
+    aiProviderAttempt: { count: vi.fn().mockResolvedValue(4) },
+    aiUnifiedRun: { groupBy: vi.fn().mockResolvedValue([]) },
+    aiStudySession: { groupBy: vi.fn().mockResolvedValue([{ status: 'ACTIVE', _count: { _all: 5 } }]) },
+    aiChildTask: { groupBy: aiChildTaskGroupBy },
+    $queryRaw: vi.fn().mockResolvedValue([{ count: 2n }]),
+  };
+  const ai = {
+    getRuntimeCapabilities: vi.fn().mockResolvedValue({ providerDispatchEnabled: true, capabilities: [] }),
+    getUnifiedRuntimeRoutes: vi.fn().mockResolvedValue([]),
+  };
+  const auth = { assertAdminActor: vi.fn().mockResolvedValue(undefined) };
+  const controller = new AdminAiController(prisma as never, ai as never, auth as never);
+  vi.spyOn(controller as never, 'ensureAiReadGrant' as never).mockResolvedValue({ ok: true, userId: 'admin-1' } as never);
+  const status = vi.fn();
+
+  const res = await controller.getRuntime(
+    { headers: { authorization: 'Bearer ok', 'x-user-id': 'admin-1', 'x-trace-id': 't-1' } },
+    { status },
+  );
+
+  expect(status).toHaveBeenCalledWith(200);
+  expect(aiChildTaskGroupBy).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ kind: 'KNOWLEDGE_ANALYST' }),
+  }));
+  expect(aiChildTaskGroupBy).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ kind: 'STUDY_COACH' }),
+  }));
+  const roles = (res as { data: { unified: { roles: Record<string, unknown> } } }).data.unified.roles;
+  expect(roles.STUDY).toMatchObject({ work: { total: 5 }, childTasks: { total: 3 } });
+  expect(roles.ANALYSIS).toMatchObject({ work: { total: 2 } });
+});

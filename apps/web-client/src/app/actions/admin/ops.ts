@@ -344,7 +344,11 @@ export interface AdminAiRuntimeStatusDto {
     conversationCount: number | null;
     roles: {
       MAIN: { runs: { statuses: Record<string, number> | null; total: number | null }; work: null };
-      STUDY: { runs: { statuses: Record<string, number> | null; total: number | null }; work: { statuses: Record<string, number> | null; total: number | null } };
+      STUDY: {
+        runs: { statuses: Record<string, number> | null; total: number | null };
+        work: { statuses: Record<string, number> | null; total: number | null };
+        childTasks?: { statuses: Record<string, number> | null; total: number | null };
+      };
       ANALYSIS: { runs: { statuses: Record<string, number> | null; total: number | null }; work: { statuses: Record<string, number> | null; total: number | null } };
     };
     partial: boolean;

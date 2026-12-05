@@ -216,7 +216,7 @@ export function AiWorkspaceFrame({
           inert={mobile && sidebarOpen}
           className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/40"
         >
-          <header className="z-10 flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-card/85 px-4 py-2.5 backdrop-blur-md">
+          <header className="z-10 flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-card/85 px-3 py-2.5 backdrop-blur-md sm:px-4">
             <div className="flex min-w-0 items-center gap-2.5">
               {!sidebarOpen && (
                 <Button

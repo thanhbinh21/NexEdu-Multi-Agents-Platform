@@ -34,7 +34,8 @@ describe('AdminAiRuntimePanel', () => {
     expect(markup).toContain('DEGRADED');
     expect(markup).toContain('Dung lượng khả dụng');
     expect(markup).toContain('UNAVAILABLE');
-    expect(markup).toContain('AI hiện tạm thời không khả dụng. Vui lòng thử lại sau.');
+    expect(markup).toContain('Năng lực companion-text hiện tạm thời không khả dụng. Vui lòng thử lại sau.');
+    expect(markup).not.toContain('AI hiện tạm thời không khả dụng');
     expect(markup).not.toContain('secret-provider');
     expect(markup).not.toContain('private-model');
     expect(markup).not.toContain('raw provider failure');

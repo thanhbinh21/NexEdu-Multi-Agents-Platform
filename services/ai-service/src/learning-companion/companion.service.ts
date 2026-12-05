@@ -17,9 +17,11 @@ import { developmentSession } from '../agent-core/policies/development-session.j
 import { browserLiveSession } from '../qualification/browser-live-session.js';
 import { z } from 'zod';
 import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult } from './companion-practice.js';
-import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, companionProviderDispositionSchema } from '@lms/types';
+import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, companionProviderDispositionSchema,
+  ownerComposedRoadmapInputV3Schema, type OwnerComposedRoadmapInputV3 } from '@lms/types';
 import type { AgentOwnedRoadmapReadArgsV1, AgentPublicRoadmapReadArgsV1, AgentRoadmapDetailArgsV1, AgentRoadmapEntityRefV1, AgentRoadmapReadSummaryV1, AgentReadObservationV1, AgentReadPageV1, AiBackgroundJob, CompanionReadDecisionInputV1, CompanionReadDecisionV1, CompanionReadViewV1, CompanionReadModelNarrativeV1, CompanionActionDecision, CompanionActionOptions, CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, CompanionKnowledgePassage, ResolvedCompanionContext, RoadmapCatalogSnapshot, OwnerAdmission } from '@lms/types';
 type CompanionProviderDisposition = z.infer<typeof companionProviderDispositionSchema>;
+import { parseWorkingState } from './unified-context.js';
 import type { RemoteCompanionContextResolver } from './remote-companion-context.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapPage, getPublicRoadmapDetailPage } from './course-roadmap.source.js';
 import { randomUUID } from 'node:crypto';
@@ -333,6 +335,7 @@ export type PreparedCompanionActionAdmission = {
   taskRequestHash: string;
   consent: { termsVersion: string; profileVersion: string; accepted: true };
   selectedSkillRoadmapIds?: string[];
+  compositionDraft?: OwnerComposedRoadmapInputV3;
   append?: CreateCompanionRoadmapActionRequest['append'];
   kind?: 'GOAL_TO_SKILLS' | 'EDIT_OWNED_ROADMAP';
   operations?: string[];
@@ -2013,6 +2016,15 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }, { timeout: 15_000 });
   }
 
+  private async closeUnifiedRunInTx(tx: PrismaTypes.TransactionClient, turnId: string, writerGeneration: number, status: 'FAILED' | 'UNKNOWN') {
+    if (typeof tx.aiUnifiedRun?.updateMany === 'function') {
+      await tx.aiUnifiedRun.updateMany({
+        where: { turnId, status: { in: ['QUEUED', 'RUNNING'] }, writerGeneration },
+        data: { status },
+      });
+    }
+  }
+
   private async reconcileTurnDispatch(turn: LearningCompanionTurn): Promise<CompanionTurnReconciliation> {
     const journal = parseBudgetJournal(turn.usageJournal);
     const snapshotHash = serviceBodyHash(turn.usageJournal ?? null);
@@ -2021,6 +2033,20 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       return { snapshotHash, journal: reconciled, dispatchState: journalDispatchState(reconciled) };
     }
     if (!journal || !isCompanionBudgetJournalV2(journal)) {
+      if (typeof this.prisma.aiUnifiedRun?.findUnique === 'function') {
+        const unifiedRun = await this.prisma.aiUnifiedRun.findUnique({ where: { turnId: turn.id }, select: { id: true, status: true } });
+        if (unifiedRun) {
+          const steps = typeof this.prisma.aiRunStepReservation?.findMany === 'function'
+            ? await this.prisma.aiRunStepReservation.findMany({ where: { runId: unifiedRun.id }, select: { status: true } })
+            : [];
+          const dispatchState: CompanionDispatchState = steps.some((step) => ['UNKNOWN', 'SENT', 'RESERVED'].includes(step.status))
+            ? 'UNKNOWN'
+            : steps.some((step) => step.status === 'SETTLED')
+              ? 'SENT'
+              : (turn.dispatchState as CompanionDispatchState);
+          return { snapshotHash, ...(journal ? { journal } : {}), dispatchState };
+        }
+      }
       return { snapshotHash, ...(journal ? { journal } : {}), dispatchState: turn.dispatchState as CompanionDispatchState };
     }
     let reconciled: CompanionBudgetJournalV2 = journal;
@@ -3058,6 +3084,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       termsVersion: unifiedConsentRaw.termsVersion,
       profileVersion: unifiedConsentRaw.profileVersion,
       disclosure: unifiedConsentRaw.disclosure,
+      ...(unifiedConsentRaw.consentSummary ? { consentSummary: unifiedConsentRaw.consentSummary } : {}),
+      ...(unifiedConsentRaw.disclosureSections?.length ? { disclosureSections: unifiedConsentRaw.disclosureSections } : {}),
     } : undefined;
     return companionCapabilitiesSchema.parse({
       unifiedEnabled: Boolean(unifiedConsentProfile),
@@ -3410,12 +3438,18 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const parsedJournal = parseBudgetJournal(usageJournal);
     const fallbackJournal = isCompanionFallbackJournalV3(parsedJournal) ? parsedJournal : undefined;
     const providerMode = usageJournal?.providerMode;
-    const answerOrigin = storedResult && fallbackJournal?.inferenceFallback.state === 'COMPLETED'
-      ? companionProviderMode(fallbackJournal.inferenceFallback.activeProvider)
-      : storedResult && typeof providerMode === 'string'
-        && ['OPENROUTER', 'GROQ', 'DEEPSEEK', 'VIBI', 'OPENAI_COMPATIBLE', 'UNKNOWN', 'GEMINI'].includes(providerMode)
-        ? providerMode as 'OPENROUTER' | 'GROQ' | 'DEEPSEEK' | 'VIBI' | 'OPENAI_COMPATIBLE' | 'UNKNOWN' | 'GEMINI'
-        : storedResult ? 'SCRIPTED' : undefined;
+    const storedOrigin = storedResult && record(turn.result) && typeof turn.result.answerOrigin === 'string'
+      && ['GEMINI', 'OPENROUTER', 'GROQ', 'DEEPSEEK', 'VIBI', 'OPENAI_COMPATIBLE', 'LOCAL', 'UNKNOWN', 'SCRIPTED'].includes(turn.result.answerOrigin)
+      ? turn.result.answerOrigin as CompanionTurnView['answerOrigin']
+      : undefined;
+    const isUnifiedTurn = Boolean(inputObj?.unified);
+    const answerOrigin = storedOrigin
+      ?? (storedResult && fallbackJournal?.inferenceFallback.state === 'COMPLETED'
+        ? companionProviderMode(fallbackJournal.inferenceFallback.activeProvider)
+        : storedResult && typeof providerMode === 'string'
+          && ['OPENROUTER', 'GROQ', 'DEEPSEEK', 'VIBI', 'OPENAI_COMPATIBLE', 'UNKNOWN', 'GEMINI', 'LOCAL'].includes(providerMode)
+          ? providerMode as CompanionTurnView['answerOrigin']
+          : storedResult ? (isUnifiedTurn ? 'UNKNOWN' : 'SCRIPTED') : undefined);
     const answerPurpose = storedResult && record(turn.result)
       && (turn.result.answerPurpose === 'CATALOG_LOOKUP' || turn.result.answerPurpose === 'PERSONAL_ROADMAP_READ')
       ? turn.result.answerPurpose : undefined;
@@ -3525,8 +3559,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
               termsVersion: conversation.operatorConsentTermsVersion, profileVersion: conversation.operatorConsentProfileVersion,
             } } : {}),
         expiresAt: conversation.payloadExpiresAt.toISOString() } : undefined;
+    const workingState = parseWorkingState((conversation as { workingState?: unknown }).workingState);
     return companionConversationViewSchema.parse({ conversationId: conversation.id, revision: conversation.revision, status,
       engineVersion: conversation.engineVersion,
+      ...(workingState?.workflowMode ? { workflowMode: workingState.workflowMode } : {}),
+      ...(workingState?.roadmapWorkflow ? { roadmapWorkflow: workingState.roadmapWorkflow } : {}),
       turns, nextCursor, ...(consent ? { consent } : {}) });
   }
 
@@ -3846,12 +3883,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (binding.phase !== 'PREPARED') throw operatorError('RECOVERY_UNAVAILABLE');
       const task = await tx.learningOperatorTask.findFirst({ where: { id: taskId, ownerId: actor.userId, requestId } });
       const payload = record(task?.payload) ? task.payload : undefined;
-      const isEditOwnedBinding = binding.kind === 'EDIT_OWNED_ROADMAP';
+        const isEditOwnedBinding = binding.kind === 'EDIT_OWNED_ROADMAP';
       const payloadMatches = isEditOwnedBinding
         ? Boolean(task && task.kind === 'EDIT_OWNED_ROADMAP'
           && serviceBodyHash({ operations: payload?.operations ?? null, recipe: payload?.recipe ?? null })
           === serviceBodyHash({ operations: binding.operations ?? null, recipe: binding.recipe ?? null }))
         : Boolean(task && task.kind === 'GOAL_TO_SKILLS' && payload?.goal === maskOperatorGoal(goal)
+          && serviceBodyHash(payload?.compositionDraft ?? null) === serviceBodyHash(binding.compositionDraft ?? null)
           && serviceBodyHash(payload?.append ?? null) === serviceBodyHash(binding.append ?? null));
       if (!payloadMatches) throw operatorError('RECOVERY_UNAVAILABLE');
       await tx.learningCompanionTurn.update({ where: { id: current.id }, data: {
@@ -3863,6 +3901,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           ...(replayHash ? { replayHash } : {}),
           ...(Array.isArray(binding.selectedSkillRoadmapIds) && binding.selectedSkillRoadmapIds.length
             ? { selectedSkillRoadmapIds: binding.selectedSkillRoadmapIds } : {}),
+          ...(record(binding.compositionDraft) ? { compositionDraft: binding.compositionDraft } : {}),
           ...(record(binding.backupConsent) ? { backupConsent: binding.backupConsent } : {}),
           ...(binding.append ? { append: binding.append } : {}),
           ...(binding.compositionChild ? { compositionChild: binding.compositionChild } : {}),
@@ -4503,6 +4542,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       goal: request.goal,
       consent: request.operatorConsent,
       ...(request.selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds: request.selectedSkillRoadmapIds } : {}),
+      ...(request.compositionDraft ? { compositionDraft: request.compositionDraft } : {}),
       ...(request.backupConsent ? { backupConsent: request.backupConsent } : {}),
       ...(request.append ? { append: request.append } : {}),
     };
@@ -4516,6 +4556,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         goal: maskedGoal,
         operatorConsent: request.operatorConsent,
         ...(request.selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds: request.selectedSkillRoadmapIds } : {}),
+        ...(request.compositionDraft ? { compositionDraft: request.compositionDraft } : {}),
         ...(request.append ? { append: request.append } : {}),
         ...(request.backupConsent ? { backupConsent: request.backupConsent } : {}),
       },
@@ -4662,6 +4703,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
               operatorConsent: request.operatorConsent,
               replayHash,
               ...(request.selectedSkillRoadmapIds?.length ? { selectedSkillRoadmapIds: request.selectedSkillRoadmapIds } : {}),
+              ...(request.compositionDraft ? { compositionDraft: request.compositionDraft } : {}),
               ...(request.backupConsent ? { backupConsent: request.backupConsent } : {}),
               ...(request.append ? { append: request.append } : {}),
             },
@@ -4692,6 +4734,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ? binding.selectedSkillRoadmapIds : undefined;
     const append = companionAppendBindingSchema.safeParse(binding.append);
     if (binding.append !== undefined && !append.success) throw operatorError('RECOVERY_UNAVAILABLE');
+    const compositionDraftParsed = binding.compositionDraft === undefined ? undefined : ownerComposedRoadmapInputV3Schema.safeParse(binding.compositionDraft);
+    if (compositionDraftParsed && !compositionDraftParsed.success) throw operatorError('RECOVERY_UNAVAILABLE');
     return {
       actorId,
       conversationId,
@@ -4701,6 +4745,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       taskRequestHash: binding.taskRequestHash,
       consent,
       ...(selectedSkillRoadmapIds ? { selectedSkillRoadmapIds } : {}),
+      ...(compositionDraftParsed?.success ? { compositionDraft: compositionDraftParsed.data } : {}),
       ...(append.success ? { append: append.data } : {}),
       ...(binding.kind === 'EDIT_OWNED_ROADMAP' && Array.isArray(binding.operations) && record(binding.recipe)
         ? { kind: 'EDIT_OWNED_ROADMAP' as const, operations: binding.operations.filter((op): op is string => typeof op === 'string'), recipe: binding.recipe }
@@ -4730,6 +4775,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     await this.assertAdmission(actor);
     await this.assertActive(actor);
     if (!this.operatorTasks) throw operatorError('UNAVAILABLE', 503);
+    await this.operatorTasks.refreshRuntimePolicy(actor);
     const operatorPolicy = this.operatorTasks.policy;
     if (!operatorPolicy.enabled || !isAgentPolicyEnabled(operatorPolicy)) throw operatorError('UNAVAILABLE', 503);
     const expectedTermsVersion = operatorPolicy.providerEnabled ? operatorPolicy.provider?.termsVersion : operatorPolicy.version;
@@ -4891,6 +4937,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           goal,
           consent: descriptor.consent,
           ...(descriptor.selectedSkillRoadmapIds ? { selectedSkillRoadmapIds: descriptor.selectedSkillRoadmapIds } : {}),
+          ...(descriptor.compositionDraft ? { compositionDraft: descriptor.compositionDraft } : {}),
           ...(backupConsent ? { backupConsent } : {}),
           ...(append ? { append } : {}),
         };
@@ -4991,6 +5038,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
             goal: binding.goal,
             operatorConsent,
             ...(selectedSkillRoadmapIds ? { selectedSkillRoadmapIds } : {}),
+            ...(binding.compositionDraft ? { compositionDraft: binding.compositionDraft } : {}),
             ...(append ? { append } : {}),
             ...(backupConsent ? { backupConsent } : {}),
           };
@@ -5855,6 +5903,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
               cancelReceipt: Prisma.DbNull } : {}),
           workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 }, revision: { increment: 1 },
         } });
+        if (!canRequeue) {
+          await this.closeUnifiedRunInTx(tx, turn.id, writerGeneration, uncertain ? 'UNKNOWN' : 'FAILED');
+        }
         releasedSlots++;
       }
       const enabled = this.config.enabled && this.config.mode !== 'OFF' && this.config.profileVersion && this.config.termsVersion;
@@ -5957,6 +6008,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
             cancelReceipt: Prisma.DbNull } : {}),
           workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 }, revision: { increment: 1 },
         } });
+        if (!canRequeue) {
+          await this.closeUnifiedRunInTx(tx, turn.id, writerGeneration, terminalState === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED');
+        }
       }
 
       const authorityCap = await tx.aiRuntimeAuthority?.findUnique?.({
@@ -6092,16 +6146,29 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         || outbox.boundWriterGeneration !== generation) return { started: false };
       if (outbox.executionAttempts >= 3) {
         const journal = record(turn.usageJournal) ? turn.usageJournal : undefined;
+        const unifiedRun = typeof tx.aiUnifiedRun?.findUnique === 'function'
+          ? await tx.aiUnifiedRun.findUnique({ where: { turnId: turn.id }, select: { id: true } })
+          : null;
+        const unifiedSteps = unifiedRun && typeof tx.aiRunStepReservation?.findMany === 'function'
+          ? await tx.aiRunStepReservation.findMany({ where: { runId: unifiedRun.id }, select: { status: true } })
+          : [];
+        const unifiedUncertain = unifiedSteps.some(step => ['UNKNOWN', 'SENT', 'RESERVED'].includes(step.status));
+        const unifiedHasSettled = unifiedSteps.some(step => step.status === 'SETTLED');
         const uncertain = turn.dispatchState !== 'NOT_SENT' || readCompanionRecoveryLocator(turn.usageJournal) !== undefined
-          || journal !== undefined && Object.hasOwn(journal, 'recoveryLocator');
+          || journal !== undefined && Object.hasOwn(journal, 'recoveryLocator') || unifiedUncertain;
         const released = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: generation,
           leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING' }, data: {
           status: uncertain ? 'UNKNOWN' : 'FAILED', reason: uncertain ? 'UNKNOWN_OUTCOME' : 'UNAVAILABLE',
-          ...(uncertain ? { dispatchState: 'UNKNOWN', ...(journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}) } : {}),
+          ...(uncertain
+            ? { dispatchState: 'UNKNOWN', ...(journal ? { usageJournal: operatorJson({ ...journal, phase: 'UNKNOWN' }) } : {}) }
+            : unifiedHasSettled ? { dispatchState: 'SENT' } : {}),
           revision: { increment: 1 }, workerSlot: null,
           leaseToken: { increment: 1 }, heartbeatAt: null, leaseUntil: null,
         } });
         if (!released.count) return { started: false };
+        if (unifiedRun) {
+          await this.closeUnifiedRunInTx(tx, turn.id, generation, uncertain ? 'UNKNOWN' : 'FAILED');
+        }
         await tx.aiAgentJobOutbox.update({ where: { id: outbox.id }, data: {
           deliveryState: uncertain ? 'COMPLETE' : 'DEAD_LETTER', boundLeaseToken: null, boundWriterGeneration: null,
           lastErrorCode: uncertain ? 'UNKNOWN_OUTCOME' : 'EXECUTION_ATTEMPTS_EXHAUSTED',
@@ -6187,7 +6254,36 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           : {}),
       });
       const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId } }).catch(() => null);
-      if (turn?.dispatchState === 'NOT_SENT') {
+      if (preloadedRow?.conversation?.engineVersion === 'UNIFIED_V1' && typeof this.prisma.aiUnifiedRun?.findUnique === 'function') {
+        let lookupFailed = false;
+        let unifiedRun: { id: string; status: string } | null = null;
+        let steps: Array<{ status: string }> = [];
+        try {
+          unifiedRun = await this.prisma.aiUnifiedRun.findUnique({ where: { turnId: lease.turnId }, select: { id: true, status: true } });
+          steps = unifiedRun && typeof this.prisma.aiRunStepReservation?.findMany === 'function'
+            ? await this.prisma.aiRunStepReservation.findMany({ where: { runId: unifiedRun.id }, select: { status: true } })
+            : [];
+        } catch {
+          lookupFailed = true;
+        }
+        const uncertain = lookupFailed || steps.some(step => ['UNKNOWN', 'SENT', 'RESERVED'].includes(step.status));
+        const hasSettled = !lookupFailed && steps.some(step => step.status === 'SETTLED');
+        const terminalStatus = uncertain ? 'UNKNOWN' : 'FAILED';
+        const dispatchState = uncertain ? 'UNKNOWN' : hasSettled ? 'SENT' : (turn?.dispatchState === 'NOT_SENT' ? 'NOT_SENT' : 'UNKNOWN');
+        if (unifiedRun && ['QUEUED', 'RUNNING'].includes(unifiedRun.status)) {
+          await this.prisma.aiUnifiedRun.updateMany({
+            where: { id: unifiedRun.id, status: { in: ['QUEUED', 'RUNNING'] }, writerGeneration: lease.writerGeneration },
+            data: { status: terminalStatus === 'UNKNOWN' || dispatchState === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED' },
+          });
+        }
+        if (dispatchState === 'NOT_SENT' && terminalStatus === 'FAILED') {
+          await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
+        } else if (terminalStatus === 'FAILED' && dispatchState === 'SENT') {
+          await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'SENT');
+        } else {
+          await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN');
+        }
+      } else if (turn?.dispatchState === 'NOT_SENT') {
         await this.finish(lease, 'FAILED', 'UNAVAILABLE', 'NOT_SENT');
       }
       else await this.finish(lease, 'UNKNOWN', 'UNKNOWN_OUTCOME', 'UNKNOWN');
@@ -6247,7 +6343,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (!outcome) throw operatorError('UNAVAILABLE', 503);
       await this.finish(lease, outcome.status, outcome.reason, outcome.dispatchState, outcome.answer, undefined, outcome.bundle,
         false, undefined, undefined, 'answerPurpose' in outcome && outcome.answerPurpose === 'PERSONAL_ROADMAP_READ'
-          ? 'PERSONAL_ROADMAP_READ' : undefined);
+          ? 'PERSONAL_ROADMAP_READ' : undefined, undefined, undefined,
+        'answerOrigin' in outcome && typeof outcome.answerOrigin === 'string' ? outcome.answerOrigin : undefined);
       return;
     }
     if (!this.config.enabled || this.config.mode === 'OFF' || row.conversation.profileVersion !== this.config.profileVersion || row.conversation.termsVersion !== this.config.termsVersion) {
@@ -7953,6 +8050,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const persistedResult = isCompanionFallbackJournalV3(journal) && actualStatus !== 'UNKNOWN'
         ? practice ? operatorJson({ payloadVersion: 2, practice, reveals: {}, receipts: [], truncated })
           : answer && knowledgeBundle ? operatorJson({ answer, knowledgeBundle, truncated,
+            ...(answerProviderMode ? { answerOrigin: answerProviderMode } : {}),
             ...(readState?.readView ? { readView: readState.readView } : {}), ...(readState ? { readState } : {}),
             ...(readState?.modelNarrative ? { modelNarrative: readState.modelNarrative } : {}),
             ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}),
@@ -7964,6 +8062,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         ? (readCheckpoint ? operatorJson({ readCheckpoint }) : Prisma.DbNull)
         : practice ? operatorJson({ payloadVersion: 2, practice, reveals: {}, receipts: [], truncated })
           : answer && knowledgeBundle ? operatorJson({ answer, knowledgeBundle, truncated,
+            ...(answerProviderMode ? { answerOrigin: answerProviderMode } : {}),
             ...(readState?.readView ? { readView: readState.readView } : {}), ...(readState ? { readState } : {}),
             ...(readState?.modelNarrative ? { modelNarrative: readState.modelNarrative } : {}),
             ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}),

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { serviceBodyHash } from '@lms/nestjs-common';
@@ -558,7 +558,45 @@ function explicitTopicSwitchQuery(query: string): string | undefined {
   return topic && tokens(topic).some((token) => !CATALOG_INTENT_WORDS.has(token)) ? topic : undefined;
 }
 
-function relatedLearningFromCatalog(dataset: RoadmapDataset, query: string): CompanionRelatedLearningCard[] {
+export function inferPreferredRoadmapKind(query: string): 'ROLE_BASED' | 'SKILL_BASED' | undefined {
+  const norm = normalize(query);
+  if (/\b(?:nghe nghiep|vai tro|role roadmap|career roadmap|career path|tro thanh|lam viec nhu)\b/.test(norm)) {
+    return 'ROLE_BASED';
+  }
+  if (/\b(?:ky nang|skill roadmap|skill based|cong nghe cu the)\b/.test(norm)) {
+    return 'SKILL_BASED';
+  }
+  return undefined;
+}
+
+export function extractQueryConceptTokens(query: string): string[] {
+  const explicit = explicitTopicSwitchQuery(query) ?? query;
+  return [...new Set(tokens(explicit).filter((token) => !CATALOG_INTENT_WORDS.has(token) && token.length >= 2))];
+}
+
+function passageSupportsQuery(
+  query: string,
+  passageText: string,
+  hasExplicitSelection: boolean,
+): { supported: boolean; overlapCount: number; score: number } {
+  const score = scoreValues(query, [passageText]);
+  if (hasExplicitSelection) {
+    return { supported: true, overlapCount: score > 0 ? 1 : 0, score };
+  }
+  const conceptTokens = extractQueryConceptTokens(query);
+  if (!conceptTokens.length) return { supported: score > 0, overlapCount: score > 0 ? 1 : 0, score };
+  const passageTokenSet = new Set(tokens(passageText));
+  const overlapCount = conceptTokens.filter((token) => passageTokenSet.has(token)).length;
+  // Conservative passage-level relevance gate: zero overlap or zero direct score is never supporting evidence.
+  const minRequired = conceptTokens.length >= 4 ? 2 : 1;
+  return { supported: score > 0 && overlapCount >= minRequired, overlapCount, score };
+}
+
+function relatedLearningFromCatalog(
+  dataset: RoadmapDataset,
+  query: string,
+  preferredKind?: 'ROLE_BASED' | 'SKILL_BASED',
+): CompanionRelatedLearningCard[] {
   const roadmaps = new Map(dataset.roadmaps
     .filter((roadmap) => roadmap.status === 'SUPPORTED' && (roadmap.kind === 'ROLE_BASED' || roadmap.kind === 'SKILL_BASED'))
     .map((roadmap) => [roadmap.id, roadmap]));
@@ -570,10 +608,13 @@ function relatedLearningFromCatalog(dataset: RoadmapDataset, query: string): Com
   const topicQueries = explicitTopic ? [explicitTopic] : catalogTopicQueries(topicQuery);
   if (!roadmaps.size || !topicQueries.length) return [];
 
+  const effectiveKind = preferredKind ?? inferPreferredRoadmapKind(query);
   const relevance = new Map<string, number>();
   for (const topic of topicQueries) {
     const results = searchCareerCatalog(dataset, topic, Math.max(1, dataset.roadmaps.length), {
-      roadmapIds: [...roadmaps.keys()], roadmapKinds: ['ROLE_BASED', 'SKILL_BASED'], includeItems: false,
+      roadmapIds: [...roadmaps.keys()],
+      roadmapKinds: effectiveKind ? [effectiveKind] : ['ROLE_BASED', 'SKILL_BASED'],
+      includeItems: false,
     });
     for (const result of results) {
       const roadmap = roadmaps.get(result.id);
@@ -581,7 +622,7 @@ function relatedLearningFromCatalog(dataset: RoadmapDataset, query: string): Com
       const metadata = [roadmap.title, roadmap.slug.replace(/[-_]/g, ' '), roadmap.description, roadmap.scope.audience,
         ...roadmap.scope.inScope, ...roadmap.scope.entryAssumptions,
         ...roadmap.scope.outcomes.map((outcome) => outcome.description)];
-      const score = scoreValues(topic, metadata);
+      const score = scoreValues(topic, metadata) + (effectiveKind && roadmap.kind === effectiveKind ? 25 : 0);
       if (score >= 40) relevance.set(roadmap.id, Math.max(relevance.get(roadmap.id) ?? 0, score));
     }
   }
@@ -621,8 +662,10 @@ export type RetrievalFunnelDiagnostics = {
   candidateCount: number;
   hydratedCount: number;
   rightsEligibleCount: number;
+  directlyRelevantCount: number;
   packedCount: number;
   currentlyValidCount: number;
+  missingConcepts: string[];
   omissions: Array<{ itemId: string; locator: string; reason: 'RIGHTS_REQUIRED' | 'STALE' | 'UNAVAILABLE' }>;
   durationMs: number;
 };
@@ -632,6 +675,8 @@ export type RetrieveCompanionOptions = {
   selectedItemIds?: string[];
   selectedRoadmapIds?: string[];
   purpose?: 'MAIN' | 'STUDY' | 'ANALYSIS';
+  preferredRoadmapKind?: 'ROLE_BASED' | 'SKILL_BASED';
+  skipRetrieval?: boolean;
   profileId?: string;
 };
 
@@ -647,10 +692,10 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
     || options.selectedItemIds !== undefined && (!options.selectedItemIds.length || options.selectedItemIds.length > COMPANION_BOUNDS.contextRefs
       || new Set(options.selectedItemIds).size !== options.selectedItemIds.length
       || options.selectedItemIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 160))) throw new Error('Invalid Companion retrieval query');
-  if (isGreetingOrIdentityQuery(query) && !options.selectedItemIds?.length && !options.selectedRoadmapIds?.length) {
+  if (options.skipRetrieval || (isGreetingOrIdentityQuery(query) && !options.selectedItemIds?.length && !options.selectedRoadmapIds?.length)) {
     return {
       bundle: emptyBundle(query, 'NO_MATCH'),
-      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, packedCount: 0, currentlyValidCount: 0, omissions: [], durationMs: Date.now() - startedAt },
+      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, directlyRelevantCount: 0, packedCount: 0, currentlyValidCount: 0, missingConcepts: [], omissions: [], durationMs: Date.now() - startedAt },
     };
   }
   let dataset: RoadmapDataset;
@@ -661,7 +706,7 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
     if (signal.aborted) throw error;
     return {
       bundle: emptyBundle(query, 'SOURCE_UNAVAILABLE'),
-      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, packedCount: 0, currentlyValidCount: 0, omissions: [], durationMs: Date.now() - startedAt },
+      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, directlyRelevantCount: 0, packedCount: 0, currentlyValidCount: 0, missingConcepts: [], omissions: [], durationMs: Date.now() - startedAt },
     };
   }
 
@@ -669,12 +714,12 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
   const visibleRoadmaps = dataset.roadmaps.filter(roadmap => ROADMAP_PUBLIC_STATUSES.has(roadmap.status));
   const visibleItemIds = new Set(visibleRoadmaps.flatMap(roadmap => roadmap.placements.map(placement => placement.itemId)));
   const relatedTopic = primaryCatalogTopicQuery(relatedQueryText, dataset.items.filter((item) => visibleItemIds.has(item.id)));
-  const relatedLearning = relatedLearningFromCatalog(dataset, relatedQueryText);
+  const relatedLearning = relatedLearningFromCatalog(dataset, relatedQueryText, options.preferredRoadmapKind);
   const selected = options.selectedItemIds;
   if (selected?.some(id => !visibleItemIds.has(id) || !dataset.items.some(item => item.id === id))) {
     return {
       bundle: emptyBundle(query, 'SOURCE_UNAVAILABLE'),
-      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, packedCount: 0, currentlyValidCount: 0, omissions: [], durationMs: Date.now() - startedAt },
+      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, directlyRelevantCount: 0, packedCount: 0, currentlyValidCount: 0, missingConcepts: [], omissions: [], durationMs: Date.now() - startedAt },
     };
   }
 
@@ -715,14 +760,18 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
     matches = candidateItems(dataset, query).filter(candidate => candidate.score >= 40).slice(0, COMPANION_BOUNDS.supportingCards);
   }
 
-  const sqlTopic = /\bsql\b/.test(normalize(relatedTopic));
-  const relatedMatches = candidateItems(dataset, relatedTopic).filter(candidate => candidate.score >= 40
-    && (!sqlTopic || /\b(?:sql|postgresql|mysql)\b/.test(normalize([candidate.item.title, ...(candidate.item.aliases ?? []), ...(candidate.item.tags ?? [])].join(' ')))))
-    .slice(0, COMPANION_BOUNDS.supportingCards);
+  // Generic concept-based related learning matching (replaces hardcoded SQL topic filter)
+  const relatedConceptTokens = extractQueryConceptTokens(relatedTopic);
+  const relatedMatches = candidateItems(dataset, relatedTopic).filter(candidate => {
+    if (candidate.score < 40) return false;
+    if (!relatedConceptTokens.length) return true;
+    const labelTokens = new Set(tokens([candidate.item.title, ...(candidate.item.aliases ?? []), ...(candidate.item.tags ?? [])].join(' ')));
+    return relatedConceptTokens.some(token => labelTokens.has(token));
+  }).slice(0, COMPANION_BOUNDS.supportingCards);
   if (!matches.length && !relatedMatches.length) {
     return {
       bundle: { ...emptyBundle(query, 'NO_MATCH'), ...(relatedLearning.length ? { relatedLearning } : {}) },
-      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, packedCount: 0, currentlyValidCount: 0, omissions: [], durationMs: Date.now() - startedAt },
+      diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, directlyRelevantCount: 0, packedCount: 0, currentlyValidCount: 0, missingConcepts: extractQueryConceptTokens(query), omissions: [], durationMs: Date.now() - startedAt },
     };
   }
   const allowedUseBases = approvedUseBases();
@@ -754,6 +803,13 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
 
   let hydratedCount = 0;
   let rightsEligibleCount = 0;
+  let directlyRelevantCount = 0;
+  const hasExplicitSelection = Boolean(selected?.length || selectedRoadmapSet.size);
+  const primaryPassagesByCandidate: CompanionKnowledgePassage[][] = [];
+  const secondaryPassages: CompanionKnowledgePassage[] = [];
+  const queryConcepts = extractQueryConceptTokens(query);
+  const matchedConcepts = new Set<string>();
+
   for (const candidate of matches) {
     const view = currentViews.get(candidate.item.id);
     if (!view) {
@@ -779,19 +835,36 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
       }
     }
     rightsEligibleCount += eligible.length;
-    const ranked = eligible.map((passage) => ({ ...passage, score: scoreValues(query, [passage.text]) }))
-      .sort((a, b) => b.score - a.score || a.locator.localeCompare(b.locator));
-    for (const passage of ranked.slice(0, 2)) {
-      passages.push({
-        refId: randomUUID(), target: { kind: 'ITEM', itemId: candidate.item.id }, locator: passage.locator,
-        text: passage.text, contentHash: hashItem(view.item), retrievedAt: new Date().toISOString(),
-        sourceIds: passage.sourceIds, access: 'PUBLIC', providerUseEligible: true,
-      });
+    const ranked = eligible
+      .map((passage) => ({ passage, gate: passageSupportsQuery(query, passage.text, hasExplicitSelection) }))
+      .filter((entry) => entry.gate.supported)
+      .sort((a, b) => b.gate.overlapCount - a.gate.overlapCount || b.gate.score - a.gate.score || a.passage.locator.localeCompare(b.passage.locator));
+    directlyRelevantCount += ranked.length;
+
+    const itemSlots: CompanionKnowledgePassage[] = [];
+    for (const entry of ranked.slice(0, 2)) {
+      const passageTokens = new Set(tokens(entry.passage.text));
+      for (const c of queryConcepts) {
+        if (passageTokens.has(c)) matchedConcepts.add(c);
+      }
+      const built: CompanionKnowledgePassage = {
+        refId: randomUUID(), target: { kind: 'ITEM', itemId: candidate.item.id }, locator: entry.passage.locator,
+        text: entry.passage.text, contentHash: hashItem(view.item), retrievedAt: new Date().toISOString(),
+        sourceIds: entry.passage.sourceIds, access: 'PUBLIC', providerUseEligible: true,
+      };
+      if (itemSlots.length === 0) itemSlots.push(built);
+      else secondaryPassages.push(built);
     }
+    if (itemSlots.length) primaryPassagesByCandidate.push(itemSlots);
   }
 
+  // Reserve 1 evidence slot per matched/selected Item before appending second passages
+  for (const slots of primaryPassagesByCandidate) passages.push(...slots);
+  for (const extra of secondaryPassages) passages.push(extra);
+
+  const missingConcepts = queryConcepts.filter(c => !matchedConcepts.has(c));
   const uniqueRelated = dedupeRelatedResources(relatedResources);
-  const uniquePassages = passages.slice(0, COMPANION_BOUNDS.passages);
+  const uniquePassages = passages.slice(0, hasExplicitSelection ? 12 : COMPANION_BOUNDS.passages);
   const retrievalReason = uniquePassages.length ? 'MATCH' : unavailable || diagnosticOmissions.length ? 'SOURCE_UNAVAILABLE' : 'NO_MATCH';
   const bundle = companionKnowledgeBundleSchema.parse({ query, ...(relatedTopic !== query ? { relatedResourceQuery: relatedTopic } : {}),
     passages: uniquePassages, relatedResources: uniqueRelated,
@@ -802,8 +875,10 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
       candidateCount: matches.length,
       hydratedCount,
       rightsEligibleCount,
+      directlyRelevantCount,
       packedCount: uniquePassages.length,
       currentlyValidCount: uniquePassages.length,
+      missingConcepts,
       omissions: diagnosticOmissions.slice(0, 24),
       durationMs: Date.now() - startedAt,
     },
@@ -1006,7 +1081,16 @@ export async function projectCompanionAnswer(
 }
 
 @Injectable()
-export class CompanionGrounding {
+export class CompanionGrounding implements OnModuleInit {
+  onModuleInit(): void {
+    if (!isCompanionSourcePolicyConfigured()) {
+      console.warn(JSON.stringify({
+        service: 'ai-service',
+        event: 'COMPANION_GROUNDING_POLICY_UNCONFIGURED',
+        groundingPolicyConfigured: false,
+      }));
+    }
+  }
   lookupCompanionRoadmaps(query: string, signal: AbortSignal) {
     return lookupCompanionRoadmaps(query, signal);
   }

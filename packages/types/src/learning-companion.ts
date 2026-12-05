@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { agentAvailabilityStateSchema, aiHarnessProjectionSchema, aiHarnessStateSchema, aiPendingActionV1Schema, backupConsentProfileSchema } from './ai-harness.js';
 import { companionReadCallsV1Schema } from './companion-read-contract.js';
-import { ownerEditRecipeInputV1Schema, ownerItemActionInputV2Schema } from './owner-edit.js';
+import { ownerComposedRoadmapInputV3Schema, ownerEditRecipeInputV1Schema, ownerItemActionInputV2Schema,
+  ownerStructureEditChangeV3Schema, ownerStructureEditInputV3Schema } from './owner-edit.js';
 import { researchUseSelectionV1Schema, researchUseV1Schema } from './learning-research.js';
 import {
   companionTurnPresentationV1Schema,
@@ -77,9 +78,65 @@ const conversationConsentSchema = z.object({
   }
 });
 
+export const roadmapWorkflowStageSchema = z.enum([
+  'BRIEF',
+  'DISCOVERY',
+  'DRAFT',
+  'WAITING_INPUT',
+  'WAITING_CONFIRMATION',
+  'VERIFYING',
+  'SAVED',
+  'UNKNOWN',
+]);
+export type RoadmapWorkflowStage = z.infer<typeof roadmapWorkflowStageSchema>;
+
+export const roadmapWorkflowV1Schema = z.object({
+  mode: z.literal('ROADMAP'),
+  workflowRevision: positiveRevision,
+  stage: roadmapWorkflowStageSchema,
+  activeGoal: boundedText,
+  assumptions: z.array(boundedNonblank(400)).max(8),
+  activeTarget: z.object({
+    planId: uuid,
+    observedRevision: positiveRevision,
+    originalTaskId: uuid.optional(),
+    receiptRef: boundedNonblank(200).optional(),
+  }).strict().optional(),
+  draftRef: z.object({
+    taskId: uuid,
+    proposalRevision: positiveRevision,
+    recipeHash: contentHash,
+    previewHash: contentHash,
+  }).strict().optional(),
+  pendingQuestion: z.object({
+    originatingTurnId: uuid,
+    field: boundedNonblank(120),
+    candidateRefs: z.array(boundedNonblank(160)).max(20),
+  }).strict().optional(),
+  recentChange: z.object({
+    placementIds: z.array(uuid).max(60),
+    groupIds: z.array(uuid).max(20),
+    committedRevision: positiveRevision.optional(),
+  }).strict().optional(),
+  sourceMode: z.enum(['SUGGESTED', 'SELECTED']).optional(),
+  targetDepth: z.enum(['SIMPLE', 'STANDARD', 'DETAILED']).optional(),
+  pendingIntent: z.object({
+    kind: z.enum(['COMPOSED_CREATE', 'EDIT', 'APPEND_SKILL']),
+    requiredField: boundedNonblank(120),
+    originatingTurnId: uuid.optional(),
+  }).strict().optional(),
+}).strict();
+export type RoadmapWorkflowV1 = z.infer<typeof roadmapWorkflowV1Schema>;
+
 export const createCompanionConversationRequestSchema = requestBody(z.object({
   requestId: uuid,
   engineVersion: z.literal('UNIFIED_V1').optional(),
+  workflowMode: z.enum(['CHAT', 'ROADMAP']).optional(),
+  initialGoal: boundedText.optional(),
+  contextRefs: z.array(companionContextRefSchemaBase).min(1).max(COMPANION_BOUNDS.contextRefs).optional(),
+  targetPlanId: uuid.optional(),
+  targetDepth: z.enum(['SIMPLE', 'STANDARD', 'DETAILED']).optional(),
+  sourcePreference: z.enum(['SUGGESTED', 'SELECTED']).optional(),
   consent: conversationConsentSchema,
 }).strict());
 export type CreateCompanionConversationRequest = z.input<typeof createCompanionConversationRequestSchema>;
@@ -463,6 +520,7 @@ export const createCompanionRoadmapActionRequestSchema = requestBody(z.object({
   goal: boundedText,
   unifiedTurnId: uuid.optional(),
   selectedSkillRoadmapIds: z.array(safeSkillCatalogId).min(1).max(3).refine((ids) => new Set(ids).size === ids.length).optional(),
+  compositionDraft: ownerComposedRoadmapInputV3Schema.optional(),
   append: z.object({ planId: uuid, expectedRevision: positiveRevision, skillRoadmapId: catalogId }).strict().optional(),
   operatorConsent: z.object({
     termsVersion: z.string().trim().min(1).max(100),
@@ -490,8 +548,8 @@ export const prepareCompanionItemEditActionRequestSchema = requestBody(z.object(
   requestId: uuid,
   expectedRevision: positiveRevision,
   unifiedTurnId: uuid,
-  operation: z.enum(['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'RENAME_TITLE', 'REMOVE_PLACEMENTS', 'REORDER_PLACEMENTS']),
-  recipe: z.union([ownerItemActionInputV2Schema, ownerEditRecipeInputV1Schema]),
+  operation: z.enum(['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'RENAME_TITLE', 'REMOVE_PLACEMENTS', 'REORDER_PLACEMENTS', 'EDIT_COMPOSED_STRUCTURE']),
+  recipe: z.union([ownerItemActionInputV2Schema, ownerEditRecipeInputV1Schema, ownerStructureEditInputV3Schema]),
   operatorConsent: z.object({
     termsVersion: z.string().trim().min(1).max(100),
     profileVersion: z.string().trim().min(1).max(100),
@@ -586,12 +644,17 @@ export const companionActionDecisionV2Schema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('CHAT') }).strict(),
   z.object({ kind: z.literal('READ'), calls: companionReadCallsV1Schema }).strict(),
   z.object({ kind: z.literal('READ_MY_ROADMAPS'), scope: z.enum(['ACTIVE', 'ARCHIVED', 'ALL']).optional() }).strict(),
-  z.object({ kind: z.literal('PREPARE_CREATE'), goal: boundedNonblank(COMPANION_BOUNDS.textChars) }).strict(),
+  z.object({
+    kind: z.literal('PREPARE_CREATE'),
+    goal: boundedNonblank(COMPANION_BOUNDS.textChars),
+    compositionDraft: ownerComposedRoadmapInputV3Schema.optional(),
+  }).strict(),
   z.object({
     kind: z.literal('PREPARE_ITEM_EDIT'),
-    operation: z.enum(['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'RENAME_TITLE']),
+    operation: z.enum(['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'RENAME_TITLE', 'EDIT_COMPOSED_STRUCTURE']),
     summary: boundedNonblank(1_000),
     target: z.object({ kind: z.literal('MY_ROADMAP'), planId: uuid, expectedRevision: positiveRevision }).strict(),
+    changes: z.array(ownerStructureEditChangeV3Schema).min(1).max(28).optional(),
   }).strict(),
   z.object({ kind: z.literal('PREPARE_CLONE'), sourceRef: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('PUBLIC_ROADMAP'), id: catalogId }).strict(),
@@ -848,7 +911,7 @@ export const companionRetrievalReasonSchema = z.enum(['MATCH', 'NO_MATCH', 'SOUR
 export const companionKnowledgeBundleSchema = z.object({
   query: boundedText,
   relatedResourceQuery: boundedText.optional(),
-  passages: z.array(companionKnowledgePassageSchema).max(COMPANION_BOUNDS.passages),
+  passages: z.array(companionKnowledgePassageSchema).max(24),
   relatedResources: z.array(companionRelatedResourceCardSchema).max(COMPANION_BOUNDS.relatedCards),
   relatedLearning: z.array(companionRelatedLearningCardSchema).max(COMPANION_BOUNDS.relatedCards).optional(),
   retrievalReason: companionRetrievalReasonSchema,
@@ -897,6 +960,8 @@ export function hasValidCompanionAnswerReferences(
 export const companionConversationViewSchema = z.object({
   conversationId: uuid,
   engineVersion: z.enum(['LEGACY_V1', 'UNIFIED_V1']).optional(),
+  workflowMode: z.enum(['CHAT', 'ROADMAP']).optional(),
+  roadmapWorkflow: roadmapWorkflowV1Schema.optional(),
   revision: positiveRevision,
   status: companionConversationStatusSchema,
   consent: z.object({ profileVersion: boundedNonblank(120), termsVersion: boundedNonblank(120),
@@ -923,7 +988,7 @@ export const companionTurnViewSchema = z.object({
   inputText: boundedText.optional(),
   result: companionAnswerSchema.optional(),
   actionDecision: companionActionDecisionSchema.optional(),
-  answerOrigin: z.enum(['GEMINI', 'OPENROUTER', 'GROQ', 'DEEPSEEK', 'VIBI', 'UNKNOWN', 'SCRIPTED']).optional(),
+  answerOrigin: z.enum(['GEMINI', 'OPENROUTER', 'GROQ', 'DEEPSEEK', 'VIBI', 'OPENAI_COMPATIBLE', 'LOCAL', 'UNKNOWN', 'SCRIPTED']).optional(),
   answerPurpose: z.enum(['CATALOG_LOOKUP', 'PERSONAL_ROADMAP_READ']).optional(),
   reason: boundedNonblank(120).optional(),
   truncated: z.boolean().optional(),
@@ -1062,7 +1127,20 @@ const companionBoundsSchema = z.object({
 export const companionCapabilitiesSchema = z.object({
   enabled: z.boolean(),
   unifiedEnabled: z.boolean().optional(),
-  unifiedConsentProfile: z.object({ termsVersion: boundedNonblank(100), profileVersion: boundedNonblank(100), disclosure: boundedNonblank(2_000) }).strict().optional(),
+  unifiedConsentProfile: z.object({
+    termsVersion: boundedNonblank(100),
+    profileVersion: boundedNonblank(100),
+    disclosure: boundedNonblank(2_000),
+    consentSummary: boundedNonblank(500).optional(),
+    disclosureSections: z.array(z.object({
+      slot: boundedNonblank(60),
+      providerId: boundedNonblank(80),
+      modelId: boundedNonblank(120),
+      disclosure: boundedNonblank(600),
+      region: boundedNonblank(120),
+      retention: boundedNonblank(240),
+    }).strict()).max(12).optional(),
+  }).strict().optional(),
   mode: z.enum(['OFF', 'READ_ONLY']),
   reason: z.enum(['OFF', 'POLICY_NOT_APPROVED', 'CONFIG_MISSING', 'DEPENDENCY_UNAVAILABLE', 'READY']),
   availabilityState: agentAvailabilityStateSchema.optional(),

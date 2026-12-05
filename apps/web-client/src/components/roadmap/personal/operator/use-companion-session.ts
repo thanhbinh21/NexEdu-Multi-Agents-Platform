@@ -126,6 +126,13 @@ export type ComposedOperatorSelection = {
   operation: 'CREATE' | 'APPEND';
 };
 
+export type PendingRoadmapWorkflowConfig = {
+  workflowMode: 'ROADMAP';
+  sourcePreference: 'SUGGESTED' | 'SELECTED';
+  targetDepth: 'SIMPLE' | 'STANDARD' | 'DETAILED';
+  targetPlanId?: string;
+};
+
 async function boundedPendingTurnLookup<T>(lookup: () => Promise<{ success: boolean; code: number; data?: T | null }>, signal?: AbortSignal) {
   let result: { success: boolean; code: number; data?: T | null } = { success: false, code: 503 };
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -231,7 +238,9 @@ export function useCompanionSession(params: {
   } | null>(null);
   const [feedbackTask, setFeedbackTask] = useState<OperatorTaskView | null>(null);
   const [hasPendingFeedback, setHasPendingFeedback] = useState(false);
+  const [pendingRoadmapConfig, setPendingRoadmapConfig] = useState<PendingRoadmapWorkflowConfig | null>(null);
 
+  const chatDraftBackup = useRef<{ conversationId: string; draft: string; contexts: ResolvedCompanionContext[] } | null>(null);
   const alive = useRef(true);
   const requests = useRef(new Set<AbortController>());
   const imageUploadController = useRef<AbortController | null>(null);
@@ -372,7 +381,7 @@ export function useCompanionSession(params: {
   const restoreWorkspaceDraft = useCallback((content: Extract<WorkspaceDraftContent, { mode: 'COMPANION' }> | null) => {
     const activeTargetId = currentConversationId.current || initialConversationId;
     if (draftEditVersionRef.current > 0) return;
-    if (suppressDraftRestoreRef.current && !activeTargetId) {
+    if (suppressDraftRestoreRef.current && !activeTargetId && content?.conversationId) {
       setRestoringWorkspaceContext(false);
       return;
     }
@@ -875,6 +884,7 @@ export function useCompanionSession(params: {
       setComposedAppendPlansLoading(false);
       setComposedAppendPlansError('');
       setRoadmapDialogOpen(false);
+      setPendingRoadmapConfig(null);
     }
     if (currentConversationId.current !== id) loadCloneFlows(id);
     currentConversationId.current = id;
@@ -922,6 +932,7 @@ export function useCompanionSession(params: {
     creationConsentGrant.current = null;
     setPendingImageReplay(false);
     setAcceptedTurnId(null);
+    setPendingRoadmapConfig(null);
     currentConversationId.current = '';
     replaceCloneFlows({});
     turnPaginationConversation.current = '';
@@ -1123,12 +1134,24 @@ export function useCompanionSession(params: {
       }
       if (!current) {
         creationId.current ||= newPersonalCommandId();
+        const contextRefsToCreate = selectedContexts.map(item => item.ref).slice(0, 5);
+        const roadmapCreateFields = newConversationEngine === 'UNIFIED_V1' && pendingRoadmapConfig
+          ? {
+              workflowMode: 'ROADMAP' as const,
+              ...(textToSend.trim() ? { initialGoal: textToSend.trim() } : {}),
+              sourcePreference: pendingRoadmapConfig.sourcePreference,
+              targetDepth: pendingRoadmapConfig.targetDepth,
+              ...(pendingRoadmapConfig.targetPlanId ? { targetPlanId: pendingRoadmapConfig.targetPlanId } : {}),
+              ...(contextRefsToCreate.length ? { contextRefs: contextRefsToCreate } : {}),
+            }
+          : {};
         const created = await api<{ conversationId: string; revision: number }>('/conversations', {
           method: 'POST',
           body: JSON.stringify({
             requestId: creationId.current,
             consent: createConversationConsent(),
             ...(newConversationEngine ? { engineVersion: newConversationEngine } : {}),
+            ...roadmapCreateFields,
           }),
         });
         if (!alive.current) return false;
@@ -1137,6 +1160,8 @@ export function useCompanionSession(params: {
           return false;
         }
         creationConsentGrant.current = null;
+        setPendingRoadmapConfig(null);
+        chatDraftBackup.current = null;
         selectConversation(created.data.conversationId, false);
         current = await refresh(created.data.conversationId);
         if (!current) return false;
@@ -1429,13 +1454,14 @@ export function useCompanionSession(params: {
   }, [
     actionPending, activeTurnPending, actorId, api, capabilities, clearPendingImageHint, clearSelectedImage,
     consentVersion, backupConsentVersion, conversation, conversationId, feedbackTask, imageConsentAccepted, imagePolicy,
-    loadHistory, newConversationEnabled, newConversationEngine, onSyncUrlConversation, pendingWorkspaceSubmit, refresh, rememberAcceptedTurn,
+    loadHistory, newConversationEnabled, newConversationEngine, onSyncUrlConversation, pendingRoadmapConfig, pendingWorkspaceSubmit, refresh, rememberAcceptedTurn,
     revokeCompanionClones, selectConversation, selectedContexts, selectedFocusSources, selectedImage, storageKey, versions, workspaceContent, workspaceDraft,
   ]);
 
   const prepareRoadmapInConversation = useCallback(async (opts: {
     goalText: string;
     skillRoadmapIds?: string[];
+    compositionDraft?: import('@lms/types').OwnerComposedRoadmapInputV3;
     unifiedTurnId?: string;
     itemEdit?: PrepareCompanionItemEditActionRequest;
     append?: { planId: string; expectedRevision: number; skillRoadmapId: string };
@@ -1524,6 +1550,7 @@ export function useCompanionSession(params: {
               expectedRevision: current.revision,
               goal: goalText.trim(),
               ...(unifiedTurnId ? { unifiedTurnId } : {}),
+              ...(opts.compositionDraft ? { compositionDraft: opts.compositionDraft } : {}),
               ...(opts.append ? { append: opts.append } : {}),
               operatorConsent: operatorConsentBody!,
               ...(skillRoadmapIds?.length ? { selectedSkillRoadmapIds: skillRoadmapIds } : {}),
@@ -2230,6 +2257,8 @@ export function useCompanionSession(params: {
     capabilities,
     usesUnifiedEngine: useUnifiedConsent,
     consentDisclosure: unifiedConsentProfile?.disclosure,
+    consentSummary: unifiedConsentProfile?.consentSummary,
+    consentDisclosureSections: unifiedConsentProfile?.disclosureSections ?? [],
     newConversationEnabled,
     conversationId,
     conversation,
@@ -2336,6 +2365,54 @@ export function useCompanionSession(params: {
       setDraft(savedCompanionDraft.text);
       setRestoringWorkspaceContext(Boolean(savedCompanionDraft.contextRefs?.length));
       setHasPending(Boolean(savedCompanionDraft.pendingSubmit));
+    },
+    pendingRoadmapConfig,
+    setPendingRoadmapConfig,
+    isRoadmapMode: conversation?.workflowMode === 'ROADMAP' || Boolean(pendingRoadmapConfig),
+    startRoadmapWorkflow: (opts?: {
+      goal?: string;
+      sourcePreference?: 'SUGGESTED' | 'SELECTED';
+      targetDepth?: 'SIMPLE' | 'STANDARD' | 'DETAILED';
+      targetPlanId?: string;
+    }) => {
+      if (busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback) return;
+      if (conversation?.workflowMode !== 'ROADMAP' && !pendingRoadmapConfig) {
+        chatDraftBackup.current = {
+          conversationId: currentConversationId.current,
+          draft,
+          contexts: selectedContexts,
+        };
+      }
+      resetConversation({ syncUrl: true, clearPersistedDraft: false, pushUrl: false });
+      setPendingRoadmapConfig({
+        workflowMode: 'ROADMAP',
+        sourcePreference: opts?.sourcePreference ?? 'SUGGESTED',
+        targetDepth: opts?.targetDepth ?? 'STANDARD',
+        ...(opts?.targetPlanId ? { targetPlanId: opts.targetPlanId } : {}),
+      });
+      if (opts?.goal?.trim()) {
+        setDraft(opts.goal.trim());
+      }
+    },
+    switchToChatMode: () => {
+      if (busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback) return;
+      if (pendingRoadmapConfig && !conversation) {
+        const backup = chatDraftBackup.current;
+        chatDraftBackup.current = null;
+        setPendingRoadmapConfig(null);
+        if (backup) {
+          if (backup.conversationId) {
+            selectConversation(backup.conversationId, true, false);
+            void refresh(backup.conversationId);
+          }
+          setDraft(backup.draft);
+          setSelectedContexts(backup.contexts);
+        }
+        return;
+      }
+      if (conversation?.workflowMode === 'ROADMAP') {
+        resetConversation({ syncUrl: true, clearPersistedDraft: false, pushUrl: true });
+      }
     },
     resetConversation,
     deleteConversation,

@@ -7,12 +7,13 @@ import { COMPANION_BOUNDS, COMPANION_SHARED_CONSENT_SCOPE } from '../../../packa
 const origin = process.env.E2E_BASE_URL || 'http://localhost:3000';
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
-async function login(page: Page, email: string) {
-  await page.goto(`${origin}/login?returnTo=${encodeURIComponent('/my-roadmaps/operator')}`, { waitUntil: 'domcontentloaded' });
+async function login(page: Page, email: string, returnTo = '/my-roadmaps/operator') {
+  await page.goto(`${origin}/login?returnTo=${encodeURIComponent(returnTo)}`, { waitUntil: 'domcontentloaded' });
   await page.getByLabel('Email', { exact: true }).fill(email);
   await page.getByLabel('Mật khẩu', { exact: true }).fill(process.env.E2E_PASSWORD!);
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-  await page.waitForURL((url) => url.pathname === '/my-roadmaps/operator', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  const targetPath = new URL(returnTo, origin).pathname;
+  await page.waitForURL((url) => url.pathname === targetPath, { waitUntil: 'domcontentloaded', timeout: 60_000 });
 }
 
 async function aiRequest(page: Page, path: string, method = 'GET', data?: unknown) {
@@ -27,8 +28,15 @@ test('Unified AI Workspace guest smoke renders single workspace without dual mod
   test.setTimeout(90_000);
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
+  let expectingNetworkAbort = false;
   page.on('console', (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
+    if (msg.type() === 'error') {
+      const text = msg.text();
+      if (expectingNetworkAbort && (text.includes('Failed to load resource') || text.includes('net::ERR_FAILED'))) {
+        return;
+      }
+      consoleErrors.push(text);
+    }
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -577,18 +585,26 @@ test('Unified AI Workspace authenticated SAFE_OFF UX: single workspace, slash co
       await composer.press('ArrowUp');
       await composer.press('Enter');
       await expect(composer).toHaveValue('');
+      const draftText = 'Học Python cho phân tích dữ liệu';
       const savePromise = page.waitForResponse(
-        (res) => res.request().method() === 'POST'
-          && new URL(res.url()).pathname === '/api/agent-workspace/drafts/companion'
-          && res.status() === 200,
+        (res) => {
+          if (res.request().method() !== 'POST' || res.status() !== 200) return false;
+          if (new URL(res.url()).pathname !== '/api/agent-workspace/drafts/companion') return false;
+          try {
+            const body = res.request().postDataJSON() as { content?: { text?: string } } | null;
+            return body?.content?.text === draftText;
+          } catch {
+            return false;
+          }
+        },
         { timeout: 12_000 },
       );
-      await composer.fill('Học Python cho phân tích dữ liệu');
-      await expect(composer).toHaveValue('Học Python cho phân tích dữ liệu');
+      await composer.fill(draftText);
+      await expect(composer).toHaveValue(draftText);
       await savePromise;
 
       await page.reload();
-      await expect(page.locator('#workspace-composer')).toHaveValue('Học Python cho phân tích dữ liệu', { timeout: 15_000 });
+      await expect(page.locator('#workspace-composer')).toHaveValue(draftText, { timeout: 15_000 });
     }
 
     // Test responsive mobile drawer focus management
@@ -731,8 +747,8 @@ test('synthetic shared consent survives reload before a roadmap action', async (
   await composer.fill('Explain SQL joins.');
   await page.getByRole('button', { name: 'Gửi', exact: true }).click();
   const consentDialog = page.getByRole('dialog');
-  await expect(consentDialog.getByRole('heading', { name: 'Xác nhận sử dụng AI', exact: true })).toBeVisible();
-  await expect(consentDialog).toContainText('Một số thông tin học tập có thể được gửi đến dịch vụ AI để hỗ trợ trả lời câu hỏi và đề xuất lộ trình phù hợp với bạn.');
+  await expect(consentDialog.getByRole('heading', { name: 'Đồng ý sử dụng NexEdu AI', exact: true })).toBeVisible();
+  await expect(consentDialog).toContainText('NexEdu AI sử dụng câu hỏi và thông tin học tập bạn cho phép chia sẻ để hỗ trợ học tập. AI có thể mắc lỗi. Bạn có thể xem và quản lý dữ liệu đã lưu.');
   const consentButton = consentDialog.getByRole('button', { name: 'Đồng ý và tiếp tục', exact: true });
   await expect(consentButton).toBeEnabled();
   await consentButton.click();
@@ -746,7 +762,7 @@ test('synthetic shared consent survives reload before a roadmap action', async (
 
   await page.goto(`${origin}/my-roadmaps/operator?conversation=${conversationId}`);
   await page.reload();
-  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Xác nhận sử dụng AI', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Đồng ý sử dụng NexEdu AI', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Chuẩn bị bản xem trước', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Chuẩn bị bản xem trước', exact: true }).click();
   const roadmapDialog = page.getByRole('dialog');
@@ -1031,3 +1047,325 @@ test(`synthetic response loading and ${outcome} states stay inline at desktop an
   expect(unexpectedMutations).toEqual([]);
 });
 }
+
+test('Post-PO UI/UX: mobile menu dialog focus restore, responsive viewports, legacy drawer error/retry, archive, and Admin', async ({ page }) => {
+  test.skip(!process.env.E2E_STUDENT_FREE_EMAIL || !process.env.E2E_ADMIN_EMAIL || !process.env.E2E_PASSWORD, 'Requires configured development learner and admin credentials.');
+  test.setTimeout(150_000);
+
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  let expectingNetworkAbort = false;
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      const text = msg.text();
+      if (expectingNetworkAbort && (text.includes('Failed to load resource') || text.includes('net::ERR_FAILED'))) {
+        return;
+      }
+      consoleErrors.push(text);
+    }
+  });
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+
+  // 1. Learner /ai across desktop, tablet, and mobile viewports
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  await expect(page.getByRole('heading', { name: 'NexEdu AI', exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Hỏi đáp, ôn tập & lộ trình').first()).toBeVisible();
+
+  for (const vp of [
+    { width: 1280, height: 800 },
+    { width: 768, height: 1024 },
+    { width: 375, height: 812 },
+    { width: 320, height: 740 },
+  ]) {
+    await page.setViewportSize(vp);
+    await expect(page.locator('#workspace-composer')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vp.width);
+  }
+
+  // 2. Desktop persistent button -> Hồ sơ AI dialog -> Escape restores focus to trigger
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const desktopProfileBtn = page.getByTestId('workspace-preferences-trigger');
+  await desktopProfileBtn.focus();
+  await desktopProfileBtn.click();
+  const profileDialog = page.getByRole('dialog', { name: 'Hồ sơ AI' });
+  await expect(profileDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(profileDialog).toHaveCount(0);
+  await expect(desktopProfileBtn).toBeFocused();
+
+  // 3. Mobile 375x812 assistant menu -> Hồ sơ AI & Sửa My Roadmap -> Escape restores focus to trigger
+  await page.setViewportSize({ width: 375, height: 812 });
+  const moreActionsBtn = page.getByTestId('workspace-more-actions');
+  await moreActionsBtn.click();
+  await page.getByRole('menuitem', { name: 'Hồ sơ AI' }).click();
+  await expect(profileDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(profileDialog).toHaveCount(0);
+  await expect(moreActionsBtn).toBeFocused();
+
+  await moreActionsBtn.click();
+  await page.getByRole('menuitem', { name: 'Sửa My Roadmap' }).click();
+  const editDialog = page.getByRole('dialog', { name: 'Chỉnh sửa My Roadmap hiện có' });
+  await expect(editDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(editDialog).toHaveCount(0);
+  await expect(moreActionsBtn).toBeFocused();
+
+  // 4. Active legacy drawer fault & retry + real Analyst artifact readback & citation links
+  expectingNetworkAbort = true;
+  let abortLegacyRead = true;
+  await page.route('**/api/learning-research/tasks*', async (route) => {
+    if (abortLegacyRead && route.request().method() === 'GET') {
+      return route.abort('failed');
+    }
+    return route.continue();
+  });
+  await page.getByTestId('workspace-research-activity-trigger').click();
+  const drawer = page.getByTestId('research-activity-drawer');
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole('button', { name: 'Làm mới trạng thái nghiên cứu', exact: true }).click();
+  const drawerAlert = drawer.getByRole('region', { name: 'Nghiên cứu cũ đang xử lý' }).getByRole('alert');
+  await expect(drawerAlert).toContainText('Chưa thể làm mới trạng thái.');
+  abortLegacyRead = false;
+  await drawerAlert.getByRole('button', { name: 'Thử lại', exact: true }).click();
+  await expect(drawerAlert).toHaveCount(0, { timeout: 15_000 });
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await page.unroute('**/api/learning-research/tasks*');
+
+  // 5. Real Analyst artifact readback + GET fault/retry + citation links (queried from unified tasks)
+  const tasksRes = await page.request.get('/api/learning-companion/tasks');
+  expect(tasksRes.ok()).toBe(true);
+  const tasksPayload = (await tasksRes.json()).data as { items?: Array<{ kind?: string; status?: string; conversationId?: string; artifactId?: string; openTarget?: { kind?: string; conversationId?: string; artifactId?: string } }> };
+  const analystTask = tasksPayload.items?.find((item) =>
+    item.status === 'COMPLETED' && (
+      (item.openTarget?.kind === 'ARTIFACT' && item.openTarget.conversationId && item.openTarget.artifactId)
+      || (item.conversationId && item.artifactId)
+    ));
+  const analystConvId = analystTask?.openTarget?.conversationId ?? analystTask?.conversationId ?? '';
+  const analystArtifactId = analystTask?.openTarget?.artifactId ?? analystTask?.artifactId ?? '';
+  expect(analystConvId).toBeTruthy();
+  expect(analystArtifactId).toBeTruthy();
+  let failArtifactOnce = true;
+  await page.route(`**/api/learning-companion/conversations/${analystConvId}/artifacts/${analystArtifactId}*`, async (route) => {
+    if (failArtifactOnce && route.request().method() === 'GET') {
+      failArtifactOnce = false;
+      return route.abort('failed');
+    }
+    return route.continue();
+  });
+  await page.goto(`${origin}/ai?conversation=${analystConvId}&artifact=${analystArtifactId}`, { waitUntil: 'domcontentloaded' });
+  const focusRegion = page.getByRole('region', { name: 'Kết quả học tập' });
+  const focusRetryBtn = focusRegion.getByRole('button', { name: 'Kiểm tra lại', exact: true });
+  await expect(focusRetryBtn).toBeVisible({ timeout: 15_000 });
+  await focusRetryBtn.click();
+  const sourcesSection = focusRegion.getByRole('region', { name: 'Nguồn đã dùng' }).or(page.getByRole('region', { name: 'Nguồn đã dùng' }));
+  await expect(sourcesSection).toBeVisible({ timeout: 20_000 });
+  expect(await sourcesSection.locator('a').count()).toBeGreaterThan(0);
+  await page.unroute(`**/api/learning-companion/conversations/${analystConvId}/artifacts/${analystArtifactId}*`);
+  expectingNetworkAbort = false;
+
+  // 6. Legacy /research archive readback at desktop + mobile
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${origin}/research`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('main')).toBeVisible({ timeout: 15_000 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+  // 7. Admin /admin/ai check across desktop and mobile, then return session to Learner
+  await login(page, process.env.E2E_ADMIN_EMAIL!, '/admin/ai');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByText('Trạng thái AI', { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('NexEdu AI · 7 ngày gần đây')).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+  // Return browser to Learner
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
+
+test('Post-PO LIVE verification (1/2): MIXED Coach per-question provenance + distinct NEXT', async ({ page }) => {
+  test.skip(process.env.E2E_POST_PO_LIVE !== 'true', 'Requires E2E_POST_PO_LIVE=true to run bounded LIVE verification.');
+  test.setTimeout(300_000);
+
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  await page.goto(`${origin}/ai`, { waitUntil: 'domcontentloaded' });
+  const capRes = await aiRequest(page, '/api/learning-companion/capabilities');
+  expect(capRes.status()).toBe(200);
+  const cap = (await capRes.json()).data;
+  const unifiedTerms = cap.unifiedConsentProfile?.termsVersion ?? cap.termsVersion;
+  const unifiedProfile = cap.unifiedConsentProfile?.profileVersion ?? cap.profileVersion;
+
+  // 1. Fresh conversation for MIXED Coach per-question provenance + distinct NEXT
+  const coachConvRes = await aiRequest(page, '/api/learning-companion/conversations', 'POST', {
+    requestId: randomUUID(),
+    engineVersion: 'UNIFIED_V1',
+    workflowMode: 'CHAT',
+    consent: { accepted: true, termsVersion: unifiedTerms, profileVersion: unifiedProfile },
+  });
+  expect(coachConvRes.status()).toBe(201);
+  const coachConv = (await coachConvRes.json()).data;
+
+  const startCoachRes = await aiRequest(page, `/api/learning-companion/conversations/${coachConv.conversationId}/sessions`, 'POST', {
+    schemaVersion: 2,
+    requestId: randomUUID(),
+    expectedRevision: coachConv.revision,
+    goal: 'Docker và spaced repetition',
+    depth: 'STANDARD',
+  });
+  expect(startCoachRes.status()).toBe(202);
+  let sessionView = (await startCoachRes.json()).data;
+  const sessionId = sessionView.id;
+  await expect.poll(async () => {
+    const r = await aiRequest(page, `/api/learning-companion/conversations/${coachConv.conversationId}/sessions/${sessionId}`);
+    sessionView = (await r.json()).data;
+    return sessionView.pendingTurnId ? 'PENDING' : sessionView.stage;
+  }, { timeout: 90_000, intervals: [1_000, 2_000, 3_000] }).toBe('QUESTION');
+
+  expect(sessionView.sessionVersion).toBe(2);
+  expect(sessionView.evidenceMode).toBe('MIXED');
+  expect(sessionView.agenda.some((a: any) => a.evidenceMode === 'CATALOG')).toBe(true);
+  expect(sessionView.agenda.some((a: any) => a.evidenceMode === 'GENERAL')).toBe(true);
+  const q1Id = sessionView.question.id;
+  const q1Prompt = sessionView.question.prompt;
+
+  // Answer Q1 -> FEEDBACK
+  const respRes = await aiRequest(page, `/api/learning-companion/conversations/${coachConv.conversationId}/sessions/${sessionId}/responses`, 'POST', {
+    schemaVersion: 1,
+    requestId: randomUUID(),
+    expectedRevision: sessionView.revision,
+    response: 'Docker đóng gói ứng dụng và thư viện phụ thuộc vào container cô lập để chạy nhất quán giữa các môi trường.',
+  });
+  expect(respRes.status()).toBe(202);
+  await expect.poll(async () => {
+    const r = await aiRequest(page, `/api/learning-companion/conversations/${coachConv.conversationId}/sessions/${sessionId}`);
+    sessionView = (await r.json()).data;
+    return sessionView.pendingTurnId ? 'PENDING' : sessionView.stage;
+  }, { timeout: 90_000, intervals: [1_000, 2_000, 3_000] }).toBe('FEEDBACK');
+
+  // NEXT -> Q2 must have distinct ID and distinct prompt!
+  const nextRes = await aiRequest(page, `/api/learning-companion/conversations/${coachConv.conversationId}/sessions/${sessionId}/next`, 'POST', {
+    schemaVersion: 2,
+    requestId: randomUUID(),
+    expectedRevision: sessionView.revision,
+    questionId: q1Id,
+  });
+  expect(nextRes.status()).toBe(202);
+  await expect.poll(async () => {
+    const r = await aiRequest(page, `/api/learning-companion/conversations/${coachConv.conversationId}/sessions/${sessionId}`);
+    sessionView = (await r.json()).data;
+    return sessionView.pendingTurnId ? 'PENDING' : sessionView.stage;
+  }, { timeout: 90_000, intervals: [1_000, 2_000, 3_000] }).toBe('QUESTION');
+
+  expect(sessionView.currentQuestionIndex).toBe(2);
+  expect(sessionView.question.id).not.toBe(q1Id);
+  expect(sessionView.question.prompt.trim()).not.toBe(q1Prompt.trim());
+
+  const q2Id = sessionView.question.id;
+  const q2Prompt = String(sessionView.question.prompt ?? '');
+
+  // FINISH -> COMPLETED / SUMMARY
+  const finishRes = await aiRequest(page, `/api/learning-companion/conversations/${coachConv.conversationId}/sessions/${sessionId}/finish`, 'POST', {
+    schemaVersion: 2,
+    requestId: randomUUID(),
+    expectedRevision: sessionView.revision,
+    questionId: q2Id,
+  });
+  expect(finishRes.status()).toBe(202);
+  await expect.poll(async () => {
+    const r = await aiRequest(page, `/api/learning-companion/conversations/${coachConv.conversationId}/sessions/${sessionId}`);
+    sessionView = (await r.json()).data;
+    return sessionView.pendingTurnId ? 'PENDING' : sessionView.status;
+  }, { timeout: 90_000, intervals: [1_000, 2_000, 3_000] }).toBe('COMPLETED');
+  expect(sessionView.stage).toBe('SUMMARY');
+
+  const coachConvDetailRes = await aiRequest(page, `/api/learning-companion/conversations/${coachConv.conversationId}`);
+  const coachTurns = (await coachConvDetailRes.json()).data?.turns ?? [];
+  const studyTurns = coachTurns.map((t: any) => ({
+    turnId: t.turnId,
+    kind: t.studySession?.stage ?? t.status,
+    supportingSourcesCount: t.result?.supportingSources?.length ?? 0,
+    supportingSourceTitles: (t.result?.supportingSources ?? []).map((s: any) => s.title),
+  }));
+
+  console.log(JSON.stringify({
+    evidence: 'POST_PO_MIXED_COACH_NEXT_PASS',
+    conversationId: coachConv.conversationId,
+    sessionId,
+    evidenceMode: sessionView.evidenceMode,
+    agendaModes: sessionView.agenda.map((a: any) => ({ index: a.index, topic: a.topic, evidenceMode: a.evidenceMode })),
+    q1Id,
+    q2Id,
+    q1Prompt: q1Prompt.slice(0, 120),
+    q2Prompt: q2Prompt.slice(0, 120),
+    studyTurns,
+  }));
+});
+
+test('Post-PO LIVE verification (2/2): large 32-item Selected Source overview and final items', async ({ page }) => {
+  test.skip(process.env.E2E_POST_PO_LIVE !== 'true', 'Requires E2E_POST_PO_LIVE=true to run bounded LIVE verification.');
+  test.setTimeout(180_000);
+
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!);
+  await page.goto(`${origin}/ai`, { waitUntil: 'domcontentloaded' });
+  const capRes = await aiRequest(page, '/api/learning-companion/capabilities');
+  expect(capRes.status()).toBe(200);
+  const cap = (await capRes.json()).data;
+  const unifiedTerms = cap.unifiedConsentProfile?.termsVersion ?? cap.termsVersion;
+  const unifiedProfile = cap.unifiedConsentProfile?.profileVersion ?? cap.profileVersion;
+
+  const targetRef = { kind: 'PUBLIC_ROADMAP' as const, id: 'roadmap.backend' };
+  const resolveRes = await aiRequest(page, '/api/learning-companion/contexts/resolve', 'POST', { refs: [targetRef] });
+  expect(resolveRes.status()).toBe(200);
+  const resolved = (await resolveRes.json()).data;
+  expect(resolved.contexts?.length).toBe(1);
+  const contentHash = resolved.contexts[0].freshness.contentHash;
+
+  const selConvRes = await aiRequest(page, '/api/learning-companion/conversations', 'POST', {
+    requestId: randomUUID(),
+    engineVersion: 'UNIFIED_V1',
+    workflowMode: 'CHAT',
+    consent: { accepted: true, termsVersion: unifiedTerms, profileVersion: unifiedProfile },
+  });
+  expect(selConvRes.status()).toBe(201);
+  const selConv = (await selConvRes.json()).data;
+
+  const selTurnRes = await aiRequest(page, `/api/learning-companion/conversations/${selConv.conversationId}/turns`, 'POST', {
+    requestId: randomUUID(),
+    expectedRevision: selConv.revision,
+    text: 'Hãy tóm tắt tổng quan lộ trình Backend này (bao gồm đủ các giai đoạn) và cho biết các mục cuối cùng về vận hành / triển khai nói về gì?',
+    contextRefs: [targetRef],
+    contextSnapshot: [{ ref: targetRef, contentHash }],
+  });
+  expect(selTurnRes.status()).toBe(202);
+  const selTurnId = (await selTurnRes.json()).data.turnId;
+  let selTurn: any;
+  await expect.poll(async () => {
+    const r = await aiRequest(page, `/api/learning-companion/conversations/${selConv.conversationId}/turns/${selTurnId}`);
+    selTurn = (await r.json()).data;
+    return selTurn?.status;
+  }, { timeout: 120_000, intervals: [1_000, 2_000, 4_000] }).toMatch(/^(COMPLETED|FAILED|UNKNOWN|CANCELLED)$/u);
+
+  expect(selTurn.status).toBe('COMPLETED');
+  expect(selTurn.result?.blocks?.length).toBeGreaterThan(0);
+  expect(selTurn.result?.supportingSources?.length ?? 0).toBeGreaterThan(0);
+  await page.goto(`${origin}/ai?conversation=${selConv.conversationId}`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('article').first()).toBeVisible({ timeout: 20_000 });
+  const mainBody = await page.locator('main').innerText();
+  expect(mainBody).not.toMatch(/\b(SAFE_OFF|PROVIDER_RESPONSE_INVALID|SOURCE_CHANGED)\b/);
+
+  console.log(JSON.stringify({
+    evidence: 'POST_PO_LARGE_SELECTED_SOURCE_PASS',
+    conversationId: selConv.conversationId,
+    turnId: selTurnId,
+    answerOrigin: selTurn.answerOrigin,
+    groundingStatus: selTurn.result?.groundingStatus,
+    supportingSources: (selTurn.result?.supportingSources ?? []).map((s: any) => ({ title: s.title, href: s.href })),
+    answerPreview: JSON.stringify(selTurn.result?.blocks ?? []).slice(0, 600),
+  }));
+});

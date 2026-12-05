@@ -85,8 +85,8 @@ const pendingActionShared = {
 };
 
 const ownerRoadmapEditOperations = ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS',
-  'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'] as const;
-const ownerItemActionOperations = ['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER'] as const;
+  'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'EDIT_COMPOSED_STRUCTURE'] as const;
+const ownerItemActionOperations = ['ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'EDIT_COMPOSED_STRUCTURE'] as const;
 
 export const aiPendingActionV1Schema = z.discriminatedUnion('lane', [
   z.object({ ...pendingActionShared, lane: z.literal('OPERATOR'), operation: z.enum([
