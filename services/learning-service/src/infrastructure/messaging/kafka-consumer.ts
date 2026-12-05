@@ -367,7 +367,11 @@ export async function handleCreatorPathOrderCompletedEvent(
     return;
   }
 
-  const versions = await Promise.all(validated.entries.map((entry) => getCourseVersionById(entry.course_version_id)));
+  const versions: Array<Awaited<ReturnType<typeof getCourseVersionById>>> = [];
+  for (let index = 0; index < validated.entries.length; index += 4) {
+    versions.push(...await Promise.all(validated.entries.slice(index, index + 4)
+      .map((entry) => getCourseVersionById(entry.course_version_id))));
+  }
   const validVersions = versions.every((version, index) => {
     const entry = validated.entries[index];
     if (!version || version.id !== entry.course_version_id || version.courseId !== entry.content_id

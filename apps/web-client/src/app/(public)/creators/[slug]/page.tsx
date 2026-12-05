@@ -2,10 +2,12 @@ import Link from 'next/link';
 import Image from 'next/image';
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
-import { ExternalLink, Facebook, Globe, Linkedin, ShieldCheck, Twitter, UserCircle, Youtube } from 'lucide-react';
+import { ArrowRight, BookOpen, ExternalLink, Facebook, Globe, GraduationCap, Linkedin, Route, ShieldCheck, Twitter, UserCircle, Youtube } from 'lucide-react';
 import { getInstructorBySlugAction } from '@/app/actions/instructor';
+import { listPublicCreatorLearningPathCardsAction } from '@/app/actions/creator-learning-path';
 import { getPublicCommunityUserAction } from '@/app/actions/community';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
+import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { Button } from '@/components/ui/button';
 import { normalizeReturnIntent } from '@/lib/return-intent';
@@ -39,12 +41,30 @@ export default async function InstructorProfilePublicPage({
 
   const { profile } = result.data;
   const isDemo = /demo phát triển/i.test(`${profile.bio ?? ''} ${profile.headline ?? ''}`);
-  const activity = await getPublicCommunityUserAction(profile.instructorId);
+  const [activity, publicPathsResult] = await Promise.all([
+    getPublicCommunityUserAction(profile.instructorId),
+    listPublicCreatorLearningPathCardsAction({
+      creatorId: profile.instructorId,
+      page: 1,
+      limit: 3,
+      sortBy: 'newest',
+    }),
+  ]);
+  const publicPathPage = publicPathsResult.success
+    && publicPathsResult.data
+    && Array.isArray(publicPathsResult.data.items)
+    && Number.isSafeInteger(publicPathsResult.data.total)
+    && publicPathsResult.data.total >= 0
+    ? publicPathsResult.data
+    : null;
   const storedBio = profile.bio?.trim() ?? '';
   const approvedBio = profile.creatorCredibility?.bio?.trim() ?? '';
   const intro = storedBio.toLocaleLowerCase('vi') === 'dữ liệu development để trải nghiệm các khóa học mẫu.'
     ? approvedBio
     : storedBio || approvedBio;
+  const isApprovedCreator = profile.creatorCredibility?.status === 'REVIEWED'
+    || profile.creatorCredibility?.status === 'APPROVED';
+  const approvedCredibility = isApprovedCreator ? profile.creatorCredibility : null;
   const isSafeExternalUrl = (value: string) => {
     try {
       return ['http:', 'https:'].includes(new URL(value).protocol);
@@ -66,59 +86,72 @@ export default async function InstructorProfilePublicPage({
     twitter: 'Twitter',
     linkedin: 'LinkedIn',
   };
+  const safeSocialLinks = Object.entries(profile.socialLinks ?? {})
+    .filter(([, url]) => isSafeExternalUrl(url));
+  const safeProofOfWork = approvedCredibility?.proofOfWork.filter((proof) => isSafeExternalUrl(proof.url)) ?? [];
+  const hasPublicLinks = safeSocialLinks.length > 0 || safeProofOfWork.length > 0;
 
   return (
-    <PublicPageShell mainClassName="max-w-6xl space-y-10 py-10">
+    <PublicPageShell mainClassName="max-w-7xl space-y-8 py-8 md:py-10">
       {returnTo && <Link href={returnTo} className="inline-flex text-sm font-semibold text-primary hover:underline">Quay lại nội dung trước</Link>}
-      <section className="glass-panel rounded-2xl border-white/70 p-6 md:p-8">
-        <div className="flex flex-col gap-6 md:flex-row md:items-start">
-          <div className="flex shrink-0 flex-col items-center gap-3 md:items-start">
-            <div className="relative size-32 overflow-hidden rounded-full border-4 border-white bg-white shadow-sm md:size-40">
+      <section aria-labelledby="creator-profile-title" className="relative isolate overflow-hidden rounded-3xl border border-primary/10 bg-gradient-to-br from-primary/[0.06] via-white to-sky-50/80 p-5 shadow-sm sm:p-7 lg:p-8">
+        <div className="relative grid items-center gap-6 md:grid-cols-[9rem_minmax(0,1fr)] xl:grid-cols-[9rem_minmax(0,1fr)_minmax(16rem,0.75fr)]">
+          <div className="mx-auto flex shrink-0 flex-col items-center gap-3 md:mx-0">
+            <div className="relative size-32 overflow-hidden rounded-full border-4 border-white bg-white shadow-sm md:size-36">
               <UserAvatar src={profile.avatar} alt={profile.displayName} className="size-full border-0" />
             </div>
           </div>
 
-          <div className="min-w-0 flex-1 text-center md:text-left">
+          <div className="min-w-0 text-center md:text-left">
             <PublicPageHeader
-              eyebrow="Hồ sơ Creator"
-              title={profile.displayName}
+              eyebrow="HỒ SƠ CREATOR"
+              title={<span id="creator-profile-title">{profile.displayName}</span>}
               description={profile.headline || 'Creator tại NEXEDU'}
               className="py-0"
             />
 
             {isDemo && <p className="mt-3 text-sm text-muted-foreground">Hồ sơ demo phát triển; thông tin chuyên môn và hoạt động minh họa không phải xác nhận từ người thật.</p>}
 
-            {(profile.creatorCredibility?.status === 'REVIEWED' || profile.creatorCredibility?.status === 'APPROVED') ? (
-              <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
-                <ShieldCheck className="size-4" /> Đã duyệt quyền đóng góp nội dung
+            {approvedCredibility ? (
+              <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-200/80 bg-emerald-50/90 px-3 py-1.5 text-xs font-bold text-emerald-800">
+                <ShieldCheck className="size-4" aria-hidden="true" /> Đã duyệt quyền đóng góp nội dung
               </div>
             ) : null}
 
-            {profile.socialLinks && Object.values(profile.socialLinks).some(Boolean) ? (
-              <div className="mt-5 flex flex-wrap justify-center gap-2 md:justify-start">
-                {Object.entries(profile.socialLinks).map(([key, url]) => {
-                  if (!url || !isSafeExternalUrl(String(url))) return null;
-                  return (
-                    <a
-                      key={key}
-                      href={String(url)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/80 bg-white/70 px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:text-primary"
-                    >
-                      {socialIcons[key]} {socialLabels[key] || key}
-                    </a>
-                  );
-                })}
-              </div>
+            {publicPathPage ? (
+              <dl aria-label="Số liệu hồ sơ Creator" className="mt-5 flex justify-center md:justify-start">
+                <div className="inline-flex items-center gap-3 rounded-full border border-primary/15 bg-white/85 px-4 py-2 shadow-sm">
+                  <Route className="size-5 text-primary" aria-hidden="true" />
+                  <dt className="sr-only">Lộ trình công khai</dt>
+                  <dd className="text-left">
+                    <span className="block text-lg font-bold leading-5 tabular-nums text-foreground">{publicPathPage.total.toLocaleString('vi-VN')}</span>
+                    <span className="block text-xs font-medium text-muted-foreground">Lộ trình công khai</span>
+                  </dd>
+                </div>
+              </dl>
             ) : null}
+          </div>
+
+          <div className="relative hidden w-full justify-self-end xl:block">
+            <Image
+              src="/illustrations/creator-education.png"
+              alt=""
+              width={1536}
+              height={1024}
+              sizes="(max-width: 1280px) 40vw, 400px"
+              preload
+              className="h-auto w-full max-w-[25rem] object-contain"
+            />
           </div>
         </div>
       </section>
 
-      <section className="space-y-3">
-        <h2 className="text-xl font-bold">Giới thiệu</h2>
-        <div className="glass-panel rounded-2xl border-white/70 p-5">
+      <section aria-labelledby="creator-introduction-title" className="grid gap-4 rounded-2xl border border-border/70 bg-background/85 p-5 shadow-sm md:grid-cols-[minmax(11rem,0.55fr)_minmax(0,1.45fr)] md:items-start md:p-6">
+        <div className="flex items-center gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary" aria-hidden="true"><UserCircle className="size-5" /></span>
+          <h2 id="creator-introduction-title" className="text-xl font-bold">Giới thiệu</h2>
+        </div>
+        <div className="min-w-0">
           {intro ? (
             <p className="whitespace-pre-wrap text-sm font-medium leading-relaxed text-muted-foreground">{intro}</p>
           ) : (
@@ -127,29 +160,80 @@ export default async function InstructorProfilePublicPage({
         </div>
       </section>
 
-      {(profile.creatorCredibility?.status === 'REVIEWED' || profile.creatorCredibility?.status === 'APPROVED') ? (
-        <section className="space-y-4">
-          <h2 className="text-xl font-bold">Chuyên môn và liên kết</h2>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="glass-panel rounded-2xl border-white/70 p-5">
-              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Chuyên môn</p>
-              <p className="mt-2 text-base font-semibold">{profile.creatorCredibility.expertise}</p>
-              {profile.creatorCredibility.specialization ? <p className="mt-1 text-sm text-muted-foreground">{profile.creatorCredibility.specialization}</p> : null}
-              {profile.creatorCredibility.experienceYears > 0 ? <p className="mt-3 text-sm text-muted-foreground">{profile.creatorCredibility.experienceYears} năm kinh nghiệm</p> : null}
-            </div>
-            <div className="glass-panel rounded-2xl border-white/70 p-5">
-              <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Liên kết chuyên môn</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {profile.creatorCredibility.proofOfWork.filter((proof) => isSafeExternalUrl(proof.url)).length > 0 ? profile.creatorCredibility.proofOfWork.filter((proof) => isSafeExternalUrl(proof.url)).map((proof) => (
-                  <a key={`${proof.label}-${proof.url}`} href={proof.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-white/70 px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:text-primary">
-                    {proof.label}<ExternalLink className="size-3.5" />
-                  </a>
-                )) : <span className="text-sm text-muted-foreground">Creator chưa công khai liên kết chuyên môn.</span>}
+      {(approvedCredibility || hasPublicLinks) ? (
+        <section aria-labelledby="creator-expertise-title" className="space-y-4">
+          <div className="grid gap-4 lg:grid-cols-2">
+            {approvedCredibility ? (
+              <article className="rounded-2xl border border-border/70 bg-background/85 p-5 shadow-sm">
+                <div className="flex items-center gap-3">
+                  <span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary" aria-hidden="true"><GraduationCap className="size-5" /></span>
+                  <h2 id="creator-expertise-title" className="text-lg font-bold">Chuyên môn</h2>
+                </div>
+                <p className="mt-4 text-base font-semibold text-foreground">{approvedCredibility.expertise || 'Creator chưa công khai mô tả chuyên môn.'}</p>
+                {approvedCredibility.specialization ? <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{approvedCredibility.specialization}</p> : null}
+                {approvedCredibility.experienceYears > 0 ? <p className="mt-3 inline-flex rounded-full bg-primary/5 px-3 py-1 text-sm font-medium text-primary">{approvedCredibility.experienceYears} năm kinh nghiệm</p> : null}
+              </article>
+            ) : null}
+            <article className="rounded-2xl border border-border/70 bg-background/85 p-5 shadow-sm">
+              <div className="flex items-center gap-3">
+                <span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary" aria-hidden="true"><Globe className="size-5" /></span>
+                <h2 id={approvedCredibility ? undefined : 'creator-expertise-title'} className="text-lg font-bold">Liên kết chuyên môn</h2>
               </div>
-            </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {safeSocialLinks.map(([key, url]) => (
+                  <a key={`${key}-${url}`} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-full border border-border/70 bg-white/80 px-3.5 py-2 text-sm font-semibold text-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                    {socialIcons[key] ?? <Globe className="size-4" aria-hidden="true" />}
+                    {socialLabels[key] || key}
+                    <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  </a>
+                ))}
+                {safeProofOfWork.map((proof) => (
+                  <a key={`${proof.label}-${proof.url}`} href={proof.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-full border border-border/70 bg-white/80 px-3.5 py-2 text-sm font-semibold text-foreground transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                    {proof.label}<ExternalLink className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  </a>
+                ))}
+                {!hasPublicLinks ? <span className="text-sm text-muted-foreground">Creator chưa công khai liên kết chuyên môn.</span> : null}
+              </div>
+            </article>
           </div>
         </section>
       ) : null}
+
+      <section id="creator-featured-paths" aria-labelledby="creator-featured-paths-title" className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <div className="flex items-center gap-3">
+              <span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary" aria-hidden="true"><Route className="size-5" /></span>
+              <h2 id="creator-featured-paths-title" className="text-xl font-bold sm:text-2xl">Lộ trình nổi bật</h2>
+            </div>
+            {publicPathPage ? <p className="mt-2 text-sm text-muted-foreground">{publicPathPage.total.toLocaleString('vi-VN')} lộ trình đang được công khai.</p> : null}
+          </div>
+          {publicPathPage && publicPathPage.total > 0 ? (
+            <Link href={`/creator-paths?creatorId=${encodeURIComponent(profile.instructorId)}`} className="inline-flex min-h-10 items-center gap-2 self-start rounded-lg px-2 text-sm font-semibold text-primary transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:self-auto">
+              Xem tất cả lộ trình <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          ) : null}
+        </div>
+
+        {publicPathPage ? publicPathPage.items.length > 0 ? (
+          <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <CreatorLearningPathCards paths={publicPathPage.items} headingLevel={3} viewMode="compact" />
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-border/70 bg-background/70 px-5 py-4">
+            <p className="font-semibold text-foreground">Chưa có lộ trình công khai</p>
+            <p className="mt-1 text-sm text-muted-foreground">Lộ trình sẽ xuất hiện ở đây sau khi được Creator xuất bản.</p>
+          </div>
+        ) : (
+          <PublicState
+            variant="error"
+            icon={BookOpen}
+            title="Chưa tải được lộ trình công khai"
+            description="Bạn có thể thử lại để xem những lộ trình Creator đã xuất bản."
+            action={<Button asChild variant="outline"><Link href={`/creators/${encodeURIComponent(slug)}`}>Thử lại</Link></Button>}
+          />
+        )}
+      </section>
 
       {activity.success && activity.data ? (
         <section className="space-y-4">

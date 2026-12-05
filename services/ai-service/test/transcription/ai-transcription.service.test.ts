@@ -1,16 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HttpException } from '@nestjs/common';
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 
-const provider = vi.hoisted(() => ({ transcribeOpenAiCompatibleAudio: vi.fn() }));
+const provider = vi.hoisted(() => ({ transcribeOpenAiCompatibleAudio: vi.fn(), transcribeGeminiCaptions: vi.fn(), deleteGeminiFile: vi.fn() }));
+const loggerMock = vi.hoisted(() => ({ warn: vi.fn() }));
 
-vi.mock('../../src/transcription/transcription-provider.js', () => ({
-  MAX_TRANSCRIPTION_AUDIO_BYTES: 25 * 1024 * 1024,
+vi.mock('../../src/transcription/transcription-provider.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/transcription/transcription-provider.js')>(),
+  deleteGeminiFile: provider.deleteGeminiFile,
+  transcribeGeminiCaptions: provider.transcribeGeminiCaptions,
   transcribeOpenAiCompatibleAudio: provider.transcribeOpenAiCompatibleAudio,
 }));
+vi.mock('@lms/logger', () => ({ logger: loggerMock }));
 
 import { AiTranscriptionError, AiTranscriptionService } from '../../src/transcription/ai-transcription.service.js';
 import { AiTranscriptionController } from '../../src/transcription/ai-transcription.controller.js';
 import { AiGovernanceService } from '../../src/capabilities/ai-governance.service.js';
+import { TranscriptionProviderError } from '../../src/transcription/transcription-provider.js';
 
 const input = {
   requestId: '11111111-1111-4111-8111-111111111111',
@@ -50,7 +56,23 @@ function createHarness(governance?: AiGovernanceService) {
 afterEach(() => {
   vi.unstubAllEnvs();
   provider.transcribeOpenAiCompatibleAudio.mockReset();
+  loggerMock.warn.mockReset();
 });
+
+async function generateWithProviderFailure(code: string) {
+  const error = new TranscriptionProviderError(code);
+  error.message = 'private provider response';
+  error.stack = 'private provider response';
+  const controller = new AiTranscriptionController({ transcribe: vi.fn().mockRejectedValue(error) } as never);
+  const thrown = await controller.generate({ headers: {}, body: input }).then(() => undefined, caught => caught);
+  expect(thrown).toBeInstanceOf(HttpException);
+  const response = (thrown as HttpException).getResponse();
+  expect(response).toMatchObject({ success: false, code: 503,
+    message: 'Chưa thể tạo transcript lúc này. Vui lòng thử lại sau.', data: { reason: 'UNAVAILABLE' } });
+  expect(JSON.stringify(response)).not.toContain('private provider response');
+  expect(JSON.stringify(loggerMock.warn.mock.calls)).not.toContain('private provider response');
+  return loggerMock.warn.mock.calls.at(-1)?.[0];
+}
 
 describe('AI transcription request ownership and replay', () => {
   const configure = () => {
@@ -64,6 +86,24 @@ describe('AI transcription request ownership and replay', () => {
   it('uses HTTP 200 for the successful transcription response envelope', () => {
     expect(Reflect.getMetadata(HTTP_CODE_METADATA, AiTranscriptionController.prototype.generate)).toBe(200);
   });
+
+  it.each(['PROVIDER_BLOCKED', 'PROVIDER_EMPTY_OUTPUT', 'PROVIDER_OUTPUT_INCOMPLETE', 'INVALID_PROVIDER_TRANSCRIPT',
+    'NO_SPEECH_DETECTED', 'INVALID_PROVIDER_TIMESTAMPS', 'AUDIO_TOO_LARGE', 'INVALID_UPLOAD_TARGET',
+    'INVALID_UPLOADED_FILE', 'NO_SPEECH_OR_TIMESTAMPS'])('logs the allowlisted provider diagnostic %s', async (code) => {
+    await generateWithProviderFailure(code);
+    expect(loggerMock.warn).toHaveBeenCalledWith(expect.objectContaining({ errorCode: code }), expect.any(String));
+  });
+
+  it.each([100, 429, 599])('logs validated provider HTTP status %i', async (status) => {
+    await generateWithProviderFailure(`PROVIDER_HTTP_${status}`);
+    expect(loggerMock.warn).toHaveBeenCalledWith(expect.objectContaining({ errorCode: `PROVIDER_HTTP_${status}` }), expect.any(String));
+  });
+
+  it.each(['PROVIDER_HTTP_099', 'PROVIDER_HTTP_600', 'PROVIDER_HTTP_999', 'private provider response'])
+    ('keeps malformed provider diagnostics generic: %s', async (code) => {
+      await generateWithProviderFailure(code);
+      expect(loggerMock.warn).toHaveBeenCalledWith(expect.objectContaining({ errorCode: 'AI_TRANSCRIPTION_INTERNAL_ERROR' }), expect.any(String));
+    });
 
   it('uses its transcription profile when the injected governance manages only learner features', async () => {
     configure();
@@ -99,6 +139,18 @@ describe('AI transcription request ownership and replay', () => {
     const { service } = createHarness();
     expect(service.getProfile()).toMatchObject({ enabled: true, configured: true, mode: 'openai-compatible',
       provider: 'groq', model: 'whisper-large-v3', qualified: true });
+  });
+
+  it('advertises Gemini from its dedicated transcription profile without general Gemini routing flags', () => {
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('AI_TRANSCRIPTION_ENABLED', 'true');
+    vi.stubEnv('AI_TRANSCRIPTION_MODE', 'gemini');
+    vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'true');
+    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_API_KEY', 'synthetic-gemini-test-key');
+    const { service } = createHarness();
+
+    expect(service.getProfile()).toMatchObject({ enabled: true, configured: true, mode: 'gemini',
+      provider: 'gemini', model: 'gemini-3.5-flash-lite', qualified: true });
   });
 
   it('denies transcription provider work in qualification mode', async () => {
