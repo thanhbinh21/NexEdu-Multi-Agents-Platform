@@ -72,7 +72,8 @@ const practiceSchema = z.object({
 const creatorContentSchema = z.object({
   title: safeText(3, 150),
   description: safeMultilineText(10, 4_000),
-  priceVnd: z.number().int().min(0).max(1_000_000_000),
+  /** Historical compatibility data only; new Creator Content has no individual price. */
+  priceVnd: z.number().int().min(0).max(1_000_000_000).optional(),
   lesson: lessonSchema,
   attachments: z.array(attachmentSchema).max(10).default([]),
   practice: z.array(practiceSchema).max(50).default([]),

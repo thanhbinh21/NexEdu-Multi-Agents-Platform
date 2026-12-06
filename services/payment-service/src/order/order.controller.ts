@@ -42,6 +42,8 @@ const continuePaymentSchema = z.object({
 const PAYMENT_INSTRUCTIONS_TTL_MS = 15 * 60_000;
 const DEVELOPMENT_CHECKOUT_DISABLED_MESSAGE = 'Thanh toán có phí hiện chưa khả dụng. Hãy thử lại sau.';
 const CREATOR_PATH_PURCHASE_DISABLED_MESSAGE = 'Thanh toán lộ trình Creator hiện chưa khả dụng. Hãy thử lại sau.';
+// Leave room below the shared read bulkhead while resolving one Creator Path quote.
+const CREATOR_PATH_ENROLLMENT_CHECK_CONCURRENCY = 4;
 const DEVELOPMENT_REFUND_CONFIRM_DISABLED_MESSAGE = 'Xác nhận hoàn tiền hiện chưa khả dụng. Hãy thử lại sau.';
 
 class SePayConfigurationUnavailableError extends Error {
@@ -383,6 +385,8 @@ function toLearnResult(order: Pick<PaymentOrderRecord, 'id' | 'courseId' | 'amou
 }
 
 type CreatorPathQuoteManifest = {
+  pricingModel?: 'PATH_FIXED';
+  pathPriceVnd?: number;
   pathId: string;
   pathSlug: string;
   pathRevision: number;
@@ -411,6 +415,8 @@ function isCreatorPathQuoteManifest(value: unknown): value is CreatorPathQuoteMa
   return typeof record.pathId === 'string' && typeof record.pathSlug === 'string' && Number.isSafeInteger(record.pathRevision)
     && typeof record.pathFingerprint === 'string' && typeof record.creatorId === 'string'
     && typeof record.title === 'string'
+    && (record.pricingModel === undefined || (record.pricingModel === 'PATH_FIXED'
+      && Number.isSafeInteger(record.pathPriceVnd) && Number(record.pathPriceVnd) >= 0))
     && (record.learningMode === undefined || record.learningMode === 'FREE' || record.learningMode === 'SEQUENTIAL')
     && (record.contentOrder === undefined || (Array.isArray(record.contentOrder) && record.contentOrder.every((id) => typeof id === 'string')))
     && Array.isArray(record.contents)
@@ -469,20 +475,23 @@ export class OrderController {
     const lookup = await fetchCreatorPathPurchaseCatalog(pathId, traceId);
     if (lookup.kind !== 'FOUND') return { kind: lookup.kind };
     const catalog = lookup.catalog;
-    if (catalog.contents.some((content) => !content.available || !content.courseVersionId || content.priceVnd === null)) {
+    if (catalog.priceVnd === null || !Number.isSafeInteger(catalog.priceVnd) || catalog.priceVnd < 0
+      || catalog.contents.some((content) => !content.available || !content.courseVersionId)) {
       return { kind: 'CONTENT_UNAVAILABLE' };
     }
 
-      const [accessStates, priorPathPurchases, priorContentPurchases] = await Promise.all([
-      (async () => {
-        const states: Awaited<ReturnType<typeof checkEnrollmentStatus>>[] = [];
-        // Leave Learning connection capacity for concurrent checkout requests.
-        for (let index = 0; index < catalog.contents.length; index += 4) {
-          states.push(...await Promise.all(catalog.contents.slice(index, index + 4)
-            .map((content) => checkEnrollmentStatus(userId, content.contentId, traceId))));
-        }
-        return states;
-      })(),
+    const accessStatesPromise = (async () => {
+      const states: Awaited<ReturnType<typeof checkEnrollmentStatus>>[] = [];
+      for (let offset = 0; offset < catalog.contents.length; offset += CREATOR_PATH_ENROLLMENT_CHECK_CONCURRENCY) {
+        const batch = await Promise.all(catalog.contents
+          .slice(offset, offset + CREATOR_PATH_ENROLLMENT_CHECK_CONCURRENCY)
+          .map((content) => checkEnrollmentStatus(userId, content.contentId, traceId)));
+        states.push(...batch);
+      }
+      return states;
+    })();
+    const [accessStates, priorPathPurchases, priorContentPurchases] = await Promise.all([
+      accessStatesPromise,
       this.prisma.orderLine.findMany({
         where: {
           contentId: { in: catalog.contents.map((content) => content.contentId) },
@@ -491,19 +500,21 @@ export class OrderController {
         },
         select: { contentId: true },
       }),
-        this.prisma.order.findMany({
-          where: {
-            userId, productType: 'COURSE', courseId: { in: catalog.contents.map((content) => content.contentId) }, status: 'COMPLETED',
-          },
-          select: { courseId: true },
-        }),
+      this.prisma.order.findMany({
+        where: {
+          userId, productType: 'COURSE', courseId: { in: catalog.contents.map((content) => content.contentId) }, status: 'COMPLETED',
+        },
+        select: { courseId: true },
+      }),
     ]);
     if (accessStates.some((state) => state === 'UNAVAILABLE')) return { kind: 'UNAVAILABLE' };
     const alreadyPurchased = new Set(priorPathPurchases.map((line) => line.contentId));
-      for (const order of priorContentPurchases) {
-        if (order.courseId) alreadyPurchased.add(order.courseId);
-      }
+    for (const order of priorContentPurchases) {
+      if (order.courseId) alreadyPurchased.add(order.courseId);
+    }
     const manifest: CreatorPathQuoteManifest = {
+      pricingModel: 'PATH_FIXED',
+      pathPriceVnd: catalog.priceVnd,
       pathId: catalog.pathId,
       pathSlug: catalog.pathSlug,
       pathRevision: catalog.pathRevision,
@@ -514,7 +525,7 @@ export class OrderController {
       contentOrder: catalog.contentOrder,
       contents: catalog.contents.map((content, index) => {
         const owned = accessStates[index] === 'ACTIVE' || alreadyPurchased.has(content.contentId);
-        const unitPriceVnd = content.priceVnd!;
+        const unitPriceVnd = 0; // Fulfillment lines are not individually priced.
         return {
           lineId: content.contentId,
           contentId: content.contentId,
@@ -527,7 +538,11 @@ export class OrderController {
         };
       }),
     };
-    return { kind: 'FOUND', snapshot: { manifest, amount: manifest.contents.reduce((total, content) => total + content.chargedAmountVnd, 0) } };
+    const samePathOrders = await this.prisma.order.findMany({
+      where: { userId, productType: 'CREATOR_PATH', creatorPathId: pathId, status: 'COMPLETED' },
+      select: { id: true },
+    });
+    return { kind: 'FOUND', snapshot: { manifest, amount: samePathOrders.length ? 0 : catalog.priceVnd } };
   }
 
   private async issueCreatorPathQuote(userId: string, snapshot: CreatorPathQuoteSnapshot): Promise<CreatorPathPurchaseQuoteDto> {
@@ -655,7 +670,12 @@ export class OrderController {
           },
           select: { contentId: true },
         });
-        if (completedLines.length > 0) return { kind: 'QUOTE_STALE' as const };
+        if (current.snapshot.manifest.pricingModel !== 'PATH_FIXED' && completedLines.length > 0) return { kind: 'QUOTE_STALE' as const };
+        const completedPath = await tx.order.findFirst({
+          where: { userId, creatorPathId: pathId, productType: 'CREATOR_PATH', status: 'COMPLETED' },
+          select: { id: true },
+        });
+        if (completedPath) return { kind: 'QUOTE_STALE' as const };
 
         const pending = await tx.order.findFirst({
           where: { userId, creatorPathId: pathId, productType: 'CREATOR_PATH', status: 'PENDING', expiresAt: { gt: now } },
@@ -1226,6 +1246,28 @@ export class OrderController {
       data: { ...evidence, evidenceHash: hashEvidence(evidence) },
       trace_id: traceId,
     });
+  }
+
+  @Get('internal/orders/:id/creator-path-entitlement')
+  @UseGuards(InternalGuard)
+  @InternalScopes('payment:order:read')
+  async getCreatorPathOrderProof(@Req() req: Request, @Res() res: Response, @Param('id') id: string): Promise<Response> {
+    const traceId = String(req.headers['x-trace-id'] || '');
+    const userId = String(req.query.userId || '');
+    const creatorPathId = String(req.query.creatorPathId || '');
+    if (!userId || !creatorPathId) return apiError(res, 400, 'Thông tin lộ trình không hợp lệ.', traceId);
+    try {
+      const order = await this.prisma.order.findUnique({ where: { id } });
+      if (!order || order.userId !== userId || order.creatorPathId !== creatorPathId
+        || order.productType !== 'CREATOR_PATH' || order.status !== 'COMPLETED') {
+        return apiError(res, 404, 'Không tìm thấy quyền mua lộ trình.', traceId);
+      }
+      const data = { orderId: id, userId, creatorPathId, status: 'COMPLETED', authoritative: true };
+      return res.status(200).json({ success: true, code: 200, message: 'Đã xác nhận quyền mua lộ trình.',
+        data: { ...data, evidenceHash: hashEvidence(data) }, trace_id: traceId });
+    } catch {
+      return apiError(res, 503, 'Chưa thể xác nhận quyền mua lộ trình.', traceId);
+    }
   }
 
   @Get('internal/orders/:id/creator-path-title')
@@ -2449,6 +2491,7 @@ export class OrderController {
           const purchaseManifest = order.purchaseManifest as unknown as CreatorPathQuoteManifest;
           const lines = await tx.orderLine.findMany({ where: { orderId: order.id }, orderBy: { createdAt: 'asc' } });
           await enqueueCreatorPathOrderRefundedOutbox(tx, {
+            ...(purchaseManifest.pricingModel === 'PATH_FIXED' ? { pricing_model: 'PATH_FIXED' as const } : {}),
             order_id: order.id,
             user_id: order.userId,
             creator_path_id: order.creatorPathId!,

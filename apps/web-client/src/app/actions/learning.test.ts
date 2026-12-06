@@ -4,7 +4,7 @@ const callApiMock = vi.hoisted(() => vi.fn());
 const readRequestAccountIdMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/server/api-client', () => ({ callApi: callApiMock, readRequestAccountId: readRequestAccountIdMock }));
 
-import { registerFreeCreatorPathAction, updateLessonProgressAction } from './learning';
+import { registerCreatorPathTrialAction, registerFreeCreatorPathAction, updateLessonProgressAction } from './learning';
 
 describe('updateLessonProgressAction', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -138,5 +138,46 @@ describe('registerFreeCreatorPathAction', () => {
     expect(result.success).toBe(false);
     expect(result.data).toBeNull();
     expect(callApiMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('registerCreatorPathTrialAction', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    callApiMock.mockReset();
+    readRequestAccountIdMock.mockReset();
+    readRequestAccountIdMock.mockResolvedValue('learner-1');
+  });
+
+  it('registers the server-selected Path trial without sending a Content ID', async () => {
+    const trial = {
+      pathId: 'path-1', pathRevision: 4, pathFingerprint: 'fingerprint-4', accessType: 'TRIAL',
+      trialContentId: 'content-2', trialCourseVersionId: 'version-2',
+      entries: [{ contentId: 'content-2', learnedCourseVersionId: 'version-2', requestedCourseVersionId: 'version-2', source: 'PATH_TRIAL' }],
+    };
+    callApiMock.mockResolvedValueOnce({ success: true, code: 201, message: 'Created', data: trial, trace_id: 'trial-trace' });
+
+    const result = await registerCreatorPathTrialAction('path-1', 'request-key-1');
+
+    expect(result).toEqual({ success: true, code: 201, message: 'Created', data: trial, trace_id: 'trial-trace' });
+    expect(callApiMock).toHaveBeenCalledWith(
+      '/learning/api/creator-paths/path-1/trial',
+      { method: 'POST', body: JSON.stringify({ requestKey: 'request-key-1' }) },
+      true,
+      undefined,
+      'learner-1',
+    );
+  });
+
+  it('fails closed if the server response does not contain a selected Content version', async () => {
+    callApiMock.mockResolvedValueOnce({
+      success: true, code: 201, message: 'Created',
+      data: { pathId: 'path-1', pathRevision: 4, pathFingerprint: 'fingerprint-4', accessType: 'TRIAL', trialContentId: 'content-2' },
+      trace_id: 'trial-trace',
+    });
+
+    const result = await registerCreatorPathTrialAction('path-1', 'request-key-1');
+
+    expect(result).toMatchObject({ success: false, code: 502, data: null });
   });
 });

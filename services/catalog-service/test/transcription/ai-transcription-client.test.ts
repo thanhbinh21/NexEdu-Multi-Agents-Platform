@@ -4,6 +4,12 @@ import { requestAiTranscription } from '../../src/infrastructure/clients/ai-tran
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('Catalog AI transcription worker transport', () => {
+  it('accepts Gemini captions without changing their provider provenance', async () => {
+    const result = { provider: 'gemini', model: 'gemini-3.5-flash-lite', fullText: 'Hello.', segments: [{ start: 0, end: 1, text: 'Hello.' }] };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ success: true, code: 200, data: result })));
+    await expect(requestAiTranscription({ requestId: 'job-gemini', audio: Buffer.from('audio'), duration: 3,
+      language: 'en', expectedModel: result.model })).resolves.toEqual(result);
+  });
   it('accepts the configured compatible provider response and preserves timed segments', async () => {
     const dispatch = vi.fn().mockResolvedValue(Response.json({ success: true, code: 200, data: {
       provider: 'groq', model: 'whisper-large-v3', fullText: 'Hello.', segments: [{ start: 0, end: 1, text: 'Hello.' }],

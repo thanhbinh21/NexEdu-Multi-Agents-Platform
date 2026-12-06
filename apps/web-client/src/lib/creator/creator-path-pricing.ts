@@ -1,9 +1,16 @@
 import type { CreatorLearningPathPublicDto } from '@lms/types';
 
 export function getCreatorPathListedPrice(
-  path: Pick<CreatorLearningPathPublicDto, 'schemaVersion' | 'stages'>,
+  path: Pick<CreatorLearningPathPublicDto, 'schemaVersion' | 'pricingModel' | 'priceVnd' | 'stages'>,
 ): number | null {
   if (path.schemaVersion !== 2) return null;
+  if (path.pricingModel === 'PATH_FIXED') {
+    return typeof path.priceVnd === 'number'
+      && Number.isSafeInteger(path.priceVnd)
+      && path.priceVnd >= 0
+      ? path.priceVnd
+      : null;
+  }
 
   const pricesByContentId = new Map<string, number>();
   for (const stage of path.stages) {

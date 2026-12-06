@@ -2,8 +2,19 @@ import { Controller, Get, HttpCode, HttpException, HttpStatus, Post, Req, UseGua
 import { InternalGuard, InternalScopes, readTraceId, type InternalScope } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
 import { AiTranscriptionError, AiTranscriptionService } from './ai-transcription.service.js';
+import { TranscriptionProviderError } from './transcription-provider.js';
 
 type RequestLike = { headers: Record<string, string | string[] | undefined>; body: unknown };
+
+const transcriptionProviderErrorCodes = new Set([
+  'PROVIDER_BLOCKED', 'PROVIDER_EMPTY_OUTPUT', 'PROVIDER_OUTPUT_INCOMPLETE', 'INVALID_PROVIDER_TRANSCRIPT',
+  'NO_SPEECH_DETECTED', 'INVALID_PROVIDER_TIMESTAMPS', 'AUDIO_TOO_LARGE', 'INVALID_UPLOAD_TARGET',
+  'INVALID_UPLOADED_FILE', 'NO_SPEECH_OR_TIMESTAMPS',
+]);
+
+function isSafeTranscriptionProviderCode(code: string) {
+  return transcriptionProviderErrorCodes.has(code) || /^PROVIDER_HTTP_[1-5]\d{2}$/.test(code);
+}
 
 @Controller('internal/ai/transcriptions')
 @UseGuards(InternalGuard)
@@ -41,8 +52,10 @@ export class AiTranscriptionController {
       const status = error instanceof AiTranscriptionError ? error.statusCode : 503;
       const reason = error instanceof AiTranscriptionError ? error.code : 'UNAVAILABLE';
       const diagnosticCode = error instanceof AiTranscriptionError ? error.code
-        : error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && /^P\d{4}$/.test(error.code)
-          ? error.code : 'AI_TRANSCRIPTION_INTERNAL_ERROR';
+        : error instanceof TranscriptionProviderError
+          ? isSafeTranscriptionProviderCode(error.code) ? error.code : 'AI_TRANSCRIPTION_INTERNAL_ERROR'
+          : error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && /^P\d{4}$/.test(error.code)
+            ? error.code : 'AI_TRANSCRIPTION_INTERNAL_ERROR';
       const errorKind = error instanceof Error && ['TypeError', 'ReferenceError', 'PrismaClientInitializationError', 'PrismaClientKnownRequestError', 'PrismaClientUnknownRequestError', 'PrismaClientRustPanicError', 'TranscriptionProviderError'].includes(error.name)
         ? error.name : 'Error';
       const location = error instanceof Error ? /(?:ai-transcription\.service|transcription-provider)\.js:(\d+):(\d+)/.exec(error.stack ?? '') : null;
