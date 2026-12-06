@@ -1,0 +1,594 @@
+{
+  "date": "2026-12-06",
+  "scope": "REPORT_ERD_PRESENTATION_ONLY",
+  "basis": "Source-active audit remains unchanged. Omitted tables may be operationally critical; omission reduces visual detail and does not declare unused/deletable database objects.",
+  "platform": "UNCHANGED",
+  "services": {
+    "auth": {
+      "before": 21,
+      "after": 12,
+      "reduction_percent": 42.86,
+      "omitted": [
+        {
+          "table": "audit_logs",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Nhật ký bảo mật/quản trị; tách khỏi hình nghiệp vụ tài khoản."
+        },
+        {
+          "table": "system_configs",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Cấu hình dùng chung, không có FK nghiệp vụ."
+        },
+        {
+          "table": "support_case_events",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Lịch sử sự kiện hỗ trợ; giữ ticket và phản hồi chính."
+        },
+        {
+          "table": "creator_invitation_outbox",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Hàng đợi gửi lời mời; giữ yêu cầu cấp quyền Creator."
+        },
+        {
+          "table": "creator_credential_decisions",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Lịch sử quyết định; giữ credential hiện hành."
+        },
+        {
+          "table": "notification_outbox",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Hàng đợi thông báo kỹ thuật."
+        },
+        {
+          "table": "support_tickets",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "support_ticket_replies",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "instructor_requests",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        }
+      ],
+      "connected_components": [
+        [
+          "users",
+          "admin_reauth_proofs",
+          "admin_capability_grants",
+          "creator_access_requests",
+          "creator_credentials",
+          "auth_challenges",
+          "auth_sessions",
+          "refresh_tokens",
+          "oauth_handoffs",
+          "oauth_states",
+          "password_reset_tokens",
+          "oauth_identities"
+        ]
+      ]
+    },
+    "catalog": {
+      "before": 32,
+      "after": 20,
+      "reduction_percent": 37.5,
+      "omitted": [
+        {
+          "table": "creator_learning_path_commands",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Receipt idempotency lệnh Path, chi tiết kỹ thuật."
+        },
+        {
+          "table": "creator_learning_path_audits",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Lịch sử vòng đời; giữ Path và publication."
+        },
+        {
+          "table": "creator_workflow_commands",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Receipt xử lý workflow Creator."
+        },
+        {
+          "table": "course_moderation_actions",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Lịch sử moderation khóa học; trạng thái chính vẫn trên khóa học."
+        },
+        {
+          "table": "review_moderation_actions",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Lịch sử moderation đánh giá; giữ reviews."
+        },
+        {
+          "table": "transcript_quota_usage",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thống kê usage transcription không có FK nghiệp vụ."
+        },
+        {
+          "table": "enrollment_signals",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Projection/dedupe tín hiệu ghi danh; ghi danh chính thuộc Learning."
+        },
+        {
+          "table": "failed_events",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Hàng đợi lỗi/recovery kỹ thuật."
+        },
+        {
+          "table": "notification_outbox",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Hàng đợi thông báo kỹ thuật."
+        },
+        {
+          "table": "transcript_jobs",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Trạng thái job transcription; giữ lesson_transcripts là kết quả nghiệp vụ."
+        },
+        {
+          "table": "instructor_profiles",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Không có FK thực trong Catalog; lược khỏi hình theo phản hồi bảng đứng lẻ, không kết luận chức năng hoặc database ngừng sử dụng."
+        },
+        {
+          "table": "roadmap_catalog_state",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Không có FK thực trong Catalog; lược khỏi hình theo phản hồi bảng đứng lẻ, không kết luận chức năng hoặc database ngừng sử dụng."
+        }
+      ],
+      "connected_components": [
+        [
+          "categories",
+          "courses",
+          "creator_item_resource_proposals",
+          "lesson_versions",
+          "section_versions",
+          "course_versions",
+          "course_review_submissions",
+          "course_metadata_proposals",
+          "reviews",
+          "course_certificate_templates",
+          "certificate_templates",
+          "chapters",
+          "lessons",
+          "lesson_transcripts"
+        ],
+        [
+          "creator_learning_paths",
+          "creator_learning_path_submissions",
+          "creator_path_feedback_threads",
+          "creator_path_feedback_messages",
+          "creator_learning_path_publications",
+          "creator_learning_path_moderation_actions"
+        ]
+      ]
+    },
+    "learning": {
+      "before": 52,
+      "after": 26,
+      "reduction_percent": 50,
+      "omitted": [
+        {
+          "table": "failed_events",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Hàng đợi xử lý lỗi kỹ thuật."
+        },
+        {
+          "table": "outbox_events",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Hàng đợi phát sự kiện kỹ thuật."
+        },
+        {
+          "table": "support_action_audits",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Nhật ký thao tác hỗ trợ."
+        },
+        {
+          "table": "learning_journey_events",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Dữ liệu đo lường journey/analytics."
+        },
+        {
+          "table": "lesson_resume_states",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Vị trí tiếp tục đọc; giữ lesson_progress và completion evidence."
+        },
+        {
+          "table": "assessment_sessions",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Trạng thái phiên bổ trợ; giữ assessment_attempts và answers."
+        },
+        {
+          "table": "creator_question_reads",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Trạng thái đã đọc của Creator."
+        },
+        {
+          "table": "qa_question_activities",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Lịch sử chuyển trạng thái Q&A; giữ questions và answers."
+        },
+        {
+          "table": "creator_qa_reply_templates",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Mẫu trả lời dùng lại, không có FK nghiệp vụ."
+        },
+        {
+          "table": "personal_roadmap_commands",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Receipt idempotency lệnh roadmap."
+        },
+        {
+          "table": "skill_support_request_commands",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Receipt idempotency yêu cầu hỗ trợ; giữ skill_support_requests."
+        },
+        {
+          "table": "roadmap_cursors",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Con trỏ vị trí đọc roadmap."
+        },
+        {
+          "table": "agent_owner_commands",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Receipt lệnh owner; chi tiết protocol kỹ thuật."
+        },
+        {
+          "table": "agent_owner_writer_permit_requests",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Phiếu cấp quyền ghi owner; chi tiết protocol kỹ thuật."
+        },
+        {
+          "table": "agent_owner_task_fences",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Fencing owner; lược cùng cả hai bảng con command/permit."
+        },
+        {
+          "table": "personal_roadmap_proposals",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Đề xuất trung gian; giữ personal_roadmaps là kết quả đã lưu."
+        },
+        {
+          "table": "course_faqs",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "course_faq_reports",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "retrieval_definitions",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "personal_roadmaps",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "skill_support_requests",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "roadmap_progress_states",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "roadmap_item_progress",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "spaced_review_items",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "PO yêu cầu bỏ toàn cụm ôn tập cách quãng ba bảng khỏi ERD; không thay code/schema/DB."
+        },
+        {
+          "table": "spaced_review_cohorts",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "PO yêu cầu bỏ toàn cụm ôn tập cách quãng ba bảng khỏi ERD; không thay code/schema/DB."
+        },
+        {
+          "table": "spaced_review_attempts",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "PO yêu cầu bỏ toàn cụm ôn tập cách quãng ba bảng khỏi ERD; không thay code/schema/DB."
+        }
+      ],
+      "connected_components": [
+        [
+          "enrollments",
+          "creator_practice_submissions",
+          "answers",
+          "questions",
+          "community_moderation_actions",
+          "community_reports",
+          "creator_question_notes",
+          "certificates",
+          "creator_path_enrollment_manifests",
+          "completion_decisions",
+          "assessment_attempts",
+          "objective_assessment_evidence",
+          "grading_decisions",
+          "assessment_versions",
+          "assessment_item_versions",
+          "assessments",
+          "attempt_answers",
+          "lesson_completion_evidences",
+          "lesson_progress",
+          "creator_practice_self_checks",
+          "enrollment_entitlement_sources"
+        ],
+        [
+          "practical_tasks",
+          "mastery_evidence",
+          "practical_submissions",
+          "practical_disputes",
+          "practical_reviews"
+        ]
+      ]
+    },
+    "payment": {
+      "before": 18,
+      "after": 12,
+      "reduction_percent": 33.33,
+      "omitted": [
+        {
+          "table": "order_events",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Event store bổ trợ projection orders."
+        },
+        {
+          "table": "payment_webhook_audits",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Audit callback; vẫn giữ biên nhận payment_provider_transactions."
+        },
+        {
+          "table": "reconciliation_findings",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Kết quả quét đối soát kỹ thuật; giữ payment_reconciliation_items."
+        },
+        {
+          "table": "outbox_events",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Hàng đợi phát sự kiện, không phải thực thể thương mại chính."
+        },
+        {
+          "table": "notification_outbox",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Hàng đợi phát thông báo."
+        },
+        {
+          "table": "instructor_payout_profiles",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        }
+      ],
+      "connected_components": [
+        [
+          "orders",
+          "refunds",
+          "refund_events",
+          "payment_reconciliation_items",
+          "payment_provider_transactions",
+          "creator_path_purchase_quotes",
+          "order_lines",
+          "commercial_policies"
+        ],
+        [
+          "instructor_earnings",
+          "payout_allocations",
+          "payouts",
+          "payout_attempts"
+        ]
+      ]
+    },
+    "ai": {
+      "before": 25,
+      "after": 5,
+      "reduction_percent": 80,
+      "omitted": [
+        {
+          "table": "ai_workspace_drafts",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Bản nháp giao diện; giữ conversation, turn và task."
+        },
+        {
+          "table": "learning_operator_usage_attempts",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Ledger usage theo task; hình giữ ledger provider requests/attempts."
+        },
+        {
+          "table": "ai_governance_revisions",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Lịch sử revision; giữ cấu hình governance hiện hành."
+        },
+        {
+          "table": "ai_provider_daily_usage",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Tổng hợp usage hằng ngày từ ledger provider."
+        },
+        {
+          "table": "ai_runtime_authorities",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Admission/fencing kỹ thuật, không mô tả nghiệp vụ AI chính."
+        },
+        {
+          "table": "ai_background_job_replays",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Receipt replay kỹ thuật; giữ job outbox."
+        },
+        {
+          "table": "ai_job_quarantines",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Nhật ký message bị cách ly."
+        },
+        {
+          "table": "ai_governance_config",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Bảng không có FK tới/về bất kỳ bảng nào trong bản ERD AI rút gọn; lược theo yêu cầu hình chỉ giữ các cụm có quan hệ."
+        },
+        {
+          "table": "ai_transcription_requests",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Bảng không có FK tới/về bất kỳ bảng nào trong bản ERD AI rút gọn; lược theo yêu cầu hình chỉ giữ các cụm có quan hệ."
+        },
+        {
+          "table": "ai_agent_job_outbox",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Bảng không có FK tới/về bất kỳ bảng nào trong bản ERD AI rút gọn; lược theo yêu cầu hình chỉ giữ các cụm có quan hệ."
+        },
+        {
+          "table": "learning_operator_tasks",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "learning_operator_operations",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "learning_companion_conversations",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "learning_companion_turns",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "ai_provider_requests",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "ai_provider_attempts",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "research_delegations",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "research_tasks",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "ai_learner_preferences",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        },
+        {
+          "table": "ai_learner_preference_commands",
+          "status": "OMITTED_FOR_PRESENTATION",
+          "source_status": "ACTIVE",
+          "reason": "Thuộc thành phần liên thông chỉ 1 hoặc 2 bảng; lược toàn cụm theo tiêu chí trình bày mới, không kết luận bảng chết."
+        }
+      ],
+      "connected_components": [
+        [
+          "ai_unified_runs",
+          "ai_unified_artifacts",
+          "ai_study_sessions",
+          "ai_child_tasks",
+          "ai_run_step_reservations"
+        ]
+      ]
+    },
+    "platform": {
+      "before": 7,
+      "after": 7,
+      "omitted": []
+    }
+  },
+  "non_platform": {
+    "before": 148,
+    "after": 75,
+    "omitted": 73,
+    "reduction_percent": 49.32
+  },
+  "presentation_rule": "Every FK-connected component must contain at least 3 tables; Platform is explicitly exempt and unchanged."
+}

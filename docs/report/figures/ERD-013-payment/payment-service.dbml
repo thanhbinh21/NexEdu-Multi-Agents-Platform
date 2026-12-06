@@ -1,0 +1,369 @@
+// Simplified business ERD: selected source-active payment tables, 2026-12-06.
+// Sources: services/payment-service/prisma/schema.prisma and migrations/*/migration.sql.
+// Only physical SQL FKs are drawn; other IDs are logical references.
+// Prisma supplies UUIDs and updated_at; database defaults are not invented.
+Project nexedu_payment {
+  database_type: 'PostgreSQL'
+  Note: 'Selected report ERD: 12 tables in FK-connected components of at least 3 tables. Smaller components are omitted for presentation; see ../DBML-SELECTION.json. This is not the complete database schema or a deletion plan.'
+}
+
+Enum "OrderStatus" {
+  "PENDING"
+  "COMPLETED"
+  "FAILED"
+  "EXPIRED"
+  "REFUNDED"
+}
+
+Enum "OrderProductType" {
+  "COURSE"
+  "CREATOR_PATH"
+}
+
+Enum "PaymentMethod" {
+  "SEPAY"
+}
+
+Enum "EarningStatus" {
+  "HELD"
+  "PENDING"
+  "AVAILABLE"
+  "WITHDRAWN"
+  "REFUNDED"
+}
+
+Enum "PayoutStatus" {
+  "PENDING"
+  "APPROVED"
+  "REJECTED"
+  "PAID"
+}
+
+Table "orders" {
+  "id" TEXT [not null]
+  "user_id" TEXT [not null]
+  "product_type" OrderProductType [not null, default: 'COURSE']
+  "course_id" TEXT
+  "course_version_id" TEXT
+  "creator_path_id" TEXT
+  "product_title" TEXT
+  "purchase_manifest" JSONB
+  "instructor_id" TEXT [not null]
+  "course_title" TEXT
+  "amount" DECIMAL(12,2) [not null]
+  "revenue_share_pct" DECIMAL(5,4) [not null, default: 0.7000]
+  "platform_fee_pct" DECIMAL(5,4) [not null, default: 0.3000]
+  "commercial_policy_id" TEXT
+  "commercial_policy_version" TEXT
+  "commercial_policy_snapshot" JSONB
+  "currency" TEXT [not null, default: 'VND']
+  "status" OrderStatus [not null, default: 'PENDING']
+  "payment_method" PaymentMethod [not null, default: 'SEPAY']
+  "payment_code" TEXT [not null]
+  "payment_qr_url" TEXT
+  "provider_transaction_id" TEXT
+  "provider_bank_code" TEXT
+  "provider_response_code" TEXT
+  "failure_reason" TEXT
+  "paid_at" TIMESTAMP(3)
+  "expires_at" TIMESTAMP(3)
+  "trace_id" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "orders_pkey"]
+    payment_code [unique, name: "orders_payment_code_key"]
+    user_id [name: "orders_user_id_idx"]
+    course_id [name: "orders_course_id_idx"]
+    creator_path_id [name: "orders_creator_path_id_idx"]
+    (product_type, user_id, status) [name: "orders_product_type_user_id_status_idx"]
+    course_version_id [name: "orders_course_version_id_idx"]
+    commercial_policy_id [name: "orders_commercial_policy_id_idx"]
+    status [name: "orders_status_idx"]
+    (created_at [desc]) [name: "orders_created_at_idx"]
+  }
+}
+
+Table "order_lines" {
+  "id" TEXT [not null]
+  "order_id" TEXT [not null]
+  "line_id" TEXT [not null]
+  "content_id" TEXT [not null]
+  "course_version_id" TEXT [not null]
+  "content_title" TEXT [not null]
+  "content_slug" TEXT
+  "unit_price" DECIMAL(12,2) [not null]
+  "charged_amount" DECIMAL(12,2) [not null]
+  "access_at_quote" TEXT [not null]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "order_lines_pkey"]
+    (content_id, order_id) [name: "order_lines_content_id_order_id_idx"]
+    (order_id, line_id) [unique, name: "order_lines_order_id_line_id_key"]
+  }
+}
+
+Table "creator_path_purchase_quotes" {
+  "id" TEXT [not null]
+  "user_id" TEXT [not null]
+  "path_id" TEXT [not null]
+  "path_revision" INTEGER [not null]
+  "path_fingerprint" TEXT [not null]
+  "manifest" JSONB [not null]
+  "amount" DECIMAL(12,2) [not null]
+  "currency" TEXT [not null, default: 'VND']
+  "expires_at" TIMESTAMP(3) [not null]
+  "order_id" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "creator_path_purchase_quotes_pkey"]
+    (user_id, path_id, expires_at) [name: "creator_path_purchase_quotes_user_id_path_id_expires_at_idx"]
+    order_id [name: "creator_path_purchase_quotes_order_id_idx"]
+  }
+}
+
+Table "commercial_policies" {
+  "id" TEXT [not null]
+  "version" TEXT [not null]
+  "status" TEXT [not null, default: 'ACTIVE']
+  "revenue_share_pct" DECIMAL(5,4) [not null]
+  "platform_fee_pct" DECIMAL(5,4) [not null]
+  "currency" TEXT [not null, default: 'VND']
+  "effective_from" TIMESTAMP(3) [not null]
+  "effective_to" TIMESTAMP(3)
+  "earning_hold_hours" INTEGER [not null, default: 168]
+  "payout_minimum" DECIMAL(12,2) [not null, default: 50000]
+  "payout_maximum" DECIMAL(12,2) [not null, default: 10000000]
+  "reason" TEXT [not null]
+  "actor_id" TEXT [not null]
+  "base_policy_id" TEXT
+  "proposed_by" TEXT
+  "approved_by" TEXT
+  "approved_at" TIMESTAMP(3)
+  "rejected_by" TEXT
+  "rejected_at" TIMESTAMP(3)
+  "rejected_reason" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "commercial_policies_pkey"]
+    version [unique, name: "commercial_policies_version_key"]
+    (status, effective_from) [name: "commercial_policies_status_effective_from_idx"]
+  }
+}
+
+Table "payment_provider_transactions" {
+  "id" TEXT [not null]
+  "provider" TEXT [not null]
+  "provider_transaction_id" TEXT [not null]
+  "order_id" TEXT [not null]
+  "amount" DECIMAL(12,2) [not null]
+  "account_number" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "payment_provider_transactions_pkey"]
+    order_id [name: "payment_provider_transactions_order_id_idx"]
+    (provider, provider_transaction_id) [unique, name: "payment_provider_transactions_provider_provider_transaction_key"]
+  }
+}
+
+Table "payment_reconciliation_items" {
+  "id" TEXT [not null]
+  "provider" TEXT [not null]
+  "provider_transaction_id" TEXT [not null]
+  "order_id" TEXT
+  "payment_code" TEXT
+  "amount" DECIMAL(12,2) [not null]
+  "currency" TEXT [not null]
+  "status" TEXT [not null, default: 'PENDING']
+  "reason" TEXT [not null]
+  "payload" JSONB [not null]
+  "idempotency_key" TEXT [not null]
+  "resolution" TEXT
+  "resolved_by" TEXT
+  "resolved_at" TIMESTAMP(3)
+  "evidence_hash" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "payment_reconciliation_items_pkey"]
+    idempotency_key [unique, name: "payment_reconciliation_items_idempotency_key_key"]
+    (status, created_at) [name: "payment_reconciliation_items_status_created_at_idx"]
+    order_id [name: "payment_reconciliation_items_order_id_idx"]
+    (provider, provider_transaction_id) [unique, name: "payment_reconciliation_items_provider_provider_transaction__key"]
+  }
+}
+
+Table "instructor_earnings" {
+  "id" TEXT [not null]
+  "order_id" TEXT [not null]
+  "instructor_id" TEXT [not null]
+  "course_id" TEXT
+  "creator_path_id" TEXT
+  "gross_amount" DECIMAL(12,2) [not null]
+  "platform_fee" DECIMAL(12,2) [not null, default: 0.30]
+  "revenue_share_pct" DECIMAL(5,4) [not null, default: 0.7000]
+  "platform_fee_pct" DECIMAL(5,4) [not null, default: 0.3000]
+  "net_amount" DECIMAL(12,2) [not null]
+  "status" EarningStatus [not null, default: 'PENDING']
+  "available_at" TIMESTAMPTZ(6)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "instructor_earnings_pkey"]
+    order_id [unique, name: "instructor_earnings_order_id_key"]
+    instructor_id [name: "instructor_earnings_instructor_id_idx"]
+    course_id [name: "instructor_earnings_course_id_idx"]
+  }
+}
+
+Table "payouts" {
+  "id" TEXT [not null]
+  "instructor_id" TEXT [not null]
+  "amount" DECIMAL(12,2) [not null]
+  "minimum_amount" DECIMAL(12,2)
+  "maximum_amount" DECIMAL(12,2)
+  "bank_account_masked" TEXT [not null]
+  "status" PayoutStatus [not null, default: 'PENDING']
+  "admin_note" TEXT
+  "policy_version" TEXT
+  "destination_snapshot" JSONB
+  "idempotency_key" TEXT
+  "request_hash" TEXT
+  "settlement_reference" TEXT
+  "settlement_idempotency_key" TEXT
+  "settlement_request_hash" TEXT
+  "transfer_started_at" TIMESTAMPTZ(6)
+  "transfer_started_by" TEXT
+  "settled_at" TIMESTAMP(3)
+  "attempt_count" INTEGER [not null, default: 0]
+  "processed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "payouts_pkey"]
+    idempotency_key [unique, name: "payouts_idempotency_key_key"]
+    settlement_reference [unique, name: "payouts_settlement_reference_key"]
+    settlement_idempotency_key [unique, name: "payouts_settlement_idempotency_key_key"]
+    instructor_id [name: "payouts_instructor_id_idx"]
+    status [name: "payouts_status_idx"]
+    (created_at [desc]) [name: "payouts_created_at_idx"]
+    instructor_id [name: "payouts_one_open_request_per_creator_key", note: 'Partial UNIQUE only WHERE status IN (PENDING, APPROVED); not unconditional uniqueness. Source: 0_baseline/migration.sql.']
+  }
+}
+
+Table "payout_attempts" {
+  "id" TEXT [not null]
+  "payout_id" TEXT [not null]
+  "attempt_number" INTEGER [not null]
+  "idempotency_key" TEXT
+  "request_hash" TEXT
+  "status" TEXT [not null]
+  "amount" DECIMAL(12,2) [not null]
+  "destination_snapshot" JSONB [not null]
+  "provider_reference" TEXT
+  "failure_reason" TEXT
+  "actor_id" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "settled_at" TIMESTAMP(3)
+  "reconciliation_command_id" TEXT
+  "reconciliation_request_hash" TEXT
+  "reconciliation_evidence" JSONB
+
+  Indexes {
+    id [pk, name: "payout_attempts_pkey"]
+    idempotency_key [unique, name: "payout_attempts_idempotency_key_key"]
+    (status, created_at) [name: "payout_attempts_status_created_at_idx"]
+    (payout_id, attempt_number) [unique, name: "payout_attempts_payout_id_attempt_number_key"]
+    reconciliation_command_id [unique, name: "payout_attempts_reconciliation_command_id_key"]
+    `("reconciliation_evidence"#>>'{evidence,instructionReference}')` [name: "payout_attempts_reconciliation_instruction_key", note: 'Partial UNIQUE only WHERE reconciliation_evidence IS NOT NULL. Source: 20261128000100_payout_attempt_reconciliation/migration.sql.']
+  }
+}
+
+Table "refunds" {
+  "id" TEXT [not null]
+  "order_id" TEXT [not null]
+  "status" TEXT [not null, default: 'REQUESTED']
+  "amount" DECIMAL(12,2) [not null]
+  "currency" TEXT [not null]
+  "reason" TEXT [not null]
+  "requested_by" TEXT [not null]
+  "provider_reference" TEXT
+  "failure_reason" TEXT
+  "attempt_count" INTEGER [not null, default: 0]
+  "requested_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "execution_pending_at" TIMESTAMP(3)
+  "confirmed_at" TIMESTAMP(3)
+  "failed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "refunds_pkey"]
+    order_id [unique, name: "refunds_order_id_key"]
+    provider_reference [unique, name: "refunds_provider_reference_key"]
+    (status, created_at) [name: "refunds_status_created_at_idx"]
+  }
+}
+
+Table "refund_events" {
+  "id" TEXT [not null]
+  "refund_id" TEXT [not null]
+  "status" TEXT [not null]
+  "actor_id" TEXT [not null]
+  "actor_role" TEXT [not null]
+  "reason" TEXT [not null]
+  "settlement_reference" TEXT
+  "evidence_hash" TEXT
+  "metadata" JSONB [not null, default: '{}']
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "refund_events_pkey"]
+    (refund_id, created_at) [name: "refund_events_refund_id_created_at_idx"]
+  }
+}
+
+Table "payout_allocations" {
+  "id" TEXT [not null]
+  "payout_id" TEXT [not null]
+  "earning_id" TEXT [not null]
+  "amount" DECIMAL(12,2) [not null]
+  "status" TEXT [not null, default: 'RESERVED']
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "payout_allocations_pkey"]
+    (payout_id, status) [name: "payout_allocations_payout_id_status_idx"]
+    (earning_id, status) [name: "payout_allocations_earning_id_status_idx"]
+    (payout_id, earning_id) [unique, name: "payout_allocations_payout_id_earning_id_key"]
+  }
+}
+
+Ref "orders_commercial_policy_id_fkey":"commercial_policies"."id" ?<? "orders"."commercial_policy_id" [update: cascade, delete: set null]
+
+Ref "order_lines_order_id_fkey":"orders"."id" <? "order_lines"."order_id" [update: cascade, delete: cascade]
+
+Ref "creator_path_purchase_quotes_order_id_fkey":"orders"."id" ?<? "creator_path_purchase_quotes"."order_id" [update: cascade, delete: set null]
+
+
+Ref "payment_provider_transactions_order_id_fkey":"orders"."id" <? "payment_provider_transactions"."order_id" [update: cascade, delete: restrict]
+
+Ref "payment_reconciliation_items_order_id_fkey":"orders"."id" ?<? "payment_reconciliation_items"."order_id" [update: cascade, delete: set null]
+
+Ref "payout_attempts_payout_id_fkey":"payouts"."id" <? "payout_attempts"."payout_id" [update: cascade, delete: restrict]
+
+Ref "refunds_order_id_fkey":"orders"."id" - "refunds"."order_id" [update: cascade, delete: restrict]
+
+Ref "refund_events_refund_id_fkey":"refunds"."id" <? "refund_events"."refund_id" [update: cascade, delete: restrict]
+
+Ref "payout_allocations_payout_id_fkey":"payouts"."id" <? "payout_allocations"."payout_id" [update: cascade, delete: restrict]
+
+Ref "payout_allocations_earning_id_fkey":"instructor_earnings"."id" <? "payout_allocations"."earning_id" [update: cascade, delete: restrict]

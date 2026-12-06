@@ -1,0 +1,254 @@
+{
+  "service": "payment-service",
+  "basis": "SOURCE_REACHABILITY_AUDIT; không phải đo traffic hoặc dữ liệu DB",
+  "column_policy": "Giữ các cột vật lý trong bảng active; cột tương thích không bị bỏ chỉ vì tên cũ.",
+  "tables": [
+    {
+      "model": "Order",
+      "table": "orders",
+      "status": "ACTIVE",
+      "purpose": "Đơn hàng/thanh toán",
+      "evidence": [
+        "services/payment-service/src/order/order.controller.ts:225",
+        "services/payment-service/src/order/order.controller.ts:298",
+        "services/payment-service/src/order/order.controller.ts:503",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "OrderModule -> OrderController; SePay webhook",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "OrderLine",
+      "table": "order_lines",
+      "status": "ACTIVE",
+      "purpose": "Chi tiết manifest đơn hàng",
+      "evidence": [
+        "services/payment-service/src/order/order.controller.ts:495",
+        "services/payment-service/src/order/order.controller.ts:666",
+        "services/payment-service/src/order/order.controller.ts:699",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "OrderController Creator Path checkout",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "CreatorPathPurchaseQuote",
+      "table": "creator_path_purchase_quotes",
+      "status": "ACTIVE",
+      "purpose": "Báo giá Creator Path",
+      "evidence": [
+        "services/payment-service/src/order/order.controller.ts:551",
+        "services/payment-service/src/order/order.controller.ts:620",
+        "services/payment-service/src/order/order.controller.ts:662",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "OrderController quote/checkout",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "OrderEvent",
+      "table": "order_events",
+      "status": "ACTIVE",
+      "purpose": "Sự kiện đơn hàng",
+      "evidence": [
+        "services/payment-service/src/lib/order-aggregate.ts:227",
+        "services/payment-service/src/lib/order-aggregate.ts:235",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "OrderController/SePayController -> appendOrderEvents; EventHistoryController đọc",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "PaymentWebhookAudit",
+      "table": "payment_webhook_audits",
+      "status": "ACTIVE",
+      "purpose": "Audit callback thanh toán",
+      "evidence": [
+        "services/payment-service/src/sepay/sepay.controller.ts:129",
+        "services/payment-service/src/sepay/sepay.controller.ts:328",
+        "services/payment-service/src/sepay/sepay.controller.ts:350",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "SePayController webhook",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "CommercialPolicy",
+      "table": "commercial_policies",
+      "status": "ACTIVE",
+      "purpose": "Chính sách thương mại",
+      "evidence": [
+        "services/payment-service/src/order/order.controller.ts:1824",
+        "services/payment-service/src/order/order.controller.ts:1839",
+        "services/payment-service/src/order/order.controller.ts:1875",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "OrderController checkout/admin policy endpoints",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "PaymentProviderTransaction",
+      "table": "payment_provider_transactions",
+      "status": "ACTIVE",
+      "purpose": "Biên nhận/chống callback trùng",
+      "evidence": [
+        "services/payment-service/src/sepay/sepay.controller.ts:144",
+        "services/payment-service/src/sepay/sepay.controller.ts:233",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "SePayController transaction",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "PaymentReconciliationItem",
+      "table": "payment_reconciliation_items",
+      "status": "ACTIVE",
+      "purpose": "Giao dịch cần đối soát",
+      "evidence": [
+        "services/payment-service/src/lib/payment-reconciliation.ts:33",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "SePayController -> recordPaymentReconciliationItem; OrderController quản trị/resolve",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "ReconciliationFinding",
+      "table": "reconciliation_findings",
+      "status": "ACTIVE",
+      "purpose": "Kết quả kiểm tra nhất quán",
+      "evidence": [
+        "services/payment-service/src/reconciliation/reconciliation.service.ts:95",
+        "services/payment-service/src/reconciliation/reconciliation.service.ts:412",
+        "services/payment-service/src/reconciliation/reconciliation.service.ts:420",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "ReconciliationController/AdminTransactionsController -> ReconciliationService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "InstructorEarning",
+      "table": "instructor_earnings",
+      "status": "ACTIVE",
+      "purpose": "Thu nhập Creator",
+      "evidence": [
+        "services/payment-service/src/lib/earnings-service.ts:22",
+        "services/payment-service/src/lib/earnings-service.ts:29",
+        "services/payment-service/src/lib/earnings-service.ts:61",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "EarningsController; main.ts Kafka consumers/earning-release worker",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "InstructorPayoutProfile",
+      "table": "instructor_payout_profiles",
+      "status": "ACTIVE",
+      "purpose": "Thông tin nhận tiền",
+      "evidence": [
+        "services/payment-service/src/earnings/earnings.controller.ts:229",
+        "services/payment-service/src/earnings/earnings.controller.ts:281",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "EarningsController; PayoutController snapshot",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "Payout",
+      "table": "payouts",
+      "status": "ACTIVE",
+      "purpose": "Yêu cầu chi trả",
+      "evidence": [
+        "services/payment-service/src/payout/payout.controller.ts:235",
+        "services/payment-service/src/payout/payout.controller.ts:352",
+        "services/payment-service/src/payout/payout.controller.ts:358",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "PayoutModule -> PayoutController",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "PayoutAttempt",
+      "table": "payout_attempts",
+      "status": "ACTIVE",
+      "purpose": "Lần chuyển tiền/đối soát",
+      "evidence": [
+        "services/payment-service/src/payout/payout.controller.ts:666",
+        "services/payment-service/src/payout/payout.controller.ts:918",
+        "services/payment-service/src/payout/payout.controller.ts:925",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "PayoutController transfer/settlement/reconciliation",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "Refund",
+      "table": "refunds",
+      "status": "ACTIVE",
+      "purpose": "Yêu cầu hoàn tiền",
+      "evidence": [
+        "services/payment-service/src/order/order.controller.ts:1337",
+        "services/payment-service/src/order/order.controller.ts:2222",
+        "services/payment-service/src/order/order.controller.ts:2251",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "OrderController refund prepare/execute/confirm",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "RefundEvent",
+      "table": "refund_events",
+      "status": "ACTIVE",
+      "purpose": "Sự kiện hoàn tiền",
+      "evidence": [
+        "services/payment-service/src/order/order.controller.ts:2267",
+        "services/payment-service/src/order/order.controller.ts:2414",
+        "services/payment-service/src/order/order.controller.ts:2489",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "OrderController refund transaction ghi mới",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "PayoutAllocation",
+      "table": "payout_allocations",
+      "status": "ACTIVE",
+      "purpose": "Phân bổ thu nhập vào khoản chi trả",
+      "evidence": [
+        "services/payment-service/src/payout/payout.controller.ts:671",
+        "services/payment-service/src/payout/payout.controller.ts:679",
+        "services/payment-service/src/payout/payout.controller.ts:1146",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "PayoutController reserve/settle",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "OutboxEvent",
+      "table": "outbox_events",
+      "status": "ACTIVE",
+      "purpose": "Sự kiện thanh toán bền vững",
+      "evidence": [
+        "services/payment-service/src/lib/outbox.ts:143",
+        "services/payment-service/src/lib/outbox.ts:151",
+        "services/payment-service/src/lib/outbox.ts:254",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "Order/SePay enqueue; main.ts worker; DlqReplayController",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "NotificationOutbox",
+      "table": "notification_outbox",
+      "status": "ACTIVE",
+      "purpose": "Outbox thông báo Payment",
+      "evidence": [
+        "services/payment-service/src/lib/notification-outbox.ts:31",
+        "services/payment-service/src/lib/notification-outbox.ts:62",
+        "services/payment-service/src/lib/notification-outbox.ts:66",
+        "services/payment-service/src/app.module.ts"
+      ],
+      "reachability": "Payment enqueue; main.ts startPaymentNotificationOutboxWorker",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    }
+  ]
+}
