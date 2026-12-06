@@ -1,5 +1,33 @@
 # Danh mục tài liệu báo cáo
 
+## Learning — bỏ cụm 3, kiểm tra cụm 5, 06/12/2026
+
+Theo yêu cầu PO, đã lược `spaced_review_items`, `spaced_review_cohorts`, `spaced_review_attempts` khỏi DBML Learning. Learning hiện **26 bảng**, hai cụm FK **21+5**; tổng sáu ERD **82 bảng**, Platform giữ nguyên. Parse/export và bảo toàn cấu trúc/FK giữ lại PASS. Các số 29 Learning/85 tổng bên dưới là lịch sử trước thay đổi này.
+
+Cụm năm bảng (`practical_tasks`, `practical_submissions`, `practical_reviews`, `practical_disputes`, `mastery_evidence`) chưa bị lược. Kiểm tra tiếp thấy luồng rubric cũ vẫn có caller Web: `apps/web-client/src/app/(creator)/creator/(workspace)/studio/(operations)/reviews/page.tsx:15` hiển thị phần mở rộng “Hàng chờ đánh giá theo rubric”, dòng18 gắn `InstructorPracticalReviewQueue`. Component gọi `getPracticalReviewQueueAction` và `reviewPracticalSubmissionAction` tại dòng53/90; actions ở `app/actions/learning.ts:595,603` gọi API backend. `foundation.controller.ts:387–465` ghi review, cập nhật submission và mastery evidence; endpoints dispute tại470/490/504 vẫn đăng ký. Đây là luồng tương thích/quản lý bài cũ, khác flow `creator_practice_submissions` mới hiển thị chính. Chưa đo traffic hoặc dữ liệu hiện có. PO mới yêu cầu kiểm tra tiếp cụm5, chưa chỉ định bỏ cụm5.
+
+
+## ERD hiện hành — cụm ít nhất 3 bảng, 06/12/2026
+
+Theo tiêu chí mới, loại bảng đơn và cụm đôi trên năm service ngoài Platform. Hiện Auth12 (cụm12), Catalog20 (14+6), Learning29 (21+5+3), Payment12 (8+4), AI5 (cụm5); Platform7 giữ nguyên. Tổng **85 bảng**, các số lượng bên dưới là lịch sử trước tiêu chí này. File cùng đường dẫn DBML đã sửa; parse/export, cấu trúc giữ lại và tính liên thông PASS. Không thêm FK giả, không thay DB hoặc kết luận bảng bị lược là chết.
+
+## Catalog ERD — bỏ bảng lẻ, 06/12/2026
+
+Catalog lược `instructor_profiles` và `roadmap_catalog_state` khỏi hình vì không có FK: hiện **20 bảng/23 FK**, không bảng đứng độc lập. Tổng bộ ERD hiện hành **106 bảng**; các service khác và Platform giữ nguyên. File cùng đường dẫn đã sửa, parse/export và bảo toàn bảng/FK giữ lại PASS. Các số 22 bảng Catalog và tổng 108/111 bên dưới là lịch sử trước tinh chỉnh này. Không xóa database.
+
+## AI ERD — bỏ bảng lẻ, 06/12/2026
+
+Theo phản hồi ảnh của PO, AI còn **15 bảng**, lược thêm governance config/transcription requests/job outbox vì không có FK trong bản rút gọn. Không còn bảng đứng độc lập; sáu nhóm FK thực được gắn TableGroup. Tổng bộ hiện hành **108 bảng**, Platform vẫn 7; giảm ngoài Platform 47/148 (31,76%). File AI cùng đường dẫn đã sửa, parse/export và bảo toàn 15 FK PASS. Các số 18 bảng AI/111 tổng bên dưới là lịch sử trước tinh chỉnh này.
+
+## ERD nghiệp vụ rút gọn — 06/12/2026
+
+Platform giữ 7 bảng; năm service còn lại lược 44/148 bảng (29,73%) thành 104, tổng hình hiện hành 111 bảng. [DBML hiện hành và phạm vi](../figures/DBML-HANDOFF.md); bảng vẫn active nhưng ẩn khỏi hình được ghi riêng, không thay schema/DB/code hoặc kết luận code chết. Các số liệu audit phía dưới giữ làm lịch sử, chưa sửa Google Docs.
+
+## DBML active — audit source, 06/12/2026
+
+PO yêu cầu chỉ giữ bảng còn dùng. Đã rà đủ 159 model theo caller Prisma/SQL và đường module/controller/worker/quan hệ lồng nhau; bộ local hiện giữ 155 bảng, loại 3 bảng không có caller và để riêng 1 bảng phụ thuộc feature flag chưa xác nhận. [File và audit từng service](../figures/DBML-HANDOFF.md). Không thay mô tả bảng, hình hoặc số liệu trong Google Docs; các số lượng DBML đầy đủ cũ bên dưới là lịch sử trước bộ lọc này.
+
+
 ## SSRC-030 — Scientific manuscript consolidation
 
 Bài SSRC được viết lại thành nghiên cứu độc lập với các nhóm có kiểm soát, LLM thực tế và tích hợp; giữ số liệu và validity, bỏ nhật ký phát triển. [Workspace](../../research/ssrc-2026/manuscript-v2/README.md) · [reviewer response](../../research/ssrc-2026/manuscript-v2/REVIEWER-RESPONSE.md) · [nghiệm thu](../../research/ssrc-2026/33-final-scientific-consolidation-and-acceptance.md). Không chỉnh luận văn Google Docs; R8 và hồ sơ cũ được giữ.

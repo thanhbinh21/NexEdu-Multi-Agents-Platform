@@ -1,0 +1,730 @@
+// Simplified business ERD: selected source-active learning tables, 2026-12-06.
+// Source: services/learning-service/prisma/schema.prisma and prisma/migrations/*/migration.sql.
+// Prisma UUID and @updatedAt behavior adds no database defaults unless SQL declares one.
+// Only SQL foreign keys are drawn; non-FK IDs remain logical references.
+Project nexedu_learning {
+  database_type: 'PostgreSQL'
+  Note: 'Selected report ERD: 26 tables in FK-connected components of at least 3 tables. Smaller components are omitted for presentation; see ../DBML-SELECTION.json. This is not the complete database schema or a deletion plan.'
+}
+Enum "AssessmentStatus" {
+  "DRAFT"
+  "PUBLISHED"
+  "RETIRED"
+}
+
+Enum "AttemptStatus" {
+  "CREATED"
+  "IN_PROGRESS"
+  "SUBMITTED"
+  "GRADED"
+  "EXPIRED"
+}
+
+Enum "CompletionOutcome" {
+  "COMPLETED"
+  "INELIGIBLE"
+}
+
+Enum "CertificateStatus" {
+  "ISSUED"
+  "REVOKED"
+  "SUPERSEDED"
+}
+
+Enum "CertificateType" {
+  "COURSE"
+  "CREATOR_PATH"
+}
+
+Table "enrollments" {
+  "id" TEXT [not null]
+  "user_id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "course_version_id" TEXT
+  "order_id" TEXT
+  "enrolled_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "revoked_at" TIMESTAMP(3)
+  "revocation_reason" TEXT
+
+  Indexes {
+    id [pk, name: "enrollments_pkey"]
+    order_id [unique, name: "enrollments_order_id_key"]
+    user_id [name: "enrollments_user_id_idx"]
+    course_id [name: "enrollments_course_id_idx"]
+    course_version_id [name: "enrollments_course_version_id_idx"]
+    revoked_at [name: "enrollments_revoked_at_idx"]
+    (user_id, course_id) [unique, name: "enrollments_user_id_course_id_key"]
+  }
+}
+
+Table "enrollment_entitlement_sources" {
+  "id" TEXT [not null]
+  "enrollment_id" TEXT [not null]
+  "source_type" TEXT [not null]
+  "source_id" TEXT [not null]
+  "source_line_id" TEXT [not null]
+  "course_version_id" TEXT
+  "granted_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "revoked_at" TIMESTAMP(3)
+  "revocation_reason" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "enrollment_entitlement_sources_pkey"]
+    (enrollment_id, revoked_at) [name: "enrollment_entitlement_sources_enrollment_id_revoked_at_idx"]
+    (source_type, source_id) [name: "enrollment_entitlement_sources_source_type_source_id_idx"]
+    (source_type, source_id, source_line_id) [unique, name: "enrollment_entitlement_sources_source_type_source_id_source_key"]
+  }
+}
+
+Table "creator_path_enrollment_manifests" {
+  "id" TEXT [not null]
+  "request_key" TEXT [not null]
+  "request_hash" TEXT [not null]
+  "user_id" TEXT [not null]
+  "path_id" TEXT [not null]
+  "path_revision" INTEGER [not null]
+  "path_fingerprint" TEXT [not null]
+  "source_order_id" TEXT
+  "manifest" JSONB [not null]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "creator_path_enrollment_manifests_pkey"]
+    request_key [unique, name: "creator_path_enrollment_manifests_request_key_key"]
+    source_order_id [unique, name: "creator_path_enrollment_manifests_source_order_id_key"]
+    (user_id, created_at [desc]) [name: "creator_path_enrollment_manifests_user_id_created_at_idx"]
+    (path_id, created_at [desc]) [name: "creator_path_enrollment_manifests_path_id_created_at_idx"]
+  }
+}
+
+Table "creator_practice_self_checks" {
+  "id" TEXT [not null]
+  "enrollment_id" TEXT [not null]
+  "lesson_version_id" TEXT [not null]
+  "practice_key" TEXT [not null]
+  "self_checked" BOOLEAN [not null, default: false]
+  "solution_viewed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "creator_practice_self_checks_pkey"]
+    (enrollment_id, lesson_version_id) [name: "creator_practice_self_checks_enrollment_id_lesson_version_i_idx"]
+    (enrollment_id, lesson_version_id, practice_key) [unique, name: "creator_practice_self_checks_enrollment_id_lesson_version_i_key"]
+  }
+}
+
+Table "lesson_progress" {
+  "id" TEXT [not null]
+  "user_id" TEXT [not null]
+  "lesson_id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "enrollment_id" TEXT
+  "is_completed" BOOLEAN [not null, default: false]
+  "last_watched" INTEGER [not null, default: 0]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "lesson_progress_pkey"]
+    user_id [name: "lesson_progress_user_id_idx"]
+    course_id [name: "lesson_progress_course_id_idx"]
+    (user_id, lesson_id) [unique, name: "lesson_progress_user_id_lesson_id_key"]
+  }
+}
+
+Table "lesson_completion_evidences" {
+  "id" TEXT [not null]
+  "enrollment_id" TEXT [not null]
+  "lesson_version_id" TEXT [not null]
+  "stable_lesson_key" TEXT [not null]
+  "rule_type" TEXT [not null]
+  "evidence_snapshot" JSONB [not null]
+  "evidence_hash" TEXT [not null]
+  "completed_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "lesson_completion_evidences_pkey"]
+    enrollment_id [name: "lesson_completion_evidences_enrollment_id_idx"]
+    (enrollment_id, lesson_version_id) [unique, name: "lesson_completion_evidences_enrollment_id_lesson_version_id_key"]
+  }
+}
+
+Table "assessments" {
+  "id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "scope" TEXT [not null, default: 'FINAL_COURSE']
+  "lesson_id" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "assessments_pkey"]
+    course_id [name: "assessments_course_id_idx"]
+    lesson_id [name: "assessments_lesson_id_idx"]
+  }
+}
+
+Table "assessment_versions" {
+  "id" TEXT [not null]
+  "assessment_id" TEXT [not null]
+  "version_number" INTEGER [not null]
+  "status" AssessmentStatus [not null, default: 'DRAFT']
+  "purpose" TEXT [not null, default: 'COURSE_COMPLETION']
+  "content_unit_key" TEXT
+  "concept_keys" JSONB [not null, default: '[]']
+  "skill_keys" JSONB [not null, default: '[]']
+  "definition_version" TEXT [not null, default: 'v1']
+  "source_references" JSONB [not null, default: '[]']
+  "title" TEXT [not null]
+  "description" TEXT
+  "pass_score" INTEGER [not null, default: 80]
+  "attempt_limit" INTEGER [not null, default: 3]
+  "retry_delay_sec" INTEGER [not null, default: 0]
+  "time_limit_sec" INTEGER
+  "feedback_policy" TEXT [not null, default: 'ON_SUBMIT']
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "assessment_versions_pkey"]
+    (assessment_id, status) [name: "assessment_versions_assessment_id_status_idx"]
+    (purpose, content_unit_key, status) [name: "assessment_versions_purpose_content_unit_key_status_idx"]
+    (assessment_id, version_number) [unique, name: "assessment_versions_assessment_id_version_number_key"]
+  }
+}
+
+Table "assessment_item_versions" {
+  "id" TEXT [not null]
+  "assessment_version_id" TEXT [not null]
+  "item_key" TEXT [not null]
+  "order" INTEGER [not null, default: 0]
+  "prompt" TEXT [not null]
+  "choices" JSONB [not null]
+  "correct_key" TEXT [not null]
+  "rationale" TEXT
+  "points" INTEGER [not null, default: 10]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "assessment_item_versions_pkey"]
+    assessment_version_id [name: "assessment_item_versions_assessment_version_id_idx"]
+    (assessment_version_id, item_key) [unique, name: "assessment_item_versions_assessment_version_id_item_key_key"]
+  }
+}
+
+Table "assessment_attempts" {
+  "id" TEXT [not null]
+  "enrollment_id" TEXT [not null]
+  "assessment_version_id" TEXT [not null]
+  "attempt_number" INTEGER [not null]
+  "status" AttemptStatus [not null, default: 'CREATED']
+  "score_earned" INTEGER
+  "total_points" INTEGER
+  "percentage" INTEGER
+  "is_passed" BOOLEAN
+  "started_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "submitted_at" TIMESTAMP(3)
+  "expires_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "assessment_attempts_pkey"]
+    enrollment_id [name: "assessment_attempts_enrollment_id_idx"]
+    assessment_version_id [name: "assessment_attempts_assessment_version_id_idx"]
+    (enrollment_id, assessment_version_id, attempt_number) [unique, name: "assessment_attempts_enrollment_id_assessment_version_id_att_key"]
+  }
+}
+
+Table "attempt_answers" {
+  "id" TEXT [not null]
+  "attempt_id" TEXT [not null]
+  "item_key" TEXT [not null]
+  "selected_key" TEXT [not null]
+  "revision" INTEGER [not null, default: 1]
+  "saved_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "attempt_answers_pkey"]
+    attempt_id [name: "attempt_answers_attempt_id_idx"]
+    (attempt_id, item_key) [unique, name: "attempt_answers_attempt_id_item_key_key"]
+  }
+}
+
+Table "grading_decisions" {
+  "id" TEXT [not null]
+  "attempt_id" TEXT [not null]
+  "total_points" INTEGER [not null]
+  "score_earned" INTEGER [not null]
+  "percentage" INTEGER [not null]
+  "is_passed" BOOLEAN [not null]
+  "graded_by" TEXT [not null, default: 'SYSTEM_DETERMINISTIC']
+  "supersedes_decision_id" TEXT
+  "item_results" JSONB [not null]
+  "graded_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "grading_decisions_pkey"]
+    attempt_id [name: "grading_decisions_attempt_id_idx"]
+  }
+}
+
+Table "objective_assessment_evidence" {
+  "id" TEXT [not null]
+  "user_id" TEXT [not null]
+  "attempt_id" TEXT [not null]
+  "assessment_version_id" TEXT [not null]
+  "grading_decision_id" TEXT [not null]
+  "purpose" TEXT [not null]
+  "status" TEXT [not null, default: 'ACTIVE']
+  "concept_keys" JSONB [not null, default: '[]']
+  "skill_keys" JSONB [not null, default: '[]']
+  "definition_version" TEXT [not null]
+  "score_earned" INTEGER [not null]
+  "total_points" INTEGER [not null]
+  "percentage" INTEGER [not null]
+  "is_passed" BOOLEAN [not null]
+  "provenance" JSONB [not null, default: '{}']
+  "supersedes_evidence_id" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "objective_assessment_evidence_pkey"]
+    grading_decision_id [unique, name: "objective_assessment_evidence_grading_decision_id_key"]
+    (user_id, purpose, status) [name: "objective_assessment_evidence_user_id_purpose_status_idx"]
+    (attempt_id, created_at) [name: "objective_assessment_evidence_attempt_id_created_at_idx"]
+    supersedes_evidence_id [name: "objective_assessment_evidence_supersedes_evidence_id_idx"]
+  }
+}
+
+Table "completion_decisions" {
+  "id" TEXT [not null]
+  "enrollment_id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "course_version_id" TEXT [not null]
+  "outcome" CompletionOutcome [not null]
+  "decision_fingerprint" TEXT [not null]
+  "policy_snapshot" JSONB [not null]
+  "evidence_summary" JSONB [not null]
+  "missing_requirements" JSONB [not null, default: '[]']
+  "evaluated_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "completion_decisions_pkey"]
+    enrollment_id [name: "completion_decisions_enrollment_id_idx"]
+    course_id [name: "completion_decisions_course_id_idx"]
+    decision_fingerprint [unique, name: "completion_decisions_decision_fingerprint_key"]
+  }
+}
+
+Table "certificates" {
+  "id" TEXT [not null]
+  "certificate_number" TEXT [not null]
+  "certificate_type" CertificateType [not null, default: 'COURSE']
+  "user_id" TEXT [not null]
+  "course_id" TEXT
+  "course_version_id" TEXT
+  "enrollment_id" TEXT
+  "completion_decision_id" TEXT
+  "creator_path_enrollment_manifest_id" TEXT
+  "creator_path_id" TEXT
+  "creator_path_revision" INTEGER
+  "creator_path_fingerprint" TEXT
+  "creator_path_slug" TEXT
+  "completion_evidence_hash" TEXT
+  "completion_evidence" JSONB
+  "template_id" TEXT
+  "status" CertificateStatus [not null, default: 'ISSUED']
+  "recipient_name" TEXT
+  "course_title" TEXT
+  "revoked_at" TIMESTAMP(3)
+  "revoke_reason" TEXT
+  "issued_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "completed_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "certificates_pkey"]
+    certificate_number [unique, name: "certificates_certificate_number_key"]
+    (user_id, issued_at [desc]) [name: "certificates_user_id_issued_at_idx"]
+    course_id [name: "certificates_course_id_idx"]
+    certificate_number [name: "certificates_certificate_number_idx"]
+    completion_decision_id [name: "certificates_completion_decision_id_idx"]
+    (creator_path_id, creator_path_revision) [name: "certificates_creator_path_id_creator_path_revision_idx"]
+    (user_id, creator_path_id, creator_path_revision) [unique, name: "certificates_user_id_creator_path_id_creator_path_revision_key"]
+  }
+}
+
+Table "questions" {
+  "id" TEXT [not null]
+  "course_id" TEXT
+  "course_version_id" TEXT
+  "lesson_id" TEXT
+  "enrollment_id" TEXT
+  "user_id" TEXT [not null]
+  "client_request_id" TEXT
+  "title" TEXT [not null]
+  "content" TEXT [not null]
+  "kind" TEXT [not null, default: 'QUESTION']
+  "visibility" TEXT [not null, default: 'COURSE']
+  "topic_key" TEXT
+  "tags" JSONB [not null, default: '[]']
+  "context_type" TEXT
+  "context_id" TEXT
+  "is_answered" BOOLEAN [not null, default: false]
+  "is_hidden" BOOLEAN [not null, default: false]
+  "hidden_reason" TEXT
+  "deleted_at" TIMESTAMP(3)
+  "deleted_reason" TEXT
+  "locked_at" TIMESTAMP(3)
+  "locked_reason" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  "creator_path_id" TEXT
+  "creator_path_revision" INTEGER
+  "qa_configuration_revision" INTEGER
+  "video_timestamp_seconds" INTEGER
+  "state" TEXT [not null, default: 'PENDING']
+  "last_activity_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Checks {
+    `"state" IN ('PENDING', 'ANSWERED', 'FOLLOW_UP', 'RESOLVED', 'CLOSED')` [name: 'questions_state_check']
+    `"video_timestamp_seconds" IS NULL OR "video_timestamp_seconds" >= 0` [name: 'questions_video_timestamp_seconds_check']
+  }
+
+  Indexes {
+    id [pk, name: "questions_pkey"]
+    (course_id, visibility, created_at) [name: "questions_course_id_visibility_created_at_idx"]
+    lesson_id [name: "questions_lesson_id_idx"]
+    user_id [name: "questions_user_id_idx"]
+    (topic_key, created_at) [name: "questions_topic_key_created_at_idx"]
+    (context_type, context_id, created_at) [name: "questions_context_type_context_id_created_at_idx"]
+    (user_id, course_id, client_request_id) [unique, name: "questions_user_id_course_id_client_request_id_key"]
+    (course_id, state, last_activity_at [desc]) [name: "questions_course_id_state_last_activity_at_idx"]
+    (creator_path_id, state, last_activity_at [desc]) [name: "questions_creator_path_id_state_last_activity_at_idx"]
+  }
+  Note: 'Source drift: migration 20261202112000 creates questions_creator_path_id_state_last_activity_at_idx on creator_path_id, state, and last_activity_at; Prisma schema declares creator_path_revision as an additional indexed column. This DBML preserves the migration-defined SQL index.'
+}
+
+Table "creator_question_notes" {
+  "id" TEXT [not null]
+  "creator_id" TEXT [not null]
+  "question_id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "course_version_id" TEXT [not null]
+  "note" TEXT [not null]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "creator_question_notes_pkey"]
+    (creator_id, course_id, course_version_id) [name: "creator_question_notes_creator_id_course_id_course_version__idx"]
+    (creator_id, question_id) [unique, name: "creator_question_notes_creator_id_question_id_key"]
+  }
+}
+
+Table "answers" {
+  "id" TEXT [not null]
+  "question_id" TEXT [not null]
+  "enrollment_id" TEXT
+  "user_id" TEXT [not null]
+  "client_request_id" TEXT
+  "user_role" TEXT [not null, default: 'STUDENT']
+  "content" TEXT [not null]
+  "is_instructor" BOOLEAN [not null, default: false]
+  "is_hidden" BOOLEAN [not null, default: false]
+  "hidden_reason" TEXT
+  "deleted_at" TIMESTAMP(3)
+  "deleted_reason" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  "is_official_answer" BOOLEAN [not null, default: false]
+  "video_timestamp_seconds" INTEGER
+
+  Checks {
+    `"video_timestamp_seconds" IS NULL OR "video_timestamp_seconds" >= 0` [name: 'answers_video_timestamp_seconds_check']
+    `NOT "is_official_answer" OR ("user_role" = 'CREATOR' AND "is_instructor")` [name: 'answers_official_creator_check']
+  }
+
+  Indexes {
+    id [pk, name: "answers_pkey"]
+    question_id [name: "answers_question_id_idx"]
+    user_id [name: "answers_user_id_idx"]
+    (user_id, question_id, client_request_id) [unique, name: "answers_user_id_question_id_client_request_id_key"]
+    (question_id, is_official_answer, created_at) [name: "answers_question_id_is_official_answer_created_at_idx"]
+  }
+}
+
+Table "community_reports" {
+  "id" TEXT [not null]
+  "question_id" TEXT [not null]
+  "answer_id" TEXT
+  "reporter_id" TEXT [not null]
+  "reason" TEXT [not null]
+  "status" TEXT [not null, default: 'OPEN']
+  "resolved_by_id" TEXT
+  "resolved_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "community_reports_pkey"]
+    (status, created_at) [name: "community_reports_status_created_at_idx"]
+    (question_id, created_at) [name: "community_reports_question_id_created_at_idx"]
+    (answer_id, created_at) [name: "community_reports_answer_id_created_at_idx"]
+  }
+}
+
+Table "community_moderation_actions" {
+  "id" TEXT [not null]
+  "question_id" TEXT [not null]
+  "command_id" TEXT
+  "actor_id" TEXT [not null]
+  "action" TEXT [not null]
+  "reason" TEXT [not null]
+  "policy_version" TEXT [not null, default: 'platform-governance.v1']
+  "evidence_hash" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "community_moderation_actions_pkey"]
+    command_id [unique, name: "community_moderation_actions_command_id_key"]
+    (question_id, created_at) [name: "community_moderation_actions_question_id_created_at_idx"]
+    (actor_id, created_at) [name: "community_moderation_actions_actor_id_created_at_idx"]
+  }
+}
+
+Table "practical_tasks" {
+  "id" TEXT [not null]
+  "course_id" TEXT
+  "title" TEXT [not null]
+  "brief" TEXT [not null]
+  "skill_keys" JSONB [not null, default: '[]']
+  "rubric" JSONB [not null, default: '[]']
+  "evidence_mapping" JSONB [not null, default: '[]']
+  "definition_version" TEXT [not null, default: 'v1']
+  "rubric_version" TEXT [not null, default: 'v1']
+  "estimated_minutes" INTEGER [not null, default: 30]
+  "status" TEXT [not null, default: 'DRAFT']
+  "created_by" TEXT [not null]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "practical_tasks_pkey"]
+    course_id [name: "practical_tasks_course_id_idx"]
+  }
+}
+
+Table "practical_submissions" {
+  "id" TEXT [not null]
+  "task_id" TEXT [not null]
+  "user_id" TEXT [not null]
+  "attempt_number" INTEGER [not null, default: 1]
+  "text_content" TEXT
+  "link_url" TEXT
+  "file_url" TEXT
+  "task_definition_version" TEXT [not null, default: 'v1']
+  "rubric_version" TEXT [not null, default: 'v1']
+  "skill_keys_snapshot" JSONB [not null, default: '[]']
+  "rubric_snapshot" JSONB [not null, default: '[]']
+  "status" TEXT [not null, default: 'SUBMITTED']
+  "score" INTEGER
+  "reviewer_id" TEXT
+  "review_notes" TEXT
+  "rubric_result" JSONB
+  "submitted_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "reviewed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+  "submission_idempotency_key" TEXT
+
+  Indexes {
+    id [pk, name: "practical_submissions_pkey"]
+    submission_idempotency_key [unique, name: "practical_submissions_submission_idempotency_key_key"]
+    (user_id, status) [name: "practical_submissions_user_id_status_idx"]
+    (task_id, status) [name: "practical_submissions_task_id_status_idx"]
+    (task_id, user_id, attempt_number) [unique, name: "practical_submissions_task_id_user_id_attempt_number_key"]
+  }
+}
+
+Table "practical_reviews" {
+  "id" TEXT [not null]
+  "submission_id" TEXT [not null]
+  "reviewer_id" TEXT [not null]
+  "review_version" INTEGER [not null, default: 1]
+  "status" TEXT [not null, default: 'ACTIVE']
+  "supersedes_review_id" TEXT
+  "score" INTEGER [not null]
+  "review_notes" TEXT
+  "rubric_result" JSONB [not null, default: '{}']
+  "reviewed_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "practical_reviews_pkey"]
+    (submission_id, reviewed_at) [name: "practical_reviews_submission_id_reviewed_at_idx"]
+    (reviewer_id, reviewed_at) [name: "practical_reviews_reviewer_id_reviewed_at_idx"]
+    (submission_id, status) [name: "practical_reviews_submission_id_status_idx"]
+    (submission_id, reviewer_id, review_version) [unique, name: "practical_reviews_submission_id_reviewer_id_review_version_key"]
+  }
+}
+
+Table "practical_disputes" {
+  "id" TEXT [not null]
+  "submission_id" TEXT [not null]
+  "reporter_id" TEXT [not null]
+  "reason" TEXT [not null]
+  "status" TEXT [not null, default: 'OPEN']
+  "resolution" TEXT
+  "resolved_by_id" TEXT
+  "resolved_at" TIMESTAMP(3)
+  "linked_review_id" TEXT
+  "evidence_hash" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "practical_disputes_pkey"]
+    (status, created_at) [name: "practical_disputes_status_created_at_idx"]
+    (submission_id, created_at) [name: "practical_disputes_submission_id_created_at_idx"]
+  }
+}
+
+Table "mastery_evidence" {
+  "id" TEXT [not null]
+  "user_id" TEXT [not null]
+  "skill_key" TEXT [not null]
+  "source_type" TEXT [not null]
+  "source_id" TEXT [not null]
+  "score" INTEGER
+  "claim_level" INTEGER
+  "evidence_level" INTEGER
+  "confidence" TEXT
+  "policy_version" TEXT
+  "evidence_hash" TEXT
+  "evidence" JSONB [not null, default: '{}']
+  "status" TEXT [not null, default: 'ACTIVE']
+  "supersedes_evidence_id" TEXT
+  "verified_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "source_task_id" TEXT
+  "source_submission_id" TEXT
+
+  Indexes {
+    id [pk, name: "mastery_evidence_pkey"]
+    (user_id, skill_key) [name: "mastery_evidence_user_id_skill_key_idx"]
+    (source_type, source_id) [name: "mastery_evidence_source_type_source_id_idx"]
+    (source_submission_id, status) [name: "mastery_evidence_source_submission_id_status_idx"]
+    supersedes_evidence_id [name: "mastery_evidence_supersedes_evidence_id_idx"]
+    (user_id, source_type, source_id, skill_key) [unique, name: "mastery_evidence_user_id_source_type_source_id_skill_key_key"]
+  }
+}
+
+Table "creator_practice_submissions" {
+  "id" TEXT [not null]
+  "enrollment_id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "course_version_id" TEXT [not null]
+  "lesson_version_id" TEXT [not null]
+  "practice_key" TEXT [not null]
+  "creator_id" TEXT [not null]
+  "course_title" TEXT [not null]
+  "practice_title" TEXT [not null]
+  "practice_prompt" TEXT [not null]
+  "practice_success_criteria" JSONB [not null, default: '[]']
+  "attempt_number" INTEGER [not null, default: 1]
+  "text_content" TEXT
+  "link_url" TEXT
+  "request_hash" TEXT [not null]
+  "submission_idempotency_key" TEXT [not null]
+  "status" TEXT [not null, default: 'SUBMITTED']
+  "reviewer_id" TEXT
+  "review_notes" TEXT
+  "submitted_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "reviewed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "creator_practice_submissions_pkey"]
+    submission_idempotency_key [unique, name: "creator_practice_submissions_submission_idempotency_key_key"]
+    (enrollment_id, course_version_id, lesson_version_id, practice_key, attempt_number) [unique, name: "creator_practice_submissions_attempt_key"]
+    (course_id, status, submitted_at, id) [name: "creator_practice_submissions_course_id_status_submitted_at_id_idx"]
+  }
+}
+
+Ref "enrollment_entitlement_sources_enrollment_id_fkey":"enrollments"."id" <? "enrollment_entitlement_sources"."enrollment_id" [update: cascade, delete: cascade]
+
+Ref "creator_practice_self_checks_enrollment_id_fkey":"enrollments"."id" <? "creator_practice_self_checks"."enrollment_id" [update: cascade, delete: cascade]
+
+Ref "lesson_progress_enrollment_id_fkey":"enrollments"."id" ?<? "lesson_progress"."enrollment_id" [update: cascade, delete: set null]
+
+
+Ref "lesson_completion_evidences_enrollment_id_fkey":"enrollments"."id" <? "lesson_completion_evidences"."enrollment_id" [update: cascade, delete: cascade]
+
+Ref "assessment_versions_assessment_id_fkey":"assessments"."id" <? "assessment_versions"."assessment_id" [update: cascade, delete: cascade]
+
+Ref "assessment_item_versions_assessment_version_id_fkey":"assessment_versions"."id" <? "assessment_item_versions"."assessment_version_id" [update: cascade, delete: cascade]
+
+Ref "assessment_attempts_enrollment_id_fkey":"enrollments"."id" <? "assessment_attempts"."enrollment_id" [update: cascade, delete: cascade]
+
+Ref "assessment_attempts_assessment_version_id_fkey":"assessment_versions"."id" <? "assessment_attempts"."assessment_version_id" [update: cascade, delete: restrict]
+
+Ref "attempt_answers_attempt_id_fkey":"assessment_attempts"."id" <? "attempt_answers"."attempt_id" [update: cascade, delete: cascade]
+
+Ref "grading_decisions_attempt_id_fkey":"assessment_attempts"."id" <? "grading_decisions"."attempt_id" [update: cascade, delete: cascade]
+
+Ref "objective_assessment_evidence_attempt_id_fkey":"assessment_attempts"."id" <? "objective_assessment_evidence"."attempt_id" [update: cascade, delete: cascade]
+
+Ref "objective_assessment_evidence_assessment_version_id_fkey":"assessment_versions"."id" <? "objective_assessment_evidence"."assessment_version_id" [update: cascade, delete: restrict]
+
+Ref "objective_assessment_evidence_grading_decision_id_fkey":"grading_decisions"."id" - "objective_assessment_evidence"."grading_decision_id" [update: cascade, delete: restrict]
+
+Ref "completion_decisions_enrollment_id_fkey":"enrollments"."id" <? "completion_decisions"."enrollment_id" [update: cascade, delete: cascade]
+
+Ref "certificates_enrollment_id_fkey":"enrollments"."id" ?<? "certificates"."enrollment_id" [update: cascade, delete: cascade]
+
+Ref "certificates_completion_decision_id_fkey":"completion_decisions"."id" ?<? "certificates"."completion_decision_id" [update: cascade, delete: restrict]
+
+Ref "certificates_creator_path_enrollment_manifest_id_fkey":"creator_path_enrollment_manifests"."id" ?<? "certificates"."creator_path_enrollment_manifest_id" [update: cascade, delete: restrict]
+
+Ref "questions_enrollment_id_fkey":"enrollments"."id" ?<? "questions"."enrollment_id" [update: cascade, delete: cascade]
+
+Ref "creator_question_notes_question_id_fkey":"questions"."id" <? "creator_question_notes"."question_id" [update: cascade, delete: cascade]
+
+Ref "answers_question_id_fkey":"questions"."id" <? "answers"."question_id" [update: cascade, delete: cascade]
+
+Ref "answers_enrollment_id_fkey":"enrollments"."id" ?<? "answers"."enrollment_id" [update: cascade, delete: set null]
+
+
+Ref "community_reports_question_id_fkey":"questions"."id" <? "community_reports"."question_id" [update: cascade, delete: cascade]
+
+Ref "community_moderation_actions_question_id_fkey":"questions"."id" <? "community_moderation_actions"."question_id" [update: cascade, delete: cascade]
+
+Ref "practical_submissions_task_id_fkey":"practical_tasks"."id" <? "practical_submissions"."task_id" [update: cascade, delete: cascade]
+
+Ref "practical_reviews_submission_id_fkey":"practical_submissions"."id" <? "practical_reviews"."submission_id" [update: cascade, delete: cascade]
+
+Ref "practical_disputes_submission_id_fkey":"practical_submissions"."id" <? "practical_disputes"."submission_id" [update: cascade, delete: restrict]
+
+Ref "mastery_evidence_source_task_id_fkey":"practical_tasks"."id" ?<? "mastery_evidence"."source_task_id" [update: cascade, delete: set null]
+
+Ref "mastery_evidence_source_submission_id_fkey":"practical_submissions"."id" ?<? "mastery_evidence"."source_submission_id" [update: cascade, delete: set null]
+
+
+
+
+
+
+
+
+
+
+Ref "creator_practice_submissions_enrollment_id_fkey":"enrollments"."id" <? "creator_practice_submissions"."enrollment_id" [update: cascade, delete: cascade]

@@ -1,0 +1,272 @@
+// Simplified business ERD: selected source-active ai tables, 2026-12-06.
+// Source: services/ai-service/prisma/schema.prisma and prisma/migrations/*/migration.sql.
+// uuid() and @updatedAt are supplied by Prisma; no database defaults are invented.
+// Only SQL-declared foreign keys are drawn. Other *_id columns are logical references.
+
+Project nexedu_ai {
+  database_type: 'PostgreSQL'
+  Note: 'Selected report ERD: 5 tables in FK-connected components of at least 3 tables. Smaller components are omitted for presentation; see ../DBML-SELECTION.json. This is not the complete database schema or a deletion plan.'
+}
+
+Table "ai_unified_runs" {
+  "id" TEXT [not null]
+  "owner_id" TEXT [not null]
+  "conversation_id" TEXT [not null]
+  "turn_id" TEXT [not null]
+  "request_id" TEXT [not null]
+  "request_hash" TEXT [not null]
+  "engine_version" TEXT [not null, default: 'UNIFIED_V1']
+  "purpose" TEXT [not null]
+  "phase" TEXT [not null, default: 'MAIN_INVOKE_V1']
+  "status" TEXT [not null, default: 'QUEUED']
+  "revision" INTEGER [not null, default: 1]
+  "workflow_epoch" INTEGER [not null, default: 1]
+  "writer_generation" INTEGER [not null, default: 1]
+  "goal_hash" TEXT [not null]
+  "context_hash" TEXT [not null]
+  "context_packet" JSONB
+  "profile_version" TEXT [not null]
+  "terms_version" TEXT [not null]
+  "policy_version" TEXT [not null]
+  "consent_revision" INTEGER [not null]
+  "max_generates" INTEGER [not null, default: 6]
+  "reserved_generates" INTEGER [not null, default: 0]
+  "used_generates" INTEGER [not null, default: 0]
+  "max_corrective_rounds" INTEGER [not null, default: 2]
+  "corrective_rounds" INTEGER [not null, default: 0]
+  "session_id" TEXT
+  "session_revision" INTEGER
+  "session_stage" TEXT
+  "source_packet_hash" TEXT
+  "deadline_at" TIMESTAMP(3) [not null]
+  "payload_expires_at" TIMESTAMP(3) [not null]
+  "metadata_expires_at" TIMESTAMP(3) [not null]
+  "tombstoned_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "ai_unified_runs_pkey"]
+    (id, owner_id, conversation_id) [unique, name: "ai_unified_runs_id_owner_id_conversation_id_key"]
+    (id, session_id) [unique, name: "ai_unified_runs_id_session_id_key"]
+    (id, session_id, turn_id) [unique, name: "ai_unified_runs_id_session_id_turn_id_key"]
+    metadata_expires_at [name: "ai_unified_runs_metadata_expires_at_idx"]
+    (owner_id, conversation_id, created_at [desc]) [name: "ai_unified_runs_owner_id_conversation_id_created_at_idx"]
+    (owner_id, request_id) [unique, name: "ai_unified_runs_owner_id_request_id_key"]
+    payload_expires_at [name: "ai_unified_runs_payload_expires_at_idx"]
+    (session_id, session_revision) [name: "ai_unified_runs_session_id_session_revision_idx"]
+    (status, deadline_at) [name: "ai_unified_runs_status_deadline_at_idx"]
+    turn_id [unique, name: "ai_unified_runs_turn_id_key"]
+  }
+
+  Checks {
+    `"max_generates" BETWEEN 0 AND 6 AND "reserved_generates" >= 0 AND "used_generates" >= 0 AND "reserved_generates" + "used_generates" <= "max_generates" AND "max_corrective_rounds" BETWEEN 0 AND 2 AND "corrective_rounds" BETWEEN 0 AND "max_corrective_rounds" AND "deadline_at" <= "created_at" + INTERVAL '180 seconds' AND "payload_expires_at" <= LEAST("metadata_expires_at", "created_at" + INTERVAL '7 days') AND "metadata_expires_at" <= "created_at" + INTERVAL '30 days'` [name: 'ai_unified_runs_bounds_check']
+    `("session_id" IS NULL AND "session_revision" IS NULL AND "session_stage" IS NULL AND "source_packet_hash" IS NULL) OR ("session_id" IS NOT NULL AND "session_revision" > 0 AND "session_revision" IS NOT NULL AND "session_stage" IS NOT NULL AND "source_packet_hash" IS NOT NULL)` [name: 'ai_unified_runs_session_binding_check']
+  }
+}
+
+Table "ai_run_step_reservations" {
+  "id" TEXT [not null]
+  "run_id" TEXT [not null]
+  "logical_step_id" TEXT [not null]
+  "request_hash" TEXT [not null]
+  "input_snapshot" JSONB
+  "generate_count" INTEGER [not null, default: 1]
+  "status" TEXT [not null, default: 'RESERVED']
+  "provider_request_id" TEXT
+  "provider_attempt_id" TEXT
+  "settled_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "ai_run_step_reservations_pkey"]
+    (id, run_id) [unique, name: "ai_run_step_reservations_id_run_id_key"]
+    provider_attempt_id [unique, name: "ai_run_step_reservations_provider_attempt_id_key"]
+    provider_request_id [unique, name: "ai_run_step_reservations_provider_request_id_key"]
+    (run_id, logical_step_id) [unique, name: "ai_run_step_reservations_run_id_logical_step_id_key"]
+    (status, created_at) [name: "ai_run_step_reservations_status_created_at_idx"]
+  }
+
+  Checks {
+    `"generate_count" BETWEEN 1 AND 6` [name: 'ai_run_step_reservations_count_check']
+  }
+}
+
+Table "ai_study_sessions" {
+  "id" TEXT [not null]
+  "owner_id" TEXT [not null]
+  "conversation_id" TEXT [not null]
+  "request_id" TEXT [not null]
+  "request_hash" TEXT [not null]
+  "goal_hash" TEXT [not null]
+  "source_packet_hash" TEXT [not null]
+  "goal" TEXT
+  "source_refs" JSONB
+  "stage" TEXT [not null, default: 'QUESTION']
+  "status" TEXT [not null, default: 'ACTIVE']
+  "revision" INTEGER [not null, default: 1]
+  "writer_generation" INTEGER [not null, default: 1]
+  "question" JSONB
+  "feedback" TEXT
+  "hint" TEXT
+  "explanation" TEXT
+  "summary" TEXT
+  "pending_turn_id" TEXT
+  "open_question_id" TEXT
+  "response_count" INTEGER [not null, default: 0]
+  "max_responses" INTEGER [not null, default: 12]
+  "reserved_generates" INTEGER [not null, default: 0]
+  "used_generates" INTEGER [not null, default: 0]
+  "max_generates" INTEGER [not null, default: 24]
+  "profile_version" TEXT [not null]
+  "terms_version" TEXT [not null]
+  "policy_version" TEXT [not null]
+  "consent_revision" INTEGER [not null]
+  "session_version" INTEGER [not null, default: 1]
+  "study_state" JSONB
+  "payload_expires_at" TIMESTAMP(3) [not null]
+  "metadata_expires_at" TIMESTAMP(3) [not null]
+  "tombstoned_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "ai_study_sessions_pkey"]
+    (id, owner_id, conversation_id) [unique, name: "ai_study_sessions_id_owner_id_conversation_id_key"]
+    metadata_expires_at [name: "ai_study_sessions_metadata_expires_at_idx"]
+    (owner_id, conversation_id, created_at [desc]) [name: "ai_study_sessions_owner_id_conversation_id_created_at_idx"]
+    (owner_id, request_id) [unique, name: "ai_study_sessions_owner_id_request_id_key"]
+    (status, payload_expires_at) [name: "ai_study_sessions_status_payload_expires_at_idx"]
+  }
+
+  Checks {
+    `"max_generates" BETWEEN 0 AND 24 AND "reserved_generates" >= 0 AND "used_generates" >= 0 AND "reserved_generates" + "used_generates" <= "max_generates" AND "max_responses" BETWEEN 0 AND 12 AND "response_count" BETWEEN 0 AND "max_responses" AND "payload_expires_at" <= LEAST("metadata_expires_at", "created_at" + INTERVAL '7 days') AND "metadata_expires_at" <= "created_at" + INTERVAL '30 days'` [name: 'ai_study_sessions_bounds_check']
+  }
+}
+
+Table "ai_child_tasks" {
+  "id" TEXT [not null]
+  "parent_run_id" TEXT [not null]
+  "session_id" TEXT
+  "session_revision" INTEGER
+  "session_stage" TEXT
+  "owner_id" TEXT [not null]
+  "conversation_id" TEXT [not null]
+  "kind" TEXT [not null]
+  "purpose" TEXT [not null]
+  "status" TEXT [not null, default: 'QUEUED']
+  "contract_version" INTEGER [not null, default: 1]
+  "revision" INTEGER [not null, default: 1]
+  "parent_epoch" INTEGER [not null, default: 1]
+  "workflow_epoch" INTEGER [not null, default: 1]
+  "writer_generation" INTEGER [not null, default: 1]
+  "goal_hash" TEXT [not null]
+  "input_hash" TEXT [not null]
+  "context_hash" TEXT [not null]
+  "binding" JSONB [not null]
+  "allocation_id" TEXT [not null]
+  "request_id" TEXT [not null]
+  "request_hash" TEXT [not null]
+  "cancel_request_id" TEXT
+  "cancel_request_hash" TEXT
+  "profile_version" TEXT [not null]
+  "background_revision" INTEGER [not null, default: 0]
+  "lease_token" INTEGER [not null, default: 0]
+  "lease_until" TIMESTAMP(3)
+  "heartbeat_at" TIMESTAMP(3)
+  "deadline_at" TIMESTAMP(3) [not null]
+  "delivery_until" TIMESTAMP(3) [not null]
+  "result" JSONB
+  "result_hash" TEXT
+  "result_revision" INTEGER
+  "joined_at" TIMESTAMP(3)
+  "payload_expires_at" TIMESTAMP(3) [not null]
+  "metadata_expires_at" TIMESTAMP(3) [not null]
+  "tombstoned_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "ai_child_tasks_pkey"]
+    (allocation_id, parent_run_id) [unique, name: "ai_child_tasks_allocation_id_parent_run_id_key"]
+    (id, parent_run_id) [unique, name: "ai_child_tasks_id_parent_run_id_key"]
+    lease_until [name: "ai_child_tasks_lease_until_idx"]
+    metadata_expires_at [name: "ai_child_tasks_metadata_expires_at_idx"]
+    parent_run_id [name: "ai_child_tasks_one_active_per_run_key", note: "PostgreSQL Partial UNIQUE; predicate: status IN ('QUEUED', 'RUNNING', 'UNKNOWN'). This is not unconditional uniqueness. Source: services/ai-service/prisma/migrations/20261203180000_unified_ai_foundation/migration.sql."]
+    (owner_id, cancel_request_id) [unique, name: "ai_child_tasks_owner_id_cancel_request_id_key"]
+    (owner_id, conversation_id, created_at [desc]) [name: "ai_child_tasks_owner_id_conversation_id_created_at_idx"]
+    (owner_id, request_id) [unique, name: "ai_child_tasks_owner_id_request_id_key"]
+    (parent_run_id, status) [name: "ai_child_tasks_parent_run_id_status_idx"]
+    payload_expires_at [name: "ai_child_tasks_payload_expires_at_idx"]
+    (session_id, session_revision) [name: "ai_child_tasks_session_id_session_revision_idx"]
+    (status, deadline_at) [name: "ai_child_tasks_status_deadline_at_idx"]
+  }
+
+  Checks {
+    `"deadline_at" <= LEAST("delivery_until", "created_at" + INTERVAL '180 seconds') AND "delivery_until" <= "metadata_expires_at" AND "payload_expires_at" <= LEAST("metadata_expires_at", "created_at" + INTERVAL '7 days') AND "metadata_expires_at" <= "created_at" + INTERVAL '30 days' AND ("cancel_request_id" IS NULL) = ("cancel_request_hash" IS NULL) AND ("result_revision" IS NULL) = ("result_hash" IS NULL)` [name: 'ai_child_tasks_bounds_check']
+    `("session_id" IS NULL) = ("session_revision" IS NULL) AND ("session_id" IS NULL) = ("session_stage" IS NULL)` [name: 'ai_child_tasks_session_binding_check']
+  }
+}
+
+Table "ai_unified_artifacts" {
+  "id" TEXT [not null]
+  "owner_id" TEXT [not null]
+  "conversation_id" TEXT [not null]
+  "parent_run_id" TEXT [not null]
+  "child_task_id" TEXT
+  "session_id" TEXT
+  "kind" TEXT [not null]
+  "status" TEXT [not null, default: 'AVAILABLE']
+  "revision" INTEGER [not null, default: 1]
+  "result_revision" INTEGER [not null]
+  "result_hash" TEXT [not null]
+  "goal_hash" TEXT [not null]
+  "context_hash" TEXT [not null]
+  "payload" JSONB
+  "source_refs" JSONB
+  "delete_request_id" TEXT
+  "delete_request_hash" TEXT
+  "payload_expires_at" TIMESTAMP(3) [not null]
+  "metadata_expires_at" TIMESTAMP(3) [not null]
+  "tombstoned_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "ai_unified_artifacts_pkey"]
+    (child_task_id, result_revision) [unique, name: "ai_unified_artifacts_child_task_id_result_revision_key"]
+    metadata_expires_at [name: "ai_unified_artifacts_metadata_expires_at_idx"]
+    (owner_id, conversation_id, created_at [desc]) [name: "ai_unified_artifacts_owner_id_conversation_id_created_at_idx"]
+    (owner_id, delete_request_id) [unique, name: "ai_unified_artifacts_owner_id_delete_request_id_key"]
+    parent_run_id [name: "ai_unified_artifacts_parent_run_id_idx"]
+    (session_id, result_revision, kind) [unique, name: "ai_unified_artifacts_session_id_result_revision_kind_key"]
+    (status, payload_expires_at) [name: "ai_unified_artifacts_status_payload_expires_at_idx"]
+  }
+
+  Checks {
+    `"result_revision" > 0 AND "payload_expires_at" <= LEAST("metadata_expires_at", "created_at" + INTERVAL '7 days') AND "metadata_expires_at" <= "created_at" + INTERVAL '30 days' AND ("delete_request_id" IS NULL) = ("delete_request_hash" IS NULL)` [name: 'ai_unified_artifacts_bounds_check']
+  }
+}
+
+Ref "ai_unified_runs_session_id_owner_id_conversation_id_fkey": "ai_study_sessions".("id", "owner_id", "conversation_id") ?<? "ai_unified_runs".("session_id", "owner_id", "conversation_id") [update: restrict, delete: restrict]
+Ref "ai_run_step_reservations_run_id_fkey": "ai_unified_runs"."id" <? "ai_run_step_reservations"."run_id" [update: restrict, delete: restrict]
+Ref "ai_child_tasks_parent_run_id_owner_id_conversation_id_fkey": "ai_unified_runs".("id", "owner_id", "conversation_id") <? "ai_child_tasks".("parent_run_id", "owner_id", "conversation_id") [update: restrict, delete: restrict]
+Ref "ai_child_tasks_session_id_owner_id_conversation_id_fkey": "ai_study_sessions".("id", "owner_id", "conversation_id") ?<? "ai_child_tasks".("session_id", "owner_id", "conversation_id") [update: restrict, delete: restrict]
+Ref "ai_child_tasks_parent_run_id_session_id_fkey": "ai_unified_runs".("id", "session_id") ?<? "ai_child_tasks".("parent_run_id", "session_id") [update: restrict, delete: restrict]
+Ref "ai_child_tasks_allocation_id_parent_run_id_fkey": "ai_run_step_reservations".("id", "run_id") - "ai_child_tasks".("allocation_id", "parent_run_id") [update: restrict, delete: restrict]
+Ref "ai_unified_artifacts_parent_run_id_owner_id_conversation_i_fkey": "ai_unified_runs".("id", "owner_id", "conversation_id") <? "ai_unified_artifacts".("parent_run_id", "owner_id", "conversation_id") [update: restrict, delete: restrict]
+Ref "ai_unified_artifacts_child_task_id_parent_run_id_fkey": "ai_child_tasks".("id", "parent_run_id") ?<? "ai_unified_artifacts".("child_task_id", "parent_run_id") [update: restrict, delete: restrict]
+Ref "ai_unified_artifacts_session_id_owner_id_conversation_id_fkey": "ai_study_sessions".("id", "owner_id", "conversation_id") ?<? "ai_unified_artifacts".("session_id", "owner_id", "conversation_id") [update: restrict, delete: restrict]
+Ref "ai_unified_artifacts_parent_run_id_session_id_fkey": "ai_unified_runs".("id", "session_id") ?<? "ai_unified_artifacts".("parent_run_id", "session_id") [update: restrict, delete: restrict]
+
+// Visual groups show existing FK components; no logical ID is promoted to a physical FK.
+
+
+TableGroup Unified_Execution {
+  ai_unified_runs
+  ai_unified_artifacts
+  ai_study_sessions
+  ai_child_tasks
+  ai_run_step_reservations
+}
