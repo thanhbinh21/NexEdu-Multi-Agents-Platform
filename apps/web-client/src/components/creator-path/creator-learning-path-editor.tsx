@@ -53,6 +53,7 @@ function uploadWithPresigned(presignedUrl: string, file: File, fields?: Record<s
 
 const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
   schemaVersion: 2,
+  pricingModel: 'PATH_FIXED', priceVnd: 0,
   title: '', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null, stages: [],
 };
 
@@ -281,6 +282,10 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
 
   async function saveDraft(): Promise<CreatorLearningPathOwnerDto | null> {
     if (!path || saving || thumbnailUploading || publishing) return null;
+    if (document.schemaVersion === 2 && (document.priceVnd === undefined || !Number.isSafeInteger(document.priceVnd) || document.priceVnd < 0)) {
+      setError('Nhập giá lộ trình hợp lệ. Nhập 0 nếu lộ trình miễn phí.');
+      return null;
+    }
     const invalidCourseReference = findInvalidCourseReference(document);
     if (invalidCourseReference) {
       setError(`Chặng ${invalidCourseReference.stageNumber}, mục ${invalidCourseReference.entryNumber}: hãy chọn nội dung hợp lệ hoặc xóa mục này trước khi lưu.`);
@@ -392,7 +397,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     setError(null);
     setNotice(null);
     try {
-      const current = documentJson === JSON.stringify(path.document) ? path : await saveDraft();
+      const current = !path.offerNeedsSave && documentJson === JSON.stringify(path.document) ? path : await saveDraft();
       if (!current) return;
       if (!current.draftFingerprint) {
         setError('Chưa xác định được phiên bản bản nháp. Hãy tải lại lộ trình rồi thử xuất bản.');
@@ -608,7 +613,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
                             ...((document.schemaVersion === 2 || entry.kind === 'CONTENT')
                               ? references.contents.map((content) => ({
                                   value: `CONTENT:${content.id}`,
-                                  label: `${content.title} · ${content.price > 0 ? 'Có phí' : 'Miễn phí'} · ${content.courseVersionId ? `v${content.courseVersionId.slice(0, 8)}` : 'Trong thư viện'}`,
+                                  label: `${content.title} · ${content.courseVersionId ? `v${content.courseVersionId.slice(0, 8)}` : 'Trong thư viện'}`,
                                   group: 'Content của bạn',
                                 }))
                               : []),
@@ -642,7 +647,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
                       </label>
                       {entry.kind === 'EXTERNAL_FREE' ? <label className="space-y-1 text-sm font-medium">Tên tài liệu
                         <Input value={entry.title} maxLength={200} onChange={(event) => setEntry(stageIndex, entryIndex, (current) => current.kind === 'EXTERNAL_FREE' ? { ...current, title: event.target.value } : current)} />
-                      </label> : <div className="flex items-end text-xs text-muted-foreground">{entry.kind === 'CONTENT' ? `Content ${references.contents.find((content) => content.id === entry.contentId)?.price ? 'có phí' : 'miễn phí'} · phiên bản được chốt khi mua lộ trình` : 'Chỉ tham chiếu ID; nội dung và quyền truy cập thuộc hệ thống gốc.'}</div>}
+                      </label> : <div className="flex items-end text-xs text-muted-foreground">{entry.kind === 'CONTENT' ? 'Content trong lộ trình · phiên bản được chốt khi mở quyền học' : 'Chỉ tham chiếu ID; nội dung và quyền truy cập thuộc hệ thống gốc.'}</div>}
                       {entry.kind === 'EXTERNAL_FREE' && <label className="space-y-1 text-sm font-medium sm:col-span-2">Địa chỉ HTTPS
                         <Input type="url" inputMode="url" value={entry.url} maxLength={2048} onChange={(event) => setEntry(stageIndex, entryIndex, (current) => current.kind === 'EXTERNAL_FREE' ? { ...current, url: event.target.value } : current)} placeholder="https://example.org/resource" />
                       </label>}
@@ -667,6 +672,17 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         </section>
 
         {path.publicRevision !== null && <CreatorLearningPathFeedback key={path.id} pathId={path.id} publicRevision={path.publicRevision} />}
+
+        {document.schemaVersion === 2 && <Card><CardHeader><CardTitle>Giá lộ trình và học thử</CardTitle><CardDescription>Người học trả một lần cho toàn bộ lộ trình, bao gồm các bài bổ sung sau khi xuất bản.</CardDescription></CardHeader><CardContent className="space-y-4">
+          <div className="space-y-2"><label htmlFor="creator-path-price" className="text-sm font-semibold">Giá lộ trình (VND)</label>
+            <Input id="creator-path-price" type="number" min={0} max={1000000000} step={1} value={document.priceVnd ?? ''} onChange={event => updateDocument(current => ({ ...current, pricingModel: 'PATH_FIXED', priceVnd: event.target.value === '' ? undefined : Number(event.target.value) }))} />
+            <p className="text-xs text-muted-foreground">Nhập 0 để ghi danh miễn phí. Giá mới áp dụng cho lượt mua mới sau khi xuất bản.</p></div>
+          <div className="space-y-2"><label htmlFor="creator-path-trial" className="text-sm font-semibold">Bài học thử</label>
+            <Select id="creator-path-trial" value={document.trialContentId ?? ''} onChange={event => updateDocument(current => ({ ...current, trialContentId: event.target.value || undefined }))}>
+              <option value="">Mặc định: Content đầu tiên</option>
+              {[...new Set(document.stages.flatMap(stage => stage.entries.flatMap(entry => entry.kind === 'CONTENT' && entry.contentId ? [entry.contentId] : [])))].map(id => <option key={id} value={id}>{references.contents.find(content => content.id === id)?.title ?? id}</option>)}
+            </Select><p className="text-xs text-muted-foreground">Chỉ bài này được học thử trước khi mua lộ trình.</p></div>
+        </CardContent></Card>}
 
         <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/70 bg-background/90 p-3 shadow-lg backdrop-blur">
           <p className="text-xs text-muted-foreground">Lưu bản nháp không làm thay đổi lộ trình đang công khai.</p>

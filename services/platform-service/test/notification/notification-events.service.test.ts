@@ -210,7 +210,7 @@ describe('NotificationEventsService registered event handlers', () => {
       user_id: 'learner-1',
       course_id: courseId,
       course_version_id: courseVersionId,
-      order_id: 'order-dev-1',
+      order_id: 'paid-order-1',
       enrolled_at: timestamp,
     });
 
@@ -224,6 +224,56 @@ describe('NotificationEventsService registered event handlers', () => {
       }),
     }));
     expect(mailerLib.sendEmail).toHaveBeenCalledWith('learner@example.test', 'Nội dung đã sẵn sàng để học | NexEdu', expect.any(String), event.event_id);
+  });
+
+  it('keeps the access email for a full-free Creator Path enrollment', async () => {
+    vi.mocked(userLib.getUserData).mockResolvedValue({ name: 'Learner', email: 'learner@example.test' } as never);
+    const event = envelope(TOPICS.ENROLLMENT_CREATED, TOPICS.ENROLLMENT_CREATED, {
+      user_id: 'learner-1',
+      course_id: courseId,
+      course_version_id: courseVersionId,
+      order_id: 'FREE-path-registration-1',
+      enrollment_kind: 'FULL',
+      enrolled_at: timestamp,
+    });
+
+    await service.replayDeadLetter(TOPICS.ENROLLMENT_CREATED, event);
+
+    expect(prisma.notification.upsert).toHaveBeenCalledOnce();
+    expect(mailerLib.sendEmail).toHaveBeenCalledWith('learner@example.test', 'Nội dung đã sẵn sàng để học | NexEdu', expect.any(String), event.event_id);
+  });
+
+  it('does not create an unlock notification or email for a Creator Path trial event', async () => {
+    const event = envelope(TOPICS.ENROLLMENT_CREATED, TOPICS.ENROLLMENT_CREATED, {
+      user_id: 'learner-1',
+      course_id: courseId,
+      course_version_id: courseVersionId,
+      order_id: 'trial-with-explicit-marker',
+      enrollment_kind: 'TRIAL',
+      enrolled_at: timestamp,
+    });
+
+    await service.replayDeadLetter(TOPICS.ENROLLMENT_CREATED, event);
+
+    expect(prisma.notification.upsert).not.toHaveBeenCalled();
+    expect(userLib.getUserData).not.toHaveBeenCalled();
+    expect(mailerLib.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('suppresses legacy trial events identified by their TRIAL order prefix', async () => {
+    const event = envelope(TOPICS.ENROLLMENT_CREATED, TOPICS.ENROLLMENT_CREATED, {
+      user_id: 'learner-1',
+      course_id: courseId,
+      course_version_id: courseVersionId,
+      order_id: 'TRIAL-legacy-path:learner-1',
+      enrolled_at: timestamp,
+    });
+
+    await service.replayDeadLetter(TOPICS.ENROLLMENT_CREATED, event);
+
+    expect(prisma.notification.upsert).not.toHaveBeenCalled();
+    expect(userLib.getUserData).not.toHaveBeenCalled();
+    expect(mailerLib.sendEmail).not.toHaveBeenCalled();
   });
 
   it('does not resend a duplicate event whose notification is already sent', async () => {

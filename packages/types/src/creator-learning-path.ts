@@ -46,6 +46,12 @@ export interface CreatorLearningPathStage {
 export interface CreatorLearningPathDocument {
   /** Omitted documents are legacy; schemaVersion 2 paths contain Creator Content only. */
   schemaVersion?: 2;
+  /** Missing on historical documents; new Content-only paths use one fixed Path offer. */
+  pricingModel?: 'PATH_FIXED';
+  /** Required with pricingModel PATH_FIXED. VND, including explicit zero for a free Path. */
+  priceVnd?: number;
+  /** Omitted means the first Content in published stage/entry order. */
+  trialContentId?: string;
   learningMode?: 'FREE' | 'SEQUENTIAL';
   title: string;
   description: string;
@@ -65,6 +71,8 @@ export interface CreatorLearningPathCommandInput {
 }
 
 export interface CreatorLearningPathOwnerDto {
+  /** A historical offer was resolved for editing and must be saved before publish. */
+  offerNeedsSave?: boolean;
   id: string;
   slug: string;
   creatorId: string;
@@ -335,6 +343,9 @@ export interface CreatorLearningPathPublicDto {
   creatorAvatar?: string | null;
   creatorProfileSlug?: string | null;
   schemaVersion?: 2;
+  pricingModel?: 'PATH_FIXED';
+  priceVnd?: number | null;
+  trialContentId?: string | null;
   learningMode: 'FREE' | 'SEQUENTIAL';
   title: string;
   description: string;
@@ -372,6 +383,9 @@ export interface CreatorLearningPathPurchaseCatalog {
   pathFingerprint: string;
   creatorId: string;
   title: string;
+  pricingModel: 'PATH_FIXED';
+  priceVnd: number | null;
+  trialContentId: string;
   learningMode: 'FREE' | 'SEQUENTIAL';
   contentOrder: string[];
   contents: Array<{
@@ -379,7 +393,6 @@ export interface CreatorLearningPathPurchaseCatalog {
     courseVersionId: string | null;
     title: string;
     slug: string | null;
-    priceVnd: number | null;
     available: boolean;
   }>;
 }
@@ -396,6 +409,7 @@ type RecordValue = Record<string, unknown>;
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,160}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
+const CREATOR_PATH_MAX_PRICE_VND = 1_000_000_000;
 
 function isRecord(value: unknown): value is RecordValue {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -490,9 +504,30 @@ function parseEntry(value: unknown, path: string): CreatorLearningPathEntry {
 
 export function parseCreatorLearningPathDocument(value: unknown): CreatorLearningPathDocument {
   if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_DOCUMENT', 'document must be an object');
-  assertKeys(value, ['schemaVersion', 'learningMode', 'title', 'description', 'goal', 'targetAudience', 'prerequisites', 'estimatedHours', 'thumbnailMediaId', 'thumbnailUrl', 'stages'], 'document');
+  assertKeys(value, ['schemaVersion', 'pricingModel', 'priceVnd', 'trialContentId', 'learningMode', 'title', 'description', 'goal', 'targetAudience', 'prerequisites', 'estimatedHours', 'thumbnailMediaId', 'thumbnailUrl', 'stages'], 'document');
   if (value.schemaVersion !== undefined && value.schemaVersion !== 2) {
     throw new CreatorLearningPathContractError('INVALID_SCHEMA_VERSION', 'Only Creator path schema version 2 is supported for new documents');
+  }
+  if (value.pricingModel !== undefined && (value.schemaVersion !== 2 || value.pricingModel !== 'PATH_FIXED')) {
+    throw new CreatorLearningPathContractError('INVALID_PRICING_MODEL', 'Only Content-only Paths may use the PATH_FIXED pricing model');
+  }
+  let priceVnd: number | undefined;
+  if (value.priceVnd !== undefined) {
+    if (value.pricingModel !== 'PATH_FIXED' || !Number.isSafeInteger(value.priceVnd)
+      || Number(value.priceVnd) < 0 || Number(value.priceVnd) > CREATOR_PATH_MAX_PRICE_VND) {
+      throw new CreatorLearningPathContractError('INVALID_PATH_PRICE', 'priceVnd must be an integer VND amount for a PATH_FIXED offer');
+    }
+    priceVnd = Number(value.priceVnd);
+  }
+  if (value.pricingModel === 'PATH_FIXED' && priceVnd === undefined) {
+    throw new CreatorLearningPathContractError('PATH_PRICE_REQUIRED', 'An explicit VND price is required for a PATH_FIXED offer');
+  }
+  let trialContentId: string | undefined;
+  if (value.trialContentId !== undefined) {
+    if (value.schemaVersion !== 2 || typeof value.trialContentId !== 'string' || !UUID_PATTERN.test(value.trialContentId)) {
+      throw new CreatorLearningPathContractError('INVALID_TRIAL_CONTENT', 'trialContentId must be a Content UUID on a Content-only Path');
+    }
+    trialContentId = value.trialContentId;
   }
   const learningMode = value.learningMode === undefined ? 'FREE' : value.learningMode;
   if (learningMode !== 'FREE' && learningMode !== 'SEQUENTIAL') {
@@ -529,6 +564,9 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
   if (value.schemaVersion === 2 && stages.some((stage) => stage.entries.some((entry) => entry.kind !== 'CONTENT'))) {
     throw new CreatorLearningPathContractError('CONTENT_PATH_ENTRY_REQUIRED', 'New Creator paths may contain only Creator Content');
   }
+  if (trialContentId && !stages.some((stage) => stage.entries.some((entry) => entry.kind === 'CONTENT' && entry.contentId === trialContentId))) {
+    throw new CreatorLearningPathContractError('TRIAL_CONTENT_NOT_IN_PATH', 'The selected trial Content must belong to the Path');
+  }
   let estimatedHours: number | null;
   if (value.estimatedHours === null) estimatedHours = null;
   else if (typeof value.estimatedHours === 'number' && Number.isFinite(value.estimatedHours) && value.estimatedHours >= 0 && value.estimatedHours <= 10_000) estimatedHours = value.estimatedHours;
@@ -542,6 +580,8 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
 
   return {
     ...(value.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
+    ...(value.pricingModel === 'PATH_FIXED' ? { pricingModel: 'PATH_FIXED' as const, priceVnd: priceVnd! } : {}),
+    ...(trialContentId ? { trialContentId } : {}),
     learningMode,
     title: boundedText(value.title, 'title', 3, 150),
     description: boundedText(value.description, 'description', 0, 2_000, true),
@@ -555,6 +595,16 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
   };
 }
 
+export function resolveCreatorPathTrialContentId(document: CreatorLearningPathDocument): string | null {
+  if (document.trialContentId) return document.trialContentId;
+  for (const stage of document.stages) {
+    for (const entry of stage.entries) {
+      if (entry.kind === 'CONTENT') return entry.contentId;
+    }
+  }
+  return null;
+}
+
 export function validateCreatorLearningPathForSubmission(value: unknown): CreatorLearningPathDocument {
   const document = parseCreatorLearningPathDocument(value);
   const entryCount = document.stages.reduce((total, stage) => total + stage.entries.length, 0);
@@ -563,6 +613,9 @@ export function validateCreatorLearningPathForSubmission(value: unknown): Creato
   }
   if (document.schemaVersion === 2 && document.stages.some((stage) => stage.entries.some((entry) => entry.kind !== 'CONTENT'))) {
     throw new CreatorLearningPathContractError('CONTENT_PATH_ENTRY_REQUIRED', 'New Creator paths may contain only Creator Content');
+  }
+  if (document.schemaVersion === 2 && (document.pricingModel !== 'PATH_FIXED' || document.priceVnd === undefined)) {
+    throw new CreatorLearningPathContractError('PATH_PRICE_REQUIRED', 'Set an explicit VND price for this Creator Path before publishing');
   }
   return document;
 }

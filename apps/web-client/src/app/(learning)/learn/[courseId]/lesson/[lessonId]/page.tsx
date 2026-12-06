@@ -345,8 +345,34 @@ export default function LessonPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleComplete = () => {
-    void fetchData();
+  const refreshCreatorPathProgress = async () => {
+    if (!learnerPathId) return;
+    try {
+      const response = await getLearnerCreatorPathManifestAction(learnerPathId, learnerPathRevision);
+      const manifestData = response.success ? response.data : null;
+      if (!manifestData || manifestData.pathId !== learnerPathId
+        || (learnerPathRevision !== undefined && manifestData.pathRevision !== learnerPathRevision)) {
+        setCompletionError('Tiến độ đã được lưu nhưng chưa tải lại được lộ trình. Hãy tải lại trang để tiếp tục.');
+        return;
+      }
+      setCreatorPathContext((current) => current
+        && current.pathId === learnerPathId
+        && (current.pathRevision === undefined || current.pathRevision === manifestData.pathRevision)
+        ? {
+          ...current,
+          manifest: manifestData,
+          pathRevision: manifestData.pathRevision,
+          learningMode: manifestData.learningMode,
+          contentOrder: manifestData.contentOrder,
+          unlockedContentIds: manifestData.unlockedContentIds,
+        } : current);
+    } catch {
+      setCompletionError('Tiến độ đã được lưu nhưng chưa tải lại được lộ trình. Hãy tải lại trang để tiếp tục.');
+    }
+  };
+
+  const handleComplete = async () => {
+    await Promise.all([fetchData(), refreshCreatorPathProgress()]);
     window.dispatchEvent(new Event('lms:learn-progress-updated'));
   };
 
@@ -360,27 +386,14 @@ export default function LessonPage() {
     try {
       const result = await completeLessonAction(lesson.id, courseId, undefined, learnerPathId, learnerPathRevision);
       if (result.success) {
-        window.dispatchEvent(new Event('lms:learn-progress-updated'));
-        if (learnerPathId) {
-          const manifest = await getLearnerCreatorPathManifestAction(learnerPathId, learnerPathRevision);
-          const manifestData = manifest.success ? manifest.data : null;
-          if (manifestData) {
-            setCreatorPathContext((current) => current ? {
-              ...current,
-              pathRevision: manifestData.pathRevision,
-              learningMode: manifestData.learningMode,
-              contentOrder: manifestData.contentOrder,
-              unlockedContentIds: manifestData.unlockedContentIds,
-            } : current);
-          }
-        }
+        await handleComplete();
       }
       else setCompletionError(result.code === 409
         ? 'Chưa đủ điều kiện hoàn thành bài học hoặc lộ trình yêu cầu hoàn thành bài trước.'
         : result.code === 403
           ? 'Bạn không còn quyền ghi nhận tiến độ cho bài học này.'
           : 'Chưa thể ghi nhận hoàn thành bài học. Vui lòng thử lại.');
-      await fetchData();
+      if (!result.success) await fetchData();
     } catch {
       setCompletionError('Không thể hoàn thành bài học lúc này. Hãy thử lại.');
     } finally {
