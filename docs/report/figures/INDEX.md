@@ -1,5 +1,57 @@
 # Danh mục hình báo cáo
 
+## Learning — bỏ cụm 3, kiểm tra cụm 5, 06/12/2026
+
+Theo yêu cầu PO, đã lược `spaced_review_items`, `spaced_review_cohorts`, `spaced_review_attempts` khỏi DBML Learning. Learning hiện **26 bảng**, hai cụm FK **21+5**; tổng sáu ERD **82 bảng**, Platform giữ nguyên. Parse/export và bảo toàn cấu trúc/FK giữ lại PASS. Các số 29 Learning/85 tổng bên dưới là lịch sử trước thay đổi này.
+
+Cụm năm bảng (`practical_tasks`, `practical_submissions`, `practical_reviews`, `practical_disputes`, `mastery_evidence`) chưa bị lược. Kiểm tra tiếp thấy luồng rubric cũ vẫn có caller Web: `apps/web-client/src/app/(creator)/creator/(workspace)/studio/(operations)/reviews/page.tsx:15` hiển thị phần mở rộng “Hàng chờ đánh giá theo rubric”, dòng18 gắn `InstructorPracticalReviewQueue`. Component gọi `getPracticalReviewQueueAction` và `reviewPracticalSubmissionAction` tại dòng53/90; actions ở `app/actions/learning.ts:595,603` gọi API backend. `foundation.controller.ts:387–465` ghi review, cập nhật submission và mastery evidence; endpoints dispute tại470/490/504 vẫn đăng ký. Đây là luồng tương thích/quản lý bài cũ, khác flow `creator_practice_submissions` mới hiển thị chính. Chưa đo traffic hoặc dữ liệu hiện có. PO mới yêu cầu kiểm tra tiếp cụm5, chưa chỉ định bỏ cụm5.
+
+
+## ERD hiện hành — cụm ít nhất 3 bảng, 06/12/2026
+
+Theo tiêu chí mới, loại bảng đơn và cụm đôi trên năm service ngoài Platform. Hiện Auth12 (cụm12), Catalog20 (14+6), Learning29 (21+5+3), Payment12 (8+4), AI5 (cụm5); Platform7 giữ nguyên. Tổng **85 bảng**, các số lượng bên dưới là lịch sử trước tiêu chí này. File cùng đường dẫn DBML đã sửa; parse/export, cấu trúc giữ lại và tính liên thông PASS. Không thêm FK giả, không thay DB hoặc kết luận bảng bị lược là chết.
+
+## Catalog ERD — bỏ bảng lẻ, 06/12/2026
+
+Catalog lược `instructor_profiles` và `roadmap_catalog_state` khỏi hình vì không có FK: hiện **20 bảng/23 FK**, không bảng đứng độc lập. Tổng bộ ERD hiện hành **106 bảng**; các service khác và Platform giữ nguyên. File cùng đường dẫn đã sửa, parse/export và bảo toàn bảng/FK giữ lại PASS. Các số 22 bảng Catalog và tổng 108/111 bên dưới là lịch sử trước tinh chỉnh này. Không xóa database.
+
+## AI ERD — bỏ bảng lẻ, 06/12/2026
+
+Theo phản hồi ảnh của PO, AI còn **15 bảng**, lược thêm governance config/transcription requests/job outbox vì không có FK trong bản rút gọn. Không còn bảng đứng độc lập; sáu nhóm FK thực được gắn TableGroup. Tổng bộ hiện hành **108 bảng**, Platform vẫn 7; giảm ngoài Platform 47/148 (31,76%). File AI cùng đường dẫn đã sửa, parse/export và bảo toàn 15 FK PASS. Các số 18 bảng AI/111 tổng bên dưới là lịch sử trước tinh chỉnh này.
+
+## ERD nghiệp vụ rút gọn — 06/12/2026
+
+Yêu cầu mới: Platform giữ nguyên 7 bảng; năm service còn lại giảm 148→104 bảng, lược 44 (29,73%). Bộ hiện hành hiển thị **111 bảng**: Auth 15, Catalog 22, Learning 36, Payment 13, AI 18, Platform 7. [File và số liệu hiện hành](DBML-HANDOFF.md), [lý do lược từng bảng](DBML-SELECTION.json). Đã parse/export, so sánh cấu trúc bảng giữ lại và kiểm FK closure; Platform giống từng byte. Tập lược phục vụ bố cục sơ đồ, không thay phân loại active hoặc kết luận bảng có thể xóa. Các đoạn dưới là lịch sử trước khi rút gọn; cùng đường dẫn DBML đã cập nhật. Không thay database hoặc Google Docs.
+
+## DBML active — audit source ngày 06/12/2026
+
+Theo hiệu chỉnh của PO, sáu DBML hiện hành chỉ giữ **155 bảng có đường truy cập từ source đang được đăng ký**: Auth 21, Catalog 32, Learning 52, Payment 18, AI 25, Platform 7. Đã rà đủ 159 model theo Prisma/SQL, module/bootstrap/controller/worker và quan hệ lồng nhau; đối chiếu vị trí bằng chứng và import closure. Loại khỏi ERD ba bảng không có caller hiện hành: `ai_access_grants`, `ai_access_mutations`, `qa_reply_suggestions`. Để riêng một bảng **UNCERTAIN**, `ai_study_session_commands`, vì đường lệnh cần `NEXEDU_UNIFIED_AI_ENABLED=true` và chưa kiểm tra giá trị trong tiến trình đang chạy; không coi đây là bảng chết.
+
+[Bàn giao, file DBML và số liệu từng service](DBML-HANDOFF.md). Mỗi service có `table-usage-audit.json` ghi mục đích, trạng thái và đường source cho từng bảng. Parse/export PostgreSQL PASS cho sáu DBML; các Table/field/index/CHECK/Ref/enum được giữ có cùng ngữ nghĩa với bộ trước lọc. Tổng mới: 155 bảng, 2.198 cột, 117 FK thực. Giữ tên vật lý/cột tương thích; chỉ thay tài sản ERD local, chưa sửa Google Docs hoặc database.
+
+Số 159 ở các ghi chép trước là tổng model trong schema, không phải số bảng active. Các mục dưới giữ kết quả trước khi lọc làm lịch sử; file DBML cùng đường dẫn đã được cập nhật sang tập active.
+
+## Lịch sử — DBML đầy đủ của năm service trước khi lọc active, 06/12/2026
+
+Theo yêu cầu tiếp tục sau Auth, mỗi service có một nguồn DBML đầy đủ để PO tự import vào dbdiagram. Bảng/cột dùng tên vật lý từ Prisma và migrations hiện hành; chỉ khai báo FK thực, giữ khóa ghép và ghi chú predicate cho partial UNIQUE thay vì tạo ràng buộc unconditional. Các nguồn này mô tả toàn service, không thay các hình chọn lọc trong lịch sử.
+
+| Mã | Service / nguồn DBML | Bảng | Cột | Enum | FK |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ERD-010 | [Catalog](ERD-010-catalog/catalog-service.dbml) | 32 | 439 | 6 | 30 |
+| ERD-011 | [Learning](ERD-011-learning/learning-service.dbml) | 53 | 665 | 7 | 40 |
+| ERD-012 | [AI](ERD-012-ai/ai-service.dbml) | 26 | 500 | 3 | 19 |
+| ERD-013 | [Payment](ERD-013-payment/payment-service.dbml) | 18 | 255 | 6 | 11 |
+| ERD-014 | [Platform](ERD-014-platform/platform-service.dbml) | 7 | 82 | 10 | 1 |
+
+Kiểm chứng local bằng `@dbml/core` 13.1.0: parse DBML v2 và export PostgreSQL; đối chiếu 136 bảng/1.941 cột về tên, kiểu, NULL/default, enum, PK/UNIQUE/index và 101 FK theo Prisma/migrations. Đã kiểm tên index/FK trong SQL và so sánh nguyên biểu thức 7 CHECK Catalog, 12 CHECK Learning và 19 CHECK AI với migration cuối cùng; các bảng Career AI đã bị drop không xuất hiện. Learning có một khác biệt nguồn được ghi rõ: index Prisma của `questions` thêm `creator_path_revision`, migration hiện hành chỉ có `(creator_path_id, state, last_activity_at DESC)`; DBML giữ index theo migration, không thêm index vật lý chưa có migration.
+
+Trạng thái `LOCAL_ONLY`: chưa render PNG hoặc chỉnh Google Docs. Bộ này cộng với [Auth](ERD-001-auth/auth-service.dbml) đủ sáu owner service.
+
+## Lịch sử — ERD-001 Auth DBML trước khi lọc active, 06/12/2026
+
+Nguồn import dbdiagram hiện hành: [auth-service.dbml](ERD-001-auth/auth-service.dbml). Toàn bộ Auth service: 23 bảng, 298 cột, 13 enum, 19 FK thực; không thêm FK cho ID logic. Đối chiếu Prisma và hai migrations (`0_baseline`, `202611280001_ai_access_grants`), giữ CHECK, expression index và ghi chú partial UNIQUE. Đã kiểm cú pháp bằng `@dbml/cli dbml2sql --postgres` và kiểm coverage/nullability theo Prisma. Trạng thái `LOCAL_ONLY`: PO tự import/render, chưa sinh PNG hoặc sửa Google Docs. Bản DBML này không thay các hình draw.io lịch sử.
+
+
 ## SSRC-030 — Scientific method/integration figures
 
 Thiết kế lại tại nguồn canonical SSRC: [Figure 1](../../research/ssrc-2026/manuscript-v2/assets/criterion-verification-pipeline.drawio) và [Figure 2](../../research/ssrc-2026/manuscript-v2/assets/nexedu-advisor-capture-boundary.drawio). Hình 1 giải thích request–packet–LLM–sáu điều kiện–ma trận–quyết định; Hình 2 là ranh giới luồng đã đánh giá, hạ tầng độ bền và khung Unified riêng. Không checkpoint/count/accounting trong hình, không nối Analyst vào verifier. Draw.io exports SVG/PDF/PNG, validator 0 lỗi; kiểm trên PDF9trang. R8 preimages giữ riêng; không chèn/sửa Docs luận văn.

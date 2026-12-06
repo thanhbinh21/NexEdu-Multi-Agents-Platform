@@ -1,0 +1,2281 @@
+{
+  "audit_version": 1,
+  "service": "ai-service",
+  "schema_source": "services/ai-service/prisma/schema.prisma",
+  "audit_scope": {
+    "models_expected": 26,
+    "runtime_sources_reviewed": "Current services/ai-service/src TypeScript, excluding generated Prisma client, qualification runners, scripts, and tests as runtime evidence.",
+    "entrypoints_reviewed": [
+      "HTTP: services/ai-service/src/main.ts -> services/ai-service/src/http-runtime.ts -> AppModule",
+      "Worker: services/ai-service/src/main.ts -> services/ai-service/src/worker.ts -> AppModule"
+    ],
+    "evidence_boundary": "ACTIVE means current production source has a direct Prisma/raw-SQL operation in a registered HTTP controller, registered service, startup maintenance path, or worker/recovery path. This is static source reachability, not proof of live traffic or rows.",
+    "runtime_or_database_access_performed": false,
+    "provider_calls_performed": false,
+    "live_traffic_verified": false,
+    "configuration_note": "The unified assistant provider is constructed with enabled: () => process.env.NEXEDU_UNIFIED_AI_ENABLED === 'true' (companion.module.ts:80), and consentProfile rejects requests when false (unified-companion.service.ts:362-364). No repository default for this flag is set in source. Its process environment value was not inspected. Conditional paths are called out per table; no historical plan was used as proof of present live traffic."
+  },
+  "counts": {
+    "total": 26,
+    "ACTIVE": 25,
+    "INACTIVE": 0,
+    "UNCERTAIN": 1,
+    "orphaned": 0,
+    "retained_history_only": 0
+  },
+  "history_disposition": {
+    "retained_history_only_tables": [],
+    "history_or_receipt_tables": [
+      "learning_operator_tasks",
+      "learning_operator_operations",
+      "learning_operator_usage_attempts",
+      "learning_companion_conversations",
+      "learning_companion_turns",
+      "ai_provider_requests",
+      "ai_governance_revisions",
+      "ai_provider_attempts",
+      "ai_transcription_requests",
+      "ai_provider_daily_usage",
+      "ai_agent_job_outbox",
+      "ai_background_job_replays",
+      "ai_job_quarantines",
+      "research_delegations",
+      "research_tasks",
+      "ai_unified_runs",
+      "ai_run_step_reservations",
+      "ai_study_sessions",
+      "ai_study_session_commands",
+      "ai_child_tasks",
+      "ai_unified_artifacts",
+      "ai_learner_preferences",
+      "ai_learner_preference_commands"
+    ],
+    "interpretation": "These tables support request lifecycles, retries, receipts, accounting, history, quarantine, or retention. Their old rows may still be read or reconciled by current runtime code. See each table's status for feature-gated uncertainty. The list describes source-supported history handling and does not assert that any particular rows exist."
+  },
+  "status_rules": {
+    "ACTIVE": "Current source queries or mutates the table through a reachable registered runtime path. This includes recovery, retention, accounting, idempotency receipts, and administrative monitoring even when those paths are conditional or data-dependent.",
+    "INACTIVE": "No current reachable runtime query or mutation found; only schema, migration, documentation, test, or script references remain.",
+    "UNCERTAIN": "Runtime code exists, but its only persistence path is gated by configuration whose current process value is unknown, with no independent active maintenance, history, or monitoring path found."
+  },
+  "runtime_chains": {
+    "http_entrypoint": [
+      {
+        "path": "services/ai-service/src/main.ts",
+        "line": 21,
+        "detail": "Selects HTTP runtime for api/combined roles."
+      },
+      {
+        "path": "services/ai-service/src/http-runtime.ts",
+        "line": 9,
+        "detail": "Creates Nest runtime from AppModule."
+      },
+      {
+        "path": "services/ai-service/src/app.module.ts",
+        "lines": "20-21",
+        "detail": "Imports the feature modules listed below."
+      }
+    ],
+    "worker_entrypoint": [
+      {
+        "path": "services/ai-service/src/main.ts",
+        "line": 23,
+        "detail": "Uses worker context when the process does not serve HTTP."
+      },
+      {
+        "path": "services/ai-service/src/worker.ts",
+        "lines": "4-6",
+        "detail": "Creates Nest application context from AppModule."
+      },
+      {
+        "path": "services/ai-service/src/app.module.ts",
+        "lines": "20-21",
+        "detail": "Imports the feature modules listed below."
+      }
+    ],
+    "operator_http": [
+      {
+        "path": "services/ai-service/src/learning-operator/operator.module.ts",
+        "lines": "24-27",
+        "detail": "Registers OperatorController and task/runner providers."
+      },
+      {
+        "path": "services/ai-service/src/learning-operator/operator.controller.ts",
+        "lines": "104,247,293,323,435,458,481,508",
+        "detail": "Registers task create/list/read/recovery/proposal/confirm/cancel endpoints."
+      }
+    ],
+    "companion_http": [
+      {
+        "path": "services/ai-service/src/learning-companion/companion.module.ts",
+        "lines": "57-60",
+        "detail": "Registers CompanionController and persistence-backed companion services."
+      },
+      {
+        "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+        "lines": "143,205,229,250,298,342,357",
+        "detail": "Registers conversation and turn endpoints."
+      }
+    ],
+    "research_http": [
+      {
+        "path": "services/ai-service/src/learning-research/learning-research.module.ts",
+        "lines": "17-20",
+        "detail": "Registers ResearchController and research task/delegation/runner providers."
+      },
+      {
+        "path": "services/ai-service/src/learning-research/research.controller.ts",
+        "lines": "105,117,144,218,246,297,353,392,439",
+        "detail": "Registers delegation and research task read/create/cancel endpoints."
+      }
+    ],
+    "workspace_http": [
+      {
+        "path": "services/ai-service/src/agent-core/agent-workspace.module.ts",
+        "line": 7,
+        "detail": "Registers draft controller and service."
+      },
+      {
+        "path": "services/ai-service/src/agent-core/agent-workspace-draft.controller.ts",
+        "lines": "27,56,63,70,77,84,91",
+        "detail": "Registers companion/operator draft read/write/delete endpoints."
+      }
+    ],
+    "capabilities_http": [
+      {
+        "path": "services/ai-service/src/capabilities/capabilities.module.ts",
+        "lines": "16-20",
+        "detail": "Registers capability controller and capability/governance providers."
+      },
+      {
+        "path": "services/ai-service/src/capabilities/ai-capability.controller.ts",
+        "lines": "28,33,46,58",
+        "detail": "Registers capability profile/request endpoints."
+      },
+      {
+        "path": "services/ai-service/src/app.module.ts",
+        "line": 22,
+        "detail": "Also registers admin usage and governance controllers."
+      }
+    ],
+    "transcription_http": [
+      {
+        "path": "services/ai-service/src/transcription/transcription.module.ts",
+        "line": 6,
+        "detail": "Registers AiTranscriptionController and AiTranscriptionService."
+      },
+      {
+        "path": "services/ai-service/src/transcription/ai-transcription.controller.ts",
+        "lines": "19,24,32,73",
+        "detail": "Registers transcription profile/generate/provider-file endpoints."
+      }
+    ],
+    "background_runtime": [
+      {
+        "path": "services/ai-service/src/app.module.ts",
+        "line": 20,
+        "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+      },
+      {
+        "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+        "lines": "26-29,65-79",
+        "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+      },
+      {
+        "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+        "lines": "92-93",
+        "detail": "Starts the consumer only for worker/combined roles."
+      }
+    ],
+    "background_http_replay": [
+      {
+        "path": "services/ai-service/src/app.module.ts",
+        "line": 20,
+        "detail": "Imports BackgroundJobsModule in the HTTP AppModule."
+      },
+      {
+        "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+        "line": 28,
+        "detail": "Registers BackgroundJobsController."
+      },
+      {
+        "path": "services/ai-service/src/learning-operator/jobs/background-jobs.controller.ts",
+        "lines": "26,34",
+        "detail": "Registers the explicit replay endpoint and delegates to recovery service."
+      }
+    ],
+    "root_admin_http": [
+      {
+        "path": "services/ai-service/src/app.module.ts",
+        "line": 22,
+        "detail": "Registers AdminAiController, AdminAiGovernanceController, and InternalAdminLearningOverviewController."
+      }
+    ]
+  },
+  "tables": [
+    {
+      "model": "LearningOperatorTask",
+      "table": "learning_operator_tasks",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 31,
+        "map_line": 78
+      },
+      "status": "ACTIVE",
+      "purpose": "Durable lifecycle, admission, state, and recovery record for learner roadmap-operator tasks.",
+      "usage_kind": "operational_state_and_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-operator/operator-task.service.ts",
+          "line": 298,
+          "operation": "Prisma create/read/update",
+          "reachable_via": [
+            "http_entrypoint",
+            "operator_http",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "The operator service is provided by the registered OperatorModule and called from task endpoints and background execution/recovery.",
+      "reachability": {
+        "summary": "http_entrypoint -> operator_http -> background_runtime",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/operator.module.ts",
+            "lines": "24-27",
+            "detail": "Registers OperatorController and task/runner providers."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/operator.controller.ts",
+            "lines": "104,247,293,323,435,458,481,508",
+            "detail": "Registers task create/list/read/recovery/proposal/confirm/cancel endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiWorkspaceDraft",
+      "table": "ai_workspace_drafts",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 81,
+        "map_line": 94
+      },
+      "status": "ACTIVE",
+      "purpose": "Per-owner, per-workspace-mode companion/operator draft persistence with optimistic revision checks.",
+      "usage_kind": "user_workspace_state",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/agent-core/agent-workspace-draft.service.ts",
+          "line": 28,
+          "operation": "Prisma findUnique/create/update",
+          "reachable_via": [
+            "http_entrypoint",
+            "workspace_http"
+          ]
+        }
+      ],
+      "reason": "The service is attached to registered companion/operator draft HTTP endpoints.",
+      "reachability": {
+        "summary": "http_entrypoint -> workspace_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/agent-core/agent-workspace.module.ts",
+            "line": 7,
+            "detail": "Registers draft controller and service."
+          },
+          {
+            "path": "services/ai-service/src/agent-core/agent-workspace-draft.controller.ts",
+            "lines": "27,56,63,70,77,84,91",
+            "detail": "Registers companion/operator draft read/write/delete endpoints."
+          }
+        ]
+      }
+    },
+    {
+      "model": "LearningOperatorOperation",
+      "table": "learning_operator_operations",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 97,
+        "map_line": 126
+      },
+      "status": "ACTIVE",
+      "purpose": "Operator proposed/native operation journal, including exact confirmation, receipt, and recovery state.",
+      "usage_kind": "operation_journal_and_receipt",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-operator/operator-task.service.ts",
+          "line": 439,
+          "operation": "Prisma query/write",
+          "reachable_via": [
+            "http_entrypoint",
+            "operator_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-operator/remote-operator-write.boundary.ts",
+          "line": 34,
+          "operation": "Actor-scoped operation lookup",
+          "reachable_via": [
+            "http_entrypoint",
+            "operator_http"
+          ]
+        }
+      ],
+      "reason": "Operator routes, native-write boundary, and background recovery all operate on persisted operations and receipts.",
+      "reachability": {
+        "summary": "http_entrypoint -> operator_http -> background_runtime",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/operator.module.ts",
+            "lines": "24-27",
+            "detail": "Registers OperatorController and task/runner providers."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/operator.controller.ts",
+            "lines": "104,247,293,323,435,458,481,508",
+            "detail": "Registers task create/list/read/recovery/proposal/confirm/cancel endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          }
+        ]
+      }
+    },
+    {
+      "model": "LearningOperatorUsageAttempt",
+      "table": "learning_operator_usage_attempts",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 129,
+        "map_line": 148
+      },
+      "status": "ACTIVE",
+      "purpose": "Per-task usage/admission attempt ledger, including unresolved/UNKNOWN accounting state.",
+      "usage_kind": "accounting_and_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/capabilities/ai-capability.service.ts",
+          "line": 1687,
+          "operation": "Prisma attempt count",
+          "reachable_via": [
+            "http_entrypoint",
+            "capabilities_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/admin/admin-learning-overview.ts",
+          "line": 53,
+          "operation": "Admin summary count",
+          "reachable_via": [
+            "http_entrypoint",
+            "root_admin_http"
+          ]
+        }
+      ],
+      "reason": "Current capability execution and background worker accounting read this ledger; admin overview also exposes counts.",
+      "reachability": {
+        "summary": "http_entrypoint -> capabilities_http -> background_runtime -> root_admin_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/capabilities.module.ts",
+            "lines": "16-20",
+            "detail": "Registers capability controller and capability/governance providers."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/ai-capability.controller.ts",
+            "lines": "28,33,46,58",
+            "detail": "Registers capability profile/request endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Also registers admin usage and governance controllers."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Registers AdminAiController, AdminAiGovernanceController, and InternalAdminLearningOverviewController."
+          }
+        ]
+      }
+    },
+    {
+      "model": "LearningCompanionConversation",
+      "table": "learning_companion_conversations",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 151,
+        "map_line": 176
+      },
+      "status": "ACTIVE",
+      "purpose": "Owner-scoped companion conversation, consent/profile binding, revision, expiry, and working state.",
+      "usage_kind": "conversation_state_and_retention",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-companion/companion.service.ts",
+          "line": 3214,
+          "operation": "Conversation row lock/read",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/agent-core/agent-workspace-draft.service.ts",
+          "line": 100,
+          "operation": "Conversation ownership/existence validation",
+          "reachable_via": [
+            "http_entrypoint",
+            "workspace_http"
+          ]
+        }
+      ],
+      "reason": "Conversation create/read/turn endpoints and retention/recovery jobs use the table.",
+      "reachability": {
+        "summary": "http_entrypoint -> companion_http -> background_runtime -> workspace_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/agent-core/agent-workspace.module.ts",
+            "line": 7,
+            "detail": "Registers draft controller and service."
+          },
+          {
+            "path": "services/ai-service/src/agent-core/agent-workspace-draft.controller.ts",
+            "lines": "27,56,63,70,77,84,91",
+            "detail": "Registers companion/operator draft read/write/delete endpoints."
+          }
+        ]
+      }
+    },
+    {
+      "model": "LearningCompanionTurn",
+      "table": "learning_companion_turns",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 179,
+        "map_line": 214
+      },
+      "status": "ACTIVE",
+      "purpose": "Durable companion turn input/result, sequence, lease, dispatch, and retention state.",
+      "usage_kind": "operational_state_and_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/capabilities/ai-capability.service.ts",
+          "line": 1376,
+          "operation": "Turn provenance lookup",
+          "reachable_via": [
+            "http_entrypoint",
+            "capabilities_http",
+            "companion_http"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+          "line": 1531,
+          "operation": "Worker turn read with conversation relation",
+          "reachable_via": [
+            "worker_entrypoint",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "Companion turn endpoints, provider provenance, worker processing, and payload-retention cleanup query/update turns.",
+      "reachability": {
+        "summary": "http_entrypoint -> capabilities_http -> companion_http -> worker_entrypoint -> background_runtime",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/capabilities.module.ts",
+            "lines": "16-20",
+            "detail": "Registers capability controller and capability/governance providers."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/ai-capability.controller.ts",
+            "lines": "28,33,46,58",
+            "detail": "Registers capability profile/request endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Also registers admin usage and governance controllers."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          },
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 23,
+            "detail": "Uses worker context when the process does not serve HTTP."
+          },
+          {
+            "path": "services/ai-service/src/worker.ts",
+            "lines": "4-6",
+            "detail": "Creates Nest application context from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiProviderRequest",
+      "table": "ai_provider_requests",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 217,
+        "map_line": 246
+      },
+      "status": "ACTIVE",
+      "purpose": "Central provider request ledger for admission, request lifecycle, accounting, dispatch certainty, and recovery.",
+      "usage_kind": "provider_ledger_and_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/capabilities/ai-capability.service.ts",
+          "line": 611,
+          "operation": "Expire/reconcile persisted requests",
+          "reachable_via": [
+            "http_entrypoint",
+            "capabilities_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+          "line": 1588,
+          "operation": "Worker request reconciliation",
+          "reachable_via": [
+            "worker_entrypoint",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "Capability APIs and current dispatcher/worker recovery use the canonical request ledger.",
+      "reachability": {
+        "summary": "http_entrypoint -> capabilities_http -> background_runtime -> worker_entrypoint",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/capabilities.module.ts",
+            "lines": "16-20",
+            "detail": "Registers capability controller and capability/governance providers."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/ai-capability.controller.ts",
+            "lines": "28,33,46,58",
+            "detail": "Registers capability profile/request endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Also registers admin usage and governance controllers."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 23,
+            "detail": "Uses worker context when the process does not serve HTTP."
+          },
+          {
+            "path": "services/ai-service/src/worker.ts",
+            "lines": "4-6",
+            "detail": "Creates Nest application context from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiGovernanceConfig",
+      "table": "ai_governance_config",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 249,
+        "map_line": 255
+      },
+      "status": "ACTIVE",
+      "purpose": "Current AI governance/provider policy configuration row.",
+      "usage_kind": "runtime_configuration",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/capabilities/ai-governance.service.ts",
+          "line": 62,
+          "operation": "Prisma findUnique",
+          "reachable_via": [
+            "http_entrypoint",
+            "capabilities_http",
+            "root_admin_http"
+          ]
+        }
+      ],
+      "reason": "Governance service reads and upserts the configuration from the registered admin governance path and policy consumers.",
+      "reachability": {
+        "summary": "http_entrypoint -> capabilities_http -> root_admin_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/capabilities.module.ts",
+            "lines": "16-20",
+            "detail": "Registers capability controller and capability/governance providers."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/ai-capability.controller.ts",
+            "lines": "28,33,46,58",
+            "detail": "Registers capability profile/request endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Also registers admin usage and governance controllers."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Registers AdminAiController, AdminAiGovernanceController, and InternalAdminLearningOverviewController."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiGovernanceRevision",
+      "table": "ai_governance_revisions",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 258,
+        "map_line": 269
+      },
+      "status": "ACTIVE",
+      "purpose": "Governance mutation idempotency and revision/audit receipt history.",
+      "usage_kind": "audit_and_idempotency_receipt",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/capabilities/ai-governance.service.ts",
+          "line": 86,
+          "operation": "Idempotency lookup; create receipt at line 99",
+          "reachable_via": [
+            "http_entrypoint",
+            "root_admin_http"
+          ]
+        }
+      ],
+      "reason": "Admin governance mutations query prior receipts and persist each accepted revision.",
+      "reachability": {
+        "summary": "http_entrypoint -> root_admin_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Registers AdminAiController, AdminAiGovernanceController, and InternalAdminLearningOverviewController."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiProviderAttempt",
+      "table": "ai_provider_attempts",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 272,
+        "map_line": 300
+      },
+      "status": "ACTIVE",
+      "purpose": "Individual provider COUNT/GENERATE/dispatch attempts and settlement certainty/accounting.",
+      "usage_kind": "provider_accounting_and_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/capabilities/ai-capability.service.ts",
+          "line": 2555,
+          "operation": "Attempt numbering/create",
+          "reachable_via": [
+            "http_entrypoint",
+            "capabilities_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/admin/admin-ai.controller.ts",
+          "line": 132,
+          "operation": "UNKNOWN-attempt monitoring",
+          "reachable_via": [
+            "http_entrypoint",
+            "root_admin_http"
+          ]
+        }
+      ],
+      "reason": "The current provider service persists and reconciles attempts; admin diagnostics read unresolved certainty.",
+      "reachability": {
+        "summary": "http_entrypoint -> capabilities_http -> background_runtime -> root_admin_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/capabilities.module.ts",
+            "lines": "16-20",
+            "detail": "Registers capability controller and capability/governance providers."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/ai-capability.controller.ts",
+            "lines": "28,33,46,58",
+            "detail": "Registers capability profile/request endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Also registers admin usage and governance controllers."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Registers AdminAiController, AdminAiGovernanceController, and InternalAdminLearningOverviewController."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiTranscriptionRequest",
+      "table": "ai_transcription_requests",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 303,
+        "map_line": 319
+      },
+      "status": "ACTIVE",
+      "purpose": "Transcription idempotency, provider execution outcome, result retention, and temporary-file cleanup state.",
+      "usage_kind": "request_state_and_cleanup",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/transcription/ai-transcription.service.ts",
+          "line": 113,
+          "operation": "Idempotency lookup and request admission",
+          "reachable_via": [
+            "http_entrypoint",
+            "transcription_http"
+          ]
+        }
+      ],
+      "reason": "Transcription controller and registered service persist requests and run result/file-retention cleanup.",
+      "reachability": {
+        "summary": "http_entrypoint -> transcription_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/transcription/transcription.module.ts",
+            "line": 6,
+            "detail": "Registers AiTranscriptionController and AiTranscriptionService."
+          },
+          {
+            "path": "services/ai-service/src/transcription/ai-transcription.controller.ts",
+            "lines": "19,24,32,73",
+            "detail": "Registers transcription profile/generate/provider-file endpoints."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiProviderDailyUsage",
+      "table": "ai_provider_daily_usage",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 322,
+        "map_line": 332
+      },
+      "status": "ACTIVE",
+      "purpose": "Daily provider/model usage and cost/quota aggregation.",
+      "usage_kind": "usage_meter",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/capabilities/ai-capability.service.ts",
+          "line": 4614,
+          "operation": "Usage meter read/write",
+          "reachable_via": [
+            "http_entrypoint",
+            "capabilities_http",
+            "root_admin_http"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/admin/admin-ai.controller.ts",
+          "line": 221,
+          "operation": "Admin usage query",
+          "reachable_via": [
+            "http_entrypoint",
+            "root_admin_http"
+          ]
+        }
+      ],
+      "reason": "Provider accounting updates the aggregate and the registered admin usage endpoint reads it.",
+      "reachability": {
+        "summary": "http_entrypoint -> capabilities_http -> root_admin_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/capabilities.module.ts",
+            "lines": "16-20",
+            "detail": "Registers capability controller and capability/governance providers."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/ai-capability.controller.ts",
+            "lines": "28,33,46,58",
+            "detail": "Registers capability profile/request endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Also registers admin usage and governance controllers."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Registers AdminAiController, AdminAiGovernanceController, and InternalAdminLearningOverviewController."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiRuntimeAuthority",
+      "table": "ai_runtime_authorities",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 335,
+        "map_line": 346
+      },
+      "status": "ACTIVE",
+      "purpose": "Shared AI admission, active/paused state, generation fencing, quota checkpoint, and worker coordination authority.",
+      "usage_kind": "runtime_authority_and_fencing",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/capabilities/ai-capability.service.ts",
+          "line": 857,
+          "operation": "Authority lookup",
+          "reachable_via": [
+            "http_entrypoint",
+            "capabilities_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-operator/jobs/background-job-lane.ts",
+          "line": 5,
+          "operation": "Raw SQL lane read/lock",
+          "reachable_via": [
+            "worker_entrypoint",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "Provider admission and the registered dispatcher, worker, and task flows query or lock the singleton authority.",
+      "reachability": {
+        "summary": "http_entrypoint -> capabilities_http -> background_runtime -> worker_entrypoint",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/capabilities.module.ts",
+            "lines": "16-20",
+            "detail": "Registers capability controller and capability/governance providers."
+          },
+          {
+            "path": "services/ai-service/src/capabilities/ai-capability.controller.ts",
+            "lines": "28,33,46,58",
+            "detail": "Registers capability profile/request endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Also registers admin usage and governance controllers."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 23,
+            "detail": "Uses worker context when the process does not serve HTTP."
+          },
+          {
+            "path": "services/ai-service/src/worker.ts",
+            "lines": "4-6",
+            "detail": "Creates Nest application context from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiAgentJobOutbox",
+      "table": "ai_agent_job_outbox",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 349,
+        "map_line": 379
+      },
+      "status": "ACTIVE",
+      "purpose": "Durable background job publication, delivery revision, claim, retry, and completion journal.",
+      "usage_kind": "outbox_and_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+          "line": 1863,
+          "operation": "Worker outbox lookup",
+          "reachable_via": [
+            "worker_entrypoint",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-operator/jobs/background-job-claim.ts",
+          "line": 118,
+          "operation": "Outbox row lock",
+          "reachable_via": [
+            "worker_entrypoint",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "The worker, dispatcher, recovery service, operator, companion, and research task paths use the durable outbox; it is not classified inactive as a support table.",
+      "reachability": {
+        "summary": "worker_entrypoint -> background_runtime",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 23,
+            "detail": "Uses worker context when the process does not serve HTTP."
+          },
+          {
+            "path": "services/ai-service/src/worker.ts",
+            "lines": "4-6",
+            "detail": "Creates Nest application context from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiBackgroundJobReplay",
+      "table": "ai_background_job_replays",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 382,
+        "map_line": 396
+      },
+      "status": "ACTIVE",
+      "purpose": "Idempotent receipt for explicitly requested background-job replay/recovery.",
+      "usage_kind": "recovery_receipt",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-operator/jobs/background-job-recovery.service.ts",
+          "line": 158,
+          "operation": "Replay receipt lookup/create",
+          "reachable_via": [
+            "http_entrypoint",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "The registered recovery service uses this receipt while handling replay and stale-job recovery; the controller's explicit replay route is in the background_http_replay chain.",
+      "reachability": {
+        "summary": "http_entrypoint -> background_runtime",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiJobQuarantine",
+      "table": "ai_job_quarantines",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 399,
+        "map_line": 416
+      },
+      "status": "ACTIVE",
+      "purpose": "Quarantine journal for malformed, mismatched, invalid-state, or otherwise unsafe background messages.",
+      "usage_kind": "worker_safety_and_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-operator/jobs/background-job-dispatcher.service.ts",
+          "line": 154,
+          "operation": "Quarantine persistence",
+          "reachable_via": [
+            "worker_entrypoint",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+          "line": 1811,
+          "operation": "Worker quarantine write",
+          "reachable_via": [
+            "worker_entrypoint",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "Active worker/dispatcher safety branches persist quarantine records. Exceptional-path frequency does not make this support table obsolete.",
+      "reachability": {
+        "summary": "worker_entrypoint -> background_runtime",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 23,
+            "detail": "Uses worker context when the process does not serve HTTP."
+          },
+          {
+            "path": "services/ai-service/src/worker.ts",
+            "lines": "4-6",
+            "detail": "Creates Nest application context from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          }
+        ]
+      }
+    },
+    {
+      "model": "ResearchDelegation",
+      "table": "research_delegations",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 419,
+        "map_line": 452
+      },
+      "status": "ACTIVE",
+      "purpose": "Consent-bound research delegation proposal, acceptance/decline, task binding, and join state.",
+      "usage_kind": "delegation_state_and_receipt",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-research/research-delegation.service.ts",
+          "line": 244,
+          "operation": "Delegation lookup/write",
+          "reachable_via": [
+            "http_entrypoint",
+            "research_http",
+            "companion_http"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-research/research.controller.ts",
+          "line": 144,
+          "operation": "Registered accept endpoint",
+          "reachable_via": [
+            "http_entrypoint",
+            "research_http"
+          ]
+        }
+      ],
+      "reason": "Research delegation endpoints and Companion integration are registered and persist consent/binding state. Current product direction does not remove these source-backed routes.",
+      "reachability": {
+        "summary": "http_entrypoint -> research_http -> companion_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-research/learning-research.module.ts",
+            "lines": "17-20",
+            "detail": "Registers ResearchController and research task/delegation/runner providers."
+          },
+          {
+            "path": "services/ai-service/src/learning-research/research.controller.ts",
+            "lines": "105,117,144,218,246,297,353,392,439",
+            "detail": "Registers delegation and research task read/create/cancel endpoints."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          }
+        ]
+      }
+    },
+    {
+      "model": "ResearchTask",
+      "table": "research_tasks",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 455,
+        "map_line": 506
+      },
+      "status": "ACTIVE",
+      "purpose": "Standalone/delegated research task lifecycle, checkpoint, dispatch, report, and recovery state.",
+      "usage_kind": "operational_state_and_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-research/research-task.service.ts",
+          "line": 888,
+          "operation": "Task create",
+          "reachable_via": [
+            "http_entrypoint",
+            "research_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-operator/jobs/background-job-claim.ts",
+          "line": 24,
+          "operation": "Research lane candidate scan",
+          "reachable_via": [
+            "worker_entrypoint",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "Registered research create/read/cancel routes and the worker claim/recovery path read and mutate current tasks.",
+      "reachability": {
+        "summary": "http_entrypoint -> research_http -> background_runtime -> worker_entrypoint",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-research/learning-research.module.ts",
+            "lines": "17-20",
+            "detail": "Registers ResearchController and research task/delegation/runner providers."
+          },
+          {
+            "path": "services/ai-service/src/learning-research/research.controller.ts",
+            "lines": "105,117,144,218,246,297,353,392,439",
+            "detail": "Registers delegation and research task read/create/cancel endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 23,
+            "detail": "Uses worker context when the process does not serve HTTP."
+          },
+          {
+            "path": "services/ai-service/src/worker.ts",
+            "lines": "4-6",
+            "detail": "Creates Nest application context from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiUnifiedRun",
+      "table": "ai_unified_runs",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 509,
+        "map_line": 563
+      },
+      "status": "ACTIVE",
+      "purpose": "Unified assistant run journal linked to conversation/turn, with lifecycle, fencing, budget, and recovery metadata.",
+      "usage_kind": "run_journal_and_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-companion/unified-companion.service.ts",
+          "line": 334,
+          "operation": "Persist run during unified invocation",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-companion/companion.service.ts",
+          "line": 5816,
+          "operation": "Scheduled payload-retention update",
+          "reachable_via": [
+            "http_entrypoint",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/admin/admin-ai.controller.ts",
+          "line": 177,
+          "operation": "Admin grouped run-state monitoring",
+          "reachable_via": [
+            "http_entrypoint",
+            "root_admin_http"
+          ]
+        }
+      ],
+      "reason": "Although new unified invocation requires NEXEDU_UNIFIED_AI_ENABLED=true, current retention/recovery and admin-monitoring paths also query this table; keep it in the active source schema.",
+      "reachability": {
+        "summary": "http_entrypoint -> companion_http -> background_runtime -> root_admin_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Registers AdminAiController, AdminAiGovernanceController, and InternalAdminLearningOverviewController."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiRunStepReservation",
+      "table": "ai_run_step_reservations",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 566,
+        "map_line": 585
+      },
+      "status": "ACTIVE",
+      "purpose": "Idempotent per-logical-step reservation/settlement ledger for unified provider calls and budget accounting.",
+      "usage_kind": "accounting_and_uncertainty_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/agent-core/unified-run.ts",
+          "line": 22,
+          "operation": "Read reservations during run settlement",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-companion/companion.service.ts",
+          "line": 2040,
+          "operation": "Conditional outstanding-step settlement lookup",
+          "reachable_via": [
+            "http_entrypoint",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "The registered recovery/retention flow inspects reservations for persisted runs; provider-step creation is flag-dependent but the support ledger remains part of active recovery.",
+      "reachability": {
+        "summary": "http_entrypoint -> companion_http -> background_runtime",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiStudySession",
+      "table": "ai_study_sessions",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 588,
+        "map_line": 635
+      },
+      "status": "ACTIVE",
+      "purpose": "Study-coach session goal/source/stage/progress state and expiry/revocation cleanup.",
+      "usage_kind": "study_state_and_history",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-companion/study-session.service.ts",
+          "line": 132,
+          "operation": "Actor-scoped session lookup",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-companion/companion.service.ts",
+          "line": 5822,
+          "operation": "Retention expiry update",
+          "reachable_via": [
+            "http_entrypoint",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/admin/admin-ai.controller.ts",
+          "line": 180,
+          "operation": "Admin grouped state monitoring",
+          "reachable_via": [
+            "http_entrypoint",
+            "root_admin_http"
+          ]
+        }
+      ],
+      "reason": "Study-session endpoints, history/monitoring, and the registered retention sweep access this table; preserve it as current support/history.",
+      "reachability": {
+        "summary": "http_entrypoint -> companion_http -> background_runtime -> root_admin_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Registers AdminAiController, AdminAiGovernanceController, and InternalAdminLearningOverviewController."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiStudySessionCommand",
+      "table": "ai_study_session_commands",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 638,
+        "map_line": 656
+      },
+      "status": "UNCERTAIN",
+      "purpose": "Idempotency and replay receipt for study-session START/RESPOND/HINT/REVEAL/NEXT/FINISH/CANCEL commands.",
+      "usage_kind": "command_receipt",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-companion/study-session.service.ts",
+          "line": 400,
+          "operation": "Command replay lookup; receipt create at line 506",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+          "line": 588,
+          "operation": "Registered study-session command endpoints",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http"
+          ]
+        }
+      ],
+      "reason": "The only operational path is the study-session command flow, which calls assertConversation and consentProfile. consentProfile returns 503 unless NEXEDU_UNIFIED_AI_ENABLED is exactly true. The route/service are registered, but the process flag value was not inspected; static source alone cannot confirm whether commands currently pass the gate. Keep as UNCERTAIN, not orphaned or safe to drop.",
+      "reachability": {
+        "summary": "http_entrypoint -> companion_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiChildTask",
+      "table": "ai_child_tasks",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 659,
+        "map_line": 717
+      },
+      "status": "ACTIVE",
+      "purpose": "Delegated child-task lifecycle, capacity reservation, provider allocation, result, join, and recovery state.",
+      "usage_kind": "delegated_task_and_worker_recovery",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/agent-core/child-task.service.ts",
+          "line": 47,
+          "operation": "Parent-run idempotency lookup",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/agent-core/child-task.service.ts",
+          "line": 324,
+          "operation": "Join-path child lookup with parentRun relation",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-companion/companion.service.ts",
+          "line": 5828,
+          "operation": "Scheduled child-payload retention update",
+          "reachable_via": [
+            "http_entrypoint",
+            "background_runtime"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/admin/admin-ai.controller.ts",
+          "line": 183,
+          "operation": "Admin task-state monitoring",
+          "reachable_via": [
+            "http_entrypoint",
+            "root_admin_http"
+          ]
+        }
+      ],
+      "reason": "The registered worker consumes schema-v4 child jobs and the recovery/history/admin paths query child rows. New task creation is tied to unified assistant configuration; existing worker/recovery support remains active.",
+      "reachability": {
+        "summary": "http_entrypoint -> companion_http -> background_runtime -> root_admin_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 22,
+            "detail": "Registers AdminAiController, AdminAiGovernanceController, and InternalAdminLearningOverviewController."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiUnifiedArtifact",
+      "table": "ai_unified_artifacts",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 720,
+        "map_line": 755
+      },
+      "status": "ACTIVE",
+      "purpose": "Owner-scoped analysis/result artifacts with source references, revision, availability, deletion, and retention state.",
+      "usage_kind": "artifact_history_and_retention",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-companion/unified-workspace.service.ts",
+          "line": 500,
+          "operation": "Actor-scoped artifact lookup",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-companion/companion.service.ts",
+          "line": 5834,
+          "operation": "Artifact payload-retention update",
+          "reachable_via": [
+            "http_entrypoint",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "Current artifact read/delete/history routes and retention cleanup use the table; do not classify retained artifacts as inactive merely because creation is conditional.",
+      "reachability": {
+        "summary": "http_entrypoint -> companion_http -> background_runtime",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiLearnerPreference",
+      "table": "ai_learner_preferences",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 758,
+        "map_line": 778
+      },
+      "status": "ACTIVE",
+      "purpose": "Learner-confirmed AI preference/profile values with expiry, revision, and tombstone state.",
+      "usage_kind": "preference_state_and_retention",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-companion/unified-workspace.service.ts",
+          "line": 680,
+          "operation": "Read/update/create preference",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-companion/companion.service.ts",
+          "line": 5810,
+          "operation": "Scheduled expiry/tombstone sweep",
+          "reachable_via": [
+            "http_entrypoint",
+            "background_runtime"
+          ]
+        }
+      ],
+      "reason": "The preference route is feature-gated for normal reads/writes, but the current Companion retention sweep and study-depth lookup also query/update the table independently; retain as active support.",
+      "reachability": {
+        "summary": "http_entrypoint -> companion_http -> background_runtime",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "line": 20,
+            "detail": "Imports BackgroundJobsModule in the HTTP and worker AppModule."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-jobs.module.ts",
+            "lines": "26-29,65-79",
+            "detail": "Registers dispatcher/recovery/worker and role-aware readiness hooks."
+          },
+          {
+            "path": "services/ai-service/src/learning-operator/jobs/background-job-worker.service.ts",
+            "lines": "92-93",
+            "detail": "Starts the consumer only for worker/combined roles."
+          }
+        ]
+      }
+    },
+    {
+      "model": "AiLearnerPreferenceCommand",
+      "table": "ai_learner_preference_commands",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "model_line": 781,
+        "map_line": 795
+      },
+      "status": "ACTIVE",
+      "purpose": "Idempotency receipts for learner preference confirm, forget, and profile-batch mutation requests.",
+      "usage_kind": "command_receipt",
+      "evidence": [
+        {
+          "path": "services/ai-service/src/learning-companion/unified-workspace.service.ts",
+          "line": 671,
+          "operation": "Confirm idempotency lookup; receipt create at line 687",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http"
+          ]
+        },
+        {
+          "path": "services/ai-service/src/learning-companion/unified-workspace.service.ts",
+          "line": 889,
+          "operation": "Forget idempotency lookup and receipt write",
+          "reachable_via": [
+            "http_entrypoint",
+            "companion_http"
+          ]
+        }
+      ],
+      "reason": "The registered preference controller includes a forget endpoint whose service is callable without the unified consent-profile flag; command receipts also support idempotent confirmation/profile writes. Preserve as active receipt data.",
+      "reachability": {
+        "summary": "http_entrypoint -> companion_http",
+        "path": [
+          {
+            "path": "services/ai-service/src/main.ts",
+            "line": 21,
+            "detail": "Selects HTTP runtime for api/combined roles."
+          },
+          {
+            "path": "services/ai-service/src/http-runtime.ts",
+            "line": 9,
+            "detail": "Creates Nest runtime from AppModule."
+          },
+          {
+            "path": "services/ai-service/src/app.module.ts",
+            "lines": "20-21",
+            "detail": "Imports the feature modules listed below."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.module.ts",
+            "lines": "57-60",
+            "detail": "Registers CompanionController and persistence-backed companion services."
+          },
+          {
+            "path": "services/ai-service/src/learning-companion/companion.controller.ts",
+            "lines": "143,205,229,250,298,342,357",
+            "detail": "Registers conversation and turn endpoints."
+          }
+        ]
+      }
+    }
+  ],
+  "legacy_field_observations": [
+    {
+      "model": "LearningCompanionConversation",
+      "field": "engineVersion",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "line": 159
+      },
+      "observation": "The field default is the explicit legacy marker LEGACY_V1. The field remains in the current model and conversation compatibility/read paths; this audit does not treat it as an unused table or recommend removal."
+    },
+    {
+      "model": "AiProviderRequest",
+      "field": "legacySourceRef",
+      "schema_ref": {
+        "path": "services/ai-service/prisma/schema.prisma",
+        "line": 236
+      },
+      "observation": "Explicitly named legacy_source_ref in the current provider ledger. Retain its data and code until a separate source-backed deprecation decision."
+    }
+  ],
+  "inactive_or_orphaned_disposition": {
+    "tables": [],
+    "reason": "All 26 Prisma models had at least one non-test direct Prisma or raw-SQL use in current AI-service source, and the cited feature modules are imported by the runtime AppModule. One table is UNCERTAIN solely because its only command path depends on an uninspected feature-flag value. No model was declared inactive based only on names, row-count assumptions, plans, schemas, or migration presence."
+  },
+  "filter_policy": "ACTIVE only enters DBML. UNCERTAIN is excluded pending the named runtime flag; it is not labeled dead/inactive. Active classifications are source-reachability evidence, not measured traffic.",
+  "configuration_observation": {
+    "flag": "NEXEDU_UNIFIED_AI_ENABLED",
+    "tool_process": "unset",
+    "service_env_literal_boolean": "not found",
+    "root_env_literal_boolean": "not found",
+    "running_service_process": "not inspected",
+    "note": "No credentials or full environment values were exported. Runtime may be launched with an injected value; absence in config is not proof of current process state."
+  }
+}
