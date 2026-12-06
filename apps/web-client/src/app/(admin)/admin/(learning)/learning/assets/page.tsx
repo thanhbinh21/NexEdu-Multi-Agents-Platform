@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, FolderKanban, HardDrive, ShieldCheck } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, FolderKanban, HardDrive, ShieldCheck } from 'lucide-react';
 import {
   getAdminMediaAssetsAction,
   type AdminMediaAssetsResultDto,
@@ -34,6 +34,7 @@ export default function AdminLearningAssetsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [accessClassFilter, setAccessClassFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -48,6 +49,7 @@ export default function AdminLearningAssetsPage() {
         type: typeFilter || undefined,
         accessClass: accessClassFilter || undefined,
         status: statusFilter || undefined,
+        search: search.trim() || undefined,
       });
       if (res.success && res.data) setData(res.data);
       else setError(res.message || 'Chưa thể tải danh sách tài sản Media.');
@@ -56,13 +58,13 @@ export default function AdminLearningAssetsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, typeFilter, accessClassFilter, statusFilter]);
+  }, [page, typeFilter, accessClassFilter, statusFilter, search]);
 
   useEffect(() => {
     void loadAssets();
   }, [loadAssets]);
 
-  const isFiltered = Boolean(typeFilter || accessClassFilter || statusFilter);
+  const isFiltered = Boolean(search.trim() || typeFilter || accessClassFilter || statusFilter);
 
   return (
     <div className="space-y-5 pb-4">
@@ -70,6 +72,17 @@ export default function AdminLearningAssetsPage() {
         eyebrow="Học tập & Media"
         title="Tài sản Media"
         description="Theo dõi metadata tài sản video, hình ảnh, tài liệu và phân lớp bảo mật từ Media owner (chế độ chỉ đọc)."
+        actions={(
+          <a
+            href="https://console.cloudinary.com/console/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Mở Cloudinary Media Library
+            <ExternalLink className="size-4" aria-hidden="true" />
+          </a>
+        )}
       />
 
       {data && (
@@ -98,6 +111,12 @@ export default function AdminLearningAssetsPage() {
       )}
 
       <AdminToolbar
+        searchValue={search}
+        onSearchChange={(value) => {
+          setSearch(value);
+          setPage(1);
+        }}
+        searchPlaceholder="Tìm tên tệp, người tải lên hoặc mã tham chiếu..."
         filters={
           <>
             <SoftSelect
@@ -151,6 +170,7 @@ export default function AdminLearningAssetsPage() {
           </>
         }
         activeChips={[
+          ...(search.trim() ? [{ key: 'search', label: `Từ khóa: ${search.trim()}`, onRemove: () => { setSearch(''); setPage(1); } }] : []),
           ...(typeFilter ? [{ key: 'type', label: `Loại: ${typeFilter}`, onRemove: () => setTypeFilter('') }] : []),
           ...(accessClassFilter
             ? [{ key: 'access', label: `Lớp: ${accessClassFilter}`, onRemove: () => setAccessClassFilter('') }]
@@ -160,6 +180,7 @@ export default function AdminLearningAssetsPage() {
             : []),
         ]}
         onReset={() => {
+          setSearch('');
           setTypeFilter('');
           setAccessClassFilter('');
           setStatusFilter('');

@@ -74,7 +74,7 @@ type Candidate = {
   invariantKey: string;
   invariantType: string;
   ownerService: string;
-  severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
   classification: string;
   documented: boolean;
   snapshot: Record<string, unknown>;
@@ -92,11 +92,38 @@ export class ReconciliationService {
   constructor(private readonly prisma: PrismaService) {}
 
   async list(status?: string, limit = 100) {
+    const normalized = status?.trim().toUpperCase();
+    const where: Prisma.ReconciliationFindingWhereInput | undefined = !normalized || normalized === 'ALL'
+      ? undefined
+      : normalized === 'RESOLVED'
+        ? { status: { in: ['RESOLVED', 'DOCUMENTED', 'CLEARED'] } }
+        : normalized === 'VERIFIED'
+          ? { status: { in: ['VERIFIED', 'CLEARED'] } }
+          : { status: normalized };
     return this.prisma.reconciliationFinding.findMany({
-      where: status ? { status } : undefined,
+      where,
       orderBy: [{ status: 'asc' }, { severity: 'asc' }, { lastSeenAt: 'desc' }],
       take: Math.min(Math.max(limit, 1), 500),
     });
+  }
+
+  async verifyFinding(id: string, actorId: string, traceId: string) {
+    const result = await this.scan(traceId);
+    const finding = await this.prisma.reconciliationFinding.findUnique({ where: { id } });
+    if (!finding) {
+      throw new ReconciliationCommandError(404, 'Không tìm thấy mục đối soát.');
+    }
+    const current = finding.status === 'CLEARED' || finding.status === 'RESOLVED'
+      ? await this.prisma.reconciliationFinding.update({
+          where: { id: finding.id },
+          data: {
+            status: 'VERIFIED',
+            resolvedAt: finding.resolvedAt ?? new Date(),
+            resolvedBy: actorId || finding.resolvedBy || 'admin:reconciliation',
+          },
+        })
+      : finding;
+    return { current, scan: result.summary };
   }
 
   async scan(traceId: string, limit = 1000) {
@@ -147,25 +174,56 @@ export class ReconciliationService {
     );
 
     const completedOrders = scannedOrders.filter((order) => order.status === 'COMPLETED');
-    const earnings = completedOrders.length > 0 ? await this.prisma.instructorEarning.findMany({
-      where: { orderId: { in: completedOrders.map((order) => order.id) } },
-      select: {
-        orderId: true,
-        instructorId: true,
-        courseId: true,
-        creatorPathId: true,
-        grossAmount: true,
-        platformFee: true,
-        netAmount: true,
-        revenueSharePct: true,
-        platformFeePct: true,
-        status: true,
-      },
-    }) : [];
+    const refundedOrders = scannedOrders.filter((order) => order.status === 'REFUNDED');
+    const scannedOrderIds = scannedOrders.map((order) => order.id);
+    const scannedOrderIdSet = new Set(scannedOrderIds);
+    const canQueryEarnings = typeof (this.prisma as { instructorEarning?: { findMany?: unknown } }).instructorEarning?.findMany === 'function';
+    const earningSelect = {
+      id: true,
+      orderId: true,
+      instructorId: true,
+      courseId: true,
+      creatorPathId: true,
+      grossAmount: true,
+      platformFee: true,
+      netAmount: true,
+      revenueSharePct: true,
+      platformFeePct: true,
+      status: true,
+    } as const;
+    const scannedOrderEarnings = canQueryEarnings && scannedOrderIds.length > 0
+      ? await this.prisma.instructorEarning.findMany({
+          where: { orderId: { in: scannedOrderIds } },
+          select: earningSelect,
+        })
+      : [];
+    const boundedEarnings = canQueryEarnings
+      ? await this.prisma.instructorEarning.findMany({
+          orderBy: { createdAt: 'desc' },
+          take: effectiveLimit,
+          select: earningSelect,
+        })
+      : [];
+    const allEarningsByOrderId = new Map<string, (typeof scannedOrderEarnings)[number]>();
+    for (const row of [...scannedOrderEarnings, ...boundedEarnings]) {
+      if (row.orderId && !allEarningsByOrderId.has(row.orderId)) {
+        allEarningsByOrderId.set(row.orderId, row);
+      }
+    }
+    const externalOrderIds = [...new Set(
+      [...allEarningsByOrderId.keys()].filter((orderId) => !scannedOrderIdSet.has(orderId)),
+    )];
+    const existingExternalOrders = externalOrderIds.length > 0
+      ? await this.prisma.order.findMany({
+          where: { id: { in: externalOrderIds } },
+          select: { id: true },
+        })
+      : [];
+    const existingExternalOrderIds = new Set(existingExternalOrders.map((row) => row.id));
 
     const enrollmentByOrderId = new Map(learningEnrollments.map((row) => [row.orderId, row]));
     const signalByOrderId = new Map(courseSignals.map((row) => [row.orderId, row]));
-    const earningByOrderId = new Map(earnings.map((row) => [row.orderId, row]));
+    const earningByOrderId = allEarningsByOrderId;
     const candidates = new Map<string, Candidate>();
 
     for (const order of completedOrders) {
@@ -213,20 +271,11 @@ export class ReconciliationService {
         continue;
       }
 
-      const actual = {
-        instructorId: earning.instructorId,
-        courseId: earning.courseId,
-        creatorPathId: earning.creatorPathId,
-        grossAmount: earning.grossAmount.toNumber(),
-        platformFee: earning.platformFee.toNumber(),
-        netAmount: earning.netAmount.toNumber(),
-        revenueSharePct: earning.revenueSharePct.toNumber(),
-        platformFeePct: earning.platformFeePct.toNumber(),
-        status: earning.status,
-      };
+      const actual = serializeEarning(earning);
       const mismatch = actual.instructorId !== expected.instructorId
         || actual.courseId !== expected.courseId
         || actual.creatorPathId !== expected.creatorPathId
+        || hasInternalSplitViolation(actual)
         || !sameMoney(actual.grossAmount, expected.grossAmount)
         || !sameMoney(actual.platformFee, expected.platformFee)
         || !sameMoney(actual.netAmount, expected.netAmount)
@@ -242,6 +291,86 @@ export class ReconciliationService {
           classification: 'CREATOR_EARNING_MISMATCH',
           documented: false,
           snapshot: { payment, earning: actual, expected, paymentEvidenceHash },
+        });
+      }
+    }
+
+    for (const order of refundedOrders) {
+      const earning = earningByOrderId.get(order.id) ?? null;
+      if (!earning || earning.status === 'REFUNDED') continue;
+      const actual = serializeEarning(earning);
+      const payment = {
+        id: order.id,
+        userId: order.userId,
+        productType: order.productType,
+        courseId: order.courseId,
+        courseVersionId: order.courseVersionId,
+        creatorPathId: order.creatorPathId,
+        instructorId: order.instructorId,
+        amount: order.amount.toString(),
+        currency: order.currency,
+        status: order.status,
+        paidAt: order.paidAt?.toISOString() ?? null,
+        providerTransactionId: order.providerTransactionId,
+      };
+      addCandidate(candidates, {
+        invariantKey: `payment-order:${order.id}:creator-earning`,
+        invariantType: 'CREATOR_EARNING',
+        ownerService: 'payment-service',
+        severity: 'HIGH',
+        classification: 'REFUNDED_ORDER_ACTIVE_EARNING',
+        documented: false,
+        snapshot: {
+          payment,
+          earning: actual,
+          expected: { status: 'REFUNDED' },
+          paymentEvidenceHash: hashEvidence({ payment, authoritative: true }),
+        },
+      });
+    }
+
+    for (const earning of allEarningsByOrderId.values()) {
+      const earningKeyId = earning.id || earning.orderId;
+      const actual = serializeEarning(earning);
+      const orderExists = scannedOrderIdSet.has(earning.orderId) || existingExternalOrderIds.has(earning.orderId);
+      const splitViolation = hasInternalSplitViolation(actual);
+
+      if (!orderExists) {
+        addCandidate(candidates, {
+          invariantKey: `creator-earning:${earningKeyId}:orphan`,
+          invariantType: 'CREATOR_EARNING',
+          ownerService: 'payment-service',
+          severity: 'CRITICAL',
+          classification: 'ORPHAN_CREATOR_EARNING',
+          documented: false,
+          snapshot: {
+            payment: { id: earning.orderId, missingOrder: true },
+            earning: { id: earning.id ?? null, orderId: earning.orderId, ...actual },
+            reason: 'ORDER_NOT_FOUND',
+            splitViolation,
+          },
+        });
+      }
+
+      const orderEarningKey = `payment-order:${earning.orderId}:creator-earning`;
+      if (splitViolation && !candidates.has(orderEarningKey)) {
+        addCandidate(candidates, {
+          invariantKey: orderEarningKey,
+          invariantType: 'CREATOR_EARNING',
+          ownerService: 'payment-service',
+          severity: 'HIGH',
+          classification: 'CREATOR_EARNING_MISMATCH',
+          documented: false,
+          snapshot: {
+            payment: { id: earning.orderId, missingOrder: !orderExists },
+            earning: { id: earning.id ?? null, orderId: earning.orderId, ...actual },
+            expected: {
+              grossAmount: actual.grossAmount,
+              expectedSplitSum: actual.grossAmount,
+              actualSplitSum: actual.platformFee + actual.netAmount,
+            },
+            reason: 'INTERNAL_SPLIT_INVARIANT_VIOLATION',
+          },
         });
       }
     }
@@ -383,6 +512,19 @@ export class ReconciliationService {
       const key = `payment-order:${order.id}:creator-earning`;
       if (!candidates.has(key)) resolvedFindingKeys.get('CREATOR_EARNING')!.add(key);
     }
+    for (const order of refundedOrders) {
+      const key = `payment-order:${order.id}:creator-earning`;
+      if (!candidates.has(key)) resolvedFindingKeys.get('CREATOR_EARNING')!.add(key);
+    }
+    for (const earning of allEarningsByOrderId.values()) {
+      const earningKeyId = earning.id || earning.orderId;
+      const orphanKey = `creator-earning:${earningKeyId}:orphan`;
+      if (!candidates.has(orphanKey)) resolvedFindingKeys.get('CREATOR_EARNING')!.add(orphanKey);
+      if (!scannedOrderIdSet.has(earning.orderId)) {
+        const orderEarningKey = `payment-order:${earning.orderId}:creator-earning`;
+        if (!candidates.has(orderEarningKey)) resolvedFindingKeys.get('CREATOR_EARNING')!.add(orderEarningKey);
+      }
+    }
     for (const order of courseOrders) {
       const enrollment = enrollmentByOrderId.get(order.id);
       const orderFindingKey = `payment-order:${order.id}:enrollment`;
@@ -462,14 +604,37 @@ export class ReconciliationService {
       },
       select: { id: true },
     }) : [];
-    if (stale.length > 0) {
+    const staleFulfillmentFindings = await this.prisma.reconciliationFinding.findMany({
+      where: {
+        invariantType: { in: ['ORDER_ENROLLMENT', 'ENROLLMENT_SIGNAL', 'PATH_ENTITLEMENT'] },
+        status: 'OPEN',
+      },
+      select: { id: true, snapshot: true },
+    });
+    const staleSourceOrderIds = [...new Set(staleFulfillmentFindings
+      .map((finding) => stringValue(asRecord(asRecord(finding.snapshot).payment).id))
+      .filter(Boolean))];
+    const existingSourceOrders = staleSourceOrderIds.length > 0
+      ? await this.prisma.order.findMany({ where: { id: { in: staleSourceOrderIds } }, select: { id: true } })
+      : [];
+    const existingSourceOrderIds = new Set(existingSourceOrders.map((order) => order.id));
+    const staleFulfillmentIds = staleFulfillmentFindings
+      .filter((finding) => {
+        const orderId = stringValue(asRecord(asRecord(finding.snapshot).payment).id);
+        return Boolean(orderId) && !existingSourceOrderIds.has(orderId);
+      })
+      .map((finding) => finding.id);
+    const staleIds = [...new Set([...stale.map((row) => row.id), ...staleFulfillmentIds])];
+    if (staleIds.length > 0) {
       await this.prisma.reconciliationFinding.updateMany({
-        where: { id: { in: stale.map((row) => row.id) } },
+        where: { id: { in: staleIds } },
         data: {
           status: 'CLEARED',
           resolvedAt: now,
           resolvedBy: 'system:reconciliation',
-          resolution: 'Post-condition verified by current owner snapshots',
+          resolution: staleFulfillmentIds.length > 0
+            ? 'Payment source order no longer exists; fulfillment mismatch is no longer actionable.'
+            : 'Post-condition verified by current owner snapshots',
           lastSeenAt: now,
         },
       });
@@ -482,10 +647,10 @@ export class ReconciliationService {
       checkedEnrollments: learningEnrollments.length,
       checkedSignals: courseSignals.length,
       checkedCreatorPathOrders: creatorPathOrders.length,
-      checkedCreatorEarnings: completedOrders.length,
+      checkedCreatorEarnings: Math.max(completedOrders.length, allEarningsByOrderId.size),
       activeFindings: persisted.filter((row) => row.status === 'OPEN').length,
       documentedExpected: persisted.filter((row) => row.status === 'DOCUMENTED' || row.status === 'RESOLVED').length,
-      clearedFindings: stale.length,
+      clearedFindings: staleIds.length,
       checkedAt: now.toISOString(),
     };
     logger.info({ event: 'reconciliation.scan.completed', traceId, summary }, 'Payment reconciliation scan completed');
@@ -658,6 +823,39 @@ function sameMoney(left: number, right: number): boolean {
 
 function sameRatio(left: number, right: number): boolean {
   return Number.isFinite(left) && Number.isFinite(right) && Math.abs(left - right) < 0.00005;
+}
+
+function serializeEarning(earning: {
+  instructorId: string;
+  courseId: string | null;
+  creatorPathId: string | null;
+  grossAmount: { toNumber: () => number };
+  platformFee: { toNumber: () => number };
+  netAmount: { toNumber: () => number };
+  revenueSharePct: { toNumber: () => number };
+  platformFeePct: { toNumber: () => number };
+  status: string;
+}) {
+  return {
+    instructorId: earning.instructorId,
+    courseId: earning.courseId,
+    creatorPathId: earning.creatorPathId,
+    grossAmount: earning.grossAmount.toNumber(),
+    platformFee: earning.platformFee.toNumber(),
+    netAmount: earning.netAmount.toNumber(),
+    revenueSharePct: earning.revenueSharePct.toNumber(),
+    platformFeePct: earning.platformFeePct.toNumber(),
+    status: earning.status,
+  };
+}
+
+function hasInternalSplitViolation(earning: { grossAmount: number; platformFee: number; netAmount: number }): boolean {
+  return !Number.isFinite(earning.grossAmount)
+    || !Number.isFinite(earning.platformFee)
+    || !Number.isFinite(earning.netAmount)
+    || earning.platformFee < 0
+    || earning.netAmount < 0
+    || !sameMoney(earning.grossAmount, earning.platformFee + earning.netAmount);
 }
 
 function serializePaymentOrder(order: {

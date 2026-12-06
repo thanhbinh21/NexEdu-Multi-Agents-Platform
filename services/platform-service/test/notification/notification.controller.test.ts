@@ -8,21 +8,30 @@ import * as userLib from '../../src/lib/user.js';
 
 const mailerMocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
+  sendAdminNotificationEmail: vi.fn(),
   sendAuthEmail: vi.fn(),
   sendCreatorInvitationEmail: vi.fn(),
   getEmailVerificationTemplate: vi.fn(),
   getCreatorInvitationTemplate: vi.fn(),
   getPasswordResetTemplate: vi.fn(),
   getAuthSecurityAlertTemplate: vi.fn(),
+  EmailDeliveryError: class EmailDeliveryError extends Error {
+    constructor(readonly code = 'EMAIL_DELIVERY_UNCERTAIN') {
+      super(code);
+      this.name = 'EmailDeliveryError';
+    }
+  },
 }));
 vi.mock('../../src/notification/resend.adapter.js', () => ({
   sendEmail: mailerMocks.sendEmail,
+  sendAdminNotificationEmail: mailerMocks.sendAdminNotificationEmail,
   sendAuthEmail: mailerMocks.sendAuthEmail,
   sendCreatorInvitationEmail: mailerMocks.sendCreatorInvitationEmail,
   getEmailVerificationTemplate: mailerMocks.getEmailVerificationTemplate,
   getCreatorInvitationTemplate: mailerMocks.getCreatorInvitationTemplate,
   getPasswordResetTemplate: mailerMocks.getPasswordResetTemplate,
   getAuthSecurityAlertTemplate: mailerMocks.getAuthSecurityAlertTemplate,
+  EmailDeliveryError: mailerMocks.EmailDeliveryError,
 }));
 vi.mock('@lms/logger', () => ({
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn(), fatal: vi.fn() },
@@ -122,14 +131,14 @@ function installNotificationStore(prisma: any): Map<string, Record<string, any>>
   return rows;
 }
 
-function createController(prisma: any, events: any) {
+function createController(prisma: any, events: any, broadcasts: any = {}) {
   const emailDelivery = new EmailDeliveryService(new DrainTracker());
   return new NotificationController(
     new NotificationService(prisma),
     new AuthSecurityEmailService(prisma, emailDelivery),
     emailDelivery,
     events,
-    {} as any,
+    broadcasts,
   );
 }
 
@@ -164,6 +173,11 @@ describe('NotificationController', () => {
     notificationController = createController(prismaMock, eventsMock);
     vi.spyOn(userLib, 'getUserStatus').mockResolvedValue({ ok: true, id: 'user-123', role: 'STUDENT', status: 'ACTIVE' });
     mailerMocks.sendEmail.mockResolvedValue(undefined);
+    mailerMocks.sendAdminNotificationEmail.mockResolvedValue({
+      deliveryMode: 'DEV_SINK',
+      sinkRecordedAt: '2026-12-05T10:00:00.000Z',
+      simulated: true,
+    });
     mailerMocks.sendAuthEmail.mockResolvedValue({ simulated: false, messageId: '<delivery-123@resend.dev>' });
     mailerMocks.sendCreatorInvitationEmail.mockResolvedValue({ simulated: false, messageId: '<gmail-message-id@gmail.com>' });
     mailerMocks.getEmailVerificationTemplate.mockReturnValue({
@@ -366,6 +380,43 @@ describe('NotificationController', () => {
       expect(res.status).toHaveBeenCalledWith(200);
       expect(prismaMock.notification.findMany).toHaveBeenCalledOnce();
       expect(prismaMock.notification.count).toHaveBeenCalledOnce();
+    });
+
+    it('supports includeBroadcasts=true and search across userId, title, and id while redacting email snapshots', async () => {
+      vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: true, id: 'admin-123', role: 'ADMIN', status: 'ACTIVE' });
+      const req: any = {
+        query: { includeBroadcasts: 'true', search: 'khóa học', channel: 'EMAIL', status: 'MOCKED' },
+        headers: { 'x-trace-id': 'trace-admin-history-search', 'x-user-role': 'ADMIN' },
+        userId: 'admin-123',
+        userRole: 'ADMIN',
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: {} };
+      prismaMock.notification.findMany.mockResolvedValue([
+        {
+          id: 'notif-1',
+          userId: 'user-1',
+          type: 'ADMIN_BROADCAST',
+          channel: 'EMAIL',
+          status: 'MOCKED',
+          metadata: { recipientEmailSnapshot: 'secret@example.test', deliveryMode: 'DEV_SINK' },
+        },
+      ]);
+      prismaMock.notification.count.mockResolvedValue(1);
+
+      await notificationController.listAdminNotifications(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const findArgs = prismaMock.notification.findMany.mock.calls[0][0];
+      expect(findArgs.where).not.toHaveProperty('type');
+      expect(findArgs.where.channel).toBe('EMAIL');
+      expect(findArgs.where.status).toBe('MOCKED');
+      expect(findArgs.where.OR).toEqual([
+        { userId: { contains: 'khóa học', mode: 'insensitive' } },
+        { title: { contains: 'khóa học', mode: 'insensitive' } },
+        { id: { contains: 'khóa học', mode: 'insensitive' } },
+      ]);
+      expect(JSON.stringify(jsonMock.mock.calls)).not.toContain('secret@example.test');
     });
   });
 
@@ -1247,6 +1298,100 @@ describe('NotificationController', () => {
       expect(jsonMock.mock.calls[0][0]).toMatchObject({ data: { reason: 'AUTH_EMAIL_UNAVAILABLE' } });
       expect(mailerMocks.sendCreatorInvitationEmail).not.toHaveBeenCalled();
       expect(JSON.stringify(jsonMock.mock.calls)).not.toContain('localhost');
+    });
+  });
+
+  describe('sendDirectAdminNotification', () => {
+    it('creates ONLY an EMAIL row when channel is EMAIL and records DEV_SINK as MOCKED', async () => {
+      const rows = installNotificationStore(prismaMock);
+      vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: true, id: 'admin-123', role: 'ADMIN', status: 'ACTIVE' });
+      vi.spyOn(userLib, 'getUserData').mockResolvedValue({
+        id: 'learner-1',
+        name: 'Learner One',
+        email: 'learner@example.test',
+        role: 'LEARNER',
+        status: 'ACTIVE',
+      });
+      const commandId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+      const req: any = {
+        headers: { 'x-trace-id': 'trace-direct-email', 'x-user-role': 'ADMIN' },
+        userId: 'admin-123',
+        userRole: 'ADMIN',
+        body: {
+          commandId,
+          recipientUserId: 'learner-1',
+          title: 'Thông báo riêng',
+          body: 'Nội dung email trực tiếp',
+          channel: 'EMAIL',
+        },
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: {} };
+
+      const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ success: true, code: 200, data: { allowed: true } }), { status: 200 }));
+      vi.stubGlobal('fetch', fetchSpy);
+
+      await notificationController.sendDirectAdminNotification(req.body, req, res);
+
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(rows.has(`admin-direct:${commandId}`)).toBe(false);
+      expect(rows.get(`admin-direct:${commandId}:email`)).toMatchObject({
+        userId: 'learner-1',
+        channel: 'EMAIL',
+        status: 'MOCKED',
+        sourceResourceType: 'ADMIN_DIRECT',
+      });
+      expect(jsonMock.mock.calls[0][0].data).toMatchObject({
+        emailOutcome: 'DEV_SINK',
+        notification: expect.objectContaining({ channel: 'EMAIL', status: 'MOCKED' }),
+      });
+      vi.unstubAllGlobals();
+    });
+
+    it('creates both IN_APP and EMAIL rows when channel is BOTH and marks EMAIL FAILED on delivery error', async () => {
+      const rows = installNotificationStore(prismaMock);
+      vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: true, id: 'admin-123', role: 'ADMIN', status: 'ACTIVE' });
+      vi.spyOn(userLib, 'getUserData').mockResolvedValue({
+        id: 'learner-1',
+        name: 'Learner One',
+        email: 'learner@example.test',
+        role: 'LEARNER',
+        status: 'ACTIVE',
+      });
+      mailerMocks.sendAdminNotificationEmail.mockRejectedValueOnce(new mailerMocks.EmailDeliveryError('EMAIL_DELIVERY_UNAVAILABLE'));
+      const commandId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+      const req: any = {
+        headers: { 'x-trace-id': 'trace-direct-both-fail', 'x-user-role': 'ADMIN' },
+        userId: 'admin-123',
+        userRole: 'ADMIN',
+        body: {
+          commandId,
+          recipientUserId: 'learner-1',
+          title: 'Thông báo song song',
+          body: 'Nội dung test fail email',
+          channel: 'BOTH',
+        },
+      };
+      const jsonMock = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json: jsonMock }), locals: {} };
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: true, code: 200, data: { allowed: true } }), { status: 200 })));
+
+      await notificationController.sendDirectAdminNotification(req.body, req, res);
+
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(rows.get(`admin-direct:${commandId}`)).toMatchObject({
+        channel: 'IN_APP',
+        status: 'SENT',
+      });
+      expect(rows.get(`admin-direct:${commandId}:email`)).toMatchObject({
+        channel: 'EMAIL',
+        status: 'FAILED',
+        lastError: 'EMAIL_DELIVERY_UNAVAILABLE',
+      });
+      expect(jsonMock.mock.calls[0][0].data).toMatchObject({
+        emailOutcome: 'DELIVERY_FAILED',
+      });
+      vi.unstubAllGlobals();
     });
   });
 });

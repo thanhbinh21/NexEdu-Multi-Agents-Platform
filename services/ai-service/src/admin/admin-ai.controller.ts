@@ -3,7 +3,7 @@ import { AdminGuard, readHeaderValue, verifyAdminCapability } from '@lms/nestjs-
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
-import { readAiUsageSummary, usageRange } from './ai-usage-summary.js';
+import { readAiUsageSummary, readHistoricalAiUsageSummary, usageRange } from './ai-usage-summary.js';
 import { AdminActorClient } from '../integrations/auth/admin-actor.client.js';
 
 interface AiRequest {
@@ -292,9 +292,13 @@ export class AdminAiController {
         return { success: false, code: 422, message: 'Hãy chọn khoảng thời gian hợp lệ, tối đa 90 ngày.', data: null, trace_id: traceId };
       }
       try {
-        const summary = await readAiUsageSummary(this.prisma, range, { capability, model });
+        const [summary, historicalSummary] = await Promise.all([
+          readAiUsageSummary(this.prisma, range, { capability, model }),
+          readHistoricalAiUsageSummary(this.prisma, range, { capability, model }),
+        ]);
         res.status(200);
         return { success: true, code: 200, message: 'Đã tải tổng hợp sử dụng AI.', data: { ...summary,
+          historical: { source: 'NEON_AI_REPORT_ONLY', accountingAuthority: 'REPORT_ONLY', ...historicalSummary },
           range: { from: range.from.toISOString(), to: range.to.toISOString(), basis: 'REQUEST_CREATED_AT' }, asOf: new Date().toISOString() }, trace_id: traceId };
       } catch {
         res.status(503);
@@ -309,7 +313,7 @@ export class AdminAiController {
       const where: Record<string, unknown> = {};
       if (capability && capability.trim()) where.capability = capability.trim();
 
-      const [requests, unknownCount, totalRequests] = await Promise.all([
+      const [requests, historicalRequests, unknownCount, historicalUnknownCount, totalRequests, historicalTotalRequests] = await Promise.all([
         this.prisma.aiProviderRequest.findMany({
           where,
           orderBy: { createdAt: 'desc' },
@@ -347,8 +351,16 @@ export class AdminAiController {
             },
           },
         }),
+        this.prisma.aiHistoricalUsageRequest.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          take: limit,
+          include: { attempts: { orderBy: { attemptNumber: 'desc' }, take: 3 } },
+        }),
         this.prisma.aiProviderAttempt.count({ where: { dispatchState: 'UNKNOWN' } }),
+        this.prisma.aiHistoricalUsageAttempt.count({ where: { dispatchState: 'UNKNOWN' } }),
         this.prisma.aiProviderRequest.count({ where }),
+        this.prisma.aiHistoricalUsageRequest.count({ where }),
       ]);
 
       res.status(200);
@@ -359,6 +371,35 @@ export class AdminAiController {
         data: {
           totalRequests,
           unknownAttemptCount: unknownCount,
+          historical: { source: 'NEON_AI_REPORT_ONLY', accountingAuthority: 'REPORT_ONLY',
+            totalRequests: historicalTotalRequests, unknownAttemptCount: historicalUnknownCount,
+            items: historicalRequests.map((row) => ({
+              id: row.id,
+              requestId: row.requestId,
+              callerService: row.callerService,
+              capability: row.capability,
+              purpose: row.purpose,
+              provider: row.provider,
+              model: row.model,
+              status: row.status,
+              latencyMs: row.latencyMs,
+              createdAt: row.createdAt.toISOString(),
+              updatedAt: row.updatedAt.toISOString(),
+              attempts: row.attempts.map((attempt) => ({
+                id: attempt.id,
+                attemptNumber: attempt.attemptNumber,
+                attemptId: attempt.attemptId,
+                phase: attempt.phase,
+                dispatchState: attempt.dispatchState,
+                outcome: attempt.outcome,
+                observedInputTokens: attempt.observedInputTokens,
+                observedOutputTokens: attempt.observedOutputTokens,
+                observedUsdMicros: attempt.observedUsdMicros?.toString() ?? null,
+                createdAt: attempt.createdAt.toISOString(),
+                settledAt: attempt.settledAt?.toISOString() ?? null,
+                latencyMs: attempt.latencyMs,
+              })),
+            })) },
           items: requests.map((reqRow) => ({
             ...reqRow,
             createdAt: reqRow.createdAt.toISOString(),

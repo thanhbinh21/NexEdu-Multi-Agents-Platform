@@ -3,20 +3,51 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
-import { ChevronLeft, ChevronRight, Headphones, Search, Send } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  Flag,
+  Headphones,
+  Lock,
+  MessageSquareText,
+  Search,
+  Send,
+  ShieldAlert,
+  Star,
+  Unlock,
+} from 'lucide-react';
+import Link from 'next/link';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { PageHeader } from '@/components/ui/page-header';
+import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
+import { AdminDataState, AdminDrawer, AdminPaginationBar, AdminToolbar } from '@/components/admin/admin-primitives';
+import { CourseFaqReportQueue } from '@/components/admin/course-faq-report-queue';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { SoftSelect } from '@/components/ui/soft-select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
+import { toast } from '@/components/ui/toast';
 import { SupportEvidencePanel } from '@/components/admin/support-evidence-panel';
 import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
 import type { AdminTimeSeriesDataPoint } from '@/components/admin/AdminTimeSeriesChart';
 import { AdminSupportOverview } from '@/components/admin/admin-support-overview';
+import {
+  getAdminQaDetailAction,
+  getAdminQaQuestionsAction,
+  moderateAdminQaAnswerAction,
+  moderateAdminQaQuestionAction,
+  type AdminQaDetailDto,
+  type AdminQaQuestionItemDto,
+} from '@/app/actions/admin/learning';
+import { flagAdminReview, getAdminReviews } from '@/app/actions/admin/reviews';
+import type { AdminReviewDto, PaginationDto } from '@/app/actions/admin/types';
 import {
   getSupportTicketAction,
   getAdminSupportTicketsAction,
@@ -85,6 +116,22 @@ const SUPPORT_TIME_SERIES = [
   { key: 'CLOSED', label: 'Đã đóng', colorToken: 'success' },
 ] as const;
 
+type SupportWorkspaceTab = 'tickets' | 'moderation' | 'faq-reports' | 'reviews';
+type QaActionType = 'HIDE' | 'UNHIDE' | 'LOCK' | 'UNLOCK';
+
+const QA_ACTION_LABELS: Record<QaActionType, string> = {
+  HIDE: 'Ẩn câu hỏi',
+  UNHIDE: 'Hiện lại câu hỏi',
+  LOCK: 'Khóa thảo luận',
+  UNLOCK: 'Mở khóa thảo luận',
+};
+
+const ICT_DATE_TIME = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: DEFAULT_ADMIN_TIME_ZONE,
+  dateStyle: 'short',
+  timeStyle: 'short',
+});
+
 export default function AdminSupportPage() {
   const userId = useAppSelector((state) => state.auth.user?.id);
   const currentUserId = useRef(userId);
@@ -92,11 +139,20 @@ export default function AdminSupportPage() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParamString = searchParams.toString();
-  const timeFilter = useMemo(
-    () => parseAdminTimeFilter(new URLSearchParams(searchParamString)),
-    [searchParamString],
-  );
-  const timeRange = useMemo(() => resolveAdminTimeRange(timeFilter), [timeFilter]);
+  const rawTab = searchParams.get('tab');
+  const activeTab: SupportWorkspaceTab =
+    rawTab === 'moderation' || rawTab === 'faq-reports' || rawTab === 'reviews' ? rawTab : 'tickets';
+
+  function switchTab(nextTab: SupportWorkspaceTab) {
+    const next = new URLSearchParams(searchParamString);
+    if (nextTab === 'tickets') next.delete('tab');
+    else next.set('tab', nextTab);
+    const qs = next.toString();
+    router.replace(`${pathname}${qs ? `?${qs}` : ''}`, { scroll: false });
+  }
+  const timeFilter = parseAdminTimeFilter(new URLSearchParams(searchParamString));
+  const timeRange = resolveAdminTimeRange(timeFilter);
+  const { from: timeFrom, to: timeTo, interval: timeInterval, buckets: timeBuckets } = timeRange;
   const timeFilterKey = `${timeFilter.preset}:${timeFilter.startDate}:${timeFilter.endDate}`;
   const requestedTicketValues = searchParams.getAll('ticketId');
   const requestedTicketQuery = JSON.stringify(requestedTicketValues);
@@ -126,10 +182,10 @@ export default function AdminSupportPage() {
     roleFilter,
     search: appliedSearch,
     page,
-    from: timeRange.from,
-    to: timeRange.to,
-    interval: timeRange.interval,
-  }), [statusFilter, categoryFilter, roleFilter, appliedSearch, page, timeRange.from, timeRange.to, timeRange.interval]);
+    from: timeFrom,
+    to: timeTo,
+    interval: timeInterval,
+  }), [statusFilter, categoryFilter, roleFilter, appliedSearch, page, timeFrom, timeTo, timeInterval]);
   const listQuery = supportListQuery(listFilters);
   const viewQuery = JSON.stringify([userId, requestedTicketQuery, listQuery]);
   const currentListQuery = useRef(listQuery);
@@ -239,10 +295,156 @@ export default function AdminSupportPage() {
     }
   }, [userId, reconciliationTicketId]);
 
+  // Q&A moderation state (Learning owner, reportedOnly: true by default)
+  const [qaItems, setQaItems] = useState<AdminQaQuestionItemDto[]>([]);
+  const [qaPagination, setQaPagination] = useState<PaginationDto | null>(null);
+  const [qaLoading, setQaLoading] = useState(false);
+  const [qaError, setQaError] = useState<string | null>(null);
+  const [qaSearch, setQaSearch] = useState('');
+  const [qaStatusFilter, setQaStatusFilter] = useState('');
+  const [qaPage, setQaPage] = useState(1);
+  const [qaPendingModeration, setQaPendingModeration] = useState<{ item: AdminQaQuestionItemDto; action: QaActionType } | null>(null);
+  const [qaReason, setQaReason] = useState('');
+  const [qaModerating, setQaModerating] = useState(false);
+  const [qaDetailOpen, setQaDetailOpen] = useState(false);
+  const [qaDetailLoading, setQaDetailLoading] = useState(false);
+  const [qaDetailError, setQaDetailError] = useState<string | null>(null);
+  const [qaDetailId, setQaDetailId] = useState<string | null>(null);
+  const [qaDetailData, setQaDetailData] = useState<AdminQaDetailDto | null>(null);
+  const [qaAnswerTarget, setQaAnswerTarget] = useState<{ answerId: string; action: 'HIDE' | 'UNHIDE' } | null>(null);
+  const [qaAnswerReason, setQaAnswerReason] = useState('');
+
+  // Course reviews moderation state (Catalog owner)
+  const [reviews, setReviews] = useState<AdminReviewDto[]>([]);
+  const [reviewsPagination, setReviewsPagination] = useState<PaginationDto | null>(null);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
+  const [reviewsSearch, setReviewsSearch] = useState('');
+  const [reviewsFlagFilter, setReviewsFlagFilter] = useState('true');
+  const [reviewsPage, setReviewsPage] = useState(1);
+  const [reviewModTarget, setReviewModTarget] = useState<{ review: AdminReviewDto; nextFlagged: boolean } | null>(null);
+  const [reviewModReason, setReviewModReason] = useState('');
+  const [reviewModBusy, setReviewModBusy] = useState(false);
+
+  const loadQaQuestions = useCallback(async () => {
+    if (activeTab !== 'moderation') return;
+    setQaLoading(true);
+    setQaError(null);
+    try {
+      const res = await getAdminQaQuestionsAction({
+        page: qaPage,
+        limit: 20,
+        status: qaStatusFilter || undefined,
+        search: qaSearch.trim() || undefined,
+        reportedOnly: true,
+      });
+      if (res.success && res.data) {
+        setQaItems(res.data.items);
+        setQaPagination(res.data.pagination);
+      } else {
+        setQaError(res.message || 'Chưa thể tải danh sách Q&A bị báo cáo.');
+      }
+    } catch {
+      setQaError('Chưa thể tải danh sách Q&A bị báo cáo.');
+    } finally {
+      setQaLoading(false);
+    }
+  }, [activeTab, qaPage, qaSearch, qaStatusFilter]);
+
+  const loadReviews = useCallback(async () => {
+    if (activeTab !== 'reviews') return;
+    setReviewsLoading(true);
+    setReviewsError(null);
+    try {
+      const res = await getAdminReviews({
+        page: reviewsPage,
+        limit: 15,
+        isFlagged: reviewsFlagFilter === 'true' ? true : reviewsFlagFilter === 'false' ? false : undefined,
+        search: reviewsSearch.trim() || undefined,
+      });
+      if (res.success && res.data) {
+        setReviews(res.data.reviews);
+        setReviewsPagination(res.data.pagination);
+      } else {
+        setReviewsError(res.message || 'Không thể tải danh sách đánh giá.');
+      }
+    } catch {
+      setReviewsError('Không thể tải danh sách đánh giá.');
+    } finally {
+      setReviewsLoading(false);
+    }
+  }, [activeTab, reviewsPage, reviewsFlagFilter, reviewsSearch]);
+
   useEffect(() => {
+    if (activeTab === 'moderation') return scheduleTask(() => void loadQaQuestions());
+  }, [activeTab, loadQaQuestions]);
+
+  useEffect(() => {
+    if (activeTab === 'reviews') return scheduleTask(() => void loadReviews());
+  }, [activeTab, loadReviews]);
+
+  async function openQaDetail(item: AdminQaQuestionItemDto) {
+    setQaDetailId(item.id);
+    setQaDetailOpen(true);
+    setQaDetailData(null);
+    setQaDetailError(null);
+    setQaDetailLoading(true);
+    const res = await getAdminQaDetailAction(item.id);
+    setQaDetailLoading(false);
+    if (res.success && res.data) setQaDetailData(res.data);
+    else setQaDetailError(res.message || 'Chưa tải được chi tiết Hỏi đáp.');
+  }
+
+  async function handleConfirmQaModeration() {
+    if (!qaPendingModeration || qaModerating) return false;
+    setQaModerating(true);
+    try {
+      const res = await moderateAdminQaQuestionAction(qaPendingModeration.item.id, {
+        action: qaPendingModeration.action,
+        reason: qaReason.trim(),
+      });
+      if (res.success) {
+        toast('success', 'Đã cập nhật kiểm duyệt Q&A', QA_ACTION_LABELS[qaPendingModeration.action]);
+        setQaReason('');
+        await loadQaQuestions();
+        return true;
+      }
+      toast('error', 'Kiểm duyệt thất bại', res.message || 'Vui lòng thử lại.');
+      return false;
+    } finally {
+      setQaModerating(false);
+    }
+  }
+
+  async function handleConfirmReviewModeration() {
+    if (!reviewModTarget || reviewModBusy) return false;
+    setReviewModBusy(true);
+    try {
+      const { review, nextFlagged } = reviewModTarget;
+      const res = await flagAdminReview(
+        review.id,
+        nextFlagged,
+        reviewModReason.trim(),
+        `admin-review:${review.id}:${nextFlagged ? 'HIDE' : 'REINSTATE'}:${Date.now()}`,
+      );
+      if (res.success) {
+        toast('success', nextFlagged ? 'Đã ẩn / gắn cờ đánh giá' : 'Đã khôi phục đánh giá');
+        setReviewModReason('');
+        await loadReviews();
+        return true;
+      }
+      toast('error', 'Cập nhật đánh giá thất bại', res.message || 'Vui lòng thử lại.');
+      return false;
+    } finally {
+      setReviewModBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (activeTab !== 'tickets') return;
     const cancel = scheduleTask(() => void loadTickets());
     return () => { loadVersion.current += 1; cancel(); };
-  }, [loadTickets, statusFilter, categoryFilter, roleFilter, appliedSearch, page, requestedTicketQuery, timeFilterKey]);
+  }, [activeTab, loadTickets, statusFilter, categoryFilter, roleFilter, appliedSearch, page, requestedTicketQuery, timeFilterKey]);
 
   function applySearch() {
     const nextFilters = { ...currentFilters.current, statusFilter, categoryFilter, roleFilter, search, page: 1 };
@@ -268,22 +470,19 @@ export default function AdminSupportPage() {
     () => tickets.find((ticket) => ticket.id === selectedId) || (selectedId ? null : tickets[0] || null),
     [selectedId, tickets],
   );
-  const timeSeriesChartData = useMemo<AdminTimeSeriesDataPoint[]>(() => {
-    const valuesByBucketAndStatus = new Map<string, number>();
-    for (const point of analytics?.timeSeries ?? []) {
-      const bucketStart = new Date(point.bucketStart).toISOString();
-      const key = `${bucketStart}:${point.status}`;
-      valuesByBucketAndStatus.set(key, (valuesByBucketAndStatus.get(key) ?? 0) + point.count);
-    }
-
-    return timeRange.buckets.map((bucket) => ({
-      bucketKey: bucket.key,
-      values: Object.fromEntries(SUPPORT_TIME_SERIES.map((series) => [
-        series.key,
-        valuesByBucketAndStatus.get(`${bucket.start}:${series.key}`) ?? 0,
-      ])),
-    }));
-  }, [analytics, timeRange]);
+  const valuesByBucketAndStatus = new Map<string, number>();
+  for (const point of analytics?.timeSeries ?? []) {
+    const bucketStart = new Date(point.bucketStart).toISOString();
+    const key = `${bucketStart}:${point.status}`;
+    valuesByBucketAndStatus.set(key, (valuesByBucketAndStatus.get(key) ?? 0) + point.count);
+  }
+  const timeSeriesChartData = timeBuckets.map((bucket) => ({
+    bucketKey: bucket.key,
+    values: Object.fromEntries(SUPPORT_TIME_SERIES.map((series) => [
+      series.key,
+      valuesByBucketAndStatus.get(`${bucket.start}:${series.key}`) ?? 0,
+    ])),
+  }));
   const hasAdminReply = selectedTicket?.replies.some((reply) => reply.authorRole === 'ADMIN') ?? false;
   const closedTicketCannotReopen = selectedTicket?.status === 'CLOSED';
 
@@ -505,12 +704,45 @@ export default function AdminSupportPage() {
 
   return (
     <div className="min-w-0 space-y-5 pb-2">
-      <PageHeader
-        title="Quản lý yêu cầu hỗ trợ"
-        description="Theo dõi, phân loại và phản hồi trực tiếp các thắc mắc từ học viên và Creator."
-        variant="workspace"
-        className="py-2 md:py-2 [&_h1]:text-2xl [&_p]:text-sm"
+      <AdminPageHeader
+        eyebrow="Hỗ trợ & Kiểm duyệt"
+        title="Hỗ trợ & Kiểm duyệt"
+        description="Xử lý yêu cầu hỗ trợ từ học viên/Creator và kiểm duyệt Q&A bị báo cáo, báo cáo FAQ, đánh giá khóa học theo đúng service sở hữu."
       />
+
+      <nav
+        aria-label="Phân mục hỗ trợ và kiểm duyệt"
+        className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl border border-white/80 bg-card/85 p-1 shadow-xs"
+      >
+        {[
+          { id: 'tickets' as const, label: 'Yêu cầu hỗ trợ', icon: Headphones },
+          { id: 'moderation' as const, label: 'Kiểm duyệt Q&A', icon: MessageSquareText },
+          { id: 'faq-reports' as const, label: 'Báo cáo FAQ', icon: ShieldAlert },
+          { id: 'reviews' as const, label: 'Đánh giá', icon: Star },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => switchTab(tab.id)}
+              aria-current={active ? 'page' : undefined}
+              className={`inline-flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                active
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:bg-primary/5 hover:text-primary'
+              }`}
+            >
+              <Icon className="size-3.5" aria-hidden="true" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {activeTab === 'tickets' && (
+        <>
 
       {message && <StatusMessage type={message.type} message={message.text} />}
       <AdminTimeFilter compact
@@ -519,7 +751,7 @@ export default function AdminSupportPage() {
         onReset={() => applyTimeFilter(getDefaultAdminTimeFilter())}
       />
       <AdminSupportOverview
-        analytics={visibleAnalytics} buckets={timeRange.buckets} chartData={timeSeriesChartData}
+        analytics={visibleAnalytics} buckets={timeBuckets} chartData={timeSeriesChartData}
         loading={listPending} error={listError || (!listPending && !visibleAnalytics ? 'Chưa tải được thống kê yêu cầu hỗ trợ.' : '')}
         onRetry={() => void loadTickets()}
       />
@@ -748,6 +980,465 @@ export default function AdminSupportPage() {
           ticketStatus={selectedTicket?.status}
         />
       </fieldset>
+        </>
+      )}
+
+      {activeTab === 'moderation' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-primary/15 bg-primary/5 px-4 py-3 text-xs text-foreground">
+            Chỉ hiển thị các câu hỏi Q&amp;A có báo cáo vi phạm từ người học. Hỏi đáp thông thường do Creator phụ trách tại Creator Studio.
+          </div>
+
+          <AdminToolbar
+            searchValue={qaSearch}
+            onSearchChange={(val) => {
+              setQaSearch(val);
+              setQaPage(1);
+            }}
+            searchPlaceholder="Tìm tiêu đề, nội dung, mã người dùng hoặc khóa học..."
+            filters={
+              <SoftSelect
+                aria-label="Lọc trạng thái câu hỏi Q&A"
+                size="sm"
+                value={qaStatusFilter}
+                onValueChange={(val) => {
+                  setQaStatusFilter(val);
+                  setQaPage(1);
+                }}
+                options={[
+                  { label: 'Tất cả trạng thái', value: '' },
+                  { label: 'Đang hiển thị', value: 'VISIBLE' },
+                  { label: 'Đã ẩn', value: 'HIDDEN' },
+                  { label: 'Đã khóa thảo luận', value: 'LOCKED' },
+                ]}
+              />
+            }
+            activeChips={[
+              ...(qaSearch.trim()
+                ? [{ key: 'search', label: `Từ khóa: ${qaSearch.trim()}`, onRemove: () => setQaSearch('') }]
+                : []),
+              ...(qaStatusFilter
+                ? [{ key: 'status', label: `Trạng thái: ${qaStatusFilter}`, onRemove: () => setQaStatusFilter('') }]
+                : []),
+            ]}
+            onReset={() => {
+              setQaSearch('');
+              setQaStatusFilter('');
+              setQaPage(1);
+            }}
+          />
+
+          <AdminDataState
+            loading={qaLoading}
+            error={qaError}
+            onRetry={() => void loadQaQuestions()}
+            empty={!qaLoading && !qaError && qaItems.length === 0}
+            isFiltered={Boolean(qaSearch.trim() || qaStatusFilter)}
+            onClearFilters={() => {
+              setQaSearch('');
+              setQaStatusFilter('');
+              setQaPage(1);
+            }}
+            emptyTitle="Không có câu hỏi Q&A bị báo cáo"
+            emptyDescription="Hiện chưa có câu hỏi Q&A nào bị báo cáo cần kiểm duyệt."
+          >
+            <Card className="rounded-2xl border-white/80 bg-card/85 shadow-xs">
+              <CardContent className="p-0">
+                <Table className="min-w-[880px]" aria-label="Danh sách câu hỏi Q&A bị báo cáo">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="text-xs">Câu hỏi &amp; Nội dung</TableHead>
+                      <TableHead className="text-xs">Người hỏi</TableHead>
+                      <TableHead className="text-xs">Tương tác</TableHead>
+                      <TableHead className="text-xs">Trạng thái</TableHead>
+                      <TableHead className="text-xs">Ngày tạo</TableHead>
+                      <TableHead className="text-right text-xs">Kiểm duyệt</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {qaItems.map((item) => (
+                      <TableRow key={item.id}>
+                        <TableCell className="max-w-md text-xs">
+                          <p className="font-semibold text-foreground">{item.title}</p>
+                          <p className="mt-0.5 line-clamp-2 text-muted-foreground">{item.content}</p>
+                          {item.courseId && (
+                            <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                              Course: {item.courseId.slice(0, 10)}…
+                            </p>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <Link href={`/admin/users/${item.userId}`} className="font-semibold text-primary hover:underline">
+                            {item.userId.slice(0, 12)}…
+                          </Link>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                          {item._count.answers} trả lời · {item._count.reports} báo cáo
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap gap-1.5">
+                            <StatusBadge status={item.isHidden ? 'HIDDEN' : 'VISIBLE'} size="sm" />
+                            {item.lockedAt && <StatusBadge status="LOCKED" size="sm" />}
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                          {ICT_DATE_TIME.format(new Date(item.createdAt))}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void openQaDetail(item)}
+                              className="h-8 px-2.5 text-xs"
+                            >
+                              Chi tiết ({item._count.answers})
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setQaReason('');
+                                setQaPendingModeration({ item, action: item.isHidden ? 'UNHIDE' : 'HIDE' });
+                              }}
+                              className="h-8 gap-1 px-2.5 text-xs"
+                            >
+                              {item.isHidden ? (
+                                <>
+                                  <Eye className="size-3.5" aria-hidden="true" />
+                                  Hiện
+                                </>
+                              ) : (
+                                <>
+                                  <EyeOff className="size-3.5" aria-hidden="true" />
+                                  Ẩn
+                                </>
+                              )}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setQaReason('');
+                                setQaPendingModeration({ item, action: item.lockedAt ? 'UNLOCK' : 'LOCK' });
+                              }}
+                              className="h-8 gap-1 px-2.5 text-xs"
+                            >
+                              {item.lockedAt ? (
+                                <>
+                                  <Unlock className="size-3.5" aria-hidden="true" />
+                                  Mở khóa
+                                </>
+                              ) : (
+                                <>
+                                  <Lock className="size-3.5" aria-hidden="true" />
+                                  Khóa
+                                </>
+                              )}
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+            {qaPagination && (
+              <AdminPaginationBar
+                page={qaPagination.page}
+                totalPages={qaPagination.totalPages}
+                total={qaPagination.total}
+                itemLabel="câu hỏi"
+                onPageChange={setQaPage}
+              />
+            )}
+          </AdminDataState>
+
+          <ConfirmDialog
+            isOpen={Boolean(qaPendingModeration)}
+            onClose={() => {
+              if (!qaModerating) setQaPendingModeration(null);
+            }}
+            onConfirm={handleConfirmQaModeration}
+            title={qaPendingModeration ? QA_ACTION_LABELS[qaPendingModeration.action] : 'Kiểm duyệt Q&A'}
+            message={
+              qaPendingModeration
+                ? `Xác nhận ${QA_ACTION_LABELS[qaPendingModeration.action].toLowerCase()} cho "${qaPendingModeration.item.title}". Hành động được ghi vào lịch sử kiểm duyệt của Learning.`
+                : ''
+            }
+            variant={
+              qaPendingModeration?.action === 'HIDE' || qaPendingModeration?.action === 'LOCK'
+                ? 'danger'
+                : 'default'
+            }
+            confirmLabel={qaPendingModeration ? QA_ACTION_LABELS[qaPendingModeration.action] : 'Xác nhận'}
+            loading={qaModerating}
+            confirmationReason={{
+              value: qaReason,
+              onChange: setQaReason,
+              label: 'Lý do kiểm duyệt (tối thiểu 5 ký tự)',
+              minLength: 5,
+            }}
+          />
+
+          <AdminDrawer
+            open={qaDetailOpen}
+            onOpenChange={setQaDetailOpen}
+            title={qaDetailData?.title ?? 'Chi tiết Hỏi đáp'}
+            subtitle={qaDetailData ? `Tác giả câu hỏi · #${qaDetailData.userId.slice(0, 8)}` : undefined}
+            entityId={qaDetailData?.id}
+          >
+            <AdminDataState
+              loading={qaDetailLoading}
+              error={qaDetailError}
+              onRetry={qaDetailId ? () => void openQaDetail({ id: qaDetailId } as AdminQaQuestionItemDto) : undefined}
+            >
+              {qaDetailData && (
+                <div className="space-y-4 text-xs">
+                  <div className="rounded-xl border border-border/70 bg-muted/25 p-3.5 space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                      <StatusBadge status={qaDetailData.isHidden ? 'HIDDEN' : 'VISIBLE'} size="sm" />
+                      {qaDetailData.lockedAt && <StatusBadge status="LOCKED" size="sm" />}
+                    </div>
+                    <p className="whitespace-pre-wrap text-foreground leading-relaxed">{qaDetailData.content}</p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <p className="font-semibold">Câu trả lời ({qaDetailData.answers.length})</p>
+                    {qaDetailData.answers.length === 0 ? (
+                      <p className="text-muted-foreground">Chưa có câu trả lời nào.</p>
+                    ) : (
+                      qaDetailData.answers.map((ans) => (
+                        <div key={ans.id} className="rounded-xl border border-border/70 p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-muted-foreground">{ans.userId.slice(0, 12)}…</span>
+                            <div className="flex items-center gap-2">
+                              <Badge variant={ans.isHidden ? 'danger' : 'outline'}>
+                                {ans.isHidden ? 'Đã ẩn' : 'Hiển thị'}
+                              </Badge>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setQaAnswerReason('');
+                                  setQaAnswerTarget({ answerId: ans.id, action: ans.isHidden ? 'UNHIDE' : 'HIDE' });
+                                }}
+                              >
+                                {ans.isHidden ? 'Hiện trả lời' : 'Ẩn trả lời'}
+                              </Button>
+                            </div>
+                          </div>
+                          <p className="whitespace-pre-wrap text-foreground">{ans.content}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {(qaDetailData.moderationHistory ?? []).length > 0 && (
+                    <div className="space-y-2 border-t border-border/70 pt-3">
+                      <p className="font-semibold">Lịch sử kiểm duyệt ({(qaDetailData.moderationHistory ?? []).length})</p>
+                      {(qaDetailData.moderationHistory ?? []).map((h) => (
+                        <div key={h.id} className="rounded-xl border border-border/60 p-2.5">
+                          <p className="font-semibold">{h.action}</p>
+                          <p className="text-muted-foreground">{h.reason || '—'} · {ICT_DATE_TIME.format(new Date(h.createdAt))}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </AdminDataState>
+          </AdminDrawer>
+
+          <ConfirmDialog
+            isOpen={Boolean(qaAnswerTarget)}
+            onClose={() => setQaAnswerTarget(null)}
+            onConfirm={async () => {
+              if (!qaAnswerTarget || !qaDetailData) return false;
+              const res = await moderateAdminQaAnswerAction(qaAnswerTarget.answerId, {
+                action: qaAnswerTarget.action,
+                reason: qaAnswerReason.trim(),
+              });
+              if (!res.success) {
+                toast('error', 'Không cập nhật được câu trả lời', res.message);
+                return false;
+              }
+              toast('success', qaAnswerTarget.action === 'HIDE' ? 'Đã ẩn câu trả lời' : 'Đã hiện lại câu trả lời');
+              const refreshed = await getAdminQaDetailAction(qaDetailData.id);
+              if (refreshed.success && refreshed.data) setQaDetailData(refreshed.data);
+              return true;
+            }}
+            title={qaAnswerTarget?.action === 'HIDE' ? 'Ẩn câu trả lời' : 'Hiện lại câu trả lời'}
+            message="Nhập lý do kiểm duyệt tối thiểu 5 ký tự."
+            variant={qaAnswerTarget?.action === 'HIDE' ? 'danger' : 'default'}
+            confirmationReason={{ value: qaAnswerReason, onChange: setQaAnswerReason, minLength: 5 }}
+          />
+        </div>
+      )}
+
+      {activeTab === 'faq-reports' && <CourseFaqReportQueue />}
+
+      {activeTab === 'reviews' && (
+        <div className="space-y-4">
+          <AdminToolbar
+            searchValue={reviewsSearch}
+            onSearchChange={(val) => {
+              setReviewsSearch(val);
+              setReviewsPage(1);
+            }}
+            searchPlaceholder="Tìm theo khóa học, người đánh giá hoặc nội dung..."
+            filters={
+              <SoftSelect
+                aria-label="Lọc đánh giá gắn cờ"
+                size="sm"
+                value={reviewsFlagFilter}
+                onValueChange={(val) => {
+                  setReviewsFlagFilter(val);
+                  setReviewsPage(1);
+                }}
+                options={[
+                  { label: 'Đã gắn cờ / Ẩn', value: 'true' },
+                  { label: 'Tất cả đánh giá', value: '' },
+                  { label: 'Chưa gắn cờ', value: 'false' },
+                ]}
+              />
+            }
+            activeChips={[
+              ...(reviewsSearch.trim()
+                ? [{ key: 'search', label: `Từ khóa: ${reviewsSearch.trim()}`, onRemove: () => setReviewsSearch('') }]
+                : []),
+              ...(reviewsFlagFilter
+                ? [{ key: 'flag', label: reviewsFlagFilter === 'true' ? 'Đã gắn cờ' : 'Chưa gắn cờ', onRemove: () => setReviewsFlagFilter('') }]
+                : []),
+            ]}
+            onReset={() => {
+              setReviewsSearch('');
+              setReviewsFlagFilter('true');
+              setReviewsPage(1);
+            }}
+          />
+
+          <AdminDataState
+            loading={reviewsLoading}
+            error={reviews.length === 0 ? reviewsError : null}
+            onRetry={() => void loadReviews()}
+            empty={!reviewsLoading && !reviewsError && reviews.length === 0}
+            isFiltered={Boolean(reviewsSearch.trim() || reviewsFlagFilter)}
+            onClearFilters={() => {
+              setReviewsSearch('');
+              setReviewsFlagFilter('');
+              setReviewsPage(1);
+            }}
+            emptyTitle="Không tìm thấy đánh giá nào"
+            emptyDescription="Hiện tại không có đánh giá nào phù hợp với bộ lọc."
+          >
+            <Card className="rounded-2xl border-white/80 bg-card/85 shadow-xs">
+              <CardContent className="p-0">
+                <Table aria-label="Danh sách đánh giá khóa học">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="text-xs">Khóa học</TableHead>
+                      <TableHead className="text-xs">Người đánh giá</TableHead>
+                      <TableHead className="text-xs">Điểm</TableHead>
+                      <TableHead className="text-xs">Nội dung</TableHead>
+                      <TableHead className="text-xs">Trạng thái</TableHead>
+                      <TableHead className="text-xs">Ngày</TableHead>
+                      <TableHead className="text-right text-xs">Hành động</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {reviews.map((r) => {
+                      const isHidden = r.moderationStatus === 'HIDDEN' || (r.moderationStatus === undefined && r.isFlagged);
+                      return (
+                        <TableRow key={r.id}>
+                          <TableCell className="max-w-44 truncate text-xs font-semibold text-foreground">
+                            {r.course?.title || r.courseTitle || 'Khóa học'}
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {r.user?.name || r.userName || 'Học viên'}
+                          </TableCell>
+                          <TableCell>
+                            <span className="inline-flex items-center gap-0.5 text-amber-500" aria-label={`${r.rating} trên 5 sao`}>
+                              {Array.from({ length: 5 }).map((_, i) => (
+                                <span key={i} className={i < r.rating ? 'opacity-100' : 'opacity-25'}>★</span>
+                              ))}
+                            </span>
+                          </TableCell>
+                          <TableCell className="max-w-64 truncate text-xs text-foreground">
+                            {r.comment || 'Không có bình luận'}
+                          </TableCell>
+                          <TableCell>
+                            <StatusBadge
+                              status={isHidden ? 'HIDDEN' : 'VISIBLE'}
+                              customLabel={isHidden ? 'HIDDEN' : 'VISIBLE'}
+                              size="sm"
+                            />
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                            {new Date(r.createdAt).toLocaleDateString('vi-VN')}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              type="button"
+                              variant={isHidden ? 'outline' : 'secondary'}
+                              size="sm"
+                              className="h-8 gap-1 rounded-xl text-xs font-semibold"
+                              onClick={() => {
+                                setReviewModReason('');
+                                setReviewModTarget({ review: r, nextFlagged: !isHidden });
+                              }}
+                            >
+                              <Flag className="size-3" aria-hidden="true" />
+                              {isHidden ? 'Khôi phục' : 'Ẩn review'}
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+            {reviewsPagination && (
+              <AdminPaginationBar
+                page={reviewsPagination.page}
+                totalPages={reviewsPagination.totalPages}
+                total={reviewsPagination.total}
+                itemLabel="đánh giá"
+                onPageChange={setReviewsPage}
+              />
+            )}
+          </AdminDataState>
+
+          <ConfirmDialog
+            isOpen={Boolean(reviewModTarget)}
+            onClose={() => {
+              if (!reviewModBusy) setReviewModTarget(null);
+            }}
+            onConfirm={handleConfirmReviewModeration}
+            title={reviewModTarget?.nextFlagged ? 'Ẩn / gắn cờ đánh giá' : 'Khôi phục đánh giá'}
+            message={
+              reviewModTarget?.nextFlagged
+                ? 'Đánh giá sẽ bị ẩn khỏi khóa học theo quyết định kiểm duyệt của Catalog owner.'
+                : 'Đánh giá sẽ được hiển thị lại công khai trên khóa học.'
+            }
+            variant={reviewModTarget?.nextFlagged ? 'danger' : 'default'}
+            confirmLabel={reviewModTarget?.nextFlagged ? 'Ẩn đánh giá' : 'Khôi phục'}
+            loading={reviewModBusy}
+            confirmationReason={{
+              value: reviewModReason,
+              onChange: setReviewModReason,
+              label: 'Lý do kiểm duyệt (tối thiểu 5 ký tự)',
+              minLength: 5,
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }

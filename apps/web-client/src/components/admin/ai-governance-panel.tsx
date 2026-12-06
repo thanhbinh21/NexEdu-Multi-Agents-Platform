@@ -18,6 +18,7 @@ import {
   getAiUsageOverviewAction,
   updateAiGovernanceAction,
   type AiGovernanceView,
+  type AiHistoricalUsageOverview,
   type AiUsageOverview,
 } from '@/app/actions/admin/ai-governance';
 
@@ -66,6 +67,12 @@ export function formatEstimatedUsdMicros(micros: number | null | undefined) {
   if (micros == null) return 'Chưa có đơn giá';
   const usd = micros / 1_000_000;
   return `~$${usd.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`;
+}
+
+export function formatHistoricalAiCost(micros: number | null | undefined, missing: number) {
+  const cost = micros == null ? 'Chưa có chi phí được ghi nhận'
+    : `$${(micros / 1_000_000).toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`;
+  return missing > 0 ? `${cost} · ${missing.toLocaleString('vi-VN')} lượt thiếu dữ liệu` : cost;
 }
 
 export function resolveAiUsageDateRange(from: string, to: string) {
@@ -329,6 +336,8 @@ export function AiGovernancePanel() {
         />
       </section>
 
+      <HistoricalAiUsageSection history={usage?.historical} />
+
       <AdminAiRuntimePanel status={runtimeStatus} error={runtimeError && !runtimeStatus ? runtimeError : undefined} />
 
       {/* Điều khiển 3 nhóm tính năng AI */}
@@ -575,5 +584,45 @@ export function AiGovernancePanel() {
         }}
       />
     </div>
+  );
+}
+
+function HistoricalAiUsageSection({ history }: { history?: AiHistoricalUsageOverview }) {
+  if (!history) return null;
+  const rows = [...history.groups].sort((left, right) => right.day.localeCompare(left.day)
+    || (left.provider ?? '').localeCompare(right.provider ?? '') || (left.model ?? '').localeCompare(right.model ?? ''));
+  return (
+    <section aria-label="Lịch sử sử dụng AI đã nhập" className="space-y-3 rounded-2xl border border-sky-200/70 bg-sky-50/50 p-4">
+      <div>
+        <h2 className="text-base font-bold text-foreground">Lịch sử sử dụng AI đã tích lũy</h2>
+        <p className="text-xs text-muted-foreground">Nguồn: Neon, chỉ phục vụ báo cáo; không tham gia quota, accounting hoặc dispatch hiện tại. Khoảng ngày dùng múi giờ ICT.</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <AdminMetricCard label="Requests lịch sử" value={history.logicalRequests} hint={`${history.providerRequests.toLocaleString('vi-VN')} bản ghi provider`} icon={<Activity className="size-4" />} />
+        <AdminMetricCard label="Token đã biết" value={history.knownTotalTokens ?? null} hint={`Input ${(history.knownInputTokens ?? 0).toLocaleString('vi-VN')} · Output ${(history.knownOutputTokens ?? 0).toLocaleString('vi-VN')} · ${history.usageUnknownAttempts ?? 0} lượt thiếu token`} icon={<Cpu className="size-4" />} />
+        <AdminMetricCard label="Chi phí lịch sử đã ghi nhận" value={history.observedCostUsdMicros == null ? 'Chưa có dữ liệu' : formatHistoricalAiCost(history.observedCostUsdMicros, 0)} hint={formatHistoricalAiCost(history.observedCostUsdMicros, history.costMissingAttempts)} icon={<Coins className="size-4" />} />
+        <AdminMetricCard label="Kết quả request" value={`${history.succeeded ?? 0} hoàn tất · ${history.failed ?? 0} lỗi`} hint={`${history.unknown ?? 0} chưa rõ · ${history.reportedLatencyCount ? `latency TB ${history.averageLatencyMs?.toFixed(0) ?? '—'} ms` : 'nguồn không lưu latency'}`} icon={<Activity className="size-4" />} />
+      </div>
+      <div className="overflow-x-auto rounded-xl border border-white/80 bg-card/90">
+        <Table className="min-w-[820px]">
+          <caption className="sr-only">Thống kê AI lịch sử theo ngày, provider và model</caption>
+          <TableHeader><TableRow>
+            <TableHead>Ngày (ICT)</TableHead><TableHead>Provider / model</TableHead><TableHead>Chức năng</TableHead>
+            <TableHead className="text-right">Requests</TableHead><TableHead className="text-right">Input / Output</TableHead>
+            <TableHead className="text-right">Chi phí đã biết</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>{rows.map((row, index) => (
+            <TableRow key={`${row.day}:${row.provider}:${row.model}:${row.capability}:${index}`}>
+              <TableCell>{row.day}</TableCell>
+              <TableCell>{row.provider ?? 'Chưa xác định'} · {row.model ?? 'Chưa xác định'}</TableCell>
+              <TableCell>{capabilityNames[row.capability] ?? row.capability}</TableCell>
+              <TableCell className="text-right">{row.logicalRequests.toLocaleString('vi-VN')} · {row.succeeded ?? 0} OK / {row.failed ?? 0} lỗi / {row.unknown ?? 0} chưa rõ</TableCell>
+              <TableCell className="text-right">{(row.knownInputTokens ?? 0).toLocaleString('vi-VN')} / {(row.knownOutputTokens ?? 0).toLocaleString('vi-VN')}</TableCell>
+              <TableCell className="text-right">{formatHistoricalAiCost(row.observedCostUsdMicros, row.costMissingAttempts)}</TableCell>
+            </TableRow>
+          ))}</TableBody>
+        </Table>
+      </div>
+    </section>
   );
 }

@@ -33,7 +33,7 @@ describe('Creator Path discovery', () => {
     expect(html).not.toContain('Khóa học API độc lập');
   });
 
-  it('shows the unique listed Content total and one-time purchase entry point', () => {
+  it('shows the unique listed Content total and links to the one-time purchase detail', () => {
     const paidPath: CreatorLearningPathPublicDto = {
       ...path,
       schemaVersion: 2,
@@ -51,7 +51,6 @@ describe('Creator Path discovery', () => {
 
     expect(html).toContain('Tổng giá niêm yết');
     expect(html).toContain('3.000đ');
-    expect(html).toContain('Content đã sở hữu sẽ được trừ khỏi báo giá cuối cùng.');
     expect(html).toContain('Xem chi tiết &amp; giá');
   });
 

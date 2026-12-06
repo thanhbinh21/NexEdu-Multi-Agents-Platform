@@ -22,6 +22,7 @@ for (const key of requiredEnvVars) {
 }
 
 const PORT = parseInt(process.env.PORT || '3006', 10);
+const embeddedWorkersEnabled = process.env.LEARNING_EMBEDDED_WORKERS !== 'false';
 type StartupPhase = 'create_app' | 'listen_http';
 let startupPhase: StartupPhase = 'create_app';
 
@@ -68,7 +69,9 @@ async function bootstrap(): Promise<void> {
   // Keep health and API routes available even when database/Kafka background
   // workers are slow to initialize. Readiness remains responsible for reporting
   // dependencies that are not available yet.
-  if (process.env.KAFKA_BROKER) {
+  if (!embeddedWorkersEnabled) {
+    logger.info('[learning-service] Embedded workers disabled for this process');
+  } else if (process.env.KAFKA_BROKER) {
     startLearningOutboxWorker(prisma).catch(() => {
       logger.error({ code: 'LEARNING_OUTBOX_START_FAILED' }, '[learning-service] Failed to start outbox worker');
     });

@@ -341,13 +341,17 @@ export class NotificationController {
     if (!(await this.requireActiveAdmin(readUserId(req, res), readUserRole(req, res), traceId, res))) return;
     const page = Math.max(parseInt((req.query.page as string) || '1', 10) || 1, 1);
     const limit = Math.min(Math.max(parseInt((req.query.limit as string) || '20', 10) || 20, 1), 100);
-    const type = (req.query.type as string) || '';
-    const status = (req.query.status as string) || '';
-    const channel = (req.query.channel as string) || '';
-    const userId = (req.query.userId as string) || '';
+    const type = ((req.query.type as string) || '').trim();
+    const rawStatus = ((req.query.status as string) || '').trim();
+    const status = ['PENDING', 'SENT', 'FAILED', 'MOCKED'].includes(rawStatus) ? rawStatus : '';
+    const rawChannel = ((req.query.channel as string) || '').trim();
+    const channel = ['IN_APP', 'EMAIL'].includes(rawChannel) ? rawChannel : '';
+    const userId = ((req.query.userId as string) || '').trim();
+    const search = ((req.query.search as string) || '').trim().slice(0, 120);
+    const includeBroadcasts = req.query.includeBroadcasts === 'true' || req.query.includeBroadcasts === '1';
 
     try {
-      const data = await this.notifications.listAdmin(page, limit, { type, status, channel, userId });
+      const data = await this.notifications.listAdmin(page, limit, { type, status, channel, userId, search, includeBroadcasts });
 
       const response: ApiResponse<typeof data> = {
         success: true,
@@ -468,17 +472,27 @@ export class NotificationController {
       res.status(400).json({ success: false, code: 400, message: 'Thông tin thông báo gửi trực tiếp chưa hợp lệ.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       return;
     }
-    const result = await this.notifications.sendDirectAdminNotification(parsed.data, adminId, traceId, (to, subject, html) =>
-      this.emailDelivery.sendNotificationEmail(to, subject, html),
+    const result = await this.notifications.sendDirectAdminNotification(
+      parsed.data,
+      adminId,
+      traceId,
+      (to, subject, html, idempotencyKey) => this.emailDelivery.sendAdminNotificationEmail(to, subject, html, idempotencyKey),
     );
     if (!result.ok) {
       res.status(result.code).json({ success: false, code: result.code, message: result.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       return;
     }
+    const responseMessage = result.emailOutcome === 'DEV_SINK'
+      ? 'Đã ghi nhận thông báo và chuyển email qua Dev Sink (Mock).'
+      : result.emailOutcome === 'SENT'
+        ? 'Đã gửi thông báo và email cho người dùng.'
+        : result.emailOutcome === 'DELIVERY_FAILED'
+          ? 'Đã lưu thông báo nhưng gửi email chưa thành công.'
+          : 'Đã gửi thông báo trong ứng dụng cho người dùng.';
     res.status(201).json({
       success: true,
       code: 201,
-      message: result.emailOutcome === 'SENT' ? 'Đã gửi thông báo và email cho người dùng.' : 'Đã gửi thông báo trong ứng dụng cho người dùng.',
+      message: responseMessage,
       data: { notification: result.notification, emailOutcome: result.emailOutcome },
       trace_id: traceId,
     });

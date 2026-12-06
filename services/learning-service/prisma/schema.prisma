@@ -1132,6 +1132,9 @@ model SkillSupportRequest {
   normalizedLabel          String                       @map("normalized_label")
   label                    String
   status                   String                       @default("OPEN")
+  source                   String?                      @map("source")
+  contextJson              Json?                        @map("context_json")
+  requesterName            String?                      @map("requester_name")
   resolvedCanonicalItemIds Json?                        @map("resolved_canonical_item_ids")
   adminNote                String?                      @map("admin_note")
   createdAt                DateTime                     @default(now()) @map("created_at")
@@ -1141,6 +1144,8 @@ model SkillSupportRequest {
   @@unique([ownerId, commandId])
   @@unique([ownerId, normalizedLabel])
   @@index([status, updatedAt])
+  @@index([source, status, createdAt])
+  @@index([createdAt])
   @@map("skill_support_requests")
 }
 

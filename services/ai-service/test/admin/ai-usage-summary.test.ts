@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readAiUsageSummary, summarizeAiUsage, usageRange } from '../../src/admin/ai-usage-summary.js';
+import { readAiUsageSummary, readHistoricalAiUsageSummary, summarizeAiUsage, usageRange } from '../../src/admin/ai-usage-summary.js';
 import { AdminAiController, projectAdminRuntimeReadResults, projectUnifiedRuntimeWorkload } from '../../src/admin/admin-ai.controller.js';
 
 const attempt = (values = {}) => ({ phase: 'GENERATE', dispatchState: 'SETTLED', observedInputTokens: 10, observedOutputTokens: 3, ...values });
@@ -131,6 +131,24 @@ describe('actual AI usage summary', () => {
       logicalModel: 'deepseek-v4-flash', model: 'deepseek-v4-flash', logicalRequests: 1, inputTokens: 10, outputTokens: 3, incomplete: false });
     expect(result.groups[0]).not.toHaveProperty('email');
   });
+  it('reports imported history separately from current accounting', async () => {
+    const db = { $queryRaw: vi.fn().mockResolvedValue([]) };
+    const range = usageRange('2026-11-28T00:00:00Z', '2026-11-29T00:00:00Z');
+    await readAiUsageSummary(db as never, range, {});
+    const sql = (db.$queryRaw.mock.calls[0]?.[0] as { sql?: string }).sql ?? '';
+    expect(sql).toContain('FROM ai_provider_requests');
+    expect(sql).not.toContain('ai_historical_usage_requests');
+    await readHistoricalAiUsageSummary(db as never, range, {});
+    const historicalSql = (db.$queryRaw.mock.calls[1]?.[0] as { sql?: string }).sql ?? '';
+    expect(historicalSql).toContain('ai_historical_usage_requests');
+    expect(historicalSql).toContain('ai_historical_usage_attempts');
+    expect(historicalSql).toContain('observed_usd_micros');
+    expect(historicalSql).toContain("'provider', r.provider");
+    expect(historicalSql).toContain('costMissingAttempts');
+    expect(historicalSql).toContain('costKnownAttempts');
+    expect(historicalSql).toContain('reportedLatencyCount');
+    expect(historicalSql).not.toContain('ai_provider_daily_usage');
+  });
 });
 
 it('checks the current ENV Admin before reading the usage ledger', async () => {
@@ -147,6 +165,28 @@ it('checks the current ENV Admin before reading the usage ledger', async () => {
   expect(status).toHaveBeenCalledWith(403);
   expect(result).toMatchObject({ success: false, code: 403, data: null, trace_id: 'trace-usage' });
   expect(prisma.$queryRaw).not.toHaveBeenCalled();
+});
+
+it('keeps report-only history nested outside current usage totals', async () => {
+  const counter = (requests: number) => ({ providerRequests: requests, logicalRequests: requests,
+    physicalGenerateAttempts: requests, countTokenAttempts: 0, knownInputTokens: 9, knownOutputTokens: 4,
+    pricedAttempts: 0, estimatedUsdMicros: 0, physicalUnknownAttempts: 0, usageKnownAttempts: requests,
+    usageUnknownAttempts: 0, unmeteredRequests: 0, succeeded: requests, failed: 0, pending: 0, unknown: 0 });
+  const prisma = { $queryRaw: vi.fn().mockImplementation((query: { sql?: string }) => Promise.resolve([
+    { identity: {}, counters: counter(query.sql?.includes('ai_historical_usage_requests') ? 120 : 3) },
+  ])) };
+  const auth = { assertAdminActor: vi.fn().mockResolvedValue(undefined) };
+  const controller = new AdminAiController(prisma as never, {} as never, auth as never);
+  const status = vi.fn();
+  const result = await controller.getUsage(undefined, undefined, {
+    headers: { authorization: 'Bearer fixture', 'x-user-id': 'admin-fixture', 'x-trace-id': 'trace-usage' },
+  }, { status }, 'summary', '2026-11-28T00:00:00Z', '2026-11-29T00:00:00Z') as {
+    data: { providerRequests: number; historical: { source: string; accountingAuthority: string; providerRequests: number } };
+  };
+
+  expect(status).toHaveBeenCalledWith(200);
+  expect(result.data.providerRequests).toBe(3);
+  expect(result.data.historical).toMatchObject({ source: 'NEON_AI_REPORT_ONLY', accountingAuthority: 'REPORT_ONLY', providerRequests: 120 });
 });
 
 it('A02: separates KNOWLEDGE_ANALYST from STUDY_COACH childTasks in runtime workload', async () => {

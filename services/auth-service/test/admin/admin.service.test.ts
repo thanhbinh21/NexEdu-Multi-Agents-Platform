@@ -372,3 +372,116 @@ describe('AdminService account status lifecycle', () => {
     expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'creator-1', sessionId: null } });
   });
 });
+
+describe('AdminService audit log filtering and mapping', () => {
+  const prisma = {
+    auditLog: { findMany: vi.fn(), count: vi.fn() },
+    user: { findMany: vi.fn() },
+  };
+  const service = adminService(prisma as any);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prisma.user.findMany.mockResolvedValue([
+      { id: 'admin-1', name: 'Admin One', email: 'admin@example.test', role: 'ADMIN' },
+    ]);
+  });
+
+  it('filters by actorRole, date range, and outcome, and safely exposes reason and outcome', async () => {
+    prisma.auditLog.findMany.mockResolvedValueOnce([
+      {
+        id: 'log-1',
+        actorId: 'admin-1',
+        actorRole: 'ADMIN',
+        action: 'USER_STATUS_UPDATED',
+        resourceType: 'USER',
+        resourceId: 'user-2',
+        targetLabel: 'user2@example.test',
+        payload: { reason: 'Vi phạm quy định', outcome: 'SUCCESS' },
+        traceId: 'trace-audit-1',
+        createdAt: new Date('2026-12-01T10:00:00.000Z'),
+      },
+      {
+        id: 'log-2',
+        actorId: 'admin-1',
+        actorRole: 'ADMIN',
+        action: 'PAYOUT_APPROVAL_FAILED',
+        resourceType: 'PAYOUT',
+        resourceId: 'payout-2',
+        targetLabel: 'payout-2',
+        payload: { nested: true },
+        traceId: 'trace-audit-2',
+        createdAt: new Date('2026-12-01T11:00:00.000Z'),
+      },
+    ]);
+    prisma.auditLog.count.mockResolvedValueOnce(2);
+
+    const result = await service.listAuditLogs(
+      {
+        actorRole: 'ADMIN',
+        from: '2026-12-01T00:00:00.000Z',
+        to: '2026-12-02T00:00:00.000Z',
+        outcome: 'FAILED',
+      },
+      'trace-list-audit',
+    );
+
+    expect(prisma.auditLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          actorRole: 'ADMIN',
+          createdAt: {
+            gte: new Date('2026-12-01T00:00:00.000Z'),
+            lte: new Date('2026-12-02T00:00:00.000Z'),
+          },
+        }),
+      }),
+    );
+    expect(result.data.items[0]).toMatchObject({
+      id: 'log-1',
+      actorRole: 'ADMIN',
+      reason: 'Vi phạm quy định',
+      outcome: 'SUCCESS',
+    });
+    expect(result.data.items[1]).toMatchObject({
+      id: 'log-2',
+      actorRole: 'ADMIN',
+      reason: null,
+      outcome: 'FAILED',
+    });
+  });
+
+  it('filters audit logs by the reason stored in the payload', async () => {
+    prisma.auditLog.findMany.mockResolvedValueOnce([]);
+    prisma.auditLog.count.mockResolvedValueOnce(0);
+
+    await service.listAuditLogs({ actorRole: 'ADMIN', reason: 'policy breach' }, 'trace-reason-filter');
+
+    expect(prisma.auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        actorRole: 'ADMIN',
+        AND: [{ payload: { path: ['reason'], string_contains: 'policy breach', mode: 'insensitive' } }],
+      }),
+    }));
+  });
+
+  it('keeps rejected action suffixes out of the SUCCESS outcome filter', async () => {
+    prisma.auditLog.findMany.mockResolvedValueOnce([]);
+    prisma.auditLog.count.mockResolvedValueOnce(0);
+
+    await service.listAuditLogs({ actorRole: 'ADMIN', outcome: 'SUCCESS' }, 'trace-success-filter');
+
+    const where = prisma.auditLog.findMany.mock.calls.at(-1)?.[0].where;
+    expect(JSON.stringify(where)).toContain('"endsWith":"_REJECTED"');
+  });
+
+  it('omits actorRole constraint when actorRole=ALL and rejects invalid dates', async () => {
+    prisma.auditLog.findMany.mockResolvedValueOnce([]);
+    prisma.auditLog.count.mockResolvedValueOnce(0);
+
+    await service.listAuditLogs({ actorRole: 'ALL' }, 'trace-all-roles');
+    expect(prisma.auditLog.findMany.mock.calls[0][0].where.actorRole).toBeUndefined();
+
+    await expect(service.listAuditLogs({ from: 'not-a-date' }, 'trace-bad-date')).rejects.toMatchObject({ status: 400 });
+  });
+});

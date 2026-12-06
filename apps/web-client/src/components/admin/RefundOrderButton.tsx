@@ -19,7 +19,7 @@ export function RefundOrderButton({ orderId, onDone }: { orderId: string; onDone
     setMessage(null);
     try {
       const result = await refundAdminOrderAction(orderId, { refundReason: reason.trim() });
-      setMessage(result.success ? 'Đã ghi nhận hoàn tiền.' : result.message || 'Chưa thể xử lý yêu cầu hoàn tiền. Hãy tải lại danh sách rồi thử lại.');
+      setMessage(result.success ? 'Đã tạo yêu cầu hoàn tiền (chờ xác nhận thực hiện).' : result.message || 'Chưa thể xử lý yêu cầu hoàn tiền. Hãy tải lại danh sách rồi thử lại.');
       if (result.success) onDone();
     } catch {
       setMessage('Chưa xác nhận được kết quả hoàn tiền. Hãy tải lại danh sách để kiểm tra trước khi thử lại.');

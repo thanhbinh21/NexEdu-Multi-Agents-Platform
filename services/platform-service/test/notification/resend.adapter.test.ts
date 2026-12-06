@@ -7,6 +7,7 @@ import {
   getEnrollmentCreatedTemplate,
   getPasswordResetTemplate,
   getPaymentSuccessTemplate,
+  sendAdminNotificationEmail,
   sendAuthEmail,
   sendCreatorInvitationEmail,
   sendEmail,
@@ -253,5 +254,54 @@ describe('Resend unified email delivery', () => {
     });
     await expect(sendEmail('learner@example.test', 'Subject', '<p>Body</p>', 'notif-2'))
       .rejects.toMatchObject({ code: 'EMAIL_DELIVERY_RETRYABLE' });
+  });
+
+  it('routes admin notification emails through non-delivering DEV_SINK outside production without calling Resend', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('AUTH_EMAIL_MODE', 'resend');
+
+    const receipt = await sendAdminNotificationEmail(
+      'learner@example.test',
+      '[NexEdu] Thông báo',
+      '<p>Nội dung</p>',
+      'admin-broadcast-email:1:user-1',
+    );
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(receipt).toEqual({
+      deliveryMode: 'DEV_SINK',
+      sinkRecordedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      simulated: true,
+    });
+  });
+
+  it('rejects invalid recipient address in admin DEV_SINK before recording', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+
+    await expect(sendAdminNotificationEmail('not-an-email', 'Subject', '<p>Body</p>'))
+      .rejects.toMatchObject({ code: 'EMAIL_DELIVERY_UNAVAILABLE' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('delivers admin notification emails via Resend in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('EMAIL_DEV_REDIRECT', '');
+    vi.stubEnv('AUTH_DEV_EMAIL_REDIRECT', '');
+    vi.stubEnv('RESEND_FROM', 'NexEdu <no-reply@nexedu.vn>');
+
+    const receipt = await sendAdminNotificationEmail(
+      'learner@nexedu.vn',
+      '[NexEdu] Thông báo',
+      '<p>Nội dung</p>',
+      'admin-direct:1:email',
+    );
+
+    const resendCalls = fetchMock.mock.calls.filter(([url]) => String(url) === RESEND_EMAILS_URL);
+    expect(resendCalls).toHaveLength(1);
+    expect(receipt).toEqual({
+      deliveryMode: 'RESEND',
+      messageId: 'email_12345',
+      simulated: false,
+    });
   });
 });

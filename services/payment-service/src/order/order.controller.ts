@@ -1462,6 +1462,7 @@ export class OrderController {
           platformFeeRevenue: Prisma.Decimal;
           creatorAccruedRevenue: Prisma.Decimal;
           completedOrders: number;
+          anomalousEarningsCount?: number;
         }>>(Prisma.sql`
           WITH completed_orders AS (
             SELECT
@@ -1485,7 +1486,13 @@ export class OrderController {
             SELECT
               to_char(date_trunc(${interval}, completed_orders.paid_local), ${bucketFormat}) AS "bucketKey",
               COALESCE(SUM(earning.platform_fee), 0) AS "platformFeeRevenue",
-              COALESCE(SUM(earning.net_amount), 0) AS "creatorAccruedRevenue"
+              COALESCE(SUM(earning.net_amount), 0) AS "creatorAccruedRevenue",
+              COUNT(*) FILTER (
+                WHERE earning.id IS NULL
+                  OR ABS(completed_orders.amount - (earning.platform_fee + earning.net_amount)) >= 0.005
+                  OR earning.platform_fee < 0
+                  OR earning.net_amount < 0
+              )::int AS "anomalousEarningsCount"
             FROM completed_orders
             LEFT JOIN instructor_earnings earning ON earning.order_id = completed_orders.id
             GROUP BY 1
@@ -1495,14 +1502,18 @@ export class OrderController {
             order_series."grossRevenue",
             earning_series."platformFeeRevenue",
             earning_series."creatorAccruedRevenue",
-            order_series."completedOrders"
+            order_series."completedOrders",
+            earning_series."anomalousEarningsCount"
           FROM order_series
           INNER JOIN earning_series USING ("bucketKey")
           ORDER BY order_series."bucketKey" ASC
         `),
       ]);
+      const grossRevenue = toNumberAmount(orderAgg._sum?.amount ?? 0);
       const platformFeeRevenue = seriesRows.reduce((total, row) => total + toNumberAmount(row.platformFeeRevenue), 0);
       const instructorNetRevenue = seriesRows.reduce((total, row) => total + toNumberAmount(row.creatorAccruedRevenue), 0);
+      const anomalousEarningsCount = seriesRows.reduce((total, row) => total + Number(row.anomalousEarningsCount ?? 0), 0);
+      const integrityWarning = Math.abs(grossRevenue - (platformFeeRevenue + instructorNetRevenue)) >= 0.005 || anomalousEarningsCount > 0;
       const topCourseIds = topCourses.flatMap((item) => item.courseId ? [item.courseId] : []);
       const topInstructorIds = topInstructors.map((item) => item.instructorId).filter(Boolean);
       const [courseTitleRows, instructorUserMap] = await Promise.all([
@@ -1533,6 +1544,8 @@ export class OrderController {
         instructorNetRevenue: number;
         creatorAccruedRevenue: number;
         totalCompletedOrders: number;
+        integrityWarning: boolean;
+        anomalousEarningsCount: number;
         dateBasis: { grossRevenue: string; earningRevenue: string };
         formulas: { grossRevenue: string; platformFeeRevenue: string; instructorNetRevenue: string; creatorAccruedRevenue: string };
         series: Array<{
@@ -1553,11 +1566,13 @@ export class OrderController {
           to: to.toISOString(),
           interval: interval as 'hour' | 'day' | 'month',
           timeZone: 'Asia/Ho_Chi_Minh',
-          grossRevenue: toNumberAmount(orderAgg._sum?.amount ?? 0),
+          grossRevenue,
           platformFeeRevenue,
           instructorNetRevenue,
           creatorAccruedRevenue: instructorNetRevenue,
           totalCompletedOrders: orderAgg._count._all,
+          integrityWarning,
+          anomalousEarningsCount,
           dateBasis: { grossRevenue: 'orders.paidAt', earningRevenue: 'orders.paidAt via orderId' },
           formulas: {
             grossRevenue: 'SUM(completed orders.amount)',
@@ -1608,6 +1623,8 @@ export class OrderController {
       ? statusRaw
       : undefined;
     const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
+    const searchRaw = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const search = searchRaw.length > 0 ? searchRaw : undefined;
     const fromRaw = typeof req.query.from === 'string' ? req.query.from : undefined;
     const toRaw = typeof req.query.to === 'string' ? req.query.to : undefined;
     const intervalRaw = typeof req.query.interval === 'string' ? req.query.interval : undefined;
@@ -1639,6 +1656,13 @@ export class OrderController {
       if (userId) {
         where.userId = userId;
       }
+      if (search) {
+        where.OR = [
+          { id: { contains: search, mode: 'insensitive' } },
+          { paymentCode: { contains: search, mode: 'insensitive' } },
+          { userId: { contains: search, mode: 'insensitive' } },
+        ];
+      }
       if (hasDateRange) {
         where.createdAt = {
           gte: from,
@@ -1651,6 +1675,10 @@ export class OrderController {
         : Prisma.sql``;
       const userCondition = userId
         ? Prisma.sql`AND o.user_id = ${userId}`
+        : Prisma.sql``;
+      const searchPattern = search ? `%${search}%` : null;
+      const searchCondition = searchPattern
+        ? Prisma.sql`AND (o.id ILIKE ${searchPattern} OR o.payment_code ILIKE ${searchPattern} OR o.user_id ILIKE ${searchPattern})`
         : Prisma.sql``;
       const rawToCondition = !hasDateRange
         ? Prisma.sql``
@@ -1716,6 +1744,7 @@ export class OrderController {
             WHERE TRUE
               ${statusCondition}
               ${userCondition}
+              ${searchCondition}
               ${dateCondition}
           )
           SELECT
@@ -2151,6 +2180,42 @@ export class OrderController {
     }
   }
 
+  @Get('api/admin/orders/:orderId/refunds')
+  @UseGuards(AdminGuard, ActiveAccountGuard)
+  async getOrderRefundsAdmin(
+    @Param('orderId') orderId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<Response | void> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    try {
+      const order = await this.prisma.order.findUnique({ where: { id: orderId }, select: { id: true } });
+      if (!order) {
+        return apiError(res, 404, 'Order not found', traceId);
+      }
+      const refunds = await this.prisma.refund.findMany({
+        where: { orderId },
+        orderBy: { createdAt: 'desc' },
+      });
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'OK',
+        data: {
+          orderId,
+          refunds: refunds.map((r) => ({
+            ...r,
+            amount: toNumberAmount(r.amount),
+          })),
+        },
+        trace_id: traceId,
+      });
+    } catch (err) {
+      logger.error({ errorCode: 'ADMIN_ORDER_REFUNDS_UNAVAILABLE', traceId }, 'Admin order refunds unavailable');
+      return apiError(res, 500, 'Internal server error', traceId);
+    }
+  }
+
   @Post('api/admin/orders/:orderId/refund')
   @UseGuards(AdminGuard, ActiveAccountGuard)
   async refundOrderAdmin(
@@ -2164,9 +2229,11 @@ export class OrderController {
     if (!cap.allowed) {
       return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId });
     }
-    const { refundReason } = (req.body ?? {}) as {
+    const { refundReason, externalRefundReference } = (req.body ?? {}) as {
       refundReason?: string;
+      externalRefundReference?: string;
     };
+    const cleanExternalRef = typeof externalRefundReference === 'string' ? externalRefundReference.trim() : '';
 
     if (!refundReason || refundReason.trim().length < 5) {
       return apiError(res, 400, 'A refund reason of at least 5 characters is required', traceId);
@@ -2208,7 +2275,14 @@ export class OrderController {
         const refund = existingRefund
           ? await tx.refund.update({
               where: { id: existingRefund.id },
-              data: { status: 'EXECUTION_PENDING', failureReason: null, failedAt: null, executionPendingAt: now, attemptCount: { increment: 1 } },
+              data: {
+                status: 'EXECUTION_PENDING',
+                failureReason: null,
+                failedAt: null,
+                executionPendingAt: now,
+                attemptCount: { increment: 1 },
+                ...(cleanExternalRef ? { providerReference: cleanExternalRef } : {}),
+              },
             })
           : await tx.refund.create({
               data: {
@@ -2218,6 +2292,7 @@ export class OrderController {
                 currency: order.currency,
                 reason: refundReason.trim(),
                 requestedBy: adminId,
+                ...(cleanExternalRef ? { providerReference: cleanExternalRef } : {}),
                 executionPendingAt: now,
                 attemptCount: 1,
               },
