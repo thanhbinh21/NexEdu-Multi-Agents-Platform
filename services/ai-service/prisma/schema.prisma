@@ -332,6 +332,52 @@ model AiProviderDailyUsage {
   @@map("ai_provider_daily_usage")
 }
 
+model AiHistoricalUsageRequest {
+  id              String   @id @map("source_request_id")
+  requestId       String   @map("request_id")
+  callerService   String   @map("caller_service")
+  capability      String
+  purpose         String?
+  provider        String?
+  model           String?
+  status          String
+  routingSnapshot Json?    @map("routing_snapshot")
+  createdAt       DateTime @map("created_at")
+  updatedAt       DateTime @map("updated_at")
+  latencyMs       Int?     @map("latency_ms")
+  source          String
+  sourceHash      String   @map("source_hash") @db.Char(64)
+  attempts        AiHistoricalUsageAttempt[]
+
+  @@index([createdAt, capability])
+  @@map("ai_historical_usage_requests")
+}
+
+model AiHistoricalUsageAttempt {
+  id                  String   @id @map("source_attempt_id")
+  requestRowId        String   @map("source_request_id")
+  attemptNumber       Int      @map("attempt_number")
+  attemptId           String   @map("attempt_id")
+  phase               String
+  dispatchState       String   @map("dispatch_state")
+  observedInputTokens Int?     @map("observed_input_tokens")
+  observedOutputTokens Int?    @map("observed_output_tokens")
+  observedUsdMicros   BigInt?  @map("observed_usd_micros")
+  deadlineAt          DateTime @map("deadline_at")
+  outcome             String?
+  providerRequestId   String?  @map("provider_request_id")
+  createdAt           DateTime @map("created_at")
+  settledAt           DateTime? @map("settled_at")
+  latencyMs           Int?     @map("latency_ms")
+  source              String
+  sourceHash          String   @map("source_hash") @db.Char(64)
+  request             AiHistoricalUsageRequest @relation(fields: [requestRowId], references: [id], onDelete: Restrict)
+
+  @@unique([requestRowId, attemptNumber])
+  @@index([dispatchState, createdAt])
+  @@map("ai_historical_usage_attempts")
+}
+
 model AiRuntimeAuthority {
   id                     String   @id @default("ai")
   generation             Int      @default(1)

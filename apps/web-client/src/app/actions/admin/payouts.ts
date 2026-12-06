@@ -69,24 +69,34 @@ export interface AdminPayoutAttemptDto {
   attemptNumber: number;
   status: string;
   providerReference?: string | null;
+  failureReason?: string | null;
+  actorId?: string | null;
   amountVnd: number;
   destinationFingerprint: string | null;
   reconciliationOutcome: 'VERIFIED_SENT' | 'FAILED' | null;
-  failureCode?: string | null;
   createdAt: string;
-  updatedAt?: string;
+  settledAt?: string | null;
 }
 
 export interface AdminPayoutTransferDetailsDto {
   payoutId: string;
+  instructorId: string;
   status: string;
   amount: number;
   bankName: string;
   bankAccount?: string | null;
   bankAccountMasked: string;
   accountHolder: string;
+  hasBankSnapshot?: boolean;
   approvedBy?: string | null;
   processedBy?: string | null;
+  adminNote?: string | null;
+  policyVersion?: string | null;
+  settlementReference?: string | null;
+  transferStartedAt?: string | null;
+  settledAt?: string | null;
+  processedAt?: string | null;
+  createdAt: string;
   attempts?: AdminPayoutAttemptDto[];
 }
 
@@ -106,8 +116,8 @@ export async function revealAdminPayoutBankAction(
     payoutId: string;
     bankName: string;
     bankAccount: string;
+    bankAccountMasked: string;
     accountHolder: string;
-    revealedAt: string;
   }>(
     `/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/bank-details/reveal`,
     { method: 'POST', body: JSON.stringify(input) },

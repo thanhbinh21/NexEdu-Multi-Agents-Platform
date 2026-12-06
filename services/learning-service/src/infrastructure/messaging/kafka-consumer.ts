@@ -368,6 +368,8 @@ export async function handleCreatorPathOrderCompletedEvent(
   }
 
   const versions: Array<Awaited<ReturnType<typeof getCourseVersionById>>> = [];
+  for (let index = 0; index < validated.entries.length; index += 8) {
+    versions.push(...await Promise.all(validated.entries.slice(index, index + 8)
   for (let index = 0; index < validated.entries.length; index += 4) {
     versions.push(...await Promise.all(validated.entries.slice(index, index + 4)
       .map((entry) => getCourseVersionById(entry.course_version_id))));

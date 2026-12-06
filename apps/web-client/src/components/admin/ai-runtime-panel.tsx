@@ -25,7 +25,7 @@ export function AdminAiRuntimePanel({ status, error }: Props) {
             </p>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>Operator tasks đang chờ/chạy: {status.activeTasks ?? 'Chưa xác định'} · Physical attempts đang HOLD toàn hệ thống (UNKNOWN): {status.heldUnknownAttempts ?? 'Chưa xác định'}</span>
-              <Link href="/admin/system-config" className="font-semibold text-primary underline">Chi tiết trạng thái</Link>
+              <Link href="/admin/settings" className="font-semibold text-primary underline">Chi tiết trạng thái</Link>
             </div>
             <section aria-label="NexEdu AI workload" className="space-y-3 rounded-xl border border-white/70 bg-white/60 p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">

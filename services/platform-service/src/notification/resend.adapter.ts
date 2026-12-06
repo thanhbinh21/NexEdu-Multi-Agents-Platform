@@ -16,6 +16,10 @@ export class EmailDeliveryError extends Error {
   }
 }
 
+export type AdminEmailDeliveryReceipt =
+  | { deliveryMode: 'DEV_SINK'; sinkRecordedAt: string; simulated: true }
+  | { deliveryMode: 'RESEND'; messageId: string; simulated: false };
+
 export type AuthEmailContent = { subject: string; text: string; html: string };
 export type EmailVerificationPurpose = 'REGISTER' | 'EMAIL_VERIFY';
 export type PasswordEmailPurpose = 'PASSWORD_RESET' | 'PASSWORD_SETUP';
@@ -139,12 +143,12 @@ async function dispatchResendEmail(
   return { status: response.status, messageId };
 }
 
-export const sendEmail = async (
+async function deliverNotificationEmailViaResend(
   to: string,
   subject: string,
   html: string,
   idempotencyKey?: string,
-): Promise<void> => {
+): Promise<{ skippedByConfig: true } | { skippedByConfig: false; messageId: string }> {
   const emailFlag = await readRuntimeSystemConfig({
     caller: 'platform-notification',
     key: 'email_notifications_enabled',
@@ -153,7 +157,7 @@ export const sendEmail = async (
   });
   if (!emailFlag.value) {
     logger.info({ errorCode: 'EMAIL_DISABLED_BY_CONFIG', provenance: emailFlag.provenance }, 'Outbound notification email skipped by SystemConfig flag');
-    return;
+    return { skippedByConfig: true };
   }
 
   const mode = process.env.AUTH_EMAIL_MODE;
@@ -161,7 +165,7 @@ export const sendEmail = async (
     if (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test') {
       throw new EmailDeliveryError('EMAIL_DELIVERY_UNAVAILABLE');
     }
-    return;
+    return { skippedByConfig: true };
   }
   if (mode !== 'resend') {
     logger.warn({ errorCode: 'EMAIL_DELIVERY_UNAVAILABLE' }, 'Email delivery is unavailable because Resend email mode is not enabled.');
@@ -188,7 +192,7 @@ export const sendEmail = async (
       throw new EmailDeliveryError('EMAIL_DELIVERY_UNCERTAIN');
     }
     logger.info({ deliveryMode: 'resend', messageId: outcome.messageId }, 'Email sent successfully via Resend');
-    return;
+    return { skippedByConfig: false, messageId: outcome.messageId };
   }
   if (outcome.status === 429) {
     logger.warn({ errorCode: 'EMAIL_DELIVERY_RETRYABLE', deliveryMode: 'resend', status: outcome.status }, 'Resend rate limit reached.');
@@ -200,6 +204,40 @@ export const sendEmail = async (
   }
   logger.error({ errorCode: 'EMAIL_DELIVERY_UNCERTAIN', deliveryMode: 'resend', status: outcome.status }, 'Email delivery outcome could not be confirmed.');
   throw new EmailDeliveryError('EMAIL_DELIVERY_UNCERTAIN');
+}
+
+export const sendEmail = async (
+  to: string,
+  subject: string,
+  html: string,
+  idempotencyKey?: string,
+): Promise<void> => {
+  await deliverNotificationEmailViaResend(to, subject, html, idempotencyKey);
+};
+
+export const sendAdminNotificationEmail = async (
+  to: string,
+  subject: string,
+  html: string,
+  idempotencyKey?: string,
+): Promise<AdminEmailDeliveryReceipt> => {
+  const normalizedAddress = extractMailboxAddress(to);
+  if (!normalizedAddress) {
+    throw new EmailDeliveryError('EMAIL_DELIVERY_UNAVAILABLE');
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    const sinkRecordedAt = new Date().toISOString();
+    logger.info(
+      { deliveryMode: 'DEV_SINK', sinkRecordedAt },
+      'Admin notification email recorded in non-delivering development sink',
+    );
+    return { deliveryMode: 'DEV_SINK', sinkRecordedAt, simulated: true };
+  }
+  const result = await deliverNotificationEmailViaResend(normalizedAddress, subject, html, idempotencyKey);
+  if (result.skippedByConfig) {
+    throw new EmailDeliveryError('EMAIL_DELIVERY_UNAVAILABLE');
+  }
+  return { deliveryMode: 'RESEND', messageId: result.messageId, simulated: false };
 };
 
 function renderAuthEmail(title: string, message: string, text: string): AuthEmailContent {

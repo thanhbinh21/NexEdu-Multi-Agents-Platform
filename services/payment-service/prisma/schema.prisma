@@ -303,7 +303,7 @@ model InstructorEarning {
   courseId        String?       @map("course_id")
   creatorPathId   String?       @map("creator_path_id")
   grossAmount     Decimal       @map("gross_amount") @db.Decimal(12, 2)
-  platformFee     Decimal       @default(0.30) @map("platform_fee") @db.Decimal(12, 2)
+  platformFee     Decimal       @map("platform_fee") @db.Decimal(12, 2)
   revenueSharePct Decimal       @default(0.7000) @map("revenue_share_pct") @db.Decimal(5, 4)
   platformFeePct  Decimal       @default(0.3000) @map("platform_fee_pct") @db.Decimal(5, 4)
   netAmount       Decimal       @map("net_amount") @db.Decimal(12, 2)

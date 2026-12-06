@@ -167,6 +167,12 @@ export interface AdminNotificationHistoryDto {
   body: string;
   eventId?: string | null;
   traceId?: string | null;
+  sourceService?: string | null;
+  sourceResourceType?: string | null;
+  lastError?: string | null;
+  metadata?: Record<string, unknown> | null;
+  readAt?: string | null;
+  sentAt?: string | null;
   createdAt: string;
 }
 

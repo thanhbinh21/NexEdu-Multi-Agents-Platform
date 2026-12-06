@@ -59,13 +59,18 @@ describe('Learning DLQ owner replay', () => {
       failedEvent: {
         findUnique: vi.fn().mockResolvedValue(event),
         findUniqueOrThrow: vi.fn().mockResolvedValue({ ...event, status: 'IGNORED' }),
+        findMany: vi.fn().mockResolvedValue([event]),
+        count: vi.fn().mockResolvedValue(1),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         update: vi.fn().mockResolvedValue({ ...event, status: 'RETRIED', retryCount: 1 }),
       },
     creatorPathEnrollmentManifest: {
       findUnique: vi.fn(),
     },
-      supportActionAudit: { create: vi.fn().mockResolvedValue({}) },
+      supportActionAudit: {
+        create: vi.fn().mockResolvedValue({}),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
     };
     outboxMock.requeueLearningOutbox.mockResolvedValue({ id: 'outbox-1', topic: 'learning.enrollment.created.v1', status: 'PENDING' });
     prisma.$transaction = vi.fn(async (callback: (tx: any) => unknown) => callback(prisma));
@@ -253,5 +258,97 @@ describe('Learning DLQ owner replay', () => {
     });
     expect(JSON.stringify(result)).not.toContain('provider token hidden');
     expect(JSON.stringify(result)).not.toContain('internal/outbox.ts');
+  });
+
+  it('preserves UNKNOWN errorCode and allows UNKNOWN and RETRIED status filters with server-side search', async () => {
+    prisma.failedEvent.findMany.mockResolvedValueOnce([
+      { ...event, id: 'failed-unknown-1', errorMessage: 'UNKNOWN_PROVIDER_OUTCOME', status: 'FAILED_AGAIN', lastFailureReason: 'UNKNOWN' },
+    ]);
+    prisma.failedEvent.count.mockResolvedValueOnce(1);
+
+    const unknownList = await controller.listFailedEvents({
+      ...request(),
+      method: 'GET',
+      query: { status: 'UNKNOWN', search: 'trace-xyz' },
+    });
+
+    expect(unknownList).toMatchObject({
+      success: true,
+      code: 200,
+      data: {
+        events: [expect.objectContaining({ id: 'failed-unknown-1', errorCode: 'UNKNOWN' })],
+      },
+    });
+    expect(JSON.stringify(unknownList)).not.toContain('lastFailureReason');
+    const whereArg = prisma.failedEvent.findMany.mock.calls[0][0].where;
+    expect(whereArg.status).toBeUndefined();
+    expect(JSON.stringify(whereArg)).toContain('UNKNOWN');
+    expect(JSON.stringify(whereArg)).toContain('trace-xyz');
+
+    await controller.listFailedEvents({
+      ...request(),
+      method: 'GET',
+      query: { status: 'RETRIED' },
+    });
+    expect(prisma.failedEvent.findMany.mock.calls[1][0].where).toMatchObject({ status: 'RETRIED' });
+  });
+
+  it('returns redacted detail DTO with supportActionAudit history', async () => {
+    prisma.failedEvent.findUnique.mockResolvedValueOnce({
+      ...event,
+      errorMessage: 'UNKNOWN',
+      lastFailureReason: 'Private failure detail: /srv/learning/private-user-data.json token=secret-value',
+      resolvedBy: null,
+      resolutionReason: null,
+      retriedAt: null,
+      claimedAt: null,
+      payload: {
+        orderId: 'order-1',
+        credentials: {
+          password: 'plain-password',
+          accessToken: 'jwt-secret-token',
+          apiSecret: 'super-secret',
+          authorization: 'Bearer abc',
+          cookie: 'sid=123',
+          bankAccount: '1234567890',
+        },
+      },
+    });
+    prisma.supportActionAudit.findMany.mockResolvedValueOnce([
+      {
+        id: 'audit-1',
+        actorId: 'admin-1',
+        action: 'DLQ_REPLAY_FAILED',
+        reason: 'Manual verification',
+        traceId: 'trace-owner-replay',
+        request: { token: 'inner-token' },
+        result: { status: 'FAILED_AGAIN' },
+        createdAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    ]);
+
+    const result = await controller.getFailedEvent({ ...request(), method: 'GET' });
+
+    expect(result).toMatchObject({
+      success: true,
+      code: 200,
+      data: {
+        id: event.id,
+        errorCode: 'UNKNOWN',
+        supportActionAudit: [expect.objectContaining({ id: 'audit-1', action: 'DLQ_REPLAY_FAILED' })],
+      },
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain('plain-password');
+    expect(serialized).not.toContain('jwt-secret-token');
+    expect(serialized).not.toContain('super-secret');
+    expect(serialized).not.toContain('Bearer abc');
+    expect(serialized).not.toContain('sid=123');
+    expect(serialized).not.toContain('1234567890');
+    expect(serialized).not.toContain('inner-token');
+    expect(serialized).not.toContain('Private failure detail');
+    expect(serialized).not.toContain('/srv/learning/private-user-data.json');
+    expect(serialized).not.toContain('secret-value');
+    expect(serialized).not.toContain('lastFailureReason');
   });
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
@@ -37,7 +37,7 @@ import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
 import { AdminTimeSeriesChart, type AdminTimeSeries } from '@/components/admin/AdminTimeSeriesChart';
 import { AdminDataState, AdminDrawer } from '@/components/admin/admin-primitives';
 import { AdminReauthDialog } from '@/components/admin/AdminReauthDialog';
-import { AdminFinanceMetric } from '@/components/admin/admin-finance-widgets';
+import { AdminFinanceLoading, AdminFinanceMetric } from '@/components/admin/admin-finance-widgets';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -87,7 +87,7 @@ function formatCreatedAt(value: string): string {
   }).format(new Date(value));
 }
 
-export default function AdminPayoutsPage() {
+function AdminPayoutsContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -213,27 +213,43 @@ export default function AdminPayoutsPage() {
     if (loading || handledDeepLink.current === initialPayoutId) return;
     handledDeepLink.current = initialPayoutId;
     const match = items.find((i) => i.id === initialPayoutId);
-    if (match) {
-      void openPayoutDrawer(match);
-      return;
-    }
-    resetPayoutDrawer(initialPayoutId, null);
-    void getAdminPayoutTransferDetailsAction(initialPayoutId).then((res) => {
-      if (activePayoutId.current !== initialPayoutId || !res.success || !res.data || res.data.payoutId !== initialPayoutId) return;
-      const d = res.data;
-      activePayoutId.current = d.payoutId;
-      setSelectedPayout({
-        id: d.payoutId,
-        instructorId: '',
-        instructorName: d.accountHolder || null,
-        amount: d.amount,
-        bankAccountMasked: d.bankAccountMasked,
-        status: d.status as AdminPayoutStatus,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+    return scheduleTask(() => {
+      if (match) {
+        void openPayoutDrawer(match);
+        return;
+      }
+      resetPayoutDrawer(initialPayoutId, null);
+      void getAdminPayoutTransferDetailsAction(initialPayoutId).then((res) => {
+        if (activePayoutId.current !== initialPayoutId) return;
+        if (!res.success || !res.data || res.data.payoutId !== initialPayoutId) {
+          resetPayoutDrawer(null, null);
+          toast('error', 'Không tải được chi tiết yêu cầu', res.message || 'Yêu cầu rút tiền không tồn tại hoặc chưa khả dụng.');
+          return;
+        }
+        const d = res.data;
+        activePayoutId.current = d.payoutId;
+        setSelectedPayout({
+          id: d.payoutId,
+          instructorId: d.instructorId,
+          instructorName: d.accountHolder || null,
+          amount: d.amount,
+          bankAccountMasked: d.bankAccountMasked,
+          status: d.status as AdminPayoutStatus,
+          adminNote: d.adminNote ?? null,
+          processedAt: d.processedAt ?? null,
+          settledAt: d.settledAt ?? null,
+          transferStartedAt: d.transferStartedAt ?? null,
+          createdAt: d.createdAt,
+          updatedAt: d.settledAt ?? d.processedAt ?? d.transferStartedAt ?? d.createdAt,
+        });
+        setDrawerDetails(d);
+      }).catch(() => {
+        if (activePayoutId.current === initialPayoutId) {
+          resetPayoutDrawer(null, null);
+          toast('error', 'Không tải được chi tiết yêu cầu');
+        }
       });
-      setDrawerDetails(d);
-    }).catch(() => { if (activePayoutId.current === initialPayoutId) toast('error', 'Không tải được chi tiết yêu cầu'); });
+    });
   }, [initialPayoutId, items, loading, openPayoutDrawer, resetPayoutDrawer]);
 
   const analyticsStatusTotals = analytics?.statusTotals;
@@ -761,5 +777,13 @@ export default function AdminPayoutsPage() {
         }}
       />
     </div>
+  );
+}
+
+export default function AdminPayoutsPage() {
+  return (
+    <Suspense fallback={<AdminFinanceLoading label="Đang tải quản lý rút tiền..." />}>
+      <AdminPayoutsContent />
+    </Suspense>
   );
 }

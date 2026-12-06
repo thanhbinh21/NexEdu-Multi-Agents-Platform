@@ -16,9 +16,13 @@ export type OrderEventType = (typeof ORDER_EVENT_TYPES)[keyof typeof ORDER_EVENT
 export interface OrderState {
   id: string;
   userId: string;
+  productType: 'COURSE' | 'CREATOR_PATH';
   courseId: string;
+  creatorPathId: string | null;
+  creatorPathTitle: string | null;
   instructorId: string;
   courseTitle: string | null;
+  productTitle: string | null;
   amount: number;
   currency: string;
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
@@ -99,13 +103,19 @@ export function foldOrderEvents(events: StoredOrderEvent[]): OrderState {
     const payload = asObject(event.payload);
 
     switch (event.eventType) {
-      case ORDER_EVENT_TYPES.ORDER_CREATED:
+      case ORDER_EVENT_TYPES.ORDER_CREATED: {
+        const productType = readNullableString(payload, 'productType') === 'CREATOR_PATH' ? 'CREATOR_PATH' : 'COURSE';
+        const productTitle = readNullableString(payload, 'productTitle');
         state = {
           id: readString(payload, 'orderId', event.orderId),
           userId: readString(payload, 'userId'),
+          productType,
           courseId: readString(payload, 'courseId'),
+          creatorPathId: readNullableString(payload, 'creatorPathId'),
+          creatorPathTitle: productType === 'CREATOR_PATH' ? productTitle : null,
           instructorId: readString(payload, 'instructorId'),
           courseTitle: readNullableString(payload, 'courseTitle'),
+          productTitle,
           amount: readNumber(payload, 'amount'),
           currency: readString(payload, 'currency', 'VND'),
           status: 'PENDING',
@@ -121,6 +131,7 @@ export function foldOrderEvents(events: StoredOrderEvent[]): OrderState {
           version: event.version,
         };
         break;
+      }
 
       case ORDER_EVENT_TYPES.PAYMENT_INSTRUCTIONS_GENERATED:
       // Historical event compatibility only; no new producer emits this name.

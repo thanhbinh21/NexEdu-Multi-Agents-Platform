@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, BellRing, ChevronLeft, ChevronRight, Loader2, RefreshCw, Send } from 'lucide-react';
-import type { NotificationAudience, NotificationBroadcastDto } from '@lms/types';
+import type { NotificationAudience, NotificationBroadcastChannel, NotificationBroadcastDto } from '@lms/types';
 import {
   createNotificationBroadcastAction,
   getAdminNotificationAudienceCountAction,
@@ -23,19 +23,48 @@ const AUDIENCE_LABEL: Record<NotificationAudience, string> = {
   CREATORS: 'Creator',
 };
 
+const CHANNEL_LABEL: Record<NotificationBroadcastChannel, string> = {
+  IN_APP: 'Chỉ In-app',
+  EMAIL: 'Chỉ Email (Dev Sink)',
+  BOTH: 'Cả In-app & Email',
+};
+
+const CHANNEL_BADGE_LABEL: Record<NotificationBroadcastChannel, string> = {
+  IN_APP: 'In-app',
+  EMAIL: 'Email · Dev Sink',
+  BOTH: 'In-app & Email',
+};
+
 const STATUS_LABEL: Record<NotificationBroadcastDto['status'], string> = {
   QUEUED: 'Đang chờ',
-  PROCESSING: 'Đang phát',
-  COMPLETED: 'Hoàn tất',
-  PARTIAL_FAILURE: 'Có người nhận chưa gửi được',
+  PROCESSING: 'Đang xử lý',
+  COMPLETED: 'Hoàn tất xử lý',
+  PARTIAL_FAILURE: 'Có lượt chưa xử lý được',
 };
 
 function formatDate(value: string) {
   return new Date(value).toLocaleString('vi-VN');
 }
 
-export function AdminNotificationBroadcastPanel() {
+function summarizeBroadcastProgress(item: NotificationBroadcastDto): string {
+  const inFlight = item.pendingCount + item.processingCount;
+  if (inFlight > 0) return `Còn ${inFlight} lượt đang xử lý`;
+  if (item.failedCount > 0) return `${item.failedCount} lượt xử lý lỗi`;
+  const ch = item.channel ?? 'IN_APP';
+  if (ch === 'EMAIL') {
+    return item.emailSentCount > 0 ? 'Đã gửi email theo cấu hình' : 'Đã chuyển qua Dev Sink (Mock)';
+  }
+  if (ch === 'BOTH') {
+    return item.emailSentCount > 0
+      ? 'Đã ghi nhận In-app & gửi Email'
+      : 'Đã ghi nhận In-app & Dev Sink Email';
+  }
+  return 'Đã ghi nhận In-app cho nhóm nhận';
+}
+
+export function AdminNotificationBroadcastPanel({ onDelivered }: { onDelivered?: () => void } = {}) {
   const [audience, setAudience] = useState<NotificationAudience>('ALL_USERS');
+  const [channel, setChannel] = useState<NotificationBroadcastChannel>('IN_APP');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [recipientCount, setRecipientCount] = useState<number | null>(null);
@@ -48,7 +77,7 @@ export function AdminNotificationBroadcastPanel() {
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [directUserId, setDirectUserId] = useState('');
-  const [directChannel, setDirectChannel] = useState<'IN_APP' | 'EMAIL' | 'BOTH'>('BOTH');
+  const [directChannel, setDirectChannel] = useState<'IN_APP' | 'EMAIL' | 'BOTH'>('IN_APP');
   const [directTitle, setDirectTitle] = useState('');
   const [directBody, setDirectBody] = useState('');
   const [directSending, setDirectSending] = useState(false);
@@ -109,7 +138,7 @@ export function AdminNotificationBroadcastPanel() {
 
   const normalizedTitle = title.trim();
   const normalizedBody = body.trim();
-  const fingerprint = JSON.stringify([audience, normalizedTitle, normalizedBody]);
+  const fingerprint = JSON.stringify([audience, channel, normalizedTitle, normalizedBody]);
   const canOpenConfirmation = Boolean(recipientCount && recipientCount > 0 && normalizedTitle && normalizedBody
     && normalizedTitle.length <= 120 && normalizedBody.length <= 5000 && !countLoading && !countError && !sending);
 
@@ -127,18 +156,23 @@ export function AdminNotificationBroadcastPanel() {
       const result = await createNotificationBroadcastAction({
         commandId,
         audience,
+        channel,
         title: normalizedTitle,
         body: normalizedBody,
         ...(snapshotHash ? { expectedSnapshotHash: snapshotHash } : {}),
       });
       if (result.success && result.data) {
-        setMessage({ kind: 'success', text: `Đợt phát đã được ghi nhận cho ${result.data.recipientCount.toLocaleString('vi-VN')} người dùng.` });
+        setMessage({
+          kind: 'success',
+          text: `Đã đưa đợt phát (${CHANNEL_LABEL[channel]}) cho ${result.data.recipientCount.toLocaleString('vi-VN')} tài khoản vào hàng đợi xử lý.`,
+        });
         setPendingCommand(null);
         setTitle('');
         setBody('');
         setHistoryPage(1);
         setConfirmOpen(false);
         await loadHistory();
+        onDelivered?.();
       } else if (result.code === 409) {
         setConfirmOpen(false);
         setPendingCommand(null);
@@ -163,8 +197,12 @@ export function AdminNotificationBroadcastPanel() {
     setHistoryError('');
     try {
       const result = await retryNotificationBroadcastAction(id);
-      if (result.success) await loadHistory();
-      else setHistoryError(result.message || 'Chưa thể đưa phần lỗi vào hàng đợi thử lại.');
+      if (result.success) {
+        await loadHistory();
+        onDelivered?.();
+      } else {
+        setHistoryError(result.message || 'Chưa thể đưa phần lỗi vào hàng đợi thử lại.');
+      }
     } catch {
       setHistoryError('Chưa xác minh được kết quả thử lại. Hãy tải lại lịch sử trước khi tiếp tục.');
     } finally {
@@ -179,14 +217,16 @@ export function AdminNotificationBroadcastPanel() {
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><BellRing className="size-5" /></span>
           <div>
             <CardTitle className="text-base font-bold text-foreground">Phát thông báo</CardTitle>
-            <CardDescription className="mt-1 text-xs text-muted-foreground">Gửi thông báo trong ứng dụng tới nhóm tài khoản đang hoạt động.</CardDescription>
+            <CardDescription className="mt-1 text-xs text-muted-foreground">
+              Gửi thông báo In-app hoặc qua Email Development Sink (không gửi mail ra ngoài trong môi trường dev) tới nhóm tài khoản đang hoạt động.
+            </CardDescription>
           </div>
         </div>
       </CardHeader>
       <CardContent className="space-y-6 pt-5">
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(280px,0.7fr)]">
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(300px,0.8fr)]">
           <div className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-[minmax(220px,0.7fr)_1fr]">
+            <div className="grid gap-4 sm:grid-cols-3">
               <label className="space-y-2 text-sm font-semibold text-foreground">
                 <span>Nhóm người nhận</span>
                 <SoftSelect
@@ -197,11 +237,21 @@ export function AdminNotificationBroadcastPanel() {
                   options={Object.entries(AUDIENCE_LABEL).map(([value, label]) => ({ value, label }))}
                 />
               </label>
+              <label className="space-y-2 text-sm font-semibold text-foreground">
+                <span>Kênh phát</span>
+                <SoftSelect
+                  aria-label="Kênh phát"
+                  value={channel}
+                  onValueChange={(value) => setChannel(value as NotificationBroadcastChannel)}
+                  size="sm"
+                  options={Object.entries(CHANNEL_LABEL).map(([value, label]) => ({ value, label }))}
+                />
+              </label>
               <div className="flex min-h-10 items-end">
                 <div className="w-full rounded-xl border border-primary/15 bg-primary/5 px-3 py-2.5 text-sm">
-                  {countLoading ? <span className="inline-flex items-center gap-2 text-muted-foreground"><Loader2 className="size-4 animate-spin" />Đang xác định số người nhận…</span>
+                  {countLoading ? <span className="inline-flex items-center gap-2 text-muted-foreground"><Loader2 className="size-4 animate-spin" />Đang đếm…</span>
                     : countError ? <span role="alert" className="inline-flex items-center gap-2 text-destructive">{countError}<Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setCountRequest((value) => value + 1)}>Thử lại</Button></span>
-                      : <><span className="font-bold text-foreground">{recipientCount?.toLocaleString('vi-VN') ?? 0}</span><span className="ml-1 text-muted-foreground">tài khoản phù hợp</span></>}
+                      : <><span className="font-bold text-foreground">{recipientCount?.toLocaleString('vi-VN') ?? 0}</span><span className="ml-1 text-muted-foreground">tài khoản</span></>}
                 </div>
               </div>
             </div>
@@ -227,22 +277,22 @@ export function AdminNotificationBroadcastPanel() {
             <div className="mt-6 space-y-3 rounded-2xl border border-border/70 bg-background/60 p-4">
               <p className="text-xs font-bold uppercase tracking-wide text-primary">Gửi thông báo trực tiếp tới 1 tài khoản</p>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Input value={directUserId} onChange={(e) => setDirectUserId(e.target.value)} placeholder="User ID người nhận..." />
+                <Input value={directUserId} onChange={(e) => setDirectUserId(e.target.value)} placeholder="User ID người nhận..." aria-label="User ID người nhận" />
                 <SoftSelect
                   aria-label="Kênh gửi trực tiếp"
                   size="sm"
                   value={directChannel}
                   onValueChange={(v) => setDirectChannel(v as 'IN_APP' | 'EMAIL' | 'BOTH')}
                   options={[
-                    { value: 'BOTH', label: 'In-App & Email' },
-                    { value: 'EMAIL', label: 'Chỉ Email' },
-                    { value: 'IN_APP', label: 'Chỉ In-App' },
+                    { value: 'IN_APP', label: 'Chỉ In-app' },
+                    { value: 'EMAIL', label: 'Chỉ Email (Dev Sink)' },
+                    { value: 'BOTH', label: 'Cả In-app & Email' },
                   ]}
                 />
               </div>
-              <Input value={directTitle} onChange={(e) => setDirectTitle(e.target.value)} placeholder="Tiêu đề thông báo cá nhân..." />
-              <Textarea value={directBody} onChange={(e) => setDirectBody(e.target.value)} placeholder="Nội dung thông báo..." className="min-h-20" />
-              {directMsg && <p className={`text-xs font-medium ${directMsg.kind === 'error' ? 'text-destructive' : 'text-emerald-700'}`}>{directMsg.text}</p>}
+              <Input value={directTitle} onChange={(e) => setDirectTitle(e.target.value)} placeholder="Tiêu đề thông báo cá nhân..." aria-label="Tiêu đề thông báo cá nhân" />
+              <Textarea value={directBody} onChange={(e) => setDirectBody(e.target.value)} placeholder="Nội dung thông báo..." aria-label="Nội dung thông báo cá nhân" className="min-h-20" />
+              {directMsg && <p role={directMsg.kind === 'error' ? 'alert' : 'status'} className={`text-xs font-medium ${directMsg.kind === 'error' ? 'text-destructive' : 'text-emerald-700'}`}>{directMsg.text}</p>}
               <Button
                 type="button"
                 size="sm"
@@ -263,16 +313,39 @@ export function AdminNotificationBroadcastPanel() {
                   } else {
                     const outcome = res.data?.emailOutcome;
                     if (outcome === 'DELIVERY_FAILED') {
-                      setDirectMsg({ kind: 'error', text: 'Đã lưu thông báo trong ứng dụng, nhưng gửi email thất bại.' });
+                      setDirectMsg({
+                        kind: 'error',
+                        text: directChannel === 'EMAIL'
+                          ? 'Gửi email thất bại; bản ghi lỗi đã được lưu để thử lại.'
+                          : 'Đã ghi nhận thông báo In-app, nhưng gửi email thất bại.',
+                      });
                     } else if (outcome === 'DISABLED_BY_CONFIG') {
-                      setDirectMsg({ kind: 'success', text: 'Đã gửi trong ứng dụng (gửi email đang tắt theo cấu hình hệ thống).' });
+                      setDirectMsg({
+                        kind: 'error',
+                        text: directChannel === 'EMAIL'
+                          ? 'Gửi email đang tắt theo cấu hình hệ thống; bản ghi đã lưu trạng thái chờ/lỗi.'
+                          : 'Đã ghi nhận In-app (gửi email đang tắt theo cấu hình hệ thống).',
+                      });
+                    } else if (outcome === 'DEV_SINK') {
+                      setDirectMsg({
+                        kind: 'success',
+                        text: directChannel === 'EMAIL'
+                          ? 'Đã ghi nhận bản ghi Email qua Dev Sink (Mock, không gửi mail thật).'
+                          : 'Đã ghi nhận In-app và chuyển bản ghi Email qua Dev Sink (Mock).',
+                      });
                     } else if (outcome === 'SENT') {
-                      setDirectMsg({ kind: 'success', text: 'Đã gửi thành công (trong ứng dụng và email).' });
+                      setDirectMsg({
+                        kind: 'success',
+                        text: directChannel === 'EMAIL'
+                          ? 'Đã gửi email cho người dùng.'
+                          : 'Đã gửi thành công (In-app và Email).',
+                      });
                     } else {
-                      setDirectMsg({ kind: 'success', text: 'Đã gửi thông báo trong ứng dụng thành công.' });
+                      setDirectMsg({ kind: 'success', text: 'Đã ghi nhận thông báo In-app thành công.' });
                     }
                     setDirectTitle('');
                     setDirectBody('');
+                    onDelivered?.();
                   }
                 }}
               >
@@ -288,25 +361,46 @@ export function AdminNotificationBroadcastPanel() {
               : history.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">Chưa có đợt phát nào.</p>
                 : <div className="mt-4 space-y-3">
                   {history.map((item) => {
-                    const progress = item.recipientCount > 0 ? Math.round((item.deliveredCount / item.recipientCount) * 100) : 0;
+                    const broadcastChannel: NotificationBroadcastChannel = item.channel ?? 'IN_APP';
+                    const expectedDeliveries = broadcastChannel === 'BOTH' ? item.recipientCount * 2 : item.recipientCount;
+                    const progress = expectedDeliveries > 0 ? Math.min(100, Math.round((item.deliveredCount / expectedDeliveries) * 100)) : 0;
                     return (
                       <div key={item.id} className="rounded-xl border border-white bg-white/80 p-3 shadow-xs">
-                        <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-foreground">{item.title}</p>
                             <p className="mt-0.5 text-xs text-muted-foreground">{AUDIENCE_LABEL[item.audience]} · {formatDate(item.createdAt)}</p>
                           </div>
-                          <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold ${item.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' : item.status === 'PARTIAL_FAILURE' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>{STATUS_LABEL[item.status]}</span>
+                          <div className="flex shrink-0 flex-col items-end gap-1">
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${item.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' : item.status === 'PARTIAL_FAILURE' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>{STATUS_LABEL[item.status]}</span>
+                            <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                              {CHANNEL_BADGE_LABEL[broadcastChannel]}
+                            </span>
+                          </div>
                         </div>
                         <div className="mt-3 flex items-center gap-3">
-                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={`Tiến độ ${item.title}`} aria-valuemin={0} aria-valuemax={item.recipientCount} aria-valuenow={item.deliveredCount}>
+                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={`Tiến độ ${item.title}`} aria-valuemin={0} aria-valuemax={expectedDeliveries} aria-valuenow={item.deliveredCount}>
                             <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress}%` }} />
                           </div>
-                          <span className="whitespace-nowrap text-xs font-semibold tabular-nums text-foreground">{item.deliveredCount}/{item.recipientCount}</span>
+                          <span className="whitespace-nowrap text-xs font-semibold tabular-nums text-foreground">{item.deliveredCount}/{expectedDeliveries}</span>
+                        </div>
+                        <div className="mt-2 space-y-1 text-[11px] text-muted-foreground">
+                          {broadcastChannel !== 'EMAIL' && (
+                            <p className="tabular-nums">
+                              In-app đã ghi nhận: <strong className="text-foreground">{item.persistedCount ?? 0}/{item.recipientCount}</strong> · Đã đọc: <strong className="text-foreground">{item.readCount ?? 0}</strong>
+                            </p>
+                          )}
+                          {broadcastChannel !== 'IN_APP' && (
+                            <p className="tabular-nums">
+                              {(item.emailSentCount ?? 0) > 0
+                                ? <>Email đã gửi: <strong className="text-foreground">{item.emailSentCount}/{item.recipientCount}</strong></>
+                                : <>Dev Sink Email (Mock): <strong className="text-foreground">{item.emailSinkCount ?? 0}/{item.recipientCount}</strong></>}
+                            </p>
+                          )}
                         </div>
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
                           <span>Người phát: {item.createdByName || `Admin · ${item.createdBy.slice(0, 8)}`}</span>
-                          <span>{item.pendingCount + item.processingCount > 0 ? `Còn ${item.pendingCount + item.processingCount} đang xử lý` : item.failedCount > 0 ? `${item.failedCount} chưa gửi được` : 'Đã gửi tới toàn bộ nhóm'}</span>
+                          <span>{summarizeBroadcastProgress(item)}</span>
                         </div>
                         {item.failedCount > 0 && (
                           <Button variant="outline" size="sm" disabled={retryingId === item.id} onClick={() => void retryBroadcast(item.id)} className="mt-3 h-8 gap-1.5 rounded-lg text-xs">
@@ -336,12 +430,12 @@ export function AdminNotificationBroadcastPanel() {
         <DialogContent onClose={!sending ? () => setConfirmOpen(false) : undefined} className="max-w-xl">
           <DialogHeader>
             <DialogTitle id="broadcast-confirm-title">Xác nhận phát thông báo</DialogTitle>
-            <DialogDescription id="broadcast-confirm-description">Kiểm tra nhóm nhận và nội dung trước khi ghi nhận đợt phát.</DialogDescription>
+            <DialogDescription id="broadcast-confirm-description">Kiểm tra nhóm nhận, kênh phát và nội dung trước khi ghi nhận đợt phát.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="rounded-xl border border-primary/15 bg-primary/5 p-4">
-              <p className="text-xs font-bold uppercase tracking-wide text-primary">Nhóm nhận</p>
-              <p className="mt-1 text-base font-bold text-foreground">{AUDIENCE_LABEL[audience]}</p>
+              <p className="text-xs font-bold uppercase tracking-wide text-primary">Nhóm nhận & Kênh phát</p>
+              <p className="mt-1 text-base font-bold text-foreground">{AUDIENCE_LABEL[audience]} · {CHANNEL_LABEL[channel]}</p>
               <p className="mt-1 text-sm text-muted-foreground">{recipientCount?.toLocaleString('vi-VN')} tài khoản đang hoạt động · không bao gồm Admin</p>
             </div>
             <div>
