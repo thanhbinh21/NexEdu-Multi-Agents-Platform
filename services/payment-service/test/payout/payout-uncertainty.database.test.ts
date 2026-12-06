@@ -28,6 +28,8 @@ describe.runIf(process.env.NODE_ENV === 'development')('payout reconciliation ag
   const initiator = randomUUID();
   const reviewer = randomUUID();
   const traceId = randomUUID();
+  const createdPayoutIds: string[] = [];
+  const createdEarningIds: string[] = [];
 
   beforeAll(async () => {
     const target = resolveDevelopmentTarget('payment');
@@ -40,7 +42,22 @@ describe.runIf(process.env.NODE_ENV === 'development')('payout reconciliation ag
     // The fixture Auth boundary uses only in-process proofs. This key binds fixture destinations.
     vi.stubEnv('INTERNAL_SERVICE_SECRET', traceId);
   }, 30_000);
-  afterAll(async () => { vi.unstubAllEnvs(); await db.$disconnect(); });
+  afterAll(async () => {
+    try {
+      if (createdPayoutIds.length > 0) {
+        await db.payoutAttempt.deleteMany({ where: { payoutId: { in: createdPayoutIds } } });
+        await db.payoutAllocation.deleteMany({ where: { payoutId: { in: createdPayoutIds } } });
+        await db.payout.deleteMany({ where: { id: { in: createdPayoutIds } } });
+        await db.outboxEvent.deleteMany({ where: { traceId, eventKey: { in: createdPayoutIds } } });
+      }
+      if (createdEarningIds.length > 0) {
+        await db.instructorEarning.deleteMany({ where: { id: { in: createdEarningIds } } });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await db.$disconnect();
+    }
+  });
 
   type Operation = 'getPayoutTransferDetails' | 'reconcilePayoutTransfer' | 'startPayoutTransfer' | 'markPayoutTransferUncertain' | 'settlePayout' | 'updatePayout';
   async function call(operation: Operation, id: string, body: unknown = {}, actor = reviewer, key: string = randomUUID()) {
@@ -54,10 +71,12 @@ describe.runIf(process.env.NODE_ENV === 'development')('payout reconciliation ag
 
   async function fixture() {
     const id = randomUUID(), attemptId = randomUUID(), instructorId = randomUUID(), earningId = randomUUID();
+    createdPayoutIds.push(id);
+    createdEarningIds.push(earningId);
     const destination = { bankName: 'Synthetic bank', accountHolder: 'Synthetic fixture', bankAccount: '000000000001', approvedBy: approver };
     const amount = 50_000;
     await db.$transaction(async tx => {
-      await tx.instructorEarning.create({ data: { id: earningId, instructorId, orderId: randomUUID(), grossAmount: amount, netAmount: amount, status: 'AVAILABLE' } });
+      await tx.instructorEarning.create({ data: { id: earningId, instructorId, orderId: randomUUID(), grossAmount: amount, platformFee: 0, netAmount: amount, status: 'AVAILABLE' } });
       await tx.payout.create({ data: { id, instructorId, status: 'APPROVED', amount, bankAccountMasked: '********0001',
         destinationSnapshot: destination, attemptCount: 1, adminNote: 'Synthetic reconciliation DB regression', transferStartedBy: initiator, transferStartedAt: new Date(),
         allocations: { create: { earningId, amount, status: 'RESERVED' } },

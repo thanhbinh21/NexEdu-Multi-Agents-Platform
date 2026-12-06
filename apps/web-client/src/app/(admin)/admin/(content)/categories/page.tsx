@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
-import { Edit3, FolderTree, Plus, Search, Trash2 } from 'lucide-react';
+import { Edit3, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { PageHeader } from '@/components/ui/page-header';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
+import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
+import { AdminDataState, AdminToolbar } from '@/components/admin/admin-primitives';
 import {
   Table,
   TableBody,
@@ -38,10 +38,11 @@ export default function AdminCategoriesPage() {
   const [categories, setCategories] = useState<AdminCategoryDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
@@ -53,7 +54,7 @@ export default function AdminCategoriesPage() {
 
   const fetchCategories = async () => {
     setLoading(true);
-    setError('');
+    setError(null);
     const res = await getAdminCategoriesAction();
     if (res.success && res.data) {
       setCategories(res.data);
@@ -118,39 +119,46 @@ export default function AdminCategoriesPage() {
       message: `Bạn có chắc muốn xóa danh mục "${category.name}"? Hành động này chỉ thực hiện khi danh mục chưa có khóa học.`,
       variant: 'danger',
       onConfirm: async () => {
-        const res = await deleteAdminCategoryAction(category.id);
-        if (res.success) {
-          toast('success', 'Đã xóa danh mục');
-          await fetchCategories();
-          if (editingId === category.id) resetForm();
-          return true;
+        setDeleting(true);
+        try {
+          const res = await deleteAdminCategoryAction(category.id);
+          if (res.success) {
+            toast('success', 'Đã xóa danh mục');
+            await fetchCategories();
+            if (editingId === category.id) resetForm();
+            return true;
+          }
+          toast('error', 'Không thể xóa danh mục', res.message || 'Danh mục có thể đang được khóa học sử dụng.');
+          return false;
+        } finally {
+          setDeleting(false);
         }
-        toast('error', 'Không thể xóa danh mục', res.message || 'Danh mục có thể đang được khóa học sử dụng.');
-        return false;
       },
     });
   };
 
   return (
-    <div className="space-y-8">
-      <PageHeader
-        eyebrow="Nội dung"
+    <div className="space-y-6 pb-4">
+      <AdminPageHeader
+        eyebrow="Nội dung Creator"
         title="Quản lý danh mục"
         description="Tạo, cập nhật và sắp xếp danh mục khóa học để giữ hệ thống discovery nhất quán."
-        variant="workspace"
       />
 
-      {error && <div className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm font-semibold text-destructive">{error}</div>}
-
-      <div className="grid gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
-        <Card className="glass-panel rounded-2xl border-white/70 h-fit">
+      <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <Card className="glass-panel h-fit rounded-2xl border-white/70">
           <CardHeader className="border-b border-white/50 pb-4">
-            <CardTitle className="text-base font-bold text-foreground">{editingId ? 'Cập nhật danh mục' : 'Tạo danh mục mới'}</CardTitle>
+            <CardTitle className="text-base font-bold text-foreground">
+              {editingId ? 'Cập nhật danh mục' : 'Tạo danh mục mới'}
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 pt-5">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Tên danh mục</label>
+              <label htmlFor="category-name" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Tên danh mục
+              </label>
               <Input
+                id="category-name"
                 placeholder="VD: Lập trình Web"
                 className="h-10 rounded-xl"
                 value={form.name}
@@ -158,8 +166,11 @@ export default function AdminCategoriesPage() {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Slug</label>
+              <label htmlFor="category-slug" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Slug
+              </label>
               <Input
+                id="category-slug"
                 className="h-10 rounded-xl"
                 value={form.slug}
                 onChange={(e) => setForm((prev) => ({ ...prev, slug: e.target.value }))}
@@ -167,8 +178,11 @@ export default function AdminCategoriesPage() {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Thứ tự ưu tiên</label>
+              <label htmlFor="category-order" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Thứ tự ưu tiên
+              </label>
               <Input
+                id="category-order"
                 type="number"
                 min={0}
                 className="h-10 rounded-xl"
@@ -178,11 +192,11 @@ export default function AdminCategoriesPage() {
             </div>
             <div className="flex gap-3 pt-2">
               <Button className="flex-1 gap-2 rounded-xl font-bold shadow-xs" disabled={saving || !form.name.trim()} onClick={handleSubmit}>
-                <Plus className="size-4" />
+                <Plus className="size-4" aria-hidden="true" />
                 {saving ? 'Đang lưu...' : editingId ? 'Cập nhật' : 'Tạo mới'}
               </Button>
               {editingId && (
-                <Button variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={resetForm}>
+                <Button type="button" variant="outline" className="rounded-xl bg-white/70 font-bold shadow-xs" onClick={resetForm}>
                   Hủy
                 </Button>
               )}
@@ -190,42 +204,39 @@ export default function AdminCategoriesPage() {
           </CardContent>
         </Card>
 
-        <Card className="glass-panel rounded-2xl border-white/70">
-          <CardHeader className="border-b border-white/50 pb-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <CardTitle className="text-base font-bold text-foreground">Danh sách danh mục</CardTitle>
-              <div className="relative w-full sm:w-72">
-                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Tìm danh mục..."
-                  className="h-10 rounded-xl pl-9"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="pt-5">
-            {loading ? (
-              <LoadingState title="Đang tải danh mục..." />
-            ) : error && filtered.length === 0 ? (
-              <ErrorState title="Chưa thể tải danh mục" description={error} onRetry={() => void fetchCategories()} />
-            ) : filtered.length === 0 ? (
-              <EmptyState
-                icon={FolderTree}
-                title="Không tìm thấy danh mục nào"
-                description={search ? 'Thử tìm kiếm với từ khóa khác.' : 'Chưa có danh mục nào được tạo.'}
-              />
-            ) : (
-              <div className="overflow-x-auto rounded-xl border border-white/70">
-                <Table>
+        <div className="min-w-0 space-y-4">
+          <AdminToolbar
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Tìm theo tên hoặc slug danh mục..."
+            activeChips={
+              search.trim()
+                ? [{ key: 'search', label: `Từ khóa: ${search.trim()}`, onRemove: () => setSearch('') }]
+                : []
+            }
+            onReset={() => setSearch('')}
+          />
+
+          <AdminDataState
+            loading={loading}
+            error={filtered.length === 0 ? error : null}
+            onRetry={() => void fetchCategories()}
+            empty={!loading && !error && filtered.length === 0}
+            isFiltered={Boolean(search.trim())}
+            onClearFilters={() => setSearch('')}
+            emptyTitle="Không tìm thấy danh mục nào"
+            emptyDescription={search ? 'Thử tìm kiếm với từ khóa khác.' : 'Chưa có danh mục nào được tạo.'}
+          >
+            <Card className="glass-panel rounded-2xl border-white/70">
+              <CardContent className="p-0">
+                <Table aria-label="Danh sách danh mục khóa học">
                   <TableHeader>
                     <TableRow className="border-b border-white/50 hover:bg-transparent">
                       <TableHead className="font-bold text-muted-foreground">Tên</TableHead>
                       <TableHead className="font-bold text-muted-foreground">Slug</TableHead>
-                      <TableHead className="font-bold text-muted-foreground text-center">Thứ tự</TableHead>
-                      <TableHead className="font-bold text-muted-foreground text-center">Khóa học</TableHead>
-                      <TableHead className="font-bold text-muted-foreground text-right">Thao tác</TableHead>
+                      <TableHead className="text-center font-bold text-muted-foreground">Thứ tự</TableHead>
+                      <TableHead className="text-center font-bold text-muted-foreground">Khóa học</TableHead>
+                      <TableHead className="text-right font-bold text-muted-foreground">Thao tác</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -237,12 +248,24 @@ export default function AdminCategoriesPage() {
                         <TableCell className="text-center text-xs font-bold text-foreground">{category.courseCount ?? 0}</TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-2">
-                            <Button variant="outline" size="sm" className="rounded-xl gap-1 text-xs font-semibold bg-white/70 shadow-xs" onClick={() => handleEdit(category)}>
-                              <Edit3 className="size-3" />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="gap-1 rounded-xl bg-white/70 text-xs font-semibold shadow-xs"
+                              onClick={() => handleEdit(category)}
+                            >
+                              <Edit3 className="size-3" aria-hidden="true" />
                               Sửa
                             </Button>
-                            <Button variant="destructive" size="sm" className="rounded-xl gap-1 text-xs font-bold shadow-xs" onClick={() => handleDelete(category)}>
-                              <Trash2 className="size-3" />
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              size="sm"
+                              className="gap-1 rounded-xl text-xs font-bold shadow-xs"
+                              onClick={() => handleDelete(category)}
+                            >
+                              <Trash2 className="size-3" aria-hidden="true" />
                               Xóa
                             </Button>
                           </div>
@@ -251,22 +274,23 @@ export default function AdminCategoriesPage() {
                     ))}
                   </TableBody>
                 </Table>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+              </CardContent>
+            </Card>
+          </AdminDataState>
+        </div>
       </div>
 
       <ConfirmDialog
         isOpen={confirmDialog.isOpen}
-        onClose={() => setConfirmDialog((prev) => ({ ...prev, isOpen: false }))}
+        onClose={() => {
+          if (!deleting) setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+        }}
         onConfirm={confirmDialog.onConfirm}
         title={confirmDialog.title}
         message={confirmDialog.message}
         variant={confirmDialog.variant}
+        loading={deleting}
       />
     </div>
   );
 }
-
-

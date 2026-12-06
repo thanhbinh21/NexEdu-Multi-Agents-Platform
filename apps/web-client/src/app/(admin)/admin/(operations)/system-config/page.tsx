@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   ArrowUpRight,
@@ -128,6 +128,7 @@ function resolveBooleanFlag(stored: AdminSystemConfigDto | undefined, fallback: 
 
 export default function AdminSystemConfigPage() {
   const pathname = usePathname() || '/admin/settings';
+  const router = useRouter();
   const searchParams = useSearchParams();
   const rawTab = searchParams.get('tab');
   const activeTab: SettingsTab =
@@ -253,7 +254,7 @@ export default function AdminSystemConfigPage() {
     if (nextTab === 'flags') next.delete('tab');
     else next.set('tab', nextTab);
     const qs = next.toString();
-    window.history.replaceState(null, '', `${pathname}${qs ? `?${qs}` : ''}`);
+    router.replace(`${pathname}${qs ? `?${qs}` : ''}`, { scroll: false });
   }
 
   const configMap = useMemo(() => new Map(configs.map((item) => [item.key, item])), [configs]);
@@ -470,6 +471,56 @@ export default function AdminSystemConfigPage() {
           {activeTab === 'reference' && (
             <div className="space-y-6">
               <AdminAiRuntimePanel status={aiRuntime} error={aiRuntimeError} />
+
+              <Card className="glass-panel rounded-2xl border-white/70">
+                <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 border-b border-white/50 pb-4">
+                  <div>
+                    <CardTitle className="text-base font-bold">Trạng thái cổng thanh toán SePay (Chỉ đọc)</CardTitle>
+                    <CardDescription className="text-xs">
+                      Tổng hợp từ cấu hình thanh toán công khai và khả năng kết nối Payment owner; không hiển thị khóa bí mật hay biến môi trường.
+                    </CardDescription>
+                  </div>
+                  <StatusBadge
+                    status={
+                      policyError
+                        ? 'DEGRADED'
+                        : resolveBooleanFlag(configMap.get('sepay_enabled'), true)
+                          ? 'ENABLED'
+                          : 'DISABLED'
+                    }
+                    size="sm"
+                  />
+                </CardHeader>
+                <CardContent className="grid gap-3 pt-5 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-xl border border-white/70 bg-white/60 p-3.5">
+                    <p className="text-xs text-muted-foreground">Cổng mặc định</p>
+                    <p className="mt-1 font-mono text-sm font-bold text-foreground">
+                      {formatStoredValue(configMap.get('payment_provider')?.value ?? 'SEPAY')}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-white/70 bg-white/60 p-3.5">
+                    <p className="text-xs text-muted-foreground">Hiển thị checkout SePay</p>
+                    <p className="mt-1 text-sm font-bold text-foreground">
+                      {resolveBooleanFlag(configMap.get('sepay_enabled'), true) ? 'Đang bật' : 'Đang tắt'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-white/70 bg-white/60 p-3.5">
+                    <p className="text-xs text-muted-foreground">Thời hạn đơn chờ</p>
+                    <p className="mt-1 text-sm font-bold text-foreground">
+                      {configMap.get('order_pending_minutes')?.value !== undefined
+                        ? `${formatStoredValue(configMap.get('order_pending_minutes')?.value)} phút`
+                        : 'Mặc định hệ thống'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-white/70 bg-white/60 p-3.5">
+                    <p className="text-xs text-muted-foreground">Payment owner</p>
+                    <p className="mt-1 text-sm font-bold text-foreground">
+                      {policyError ? 'Gián đoạn kết nối' : commercialPolicy ? 'Sẵn sàng' : 'Chưa có chính sách'}
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+
               {STORED_GROUPS.map((group) => (
                 <Card key={group.id} className="glass-panel rounded-2xl border-white/70">
                   <CardHeader className="border-b border-white/50 pb-4">

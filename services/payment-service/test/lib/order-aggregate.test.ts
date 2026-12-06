@@ -111,4 +111,24 @@ describe('foldOrderEvents', () => {
     expect(state.status).toBe('REFUNDED');
     expect(state.version).toBe(3);
   });
+
+  it('preserves CREATOR_PATH productType, creatorPathId, and creatorPathTitle when folding events', () => {
+    const state = foldOrderEvents([
+      event(1, ORDER_EVENT_TYPES.ORDER_CREATED, {
+        orderId: 'path-order-1',
+        userId: 'user-1',
+        productType: 'CREATOR_PATH',
+        creatorPathId: 'path-1',
+        productTitle: 'System Design Path',
+        instructorId: 'creator-1',
+        amount: 300_000,
+        currency: 'VND',
+        paymentCode: 'NEXEDU-PATH-1',
+      }),
+    ]);
+
+    expect(state.productType).toBe('CREATOR_PATH');
+    expect(state.creatorPathId).toBe('path-1');
+    expect(state.creatorPathTitle).toBe('System Design Path');
+  });
 });

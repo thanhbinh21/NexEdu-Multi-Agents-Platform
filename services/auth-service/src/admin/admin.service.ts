@@ -871,6 +871,22 @@ export class AdminService {
     return { success: true, code: 200, message: 'Stats retrieved successfully', data: { totalUsers, usersByRole: roleMap, newUsersThisMonth, usersByStatus: statusMap }, trace_id: traceId } as ApiResponse<any>;
   }
 
+  private parseAuditDate(raw: unknown, bound: 'from' | 'to', traceId: string): Date | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    const value = String(raw).trim();
+    if (!value) return undefined;
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value)
+      ? new Date(bound === 'from' ? `${value}T00:00:00.000+07:00` : `${value}T23:59:59.999+07:00`)
+      : new Date(value);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new HttpException(
+        { success: false, code: 400, message: 'Khoảng thời gian tra cứu nhật ký chưa hợp lệ.', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    return parsed;
+  }
+
   async listAuditLogs(query: any, traceId: string) {
     const page = Math.max(1, parseInt(query.page) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(query.limit) || 20));
@@ -878,7 +894,19 @@ export class AdminService {
     const resourceType = String(query.resourceType || '').trim();
     const actorId = String(query.actorId || '').trim();
     const resourceId = String(query.resourceId || '').trim();
+    const outcomeFilter = String(query.outcome || '').trim().toUpperCase();
+    const reasonFilter = String(query.reason || '').trim().slice(0, 200);
+    const fromDate = this.parseAuditDate(query.from, 'from', traceId);
+    const toDate = this.parseAuditDate(query.to, 'to', traceId);
+    if (fromDate && toDate && fromDate.getTime() > toDate.getTime()) {
+      throw new HttpException(
+        { success: false, code: 400, message: 'Ngày bắt đầu phải nhỏ hơn hoặc bằng ngày kết thúc.', data: null, trace_id: traceId } as ApiResponse<null>,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
     const where: Record<string, any> = {};
+    const andConditions: Record<string, any>[] = [];
     if (action) where.action = { contains: action, mode: 'insensitive' };
     if (resourceType) {
       const types = resourceType.split(',').map((t) => t.trim()).filter(Boolean);
@@ -886,11 +914,72 @@ export class AdminService {
         ? { in: types }
         : { contains: resourceType, mode: 'insensitive' };
     }
+    const actorRole = String(query.actorRole || '').trim().toUpperCase();
+    if (actorRole && actorRole !== 'ALL') {
+      where.actorRole = actorRole === 'LEARNER' || actorRole === 'STUDENT'
+        ? { in: ['LEARNER', 'STUDENT'] }
+        : actorRole;
+    }
+    if (fromDate || toDate) {
+      where.createdAt = {
+        ...(fromDate ? { gte: fromDate } : {}),
+        ...(toDate ? { lte: toDate } : {}),
+      };
+    }
+    if (outcomeFilter && outcomeFilter !== 'ALL') {
+      if (outcomeFilter === 'FAILED') {
+        andConditions.push({
+          OR: [
+            { payload: { path: ['outcome'], equals: 'FAILED' } },
+            { action: { endsWith: '_FAILED' } },
+            { action: { endsWith: '_ERROR' } },
+          ],
+        });
+      } else if (outcomeFilter === 'DENIED') {
+        andConditions.push({
+          OR: [
+            { payload: { path: ['outcome'], equals: 'DENIED' } },
+            { action: { endsWith: '_DENIED' } },
+            { action: { endsWith: '_REJECTED' } },
+          ],
+        });
+      } else if (outcomeFilter === 'UNKNOWN') {
+        andConditions.push({
+          OR: [
+            { payload: { path: ['outcome'], equals: 'UNKNOWN' } },
+            { action: { endsWith: '_UNKNOWN' } },
+          ],
+        });
+      } else if (outcomeFilter === 'SUCCESS') {
+        andConditions.push({
+          OR: [
+            { payload: { path: ['outcome'], equals: 'SUCCESS' } },
+            {
+              AND: [
+                { action: { not: { endsWith: '_FAILED' } } },
+                { action: { not: { endsWith: '_DENIED' } } },
+                { action: { not: { endsWith: '_REJECTED' } } },
+                { action: { not: { endsWith: '_ERROR' } } },
+                { action: { not: { endsWith: '_UNKNOWN' } } },
+              ],
+            },
+          ],
+        });
+      } else {
+        andConditions.push({ payload: { path: ['outcome'], equals: outcomeFilter } });
+      }
+    }
+    if (reasonFilter) {
+      andConditions.push({ payload: { path: ['reason'], string_contains: reasonFilter, mode: 'insensitive' } });
+    }
     if (actorId && resourceId && actorId === resourceId) {
-      where.OR = [{ actorId }, { resourceId }];
+      andConditions.push({ OR: [{ actorId }, { resourceId }] });
     } else {
       if (actorId) where.actorId = actorId;
       if (resourceId) where.resourceId = resourceId;
+    }
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
     }
 
     const [logs, total] = await Promise.all([
@@ -912,7 +1001,31 @@ export class AdminService {
       data: {
         items: logs.map((item) => {
           const actor = actorMap.get(item.actorId) || null;
-          return { ...item, actorName: actor?.name || null, actorEmail: actor?.email || null };
+          const payloadRecord = item.payload && typeof item.payload === 'object' && !Array.isArray(item.payload)
+            ? (item.payload as Record<string, unknown>)
+            : null;
+          const reason = typeof payloadRecord?.reason === 'string' && payloadRecord.reason.trim()
+            ? payloadRecord.reason.trim()
+            : null;
+          const rawOutcome = typeof payloadRecord?.outcome === 'string' && payloadRecord.outcome.trim()
+            ? payloadRecord.outcome.trim().toUpperCase()
+            : null;
+          const outcome = rawOutcome
+            ?? (/(_FAILED|_ERROR)$/i.test(item.action)
+              ? 'FAILED'
+              : /(_DENIED|_REJECTED)$/i.test(item.action)
+                ? 'DENIED'
+                : /_UNKNOWN$/i.test(item.action)
+                  ? 'UNKNOWN'
+                  : 'SUCCESS');
+          return {
+            ...item,
+            actorRole: item.actorRole,
+            actorName: actor?.name || null,
+            actorEmail: actor?.email || null,
+            reason,
+            outcome,
+          };
         }),
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
       },

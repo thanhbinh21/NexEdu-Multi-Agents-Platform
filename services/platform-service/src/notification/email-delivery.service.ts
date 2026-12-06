@@ -1,7 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { DrainTracker } from '@lms/nestjs-common';
 import { ConcurrencyGate } from '../lib/concurrency-gate.js';
-import { EmailDeliveryError, sendAuthEmail, sendCreatorInvitationEmail, sendEmail, type AuthEmailContent } from './resend.adapter.js';
+import {
+  EmailDeliveryError,
+  sendAdminNotificationEmail,
+  sendAuthEmail,
+  sendCreatorInvitationEmail,
+  sendEmail,
+  type AdminEmailDeliveryReceipt,
+  type AuthEmailContent,
+} from './resend.adapter.js';
 
 const CRITICAL_EMAIL_CONCURRENCY = 2;
 const BULK_EMAIL_CONCURRENCY = 1;
@@ -15,6 +23,11 @@ export class EmailDeliveryService {
 
   sendNotificationEmail(to: string, subject: string, html: string, idempotencyKey?: string): Promise<void> {
     return this.drain.track(this.runWithSlot(this.bulkDelivery, () => sendEmail(to, subject, html, idempotencyKey),
+      () => new EmailDeliveryError('EMAIL_DELIVERY_RETRYABLE')));
+  }
+
+  sendAdminNotificationEmail(to: string, subject: string, html: string, idempotencyKey?: string): Promise<AdminEmailDeliveryReceipt> {
+    return this.drain.track(this.runWithSlot(this.bulkDelivery, () => sendAdminNotificationEmail(to, subject, html, idempotencyKey),
       () => new EmailDeliveryError('EMAIL_DELIVERY_RETRYABLE')));
   }
 

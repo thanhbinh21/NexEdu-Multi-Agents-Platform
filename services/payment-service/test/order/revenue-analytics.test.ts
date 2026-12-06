@@ -235,4 +235,34 @@ describe('OrderController revenue analytics', () => {
     expect(prisma.order.aggregate).not.toHaveBeenCalled();
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
+
+  it('flags integrityWarning when grossRevenue differs from platformFeeRevenue + creatorAccruedRevenue', async () => {
+    const prisma = {
+      order: {
+        aggregate: vi.fn().mockResolvedValue({ _sum: { amount: 100_000 }, _count: { _all: 1 } }),
+        groupBy: vi.fn().mockResolvedValue([]),
+      },
+      $queryRaw: vi.fn().mockResolvedValue([{
+        bucketKey: '2026-01-01',
+        grossRevenue: { toNumber: () => 100_000 },
+        platformFeeRevenue: { toNumber: () => 0.3 },
+        creatorAccruedRevenue: { toNumber: () => 70_000 },
+        completedOrders: 1,
+        anomalousEarningsCount: 1,
+      }]),
+    };
+    const response = createResponse();
+    const result = await new OrderController(prisma as never).getAdminRevenueAnalytics({
+      query: { from: '2026-01-01T00:00:00.000Z', to: '2026-02-01T00:00:00.000Z', interval: 'day' },
+      headers: { 'x-trace-id': 'trace-revenue-integrity' },
+    } as never, response);
+
+    expect(result).toMatchObject({
+      success: true,
+      data: {
+        integrityWarning: true,
+        anomalousEarningsCount: 1,
+      },
+    });
+  });
 });

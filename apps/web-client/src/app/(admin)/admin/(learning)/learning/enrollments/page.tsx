@@ -4,25 +4,25 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  Award,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
-  ExternalLink,
   GitBranch,
   GraduationCap,
   ShieldCheck,
 } from 'lucide-react';
 import {
   getAdminAssessmentAttemptsAction,
-  getAdminCertificatesAction,
   getAdminEnrollmentDetailAction,
   getAdminLearningEnrollmentsAction,
+  getAdminLearningLearnerDetailAction,
+  getAdminLearningLearnersAction,
   getAdminPersonalRoadmapsAction,
   type AdminAssessmentAttemptItemDto,
-  type AdminCertificateItemDto,
   type AdminEnrollmentDetailDto,
   type AdminEnrollmentItemDto,
+  type AdminLearningLearnerDetailDto,
+  type AdminLearningLearnerItemDto,
   type AdminPersonalRoadmapItemDto,
 } from '@/app/actions/admin/learning';
 import type { PaginationDto } from '@/app/actions/admin/types';
@@ -36,7 +36,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { DEFAULT_ADMIN_TIME_ZONE } from '@/lib/admin-time';
 
-type LearningTab = 'enrollments' | 'roadmaps' | 'assessments' | 'certificates';
+type LearningTab = 'learners' | 'enrollments' | 'roadmaps' | 'assessments';
 
 const ICT_DATE_TIME = new Intl.DateTimeFormat('vi-VN', {
   timeZone: DEFAULT_ADMIN_TIME_ZONE,
@@ -49,9 +49,9 @@ export default function AdminLearningEnrollmentsPage() {
   const searchParams = useSearchParams();
   const rawTab = searchParams.get('tab');
   const activeTab: LearningTab =
-    rawTab === 'roadmaps' || rawTab === 'assessments' || rawTab === 'certificates'
+    rawTab === 'enrollments' || rawTab === 'roadmaps' || rawTab === 'assessments'
       ? rawTab
-      : 'enrollments';
+      : 'learners';
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -62,14 +62,31 @@ export default function AdminLearningEnrollmentsPage() {
   const [pagination, setPagination] = useState<PaginationDto | null>(null);
 
   const [enrollments, setEnrollments] = useState<AdminEnrollmentItemDto[]>([]);
+  const [learners, setLearners] = useState<AdminLearningLearnerItemDto[]>([]);
   const [roadmaps, setRoadmaps] = useState<AdminPersonalRoadmapItemDto[]>([]);
   const [assessments, setAssessments] = useState<AdminAssessmentAttemptItemDto[]>([]);
-  const [certificates, setCertificates] = useState<AdminCertificateItemDto[]>([]);
+  const [learnerDetailOpen, setLearnerDetailOpen] = useState(false);
+  const [learnerDetailLoading, setLearnerDetailLoading] = useState(false);
+  const [learnerDetailError, setLearnerDetailError] = useState<string | null>(null);
+  const [learnerDetailId, setLearnerDetailId] = useState<string | null>(null);
+  const [learnerDetail, setLearnerDetail] = useState<AdminLearningLearnerDetailDto | null>(null);
   const [enrollmentDetailOpen, setEnrollmentDetailOpen] = useState(false);
   const [enrollmentDetailLoading, setEnrollmentDetailLoading] = useState(false);
   const [enrollmentDetailError, setEnrollmentDetailError] = useState<string | null>(null);
   const [enrollmentDetailId, setEnrollmentDetailId] = useState<string | null>(null);
   const [enrollmentDetail, setEnrollmentDetail] = useState<AdminEnrollmentDetailDto | null>(null);
+
+  async function openLearnerDetail(userId: string) {
+    setLearnerDetailId(userId);
+    setLearnerDetailOpen(true);
+    setLearnerDetail(null);
+    setLearnerDetailError(null);
+    setLearnerDetailLoading(true);
+    const res = await getAdminLearningLearnerDetailAction(userId);
+    setLearnerDetailLoading(false);
+    if (res.success && res.data) setLearnerDetail(res.data);
+    else setLearnerDetailError(res.message || 'Chưa thể tải hồ sơ tiến độ người học.');
+  }
 
   async function openEnrollmentDetail(enrollmentId: string) {
     setEnrollmentDetailId(enrollmentId);
@@ -90,7 +107,13 @@ export default function AdminLearningEnrollmentsPage() {
     setLoading(true);
     setError(null);
     try {
-      if (activeTab === 'enrollments') {
+      if (activeTab === 'learners') {
+        const res = await getAdminLearningLearnersAction({ page, limit: 20, search: search.trim() || undefined });
+        if (res.success && res.data) {
+          setLearners(res.data.items);
+          setPagination(res.data.pagination);
+        } else setError(res.message || 'Chưa thể tải danh sách người học.');
+      } else if (activeTab === 'enrollments') {
         const res = await getAdminLearningEnrollmentsAction({
           page,
           limit: 20,
@@ -123,17 +146,6 @@ export default function AdminLearningEnrollmentsPage() {
           setAssessments(res.data.items);
           setPagination(res.data.pagination);
         } else setError(res.message || 'Chưa thể tải danh sách đánh giá.');
-      } else {
-        const res = await getAdminCertificatesAction({
-          page,
-          limit: 20,
-          status: statusFilter || undefined,
-          search: search.trim() || undefined,
-        });
-        if (res.success && res.data) {
-          setCertificates(res.data.items);
-          setPagination(res.data.pagination);
-        } else setError(res.message || 'Chưa thể tải sổ chứng chỉ.');
       }
     } catch {
       setError('Chưa thể tải dữ liệu học tập. Vui lòng thử lại.');
@@ -151,29 +163,29 @@ export default function AdminLearningEnrollmentsPage() {
     setStatusFilter('');
     setSearch('');
     const next = new URLSearchParams(searchParams.toString());
-    if (nextTab === 'enrollments') next.delete('tab');
+    if (nextTab === 'learners') next.delete('tab');
     else next.set('tab', nextTab);
     const qs = next.toString();
     router.replace(`/admin/learning/enrollments${qs ? `?${qs}` : ''}`, { scroll: false });
   }
 
   const currentItemsLength =
-    activeTab === 'enrollments'
-      ? enrollments.length
+    activeTab === 'learners'
+      ? learners.length
+      : activeTab === 'enrollments'
+        ? enrollments.length
       : activeTab === 'roadmaps'
         ? roadmaps.length
-        : activeTab === 'assessments'
-          ? assessments.length
-          : certificates.length;
+        : assessments.length;
 
   const isFiltered = Boolean(search.trim() || statusFilter);
 
   return (
     <div className="space-y-5 pb-4">
       <AdminPageHeader
-        eyebrow="Học tập & Chứng chỉ"
-        title="Ghi danh, My Roadmap, Đánh giá & Chứng chỉ"
-        description="Tra cứu quyền học đã cấp, lộ trình cá nhân của người học (chế độ chỉ đọc), lượt làm bài đánh giá và sổ chứng chỉ."
+        eyebrow="Học tập"
+        title="Hoạt động theo người học"
+        description="Xem quyền ghi danh, My Roadmap, tiến độ kỹ năng và số lượng ghi chú riêng tư dưới dạng metadata; nội dung ghi chú không hiển thị."
       />
 
       <nav
@@ -181,10 +193,10 @@ export default function AdminLearningEnrollmentsPage() {
         className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl border border-white/80 bg-card/85 p-1 shadow-xs"
       >
         {[
+          { id: 'learners' as const, label: 'Người học', icon: GraduationCap },
           { id: 'enrollments' as const, label: 'Ghi danh', icon: GraduationCap },
           { id: 'roadmaps' as const, label: 'My Roadmap (Chỉ đọc)', icon: GitBranch },
           { id: 'assessments' as const, label: 'Assessment', icon: ClipboardCheck },
-          { id: 'certificates' as const, label: 'Chứng chỉ', icon: Award },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -225,11 +237,7 @@ export default function AdminLearningEnrollmentsPage() {
           setSearch(val);
           setPage(1);
         }}
-        searchPlaceholder={
-          activeTab === 'certificates'
-            ? 'Tìm mã chứng chỉ, người nhận, khóa học...'
-            : 'Tìm theo mã người dùng, khóa học hoặc ID...'
-        }
+        searchPlaceholder="Tìm theo mã người dùng, khóa học hoặc ID..."
         filters={
           activeTab === 'enrollments' ? (
             <SoftSelect
@@ -322,6 +330,51 @@ export default function AdminLearningEnrollmentsPage() {
       >
         <Card className="rounded-2xl border-white/80 bg-card/85 shadow-xs">
           <CardContent className="p-0">
+            {activeTab === 'learners' && (
+              <Table className="min-w-[920px]" aria-label="Hoạt động học tập theo người học">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="text-xs">Người học</TableHead>
+                    <TableHead className="text-xs">Ghi danh</TableHead>
+                    <TableHead className="text-xs">My Roadmap</TableHead>
+                    <TableHead className="text-xs">Tiến độ kỹ năng</TableHead>
+                    <TableHead className="text-xs">Ghi chú riêng</TableHead>
+                    <TableHead className="text-xs">Hoạt động gần nhất</TableHead>
+                    <TableHead className="text-right text-xs">Chi tiết</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {learners.map((learner) => (
+                    <TableRow key={learner.userId}>
+                      <TableCell className="text-xs">
+                        <Link href={`/admin/users/${learner.userId}`} className="font-semibold text-primary hover:underline">
+                          {learner.userId.slice(0, 16)}…
+                        </Link>
+                      </TableCell>
+                      <TableCell className="text-xs tabular-nums">
+                        {learner.activeEnrollmentsCount} đang hiệu lực · {learner.totalEnrollmentsCount} tổng
+                      </TableCell>
+                      <TableCell className="text-xs tabular-nums">
+                        {learner.activePersonalRoadmapsCount} đang hoạt động · {learner.personalRoadmapsCount} tổng
+                      </TableCell>
+                      <TableCell className="text-xs tabular-nums">
+                        {learner.completedRoadmapItemsCount} hoàn tất · {learner.inProgressRoadmapItemsCount} đang học
+                      </TableCell>
+                      <TableCell className="text-xs tabular-nums">{learner.personalNotesCount} ghi chú</TableCell>
+                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                        {ICT_DATE_TIME.format(new Date(learner.lastActivityAt))}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button type="button" size="sm" variant="outline" onClick={() => void openLearnerDetail(learner.userId)}>
+                          Xem chi tiết
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+
             {activeTab === 'enrollments' && (
               <Table className="min-w-[820px]" aria-label="Danh sách ghi danh">
                 <TableHeader>
@@ -351,8 +404,7 @@ export default function AdminLearningEnrollmentsPage() {
                         </p>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {item._count.lessonProgresses} bài · {item._count.assessmentAttempts} bài thi ·{' '}
-                        {item._count.certificates} chứng chỉ
+                        {item._count.lessonProgresses} bài học đã ghi nhận
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={item.revokedAt ? 'REVOKED' : 'ACTIVE'} size="sm" />
@@ -461,54 +513,6 @@ export default function AdminLearningEnrollmentsPage() {
               </Table>
             )}
 
-            {activeTab === 'certificates' && (
-              <Table className="min-w-[860px]" aria-label="Sổ đăng ký chứng chỉ">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="text-xs">Số chứng chỉ</TableHead>
-                    <TableHead className="text-xs">Người nhận</TableHead>
-                    <TableHead className="text-xs">Khóa học / Lộ trình</TableHead>
-                    <TableHead className="text-xs">Trạng thái</TableHead>
-                    <TableHead className="text-xs">Ngày cấp</TableHead>
-                    <TableHead className="text-right text-xs">Xác thực</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {certificates.map((cert) => (
-                    <TableRow key={cert.id}>
-                      <TableCell className="font-mono text-xs font-semibold">{cert.certificateNumber}</TableCell>
-                      <TableCell className="text-xs">
-                        <p className="font-semibold">{cert.recipientName || 'Học viên'}</p>
-                        <Link href={`/admin/users/${cert.userId}`} className="text-[11px] text-primary hover:underline">
-                          {cert.userId.slice(0, 12)}…
-                        </Link>
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        <p className="max-w-xs truncate font-medium">
-                          {cert.courseTitle || cert.creatorPathSlug || cert.certificateType}
-                        </p>
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge status={cert.status} size="sm" />
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        {ICT_DATE_TIME.format(new Date(cert.issuedAt))}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Link
-                          href={`/certificates/verify/${encodeURIComponent(cert.certificateNumber)}`}
-                          target="_blank"
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                        >
-                          Tra cứu
-                          <ExternalLink className="size-3" aria-hidden="true" />
-                        </Link>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
           </CardContent>
 
           {pagination && (
@@ -546,8 +550,8 @@ export default function AdminLearningEnrollmentsPage() {
       <AdminDrawer
         open={enrollmentDetailOpen}
         onOpenChange={setEnrollmentDetailOpen}
-        title="Chi tiết ghi danh & tiến độ học"
-        subtitle={enrollmentDetail ? 'Theo dõi tiến độ bài học, bài đánh giá và chứng chỉ' : undefined}
+        title="Chi tiết ghi danh & tiến độ bài học"
+        subtitle={enrollmentDetail ? 'Thông tin ghi danh và trạng thái các bài học đã ghi nhận' : undefined}
         entityId={enrollmentDetail?.id}
       >
         <AdminDataState
@@ -570,24 +574,58 @@ export default function AdminLearningEnrollmentsPage() {
                   </div>
                 ))}
               </div>
-              <div className="space-y-1.5">
-                <p className="font-semibold">Lượt làm bài đánh giá ({enrollmentDetail.assessmentAttempts.length})</p>
-                {enrollmentDetail.assessmentAttempts.map((a) => (
-                  <div key={a.id} className="flex items-center justify-between rounded-lg border px-2.5 py-1.5">
-                    <span>Lượt #{a.attemptNumber} · {a.percentage ?? 0}%</span>
-                    <StatusBadge status={a.isPassed ? 'PASSED' : a.status} size="sm" />
+            </div>
+          )}
+        </AdminDataState>
+      </AdminDrawer>
+
+      <AdminDrawer
+        open={learnerDetailOpen}
+        onOpenChange={setLearnerDetailOpen}
+        title="Hoạt động của người học"
+        subtitle={learnerDetail ? `Người học · ${learnerDetail.userId}` : undefined}
+        entityId={learnerDetail?.userId}
+      >
+        <AdminDataState
+          loading={learnerDetailLoading}
+          error={learnerDetailError}
+          onRetry={learnerDetailId ? () => void openLearnerDetail(learnerDetailId) : undefined}
+        >
+          {learnerDetail && (
+            <div className="space-y-4 text-xs">
+              <div className="grid gap-2 rounded-xl border border-border/70 bg-muted/25 p-3 sm:grid-cols-2">
+                <div><p className="text-muted-foreground">Mục kỹ năng hoàn tất</p><p className="font-semibold tabular-nums">{learnerDetail.roadmapItemProgressSummary.completedCount}</p></div>
+                <div><p className="text-muted-foreground">Mục kỹ năng đang học</p><p className="font-semibold tabular-nums">{learnerDetail.roadmapItemProgressSummary.inProgressCount}</p></div>
+                <div><p className="text-muted-foreground">Mục kỹ năng đang học (learning)</p><p className="font-semibold tabular-nums">{learnerDetail.roadmapItemProgressSummary.learningCount}</p></div>
+                <div><p className="text-muted-foreground">Mục kỹ năng đã ôn tập</p><p className="font-semibold tabular-nums">{learnerDetail.roadmapItemProgressSummary.reviewedCount}</p></div>
+              </div>
+
+              <section className="space-y-2" aria-labelledby="learner-roadmaps-heading">
+                <h3 id="learner-roadmaps-heading" className="font-semibold">My Roadmap ({learnerDetail.personalRoadmaps.length})</h3>
+                {learnerDetail.personalRoadmaps.map((roadmap) => (
+                  <div key={roadmap.id} className="space-y-2 rounded-xl border border-border/70 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold">{roadmap.title}</p>
+                      <StatusBadge status={roadmap.status} size="sm" />
+                    </div>
+                    <p className="text-muted-foreground">Revision {roadmap.revision} · Nguồn: {roadmap.sourceRoadmapId || 'Tự tạo'}</p>
+                    <p className="text-muted-foreground">
+                      {roadmap.itemProgressSummary.completedCount} hoàn tất · {roadmap.itemProgressSummary.inProgressCount} đang học · {roadmap.itemProgressSummary.totalItems} mục
+                    </p>
+                    <p className="text-muted-foreground">Ghi chú cá nhân: {roadmap.notesCount} mục metadata; nội dung được ẩn.</p>
                   </div>
                 ))}
-              </div>
-              <div className="space-y-1.5">
-                <p className="font-semibold">Chứng chỉ ({enrollmentDetail.certificates.length})</p>
-                {enrollmentDetail.certificates.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between rounded-lg border px-2.5 py-1.5">
-                    <span className="font-mono">{c.certificateNumber}</span>
-                    <StatusBadge status={c.status} size="sm" />
+              </section>
+
+              <section className="space-y-2" aria-labelledby="learner-enrollments-heading">
+                <h3 id="learner-enrollments-heading" className="font-semibold">Ghi danh ({learnerDetail.enrollments.length})</h3>
+                {learnerDetail.enrollments.map((enrollment) => (
+                  <div key={enrollment.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-2">
+                    <span className="font-mono">{enrollment.courseId.slice(0, 16)}… · {enrollment.lessonProgressesCount} bài học</span>
+                    <StatusBadge status={enrollment.revokedAt ? 'REVOKED' : 'ACTIVE'} size="sm" />
                   </div>
                 ))}
-              </div>
+              </section>
             </div>
           )}
         </AdminDataState>

@@ -315,4 +315,37 @@ describe('OrderController refund settlement', () => {
     expect(prisma.refund.update.mock.calls[0][0].data).not.toHaveProperty('reason');
     expect(prisma.refundEvent.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ reason: 'Customer requested a refund', status: 'EXECUTION_PENDING' })] });
   });
+
+  it('passes externalRefundReference when provided to refundOrderAdmin and lists order refunds via getOrderRefundsAdmin', async () => {
+    refund = null as any;
+    prisma.refund.findUnique.mockResolvedValue(null);
+    const createRes = createResponse();
+    await controller.refundOrderAdmin('order-1', {
+      headers: { 'x-trace-id': 'trace-refund-ext-ref', 'x-user-id': 'admin-1' },
+      body: { refundReason: 'Customer requested a refund', externalRefundReference: 'EXT-REF-99' },
+    } as any, createRes);
+
+    expect(prisma.refund.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        providerReference: 'EXT-REF-99',
+      }),
+    });
+
+    prisma.order.findUnique.mockResolvedValue({ id: 'order-1' });
+    prisma.refund.findMany = vi.fn().mockResolvedValue([
+      createRefund({ id: 'refund-1', status: 'EXECUTION_PENDING', amount: { toNumber: () => 100_000 }, providerReference: 'EXT-REF-99' }),
+    ]);
+    const listRes = createResponse();
+    const listResult = await (controller as any).getOrderRefundsAdmin('order-1', {
+      headers: { 'x-trace-id': 'trace-refund-list', 'x-user-id': 'admin-1' },
+    } as any, listRes);
+
+    expect(listResult).toMatchObject({
+      success: true,
+      data: {
+        orderId: 'order-1',
+        refunds: [expect.objectContaining({ id: 'refund-1', status: 'EXECUTION_PENDING', providerReference: 'EXT-REF-99' })],
+      },
+    });
+  });
 });

@@ -11,11 +11,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 export const COURSE_V1_RECOVERY_TARGET = Object.freeze({ projectId: 'dawn-tooth-70396865', branchId: 'br-raspy-shadow-a1pugygt', endpointId: 'ep-nameless-star-a1z0mm2l', database: 'neondb', schema: 'public' });
 export const COURSE_V2_RECOVERY_TARGET = Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-quiet-smoke-b3mectpw', database: 'neondb', schema: 'public' });
 export const COURSE_LOCAL_TARGET = Object.freeze({ kind: 'local', host: '127.0.0.1', port: '5433', database: 'nexedu_catalog', schema: 'public' });
+export const AI_LOCAL_TARGET = Object.freeze({ kind: 'local', host: '127.0.0.1', port: '5433', database: 'nexedu_ai', schema: 'public' });
 
 // Retained as recovery/source identities after Phase 1 & Phase 2 single-pass reconstruction (legacy neondb / course_db).
 export const LEGACY_SOURCE_TARGETS = Object.freeze({
   auth: Object.freeze({ projectId: 'square-violet-23854542', branchId: 'br-flat-night-a1du0npf', endpointId: 'ep-odd-dew-a1dd5hjf', database: 'neondb', schema: 'public' }),
-  ai: Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-red-resonance-a1s78pyx', database: 'neondb', schema: 'public' }),
+  ai: Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-red-resonance-a1s78pyx', database: 'nexedu_ai', schema: 'public' }),
   course: Object.freeze({ kind: 'local', host: '127.0.0.1', port: '5433', database: 'course_db', schema: 'public' }),
   learning: Object.freeze({ projectId: 'purple-silence-92746698', branchId: 'br-cool-wave-aomwg864', endpointId: 'ep-delicate-recipe-aofisngl', database: 'neondb', schema: 'public' }),
   payment: Object.freeze({ projectId: 'twilight-silence-40516889', branchId: 'br-steep-night-a1z3qqaq', endpointId: 'ep-wandering-voice-a1z3qqaq', database: 'neondb', schema: 'public' }),
@@ -25,7 +26,7 @@ export const LEGACY_SOURCE_TARGETS = Object.freeze({
 
 export const DEVELOPMENT_SERVICE_TARGETS = Object.freeze({
   auth: Object.freeze({ projectId: 'square-violet-23854542', branchId: 'br-flat-night-a1du0npf', endpointId: 'ep-odd-dew-a1dd5hjf', database: 'nexedu_auth', schema: 'public' }),
-  ai: Object.freeze({ projectId: null, branchId: null, endpointId: 'ep-red-resonance-a1s78pyx', database: 'nexedu_ai', schema: 'public' }),
+  ai: AI_LOCAL_TARGET,
   course: COURSE_LOCAL_TARGET,
   learning: Object.freeze({ projectId: 'purple-silence-92746698', branchId: 'br-cool-wave-aomwg864', endpointId: 'ep-delicate-recipe-aofisngl', database: 'nexedu_learning', schema: 'public' }),
   payment: Object.freeze({ projectId: 'twilight-silence-40516889', branchId: 'br-steep-night-a1z3qqaq', endpointId: 'ep-wandering-voice-a1z3qqaq', database: 'nexedu_payment', schema: 'public' }),
@@ -85,7 +86,7 @@ export function assertDevelopmentTargetUrl(service, connectionString, { projectR
     throw new Error(`Refusing ${service}-service database target: URL is missing or invalid.`);
   }
 
-  if (service === 'course') {
+  if (service === 'course' || service === 'ai') {
     const actualDatabase = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
     const actualSchema = parsed.searchParams.get('schema') || 'public';
     if (!['postgres:', 'postgresql:'].includes(parsed.protocol)
@@ -93,7 +94,7 @@ export function assertDevelopmentTargetUrl(service, connectionString, { projectR
       || parsed.port !== expected.port
       || actualDatabase !== expected.database
       || actualSchema !== expected.schema) {
-      throw new Error(`Refusing course-service database target: expected local host ${expected.host}:${expected.port}, database ${expected.database}, schema ${expected.schema}.`);
+      throw new Error(`Refusing ${service}-service database target: expected local host ${expected.host}:${expected.port}, database ${expected.database}, schema ${expected.schema}.`);
     }
     return Object.freeze({ service, ...expected, connectionString });
   }
@@ -113,6 +114,25 @@ export function assertDevelopmentTargetUrl(service, connectionString, { projectR
   }
 
   return Object.freeze({ service, ...expected, endpointType: endpointLabel.endsWith('-pooler') ? 'pooler' : 'direct', connectionString });
+}
+
+/** Read-only importer boundary for the retained Neon AI usage source. */
+export function assertAiHistorySourceUrl(connectionString) {
+  let parsed;
+  try { parsed = new URL(connectionString); } catch {
+    throw new Error('Refusing AI usage-history source: URL is missing or invalid.');
+  }
+  const expected = LEGACY_SOURCE_TARGETS.ai;
+  const endpointLabel = parsed.hostname.split('.')[0];
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol)
+    || !/^[^.]+\.(?:c-\d+\.)?[a-z]{2}(?:-[a-z]+)+-\d+\.(?:aws|azure)\.neon\.tech$/.test(parsed.hostname)
+    || !new Set([expected.endpointId, `${expected.endpointId}-pooler`]).has(endpointLabel)
+    || decodeURIComponent(parsed.pathname.replace(/^\//, '')) !== expected.database
+    || (parsed.searchParams.get('schema') || 'public') !== expected.schema) {
+    throw new Error('Refusing AI usage-history source: expected the retained AI Neon endpoint, database nexedu_ai, schema public.');
+  }
+  return Object.freeze({ service: 'ai', ...expected,
+    endpointType: endpointLabel.endsWith('-pooler') ? 'pooler' : 'direct', connectionString });
 }
 
 export function resolveDevelopmentTarget(service, { env = process.env, projectRoot = root, includeGenericOverrides = true, includeServiceOverride = true, useMigrationTarget = false } = {}) {
@@ -165,11 +185,9 @@ export function resolveDevelopmentTarget(service, { env = process.env, projectRo
     }
     const targets = urls.map((value) => assertDevelopmentTargetUrl('ai', value.trim(), { projectRoot }));
     const identity = ({ endpointId, database, schema }) => `${endpointId}/${database}/${schema}`;
-    if (targets[0].endpointType !== 'pooler'
-      || targets[1].endpointType !== 'direct'
-      || targets.some((target) => identity(target) !== identity(targets[0]))
+    if (targets.some((target) => target.kind !== 'local' || identity(target) !== identity(targets[0]))
       || targets.some((target) => decodeURIComponent(new URL(target.connectionString).username) !== 'nexedu_ai_runtime')) {
-      throw new Error('Refusing ai-service runtime target: DATABASE_URL_AI and DIRECT_URL_AI must use the restricted runtime role and identify the same approved endpoint, database, and schema.');
+      throw new Error('Refusing ai-service runtime target: DATABASE_URL_AI and DIRECT_URL_AI must use the restricted local AI runtime role and identify the same approved database and schema.');
     }
     return targets[0];
   }

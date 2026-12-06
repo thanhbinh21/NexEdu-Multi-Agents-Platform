@@ -5,6 +5,7 @@ import {
   featureTogglePatch,
   formatAiUsageMetric,
   formatEstimatedUsdMicros,
+  formatHistoricalAiCost,
   formatUnifiedPurpose,
   resolveAiUsageDateRange,
   shouldForceAiUsageRefresh,
@@ -75,6 +76,11 @@ describe('Admin AI dashboard', () => {
     expect(formatAiUsageMetric(0)).toBe('0');
     expect(formatEstimatedUsdMicros(null)).toBe('Chưa có đơn giá');
     expect(formatEstimatedUsdMicros(1500)).toBe('~$0.0015');
+  });
+
+  it('keeps historical unknown cost distinct from observed zero cost', () => {
+    expect(formatHistoricalAiCost(null, 4)).toBe('Chưa có chi phí được ghi nhận · 4 lượt thiếu dữ liệu');
+    expect(formatHistoricalAiCost(0, 4)).toBe('$0.0000 · 4 lượt thiếu dữ liệu');
   });
 
   it('keeps successful feature state when usage metrics fail independently', () => {

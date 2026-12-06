@@ -81,6 +81,8 @@ BEGIN
   IF v_owner = 'ai' THEN
     FOR v_ai_grant IN
       SELECT * FROM (VALUES
+        ('ai_historical_usage_attempts', 'SELECT'),
+        ('ai_historical_usage_requests', 'SELECT'),
         ('ai_agent_job_outbox', 'SELECT, INSERT, UPDATE, DELETE'),
         ('ai_background_job_replays', 'SELECT, INSERT, UPDATE'),
         ('ai_job_quarantines', 'SELECT, INSERT, UPDATE'),

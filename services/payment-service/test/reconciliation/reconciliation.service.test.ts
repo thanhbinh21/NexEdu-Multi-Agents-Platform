@@ -7,6 +7,41 @@ vi.mock('../../src/lib/http.js', () => httpMock);
 describe('ReconciliationService bounded scan', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('clears fulfillment findings whose Payment source order was deleted and leaves financial findings open', async () => {
+    const staleSignal = {
+      id: 'stale-signal', invariantType: 'ENROLLMENT_SIGNAL', status: 'OPEN',
+      snapshot: { payment: { id: 'deleted-order' } },
+    };
+    const liveSignal = {
+      id: 'live-signal', invariantType: 'ENROLLMENT_SIGNAL', status: 'OPEN',
+      snapshot: { payment: { id: 'live-order' } },
+    };
+    const orphanEarning = {
+      id: 'orphan-earning', invariantType: 'CREATOR_EARNING', status: 'OPEN',
+      snapshot: { payment: { id: 'deleted-order' } },
+    };
+    const updateMany = vi.fn();
+    const prisma = {
+      order: { findMany: vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'live-order' }]) },
+      instructorEarning: { findMany: vi.fn().mockResolvedValue([]) },
+      reconciliationFinding: {
+        findMany: vi.fn(async ({ where }: { where: { OR?: unknown } }) => where.OR ? [] : [staleSignal, liveSignal]),
+        updateMany,
+      },
+    };
+
+    const result = await new ReconciliationService(prisma as never).scan('trace-deleted-source', 100);
+
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: { in: ['stale-signal'] } },
+      data: expect.objectContaining({ status: 'CLEARED', resolution: expect.stringContaining('Payment source order no longer exists') }),
+    }));
+    expect(result.summary.clearedFindings).toBe(1);
+    expect(prisma.reconciliationFinding.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { invariantType: { in: ['ORDER_ENROLLMENT', 'ENROLLMENT_SIGNAL', 'PATH_ENTITLEMENT'] }, status: 'OPEN' },
+    }));
+  });
+
   it('clears resolved findings only for exact orders included in the bounded owner snapshot scan', async () => {
     const staleFindings = [
       {
@@ -82,5 +117,185 @@ describe('ReconciliationService bounded scan', () => {
     await expect(service.scan('trace-owner-unavailable', 1)).rejects.toThrow('Learning owner unavailable');
     expect(prisma.reconciliationFinding.upsert).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('detects orphan InstructorEarning rows and internal split violations even outside the order window', async () => {
+    const upsert = vi.fn(async ({ create }: { create: Record<string, unknown> }) => create);
+    const prisma = {
+      order: {
+        findMany: vi.fn()
+          .mockResolvedValueOnce([]) // scannedOrders empty
+          .mockResolvedValueOnce([{ id: 'existing-outside-order' }]), // orphan check finds one order exists, one does not
+      },
+      instructorEarning: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'earning-orphan-1',
+            orderId: 'missing-order-1',
+            instructorId: 'creator-1',
+            courseId: 'course-1',
+            creatorPathId: null,
+            grossAmount: { toNumber: () => 50_000 },
+            platformFee: { toNumber: () => 0.3 },
+            netAmount: { toNumber: () => 50_000 },
+            revenueSharePct: { toNumber: () => 0.7 },
+            platformFeePct: { toNumber: () => 0.3 },
+            status: 'AVAILABLE',
+          },
+          {
+            id: 'earning-bad-split-outside',
+            orderId: 'existing-outside-order',
+            instructorId: 'creator-2',
+            courseId: 'course-2',
+            creatorPathId: null,
+            grossAmount: { toNumber: () => 100_000 },
+            platformFee: { toNumber: () => -10 },
+            netAmount: { toNumber: () => 100_010 },
+            revenueSharePct: { toNumber: () => 0.7 },
+            platformFeePct: { toNumber: () => 0.3 },
+            status: 'HELD',
+          },
+        ]),
+      },
+      reconciliationFinding: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        upsert,
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn(),
+      },
+    };
+
+    const result = await new ReconciliationService(prisma as never).scan('trace-orphan-split', 100);
+
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        invariantType: 'CREATOR_EARNING',
+        classification: 'ORPHAN_CREATOR_EARNING',
+        ownerService: 'payment-service',
+        status: 'OPEN',
+      }),
+    }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        invariantKey: 'payment-order:missing-order-1:creator-earning',
+        invariantType: 'CREATOR_EARNING',
+        classification: 'CREATOR_EARNING_MISMATCH',
+        ownerService: 'payment-service',
+      }),
+    }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        invariantKey: 'payment-order:existing-outside-order:creator-earning',
+        invariantType: 'CREATOR_EARNING',
+        classification: 'CREATOR_EARNING_MISMATCH',
+        ownerService: 'payment-service',
+      }),
+    }));
+    expect(result.summary.activeFindings).toBeGreaterThanOrEqual(3);
+  });
+
+  it('detects REFUNDED orders that still have an active non-REFUNDED InstructorEarning', async () => {
+    const upsert = vi.fn(async ({ create }: { create: Record<string, unknown> }) => create);
+    const prisma = {
+      order: {
+        findMany: vi.fn().mockResolvedValue([{
+          id: 'refunded-order-1',
+          userId: 'student-1',
+          productType: 'COURSE',
+          courseId: 'course-1',
+          courseVersionId: 'version-1',
+          creatorPathId: null,
+          instructorId: 'creator-1',
+          amount: { toString: () => '100000', toNumber: () => 100_000 },
+          revenueSharePct: { toNumber: () => 0.7 },
+          platformFeePct: { toNumber: () => 0.3 },
+          currency: 'VND',
+          status: 'REFUNDED',
+          paidAt: new Date('2026-10-08T00:00:00.000Z'),
+          providerTransactionId: 'tx-1',
+        }]),
+      },
+      instructorEarning: {
+        findMany: vi.fn().mockResolvedValue([{
+          id: 'earning-active-1',
+          orderId: 'refunded-order-1',
+          instructorId: 'creator-1',
+          courseId: 'course-1',
+          creatorPathId: null,
+          grossAmount: { toNumber: () => 100_000 },
+          platformFee: { toNumber: () => 30_000 },
+          netAmount: { toNumber: () => 70_000 },
+          revenueSharePct: { toNumber: () => 0.7 },
+          platformFeePct: { toNumber: () => 0.3 },
+          status: 'AVAILABLE',
+        }]),
+      },
+      reconciliationFinding: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        upsert,
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn(),
+      },
+    };
+    httpMock.fetchWithTimeout.mockImplementation(async () => new Response(JSON.stringify({ success: true, data: { items: [] } }), { status: 200 }));
+
+    await new ReconciliationService(prisma as never).scan('trace-refunded-active-earning', 100);
+
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        invariantKey: 'payment-order:refunded-order-1:creator-earning',
+        invariantType: 'CREATOR_EARNING',
+        classification: 'REFUNDED_ORDER_ACTIVE_EARNING',
+        ownerService: 'payment-service',
+        status: 'OPEN',
+      }),
+    }));
+  });
+
+  it('is idempotent across rescans and does not create duplicate OPEN findings', async () => {
+    const stored = new Map<string, Record<string, unknown>>();
+    const prisma = {
+      order: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      instructorEarning: {
+        findMany: vi.fn().mockResolvedValue([{
+          id: 'earning-orphan-dup',
+          orderId: 'missing-order-dup',
+          instructorId: 'creator-1',
+          courseId: 'course-1',
+          creatorPathId: null,
+          grossAmount: { toNumber: () => 50_000 },
+          platformFee: { toNumber: () => 15_000 },
+          netAmount: { toNumber: () => 35_000 },
+          revenueSharePct: { toNumber: () => 0.7 },
+          platformFeePct: { toNumber: () => 0.3 },
+          status: 'AVAILABLE',
+        }]),
+      },
+      reconciliationFinding: {
+        findUnique: vi.fn(async ({ where }: { where: { invariantKey: string } }) => stored.get(where.invariantKey) ?? null),
+        upsert: vi.fn(async ({ where, create, update }: { where: { invariantKey: string }; create: Record<string, unknown>; update: Record<string, unknown> }) => {
+          const existing = stored.get(where.invariantKey);
+          const next = existing ? { ...existing, ...update } : { id: `finding-${stored.size + 1}`, ...create };
+          stored.set(where.invariantKey, next);
+          return next;
+        }),
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn(),
+      },
+    };
+
+    const service = new ReconciliationService(prisma as never);
+    await service.scan('trace-rescan-1', 100);
+    await service.scan('trace-rescan-2', 100);
+
+    expect(stored.size).toBe(1);
+    const [onlyFinding] = [...stored.values()];
+    expect(onlyFinding).toMatchObject({
+      invariantType: 'CREATOR_EARNING',
+      classification: 'ORPHAN_CREATOR_EARNING',
+      status: 'OPEN',
+    });
   });
 });

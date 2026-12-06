@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
 import {
+  assertAiHistorySourceUrl,
   assertDevelopmentTargetUrl,
   DEVELOPMENT_SERVICE_TARGETS,
   resolveDevelopmentTarget,
@@ -22,7 +23,7 @@ const migrationTargetCases = [
   ['learning', 'learning-service', 'postgresql://runtime:runtime-password@ep-delicate-recipe-aofisngl.c-2.us-east-1.aws.neon.tech/nexedu_learning?sslmode=require&schema=public', 'postgresql://migration:migration-password@ep-delicate-recipe-aofisngl.c-2.us-east-1.aws.neon.tech/nexedu_learning?sslmode=require&schema=public'],
   ['payment', 'payment-service', 'postgresql://runtime:runtime-password@ep-wandering-voice-a1z3qqaq.c-2.us-east-1.aws.neon.tech/nexedu_payment?sslmode=require&schema=public', 'postgresql://migration:migration-password@ep-wandering-voice-a1z3qqaq.c-2.us-east-1.aws.neon.tech/nexedu_payment?sslmode=require&schema=public'],
   ['platform', 'platform-service', 'postgresql://runtime:runtime-password@ep-winter-frost-a1bhgaxo.c-2.us-east-1.aws.neon.tech/nexedu_platform?sslmode=require&schema=public', 'postgresql://migration:migration-password@ep-winter-frost-a1bhgaxo.c-2.us-east-1.aws.neon.tech/nexedu_platform?sslmode=require&schema=public'],
-  ['ai', 'ai-service', 'postgresql://nexedu_ai_runtime:runtime-password@ep-red-resonance-a1s78pyx-pooler.ap-southeast-1.aws.neon.tech/nexedu_ai?sslmode=require&schema=public', 'postgresql://migration:migration-password@ep-red-resonance-a1s78pyx.ap-southeast-1.aws.neon.tech/nexedu_ai?sslmode=require&schema=public'],
+  ['ai', 'ai-service', 'postgresql://nexedu_ai_runtime:runtime-password@127.0.0.1:5433/nexedu_ai?schema=public', 'postgresql://nexedu_ai_migrator:migration-password@127.0.0.1:5433/nexedu_ai?schema=public'],
 ] as const;
 
 describe('development database target gate', () => {
@@ -56,8 +57,8 @@ describe('development database target gate', () => {
     try {
       const target = resolveDevelopmentTarget(service, { projectRoot, env: { NODE_ENV: 'development' }, useMigrationTarget: true });
       expect(target.connectionString).toBe(migrationUrl);
-      expect(new URL(target.connectionString).username).toBe('migration');
-      if (service !== 'course') expect(target.endpointType).toBe('direct');
+      expect(new URL(target.connectionString).username).toBe(service === 'ai' ? 'nexedu_ai_migrator' : 'migration');
+      if (service !== 'course' && service !== 'ai') expect(target.endpointType).toBe('direct');
     } finally {
       fs.rmSync(projectRoot, { recursive: true, force: true });
     }
@@ -152,16 +153,17 @@ describe('development database target gate', () => {
     });
   });
 
-  it('pins AI to its own Neon endpoint and never falls back to generic DATABASE_URL', () => {
+  it('pins active AI to its local database while retaining Neon only as a guarded history source', () => {
     expect(DEVELOPMENT_SERVICE_TARGETS.ai).toMatchObject({
-      endpointId: 'ep-red-resonance-a1s78pyx',
+      kind: 'local', host: '127.0.0.1', port: '5433',
       database: 'nexedu_ai',
       schema: 'public',
     });
-    expect(assertDevelopmentTargetUrl('ai', aiUrl())).toMatchObject({ endpointType: 'pooler' });
-    expect(assertDevelopmentTargetUrl('ai', aiUrl('ep-red-resonance-a1s78pyx.ap-southeast-1.aws.neon.tech')))
+    expect(assertAiHistorySourceUrl(aiUrl())).toMatchObject({ endpointType: 'pooler' });
+    expect(assertAiHistorySourceUrl(aiUrl('ep-red-resonance-a1s78pyx.ap-southeast-1.aws.neon.tech')))
       .toMatchObject({ endpointType: 'direct' });
-    expect(() => assertDevelopmentTargetUrl('ai', authUrl())).toThrow(/expected Neon/);
+    expect(() => assertAiHistorySourceUrl(authUrl())).toThrow(/retained AI Neon endpoint/);
+    expect(() => assertDevelopmentTargetUrl('ai', aiUrl())).toThrow(/expected local host/);
 
     const projectRoot = fs.mkdtempSync(path.join(process.cwd(), '.tmp-ai-target-'));
     const serviceDirectory = path.join(projectRoot, 'services', 'ai-service');
@@ -177,14 +179,45 @@ describe('development database target gate', () => {
     }
   });
 
+  it('pins local AI runtime and migration targets to the existing Catalog PostgreSQL host without crossing owners', () => {
+    const localRuntime = 'postgresql://nexedu_ai_runtime:runtime-password@127.0.0.1:5433/nexedu_ai?schema=public';
+    const localMigration = 'postgresql://nexedu_ai_migrator:migration-password@127.0.0.1:5433/nexedu_ai?schema=public';
+    expect(assertDevelopmentTargetUrl('ai', localRuntime)).toMatchObject({
+      kind: 'local', host: '127.0.0.1', port: '5433', database: 'nexedu_ai', schema: 'public',
+    });
+    for (const url of [
+      localRuntime.replace('127.0.0.1', 'localhost'),
+      localRuntime.replace(':5433/', ':5434/'),
+      localRuntime.replace('/nexedu_ai?', '/nexedu_catalog?'),
+      localRuntime.replace('schema=public', 'schema=other'),
+    ]) expect(() => assertDevelopmentTargetUrl('ai', url)).toThrow();
+
+    const projectRoot = fs.mkdtempSync(path.join(process.cwd(), '.tmp-ai-local-target-'));
+    const serviceDirectory = path.join(projectRoot, 'services', 'ai-service');
+    fs.mkdirSync(serviceDirectory, { recursive: true });
+    fs.writeFileSync(path.join(serviceDirectory, '.env'), [
+      'NODE_ENV=development', `DATABASE_URL_AI=${localRuntime}`, `DIRECT_URL_AI=${localRuntime}`,
+    ].join('\n'));
+    fs.writeFileSync(path.join(serviceDirectory, '.env.migration.local'), `DIRECT_URL_AI=${localMigration}\n`);
+    try {
+      expect(resolveDevelopmentTarget('ai', { projectRoot, env: { NODE_ENV: 'development', DATABASE_URL: authUrl() } }))
+        .toMatchObject({ kind: 'local', database: 'nexedu_ai' });
+      expect(new URL(resolveDevelopmentTarget('ai', { projectRoot, env: { NODE_ENV: 'development' } }).connectionString).username)
+        .toBe('nexedu_ai_runtime');
+      expect(new URL(resolveDevelopmentTarget('ai', { projectRoot, env: { NODE_ENV: 'development' }, useMigrationTarget: true }).connectionString).username)
+        .toBe('nexedu_ai_migrator');
+    } finally {
+      fs.rmSync(projectRoot, { recursive: true, force: true });
+    }
+  });
+
   it('keeps AI runtime URLs in the restricted service env and reads owner credentials only for migration targets', () => {
     const projectRoot = fs.mkdtempSync(path.join(process.cwd(), '.tmp-ai-credential-boundary-'));
     const serviceDirectory = path.join(projectRoot, 'services', 'ai-service');
     fs.mkdirSync(serviceDirectory, { recursive: true });
-    const pooler = aiUrl(undefined, 'sslmode=require&schema=public');
-    const runtimePooler = pooler.replace('user:password@', 'nexedu_ai_runtime:runtime-password@');
-    const runtimeDirect = runtimePooler.replace('-pooler.ap-southeast-1', '.ap-southeast-1');
-    const ownerDirect = runtimeDirect.replace('nexedu_ai_runtime:runtime-password@', 'owner:owner-password@');
+    const runtimePooler = 'postgresql://nexedu_ai_runtime:runtime-password@127.0.0.1:5433/nexedu_ai?schema=public';
+    const runtimeDirect = runtimePooler;
+    const ownerDirect = runtimeDirect.replace('nexedu_ai_runtime:runtime-password@', 'nexedu_ai_migrator:migration-password@');
     fs.writeFileSync(path.join(serviceDirectory, '.env'), [
       'NODE_ENV=development',
       `DATABASE_URL_AI=${runtimePooler}`,
@@ -208,8 +241,8 @@ describe('development database target gate', () => {
         env: { NODE_ENV: 'development', DATABASE_URL_AI: runtimePooler, DIRECT_URL_AI: authUrl() },
         useMigrationTarget: true,
       });
-      expect(new URL(migration.connectionString).username).toBe('owner');
-      expect(migration.endpointId).toBe('ep-red-resonance-a1s78pyx');
+      expect(new URL(migration.connectionString).username).toBe('nexedu_ai_migrator');
+      expect(migration).toMatchObject({ kind: 'local', database: 'nexedu_ai' });
       expect(targetEnvironment(migration, { DATABASE_URL_AI: runtimePooler, DIRECT_URL_AI: ownerDirect }))
         .toMatchObject({ DATABASE_URL_AI: ownerDirect, DIRECT_URL_AI: ownerDirect });
 
@@ -218,7 +251,7 @@ describe('development database target gate', () => {
         projectRoot,
         env: { NODE_ENV: 'development' },
         useMigrationTarget: true,
-      })).toThrow(/expected Neon project/);
+      })).toThrow(/expected local host/);
       expect(new URL(resolveDevelopmentTarget('ai', {
         projectRoot,
         env: { NODE_ENV: 'development' },
@@ -338,7 +371,7 @@ describe('development database target gate', () => {
   });
 
   it('passes AI database URLs only through owner-specific variables', () => {
-    const target = assertDevelopmentTargetUrl('ai', aiUrl());
+    const target = assertDevelopmentTargetUrl('ai', 'postgresql://nexedu_ai_runtime:runtime-password@127.0.0.1:5433/nexedu_ai?schema=public');
     const env = targetEnvironment(target, {
       DATABASE_URL: authUrl(),
       DIRECT_URL: authUrl(),

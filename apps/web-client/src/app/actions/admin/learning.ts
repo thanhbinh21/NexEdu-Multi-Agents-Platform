@@ -6,7 +6,9 @@ import type { PaginationDto } from './types';
 
 export interface AdminLearningSummaryDto {
   totalEnrollments: number;
+  newEnrollmentsInRange?: number;
   activeEnrollments: number;
+  activeEnrollmentsStock?: number;
   revokedEnrollments: number;
   completedCourses: number;
   totalCertificates: number;
@@ -14,10 +16,20 @@ export interface AdminLearningSummaryDto {
   revokedCertificates: number;
   activePersonalRoadmaps: number;
   archivedPersonalRoadmaps: number;
+  personalRoadmapsWithNotesStock?: number;
+  totalPersonalNotesCount?: number;
   totalAssessmentAttempts: number;
   passedAssessmentAttempts: number;
   roadmapItemProgressCount: number;
   uniqueActiveLearners?: number;
+  canonicalCoverage?: {
+    available: boolean;
+    publishedRoadmapsCount: number;
+    roleRoadmapsCount: number;
+    skillRoadmapsCount: number;
+    publishedItemsCount: number;
+  };
+  range?: { from: string; to: string } | null;
   from?: string | null;
   to?: string | null;
   capturedAt: string;
@@ -34,8 +46,6 @@ export interface AdminEnrollmentItemDto {
   revocationReason: string | null;
   _count: {
     lessonProgresses: number;
-    assessmentAttempts: number;
-    certificates: number;
   };
 }
 
@@ -51,6 +61,57 @@ export interface AdminPersonalRoadmapItemDto {
   archivedAt: string | null;
 }
 
+export interface AdminLearningLearnerItemDto {
+  userId: string;
+  lastActivityAt: string;
+  activeEnrollmentsCount: number;
+  revokedEnrollmentsCount: number;
+  totalEnrollmentsCount: number;
+  personalRoadmapsCount: number;
+  activePersonalRoadmapsCount: number;
+  archivedPersonalRoadmapsCount: number;
+  completedRoadmapItemsCount: number;
+  inProgressRoadmapItemsCount: number;
+  personalNotesCount: number;
+}
+
+export interface AdminLearningLearnerDetailDto {
+  userId: string;
+  enrollments: Array<{
+    id: string;
+    courseId: string;
+    courseVersionId: string | null;
+    enrolledAt: string;
+    revokedAt: string | null;
+    revocationReason: string | null;
+    lessonProgressesCount: number;
+  }>;
+  personalRoadmaps: Array<{
+    id: string;
+    title: string;
+    sourceRoadmapId: string | null;
+    status: string;
+    revision: number;
+    createdAt: string;
+    updatedAt: string;
+    archivedAt: string | null;
+    notesCount: number;
+    itemProgressSummary: {
+      totalItems: number;
+      completedCount: number;
+      inProgressCount: number;
+      notStartedCount: number;
+    };
+  }>;
+  roadmapItemProgressSummary: {
+    completedCount: number;
+    inProgressCount: number;
+    learningCount: number;
+    reviewedCount: number;
+    totalTrackedCount: number;
+  };
+}
+
 export interface AdminAssessmentAttemptItemDto {
   id: string;
   enrollmentId: string;
@@ -63,25 +124,7 @@ export interface AdminAssessmentAttemptItemDto {
   isPassed: boolean | null;
   startedAt: string;
   submittedAt: string | null;
-  enrollment: {
-    userId: string;
-    courseId: string;
-  };
-}
-
-export interface AdminCertificateItemDto {
-  id: string;
-  certificateNumber: string;
-  certificateType: string;
-  userId: string;
-  courseId: string | null;
-  creatorPathSlug: string | null;
-  status: 'ISSUED' | 'REVOKED' | string;
-  recipientName: string | null;
-  courseTitle: string | null;
-  issuedAt: string;
-  revokedAt: string | null;
-  revokeReason: string | null;
+  enrollment: { userId: string; courseId: string };
 }
 
 export interface AdminMediaAssetItemDto {
@@ -136,23 +179,6 @@ export interface AdminEnrollmentDetailDto extends AdminEnrollmentItemDto {
     isCompleted: boolean;
     updatedAt: string;
   }>;
-  assessmentAttempts: Array<{
-    id: string;
-    attemptNumber: number;
-    status: string;
-    percentage: number | null;
-    isPassed: boolean | null;
-    startedAt: string;
-    submittedAt: string | null;
-  }>;
-  certificates: Array<{
-    id: string;
-    certificateNumber: string;
-    status: string;
-    issuedAt: string;
-    revokedAt: string | null;
-    revokeReason: string | null;
-  }>;
 }
 
 export async function getAdminEnrollmentDetailAction(
@@ -202,6 +228,22 @@ export async function getAdminPersonalRoadmapsAction(params: {
   );
 }
 
+export async function getAdminLearningLearnersAction(params: {
+  page?: number;
+  limit?: number;
+  search?: string;
+}): Promise<ApiResponse<{ items: AdminLearningLearnerItemDto[]; pagination: PaginationDto }>> {
+  const qs = buildAdminQueryString(params);
+  return sanitize(
+    await callApi<{ items: AdminLearningLearnerItemDto[]; pagination: PaginationDto }>(
+      `/learning/api/admin/learning/learners${qs ? `?${qs}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+    'Chưa thể tải danh sách người học.',
+  );
+}
+
 export async function getAdminAssessmentAttemptsAction(params: {
   page?: number;
   limit?: number;
@@ -219,20 +261,16 @@ export async function getAdminAssessmentAttemptsAction(params: {
   );
 }
 
-export async function getAdminCertificatesAction(params: {
-  page?: number;
-  limit?: number;
-  status?: string;
-  search?: string;
-}): Promise<ApiResponse<{ items: AdminCertificateItemDto[]; pagination: PaginationDto }>> {
-  const qs = buildAdminQueryString(params);
+export async function getAdminLearningLearnerDetailAction(
+  userId: string,
+): Promise<ApiResponse<AdminLearningLearnerDetailDto>> {
   return sanitize(
-    await callApi<{ items: AdminCertificateItemDto[]; pagination: PaginationDto }>(
-      `/learning/api/admin/learning/certificates${qs ? `?${qs}` : ''}`,
+    await callApi<AdminLearningLearnerDetailDto>(
+      `/learning/api/admin/learning/learners/${encodeURIComponent(userId)}`,
       { method: 'GET' },
       true,
     ),
-    'Chưa thể tải sổ đăng ký chứng chỉ.',
+    'Chưa thể tải hồ sơ tiến độ người học.',
   );
 }
 
@@ -242,6 +280,7 @@ export async function getAdminMediaAssetsAction(params: {
   type?: string;
   accessClass?: string;
   status?: string;
+  search?: string;
 }): Promise<ApiResponse<AdminMediaAssetsResultDto>> {
   const qs = buildAdminQueryString(params);
   return sanitize(
@@ -281,8 +320,12 @@ export async function getAdminQaQuestionsAction(params: {
   limit?: number;
   status?: string;
   search?: string;
+  reportedOnly?: boolean;
 }): Promise<ApiResponse<{ items: AdminQaQuestionItemDto[]; pagination: PaginationDto }>> {
-  const qs = buildAdminQueryString(params);
+  const qs = buildAdminQueryString({
+    ...params,
+    ...(params.reportedOnly === undefined ? {} : { reportedOnly: String(params.reportedOnly) }),
+  });
   return sanitize(
     await callApi<{ items: AdminQaQuestionItemDto[]; pagination: PaginationDto }>(
       `/learning/api/admin/learning/qa${qs ? `?${qs}` : ''}`,
