@@ -1,17 +1,19 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  AlertCircle,
   ArrowUpRight,
-  Award,
   BookOpenCheck,
   CheckCircle2,
-  ClipboardCheck,
-  FolderKanban,
+  Compass,
   GitBranch,
   GraduationCap,
+  Map as MapIcon,
+  MessageSquarePlus,
   RefreshCw,
+  Users,
 } from 'lucide-react';
 import {
   getAdminLearningSummaryAction,
@@ -32,6 +34,7 @@ import {
   getDefaultAdminTimeFilter,
   resolveAdminTimeRange,
   type AdminTimeFilterValue,
+  type AdminTimeInterval,
 } from '@/lib/admin-time';
 
 const ICT_DATE_TIME = new Intl.DateTimeFormat('vi-VN', {
@@ -39,6 +42,29 @@ const ICT_DATE_TIME = new Intl.DateTimeFormat('vi-VN', {
   dateStyle: 'medium',
   timeStyle: 'short',
 });
+
+function formatFilterPeriodLabel(filter: AdminTimeFilterValue): string {
+  if (filter.preset === 'day') {
+    const [y, m, d] = filter.startDate.split('-');
+    return `Ngày ${d}/${m}/${y}`;
+  }
+  if (filter.preset === 'month') {
+    const [y, m] = filter.startDate.split('-');
+    return `Tháng ${m}/${y}`;
+  }
+  if (filter.preset === 'year') {
+    return `Năm ${filter.startDate.slice(0, 4)}`;
+  }
+  const [sy, sm, sd] = filter.startDate.split('-');
+  const [ey, em, ed] = filter.endDate.split('-');
+  return `${sd}/${sm}/${sy} – ${ed}/${em}/${ey}`;
+}
+
+function intervalUnitLabel(interval: AdminTimeInterval): string {
+  if (interval === 'hour') return 'mỗi giờ';
+  if (interval === 'month') return 'mỗi tháng';
+  return 'mỗi ngày';
+}
 
 export default function AdminLearningOverviewPage() {
   const [timeFilter, setTimeFilter] = useState<AdminTimeFilterValue>(() => getDefaultAdminTimeFilter());
@@ -50,40 +76,64 @@ export default function AdminLearningOverviewPage() {
   const [trendsLoading, setTrendsLoading] = useState(true);
   const [trendsError, setTrendsError] = useState<string | null>(null);
 
-  const timeRange = useMemo(
-    () => resolveAdminTimeRange(timeFilter),
-    [timeFilter],
-  );
+  const summarySeqRef = useRef(0);
+  const trendsSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const timeRange = useMemo(() => resolveAdminTimeRange(timeFilter), [timeFilter]);
 
   const loadSummary = useCallback(async () => {
+    const seq = ++summarySeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await getAdminLearningSummaryAction({ from: timeRange.from, to: timeRange.to });
-      if (res.success && res.data) setSummary(res.data);
-      else setError(res.message || 'Chưa thể tải tổng quan hoạt động học tập.');
+      if (!mountedRef.current || seq !== summarySeqRef.current) return;
+      if (res.success && res.data) {
+        setSummary(res.data);
+      } else {
+        setError(res.message || 'Chưa thể tải tổng quan hoạt động học tập.');
+      }
     } catch {
+      if (!mountedRef.current || seq !== summarySeqRef.current) return;
       setError('Chưa thể tải tổng quan hoạt động học tập.');
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === summarySeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [timeRange.from, timeRange.to]);
 
   const loadTrends = useCallback(async () => {
+    const seq = ++trendsSeqRef.current;
     setTrendsLoading(true);
     setTrendsError(null);
     try {
       const res = await getAdminDashboardTrendsAction({
         from: timeRange.from,
         to: timeRange.to,
-        interval: timeRange.interval === 'month' ? 'week' : 'day',
+        interval: timeRange.interval,
       });
-      if (res.success && res.data) setTrends(res.data);
-      else setTrendsError('Chưa thể tải biểu đồ xu hướng học tập.');
+      if (!mountedRef.current || seq !== trendsSeqRef.current) return;
+      if (res.success && res.data) {
+        setTrends(res.data);
+      } else {
+        setTrendsError(res.message || 'Chưa thể tải biểu đồ xu hướng học tập.');
+      }
     } catch {
+      if (!mountedRef.current || seq !== trendsSeqRef.current) return;
       setTrendsError('Chưa thể tải biểu đồ xu hướng học tập.');
     } finally {
-      setTrendsLoading(false);
+      if (mountedRef.current && seq === trendsSeqRef.current) {
+        setTrendsLoading(false);
+      }
     }
   }, [timeRange.from, timeRange.interval, timeRange.to]);
 
@@ -92,10 +142,13 @@ export default function AdminLearningOverviewPage() {
     void loadTrends();
   }, [loadSummary, loadTrends]);
 
-  const passRate =
-    summary && summary.totalAssessmentAttempts > 0
-      ? Math.round((summary.passedAssessmentAttempts / summary.totalAssessmentAttempts) * 100)
-      : null;
+  const isBusy = loading || trendsLoading;
+  const periodLabel = useMemo(() => formatFilterPeriodLabel(timeFilter), [timeFilter]);
+  const chartDescription = useMemo(
+    () =>
+      `Đếm tài khoản hoạt động duy nhất ${intervalUnitLabel(timeRange.interval)} theo giờ Việt Nam (UTC+7) từ sự kiện hành trình học tập (loại trừ ghi danh), không cộng dồn qua các mốc.`,
+    [timeRange.interval],
+  );
 
   const chartData = useMemo(
     () =>
@@ -109,17 +162,19 @@ export default function AdminLearningOverviewPage() {
     [trends],
   );
 
+  const newEnrollments = summary?.newEnrollmentsInRange ?? summary?.totalEnrollments;
+  const activeStock = summary?.activeEnrollmentsStock ?? summary?.activeEnrollments;
+  const coverage = summary?.canonicalCoverage;
+
   return (
     <div className="space-y-6 pb-4">
       <AdminPageHeader
-        eyebrow="Học tập & Chứng chỉ"
+        eyebrow="Học tập & Lộ trình"
         title="Hoạt động học tập"
-        description="Theo dõi ghi danh, hoàn thành khóa học, chứng chỉ, My Roadmap cá nhân và đánh giá học thuật từ dữ liệu owner."
+        description="Theo dõi người học hoạt động, ghi danh mới, hoàn thành khóa học, độ phủ Roadmap chuẩn và My Roadmap cá nhân từ dữ liệu owner."
         meta={
           summary ? (
-            <span>
-              Cập nhật lúc {ICT_DATE_TIME.format(new Date(summary.capturedAt))} (UTC+7)
-            </span>
+            <span>Cập nhật lúc {ICT_DATE_TIME.format(new Date(summary.capturedAt))} (UTC+7)</span>
           ) : undefined
         }
         actions={
@@ -127,6 +182,7 @@ export default function AdminLearningOverviewPage() {
             type="button"
             variant="outline"
             size="sm"
+            disabled={isBusy}
             onClick={() => {
               void loadSummary();
               void loadTrends();
@@ -144,101 +200,145 @@ export default function AdminLearningOverviewPage() {
         value={timeFilter}
         onApply={setTimeFilter}
         onReset={() => setTimeFilter(getDefaultAdminTimeFilter())}
-        disabled={loading}
+        disabled={isBusy}
       />
+
+      {error && summary && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs text-destructive"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+            {error} Đang hiển thị số liệu gần nhất trước đó.
+          </span>
+          <Button type="button" variant="outline" size="sm" onClick={() => void loadSummary()} className="h-7 gap-1 text-xs">
+            <RefreshCw className="size-3" aria-hidden="true" />
+            Thử lại
+          </Button>
+        </div>
+      )}
 
       <AdminDataState
         loading={loading && !summary}
         error={error && !summary ? error : null}
         onRetry={() => void loadSummary()}
-        skeletonRows={3}
+        skeletonRows={4}
       >
-        <section aria-label="Chỉ số học tập tổng quan" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          <AdminMetricCard
-            label="Người học duy nhất (trong kỳ)"
-            value={summary?.uniqueActiveLearners}
-            hint="Đếm theo tài khoản ghi danh duy nhất trong khoảng lọc"
-            icon={<GraduationCap className="size-4" />}
-            loading={loading}
-          />
-          <AdminMetricCard
-            label="Ghi danh đang hiệu lực"
-            value={summary?.activeEnrollments}
-            hint={
-              summary
-                ? `Trên ${summary.totalEnrollments.toLocaleString('vi-VN')} tổng lượt (${summary.revokedEnrollments.toLocaleString('vi-VN')} đã thu hồi)`
-                : undefined
-            }
-            href="/admin/learning/enrollments"
-            icon={<GraduationCap className="size-4" />}
-            loading={loading}
-          />
-          <AdminMetricCard
-            label="Hoàn thành khóa học"
-            value={summary?.completedCourses}
-            hint="Quyết định hoàn thành chính thức từ Learning owner"
-            href="/admin/learning/enrollments?tab=certificates"
-            icon={<CheckCircle2 className="size-4" />}
-            loading={loading}
-          />
-          <AdminMetricCard
-            label="Chứng chỉ đã cấp"
-            value={summary?.issuedCertificates}
-            hint={
-              summary
-                ? `${summary.revokedCertificates.toLocaleString('vi-VN')} chứng chỉ đã thu hồi`
-                : undefined
-            }
-            href="/admin/learning/enrollments?tab=certificates"
-            icon={<Award className="size-4" />}
-            loading={loading}
-          />
-          <AdminMetricCard
-            label="My Roadmap hoạt động"
-            value={summary?.activePersonalRoadmaps}
-            hint={
-              summary
-                ? `${summary.archivedPersonalRoadmaps.toLocaleString('vi-VN')} đã lưu trữ · chỉ đọc`
-                : undefined
-            }
-            href="/admin/learning/enrollments?tab=roadmaps"
-            icon={<GitBranch className="size-4" />}
-            loading={loading}
-          />
-          <AdminMetricCard
-            label="Đánh giá (Assessment)"
-            value={summary?.totalAssessmentAttempts}
-            delta={passRate !== null ? `${passRate}% đạt` : undefined}
-            hint={
-              summary
-                ? `${summary.passedAssessmentAttempts.toLocaleString('vi-VN')} lượt đạt chuẩn`
-                : undefined
-            }
-            href="/admin/learning/enrollments?tab=assessments"
-            icon={<ClipboardCheck className="size-4" />}
-            loading={loading}
-          />
-          <AdminMetricCard
-            label="Tự đánh dấu Roadmap"
-            value={summary?.roadmapItemProgressCount}
-            hint="Tự báo cáo của người học · tách biệt đánh giá/mastery"
-            href="/admin/learning/enrollments?tab=roadmaps"
-            icon={<BookOpenCheck className="size-4" />}
-            loading={loading}
-          />
-        </section>
+        <div className="space-y-5">
+          <section aria-label="Hoạt động phát sinh trong kỳ lọc" className="space-y-2.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-bold text-foreground">Trong kỳ lọc ({periodLabel})</h2>
+              <span className="text-xs text-muted-foreground">Số liệu phát sinh trong khoảng thời gian đã chọn</span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <AdminMetricCard
+                label="Người học hoạt động"
+                value={summary?.uniqueActiveLearners}
+                hint="Tài khoản duy nhất có sự kiện học tập thực tế (không tính ghi danh)"
+                icon={<Users className="size-4" />}
+                loading={loading}
+              />
+              <AdminMetricCard
+                label="Lượt ghi danh mới"
+                value={newEnrollments}
+                hint={
+                  summary
+                    ? `${summary.revokedEnrollments.toLocaleString('vi-VN')} lượt ghi danh trong kỳ đã thu hồi`
+                    : undefined
+                }
+                href="/admin/learning/enrollments"
+                icon={<GraduationCap className="size-4" />}
+                loading={loading}
+              />
+              <AdminMetricCard
+                label="Hoàn thành khóa học"
+                value={summary?.completedCourses}
+                hint="Quyết định hoàn thành chính thức từ Learning owner"
+                href="/admin/learning/enrollments"
+                icon={<CheckCircle2 className="size-4" />}
+                loading={loading}
+              />
+              <AdminMetricCard
+                label="Tự đánh dấu Roadmap"
+                value={summary?.roadmapItemProgressCount}
+                hint="Tự báo cáo của người học trên Canonical Item · tách biệt mastery"
+                href="/admin/roadmaps"
+                icon={<BookOpenCheck className="size-4" />}
+                loading={loading}
+              />
+            </div>
+          </section>
+
+          <section aria-label="Hiện trạng tích lũy tại thời điểm hiện tại" className="space-y-2.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-bold text-foreground">Tại thời điểm hiện tại</h2>
+              <span className="text-xs text-muted-foreground">Quy mô tích lũy hiện hành (không phụ thuộc kỳ lọc)</span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <AdminMetricCard
+                label="Ghi danh đang hiệu lực"
+                value={activeStock}
+                hint="Tổng số quyền học đang hoạt động trên toàn hệ thống"
+                href="/admin/learning/enrollments"
+                icon={<GraduationCap className="size-4" />}
+                loading={loading}
+              />
+              <AdminMetricCard
+                label="My Roadmap hoạt động"
+                value={summary?.activePersonalRoadmaps}
+                hint={
+                  summary
+                    ? `${summary.archivedPersonalRoadmaps.toLocaleString('vi-VN')} đã lưu trữ · ${(summary.personalRoadmapsWithNotesStock ?? 0).toLocaleString('vi-VN')} lộ trình có ghi chú (${(summary.totalPersonalNotesCount ?? 0).toLocaleString('vi-VN')} ghi chú)`
+                    : undefined
+                }
+                href="/admin/learning/enrollments?tab=roadmaps"
+                icon={<GitBranch className="size-4" />}
+                loading={loading}
+              />
+              <AdminMetricCard
+                label="Roadmap chuẩn công khai"
+                value={coverage?.available ? coverage.publishedRoadmapsCount : null}
+                hint={
+                  coverage?.available
+                    ? `${coverage.roleRoadmapsCount.toLocaleString('vi-VN')} Role · ${coverage.skillRoadmapsCount.toLocaleString('vi-VN')} Skill · ${coverage.publishedItemsCount.toLocaleString('vi-VN')} Canonical Item`
+                    : 'Chưa kết nối được danh mục Roadmap công khai'
+                }
+                href="/admin/roadmaps"
+                icon={<Compass className="size-4" />}
+                loading={loading}
+              />
+            </div>
+          </section>
+        </div>
       </AdminDataState>
+
+      {trendsError && trends && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs text-destructive"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+            {trendsError} Đang giữ dữ liệu biểu đồ trước đó.
+          </span>
+          <Button type="button" variant="outline" size="sm" onClick={() => void loadTrends()} className="h-7 gap-1 text-xs">
+            <RefreshCw className="size-3" aria-hidden="true" />
+            Thử lại
+          </Button>
+        </div>
+      )}
 
       <AdminDataState
         loading={trendsLoading && !trends}
-        error={trendsError}
+        error={trendsError && !trends ? trendsError : null}
         onRetry={() => void loadTrends()}
         skeletonRows={4}
       >
         {trends && (
           <AdminTimeSeriesChart
-            title="Xu hướng ghi danh và người học hoạt động (Tháng hiện tại)"
-            description="Đếm theo tài khoản duy nhất mỗi ngày (giờ Việt Nam UTC+7), không cộng dồn qua ngày."
+            title={`Xu hướng ghi danh và người học hoạt động (${periodLabel})`}
+            description={chartDescription}
             buckets={timeRange.buckets}
             series={[
               { key: 'enrollments', label: 'Lượt ghi danh mới', colorToken: 'primary' },
@@ -266,16 +366,16 @@ export default function AdminLearningOverviewPage() {
             icon: GitBranch,
           },
           {
-            title: 'Sổ đăng ký chứng chỉ',
-            description: 'Tra cứu mã chứng chỉ đã cấp, người nhận và trạng thái xác thực.',
-            href: '/admin/learning/enrollments?tab=certificates',
-            icon: Award,
+            title: 'Roadmap & Canonical Item',
+            description: 'Biên tập Role/Skill Roadmap, Item chuẩn, nguồn và độ phủ nội dung.',
+            href: '/admin/roadmaps',
+            icon: MapIcon,
           },
           {
-            title: 'Tài sản Media',
-            description: 'Kiểm tra metadata video, tài liệu, phân lớp bảo mật và trạng thái xử lý.',
-            href: '/admin/learning/assets',
-            icon: FolderKanban,
+            title: 'Yêu cầu bổ sung kỹ năng',
+            description: 'Tiếp nhận kỹ năng Learner yêu cầu và liên kết vào Item chuẩn hiện có.',
+            href: '/admin/skill-support-requests',
+            icon: MessageSquarePlus,
           },
         ].map((card) => {
           const Icon = card.icon;

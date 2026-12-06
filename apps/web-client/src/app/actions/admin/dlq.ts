@@ -1,16 +1,7 @@
 'use server';
 
-import { revalidatePath, revalidateTag } from 'next/cache';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import type {
-  AdminCategoryDto,
-  AdminPayoutDto,
-  AdminAuditLogDto,
-  AdminRevenueAnalyticsDto,
-  AdminNotificationHistoryDto,
-  AdminSystemConfigDto,
-  AdminOrderDto,
-  OrderEventHistoryDto,
   AdminFailedEventDto,
   AdminFailedEventStatsDto,
   PaginationDto,
@@ -54,17 +45,39 @@ export async function requeueAdminLearningOutboxAction(id: string, reason: strin
   );
 }
 
+export interface AdminFailedEventAuditDto {
+  id: string;
+  actorId: string;
+  action: string;
+  reason: string;
+  traceId?: string | null;
+  request?: unknown;
+  result?: unknown;
+  createdAt: string;
+}
+
+export interface AdminFailedEventDetailDto extends AdminFailedEventDto {
+  resolvedBy?: string | null;
+  resolutionReason?: string | null;
+  retriedAt?: string | null;
+  claimedAt?: string | null;
+  payload?: unknown;
+  supportActionAudit?: AdminFailedEventAuditDto[];
+}
+
 export async function getAdminFailedEvents(params: {
   page?: number;
   limit?: number;
   status?: string;
   topic?: string;
+  search?: string;
 }): Promise<ApiResponse<{ events: AdminFailedEventDto[]; pagination: PaginationDto }>> {
   const query = new URLSearchParams();
   if (params.page) query.set('page', String(params.page));
   if (params.limit) query.set('limit', String(params.limit));
   if (params.status) query.set('status', params.status);
   if (params.topic) query.set('topic', params.topic);
+  if (params.search?.trim()) query.set('search', params.search.trim());
 
   return callApi<{ events: AdminFailedEventDto[]; pagination: PaginationDto }>(
     `/learning/api/admin/dlq?${query.toString()}`,
@@ -74,17 +87,30 @@ export async function getAdminFailedEvents(params: {
 }
 
 export async function getAdminFailedEventStats(): Promise<ApiResponse<AdminFailedEventStatsDto>> {
-  return callApi<AdminFailedEventStatsDto>(
+  const res = await callApi<AdminFailedEventStatsDto>(
     `/learning/api/admin/dlq/stats`,
     { method: 'GET' },
     true,
   );
+  if (!res.success || !res.data) return res;
+  const byStatus = res.data.byStatus ?? {};
+  const pendingCount =
+    typeof res.data.pendingCount === 'number'
+      ? res.data.pendingCount
+      : (byStatus.PENDING ?? 0) + (byStatus.FAILED_AGAIN ?? 0);
+  return {
+    ...res,
+    data: {
+      ...res.data,
+      pendingCount,
+    },
+  };
 }
 
 export async function getAdminFailedEvent(
   eventId: string,
-): Promise<ApiResponse<AdminFailedEventDto>> {
-  return callApi<AdminFailedEventDto>(
+): Promise<ApiResponse<AdminFailedEventDetailDto>> {
+  return callApi<AdminFailedEventDetailDto>(
     `/learning/api/admin/dlq/${encodeURIComponent(eventId)}`,
     { method: 'GET' },
     true,

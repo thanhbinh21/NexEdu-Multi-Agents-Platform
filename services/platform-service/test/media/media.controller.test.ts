@@ -1537,4 +1537,56 @@ describe('MediaController', () => {
       expect(res.status).toHaveBeenCalledWith(200);
     });
   });
+
+  describe('listAdminAssets', () => {
+    it('forwards search and filters to MediaService and redacts private media fields', async () => {
+      prismaMock.mediaAsset.findMany.mockResolvedValue([
+        {
+          id: 'asset-1',
+          filename: 'thumb.png',
+          mimeType: 'image/png',
+          size: 512,
+          type: 'IMAGE',
+          status: 'UPLOADED',
+          accessClass: 'PUBLIC_CATALOG',
+          uploaderId: 'creator-1',
+          courseId: 'course-1',
+          lessonId: null,
+          creatorPathId: null,
+          createdAt: new Date('2026-12-01T00:00:00.000Z'),
+          updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+        },
+      ]);
+      prismaMock.mediaAsset.count = vi.fn().mockResolvedValue(1);
+      prismaMock.mediaAsset.aggregate = vi.fn().mockResolvedValue({ _sum: { size: 512 } });
+      prismaMock.mediaAsset.groupBy = vi.fn().mockResolvedValue([]);
+
+      const req: any = {
+        query: { page: '1', limit: '20', type: 'IMAGE', search: 'thumb' },
+        headers: { 'x-trace-id': 'trace-admin-assets' },
+      };
+      const jsonMock = vi.fn();
+      const res: any = {
+        status: vi.fn().mockReturnValue({ json: jsonMock }),
+        setHeader: vi.fn(),
+        locals: { userId: 'admin-1', userRole: 'ADMIN' },
+      };
+
+      await mediaController.listAdminAssets(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const findCall = prismaMock.mediaAsset.findMany.mock.calls[0][0];
+      expect(findCall.where.OR).toEqual([
+        { filename: { contains: 'thumb', mode: 'insensitive' } },
+        { uploaderId: { contains: 'thumb', mode: 'insensitive' } },
+        { courseId: { contains: 'thumb', mode: 'insensitive' } },
+        { creatorPathId: { contains: 'thumb', mode: 'insensitive' } },
+      ]);
+      const payload = jsonMock.mock.calls[0][0];
+      expect(payload.data.items[0]).not.toHaveProperty('storageKey');
+      expect(payload.data.items[0]).not.toHaveProperty('url');
+      expect(payload.data.items[0]).not.toHaveProperty('presignedUrl');
+      expect(payload.data.items[0]).not.toHaveProperty('privateDeliveryProvenance');
+    });
+  });
 });

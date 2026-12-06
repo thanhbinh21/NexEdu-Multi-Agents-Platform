@@ -112,6 +112,12 @@ enum NotificationBroadcastAudience {
   CREATORS
 }
 
+enum NotificationBroadcastChannel {
+  IN_APP
+  EMAIL
+  BOTH
+}
+
 enum NotificationBroadcastStatus {
   QUEUED
   PROCESSING
@@ -214,6 +220,7 @@ model NotificationBroadcast {
   id             String                       @id @default(uuid())
   commandId      String                       @unique @map("command_id")
   audience       NotificationBroadcastAudience
+  channel        NotificationBroadcastChannel @default(IN_APP)
   title          String                       @db.VarChar(120)
   body           String                       @db.Text
   status         NotificationBroadcastStatus  @default(QUEUED)
@@ -234,6 +241,7 @@ model NotificationBroadcastRecipient {
   id            String                                 @id @default(uuid())
   broadcastId   String                                 @map("broadcast_id")
   userId        String                                 @map("user_id")
+  channel       NotificationChannel                    @default(IN_APP)
   status        NotificationBroadcastRecipientStatus  @default(PENDING)
   attemptCount  Int                                    @default(0) @map("attempt_count")
   nextAttemptAt DateTime                               @default(now()) @map("next_attempt_at")
@@ -245,7 +253,7 @@ model NotificationBroadcastRecipient {
   updatedAt     DateTime                               @updatedAt @map("updated_at")
   broadcast     NotificationBroadcast                 @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
 
-  @@unique([broadcastId, userId])
+  @@unique([broadcastId, userId, channel])
   @@index([status, nextAttemptAt, createdAt], map: "notification_broadcast_recipients_status_next_attempt_at_create")
   @@index([claimToken])
   @@index([broadcastId, status])

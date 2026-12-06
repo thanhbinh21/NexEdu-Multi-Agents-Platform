@@ -175,3 +175,101 @@ export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, r
       return { ...row.identity, ...project(row.counters) };
     }) };
 }
+
+/** Report-only Neon history; deliberately excluded from current CPM and quota reads. */
+export async function readHistoricalAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, range: ReturnType<typeof usageRange>,
+  filter: { capability?: string; model?: string }) {
+  const rows = await db.$queryRaw<Array<{ identity: Record<string, unknown> | []; counters: Record<string, number> }>>(Prisma.sql`
+    WITH scoped AS (
+      SELECT r.source_request_id AS id, r.request_id, r.caller_service, r.status, r.created_at, r.latency_ms,
+        CASE WHEN r.capability = 'career-intelligence' AND r.routing_snapshot->>'operation' = 'ROADMAP_GENERATION'
+          THEN 'career-roadmap-generation' ELSE r.capability END AS capability,
+        r.purpose, r.provider, r.model, r.routing_snapshot,
+        COALESCE(r.routing_snapshot->>'fallbackRootRequestId', r.request_id) AS root,
+        jsonb_build_object(
+          'day', to_char(r.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD'),
+          'capability', CASE WHEN r.capability = 'career-intelligence' AND r.routing_snapshot->>'operation' = 'ROADMAP_GENERATION'
+            THEN 'career-roadmap-generation' ELSE r.capability END,
+          'purpose', CASE WHEN r.purpose IN ('MAIN','STUDY','ANALYSIS') THEN r.purpose ELSE 'UNATTRIBUTED' END,
+          'provider', r.provider, 'logicalModel', COALESCE(r.routing_snapshot->>'logicalModelId', r.model), 'model', r.model
+        ) AS group_identity
+      FROM ai_historical_usage_requests r
+      WHERE r.created_at >= ${range.from} AND r.created_at < ${range.to}
+        ${filter.capability ? Prisma.sql`AND r.capability = ${filter.capability}` : Prisma.empty}
+        ${filter.model ? Prisma.sql`AND (r.model = ${filter.model} OR r.routing_snapshot->>'logicalModelId' = ${filter.model})` : Prisma.empty}
+    ), per_request AS (
+      SELECT s.id, s.caller_service, s.root, s.status, s.group_identity,
+        count(a.source_attempt_id) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')) AS generates,
+        count(a.source_attempt_id) FILTER (WHERE a.phase = 'COUNT_TOKENS' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')) AS counts,
+        count(a.source_attempt_id) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')
+          AND a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL) AS known,
+        COALESCE(sum(a.observed_input_tokens) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')),0) AS inputs,
+        COALESCE(sum(a.observed_output_tokens) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')),0) AS outputs,
+        count(a.source_attempt_id) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')
+          AND a.observed_usd_micros IS NOT NULL AND a.observed_usd_micros > 0) AS priced,
+        count(a.source_attempt_id) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')
+          AND a.observed_usd_micros IS NOT NULL) AS cost_known,
+        count(a.source_attempt_id) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')
+          AND a.observed_usd_micros IS NULL) AS cost_missing,
+        CASE WHEN max(s.latency_ms) IS NULL THEN 0 ELSE 1 END
+          + count(a.source_attempt_id) FILTER (WHERE a.latency_ms IS NOT NULL) AS latency_count,
+        COALESCE(max(s.latency_ms), 0) + COALESCE(sum(a.latency_ms), 0) AS latency_total,
+        count(a.source_attempt_id) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state = 'UNKNOWN') AS unknown_attempts,
+        COALESCE(sum(a.observed_usd_micros) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')
+          AND a.observed_usd_micros IS NOT NULL),0) AS usd_micros
+      FROM scoped s LEFT JOIN ai_historical_usage_attempts a ON a.source_request_id = s.id
+      GROUP BY s.id, s.caller_service, s.root, s.status, s.group_identity
+    ), entries AS (
+      SELECT p.*, p.group_identity AS group_key FROM per_request p
+      UNION ALL SELECT p.*, '{}'::jsonb AS group_key FROM per_request p
+    ), metrics AS (
+      SELECT group_key, count(*) AS requests, sum(generates) AS generates, sum(counts) AS counts,
+        sum(known) AS known, sum(inputs) AS inputs, sum(outputs) AS outputs,
+        sum(priced) AS priced, sum(cost_known) AS cost_known, sum(cost_missing) AS cost_missing,
+        sum(latency_count) AS latency_count, sum(latency_total) AS latency_total,
+        sum(unknown_attempts) AS unknown_attempts, sum(usd_micros) AS usd_micros
+      FROM entries GROUP BY group_key
+    ), lineages AS (
+      SELECT group_key, caller_service, root, bool_or(status = 'UNKNOWN') AS unknown,
+        bool_or(status IN ('SETTLED','COMPLETED','THUMBNAIL_SETTLED')) AS succeeded,
+        bool_and(status IN ('FAILED','CANCELLED','EXPIRED','THUMBNAIL_REJECTED','THUMBNAIL_QUOTA')) AS failed
+      FROM entries GROUP BY group_key, caller_service, root
+    ), outcomes AS (
+      SELECT group_key, count(*) AS logical, count(*) FILTER (WHERE unknown) AS unknown,
+        count(*) FILTER (WHERE NOT unknown AND succeeded) AS succeeded,
+        count(*) FILTER (WHERE NOT unknown AND NOT succeeded AND failed) AS failed,
+        count(*) FILTER (WHERE NOT unknown AND NOT succeeded AND NOT failed) AS pending
+      FROM lineages GROUP BY group_key
+    ) SELECT m.group_key AS identity, jsonb_build_object(
+      'providerRequests', m.requests, 'logicalRequests', o.logical, 'physicalGenerateAttempts', m.generates,
+      'countTokenAttempts', m.counts, 'knownInputTokens', m.inputs, 'knownOutputTokens', m.outputs,
+      'pricedAttempts', m.priced, 'estimatedUsdMicros', m.usd_micros, 'physicalUnknownAttempts', m.unknown_attempts,
+      'costKnownAttempts', m.cost_known, 'costMissingAttempts', m.cost_missing,
+      'reportedLatencyCount', m.latency_count, 'averageLatencyMs', CASE WHEN m.latency_count > 0 THEN m.latency_total::numeric / m.latency_count ELSE NULL END,
+      'usageKnownAttempts', m.known, 'usageUnknownAttempts', m.generates-m.known, 'unmeteredRequests', 0,
+      'succeeded', o.succeeded, 'failed', o.failed, 'pending', o.pending, 'unknown', o.unknown
+    ) AS counters FROM metrics m JOIN outcomes o USING (group_key)
+  `);
+  const project = (c: Record<string, number>) => {
+    const pricedAttempts = Number(c.pricedAttempts ?? 0);
+    const knownPhysicalGenerateAttempts = Number(c.physicalGenerateAttempts ?? 0);
+    const knownInputTokens = Number(c.knownInputTokens ?? 0);
+    const knownOutputTokens = Number(c.knownOutputTokens ?? 0);
+    return { ...c,
+      inputTokens: c.usageUnknownAttempts ? null : knownInputTokens,
+      outputTokens: c.usageUnknownAttempts ? null : knownOutputTokens,
+      knownInputTokens, knownOutputTokens, knownTotalTokens: knownInputTokens + knownOutputTokens,
+      pricedAttempts, unpricedAttempts: Math.max(0, knownPhysicalGenerateAttempts - pricedAttempts),
+      estimatedCostUsdMicros: Number(c.costKnownAttempts ?? 0) > 0 ? Number(c.estimatedUsdMicros ?? 0) : null,
+      observedCostUsdMicros: Number(c.costKnownAttempts ?? 0) > 0 ? Number(c.estimatedUsdMicros ?? 0) : null,
+      knownPhysicalGenerateAttempts, incomplete: c.usageUnknownAttempts! > 0,
+      successDenominator: c.succeeded! + c.failed!,
+      successRate: c.succeeded! + c.failed! ? c.succeeded! / (c.succeeded! + c.failed!) : null,
+    };
+  };
+  const total = rows.find(row => Array.isArray(row.identity) || Object.keys(row.identity).length === 0);
+  if (!total) return { ...summarizeAiUsage([]), outcomeBasis: 'PROVIDER_INFERENCE' as const, productSuccessRate: null };
+  return { ...project(total.counters), outcomeBasis: 'PROVIDER_INFERENCE' as const, productSuccessRate: null,
+    groups: rows.filter(row => !Array.isArray(row.identity) && Object.keys(row.identity).length > 0)
+      .map(row => ({ ...row.identity, ...project(row.counters) })) };
+}

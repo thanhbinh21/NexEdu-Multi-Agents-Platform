@@ -31,6 +31,25 @@ export interface AiUsageOverview extends AiUsageMetrics {
   outcomeBasis?: 'PROVIDER_INFERENCE';
   asOf?: string;
   groups: (AiUsageMetrics & { day: string; userKey: string | null; capability: string; purpose?: string; logicalModel: string | null; model: string | null })[];
+  historical?: AiHistoricalUsageOverview;
+}
+export interface AiHistoricalUsageOverview extends AiUsageMetrics {
+  source: 'NEON_AI_REPORT_ONLY';
+  accountingAuthority: 'REPORT_ONLY';
+  providerRequests: number;
+  physicalGenerateAttempts: number | null;
+  countTokenAttempts: number;
+  costKnownAttempts: number;
+  costMissingAttempts: number;
+  observedCostUsdMicros: number | null;
+  reportedLatencyCount: number;
+  averageLatencyMs: number | null;
+  groups: (AiUsageMetrics & {
+    day: string; capability: string; purpose: string; provider: string | null;
+    logicalModel: string | null; model: string | null; costKnownAttempts: number;
+    costMissingAttempts: number; observedCostUsdMicros: number | null;
+    reportedLatencyCount: number; averageLatencyMs: number | null;
+  })[];
 }
 
 export async function getAiGovernanceAction() {

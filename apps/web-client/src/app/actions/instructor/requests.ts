@@ -36,13 +36,14 @@ export interface CreatorApplicationAnalyticsDto {
   series: Array<{ bucketKey: string; status: 'pending' | 'approved' | 'rejected'; count: number }>;
 }
 
-function creatorApplicationQuery(query?: Pick<ResolvedAdminTimeRange, 'from' | 'to'> & { page?: number; limit?: number }): string {
+function creatorApplicationQuery(query?: Partial<Pick<ResolvedAdminTimeRange, 'from' | 'to'>> & { page?: number; limit?: number; status?: 'pending' | 'approved' | 'rejected' }): string {
   if (!query) return '';
   const params = new URLSearchParams();
   if (query.from) params.set('from', query.from);
   if (query.to) params.set('to', query.to);
   if (query.page !== undefined) params.set('page', String(query.page));
   if (query.limit !== undefined) params.set('limit', String(query.limit));
+  if (query.status) params.set('status', query.status);
   const search = params.toString();
   return search ? `?${search}` : '';
 }
@@ -137,7 +138,7 @@ export async function getInstructorRequestStatsAction(range: Pick<ResolvedAdminT
   };
 }
 
-export async function listInstructorRequestsAdminAction(query?: Pick<ResolvedAdminTimeRange, 'from' | 'to'> & { page?: number; limit?: number }): Promise<{
+export async function listInstructorRequestsAdminAction(query?: Partial<Pick<ResolvedAdminTimeRange, 'from' | 'to'>> & { page?: number; limit?: number; status?: 'pending' | 'approved' | 'rejected' }): Promise<{
   success: boolean;
   message: string;
   requests: InstructorRequestDto[];

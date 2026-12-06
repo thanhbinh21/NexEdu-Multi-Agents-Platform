@@ -6,6 +6,7 @@ const mail = vi.hoisted(() => ({
   sendAuthEmail: vi.fn(),
   sendCreatorInvitationEmail: vi.fn(),
   sendEmail: vi.fn(),
+  sendAdminNotificationEmail: vi.fn(),
   closeMailTransports: vi.fn(),
   EmailDeliveryError: class EmailDeliveryError extends Error {
     constructor(readonly code = 'EMAIL_DELIVERY_UNCERTAIN') {
@@ -62,5 +63,33 @@ describe('EmailDeliveryService bounded delivery lanes', () => {
 
     bulk.resolve();
     await activeBulk;
+  });
+
+  it('routes admin notification email through bulk lane and returns DEV_SINK receipt', async () => {
+    mail.sendAdminNotificationEmail.mockResolvedValueOnce({
+      deliveryMode: 'DEV_SINK',
+      sinkRecordedAt: '2026-12-05T00:00:00.000Z',
+      simulated: true,
+    });
+    const service = new EmailDeliveryService(new DrainTracker());
+
+    const receipt = await service.sendAdminNotificationEmail(
+      'learner@example.com',
+      'Subject',
+      '<p>Body</p>',
+      'admin-direct:1:email',
+    );
+
+    expect(receipt).toEqual({
+      deliveryMode: 'DEV_SINK',
+      sinkRecordedAt: '2026-12-05T00:00:00.000Z',
+      simulated: true,
+    });
+    expect(mail.sendAdminNotificationEmail).toHaveBeenCalledWith(
+      'learner@example.com',
+      'Subject',
+      '<p>Body</p>',
+      'admin-direct:1:email',
+    );
   });
 });

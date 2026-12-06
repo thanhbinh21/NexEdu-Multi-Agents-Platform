@@ -5,7 +5,7 @@ const callApiMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/server/api-client', () => ({ callApi: callApiMock }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 
-import { createInstructorRequestAction, getMyPendingInstructorRequestAction } from './requests';
+import { createInstructorRequestAction, getMyPendingInstructorRequestAction, listInstructorRequestsAdminAction } from './requests';
 
 describe('Creator application status action', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -60,6 +60,25 @@ describe('Creator application status action', () => {
       request: null,
       eligibility: null,
     });
+  });
+});
+
+describe('Admin Creator application list action', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('requests owner-filtered pending rows and preserves the owner total', async () => {
+    callApiMock.mockResolvedValueOnce({ success: true, message: 'OK', data: { requests: [{ id: 'pending-1', status: 'pending' }], total: 37, page: 1, totalPages: 3 } });
+
+    await expect(listInstructorRequestsAdminAction({
+      page: 1,
+      limit: 15,
+      status: 'pending',
+    })).resolves.toMatchObject({ success: true, total: 37, requests: [{ id: 'pending-1' }] });
+    expect(callApiMock).toHaveBeenCalledWith(
+      '/auth/admin/creator/applications?page=1&limit=15&status=pending',
+      { method: 'GET' },
+      true,
+    );
   });
 });
 

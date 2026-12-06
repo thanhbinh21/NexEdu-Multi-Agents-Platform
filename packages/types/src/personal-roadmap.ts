@@ -402,6 +402,16 @@ export interface PersonalRoadmapExpectedMapping {
 }
 
 export type SkillSupportRequestStatus = 'OPEN' | 'RESOLVED' | 'CLOSED';
+export type AdminSkillSupportRequestStatus = SkillSupportRequestStatus | 'IN_PROGRESS';
+export type SkillSupportRequestFilterStatus = AdminSkillSupportRequestStatus | 'ALL' | 'LINKED' | 'REJECTED';
+export type SkillSupportRequestSource = 'AI' | 'CV_JD' | 'CAREER' | 'MY_ROADMAP' | 'OTHER';
+
+export interface SkillSupportRequestContext {
+  planId?: string;
+  placementId?: string;
+  roadmapId?: string;
+  roadmapTitle?: string;
+}
 
 export function normalizeSkillSupportLabel(value: string): string {
   return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -429,10 +439,23 @@ export function suggestPersonalRoadmapTitle(baseTitle: string, existingTitles: s
 }
 
 export interface SkillSupportRequestListQuery {
-  status?: SkillSupportRequestStatus;
+  status?: SkillSupportRequestFilterStatus;
+  source?: SkillSupportRequestSource | 'ALL';
+  from?: string;
+  to?: string;
   search?: string;
   page?: number;
   pageSize?: number;
+}
+
+export interface AdminSkillSupportRequestSummary {
+  total: number;
+  open: number;
+  inProgress: number;
+  resolved: number;
+  closed: number;
+  linked: number;
+  rejected: number;
 }
 
 export interface AdminSkillSupportRequestPage {
@@ -440,11 +463,14 @@ export interface AdminSkillSupportRequestPage {
   total: number;
   page: number;
   pageSize: number;
+  summary?: AdminSkillSupportRequestSummary;
 }
 
 export interface SkillSupportRequestInput {
   commandId: string;
   skillLabel: string;
+  source?: SkillSupportRequestSource;
+  context?: SkillSupportRequestContext;
 }
 
 export interface SkillSupportRequestView {
@@ -454,18 +480,23 @@ export interface SkillSupportRequestView {
   createdAt: string;
   updatedAt: string;
   resolvedCanonicalItemIds?: string[];
+  source?: SkillSupportRequestSource | null;
+  context?: SkillSupportRequestContext | null;
 }
 
-export interface AdminSkillSupportRequestView extends SkillSupportRequestView {
+export interface AdminSkillSupportRequestView extends Omit<SkillSupportRequestView, 'status'> {
+  status: AdminSkillSupportRequestStatus;
   ownerId: string;
+  requesterDisplay?: string;
   adminNote?: string;
 }
 
 export interface SkillSupportRequestTriageInput {
-  status: SkillSupportRequestStatus;
+  status: AdminSkillSupportRequestStatus | 'LINKED' | 'REJECTED';
   expectedUpdatedAt: string;
   resolvedCanonicalItemIds?: string[];
   note?: string;
+  commandId?: string;
 }
 
 export interface PersonalRoadmapLifecycleInput {

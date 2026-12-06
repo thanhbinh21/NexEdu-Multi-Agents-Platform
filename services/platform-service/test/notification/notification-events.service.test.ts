@@ -20,6 +20,11 @@ vi.mock('../../src/notification/resend.adapter.js', () => ({
   closeMailTransports: vi.fn(),
   sendAuthEmail: vi.fn(),
   sendEmail: vi.fn().mockResolvedValue(undefined),
+  sendAdminNotificationEmail: vi.fn().mockResolvedValue({
+    deliveryMode: 'DEV_SINK',
+    sinkRecordedAt: '2026-12-05T10:00:00.000Z',
+    simulated: true,
+  }),
 }));
 
 const timestamp = '2026-10-08T12:00:00.000Z';
@@ -482,5 +487,40 @@ describe('NotificationEventsService registered event handlers', () => {
     expect(mailerLib.sendEmail).toHaveBeenCalledTimes(2);
     expect(status).toBe('SENT');
     expect(lastError).toBeNull();
+  });
+
+  it('retries failed ADMIN_DIRECT and ADMIN_BROADCAST EMAIL notifications through DEV_SINK', async () => {
+    vi.mocked(userLib.getUserData).mockResolvedValue({ id: 'learner-1', name: 'Learner', email: 'learner@example.test' } as never);
+    let currentStatus = 'FAILED';
+    let currentLastError: string | null = 'EMAIL_DELIVERY_UNAVAILABLE';
+    prisma.notification.findUnique.mockImplementation(async () => ({
+      id: 'direct-email-1',
+      userId: 'learner-1',
+      type: 'SYSTEM',
+      channel: 'EMAIL',
+      status: currentStatus,
+      title: 'Thông báo trực tiếp',
+      body: 'Nội dung',
+      eventId: 'admin-direct:cmd-1:email',
+      sourceService: 'notification-service',
+      sourceResourceType: 'ADMIN_DIRECT',
+      lastError: currentLastError,
+      metadata: { directMessage: true },
+    }));
+    prisma.notification.updateMany.mockImplementation(async ({ data }: any) => {
+      currentStatus = data.status;
+      currentLastError = data.lastError ?? null;
+      return { count: 1 };
+    });
+
+    const result = await service.retryNotification('direct-email-1');
+
+    expect(mailerLib.sendAdminNotificationEmail).toHaveBeenCalledWith(
+      'learner@example.test',
+      '[NexEdu] Thông báo trực tiếp',
+      expect.stringContaining('Nội dung'),
+      'admin-direct:cmd-1:email',
+    );
+    expect(result).toMatchObject({ id: 'direct-email-1', status: 'MOCKED' });
   });
 });

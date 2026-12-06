@@ -1,17 +1,12 @@
 'use server';
 
-import { revalidatePath, revalidateTag } from 'next/cache';
+import { revalidatePath } from 'next/cache';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import type { CreateNotificationBroadcast, NotificationAudience, NotificationBroadcastDto } from '@lms/types';
 import type {
-  AdminCategoryDto,
-  AdminPayoutDto,
-  AdminAuditLogDto,
   AdminRevenueAnalyticsDto,
   AdminNotificationHistoryDto,
   AdminSystemConfigDto,
-  AdminOrderDto,
-  OrderEventHistoryDto,
   PaginationDto,
 } from './types';
 
@@ -173,17 +168,42 @@ export async function getAdminNotificationHistoryAction(params?: {
   limit?: number;
   type?: string;
   status?: string;
+  channel?: string;
+  search?: string;
+  includeBroadcasts?: boolean;
 }): Promise<ApiResponse<{ items: AdminNotificationHistoryDto[]; pagination: PaginationDto }>> {
   const query = new URLSearchParams();
   if (params?.page) query.set('page', String(params.page));
   if (params?.limit) query.set('limit', String(params.limit));
   if (params?.type) query.set('type', params.type);
   if (params?.status) query.set('status', params.status);
+  if (params?.channel) query.set('channel', params.channel);
+  if (params?.search?.trim()) query.set('search', params.search.trim());
+  if (params?.includeBroadcasts) query.set('includeBroadcasts', 'true');
   return safeBroadcastResponse(await callApi<{ items: AdminNotificationHistoryDto[]; pagination: PaginationDto }>(
     `/notification/api/admin/history?${query.toString()}`,
     { method: 'GET' },
     true,
   ));
+}
+
+export async function retryAdminNotificationAction(
+  id: string,
+): Promise<ApiResponse<{ id: string; status: string }>> {
+  const res = await callApi<{ id: string; status: string }>(
+    `/notification/api/admin/${encodeURIComponent(id)}/retry`,
+    { method: 'POST' },
+    true,
+  );
+  if (!res.success) {
+    const message = res.code === 404
+      ? 'Không tìm thấy bản ghi thông báo cần thử lại.'
+      : res.code === 409
+        ? 'Thông báo này không thuộc trạng thái có thể thử lại.'
+        : 'Chưa thể thử gửi lại thông báo. Vui lòng thử lại sau.';
+    return { ...res, message, data: null };
+  }
+  return res;
 }
 
 function safeBroadcastResponse<T>(response: ApiResponse<T>): ApiResponse<T> {
@@ -234,7 +254,7 @@ export async function createNotificationBroadcastAction(
   return safeBroadcastResponse(res);
 }
 
-export type DirectNotificationEmailOutcome = 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'SENT' | 'DELIVERY_FAILED';
+export type DirectNotificationEmailOutcome = 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'DEV_SINK' | 'SENT' | 'DELIVERY_FAILED';
 
 function safeDirectNotificationResponse<T>(response: ApiResponse<T>): ApiResponse<T> {
   if (response.success) return response;
@@ -264,6 +284,7 @@ export async function sendDirectAdminNotificationAction(input: {
     recipientUserId: input.recipientUserId,
     title: input.title,
     body: input.body,
+    channel: input.channel,
     sendEmail: input.channel !== 'IN_APP',
     ...(input.reason ? { reason: input.reason } : {}),
   };
