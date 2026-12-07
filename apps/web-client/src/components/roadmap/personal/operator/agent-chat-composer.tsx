@@ -79,6 +79,8 @@ export interface AgentChatComposerProps {
   activeTurn: { turnId: string } | null;
   activeTurnPending: boolean;
   canSubmit: boolean;
+  submitBlockedMessage?: string | null;
+  showLegacySkillPicker?: boolean;
   selectedImage: SelectedImageDraft | null;
   imageConsentAccepted: boolean;
   imagePolicy: CompanionCapabilities['imagePolicy'] | null;
@@ -119,6 +121,8 @@ export function AgentChatComposer({
   activeTurn,
   activeTurnPending,
   canSubmit,
+  submitBlockedMessage = null,
+  showLegacySkillPicker = true,
   selectedImage,
   imageConsentAccepted,
   imagePolicy,
@@ -281,11 +285,11 @@ export function AgentChatComposer({
           </div>
         )}
 
-        {isCreateMode && supportedSkills.length > 0 && (
+        {isCreateMode && showLegacySkillPicker && supportedSkills.length > 0 && (
           <div className="rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="font-medium text-foreground">Skill ưu tiên ({selectedSkillIds.length}/3):</span>
+                <span className="font-medium text-foreground">Skill ưu tiên (tùy chọn, {selectedSkillIds.length}/3):</span>
                 {selectedSkillIds.map((skillId, index) => {
                   const skill = supportedSkills.find((item) => item.id === skillId);
                   if (!skill) return null;
@@ -552,6 +556,12 @@ export function AgentChatComposer({
             </div>
           </form>
         </div>
+
+        {!canSubmit && submitBlockedMessage && actorId && !busy && !activeTurnPending && (
+          <p role="status" className="px-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+            {submitBlockedMessage}
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
           <div>{actorId ? draftStatusNode : null}</div>

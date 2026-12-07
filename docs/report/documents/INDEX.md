@@ -1,5 +1,11 @@
 # Danh mục tài liệu báo cáo
 
+## RPT-032 — Chuẩn hóa định dạng cuối, 07/12/2026
+
+Đã sửa trực tiếp Docs với revision guard/readback: thống nhất 160 heading hiện hữu, chuyển 50 tiêu đề dữ liệu sang Heading 4; 26 bullet sang văn xuôi; chuẩn hóa caption, đoạn chữ và hình; xóa 55 dòng trống chữ an toàn và thu gọn 28 đoạn phân cách cấu trúc, giữ bìa/header/footer. Sửa tác giả nguồn [9] từ M. thành C. Richardson sau xác minh nguồn. Readback xác nhận 77 caption hình/89 caption bảng khớp danh mục, 210 heading, không bullet; object ảnh không đổi. Revision và QA ghi tại `research/rpt032-final-verification.json`.
+
+PDF QA qua Drive fetch sau export thường lỗi 403. Sáu ERD đối chiếu pixel với PNG gốc: Auth/Payment/Platform sai số 0; Catalog/Learning/AI được Docs resample, sai số trung bình RGB lần lượt 0,753/0,755/0,466 trên thang 255. Giữ nguyên ảnh, không generate lại. Catalog/Learning chữ nhỏ khi in A4; chưa nghiệm thu độ đọc fine print. Native TOC cần refresh sau thêm Heading 4; không tự gán trang. Chưa audit độc lập toàn bộ ngữ nghĩa 5.752 đoạn/ô bảng hay kiểm trực quan từng trang; không coi kiểm cấu trúc là nghiệm thu đầy đủ nội dung. Phần thủ công theo handoff hiện hành.
+
 ## RPT-031 — Hoàn thiện toàn báo cáo, 07/12/2026 — hiện hành
 
 Đã chỉnh trực tiếp [REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit) qua Google Drive Plugin với revision guard/readback. Chương 1–2 sửa đúng phần lỗi thời về một AI hợp nhất, giá trọn Creator Path và cập nhật quyền/nội dung; Chương 3 đồng bộ nghiệp vụ, AI, dữ liệu và hình; Chương 4–5 cùng phụ lục A–F đã có nội dung. Không duy trì báo cáo local hoặc Google Doc mới.

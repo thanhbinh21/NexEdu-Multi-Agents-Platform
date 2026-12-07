@@ -9,6 +9,7 @@ import {
   parseUnifiedWorkspaceUrl,
   followWorkspaceUrlSelection,
   parseWorkspaceCommand,
+  resolveComposerSubmitState,
   resetWorkspaceStateForActorSwitch,
   verifyWorkflowLinkage,
   unifiedHistoryHref,
@@ -295,6 +296,51 @@ describe('agent-workspace-state', () => {
       backupConsentAccepted: false,
       pendingSubmit: null,
       error: '',
+    });
+  });
+
+  it('allows Unified Roadmap submit without operator capabilities and explains valid blocked states', () => {
+    const base = {
+      actorId: 'user-1',
+      usesUnifiedEngine: true,
+      inWorkflowReply: false,
+      composerIntentKind: 'create-roadmap' as const,
+      composerSubmitReady: true,
+      workflowBusy: false,
+      workflowUnknown: false,
+      operatorProposalEdited: false,
+      companionCapabilitiesLoaded: true,
+      companionCapabilitiesEnabled: true,
+      operatorCapabilitiesLoaded: true,
+      operatorCapabilitiesEnabled: false,
+      hasConversationOrFeedback: false,
+      newConversationEnabled: true,
+    };
+
+    expect(resolveComposerSubmitState(base)).toEqual({ canSubmit: true, blockedReason: null });
+    expect(resolveComposerSubmitState({ ...base, usesUnifiedEngine: false })).toEqual({
+      canSubmit: false,
+      blockedReason: 'Tính năng lập lộ trình đang tạm thời chưa sẵn sàng. Vui lòng thử lại sau ít giây.',
+    });
+    expect(resolveComposerSubmitState({ ...base, companionCapabilitiesEnabled: false })).toEqual({
+      canSubmit: false,
+      blockedReason: 'Trợ lý AI đang tạm thời chưa sẵn sàng. Vui lòng thử lại sau ít giây.',
+    });
+    expect(resolveComposerSubmitState({ ...base, workflowBusy: true })).toEqual({
+      canSubmit: false,
+      blockedReason: 'Đang xử lý yêu cầu lộ trình hiện tại, vui lòng chờ hoàn tất.',
+    });
+    expect(resolveComposerSubmitState({ ...base, composerSubmitReady: false })).toEqual({
+      canSubmit: false,
+      blockedReason: 'Đang đồng bộ hội thoại và bản nháp, vui lòng chờ trong giây lát.',
+    });
+    expect(resolveComposerSubmitState({ ...base, newConversationEnabled: false })).toEqual({
+      canSubmit: false,
+      blockedReason: 'Chưa thể mở hội thoại mới lúc này. Bạn vẫn có thể xem lại lịch sử hội thoại.',
+    });
+    expect(resolveComposerSubmitState({ ...base, actorId: null })).toEqual({
+      canSubmit: false,
+      blockedReason: null,
     });
   });
 });

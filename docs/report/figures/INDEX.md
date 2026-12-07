@@ -1,5 +1,9 @@
 # Danh mục hình báo cáo
 
+## RPT-032 — Đối chiếu ERD trên bản render, 07/12/2026
+
+Sáu ảnh 3.57–3.62 giữ object IDs bên dưới, đúng thứ tự Auth/Catalog/Learning/Payment/AI/Platform. Đã so ảnh trích từ PDF plugin với PNG ERD_ALL: ba ảnh khớp pixel tuyệt đối, ba ảnh còn lại khớp nguồn sau resample (RGB MAE <0,76/255). Không generate/thay ảnh. Catalog/Learning chi tiết nhỏ trên A4 cần kiểm bản in hoặc xem phóng to; không khẳng định đạt legibility toàn bộ thuộc tính.
+
 ## RPT-031 — Đồng bộ toàn báo cáo, 07/12/2026
 
 Đã import nguyên sáu PNG ERD của PO, chèn 10 ảnh thực nghiệm Development, thay 8 sơ đồ UC bị ảnh hưởng và ba hình kiến trúc bằng asset hiện hành, thêm ARCH-011 tại 3.65. Use Case tổng quát 3.1 giữ nguyên object và nội dung. Thứ tự cuối: Chương 3 có 3.1–3.67, Chương 4 có 4.1–4.10; tổng 77 caption hình và 79 inline images gồm hai logo bìa. Mỗi hình có caption/diễn giải; tỷ lệ sáu ERD được API xác nhận. Các ghi chép NEEDS_SYNC lịch sử cho ARCH-001/002/003/011 được thay bằng records dưới đây, không suy toàn bộ 13 hình thư viện đã được dùng.
@@ -240,3 +244,27 @@ Số hình báo cáo và mã tài sản là hai định danh khác nhau. Khi s�
 Updated [canonical source](ARCH-001-system/ARCH-001-system.drawio): two 16:9 pages, [overview](ARCH-001-system/ARCH-001-system-a.svg), [communication map](ARCH-001-system/ARCH-001-system-b.svg), PNG 3840x2160. [Source evidence and limits](ARCH-001-system/README.md). Local deliverables only; existing Google Docs image not updated.
 
 > **ARCH-REFINE-003:** [System Architecture](ARCH-001-system/README.md) là layers/sáu peer service; [Technology Stack](ARCH-016-technology-stack/README.md) chỉ tám nhóm logo/tên; [Deployment Architecture](ARCH-017-target-deployment/README.md) là placement. Không gắn nhãn trạng thái triển khai/task/checkpoint trên canvas. Trạng thái và giới hạn runtime ở README/registry/review; việc bỏ nhãn không xác nhận AWS đã triển khai.
+# ARCH-003 — cập nhật thư viện 07/12/2026
+
+[Knowledge Retrieval & Context Engineering](ARCH-003-ai-retrieval/README.md): một khung ba nguồn ngữ cảnh, kiểm quyền/export/provenance/freshness, Packet và validation; Draw.io/SVG/PNG canonical đã thay tại cùng đường dẫn. Các số hình và trạng thái Google Docs bên dưới là lịch sử; chưa thay ảnh nhúng Google Docs trong lượt này.
+
+# ARCH-014 — thiết kế lại thư viện 07/12/2026
+
+[AI Background Execution & Recovery](ARCH-014-ai-background-recovery/README.md): luồng Child V4 RUN_CHILD/JOIN_CHILD, PostgreSQL/Redis concurrency và recovery phân biệt Retry/DLQ/Resume V2 với CPM lookup UNKNOWN V4. Draw.io/SVG/PNG thay tại đường dẫn canonical; chưa thay ảnh nhúng Google Docs trong lượt thư viện này.
+
+# ARCH-014 — bản trình chiếu rút gọn, 07/12/2026
+
+[AI Background Execution & Recovery](ARCH-014-ai-background-recovery/README.md): hai phần Execution/Recovery, flow 1–9, mỗi thành phần một vai trò ngắn; Redis hỗ trợ Worker và Join về hội thoại gốc. Canonical Draw.io/SVG/PNG cập nhật tại chỗ; chi tiết kỹ thuật trong README. Chưa thay ảnh nhúng Google Docs.
+
+# ARCH-018 — AI Governance & Safe Execution, 07/12/2026
+
+Hình tổng hợp mới: [README](ARCH-018-ai-governance/README.md) · [Draw.io](ARCH-018-ai-governance/ARCH-018-ai-governance.drawio) · [SVG](ARCH-018-ai-governance/ARCH-018-ai-governance.svg) · [PNG 4K](ARCH-018-ai-governance/ARCH-018-ai-governance.png). CPM kiểm soát provider inference; HITL/Owner kiểm soát native writes. Giữ nguyên ARCH-012/013 và các hình chuyên biệt; chưa chèn Google Docs.
+
+# ARCH-019 — Core Engineering Techniques & Design Patterns, 07/12/2026
+
+[README / evidence](ARCH-019-core-engineering/README.md) · [Draw.io](ARCH-019-core-engineering/ARCH-019-core-engineering.drawio) · [SVG](ARCH-019-core-engineering/ARCH-019-core-engineering.svg) · [PNG 4K](ARCH-019-core-engineering/ARCH-019-core-engineering.png). Tám nhóm kỹ thuật source-backed: Communication, Data, Concurrency, Async Messaging, Resilience, Security, AI, Observability. Không phải technology inventory/business flow. Không thay hình chuyên biệt hoặc ảnh nhúng Docs.
+
+# ARCH-019 — tinh giản icon grid, 07/12/2026
+
+[Core Engineering Techniques & Design Patterns](ARCH-019-core-engineering/README.md): giữ tám nhóm, 48→32 mục, bốn mục/nhóm; mỗi kỹ thuật có logo công nghệ phù hợp hoặc generic icon. Draw.io/SVG/PNG canonical cập nhật tại chỗ; không thay source hoặc ảnh nhúng Docs.
+

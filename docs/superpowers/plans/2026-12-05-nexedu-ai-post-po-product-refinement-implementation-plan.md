@@ -1153,5 +1153,45 @@ Test results, root continuation logs, temporary resume helpers and this run's br
   - **9/9 LIVE CPM `AiProviderRequest` rows settled on `deepseek-v4.1-flash` (`SETTLED`, 0 `FAILED`/`UNKNOWN`, `COST=MISSING`):** `8cb61985` (`MAIN`: `6492in/422out`), `5cb0fa8b` (`MAIN`: `5006in/1162out`), `fed203e7` (`MAIN`: `10755in/1225out`), `8784e9b1` (`MAIN`: `11629in/1595out`), `d55d5ddd` (`MAIN`: `9634in/1181out`), `afe7ae25` (`MAIN`: `5184in/497out`), `cf223fc9` (`ANALYSIS`: `3807in/2529out`), `df3a441d` (`MAIN`: `5090in/456out`), `f9fbe2f7` (`STUDY`: `2340in/2152out`).
 - **Final Runtime & Cleanup:** Removed `scratch/inspect_conv.cjs` and `test-results/`. Live compiled services remain running cleanly (`http://127.0.0.1:3001/readyz`, `http://127.0.0.1:3006/readyz`, `http://127.0.0.1:3007/readyz`, `http://127.0.0.1:3000/ai` all HTTP `200`).
 
+---
+
+## 21. Native Roadmap Regression Fix & LIVE Verification (2026-12-07)
+
+**Status: VERIFIED & LIVE READY (`binhdev` + `Learner`).** Fixed the Native Roadmap regression where `"Tạo bản xem trước"` remained disabled after entering a natural-language goal, removed the legacy `"Skill ưu tiên (0/3)"` UI requirement from Unified `/ai` Roadmap mode, tightened the Unified `ROADMAP` prompt to avoid generic Q&A detours, loaded the PO-approved operational Development grant (`.agent-dev-profile.local.json`), and verified all Native Roadmap scenarios LIVE on `/ai`.
+
+### 21.1 Root Causes Fixed
+
+1. **Legacy Operator Capability Gate Blocking Unified Roadmap Composer (`apps/web-client/src/components/roadmap/personal/operator/agent-workspace.tsx`, `agent-workspace-state.ts`):**
+   - `AgentWorkspaceForActor` gated `canSubmit` on `(intentKind !== 'create-roadmap' || Boolean(operatorWorkflow.capabilities?.enabled))` even when `companion.usesUnifiedEngine === true` (`/ai`), where `"Tạo & Sửa lộ trình"` dispatches a Unified Conversation turn (`POST /conversations` with `workflowMode: 'ROADMAP'`) via `companion.sendTurn(...)` rather than the legacy operator start flow.
+   - Added pure helper `resolveComposerSubmitState()` in `apps/web-client/src/components/roadmap/personal/operator/agent-workspace-state.ts` so Unified Roadmap mode no longer requires `operatorWorkflow.capabilities?.enabled` to submit a goal, and added a guarded single-retry `retryCapabilities()` per turn in the `auto-prepare` `useEffect` (`agent-workspace.tsx`).
+2. **Silent Disabled Submit Button Without User Explanation (`agent-chat-composer.tsx`):**
+   - Added `submitBlockedMessage` prop to `AgentChatComposer` (`apps/web-client/src/components/roadmap/personal/operator/agent-chat-composer.tsx`) so whenever `canSubmit` is `false` due to a valid state (draft/conversation syncing, capabilities loading/unavailable, `workflowBusy`, `workflowUnknown`, edited proposal awaiting update, or `!newConversationEnabled`), a clear Vietnamese `<p role="status">` explanation renders without raw error codes.
+3. **Legacy `"Skill ưu tiên (0/3)"` Control in Unified Mode (`agent-chat-composer.tsx`, `agent-workspace.tsx`):**
+   - Added `showLegacySkillPicker` prop (set to `!companion.usesUnifiedEngine` in `agent-workspace.tsx`) so Unified `/ai` Roadmap mode hides the unused legacy `"Skill ưu tiên (0/3)"` picker while preserving it as clearly optional (`Skill ưu tiên (tùy chọn, x/3):`) in legacy contexts.
+4. **Unified `ROADMAP` Mode First-Turn Q&A Detour (`services/ai-service/src/learning-companion/unified-companion.service.ts`):**
+   - Updated the `working.workflowMode is ROADMAP` instruction so when the user explicitly selects `"Tạo & Sửa lộ trình"` and provides a goal, the model immediately runs Catalog `READ` (`search_public_roadmaps` + `read_public_roadmap`) and emits `PREPARE` (`ROADMAP_COMPOSITION`, `ROADMAP_STRUCTURE_EDIT`, or `ROADMAP_ITEM_ACTION`) instead of replying with generic Q&A prose asking whether they want a roadmap (while still using `CLARIFY` with at most one concise bundled question when essential info is missing).
+5. **Development Operational Profile & Owner Edit Grant (`.agent-dev-profile.local.json`, gitignored):**
+   - Loaded the existing PO operational record (`e0518658-f919-4ee1-a961-2c8bc2771411` with `operationalOwnerActions`: `APPEND`, `RENAME_TITLE`, `ITEM_ADD`, `ITEM_REMOVE`, `ITEM_UPDATE`, `ITEM_REORDER`) via `scripts/development/agent-dev-profile-cli.mjs`, resolving the `403 OUTSIDE_SCOPE` block on `RENAME_TITLE` confirmation in `learning-service`.
+
+### 21.2 Targeted Regression, Typecheck & Build Evidence
+
+- `pnpm --filter web-client exec vitest run src/components/roadmap/personal/operator/`: **23 files passed (23), 198 tests passed (198), 0 failed, 0 skipped** (includes new `resolveComposerSubmitState` and `AgentChatComposer` tests in `agent-workspace-state.test.ts` and `agent-workspace.test.tsx`).
+- `pnpm --filter web-client exec tsc --noEmit`: **exit 0**.
+- `pnpm --filter web-client build`: **exit 0** (`87/87` static pages).
+- `pnpm --filter @lms/ai-service exec vitest run test/unified-ai/unified-companion.test.ts`: **1 file passed, 52 tests passed (52), 0 failed**.
+- `pnpm --filter @lms/ai-service exec tsc --noEmit` & `pnpm --filter @lms/ai-service build`: **exit 0**.
+
+### 21.3 LIVE Browser Verification (`binhdev` + `Learner`, 0 Console Errors)
+
+- **Admin (`binhdev@gmail.com`):**
+  - **New conversation without Skill + AI Profile active + Preview -> Confirm Save -> My Roadmap + Reload:** `conversation=916d2ac1-fc50-47d7-aa53-9ce8946730a7` -> confirmed `"Skill ưu tiên"` hidden, `"Tạo bản xem trước"` enabled immediately on `"Học Java Spring Boot từ đầu trong 3 tháng"`, AI Profile applied automatically -> auto Preview (`4 giai đoạn · 14 mục`) -> reload `/ai?conversation=916d2ac1-fc50-47d7-aa53-9ce8946730a7` restored preview -> Confirm Save (`task=77d1b5bc-aa8a-8163-9a67-224c45992598`) -> redirected to `/my-roadmaps/5f31a016-a7f9-4c54-ad6c-86012d105115` -> post-save reload restored `Đã hoàn tất` + `"Mở My Roadmap"`.
+  - **Edit saved Roadmap:** Opened `"Tùy chọn trợ lý"` -> `"Sửa My Roadmap"` -> `RENAME_TITLE` on `5f31a016-a7f9-4c54-ad6c-86012d105115` (`task=3386e7e8-f99a-81d7-b389-01518b455a0f`) -> confirmed -> redirected and verified title `"Lộ trình 3 tháng: Java Spring Boot & PostgreSQL (V2)"`.
+  - **Knowledge Analyst Artifact -> Roadmap Preview:** Opened `conversation=44274c83-2a40-4b02-a4dd-fef82d06b6df&artifact=26f09ba3-8d82-4e38-a4fa-33d9a11ba303` -> clicked `"Chuẩn bị lộ trình từ kết quả này"` -> `conversation=1ce5d1c4-3cbb-4e77-9f59-1dbcceb52ce5` -> clarification prompt -> replied -> auto Preview `"Spring Boot và bảo mật API cho Backend Engineer"` (`5 giai đoạn · 8 mục`, `Chờ bạn xác nhận`).
+- **Learner (`learner@nexedu.test`):**
+  - **Clarification question flow:** Broad goal `"Tôi muốn chuyển ngành sang IT"` (`conversation=df080215-99c0-4e7b-b4a7-68ab947217a0`) triggered `"Cần làm rõ thông tin"` card (`CLARIFY`). (Turn 2 hit 1 stochastic `PROVIDER_RESPONSE_INVALID` and displayed safe Vietnamese fallback without raw disclosure.)
+  - **New conversation without Skill + Preview -> Confirm Save -> My Roadmap + Reload:** Fresh `conversation=71308484-1c83-46bb-97df-96050851de9c` (`"Học Python và SQL từ đầu cho người mới bắt đầu"`) -> `"Skill ưu tiên"` hidden, `"Tạo bản xem trước"` enabled -> auto Preview `"Lộ trình Python và SQL từ đầu cho người mới"` (`5 giai đoạn · 13 mục`) -> Confirm Save (`task=1755fc95-05fc-8f8d-8f35-65126e0bb0fa`) -> redirected to `/my-roadmaps/3a5445b5-73cd-4709-942c-530b99c338f0` -> reload `/ai?conversation=71308484-1c83-46bb-97df-96050851de9c` restored saved workflow cleanly.
+- **Runtime & Observability Status:** Compiled backend + observability (`dev-services.mjs --built --with-observability`, `3001/3006/3007 /readyz -> 200`, Grafana `3031`, Prometheus `9090`, Jaeger `16686`, OTel Collector `4318`) and built `web-client` (`next start`, `3000/ai -> 200`) remain live-ready.
+
+
 
 

@@ -33,6 +33,7 @@ import {
   parseUnifiedWorkspaceUrl,
   isWorkspaceSubmitReady,
   parseWorkspaceCommand,
+  resolveComposerSubmitState,
   resolveWorkspaceHeaderTitle,
   shouldRenderStandaloneOperatorTask,
   ownedEditMenuOperations,
@@ -459,6 +460,7 @@ function AgentWorkspaceForActor({
   const projectedSelection = useRef(0);
   const confirmedApplyTaskRef = useRef<string | null>(null);
   const autoPreparedTurnIdsRef = useRef<Set<string>>(new Set());
+  const retriedCapabilityTurnIdsRef = useRef<Set<string>>(new Set());
   const [autoPreparingTurnId, setAutoPreparingTurnId] = useState<string | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const headerMenuRef = useRef<HTMLDivElement>(null);
@@ -884,6 +886,22 @@ function AgentWorkspaceForActor({
   const composerIntentKind: ComposerIntent['kind'] = companion.usesUnifiedEngine
     ? (isUnifiedRoadmapMode ? 'create-roadmap' : 'chat')
     : intentKind;
+  const composerSubmitState = resolveComposerSubmitState({
+    actorId,
+    usesUnifiedEngine: companion.usesUnifiedEngine,
+    inWorkflowReply,
+    composerIntentKind,
+    composerSubmitReady,
+    workflowBusy,
+    workflowUnknown,
+    operatorProposalEdited: operatorWorkflow.proposalEdited,
+    companionCapabilitiesLoaded: Boolean(companion.capabilities),
+    companionCapabilitiesEnabled: Boolean(companion.capabilities?.enabled),
+    operatorCapabilitiesLoaded: Boolean(operatorWorkflow.capabilities),
+    operatorCapabilitiesEnabled: Boolean(operatorWorkflow.capabilities?.enabled),
+    hasConversationOrFeedback: Boolean(companion.conversationId || companion.feedbackTask),
+    newConversationEnabled: companion.newConversationEnabled,
+  });
 
   const prepareRoadmapFromFocus = (kind: 'session' | 'artifact', id: string, label: string, summary: string) => {
     if (!unified || !companion.usesUnifiedEngine || !focusConversationId || companion.conversationId !== focusConversationId) return;
@@ -1234,14 +1252,21 @@ function AgentWorkspaceForActor({
   } : undefined;
 
   useEffect(() => {
-    if (!unified || !companion.usesUnifiedEngine || !companion.conversation || !operatorWorkflow.capabilities?.enabled) return;
-    if (!operatorProfile || companion.busy || companion.actionPending || companion.hasPending || companion.activeTurnPending) return;
+    if (!unified || !companion.usesUnifiedEngine || !companion.conversation) return;
+    if (companion.busy || companion.actionPending || companion.hasPending || companion.activeTurnPending) return;
     const turns = companion.conversation.turns;
     const latestTurn = turns[turns.length - 1];
     if (!latestTurn || latestTurn.status !== 'COMPLETED' || isTaintedCompanionTurn(latestTurn)) return;
-    if (!companion.wasTurnSubmittedInSession(latestTurn.turnId) || autoPreparedTurnIdsRef.current.has(latestTurn.turnId)) return;
     const actionDecision = latestTurn.result?.actionDecision;
     if (!actionDecision || actionDecision.kind !== 'PREPARE_CREATE') return;
+    if (!operatorWorkflow.capabilities?.enabled || !operatorProfile) {
+      if (!retriedCapabilityTurnIdsRef.current.has(latestTurn.turnId)) {
+        retriedCapabilityTurnIdsRef.current.add(latestTurn.turnId);
+        void operatorWorkflow.retryCapabilities();
+      }
+      return;
+    }
+    if (!companion.wasTurnSubmittedInSession(latestTurn.turnId) || autoPreparedTurnIdsRef.current.has(latestTurn.turnId)) return;
     autoPreparedTurnIdsRef.current.add(latestTurn.turnId);
     setAutoPreparingTurnId(latestTurn.turnId);
     void companion.prepareRoadmapInConversation({
@@ -1264,6 +1289,7 @@ function AgentWorkspaceForActor({
     companion.wasTurnSubmittedInSession,
     operatorProfile,
     operatorWorkflow.capabilities?.enabled,
+    operatorWorkflow.retryCapabilities,
     unified,
   ]);
 
@@ -1931,15 +1957,9 @@ function AgentWorkspaceForActor({
             hasPending={companion.hasPending || Boolean(operatorWorkflow.pending)}
             activeTurn={companion.activeTurn}
             activeTurnPending={companion.activeTurnPending}
-            canSubmit={
-              composerSubmitReady && !workflowBusy && !workflowUnknown && (
-                inWorkflowReply
-                  ? Boolean(operatorWorkflow.capabilities?.enabled) && !operatorWorkflow.proposalEdited
-                  : Boolean(companion.capabilities?.enabled)
-                    && (Boolean(companion.conversationId || companion.feedbackTask) || companion.newConversationEnabled)
-                    && (intentKind !== 'create-roadmap' || Boolean(operatorWorkflow.capabilities?.enabled))
-              )
-            }
+            canSubmit={composerSubmitState.canSubmit}
+            submitBlockedMessage={composerSubmitState.blockedReason}
+            showLegacySkillPicker={!companion.usesUnifiedEngine}
             selectedImage={companion.selectedImage}
             imageConsentAccepted={companion.imageConsentAccepted}
             imagePolicy={companion.imagePolicy}
