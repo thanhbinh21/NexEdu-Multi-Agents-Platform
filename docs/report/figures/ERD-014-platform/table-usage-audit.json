@@ -1,0 +1,104 @@
+{
+  "service": "platform-service",
+  "basis": "SOURCE_REACHABILITY_AUDIT; không phải đo traffic hoặc dữ liệu DB",
+  "column_policy": "Giữ các cột vật lý trong bảng active; cột tương thích không bị bỏ chỉ vì tên cũ.",
+  "tables": [
+    {
+      "model": "MediaAsset",
+      "table": "media_assets",
+      "status": "ACTIVE",
+      "purpose": "Upload/quyền truy cập tài nguyên",
+      "evidence": [
+        "services/platform-service/src/media/media.service.ts:19",
+        "services/platform-service/src/media/media.service.ts:36",
+        "services/platform-service/src/media/media.service.ts:43",
+        "services/platform-service/src/app.module.ts"
+      ],
+      "reachability": "AppModule -> MediaModule -> Media/Upload/CompanionAttachment controllers",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "Notification",
+      "table": "notifications",
+      "status": "ACTIVE",
+      "purpose": "Thông báo và trạng thái gửi/đọc",
+      "evidence": [
+        "services/platform-service/src/notification/notification.service.ts:258",
+        "services/platform-service/src/notification/notification.service.ts:357",
+        "services/platform-service/src/notification/notification.service.ts:363",
+        "services/platform-service/src/app.module.ts"
+      ],
+      "reachability": "NotificationController/NotificationEventsService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "CreatorLearningReminderPreference",
+      "table": "creator_learning_reminder_preferences",
+      "status": "ACTIVE",
+      "purpose": "Tùy chọn nhắc học",
+      "evidence": [
+        "services/platform-service/src/notification/notification.service.ts:174",
+        "services/platform-service/src/notification/notification.service.ts:182",
+        "services/platform-service/src/notification/notification.service.ts:220",
+        "services/platform-service/src/app.module.ts"
+      ],
+      "reachability": "NotificationController reminder preference",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "CreatorLearningReminderCommand",
+      "table": "creator_learning_reminder_commands",
+      "status": "ACTIVE",
+      "purpose": "Idempotency lệnh nhắc học",
+      "evidence": [
+        "services/platform-service/src/notification/notification.service.ts:204",
+        "services/platform-service/src/notification/notification.service.ts:214",
+        "services/platform-service/src/notification/notification.service.ts:231",
+        "services/platform-service/src/app.module.ts"
+      ],
+      "reachability": "Internal reminder endpoint -> NotificationService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "CreatorLearningReminderCooldown",
+      "table": "creator_learning_reminder_cooldowns",
+      "status": "ACTIVE",
+      "purpose": "Giới hạn tần suất nhắc học",
+      "evidence": [
+        "services/platform-service/src/notification/notification.service.ts:237",
+        "services/platform-service/src/notification/notification.service.ts:243",
+        "services/platform-service/src/app.module.ts"
+      ],
+      "reachability": "NotificationService.createCreatorLearningReminder transaction",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "NotificationBroadcast",
+      "table": "notification_broadcasts",
+      "status": "ACTIVE",
+      "purpose": "Đợt thông báo Admin",
+      "evidence": [
+        "services/platform-service/src/notification/notification-broadcast.service.ts:69",
+        "services/platform-service/src/notification/notification-broadcast.service.ts:87",
+        "services/platform-service/src/notification/notification-broadcast.service.ts:110",
+        "services/platform-service/src/app.module.ts"
+      ],
+      "reachability": "NotificationController broadcast create/list; worker có feature flag",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "NotificationBroadcastRecipient",
+      "table": "notification_broadcast_recipients",
+      "status": "ACTIVE",
+      "purpose": "Người nhận/trạng thái broadcast",
+      "evidence": [
+        "services/platform-service/src/notification/notification-broadcast.service.ts:102",
+        "services/platform-service/src/notification/notification-broadcast.service.ts:145",
+        "services/platform-service/src/notification/notification-broadcast.service.ts:174",
+        "services/platform-service/src/app.module.ts"
+      ],
+      "reachability": "NotificationBroadcastService create/processNextBatch; worker PLATFORM_NOTIFICATION_BROADCAST_ENABLED",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    }
+  ]
+}

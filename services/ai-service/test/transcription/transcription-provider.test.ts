@@ -48,12 +48,38 @@ describe('Gemini transcription provider', () => {
     expect(() => parseGeminiGenerateTranscript(value, 3)).toThrow(code);
   });
 
-  it('preserves validated transcript text without captions when Gemini timestamps are invalid', () => {
+  it('rejects invalid timestamps instead of reporting a successful text-only transcript', () => {
     const value = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ segments: [
       { start: 5, end: 6, text: ' Xin chào. ' }, { start: 1, end: 2, text: ' Tiếp tục.' },
     ] }) }] } }] };
 
-    expect(parseGeminiGenerateTranscript(value, 3)).toEqual({ fullText: 'Xin chào. Tiếp tục.', segments: [] });
+    expect(() => parseGeminiGenerateTranscript(value, 3)).toThrow('INVALID_PROVIDER_TIMESTAMPS');
+  });
+
+  it('groups overlapping phrases using their original outer boundaries and preserves every word', () => {
+    const segments = [
+      { start: 0.25, end: 1.8, text: ' Xin chào.' },
+      { start: 1.7, end: 2.5, text: ' Tiếp tục.' },
+      { start: 2.4, end: 3, text: ' Học nhé.' },
+      { start: 4, end: 5, text: 'Đoạn sau.' },
+    ];
+    const value = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ segments }) }] } }] };
+    expect(parseGeminiGenerateTranscript(value, 5)).toEqual({
+      fullText: 'Xin chào. Tiếp tục. Học nhé. Đoạn sau.',
+      segments: [{ start: 0.25, end: 3, text: 'Xin chào. Tiếp tục. Học nhé.' }, segments[3]],
+    });
+  });
+
+  it.each([
+    [{ start: 0, end: 1, text: 'A' }, { text: 'B' }],
+    [{ start: 0, end: 1, text: 'A' }, { start: 2, end: 1, text: 'B' }],
+    [{ start: 2, end: 3, text: 'A' }, { start: 0, end: 1, text: 'B' }],
+    [{ start: 0, end: 1, text: 'A' }, { start: 2, end: 11, text: 'B' }],
+    [{ start: 0, end: 5, text: 'A' }, { start: 4, end: 8, text: 'B' }],
+    [{ start: 0, end: 1, text: 'A'.repeat(1500) }, { start: 0.9, end: 2, text: 'B'.repeat(1500) }],
+  ].map(segments => [segments]))('does not invent timing, drop words or collapse an unbounded overlap: %#', (segments) => {
+    const value = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ segments }) }] } }] };
+    expect(() => parseGeminiGenerateTranscript(value, 10)).toThrow('INVALID_PROVIDER_TIMESTAMPS');
   });
 
   it('keeps valid caption timestamps and text unchanged', () => {

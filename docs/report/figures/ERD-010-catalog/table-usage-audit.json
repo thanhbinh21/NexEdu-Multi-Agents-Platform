@@ -1,0 +1,1831 @@
+{
+  "service": "Catalog",
+  "auditDate": "2026-12-06",
+  "basis": [
+    "Model/table inventory comes from the service's current Prisma schema; physical table names use @@map where declared.",
+    "ACTIVE means a current non-test application Prisma/raw-SQL or nested-relation access is reachable from a registered AppModule controller/provider or bootstrap-managed worker/consumer. Schema, migration, test, seed, script, and generated-client mentions alone do not qualify.",
+    "INACTIVE means the Prisma/migration artifact exists but no current reachable runtime access was found in the service application source.",
+    "This is a source-level reachability audit only. It does not establish live deployment configuration, traffic, provider availability, or table row counts."
+  ],
+  "counts": {
+    "models": 32,
+    "active": 32,
+    "inactive": 0,
+    "uncertain": 0
+  },
+  "tables": [
+    {
+      "model": "Category",
+      "table": "categories",
+      "status": "ACTIVE",
+      "purpose": "Groups courses in the catalog and supplies category data to discovery.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 56,
+          "detail": "Prisma model Category maps to physical table categories."
+        },
+        {
+          "file": "services/catalog-service/src/modules/category/category.controller.ts",
+          "line": 50,
+          "detail": "findMany access: const existing = await this.prisma.category.findMany({"
+        },
+        {
+          "file": "services/catalog-service/src/modules/category/category.controller.ts",
+          "line": 74,
+          "detail": "CategoryController's public list route performs Prisma category.findMany."
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 27,
+            "detail": "CategoryModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/category/category.module.ts",
+            "line": 6,
+            "detail": "CategoryModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/category/category.module.ts",
+            "line": 7,
+            "detail": "CategoryModule controller registration: controllers: [CategoryController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/category/category.module.ts",
+            "line": 8,
+            "detail": "CategoryModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/category/category.controller.ts",
+            "line": 44,
+            "detail": "Controller for this database-calling handler: @Controller()"
+          },
+          {
+            "file": "services/catalog-service/src/modules/category/category.controller.ts",
+            "line": 68,
+            "detail": "Reachable handler route: @Get('api/categories')"
+          }
+        ],
+        "summary": "Reachable from registered GET /api/categories and category authoring routes."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "Course",
+      "table": "courses",
+      "status": "ACTIVE",
+      "purpose": "Stores course identity, ownership, publication state, and catalog-facing metadata.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 68,
+          "detail": "Prisma model Course maps to physical table courses."
+        },
+        {
+          "file": "services/catalog-service/src/internal/internal.controller.ts",
+          "line": 314,
+          "detail": "findMany access: const courses = await this.prisma.course.findMany({"
+        },
+        {
+          "file": "services/catalog-service/src/lib/kafka-consumer.ts",
+          "line": 85,
+          "detail": "Additional runtime access: prisma.course.update({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 30,
+            "detail": "InternalModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/internal/internal.module.ts",
+            "line": 8,
+            "detail": "InternalModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/internal/internal.module.ts",
+            "line": 10,
+            "detail": "InternalModule controller registration: controllers: [InternalController],"
+          },
+          {
+            "file": "services/catalog-service/src/internal/internal.module.ts",
+            "line": 11,
+            "detail": "InternalModule provider registration: providers: [AuthGuard, InternalGuard, InternalCourseQueryService],"
+          },
+          {
+            "file": "services/catalog-service/src/internal/internal.controller.ts",
+            "line": 14,
+            "detail": "Controller for this database-calling handler: @Controller()"
+          },
+          {
+            "file": "services/catalog-service/src/internal/internal.controller.ts",
+            "line": 307,
+            "detail": "Reachable handler route: @Get('internal/instructors/:instructorId/courses')"
+          }
+        ],
+        "summary": "Reachable through registered InternalModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CreatorLearningPath",
+      "table": "creator_learning_paths",
+      "status": "ACTIVE",
+      "purpose": "Stores Creator-authored learning paths, their draft state, and ownership.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 129,
+          "detail": "Prisma model CreatorLearningPath maps to physical table creator_learning_paths."
+        },
+        {
+          "file": "services/catalog-service/src/modules/creator-path/application/creator-learning-path.service.ts",
+          "line": 323,
+          "detail": "findFirst access: const path = await this.prisma.creatorLearningPath.findFirst({ where: { id: pathId, creatorId: actorId, status: { not: 'DELETED' } } });"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 13,
+            "detail": "CreatorPathModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 9,
+            "detail": "CreatorPathModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 11,
+            "detail": "CreatorPathModule controller registration: controllers: [CreatorLearningPathController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 12,
+            "detail": "CreatorPathModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CreatorLearningPathService, CreatorPathGovernanceService],"
+          }
+        ],
+        "summary": "Reachable through registered CreatorPathModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CreatorLearningPathPublication",
+      "table": "creator_learning_path_publications",
+      "status": "ACTIVE",
+      "purpose": "Stores immutable published snapshots of Creator learning paths.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 166,
+          "detail": "Prisma model CreatorLearningPathPublication maps to physical table creator_learning_path_publications."
+        },
+        {
+          "file": "services/catalog-service/src/modules/creator-path/application/creator-learning-path.service.ts",
+          "line": 447,
+          "detail": "findUnique access: const publication = await this.prisma.creatorLearningPathPublication.findUnique({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 13,
+            "detail": "CreatorPathModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 9,
+            "detail": "CreatorPathModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 11,
+            "detail": "CreatorPathModule controller registration: controllers: [CreatorLearningPathController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 12,
+            "detail": "CreatorPathModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CreatorLearningPathService, CreatorPathGovernanceService],"
+          }
+        ],
+        "summary": "Reachable through registered CreatorPathModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CreatorLearningPathModerationAction",
+      "table": "creator_learning_path_moderation_actions",
+      "status": "ACTIVE",
+      "purpose": "Records administrator moderation decisions for Creator learning paths.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 185,
+          "detail": "Prisma model CreatorLearningPathModerationAction maps to physical table creator_learning_path_moderation_actions."
+        },
+        {
+          "file": "services/catalog-service/src/modules/creator-path/application/creator-path-governance.service.ts",
+          "line": 208,
+          "detail": "create access: await tx.creatorLearningPathModerationAction.create({ data: {"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 13,
+            "detail": "CreatorPathModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 9,
+            "detail": "CreatorPathModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 11,
+            "detail": "CreatorPathModule controller registration: controllers: [CreatorLearningPathController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 12,
+            "detail": "CreatorPathModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CreatorLearningPathService, CreatorPathGovernanceService],"
+          }
+        ],
+        "summary": "Reachable through registered CreatorPathModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CreatorPathFeedbackThread",
+      "table": "creator_path_feedback_threads",
+      "status": "ACTIVE",
+      "purpose": "Stores feedback discussion threads attached to Creator learning paths.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 204,
+          "detail": "Prisma model CreatorPathFeedbackThread maps to physical table creator_path_feedback_threads."
+        },
+        {
+          "file": "services/catalog-service/src/modules/creator-path/application/creator-path-governance.service.ts",
+          "line": 278,
+          "detail": "count access: this.prisma.creatorPathFeedbackThread.count({ where: { status: { in: OPEN_FEEDBACK_STATUSES }, path: { is: { publishedAt: { not: null } } } } }),"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 13,
+            "detail": "CreatorPathModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 9,
+            "detail": "CreatorPathModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 11,
+            "detail": "CreatorPathModule controller registration: controllers: [CreatorLearningPathController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 12,
+            "detail": "CreatorPathModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CreatorLearningPathService, CreatorPathGovernanceService],"
+          }
+        ],
+        "summary": "Reachable through registered CreatorPathModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CreatorPathFeedbackMessage",
+      "table": "creator_path_feedback_messages",
+      "status": "ACTIVE",
+      "purpose": "Stores messages in Creator path feedback threads.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 227,
+          "detail": "Prisma model CreatorPathFeedbackMessage maps to physical table creator_path_feedback_messages."
+        },
+        {
+          "file": "services/catalog-service/src/modules/creator-path/application/creator-path-governance.service.ts",
+          "line": 389,
+          "detail": "create access: await tx.creatorPathFeedbackMessage.create({ data: {"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 13,
+            "detail": "CreatorPathModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 9,
+            "detail": "CreatorPathModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 11,
+            "detail": "CreatorPathModule controller registration: controllers: [CreatorLearningPathController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 12,
+            "detail": "CreatorPathModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CreatorLearningPathService, CreatorPathGovernanceService],"
+          }
+        ],
+        "summary": "Reachable through registered CreatorPathModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CreatorLearningPathSubmission",
+      "table": "creator_learning_path_submissions",
+      "status": "ACTIVE",
+      "purpose": "Stores Creator path submissions and their review/publication state.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 245,
+          "detail": "Prisma model CreatorLearningPathSubmission maps to physical table creator_learning_path_submissions."
+        },
+        {
+          "file": "services/catalog-service/src/modules/creator-path/application/creator-learning-path.service.ts",
+          "line": 606,
+          "detail": "updateMany access: await tx.creatorLearningPathSubmission.updateMany({ where: { pathId, status: { in: ['SUBMITTED', 'APPROVED'] } }, data: { status: 'WITHDRAWN', reason: 'Draft changed after review snapshot', revision: { increment: 1 } } });"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 13,
+            "detail": "CreatorPathModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 9,
+            "detail": "CreatorPathModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 11,
+            "detail": "CreatorPathModule controller registration: controllers: [CreatorLearningPathController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 12,
+            "detail": "CreatorPathModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CreatorLearningPathService, CreatorPathGovernanceService],"
+          }
+        ],
+        "summary": "Reachable through registered CreatorPathModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CreatorLearningPathCommand",
+      "table": "creator_learning_path_commands",
+      "status": "ACTIVE",
+      "purpose": "Stores idempotency receipts for Creator path commands.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 267,
+          "detail": "Prisma model CreatorLearningPathCommand maps to physical table creator_learning_path_commands."
+        },
+        {
+          "file": "services/catalog-service/src/modules/creator-path/application/creator-learning-path.service.ts",
+          "line": 191,
+          "detail": "findUnique access: const receipt = await this.prisma.creatorLearningPathCommand.findUnique({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 13,
+            "detail": "CreatorPathModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 9,
+            "detail": "CreatorPathModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 11,
+            "detail": "CreatorPathModule controller registration: controllers: [CreatorLearningPathController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 12,
+            "detail": "CreatorPathModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CreatorLearningPathService, CreatorPathGovernanceService],"
+          }
+        ],
+        "summary": "Reachable through registered CreatorPathModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CreatorLearningPathAudit",
+      "table": "creator_learning_path_audits",
+      "status": "ACTIVE",
+      "purpose": "Stores the lifecycle audit trail for Creator learning paths.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 286,
+          "detail": "Prisma model CreatorLearningPathAudit maps to physical table creator_learning_path_audits."
+        },
+        {
+          "file": "services/catalog-service/src/modules/creator-path/application/creator-learning-path.service.ts",
+          "line": 410,
+          "detail": "create access: await tx.creatorLearningPathAudit.create({ data: {"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 13,
+            "detail": "CreatorPathModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 9,
+            "detail": "CreatorPathModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 11,
+            "detail": "CreatorPathModule controller registration: controllers: [CreatorLearningPathController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-path/creator-path.module.ts",
+            "line": 12,
+            "detail": "CreatorPathModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CreatorLearningPathService, CreatorPathGovernanceService],"
+          }
+        ],
+        "summary": "Reachable through registered CreatorPathModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CourseModerationAction",
+      "table": "course_moderation_actions",
+      "status": "ACTIVE",
+      "purpose": "Records idempotent administrator moderation actions for courses.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 305,
+          "detail": "Prisma model CourseModerationAction maps to physical table course_moderation_actions."
+        },
+        {
+          "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+          "line": 271,
+          "detail": "findUnique access: const priorAction = await this.prisma.courseModerationAction.findUnique({ where: { commandId: resolvedCommandId } });"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 29,
+            "detail": "AdminModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 8,
+            "detail": "AdminModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 10,
+            "detail": "AdminModule controller registration: controllers: [AdminController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 11,
+            "detail": "AdminModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard, AdminModerationService],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+            "line": 48,
+            "detail": "Controller for this database-calling handler: @Controller('api/admin')"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+            "line": 207,
+            "detail": "Reachable handler route: @Patch('courses/:id/status')"
+          }
+        ],
+        "summary": "Reachable through registered AdminModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "Chapter",
+      "table": "chapters",
+      "status": "ACTIVE",
+      "purpose": "Stores ordered course chapters.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 326,
+          "detail": "Prisma model Chapter maps to physical table chapters."
+        },
+        {
+          "file": "services/catalog-service/src/modules/course/course.controller.ts",
+          "line": 1618,
+          "detail": "findMany access: const chapters = await tx.chapter.findMany({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 12,
+            "detail": "CourseModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 14,
+            "detail": "CourseModule controller registration: controllers: [CourseController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 15,
+            "detail": "CourseModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CoursePublishService, CourseQueryServ"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 272,
+            "detail": "Controller for this database-calling handler: @Controller()"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 1530,
+            "detail": "Reachable handler route: @Post('api/instructor/courses/:id/skill-imports')"
+          }
+        ],
+        "summary": "Reachable through registered CourseModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "Lesson",
+      "table": "lessons",
+      "status": "ACTIVE",
+      "purpose": "Stores lesson metadata and authoring content for courses.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 344,
+          "detail": "Prisma model Lesson maps to physical table lessons."
+        },
+        {
+          "file": "services/catalog-service/src/modules/course/course.controller.ts",
+          "line": 1452,
+          "detail": "update access: await tx.lesson.update({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 12,
+            "detail": "CourseModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 14,
+            "detail": "CourseModule controller registration: controllers: [CourseController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 15,
+            "detail": "CourseModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CoursePublishService, CourseQueryServ"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 272,
+            "detail": "Controller for this database-calling handler: @Controller()"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 1367,
+            "detail": "Reachable handler route: @Post('api/instructor/courses/:id/draft-save')"
+          }
+        ],
+        "summary": "Reachable through registered CourseModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CourseVersion",
+      "table": "course_versions",
+      "status": "ACTIVE",
+      "purpose": "Stores immutable snapshots of published course versions.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 373,
+          "detail": "Prisma model CourseVersion maps to physical table course_versions."
+        },
+        {
+          "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+          "line": 253,
+          "detail": "findFirst access: const publishedVersion = await this.prisma.courseVersion.findFirst({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 29,
+            "detail": "AdminModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 8,
+            "detail": "AdminModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 10,
+            "detail": "AdminModule controller registration: controllers: [AdminController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 11,
+            "detail": "AdminModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard, AdminModerationService],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+            "line": 48,
+            "detail": "Controller for this database-calling handler: @Controller('api/admin')"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+            "line": 207,
+            "detail": "Reachable handler route: @Patch('courses/:id/status')"
+          }
+        ],
+        "summary": "Reachable through registered AdminModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "SectionVersion",
+      "table": "section_versions",
+      "status": "ACTIVE",
+      "purpose": "Stores versioned section content associated with course publications.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 418,
+          "detail": "Prisma model SectionVersion maps to physical table section_versions."
+        },
+        {
+          "file": "services/catalog-service/src/modules/course/course.controller.ts",
+          "line": 2352,
+          "detail": "findFirst access: const section = await this.prisma.sectionVersion.findFirst({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 12,
+            "detail": "CourseModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 14,
+            "detail": "CourseModule controller registration: controllers: [CourseController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 15,
+            "detail": "CourseModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CoursePublishService, CourseQueryServ"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 272,
+            "detail": "Controller for this database-calling handler: @Controller()"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 2286,
+            "detail": "Reachable handler route: @Get('api/public/course-versions/:versionId/free-preview')"
+          }
+        ],
+        "summary": "Reachable through registered CourseModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "LessonVersion",
+      "table": "lesson_versions",
+      "status": "ACTIVE",
+      "purpose": "Stores immutable lesson content versions delivered to learners.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 436,
+          "detail": "Prisma model LessonVersion maps to physical table lesson_versions."
+        },
+        {
+          "file": "services/catalog-service/src/modules/course/course.controller.ts",
+          "line": 2222,
+          "detail": "findFirst access: const lesson = await this.prisma.lessonVersion.findFirst({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 12,
+            "detail": "CourseModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 14,
+            "detail": "CourseModule controller registration: controllers: [CourseController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 15,
+            "detail": "CourseModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CoursePublishService, CourseQueryServ"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 272,
+            "detail": "Controller for this database-calling handler: @Controller()"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 2217,
+            "detail": "Reachable handler route: @Get('api/public/course-versions/:versionId/lessons/:lessonVersionId/free-preview')"
+          }
+        ],
+        "summary": "Reachable through registered CourseModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "LessonTranscript",
+      "table": "lesson_transcripts",
+      "status": "ACTIVE",
+      "purpose": "Stores lesson transcripts/captions and their source, review, and approval state.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 466,
+          "detail": "Prisma model LessonTranscript maps to physical table lesson_transcripts."
+        },
+        {
+          "file": "services/catalog-service/src/modules/course/course.controller.ts",
+          "line": 1713,
+          "detail": "findMany access: const sourceTranscripts = await tx.lessonTranscript.findMany({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 12,
+            "detail": "CourseModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 14,
+            "detail": "CourseModule controller registration: controllers: [CourseController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 15,
+            "detail": "CourseModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CoursePublishService, CourseQueryServ"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 272,
+            "detail": "Controller for this database-calling handler: @Controller()"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 1530,
+            "detail": "Reachable handler route: @Post('api/instructor/courses/:id/skill-imports')"
+          }
+        ],
+        "summary": "Reachable through registered CourseModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "TranscriptQuotaUsage",
+      "table": "transcript_quota_usage",
+      "status": "ACTIVE",
+      "purpose": "Accounts for transcription seconds by actor, provider, and quota date.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 513,
+          "detail": "Prisma model TranscriptQuotaUsage maps to physical table transcript_quota_usage."
+        },
+        {
+          "file": "services/catalog-service/src/modules/transcription/transcription.worker.ts",
+          "line": 155,
+          "detail": "aggregate access: tx.transcriptQuotaUsage.aggregate({ where: { actorId: job.actorId!, quotaDate, provider: job.provider! }, _sum: { seconds: true } }),"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 24,
+            "detail": "TranscriptionModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/transcription/transcription.module.ts",
+            "line": 11,
+            "detail": "TranscriptionModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/transcription/transcription.module.ts",
+            "line": 13,
+            "detail": "TranscriptionModule controller registration: controllers: [TranscriptionController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/transcription/transcription.module.ts",
+            "line": 14,
+            "detail": "TranscriptionModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard, TranscriptionService, TranscriptionWorker, TranscriptQueryService, TranscriptCommandService, Pre"
+          }
+        ],
+        "summary": "Reachable through registered TranscriptionModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "TranscriptJob",
+      "table": "transcript_jobs",
+      "status": "ACTIVE",
+      "purpose": "Stores asynchronous lesson transcription jobs and processing state.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 525,
+          "detail": "Prisma model TranscriptJob maps to physical table transcript_jobs."
+        },
+        {
+          "file": "services/catalog-service/src/modules/transcription/transcription.service.ts",
+          "line": 67,
+          "detail": "findFirst access: this.prisma.transcriptJob.findFirst({ where: { lessonId, actorId: actor.userId }, orderBy: { createdAt: 'desc' } }),"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 24,
+            "detail": "TranscriptionModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/transcription/transcription.module.ts",
+            "line": 11,
+            "detail": "TranscriptionModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/transcription/transcription.module.ts",
+            "line": 13,
+            "detail": "TranscriptionModule controller registration: controllers: [TranscriptionController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/transcription/transcription.module.ts",
+            "line": 14,
+            "detail": "TranscriptionModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard, TranscriptionService, TranscriptionWorker, TranscriptQueryService, TranscriptCommandService, Pre"
+          }
+        ],
+        "summary": "Reachable through registered TranscriptionModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "EnrollmentSignal",
+      "table": "enrollment_signals",
+      "status": "ACTIVE",
+      "purpose": "Deduplicates consumed enrollment/payment signals and supports enrollment reconciliation.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 562,
+          "detail": "Prisma model EnrollmentSignal maps to physical table enrollment_signals."
+        },
+        {
+          "file": "services/catalog-service/src/lib/kafka-consumer.ts",
+          "line": 77,
+          "detail": "create access: prisma.enrollmentSignal.create({"
+        },
+        {
+          "file": "services/catalog-service/src/modules/reconciliation/reconciliation.controller.ts",
+          "line": 41,
+          "detail": "Additional runtime access: const rows = await this.prisma.enrollmentSignal.findMany({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 31,
+            "detail": "Embedded worker mode is gated by COURSE_EMBEDDED_WORKERS."
+          },
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 49,
+            "detail": "Bootstrap starts consumers when embedded-worker mode and KAFKA_BROKER are configured."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 31,
+            "detail": "ReconciliationModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/reconciliation/reconciliation.module.ts",
+            "line": 5,
+            "detail": "ReconciliationModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/reconciliation/reconciliation.module.ts",
+            "line": 6,
+            "detail": "ReconciliationModule controller registration: controllers: [ReconciliationController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/reconciliation/reconciliation.module.ts",
+            "line": 7,
+            "detail": "ReconciliationModule provider registration: providers: [InternalGuard],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/reconciliation/reconciliation.controller.ts",
+            "line": 27,
+            "detail": "Controller for this database-calling handler: @Controller('internal/reconciliation')"
+          },
+          {
+            "file": "services/catalog-service/src/modules/reconciliation/reconciliation.controller.ts",
+            "line": 32,
+            "detail": "Reachable handler route: @Get('enrollment-signals')"
+          }
+        ],
+        "summary": "Reachable through registered reconciliation routes and the configuration-gated consumer."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CertificateTemplate",
+      "table": "certificate_templates",
+      "status": "ACTIVE",
+      "purpose": "Stores reusable certificate templates managed by course owners.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 579,
+          "detail": "Prisma model CertificateTemplate maps to physical table certificate_templates."
+        },
+        {
+          "file": "services/catalog-service/src/modules/course/course.controller.ts",
+          "line": 781,
+          "detail": "findMany access: const templates = await this.prisma.certificateTemplate.findMany({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 12,
+            "detail": "CourseModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 14,
+            "detail": "CourseModule controller registration: controllers: [CourseController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 15,
+            "detail": "CourseModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CoursePublishService, CourseQueryServ"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 272,
+            "detail": "Controller for this database-calling handler: @Controller()"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 773,
+            "detail": "Reachable handler route: @Get('api/instructor/certificate-templates')"
+          }
+        ],
+        "summary": "Reachable through registered CourseModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CourseCertificateTemplate",
+      "table": "course_certificate_templates",
+      "status": "ACTIVE",
+      "purpose": "Links a course to its certificate templates and issuance configuration.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 594,
+          "detail": "Prisma model CourseCertificateTemplate maps to physical table course_certificate_templates."
+        },
+        {
+          "file": "services/catalog-service/src/modules/course/course.controller.ts",
+          "line": 948,
+          "detail": "count access: const usageCount = await this.prisma.courseCertificateTemplate.count({ where: { templateId } });"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 12,
+            "detail": "CourseModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 14,
+            "detail": "CourseModule controller registration: controllers: [CourseController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 15,
+            "detail": "CourseModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CoursePublishService, CourseQueryServ"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 272,
+            "detail": "Controller for this database-calling handler: @Controller()"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 913,
+            "detail": "Reachable handler route: @Delete('api/instructor/certificate-templates/:id')"
+          }
+        ],
+        "summary": "Reachable through registered CourseModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "Review",
+      "table": "reviews",
+      "status": "ACTIVE",
+      "purpose": "Stores course learner reviews and ratings.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 608,
+          "detail": "Prisma model Review maps to physical table reviews."
+        },
+        {
+          "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+          "line": 357,
+          "detail": "findMany access: this.prisma.review.findMany({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 29,
+            "detail": "AdminModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 8,
+            "detail": "AdminModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 10,
+            "detail": "AdminModule controller registration: controllers: [AdminController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 11,
+            "detail": "AdminModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard, AdminModerationService],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+            "line": 48,
+            "detail": "Controller for this database-calling handler: @Controller('api/admin')"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+            "line": 334,
+            "detail": "Reachable handler route: @Get('reviews')"
+          }
+        ],
+        "summary": "Reachable through registered AdminModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "ReviewModerationAction",
+      "table": "review_moderation_actions",
+      "status": "ACTIVE",
+      "purpose": "Records idempotent administrator moderation actions on course reviews.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 631,
+          "detail": "Prisma model ReviewModerationAction maps to physical table review_moderation_actions."
+        },
+        {
+          "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+          "line": 423,
+          "detail": "findUnique access: const duplicate = await this.prisma.reviewModerationAction.findUnique({ where: { commandId } });"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 29,
+            "detail": "AdminModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 8,
+            "detail": "AdminModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 10,
+            "detail": "AdminModule controller registration: controllers: [AdminController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.module.ts",
+            "line": 11,
+            "detail": "AdminModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard, AdminModerationService],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+            "line": 48,
+            "detail": "Controller for this database-calling handler: @Controller('api/admin')"
+          },
+          {
+            "file": "services/catalog-service/src/modules/admin/admin.controller.ts",
+            "line": 390,
+            "detail": "Reachable handler route: @Patch(['reviews/:id/flag', 'reviews/:id/moderation'])"
+          }
+        ],
+        "summary": "Reachable through registered AdminModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "FailedEvent",
+      "table": "failed_events",
+      "status": "ACTIVE",
+      "purpose": "Stores failed message-processing records for support inspection, retry, and resolution.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 653,
+          "detail": "Prisma model FailedEvent maps to physical table failed_events."
+        },
+        {
+          "file": "services/catalog-service/src/dlq/dlq.controller.ts",
+          "line": 36,
+          "detail": "findMany access: this.prisma.failedEvent.findMany({"
+        },
+        {
+          "file": "services/catalog-service/src/dlq/dlq.controller.ts",
+          "line": 42,
+          "detail": "Additional runtime access: this.prisma.failedEvent.count({ where }),"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 32,
+            "detail": "DlqModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/dlq/dlq.module.ts",
+            "line": 6,
+            "detail": "DlqModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/dlq/dlq.module.ts",
+            "line": 7,
+            "detail": "DlqModule controller registration: controllers: [DlqController],"
+          },
+          {
+            "file": "services/catalog-service/src/dlq/dlq.module.ts",
+            "line": 8,
+            "detail": "DlqModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard],"
+          },
+          {
+            "file": "services/catalog-service/src/dlq/dlq.controller.ts",
+            "line": 11,
+            "detail": "Controller for this database-calling handler: @Controller('api/admin/failed-events')"
+          },
+          {
+            "file": "services/catalog-service/src/dlq/dlq.controller.ts",
+            "line": 18,
+            "detail": "Reachable handler route: @Get()"
+          }
+        ],
+        "summary": "Reachable through registered DlqModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "NotificationOutbox",
+      "table": "notification_outbox",
+      "status": "ACTIVE",
+      "purpose": "Stores durable course notification events until the notification worker publishes them.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 670,
+          "detail": "Prisma model NotificationOutbox maps to physical table notification_outbox."
+        },
+        {
+          "file": "services/catalog-service/src/infrastructure/messaging/notification-outbox/notification-outbox.ts",
+          "line": 40,
+          "detail": "upsert access: await client.notificationOutbox.upsert({"
+        },
+        {
+          "file": "services/catalog-service/src/infrastructure/messaging/notification-outbox/notification-outbox.ts",
+          "line": 108,
+          "detail": "Additional runtime access: await prisma.notificationOutbox.updateMany({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 103,
+            "detail": "Bootstrap starts the Catalog notification outbox worker after HTTP listen."
+          }
+        ],
+        "summary": "Reachable through the Catalog notification-outbox worker started by bootstrap."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "InstructorProfile",
+      "table": "instructor_profiles",
+      "status": "ACTIVE",
+      "purpose": "Stores instructor/creator public profile and payout-related metadata owned by Catalog.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 697,
+          "detail": "Prisma model InstructorProfile maps to physical table instructor_profiles."
+        },
+        {
+          "file": "services/catalog-service/src/modules/instructor/instructor.controller.ts",
+          "line": 226,
+          "detail": "findMany access: const existing = await this.prisma.instructorProfile.findMany({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 28,
+            "detail": "InstructorModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/instructor/instructor.module.ts",
+            "line": 6,
+            "detail": "InstructorModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/instructor/instructor.module.ts",
+            "line": 7,
+            "detail": "InstructorModule controller registration: controllers: [InstructorController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/instructor/instructor.module.ts",
+            "line": 8,
+            "detail": "InstructorModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard],"
+          }
+        ],
+        "summary": "Reachable through registered InstructorModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CourseReviewSubmission",
+      "table": "course_review_submissions",
+      "status": "ACTIVE",
+      "purpose": "Stores course submissions to the editorial review workflow.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 713,
+          "detail": "Prisma model CourseReviewSubmission maps to physical table course_review_submissions."
+        },
+        {
+          "file": "services/catalog-service/src/modules/curriculum/application/course-authoring-command.ts",
+          "line": 86,
+          "detail": "findFirst access: const activeSubmission = await tx.courseReviewSubmission.findFirst({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 26,
+            "detail": "CurriculumModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/curriculum/curriculum.module.ts",
+            "line": 9,
+            "detail": "CurriculumModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/curriculum/curriculum.module.ts",
+            "line": 10,
+            "detail": "CurriculumModule controller registration: controllers: [ChapterController, LessonController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/curriculum/curriculum.module.ts",
+            "line": 11,
+            "detail": "CurriculumModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard, ChapterService, LessonService],"
+          }
+        ],
+        "summary": "Reachable through registered CurriculumModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CreatorWorkflowCommand",
+      "table": "creator_workflow_commands",
+      "status": "ACTIVE",
+      "purpose": "Stores idempotency receipts for Creator workflow commands.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 738,
+          "detail": "Prisma model CreatorWorkflowCommand maps to physical table creator_workflow_commands."
+        },
+        {
+          "file": "services/catalog-service/src/modules/creator-path/application/creator-workflow-command.ts",
+          "line": 47,
+          "detail": "findUnique access: const existing = await prisma.creatorWorkflowCommand.findUnique({"
+        },
+        {
+          "file": "services/catalog-service/src/modules/course/course.controller.ts",
+          "line": 304,
+          "detail": "Registered CourseController calls the helper that reads/writes CreatorWorkflowCommand receipts."
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 25,
+            "detail": "CourseModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 12,
+            "detail": "CourseModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 14,
+            "detail": "CourseModule controller registration: controllers: [CourseController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.module.ts",
+            "line": 15,
+            "detail": "CourseModule provider registration: providers: [AuthGuard, InternalGuard, RoleGuard, ActiveAccountGuard, CourseVersionService, CreatorReviewService, CoursePublishService, CourseQueryServ"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 14,
+            "detail": "CourseController is registered by CourseModule."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 29,
+            "detail": "CourseController imports runCreatorWorkflowCommand."
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 289,
+            "detail": "CourseController route invoking the helper: @Put('api/courses/:id/qa-configuration')"
+          },
+          {
+            "file": "services/catalog-service/src/modules/course/course.controller.ts",
+            "line": 304,
+            "detail": "Handler invokes runCreatorWorkflowCommand."
+          }
+        ],
+        "summary": "Reachable through CourseController authoring routes invoking the shared idempotency helper."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CourseMetadataProposal",
+      "table": "course_metadata_proposals",
+      "status": "ACTIVE",
+      "purpose": "Stores Creator metadata-assistance proposals and their apply/reject workflow state.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 763,
+          "detail": "Prisma model CourseMetadataProposal maps to physical table course_metadata_proposals."
+        },
+        {
+          "file": "services/catalog-service/src/modules/creator-assistance/course-metadata/creator-metadata-assistance.service.ts",
+          "line": 226,
+          "detail": "findMany access: this.prisma.courseMetadataProposal.findMany({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 33,
+            "detail": "CreatorAssistanceModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-assistance/creator-assistance.module.ts",
+            "line": 4,
+            "detail": "CourseMetadataAssistanceModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-assistance/course-metadata/course-metadata-assistance.module.ts",
+            "line": 7,
+            "detail": "CourseMetadataAssistanceModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-assistance/course-metadata/course-metadata-assistance.module.ts",
+            "line": 8,
+            "detail": "CourseMetadataAssistanceModule controller registration: controllers: [CreatorMetadataAssistanceController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/creator-assistance/course-metadata/course-metadata-assistance.module.ts",
+            "line": 9,
+            "detail": "CourseMetadataAssistanceModule provider registration: providers: [AuthGuard, RoleGuard, ActiveAccountGuard, CreatorMetadataAssistanceService],"
+          }
+        ],
+        "summary": "Reachable through registered CourseMetadataAssistanceModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "CreatorItemResourceProposal",
+      "table": "creator_item_resource_proposals",
+      "status": "ACTIVE",
+      "purpose": "Stores Creator proposals linking canonical roadmap items to course resources.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 796,
+          "detail": "Prisma model CreatorItemResourceProposal maps to physical table creator_item_resource_proposals."
+        },
+        {
+          "file": "services/catalog-service/src/modules/editorial-mapping/application/creator-item-mapping.service.ts",
+          "line": 185,
+          "detail": "findMany access: const rows = await this.prisma.creatorItemResourceProposal.findMany({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 35,
+            "detail": "EditorialMappingModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/editorial-mapping/editorial-mapping.module.ts",
+            "line": 10,
+            "detail": "EditorialMappingModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/editorial-mapping/editorial-mapping.module.ts",
+            "line": 12,
+            "detail": "EditorialMappingModule controller registration: controllers: [CreatorItemMappingController, CreatorResourceController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/editorial-mapping/editorial-mapping.module.ts",
+            "line": 13,
+            "detail": "EditorialMappingModule provider registration: providers: [CreatorItemMappingService, CreatorResourceResolver, AuthGuard, InternalGuard, RoleGuard, ServiceTokenGuard, ActiveAccountGuard],"
+          }
+        ],
+        "summary": "Reachable through registered EditorialMappingModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    },
+    {
+      "model": "RoadmapCatalogState",
+      "table": "roadmap_catalog_state",
+      "status": "ACTIVE",
+      "purpose": "Stores the revision/publication state of the canonical roadmap catalog.",
+      "evidence": [
+        {
+          "file": "services/catalog-service/prisma/schema.prisma",
+          "line": 831,
+          "detail": "Prisma model RoadmapCatalogState maps to physical table roadmap_catalog_state."
+        },
+        {
+          "file": "services/catalog-service/src/modules/roadmap-catalog/application/roadmap.service.ts",
+          "line": 41,
+          "detail": "upsert access: return tx.roadmapCatalogState.upsert({"
+        }
+      ],
+      "reachability": {
+        "path": [
+          {
+            "file": "services/catalog-service/src/main.ts",
+            "line": 74,
+            "detail": "Service bootstrap creates AppModule."
+          },
+          {
+            "file": "services/catalog-service/src/app.module.ts",
+            "line": 35,
+            "detail": "EditorialMappingModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/editorial-mapping/editorial-mapping.module.ts",
+            "line": 11,
+            "detail": "RoadmapCatalogModule is in this Nest module's imports list."
+          },
+          {
+            "file": "services/catalog-service/src/modules/roadmap-catalog/roadmap-catalog.module.ts",
+            "line": 7,
+            "detail": "RoadmapCatalogModule module declaration: @Module({"
+          },
+          {
+            "file": "services/catalog-service/src/modules/roadmap-catalog/roadmap-catalog.module.ts",
+            "line": 8,
+            "detail": "RoadmapCatalogModule controller registration: controllers: [RoadmapController],"
+          },
+          {
+            "file": "services/catalog-service/src/modules/roadmap-catalog/roadmap-catalog.module.ts",
+            "line": 9,
+            "detail": "RoadmapCatalogModule provider registration: providers: [RoadmapService, AuthGuard, InternalGuard, ServiceTokenGuard, RoleGuard, ActiveAccountGuard],"
+          }
+        ],
+        "summary": "Reachable through registered RoadmapCatalogModule controller/provider imported into AppModule."
+      },
+      "reason": "Application-source access is present and its owning route/provider or bootstrap-managed worker is reachable from the service entry point. This is source reachability, not evidence of live traffic or existing rows."
+    }
+  ]
+}

@@ -98,6 +98,9 @@ describe('purchased Creator Path publication updates', () => {
       ]) }),
     }) });
     expect(mocks.outbox).toHaveBeenCalledOnce();
+    expect(mocks.outbox).toHaveBeenCalledWith(tx, expect.objectContaining({
+      creator_path_id: pathId, order_id: orderId, course_id: addedId,
+    }), input.traceId, original.id);
     expect(original.manifest.contentOrder).toEqual([firstId]);
   });
 
