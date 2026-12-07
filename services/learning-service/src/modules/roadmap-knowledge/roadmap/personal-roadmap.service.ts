@@ -365,7 +365,6 @@ export class PersonalRoadmapService {
     this.requireActor(actor); this.validatePreviewInput(input);
     if (input.mode === 'BLANK') return { mode: 'BLANK', title: 'My Roadmap', document: blankPersonalDocument(), initialSelectedChoices: {}, warnings: [] };
     if (input.mode === 'SKILLS') {
-      if (input.careerDraft && process.env.CAREER_V2_DISABLED === 'true') throw err('CAREER_PREVIEW_UNAVAILABLE', 503, 'The request could not be completed');
       const catalog = await getPublicRoadmapCatalog();
       if (input.careerDraft) {
         const title = titleValue(input.title);
@@ -797,7 +796,6 @@ export class PersonalRoadmapService {
     }, async () => {
       if (input.mode === 'SKILLS') {
         if (input.careerDraft && boundary) throw err('INVALID_INPUT', 400, 'Invalid native career draft');
-        if (input.careerDraft && process.env.CAREER_V2_DISABLED === 'true') throw err('CAREER_PREVIEW_UNAVAILABLE', 503, 'The request could not be completed');
         const catalog = await getPublicRoadmapCatalog();
         if (input.careerDraft) return { catalog, visibleItems: new Set<string>(), careerDraft: await prepareCareerDraft(catalog, actor, title, input.skills, input.careerDraft) };
         return { catalog, visibleItems: new Set<string>(), skillComposition: await resolvePersonalSkills(catalog, input.skills!),

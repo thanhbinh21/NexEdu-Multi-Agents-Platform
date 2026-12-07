@@ -1,56 +1,69 @@
 # Danh mục hình báo cáo
 
-## Learning — bỏ cụm 3, kiểm tra cụm 5, 06/12/2026
+## RPT-032 — Đối chiếu ERD trên bản render, 07/12/2026
 
-Theo yêu cầu PO, đã lược `spaced_review_items`, `spaced_review_cohorts`, `spaced_review_attempts` khỏi DBML Learning. Learning hiện **26 bảng**, hai cụm FK **21+5**; tổng sáu ERD **82 bảng**, Platform giữ nguyên. Parse/export và bảo toàn cấu trúc/FK giữ lại PASS. Các số 29 Learning/85 tổng bên dưới là lịch sử trước thay đổi này.
+Sáu ảnh 3.57–3.62 giữ object IDs bên dưới, đúng thứ tự Auth/Catalog/Learning/Payment/AI/Platform. Đã so ảnh trích từ PDF plugin với PNG ERD_ALL: ba ảnh khớp pixel tuyệt đối, ba ảnh còn lại khớp nguồn sau resample (RGB MAE <0,76/255). Không generate/thay ảnh. Catalog/Learning chi tiết nhỏ trên A4 cần kiểm bản in hoặc xem phóng to; không khẳng định đạt legibility toàn bộ thuộc tính.
 
-Cụm năm bảng (`practical_tasks`, `practical_submissions`, `practical_reviews`, `practical_disputes`, `mastery_evidence`) chưa bị lược. Kiểm tra tiếp thấy luồng rubric cũ vẫn có caller Web: `apps/web-client/src/app/(creator)/creator/(workspace)/studio/(operations)/reviews/page.tsx:15` hiển thị phần mở rộng “Hàng chờ đánh giá theo rubric”, dòng18 gắn `InstructorPracticalReviewQueue`. Component gọi `getPracticalReviewQueueAction` và `reviewPracticalSubmissionAction` tại dòng53/90; actions ở `app/actions/learning.ts:595,603` gọi API backend. `foundation.controller.ts:387–465` ghi review, cập nhật submission và mastery evidence; endpoints dispute tại470/490/504 vẫn đăng ký. Đây là luồng tương thích/quản lý bài cũ, khác flow `creator_practice_submissions` mới hiển thị chính. Chưa đo traffic hoặc dữ liệu hiện có. PO mới yêu cầu kiểm tra tiếp cụm5, chưa chỉ định bỏ cụm5.
+## RPT-031 — Đồng bộ toàn báo cáo, 07/12/2026
+
+Đã import nguyên sáu PNG ERD của PO, chèn 10 ảnh thực nghiệm Development, thay 8 sơ đồ UC bị ảnh hưởng và ba hình kiến trúc bằng asset hiện hành, thêm ARCH-011 tại 3.65. Use Case tổng quát 3.1 giữ nguyên object và nội dung. Thứ tự cuối: Chương 3 có 3.1–3.67, Chương 4 có 4.1–4.10; tổng 77 caption hình và 79 inline images gồm hai logo bìa. Mỗi hình có caption/diễn giải; tỷ lệ sáu ERD được API xác nhận. Các ghi chép NEEDS_SYNC lịch sử cho ARCH-001/002/003/011 được thay bằng records dưới đây, không suy toàn bộ 13 hình thư viện đã được dùng.
+
+[Manifest/readback](../research/rpt031-final-verification.json) quản lý revision, hash, kích thước, object IDs và giới hạn. Không export báo cáo/không browser sửa Docs. Chưa nghiệm thu pagination A4 hoặc chữ ERD ở cỡ in; ảnh Catalog/Learning nhiều thực thể cần PO kiểm độ đọc, không generate lại. Các hình còn phù hợp được giữ.
+
+| Hình hiển thị | Tài sản canonical / ảnh thực tế | Object ID Google Docs |
+| --- | --- | --- |
+| 3.16 | [ACT-047-companion-qa.png](ACT-047-companion-qa/ACT-047-companion-qa.png) | `kix.zh33b23buabj` |
+| 3.17 | [SEQ-040-companion-qa.png](SEQ-040-companion-qa/SEQ-040-companion-qa.png) | `kix.gm745ue8e97v` |
+| 3.20 | [ACT-049-technology-research.png](ACT-049-technology-research/ACT-049-technology-research.png) | `kix.d9v87mk4qji3` |
+| 3.21 | [SEQ-042-technology-research.png](SEQ-042-technology-research/SEQ-042-technology-research.png) | `kix.s98cdt8wxktk` |
+| 3.22 | [ACT-050-delegated-research.png](ACT-050-delegated-research/ACT-050-delegated-research.png) | `kix.ksbm3tie5usl` |
+| 3.23 | [SEQ-043-delegated-research.png](SEQ-043-delegated-research/SEQ-043-delegated-research.png) | `kix.hd0yer39yqb1` |
+| 3.34 | [ACT-039-paid-course.png](ACT-039-paid-course/ACT-039-paid-course.png) | `kix.cif66lbtzdxr` |
+| 3.35 | [SEQ-032-paid-course.png](SEQ-032-paid-course/SEQ-032-paid-course.png) | `kix.cv7qyml6ys2v` |
+| 3.52 | [ARCH-001-system.png](ARCH-001-system/ARCH-001-system.png) | `kix.509hr0kjoqep` |
+| 3.54 | [ARCH-002-outbox.png](ARCH-002-outbox/ARCH-002-outbox.png) | `kix.rziavrdfhgzs` |
+| 3.57 | [erd_auth.png](ERD_ALL/erd_auth.png) | `kix.kz32r2no8en8` |
+| 3.58 | [erd_catalog.png](ERD_ALL/erd_catalog.png) | `kix.nigqnhdoxoj` |
+| 3.59 | [erd_learning.png](ERD_ALL/erd_learning.png) | `kix.e3i0w7wsi4g6` |
+| 3.60 | [erd_payment.png](ERD_ALL/erd_payment.png) | `kix.1yu4k9sho8tg` |
+| 3.61 | [erd_ai.png](ERD_ALL/erd_ai.png) | `kix.caox5zry4cyu` |
+| 3.62 | [erd_platform.png](ERD_ALL/erd_platform.png) | `kix.xmna6arjcp93` |
+| 3.64 | [ARCH-003-ai-retrieval.png](ARCH-003-ai-retrieval/ARCH-003-ai-retrieval.png) | `kix.kbeefv3w5mid` |
+| 3.65 | [ARCH-011-unified-multi-agent.png](ARCH-011-unified-multi-agent/ARCH-011-unified-multi-agent.png) | `kix.4hdswf2redr5` |
+| 4.1 | [02-canonical-knowledge.png](EXP-001-development-walkthrough/02-canonical-knowledge.png) | `kix.lp0ot2y13e6k` |
+| 4.2 | [01-learner-dashboard.png](EXP-001-development-walkthrough/01-learner-dashboard.png) | `kix.er5ldlywfman` |
+| 4.3 | [03-personal-roadmaps.png](EXP-001-development-walkthrough/03-personal-roadmaps.png) | `kix.i0nga8mpfihz` |
+| 4.4 | [07-unlocked-creator-path.png](EXP-001-development-walkthrough/07-unlocked-creator-path.png) | `kix.hhijfa9p6y94` |
+| 4.5 | [08-content-reader.png](EXP-001-development-walkthrough/08-content-reader.png) | `kix.2rdev3fqi6nz` |
+| 4.6 | [05-creator-content-authoring.png](EXP-001-development-walkthrough/05-creator-content-authoring.png) | `kix.10mqjjuttf0h` |
+| 4.7 | [04-ai-grounded-answer.png](EXP-001-development-walkthrough/04-ai-grounded-answer.png) | `kix.rozmtdp14uvd` |
+| 4.8 | [10-ai-analysis-study-coach.png](EXP-001-development-walkthrough/10-ai-analysis-study-coach.png) | `kix.9d66x4s7d7jl` |
+| 4.9 | [09-learner-orders.png](EXP-001-development-walkthrough/09-learner-orders.png) | `kix.kz3jkzfq9v1` |
+| 4.10 | [06-admin-overview.png](EXP-001-development-walkthrough/06-admin-overview.png) | `kix.6ktc2dx4iyar` |
 
 
-## ERD hiện hành — cụm ít nhất 3 bảng, 06/12/2026
 
-Theo tiêu chí mới, loại bảng đơn và cụm đôi trên năm service ngoài Platform. Hiện Auth12 (cụm12), Catalog20 (14+6), Learning29 (21+5+3), Payment12 (8+4), AI5 (cụm5); Platform7 giữ nguyên. Tổng **85 bảng**, các số lượng bên dưới là lịch sử trước tiêu chí này. File cùng đường dẫn DBML đã sửa; parse/export, cấu trúc giữ lại và tính liên thông PASS. Không thêm FK giả, không thay DB hoặc kết luận bảng bị lược là chết.
+> **Registry kiến trúc hiện hành:** [Architecture Diagram Library](ARCHITECTURE-LIBRARY.md) quản lý 13 hình ARCH tiếng Việt đang duy trì, source references, renders và review. Các registry/report insertion records bên dưới giữ lịch sử; không đồng nghĩa ảnh trong Google Docs đã cập nhật theo bản export mới.
 
-## Catalog ERD — bỏ bảng lẻ, 06/12/2026
+## ARCH-AI-006 — AI Request Flow ba layer, 07/12/2026
 
-Catalog lược `instructor_profiles` và `roadmap_catalog_state` khỏi hình vì không có FK: hiện **20 bảng/23 FK**, không bảng đứng độc lập. Tổng bộ ERD hiện hành **106 bảng**; các service khác và Platform giữ nguyên. File cùng đường dẫn đã sửa, parse/export và bảo toàn bảng/FK giữ lại PASS. Các số 22 bảng Catalog và tổng 108/111 bên dưới là lịch sử trước tinh chỉnh này. Không xóa database.
+[ARCH-011](ARCH-011-unified-multi-agent/README.md) đã thay layout005 bằng Entry/Core AI/Business-Support; một Main ở trung tâm, bốn nhánh, CPM/Provider Adapter/Provider, Owner APIs/AI PostgreSQL/KafkaWorker/Redis. SVG/PNG4K từ canonical Draw.io; preview1280×720. Giữ source-backed ownership/gates, layer không deployment boundary. Google Docs/deck thực tế **NEEDS_SYNC**; các ghi chép005 phía dưới là lịch sử, không layout hiện hành.
 
-## AI ERD — bỏ bảng lẻ, 06/12/2026
+## ARCH-AI-005 — AI Request Flow, 07/12/2026
 
-Theo phản hồi ảnh của PO, AI còn **15 bảng**, lược thêm governance config/transcription requests/job outbox vì không có FK trong bản rút gọn. Không còn bảng đứng độc lập; sáu nhóm FK thực được gắn TableGroup. Tổng bộ hiện hành **108 bảng**, Platform vẫn 7; giảm ngoài Platform 47/148 (31,76%). File AI cùng đường dẫn đã sửa, parse/export và bảo toàn 15 FK PASS. Các số 18 bảng AI/111 tổng bên dưới là lịch sử trước tinh chỉnh này.
+[ARCH-011](ARCH-011-unified-multi-agent/README.md): một request Main → Context → CPM/Provider → nhánh xử lý → Response. Coach/Analyst/tools cùng AI Service; tool observations quay lại Main/CPM, child results kiểm/join; owner write chỉ Learning có grant + exact confirmation. Ba khối Main là ba hoạt động cùng coordinator. Draw.io/SVG/PNG4K đồng bộ; cùng một view16:9 dùng báo cáo/slide. Ảnh từng chèn Google Docs: **NEEDS_SYNC**, không thay ảnh trong task này.
 
-## ERD nghiệp vụ rút gọn — 06/12/2026
+## ARCH-KAFKA-004 — Kafka / Event-Driven Flow, 07/12/2026
 
-Yêu cầu mới: Platform giữ nguyên 7 bảng; năm service còn lại giảm 148→104 bảng, lược 44 (29,73%). Bộ hiện hành hiển thị **111 bảng**: Auth 15, Catalog 22, Learning 36, Payment 13, AI 18, Platform 7. [File và số liệu hiện hành](DBML-HANDOFF.md), [lý do lược từng bảng](DBML-SELECTION.json). Đã parse/export, so sánh cấu trúc bảng giữ lại và kiểm FK closure; Platform giống từng byte. Tập lược phục vụ bố cục sơ đồ, không thay phân loại active hoặc kết luận bảng có thể xóa. Các đoạn dưới là lịch sử trước khi rút gọn; cùng đường dẫn DBML đã cập nhật. Không thay database hoặc Google Docs.
+[ARCH-002](ARCH-002-outbox/README.md) thiết kế lại quanh Payment → Learning ghi danh mới → Platform email; ba owner DB, Transactional Outbox, idempotency, retry 30s + 30s, shared `system.dead-letter`, Learning failure registry và replay vào đúng handler. Draw.io/SVG/PNG 4K đồng bộ, một view 16:9 dùng chung báo cáo/slide. Bản đã chèn trong Google Docs: **NEEDS_SYNC**, chưa thay ảnh trong lượt này; các insertion records phía dưới là lịch sử.
 
-## DBML active — audit source ngày 06/12/2026
+## ARCH-REFINE-003 — Bộ tinh giản hiện hành, 07/12/2026
 
-Theo hiệu chỉnh của PO, sáu DBML hiện hành chỉ giữ **155 bảng có đường truy cập từ source đang được đăng ký**: Auth 21, Catalog 32, Learning 52, Payment 18, AI 25, Platform 7. Đã rà đủ 159 model theo Prisma/SQL, module/bootstrap/controller/worker và quan hệ lồng nhau; đối chiếu vị trí bằng chứng và import closure. Loại khỏi ERD ba bảng không có caller hiện hành: `ai_access_grants`, `ai_access_mutations`, `qa_reply_suggestions`. Để riêng một bảng **UNCERTAIN**, `ai_study_session_commands`, vì đường lệnh cần `NEXEDU_UNIFIED_AI_ENABLED=true` và chưa kiểm tra giá trị trong tiến trình đang chạy; không coi đây là bảng chết.
+[System Architecture](ARCH-001-system/README.md): sáu peer service/DB riêng, layers và Kafka chung; không AI internals. [Technology Stack](ARCH-016-technology-stack/README.md): đúng tám nhóm logo/tên, không edges. [Deployment Architecture](ARCH-017-target-deployment/README.md): placement theo §13, state/evidence ở README. Quy ước này thay cách gắn nhãn implementation của DEPLOY-002 trên canvas; các ghi chép cũ phía dưới là hồ sơ lượt trước. Cả 13 nguồn đã đồng bộ SVG/PNG 4K và kiểm hình; status/budget/runtime vẫn ở documentation, không trên hình chính thức. Không chèn Google Docs trong task này.
 
-[Bàn giao, file DBML và số liệu từng service](DBML-HANDOFF.md). Mỗi service có `table-usage-audit.json` ghi mục đích, trạng thái và đường source cho từng bảng. Parse/export PostgreSQL PASS cho sáu DBML; các Table/field/index/CHECK/Ref/enum được giữ có cùng ngữ nghĩa với bộ trước lọc. Tổng mới: 155 bảng, 2.198 cột, 117 FK thực. Giữ tên vật lý/cột tương thích; chỉ thay tài sản ERD local, chưa sửa Google Docs hoặc database.
+## DEPLOY-002 — Đồng bộ §13, 06/12/2026
 
-Số 159 ở các ghi chép trước là tổng model trong schema, không phải số bảng active. Các mục dưới giữ kết quả trước khi lọc làm lịch sử; file DBML cùng đường dẫn đã được cập nhật sang tập active.
-
-## Lịch sử — DBML đầy đủ của năm service trước khi lọc active, 06/12/2026
-
-Theo yêu cầu tiếp tục sau Auth, mỗi service có một nguồn DBML đầy đủ để PO tự import vào dbdiagram. Bảng/cột dùng tên vật lý từ Prisma và migrations hiện hành; chỉ khai báo FK thực, giữ khóa ghép và ghi chú predicate cho partial UNIQUE thay vì tạo ràng buộc unconditional. Các nguồn này mô tả toàn service, không thay các hình chọn lọc trong lịch sử.
-
-| Mã | Service / nguồn DBML | Bảng | Cột | Enum | FK |
-| --- | --- | ---: | ---: | ---: | ---: |
-| ERD-010 | [Catalog](ERD-010-catalog/catalog-service.dbml) | 32 | 439 | 6 | 30 |
-| ERD-011 | [Learning](ERD-011-learning/learning-service.dbml) | 53 | 665 | 7 | 40 |
-| ERD-012 | [AI](ERD-012-ai/ai-service.dbml) | 26 | 500 | 3 | 19 |
-| ERD-013 | [Payment](ERD-013-payment/payment-service.dbml) | 18 | 255 | 6 | 11 |
-| ERD-014 | [Platform](ERD-014-platform/platform-service.dbml) | 7 | 82 | 10 | 1 |
-
-Kiểm chứng local bằng `@dbml/core` 13.1.0: parse DBML v2 và export PostgreSQL; đối chiếu 136 bảng/1.941 cột về tên, kiểu, NULL/default, enum, PK/UNIQUE/index và 101 FK theo Prisma/migrations. Đã kiểm tên index/FK trong SQL và so sánh nguyên biểu thức 7 CHECK Catalog, 12 CHECK Learning và 19 CHECK AI với migration cuối cùng; các bảng Career AI đã bị drop không xuất hiện. Learning có một khác biệt nguồn được ghi rõ: index Prisma của `questions` thêm `creator_path_revision`, migration hiện hành chỉ có `(creator_path_id, state, last_activity_at DESC)`; DBML giữ index theo migration, không thêm index vật lý chưa có migration.
-
-Trạng thái `LOCAL_ONLY`: chưa render PNG hoặc chỉnh Google Docs. Bộ này cộng với [Auth](ERD-001-auth/auth-service.dbml) đủ sáu owner service.
-
-## Lịch sử — ERD-001 Auth DBML trước khi lọc active, 06/12/2026
-
-Nguồn import dbdiagram hiện hành: [auth-service.dbml](ERD-001-auth/auth-service.dbml). Toàn bộ Auth service: 23 bảng, 298 cột, 13 enum, 19 FK thực; không thêm FK cho ID logic. Đối chiếu Prisma và hai migrations (`0_baseline`, `202611280001_ai_access_grants`), giữ CHECK, expression index và ghi chú partial UNIQUE. Đã kiểm cú pháp bằng `@dbml/cli dbml2sql --postgres` và kiểm coverage/nullability theo Prisma. Trạng thái `LOCAL_ONLY`: PO tự import/render, chưa sinh PNG hoặc sửa Google Docs. Bản DBML này không thay các hình draw.io lịch sử.
-
+Ba góc nhìn ưu tiên: [System Architecture](ARCH-001-system/README.md) — logic hiện có; [Technology Stack](ARCH-016-technology-stack/README.md) — GIỮ / DỰ KIẾN; [Deployment Architecture](ARCH-017-target-deployment/README.md) — TARGET chưa triển khai. Mỗi mục có Draw.io, SVG nhúng nguồn/logo và PNG 3840×2160. Các hình cơ chế liên quan được rà soát, không vẽ lại nếu không đổi nghĩa. Đường dẫn bàn giao tại Architecture Library; chưa chèn/thay ảnh trong Google Docs.
 
 ## SSRC-030 — Scientific method/integration figures
 
@@ -226,3 +239,32 @@ Nguồn kỹ thuật của 31 hình mới là .drawio; SVG/PNG sinh từ nguồn
 | NAV-001 | Cấu trúc điều hướng giữa khám phá, học tập và không gian theo vai trò | [Nguồn](NAV-001-navigation/NAV-001-navigation.drawio) | [SVG](NAV-001-navigation/NAV-001-navigation.svg) | [PNG](NAV-001-navigation/NAV-001-navigation.png) | Source reviewed; local render | DOC-001 · Hình 3.33 · `kix.vz6jjto4cyzm` | SYNCED · 02/12/2026 |
 
 Số hình báo cáo và mã tài sản là hai định danh khác nhau. Khi sửa, chỉnh nguồn chính, render và cập nhật đúng object/vị trí; đổi NEEDS_SYNC nếu Docs chưa cập nhật. Giữ mã ổn định, không tạo nguồn cạnh tranh. SYNCED xác nhận ảnh đã chèn/đọc lại, không thay kiểm thử ứng dụng; phạm vi visual QA tại checkpoint.
+
+## ARCH-001 redraw - 2026-12-06
+Updated [canonical source](ARCH-001-system/ARCH-001-system.drawio): two 16:9 pages, [overview](ARCH-001-system/ARCH-001-system-a.svg), [communication map](ARCH-001-system/ARCH-001-system-b.svg), PNG 3840x2160. [Source evidence and limits](ARCH-001-system/README.md). Local deliverables only; existing Google Docs image not updated.
+
+> **ARCH-REFINE-003:** [System Architecture](ARCH-001-system/README.md) là layers/sáu peer service; [Technology Stack](ARCH-016-technology-stack/README.md) chỉ tám nhóm logo/tên; [Deployment Architecture](ARCH-017-target-deployment/README.md) là placement. Không gắn nhãn trạng thái triển khai/task/checkpoint trên canvas. Trạng thái và giới hạn runtime ở README/registry/review; việc bỏ nhãn không xác nhận AWS đã triển khai.
+# ARCH-003 — cập nhật thư viện 07/12/2026
+
+[Knowledge Retrieval & Context Engineering](ARCH-003-ai-retrieval/README.md): một khung ba nguồn ngữ cảnh, kiểm quyền/export/provenance/freshness, Packet và validation; Draw.io/SVG/PNG canonical đã thay tại cùng đường dẫn. Các số hình và trạng thái Google Docs bên dưới là lịch sử; chưa thay ảnh nhúng Google Docs trong lượt này.
+
+# ARCH-014 — thiết kế lại thư viện 07/12/2026
+
+[AI Background Execution & Recovery](ARCH-014-ai-background-recovery/README.md): luồng Child V4 RUN_CHILD/JOIN_CHILD, PostgreSQL/Redis concurrency và recovery phân biệt Retry/DLQ/Resume V2 với CPM lookup UNKNOWN V4. Draw.io/SVG/PNG thay tại đường dẫn canonical; chưa thay ảnh nhúng Google Docs trong lượt thư viện này.
+
+# ARCH-014 — bản trình chiếu rút gọn, 07/12/2026
+
+[AI Background Execution & Recovery](ARCH-014-ai-background-recovery/README.md): hai phần Execution/Recovery, flow 1–9, mỗi thành phần một vai trò ngắn; Redis hỗ trợ Worker và Join về hội thoại gốc. Canonical Draw.io/SVG/PNG cập nhật tại chỗ; chi tiết kỹ thuật trong README. Chưa thay ảnh nhúng Google Docs.
+
+# ARCH-018 — AI Governance & Safe Execution, 07/12/2026
+
+Hình tổng hợp mới: [README](ARCH-018-ai-governance/README.md) · [Draw.io](ARCH-018-ai-governance/ARCH-018-ai-governance.drawio) · [SVG](ARCH-018-ai-governance/ARCH-018-ai-governance.svg) · [PNG 4K](ARCH-018-ai-governance/ARCH-018-ai-governance.png). CPM kiểm soát provider inference; HITL/Owner kiểm soát native writes. Giữ nguyên ARCH-012/013 và các hình chuyên biệt; chưa chèn Google Docs.
+
+# ARCH-019 — Core Engineering Techniques & Design Patterns, 07/12/2026
+
+[README / evidence](ARCH-019-core-engineering/README.md) · [Draw.io](ARCH-019-core-engineering/ARCH-019-core-engineering.drawio) · [SVG](ARCH-019-core-engineering/ARCH-019-core-engineering.svg) · [PNG 4K](ARCH-019-core-engineering/ARCH-019-core-engineering.png). Tám nhóm kỹ thuật source-backed: Communication, Data, Concurrency, Async Messaging, Resilience, Security, AI, Observability. Không phải technology inventory/business flow. Không thay hình chuyên biệt hoặc ảnh nhúng Docs.
+
+# ARCH-019 — tinh giản icon grid, 07/12/2026
+
+[Core Engineering Techniques & Design Patterns](ARCH-019-core-engineering/README.md): giữ tám nhóm, 48→32 mục, bốn mục/nhóm; mỗi kỹ thuật có logo công nghệ phù hợp hoặc generic icon. Draw.io/SVG/PNG canonical cập nhật tại chỗ; không thay source hoặc ảnh nhúng Docs.
+

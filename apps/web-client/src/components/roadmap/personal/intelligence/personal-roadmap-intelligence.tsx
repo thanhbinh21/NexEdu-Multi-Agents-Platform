@@ -667,9 +667,6 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
       }));
       setTitleSuggestion('');
       setStep('skills');
-      if (response.data.provider.status === 'FALLBACK' && next.length) {
-        setMessage('Đã phân tích theo chế độ tiêu chuẩn. Hãy rà soát kỹ năng tìm được.', 'status');
-      }
     } catch {
       if (activeRef.current && actorRef.current === actor && requestVersion.current === version) {
         setMessage('Không thể kết nối bộ phân tích. Nội dung vẫn còn trong trang; hãy thử lại hoặc chọn kỹ năng trong catalog NexEdu.');
@@ -1360,8 +1357,8 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
       }
       overlays={overlays}
     >
-      <div className="flex-1 overflow-y-auto px-4 pt-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-6">
-        <div className={cn('mx-auto flex w-full flex-col gap-5', step === 'preview' ? 'max-w-7xl' : 'max-w-4xl')}>
+      <div className={cn('flex-1 overflow-y-auto px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-6', step === 'skills' ? 'pt-3 sm:pt-4' : 'pt-5 sm:pt-6')}>
+        <div className={cn('mx-auto flex w-full flex-col', step === 'skills' ? 'gap-4' : 'gap-5', step === 'preview' ? 'max-w-7xl' : 'max-w-4xl')}>
           {careerMaintenance && (
             <Alert variant="warning" role="status">
               <Info aria-hidden="true" />
@@ -1398,7 +1395,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
             </Alert>
           )}
 
-          {feedback && (
+          {feedback && !(step === 'skills' && feedback.type === 'status') && (
             <Alert variant={feedback.type === 'error' ? 'destructive' : 'default'} role={feedback.type === 'error' ? 'alert' : 'status'}>
               {feedback.type === 'error' ? <AlertCircle aria-hidden="true" /> : <Info aria-hidden="true" />}
               <AlertDescription>{feedback.text}{previewUnavailable && step !== 'inputs' && (
@@ -1638,7 +1635,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
           )}
 
           {step === 'skills' && (
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
                 <div>
                   <h2 ref={stepHeading} tabIndex={-1} className="text-lg font-bold tracking-tight text-foreground focus:outline-none sm:text-xl">

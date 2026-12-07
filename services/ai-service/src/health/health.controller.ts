@@ -1,4 +1,5 @@
 import { Controller, Get, HttpStatus, Req, Res } from '@nestjs/common';
+import { recordServiceReadiness } from '@lms/nestjs-common';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { isCompanionSourcePolicyConfigured } from '../learning-companion/companion-grounding.js';
@@ -33,6 +34,7 @@ export class HealthController {
     try {
       const rows = await this.prisma.$queryRaw<Array<{ ready: boolean }>>`SELECT "generation" > 0 AND "epoch" > 0 AND "state" IN ('ACTIVE', 'DRAINING', 'FROZEN') AS ready FROM public.ai_runtime_authorities WHERE "id" = 'ai'`;
       if (!rows[0]?.ready) throw new Error('AI_SCHEMA_NOT_READY');
+      recordServiceReadiness(true);
       return {
         success: true,
         code: HttpStatus.OK,
@@ -41,6 +43,7 @@ export class HealthController {
         trace_id: trace,
       };
     } catch {
+      recordServiceReadiness(false);
       response.status(HttpStatus.SERVICE_UNAVAILABLE);
       return {
         success: false,

@@ -202,7 +202,9 @@ describe('WP2 FloatingResearchIndicator', () => {
     expect(isIndicatorRouteHidden('/research')).toBe(true);
     expect(isIndicatorRouteHidden('/research/history')).toBe(true);
     expect(isIndicatorRouteHidden('/ai')).toBe(true);
-    expect(isIndicatorRouteHidden('/admin/users')).toBe(false);
+    // Admin shell routes suppress the student/research floating indicator and background polling (LNK-01).
+    expect(isIndicatorRouteHidden('/admin')).toBe(true);
+    expect(isIndicatorRouteHidden('/admin/users')).toBe(true);
     expect(isIndicatorRouteHidden('/instructor/courses')).toBe(false);
     expect(isIndicatorRouteHidden('/login')).toBe(true);
     expect(isIndicatorRouteHidden('/register')).toBe(true);

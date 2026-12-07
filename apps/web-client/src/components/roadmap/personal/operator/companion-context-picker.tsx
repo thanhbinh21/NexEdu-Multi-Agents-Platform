@@ -77,6 +77,8 @@ export function CompanionContextPicker({
   defaultOpen,
   selectedContexts,
   initialCatalog,
+  cachedOwned,
+  onOwnedLoaded,
   onChange,
 }: {
   actorId: string | null;
@@ -85,6 +87,8 @@ export function CompanionContextPicker({
   defaultOpen?: boolean;
   selectedContexts: ResolvedCompanionContext[];
   initialCatalog?: RoadmapCatalogSnapshot | null;
+  cachedOwned?: PersonalRoadmapListResult | null;
+  onOwnedLoaded?: (owned: PersonalRoadmapListResult) => void;
   onChange: (resolved: ResolvedCompanionContext[]) => void;
 }) {
   const open = defaultOpen ?? true;
@@ -92,7 +96,7 @@ export function CompanionContextPicker({
   const [ownedSearch, setOwnedSearch] = useState('');
   const [tab, setTab] = useState<'PUBLIC' | 'OWNED'>('PUBLIC');
   const [catalog, setCatalog] = useState<RoadmapCatalogSnapshot | null>(initialCatalog ?? null);
-  const [owned, setOwned] = useState<PersonalRoadmapListResult | null>(null);
+  const [owned, setOwned] = useState<PersonalRoadmapListResult | null>(cachedOwned ?? null);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [loadingOwned, setLoadingOwned] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -198,12 +202,16 @@ export function CompanionContextPicker({
           : 'Chưa tải thêm được My Roadmap. Hãy thử lại.');
         return;
       }
-      if (page === 1) setOwned(result.data);
-      else setOwned((current) => {
+      if (page === 1) {
+        setOwned(result.data);
+        onOwnedLoaded?.(result.data);
+      } else setOwned((current) => {
         if (!current || current.page >= result.data!.page) return current;
         const entries = new globalThis.Map(current.entries.map((entry) => [entry.id, entry]));
         for (const entry of result.data!.entries) entries.set(entry.id, entry);
-        return { ...result.data!, entries: [...entries.values()] };
+        const merged = { ...result.data!, entries: [...entries.values()] };
+        onOwnedLoaded?.(merged);
+        return merged;
       });
     } catch {
       if (!controller.signal.aborted) setError(page === 1
@@ -290,14 +298,14 @@ export function CompanionContextPicker({
 
           <div role="tablist" aria-label="Loại nguồn học" className="grid grid-cols-2 rounded-xl bg-muted/70 p-1">
             <button type="button" role="tab" aria-selected={tab === 'PUBLIC'} onClick={() => setTab('PUBLIC')}
-              className={`min-h-9 rounded-lg px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${tab === 'PUBLIC' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}>
+              className={`min-h-9 rounded-lg px-2 text-xs font-medium sm:px-3 sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${tab === 'PUBLIC' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}>
               Công khai
             </button>
             <button type="button" role="tab" aria-selected={tab === 'OWNED'} onClick={() => {
               setTab('OWNED');
               if (!owned && !loadingOwned) void loadOwnedRoadmaps();
             }}
-              className={`min-h-9 rounded-lg px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${tab === 'OWNED' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}>
+              className={`min-h-9 rounded-lg px-2 text-xs font-medium sm:px-3 sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${tab === 'OWNED' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}>
               My Roadmap của tôi
             </button>
           </div>

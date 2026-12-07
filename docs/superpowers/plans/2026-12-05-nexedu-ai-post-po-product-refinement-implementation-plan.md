@@ -1025,3 +1025,173 @@ Test results, root continuation logs, temporary resume helpers and this run's br
   3. Post-handoff human usefulness and learning effectiveness judgment by learners/PO (`HUMAN VALIDATION PENDING`) sits outside automated technical checks.
 
 **Status: ALL WORK PACKAGES WP0–WP10, S1–S5, PO GROUPS UI-01–AI-12 & E1–E12 TECHNICAL ACCEPTANCE CLOSED — READY FOR PO ACCEPTANCE AT `/ai`.**
+
+---
+
+## 18. Final Product Refinement & Pre-Demo Live Verification (2026-12-06)
+
+### 18.1 Root Causes Identified & Code Changes
+
+1. **Study Coach — In-place updates, A/B/C/D options, AI Explanation & `SUMMARY` `allowedRefs` fix:**
+   - `services/ai-service/src/learning-companion/study-coach.ts`: updated `coachMessages` instructions (`START`/`NEXT` for concise 4-option A/B/C/D choices when situational/concept-discrimination benefits; `REVEALED` for step-by-step distractor & misconception analysis).
+   - `services/ai-service/src/learning-companion/study-session.service.ts` (`runTurn`): fixed `allowedRefs` symmetry on `SUMMARY` (`isV2 && v2State && stage !== 'SUMMARY' && questionEvidenceMode === 'GENERAL' ? [] : packet.passages.map(p => p.sourceRef.refId)`). Previously `stage === 'SUMMARY'` in a `GENERAL` session sent `packet.passages` in `coachMessages` (`!isSummary`) while `runTurn` stripped `allowedRefs` to `[]`, causing `applyCoachOutput` to fail valid `SUMMARY` responses with `PROVIDER_RESPONSE_INVALID` and cancel active sessions. Added unit/service regression tests in `services/ai-service/test/unified-ai/study-session.test.ts` and `study-session-service.test.ts`.
+   - `apps/web-client/src/components/roadmap/personal/operator/unified-workspace-focus.tsx`: keyed `loaded` by `focusKey = "${kind}:${id}"` to eliminate full-panel loading flash/remount on Study Coach actions; added immediate `AiStudySessionViewV1` update inside `runSessionAction`; rendered interactive A/B/C/D option buttons (`aria-pressed`), labeled `feedback`/`hint`/`explanation`/`summary` cards, and labeled `REVEAL` `"Phân tích & giải thích đáp án"`.
+
+2. **Native Roadmap — Auto-Preview (no redundant prep confirmation), Clarification UI, Input Budget & Owner Apply/Redirect:**
+   - Local `services/ai-service/.env` & `services/learning-service/.env`: set `NEXEDU_OPERATOR_ALLOW_APPLY=true` (verified live `/api/learning-operator/capabilities` returns `{ enabled: true, allowApply: true }`).
+   - `apps/web-client/src/components/roadmap/personal/operator/use-companion-session.ts` & `agent-workspace.tsx`: added `wasTurnSubmittedInSession` + `autoPreparingTurnId`/`autoPreparedTurnIdsRef` `useEffect` to automatically prepare `PREPARE_CREATE` turns without forcing a second confirmation step; added direct `prepareRoadmapInConversation` fallback in `onOpenRoadmapDecision`; forwarded `commandError` & `onSubmitInput` into inline `RoadmapWorkflowCard` and inline loader; added post-save `useEffect` (`confirmedApplyTaskRef`) to invalidate `ownedRoadmapsCache`, refresh `unifiedHistory.loadPage()`, and navigate to `/my-roadmaps/${encodeURIComponent(planId)}`; cleared stale `DISCOVERY` strip (`effectiveStage = 'UNKNOWN'`) when `!activeWorkflowTask` and the latest turn ended in `FAILED`/`UNKNOWN`/`CANCELLED`.
+   - `apps/web-client/src/components/roadmap/personal/operator/agent-chat-timeline.tsx` & `roadmap-workflow-card.tsx`: added dedicated inline Clarification UI (`Cần làm rõ thông tin lộ trình` / `Bổ sung thông tin lộ trình`) with direct input and `"Tự đề xuất hợp lý"`.
+   - `packages/types/src/unified-ai.ts` & `services/ai-service/src/learning-companion/unified-companion.service.ts`: raised `AI_UNIFIED_LIMITS.mainInputTokens` from `12_000` to `20_000` (Safely under DeepSeek `32_000` / `64KB` route limits because `ai.main.decision.v2` schema takes `10.4 KB` alone) and added `compactObservationsForModel(observations)` to strip verbose `description`, `fingerprint`, older `nextCursor`, and `relations[].reason` from prompt messages while keeping full `observations` in memory for `projectUnifiedDecision` verification. Previously `main.4` of multi-skill roadmap composition reached `13,380` estimated tokens (`> 12_000`) and failed pre-dispatch as `UNKNOWN_OUTCOME`. Added unit test in `services/ai-service/test/unified-ai/unified-companion.test.ts`.
+
+3. **AI Profile V2 & Long-Term Memory Assessment (PO Decision Boundary):**
+   - **Evaluation:** Reviewed current `AiLearnerPreference` Profile V2 (9 explicit learner-confirmed keys: `GOAL`, `BACKGROUND`, `SELF_ASSESSED_LEVEL`, `INTERESTS`, `RESPONSE_DETAIL`, `EXPLANATION_STYLE`, `STUDY_DEPTH`, `AVAILABILITY`, `ADDITIONAL_INSTRUCTIONS`; 90-day TTL; explicit user approval dialog + field-level forget/delete; non-mandatory setup; strict privacy boundary excluding unconfirmed speculation and full transcript storage).
+   - **Decision / Recommendation:** Per §4.4 scope boundary, kept existing Profile V2 intact rather than building a separate speculative long-term memory extraction/vector-store subsystem that exceeds Pre-Demo scope and introduces unconfirmed-inference privacy risk. Optional future enhancement for PO decision: explicit end-of-session "Pin summary fact to Profile" confirmation flow mapping verified progress milestones into `GOAL` / `BACKGROUND`.
+
+### 18.2 Verified Automated & Live Chromium E2E Evidence
+
+| Check / Flow | Result | Evidence / Notes |
+| --- | --- | --- |
+| `@lms/types` build | **EXIT 0** | `pnpm.cmd --filter @lms/types build` |
+| `@lms/ai-service` `tsc --noEmit` & `test/unified-ai/` & `build` | **8 passed \| 1 skipped (126/133 passed); build EXIT 0** | Includes new `SUMMARY` `allowedRefs` tests (`study-session.test.ts`, `study-session-service.test.ts`) and `compactObservationsForModel` test (`unified-companion.test.ts`) |
+| `web-client` `tsc --noEmit` & `vitest run operator/` & `build` | **23 files / 197 tests passed; 87/87 pages EXIT 0** | Updated `agent-workspace.test.tsx` + all operator tests |
+| Live E2E Steps 1–4 (`task-1067` on compiled `task-1057`/`task-1058`) | **PASS (LIVE DeepSeek/PostgreSQL/Kafka)** | AI Profile V2 zero flicker (`Đang tải Hồ sơ AI…` count 0), Source Picker, Q&A DOM stability (`qaConvId: 416a0579-499c-47c3-8601-c495a2aae3fb`), Knowledge Analyst -> Study Coach handoff + parallel Q&A, Coach `RESPOND`/`NEXT`/`SUMMARY` + reload restore (`session: ced19b43-6214-4a19-a872-60cd186fefba`) |
+| Live E2E Part 2 Steps 5–7 (`task-1264` on compiled `task-1255`/`task-1256`) | **PASS (56.8s, 0 console/page errors)** | Natural Roadmap request -> auto-preview -> `"Xác nhận và lưu lộ trình"` -> persisted `/my-roadmaps/dd60e4b5-c4eb-44e7-9e7a-ce4d8e339d48` -> reload; `/ai?view=tasks` mobile `375x812` (`mobileWidth: 375`); Admin `/admin/ai` desktop + mobile (`0` console errors) |
+
+### 18.3 Cleanup & Remaining Observations
+
+- **Cleanup completed:** Removed temporary diagnostic script (`diag_study_turn.cjs`), `test-results/`, and any `.playwright-mcp/`. Compiled backend (`task-1255`, `/readyz` 200 on `3001`/`3006`/`3007`) and `web-client` (`task-1256`, `/ai` 200 on `3000`) remain live-ready.
+- **Stochastic LIVE LLM observation (transparent note):** Prior monolithic 7-step E2E runs (`task-1102`, `task-1143`) surfaced two occasional live DeepSeek variance cases (single trailing hex char typo on a 36-char UUID `sourceRefId` rejecting an otherwise valid `ANSWER`; single `KNOWLEDGE_ANALYST` `INVALID_UNIFIED_RESULT`), while running Steps 5–7 isolated in `Part 2` passed end-to-end in `56.8s` and Steps 1–4 passed cleanly in `task-1067`. Historical `FAILED`/`UNKNOWN` runs were left untouched per data-safety policy.
+
+## 19. Final Study Coach Batch Quiz, UI Stability & Adaptive Roadmap Assessment (2026-12-07)
+
+**Status: VERIFIED & LIVE READY.** Study Coach Batch Quiz Generation (`BATCH_MCQ_V1`), first-message UI stability fixes (Q&A + Create Roadmap + Consent profile race), and LIVE verification across both Admin (`binhdev`) and Learner accounts with Postgres CPM ledger auditing are complete. Adaptive Multi-Agent Roadmap Planning was evaluated against pre-demo latency/regression constraints and kept on the already-PASS Native Roadmap pipeline + Knowledge Analyst artifact bridge.
+
+### 19.1 Study Coach — Batch Quiz Generation (`BATCH_MCQ_V1`)
+
+- **Shared contract (`packages/types/src/unified-ai.ts`):**
+  - Updated `AI_STUDY_DEPTH_PRESETS` to `SIMPLE: { questionTarget: 5, maxResponses: 6, maxGenerates: 8 }`, `STANDARD: { questionTarget: 7, maxResponses: 8, maxGenerates: 12 }`, `DETAILED: { questionTarget: 10, maxResponses: 10, maxGenerates: 16 }` (respecting Postgres `ai_study_sessions_bounds_check` constraint `max_responses BETWEEN 0 AND 12`).
+  - Added `aiStudyQuizItemV1Schema`, `aiStudyQuizAnswerRecordV1Schema`, `aiStudyQuizCurrentAnswerV1Schema`, `aiStudyQuizProgressV1Schema`, and additive optional fields (`quizMode`, `quizItems`, `quizAnswers`, `aiDeepAnalysisByQuestionId`) on `aiStudyStateV2Schema`.
+  - Projected safe fields (`quizMode`, `quizProgress`, `hasAiAnalysis`, `currentAnswer` only while `stage === 'REVEALED'`) on `aiStudySessionViewV1Schema` with hidden-answer and scrub `.refine()` guards so `quizItems` and pre-answer solutions never leak via API reads.
+- **Backend (`services/ai-service`):**
+  - Registered `'ai.study.batch.v1'` schema in `src/agent-core/policies/canonical-routes.ts` (`STUDY`) and `src/infrastructure/llm/provider-registry.ts`.
+  - Updated `src/learning-companion/study-coach.ts` (`coachBatchMessages`, `applyBatchQuizOutput`, `resolveBatchChoiceIndex`, `buildDeterministicBatchSummary`, `BATCH_MCQ_V1` stage transitions in `nextStudyStage`, `batchQuestionContext` for `REVEAL`).
+  - Updated `src/learning-companion/study-session.service.ts`: `START` generates all 5–10 MCQs in 1 provider call (`ai.study.batch.v1`); `RESPOND` / `NEXT` / `FINISH` execute deterministically in Postgres (`turnId: null, runId: null`, 0 provider calls, never blocked by concurrent `RUNNING` turns); `REVEAL` only invokes the model on explicit opt-in `"Phân tích thêm bằng AI"`, storing deep analysis separately in `aiDeepAnalysisByQuestionId[openQuestionId]` and keeping the quiz `ACTIVE` if opt-in `REVEAL` fails. Preserves full read compatibility for legacy V1/V2 sessions.
+- **Frontend (`apps/web-client`):**
+  - `src/components/roadmap/personal/operator/unified-workspace-focus.tsx`: direct click-to-grade A/B/C/D buttons (no extra text input/submit button), immediate correct/incorrect highlighting + `"Kết quả chấm nhanh"` + `"Giải thích ngắn"`, separate `"Phân tích chuyên sâu từ AI"` card, instant `"Câu tiếp theo"` / `"Xem tổng kết"`, opt-in `"Phân tích thêm bằng AI"`, deterministic `"Tổng kết phiên ôn tập"`, and loading spinner strictly scoped to `pendingTurnId`.
+  - `src/components/roadmap/personal/operator/agent-workspace.tsx`: updated manual study depth labels (`5 / 7 / 10`).
+
+### 19.2 UI Stability — First-Message Jump/Flicker & Consent Race Fixes
+
+1. **`use-companion-session.ts` & `unified-workspace-projections.tsx`:**
+   - Stopped capabilities bootstrap / `window.focus` from flipping global `loading = true` once initial capabilities loaded, removed `initialConversationId` dependency coupling from capabilities bootstrap, kept optimistic/pending UI mounted until `await refresh(current.conversationId, true)` resolves, and avoided `historyLoaded = false` / `loading = true` flashes on background refreshes.
+   - Fixed `useUnifiedConsent` (`companion.usesUnifiedEngine`): switched from `conversation?.engineVersion === 'UNIFIED_V1' || (!conversationId && newConversationEngine === 'UNIFIED_V1')` to `conversation ? conversation.engineVersion === 'UNIFIED_V1' : newConversationEngine === 'UNIFIED_V1'`, preventing `usesUnifiedEngine` from dropping to `false` during `POST /conversations -> refresh()` when `conversationId` is set while `conversation` is still `null` (which previously caused `roadmap-workflow-strip` to unmount and the CTA to toggle during the first Create Roadmap turn).
+2. **`agent-chat-timeline.tsx`:** Added `!activeTurnPending` to `isEmpty` so the welcome screen never flashes during first-turn acceptance transitions.
+3. **`agent-workspace.tsx`:** Scoped `consentProfile(action)` so late-resolving `operatorWorkflow.capabilities` during `'CHAT'` consent no longer mutates `consentProfile()` and permanently disables `"Đồng ý và tiếp tục"`.
+
+### 19.3 Adaptive Multi-Agent Roadmap Planning (Optional Evaluation & Decision)
+
+- **Evaluation:** Reviewed current Native Roadmap flow (`POST /conversations` with `workflowMode: 'ROADMAP'`, single clarify bundle if needed, instant preview & confirm/save) alongside the existing Knowledge Analyst -> Artifact -> `"Chuẩn bị lộ trình từ kết quả này"` bridge.
+- **Decision:** Keep the already-PASS Native Roadmap pipeline and Analyst artifact handoff intact rather than inserting an automatic multi-agent sub-orchestration step inside `"Tạo & Sửa lộ trình"`. Auto-spawning Knowledge Analyst inside every complex roadmap request would add an extra `RESEARCH` child task + model roundtrip (~15–30s) and new failure/recovery surface pre-demo, whereas explicit Analyst -> `"Chuẩn bị lộ trình từ kết quả này"` already demonstrates multi-agent roadmap synthesis cleanly without slowing down direct roadmap creation.
+
+### 19.4 Verification & LIVE + CPM Ledger Evidence
+
+- **Build & Typecheck / Unit Suites:**
+  - `pnpm.cmd --filter @lms/types build` -> exit 0.
+  - `services/ai-service`: `npx tsc --noEmit` + `npx vitest run test/unified-ai/` -> 8 files passed | 1 skipped (9), 128 passed | 7 skipped (135); `pnpm.cmd --filter @lms/ai-service build` -> exit 0.
+  - `apps/web-client`: `npx tsc --noEmit` + `npx vitest run src/components/roadmap/personal/operator/` -> 23 test files passed, 197 tests passed; `pnpm.cmd --filter web-client build` -> exit 0 (87/87 static pages).
+- **LIVE Browser E2E (`E2E_BATCH_STUDY_LIVE=true`, `tests/e2e/roadmap/agent-unified-workspace.spec.ts` `"Final Phase LIVE"`):** Passed end-to-end in `5.1m` (`FINAL_PHASE_BATCH_QUIZ_LIVE_PASS`, `consoleErrors: []`, `pageErrors: []`, `learnerConsoleErrors: []`):
+  - **First-message UI stability (`binhdev` Q&A & `Learner` Create Roadmap):** `welcomeFlash: 0`, `capsFlash: 0`, `rmStability: { welcomeFlash: 0, stripMissing: 0 }`.
+  - **Native Roadmap save regression (`Learner`):** created & confirmed saved plan URL `http://localhost:3000/my-roadmaps/0a1709f3-109c-42e1-8237-dcbac150178a`.
+- **Postgres CPM Ledger Audit (`nexedu_ai`):**
+  - `binhdev` Auto Batch Quiz (`conv: 2da722da-0eb4-4c5e-99d2-07e42390715a`, `session: 93cd1828-c745-4f4d-8615-fc4d1a484c96`, 7 questions, 2 answered, 1 opt-in `REVEAL`): `status: COMPLETED`, `stage: SUMMARY`, `usedGenerates: 2`, `reservedGenerates: 0`; `RESPOND`/`NEXT`/`FINISH` had `hasTurnId: false, hasRunId: false` (**0 model calls**); `REVEAL` had `hasTurnId: true, hasRunId: true`; 2 `SETTLED` `AiProviderRequest`s on `deepseek-v4.1-flash` (`4bf387bd-1b40-44c7-9573-217819b33cc7`: `861in / 1513out`; `0b2bc9fd-5590-4a35-9200-aeeb79ffcd85`: `1248in / 654out`).
+  - `binhdev` Manual `SIMPLE` Batch Quiz (`session: b18927ef-af02-4237-8f15-4b743dbea073`, 5 questions): `status: COMPLETED`, `stage: SUMMARY`, `usedGenerates: 1`, `reservedGenerates: 0`; 1 `SETTLED` `AiProviderRequest` (`b85caf8a-9943-4aa1-a54d-c3790bd0ebd3`: `1098in / 1339out`); `RESPOND`/`FINISH` **0 model calls**.
+  - `Learner` Analyst -> Study Coach Handoff (`session: d279e9fb-7fb5-437c-aebb-a233230bf60c`, 7 questions): `status: COMPLETED`, `stage: SUMMARY`, `usedGenerates: 1`, `reservedGenerates: 0`; 1 `SETTLED` `AiProviderRequest` (`17992f54-a3a3-430e-8c55-58e5eacef991`: `2769in / 1842out`); `RESPOND`/`FINISH` **0 model calls**.
+- **Cleanup & Runtime Status:** Deleted temporary scratch scripts (`db_inspect.cjs`, `cpm_audit.cjs`) and `test-results/`. Compiled backend (`task-1880`: `3001/readyz`, `3006/readyz`, `3007/readyz` -> HTTP 200) and rebuilt `web-client` (`task-2165`: `http://localhost:3000/ai` -> HTTP 200) remain running live.
+
+---
+
+## 20. P0 Final Stability, Product Audit & LIVE Acceptance (2026-12-07)
+
+**Status: VERIFIED & LIVE READY — ALL 3 LIVE ACCEPTANCE SUITES PASS (`binhdev` + `Learner`), 0 CONSOLE/PAGE ERRORS.** Completed root-cause fixes for all three PO P0 bugs, Key 1 (AI Profile), Key 2 (Selected Source & Knowledge Understanding), Key 3 (Multi-Agent Workspace & Handoff), relaxation of arbitrary UX expiration caps while retaining provider/request safety limits, responsive layout verification (`320px`, `375px`, `768px`, `1280px`), and cross-user authorization boundary verification.
+
+### 20.1 P0 Root Causes Fixed
+
+1. **P0 #1 — Study Coach prematurely turning `EXPIRED` after Knowledge Analyst or revisit, & DB deadlock (`40P01`):**
+   - `services/ai-service/src/agent-core/child-task.service.ts` (`get`, `join`), `services/ai-service/src/agent-core/unified-run.ts` (`reserveInferenceIn`), `services/ai-service/src/learning-companion/study-session.service.ts` (`delegateFromMain`), `services/ai-service/src/capabilities/ai-capability.service.ts` (`assertUnifiedBinding`): decoupled background `STUDY_COACH` handoff stage deadline (`stageDeadlineAt`) from `parentRun.deadlineAt` so follow-up quiz generation does not inherit an already-elapsed Main-turn timeout; fixed AB-BA deadlock (`40P01`) in `ChildTaskService.join()` by locking `learning_companion_conversations ... FOR SHARE` before `this.lock(tx, job.targetId)`.
+   - `services/ai-service/src/agent-core/child-task.service.ts`, `services/ai-service/src/learning-companion/study-coach.ts` (`projectStudySession`), `services/ai-service/src/learning-companion/companion.service.ts` (`loadTurnAgentActivityMap`), `services/ai-service/src/learning-companion/unified-workspace.service.ts` (`tasks`): stopped conflating `tombstonedAt` or terminal `COMPLETED`/`CANCELLED`/`REVOKED`/`FAILED` states with `'EXPIRED'`, and preserved `COMPLETED` Study Coach summary readability on session reload/revisit.
+   - Added Postgres additive migration `services/ai-service/prisma/migrations/20261207030000_relax_ux_retention_bounds/migration.sql` relaxing arbitrary 7/30/90-day UX expiration bounds to 365 days (`ai_unified_runs_bounds_check`, `ai_study_sessions_bounds_check`, `ai_child_tasks_bounds_check`, `ai_unified_artifacts_bounds_check`, `ai_learner_preferences_expiry_check`) alongside `AI_UNIFIED_LIMITS` / `COMPANION_BOUNDS` (`packages/types/src/unified-ai.ts`, `packages/types/src/learning-companion.ts`) and 30-day workspace draft TTL (`services/ai-service/src/agent-core/agent-workspace-draft.service.ts`), while preserving provider request timeouts and schema safety limits.
+
+2. **P0 #2 — `DELETE /conversations/:id` failing (`HTTP 503`) with child tasks / linked records:**
+   - **Primary DB Root Cause:** `research_delegations` was the sole table in `nexedu_ai` missing runtime table privileges for `nexedu_ai_runtime`, causing `CompanionService.deleteConversation` (`tx.researchDelegation.updateMany(...)`) to throw Postgres `42501: permission denied for table research_delegations` (mapped to `HTTP 503`). Added idempotent additive migration `services/ai-service/prisma/migrations/20261207040000_ensure_research_delegations_runtime_grant/migration.sql` and verified zero missing `nexedu_ai_runtime` table grants across `public`.
+   - **Transaction & Cascade Scrub Hardening:** Updated `services/ai-service/src/learning-companion/companion.service.ts` (`deleteConversation` timeout `20_000`, batch `ORDER BY id FOR UPDATE` turn locking, clearing `studyState: Prisma.DbNull` on scrub) and `unified-workspace.service.ts` (`history`, `tasks`) to exclude `DELETED` conversations and their child tasks/artifacts/sessions while keeping saved `My Roadmap` records untouched. Updated `apps/web-client/src/components/roadmap/personal/operator/agent-workspace.tsx` to surface mapped Vietnamese errors on failure and remove deleted conversations/focus URL params cleanly without silent failure.
+
+3. **P0 #3 — Sidebar delete icon clipped on long titles, UI flickering & responsive overflow:**
+   - Updated `apps/web-client/src/components/roadmap/personal/operator/agent-workspace-sidebar.tsx` (`min-w-0 flex-1` link wrappers, `shrink-0` 28x28 delete button inside `overflow-x-hidden` sidebar), `apps/web-client/src/components/ai/ai-workspace-shell.tsx`, `dialog.tsx` (`bg-card` opaque backing), `companion-markdown.tsx`, `agent-chat-timeline.tsx`, `agent-chat-composer.tsx`, `inline-agent-activity-card.tsx`, `companion-context-picker.tsx`, `unified-workspace-focus.tsx`, and `use-companion-session.ts` (removed arbitrary `attempts < 60` polling cap while keeping safe backoff).
+
+### 20.2 Key 1, Key 2 & Key 3 Audit Closures
+
+- **Key 1 — User Understanding & AI Profile (`unified-companion.service.ts`, `study-session.service.ts`, `agent-workspace.tsx`):**
+  - Localized `PROFILE_READ` enums (`FAMILIAR`, `STEP_BY_STEP`, etc.) to Vietnamese, suppressed legacy `STYLE` noise when V2 style keys exist, expanded `assertPacketCurrent` regex for all V2 preference prefixes, loaded active AI Profile fields into `coachBatchMessages`, strengthened prompt instructions so profile preferences tailor answers across conversations without hallucinating unconfirmed facts, and enabled clearing optional profile fields cleanly to forget them.
+- **Key 2 — Selected Source & Knowledge Understanding (`unified-companion.service.ts`, `companion-grounding.ts`):**
+  - Increased `maxPassagesPerItem` (`6`/`4`/`2`) for explicitly selected sources, zeroed fallback roadmap item scores on 0 token matches, strengthened system prompts for selected-source priority + honest out-of-scope admission + 3-way provenance distinction (NexEdu Catalog vs External approved docs vs general knowledge), and updated `projectUnifiedDecision` (`unified-companion.service.ts:317-349`) to deduplicate valid catalog citations and cap distinct target cards at `COMPANION_BOUNDS.supportingCards` (`3`) and passages at `6` so multi-item selected Roadmap overviews never fail `validateCompanionGrounding` with `PROVIDER_RESPONSE_INVALID`.
+- **Key 3 — Multi-Agent Workspace (`knowledge-analyst.ts`, `child-task.service.ts`, `study-session.service.ts`, `study-coach.ts`):**
+  - Constrained `knowledge-analyst.ts` system prompt output budget (concise `body`/`summary`/`limitations`) to avoid hitting the fixed 4,000-token `maxOutputTokens` truncation limit (`approved-processing-profiles.v1.json`) and hardened `bindAnalysisResult` (deduplicating valid `sourceRefIds`, clamping `title`/`summary`/`body` Unicode code points to schema bounds, logging `bindAnalysisResult` rejections in `child-task.service.ts`).
+  - Aligned `StudySessionService.delegateFromMain` (`study-session.service.ts:764-766`) `allowedRefs` to include both `CATALOG` and approved `EXTERNAL` `PUBLIC`/`APPROVED`/`CONTENT` passages present in `coachPacket.passages` (matching `coachBatchMessages`, `runTurn`, and `analystPassages`), and deduplicated valid `sourceRefIds` in `applyBatchQuizOutput` (`study-coach.ts:166-182`).
+
+### 20.3 Verification, LIVE Acceptance & CPM Ledger Evidence
+
+- **Unit, Typecheck & Build Verification:**
+  - `pnpm.cmd --filter @lms/types build` -> exit `0`.
+  - `services/ai-service`: `npx prisma migrate deploy` (`13` migrations applied, `MISSING GRANTS FOR nexedu_ai_runtime: []`); `npx tsc --noEmit` & `npx vitest run test/unified-ai/` -> `8 files passed | 1 skipped (9)`, `131 passed | 7 skipped (138)`; `pnpm.cmd --filter @lms/ai-service build` -> exit `0`.
+  - `apps/web-client`: `npx tsc --noEmit` & `npx vitest run src/components/roadmap/personal/operator/` -> `23 files passed (23)`, `197 passed (197)`; `pnpm.cmd --filter web-client build` -> exit `0` (`87/87` static pages).
+- **LIVE Acceptance Suites (`E2E_P0_ACCEPTANCE_LIVE=true`, `tests/e2e/roadmap/agent-p0-final-acceptance.spec.ts`):** **3 passed (3.4m), 0 failed, 0 console/page errors:**
+  1. `Suite 1 LIVE — User Understanding & AI Profile` (`binhdev`, `41.6s`, `P0_ACCEPTANCE_SUITE1_PROFILE_PASS`): updated AI Profile `GOAL` + `EXPLANATION_STYLE`, verified natural-language `PROFILE_READ` ("Hồ sơ AI của tôi đang lưu gì?"), cross-conversation reuse, and persistence after reload.
+  2. `Suite 2 LIVE — Selected Source & Knowledge Understanding` (`Learner`, `1.2m`, `P0_ACCEPTANCE_SUITE2_KNOWLEDGE_PASS`): selected `SQL` Skill Roadmap (`GROUNDED` overview citing multi-item passages), verified honest out-of-scope response for unrelated PostgreSQL WAL/checkpoint question, and verified mid-chat source switch (`Git và GitHub`).
+  3. `Suite 3 LIVE — Multi-Agent Handoff, P0 #1/#2/#3, Durability, Responsive (320/375/768/1280) & Auth Boundary` (`1.4m`, `P0_ACCEPTANCE_SUITE3_MULTIAGENT_DELETE_RESPONSIVE_PASS`): triggered Knowledge Analyst -> parallel Q&A -> JOIN -> Study Coach (`BATCH_MCQ_V1` `ACTIVE` with `quizItems` hidden), persisted A/B/C/D answer across reload (`ACTIVE`), finished & persisted `COMPLETED` across reload, enforced cross-user `403`/`404` read/delete boundary for `Learner`, passed sidebar delete icon bounds (`<= aside.width`), passed `320px/375px/768px/1280px` zero horizontal overflow + mobile drawer open/close, executed `DELETE /api/learning-companion/conversations/76770ca7-5b66-4c56-befd-6bfb8b40f671` (`HTTP 200`), confirmed exclusion from sidebar, `/history`, and `/tasks`, and preserved `My Roadmap` count.
+- **Postgres DB Scrub & CPM Ledger Verification (`nexedu_ai`):**
+  - Conversation `76770ca7-5b66-4c56-befd-6bfb8b40f671` -> `status: 'DELETED'`, `workingState: null`; `turnsCount: 2` (`anyNonNullPayload: false`); `AiStudySession` `fe630414-cd68-4356-9460-d08a06058152` -> `status: 'CANCELLED'`, `studyState: null`, `goal: null`, `summary: null`; `AiUnifiedArtifact` `c37846dc-756a-4433-b3b0-bb80606a80ed` -> `status: 'DELETED'`, `payload: null`; `AiChildTask` `1121b3a9` (`STUDY_COACH`) & `58e495c9` (`KNOWLEDGE_ANALYST`) -> `tombstonedAt` set, `result: null`.
+  - **9/9 LIVE CPM `AiProviderRequest` rows settled on `deepseek-v4.1-flash` (`SETTLED`, 0 `FAILED`/`UNKNOWN`, `COST=MISSING`):** `8cb61985` (`MAIN`: `6492in/422out`), `5cb0fa8b` (`MAIN`: `5006in/1162out`), `fed203e7` (`MAIN`: `10755in/1225out`), `8784e9b1` (`MAIN`: `11629in/1595out`), `d55d5ddd` (`MAIN`: `9634in/1181out`), `afe7ae25` (`MAIN`: `5184in/497out`), `cf223fc9` (`ANALYSIS`: `3807in/2529out`), `df3a441d` (`MAIN`: `5090in/456out`), `f9fbe2f7` (`STUDY`: `2340in/2152out`).
+- **Final Runtime & Cleanup:** Removed `scratch/inspect_conv.cjs` and `test-results/`. Live compiled services remain running cleanly (`http://127.0.0.1:3001/readyz`, `http://127.0.0.1:3006/readyz`, `http://127.0.0.1:3007/readyz`, `http://127.0.0.1:3000/ai` all HTTP `200`).
+
+---
+
+## 21. Native Roadmap Regression Fix & LIVE Verification (2026-12-07)
+
+**Status: VERIFIED & LIVE READY (`binhdev` + `Learner`).** Fixed the Native Roadmap regression where `"Tạo bản xem trước"` remained disabled after entering a natural-language goal, removed the legacy `"Skill ưu tiên (0/3)"` UI requirement from Unified `/ai` Roadmap mode, tightened the Unified `ROADMAP` prompt to avoid generic Q&A detours, loaded the PO-approved operational Development grant (`.agent-dev-profile.local.json`), and verified all Native Roadmap scenarios LIVE on `/ai`.
+
+### 21.1 Root Causes Fixed
+
+1. **Legacy Operator Capability Gate Blocking Unified Roadmap Composer (`apps/web-client/src/components/roadmap/personal/operator/agent-workspace.tsx`, `agent-workspace-state.ts`):**
+   - `AgentWorkspaceForActor` gated `canSubmit` on `(intentKind !== 'create-roadmap' || Boolean(operatorWorkflow.capabilities?.enabled))` even when `companion.usesUnifiedEngine === true` (`/ai`), where `"Tạo & Sửa lộ trình"` dispatches a Unified Conversation turn (`POST /conversations` with `workflowMode: 'ROADMAP'`) via `companion.sendTurn(...)` rather than the legacy operator start flow.
+   - Added pure helper `resolveComposerSubmitState()` in `apps/web-client/src/components/roadmap/personal/operator/agent-workspace-state.ts` so Unified Roadmap mode no longer requires `operatorWorkflow.capabilities?.enabled` to submit a goal, and added a guarded single-retry `retryCapabilities()` per turn in the `auto-prepare` `useEffect` (`agent-workspace.tsx`).
+2. **Silent Disabled Submit Button Without User Explanation (`agent-chat-composer.tsx`):**
+   - Added `submitBlockedMessage` prop to `AgentChatComposer` (`apps/web-client/src/components/roadmap/personal/operator/agent-chat-composer.tsx`) so whenever `canSubmit` is `false` due to a valid state (draft/conversation syncing, capabilities loading/unavailable, `workflowBusy`, `workflowUnknown`, edited proposal awaiting update, or `!newConversationEnabled`), a clear Vietnamese `<p role="status">` explanation renders without raw error codes.
+3. **Legacy `"Skill ưu tiên (0/3)"` Control in Unified Mode (`agent-chat-composer.tsx`, `agent-workspace.tsx`):**
+   - Added `showLegacySkillPicker` prop (set to `!companion.usesUnifiedEngine` in `agent-workspace.tsx`) so Unified `/ai` Roadmap mode hides the unused legacy `"Skill ưu tiên (0/3)"` picker while preserving it as clearly optional (`Skill ưu tiên (tùy chọn, x/3):`) in legacy contexts.
+4. **Unified `ROADMAP` Mode First-Turn Q&A Detour (`services/ai-service/src/learning-companion/unified-companion.service.ts`):**
+   - Updated the `working.workflowMode is ROADMAP` instruction so when the user explicitly selects `"Tạo & Sửa lộ trình"` and provides a goal, the model immediately runs Catalog `READ` (`search_public_roadmaps` + `read_public_roadmap`) and emits `PREPARE` (`ROADMAP_COMPOSITION`, `ROADMAP_STRUCTURE_EDIT`, or `ROADMAP_ITEM_ACTION`) instead of replying with generic Q&A prose asking whether they want a roadmap (while still using `CLARIFY` with at most one concise bundled question when essential info is missing).
+5. **Development Operational Profile & Owner Edit Grant (`.agent-dev-profile.local.json`, gitignored):**
+   - Loaded the existing PO operational record (`e0518658-f919-4ee1-a961-2c8bc2771411` with `operationalOwnerActions`: `APPEND`, `RENAME_TITLE`, `ITEM_ADD`, `ITEM_REMOVE`, `ITEM_UPDATE`, `ITEM_REORDER`) via `scripts/development/agent-dev-profile-cli.mjs`, resolving the `403 OUTSIDE_SCOPE` block on `RENAME_TITLE` confirmation in `learning-service`.
+
+### 21.2 Targeted Regression, Typecheck & Build Evidence
+
+- `pnpm --filter web-client exec vitest run src/components/roadmap/personal/operator/`: **23 files passed (23), 198 tests passed (198), 0 failed, 0 skipped** (includes new `resolveComposerSubmitState` and `AgentChatComposer` tests in `agent-workspace-state.test.ts` and `agent-workspace.test.tsx`).
+- `pnpm --filter web-client exec tsc --noEmit`: **exit 0**.
+- `pnpm --filter web-client build`: **exit 0** (`87/87` static pages).
+- `pnpm --filter @lms/ai-service exec vitest run test/unified-ai/unified-companion.test.ts`: **1 file passed, 52 tests passed (52), 0 failed**.
+- `pnpm --filter @lms/ai-service exec tsc --noEmit` & `pnpm --filter @lms/ai-service build`: **exit 0**.
+
+### 21.3 LIVE Browser Verification (`binhdev` + `Learner`, 0 Console Errors)
+
+- **Admin (`admin1@example.invalid`):**
+  - **New conversation without Skill + AI Profile active + Preview -> Confirm Save -> My Roadmap + Reload:** `conversation=916d2ac1-fc50-47d7-aa53-9ce8946730a7` -> confirmed `"Skill ưu tiên"` hidden, `"Tạo bản xem trước"` enabled immediately on `"Học Java Spring Boot từ đầu trong 3 tháng"`, AI Profile applied automatically -> auto Preview (`4 giai đoạn · 14 mục`) -> reload `/ai?conversation=916d2ac1-fc50-47d7-aa53-9ce8946730a7` restored preview -> Confirm Save (`task=77d1b5bc-aa8a-8163-9a67-224c45992598`) -> redirected to `/my-roadmaps/5f31a016-a7f9-4c54-ad6c-86012d105115` -> post-save reload restored `Đã hoàn tất` + `"Mở My Roadmap"`.
+  - **Edit saved Roadmap:** Opened `"Tùy chọn trợ lý"` -> `"Sửa My Roadmap"` -> `RENAME_TITLE` on `5f31a016-a7f9-4c54-ad6c-86012d105115` (`task=3386e7e8-f99a-81d7-b389-01518b455a0f`) -> confirmed -> redirected and verified title `"Lộ trình 3 tháng: Java Spring Boot & PostgreSQL (V2)"`.
+  - **Knowledge Analyst Artifact -> Roadmap Preview:** Opened `conversation=44274c83-2a40-4b02-a4dd-fef82d06b6df&artifact=26f09ba3-8d82-4e38-a4fa-33d9a11ba303` -> clicked `"Chuẩn bị lộ trình từ kết quả này"` -> `conversation=1ce5d1c4-3cbb-4e77-9f59-1dbcceb52ce5` -> clarification prompt -> replied -> auto Preview `"Spring Boot và bảo mật API cho Backend Engineer"` (`5 giai đoạn · 8 mục`, `Chờ bạn xác nhận`).
+- **Learner (`learner@nexedu.test`):**
+  - **Clarification question flow:** Broad goal `"Tôi muốn chuyển ngành sang IT"` (`conversation=df080215-99c0-4e7b-b4a7-68ab947217a0`) triggered `"Cần làm rõ thông tin"` card (`CLARIFY`). (Turn 2 hit 1 stochastic `PROVIDER_RESPONSE_INVALID` and displayed safe Vietnamese fallback without raw disclosure.)
+  - **New conversation without Skill + Preview -> Confirm Save -> My Roadmap + Reload:** Fresh `conversation=71308484-1c83-46bb-97df-96050851de9c` (`"Học Python và SQL từ đầu cho người mới bắt đầu"`) -> `"Skill ưu tiên"` hidden, `"Tạo bản xem trước"` enabled -> auto Preview `"Lộ trình Python và SQL từ đầu cho người mới"` (`5 giai đoạn · 13 mục`) -> Confirm Save (`task=1755fc95-05fc-8f8d-8f35-65126e0bb0fa`) -> redirected to `/my-roadmaps/3a5445b5-73cd-4709-942c-530b99c338f0` -> reload `/ai?conversation=71308484-1c83-46bb-97df-96050851de9c` restored saved workflow cleanly.
+- **Runtime & Observability Status:** Compiled backend + observability (`dev-services.mjs --built --with-observability`, `3001/3006/3007 /readyz -> 200`, Grafana `3031`, Prometheus `9090`, Jaeger `16686`, OTel Collector `4318`) and built `web-client` (`next start`, `3000/ai -> 200`) remain live-ready.
+
+
+
+

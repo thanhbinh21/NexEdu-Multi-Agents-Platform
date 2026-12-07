@@ -413,3 +413,97 @@ export function resolveWorkspaceHeaderTitle(input: {
   }
   return 'NexEdu Learning Copilot';
 }
+
+export function resolveComposerSubmitState(input: {
+  actorId: string | null;
+  usesUnifiedEngine: boolean;
+  inWorkflowReply: boolean;
+  composerIntentKind: ComposerIntent['kind'];
+  composerSubmitReady: boolean;
+  workflowBusy: boolean;
+  workflowUnknown: boolean;
+  operatorProposalEdited: boolean;
+  companionCapabilitiesLoaded: boolean;
+  companionCapabilitiesEnabled: boolean;
+  operatorCapabilitiesLoaded: boolean;
+  operatorCapabilitiesEnabled: boolean;
+  hasConversationOrFeedback: boolean;
+  newConversationEnabled: boolean;
+}): { canSubmit: boolean; blockedReason: string | null } {
+  if (!input.actorId) {
+    return { canSubmit: false, blockedReason: null };
+  }
+  if (input.workflowBusy) {
+    return {
+      canSubmit: false,
+      blockedReason: 'Đang xử lý yêu cầu lộ trình hiện tại, vui lòng chờ hoàn tất.',
+    };
+  }
+  if (input.workflowUnknown) {
+    return {
+      canSubmit: false,
+      blockedReason: 'Yêu cầu lộ trình đang cần kiểm tra lại trạng thái trước khi gửi tiếp.',
+    };
+  }
+  if (!input.composerSubmitReady) {
+    return {
+      canSubmit: false,
+      blockedReason: 'Đang đồng bộ hội thoại và bản nháp, vui lòng chờ trong giây lát.',
+    };
+  }
+  if (input.inWorkflowReply) {
+    if (input.operatorProposalEdited) {
+      return {
+        canSubmit: false,
+        blockedReason: 'Hãy cập nhật bản xem trước hoặc bỏ thay đổi trước khi nhắn tiếp.',
+      };
+    }
+    if (!input.operatorCapabilitiesLoaded) {
+      return {
+        canSubmit: false,
+        blockedReason: 'Đang kiểm tra trạng thái tính năng lập lộ trình...',
+      };
+    }
+    if (!input.operatorCapabilitiesEnabled) {
+      return {
+        canSubmit: false,
+        blockedReason: 'Tính năng điều chỉnh lộ trình đang tạm thời chưa sẵn sàng. Vui lòng thử lại sau ít giây.',
+      };
+    }
+    return { canSubmit: true, blockedReason: null };
+  }
+
+  if (!input.companionCapabilitiesLoaded) {
+    return {
+      canSubmit: false,
+      blockedReason: 'Đang kiểm tra trạng thái trợ lý AI...',
+    };
+  }
+  if (!input.companionCapabilitiesEnabled) {
+    return {
+      canSubmit: false,
+      blockedReason: 'Trợ lý AI đang tạm thời chưa sẵn sàng. Vui lòng thử lại sau ít giây.',
+    };
+  }
+  if (!input.hasConversationOrFeedback && !input.newConversationEnabled) {
+    return {
+      canSubmit: false,
+      blockedReason: 'Chưa thể mở hội thoại mới lúc này. Bạn vẫn có thể xem lại lịch sử hội thoại.',
+    };
+  }
+  if (!input.usesUnifiedEngine && input.composerIntentKind === 'create-roadmap') {
+    if (!input.operatorCapabilitiesLoaded) {
+      return {
+        canSubmit: false,
+        blockedReason: 'Đang kiểm tra trạng thái tính năng lập lộ trình...',
+      };
+    }
+    if (!input.operatorCapabilitiesEnabled) {
+      return {
+        canSubmit: false,
+        blockedReason: 'Tính năng lập lộ trình đang tạm thời chưa sẵn sàng. Vui lòng thử lại sau ít giây.',
+      };
+    }
+  }
+  return { canSubmit: true, blockedReason: null };
+}

@@ -12,6 +12,7 @@ import {
 } from '@lms/types';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';
 import { newPersonalCommandId, personalApi } from '../personal-client';
 import { CompanionMarkdown, formatCompanionDisplayText } from './companion-markdown';
 import { workspaceLinkUnavailable, type UnifiedWorkspaceFocus } from './agent-workspace-state';
@@ -131,42 +132,60 @@ export function UnifiedWorkspaceFocusPanel({
   onPrepareRoadmapFromArtifact?: (summary: string, artifactId: string, label: string) => void;
   onArtifactDeleted?: () => void;
 }) {
+  const focusKey = `${kind}:${id}`;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [request, setRequest] = useState(0);
-  const [loaded, setLoaded] = useState<{ request: number; result: FocusReadback | null }>();
+  const [loaded, setLoaded] = useState<{ key: string; result: FocusReadback | null }>();
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [responseText, setResponseText] = useState('');
+  const [selectedChoice, setSelectedChoice] = useState('');
   const [selfExplanationText, setSelfExplanationText] = useState('');
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const view = loaded?.request === request ? loaded.result : undefined;
+  const view = loaded?.key === focusKey ? loaded.result : undefined;
   const completedStudyAction = view?.kind === 'session' ? studySummaryAction(view.data) : null;
+  const currentQuestionId = view?.kind === 'session' ? view.data.question?.id : undefined;
 
-  useEffect(() => { headingRef.current?.focus(); }, []);
+  useEffect(() => { headingRef.current?.focus(); }, [focusKey]);
 
   useEffect(() => {
-    const recheck = () => setRequest((value) => value + 1);
-    window.addEventListener('focus', recheck);
-    window.addEventListener('online', recheck);
-    return () => {
-      window.removeEventListener('focus', recheck);
-      window.removeEventListener('online', recheck);
+    setSelectedChoice('');
+  }, [currentQuestionId, focusKey]);
+
+  const shouldPollSession = view?.kind === 'session' && view.data.status === 'ACTIVE' && Boolean(view.data.pendingTurnId);
+  const shouldPollJob = view?.kind === 'job' && (view.data.status === 'QUEUED' || view.data.status === 'RUNNING');
+
+  useEffect(() => {
+    const onOnline = () => setRequest((value) => value + 1);
+    const onFocus = () => {
+      if (shouldPollSession || shouldPollJob) setRequest((value) => value + 1);
     };
-  }, []);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [shouldPollJob, shouldPollSession]);
 
   useEffect(() => {
     const controller = new AbortController();
     void readUnifiedWorkspaceFocus(actorId, conversationId, { kind, id }, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setLoaded({ request, result });
+      if (!controller.signal.aborted) {
+        setLoaded((prev) => {
+          if (result === null && prev?.key === focusKey && prev.result !== null) {
+            return prev;
+          }
+          return { key: focusKey, result };
+        });
+      }
     });
     return () => controller.abort();
-  }, [actorId, conversationId, id, kind, request]);
+  }, [actorId, conversationId, focusKey, id, kind, request]);
 
-  const shouldPollSession = view?.kind === 'session' && view.data.status === 'ACTIVE' && Boolean(view.data.pendingTurnId);
-  const shouldPollJob = view?.kind === 'job' && (view.data.status === 'QUEUED' || view.data.status === 'RUNNING');
   useEffect(() => {
     if (!shouldPollSession && !shouldPollJob) return;
-    const timer = setTimeout(() => setRequest((value) => value + 1), shouldPollSession ? 2500 : 3000);
+    const timer = setTimeout(() => setRequest((value) => value + 1), shouldPollSession ? 1800 : 3000);
     return () => clearTimeout(timer);
   }, [request, shouldPollJob, shouldPollSession]);
 
@@ -192,9 +211,21 @@ export function UnifiedWorkspaceFocusPanel({
       setErrorMsg(safeFocusErrorMessage(result));
       return;
     }
-    if (action === 'responses') setResponseText('');
-    if (action === 'next' || action === 'finish') setSelfExplanationText('');
-    setRequest((value) => value + 1);
+    const parsedSession = aiStudySessionViewV1Schema.safeParse(result.data);
+    if (parsedSession.success && parsedSession.data.id === id && parsedSession.data.conversationId === conversationId) {
+      setLoaded({ key: focusKey, result: { kind: 'session', data: parsedSession.data } });
+    }
+    if (action === 'responses') {
+      setResponseText('');
+      setSelectedChoice('');
+    }
+    if (action === 'next' || action === 'finish') {
+      setSelfExplanationText('');
+      setSelectedChoice('');
+    }
+    if (!parsedSession.success || parsedSession.data.pendingTurnId) {
+      setRequest((value) => value + 1);
+    }
   };
 
   const runCancelJob = async (expectedRevision: number) => {
@@ -267,9 +298,10 @@ export function UnifiedWorkspaceFocusPanel({
         {view?.kind === 'session' && (() => {
           const s = view.data;
           const isV2 = s.sessionVersion === 2;
+          const isBatchQuiz = s.quizMode === 'BATCH_MCQ_V1';
           const attemptCount = s.currentQuestionAttemptCount ?? 0;
-          const canRevealAtLimit = canRevealCoachExplanation(s);
-          const canAdvanceNext = isV2 && s.status === 'ACTIVE' && !s.pendingTurnId
+          const canRevealAtLimit = !isBatchQuiz && canRevealCoachExplanation(s);
+          const canAdvanceNext = !isBatchQuiz && isV2 && s.status === 'ACTIVE' && !s.pendingTurnId
             && (s.stage === 'FEEDBACK' || s.stage === 'REVEALED') && Boolean(s.question?.id);
           const evidenceLabel = s.evidenceMode === 'CATALOG'
             ? 'Theo nguồn NexEdu'
@@ -287,6 +319,11 @@ export function UnifiedWorkspaceFocusPanel({
                   Câu {Math.min(s.questionTarget, Math.max(1, s.currentQuestionIndex ?? 1))}/{s.questionTarget}
                 </span>
               )}
+              {isBatchQuiz && s.quizProgress && s.quizProgress.answeredCount > 0 && (
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-400">
+                  Đúng {s.quizProgress.correctCount}/{s.quizProgress.answeredCount}
+                </span>
+              )}
               {evidenceLabel && (
                 <span className="rounded-full border border-border bg-secondary/50 px-2.5 py-0.5 text-muted-foreground">
                   {evidenceLabel}
@@ -300,26 +337,132 @@ export function UnifiedWorkspaceFocusPanel({
               </div>
             )}
             {s.question && (
-              <div className="space-y-2 rounded-xl border border-border p-4">
-                <div className="flex items-center justify-between gap-2">
+              <div className="space-y-3 rounded-xl border border-border bg-card/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-semibold">
                     {isV2 && s.questionTarget ? `Câu hỏi ${Math.min(s.questionTarget, Math.max(1, s.currentQuestionIndex ?? 1))}` : 'Câu hỏi'}
                   </h3>
-                  {isV2 && s.status === 'ACTIVE' && (
+                  {!isBatchQuiz && isV2 && s.status === 'ACTIVE' && (
                     <span className="text-[11px] text-muted-foreground">Lượt trả lời: {attemptCount}/2</span>
+                  )}
+                  {isBatchQuiz && s.currentAnswer?.focusConcept && (
+                    <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+                      {s.currentAnswer.focusConcept}
+                    </span>
                   )}
                 </div>
                 <CompanionMarkdown text={s.question.prompt} />
-                {s.question.choices && <ol className="list-decimal space-y-1 pl-6 text-sm">
-                  {s.question.choices.map((choice, index) => <li key={index}>{choice}</li>)}
-                </ol>}
+                {s.question.choices && s.question.choices.length > 0 && (() => {
+                  const canSelectChoice = s.status === 'ACTIVE' && !s.pendingTurnId && canRespondToStudyStage(s.stage)
+                    && (isBatchQuiz ? s.stage === 'QUESTION' : (!isV2 || (s.stage !== 'REVEALED' && attemptCount < 2)));
+                  return (
+                    <div role="group" aria-label="Các lựa chọn trắc nghiệm" className="grid gap-2 pt-1">
+                      {s.question.choices.map((choice, index) => {
+                        const letter = String.fromCharCode(65 + index);
+                        const trimmedChoice = choice.trim();
+                        const hasLetterPrefix = new RegExp(`^${letter}[.)\\s:]`, 'iu').test(trimmedChoice);
+                        const optionLabel = hasLetterPrefix ? trimmedChoice : `${letter}. ${trimmedChoice}`;
+                        const isSelected = isBatchQuiz && s.currentAnswer
+                          ? s.currentAnswer.selectedIndex === index
+                          : selectedChoice === trimmedChoice || responseText.trim() === trimmedChoice || responseText.trim() === optionLabel;
+                        const isBatchCorrect = isBatchQuiz && s.currentAnswer ? s.currentAnswer.correctIndex === index : false;
+                        const isBatchWrongSelected = isBatchQuiz && s.currentAnswer
+                          ? s.currentAnswer.selectedIndex === index && !s.currentAnswer.isCorrect
+                          : false;
+                        if (!canSelectChoice) {
+                          return (
+                            <div
+                              key={index}
+                              className={cn(
+                                'rounded-xl border px-3.5 py-2.5 text-sm leading-relaxed',
+                                isBatchCorrect
+                                  ? 'border-emerald-500 bg-emerald-500/10 font-medium text-foreground'
+                                  : isBatchWrongSelected
+                                    ? 'border-destructive bg-destructive/10 text-foreground'
+                                    : isSelected
+                                      ? 'border-primary/50 bg-primary/10 text-foreground'
+                                      : 'border-border/70 bg-background/70 text-foreground',
+                              )}
+                            >
+                              {optionLabel}
+                            </div>
+                          );
+                        }
+                        return (
+                          <button
+                            key={index}
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={isSelected}
+                            onClick={() => {
+                              setSelectedChoice(trimmedChoice);
+                              if (isBatchQuiz) {
+                                void runSessionAction('responses', s.revision, { response: letter });
+                              } else {
+                                setResponseText(optionLabel);
+                              }
+                            }}
+                            className={cn(
+                              'flex w-full items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-sm leading-relaxed transition-colors',
+                              isSelected
+                                ? 'border-primary bg-primary/10 font-medium text-foreground shadow-2xs'
+                                : 'border-border/80 bg-background/80 text-foreground hover:border-primary/40 hover:bg-primary/5',
+                            )}
+                          >
+                            {optionLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             )}
-            {s.feedback && <CompanionMarkdown text={s.feedback} />}
-            {s.hint && <CompanionMarkdown text={s.hint} />}
-            {s.explanation && <CompanionMarkdown text={s.explanation} />}
+            {s.feedback && (
+              <div className={cn(
+                'space-y-1.5 rounded-xl border p-4',
+                isBatchQuiz && s.currentAnswer
+                  ? s.currentAnswer.isCorrect
+                    ? 'border-emerald-500/40 bg-emerald-500/10'
+                    : 'border-amber-500/40 bg-amber-500/10'
+                  : 'border-border/80 bg-card/70',
+              )}>
+                <p className={cn(
+                  'text-xs font-semibold',
+                  isBatchQuiz && s.currentAnswer
+                    ? s.currentAnswer.isCorrect
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-amber-700 dark:text-amber-400'
+                    : 'text-primary',
+                )}>
+                  {isBatchQuiz ? 'Kết quả chấm nhanh' : 'Nhận xét từ Study Coach'}
+                </p>
+                <CompanionMarkdown text={s.feedback} />
+              </div>
+            )}
+            {s.hint && (
+              <div className="space-y-1.5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+                <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">Gợi ý</p>
+                <CompanionMarkdown text={s.hint} />
+              </div>
+            )}
+            {s.explanation && (
+              <div className="space-y-1.5 rounded-xl border border-primary/25 bg-primary/5 p-4">
+                <p className="text-xs font-semibold text-primary">
+                  {isBatchQuiz ? 'Giải thích ngắn' : 'Phân tích & giải thích đáp án'}
+                </p>
+                <CompanionMarkdown text={s.explanation} />
+              </div>
+            )}
+            {isBatchQuiz && s.currentAnswer?.aiAnalysis && (
+              <div className="space-y-1.5 rounded-xl border border-primary/35 bg-primary/10 p-4">
+                <p className="text-xs font-semibold text-primary">Phân tích chuyên sâu từ AI</p>
+                <CompanionMarkdown text={s.currentAnswer.aiAnalysis} />
+              </div>
+            )}
             {s.summary && (
               <div className="space-y-2 rounded-xl border border-primary/20 bg-primary/5 p-4">
+                <p className="text-xs font-semibold text-primary">Tổng kết phiên ôn tập</p>
                 <CompanionMarkdown text={s.summary} />
                 {isV2 && (
                   <p className="text-[11px] text-muted-foreground">
@@ -333,7 +476,60 @@ export function UnifiedWorkspaceFocusPanel({
                 Dùng tổng kết để chuẩn bị lộ trình
               </Button>
             )}
-            {s.pendingTurnId && <p role="status" className="text-sm text-muted-foreground">Đang xử lý yêu cầu…</p>}
+            {s.pendingTurnId && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {s.question && s.stage === 'REVEALED'
+                  ? 'Đang nhờ AI phân tích chuyên sâu…'
+                  : !s.question
+                    ? 'Đang khởi tạo bộ câu hỏi ôn tập…'
+                    : 'Đang xử lý yêu cầu…'}
+              </p>
+            )}
+            {isBatchQuiz && s.status === 'ACTIVE' && s.stage === 'QUESTION' && !s.pendingTurnId && (
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void runSessionAction('cancel', s.revision)}
+                >
+                  Thoát phần ôn
+                </Button>
+              </div>
+            )}
+            {isBatchQuiz && s.status === 'ACTIVE' && s.stage === 'REVEALED' && s.question && !s.pendingTurnId && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/80 bg-card/60 p-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void runSessionAction('next', s.revision, { questionId: s.question!.id })}
+                >
+                  {(s.currentQuestionIndex ?? 1) >= (s.questionTarget ?? 1) ? 'Xem tổng kết' : 'Câu tiếp theo'}
+                </Button>
+                {!s.hasAiAnalysis && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void runSessionAction('reveal', s.revision)}
+                  >
+                    Phân tích thêm bằng AI
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void runSessionAction('finish', s.revision, { questionId: s.question!.id })}
+                >
+                  Kết thúc &amp; Tổng kết
+                </Button>
+              </div>
+            )}
             {canAdvanceNext && s.question && (
               <div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
                 <label htmlFor="study-session-self-explain" className="block text-xs font-medium text-foreground">
@@ -360,6 +556,17 @@ export function UnifiedWorkspaceFocusPanel({
                   >
                     {(s.currentQuestionIndex ?? 1) >= (s.questionTarget ?? 1) ? 'Hoàn thành & Tổng kết' : 'Tiếp câu khác'}
                   </Button>
+                  {s.stage !== 'REVEALED' && !s.explanation && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void runSessionAction('reveal', s.revision)}
+                    >
+                      Phân tích &amp; giải thích đáp án
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     size="sm"
@@ -372,11 +579,15 @@ export function UnifiedWorkspaceFocusPanel({
                 </div>
               </div>
             )}
-            {s.status === 'ACTIVE' && !s.pendingTurnId && canRespondToStudyStage(s.stage)
+            {!isBatchQuiz && s.status === 'ACTIVE' && !s.pendingTurnId && canRespondToStudyStage(s.stage)
               && (!isV2 || (s.stage !== 'REVEALED' && attemptCount < 2)) && (
               <div className="space-y-3 rounded-xl border border-border/80 bg-card/60 p-4">
                 <label htmlFor="study-session-response" className="block text-xs font-medium text-foreground">
-                  {s.stage === 'REVEALED' ? 'Tự giải thích lại bằng lời của bạn' : 'Câu trả lời của bạn'}
+                  {s.stage === 'REVEALED'
+                    ? 'Tự giải thích lại bằng lời của bạn'
+                    : s.question?.choices?.length
+                      ? 'Câu trả lời của bạn (chọn đáp án phía trên hoặc nhập lý giải thêm)'
+                      : 'Câu trả lời của bạn'}
                 </label>
                 <Textarea
                   id="study-session-response"
@@ -416,7 +627,7 @@ export function UnifiedWorkspaceFocusPanel({
                         disabled={busy}
                         onClick={() => void runSessionAction('reveal', s.revision)}
                       >
-                        Xem giải thích
+                        Phân tích &amp; giải thích đáp án
                       </Button>
                     </>
                   )}
@@ -445,7 +656,7 @@ export function UnifiedWorkspaceFocusPanel({
                 </div>
               </div>
             )}
-            {canRevealAtLimit && (
+            {canRevealAtLimit && !canAdvanceNext && (
               <div className="rounded-xl border border-border/80 bg-card/60 p-4">
                 <Button
                   type="button"
@@ -455,7 +666,7 @@ export function UnifiedWorkspaceFocusPanel({
                   loading={busy}
                   onClick={() => void runSessionAction('reveal', s.revision)}
                 >
-                  Xem giải thích
+                  Phân tích &amp; giải thích đáp án
                 </Button>
               </div>
             )}
@@ -542,7 +753,7 @@ export function UnifiedWorkspaceFocusPanel({
                   Xóa kết quả
                 </Button>
               ) : (
-                <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs">
                   <span>Xác nhận xóa kết quả này?</span>
                   <Button
                     type="button"

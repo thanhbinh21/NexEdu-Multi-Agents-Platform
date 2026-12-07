@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
 import { serviceBodyHash } from '@lms/nestjs-common';
+import { recordAiTaskTerminal } from '../observability/ai-runtime-metrics.service.js';
 import {
   RESEARCH_BOUNDS,
   RESEARCH_GRAPH_BOUNDS,
@@ -1250,6 +1251,9 @@ export class ResearchRunnerService {
     if (studyBinding && outcome.disposition === 'COMPLETED') {
       await this.recordStudyTerminal(lease, studyBinding, inferenceWorkflowEpoch, status, reason, committedResult);
     }
+    if (outcome.disposition === 'COMPLETED' && status === 'COMPLETED') {
+      recordAiTaskTerminal('completed');
+    }
     return outcome.disposition;
   }
 
@@ -1360,6 +1364,9 @@ export class ResearchRunnerService {
       });
       if (updated.count !== 1) return 'FENCED' as const;
       return 'COMPLETED' as const;
+    }).then((disposition) => {
+      if (disposition === 'COMPLETED') recordAiTaskTerminal('failed');
+      return disposition;
     });
   }
 

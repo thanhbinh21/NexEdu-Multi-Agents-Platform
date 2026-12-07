@@ -1,5 +1,10 @@
 # NexEdu — Technical Demo & Presentation Documentation
 
+> **Deployment target:** [System Architecture §13 — Target Deployment Architecture & Technology Stack](../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md#13-target-deployment-architecture--technology-stack) là nguồn thống nhất cho hosting, công nghệ và connections dự kiến: Lightsail Linux 4 GB baseline, hướng nâng 8 GB, Cloudflare DNS Free/DNS only, Traefik + Let's Encrypt trước Kong. Phân biệt TARGET chưa đo tải này với current source và các hình hiện hữu; quyết định kiến trúc không xác nhận đã triển khai AWS.
+
+> **Diagram Library chính thức:** [NexEdu Architecture Diagram Library](../report/figures/ARCHITECTURE-LIBRARY.md). Dùng 13 nguồn Draw.io/SVG/PNG tại `docs/report/figures/`; bộ HTML/`diagrams/ready/` cũ đã superseded và chỉ giữ lịch sử. Không chỉnh diagram bằng PowerPoint hoặc tạo bản nguồn song song. Các hình logic minh họa current source; ARCH-016/017 ghi rõ phần TARGET, không xác nhận runtime hôm nay.
+
+
 Ngày đối chiếu: **06/12/2026 (ICT)**. Baseline Git: `62b86b56e9b14c927524915863b4a6b1561f2e18`; tài liệu mô tả **working tree được đọc trong lượt audit**, bao gồm thay đổi chưa commit. Không đồng nhất snapshot này với release tại HEAD. Có công việc Admin, dữ liệu và AI reporting đang diễn ra đồng thời; cần kiểm tra readiness trước buổi demo.
 
 ## Cách sử dụng và nguyên tắc bằng chứng
@@ -16,7 +21,7 @@ Tài liệu này là nguồn biên soạn slide và phản biện, không thay t
 
 Thứ tự giải quyết tài liệu lệch nhau: source quyết định đường chạy được hiện thực; checkpoint cuối cùng trong đúng scope quyết định evidence; quyết định PO/ADR quyết định contract và định hướng. Banner lịch sử không phủ nhận amendment triển khai mới hơn. Cụ thể, Unified AI được đề xuất ngày 03/12 nhưng đã có triển khai/cutover và demo handoff ngày 04–05/12; không dùng đoạn planning-only cũ để mô tả toàn bộ AI hiện tại. Ngược lại, demo handoff không chứng minh AI runtime ngày 06/12 đang sẵn sàng: công việc local storage/reporting và authority fencing có gate riêng.
 
-Lượt này chỉ đọc source/tài liệu và kiểm Mermaid offline, không truy cập database, không chạy nghiệp vụ, gọi provider, đổi cấu hình, commit, push hoặc deploy. Số liệu test, provider và latency được dẫn lại có nhãn lịch sử; không phải kết quả mới của lượt audit.
+Lượt này chỉ đọc source/tài liệu và kiểm tra tài liệu offline (các sơ đồ inline cũ đã chuyển sang library canonical), không truy cập database, không chạy nghiệp vụ, gọi provider, đổi cấu hình, commit, push hoặc deploy. Số liệu test, provider và latency được dẫn lại có nhãn lịch sử; không phải kết quả mới của lượt audit.
 
 Quy ước sơ đồ: mũi tên có nhãn HTTP/API là gọi đồng bộ; Kafka/outbox/worker là xử lý bất đồng bộ; mũi tên nét đứt trong sequence thường là kết quả trả về, không tự mang nghĩa asynchronous. Các quan hệ canonical và liên owner có thể là tham chiếu logic, không mặc định là foreign key PostgreSQL xuyên database. Sơ đồ overview cố ý lược chi tiết implementation và được bổ sung bởi sơ đồ dự phòng.
 
@@ -26,20 +31,7 @@ Quy ước sơ đồ: mũi tên có nhãn HTTP/API là gọi đồng bộ; Kafka
 
 **Mục đích:** mở đầu bài trình bày bằng mục tiêu của bốn actor và mối nối giữa các phân hệ; đây là business overview, không phải mô tả thứ tự mọi API.
 
-```mermaid
-flowchart TB
-  G["Guest"] --> D["Khám phá Roadmap / Item / Content công khai"]
-  L["Learner"] --> D
-  D --> M["My Roadmap · học · progress / resume"]
-  L --> AI["AI hỗ trợ hiểu / luyện tập / đề xuất"]
-  AI -->|"xác nhận owner nếu ghi"| M
-  C["Creator có credential hợp lệ"] --> P["Soạn → readiness → self-publish Content / Path"]
-  P --> D
-  A["Admin"] -->|"canonical editorial review / publish"| D
-  A -->|"Creator postmoderation"| P
-  D -->|"Content trả phí tùy chọn"| O["Order → xác nhận Payment → Learning enrollment"]
-  O --> M
-```
+> Sơ đồ nguồn duy nhất: [ARCH-001-system](../report/figures/ARCH-001-system/ARCH-001-system.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Flow và kỹ thuật:** canonical catalog cung cấp tri thức chung; Creator bổ sung học liệu có publication snapshot; Learner học và lưu trạng thái riêng. Payment cung cấp financial fact, Learning cấp enrollment theo owner policy. AI hỗ trợ hành trình, không thay quyết định publish, entitlement hoặc mastery.
 
@@ -64,27 +56,9 @@ Các event bất đồng bộ biểu diễn sự kiện đã được owner xác
 
 ## 2. Sơ đồ hệ thống hiện tại theo source/config
 
-```mermaid
-flowchart LR
-  U["Learner · Creator · Admin"] --> W["Web + Next.js BFF"] --> G["Kong\nJWT · identity · routing"]
-  G --> A["Auth\naccount · session"]
-  G --> C["Catalog / Course\nRoadmap · Item · Course"]
-  G --> L["Learning\nprogress · enrollment"]
-  G --> P["Payment\norders · earnings"]
-  G --> X["Platform\nMedia + Notification modules"]
-  G --> I["AI Service\ntasks · provider accounting"]
-  A --- DA[("Auth DB")]
-  C --- DC[("Catalog DB")]
-  L --- DL[("Learning DB")]
-  P --- DP[("Payment DB")]
-  X --- DX[("Platform DB")]
-  I --- DI[("AI DB\nNeon in 06/12 snapshot\nlocal cutover unverified")]
-  C <-->|"internal capability APIs"| I
-  L <-->|"owner command · receipt/readback"| I
-  P -. "owner outbox facts" .-> K[("Kafka")]
-  L -. "owner outbox facts" .-> K
-  K -. "consumer groups" .-> C & L & X
-```
+> ARCH-002 · **Kafka / Event-Driven Flow**: Payment → Learning ghi danh mới → Platform email; retry/DLQ/replay tập trung consumer Learning. Hai khối Kafka dùng chung transport. [Phạm vi và exact topics](../report/figures/ARCH-002-outbox/README.md).
+>
+> Sơ đồ nguồn duy nhất: [ARCH-002-outbox](../report/figures/ARCH-002-outbox/ARCH-002-outbox.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Mục đích/giới hạn:** overview rút gọn cho slide 16:9; đường liền là ingress/owner API/store, nét đứt là event. Có sáu owner và sáu database. Trong repo, Catalog service mang tên `catalog-service`; Platform là `platform-service`, và `AppModule` nạp cả `MediaModule` lẫn `NotificationModule` vào cùng một app/Prisma module. Platform giữ hai gateway prefix `/media` và `/notification`; Media/Notification là module, không phải owner service/database riêng.
 
@@ -94,34 +68,7 @@ flowchart LR
 
 **Mục đích:** bổ sung các hạ tầng bị lược khỏi overview. Đây là sơ đồ trách nhiệm được thể hiện trong source/config; nét đứt tới Kafka là event/jobs, còn connector khác là dependency của module/service. Không phải topology HA hay xác nhận kết nối hiện thời.
 
-```mermaid
-flowchart LR
-  subgraph Owners["Sáu owner services"]
-    A["Auth"]
-    C["Catalog / Course"]
-    L["Learning"]
-    P["Payment"]
-    X["Platform\nMedia + Notification modules"]
-    I["AI Service"]
-  end
-  A --- DA[("Auth DB")]
-  C --- DC[("Catalog DB · local Docker PostgreSQL theo release map")]
-  L --- DL[("Learning DB")]
-  P --- DP[("Payment DB")]
-  X --- DX[("Platform DB · shared by both modules")]
-  I --- DI[("AI DB · Neon in 06/12 snapshot, local cutover not accepted")]
-  A -. "session coordination" .-> R[("Redis")]
-  C -. "cache · provider admission" .-> R
-  I -. "provider quota / coordination" .-> R
-  P --> PP["Payment provider\nwebhook / reconciliation"]
-  A --> OA["OAuth provider"]
-  X --> OS["Object storage\nlocal / Cloudinary / S3 adapter"]
-  X --> EM["Resend email API\nsecurity + bulk lanes"]
-  P -. "transactional outbox" .-> K[("Kafka")]
-  L -. "transactional outbox" .-> K
-  K -. "domain consumers" .-> C & L & X
-  I -. "AI background transport\nstatus depends on configured lane" .-> K
-```
+> Sơ đồ nguồn duy nhất: [ARCH-002-outbox](../report/figures/ARCH-002-outbox/ARCH-002-outbox.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Trách nhiệm và source:** Redis không thay database authority: Auth dùng session coordination; Catalog có cache/admission coordination; AI dùng provider quota/coordination. Platform quản lý media/object storage và Resend delivery; Auth dùng OAuth; Payment có verified webhook/reconciliation boundary. Kafka chuyển một số financial/learning facts cùng notification consumers; không bắt mọi HTTP/CRUD hoặc mỗi token AI qua broker. Sơ đồ storage adapter không khẳng định cả local, Cloudinary và S3 đang được cấu hình đồng thời; source ghi factory/adapter hỗ trợ các chế độ này. Source/config chỉ cho biết ranh giới và cấu hình; Redis/Kafka/Cloudinary/email/provider chưa được ping/test trong task này.
 
@@ -139,38 +86,7 @@ flowchart LR
 - **Course/Catalog owner** là authority cho dataset draft/published. Admin sửa draft, reviewer khác editor kiểm tra hash của draft, sau đó owner publish. Public đọc dataset đã publish.
 - **Learning owner** lưu `PersonalRoadmap`, cursor, progress, selections/notes. Lộ trình cá nhân tham chiếu stable Item ID, không nhân đôi canonical Item. Progress `REVIEWED` là người học tự khai, không phải kết luận năng lực.
 
-```mermaid
-erDiagram
-  ROADMAP ||--o{ GROUP : contains
-  ITEM ||--o{ KNOWLEDGE_PLACEMENT : reused_by
-  GROUP ||--o{ KNOWLEDGE_PLACEMENT : contains
-  ROADMAP ||--o{ KNOWLEDGE_PLACEMENT : scopes
-  ROADMAP ||--o| SKILL : "kind = SKILL_BASED"
-  KNOWLEDGE_PLACEMENT ||--o{ ORDERING_RELATION : from_placement
-  KNOWLEDGE_PLACEMENT ||--o{ ORDERING_RELATION : to_placement
-  ORDERING_RELATION {
-    string fromPlacementId
-    string toPlacementId
-    string type
-  }
-  ROADMAP ||--o{ BRANCH : offers
-  BRANCH ||--o{ CHOICE : selected_through
-  ITEM ||--o{ OUTCOME : teaches
-  ITEM ||--o{ CORE_IDEA : explains
-  CORE_IDEA }o--o{ SOURCE : grounded_by
-  ITEM ||--o{ RESOURCE_MAPPING : maps
-  RESOURCE ||--o{ RESOURCE_MAPPING : provides
-  ROADMAP ||--|| COVERAGE_MANIFEST : qualifies
-  BRANCH ||--|| COVERAGE_MANIFEST : scopes
-  LEARNER ||--o{ PERSONAL_ROADMAP : owns
-  ROADMAP ||--o{ PERSONAL_ROADMAP : optional_origin
-  PERSONAL_ROADMAP ||--o{ PERSONAL_PLACEMENT : contains
-  ITEM ||--o{ PERSONAL_PLACEMENT : referenced_by
-  LEARNER ||--o{ ITEM_PROGRESS : tracks
-  ITEM ||--o{ ITEM_PROGRESS : shared_across_roadmaps
-  LEARNER ||--o{ ROADMAP_CURSOR : resumes
-  ROADMAP ||--o{ ROADMAP_CURSOR : cursor_for
-```
+> Sơ đồ nguồn duy nhất: [ARCH-010-canonical-knowledge](../report/figures/ARCH-010-canonical-knowledge/ARCH-010-canonical-knowledge.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Giải thích:** `Skill` trong catalog là Roadmap có discriminator `kind = SKILL_BASED`, không phải owner hoặc bảng độc lập. `KnowledgePlacement` là vị trí knowledge Item trong Roadmap/group/branch; nó gắn nội dung dùng chung vào đúng curriculum context. Ordering/prerequisite relation nối hai placement (`fromPlacementId`, `toPlacementId`), không nối trực tiếp hai Item vì cùng một Item có thể được đặt trong nhiều ngữ cảnh. `ITEM_PROGRESS` dùng `(userId, itemId)`, vì vậy trạng thái học của Item được chia sẻ giữa các Roadmap; `ROADMAP_CURSOR` dùng `(userId, roadmapId)` để lưu điểm resume của từng lộ trình. PersonalRoadmap thuộc người học và có thể có nguồn clone, nhưng không sở hữu shared Item hoặc shared progress.
 
@@ -200,26 +116,7 @@ Các luồng Creator/Admin ở bảng là ranh giới nghiệp vụ, không là 
 4. `My Roadmap` cho phép người học clone cấu trúc tham chiếu Item ổn định hoặc bắt đầu từ trống, chỉnh nhóm/placement/quan hệ cá nhân, sắp xếp và lưu bằng revision/CAS. Custom item/link là riêng tư và không sửa curriculum canonical.
 5. Khóa học trả phí là đường tùy chọn. Payment xác nhận order/payment; Learning quyết định entitlement/enrollment theo hợp đồng. Mapping giữa Item và resource không tự cấp quyền xem.
 
-```mermaid
-sequenceDiagram
-  actor Learner
-  participant Web as Web / BFF
-  participant Kong
-  participant Catalog as Catalog owner
-  participant Learning as Learning owner
-  Learner->>Web: Mở Roadmap / Item
-  Web->>Kong: Yêu cầu có session
-  Kong->>Catalog: Public catalog query
-  Catalog-->>Kong: Dataset đã publish + Item/resources
-  Kong-->>Web: ApiResponse
-  Web-->>Learner: Nội dung đã publish
-  Learner->>Web: Ghi progress hoặc chỉnh My Roadmap
-  Web->>Kong: Actor + command + expected revision
-  Kong->>Learning: Progress / PersonalRoadmap command
-  Learning->>Learning: Kiểm owner, revision/CAS, lưu trạng thái
-  Learning-->>Web: Kết quả hoặc conflict an toàn
-  Web-->>Learner: Tiến độ/resume hoặc bản hiện hành để đối chiếu
-```
+> Sơ đồ nguồn duy nhất: [ARCH-010-canonical-knowledge](../report/figures/ARCH-010-canonical-knowledge/ARCH-010-canonical-knowledge.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Nguồn chính:** `docs/roadmap/MASTER-PRODUCT-PLAN.md` §§4–5; `packages/types/src/roadmap.ts`; `services/catalog-service/src/modules/roadmap-catalog/`; `services/learning-service/src/modules/roadmap-knowledge/roadmap/`, especially `roadmap-progress.service.ts` and `personal-roadmap.service.ts`.
 
@@ -227,25 +124,7 @@ sequenceDiagram
 
 Order và financial facts thuộc Payment; enrollment và access projection thuộc Learning; course enrollment count thuộc Catalog; notification delivery thuộc Platform. Kafka chuyển các fact sau khi producer ghi outbox. Consumer idempotency giúp delivery lại không tạo nghiệp vụ lặp, nhưng không biến Kafka thành authority dữ liệu hay tạo exactly-once end-to-end.
 
-```mermaid
-sequenceDiagram
-  participant Pay as Payment
-  participant K as Kafka
-  participant Learn as Learning
-  participant Cat as Catalog
-  participant Notif as Platform / Notification
-  Pay->>Pay: Commit order/payment + outbox fact
-  Pay-->>K: payment.order.completed
-  K-->>Learn: Enrollment consumer
-  Learn->>Learn: Idempotent enrollment / entitlement projection
-  Learn->>Learn: Ghi learning.enrollment.created vào outbox
-  Learn-->>K: learning.enrollment.created
-  K-->>Cat: Enrollment count projection
-  K-->>Notif: Notification consumer group
-  K-->>Pay: Payment earnings consumer
-  Pay->>Pay: Idempotent ensure earning
-  Note over Pay,Notif: Owner DB riêng, retry/DLQ và replay theo consumer/owner policy
-```
+> Sơ đồ nguồn duy nhất: [ARCH-006-payment-learning-consistency](../report/figures/ARCH-006-payment-learning-consistency/ARCH-006-payment-learning-consistency.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 Order completion creates the earning and enqueues its outbox event within the same Payment transaction in `sepay.controller.ts`. The Payment Kafka consumer also calls an idempotent “ensure earning” handler for delivered/replayed completion events; it is not the initial authority for creating the earning. Event consumers remain owner-scoped and idempotent.
 
@@ -312,20 +191,7 @@ Order completion creates the earning and enqueues its outbox event within the sa
 
 Sơ đồ dưới là overview cho slide 16:9. Sơ đồ hybrid chi tiết ở phần kế tiếp dùng làm dự phòng: nó thể hiện nhiều đường xử lý nên không nên thu nhỏ toàn bộ vào một slide.
 
-```mermaid
-flowchart TB
-  U["Learner · /ai"] --> M["Main · hội thoại và chọn intent"]
-  M --> C["Context có quyền · nguồn hiện hành"]
-  M --> S["Study Coach · phiên luyện tập"]
-  M --> A["Knowledge Analyst · phân tích"]
-  C --> O["Catalog / Learning APIs"]
-  M --> P["CPM · route / bounds / usage"]
-  S --> P
-  A --> P
-  M --> H["Proposal → xác nhận chính xác"]
-  H --> O
-  O --> R["Receipt + authenticated readback"]
-```
+> Sơ đồ nguồn duy nhất: [ARCH-012-agent-action-hitl](../report/figures/ARCH-012-agent-action-hitl/ARCH-012-agent-action-hitl.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Mục đích và flow:** Main sử dụng context đã lọc, tự trả lời hoặc giao tác vụ chuyên môn. Model execution dùng CPM; thay đổi nghiệp vụ cần proposal và owner confirmation. Sơ đồ lược Web/BFF/Kong, journal và worker; các lớp đó vẫn tồn tại trong đường chạy chi tiết.
 
@@ -363,41 +229,7 @@ Một số đoạn cũ trong Unified AI Master Plan ghi handoff `PARTIAL`/`NOT D
 
 **Mục đích:** trình bày ranh giới giữa Main/agent con, runtime AI, provider và domain owners. Sơ đồ là cấu trúc hiện hành cộng hướng hợp nhất; các agent con không phải service nghiệp vụ độc lập.
 
-```mermaid
-flowchart LR
-  U[Learner] --> W[Web workspace /ai]
-  W --> M[AI Service<br/>Main / Unified Companion]
-  M --> CTX[Context resolver<br/>actor + source + rights + freshness]
-  CTX --> L[Learning owner APIs<br/>read / prepare / confirm / readback]
-  CTX --> CAT[Catalog owner APIs<br/>public knowledge and relations]
-  M --> D{Main chọn intent}
-  D -->|Answer / clarify| A[Bounded answer]
-  D -->|Owner read| CTX
-  D -->|Study| SC[Study Coach child]
-  D -->|Deep analysis| KA[Knowledge Analyst child]
-  D -->|Action draft| OP[Operator workflow]
-  SC --> J[AI durable journal]
-  KA --> J
-  OP --> J
-  M --> CPM[Central Provider Manager + Registry]
-  SC --> CPM
-  KA --> CPM
-  CPM --> AD[Provider adapter]
-  AD --> P1[PRIMARY: DeepSeek]
-  AD --> P2[SECONDARY: Groq]
-  J <--> DB[(AI PostgreSQL)]
-  J --> OB[Transactional outbox]
-  OB --> K[Kafka wakeup / delivery]
-  K --> WK[Worker + lease / CAS]
-  WK <--> RD[(Redis permits / capacity)]
-  WK --> J
-  OP -->|typed request only| L
-  L -->|receipt + authenticated readback| OP
-  A --> W
-  L --> W
-  SC --> W
-  KA --> W
-```
+> Sơ đồ nguồn duy nhất: [ARCH-002-outbox](../report/figures/ARCH-002-outbox/ARCH-002-outbox.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Luồng và kỹ thuật:** Web đi vào AI Service. Main lập intent; context resolver hỏi Catalog/Learning qua owner APIs và lọc theo actor/source. Các tác vụ dài lưu journal/outbox, được worker tiếp tục; lời gọi model đi qua CPM và adapter. Kết quả nghiệp vụ vẫn lấy từ owner.
 
@@ -411,42 +243,7 @@ flowchart LR
 
 **Mục đích:** cho thấy điều kiện delegation, trạng thái durable và quyền hạn của tác vụ con. Sơ đồ mô tả hợp đồng hybrid đã chốt; mức hoàn thiện từng journey phải đối chiếu checkpoint, không suy từ sơ đồ.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor Learner
-  participant Main as Main / Unified Companion
-  participant Ctx as Context + owner readers
-  participant DB as AI PostgreSQL journal
-  participant Out as Outbox / Kafka
-  participant Worker as Child worker
-  participant CPM as CPM / provider
-  participant Owner as Learning or Catalog owner
-
-  Learner->>Main: Câu hỏi + context được chọn
-  Main->>Ctx: Resolve actor, source, rights, freshness
-  Ctx-->>Main: Context packet + omissions
-  Main->>Main: Chọn trả lời trực tiếp hoặc DELEGATE
-  alt Main trả lời trực tiếp
-    Main->>CPM: Bounded inference theo task class
-    CPM-->>Main: Settled answer / typed failure
-    Main-->>Learner: Answer, nguồn hoặc giới hạn
-  else Cần Study Coach hoặc Knowledge Analyst
-    Main->>DB: Lưu child, context hash, revision, budget và outbox
-    DB-->>Main: Accepted task identity
-    Main-->>Learner: Task accepted, conversation tiếp tục
-    Out->>Worker: RUN child (có thể giao trùng/thứ tự khác)
-    Worker->>DB: Đọc durable authority, kiểm lease/CAS/consent
-    Worker->>Owner: Đọc lại nguồn hiện hành nếu cần
-    Owner-->>Worker: Source snapshot / unavailable
-    Worker->>CPM: Inference trong allocation của parent
-    CPM-->>Worker: Result + measured usage / uncertainty
-    Worker->>DB: Checkpoint kết quả, hash và trạng thái terminal
-    DB-->>Main: JOIN event / kết quả sẵn sàng
-    Main->>DB: Kiểm owner, revision, source, task status
-    Main-->>Learner: Artifact/summary + citations + limitations
-  end
-```
+> Sơ đồ nguồn duy nhất: [ARCH-002-outbox](../report/figures/ARCH-002-outbox/ARCH-002-outbox.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Luồng và kỹ thuật:** Main kiểm actor/source/purpose trước khi chọn direct answer hay delegation. Tác vụ con gắn parent, revision, hashes và allocation; event có thể lặp lại nên worker xác nhận trạng thái trong PostgreSQL bằng lease/CAS. JOIN kiểm lại chủ sở hữu, nguồn và trạng thái trước khi hiển thị. Child output là đề xuất/kết quả, không phải command/confirmation.
 
@@ -460,33 +257,7 @@ sequenceDiagram
 
 **Mục đích:** tách retry việc giao/claim background job khỏi việc gửi lại inference. Trạng thái dưới đây là `AiAgentJobOutbox.deliveryState`; trạng thái target (Companion turn, Operator task, Research task) được kiểm tra riêng.
 
-```mermaid
-stateDiagram-v2
-  [*] --> PENDING: outbox ghi cùng transaction nhận việc
-  PENDING --> DELIVERED: dispatcher gửi event
-  PENDING --> CLAIMED: worker nhận / claim trực tiếp
-  DELIVERED --> CLAIMED: worker claim với revision và lease
-  RETRY_WAIT --> CLAIMED: nextAttemptAt đến hạn
-
-  CLAIMED --> COMPLETE: target terminal và durable result đã được đọc lại
-  CLAIMED --> RETRY_WAIT: recovery chứng minh failure an toàn / NOT_SENT
-  CLAIMED --> RETRY_WAIT: capacity hoặc lease cần chờ
-  RETRY_WAIT --> DEAD_LETTER: bounded delivery attempts đã hết
-
-  state "Recovery inspection\n(decision step, không phải deliveryState lưu riêng)" as Inspect
-  CLAIMED --> Inspect: worker/lease hết hạn
-  Inspect --> COMPLETE: target đã hoàn tất, không chạy lại
-  Inspect --> COMPLETE: target UNKNOWN, giữ uncertainty
-  Inspect --> RETRY_WAIT: target còn hợp lệ và dispatch chắc chắn NOT_SENT
-  Inspect --> DEAD_LETTER: safe retry hết lượt
-  Inspect --> Inspect: trạng thái mâu thuẫn / chưa đủ chứng cứ, HOLD
-
-  note right of COMPLETE
-    COMPLETE chỉ đóng delivery.
-    Target vẫn có thể UNKNOWN.
-    Không đồng nghĩa inference thành công.
-  end note
-```
+> Sơ đồ nguồn duy nhất: [ARCH-002-outbox](../report/figures/ARCH-002-outbox/ARCH-002-outbox.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Luồng và kỹ thuật:** outbox được ghi trong transaction cùng target; dispatcher/Kafka có thể redeliver hoặc đảo thứ tự. Worker claim bằng delivery revision và lease/writer generation. Recovery đọc lại target/journal, lease, request/attempt certainty trước khi quyết định. Chỉ failure an toàn đã chứng minh (ví dụ NOT_SENT) mới vào `RETRY_WAIT`; completed target trở thành no-op. SENT/UNKNOWN giữ trạng thái bất định và được đánh dấu delivery đã xử lý để tránh phát lại mù. Hết bounded execution attempts mới vào `DEAD_LETTER`.
 
@@ -504,26 +275,7 @@ stateDiagram-v2
 
 **Mục đích:** thể hiện đường grounding thấy trong code hiện tại: catalog search/alias, điểm phù hợp trên metadata và passage, owner reads, quyền xuất, packet có locator và citations. Đây không phải tuyên bố recall/precision đã đạt chuẩn benchmark.
 
-```mermaid
-flowchart LR
-  Q[Query + selected refs] --> IN[Infer query purpose<br/>detect topic change]
-  IN --> AR[Resolve selected refs<br/>authenticated owner readers]
-  AR -->|private / unavailable| OM[Record omission or LOCAL_ONLY]
-  AR -->|public eligible refs| LEX[Catalog lexical search<br/>tokens, aliases, domain cues]
-  LEX --> CAND[Rank candidate Roadmaps / Items]
-  CAND --> PASS[Rank passages<br/>summary, scope, core ideas, examples]
-  PASS --> RIGHTS[Check source-use basis<br/>export policy + provider profile]
-  RIGHTS -->|not eligible / stale| OM
-  RIGHTS -->|eligible| PACK[Context packet<br/>hash, locator, owner, rights, expiry]
-  OM --> PACK
-  PACK --> CPM[CPM validates task route / consent]
-  CPM --> MODEL[Bounded inference]
-  MODEL --> VAL[Validate output and citation refs]
-  VAL --> RESP[Answer with citations / caveat]
-  OM --> SAFE[Clarify, safe partial or no-source answer]
-  SAFE --> RESP
-  VAL -->|invalid refs / stale packet| STOP[Withhold or safe failure]
-```
+> Sơ đồ nguồn duy nhất: [ARCH-013-central-provider-management](../report/figures/ARCH-013-central-provider-management/ARCH-013-central-provider-management.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Luồng và kỹ thuật:** `companion-grounding.ts` tách scoring query/item khỏi việc kiểm tra quyền nguồn. `unified-companion.service.ts` hợp context được chọn, search catalog và owner state vào context packet; packet giữ hash, locator, rights, expiry, policy/consent. Trước khi dùng lịch sử hoặc artifact, code kiểm tra packet/source còn hiện hành. Citation trỏ về passage có nguồn chứ không chỉ URL do model tự sinh.
 
@@ -539,31 +291,7 @@ flowchart LR
 
 **Mục đích:** trình bày nguồn web ngoài có allowlist trong source hiện hành, cùng các giới hạn cần nói rõ. Đây là luồng retrieval hiện có khi workflow gọi đúng tool/điều kiện; không phải quyền fetch URL tùy ý hay general web search. Sơ đồ bố trí trái-sang-phải, phù hợp overview 16:9.
 
-```mermaid
-flowchart LR
-  U[Learner brief / URL] --> M[Main tool hoặc Analyst workflow]
-  M -->|explicit search/read| X[unified-external-acquisition]
-  X --> MATCH{Có URL seed hoặc publisher family được duyệt?}
-  MATCH -->|URL seed| CAND[Publisher index search<br/>seed, không cần index GET]
-  MATCH -->|Publisher family| INDEX[Approved publisher index<br/>tối đa 2 index GET]
-  MATCH -->|Không có approved match| OMIT[Unsupported / no-match observation]
-  INDEX --> CAND
-  CAND --> RANK[Match publisher/path + rank candidates]
-  RANK --> FETCH[Publisher reader<br/>tối đa 4 source GET]
-  FETCH --> SAFE[HTTPS pinning, no redirects<br/>MIME/byte/time bounds]
-  SAFE --> EX[Extract bounded excerpt<br/>tối đa 2,400 ký tự/source]
-  EX --> RIGHT[Check publisher export right<br/>freshness + run expiry]
-  RIGHT -->|đủ quyền| P[Passage: URL + locator + hash<br/>rights + fetched/expiry]
-  RIGHT -->|thiếu quyền / hết hạn| OMIT
-  P --> PACK
-  PACK --> CPM[CPM consent/profile admission]
-  CPM --> MODEL[Bounded inference]
-  MODEL --> CITE[Validate citation refs]
-  CITE --> OUT[Answer with cited evidence / limitations]
-  OMIT --> OBS[Record unsupported / no-match observation]
-  OBS --> SAFEOUT[Clarify / partial / safe no-match]
-  SAFEOUT --> OUT
-```
+> Sơ đồ nguồn duy nhất: [ARCH-013-central-provider-management](../report/figures/ARCH-013-central-provider-management/ARCH-013-central-provider-management.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Luồng và kỹ thuật:** Main có tools `search_approved_external`/`read_approved_external`; Analyst có thể gọi cùng helper trong workflow khi cần nguồn ngoài. `unified-external-acquisition.ts` nhận diện URL seed hoặc publisher family, `publisher-manifest.ts` giới hạn host/path/rights, rồi dùng `searchPublisherIndex`/`collectResearchEvidence` từ Research publisher reader. Reader kiểm HTTPS/host pin, từ chối redirect và MIME ngoài văn bản, giới hạn bytes/time; helper áp max 2 index GET, max 4 source GET, timeout 6 giây và excerpt 2.400 ký tự. Passage được bind vào context packet bằng normalized URL, locator, content fingerprint, rights reference, fetchedAt và expiry. CPM vẫn phải duyệt purpose/profile/consent trước khi export sang provider.
 
@@ -581,35 +309,7 @@ flowchart LR
 
 **Mục đích:** phân biệt AI-assisted action với LLM tự tác động. Đường này áp dụng cho Roadmap/action thuộc Learning owner; chỉ thao tác nằm trong allowlist hiện hữu mới có thể tiến tới commit.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  actor Learner
-  participant Main as Main / AI Service
-  participant Read as Learning owner read API
-  participant UI as Trusted Web confirmation
-  participant Own as Learning command owner
-  participant DB as Owner state / receipt
-
-  Learner->>Main: Yêu cầu tạo hoặc sửa Roadmap
-  Main->>Read: Đọc target, actor ownership, revision, nguồn
-  Read-->>Main: Current target / exact observed IDs
-  Main->>Main: Tạo typed PREPARE intent, không commit
-  Main-->>Learner: Preview chính xác + target/revision + thao tác
-  Learner->>UI: Xác nhận chính xác thao tác đã xem
-  UI->>Own: Command ID + hash + expected revision + owner ack
-  Own->>Own: Reauthorize, validate allowlist, CAS/fence, idempotency
-  alt Commit được xác nhận
-    Own->>DB: Commit + receipt/proof trong owner protocol
-    DB-->>Own: Receipt + committed revision
-    Own-->>Main: Receipt + authenticated readback
-    Main-->>Learner: Kết quả đã xác minh
-  else Kết quả không chắc chắn / readback lệch
-    Own-->>Main: UNKNOWN / stale / readback mismatch
-    Main-->>Learner: Chưa xác định, tra cứu operation gốc
-    Note over Main,Own: Không phát lại command, không tạo receipt giả
-  end
-```
+> Sơ đồ nguồn duy nhất: [ARCH-012-agent-action-hitl](../report/figures/ARCH-012-agent-action-hitl/ARCH-012-agent-action-hitl.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Luồng và kỹ thuật:** Main chỉ tạo intent đã được schema kiểm tra như `PREPARE_APPEND`, `PREPARE_CREATE`, `PREPARE_ITEM_EDIT` hoặc composition. Operator gọi owner read để bind target/IDs/revision. Web gửi confirmation tin cậy cho chính proposal/operation; Learning owner kiểm ownership, allowlist, revision, idempotency và fence rồi mới commit. AI Service chỉ báo thành công khi receipt và authenticated readback chứng minh kết quả.
 
@@ -623,41 +323,7 @@ sequenceDiagram
 
 **Mục đích:** mô tả vì sao tất cả Main/Coach/Analyst dùng cùng lớp provider thay vì mỗi agent tự gọi SDK.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant Flow as Main / Coach / Analyst
-  participant CPM as AiCapabilityService (CPM)
-  participant Reg as Provider Registry
-  participant DB as AI journal + attempt ledger
-  participant Redis as Redis permits / capacity
-  participant Adapter as Provider adapter
-  participant API as Selected provider
-
-  Flow->>CPM: Typed intent + purpose + route consent + bounds
-  CPM->>CPM: Validate actor, purpose, profile, policy, deadlines
-  CPM->>Reg: Select compatible eligible route
-  Reg-->>CPM: Candidate and adapter profile
-  CPM->>Redis: Check/claim permit and capacity
-  Redis-->>CPM: Permit / unavailable
-  CPM->>DB: Persist request and reserve bounded budget
-  CPM->>DB: Mark physical attempt before external dispatch
-  CPM->>Adapter: Canonical request + resolved route
-  Adapter->>API: Provider protocol call
-  API-->>Adapter: Response / error / transport ambiguity
-  Adapter-->>CPM: Normalized result + usage + certainty
-  alt Measured settled response
-    CPM->>DB: Settle attempt and usage exactly once
-    CPM-->>Flow: Result + provenance/usage state
-  else Definitive failure before send
-    CPM->>DB: Record NOT_SENT, release only permitted reservation
-    CPM-->>Flow: Typed failure, eligible policy may decide next step
-  else SENT or outcome UNKNOWN
-    CPM->>DB: Retain original attempt, reservation and uncertainty
-    CPM-->>Flow: BLOCKED_UNKNOWN / safe failure
-    Note over Flow,DB: Reconcile original request, never blind-replay or refund
-  end
-```
+> Sơ đồ nguồn duy nhất: [ARCH-004-catalog-cache](../report/figures/ARCH-004-catalog-cache/ARCH-004-catalog-cache.svg). Xem [Draw.io và evidence trong registry](../report/figures/ARCHITECTURE-LIBRARY.md); không duy trì mô hình inline riêng.
 
 **Luồng và kỹ thuật:** `AiCapabilityService` lấy candidates từ Provider Registry, kiểm route/profile/capability/admission, reserve capacity/budget và ghi attempt trước khi dispatch. Adapter chuẩn hóa response và usage. CPM settle theo dữ liệu đo thực tế. Phân loại `NOT_SENT`, `SENT`, `UNKNOWN` quyết định xử lý; không coi lỗi mạng là bằng chứng provider chưa xử lý.
 
@@ -896,3 +562,9 @@ Ngày đối chiếu: 06/12/2026 (ICT). Phạm vi: source, cấu hình, test hi�
 Kiểm tra tài liệu ngày 06/12/2026: ba nhóm GPT-6 Luna High đối chiếu độc lập System/Data, AI và Security/Performance/Reliability. Review chéo đã sửa Platform ownership, placement relations, response routing, earning transaction/consumer và reservation wording. Renderer Mermaid CLI local compile thành công **14/14 block**; kiểm tra liên kết local không có đường dẫn hỏng. Đã xem ảnh render các overview và nhóm sơ đồ chi tiết; các pipeline dài được xếp vào dự phòng, không tuyên bố đã kiểm font/kích thước trên PowerPoint thực tế. Chưa có runtime/provider verification mới; source review không phải security audit toàn diện.
 
 Các source references là đường dẫn repository-relative; mở từ root checkout. Những số đếm dữ liệu và kết quả test trong nguồn là snapshot lịch sử, có thể thay đổi cùng working tree. Không có benchmark hay nghiệm thu live mới trong task này. Khi xây PowerPoint, ưu tiên sơ đồ overview, giữ nhãn protocol và owner, giảm nội dung mỗi slide trước khi giảm cỡ chữ; sơ đồ chi tiết dùng slide dự phòng. Mermaid source là nội dung canonical của deliverable này, các ảnh render kiểm tra là artifact tạm.
+
+## Ba góc nhìn kiến trúc theo §13
+
+Dùng nguồn thư viện hiện hành: [System Architecture](../report/figures/ARCH-001-system/README.md), [Technology Stack](../report/figures/ARCH-016-technology-stack/README.md), [Deployment TARGET](../report/figures/ARCH-017-target-deployment/README.md). Draw.io/SVG/PNG 4K nằm cùng nguồn; không tạo bản chép độc lập vào ready. Hình logic không mô tả deployment đã chạy; hình TARGET chưa là bằng chứng AWS/runtime. Các snapshot khác trong tài liệu giữ phạm vi lịch sử.
+
+> **ARCH-REFINE-003:** [System Architecture](../report/figures/ARCH-001-system/README.md) là layers/sáu peer service; [Technology Stack](../report/figures/ARCH-016-technology-stack/README.md) chỉ tám nhóm logo/tên; [Deployment Architecture](../report/figures/ARCH-017-target-deployment/README.md) là placement. Không gắn nhãn trạng thái triển khai/task/checkpoint trên canvas. Trạng thái và giới hạn runtime ở README/registry/review; việc bỏ nhãn không xác nhận AWS đã triển khai.

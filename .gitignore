@@ -159,4 +159,5 @@ Thumbs.db
 # Generated from canonical data/creator-paths/assets by seed:clean.
 /apps/web-client/public/demo/clean-content/
 /docs/report/
+/docs/presentation/
 /services/.tmp/

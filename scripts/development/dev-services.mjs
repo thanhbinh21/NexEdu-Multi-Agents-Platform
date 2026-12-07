@@ -29,6 +29,26 @@ function logAuthSupervisorEvent(event, metadata) {
   (failed ? console.error : console.log)(`[dev:services] ${event}`, metadata);
 }
 
+function stripTelemetryImport(nodeOptions) {
+  if (!nodeOptions) return undefined;
+  const filtered = nodeOptions
+    .split(/\s+/u)
+    .filter((token) => token && !/^--import=.*telemetry\.(?:js|mjs|ts)$/u.test(token));
+  return filtered.length > 0 ? filtered.join(' ') : undefined;
+}
+
+function applyDevelopmentTelemetryOff(env) {
+  const next = { ...env, NEXEDU_MONITORING_MODE: 'development', OTEL_SDK_DISABLED: 'true' };
+  delete next.OTEL_EXPORTER_OTLP_ENDPOINT;
+  delete next.OTEL_SERVICE_NAME;
+  delete next.OTEL_TRACES_SAMPLER_ARG;
+  delete next.NEXEDU_PROCESS_ROLE;
+  const cleanedOptions = stripTelemetryImport(next.NODE_OPTIONS);
+  if (cleanedOptions) next.NODE_OPTIONS = cleanedOptions;
+  else delete next.NODE_OPTIONS;
+  return next;
+}
+
 async function runAuthOnly() {
   const args = process.argv.slice(2);
   const profileRequested = args.some((arg) => arg === '--agent-profile' || arg.startsWith('--agent-profile='));
@@ -51,7 +71,7 @@ async function runAuthOnly() {
     command: useBuiltAuth ? process.execPath : pnpm,
     args: useBuiltAuth ? [path.join(authDirectory, 'dist', 'main.js')] : ['--filter', '@lms/auth-service', 'dev'],
     cwd: useBuiltAuth ? authDirectory : root,
-    env: ownerCommandEnvironment('auth', serviceOrchestrationEnvironment()),
+    env: ownerCommandEnvironment('auth', applyDevelopmentTelemetryOff(serviceOrchestrationEnvironment())),
     port: 3001,
   });
 
@@ -172,8 +192,27 @@ if (agentProfile && agentProfile.mode !== 'SAFE_OFF') {
 }
 run(process.execPath, ['scripts/development/prepare-dev.mjs', '--scope', agentProfile ? (withWeb ? 'all' : 'services') : (withWeb ? 'all' : 'services')]);
 
+function runOptionalObservability() {
+  console.log(`[dev:services] ${pnpm} docker:up:observability`);
+  const result = spawnSync(pnpm, ['docker:up:observability'], {
+    cwd: root,
+    stdio: 'inherit',
+    env: process.env,
+    shell: process.platform === 'win32' && pnpm.endsWith('.cmd'),
+    timeout: 120_000,
+  });
+  if (result.error || result.status !== 0) {
+    console.warn('[dev:services] OBSERVABILITY_UNAVAILABLE: optional monitoring stack did not become ready; business services will continue without observability.');
+    return false;
+  }
+  return true;
+}
+
 // Reuse the repository's existing infrastructure, database and migration flow.
-run(pnpm, [withObservability ? 'docker:up:observability' : 'docker:up']);
+run(pnpm, ['docker:up']);
+if (withObservability) {
+  runOptionalObservability();
+}
 if (!agentProfile) {
   run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
 }
@@ -204,12 +243,19 @@ const selectedServices = withoutAi ? services.filter(filter => filter !== '@lms/
 
 if (withObservability) {
   serviceEnv.NODE_ENV = 'development';
+  serviceEnv.NEXEDU_MONITORING_MODE = 'observability';
+  serviceEnv.OTEL_SDK_DISABLED = 'false';
   serviceEnv.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318';
   serviceEnv.OTEL_TRACES_SAMPLER_ARG = '1';
   const preload = `--import=${pathToFileURL(path.join(root, 'packages/logger/dist/telemetry.js')).href}`;
-  if (!serviceEnv.NODE_OPTIONS?.split(/\s+/u).includes(preload)) {
-    serviceEnv.NODE_OPTIONS = [serviceEnv.NODE_OPTIONS, preload].filter(Boolean).join(' ');
+  const cleanedOptions = stripTelemetryImport(serviceEnv.NODE_OPTIONS);
+  serviceEnv.NODE_OPTIONS = [cleanedOptions, preload].filter(Boolean).join(' ');
+} else {
+  Object.assign(serviceEnv, applyDevelopmentTelemetryOff(serviceEnv));
+  for (const key of ['OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_SERVICE_NAME', 'OTEL_TRACES_SAMPLER_ARG', 'NEXEDU_PROCESS_ROLE']) {
+    delete serviceEnv[key];
   }
+  if (!stripTelemetryImport(serviceEnv.NODE_OPTIONS)) delete serviceEnv.NODE_OPTIONS;
 }
 const children = new Set();
 let stopping = false;
@@ -220,12 +266,24 @@ const stop = (signal) => {
   if (stopPromise) return stopPromise;
   stopping = true;
   stopPromise = (async () => {
+    const realChildren = [...children].filter((child) => Array.isArray(child.stdio) && child.exitCode === null);
     for (const child of children) if (!child.killed) child.kill(signal);
     if (authSupervisor) {
       try { await authSupervisor.stop(signal); } catch {
         exitCode = 1;
         console.error('[dev:services] SERVICE_STOP_INCOMPLETE', { service: '@lms/auth-service', role: 'api', reasonCode: 'AUTH_SUPERVISOR_STOP_FAILED' });
       }
+    }
+    if (realChildren.length > 0) {
+      await Promise.race([
+        Promise.all(realChildren.map((child) => child.exitCode !== null
+          ? Promise.resolve()
+          : new Promise((resolve) => child.once('exit', resolve)))),
+        new Promise((resolve) => {
+          const timer = setTimeout(resolve, 4_000);
+          timer.unref?.();
+        }),
+      ]);
     }
   })();
   return stopPromise;

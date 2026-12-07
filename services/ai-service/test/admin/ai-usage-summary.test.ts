@@ -229,3 +229,54 @@ it('A02: separates KNOWLEDGE_ANALYST from STUDY_COACH childTasks in runtime work
   expect(roles.STUDY).toMatchObject({ work: { total: 5 }, childTasks: { total: 3 } });
   expect(roles.ANALYSIS).toMatchObject({ work: { total: 2 } });
 });
+
+it('LNK-02/03/04: normalizes career-roadmap-generation filter, uses partial ILIKE model filter, and groups provenance source in historical usage SQL', async () => {
+  const db = { $queryRaw: vi.fn().mockResolvedValue([
+    { identity: {}, counters: { providerRequests: 2, logicalRequests: 2, physicalGenerateAttempts: 2, countTokenAttempts: 0,
+      knownInputTokens: 100, knownOutputTokens: 50, pricedAttempts: 1, estimatedUsdMicros: 500, physicalUnknownAttempts: 0,
+      costKnownAttempts: 1, costMissingAttempts: 1, latency_count: 0, averageLatencyMs: null, usageKnownAttempts: 2,
+      usageUnknownAttempts: 0, succeeded: 2, failed: 0, pending: 0, unknown: 0 } },
+    { identity: { day: '2026-12-06', capability: 'career-roadmap-generation', purpose: 'ANALYSIS', provider: 'deepseek',
+      logicalModel: 'deepseek-v4', model: 'deepseek-chat', source: 'SYNTHETIC_DEMO_REPORT_ONLY' },
+      counters: { providerRequests: 2, logicalRequests: 2, physicalGenerateAttempts: 2, countTokenAttempts: 0,
+      knownInputTokens: 100, knownOutputTokens: 50, pricedAttempts: 1, estimatedUsdMicros: 500, physicalUnknownAttempts: 0,
+      costKnownAttempts: 1, costMissingAttempts: 1, reportedLatencyCount: 1, averageLatencyMs: 320, usageKnownAttempts: 2,
+      usageUnknownAttempts: 0, succeeded: 2, failed: 0, pending: 0, unknown: 0 } },
+  ]) };
+  const range = usageRange('2026-11-28T00:00:00Z', '2026-12-06T00:00:00Z');
+  const result = await readHistoricalAiUsageSummary(db as never, range, {
+    capability: 'career-roadmap-generation',
+    model: 'deep_seek',
+  });
+  const call = db.$queryRaw.mock.calls[0]?.[0] as { sql?: string; values?: unknown[] };
+  const sql = call.sql ?? '';
+  expect(sql).toMatch(/CASE WHEN r\.capability = 'career-intelligence'[\s\S]*THEN 'career-roadmap-generation' ELSE r\.capability END\)\s*=\s*\?/u);
+  expect(sql).toContain("ESCAPE '!'");
+  expect(sql).toContain("'source', r.source");
+  expect(call.values).toContain('%deep!_seek%');
+  expect(result.sources).toEqual(['SYNTHETIC_DEMO_REPORT_ONLY']);
+});
+
+it('LNK-04: returns complete empty historical fields and NONE source when 0 historical rows match', async () => {
+  const db = { $queryRaw: vi.fn().mockResolvedValue([]) };
+  const range = usageRange('2026-11-28T00:00:00Z', '2026-11-29T00:00:00Z');
+  const emptySummary = await readHistoricalAiUsageSummary(db as never, range, {});
+  expect(emptySummary).toMatchObject({
+    providerRequests: 0,
+    costKnownAttempts: 0,
+    costMissingAttempts: 0,
+    observedCostUsdMicros: null,
+    reportedLatencyCount: 0,
+    averageLatencyMs: null,
+    sources: [],
+  });
+
+  const controller = new AdminAiController({ $queryRaw: vi.fn().mockResolvedValue([]) } as never, {} as never,
+    { assertAdminActor: vi.fn().mockResolvedValue(undefined) } as never);
+  const status = vi.fn();
+  const res = await controller.getUsage(undefined, undefined, {
+    headers: { authorization: 'Bearer fixture', 'x-user-id': 'admin-fixture', 'x-trace-id': 't-empty' },
+  }, { status }, 'summary', '2026-11-28T00:00:00Z', '2026-11-29T00:00:00Z') as { data: { historical: { source: string } } };
+  expect(status).toHaveBeenCalledWith(200);
+  expect(res.data.historical.source).toBe('NONE');
+});

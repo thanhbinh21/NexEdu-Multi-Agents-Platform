@@ -10,6 +10,7 @@ import { ownerAdmissionSchema, ownerCommandAckSchema, ownerControlAckSchema, own
 import type { OperatorReadbackOutcome, OperatorTaskMessage, OwnerAdmission, OwnerDispatchResolution, OwnerRecoveryEvidence } from '@lms/types';
 import type { AiAgentJob, AiBackgroundJob } from '@lms/types';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { recordAiTaskTerminal } from '../observability/ai-runtime-metrics.service.js';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { AI_POLICY } from '../agent-core/policies/ai-policy.js';
 import type { AiUsageProjection } from '../capabilities/ai-capability.service.js';
@@ -705,6 +706,7 @@ export class OperatorTaskService {
           ...(committed ? { outcome: operatorJson({ status: 'APPLIED_UNVERIFIED', planId: op?.planId }) }
             : uncertain ? { outcome: operatorJson({ reason: 'UNKNOWN_OUTCOME' }) }
             : exhausted && task.expiresAt > now ? { outcome: operatorJson({ reason: 'QUOTA_EXCEEDED' }) } : {}) } });
+        if (!committed && !uncertain && task.expiresAt > now && exhausted) recordAiTaskTerminal('failed');
       }
         const staleTurns = taskId || exactJob ? [] : await tx.learningCompanionTurn.findMany({ where: { writerGeneration,
           workerSlot: { not: null }, leaseUntil: { lte: now } }, take: 2 });
@@ -1109,9 +1111,11 @@ export class OperatorTaskService {
         }
         if (task.currentOperationId) await tx.learningOperatorOperation.updateMany({ where: { id: task.currentOperationId, status: { not: 'COMMITTED' } }, data: { status: 'REVOKED' } });
         const now = new Date();
-        return tx.learningOperatorTask.update({ where: { id }, data: { status: 'CANCELLED', controls: storedControls,
+        const cancelledTask = await tx.learningOperatorTask.update({ where: { id }, data: { status: 'CANCELLED', controls: storedControls,
           leaseToken: { increment: 1 }, workerSlot: null, leaseUntil: null, segmentStartedAt: null, taskRevision: { increment: 1 },
           metadataExpiresAt: this.metadataExpiry(task, now) } });
+        recordAiTaskTerminal('cancelled');
+        return cancelledTask;
       }
       if (!this.policy.enabled || task.expiresAt <= new Date()) throw operatorError('EXPIRED');
       if (!isAgentPolicyEnabled(this.policy)) throw operatorError('UNAVAILABLE', 503);
@@ -1330,6 +1334,7 @@ export class OperatorTaskService {
         workerSlot: null, leaseUntil: null, segmentStartedAt: null,
         activeUsedMs: Math.min(this.policy.maxActiveMs, task.activeUsedMs + elapsed) } });
       if (!updated.count) throw operatorError('STALE_TASK');
+      if (resolved) recordAiTaskTerminal('completed');
       return { task: await tx.learningOperatorTask.findUniqueOrThrow({ where: { id: taskId } }),
         action: resolved ? 'VERIFIED' : 'UNRESOLVED' };
     });
@@ -1440,6 +1445,7 @@ export class OperatorTaskService {
       }
 
       if (resolved) {
+        recordAiTaskTerminal('completed');
         await completeOwnerReconcile(tx, job);
         return 'VERIFIED';
       }
@@ -1740,6 +1746,7 @@ export class OperatorTaskService {
         const updated = await tx.learningOperatorTask.update({ where: { id }, data: { status: resolved ? 'COMPLETED' : recoverableStatus,
           outcome: operatorJson(outcome), taskRevision: { increment: 1 }, controls: operatorJson({ ...controls, [requestId]: { hash, action } }),
           ...(nextPayload ? { payload: operatorJson(nextPayload) } : {}) } });
+        if (resolved) recordAiTaskTerminal('completed');
         return { task: updated, action };
       });
     }

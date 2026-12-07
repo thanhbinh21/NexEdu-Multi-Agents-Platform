@@ -61,8 +61,7 @@ function mockResponse() {
 }
 
 describe('PracticeCoachService (W4 AI Experiment)', () => {
-  it('does not send private learner work to Gemini solely because a runtime feature flag and key exist', async () => {
-    vi.stubEnv('PRACTICE_COACH_ENABLED', 'true');
+  it('does not send private learner work to Gemini solely because a provider key exists', async () => {
     vi.stubEnv('GEMINI_API_KEY', 'fixture-only-no-provider-approval');
     const fetcher = vi.spyOn(globalThis, 'fetch');
     try {
@@ -262,21 +261,14 @@ describe('PracticeCoachService (W4 AI Experiment)', () => {
   });
 
   it('uses server-owned strategy assignment for learner requests', async () => {
-    const previous = process.env.PRACTICE_COACH_ENABLED;
-    process.env.PRACTICE_COACH_ENABLED = 'true';
-    try {
-      const service = new PracticeCoachService(mockPrisma());
-      const result = await service.getHint(
-        { taskId: 'task-retry-01', strategy: 'DETERMINISTIC_CHECKLIST' },
-        { userId: 'learner-1', role: 'STUDENT' },
-      );
+    const service = new PracticeCoachService(mockPrisma());
+    const result = await service.getHint(
+      { taskId: 'task-retry-01', strategy: 'DETERMINISTIC_CHECKLIST' },
+      { userId: 'learner-1', role: 'STUDENT' },
+    );
 
-      expect(result.modelMetadata).toMatchObject({ assignmentSource: 'SERVER_HASH' });
-      expect(['DETERMINISTIC_CHECKLIST', 'SINGLE_CALL_FIXED', 'BOUNDED_AGENT']).toContain(result.modelMetadata?.assignedStrategy);
-    } finally {
-      if (previous === undefined) delete process.env.PRACTICE_COACH_ENABLED;
-      else process.env.PRACTICE_COACH_ENABLED = previous;
-    }
+    expect(result.modelMetadata).toMatchObject({ assignmentSource: 'SERVER_HASH' });
+    expect(['DETERMINISTIC_CHECKLIST', 'SINGLE_CALL_FIXED', 'BOUNDED_AGENT']).toContain(result.modelMetadata?.assignedStrategy);
   });
 });
 

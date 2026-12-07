@@ -230,6 +230,7 @@ export function useAgentWorkspaceDraft<T extends WorkspaceDraftContent>(mode: T[
     latestEditVersion.current += 1;
     setEditVersion(latestEditVersion.current);
     setStatus('unsaved');
+    return latestEditVersion.current;
   }, []);
 
   return { status, loaded, view, remoteView, editVersion, markEdited, save, read, useRemote, overwriteRemote, retrySave, clear };

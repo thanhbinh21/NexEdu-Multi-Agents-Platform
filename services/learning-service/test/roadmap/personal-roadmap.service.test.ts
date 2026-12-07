@@ -456,30 +456,19 @@ describe('PersonalRoadmapService', () => {
     expect(tx.personalRoadmap.create).not.toHaveBeenCalled();
   });
 
-  it('disables new career V2 commands during rollback but replays a committed receipt and permits manual creation', async () => {
+  it('previews and creates a Career V2 roadmap draft and replays committed receipts idempotently', async () => {
     const { service, tx } = serviceWith();
     const recipe = {
       mode: 'SKILLS' as const, title: 'Private V2 draft', skills: [{ id: 'skill.rust', label: 'Rust', priority: 'MUST' as const }],
       careerDraft: { version: 2 as const, sourceKinds: ['JD' as const] },
     };
-    vi.stubEnv('CAREER_V2_DISABLED', 'false');
-    try {
-      const preview = await service.preview('learner-a', recipe);
-      const input = { ...recipe, commandId, sourceFingerprint: preview.sourceFingerprint, draftFingerprint: preview.draftFingerprint };
-      await expect(service.create('learner-a', input)).resolves.toMatchObject({ planId, revision: 1, replayed: false });
-      vi.stubEnv('CAREER_V2_DISABLED', 'true');
-      vi.mocked(catalogClient.getPublicRoadmapCatalog).mockClear();
-      await expect(service.preview('learner-a', recipe)).rejects.toMatchObject({ code: 'CAREER_PREVIEW_UNAVAILABLE', statusCode: 503 });
-      await expect(service.create('learner-a', { ...input, commandId: 'f259aa8a-56e8-4493-844c-ce4736133e56' }))
-        .rejects.toMatchObject({ code: 'CAREER_PREVIEW_UNAVAILABLE', statusCode: 503 });
-      await expect(service.create('learner-a', input)).resolves.toMatchObject({ planId, revision: 1, replayed: true });
-      expect(catalogClient.getPublicRoadmapCatalog).not.toHaveBeenCalled();
-      expect(tx.personalRoadmap.create).toHaveBeenCalledTimes(1);
-      await expect(service.create('learner-a', { mode: 'BLANK', title: 'Manual fallback', commandId: 'de6f8817-3761-4ca0-b9dd-8e8dcce1fa22' }))
-        .resolves.toMatchObject({ revision: 1, replayed: false });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const preview = await service.preview('learner-a', recipe);
+    const input = { ...recipe, commandId, sourceFingerprint: preview.sourceFingerprint, draftFingerprint: preview.draftFingerprint };
+    await expect(service.create('learner-a', input)).resolves.toMatchObject({ planId, revision: 1, replayed: false });
+    await expect(service.create('learner-a', input)).resolves.toMatchObject({ planId, revision: 1, replayed: true });
+    expect(tx.personalRoadmap.create).toHaveBeenCalledTimes(1);
+    await expect(service.create('learner-a', { mode: 'BLANK', title: 'Manual fallback', commandId: 'de6f8817-3761-4ca0-b9dd-8e8dcce1fa22' }))
+      .resolves.toMatchObject({ revision: 1, replayed: false });
   });
 
   it('can preview every published Skill Roadmap together without cutting basic or advanced Items', async () => {

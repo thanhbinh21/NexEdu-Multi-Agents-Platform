@@ -175,7 +175,7 @@ export function useCompanionSession(params: {
   const [conversationId, setConversationId] = useState(initialConversationId ?? '');
   const [conversation, setConversation] = useState<CompanionConversationView | null>(null);
   const newConversationEnabled = canStartWorkspaceConversation(newConversationEngine, capabilitySnapshot);
-  const useUnifiedConsent = conversation?.engineVersion === 'UNIFIED_V1' || (!conversationId && newConversationEngine === 'UNIFIED_V1');
+  const useUnifiedConsent = conversation ? conversation.engineVersion === 'UNIFIED_V1' : newConversationEngine === 'UNIFIED_V1';
   const unifiedConsentProfile = useUnifiedConsent && capabilitySnapshot?.unifiedEnabled ? capabilitySnapshot.unifiedConsentProfile : undefined;
   const capabilities = useMemo(() => useUnifiedConsent && capabilitySnapshot ? {
     ...capabilitySnapshot,
@@ -190,6 +190,7 @@ export function useCompanionSession(params: {
   const [historyList, setHistoryList] = useState<CompanionConversationSummary[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const historyLoadedRef = useRef(false);
   const [historyError, setHistoryError] = useState(false);
   const [historyCursor, setHistoryCursor] = useState<string | undefined>(undefined);
   const [turnCursor, setTurnCursor] = useState<string | undefined>(undefined);
@@ -210,7 +211,9 @@ export function useCompanionSession(params: {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(actorId));
   const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
+  const [capabilityRetry, setCapabilityRetry] = useState(0);
+  const [pollEpoch, setPollEpoch] = useState(0);
+  const capabilitiesLoadedRef = useRef(false);
   const [hasPending, setHasPending] = useState(false);
   const [actionPending, setActionPending] = useState(false);
   const [pendingActionRecovery, setPendingActionRecovery] = useState(false);
@@ -265,6 +268,7 @@ export function useCompanionSession(params: {
   const pendingAppendTask = useRef<{ turnId: string; body: StartOperatorTaskInput } | null>(null);
   const pendingFeedback = useRef<{ taskId: string; body: { requestId: string; expectedTaskRevision: number; text: string } } | null>(null);
   const selectedImageRef = useRef<SelectedImageDraft | null>(null);
+  const sessionSubmittedTurnsRef = useRef<Set<string>>(new Set());
 
   const versions = capabilities ? agentConsentVersion({ ...capabilities, backupConsentProfile: undefined }) : '';
   const imagePolicy = capabilities?.imagePolicy;
@@ -439,9 +443,12 @@ export function useCompanionSession(params: {
     hasSavedDraft: Boolean(savedCompanionDraft),
     hasLocalEdit: draftEditVersion > editBaseline,
   });
+  const hasDraftContent = Boolean(workspaceContent.text.trim()) || Boolean(workspaceContent.pendingSubmit);
   const workspaceContentChanged = !deepLinkDraftDetached && Boolean(workspaceDraft.loaded)
     && JSON.stringify(workspaceContent) !== JSON.stringify(workspaceDraft.view?.content ?? null)
-    && (Boolean(workspaceContent.text) || Boolean(workspaceContent.conversationId) || Boolean(workspaceContent.contextRefs?.length));
+    && hasDraftContent;
+  const shouldClearEmptyDraft = !deepLinkDraftDetached && Boolean(workspaceDraft.loaded)
+    && !hasDraftContent && workspaceDraft.view?.content !== null && draftEditVersion > editBaseline;
 
   const beforeSwitch = useCallback(async () => {
     if (!workspaceContentChanged) return true;
@@ -451,10 +458,17 @@ export function useCompanionSession(params: {
   }, [workspaceContentChanged, workspaceContent, saveWorkspaceDraft]);
 
   useEffect(() => {
-    if (!workspaceContentChanged || ['conflict', 'saving', 'error'].includes(workspaceDraftStatus)) return;
-    const timer = setTimeout(() => { void saveWorkspaceDraft(workspaceContent); }, 500);
-    return () => clearTimeout(timer);
-  }, [workspaceContentChanged, workspaceContent, workspaceDraftStatus, saveWorkspaceDraft]);
+    if (['conflict', 'saving', 'error', 'loading'].includes(workspaceDraftStatus)) return;
+    if (workspaceContentChanged) {
+      const timer = setTimeout(() => { void saveWorkspaceDraft(workspaceContent); }, 500);
+      return () => clearTimeout(timer);
+    }
+    if (shouldClearEmptyDraft) {
+      const targetVersion = draftEditVersion;
+      const timer = setTimeout(() => { void clearWorkspaceDraft(targetVersion); }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [clearWorkspaceDraft, draftEditVersion, saveWorkspaceDraft, shouldClearEmptyDraft, workspaceContent, workspaceContentChanged, workspaceDraftStatus]);
 
   useEffect(() => {
     const refs = workspaceDraft.view?.content?.mode === 'COMPANION' ? workspaceDraft.view.content.contextRefs : undefined;
@@ -528,6 +542,7 @@ export function useCompanionSession(params: {
 
   const rememberAcceptedTurn = useCallback((turnId: string | null) => {
     setAcceptedTurnId(turnId);
+    if (turnId) sessionSubmittedTurnsRef.current.add(turnId);
     const id = currentConversationId.current;
     if (!id) return;
     try {
@@ -568,14 +583,14 @@ export function useCompanionSession(params: {
 
   const loadHistory = useCallback(async (cursor?: string) => {
     if (!actorId) return;
-    if (!cursor) setHistoryLoaded(false);
-    setHistoryLoading(true);
+    if (cursor || !historyLoadedRef.current) setHistoryLoading(true);
     try {
       const query = cursor ? `?cursor=${encodeURIComponent(cursor)}&limit=20` : '?limit=20';
       const res = await api<CompanionConversationList>(`/conversations${query}`);
       if (!alive.current) return;
       const data = res.data;
       if (res.success && data) {
+        historyLoadedRef.current = true;
         setHistoryLoaded(true);
         setHistoryError(false);
         setHistoryList(prev => cursor ? [...prev, ...data.items] : data.items);
@@ -593,6 +608,7 @@ export function useCompanionSession(params: {
   useEffect(() => {
     if (!actorId) {
       setLoading(false);
+      capabilitiesLoadedRef.current = false;
       return;
     }
     let current = true;
@@ -606,6 +622,7 @@ export function useCompanionSession(params: {
         if (!current || !alive.current) return;
         const parsed = companionCapabilitiesSchema.safeParse(result.data);
         if (result.success && parsed.success) {
+          capabilitiesLoadedRef.current = true;
           setCapabilities(parsed.data);
           setError(previous => previous === capabilityError ? '' : previous);
         } else {
@@ -619,21 +636,19 @@ export function useCompanionSession(params: {
         if (current) setLoading(false);
       }
     };
-    setLoading(true);
+    if (!capabilitiesLoadedRef.current) {
+      setLoading(true);
+    }
     void fetchCaps();
     void loadHistory();
     if (alive.current) {
       let stored: ReturnType<typeof readCompanionSessionHint> = null;
       try { stored = readCompanionSessionHint(sessionStorage.getItem(storageKey)); } catch { /* Optional hint. */ }
-      if (!suppressDraftRestoreRef.current && stored && !initialConversationId && !currentConversationId.current) {
+      if (!suppressDraftRestoreRef.current && stored && !initialConversationIdRef.current && !currentConversationId.current) {
         currentConversationId.current = stored.conversationId;
         setConversationId(stored.conversationId);
-      } else if (initialConversationId && stored && stored.conversationId !== initialConversationId) {
-        try {
-          sessionStorage.setItem(storageKey, serializeCompanionSessionHint({ conversationId: initialConversationId }));
-        } catch { /* Optional hint. */ }
       }
-      const targetConversationId = initialConversationId ?? currentConversationId.current;
+      const targetConversationId = initialConversationIdRef.current ?? currentConversationId.current;
       if (targetConversationId) loadCloneFlows(targetConversationId);
       if (stored?.conversationId === targetConversationId && stored.acceptedTurnId) setAcceptedTurnId(stored.acceptedTurnId);
       if (allowImageTurnReplay && stored?.conversationId === targetConversationId && stored.pendingImageTurn) {
@@ -657,7 +672,23 @@ export function useCompanionSession(params: {
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [actorId, allowImageTurnReplay, api, initialConversationId, storageKey, retry, loadHistory, loadCloneFlows]);
+  }, [actorId, allowImageTurnReplay, api, storageKey, capabilityRetry, loadHistory, loadCloneFlows]);
+
+  const initialConversationIdRef = useRef(initialConversationId);
+  initialConversationIdRef.current = initialConversationId;
+
+  useEffect(() => {
+    if (!actorId || !initialConversationId) return;
+    try {
+      const stored = readCompanionSessionHint(sessionStorage.getItem(storageKey));
+      if (!stored || stored.conversationId !== initialConversationId) {
+        sessionStorage.setItem(storageKey, serializeCompanionSessionHint({ conversationId: initialConversationId }));
+      }
+    } catch { /* Optional hint. */ }
+    if (cloneFlowsHydratedFor.current !== cloneStorageKey(initialConversationId)) {
+      loadCloneFlows(initialConversationId);
+    }
+  }, [actorId, cloneStorageKey, initialConversationId, loadCloneFlows, storageKey]);
 
   const refresh = useCallback(async (id: string, force = false) => {
     const existing = conversationRefreshes.current.get(id);
@@ -945,6 +976,18 @@ export function useCompanionSession(params: {
     }
   }, [actionPending, activeTurnPending, busy, clearSelectedImage, clearWorkspaceDraft, hasPending, hasPendingFeedback, onSyncUrlConversation, replaceCloneFlows, storageKey]);
 
+  const prevInitialConversationIdRef = useRef(initialConversationId);
+  useEffect(() => {
+    const prev = prevInitialConversationIdRef.current;
+    prevInitialConversationIdRef.current = initialConversationId;
+    if (prev === initialConversationId) return;
+    if (initialConversationId && initialConversationId !== currentConversationId.current) {
+      selectConversation(initialConversationId, true, false);
+    } else if (!initialConversationId && currentConversationId.current && !busy && !activeTurnPending && !hasPending && !actionPending && !hasPendingFeedback) {
+      resetConversation({ syncUrl: false, clearPersistedDraft: false });
+    }
+  }, [actionPending, activeTurnPending, busy, hasPending, hasPendingFeedback, initialConversationId, resetConversation, selectConversation]);
+
   const revokeCompanionClones = useCallback(async (targetConversationId: string): Promise<{ ok: true; conversation: CompanionConversationView | null } | { ok: false }> => {
     if (!actorId) return { ok: false };
     let current = conversation?.conversationId === targetConversationId ? conversation : null;
@@ -1016,7 +1059,7 @@ export function useCompanionSession(params: {
       loadedConversationId: conversation?.conversationId,
       draftReady: workspaceDraft.loaded && !['loading', 'error', 'conflict'].includes(workspaceDraft.status),
     })) return false;
-    if (pendingWorkspaceSubmit && !pending.current) { setRetry(value => value + 1); return false; }
+    if (pendingWorkspaceSubmit && !pending.current) { setPollEpoch(value => value + 1); return false; }
     if (pending.current && pending.current.text !== textToSend.trim()) {
       setError('Hãy kiểm tra lần gửi đang chờ trước khi bắt đầu câu hỏi mới.');
       return false;
@@ -1028,6 +1071,7 @@ export function useCompanionSession(params: {
       return false;
     }
     if (!feedbackTask && !consentAccepted && consentVersion !== versions) return false;
+    let submitEditVersion = draftEditVersionRef.current;
     if (!feedbackTask) {
       commandLock.current = true;
       setOptimisticTurn((current) => retryingExistingRequest && current
@@ -1037,7 +1081,7 @@ export function useCompanionSession(params: {
             contexts: selectedContexts.map(({ ref, title, providerDisposition }) => ({ ref, title, providerDisposition })),
             status: 'SENDING',
           });
-      workspaceDraft.markEdited();
+      submitEditVersion = workspaceDraft.markEdited();
       if (!retryingExistingRequest) setDraft((currentText) => clearSubmittedDraft(currentText, submittedText));
       setBusy(true);
     }
@@ -1160,11 +1204,11 @@ export function useCompanionSession(params: {
           return false;
         }
         creationConsentGrant.current = null;
-        setPendingRoadmapConfig(null);
         chatDraftBackup.current = null;
         selectConversation(created.data.conversationId, false);
         current = await refresh(created.data.conversationId);
         if (!current) return false;
+        setPendingRoadmapConfig(null);
         void loadHistory();
       }
       if (current.status !== 'ACTIVE') return false;
@@ -1301,14 +1345,14 @@ export function useCompanionSession(params: {
           rememberAcceptedTurn(found.data.turnId);
           pending.current = null;
           setHasPending(false);
-          setOptimisticTurn(null);
           setDraft((currentText) => clearSubmittedDraft(currentText, submittedText));
           clearSelectedImage(false);
+          await refresh(current.conversationId, true);
+          setOptimisticTurn(null);
           const settledDraft = settledCompanionDraft(workspaceContent, submittedText);
-          if (settledDraft) await workspaceDraft.save(settledDraft);
-          else await workspaceDraft.clear(workspaceDraft.editVersion, originalRequestId);
-          await refresh(current.conversationId);
-          setRetry(value => value + 1);
+          if (settledDraft) void workspaceDraft.save(settledDraft);
+          else void workspaceDraft.clear(submitEditVersion, originalRequestId);
+          setPollEpoch(value => value + 1);
           void loadHistory();
           return true;
         }
@@ -1366,14 +1410,14 @@ export function useCompanionSession(params: {
         sendAccepted = true;
         rememberAcceptedTurn(acceptedTurnRes.data.turnId);
         pending.current = null;
-        setOptimisticTurn(null);
         setDraft(currentText => clearSubmittedDraft(currentText, submittedText));
         clearSelectedImage(false);
+        await refresh(current.conversationId, true);
+        setOptimisticTurn(null);
         const settledDraft = settledCompanionDraft(workspaceContent, submittedText);
-        if (settledDraft) await workspaceDraft.save(settledDraft);
-        else await workspaceDraft.clear(workspaceDraft.editVersion, pendingTurnId);
-        await refresh(current.conversationId);
-        setRetry(value => value + 1);
+        if (settledDraft) void workspaceDraft.save(settledDraft);
+        else void workspaceDraft.clear(submitEditVersion, pendingTurnId);
+        setPollEpoch(value => value + 1);
         void loadHistory();
         return true;
       }
@@ -2094,7 +2138,48 @@ export function useCompanionSession(params: {
     };
     void poll();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [acceptedTurnId, activeTurnId, actorId, conversationId, loadHistory, refresh, refreshActiveTurn, rememberAcceptedTurn, retry]);
+  }, [acceptedTurnId, activeTurnId, actorId, conversationId, loadHistory, pollEpoch, refresh, refreshActiveTurn, rememberAcceptedTurn]);
+
+  const runningAgentTurnIds = useMemo(() => {
+    if (!conversation?.turns.length) return [] as string[];
+    return conversation.turns
+      .filter(t => t.agentActivity && (t.agentActivity.overallStatus === 'RUNNING' || t.agentActivity.overallStatus === 'HANDING_OFF'))
+      .map(t => t.turnId);
+  }, [conversation?.turns]);
+  const runningAgentTurnKey = runningAgentTurnIds.join(',');
+
+  // Background Multi-Agent activity poll (in-place turn updates without interrupting user chat)
+  useEffect(() => {
+    if (!conversationId || !actorId || !runningAgentTurnKey) return;
+    const turnIds = runningAgentTurnKey.split(',').filter(Boolean);
+    if (!turnIds.length) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+    const poll = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        timer = setTimeout(poll, 3000);
+        return;
+      }
+      let stillRunning = false;
+      for (const turnId of turnIds) {
+        const updated = await refreshActiveTurn(conversationId, turnId);
+        if (cancelled) return;
+        const status = updated?.agentActivity?.overallStatus;
+        if (status === 'RUNNING' || status === 'HANDING_OFF') {
+          stillRunning = true;
+        }
+      }
+      if (stillRunning) {
+        attempts += 1;
+        timer = setTimeout(poll, Math.min(2000 + attempts * 250, 5000));
+      } else {
+        void loadHistory();
+      }
+    };
+    timer = setTimeout(poll, 2000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [actorId, conversationId, loadHistory, refreshActiveTurn, runningAgentTurnKey]);
 
   // Lost-ACK pending submit lookup
   useEffect(() => {
@@ -2175,8 +2260,8 @@ export function useCompanionSession(params: {
       setError('Chưa kiểm tra được câu hỏi đã gửi.');
     });
     return () => controller.abort();
-  }, [actorId, api, busy, clearWorkspaceDraft, conversationId, draftEditVersion, pendingWorkspaceSubmit, refresh,
-    refreshActiveTurn, rememberAcceptedTurn, retry, saveWorkspaceDraft, workspaceContent]);
+  }, [actorId, api, busy, clearWorkspaceDraft, conversationId, draftEditVersion, pendingWorkspaceSubmit, pollEpoch, refresh,
+    refreshActiveTurn, rememberAcceptedTurn, saveWorkspaceDraft, workspaceContent]);
 
   // Image turn replay on reload
   useEffect(() => {
@@ -2241,12 +2326,21 @@ export function useCompanionSession(params: {
   }, [actorId, api, preselect]);
 
   const deleteConversation = useCallback(async (targetId: string) => {
-    if (!targetId || busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback) return false;
+    if (!targetId || busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback) {
+      throw Object.assign(new Error('Đang có yêu cầu hoặc phiên xử lý nền. Hãy chờ hoàn tất trước khi xóa hội thoại.'), { userSafe: true });
+    }
     let result;
     try { result = await api(`/conversations/${targetId}`, { method: 'DELETE' }); }
-    catch { throw new Error('Conversation deletion was not confirmed.'); }
+    catch { throw Object.assign(new Error('Không thể kết nối máy chủ để xóa hội thoại. Vui lòng thử lại sau.'), { userSafe: true }); }
     if (!alive.current) return false;
-    if (!result.success) throw new Error('Conversation deletion was not confirmed.');
+    if (!result.success && result.code !== 404) {
+      const msg = result.code === 409
+        ? 'Hội thoại đang có tác vụ xử lý chưa hoàn tất. Hãy chờ giây lát hoặc hủy tác vụ rồi thử lại.'
+        : result.code === 401 || result.code === 403
+          ? 'Bạn không có quyền xóa hội thoại này.'
+          : 'Không thể xóa hội thoại lúc này. Vui lòng thử lại sau.';
+      throw Object.assign(new Error(msg), { userSafe: true });
+    }
     setHistoryList(previous => previous.filter(item => item.id !== targetId));
     if (currentConversationId.current === targetId) resetConversation();
     void loadHistory();
@@ -2314,7 +2408,8 @@ export function useCompanionSession(params: {
     error,
     setError,
     retryCapabilities: () => {
-      setRetry(v => v + 1);
+      setCapabilityRetry(v => v + 1);
+      setPollEpoch(v => v + 1);
       if (currentConversationId.current && pendingWorkspaceSubmit?.kind !== 'ROADMAP_ACTION') {
         void refresh(currentConversationId.current, true);
       }
@@ -2425,6 +2520,7 @@ export function useCompanionSession(params: {
     handleSelectComposedOperatorAction,
     handlePrepareAppend,
     revokeCompanionClones,
+    wasTurnSubmittedInSession: (turnId: string) => sessionSubmittedTurnsRef.current.has(turnId),
     hasActiveClone: () => Boolean(conversationId && hasActiveCompanionClone(cloneFlowsRef.current, cloneDecisionTurnIds(conversation))),
   };
 }

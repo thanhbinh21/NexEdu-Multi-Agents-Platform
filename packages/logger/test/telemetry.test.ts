@@ -75,15 +75,31 @@ describe('telemetry preload', () => {
     const diagnostic = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     telemetry = await import('../src/telemetry');
     trace.getTracer('test').startSpan('bounded.operation').end();
-    metrics.getMeter('test').createCounter('bounded.operations').add(1, { outcome: 'success', actor_id: 'private-actor' });
+    metrics.getMeter('test').createCounter('bounded.operations').add(1, {
+      outcome: 'success',
+      effect: 'not_sent',
+      consumer_group: 'learning-group',
+      topic: 'enrollment.created',
+      provider_alias: 'deepseek-v4',
+      state: 'settled',
+      actor_id: 'private-actor',
+    });
     await telemetry.flushTelemetry();
     expect(exported.spans).toHaveLength(1);
     expect(exported.spans[0].resource.attributes).toMatchObject({ 'service.name': 'learning-service', 'service.role': 'api' });
     expect(JSON.stringify(exported.spans[0].resource.attributes)).not.toMatch(/private-token|process\.|host\./);
     expect(exported.metricExports).toBeGreaterThan(0);
-    expect(JSON.stringify(exported.metricData)).toContain('nexedu.service.process_heartbeat');
-    expect(JSON.stringify(exported.metricData)).not.toContain('private-actor');
-    expect(JSON.stringify(exported.metricData)).toContain('success');
+    const serializedMetrics = JSON.stringify(exported.metricData);
+    expect(serializedMetrics).toContain('nexedu.service.process_heartbeat');
+    expect(serializedMetrics).toContain('nexedu.process.cpu.time');
+    expect(serializedMetrics).toContain('nexedu.process.memory.rss');
+    expect(serializedMetrics).not.toContain('private-actor');
+    expect(serializedMetrics).toContain('success');
+    expect(serializedMetrics).toContain('not_sent');
+    expect(serializedMetrics).toContain('learning-group');
+    expect(serializedMetrics).toContain('enrollment.created');
+    expect(serializedMetrics).toContain('deepseek-v4');
+    expect(serializedMetrics).toContain('settled');
     exported.fail = true;
     trace.getTracer('test').startSpan('bounded.failure').end();
     await expect(telemetry.flushTelemetry()).resolves.toBeUndefined();
