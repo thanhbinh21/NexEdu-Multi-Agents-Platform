@@ -205,7 +205,8 @@ describe('NotificationEventsService registered event handlers', () => {
     }));
   });
 
-  it('keeps one Path payment notification when the order contains multiple Contents', async () => {
+  it('sends one Path payment email for multiple Contents and does not resend a delivered event', async () => {
+    vi.mocked(userLib.getUserData).mockResolvedValue({ name: 'Learner', email: 'learner@example.test' } as never);
     const event = envelope('path-payment', TOPICS.CREATOR_PATH_ORDER_COMPLETED, {
       order_id: courseId, user_id: 'learner-1', creator_id: 'creator-1', creator_path_id: courseId,
       path_revision: 1, path_fingerprint: 'published-path', path_title: 'Web development',
@@ -222,10 +223,21 @@ describe('NotificationEventsService registered event handlers', () => {
 
     expect(prisma.notification.upsert).toHaveBeenCalledOnce();
     expect(prisma.notification.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      create: expect.objectContaining({ type: 'PAYMENT_SUCCESS', channel: 'IN_APP',
+      create: expect.objectContaining({ type: 'PAYMENT_SUCCESS', channel: 'EMAIL', status: 'PENDING',
         metadata: expect.objectContaining({ creatorPathId: courseId }) }),
     }));
-    expect(mailerLib.sendEmail).not.toHaveBeenCalled();
+    expect(mailerLib.sendEmail).toHaveBeenCalledWith('learner@example.test', 'Đã ghi nhận thanh toán trên NexEdu', expect.any(String), event.event_id);
+    expect(prisma.notification.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'SENT' }),
+    }));
+    for (const result of [
+      { id: 'notification-1', status: 'SENT' },
+      { id: 'notification-1', status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNCERTAIN' },
+    ]) {
+      prisma.notification.upsert.mockResolvedValueOnce(result);
+      await service.replayDeadLetter(TOPICS.CREATOR_PATH_ORDER_COMPLETED, event);
+    }
+    expect(mailerLib.sendEmail).toHaveBeenCalledOnce();
   });
 
   it('announces learning access only after the enrollment event', async () => {
