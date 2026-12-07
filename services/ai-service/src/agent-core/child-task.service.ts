@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   aiUnifiedCancelV1Schema, aiUnifiedTaskRefV1Schema, childTaskBindingV1Schema,
-  type AiBackgroundJobV4, type AiContextPacketV1, type AiRequestView, type AiRunDecisionV1,
+  type AiBackgroundJobV4, type AiContextPacketV1, type AiRequestView, type AiRunDecisionV1, type AiRunDecisionV2,
 } from '@lms/types';
 import type { AiChildTask, AiUnifiedArtifact, AiUnifiedRun, Prisma } from '../generated/prisma/index.js';
 import { unwrapUnifiedJsonIntentResult } from './policies/canonical-routes.js';
@@ -30,11 +30,12 @@ type Certainty = 'SETTLED' | 'UNKNOWN' | 'NOT_SENT';
 export class ChildTaskService {
   constructor(private readonly runtime: UnifiedCompanionService) {}
 
-  async delegate(actor: TaskActor, run: AiUnifiedRun, decision: Extract<AiRunDecisionV1, { kind: 'DELEGATE' }>, packet: AiContextPacketV1) {
+  async delegate(actor: TaskActor, run: AiUnifiedRun, decision: Extract<AiRunDecisionV1 | AiRunDecisionV2, { kind: 'DELEGATE' }>, packet: AiContextPacketV1) {
     if (decision.childKind !== 'KNOWLEDGE_ANALYST' || run.purpose !== 'MAIN' || run.sessionId
       || !packet.allowedCapabilities.includes('KNOWLEDGE_ANALYST')) throw operatorError('FORBIDDEN', 403);
     await this.runtime.assertPacketCurrent(actor, packet, readSignal());
     const routeSet = await this.runtime.routeConsentFor(run, 'KNOWLEDGE_SYNTHESIS');
+    let hasFollowUp = false;
     const taskId = await this.runtime.prisma.$transaction(async tx => {
       const authority = await this.authority(tx);
       await tx.$queryRaw`SELECT id FROM ai_unified_runs WHERE id = ${run.id} FOR UPDATE`;
@@ -44,21 +45,30 @@ export class ChildTaskService {
         || parent.contextHash !== packet.packetHash || parent.goalHash !== packet.goalHash || packet.ownerId !== actor.userId
         || packet.conversationId !== parent.conversationId || packet.runId !== parent.id || parent.deadlineAt <= new Date()) throw operatorError('STALE_TASK');
       const requestHash = serviceBodyHash({ parentRunId: parent.id, contextHash: packet.packetHash, decision });
-      const prior = await tx.aiChildTask.findFirst({ where: { parentRunId: parent.id } });
+      const prior = await tx.aiChildTask.findFirst({ where: { parentRunId: parent.id, kind: decision.childKind } });
       if (prior) {
         if (prior.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
+        const parsedPrior = childTaskBindingV1Schema.safeParse(prior.binding);
+        hasFollowUp = parsedPrior.success && parsedPrior.data.followUpChildKind === 'STUDY_COACH';
         return prior.id;
       }
       const id = randomUUID();
       const intent = analysisIntent(parent, packet, randomUUID(), routeSet);
       const allocation = await this.runtime.ledger.reserveInferenceIn(tx, intent);
       const expiry = new Date(Math.min(parent.payloadExpiresAt.getTime(), Date.parse(packet.expiresAt)));
+      const requestedFollowUp = decision.schemaVersion === 2 && decision.followUpChildKind === 'STUDY_COACH'
+        && parent.reservedGenerates + parent.usedGenerates + 2 <= parent.maxGenerates
+        ? { followUpChildKind: 'STUDY_COACH' as const, followUpGoal: decision.followUpGoal ?? decision.goal }
+        : undefined;
+      hasFollowUp = Boolean(requestedFollowUp);
       const binding = childTaskBindingV1Schema.parse({
         schemaVersion: 1, taskId: id, revision: 1, parentRunId: parent.id, conversationId: parent.conversationId,
         ownerId: actor.userId, kind: decision.childKind, purpose: 'ANALYSIS', goalHash: parent.goalHash, inputHash: serviceBodyHash(intent.messages),
         contextHash: packet.packetHash, parentEpoch: parent.workflowEpoch, workflowEpoch: 1, writerGeneration: authority.generation,
         sourceRefIds: analystPassages(packet).map(p => p.sourceRef.refId), profileVersion: parent.profileVersion, allocationId: allocation.id,
         deadlineAt: parent.deadlineAt.toISOString(), expiresAt: expiry.toISOString(),
+        goal: decision.goal,
+        ...(requestedFollowUp ?? {}),
       });
       const child = await tx.aiChildTask.create({ data: {
         id, parentRunId: parent.id, ownerId: actor.userId, conversationId: parent.conversationId, kind: binding.kind, purpose: binding.purpose,
@@ -70,7 +80,12 @@ export class ChildTaskService {
       await enqueueBackgroundJobV4(tx, jobRefs(child, 'RUN_CHILD'));
       return id;
     });
-    return { text: 'Mình đang phân tích ở chế độ nền. Bạn có thể tiếp tục trò chuyện và xem kết quả trong danh sách tác vụ.', taskId };
+    return {
+      text: hasFollowUp
+        ? 'Mình đang giao Knowledge Analyst phân tích chuyên sâu và sẽ tự động chuyển giao sang Study Coach để ôn tập sau khi hoàn tất. Bạn có thể tiếp tục trò chuyện và theo dõi tiến trình ngay bên dưới.'
+        : 'Mình đang phân tích ở chế độ nền. Bạn có thể tiếp tục trò chuyện và xem kết quả trong danh sách tác vụ.',
+      taskId,
+    };
   }
 
   async get(actor: TaskActor, conversationId: string, id: string) {
@@ -79,7 +94,8 @@ export class ChildTaskService {
       include: { artifacts: { where: { status: 'AVAILABLE', tombstonedAt: null, payloadExpiresAt: { gt: new Date() } }, select: { id: true, payload: true }, take: 1 } } });
     if (!child) throw operatorError('NOT_FOUND', 404);
     const now = new Date();
-    const expired = child.payloadExpiresAt <= now || Boolean(child.tombstonedAt);
+    const explicitEnded = ['CANCELLED', 'REVOKED', 'FAILED'].includes(child.status);
+    const expired = !explicitEnded && (child.status === 'EXPIRED' || child.payloadExpiresAt <= now);
     const status = expired ? 'EXPIRED' : child.status;
     const artifact = child.status === 'COMPLETED' && child.joinedAt && child.artifacts.length && !expired ? child.artifacts[0] : undefined;
     const artifactPayload = artifact?.payload as { title?: unknown; summary?: unknown } | null | undefined;
@@ -143,7 +159,15 @@ export class ChildTaskService {
       conversationId: artifact.conversationId, parentRunId: artifact.parentRunId, status: 'COMPLETED', joinedAt: { not: null },
       contextHash: artifact.contextHash, goalHash: artifact.goalHash, resultHash: artifact.resultHash, resultRevision: artifact.resultRevision,
       tombstonedAt: null, payloadExpiresAt: { gt: new Date() } }, include: { parentRun: true } });
-    if (!child || child.parentRun.status !== 'COMPLETED' || child.parentRun.tombstonedAt
+    const parsedBinding = child ? childTaskBindingV1Schema.safeParse(child.binding) : undefined;
+    const hasStudyFollowUp = parsedBinding?.success === true && parsedBinding.data.followUpChildKind === 'STUDY_COACH';
+    const validParentStatus = Boolean(
+      child && (
+        child.parentRun.status === 'COMPLETED'
+        || (hasStudyFollowUp && ['RUNNING', 'FAILED', 'UNKNOWN'].includes(child.parentRun.status))
+      ),
+    );
+    if (!child || !validParentStatus || child.parentRun.tombstonedAt
       || child.parentRun.contextHash !== artifact.contextHash || child.parentRun.goalHash !== artifact.goalHash) throw operatorError('SOURCE_UNAVAILABLE');
     await this.runtime.assertPacketCurrent(actor, child.parentRun.contextPacket, readSignal());
   }
@@ -305,7 +329,14 @@ export class ChildTaskService {
         && child.contextHash === child.parentRun.contextHash && !child.tombstonedAt && !child.parentRun.tombstonedAt;
       let result;
       if (fresh && view?.status === 'SETTLED' && certainty === 'SETTLED' && child.deliveryUntil > new Date()) {
-        try { result = bindAnalysisResult(childTaskBindingV1Schema.parse(child.binding), view!.result); } catch { /* Invalid model output has no learner artifact. */ }
+        try {
+          result = bindAnalysisResult(childTaskBindingV1Schema.parse(child.binding), view!.result);
+        } catch (err) {
+          console.warn('[ChildTaskService] bindAnalysisResult rejected settled output', {
+            taskId: child.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
       if (result) {
         const terminal = await tx.aiChildTask.update({ where: { id: child.id }, data: { status: 'COMPLETED', leaseUntil: null,
@@ -331,26 +362,103 @@ export class ChildTaskService {
         if (!code || !['EXPIRED', 'NOT_FOUND', 'FORBIDDEN', 'CONSENT_STALE', 'SOURCE_UNAVAILABLE'].includes(code)) throw error;
       }
     }
+    const parsedBinding = childTaskBindingV1Schema.safeParse(snapshot?.binding);
+    const hasFollowUpStudyCoach = parsedBinding.success && parsedBinding.data.followUpChildKind === 'STUDY_COACH';
+    let handoffPending: {
+      actor: TaskActor;
+      parentRun: AiUnifiedRun;
+      packet: AiContextPacketV1;
+      artifact: { id: string; title: string; summary: string; body: string };
+      followUpGoal: string;
+      fromTaskId: string;
+    } | undefined;
     await this.runtime.prisma.$transaction(async tx => {
       const authority = await this.authority(tx);
+      const snapshotConvId = parsedBinding.success ? parsedBinding.data.conversationId : undefined;
+      if (snapshotConvId && typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${snapshotConvId} FOR SHARE`;
+      } else {
+        const preChild = await tx.aiChildTask.findUnique({ where: { id: job.targetId }, select: { conversationId: true } });
+        if (preChild?.conversationId && typeof tx.$queryRaw === 'function') {
+          await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${preChild.conversationId} FOR SHARE`;
+        }
+      }
       const child = await this.lock(tx, job.targetId);
       const row = await lockBackgroundJob(tx, job);
       if (!row || row.deliveryState === 'COMPLETE') return;
       if (child?.kind === 'KNOWLEDGE_ANALYST' && child.status === 'COMPLETED' && !child.joinedAt && !child.tombstonedAt
         && !child.parentRun.tombstonedAt && child.backgroundRevision === job.targetRevision
         && child.workflowEpoch === job.workflowEpoch && child.writerGeneration === job.writerGeneration && child.profileVersion === job.profileVersion) {
-        await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${child.conversationId} FOR SHARE`;
+        if (!snapshotConvId && typeof tx.$queryRaw === 'function') {
+          await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${child.conversationId} FOR SHARE`;
+        }
         const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: child.conversationId } });
         const currentConsent = conversation?.status === 'ACTIVE' && conversation.ownerId === child.ownerId
           && conversation.engineVersion === 'UNIFIED_V1' && conversation.payloadExpiresAt > new Date()
           && conversation.profileVersion === child.parentRun.profileVersion && conversation.termsVersion === child.parentRun.termsVersion;
-        const disposition = await joinChildResult(tx, child, child.parentRun, currentConsent ? packet : null, authority.generation);
+        const existingCoach = hasFollowUpStudyCoach
+          ? await tx.aiChildTask.findFirst({ where: { parentRunId: child.parentRunId, kind: 'STUDY_COACH' }, select: { id: true } })
+          : null;
+        const shouldHandoff = hasFollowUpStudyCoach && !existingCoach && Boolean(currentConsent && packet);
+        let createdArtifact: { id: string; title: string; summary: string; body: string } | undefined;
+        const disposition = await joinChildResult(tx, child, child.parentRun, currentConsent ? packet : null, authority.generation, new Date(), {
+          keepParentRunning: shouldHandoff,
+          onArtifactCreated: (artifact) => { createdArtifact = artifact; },
+        });
         if (disposition === 'STALE') {
           await tx.aiChildTask.update({ where: { id: child.id }, data: { status: 'STALE' } });
           await this.endParent(tx, child, 'STALE');
+        } else if (disposition === 'JOINED' && shouldHandoff && createdArtifact && packet) {
+          handoffPending = {
+            actor: asActor(child),
+            parentRun: child.parentRun,
+            packet,
+            artifact: createdArtifact,
+            followUpGoal: (parsedBinding.success && (parsedBinding.data.followUpGoal ?? parsedBinding.data.goal)) || packet.goal,
+            fromTaskId: child.id,
+          };
         }
       }
       await this.completeJob(tx, job);
     });
+    if (handoffPending) {
+      const handoffFn = this.runtime.delegationHandler?.handoffToStudyCoach;
+      if (handoffFn) {
+        try {
+          await handoffFn(
+            handoffPending.actor,
+            handoffPending.parentRun,
+            {
+              schemaVersion: 2,
+              kind: 'DELEGATE',
+              childKind: 'STUDY_COACH',
+              goal: handoffPending.followUpGoal,
+            },
+            handoffPending.packet,
+            {
+              isBackgroundHandoff: true,
+              fromTaskId: handoffPending.fromTaskId,
+              artifactId: handoffPending.artifact.id,
+              title: handoffPending.artifact.title,
+              summary: handoffPending.artifact.summary,
+              body: handoffPending.artifact.body,
+            },
+            AbortSignal.timeout(120_000),
+          );
+        } catch (error) {
+          const errCode = (error as { code?: string })?.code;
+          const nextStatus = errCode === 'UNKNOWN_OUTCOME' ? 'UNKNOWN' : 'FAILED';
+          await this.runtime.prisma.aiUnifiedRun.updateMany({
+            where: { id: handoffPending.parentRun.id, status: 'RUNNING', workflowEpoch: handoffPending.parentRun.workflowEpoch },
+            data: { status: nextStatus },
+          });
+        }
+      } else {
+        await this.runtime.prisma.aiUnifiedRun.updateMany({
+          where: { id: handoffPending.parentRun.id, status: 'RUNNING', workflowEpoch: handoffPending.parentRun.workflowEpoch },
+          data: { status: 'COMPLETED' },
+        });
+      }
+    }
   }
 }

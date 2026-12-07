@@ -387,6 +387,9 @@ describe('Unified workspace read boundaries', () => {
     const historyPage = await service.history({ userId: 'learner-1', userRole: 'learner', traceId: '' }, { limit: 10 });
     const convHistory = historyPage.items.find(i => i.kind === 'CONVERSATION');
     expect(convHistory?.title).toBe('Giải thích PostgreSQL B-Tree Index');
+    expect(historyPage.items.map(i => i.id)).toContain(sessionId);
+    expect(historyPage.items.map(i => i.id)).toContain(analystChildId);
+    expect(historyPage.items.map(i => i.id)).not.toContain(coachChildId);
 
     const tasksPage = await service.tasks({ userId: 'learner-1', userRole: 'learner', traceId: '' }, { limit: 10 });
     expect(tasksPage.items.map(t => t.id)).toContain(sessionId);

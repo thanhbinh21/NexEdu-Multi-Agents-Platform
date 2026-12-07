@@ -1,5 +1,39 @@
 # Danh mục hình báo cáo
 
+## ILL-001 — Hình minh họa cho trang mở đầu cụm Slides, 08/12/2026
+
+Sáu SVG nguồn và PNG dùng trên sáu trang mở đầu đã đồng bộ vào deck gốc. Ảnh nền tham chiếu và sáu PNG minh họa được đặt theo manifest docs/report/documents/nexedu-slides/section-openers.json; readback và thumbnail đã xác nhận tại revision `LdnLHakxk3IY-A`. Nguồn, render và cách sử dụng ghi tại ILL-001-section-openers/README.md.
+
+## Slides bảo vệ — đã đồng bộ ảnh và ERD
+
+Đã chèn ảnh vào [deck gốc](https://docs.google.com/presentation/d/1wceOlIqMud-hZeDJkkffS9yPf8TIaEl10DvUGzvxrWg/edit). UI-001 dùng ở trang13–20; tên slide `nexedu_slide_13`…`nexedu_slide_20`, image IDs theo `nexedu_s<N>_e4` và `nexedu_s<N>_image2` cho ảnh thứ hai ở15/16/17/18. [Manifest file/caption](UI-001-slide-screens/README.md). Đã lấy ảnh gốc1440×1000 và deployment3840×2160; giữ tỷ lệ và xem bản render cuối.
+
+ERD-016: [Learning trích6bảng/5FK](ERD-016-learning-slide/README.md), chèn trang12, object `nexedu_s12_e4`. Thuộc tính/quan hệ đối chiếu DBML; validator draw.io0lỗi/0cảnh báo, đã kiểm PNG và slide. Có nhãn trích lược; không FK xuyên service. AWS vẫn ghi thiết kế, ảnh AI vẫn là kết quả đã lưu. Các ghi chép chưa chèn phía dưới là lịch sử.
+
+## UI-001 — Ảnh nguồn Slides bảo vệ, 07/12/2026
+
+[Danh mục15ảnh](UI-001-slide-screens/README.md):14ảnh phần tử ảnh từ REPORT_NEXEDU (ERD Learning, giao diện4.1–4.4/4.6–4.14) và homepage chụp từ runtime hiện tại. [Mapping trang12–25](../documents/nexedu-slides/CONTINUATION.md). Chỉ lấy ảnh theo quyền người dùng, không xuất/sửa bản luận văn. **Chưa chèn Google Slides**, chưa có object ID/QA output. ERD Learning toàn hình chưa đạt độ đọc khi đặt trong slide; cần bản trích phù hợp. AWS là thiết kế, ảnh AI là kết quả đã lưu.
+
+## UC-001 — Gộp actor tài khoản, 07/12/2026
+
+Đã gộp ba hình Người dùng có tài khoản về một actor trên cùng tệp Drive, chuyển đủ association và giữ ba generalization/35 include xác thực. Không đổi các use case hoặc quan hệ nghiệp vụ. PNG/SVG cập nhật native. Cấu trúc 0 lỗi, 0 chồng hình, 0 đường xuyên hình; còn 31 cảnh báo đường giao nhau do đường nối dài. Các ghi chép actor tài khoản lặp bên dưới là lịch sử.
+
+## UC-001 — Khôi phục include Đăng nhập theo PO, 07/12/2026
+
+Đã khôi phục 35 include tới Đăng nhập trong cùng tệp Drive. Hiện 53 use case/104 quan hệ: 43 include, 5 extend, 3 generalization, 53 association. Giữ các quan hệ nghiệp vụ mới; ghi rõ kiểm tra/tái sử dụng phiên trong hình. Nguồn và PNG/SVG cùng đường dẫn được cập nhật. Kiểm cấu trúc 0 lỗi; 0 chồng hình, 0 đường xuyên hình, còn 10 cảnh báo giao đường. Các mô tả bỏ include bên dưới là lịch sử.
+
+## UC-001 — Sửa trực tiếp sơ đồ Drive, 07/12/2026
+
+[Tệp Drive hiện hành](https://app.diagrams.net/#G1GvbEY5UyUwE5PAU69g71ntMLhD827U6R), [nguồn local](UC-001-nexedu-overview/nexedu-usecase.drawio), [PNG](UC-001-nexedu-overview/nexedu-usecase.png) và [quy tắc quan hệ](UC-001-nexedu-overview/README.md). Giữ 40 ID gốc, tổng 53 use case; bảy vai trò, 3 generalization/8 include/5 extend/53 association. Các hình actor cùng tên tham chiếu cùng vai trò. Chuẩn hóa động từ, bỏ include về Đăng nhập, sửa đường rời và bổ sung thực hành/chứng nhận. Xuất PNG/SVG native; 0 lỗi cấu trúc/0 chồng hình/0 đường xuyên hình, còn 10 cảnh báo đường giao nhau. Đọc lại Drive và đối chiếu chính xác nguồn sau ghi; chưa chèn Google Docs. Các mô tả UC-001 cũ bên dưới là lịch sử.
+
+## ERD-015 — DBML tổng hợp theo danh sách 50 bảng, 07/12/2026
+
+[File import dbdiagram](ERD-015-nexedu-combined/nexedu-erd.dbml) và [hướng dẫn](ERD-015-nexedu-combined/README.md). Đúng50bảng trong danh sách mới của người dùng, 836cột, 31FK vật lý và46tham chiếu logic màu cam `LOGICAL_*`; sáuTableGroup. Đối chiếu source schema và DBMLv2 parse PASS; cụm46+2+1+1 được giữ đúng nguồn, không tạo FK giả cho outbox/provider. Chưa import/render trên tài khoản dbdiagram, chưa sửa Docs hoặc database. Bộ này độc lập với82bảng ERD rút gọn lịch sử.
+
+## CLASS-001 — Một sơ đồ lớp tổng hợp, 07/12/2026
+
+Theo yêu cầu mới nhất, [nguồn draw.io một trang](CLASS-001-nexedu/nexedu-class-diagram.drawio) và [ảnh PNG tổng hợp](CLASS-001-nexedu/nexedu-class-diagram.png) thể hiện 40 lớp/interface chính, 48 quan hệ, một thành phần liên thông. Sáu service được nhóm trong cùng hình; năm cạnh HTTP nối Platform→Auth/Catalog/Learning, Payment→Catalog, AI→Learning theo caller/route thực. [Bằng chứng và hướng dẫn](CLASS-001-nexedu/README.md). Đối chiếu TypeScript AST, kiểm tra XML và xuất PNG native; chỉ thay tài sản báo cáo local, chưa chèn Google Docs hoặc commit. Phương án bảy trang ban đầu đã được thay bằng hình này.
+
 ## Learning — bỏ cụm 3, kiểm tra cụm 5, 06/12/2026
 
 Theo yêu cầu PO, đã lược `spaced_review_items`, `spaced_review_cohorts`, `spaced_review_attempts` khỏi DBML Learning. Learning hiện **26 bảng**, hai cụm FK **21+5**; tổng sáu ERD **82 bảng**, Platform giữ nguyên. Parse/export và bảo toàn cấu trúc/FK giữ lại PASS. Các số 29 Learning/85 tổng bên dưới là lịch sử trước thay đổi này.

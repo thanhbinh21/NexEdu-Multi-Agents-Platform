@@ -1,5 +1,9 @@
 # DBML hiện hành — mỗi cụm ít nhất 3 bảng
 
+## ERD tổng hợp theo danh sách mới — 07/12/2026
+
+Yêu cầu mới dùng đúng **50 bảng** được người dùng liệt kê ở Bảng 3.33: Auth5, Catalog9, Learning15, Payment9, AI8, Platform4. File tổng hợp riêng: [nexedu-erd.dbml](ERD-015-nexedu-combined/nexedu-erd.dbml); [hướng dẫn và phạm vi](ERD-015-nexedu-combined/README.md). Bộ này là một ERD nhập chung vào dbdiagram, có tham chiếu logic được đánh dấu `LOGICAL_*` bên cạnh FK vật lý. Không phải tổng bảng của toàn database, không thay các file theo service bên dưới hoặc tiêu chí kiểm toán active trước đây.
+
 ## Learning — bỏ cụm 3, kiểm tra cụm 5, 06/12/2026
 
 Theo yêu cầu PO, đã lược `spaced_review_items`, `spaced_review_cohorts`, `spaced_review_attempts` khỏi DBML Learning. Learning hiện **26 bảng**, hai cụm FK **21+5**; tổng sáu ERD **82 bảng**, Platform giữ nguyên. Parse/export và bảo toàn cấu trúc/FK giữ lại PASS. Các số 29 Learning/85 tổng bên dưới là lịch sử trước thay đổi này.

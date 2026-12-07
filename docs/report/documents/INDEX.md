@@ -1,5 +1,33 @@
 # Danh mục tài liệu báo cáo
 
+## Slides — logo IUH trên toàn bộ deck, 08/12/2026
+
+Đã bổ sung logo cho 25 slide còn thiếu trong [Google Slides](https://docs.google.com/presentation/d/1wceOlIqMud-hZeDJkkffS9yPf8TIaEl10DvUGzvxrWg/edit): 21 logo xanh ở trang nền trắng, 4 logo trắng ở trang nền tối. Logo trang 1–6 được giữ nguyên. Readback revision `mQuoiHLBZ0PgCQ`; thumbnail đại diện xác nhận logo nằm gọn ở góc trên phải, không che tiêu đề hay hình minh họa. Chi tiết tại [checkpoint Slides](nexedu-slides/CONTINUATION.md) và [manifest](nexedu-slides/section-openers.json).
+
+## Slides — trang mở đầu cụm theo ảnh mẫu, 08/12/2026
+
+Đã đồng bộ sáu trang mở đầu theo ảnh mẫu: nền navy họa tiết vàng/cyan, tiêu đề trắng 32pt, mô tả 18pt và một minh họa theo chủ đề mỗi trang. Chữ là native; chân trang “Nhóm 086” dùng nền mẫu, số trang native. Đặt trước đúng sáu cụm và đánh số nội dung 01–30; tổng 31 slide gồm bìa. Slide 2 đã cập nhật mục lục khớp sáu tên cụm. Đã đọc lại cấu trúc và xem thumbnail các trang mở đầu cùng agenda sau sửa. Manifest tại nexedu-slides/section-openers.json; checkpoint chi tiết ở nexedu-slides/CONTINUATION.md.
+
+## Slides — nhãn nhóm chân trang, 08/12/2026
+
+Đã thêm text native “Nhóm 086” ở góc trái chân trang của slide2–25, Arial10pt trắng, vị trí đồng nhất x0,65in/y7,10in. Bìa không thêm nhãn mới. Thực hiện qua browser do Drive API báo USER_NOT_LOGGED_IN; người dùng đồng ý tạm dừng thao tác đồng thời. Đã rà thumbnail SVG đủ24nhãn, mỗi trang đúng một nhãn/footer, cùng tọa độ và style; xem trực tiếp trang đầu và cuối. Giữ các cập nhật giao diện do người dùng thực hiện cùng lúc, không ghi đè từ snapshot cũ.
+
+## Slides bảo vệ — đã hoàn thiện25trang
+
+Đã sửa trực tiếp [Google Slides](https://docs.google.com/presentation/d/1wceOlIqMud-hZeDJkkffS9yPf8TIaEl10DvUGzvxrWg/edit), giữ nguyên trang1–11 và dựng trang12–25 theo cùng exemplar/font/header/footer. Có ERD Learning trích6bảng,7trang giao diện, thiết kế triển khai, kiểm thử/đánh giá, hạn chế/hướng phát triển, tổng kết, demo và cảm ơn. Đủ14speaker notes. Readback revision `nKXsaNRnlWBU7Q` xác nhận25slide đúng thứ tự và11trang đầu không đổi; đã xem bản render cuối, checker0finding. [Hồ sơ tiếp tục](nexedu-slides/CONTINUATION.md), [ảnh nguồn](../figures/UI-001-slide-screens/README.md), [ERD](../figures/ERD-016-learning-slide/README.md). Không sửa Google Docs, source hoặc database, không chạy provider/test. Dòng chuẩn bị/chờ công cụ bên dưới là lịch sử, đã giải quyết.
+
+## Slides bảo vệ — chuẩn bị trang12–25, 07/12/2026
+
+Đích Google Slides `1wceOlIqMud-hZeDJkkffS9yPf8TIaEl10DvUGzvxrWg`. Người dùng đã cho phép thực hiện và yêu cầu đồng bộ trang1–11; giữ nguyên11trang đầu. [Nội dung14trang, bố cục, ảnh và ghi chú trình bày](nexedu-slides/CONTINUATION.md) đã chuẩn bị; [ảnh nguồn từ REPORT_NEXEDU và homepage](../figures/UI-001-slide-screens/README.md). **Chưa sửa Google Slides**, chưa render/QA bộ25trang. Driver hiện tại chưa được cấp công cụ Google Drive/Slides dù người dùng đã cài và xác nhận kết nối; không yêu cầu kết nối lại. Điểm tiếp tục: nạp công cụ vào phiên, đọc native deck hiện hành, chọn bản trích ERD dễ đọc, dựng trang12–25 theo exemplar rồi verify25trang và bảo toàn11trang đầu. Không sửa Google Docs, source, database hoặc chạy provider/test.
+
+## ERD-015 — Mã DBML theo Bảng 3.33, 07/12/2026
+
+Đã tạo [DBML tổng hợp để người dùng tự import](../figures/ERD-015-nexedu-combined/nexedu-erd.dbml), đúng50bảng mới gửi/836cột;31FK và46tham chiếu logic được phân biệt. Parse và đối chiếu schema PASS; [phạm vi, cách import và giới hạn bố cục](../figures/ERD-015-nexedu-combined/README.md). Không chèn hoặc sửa Google Docs.
+
+## CLASS-001 — Sơ đồ lớp tổng hợp, 07/12/2026
+
+Đã hoàn thành tài sản hình local: [một sơ đồ draw.io kết nối sáu service](../figures/CLASS-001-nexedu/nexedu-class-diagram.drawio), [PNG](../figures/CLASS-001-nexedu/nexedu-class-diagram.png) và [hồ sơ source](../figures/CLASS-001-nexedu/README.md). Có 40 lớp/interface, 48 quan hệ và một thành phần liên thông. Chưa chèn Google Docs, chưa thay nội dung chương hoặc số hình trong tài liệu đích.
+
 ## Learning — bỏ cụm 3, kiểm tra cụm 5, 06/12/2026
 
 Theo yêu cầu PO, đã lược `spaced_review_items`, `spaced_review_cohorts`, `spaced_review_attempts` khỏi DBML Learning. Learning hiện **26 bảng**, hai cụm FK **21+5**; tổng sáu ERD **82 bảng**, Platform giữ nguyên. Parse/export và bảo toàn cấu trúc/FK giữ lại PASS. Các số 29 Learning/85 tổng bên dưới là lịch sử trước thay đổi này.

@@ -754,7 +754,7 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
       matches = fallbackIds
         .map(id => dataset.items.find(item => item.id === id))
         .filter((item): item is RoadmapItem => Boolean(item))
-        .map(item => ({ item, score: 50_000, passages: itemPassages(item, 50_000, query) }));
+        .map(item => ({ item, score: 0, passages: itemPassages(item, 0, query) }));
     }
   } else {
     matches = candidateItems(dataset, query).filter(candidate => candidate.score >= 40).slice(0, COMPANION_BOUNDS.supportingCards);
@@ -841,8 +841,9 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
       .sort((a, b) => b.gate.overlapCount - a.gate.overlapCount || b.gate.score - a.gate.score || a.passage.locator.localeCompare(b.passage.locator));
     directlyRelevantCount += ranked.length;
 
+    const maxPassagesPerItem = hasExplicitSelection ? (matches.length <= 2 ? 6 : matches.length <= 4 ? 4 : 2) : 2;
     const itemSlots: CompanionKnowledgePassage[] = [];
-    for (const entry of ranked.slice(0, 2)) {
+    for (const entry of ranked.slice(0, maxPassagesPerItem)) {
       const passageTokens = new Set(tokens(entry.passage.text));
       for (const c of queryConcepts) {
         if (passageTokens.has(c)) matchedConcepts.add(c);
