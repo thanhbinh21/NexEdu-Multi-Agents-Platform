@@ -37,6 +37,7 @@ import {
 } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { recordAiTaskTerminal } from '../observability/ai-runtime-metrics.service.js';
 import {
   AI_POLICY,
   GROQ_MODEL,
@@ -912,6 +913,7 @@ export class ResearchTaskService {
             handoffRevision: 0,
           },
         });
+        recordAiTaskTerminal('completed');
         return { created: false, view: toResearchView(task) };
       }
 
@@ -1241,6 +1243,7 @@ export class ResearchTaskService {
         },
       });
       if (updated.count === 1) {
+        recordAiTaskTerminal('cancelled');
         const latest = await this.prisma.researchTask.findUnique({
           where: { id: existing.id },
           include: { delegation: { select: { originTurnId: true } } },

@@ -8,6 +8,8 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  ExternalLink,
+  Gauge,
   RefreshCw,
   ServerCrash,
   ShieldAlert,
@@ -28,6 +30,8 @@ import {
   getAdminNotificationHistoryAction,
 } from '@/app/actions/admin/ops';
 import { getAdminReconciliationFindingsAction } from '@/app/actions/admin/reconciliation';
+import { getAdminTechnicalMonitoringAction } from '@/app/actions/admin/technical-monitoring';
+import type { AdminTechnicalMonitoringDto } from '@/app/actions/admin/types';
 import { getAdminUserStats } from '@/app/actions/admin/users';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { AdminDataState, AdminMetricCard } from '@/components/admin/admin-primitives';
@@ -73,10 +77,46 @@ function laneBadgeVariant(health: LaneHealth): 'success' | 'warning' | 'danger' 
   return 'outline';
 }
 
+function monitoringBadgeVariant(status: AdminTechnicalMonitoringDto['status']): 'success' | 'warning' | 'danger' | 'outline' {
+  if (status === 'OPERATIONAL') return 'success';
+  if (status === 'DEGRADED') return 'warning';
+  return 'outline';
+}
+
+function formatMonitoringFreshness(monitoring: AdminTechnicalMonitoringDto): string {
+  if (monitoring.mode === 'development') return 'Chế độ Development mặc định — không truy vấn giám sát';
+  if (!monitoring.freshnessAt) return 'Chưa có dấu thời gian thu thập mới';
+  const updatedText = ICT_TIME.format(new Date(monitoring.freshnessAt));
+  const staleText = monitoring.staleSeconds !== null ? `dữ liệu trễ ${monitoring.staleSeconds} giây` : 'chưa rõ độ trễ';
+  return `Cập nhật lúc ${updatedText} · ${staleText}`;
+}
+
 export default function AdminSystemOverviewPage() {
   const [lanes, setLanes] = useState<SystemLaneStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
+  const [monitoring, setMonitoring] = useState<AdminTechnicalMonitoringDto | null>(null);
+  const [monitoringLoading, setMonitoringLoading] = useState(true);
+  const [monitoringError, setMonitoringError] = useState<string | null>(null);
+
+  const loadMonitoring = useCallback(async (forceRefresh = false) => {
+    setMonitoringLoading(true);
+    setMonitoringError(null);
+    try {
+      const response = await getAdminTechnicalMonitoringAction({ forceRefresh });
+      if (response.success && response.data) {
+        setMonitoring(response.data);
+      } else {
+        setMonitoring(null);
+        setMonitoringError(response.message || 'Không thể tải trạng thái giám sát kỹ thuật.');
+      }
+    } catch {
+      setMonitoring(null);
+      setMonitoringError('Không thể tải trạng thái giám sát kỹ thuật.');
+    } finally {
+      setMonitoringLoading(false);
+    }
+  }, []);
 
   const loadSystemOverview = useCallback(async () => {
     setLoading(true);
@@ -431,8 +471,11 @@ export default function AdminSystemOverviewPage() {
   }, []);
 
   useEffect(() => {
-    return scheduleTask(() => void loadSystemOverview());
-  }, [loadSystemOverview]);
+    return scheduleTask(() => {
+      void loadSystemOverview();
+      void loadMonitoring(false);
+    });
+  }, [loadSystemOverview, loadMonitoring]);
 
   const counts = useMemo(() => {
     const healthy = lanes.filter((l) => l.health === 'HEALTHY').length;
@@ -449,7 +492,16 @@ export default function AdminSystemOverviewPage() {
         description="Kiểm tra khả dụng và độ tươi dữ liệu của các service, worker outbox, Kafka DLQ và đối soát tài chính."
         meta={checkedAt ? <span>Kiểm tra lúc {ICT_TIME.format(new Date(checkedAt))} (ICT)</span> : undefined}
         actions={
-          <Button type="button" size="sm" variant="outline" onClick={() => void loadSystemOverview()} disabled={loading}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void loadSystemOverview();
+              void loadMonitoring(true);
+            }}
+            disabled={loading || monitoringLoading}
+          >
             <RefreshCw className={`mr-1.5 size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             Kiểm tra lại
           </Button>
@@ -535,6 +587,92 @@ export default function AdminSystemOverviewPage() {
           ))}
         </div>
       </AdminDataState>
+
+      <section aria-labelledby="admin-technical-monitoring-heading">
+        <Card className="rounded-2xl border-white/80 bg-card/85 shadow-xs">
+          <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Gauge className="size-4 text-primary" aria-hidden="true" />
+                <CardTitle id="admin-technical-monitoring-heading" className="text-base font-bold">
+                  Giám sát kỹ thuật
+                </CardTitle>
+                {!monitoringLoading && monitoring && (
+                  <Badge variant={monitoringBadgeVariant(monitoring.status)}>
+                    {monitoring.statusLabel}
+                  </Badge>
+                )}
+              </div>
+              <CardDescription className="text-xs leading-relaxed">
+                {monitoringLoading
+                  ? 'Đang kiểm tra trạng thái giám sát kỹ thuật...'
+                  : monitoringError
+                    ? monitoringError
+                    : monitoring?.summary ?? 'Chưa có thông tin giám sát kỹ thuật.'}
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void loadMonitoring(true)}
+                disabled={monitoringLoading}
+              >
+                <RefreshCw className={`mr-1.5 size-3.5 ${monitoringLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                Làm mới
+              </Button>
+              {monitoring?.mode === 'observability' && monitoring.grafanaHref && (
+                <Button asChild size="sm">
+                  <a
+                    href={monitoring.grafanaHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Mở giám sát kỹ thuật
+                    <ExternalLink className="ml-1.5 size-3.5" aria-hidden="true" />
+                  </a>
+                </Button>
+              )}
+            </div>
+          </CardHeader>
+
+          {monitoring && monitoring.mode === 'observability' && (
+            <CardContent className="space-y-3 pt-1">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-border/60 bg-background/60 p-3">
+                  <p className="text-[11px] font-medium text-muted-foreground">Lượt truy cập/phút</p>
+                  <p className="mt-1 text-lg font-bold tabular-nums text-foreground">
+                    {monitoring.requestsPerMinute !== null
+                      ? monitoring.requestsPerMinute.toLocaleString('vi-VN')
+                      : 'Chưa có dữ liệu'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-background/60 p-3">
+                  <p className="text-[11px] font-medium text-muted-foreground">Thời gian phản hồi 95%</p>
+                  <p className="mt-1 text-lg font-bold tabular-nums text-foreground">
+                    {monitoring.p95LatencyMs !== null
+                      ? `${monitoring.p95LatencyMs.toLocaleString('vi-VN')} ms`
+                      : 'Chưa có dữ liệu'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-background/60 p-3">
+                  <p className="text-[11px] font-medium text-muted-foreground">Tỷ lệ lỗi</p>
+                  <p className="mt-1 text-lg font-bold tabular-nums text-foreground">
+                    {monitoring.errorRatePct !== null
+                      ? `${monitoring.errorRatePct.toLocaleString('vi-VN')}%`
+                      : 'Chưa có dữ liệu'}
+                  </p>
+                </div>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {formatMonitoringFreshness(monitoring)}
+                {monitoring.activeServices !== null ? ` · ${monitoring.activeServices} tiến trình đang gửi telemetry` : ''}
+              </p>
+            </CardContent>
+          )}
+        </Card>
+      </section>
     </div>
   );
 }

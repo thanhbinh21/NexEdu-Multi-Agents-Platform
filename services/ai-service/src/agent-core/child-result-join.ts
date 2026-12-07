@@ -5,7 +5,11 @@ import { analystPassages } from '../learning-research/knowledge-analyst.js';
 
 /** Caller locks the parent and child and obtains this packet from the fresh owner-read check. */
 export async function joinChildResult(tx: Prisma.TransactionClient, child: AiChildTask, run: AiUnifiedRun,
-  currentPacket: AiContextPacketV1 | null, generation: number, now = new Date()) {
+  currentPacket: AiContextPacketV1 | null, generation: number, now = new Date(),
+  options?: {
+    keepParentRunning?: boolean;
+    onArtifactCreated?: (artifact: { id: string; title: string; summary: string; body: string }) => void;
+  }) {
   if (child.joinedAt) return 'ALREADY_JOINED';
   if (child.parentRunId !== run.id || child.ownerId !== run.ownerId || child.conversationId !== run.conversationId) return 'STALE';
   const result = childResultV1Schema.safeParse(child.result);
@@ -24,13 +28,21 @@ export async function joinChildResult(tx: Prisma.TransactionClient, child: AiChi
     || serviceBodyHash(result.data) !== child.resultHash) return 'STALE';
   const payload = { ...result.data.artifact, limitations: result.data.limitations };
   const sourceRefs = result.data.sourceRefIds.map(id => passages.find(p => p.sourceRef.refId === id)!.sourceRef);
-  await tx.aiUnifiedArtifact.create({ data: {
+  const created = await tx.aiUnifiedArtifact.create({ data: {
     ownerId: run.ownerId, conversationId: run.conversationId, parentRunId: run.id, childTaskId: child.id,
     kind: 'KNOWLEDGE_ANALYSIS', goalHash: run.goalHash, contextHash: run.contextHash, payload, sourceRefs,
     resultRevision: child.resultRevision, resultHash: child.resultHash, payloadExpiresAt: child.payloadExpiresAt,
     metadataExpiresAt: child.metadataExpiresAt,
   } });
+  options?.onArtifactCreated?.({
+    id: created.id,
+    title: result.data.artifact.title,
+    summary: result.data.artifact.summary,
+    body: result.data.artifact.body,
+  });
   await tx.aiChildTask.update({ where: { id: child.id }, data: { joinedAt: now } });
-  await tx.aiUnifiedRun.update({ where: { id: run.id }, data: { status: 'COMPLETED' } });
+  if (!options?.keepParentRunning) {
+    await tx.aiUnifiedRun.update({ where: { id: run.id }, data: { status: 'COMPLETED' } });
+  }
   return 'JOINED';
 }

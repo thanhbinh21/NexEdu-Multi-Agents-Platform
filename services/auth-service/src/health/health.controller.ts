@@ -2,6 +2,7 @@ import { Controller, Get, Req, Res, HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 import type { Response } from 'express';
 import type { ApiResponse } from '@lms/types';
+import { recordServiceReadiness } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service';
 import { isAuthRateLimiterReady } from '../auth/auth-rate-limit';
 
@@ -31,6 +32,7 @@ export class HealthController {
       const [, limiterReady] = await Promise.all([this.prisma.$queryRaw`SELECT 1`, isAuthRateLimiterReady()]);
       if (!limiterReady) throw new Error('Auth rate limiter is not ready');
       res.status(HttpStatus.OK);
+      recordServiceReadiness(true);
       return {
         success: true,
         code: HttpStatus.OK,
@@ -39,6 +41,7 @@ export class HealthController {
         trace_id: traceId,
       };
     } catch {
+      recordServiceReadiness(false);
       res.status(HttpStatus.SERVICE_UNAVAILABLE);
       return {
         success: false,

@@ -23,6 +23,7 @@ import { getCacheClient } from '@lms/cache';
 import { Prisma as PrismaRuntime } from '../generated/prisma/index.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import { recordAiProviderAttempt } from '../observability/ai-runtime-metrics.service.js';
 import { AI_POLICY, GROQ_MODEL, capabilityScope, deriveAgentRoutingRequirements, loadGroqProfile,
   loadDeepSeekServingProfile, loadVibiQualificationProfile, resolveAgentRouting, type ProviderProfile,
   type VibiModel } from '../agent-core/policies/ai-policy.js';
@@ -1088,9 +1089,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         || p.rights.accessScope !== 'PUBLIC')) throw new AiCapabilityError('FORBIDDEN');
     const {packetHash,...contents} = packet.data;
     if (serviceBodyHash(contents) !== packetHash) throw new AiCapabilityError('FORBIDDEN');
+    const maxDeadlineMs = step.child && childFence && intent.logicalStepId === 'study-child'
+      ? step.child.deadlineAt.getTime()
+      : run.deadlineAt.getTime();
     if (run.status !== 'RUNNING' || run.writerGeneration !== generation || run.revision !== intent.runRevision || run.workflowEpoch !== intent.workflowEpoch
       || step.generateCount !== 1 || step.status !== 'RESERVED' || run.reservedGenerates < 1 || run.reservedGenerates + run.usedGenerates > run.maxGenerates
-      || run.deadlineAt.getTime() < Date.parse(intent.deadlineAt) || now >= Date.parse(intent.deadlineAt)) throw new AiCapabilityError('FORBIDDEN');
+      || maxDeadlineMs < Date.parse(intent.deadlineAt) || now >= Date.parse(intent.deadlineAt)) throw new AiCapabilityError('FORBIDDEN');
     const session = run.session;
     if (run.sessionId && (!session || session.status !== 'ACTIVE' || session.tombstonedAt || session.payloadExpiresAt.getTime() <= now
       || session.revision !== run.sessionRevision || session.stage !== run.sessionStage || session.sourcePacketHash !== run.sourcePacketHash
@@ -4688,6 +4692,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       } });
       if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
     });
+    const createdMs = attempt.createdAt instanceof Date ? attempt.createdAt.getTime() : Number.isFinite(Date.parse(attempt.createdAt)) ? Date.parse(attempt.createdAt) : undefined;
+    const attemptOutcome = outcomeOverride || costAnomaly || failureDiagnostic ? 'failed' : 'settled';
+    recordAiProviderAttempt(row.provider, attemptOutcome, createdMs !== undefined ? Math.max(0, (this.now() - createdMs) / 1000) : undefined);
   }
 
   private async holdProviderUsageUnknown(row: any, attempt: any, generation: number, budget: BudgetReservation,
@@ -4729,6 +4736,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       } });
       if (!updated.count) throw new AiCapabilityError('UNAVAILABLE');
     });
+    const createdMs = attempt.createdAt instanceof Date ? attempt.createdAt.getTime() : Number.isFinite(Date.parse(attempt.createdAt)) ? Date.parse(attempt.createdAt) : undefined;
+    recordAiProviderAttempt(row.provider, 'unknown', createdMs !== undefined ? Math.max(0, (this.now() - createdMs) / 1000) : undefined);
   }
 
   private toView(row: any): AiRequestView {

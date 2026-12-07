@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Archive, BookOpen, ChevronDown, GraduationCap, Monitor, Moon, MoreHorizontal, PencilLine, Plus, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
-import type { AiLearnerPreferenceValueV1, AiProfileBatchUpdateItemV2, AiProfileFieldKeyV2, AiProfileFieldViewV2, AiProfileViewV2, CompanionContextRef, OwnerRoadmapActionOperation, OwnerStructureEditChangeV3, PersonalRoadmapView, ResearchViewV1, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
+import type { AiLearnerPreferenceValueV1, AiProfileBatchUpdateItemV2, AiProfileFieldKeyV2, AiProfileFieldViewV2, AiProfileViewV2, CompanionContextRef, OwnerRoadmapActionOperation, OwnerStructureEditChangeV3, PersonalRoadmapListResult, PersonalRoadmapView, ResearchViewV1, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
 import { aiProfileViewV2Schema, aiStudySessionViewV1Schema, companionContextRefSchema, companionConversationViewSchema, withReturnIntent } from '@lms/types';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { AiWorkspaceAuthLoading, AiWorkspaceFrame } from '@/components/ai/ai-workspace-shell';
@@ -31,7 +31,6 @@ import { AgentWorkspaceSidebar } from './agent-workspace-sidebar';
 import {
   normalizeWorkspaceUrlParams,
   parseUnifiedWorkspaceUrl,
-  followWorkspaceUrlSelection,
   isWorkspaceSubmitReady,
   parseWorkspaceCommand,
   resolveWorkspaceHeaderTitle,
@@ -61,14 +60,14 @@ type WorkspaceParsedUrl = UnifiedWorkspaceUrl & {
 type WorkspacePath = '/ai' | '/my-roadmaps/operator';
 type NavigateWorkspace = (params: URLSearchParams, push?: boolean, preserveSelection?: boolean) => void;
 const ROADMAP_WORKFLOW_STAGE_LABELS: Record<string, string> = {
-  BRIEF: 'Nhập mục tiêu',
-  DISCOVERY: 'Tìm nguồn phù hợp',
-  DRAFT: 'Đang chuẩn bị đề xuất',
-  WAITING_INPUT: 'Chờ bổ sung thông tin',
-  WAITING_CONFIRMATION: 'Chờ xác nhận',
-  VERIFYING: 'Đang kiểm chứng',
+  BRIEF: 'Thu thập thông tin',
+  DISCOVERY: 'Đang tạo bản xem trước',
+  DRAFT: 'Bản xem trước sẵn sàng',
+  WAITING_INPUT: 'Cần làm rõ thông tin',
+  WAITING_CONFIRMATION: 'Sẵn sàng lưu lộ trình',
+  VERIFYING: 'Đang lưu lộ trình',
   SAVED: 'Đã lưu lộ trình',
-  UNKNOWN: 'Chờ kiểm chứng trạng thái',
+  UNKNOWN: 'Cần kiểm tra trạng thái',
 };
 
 const unifiedRoadmapPrompt = 'Giúp tôi lập lộ trình học cho mục tiêu sau: ';
@@ -335,10 +334,6 @@ function ComposedStructureEditFields({
   );
 }
 
-function workspaceSelectionKey(url: UnifiedWorkspaceUrl) {
-  return JSON.stringify([url.conversationId, url.taskId, url.requestRecoveryId, url.preselect, url.focus?.kind === 'workflow' ? url.focus.id : null]);
-}
-
 export function preferenceEditValues(preference: AiLearnerPreferenceValueV1) {
   return {
     kind: preference.kind,
@@ -409,6 +404,9 @@ function AgentWorkspaceForActor({
   const [studyError, setStudyError] = useState('');
   const [prefsDialogOpen, setPrefsDialogOpen] = useState(false);
   const [profileView, setProfileView] = useState<AiProfileViewV2 | null>(null);
+  const profileViewRef = useRef<AiProfileViewV2 | null>(null);
+  profileViewRef.current = profileView;
+  const [ownedRoadmapsCache, setOwnedRoadmapsCache] = useState<PersonalRoadmapListResult | null>(null);
   const [profileDraft, setProfileDraft] = useState<Record<AiProfileFieldKeyV2, string>>({
     GOAL: '',
     BACKGROUND: '',
@@ -453,12 +451,15 @@ function AgentWorkspaceForActor({
     setPrefsError('');
     setPrefsNotice('');
     setPrefConfirmed(false);
-    if (profileView) syncProfileDraftFromView(profileView);
-  }, [profileView, syncProfileDraftFromView]);
+    if (profileViewRef.current) syncProfileDraftFromView(profileViewRef.current);
+  }, [syncProfileDraftFromView]);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const focusReturnRequested = useRef(false);
   const projectedSelection = useRef(0);
+  const confirmedApplyTaskRef = useRef<string | null>(null);
+  const autoPreparedTurnIdsRef = useRef<Set<string>>(new Set());
+  const [autoPreparingTurnId, setAutoPreparingTurnId] = useState<string | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const headerMenuRef = useRef<HTMLDivElement>(null);
   const headerMenuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -542,7 +543,7 @@ function AgentWorkspaceForActor({
     if (!actorId) return;
     const requestActorId = actorId;
     const requestGeneration = ++prefsLoadGeneration.current;
-    setPrefsLoading(true);
+    if (!profileViewRef.current) setPrefsLoading(true);
     setPrefsError('');
     const result = await personalApi<unknown>('/api/learning-companion/preferences?schemaVersion=2', { method: 'GET' }, requestActorId);
     if (requestGeneration !== prefsLoadGeneration.current || prefsActorIdRef.current !== requestActorId) return;
@@ -554,12 +555,12 @@ function AgentWorkspaceForActor({
         : 'Chưa thể tải Hồ sơ AI lúc này.');
       return;
     }
+    const changed = JSON.stringify(profileViewRef.current) !== JSON.stringify(parsed.data);
     setProfileView(parsed.data);
-    syncProfileDraftFromView(parsed.data);
+    if (changed) syncProfileDraftFromView(parsed.data);
   }, [actorId, syncProfileDraftFromView]);
 
   const openPreferencesDialog = useCallback(() => {
-    setPrefsError('');
     clearPreferenceDraft();
     setPrefsDialogOpen(true);
     void loadPreferences();
@@ -573,8 +574,12 @@ function AgentWorkspaceForActor({
     if (urlParams.view === 'preferences') syncWorkspaceView();
   }, [clearPreferenceDraft, syncWorkspaceView, urlParams.view]);
 
+  const prevUrlViewRef = useRef<UnifiedWorkspaceUrl['view'] | undefined>(undefined);
   useEffect(() => {
     if (!unified) return;
+    const prevView = prevUrlViewRef.current;
+    prevUrlViewRef.current = urlParams.view;
+    if (prevView === urlParams.view) return;
     if (urlParams.view === 'tasks') openResearchActivity();
     else {
       setActiveOverlay((prev) => prev === 'RESEARCH_ACTIVITY' ? 'NONE' : prev);
@@ -694,6 +699,21 @@ function AgentWorkspaceForActor({
   const unifiedHistory = useUnifiedWorkspaceHistory(unified ? actorId : null,
     `${companion.historyList[0]?.id ?? ''}:${companion.historyList.length}`);
 
+  const activeAgentActivityCount = useMemo(
+    () => (companion.conversation?.turns ?? []).filter(
+      (t) => t.agentActivity && (t.agentActivity.overallStatus === 'RUNNING' || t.agentActivity.overallStatus === 'HANDING_OFF'),
+    ).length,
+    [companion.conversation?.turns],
+  );
+  const prevActiveAgentCountRef = useRef(0);
+  useEffect(() => {
+    const prev = prevActiveAgentCountRef.current;
+    prevActiveAgentCountRef.current = activeAgentActivityCount;
+    if (unified && prev > 0 && activeAgentActivityCount < prev) {
+      void unifiedHistory.loadPage();
+    }
+  }, [activeAgentActivityCount, unified, unifiedHistory.loadPage]);
+
   const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
   const handleOpenSidebar = useCallback(() => setSidebarOpen(true), []);
 
@@ -709,8 +729,10 @@ function AgentWorkspaceForActor({
   // Load delegations for the active conversation & auto-refresh turns when delegated research joins (§14.3)
   useEffect(() => {
     if (!actorId || !companion.conversationId) return;
+    if (companion.conversation?.conversationId !== companion.conversationId) return;
+    if (companion.conversation.engineVersion === 'UNIFIED_V1' && !delegationSyncKey) return;
     void researchActivity.loadConversationDelegations(companion.conversationId);
-  }, [actorId, companion.conversationId, companion.conversation?.revision, delegationSyncKey, researchActivity.loadConversationDelegations]);
+  }, [actorId, companion.conversation?.conversationId, companion.conversation?.engineVersion, companion.conversationId, companion.conversation?.revision, delegationSyncKey, researchActivity.loadConversationDelegations]);
 
   useEffect(() => {
     if (!actorId || !companion.conversationId) return;
@@ -945,18 +967,35 @@ function AgentWorkspaceForActor({
       });
     };
 
+    const pushForgetIfCleared = (key: AiProfileFieldKeyV2) => {
+      const field = currentByKey.get(key);
+      if (!field || field.state !== 'ACTIVE') return;
+      updates.push({
+        key,
+        expectedRevision: field.revision,
+        operation: 'FORGET',
+        ...(field.legacyDependency ? { expectedLegacyStyleRevision: field.legacyDependency.revision } : {}),
+      });
+    };
+
     const goalText = profileDraft.GOAL.trim();
     if (goalText) {
       if (goalText.length > 500) { setPrefsError('Mục tiêu học tập tối đa 500 ký tự.'); return; }
       pushIfChanged('GOAL', goalText);
+    } else {
+      pushForgetIfCleared('GOAL');
     }
     const bgText = profileDraft.BACKGROUND.trim();
     if (bgText) {
       if (bgText.length > 500) { setPrefsError('Nền tảng hiện tại tối đa 500 ký tự.'); return; }
       pushIfChanged('BACKGROUND', bgText);
+    } else {
+      pushForgetIfCleared('BACKGROUND');
     }
     if (profileDraft.SELF_ASSESSED_LEVEL) {
       pushIfChanged('SELF_ASSESSED_LEVEL', profileDraft.SELF_ASSESSED_LEVEL);
+    } else {
+      pushForgetIfCleared('SELF_ASSESSED_LEVEL');
     }
     const interestsRaw = profileDraft.INTERESTS.split(',').map((s) => s.trim()).filter(Boolean);
     if (interestsRaw.length > 0) {
@@ -966,6 +1005,8 @@ function AgentWorkspaceForActor({
       }
       const deduped = [...new Map(interestsRaw.map((t) => [t.toLocaleLowerCase('en'), t])).values()];
       pushIfChanged('INTERESTS', deduped);
+    } else {
+      pushForgetIfCleared('INTERESTS');
     }
     pushIfChanged('RESPONSE_DETAIL', profileDraft.RESPONSE_DETAIL || 'BALANCED');
     pushIfChanged('EXPLANATION_STYLE', profileDraft.EXPLANATION_STYLE || 'CONCEPT_FIRST');
@@ -977,11 +1018,15 @@ function AgentWorkspaceForActor({
         return;
       }
       pushIfChanged('AVAILABILITY', minutes);
+    } else {
+      pushForgetIfCleared('AVAILABILITY');
     }
     const addInst = profileDraft.ADDITIONAL_INSTRUCTIONS.trim();
     if (addInst) {
       if (addInst.length > 1000) { setPrefsError('Hướng dẫn bổ sung tối đa 1000 ký tự.'); return; }
       pushIfChanged('ADDITIONAL_INSTRUCTIONS', addInst);
+    } else {
+      pushForgetIfCleared('ADDITIONAL_INSTRUCTIONS');
     }
 
     if (updates.length === 0) {
@@ -1062,18 +1107,7 @@ function AgentWorkspaceForActor({
   };
 
   const setActiveValue = (next: string) => {
-    if (next.startsWith('/')) {
-      setCommandMenuOpen(true);
-      setCommandMenuIndex(0);
-    } else if (commandMenuOpen) {
-      setCommandMenuOpen(false);
-    }
-    const parsed = parseWorkspaceCommand(next);
-    if (parsed.kind === 'create-roadmap' && next.trim().toLowerCase() === '/create-roadmap') {
-      startRoadmapPrompt('');
-      setCommandMenuOpen(false);
-      return;
-    }
+    if (commandMenuOpen) setCommandMenuOpen(false);
     if (inWorkflowReply) {
       operatorWorkflow.setComposer(next);
     } else {
@@ -1081,12 +1115,10 @@ function AgentWorkspaceForActor({
     }
   };
 
-  const handleSelectSlashCommand = (cmdId: 'create-roadmap' | 'ask') => {
+  const handleSelectSlashCommand = (cmdId: 'ask') => {
     setCommandMenuOpen(false);
-    const stripped = activeValue.replace(/^\/\S*\s*/, '');
-    if (cmdId === 'create-roadmap') {
-      startRoadmapPrompt(stripped);
-    } else {
+    if (cmdId === 'ask') {
+      const stripped = activeValue.replace(/^\/\S*\s*/, '');
       setIntentKind('chat');
       companion.setDraft(stripped);
     }
@@ -1096,9 +1128,12 @@ function AgentWorkspaceForActor({
   const operatorProfile = operatorWorkflow.capabilities?.termsVersion && operatorWorkflow.capabilities.profileVersion
     ? JSON.stringify([operatorWorkflow.capabilities.profileVersion, operatorWorkflow.capabilities.termsVersion]) : '';
   const operatorConsentChecked = Boolean(operatorProfile && operatorConsentCheckedProfile === operatorProfile);
-  const consentProfile = () => {
-    return JSON.stringify([companion.capabilities?.profileVersion, companion.capabilities?.termsVersion,
-      operatorProfile || null]);
+  const consentProfile = (action: 'CHAT' | 'CREATE_ROADMAP' | null = pendingConsentAction) => {
+    return JSON.stringify([
+      companion.capabilities?.profileVersion,
+      companion.capabilities?.termsVersion,
+      action === 'CREATE_ROADMAP' ? (operatorProfile || null) : null,
+    ]);
   };
 
   const executeSubmit = async (consentFromSheet = false) => {
@@ -1128,7 +1163,7 @@ function AgentWorkspaceForActor({
     if (needsConversationConsent && !consentFromSheet) {
       const action = effectiveCreate ? 'CREATE_ROADMAP' : 'CHAT';
       setPendingConsentAction(action);
-      setConsentProfileAtOpen(consentProfile());
+      setConsentProfileAtOpen(consentProfile(action));
       setCombinedConsentOpen(true);
       return;
     }
@@ -1184,14 +1219,74 @@ function AgentWorkspaceForActor({
     previewResolutions: operatorWorkflow.previewResolutions,
     previewCatalogComplete: operatorWorkflow.previewCatalogComplete,
     outcomeMessage: operatorWorkflow.outcomeMessage,
+    commandError: operatorWorkflow.commandError,
     onEditProposal: operatorWorkflow.editProposal,
     onReviseProposal: operatorWorkflow.reviseProposal,
-    onConfirm: operatorWorkflow.confirmProposal,
+    onConfirm: () => {
+      confirmedApplyTaskRef.current = activeWorkflowTask.taskId;
+      operatorWorkflow.confirmProposal();
+    },
     onCancel: operatorWorkflow.cancelTask,
     onRecover: operatorWorkflow.recoverTask,
     onRefresh: () => void operatorWorkflow.refreshTask(),
+    onSubmitInput: operatorWorkflow.sendInput,
     onArchive: operatorWorkflow.archiveCreatedPlan,
   } : undefined;
+
+  useEffect(() => {
+    if (!unified || !companion.usesUnifiedEngine || !companion.conversation || !operatorWorkflow.capabilities?.enabled) return;
+    if (!operatorProfile || companion.busy || companion.actionPending || companion.hasPending || companion.activeTurnPending) return;
+    const turns = companion.conversation.turns;
+    const latestTurn = turns[turns.length - 1];
+    if (!latestTurn || latestTurn.status !== 'COMPLETED' || isTaintedCompanionTurn(latestTurn)) return;
+    if (!companion.wasTurnSubmittedInSession(latestTurn.turnId) || autoPreparedTurnIdsRef.current.has(latestTurn.turnId)) return;
+    const actionDecision = latestTurn.result?.actionDecision;
+    if (!actionDecision || actionDecision.kind !== 'PREPARE_CREATE') return;
+    autoPreparedTurnIdsRef.current.add(latestTurn.turnId);
+    setAutoPreparingTurnId(latestTurn.turnId);
+    void companion.prepareRoadmapInConversation({
+      goalText: actionDecision.goal || companion.draft || 'Lộ trình học tập',
+      unifiedTurnId: latestTurn.turnId,
+      ...(actionDecision.compositionDraft ? { compositionDraft: actionDecision.compositionDraft } : {}),
+      operatorConsentAccepted: true,
+    }).finally(() => {
+      setAutoPreparingTurnId((curr) => (curr === latestTurn.turnId ? null : curr));
+    });
+  }, [
+    companion.actionPending,
+    companion.activeTurnPending,
+    companion.busy,
+    companion.conversation,
+    companion.draft,
+    companion.hasPending,
+    companion.prepareRoadmapInConversation,
+    companion.usesUnifiedEngine,
+    companion.wasTurnSubmittedInSession,
+    operatorProfile,
+    operatorWorkflow.capabilities?.enabled,
+    unified,
+  ]);
+
+  useEffect(() => {
+    const confirmedTaskId = confirmedApplyTaskRef.current;
+    const currentTask = operatorWorkflow.task;
+    if (!confirmedTaskId || !currentTask || currentTask.taskId !== confirmedTaskId) return;
+    if (currentTask.status !== 'COMPLETED') {
+      if (['FAILED', 'CANCELLED', 'EXPIRED', 'UNKNOWN'].includes(currentTask.status)) {
+        confirmedApplyTaskRef.current = null;
+      }
+      return;
+    }
+    const outcome = currentTask.outcome;
+    const outcomeKind = outcome && 'kind' in outcome && typeof outcome.kind === 'string' ? outcome.kind : '';
+    const planId = outcome && 'planId' in outcome && typeof outcome.planId === 'string' ? outcome.planId : undefined;
+    confirmedApplyTaskRef.current = null;
+    setOwnedRoadmapsCache(null);
+    if (unified) void unifiedHistory.loadPage();
+    if (outcomeKind === 'COMPLETE' && planId && currentTask.kind !== 'ARCHIVE_CREATED_PLAN') {
+      router.push(`/my-roadmaps/${encodeURIComponent(planId)}`);
+    }
+  }, [operatorWorkflow.task, router, unified, unifiedHistory.loadPage]);
 
   if (operatorWorkflow.sessionChanged) {
     return (
@@ -1384,7 +1479,7 @@ function AgentWorkspaceForActor({
             onClick={openActivityDrawer}
           >
             <Sparkles className="size-3.5 shrink-0 text-info" aria-hidden="true" />
-            <span>
+            <span className="hidden sm:inline">
               {unified ? 'Tác vụ' : researchActivity.activeTasks.length > 0
                 ? `Đang hỗ trợ: ${researchActivity.activeTasks.length}`
                 : 'Nghiên cứu'}
@@ -1623,8 +1718,23 @@ function AgentWorkspaceForActor({
             operatorTask={showStandaloneOperator || operatorTaskLinkedInConversation ? operatorWorkflow.task : null}
             operatorWorkflowHandlers={showStandaloneOperator || operatorTaskLinkedInConversation ? operatorSharedHandlers : undefined}
             onSelectSharedTask={selectInlineWorkflowTask}
-            operatorCommandError={showStandaloneOperator ? operatorWorkflow.commandError : ''}
+            operatorCommandError={showStandaloneOperator || operatorTaskLinkedInConversation ? operatorWorkflow.commandError : ''}
             operatorRecoveryNotFound={operatorWorkflow.recoveryNotFound}
+            roadmapWorkflowStage={
+              activeWorkflowTask?.status === 'COMPLETED'
+                ? 'SAVED'
+                : activeWorkflowTask?.status === 'WAITING_CONFIRMATION'
+                  ? 'WAITING_CONFIRMATION'
+                  : activeWorkflowTask?.status === 'APPLY_QUEUED' || activeWorkflowTask?.status === 'VERIFYING'
+                    ? 'VERIFYING'
+                    : activeWorkflowTask?.status === 'WAITING_INPUT'
+                      ? 'WAITING_INPUT'
+                      : companion.conversation?.roadmapWorkflow?.stage
+            }
+            autoPreparingTurnId={autoPreparingTurnId}
+            onClarificationReply={(answer) => {
+              void companion.sendTurn(answer, companion.consentAcceptedForConversation, false);
+            }}
             requestRecoveryId={urlParams.requestRecoveryId}
             onRetryRecoveryLookup={operatorWorkflow.retryRecoveryLookup}
             onLoadOlderTurns={() => void companion.loadOlderTurns()}
@@ -1675,6 +1785,18 @@ function AgentWorkspaceForActor({
                 void companion.handlePrepareClone(companion.conversationId, turn.turnId, decision.destination.sourceRoadmapId, cloneTitle ?? 'Lộ trình');
                 return;
               }
+              if (companion.usesUnifiedEngine && decision.destination.kind === 'CREATE' && operatorProfile) {
+                const decisionGoal = 'goal' in decision ? decision.goal : '';
+                const decisionDraft = 'compositionDraft' in decision ? decision.compositionDraft : undefined;
+                const unifiedTurnId = 'unifiedTurnId' in decision ? decision.unifiedTurnId : turn.turnId;
+                void companion.prepareRoadmapInConversation({
+                  goalText: decisionGoal || companion.draft || 'Lộ trình học tập',
+                  unifiedTurnId,
+                  ...(decisionDraft ? { compositionDraft: decisionDraft } : {}),
+                  operatorConsentAccepted: true,
+                });
+                return;
+              }
               companion.setCompanionRoadmapAction({ conversationId: companion.conversationId, turnId: turn.turnId, decision });
               setOperatorConsentCheckedProfile('');
               companion.setRoadmapDialogOpen(true);
@@ -1699,6 +1821,8 @@ function AgentWorkspaceForActor({
             onPracticeReveal={(tid, qid, stg) => void companion.handlePracticeReveal(tid, qid, stg)}
             delegations={currentConversationDelegations}
             onOpenResearchActivity={openActivityDrawer}
+            onOpenArtifact={(artifactId) => selectFocus({ kind: 'artifact', id: artifactId })}
+            onOpenStudySession={(sessionId) => selectFocus({ kind: 'session', id: sessionId })}
             onRequestCancelResearchTask={requestCancelResearchTask}
             onDelegationSettled={() => {
               if (companion.conversationId) {
@@ -1720,10 +1844,25 @@ function AgentWorkspaceForActor({
               data-testid="roadmap-workflow-strip"
               className="mx-auto mb-1.5 flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs"
             >
-              {companion.conversation?.roadmapWorkflow ? (
+              {companion.conversation?.roadmapWorkflow ? (() => {
+                const latestTurnStatus = companion.conversation.turns[companion.conversation.turns.length - 1]?.status;
+                const staleWorkflowAfterFailure = !activeWorkflowTask
+                  && (latestTurnStatus === 'FAILED' || latestTurnStatus === 'UNKNOWN' || latestTurnStatus === 'CANCELLED');
+                const effectiveStage = activeWorkflowTask?.status === 'COMPLETED'
+                  ? 'SAVED'
+                  : activeWorkflowTask?.status === 'WAITING_CONFIRMATION'
+                    ? 'WAITING_CONFIRMATION'
+                    : activeWorkflowTask?.status === 'APPLY_QUEUED' || activeWorkflowTask?.status === 'VERIFYING'
+                      ? 'VERIFYING'
+                      : activeWorkflowTask?.status === 'WAITING_INPUT'
+                        ? 'WAITING_INPUT'
+                        : activeWorkflowTask?.status === 'UNKNOWN' || activeWorkflowTask?.status === 'FAILED' || staleWorkflowAfterFailure
+                          ? 'UNKNOWN'
+                          : companion.conversation.roadmapWorkflow.stage;
+                return (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-primary">
-                    {ROADMAP_WORKFLOW_STAGE_LABELS[companion.conversation.roadmapWorkflow.stage] ?? 'Đang xử lý'}
+                    {ROADMAP_WORKFLOW_STAGE_LABELS[effectiveStage] ?? 'Đang xử lý'}
                   </span>
                   <span className="text-foreground">
                     Mục tiêu: {companion.conversation.roadmapWorkflow.activeGoal}
@@ -1734,7 +1873,8 @@ function AgentWorkspaceForActor({
                     </span>
                   )}
                 </div>
-              ) : companion.pendingRoadmapConfig ? (
+                );
+              })() : companion.pendingRoadmapConfig ? (
                 <>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-semibold text-primary">Tạo &amp; Sửa Roadmap</span>
@@ -1900,6 +2040,7 @@ function AgentWorkspaceForActor({
           open={contextDrawerOpen}
           onOpenChange={(open) => { if (open) openContextPicker(); else cancelContextPicker(); }}
           aria-labelledby="companion-context-dialog-title"
+          contentClassName="max-w-2xl"
           workspaceTheme={resolvedTheme}
         >
           <DialogContent onClose={cancelContextPicker} className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-y-auto">
@@ -1910,13 +2051,14 @@ function AgentWorkspaceForActor({
             <div className="mt-5 max-h-[65dvh] overflow-y-auto">
               {actorId && (
                 <CompanionContextPicker
-                  key={companion.contextEpoch}
                   actorId={actorId}
                   preselect={companion.selectedImage ? undefined : urlParams.preselect}
                   defaultOpen
                   disabled={companion.busy || companion.activeTurnPending || companion.hasPending || companion.actionPending || Boolean(companion.selectedImage)}
                   selectedContexts={contextSelectionDraft}
                   initialCatalog={catalog}
+                  cachedOwned={ownedRoadmapsCache}
+                  onOwnedLoaded={setOwnedRoadmapsCache}
                   onChange={setContextSelectionDraft}
                 />
               )}
@@ -2417,8 +2559,17 @@ function AgentWorkspaceForActor({
         confirmLabel="Xóa hội thoại"
         workspaceTheme={resolvedTheme}
         onConfirm={async () => {
-          const deleted = await companion.deleteConversation(deleteTargetId);
-          if (deleted && unified) void unifiedHistory.loadPage();
+          const targetId = deleteTargetId;
+          const deleted = await companion.deleteConversation(targetId);
+          if (deleted) {
+            if (unified) {
+              unifiedHistory.removeByConversation(targetId);
+              void unifiedHistory.loadPage();
+            }
+            if (focusConversationId === targetId) {
+              syncUrlConversation(null, false);
+            }
+          }
           return deleted;
         }}
       />
@@ -2473,7 +2624,7 @@ function AgentWorkspaceForActor({
         <DialogContent onClose={studyBusy ? undefined : () => setStudyDialogOpen(false)} className="max-w-md">
           <DialogTitle id="unified-study-dialog-title">Bắt đầu phiên ôn tập</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Study Coach sẽ đặt câu hỏi tình huống, gợi ý theo câu trả lời của bạn và dẫn lại nguồn kiến thức đã chọn.
+            Study Coach sẽ tạo bộ câu hỏi trắc nghiệm theo ngữ cảnh bài học để bạn bấm chọn A/B/C/D trực tiếp và nhận giải thích tức thì.
           </DialogDescription>
           <div className="my-2 grid gap-3 text-xs">
             <label htmlFor="unified-study-goal" className="grid gap-1 font-medium">
@@ -2494,9 +2645,9 @@ function AgentWorkspaceForActor({
                 onChange={(e) => setStudyDepth(e.target.value as 'SIMPLE' | 'STANDARD' | 'DETAILED')}
                 className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm font-normal"
               >
-                <option value="SIMPLE">Đơn giản (2 câu hỏi trọng tâm)</option>
-                <option value="STANDARD">Trung bình (4 câu hỏi · mặc định)</option>
-                <option value="DETAILED">Chi tiết (6 câu hỏi chuyên sâu)</option>
+                <option value="SIMPLE">Đơn giản (5 câu hỏi trọng tâm)</option>
+                <option value="STANDARD">Trung bình (7 câu hỏi · mặc định)</option>
+                <option value="DETAILED">Chi tiết (10 câu hỏi chuyên sâu)</option>
               </select>
             </label>
             <p className="text-muted-foreground">
@@ -2522,13 +2673,14 @@ function AgentWorkspaceForActor({
           else closePreferencesDialog();
         }}
         workspaceTheme={resolvedTheme}
+        contentClassName="max-w-xl"
         focusTrapOptions={menuDialogFocusTrapOptions}
         aria-labelledby="unified-prefs-dialog-title"
       >
         <DialogContent onClose={prefsBusy ? undefined : closePreferencesDialog} className="max-h-[85dvh] max-w-xl overflow-y-auto">
           <DialogTitle id="unified-prefs-dialog-title">Hồ sơ AI</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Chỉ lưu thông tin bạn chủ động xác nhận (hiệu lực 90 ngày, có thể sửa hoặc quên từng trường). Yêu cầu hiện tại trong hội thoại luôn ưu tiên hơn Hồ sơ AI.
+            Chỉ lưu thông tin bạn chủ động xác nhận (hiệu lực 365 ngày, có thể sửa hoặc quên từng trường). Yêu cầu hiện tại trong hội thoại luôn ưu tiên hơn Hồ sơ AI.
           </DialogDescription>
           <div className="my-2 space-y-3 text-xs">
             {prefsLoading && <p role="status" className="text-muted-foreground">Đang tải Hồ sơ AI…</p>}
@@ -2538,7 +2690,7 @@ function AgentWorkspaceForActor({
                 const field = fieldMeta(key);
                 if (!field || field.state !== 'ACTIVE') return null;
                 return (
-                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                     {field.expiresAt && <span>Hết hạn: {new Date(field.expiresAt).toLocaleDateString('vi-VN')}</span>}
                     <Button
                       type="button"
@@ -2557,7 +2709,7 @@ function AgentWorkspaceForActor({
               return (
                 <div className="space-y-3">
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor="profile-v2-goal" className="font-medium">
                         Mục tiêu học tập {!profileView.setupComplete && <span className="text-destructive">*</span>}
                       </label>
@@ -2573,7 +2725,7 @@ function AgentWorkspaceForActor({
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor="profile-v2-bg" className="font-medium">Nền tảng & kinh nghiệm hiện tại</label>
                       {renderForget('BACKGROUND', 'Nền tảng hiện tại')}
                     </div>
@@ -2589,7 +2741,7 @@ function AgentWorkspaceForActor({
 
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <label htmlFor="profile-v2-level" className="font-medium">Mức tự đánh giá</label>
                         {renderForget('SELF_ASSESSED_LEVEL', 'Mức tự đánh giá')}
                       </div>
@@ -2607,7 +2759,7 @@ function AgentWorkspaceForActor({
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <label htmlFor="profile-v2-avail" className="font-medium">Thời gian học mỗi ngày (phút)</label>
                         {renderForget('AVAILABILITY', 'Thời gian học mỗi ngày')}
                       </div>
@@ -2624,7 +2776,7 @@ function AgentWorkspaceForActor({
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor="profile-v2-interests" className="font-medium">Chủ đề / công nghệ quan tâm (tối đa 8, ngăn cách bằng dấu phẩy)</label>
                       {renderForget('INTERESTS', 'Chủ đề quan tâm')}
                     </div>
@@ -2636,9 +2788,9 @@ function AgentWorkspaceForActor({
                     />
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
                         <label htmlFor="profile-v2-detail" className="font-medium">Độ chi tiết</label>
                         {renderForget('RESPONSE_DETAIL', 'Độ chi tiết')}
                       </div>
@@ -2655,7 +2807,7 @@ function AgentWorkspaceForActor({
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
                         <label htmlFor="profile-v2-style" className="font-medium">Cách giải thích</label>
                         {renderForget('EXPLANATION_STYLE', 'Cách giải thích')}
                       </div>
@@ -2672,7 +2824,7 @@ function AgentWorkspaceForActor({
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
                         <label htmlFor="profile-v2-depth" className="font-medium">Mức ôn tập</label>
                         {renderForget('STUDY_DEPTH', 'Mức ôn tập')}
                       </div>
@@ -2690,7 +2842,7 @@ function AgentWorkspaceForActor({
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor="profile-v2-instructions" className="font-medium">Hướng dẫn trình bày bổ sung</label>
                       {renderForget('ADDITIONAL_INSTRUCTIONS', 'Hướng dẫn bổ sung')}
                     </div>
@@ -2781,13 +2933,7 @@ export function AgentWorkspace({
     };
   }, [initialConversationId, initialPreselect, initialReturnTo, initialTaskId, searchParams, unified]);
 
-  const selection = unified ? workspaceSelectionKey(urlParams) : workspacePath;
-  const [navigation, setNavigation] = useState({ seen: selection, mount: 0, local: '' });
-  if (navigation.seen !== selection) {
-    setNavigation(followWorkspaceUrlSelection(navigation, selection));
-  }
-
-  const navigateWorkspace = useCallback<NavigateWorkspace>((params, push = false, preserveSelection = true) => {
+  const navigateWorkspace = useCallback<NavigateWorkspace>((params, push = false) => {
     const query = params.toString();
     const href = query ? `${workspacePath}?${query}` : workspacePath;
     if (!unified) {
@@ -2796,8 +2942,6 @@ export function AgentWorkspace({
     }
     const next = parseUnifiedWorkspaceUrl(params);
     if (next.invalidMessage || href === `${window.location.pathname}${window.location.search}`) return;
-    const local = preserveSelection ? workspaceSelectionKey(next) : '';
-    setNavigation((previous) => ({ ...previous, local }));
     if (push) window.history.pushState(null, '', href);
     else window.history.replaceState(null, '', href);
   }, [router, unified, workspacePath]);
@@ -2832,7 +2976,7 @@ export function AgentWorkspace({
 
   return (
     <AgentWorkspaceForActor
-      key={JSON.stringify([actorId, navigation.mount])}
+      key={actorId ?? 'guest'}
       actorId={actorId}
       catalog={catalog}
       returnTo={urlParams.returnTo}

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { applyCoachOutput, coachMessages, nextStudyStage, projectStudySession } from '../../src/learning-companion/study-coach.js';
+import {
+  applyBatchQuizOutput,
+  applyCoachOutput,
+  buildDeterministicBatchSummary,
+  coachMessages,
+  nextStudyStage,
+  projectStudySession,
+  resolveBatchChoiceIndex,
+} from '../../src/learning-companion/study-coach.js';
 import type { AiStudySession } from '../../src/generated/prisma/index.js';
 
 const now = new Date();
@@ -199,5 +207,196 @@ describe('Study Coach stage and source authority', () => {
       sourceRefIds: [refId],
       limitations: [],
     }, [], { sessionVersion: 2, evidenceMode: 'MIXED', questionEvidenceMode: 'GENERAL', stage: 'QUESTION' })).toThrow();
+
+    // SUMMARY on GENERAL session accepts both valid packet passage refs and []
+    expect(applyCoachOutput('FINISH', 'SUMMARY', {
+      schemaVersion: 2,
+      stage: 'SUMMARY',
+      summary: 'Tổng kết với nguồn ngữ cảnh từ gói dữ liệu.',
+      sourceRefIds: [refId],
+      limitations: ['Tóm tắt ngắn gọn.'],
+    }, [refId], { sessionVersion: 2, evidenceMode: 'GENERAL', questionEvidenceMode: 'GENERAL', stage: 'SUMMARY' }).summary)
+      .toContain('Tổng kết');
+
+    expect(applyCoachOutput('FINISH', 'SUMMARY', {
+      schemaVersion: 2,
+      stage: 'SUMMARY',
+      summary: 'Tổng kết kiến thức nền tảng.',
+      sourceRefIds: [],
+      limitations: ['Không có nguồn catalog.'],
+    }, [refId], { sessionVersion: 2, evidenceMode: 'GENERAL', questionEvidenceMode: 'GENERAL', stage: 'SUMMARY' }).summary)
+      .toContain('Tổng kết');
+  });
+
+  it('supports BATCH_MCQ_V1 validation, hidden-answer projection, choice parsing, deterministic summary, and opt-in REVEAL gating', () => {
+    const refId = randomUUID();
+    const rawQuestions = Array.from({ length: 5 }, (_, idx) => ({
+      prompt: `Câu hỏi ${idx + 1}: B-Tree phù hợp cho truy vấn nào?`,
+      choices: ['A. Truy vấn phạm vi và sắp xếp', 'B. Chỉ tìm kiếm vector', 'C. Lưu trữ blob nhị phân', 'D. Không cần khóa'],
+      correctIndex: 0,
+      explanation: `Giải thích ngắn cho câu ${idx + 1}: B-Tree giữ thứ tự khóa.`,
+      focusConcept: `Khái niệm B-Tree ${idx + 1}`,
+    }));
+
+    const batch = applyBatchQuizOutput({
+      schemaVersion: 1,
+      questions: rawQuestions,
+      sourceRefIds: [refId],
+      limitations: [],
+    }, [refId], { evidenceMode: 'CATALOG', questionTarget: 5 });
+
+    expect(batch.items).toHaveLength(5);
+    expect(batch.items[0]!.id).toMatch(/^[0-9a-f-]{36}$/iu);
+    expect(batch.items[0]!.index).toBe(1);
+
+    // Reject foreign refs or extra grade fields
+    expect(() => applyBatchQuizOutput({
+      schemaVersion: 1,
+      questions: rawQuestions,
+      sourceRefIds: ['foreign-ref'],
+      limitations: [],
+    }, [refId], { evidenceMode: 'CATALOG', questionTarget: 5 })).toThrow();
+
+    expect(() => applyBatchQuizOutput({
+      schemaVersion: 1,
+      questions: [{ ...rawQuestions[0]!, grade: 10 }],
+      sourceRefIds: [refId],
+      limitations: [],
+    }, [refId], { evidenceMode: 'CATALOG', questionTarget: 5 })).toThrow();
+
+    expect(resolveBatchChoiceIndex('a', batch.items[0]!.choices)).toBe(0);
+    expect(resolveBatchChoiceIndex('B. Chỉ tìm kiếm vector', batch.items[0]!.choices)).toBe(1);
+    expect(resolveBatchChoiceIndex('2', batch.items[0]!.choices)).toBe(2);
+    expect(resolveBatchChoiceIndex('Z', batch.items[0]!.choices)).toBeNull();
+
+    const batchState = {
+      schemaVersion: 2 as const,
+      depth: 'SIMPLE' as const,
+      evidenceMode: 'CATALOG' as const,
+      questionTarget: 5,
+      currentQuestionIndex: 1,
+      completedQuestionIds: [] as string[],
+      currentQuestionAttemptCount: 0,
+      agenda: batch.items.map((item) => ({ index: item.index, topic: item.focusConcept, evidenceMode: 'CATALOG' as const })),
+      quizMode: 'BATCH_MCQ_V1' as const,
+      quizItems: batch.items,
+      quizAnswers: [] as any[],
+    };
+    const batchSession = {
+      ...session,
+      sessionVersion: 2,
+      stage: 'QUESTION',
+      openQuestionId: batch.items[0]!.id,
+      question: { id: batch.items[0]!.id, prompt: batch.items[0]!.prompt, choices: batch.items[0]!.choices },
+      explanation: null,
+      studyState: batchState,
+    } as unknown as AiStudySession;
+
+    // Hidden-answer protection before RESPOND
+    const beforeAnswerView = projectStudySession(batchSession);
+    expect(beforeAnswerView.quizMode).toBe('BATCH_MCQ_V1');
+    expect(beforeAnswerView).not.toHaveProperty('quizItems');
+    expect(beforeAnswerView).not.toHaveProperty('currentAnswer');
+    expect(beforeAnswerView).not.toHaveProperty('explanation');
+    expect(() => nextStudyStage(batchSession, 'REVEAL')).toThrow();
+    expect(() => nextStudyStage(batchSession, 'NEXT')).toThrow();
+
+    // After answering (REVEALED) -> currentAnswer projected & opt-in REVEAL allowed once
+    const answeredState = {
+      ...batchState,
+      completedQuestionIds: [batch.items[0]!.id],
+      currentQuestionAttemptCount: 1,
+      quizAnswers: [
+        {
+          questionId: batch.items[0]!.id,
+          index: 1,
+          selectedIndex: 1,
+          isCorrect: false,
+          focusConcept: batch.items[0]!.focusConcept,
+          answeredAt: new Date().toISOString(),
+        },
+        {
+          questionId: batch.items[1]!.id,
+          index: 2,
+          selectedIndex: 0,
+          isCorrect: true,
+          focusConcept: batch.items[1]!.focusConcept,
+          answeredAt: new Date().toISOString(),
+        },
+      ],
+    };
+    const revealedSession = {
+      ...batchSession,
+      stage: 'REVEALED',
+      explanation: batch.items[0]!.explanation,
+      studyState: answeredState,
+    } as unknown as AiStudySession;
+
+    expect(nextStudyStage(revealedSession, 'REVEAL')).toBe('REVEALED');
+    expect(nextStudyStage(revealedSession, 'NEXT')).toBe('QUESTION');
+    const revealedView = projectStudySession(revealedSession);
+    expect(revealedView.currentAnswer).toMatchObject({
+      selectedIndex: 1,
+      correctIndex: 0,
+      isCorrect: false,
+      focusConcept: batch.items[0]!.focusConcept,
+    });
+    expect(revealedView.quizProgress).toMatchObject({ answeredCount: 2, correctCount: 1, totalCount: 5 });
+
+    // Opt-in REVEAL disallowed after AI analysis already exists
+    const analyzedSession = {
+      ...revealedSession,
+      studyState: {
+        ...answeredState,
+        aiDeepAnalysisByQuestionId: { [batch.items[0]!.id]: 'Phân tích chi tiết từ AI.' },
+      },
+    } as unknown as AiStudySession;
+    expect(() => nextStudyStage(analyzedSession, 'REVEAL')).toThrow();
+    expect(projectStudySession(analyzedSession).hasAiAnalysis).toBe(true);
+    expect(projectStudySession(analyzedSession).currentAnswer?.aiAnalysis).toBe('Phân tích chi tiết từ AI.');
+
+    // Deterministic summary covers right, missed, unanswered concepts without model call
+    const summary = buildDeterministicBatchSummary('PostgreSQL Index', answeredState);
+    expect(summary).toContain('2/5');
+    expect(summary).toContain('1/2');
+    expect(summary).toContain(batch.items[1]!.focusConcept);
+    expect(summary).toContain(batch.items[0]!.focusConcept);
+
+    // Cancelled/Expired/Revoked scrubs all batch fields
+    const cancelledView = projectStudySession(analyzedSession, 'CANCELLED');
+    expect(cancelledView).not.toHaveProperty('quizMode');
+    expect(cancelledView).not.toHaveProperty('currentAnswer');
+    expect(cancelledView).not.toHaveProperty('quizProgress');
+    expect(cancelledView).not.toHaveProperty('explanation');
+
+    // Completed summary persists read-only even after nominal payloadExpiresAt
+    const oldCompletedSession = {
+      ...analyzedSession,
+      status: 'COMPLETED',
+      stage: 'SUMMARY',
+      summary: 'Tổng kết ổn định.',
+      payloadExpiresAt: new Date(Date.now() - 10_000),
+      tombstonedAt: null,
+    } as unknown as AiStudySession;
+    expect(projectStudySession(oldCompletedSession).status).toBe('COMPLETED');
+    expect(projectStudySession(oldCompletedSession).summary).toBe('Tổng kết ổn định.');
+
+    // Tombstoned CANCELLED session stays CANCELLED (never falsely reported as EXPIRED)
+    const cancelledTombstoned = {
+      ...batchSession,
+      status: 'CANCELLED',
+      tombstonedAt: new Date(),
+    } as unknown as AiStudySession;
+    expect(projectStudySession(cancelledTombstoned).status).toBe('CANCELLED');
+
+    // Accepts valid EXTERNAL/CATALOG refs and deduplicates repeated valid citations
+    const extRefId = randomUUID();
+    const dedupBatch = applyBatchQuizOutput({
+      schemaVersion: 1,
+      questions: rawQuestions,
+      sourceRefIds: [extRefId, refId, extRefId],
+      limitations: [],
+    }, [refId, extRefId], { evidenceMode: 'MIXED', questionTarget: 5 });
+    expect(dedupBatch.sourceRefIds).toEqual([extRefId, refId]);
   });
 });

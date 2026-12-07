@@ -184,12 +184,14 @@ export interface RoadmapWorkflowCardProps {
   previewResolutions?: PersonalRoadmapPreviewResolution[];
   previewCatalogComplete?: boolean;
   outcomeMessage?: string;
+  commandError?: string;
   onEditProposal?: (nextTitle: string, nextSkillIds: string[]) => void;
   onReviseProposal: () => void;
   onConfirm: () => void;
   onCancel: () => void;
   onRecover: () => void;
   onRefresh: () => void;
+  onSubmitInput?: (answer: string) => void;
   onArchive?: (sourceTaskId: string) => void;
   onOpenPreviewItem?: (placementId: string) => void;
   onChooseSuggestion?: (goal: string) => void;
@@ -214,12 +216,14 @@ export function RoadmapWorkflowCard({
   previewResolutions = [],
   previewCatalogComplete = true,
   outcomeMessage,
+  commandError,
   onEditProposal,
   onReviseProposal,
   onConfirm,
   onCancel,
   onRecover,
   onRefresh,
+  onSubmitInput,
   onArchive,
   onOpenPreviewItem,
   onChooseSuggestion,
@@ -273,6 +277,7 @@ export function RoadmapWorkflowCard({
   const [confirmationTarget, setConfirmationTarget] = useState<OperatorConfirmationTarget | null>(null);
   const [cancelTarget, setCancelTarget] = useState<{ actorId: string; taskId: string; revision: number } | null>(null);
   const [targetChanged, setTargetChanged] = useState('');
+  const [clarificationReply, setClarificationReply] = useState('');
 
   const confirmProposal = () => {
     if (!confirmationTarget || !isCurrentOperatorConfirmationTarget(confirmationTarget, task, actorId)
@@ -341,12 +346,60 @@ export function RoadmapWorkflowCard({
       </div>
 
       <InferenceRecoveryStatus recovery={task.harness?.inferenceRecovery} />
-      {targetChanged && <p role="alert" className="text-xs text-destructive">{targetChanged}</p>}
+      {(targetChanged || commandError) && (
+        <Alert variant="destructive">
+          <AlertDescription className="text-xs">
+            {targetChanged || commandError}
+          </AlertDescription>
+        </Alert>
+      )}
 
       {/* Clarification & inline message history inside task */}
       {isWaitingInput && (
-        <div role="status" className="rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-xs text-foreground">
-          {task.question || 'Trợ lý cần thêm thông tin để chọn đúng Skill công khai. Hãy trả lời ngay trong khung chat bên dưới.'}
+        <div role="region" aria-label="Bổ sung thông tin lộ trình" className="grid gap-2.5 rounded-xl border border-primary/25 bg-primary/5 p-3.5 text-xs text-foreground">
+          <p className="font-medium text-primary">Cần bổ sung thông tin</p>
+          <p className="leading-relaxed">
+            {task.question || 'Trợ lý cần thêm thông tin để chọn đúng Skill công khai. Hãy trả lời bên dưới để tạo bản xem trước.'}
+          </p>
+          {onSubmitInput && (
+            <form
+              className="flex flex-col gap-2 sm:flex-row sm:items-center"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const trimmed = clarificationReply.trim();
+                if (!trimmed || busy || pending) return;
+                onSubmitInput(trimmed);
+                setClarificationReply('');
+              }}
+            >
+              <input
+                type="text"
+                aria-label="Trả lời câu hỏi làm rõ"
+                value={clarificationReply}
+                disabled={busy || pending}
+                onChange={(event) => setClarificationReply(event.target.value)}
+                placeholder="Nhập câu trả lời trực tiếp..."
+                className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-xs text-foreground"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                <Button type="submit" size="sm" disabled={busy || pending || !clarificationReply.trim()} loading={busy}>
+                  Gửi trả lời
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || pending}
+                  onClick={() => {
+                    onSubmitInput('Bạn tự đề xuất hợp lý dựa trên catalog công khai giúp tôi.');
+                    setClarificationReply('');
+                  }}
+                >
+                  Tự đề xuất hợp lý
+                </Button>
+              </div>
+            </form>
+          )}
         </div>
       )}
 

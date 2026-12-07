@@ -58,6 +58,7 @@ const webKeys = new Set([
   'NODE_ENV', 'PORT', 'HOSTNAME', 'GATEWAY_URL', 'AUTH_COOKIE_DOMAIN',
   'NEXT_PUBLIC_GATEWAY_URL', 'NEXT_PUBLIC_AUTH_PREFIX', 'NEXT_PUBLIC_COURSE_PREFIX',
   'NEXT_PUBLIC_LEARNING_PREFIX', 'NEXT_PUBLIC_NOTIFICATION_PREFIX',
+  'NEXEDU_MONITORING_MODE', 'NEXEDU_GRAFANA_URL', 'NEXEDU_PROMETHEUS_URL',
 ]);
 export function webRuntimeEnvironment(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key, value]) =>

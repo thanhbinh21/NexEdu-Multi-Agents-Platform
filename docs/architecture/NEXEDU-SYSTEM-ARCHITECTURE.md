@@ -1,5 +1,9 @@
 # NexEdu — System Architecture Reference
 
+> **Target Deployment Architecture & Technology Stack — 06/12/2026:** [§13](#13-target-deployment-architecture--technology-stack) là nguồn tham chiếu thống nhất cho deployment demo một tháng với 30 USD AWS Credit và cho ba góc nhìn System Architecture, Technology Stack & Connections, Deployment Architecture. Chốt một Amazon Lightsail Linux 4 GB RAM làm baseline, nâng 8 GB nếu tài nguyên thực tế không đủ; Docker Compose/Dokploy, Cloudflare DNS Free, Traefik + Let's Encrypt trước Kong; bảo toàn sáu owners và dữ liệu. Đây là lựa chọn kiến trúc dự kiến, chưa triển khai hoặc đo tải. §13 thay các đề xuất hosting/deployment cũ khi khác nhau; không thay product/domain authority hoặc bằng chứng hiện trạng.
+
+> **Sơ đồ kỹ thuật chính thức:** [Architecture Diagram Library](../report/figures/ARCHITECTURE-LIBRARY.md). Source hiện hành đã có `UnifiedCompanionService`, Study Coach và Knowledge Analyst trong AI Service, được đối chiếu cùng checkpoint triển khai 04–05/12. Banner planning-only 03/12 bên dưới là lịch sử, không mô tả đầy đủ implementation mới. Xem ARCH-001/011/014 cho các boundary và luồng hiện tại; ARCH-016/017 tách stack / deployment TARGET; source verification không thay runtime acceptance.
+
 **AI target update — 2026-12-03 (planning only).** PO chọn một NexEdu AI Learning Assistant với Hybrid Main/Subagents/capabilities/workflows; [Unified AI Master Plan](../ai-agent/NEXEDU-UNIFIED-AI-LEARNING-ASSISTANT-MASTER-PLAN.md) thay Audit & Development Plan làm future AI implementation authority, [Agent Standards §11](../ai-agent/NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md#11-unified-ai-learning-assistant--po-direction-2026-12-03) giữ target và invariants. Giữ sáu owners, AI durable journal/CPM, Kafka/outbox/workers/Redis và owner-native contracts. Các sơ đồ/status Agent cũ mô tả lịch sử; chưa đổi deployment/source/runtime, chưa xác nhận TO-BE đã phục vụ. SSRC lịch sử bảo toàn, không ép kiến trúc mới tương thích method cũ.
 
 **Current release direction (2026-11-27).** [Service Ownership](SERVICE-OWNERSHIP.md) defines the six logical owners. [Platform ADR](../decisions/ADR-019-platform-service-ownership.md) covers separate Media and Notification workloads in the supporting owner. Older Media/Notification runtime observations are pre-cutover evidence.
@@ -500,6 +504,8 @@ G1 chỉ có Agent 1 và DB runner: bỏ child/delegation/Kafka edges khỏi G1 
 
 ### 7.2. Neon PostgreSQL và Docker application services — PO STRATEGIC TARGET
 
+> **Deployment reconciliation 06/12:** [§13](#13-target-deployment-architecture--technology-stack) giữ năm Neon owners và Catalog PostgreSQL tự quản theo baseline hiện tại. Đề xuất mọi owner đều dùng Neon/không local DB trong snapshot dưới đây không áp dụng cho target Catalog đã chọn ở §13.
+
 **Vấn đề:** AI owner/API/workers tăng pool/transaction load; cần environment tái lập và recovery mà không đổi DB provider.
 
 **RECOMMENDED database:** giữ Neon PostgreSQL; mỗi owner (gồm AI mới) có database/schema/roles/grants và migration lineage độc lập. Chung Neon infrastructure không cấp quyền query chéo. Pool budget tính API replicas + Kafka workers + outbox/reconcilers của mọi owner; đặt timeout/concurrency cap, batch/index theo query plan. AI task/outbox/usage trong AI transaction, domain mutation/receipt trong owner transaction, không DB lock qua provider/remote call.
@@ -748,3 +754,144 @@ Agent được tự đề xuất API names/DTO, OTel backend/instrumentation, wo
 This file is the sole overall system architecture authority; no separate V2/V3 document exists. Master Product Plan retains product/phase authority; ADRs retain domain invariants. G1 implementation is governed exclusively by [G1 Master Plan section 13](../superpowers/plans/2026-10-30-nexedu-g1-agent-1-ai-service-master-plan.md#13-active-g1-remediation-execution--2026-10-31), incorporating R01-R10, remediation WP0-WP4 and gates A-G. Earlier doc-only restrictions describe dated reviews, not the current PO implementation authorization.
 
 Current G1: separate AI DB/provider authority and keyless owner fa-ades exist; technical acceptance remains PARTIAL. Redis topology must follow measured endpoint/capacity/eviction evidence; no per-service Redis mandate. Input TPM, method-specific quota and spending safety are separate; no artificial learner chat caps or quota evasion. Requested own My Roadmap context is allowed with owner authorization/minimization and purpose-specific consent, without repeated confirmation. LOCAL_ONLY protects disallowed material. G2-G6 remain roadmap targets, not opened work.
+
+## 13. Target Deployment Architecture & Technology Stack
+
+**Decision record — 06/12/2026 · PO update, deployment not executed.** Phạm vi là demo và bảo vệ khóa luận trong khoảng một tháng với 30 USD AWS Credit, tận dụng Neon, Cloudinary và AI Free Tier hiện có. **PO chọn một Amazon Lightsail Linux 4 GB RAM làm baseline; nâng lên 8 GB nếu tài nguyên thực tế không đủ, chưa tối ưu sizing chuyên sâu.** Giữ Docker Compose/Dokploy, GitHub Actions → GHCR → Dokploy; ưu tiên Cloudflare DNS Free trên tên miền có quyền quản lý, Traefik tích hợp Dokploy + Let's Encrypt và Kong làm API Gateway chính. Quyết định này thay phương án EC2 chạy theo giờ demo trước đó; không còn ceiling 240 giờ. Chưa đo tải hoặc xác nhận 4 GB đủ tài nguyên; chưa xác minh entitlement của credit/account.
+
+Đây là quyết định về vị trí, công nghệ và quan hệ giữa các thành phần. Không có Deployment Master Plan, migration procedures, implementation checklist hoặc quyền tạo tài nguyên AWS trong mục này. Các snapshot cũ ở §§2–8 tiếp tục là tài liệu lịch sử khi khác baseline dưới đây; domain invariants và product direction vẫn theo §1 và Master Product Plan.
+
+### 13.1. Baseline hiện có và giới hạn bằng chứng
+
+| Thành phần | Hiện có, đối chiếu repository working tree ngày 06/12/2026 | Ý nghĩa đối với deployment |
+|---|---|---|
+| Web và backend | Next.js Web/BFF; sáu owners Auth, Catalog, Learning, Payment, AI, Platform; Platform gồm Media và Notification | Giữ các service/container riêng; một host không biến hệ thống thành monolith |
+| Gateway | Kong DB-less, JWT và identity forwarding; owner kiểm role/resource ownership; internal routes có service authentication | Mọi public business API vẫn qua Kong; reverse proxy mới không thay authorization |
+| Business databases | Auth, Learning, Payment, AI, Platform dùng năm database Neon; Catalog dùng PostgreSQL 16 Docker và persistent volume hiện hữu | Giữ năm Neon, giữ Catalog PostgreSQL tự quản; không tự chuyển Catalog sang Neon hoặc gộp DB |
+| Events và AI execution | Kafka KRaft; transactional outbox, idempotent consumers, retry/DLQ; AI có API/dispatcher/worker roles | Giữ broker và process roles; dispatcher/worker không phải domain service mới |
+| Redis | Source có session/cache/provider admission và worker coordination qua Redis clients/URL; production overlay yêu cầu Redis URL nhưng chưa định nghĩa Redis container | Redis là dependency bắt buộc theo capability. Không suy endpoint/vị trí runtime thực tế chỉ từ ENV example |
+| Media và integrations | Cloudinary storage adapter; OAuth, payment webhook và notification/email owner flows hiện có | Tái dùng integration/account hiện hữu; không mở quyền dùng tiền thật hoặc thay vendor |
+| AI providers | Central Provider Manager, provider profiles/adapters; source hỗ trợ Groq, Gemini, DeepSeek và các route tương thích; checkpoint Companion gần nhất ghi Groq | Adapter có trong source không chứng minh account đó còn Free Tier/quota. Không coi DeepSeek hoặc mọi fallback là miễn phí |
+| Containerization và CI | `Dockerfile.service`, Compose base/production overlay; GitHub Actions `backend-architecture.yml` kiểm schema/type/lint/architecture | Có nền build/CI, chưa có bằng chứng pipeline publish image và CD Dokploy |
+| Observability | OTel SDK/logger → Collector → Prometheus + Jaeger; Grafana dashboard `nexedu-foundation`; JSON logs và trace IDs | Giữ stack tự quản hiện có. Checkpoint Development không chứng minh stack đã chạy trên AWS |
+
+Nguồn baseline: [Service Ownership](SERVICE-OWNERSHIP.md), [database execution ledger](../roadmap/NEXEDU-DATABASE-ARCHITECTURE-AND-DATA-LIFECYCLE-MASTER-PLAN.md#64-execution-ledger), [Compose base](../../docker-compose.yml), [production overlay](../../docker-compose.production.yml), [Dockerfile](../../Dockerfile.service), [CI hiện có](../../.github/workflows/backend-architecture.yml), [AI profile example](../../services/ai-service/.env.example), [OTel Collector](../../observability/otel-collector.yaml), [Jaeger](../../observability/jaeger.yaml), [observability reference/checkpoints](../roadmap/NEXEDU-OBSERVABILITY-AND-TECHNICAL-MONITORING-MASTER-PLAN.md). Đây là source/document audit; không đọc business data, kết nối DB, gọi provider hoặc đo tài nguyên runtime trong task này.
+
+### 13.2. Hosting decision và phương án đã cân nhắc
+
+| Phương án | Phù hợp và đánh đổi | Quyết định |
+|---|---|---|
+| **Lightsail Linux 4 GB, IPv4, 24 USD/tháng** | Một VPS, 2 vCPU, SSD 80 GB và 4 TB transfer allowance tại region tham chiếu; bill gọn. RAM chia sẻ cho toàn stack, chưa chứng minh đủ tải | **Baseline theo quyết định PO**; không coi swap hoặc cắt workers/monitoring là cách chứng minh đủ tài nguyên |
+| Lightsail Linux 8 GB, IPv4, 44 USD/tháng | Thêm RAM và SSD 160 GB; vẫn giữ kiến trúc một VPS và cùng application stack | **Hướng nâng cấp khi thực đo cho thấy thiếu tài nguyên**; không phải baseline, có thể vượt 30 USD và cần dự toán lại |
+| EC2 một VPS | Linh hoạt compute/storage nhưng cần quản lý riêng nhiều khoản bill | Không chọn trong định hướng hiện hành; bỏ mô hình chạy EC2 theo giờ demo |
+| ECS/Fargate/EKS cùng ALB, RDS/MSK/ElastiCache | Managed orchestration/data giảm một số việc vận hành nhưng thêm chi phí, thành phần và thay đổi so với Compose/Neon hiện hữu | Không chọn trong tháng demo; cũng không cần Kubernetes để bảo toàn microservices |
+
+Giá bundle lấy từ [Lightsail pricing](https://aws.amazon.com/lightsail/pricing/), chọn Linux/Unix có public IPv4, không dùng gói IPv6-only. Giữ build Linux amd64 phù hợp bộ image hiện hữu; chưa thêm yêu cầu ARM hoặc tối ưu sizing chuyên sâu.
+
+**Vị trí chọn:** một Lightsail instance tại `us-east-1`, Ubuntu Server 24.04 LTS, SSD persistent 80 GB trong bundle và một Lightsail static IPv4 gắn với instance. Giữ region này làm tham chiếu giá/allowance; latency Việt Nam ↔ AWS/Neon chưa đo. Dùng Lightsail networking/firewall, không thiết kế EC2 public subnet/Security Group, EBS rời hoặc Elastic IP như stack cũ. Không tạo NAT Gateway, ALB, multi-AZ hoặc máy build thứ hai. Public ingress chỉ 80/443; SSH giới hạn operator, các cổng data/admin không mở Internet. Mạng Docker tách edge, application/data và observability; chỉ Web và Kong nối edge. “Internal network” không đồng nghĩa cấm egress của service: owner vẫn cần TLS outbound tới Neon/Cloudinary/provider/integrations.
+
+Dokploy self-hosted cùng máy quản lý Docker Engine và application stacks bằng **Docker Compose mode**. Swarm một node có thể là nền của Dokploy control plane, không đồng nghĩa chọn Docker Stack hoặc cluster nhiều node cho ứng dụng. Dokploy có dữ liệu quản trị riêng, tách khỏi business DB; dành tài nguyên cho UI/control plane, PostgreSQL và dependency quản trị của phiên bản được pin, không tính Dokploy như một binary không overhead. [Dokploy installation](https://docs.dokploy.com/docs/core/installation), [architecture](https://docs.dokploy.com/docs/core/architecture), [Compose mode](https://docs.dokploy.com/docs/core/docker-compose).
+
+### 13.3. Technology stack và placement được chọn
+
+Nhãn **GIỮ** chỉ công nghệ đã có trong source/config, không hàm ý đã deploy AWS. **DỰ KIẾN** là lựa chọn của kiến trúc deployment mới.
+
+| Layer | Technology stack | Placement / vai trò | Trạng thái |
+|---|---|---|---|
+| Hosting/OS/storage | Amazon Lightsail Linux 4 GB RAM, Ubuntu 24.04 LTS, SSD 80 GB, attached static IPv4, Lightsail firewall | Một VPS chứa toàn bộ compute/container và persistent local volumes; hướng nâng 8 GB khi thiếu tài nguyên | DỰ KIẾN; chưa đo tải |
+| Container management | Docker Engine + Compose v2, Dokploy self-hosted | Quản lý deploy/config/health/logs; không thay service ownership | Docker/Compose GIỮ; Dokploy DỰ KIẾN |
+| CI / image registry / CD | GitHub Actions → GitHub Container Registry (GHCR) → Dokploy | CI build Linux amd64 images bên ngoài VPS; CD pull image theo commit digest sau release approval, không build source trên máy demo | CI nền GIỮ; publish images và CD DỰ KIẾN |
+| Domain và DNS | Cloudflare DNS Free, tên miền có quyền quản lý; baseline DNS only | Hai hostname logic `WEB_HOST` và `API_HOST` cùng trỏ Lightsail static IPv4; Cloudflare làm authoritative DNS | DỰ KIẾN; tên miền/quyền quản lý cụ thể chưa xác minh |
+| Reverse proxy / HTTPS | Traefik của Dokploy + Let's Encrypt ACME HTTP-01 | Edge 80/443; redirect HTTPS, certificate lifecycle và host routing | DỰ KIẾN |
+| API Gateway | Kong DB-less | Sau Traefik tại API hostname; JWT, route và identity forwarding cho sáu owners | GIỮ; ingress AWS DỰ KIẾN |
+| Frontend / BFF | Next.js, React, TypeScript | Web container trên VPS; BFF gọi Kong qua Docker DNS, không đi vòng public Internet | GIỮ |
+| Domain APIs | NestJS/Node.js/TypeScript và HTTP contracts hiện hữu | Auth, Catalog, Learning, Payment, Platform APIs riêng; AI API riêng | GIỮ |
+| Background processing | Existing owner workers/outbox pumps; AI dispatcher + worker containers | Cùng VPS, dùng image của owner tương ứng; một replica cho mỗi role cần thiết ở baseline | Roles/logic GIỮ; placement DỰ KIẾN |
+| Event transport | Apache Kafka 4.x KRaft, một broker/controller | Private Docker network, persistent volume trên SSD Lightsail; giữ topic/group/contracts hiện hữu | GIỮ; target image pin phải đối chiếu base/overlay |
+| Distributed state/cache | Redis, hai instances logic: coordination/session và disposable cache | Private VPS containers; coordination `noeviction`, cache policy riêng; namespace/credentials theo owner; không dùng Redis của Dokploy cho nghiệp vụ | Redis semantics GIỮ; local placement và tách instances DỰ KIẾN |
+| Relational persistence | Neon PostgreSQL + Prisma cho năm owners; PostgreSQL 16 + Prisma cho Catalog | Neon ngoài VPS; Catalog container private với persistent volume trên SSD Lightsail, owner role riêng | GIỮ; Catalog host placement DỰ KIẾN |
+| Media/CDN | Cloudinary hiện có, Platform Media authorization | SaaS ngoài VPS; asset metadata vẫn thuộc Platform DB | GIỮ |
+| AI inference | Existing verified Free Tier profiles, ưu tiên Groq profile hiện hữu qua Central Provider Manager | Provider SaaS ngoài VPS; chỉ AI execution role được cấp credential cần thiết, không đưa key vào Web/callers | GIỮ; free eligibility/quota deployment chưa xác minh |
+| Observability | OTel Collector, Prometheus, Grafana, Jaeger; JSON container logs | Cùng VPS, private observability network; dashboard chính hiện hữu, operator truy cập qua SSH tunnel | GIỮ; placement DỰ KIẾN |
+| Host/cost visibility | Dokploy container metrics, Lightsail instance metrics và AWS Billing/Budgets | Theo dõi host, CPU/burst capacity, disk/memory và chi phí/credit; không dựng CloudWatch Logs/paid detailed monitoring mặc định | DỰ KIẾN |
+
+Ứng dụng và infrastructure tiếp tục là các container riêng dù cùng một failure domain vật lý. Baseline không hứa HA, auto-scaling hay zero-downtime rollout. Worker topology giữ đúng process semantics đang có; không bật production `combined` role chỉ để giảm container. Khi cần dừng/restart phải giữ graceful drain/checkpoint và trạng thái in-flight/UNKNOWN theo owner contract, không force-stop hoặc replay jobs để làm vừa ngân sách. Không tắt capability độc lập an toàn hoặc hạ guard để tiết kiệm RAM.
+
+### 13.4. Connections và trust boundaries
+
+| Nguồn → đích | Kênh và trách nhiệm |
+|---|---|
+| DNS lookup → Cloudflare DNS; Browser → Lightsail static IPv4 / Traefik | Cloudflare DNS only trả origin IP; HTTPS traffic đi trực tiếp tới Traefik, không đi qua Cloudflare proxy/CDN |
+| Traefik → Web | `WEB_HOST`, HTTP nội bộ → Next.js; các BFF `/api/*` tiếp tục do Web xử lý, không blanket-route mọi `/api` sang Kong |
+| Browser → Traefik → Kong | `API_HOST`, HTTPS → HTTP nội bộ Kong; dùng cho public gateway routes hiện hữu, OAuth callback và payment webhook theo owner contract |
+| Web/BFF → Kong → owner APIs | Private HTTP; Kong xác minh JWT/inject identity, owner kiểm quyền. Không route Traefik thẳng tới backend để bypass Kong |
+| Owner → owner / AI capability API | Private HTTP với service authentication và owner scopes hiện hữu; internal routes vẫn bảo vệ, không trở thành public route vì đặt sau Kong |
+| Outbox → Kafka → worker/consumer → owner DB | Async facts/jobs; Kafka vận chuyển, PostgreSQL giữ durable business/task/receipt truth. Giữ idempotency, retry/DLQ, fencing và uncertainty |
+| Owner → Redis | Private Redis protocol; cache lỗi có fallback theo contract, coordination/admission lỗi fail closed. Cache eviction không được xóa state điều phối/session |
+| Owner → DB của chính owner | SQL; Neon kết nối TLS với runtime pool giới hạn, Catalog trong private data network. Không cross-service SQL hoặc chia sẻ owner credentials |
+| Platform → Cloudinary / email provider | TLS outbound; chỉ public asset hoặc delivery được owner authorize mới tới browser, không biến private material thành public CDN URL |
+| AI execution → approved provider | TLS outbound qua existing manager/admission/usage ledger; giữ consent, export rights, quota và UNKNOWN/no-replay. Không thêm paid fallback khi free quota hết |
+| External OAuth/payment → public callback/webhook | Qua HTTPS ingress/Kong theo contract; giữ state/signature/idempotency và ownership. Downtime/restart có thể ảnh hưởng nhận callback/webhook; không coi một VPS là HA |
+| Services/workers → Collector → stores → Grafana | Private OTLP; metrics tới Prometheus, traces tới Jaeger; Grafana query hai datasource. Logs xem qua Docker/Dokploy, không giả định đã có Loki |
+| GitHub Actions → GHCR; Dokploy → GHCR | CI xuất immutable images; VPS pull artifacts. CD cần kênh quản trị đã xác thực, không public dashboard/Docker socket để nhận webhook tùy ý |
+
+Hai hostname tránh xung đột giữa Next.js `/api` và gateway paths. Giữ URL callback/public gateway và origin/cookie scope đúng contract; mặc định cookie host-only ở Web. Domain phải có quyền quản lý DNS và, với Cloudflare Free full setup, quyền cập nhật nameservers tại registrar; chưa chốt tên cụ thể hoặc xác nhận đang sở hữu. Cloudflare DNS Free không bao gồm phí mua/gia hạn domain; ưu tiên tên miền đã có quyền quản lý, không tự mua mới. Baseline **DNS only**, chưa bật Cloudflare proxy/CDN/WAF/Tunnel hoặc thêm TLS termination tại Cloudflare. Exact hostnames và origin bindings dành cho Deployment Master Plan sau. [Cloudflare full setup](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/), [DNS only/proxy](https://developers.cloudflare.com/dns/proxy-status/), [DNS Free billing](https://developers.cloudflare.com/dns/faq/).
+
+**Phân định ingress:** Traefik tích hợp Dokploy sở hữu cổng 80/443, HTTPS/Let's Encrypt, certificate lifecycle và host routing tới Web hoặc Kong. Kong DB-less là API Gateway chính, sở hữu API routes, JWT verification và identity forwarding; owner tiếp tục kiểm role/resource ownership. Traefik không thay Kong và không route public business API thẳng tới service. Let's Encrypt ACME HTTP-01 yêu cầu hostname resolve đúng và port 80 hoạt động lúc cấp/gia hạn; certificate/ACME state có volume persistent. Không dùng wildcard cho baseline. [Dokploy domains/ACME](https://docs.dokploy.com/docs/core/domains).
+
+Dokploy UI, Grafana, Jaeger UI, Prometheus, Collector, Kong Admin, Kafka, Redis và PostgreSQL không public. Truy cập quản trị qua SSH tunnel/allowlisted operator; management plane có quyền Docker tương đương host administration, tách khỏi quyền Admin của sản phẩm. Secrets là runtime configuration theo least privilege, không bake vào images hoặc commit vào Git; registry credential trên VPS chỉ cần quyền pull. Traefik giữ forwarding headers theo trusted proxy boundary; không tin identity do browser tự gửi.
+
+### 13.5. Data preservation, Free Tier và observability
+
+**Data:** năm Neon owners tiếp tục là nguồn dữ liệu hiện hành; Catalog giữ PostgreSQL tự quản trên persistent disk. Volume Catalog/Kafka đang ở máy Development không tự tồn tại trên Lightsail. Đưa dataset/volume sang host được phục vụ sau này cần task bảo toàn dữ liệu riêng; không reset/reseed hoặc biến database recovery-only thành active target. Không chạy local và deployed writers cạnh tranh trên cùng dữ liệu/queue. Business records, receipts, attempts, UNKNOWN/accounting và published/version-bound evidence không phải telemetry để áp retention tùy ý.
+
+Persistent volumes trên SSD Lightsail giữ Catalog, Kafka, Redis persistence cần thiết, Dokploy metadata, certificates và Prometheus. Chọn Lightsail instance snapshots làm lớp bảo vệ host data, kết hợp bảo toàn recovery sources hiện hữu; snapshot cùng account không phải HA, và không chứng minh backup application-consistent/restore đã kiểm thử. Đây là đổi placement/storage platform, không thay database ownership hoặc dữ liệu. Không coi Neon Free restore window là backup dài hạn hay tự chuyển DB sang RDS. Chi tiết backup/recovery/data binding dành cho Master Plan sau.
+
+**Free Tier:** tận dụng account có sẵn, không giả định quota mới đầy đủ. Neon compute có thể scale-to-zero; outbox/worker polling và readiness DB queries có thể giữ compute awake. Ví dụ một endpoint chạy 0.25 CU liên tục trong 744 giờ tiêu thụ 186 CU-hours; vì vậy cần tính theo hoạt động thật của từng project, không tuyên bố Neon Free đủ 24/7 chỉ dựa vào dung lượng. Tài liệu Neon đang có khác biệt giữa một số trang về storage allowance; entitlement/dashboard của project thực tế quyết định, không đóng cứng một quota GB trong kiến trúc này. [Neon pricing](https://neon.com/pricing), [Free Plan guidance](https://neon.com/blog/how-to-make-the-most-of-neons-free-plan).
+
+Cloudinary tiếp tục dùng storage/transformation/bandwidth allowances hiện hữu; quota dùng chung không đồng nghĩa mỗi loại có một bucket miễn phí độc lập. Provider Free Tier không có cam kết availability/throughput; model/profile/account và quyền dữ liệu phải hợp lệ khi phục vụ. DeepSeek/gateway history không tự chứng minh inference miễn phí. Giữ failover giữa các routes đã được duyệt còn đủ điều kiện; không thêm/đổi provider ngoài phạm vi đó, nâng gói, nới budgets hoặc bỏ accounting khi hết quota. Health/quota tạm thời không tự thay trạng thái cấu hình ENABLED. [Cloudinary plans](https://cloudinary.com/pricing).
+
+**Observability:** tái dùng OTel → Collector → Prometheus/Jaeger → Grafana, không thêm Grafana Cloud/Loki/Tempo hoặc Elasticsearch trong baseline. Metrics retention giữ giới hạn hiện có 7 ngày/512 MB; Jaeger hiện dùng ephemeral Badger, TTL 24 giờ nên trace có thể mất khi recreate và không được trình bày như audit store bền vững. JSON logs có rotation/disk bound là yêu cầu deployment; giữ redaction/attribute allowlist, trace/correlation IDs, không đưa prompts/keys/PII vào telemetry. Telemetry backpressure/outage không được làm business lane mất chức năng. Chỉ dùng tổng memory caps để cấu hình giới hạn, không coi đó là số đo RSS thực tế.
+
+### 13.6. Budget envelope và giới hạn cấu hình 4 GB
+
+Dự toán một tháng theo Lightsail Linux/Unix có public IPv4 tại `us-east-1`, không cộng thêm trial hoặc ưu đãi chưa xác minh. Bundle gồm compute, SSD và transfer allowance; không cộng lại giá EC2/EBS/Elastic IP vào bill Lightsail. Static IPv4 gắn với instance không có phí riêng. [Lightsail pricing](https://aws.amazon.com/lightsail/pricing/), [attached static IP](https://docs.aws.amazon.com/lightsail/latest/userguide/understanding-static-ip-addresses-in-amazon-lightsail.html).
+
+| Khoản | Giả định | USD/tháng |
+|---|---|---:|
+| Lightsail Linux 4 GB RAM | 2 vCPU, SSD 80 GB, public IPv4 và 4 TB transfer allowance tại region tham chiếu | 24.00 |
+| Lightsail static IPv4 | Gắn với instance trong suốt thời gian sử dụng | 0.00 |
+| Lightsail instance snapshots | Dự phòng 80 GB-month billed snapshot storage × 0.05 USD; không phải quota miễn phí hoặc cam kết mọi snapshot chỉ chiếm 80 GB | 4.00 |
+| Cloudflare DNS Free | DNS hosting trên domain có quyền quản lý; chưa tính phí đăng ký/gia hạn domain | 0.00 |
+| **Subtotal** | Trước thuế, vượt transfer allowance, snapshot churn và chi phí phát sinh | **28.00** |
+| **Dư địa tới 30 USD Credit** | Sai số/phát sinh; không phải quyền tự chi thêm hoặc bảo đảm bill tối đa | **2.00** |
+
+Snapshot tính theo storage thực tế và thời gian lưu; nhiều snapshot với block thay đổi có thể vượt giả định. Bundle transfer có điều kiện theo region/traffic; allowance không làm Neon/provider/Cloudinary usage miễn phí ngoài entitlement tương ứng. Không có disk rời, load balancer hoặc dịch vụ AWS trả phí khác trong baseline. [Lightsail snapshot billing](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-faq-snapshots.html).
+
+**Billing/availability:** Lightsail tính tiền cả khi instance running và stopped, theo giờ tới mức giá tháng; dừng máy không còn là cách tiết kiệm compute như phương án EC2 cũ. Bỏ giới hạn thiết kế 240 giờ; dự toán giữ một instance suốt tháng, có thể mở phục vụ xuyên tháng nhưng chưa cam kết availability/SLA. Static IP rời instance có thể phát sinh phí; snapshot vẫn tính phí độc lập. Billing alerts không phải hard cap. [Lightsail billing FAQ](https://aws.amazon.com/lightsail/faq/).
+
+**AWS Credit — kết luận có điều kiện:** promotional credit có thể bù phí Lightsail khi credit đó bao phủ Lightsail và các khoản liên quan trong Eligible Services, còn hiệu lực và còn số dư. Điều khoản công khai không bảo đảm mọi loại credit áp dụng cho mọi dịch vụ; không suy từ nhãn “AWS Credit 30 USD” rằng bundle và snapshots của account này chắc chắn được bù. Chưa truy cập Billing/Credits để xác minh service applicability, expiry, balance, account restrictions hoặc thuế. Tổng 28 USD là usage estimate trước khi áp credit; chỉ có thể kỳ vọng được bù nếu entitlement thực tế bao phủ các khoản đó. Phí không eligible hoặc vượt số dư vẫn phải thanh toán. Không dựa vào trial Lightsail để chốt budget. [AWS Promotional Credit terms](https://aws.amazon.com/awscredits/).
+
+Cloudflare DNS Free không cấp domain miễn phí; nếu cần mua/gia hạn tên miền, chi phí thuộc registrar và ngoài dự toán AWS Credit. GitHub Actions dùng included allowance; GHCR container storage/bandwidth hiện miễn phí theo policy công bố, kiểm lại trước rollout. Không đổi repo/image visibility để lấy free usage. [Cloudflare DNS FAQ](https://developers.cloudflare.com/dns/faq/), [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions), [GHCR billing](https://docs.github.com/en/billing/concepts/product-billing/github-packages).
+
+**Giới hạn 4 GB RAM:** đây là tổng RAM của cả VPS, phải chia cho OS/Docker, Dokploy control plane và database quản trị, Traefik/Kong, Web, sáu owners/API/workers, Kafka, hai Redis instances, Catalog PostgreSQL và toàn bộ observability. Chưa đo tổng RSS/CPU, cold-start peaks, CPU burst capacity, pool/concurrency hoặc dung lượng images/data/logs; có rủi ro memory pressure/OOM, restart và latency khi nhiều tác vụ chạy cùng lúc. Build images ngoài VPS giảm tải build nhưng không chứng minh đủ RAM runtime. Disk 80 GB cũng dùng chung cho images, persistent data và telemetry. Chưa cần sizing/benchmark chuyên sâu ở giai đoạn chốt hướng; không lấy memory caps làm actual RSS hoặc swap làm bằng chứng đủ tài nguyên.
+
+**Hướng nâng cấp:** nếu quan sát thực tế cho thấy baseline không đủ, chuyển lên Lightsail Linux 8 GB RAM theo quyết định PO, giữ nguyên stack và ownership. Đơn giá gói IPv4 8 GB là 44 USD/tháng trước snapshot/phát sinh, riêng bundle cao hơn credit 30 USD khoảng 14 USD nếu dùng trọn tháng. Nâng giữa kỳ phải tính lại thời gian sử dụng, snapshot và mọi overlap; không mặc định 30 USD vẫn đủ. Chưa nâng cấp hoặc lập quy trình migration trong task này. Không tự bỏ Kafka/Redis/workers/observability, cắt capability hoặc hạ safety guards để vừa máy. [Lightsail bundle pricing](https://aws.amazon.com/lightsail/pricing/).
+
+Single-host outage ảnh hưởng toàn compute; năm Neon/Cloudinary vẫn ngoài host nhưng ứng dụng ngừng phục vụ. Cấu hình 4 GB là baseline PO chọn, không phải kết quả qualification hoặc cam kết đủ tải.
+
+### 13.7. Nguồn thống nhất cho ba loại sơ đồ
+
+| Góc nhìn | Nội dung phải lấy từ quyết định này |
+|---|---|
+| **System Architecture** | Sáu domain owners, Web/BFF, Kong, HTTP/event contracts, owner DB isolation và external SaaS; co-location một host không xóa logical boundaries |
+| **Technology Stack** | Tám nhóm logo/tên công nghệ ở §13.3; không vẽ edges/pipeline/protocol. Quan hệ và trust boundary ở §13.4 được thể hiện có chọn lọc tại System/Deployment Architecture, không nhồi vào catalogue |
+| **Deployment Architecture** | Một Lightsail Linux 4 GB/Ubuntu/Docker/Dokploy; containers/worker roles/private networks/SSD persistent/static IPv4; năm Neon ngoài host + Catalog PostgreSQL trong host; GHCR/Actions ngoài host; Cloudflare DNS only, Traefik HTTPS trước Kong; budget/giới hạn RAM và hướng nâng 8 GB ở §13.6 |
+
+**Consumer diagrams đã đồng bộ 06/12/2026:** [System Architecture](../report/figures/ARCH-001-system/README.md), [Technology Stack](../report/figures/ARCH-016-technology-stack/README.md), [Deployment Architecture](../report/figures/ARCH-017-target-deployment/README.md). Nguồn Draw.io, SVG và PNG 4K nằm tại thư viện; chưa chèn Google Docs.
+
+Đây là nguồn quyết định deployment duy nhất trong System Architecture Reference, không tạo một tài liệu stack song song. [Architecture Diagram Library](../report/figures/ARCHITECTURE-LIBRARY.md) và bộ hình [presentation](../presentation/NEXEDU-TECHNICAL-DEMO-AND-DIAGRAMS.md) là consumers. Theo amendment trình bày ARCH-REFINE-003, các hình chính thức trình bày trực tiếp thành phần/công nghệ đã chốt, không gắn GIỮ/DỰ KIẾN/PROPOSED/TARGET hoặc task/checkpoint lên canvas. Trạng thái deployment, căn cứ và giới hạn runtime được quản lý riêng ở README/registry/review; hình không là evidence đã triển khai. Logical contracts vẫn phải đối chiếu source và target placement vẫn lấy quyết định §13. Không sửa/render hình hoặc Google Docs trong task chốt kiến trúc này.
+
+Khoảng cách đã thấy cần giữ minh bạch: production overlay tham chiếu `kong.production.yml` nhưng file chưa tồn tại trong checkout tại thời điểm audit; chưa có Redis containers, ingress Traefik/Dokploy hoặc publish/CD workflow trong những file đã đọc; images Kafka ở base và overlay khác nhau. Current Compose chưa phải một deployment manifest đã được qualification. Exact image versions/digests, hostnames, effective quotas/data bindings, measured sizing và release authorization là thông tin để Deployment Master Plan giải quyết sau, không phải lựa chọn stack còn bỏ ngỏ.
+
+**Verification boundary:** lượt này chỉ audit source/config/docs, nghiên cứu tài liệu chính thức truy cập ngày 06/12/2026 và kiểm tính nhất quán tài liệu. Không build/test runtime, đăng nhập cloud console, tạo VPS/DNS/certificate, kết nối DB, chuyển volume, đổi ENV hoặc gọi AI/provider. Không suy technical/production acceptance từ quyết định kiến trúc.

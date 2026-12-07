@@ -16,6 +16,12 @@ function snapshot(row: UsageRequest): Record<string, unknown> {
     ? row.routingSnapshot as Record<string, unknown> : {};
 }
 
+function modelSearchPattern(model?: string): string | null {
+  const trimmed = model?.trim();
+  if (!trimmed) return null;
+  return `%${trimmed.replace(/[!%_]/g, '!$&')}%`;
+}
+
 function counters(rows: UsageRequest[]) {
   const attempts = rows.flatMap(row => row.attempts);
   // NOT_SENT reservations are admission evidence, not physical upstream consumption.
@@ -76,6 +82,7 @@ export function summarizeAiUsage(rows: UsageRequest[]) {
 /** Aggregate in PostgreSQL: response size depends on day/model groups, not request/attempt volume. */
 export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, range: ReturnType<typeof usageRange>,
   filter: { capability?: string; model?: string }) {
+  const modelPattern = modelSearchPattern(filter.model);
   const rows = await db.$queryRaw<Array<{ identity: Record<string, unknown> | []; counters: Record<string, number> }>>(Prisma.sql`
     WITH journal AS (
       SELECT id, request_id, caller_service, owner_resource_ref,
@@ -100,7 +107,7 @@ export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, r
         ) AS group_identity
       FROM journal r WHERE r.created_at >= ${range.from} AND r.created_at < ${range.to}
         ${filter.capability ? Prisma.sql`AND r.capability = ${filter.capability}` : Prisma.empty}
-        ${filter.model ? Prisma.sql`AND (r.model = ${filter.model} OR r.routing_snapshot->>'logicalModelId' = ${filter.model})` : Prisma.empty}
+        ${modelPattern ? Prisma.sql`AND (r.model ILIKE ${modelPattern} ESCAPE '!' OR COALESCE(r.routing_snapshot->>'logicalModelId', '') ILIKE ${modelPattern} ESCAPE '!')` : Prisma.empty}
     ), per_request AS (
       SELECT s.id, s.caller_service, s.root, s.status, s.group_identity,
         CASE WHEN s.capability IN ('transcription', 'creator-path-thumbnail') THEN 1 ELSE 0 END AS unmetered,
@@ -153,6 +160,7 @@ export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, r
     const knownOutputTokens = Number(c.knownOutputTokens ?? 0);
     return {
       ...c,
+      providerRequests: Number(c.providerRequests ?? 0),
       inputTokens: c.usageUnknownAttempts || c.unmeteredRequests ? null : knownInputTokens,
       outputTokens: c.usageUnknownAttempts || c.unmeteredRequests ? null : knownOutputTokens,
       knownInputTokens,
@@ -176,27 +184,30 @@ export async function readAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, r
     }) };
 }
 
-/** Report-only Neon history; deliberately excluded from current CPM and quota reads. */
+/** Report-only Neon & synthetic demo history; deliberately excluded from current CPM and quota reads. */
 export async function readHistoricalAiUsageSummary(db: Pick<PrismaService, '$queryRaw'>, range: ReturnType<typeof usageRange>,
-  filter: { capability?: string; model?: string }) {
+  filter: { capability?: string; model?: string; source?: string }) {
+  const modelPattern = modelSearchPattern(filter.model);
   const rows = await db.$queryRaw<Array<{ identity: Record<string, unknown> | []; counters: Record<string, number> }>>(Prisma.sql`
     WITH scoped AS (
       SELECT r.source_request_id AS id, r.request_id, r.caller_service, r.status, r.created_at, r.latency_ms,
         CASE WHEN r.capability = 'career-intelligence' AND r.routing_snapshot->>'operation' = 'ROADMAP_GENERATION'
           THEN 'career-roadmap-generation' ELSE r.capability END AS capability,
-        r.purpose, r.provider, r.model, r.routing_snapshot,
+        r.purpose, r.provider, r.model, r.routing_snapshot, r.source,
         COALESCE(r.routing_snapshot->>'fallbackRootRequestId', r.request_id) AS root,
         jsonb_build_object(
           'day', to_char(r.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD'),
           'capability', CASE WHEN r.capability = 'career-intelligence' AND r.routing_snapshot->>'operation' = 'ROADMAP_GENERATION'
             THEN 'career-roadmap-generation' ELSE r.capability END,
           'purpose', CASE WHEN r.purpose IN ('MAIN','STUDY','ANALYSIS') THEN r.purpose ELSE 'UNATTRIBUTED' END,
-          'provider', r.provider, 'logicalModel', COALESCE(r.routing_snapshot->>'logicalModelId', r.model), 'model', r.model
+          'provider', r.provider, 'logicalModel', COALESCE(r.routing_snapshot->>'logicalModelId', r.model), 'model', r.model,
+          'source', r.source
         ) AS group_identity
       FROM ai_historical_usage_requests r
       WHERE r.created_at >= ${range.from} AND r.created_at < ${range.to}
-        ${filter.capability ? Prisma.sql`AND r.capability = ${filter.capability}` : Prisma.empty}
-        ${filter.model ? Prisma.sql`AND (r.model = ${filter.model} OR r.routing_snapshot->>'logicalModelId' = ${filter.model})` : Prisma.empty}
+        ${filter.capability ? Prisma.sql`AND (CASE WHEN r.capability = 'career-intelligence' AND r.routing_snapshot->>'operation' = 'ROADMAP_GENERATION' THEN 'career-roadmap-generation' ELSE r.capability END) = ${filter.capability}` : Prisma.empty}
+        ${modelPattern ? Prisma.sql`AND (r.model ILIKE ${modelPattern} ESCAPE '!' OR COALESCE(r.routing_snapshot->>'logicalModelId', '') ILIKE ${modelPattern} ESCAPE '!')` : Prisma.empty}
+        ${filter.source ? Prisma.sql`AND r.source = ${filter.source}` : Prisma.empty}
     ), per_request AS (
       SELECT s.id, s.caller_service, s.root, s.status, s.group_identity,
         count(a.source_attempt_id) FILTER (WHERE a.phase = 'GENERATE' AND a.dispatch_state NOT IN ('NOT_SENT','RESERVED')) AS generates,
@@ -256,6 +267,7 @@ export async function readHistoricalAiUsageSummary(db: Pick<PrismaService, '$que
     const knownInputTokens = Number(c.knownInputTokens ?? 0);
     const knownOutputTokens = Number(c.knownOutputTokens ?? 0);
     return { ...c,
+      providerRequests: Number(c.providerRequests ?? 0),
       inputTokens: c.usageUnknownAttempts ? null : knownInputTokens,
       outputTokens: c.usageUnknownAttempts ? null : knownOutputTokens,
       knownInputTokens, knownOutputTokens, knownTotalTokens: knownInputTokens + knownOutputTokens,
@@ -268,8 +280,23 @@ export async function readHistoricalAiUsageSummary(db: Pick<PrismaService, '$que
     };
   };
   const total = rows.find(row => Array.isArray(row.identity) || Object.keys(row.identity).length === 0);
-  if (!total) return { ...summarizeAiUsage([]), outcomeBasis: 'PROVIDER_INFERENCE' as const, productSuccessRate: null };
-  return { ...project(total.counters), outcomeBasis: 'PROVIDER_INFERENCE' as const, productSuccessRate: null,
-    groups: rows.filter(row => !Array.isArray(row.identity) && Object.keys(row.identity).length > 0)
-      .map(row => ({ ...row.identity, ...project(row.counters) })) };
+  if (!total) {
+    return {
+      ...summarizeAiUsage([]),
+      costKnownAttempts: 0,
+      costMissingAttempts: 0,
+      observedCostUsdMicros: null,
+      reportedLatencyCount: 0,
+      averageLatencyMs: null,
+      sources: [] as string[],
+      outcomeBasis: 'PROVIDER_INFERENCE' as const,
+      productSuccessRate: null,
+    };
+  }
+  const groups = rows.filter(row => !Array.isArray(row.identity) && Object.keys(row.identity).length > 0)
+    .map(row => ({ ...row.identity, ...project(row.counters) }));
+  const sources = [...new Set(groups
+    .map(group => ('source' in group && typeof group.source === 'string' ? group.source : null))
+    .filter((value): value is string => Boolean(value)))].sort();
+  return { ...project(total.counters), sources, outcomeBasis: 'PROVIDER_INFERENCE' as const, productSuccessRate: null, groups };
 }

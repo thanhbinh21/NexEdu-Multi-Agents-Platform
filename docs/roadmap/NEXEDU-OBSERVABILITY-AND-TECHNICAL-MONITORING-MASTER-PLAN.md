@@ -1,6 +1,8 @@
 # NexEdu — Observability & Technical Monitoring Demo Master Plan
 
-> **PO FINAL DESIGN DECISION — 06/12/2026 ICT. PLAN FINALIZATION ONLY, CHƯA TRIỂN KHAI.** Một giao diện giám sát thống nhất trên Grafana, một dashboard chính với các rows có thể thu gọn; tracing qua Grafana Explore dùng Jaeger datasource. Quyết định này thay phương án bốn dashboard của bản audit đầu. Không yêu cầu người demo mở Jaeger UI hoặc Kafka UI riêng.
+> **CURRENT RUNTIME SYNCHRONIZATION — 2026-12-06 19:02 ICT (WP01–WP05 IMPLEMENTED, FLAGS CONSOLIDATED & FULL DEMO LIVE):** Kế hoạch WP01–WP05 đã được triển khai, kiểm chứng (xem **[§10 Execution Ledger](#10-execution-ledger--2026-12-06-ict)**), hợp nhất dọn bỏ các feature flags dư thừa (`§10.7`), và đang chạy đồng bộ cùng Stack Demo Admin/AI (`AI_PROVIDER_DISPATCH_ENABLED=true`, PostgreSQL local `nexedu-postgres` gồm `nexedu_catalog` + `nexedu_ai` `ACTIVE/KAFKA`, `Observability ON`). Banner bên dưới được giữ nguyên làm chứng tích lịch sử của bước chốt thiết kế.
+>
+> **HISTORICAL DESIGN DECISION BANNER — 06/12/2026 ICT (PLAN FINALIZATION ONLY tại thời điểm lập plan):** Một giao diện giám sát thống nhất trên Grafana, một dashboard chính với các rows có thể thu gọn; tracing qua Grafana Explore dùng Jaeger datasource. Quyết định này thay phương án bốn dashboard của bản audit đầu. Không yêu cầu người demo mở Jaeger UI hoặc Kafka UI riêng.
 >
 > Lượt này chỉ cập nhật tài liệu và independent review. Không sửa source/config/schema/data, chạy ứng dụng/tests/workload, provider LIVE, start/stop/restart service/container, commit/push/deploy. Quyết định thiết kế không tự cấp quyền triển khai.
 >
@@ -232,3 +234,103 @@ Nguồn đã tra ở audit đầu ngày06/12/2026; lượt finalize kiểm thêm
 - [OTel JS v3.1.1 exporter](https://github.com/open-telemetry/opentelemetry-js/blob/v3.1.1/experimental/packages/exporter-trace-otlp-http/README.md): bounded queue/export timeout, reuse current SDK.
 - [Collector transform v0.165.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.165.0/processor/transformprocessor/README.md): error-mode failure-path cần privacy verification.
 - [Prometheus histograms](https://prometheus.io/docs/practices/histograms/), [OTel sensitive data](https://opentelemetry.io/docs/security/handling-sensitive-data/): đúng aggregation và allowlist/redaction tại source/pipeline.
+
+---
+
+## 10. Execution Ledger — 2026-12-06 ICT
+
+> [!NOTE]
+> Ledger này ghi nhận trung thực trạng thái triển khai **WP01–WP05** trên Development Local. Không thay đổi trạng thái gate **G2/G3** (giữ nguyên hiện trạng, không nâng lên `ACCEPTED`). Các file concurrent từ các luồng Admin/AI-Governance/Research khác trong working tree được giữ nguyên.
+
+### 10.1 Trạng thái phân loại tổng thể
+
+| Phân loại | Trạng thái | Tóm tắt căn cứ |
+| --- | --- | --- |
+| **Implementation** | **PASS** | Hoàn tất WP01–WP04 đúng phạm vi; xử lý toàn bộ P1/P2 và P3 #1 từ independent review (`2da13408`). |
+| **Unit / Integration / Lint / Typecheck** | **PASS (scoped)** | Tất cả unit/integration tests trọng tâm của WP01–WP04, `pnpm build:shared`, backend `tsc --noEmit` (`ai`, `auth`, `catalog`, `learning`, `payment`), `web-client` `tsc --noEmit` và targeted ESLint 4 file WP04 pass. Toàn repo `web-client` `eslint src` fail do 294 lỗi/cảnh báo pre-existing ngoài phạm vi WP04. |
+| **Runtime Acceptance (§7)** | **PARTIAL PASS** | Đạt OFF mode, ON single-command startup, 7 containers, Prometheus/Grafana provisioning, HTTP baseline/overhead, Collector outage continuity, Admin UI desktop/mobile (`Disabled` & `Hoạt động`/`Gián đoạn`), và Jaeger v3 traces. Còn 2 hạng mục `BLOCKED`/`LIMITATION` ghi rõ bên dưới. |
+| **Demo Ready (Local)** | **READY (with documented caveats)** | Stack `pnpm dev:services --with-web --with-observability` đang chạy ổn định (`task-755`): Web Admin `127.0.0.1:3000`, Kong `127.0.0.1:8000`, 6 owner services `200 /readyz`, Grafana `127.0.0.1:3031`, Prometheus `127.0.0.1:9090`, Jaeger `127.0.0.1:16686`, Collector `127.0.0.1:4318`. |
+
+### 10.2 Trạng thái WP01–WP05 & Files đã sửa
+
+- **WP01 — P0 Startup/Shutdown & Mode Isolation (`PASS`)**
+  - `scripts/lib/runtime-environment.mjs`: thêm `NEXEDU_MONITORING_MODE`, `NEXEDU_GRAFANA_URL`, `NEXEDU_PROMETHEUS_URL` vào `webKeys`.
+  - `scripts/development/dev-services.mjs`: thêm `stripTelemetryImport` + `applyDevelopmentTelemetryOff` (cả OFF mặc định và `--auth-only`); ON mode thiết lập `NEXEDU_MONITORING_MODE=observability`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`, `OTEL_SDK_DISABLED=false`, `OTEL_TRACES_SAMPLER_ARG=1`, `--import=.../telemetry.js`; `runOptionalObservability()` best-effort sau `docker:up`; `stop()` drain tối đa 4s.
+  - `stop-dev.bat` & `scripts/development/kill-dev-ports.mjs`: chạy `docker:down:observability` trước `docker:down` (không `-v`), dừng tiến trình theo cây `/PID /T` (chờ 1.5s) trước `/F`.
+- **WP02 — P1 Essential Instrumentation (`PASS`)**
+  - `packages/logger/src/telemetry.ts` & `packages/logger/test/telemetry.test.ts`: gate observable gauges theo `enabled`, thêm `nexedu.process.cpu.time` (`s`), `nexedu.process.memory.rss` (`By`), mở rộng allowlist attributes (`effect`, `consumer_group`, `topic`, `provider_alias`, `state`).
+  - `packages/nestjs-common/src/observability/owner-outbox-metrics.ts`, `src/index.ts`, `test/observability/owner-outbox-metrics.test.ts`: thêm `nexedu.telemetry.snapshot.last_success`, `createServiceReadinessRecorder` / `recordServiceReadiness` (`nexedu.service.ready`), `getObservabilityMeter`.
+  - Gắn preload `@lms/logger/telemetry` và `recordServiceReadiness` tại `/readyz`: `services/auth-service/src/{main,health/health.controller}.ts`, `services/catalog-service/src/{infrastructure/jobs/transcription.worker,health/health.controller}.ts`, `services/learning-service/src/{main,infrastructure/observability/health.controller}.ts`, `services/payment-service/src/{main,health/health.controller}.ts`, `services/platform-service/src/{health/health.controller,media/media.controller}.ts`, `services/ai-service/src/{main,health/health.controller}.ts`.
+  - `packages/kafka-client/src/index.ts` & `test/index.test.ts`: gate `trackConsumerLag` qua `isKafkaTelemetryEnabled()` + `isPrivateOtlpEndpoint`, khử trùng lặp lag theo `(consumer_group, topic)`, emit `nexedu.telemetry.snapshot.last_success` (`capability: 'kafka_lag'`) và `messaging.kafka.consumed` (`{ topic, outcome }`), bổ sung `AI_BACKGROUND_TOPIC_NAMES` vào `telemetryTopics`.
+  - `services/ai-service/src/observability/ai-runtime-metrics.service.ts`, `test/observability/ai-runtime-metrics.service.test.ts`, `src/app.module.ts`, `src/capabilities/ai-capability.service.ts`, `src/learning-research/{research-runner,research-task}.service.ts`, `src/learning-operator/operator-task.service.ts`: snapshot bounded 30s (timeout 2s, no overlap, `orderBy: { createdAt: 'asc' }`), emit `nexedu.ai.{queue.depth,queue.oldest_age,execution.active,capacity.limit,capacity.in_use,provider.unknown,unknown.oldest_age,task.terminal,provider.attempts,provider.duration}` và `nexedu.telemetry.snapshot.last_success` (`capability: 'ai_runtime'`).
+  - `observability/otel-collector.yaml`: bổ sung `"consumer_group"`, `"topic"`, `"provider_alias"`, `"state"` vào `metric_statements` datapoint `keep_keys`.
+- **WP03 — P1 Unified Grafana (`PASS` với ghi chú Jaeger Explore v1/v3)**
+  - `observability/grafana/dashboards/foundation.json`: UID `nexedu-foundation`, Title `NexEdu Technical Monitoring`, default `now-15m`, refresh `30s`, template vars `service`/`role`, 5 rows (`System Health & Overview` mở sẵn, `Microservice Performance`, `Kafka & Event Processing`, `AI & Agent Operations`, `Distributed Tracing` kèm Explore link tới `nexedu-jaeger`), dùng `up{job="nexedu-otel"}` và tiêu đề stat chuẩn (`Collector`, `Heartbeats`, `Readiness`, `HTTP RPS`, `HTTP p95`, `HTTP 5xx`).
+  - Xóa `observability/grafana/dashboards/agent-background.json`: thực hiện `disableDeletion: false` -> khởi động Grafana -> xác nhận `nexedu-agent-background` trả `404` và `nexedu-foundation` trả `200` -> khôi phục `disableDeletion: true` trong `observability/grafana/provisioning/dashboards/dashboards.yaml` và restart Grafana (`datasources.yaml` giữ nguyên clean provisioning).
+- **WP04 — P1 Admin `/admin/system` Integration (`PASS`)**
+  - `apps/web-client/src/app/actions/admin/types.ts`: thêm `TechnicalMonitoringMode`, `TechnicalMonitoringStatus`, `AdminTechnicalMonitoringDto`.
+  - `apps/web-client/src/app/actions/admin/technical-monitoring.ts` & `technical-monitoring.test.ts`: gọi `getServerAdminSession()` trước cache/mode/probe; `development` -> `DISABLED` (0 probe); thiếu biến -> `UNKNOWN` (0 probe); `observability` -> cache 15s đã sanitize + bounded probes loopback-only (`redirect: 'error'`, tối đa 64KiB/body, 1s/probe, 2s tổng, `up{job="nexedu-otel"}`), `clearTechnicalMonitoringCache` `async` chuẩn `'use server'`.
+  - `apps/web-client/src/app/(admin)/admin/(operations)/system/page.tsx`: thêm section `Giám sát kỹ thuật` (desktop/mobile, trạng thái tiếng Việt an toàn, nút `Làm mới`, 1 link `Mở giám sát kỹ thuật`).
+- **WP05 — P1 Runtime & Demo Acceptance (`PARTIAL PASS`)**: xem chi tiết đo đạc và các mục `BLOCKED`/`UNVERIFIED` ở §10.3–§10.5.
+
+### 10.3 Kết quả Builds, Unit/Integration Tests, Typecheck & Lint
+
+| Lệnh kiểm tra | Phạm vi | Kết quả |
+| --- | --- | --- |
+| `pnpm build:shared` | 7 shared packages (`types`, `logger`, `env-validator`, `db-prisma`, `cache`, `kafka-client`, `nestjs-common`) | **PASS** (exit 0) |
+| `pnpm exec vitest run tests/tooling/development-startup-safety.test.ts --dir tests/tooling` | WP01 startup/shutdown & mode safety | **34/34 PASS** |
+| `pnpm exec vitest run packages/logger/test/telemetry.test.ts --dir packages/logger` | WP02 logger telemetry preload, metrics & allowlist (re-run standalone sau fix) | **10/10 PASS** (3126ms; trước đó timed out 1 lần ở `7764ms > 5000ms` khi chạy song song với `tsc`) |
+| `pnpm exec vitest run test/observability/owner-outbox-metrics.test.ts --dir packages/nestjs-common` | WP02 outbox/readiness metrics | **3/3 PASS** |
+| `pnpm exec vitest run test/index.test.ts --dir packages/kafka-client` | WP02 Kafka lag/outcome/span-link | **20/20 PASS** |
+| `pnpm exec vitest run test/observability/ai-runtime-metrics.service.test.ts --dir services/ai-service` | WP02 AI bounded runtime snapshot & metrics | **4/4 PASS** |
+| `pnpm exec vitest run src/app/actions/admin/technical-monitoring.test.ts --dir apps/web-client` | WP04 Admin auth/mode/probe/redaction | **5/5 PASS** |
+| `pnpm --filter @lms/{ai,auth,catalog,learning,payment}-service exec tsc --noEmit` | Backend services typecheck | **PASS** (exit 0) |
+| `pnpm --filter web-client exec tsc --noEmit` | Web client typecheck | **PASS** (exit 0) |
+| `pnpm --filter web-client exec eslint src/app/actions/admin/technical-monitoring.ts src/app/actions/admin/technical-monitoring.test.ts src/app/actions/admin/types.ts "src/app/(admin)/admin/(operations)/system/page.tsx"` | Targeted ESLint 4 file WP04 | **PASS** (exit 0) |
+| `pnpm --filter web-client lint` | Toàn bộ `apps/web-client/src` | **FAIL** (exit 1; 294 pre-existing problems: 56 errors, 238 warnings ngoài WP04) |
+
+### 10.4 Runtime, Docker, Provisioning, Outage & Overhead Evidence
+
+- **Docker containers (`docker ps` tại thời điểm bàn giao ON):**
+  - Core: `nexedu-postgres` (`Up (healthy)`, `127.0.0.1:5433`), `nexedu-kafka-1` (`Up (healthy)`, `127.0.0.1:9092`), `nexedu-kong-1` (`Up (healthy)`, `127.0.0.1:8000-8001`).
+  - Observability (4 containers): `nexedu-otel-collector-1` (`127.0.0.1:4318`), `nexedu-prometheus-1` (`127.0.0.1:9090`), `nexedu-jaeger-1` (`127.0.0.1:16686`), `nexedu-grafana-1` (`Up (healthy)`, `127.0.0.1:3031`).
+- **Business services `/readyz` + Web (live `task-755`):**
+  - `127.0.0.1:3000/login` `200`, `127.0.0.1:8000/course/api/courses?limit=1` `200`, `127.0.0.1:8000/ai/readyz` `200`
+  - `auth-service` (`3001/readyz`), `catalog-service` (`3002/readyz`), `payment-service` (`3003/readyz`), `platform-service` (`3004/readyz`, `/media/readyz`, `/notification/readyz`), `learning-service` (`3006/readyz`), `ai-service` (`3007/readyz`): tất cả trả **HTTP `200`**.
+- **Grafana & Datasources:**
+  - `/api/health` -> `200` (Grafana `13.2.5`), unauthenticated `/api/search` -> `401`.
+  - Datasources: `nexedu-prometheus` (`200 OK`), `nexedu-jaeger` (`200 OK`); `/api/datasources/proxy/uid/nexedu-jaeger/api/v3/services` trả đủ 6 NexEdu services + `jaeger`; `/api/datasources/proxy/uid/nexedu-jaeger/api/v3/traces` trả trace thật (`200`); `nexedu-agent-background` -> `404` sau `disableDeletion: true` restore.
+  - UI screenshots: `grafana-foundation-desktop.png` xác nhận title `NexEdu Technical Monitoring`, 5 rows, Collector `Hoạt động`, Heartbeats `6`, Readiness `100%`, HTTP RPS `0.54 req/s`, p95 `4.750 s`, 5xx `0.00%`.
+- **Admin UI (`/admin/system` Playwright desktop 1280×800 & mobile 375×812):**
+  - **Mode OFF** (`pnpm dev:services --with-web`): 0 observability containers; `/admin/system` hiển thị `Disabled`, 0 monitoring network requests từ browser, 0 console errors, 0 raw infra leaks, mobile overflow `false`.
+  - **Mode ON** (`pnpm dev:services --with-web --with-observability`): hiển thị `Hoạt động` (`26,6` req/phút, `4.750 ms`, `0%`, `6 tiến trình`), 1 nút `Mở giám sát kỹ thuật`, 0 browser monitoring requests, 0 console errors, 0 raw infra leaks, mobile overflow `false`.
+  - **Collector Outage:** stop `nexedu-otel-collector-1` -> HTTP probe (`public_catalog` 10/10 0 failures p50 `146ms` / p95 `176.92ms`; `owner_roadmaps` 10/10 0 failures p50 `211.66ms` / p95 `287.52ms`), Admin hiển thị `Gián đoạn` với KPI cache an toàn; bật lại Collector -> tự phục hồi `Hoạt động`.
+- **Overhead OFF vs ON (5 warmup + 30 requests/route, concurrency 1):**
+  - `GET /course/api/courses?limit=5`: OFF p50 `167.63ms` / p95 `283.26ms` / max `463.56ms` -> ON p50 `151.99ms` / p95 `221.89ms` / max `237.70ms` (0/30 failures).
+  - `GET /learning/api/my-roadmaps`: OFF p50 `283.11ms` / p95 `883.13ms` / max `904.82ms` -> ON p50 `212.58ms` / p95 `278.82ms` / max `828.61ms` (0/30 failures).
+  - Node processes (27): OFF RSS `3,114 -> 3,150 MB`, CPU `+11.80s`; ON RSS `2,660 -> 2,681 MB`, CPU `+7.78s`.
+  - Docker stats (4 monitoring containers): Jaeger `2.40%` / `18.6MiB`, Collector `0.98%` / `62.32MiB`, Prometheus `1.66%` / `31.09MiB`, Grafana `2.60%` / `242.5MiB` (tổng ~`354.5MiB`).
+
+### 10.5 Mục còn BLOCKED, LIMITATION hoặc UNVERIFIED
+
+1. **In-app non-email live event firing (`BLOCKED`):** Tài khoản `E2E_STUDENT_FREE_EMAIL` có 12 enrollments trong `learning` nhưng Q&A endpoint trả `403` (*Hội thoại đang ở chế độ chỉ xem hoặc bạn không còn quyền trao đổi.*), còn `ENROLLMENT_CREATED` kích hoạt thông báo kênh `EMAIL` trong `platform-service`. Vì ranh giới không gửi email thật và không mutate dữ liệu, luồng producer->linked consumer trực tiếp qua Q&A live bị `BLOCKED (missing non-email Q&A fixture)`; bù lại Kafka consumer/lag telemetry (`kafka_consumer_offset_lag` 20 series, `kafka_broker_available` 4 series), outbox metrics (`nexedu_owner_outbox_*`) và unit test span-link `packages/kafka-client/test/index.test.ts` (20/20) đã PASS.
+2. **Grafana Explore Search vs Jaeger v2.23.0 (`LIMITATION`):** Dù Grafana bật `jaegerEnableGrpcEndpoint=true` và `nexedu-jaeger` health `200 OK`, `api/ds/query` với `queryType: "search"` trên `plugin.jaeger` v13.0.8 vẫn gọi endpoint v1 HTTP bị Jaeger v2.23.0 loại bỏ nên trả `404` (`ds_query_traceId` trả `200`, proxy `/api/datasources/proxy/uid/nexedu-jaeger/api/v3/{services,traces}` trả `200` với traces thật của 6 services, và Jaeger UI `127.0.0.1:16686` hoạt động bình thường). Cần giữ nguyên stack/image theo ranh giới Master Plan nên ghi nhận đây là limitation giữa Grafana `13.2.5` (`plugin.jaeger` `13.0.8`) và Jaeger `v2.23.0`.
+3. **Chưa chạy lại riêng lẻ (`UNVERIFIED` riêng trong phiên cuối):** `@lms/platform-service` `tsc --noEmit` đơn lẻ, full monorepo test/build ngoài danh sách ở §10.3, và nghiệm thu log-rotation Docker (`OBS-13`) / error-path Collector transform `error_mode: ignore` (`OBS-14`) chưa có kiểm chứng runtime chuyên biệt trong ledger này.
+
+### 10.6 Synchronized Runtime & Full Feature Enablement Checkpoint (2026-12-06 18:08 ICT)
+
+- **Đồng bộ cấu hình & khởi chạy lại (`task-849` thay thế `task-755`):** Sau khi đồng bộ toàn bộ thay đổi mới nhất trên working tree, `pnpm build:shared` (exit `0`) và khôi phục `AI_PROVIDER_DISPATCH_ENABLED=true` trong `services/ai-service/.env` (giữ nguyên toàn bộ safety guards cho `NEXEDU_OPERATOR_ALLOW_APPLY`, `FAULT_INJECTION_ENABLED`, `PLATFORM_NOTIFICATION_*`, `PLATFORM_MEDIA_CLEANUP_ENABLED`, `DRAFT_ASSISTANCE_ENABLED`, `TECH_RADAR_ENABLED`, AI quota/CPM/UNKNOWN và payment/email sandboxing), toàn bộ stack được graceful shutdown và khởi chạy lại bằng lệnh chính thức `pnpm dev:services --with-web --with-observability`.
+- **Kiểm chứng đồng thời với Admin/AI/Learner/Creator:**
+  - Tất cả 7 Docker containers (`nexedu-postgres`, `nexedu-kafka-1`, `nexedu-kong-1`, `nexedu-otel-collector-1`, `nexedu-prometheus-1`, `nexedu-jaeger-1`, `nexedu-grafana-1`) và 14 endpoints health/readiness (`/readyz` của 6 services + `/media/readyz` + `/notification/readyz`, Web `:3000/login`, Kong `:8000`, Grafana `:3031/api/health`, Prometheus `:9090/-/ready`, Jaeger `:16686/`) đều trả **`200`**.
+  - Xác nhận không có xung đột giữa `Observability ON`, DB AI local `nexedu_ai` (`ACTIVE/KAFKA`), `AI_PROVIDER_DISPATCH_ENABLED=true` và các luồng Learner/Creator/Admin (`/ai/api/admin/runtime`, `/ai/api/admin/usage?view=summary`, `/ai/api/admin/tasks`, `/learning/api/my-roadmaps`, `/course/api/courses`, `/course/api/instructor/courses` đều `200`).
+  - Playwright smoke trên `/admin/ai` và `/admin/system` (`binhdev@gmail.com`) xác nhận `0` console error, `0` response `>= 500`, section `Giám sát kỹ thuật` ở trạng thái `Hoạt động` (`42 lượt/phút`, `4.750 ms`, `0%`, `Mở giám sát kỹ thuật`) và `mobileOverflow: false`.
+  - Hệ thống được giữ chạy trực tiếp qua daemon `task-849` sẵn sàng cho PO nghiệm thu và demo; chưa commit/push/deploy production.
+
+### 10.7 Feature Flag Consolidation & Final Runtime Verification (2026-12-06 19:02 ICT)
+
+- **Chuẩn hóa cấu hình (`task-1039` thay thế `task-849`):** Sau rà soát toàn repo, đã gỡ bỏ các feature flags nghiệp vụ/cutover dư thừa (`PLATFORM_RUNTIME_ENABLED`, `PLATFORM_MEDIA_CLEANUP_ENABLED`, `PLATFORM_NOTIFICATION_EVENTS_ENABLED`, `PLATFORM_NOTIFICATION_BROADCAST_ENABLED`, `NEXEDU_UNIFIED_AI_ENABLED`, `LEARNING_FOUNDATION_ENABLED`, `CAREER_V2_DISABLED`) và các key env chết (`NEXEDU_COMPANION_*`, `NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED`, `DRAFT_ASSISTANCE_ENABLED`, `TECH_RADAR_ENABLED`, `COURSE_CIRCUIT_*`, `OUTBOX_MAX_ATTEMPTS`), **nhưng vẫn giữ nguyên chế độ hạ tầng `NEXEDU_MONITORING_MODE` (`development` / `observability`), `OTEL_SDK_DISABLED` và toàn bộ safety/quota/email/payment guards**.
+- **Kiểm chứng & Independent Review:**
+  - `pnpm build:shared` (exit `0`), `tsc --noEmit` trên `@lms/{platform,ai,learning}-service` (exit `0`), `packages/env-validator` (`17/17`), `platform-service` (`59/59`), `learning-service` (`109/109`), `ai-service` `research-wp2-runtime` (`27/27`), `tests/tooling` (`58/58`) đều PASS.
+  - Independent Review (`29dac393`, `pro`): **APPROVED** (`0` findings `[P0]-[P3]`), xác nhận email sandbox, Owner Apply, CPM/`UNKNOWN`, `AI_PROVIDER_DISPATCH_ENABLED` (`dispatcher` fence) và Platform readiness nguyên vẹn.
+  - Stack `pnpm dev:services --with-web --with-observability` (`task-1039`): 7 Docker containers healthy, 14 HTTP endpoints `200` (gồm `/notification/readyz`, `/media/readyz`, `/ai/readyz`, `/auth/readyz`), Platform Kafka consumer (`routeCount: 32`) hoạt động, và Playwright smoke trên `/admin/ai` + `/admin/system` xác nhận `Giám sát kỹ thuật · Hoạt động`, `0` console error, `0` HTTP `>= 500`. Hệ thống đang chạy live để PO sử dụng và demo.
+

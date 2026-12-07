@@ -62,25 +62,21 @@ afterEach(() => {
 });
 
 describe('NotificationBroadcastService', () => {
-  it('does not recover or run broadcast delivery unless both Platform runtime and the worker are enabled', async () => {
+  it('stays not-ready without crashing if database recovery fails on startup', async () => {
     vi.useFakeTimers();
-    vi.stubEnv('PLATFORM_RUNTIME_ENABLED', 'false');
-    vi.stubEnv('PLATFORM_NOTIFICATION_BROADCAST_ENABLED', 'false');
     const service = new NotificationBroadcastService(makePrisma());
-    const recover = vi.spyOn(service as any, 'recoverStaleClaims');
+    const recover = vi.spyOn(service as any, 'recoverStaleClaims').mockRejectedValue(new Error('DB_UNAVAILABLE'));
 
     await service.onModuleInit();
 
-    expect(recover).not.toHaveBeenCalled();
+    expect(recover).toHaveBeenCalledOnce();
+    expect(service.isReady()).toBe(false);
     await service.onModuleDestroy();
     vi.useRealTimers();
-    vi.unstubAllEnvs();
   });
 
-  it('recovers broadcast claims only after both Platform runtime and the worker are enabled', async () => {
+  it('recovers broadcast claims automatically on startup and starts polling', async () => {
     vi.useFakeTimers();
-    vi.stubEnv('PLATFORM_RUNTIME_ENABLED', 'true');
-    vi.stubEnv('PLATFORM_NOTIFICATION_BROADCAST_ENABLED', 'true');
     const service = new NotificationBroadcastService(makePrisma());
     const recover = vi.spyOn(service as any, 'recoverStaleClaims').mockResolvedValue(undefined);
     const process = vi.spyOn(service, 'processNextBatch').mockResolvedValue(undefined);
@@ -89,9 +85,9 @@ describe('NotificationBroadcastService', () => {
 
     expect(recover).toHaveBeenCalledOnce();
     expect(process).toHaveBeenCalledOnce();
+    expect(service.isReady()).toBe(true);
     await service.onModuleDestroy();
     vi.useRealTimers();
-    vi.unstubAllEnvs();
   });
 
   it('snapshots Auth recipients and returns an exact retry without creating a second broadcast', async () => {

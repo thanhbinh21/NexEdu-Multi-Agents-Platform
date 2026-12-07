@@ -296,9 +296,15 @@ export class AdminAiController {
           readAiUsageSummary(this.prisma, range, { capability, model }),
           readHistoricalAiUsageSummary(this.prisma, range, { capability, model }),
         ]);
+        const historicalSources = historicalSummary.sources ?? [];
+        const historicalSource = historicalSummary.providerRequests === 0
+          ? 'NONE'
+          : historicalSources.length === 0
+            ? 'NEON_AI_REPORT_ONLY'
+            : historicalSources.length === 1 ? historicalSources[0] : 'MIXED_REPORT_ONLY';
         res.status(200);
         return { success: true, code: 200, message: 'Đã tải tổng hợp sử dụng AI.', data: { ...summary,
-          historical: { source: 'NEON_AI_REPORT_ONLY', accountingAuthority: 'REPORT_ONLY', ...historicalSummary },
+          historical: { source: historicalSource, accountingAuthority: 'REPORT_ONLY', ...historicalSummary },
           range: { from: range.from.toISOString(), to: range.to.toISOString(), basis: 'REQUEST_CREATED_AT' }, asOf: new Date().toISOString() }, trace_id: traceId };
       } catch {
         res.status(503);
@@ -363,6 +369,13 @@ export class AdminAiController {
         this.prisma.aiHistoricalUsageRequest.count({ where }),
       ]);
 
+      const historicalSources = [...new Set(historicalRequests.map((row) => row.source).filter(Boolean))].sort();
+      const historicalSource = historicalRequests.length === 0
+        ? 'NONE'
+        : historicalSources.length === 0
+          ? 'NEON_AI_REPORT_ONLY'
+          : historicalSources.length === 1 ? historicalSources[0] : 'MIXED_REPORT_ONLY';
+
       res.status(200);
       return {
         success: true,
@@ -371,7 +384,7 @@ export class AdminAiController {
         data: {
           totalRequests,
           unknownAttemptCount: unknownCount,
-          historical: { source: 'NEON_AI_REPORT_ONLY', accountingAuthority: 'REPORT_ONLY',
+          historical: { source: historicalSource, sources: historicalSources, accountingAuthority: 'REPORT_ONLY',
             totalRequests: historicalTotalRequests, unknownAttemptCount: historicalUnknownCount,
             items: historicalRequests.map((row) => ({
               id: row.id,
@@ -382,6 +395,7 @@ export class AdminAiController {
               provider: row.provider,
               model: row.model,
               status: row.status,
+              source: row.source,
               latencyMs: row.latencyMs,
               createdAt: row.createdAt.toISOString(),
               updatedAt: row.updatedAt.toISOString(),

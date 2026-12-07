@@ -15,12 +15,13 @@ import { TranscriptionModule } from './transcription/transcription.module.js';
 import { AgentWorkspaceModule } from './agent-core/agent-workspace.module.js';
 import { LearningResearchModule } from './learning-research/learning-research.module.js';
 import { IntegrationsModule } from './integrations/integrations.module.js';
+import { AiRuntimeMetricsService } from './observability/ai-runtime-metrics.service.js';
 
 @Module({
   imports: [DrainModule, PrismaModule, IntegrationsModule, CapabilitiesModule, OperatorModule, CompanionModule, BackgroundJobsModule, TranscriptionModule,
     AgentWorkspaceModule, LearningResearchModule],
   controllers: [HealthController, AdminAiController, AdminAiGovernanceController, InternalAdminLearningOverviewController],
-  providers: [AdminGuard, InternalGuard],
+  providers: [AdminGuard, InternalGuard, AiRuntimeMetricsService],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

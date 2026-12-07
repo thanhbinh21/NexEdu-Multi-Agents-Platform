@@ -73,7 +73,6 @@ export class CompanionAttachmentService implements OnModuleInit, OnModuleDestroy
   ) {}
 
   onModuleInit(): void {
-    if (process.env.PLATFORM_RUNTIME_ENABLED !== 'true' || process.env.PLATFORM_MEDIA_CLEANUP_ENABLED !== 'true') return;
     try {
       validatePlatformMediaEnv();
       this.storageService.getProvider();

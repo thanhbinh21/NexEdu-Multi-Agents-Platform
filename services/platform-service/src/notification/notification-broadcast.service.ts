@@ -63,7 +63,6 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
   ) {}
 
   async onModuleInit(): Promise<void> {
-    if (process.env.PLATFORM_RUNTIME_ENABLED !== 'true' || process.env.PLATFORM_NOTIFICATION_BROADCAST_ENABLED !== 'true') return;
     this.enabled = true;
     try {
       await this.recoverStaleClaims();

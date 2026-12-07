@@ -69,12 +69,28 @@ try {
       ) }),
       spanLimits: { attributeCountLimit: 16, attributeValueLengthLimit: 160, eventCountLimit: 0, linkCountLimit: 1 },
       spanProcessors: spans ? [spans] : [], metricReaders: reader ? [reader] : [],
-      views: [{ instrumentName: '*', attributesProcessors: [createAllowListAttributesProcessor(['service', 'role', 'http.request.method', 'http.route', 'http.response.status_code', 'dependency', 'capability', 'outcome', 'code', 'project_alias', 'version'])], aggregationCardinalityLimit: 256 }],
+      views: [{ instrumentName: '*', attributesProcessors: [createAllowListAttributesProcessor([
+        'service', 'role', 'http.request.method', 'http.route', 'http.response.status_code',
+        'dependency', 'capability', 'outcome', 'effect', 'code', 'project_alias', 'version',
+        'consumer_group', 'topic', 'provider_alias', 'state',
+      ])], aggregationCardinalityLimit: 256 }],
     });
     sdk.start();
-    metrics.getMeter('nexedu.runtime').createObservableGauge('nexedu.service.process_heartbeat', {
-      unit: '{process}', description: 'One sample per active service process while telemetry export is running.',
-    }).addCallback((result) => result.observe(1));
+    if (enabled) {
+      const runtimeMeter = metrics.getMeter('nexedu.runtime');
+      runtimeMeter.createObservableGauge('nexedu.service.process_heartbeat', {
+        unit: '{process}', description: 'One sample per active service process while telemetry export is running.',
+      }).addCallback((result) => result.observe(1));
+      runtimeMeter.createObservableCounter('nexedu.process.cpu.time', {
+        unit: 's', description: 'Cumulative process CPU time (user + system) in seconds.',
+      }).addCallback((result) => {
+        const usage = process.cpuUsage();
+        result.observe((usage.user + usage.system) / 1_000_000);
+      });
+      runtimeMeter.createObservableGauge('nexedu.process.memory.rss', {
+        unit: 'By', description: 'Resident set size memory of the service process in bytes.',
+      }).addCallback((result) => result.observe(process.memoryUsage().rss));
+    }
   } finally {
     if (logLevel !== undefined) process.env.OTEL_LOG_LEVEL = logLevel;
   }

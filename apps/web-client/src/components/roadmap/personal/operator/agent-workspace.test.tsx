@@ -173,10 +173,12 @@ describe('Unified AI Chat Workspace (W2)', () => {
       <RoadmapWorkflowCard
         task={waitingInputTask}
         actorId="learner-1"
-        capabilities={{ enabled: true, allowApply: false, createAuthorized: false, bounds: { skills: 3 }, supportedKinds: ['GOAL_TO_SKILLS'] } as unknown as OperatorCapabilities}
+        capabilities={{ enabled: true, allowApply: true, createAuthorized: true, bounds: { skills: 3 }, supportedKinds: ['GOAL_TO_SKILLS'] } as unknown as OperatorCapabilities}
         catalog={null}
         busy={false}
         pending={false}
+        commandError="Chưa xác minh được thao tác trước đó."
+        onSubmitInput={vi.fn()}
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
         onRecover={vi.fn()}
@@ -186,6 +188,9 @@ describe('Unified AI Chat Workspace (W2)', () => {
     );
     expect(waitingHtml).toContain('Cần bổ sung thông tin');
     expect(waitingHtml).toContain('Bạn muốn học SQL trên PostgreSQL hay MySQL?');
+    expect(waitingHtml).toContain('Trả lời câu hỏi làm rõ');
+    expect(waitingHtml).toContain('Tự đề xuất hợp lý');
+    expect(waitingHtml).toContain('Chưa xác minh được thao tác trước đó.');
 
     const unknownSkillId = 'skill.secret-internal-id';
     const editorHtml = renderToStaticMarkup(
@@ -237,10 +242,10 @@ describe('Unified AI Chat Workspace (W2)', () => {
     });
   });
 
-  it('renders AgentChatComposer with / command affordance, accessible label, and safe disabled controls without raw text leaks', () => {
+  it('renders AgentChatComposer cleanly without legacy /create-roadmap guide, with accessible label and focus chips', () => {
     const html = renderToStaticMarkup(
       <AgentChatComposer
-        value="/create-roadmap"
+        value="Học SQL từ đầu"
         intentKind="create-roadmap"
         actorId="learner-1"
         busy={false}
@@ -262,7 +267,7 @@ describe('Unified AI Chat Workspace (W2)', () => {
         catalog={null}
         feedbackTask={null}
         draftStatusNode={<span />}
-        commandMenuOpen
+        commandMenuOpen={false}
         commandMenuIndex={0}
         onChangeValue={vi.fn()}
         onSelectCommand={vi.fn()}
@@ -281,8 +286,7 @@ describe('Unified AI Chat Workspace (W2)', () => {
         onSubmit={vi.fn()}
       />,
     );
-    expect(html).toContain('role="listbox"');
-    expect(html).toContain('/create-roadmap');
+    expect(html).not.toContain('/create-roadmap');
     expect(html).toContain('Hỏi đáp');
     expect(html).toContain('Tạo &amp; Sửa lộ trình');
     expect(html).toContain('textarea');

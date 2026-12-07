@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import type { ApiResponse } from '@lms/types';
 import { handlePrismaError } from '../lib/prisma-errors.js';
 import { StorageService } from '../storage/storage.service.js';
-import { AuthGuard, InternalGuard, InternalScopes, Roles, RolesGuard } from '@lms/nestjs-common';
+import { AuthGuard, InternalGuard, InternalScopes, Roles, RolesGuard, recordServiceReadiness } from '@lms/nestjs-common';
 import { CourseAttachmentAuthorizationService } from './course-attachment-authorization.service.js';
 import { MuxPlaybackService } from './mux-playback.service.js';
 import { MediaService } from './media.service.js';
@@ -296,6 +296,7 @@ export class MediaController {
       await this.mediaService.checkDatabase();
       validatePlatformMediaEnv();
       this.storage.getProvider();
+      recordServiceReadiness(true, 'media');
       return res.status(HttpStatus.OK).json({
         success: true,
         code: HttpStatus.OK,
@@ -304,6 +305,7 @@ export class MediaController {
         trace_id: traceId,
       } satisfies ApiResponse<{ service: string; ready: boolean }>);
     } catch {
+      recordServiceReadiness(false, 'media');
       return res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
         success: false,
         code: HttpStatus.SERVICE_UNAVAILABLE,

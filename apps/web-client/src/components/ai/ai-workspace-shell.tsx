@@ -205,7 +205,7 @@ export function AiWorkspaceFrame({
           aria-hidden={!sidebarOpen}
           inert={!sidebarOpen}
           className={cn(
-            'fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-72 shrink-0 flex-col border-r border-border/70 bg-card p-3.5 shadow-xl transition-transform duration-200 md:relative md:inset-auto md:z-auto md:bg-card/55 md:shadow-none md:backdrop-blur-md',
+            'fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-72 max-w-[85vw] shrink-0 flex-col border-r border-border/70 bg-card p-3.5 shadow-xl transition-transform duration-200 md:relative md:inset-auto md:z-auto md:max-w-none md:bg-card/55 md:shadow-none md:backdrop-blur-md',
             sidebarOpen ? 'translate-x-0 md:w-72' : '-translate-x-full md:hidden',
           )}
         >

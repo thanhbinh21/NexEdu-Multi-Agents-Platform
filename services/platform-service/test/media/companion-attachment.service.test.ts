@@ -16,8 +16,6 @@ describe('CompanionAttachmentService (C4-01)', () => {
 
   it('awaits an active attachment cleanup pass before closing owner resources', async () => {
     vi.useFakeTimers();
-    vi.stubEnv('PLATFORM_RUNTIME_ENABLED', 'true');
-    vi.stubEnv('PLATFORM_MEDIA_CLEANUP_ENABLED', 'true');
     let release!: (count: number) => void;
     const work = new Promise<number>((resolve) => { release = resolve; });
     vi.spyOn(service, 'cleanupExpired').mockReturnValue(work);
@@ -34,15 +32,13 @@ describe('CompanionAttachmentService (C4-01)', () => {
     } finally {
       release(0);
       await service.onModuleDestroy();
-      vi.unstubAllEnvs();
       vi.useRealTimers();
     }
   });
 
-  it('does not start the cleanup worker unless Platform runtime and Media cleanup are enabled', async () => {
+  it('skips starting the cleanup worker gracefully when media storage configuration is unavailable', async () => {
     vi.useFakeTimers();
-    vi.stubEnv('PLATFORM_RUNTIME_ENABLED', 'false');
-    vi.stubEnv('PLATFORM_MEDIA_CLEANUP_ENABLED', 'false');
+    vi.stubEnv('STORAGE_PROVIDER', 'invalid-provider');
     const cleanup = vi.spyOn(service, 'cleanupExpired');
     service.onModuleInit();
     try {

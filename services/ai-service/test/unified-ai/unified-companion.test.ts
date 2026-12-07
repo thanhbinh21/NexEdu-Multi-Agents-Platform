@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { UnifiedCompanionService, projectUnifiedDecision } from '../../src/learning-companion/unified-companion.service.js';
+import { UnifiedCompanionService, compactObservationsForModel, projectUnifiedDecision } from '../../src/learning-companion/unified-companion.service.js';
 import { buildAiContextPacket, buildSelectedSourceProjections, projectLearnerPreferenceConstraints } from '../../src/learning-companion/unified-context.js';
 import { acquireApprovedExternalEvidence, rebuildPacketWithPassages } from '../../src/learning-companion/unified-external-acquisition.js';
 import * as externalAcquisition from '../../src/learning-companion/unified-external-acquisition.js';
@@ -59,6 +59,30 @@ describe('Unified Main result projection', () => {
       .toThrowError();
     const answer = projectUnifiedDecision({ schemaVersion: 1, kind: 'ANSWER', text: 'Supported claim', sourceRefIds: [sourceRefId] }, packet);
     expect(answer.blocks[0]).toMatchObject({ evidence: 'GROUNDED', citationRefs: [sourceRefId] });
+  });
+  it('caps valid multi-item catalog citations to supportingCards distinct targets and passages max without failing validation', () => {
+    const refs = Array.from({ length: 8 }, (_, idx) => `00000000-0000-4000-8000-00000000010${idx + 1}`);
+    const multiPacket = {
+      passages: refs.map((refId, idx) => ({
+        sourceRef: {
+          refId,
+          sourceOwner: 'CATALOG',
+          entityId: `item-${Math.floor(idx / 2) + 1}`,
+          sectionLocator: idx % 2 === 0 ? 'summary' : 'guide.overview',
+        },
+      })),
+    } as any;
+    const answer = projectUnifiedDecision({
+      schemaVersion: 1,
+      kind: 'ANSWER',
+      text: 'Tổng quan SQL roadmap gồm SELECT, JOIN, Index và Normalization.',
+      sourceRefIds: refs,
+    }, multiPacket);
+    expect(answer.groundingStatus).toBe('GROUNDED');
+    expect(answer.blocks[0].citationRefs.length).toBeLessThanOrEqual(6);
+    const distinctItems = new Set(answer.blocks[0].citationRefs.map((id) =>
+      multiPacket.passages.find((p: any) => p.sourceRef.refId === id).sourceRef.entityId));
+    expect(distinctItems.size).toBeLessThanOrEqual(3);
   });
   it('projects a native request as a proposal and never claims the owner effect occurred', () => {
     const answer = projectUnifiedDecision({ schemaVersion: 1, kind: 'PREPARE', intent: { kind: 'ROADMAP', summary: 'Review access control' } }, packet);
@@ -1753,5 +1777,49 @@ describe('Unified Main persisted invocation', () => {
 
     expect(outcome).toMatchObject({ status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME', dispatchState: 'UNKNOWN' });
     expect(run.status).toBe('UNKNOWN');
+  });
+
+  it('compacts verbose public roadmap observation fields while retaining item/relation structure and latest cursor', () => {
+    const compacted = compactObservationsForModel([
+      {
+        capability: 'search_public_roadmaps',
+        status: 'OK',
+        data: [{ id: 'roadmap.backend', kind: 'ROLE_BASED', title: 'Backend' }],
+        entities: [{ kind: 'ROLE_ROADMAP', id: 'roadmap.backend', title: 'Backend', fingerprint: 'hash-1' }],
+      },
+      {
+        capability: 'read_public_roadmap',
+        status: 'OK',
+        data: {
+          id: 'roadmap.backend',
+          title: 'Backend',
+          description: 'Very long description omitted on wire',
+          fingerprint: 'fp-1',
+          nextCursor: 'cursor-older',
+          items: [{ itemId: 'sql', sourcePlacementId: 'sql', sourceRoadmapId: 'roadmap.backend' }],
+          relations: [{ fromPlacementId: 'a', toPlacementId: 'b', type: 'PREREQUISITE', reason: 'Long Vietnamese reason' }],
+        },
+      },
+      {
+        capability: 'read_public_roadmap',
+        status: 'OK',
+        data: {
+          id: 'roadmap.java',
+          title: 'Java',
+          description: 'Another description',
+          fingerprint: 'fp-2',
+          nextCursor: 'cursor-latest',
+          items: [{ itemId: 'java-fundamentals', sourcePlacementId: 'java-fundamentals', sourceRoadmapId: 'roadmap.java' }],
+          relations: [],
+        },
+      },
+    ]) as Array<{ entities?: Array<Record<string, unknown>>; data?: Record<string, unknown> }>;
+
+    expect(compacted[0]?.entities?.[0]).toEqual({ kind: 'ROLE_ROADMAP', id: 'roadmap.backend', title: 'Backend' });
+    expect(compacted[1]?.data).not.toHaveProperty('description');
+    expect(compacted[1]?.data).not.toHaveProperty('fingerprint');
+    expect(compacted[1]?.data).not.toHaveProperty('nextCursor');
+    expect(compacted[1]?.data?.relations).toEqual([{ fromPlacementId: 'a', toPlacementId: 'b', type: 'PREREQUISITE' }]);
+    expect(compacted[2]?.data?.nextCursor).toBe('cursor-latest');
   });
 });
