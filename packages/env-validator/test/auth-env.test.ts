@@ -145,10 +145,10 @@ describe('Auth email environment validation', () => {
     expect(validatePlatformNotificationEnv().RESEND_FROM).toBe('NexEdu <no-reply@nexedu.vn>');
   });
 
-  it('requires Kafka only for the enabled Notification consumer lane', () => {
-    stubMailEnv({ KAFKA_BROKER: undefined, PLATFORM_NOTIFICATION_EVENTS_ENABLED: 'false' });
+  it('allows HTTP-only validation outside production when KAFKA_BROKER is unset, and requires Kafka in production', () => {
+    stubMailEnv({ NODE_ENV: 'development', KAFKA_BROKER: undefined });
     expect(validatePlatformNotificationEnv().AUTH_EMAIL_MODE).toBe('resend');
-    vi.stubEnv('PLATFORM_NOTIFICATION_EVENTS_ENABLED', 'true');
+    stubMailEnv({ NODE_ENV: 'production', EMAIL_DEV_REDIRECT: undefined, RESEND_FROM: 'NexEdu <no-reply@nexedu.vn>', KAFKA_BROKER: undefined });
     expect(() => validatePlatformNotificationEnv()).toThrow();
   });
 

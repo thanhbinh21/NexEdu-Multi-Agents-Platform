@@ -119,29 +119,6 @@ describe('FoundationController', () => {
     }));
   });
 
-  it('returns a 503 envelope when the learning foundation safe-off flag is enabled', async () => {
-    const previous = process.env.LEARNING_FOUNDATION_ENABLED;
-    process.env.LEARNING_FOUNDATION_ENABLED = 'false';
-    try {
-      const res = response();
-      const interceptor = new FoundationFeatureInterceptor();
-      const context = {
-        switchToHttp: () => ({
-          getRequest: () => ({ headers: { 'x-trace-id': 'trace-safe-off' } }),
-          getResponse: () => res,
-        }),
-      } as any;
-
-      await (await import('rxjs')).firstValueFrom(interceptor.intercept(context, { handle: vi.fn() } as any));
-
-      expect(res.statusCode).toBe(503);
-      expect(res.body).toMatchObject({ success: false, code: 503, data: null, trace_id: 'trace-safe-off' });
-    } finally {
-      if (previous === undefined) delete process.env.LEARNING_FOUNDATION_ENABLED;
-      else process.env.LEARNING_FOUNDATION_ENABLED = previous;
-    }
-  });
-
   it.each([
     { label: 'an unsuccessful owner envelope', body: { success: false, code: 200, data: { id: 'student-1', status: 'ACTIVE' } } },
     { label: 'a missing owner envelope code', body: { success: true, data: { id: 'student-1', status: 'ACTIVE' } } },

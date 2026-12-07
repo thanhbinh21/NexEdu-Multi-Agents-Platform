@@ -31,17 +31,12 @@ import { contextProviderDisclosure } from './companion-context-picker';
 import type { SelectedImageDraft } from './use-companion-session';
 
 export interface SlashCommandOption {
-  id: 'create-roadmap' | 'ask';
+  id: 'ask';
   label: string;
   description: string;
 }
 
 export const WORKSPACE_SLASH_COMMANDS: readonly SlashCommandOption[] = [
-  {
-    id: 'create-roadmap',
-    label: '/create-roadmap',
-    description: 'Lập My Roadmap từ mục tiêu học tập và Skill công khai',
-  },
   {
     id: 'ask',
     label: '/ask',
@@ -84,6 +79,8 @@ export interface AgentChatComposerProps {
   activeTurn: { turnId: string } | null;
   activeTurnPending: boolean;
   canSubmit: boolean;
+  submitBlockedMessage?: string | null;
+  showLegacySkillPicker?: boolean;
   selectedImage: SelectedImageDraft | null;
   imageConsentAccepted: boolean;
   imagePolicy: CompanionCapabilities['imagePolicy'] | null;
@@ -124,6 +121,8 @@ export function AgentChatComposer({
   activeTurn,
   activeTurnPending,
   canSubmit,
+  submitBlockedMessage = null,
+  showLegacySkillPicker = true,
   selectedImage,
   imageConsentAccepted,
   imagePolicy,
@@ -186,11 +185,11 @@ export function AgentChatComposer({
 
         {/* Active Feedback / Workflow / Image / Context Chips */}
         {feedbackTask && (
-          <div className="flex items-center justify-between rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">
-            <span className="truncate">
+          <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">
+            <span className="min-w-0 truncate">
               Đang góp ý điều chỉnh: <strong>{feedbackTask.proposal?.title || 'Đề xuất lộ trình'}</strong>
             </span>
-            <button type="button" aria-label="Hủy góp ý" onClick={onClearFeedbackTask} className="rounded p-1 hover:bg-background/60">
+            <button type="button" aria-label="Hủy góp ý" onClick={onClearFeedbackTask} className="shrink-0 rounded p-1.5 hover:bg-background/60">
               <X className="size-3.5" />
             </button>
           </div>
@@ -240,7 +239,7 @@ export function AgentChatComposer({
                 <button
                   type="button"
                   aria-label={`Bỏ ${context.title}`}
-                  className="rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="shrink-0 rounded p-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => onClearContext(context)}
                 >
                   <X className="size-3.5" />
@@ -259,7 +258,7 @@ export function AgentChatComposer({
                   <button
                     type="button"
                     aria-label="Bỏ phiên ôn tập đã chọn"
-                    className="rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="shrink-0 rounded p-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => onClearFocusSource('session', selectedFocusSources.session!.id)}
                   >
                     <X className="size-3.5" aria-hidden="true" />
@@ -274,7 +273,7 @@ export function AgentChatComposer({
                   <button
                     type="button"
                     aria-label="Bỏ kết quả phân tích đã chọn"
-                    className="rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="shrink-0 rounded p-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => onClearFocusSource('artifact', selectedFocusSources.artifact!.id)}
                   >
                     <X className="size-3.5" aria-hidden="true" />
@@ -286,11 +285,11 @@ export function AgentChatComposer({
           </div>
         )}
 
-        {isCreateMode && supportedSkills.length > 0 && (
+        {isCreateMode && showLegacySkillPicker && supportedSkills.length > 0 && (
           <div className="rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="font-medium text-foreground">Skill ưu tiên ({selectedSkillIds.length}/3):</span>
+                <span className="font-medium text-foreground">Skill ưu tiên (tùy chọn, {selectedSkillIds.length}/3):</span>
                 {selectedSkillIds.map((skillId, index) => {
                   const skill = supportedSkills.find((item) => item.id === skillId);
                   if (!skill) return null;
@@ -409,7 +408,7 @@ export function AgentChatComposer({
               <div className="mb-1.5 flex items-center justify-between px-1">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
                   <Route className="size-3" aria-hidden="true" />
-                  {inWorkflowReply ? 'Đang trao đổi về đề xuất My Roadmap' : 'Chế độ lập My Roadmap (/create-roadmap)'}
+                  {inWorkflowReply ? 'Đang trao đổi về đề xuất My Roadmap' : 'Chế độ lập My Roadmap'}
                 </span>
                 {isCreateMode && (
                   <button
@@ -424,7 +423,7 @@ export function AgentChatComposer({
             )}
 
             <label htmlFor="workspace-composer" className="sr-only">
-              {isCreateMode ? 'Mục tiêu lập lộ trình học' : 'Câu hỏi hoặc lệnh cho trợ lý AI'}
+              {isCreateMode ? 'Mục tiêu lập lộ trình học' : 'Câu hỏi cho trợ lý AI'}
             </label>
             <Textarea
               ref={textareaRef}
@@ -437,7 +436,7 @@ export function AgentChatComposer({
                   ? 'Trả lời hoặc yêu cầu điều chỉnh đề xuất My Roadmap...'
                   : isCreateMode
                     ? 'Mô tả mục tiêu học tập (ví dụ: Học Java Spring Boot từ đầu)...'
-                    : 'Hỏi về công nghệ, tìm Skill công khai, hoặc gõ /create-roadmap...'
+                    : 'Hỏi về công nghệ, yêu cầu phân tích, ôn tập hoặc lập lộ trình...'
               }
               onChange={(event) => onChangeValue(event.target.value)}
               onKeyDown={(event) => {
@@ -535,7 +534,9 @@ export function AgentChatComposer({
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="text-[11px] text-muted-foreground">{value.length}/4.000</span>
+                {value.length > 3200 && (
+                  <span className="text-[11px] text-muted-foreground">{value.length}/4.000</span>
+                )}
                 {activeTurn ? (
                   <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={onCancelActiveTurn}>
                     <Square className="size-3.5 fill-current" aria-hidden="true" /> Dừng
@@ -555,6 +556,12 @@ export function AgentChatComposer({
             </div>
           </form>
         </div>
+
+        {!canSubmit && submitBlockedMessage && actorId && !busy && !activeTurnPending && (
+          <p role="status" className="px-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+            {submitBlockedMessage}
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
           <div>{actorId ? draftStatusNode : null}</div>

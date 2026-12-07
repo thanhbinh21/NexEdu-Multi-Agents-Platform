@@ -173,10 +173,12 @@ describe('Unified AI Chat Workspace (W2)', () => {
       <RoadmapWorkflowCard
         task={waitingInputTask}
         actorId="learner-1"
-        capabilities={{ enabled: true, allowApply: false, createAuthorized: false, bounds: { skills: 3 }, supportedKinds: ['GOAL_TO_SKILLS'] } as unknown as OperatorCapabilities}
+        capabilities={{ enabled: true, allowApply: true, createAuthorized: true, bounds: { skills: 3 }, supportedKinds: ['GOAL_TO_SKILLS'] } as unknown as OperatorCapabilities}
         catalog={null}
         busy={false}
         pending={false}
+        commandError="Chưa xác minh được thao tác trước đó."
+        onSubmitInput={vi.fn()}
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
         onRecover={vi.fn()}
@@ -186,6 +188,9 @@ describe('Unified AI Chat Workspace (W2)', () => {
     );
     expect(waitingHtml).toContain('Cần bổ sung thông tin');
     expect(waitingHtml).toContain('Bạn muốn học SQL trên PostgreSQL hay MySQL?');
+    expect(waitingHtml).toContain('Trả lời câu hỏi làm rõ');
+    expect(waitingHtml).toContain('Tự đề xuất hợp lý');
+    expect(waitingHtml).toContain('Chưa xác minh được thao tác trước đó.');
 
     const unknownSkillId = 'skill.secret-internal-id';
     const editorHtml = renderToStaticMarkup(
@@ -237,10 +242,10 @@ describe('Unified AI Chat Workspace (W2)', () => {
     });
   });
 
-  it('renders AgentChatComposer with / command affordance, accessible label, and safe disabled controls without raw text leaks', () => {
+  it('renders AgentChatComposer cleanly without legacy /create-roadmap guide, with accessible label and focus chips', () => {
     const html = renderToStaticMarkup(
       <AgentChatComposer
-        value="/create-roadmap"
+        value="Học SQL từ đầu"
         intentKind="create-roadmap"
         actorId="learner-1"
         busy={false}
@@ -262,7 +267,7 @@ describe('Unified AI Chat Workspace (W2)', () => {
         catalog={null}
         feedbackTask={null}
         draftStatusNode={<span />}
-        commandMenuOpen
+        commandMenuOpen={false}
         commandMenuIndex={0}
         onChangeValue={vi.fn()}
         onSelectCommand={vi.fn()}
@@ -281,8 +286,7 @@ describe('Unified AI Chat Workspace (W2)', () => {
         onSubmit={vi.fn()}
       />,
     );
-    expect(html).toContain('role="listbox"');
-    expect(html).toContain('/create-roadmap');
+    expect(html).not.toContain('/create-roadmap');
     expect(html).toContain('Hỏi đáp');
     expect(html).toContain('Tạo &amp; Sửa lộ trình');
     expect(html).toContain('textarea');
@@ -371,6 +375,90 @@ describe('Unified AI Chat Workspace (W2)', () => {
     expect(composerHtml).not.toContain('Hệ thống đang bận tạm thời');
     expect(composerHtml).toContain('placeholder="Tìm Skill công khai..."');
     expect(composerHtml).toContain('aria-label="Chọn nguồn học"');
+
+    const unifiedComposerHtml = renderToStaticMarkup(
+      <AgentChatComposer
+        value="Học Java Spring Boot từ đầu"
+        intentKind="create-roadmap"
+        actorId="learner-1"
+        busy={false}
+        hasPending={false}
+        activeTurn={null}
+        activeTurnPending={false}
+        canSubmit={true}
+        showLegacySkillPicker={false}
+        submitBlockedMessage={null}
+        selectedImage={null}
+        imageConsentAccepted={false}
+        imagePolicy={null}
+        canAttachImages={false}
+        selectedContexts={[]}
+        selectedSkillIds={[]}
+        catalog={catalog}
+        feedbackTask={null}
+        draftStatusNode={<span />}
+        commandMenuOpen={false}
+        commandMenuIndex={0}
+        onChangeValue={vi.fn()}
+        onSelectCommand={vi.fn()}
+        onCloseCommandMenu={vi.fn()}
+        onMoveCommandMenu={vi.fn()}
+        onToggleIntent={vi.fn()}
+        onToggleSkillId={vi.fn()}
+        onOpenContextPicker={vi.fn()}
+        onClearContext={vi.fn()}
+        onSelectImageFile={vi.fn()}
+        onClearImage={vi.fn()}
+        onToggleImageConsent={vi.fn()}
+        onClearFeedbackTask={vi.fn()}
+        onCancelActiveTurn={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(unifiedComposerHtml).not.toContain('Skill ưu tiên');
+    expect(unifiedComposerHtml).toContain('Tạo bản xem trước');
+    expect(unifiedComposerHtml).not.toMatch(/<button[^>]*type="submit"[^>]*disabled/);
+
+    const blockedComposerHtml = renderToStaticMarkup(
+      <AgentChatComposer
+        value="Học Java Spring Boot từ đầu"
+        intentKind="create-roadmap"
+        actorId="learner-1"
+        busy={false}
+        hasPending={false}
+        activeTurn={null}
+        activeTurnPending={false}
+        canSubmit={false}
+        showLegacySkillPicker={false}
+        submitBlockedMessage="Đang đồng bộ hội thoại và bản nháp, vui lòng chờ trong giây lát."
+        selectedImage={null}
+        imageConsentAccepted={false}
+        imagePolicy={null}
+        canAttachImages={false}
+        selectedContexts={[]}
+        selectedSkillIds={[]}
+        catalog={catalog}
+        feedbackTask={null}
+        draftStatusNode={<span />}
+        commandMenuOpen={false}
+        commandMenuIndex={0}
+        onChangeValue={vi.fn()}
+        onSelectCommand={vi.fn()}
+        onCloseCommandMenu={vi.fn()}
+        onMoveCommandMenu={vi.fn()}
+        onToggleIntent={vi.fn()}
+        onToggleSkillId={vi.fn()}
+        onOpenContextPicker={vi.fn()}
+        onClearContext={vi.fn()}
+        onSelectImageFile={vi.fn()}
+        onClearImage={vi.fn()}
+        onToggleImageConsent={vi.fn()}
+        onClearFeedbackTask={vi.fn()}
+        onCancelActiveTurn={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(blockedComposerHtml).toContain('Đang đồng bộ hội thoại và bản nháp, vui lòng chờ trong giây lát.');
   });
 
   it('separates legacy Research empty states from Unified Tasks drawer while preserving Báo cáo cũ archive link (WP9)', () => {

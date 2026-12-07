@@ -1,5 +1,11 @@
 # Kho báo cáo NexEdu
 
+## Hiện hành — RPT-031, 07/12/2026
+
+Toàn báo cáo chính đã được biên tập qua Google Drive Plugin theo yêu cầu hoàn thiện cuối; các phạm vi Chương 3/plan-only bên dưới là lịch sử. Điểm tiếp tục và kiểm chứng ở [documents/INDEX.md](documents/INDEX.md), bằng chứng RPT-031 ở `research/rpt031-final-verification.json`. Giữ nguyên Use Case tổng quát; sáu ERD của PO và ảnh thực nghiệm được chèn trực tiếp. Không bản báo cáo local, không browser sửa Docs, không thay đổi source sản phẩm hay production. Danh mục nội dung được đồng bộ; refresh native TOC/caption/page và kiểm pagination A4 còn cần thao tác thủ công theo [handoff](documents/nexedu-main/AUTOMATIC-CAPTIONS-HANDOFF.md).
+
+> **Nguồn sơ đồ kiến trúc dùng chung:** [NexEdu Architecture Diagram Library](figures/ARCHITECTURE-LIBRARY.md). Luận văn/demo/slide lấy SVG/PNG từ canonical Draw.io tại đây; không duy trì bộ source riêng trong presentation. Các ảnh đã embed vào Google Docs là consumer snapshots, chưa tự động thay trong lượt này.
+
 ## Phạm vi hiện hành RPT-025 — Chỉ lập kế hoạch (03/12/2026)
 
 [Master Implementation Plan Chương 3](documents/nexedu-main/CHAPTER-03-FINAL-MASTER-IMPLEMENTATION-PLAN.md) là điểm vào duy nhất cho lần hoàn thiện tiếp theo. Lượt này chỉ nghiên cứu/audit/đặc tả/planning/review, chưa sửa báo cáo chính. Phải có phê duyệt của PO trước implementation. Yêu cầu mới chốt Use Case theo mục tiêu nghiệp vụ, mỗi ca đủ bảng→Activity→Sequence; giữ trống Use Case tổng quát và ERD. Các phạm vi RPT-024/023 dưới đây là lịch sử khi khác RPT-025.
@@ -115,3 +121,7 @@ Ví dụ: `SEQ-001-authentication`. Mã hình không phải số thứ tự in t
 
 Không có tài liệu Google Docs hoặc liên kết giả được tạo trong bước chuẩn bị này.
 > RPT-026, PO03/12/2026: đang triển khai trực tiếp Chương3 theo [Master Plan](documents/nexedu-main/CHAPTER-03-FINAL-MASTER-IMPLEMENTATION-PLAN.md), không chờ duyệt lại. Bảng gộp ô theo mẫu, luồng tác nhân/hệ thống; mỗiUC một Activity/Sequence hoàn chỉnh không panel, font thực≥10pt. ChỉPlugin/API, cấmbrowserautomation; cho phép export/renderPlugin tạm đểQAtrang. Giữ trống generalUC/ERD, không mở Chương4/TOC/danhmục. Các scope cũ bên dưới là lịch sử; checkpoint mới nằm đầu documents/INDEX.md.
+
+Ba góc nhìn theo System Architecture §13: [logic hệ thống](figures/ARCH-001-system/README.md), [công nghệ / kết nối](figures/ARCH-016-technology-stack/README.md), [deployment TARGET](figures/ARCH-017-target-deployment/README.md). Nguồn/ảnh trong thư viện là bản hiện hành; chưa tự đồng bộ vào Google Docs.
+
+> **ARCH-REFINE-003:** [System Architecture](figures/ARCH-001-system/README.md) là layers/sáu peer service; [Technology Stack](figures/ARCH-016-technology-stack/README.md) chỉ tám nhóm logo/tên; [Deployment Architecture](figures/ARCH-017-target-deployment/README.md) là placement. Không gắn nhãn trạng thái triển khai/task/checkpoint trên canvas. Trạng thái và giới hạn runtime ở README/registry/review; việc bỏ nhãn không xác nhận AWS đã triển khai.

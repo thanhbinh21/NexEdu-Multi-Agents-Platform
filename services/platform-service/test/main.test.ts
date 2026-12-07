@@ -14,15 +14,10 @@ vi.mock('@nestjs/core', () => ({ NestFactory: { create: harness.create } }));
 vi.mock('@lms/logger', () => ({ logger: { info() {}, error() {}, fatal() {} } }));
 vi.mock('@lms/logger/telemetry', () => ({ shutdownTelemetry: async () => { harness.order.push('telemetry'); } }));
 
-const priorRuntimeEnabled = process.env.PLATFORM_RUNTIME_ENABLED;
 afterEach(() => {
-  if (priorRuntimeEnabled === undefined) delete process.env.PLATFORM_RUNTIME_ENABLED;
-  else process.env.PLATFORM_RUNTIME_ENABLED = priorRuntimeEnabled;
   vi.restoreAllMocks(); vi.useRealTimers(); vi.resetModules(); harness.signals.clear(); harness.order = [];
   harness.create.mockReset(); harness.validateEnv.mockReset();
 });
-
-function enableRuntime(): void { process.env.PLATFORM_RUNTIME_ENABLED = 'true'; }
 
 function disconnectedHandler(interceptor: DrainInterceptor, pending: Promise<void>): void {
   const request = Object.assign(new EventEmitter(), { method: 'GET', headers: {}, aborted: false });
@@ -34,17 +29,7 @@ function disconnectedHandler(interceptor: DrainInterceptor, pending: Promise<voi
 }
 
 describe('Platform process startup and shutdown', () => {
-  it('requires the runtime flag before validation or Nest startup', async () => {
-    delete process.env.PLATFORM_RUNTIME_ENABLED;
-    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as any);
-    await import('../src/main.js');
-    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
-    expect(harness.validateEnv).not.toHaveBeenCalled();
-    expect(harness.create).not.toHaveBeenCalled();
-  }, 15_000);
-
   it('stops worker claims once and waits for active work before telemetry and resource close', async () => {
-    enableRuntime();
     const tracker = new DrainTracker();
     let completeHttp!: () => void;
     let completeWorker!: () => void;
@@ -80,10 +65,9 @@ describe('Platform process startup and shutdown', () => {
     completeWorker(); completeHttp();
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
     expect(harness.order).toEqual(['telemetry', 'app', 'mail']);
-  });
+  }, 15_000);
 
   it('exits unsuccessfully when a disconnected handler cannot drain within its budget', async () => {
-    enableRuntime();
     const tracker = new DrainTracker();
     const worker = { stopAcceptingWork() {}, drain: async () => {}, close() {} };
     harness.app = {

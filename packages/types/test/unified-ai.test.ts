@@ -225,4 +225,58 @@ describe('unified AI versioned contracts', () => {
       ],
     }).success).toBe(false);
   });
+
+  it('validates combined KNOWLEDGE_ANALYST -> STUDY_COACH delegation and turn agent activity projection', () => {
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST',
+      goal: 'Phân tích chuyên sâu SQL JOIN',
+      followUpChildKind: 'STUDY_COACH',
+      followUpGoal: 'Ôn tập SQL JOIN dựa trên kết quả phân tích',
+    }).success).toBe(true);
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'STUDY_COACH',
+      goal: 'Ôn tập SQL JOIN',
+      followUpChildKind: 'STUDY_COACH',
+    }).success).toBe(false);
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST',
+      goal: 'Phân tích chuyên sâu',
+      followUpGoal: 'Không có followUpChildKind',
+    }).success).toBe(false);
+
+    expect(contracts.aiTurnAgentActivitySchema.safeParse({
+      overallStatus: 'HANDING_OFF',
+      agents: [
+        {
+          taskId: id,
+          kind: 'KNOWLEDGE_ANALYST',
+          status: 'COMPLETED',
+          goal: 'Phân tích SQL JOIN',
+          artifactId: otherId,
+          artifactTitle: 'Phân tích SQL JOIN',
+          artifactSummary: 'Tóm tắt các loại JOIN',
+          startedAt: at,
+          updatedAt: expiresAt,
+          completedAt: expiresAt,
+        },
+        {
+          taskId: otherId,
+          kind: 'STUDY_COACH',
+          status: 'ACTIVE',
+          goal: 'Ôn tập SQL JOIN',
+          sessionId: id,
+          sessionStage: 'QUESTION',
+          handoffFromTaskId: id,
+          startedAt: expiresAt,
+          updatedAt: expiresAt,
+        },
+      ],
+    }).success).toBe(true);
+  });
 });

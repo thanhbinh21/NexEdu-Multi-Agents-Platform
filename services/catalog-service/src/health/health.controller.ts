@@ -3,7 +3,7 @@ import type { Request } from '../common/http.js';
 import type { Response } from 'express';
 import type { ApiResponse } from '@lms/types';
 import { PrismaService } from '../infrastructure/database/prisma.service.js';
-import { DrainTracker } from '@lms/nestjs-common';
+import { DrainTracker, recordServiceReadiness } from '@lms/nestjs-common';
 
 @Controller()
 export class HealthController {
@@ -27,6 +27,7 @@ export class HealthController {
     try {
       if (this.drain.isDraining()) throw new Error('SERVICE_DRAINING');
       await this.prisma.$queryRaw`SELECT 1`;
+      recordServiceReadiness(true);
       res.status(HttpStatus.OK);
       return {
         success: true,
@@ -36,6 +37,7 @@ export class HealthController {
         trace_id: traceId,
       };
     } catch {
+      recordServiceReadiness(false);
       res.status(HttpStatus.SERVICE_UNAVAILABLE);
       return {
         success: false,

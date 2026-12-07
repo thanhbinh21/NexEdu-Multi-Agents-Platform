@@ -111,17 +111,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 @Injectable()
 export class FoundationFeatureInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    if (process.env.LEARNING_FOUNDATION_ENABLED === 'false') {
-      const request = context.switchToHttp().getRequest<Request>();
-      const response = context.switchToHttp().getResponse<Response>();
-      return of(response.status(503).json({
-        success: false,
-        code: 503,
-        message: 'Learning foundation is temporarily disabled',
-        data: null,
-        trace_id: traceId(request),
-      }));
-    }
     const request = context.switchToHttp().getRequest<Request>();
     const actor = userId(request);
     if (!actor || request.url?.includes('/api/public/')) return next.handle();

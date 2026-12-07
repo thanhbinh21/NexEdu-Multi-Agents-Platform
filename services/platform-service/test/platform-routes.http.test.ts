@@ -73,7 +73,6 @@ describe('Platform HTTP route and InternalGuard contract (owner dependencies moc
       NODE_ENV: 'test',
       DATABASE_URL: 'postgresql://contract:contract@localhost:5432/platform',
       AUTH_EMAIL_MODE: 'mock',
-      PLATFORM_NOTIFICATION_EVENTS_ENABLED: 'false',
     })) {
       previousEnv.set(key, process.env[key]);
       process.env[key] = value;

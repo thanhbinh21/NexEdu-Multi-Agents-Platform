@@ -62,13 +62,41 @@ function pidsOnUnix(port) {
   }
 }
 
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function waitBrieflyForExit(pid, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!isPidAlive(pid)) return true;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  return !isPidAlive(pid);
+}
+
 function killPid(pid) {
   if (!pid || pid === process.pid) return;
   try {
     if (process.platform === 'win32') {
-      execSync(`taskkill /PID ${pid} /F`, { stdio: 'ignore' });
+      try {
+        execSync(`taskkill /PID ${pid} /T`, { stdio: 'ignore' });
+      } catch {
+        // Ignore if graceful signal unsupported for non-console process
+      }
+      if (!waitBrieflyForExit(pid, 1500)) {
+        execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
+      }
     } else {
       process.kill(pid, 'SIGTERM');
+      if (!waitBrieflyForExit(pid, 1500)) {
+        process.kill(pid, 'SIGKILL');
+      }
     }
     console.log(`Stopped PID ${pid}`);
   } catch {

@@ -18,7 +18,7 @@ describe('production deploy runtime contract', () => {
     const kong = fs.readFileSync(path.join(repositoryRoot, 'kong.yml'), 'utf8').replace(/\r\n/g, '\n');
     expect(compose).toMatch(/^  platform-service:/m);
     expect(compose).not.toMatch(/^  (?:media|notification)-service:/m);
-    expect(compose).toContain('PLATFORM_RUNTIME_ENABLED: ${PLATFORM_RUNTIME_ENABLED:-false}');
+    expect(compose).not.toContain('PLATFORM_RUNTIME_ENABLED');
     for (const prefix of ['/media', '/notification', '/media/api/upload/complete']) {
       expect(kong).toContain(`- ${prefix}\n        strip_path: false`);
     }
