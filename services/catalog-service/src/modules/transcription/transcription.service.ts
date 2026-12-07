@@ -8,7 +8,7 @@ import { fetchInternalMediaReadiness } from '../../infrastructure/clients/media-
 import { withCourseDraftLock } from '../../modules/curriculum/application/course-authoring-command.js';
 import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../../modules/creator-path/application/creator-workflow-command.js';
 import { getAiTranscriptionProfile } from '../../infrastructure/clients/ai-transcription-client.js';
-import { commandSchema, createJobSchema, MAX_VIDEO_SECONDS, readTranscriptionConfig, segmentsSchema } from './transcription-contract.js';
+import { commandSchema, createJobSchema, MAX_VIDEO_SECONDS, readTranscriptionConfig, segmentsSchema, TRANSCRIPTION_VERSION } from './transcription-contract.js';
 import { probeTranscriptionTools } from './transcription-audio.js';
 
 export interface TranscriptActor { userId: string; userRole: string; traceId?: string }
@@ -83,6 +83,24 @@ export class TranscriptionService {
     return jobDto(row);
   }
 
+  private async reusableCaption(tx: Prisma.TransactionClient, actorId: string, digest: string,
+    provider: string, model: string) {
+    const candidates = await tx.lessonTranscript.findMany({ where: {
+      videoHash: digest, sourceType: 'AUTO_STT', contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY',
+      reviewStatus: 'APPROVED', lessonVersionId: null, mediaAssetId: { not: null }, provider, model,
+      lesson: { draftRemovedAt: null, chapter: { draftRemovedAt: null,
+        course: { instructorId: actorId, status: { not: 'ARCHIVED' } } } },
+    }, orderBy: { createdAt: 'desc' }, take: 10 });
+    for (const source of candidates) {
+      const duration = source.durationExactSec;
+      if (!duration || !Number.isFinite(duration) || duration <= 0 || duration > MAX_VIDEO_SECONDS) continue;
+      const checked = segmentsSchema(duration).safeParse(source.segments);
+      if (!checked.success || checked.data.map(segment => segment.text).join(' ') !== source.fullText?.trim()) continue;
+      return { source, segments: checked.data, duration };
+    }
+    return null;
+  }
+
   async create(courseId: string, lessonId: string, input: z.infer<typeof createJobSchema>, actor: TranscriptActor) {
     const lesson = await this.owned(courseId, lessonId, actor);
     // Replay remains readable while disabled, but no new dispatch is allowed.
@@ -117,11 +135,29 @@ export class TranscriptionService {
       if (current.mediaAssetId !== lesson.mediaAssetId) throw new ConflictException('STALE_MEDIA');
       const active = await tx.transcriptJob.findFirst({ where: { lessonId, status: { in: ['QUEUED', 'PROCESSING'] } } });
       if (active) throw new ConflictException('Lesson đang có job. Hãy chờ kết quả.');
+      // Language input is an ASR hint, not a translation request. Preserve the approved source language.
+      // An approved result for this owner's identical media needs no new provider dispatch.
+      const reusable = config.mode === 'mock' ? null : await this.reusableCaption(tx, actor.userId, digest,
+        aiProfile!.provider, aiProfile!.model!);
+      const jobId = crypto.randomUUID();
+      const transcriptId = `stt-${jobId}`;
       // No network call under draft lock. Media ownership/readiness is verified by worker before dispatch.
-      const job = await tx.transcriptJob.create({ data: { lessonId, actorId: actor.userId, mediaAssetId: current.mediaAssetId,
+      const job = await tx.transcriptJob.create({ data: { id: jobId, lessonId, actorId: actor.userId, mediaAssetId: current.mediaAssetId,
         sourceType: 'UPLOAD', language: input.language, provider: config.mode === 'mock' ? 'mock' : aiProfile!.provider,
         model: config.mode === 'mock' ? config.model : aiProfile!.model!, phase: 'QUEUED',
-        sourceUrl: null, videoHash: digest, status: 'QUEUED' } });
+        sourceUrl: null, videoHash: digest, status: reusable ? 'COMPLETED' : 'QUEUED',
+        ...(reusable ? { phase: 'COMPLETED', transcriptId, completedAt: new Date() } : {}) } });
+      if (reusable) {
+        const { source: prior, segments, duration } = reusable;
+        const fullText = segments.map(segment => segment.text).join(' ');
+        await tx.lessonTranscript.create({ data: {
+          id: transcriptId, lessonId, sourceType: 'AUTO_STT', contentKind: 'VERBATIM_TRANSCRIPT',
+          status: 'READY', reviewStatus: 'PENDING', language: prior.language, provider: prior.provider, model: prior.model,
+          parentTranscriptId: prior.id, mediaAssetId: current.mediaAssetId, videoHash: digest, jobId: job.id,
+          durationSec: Math.ceil(duration), durationExactSec: duration, fullText, segments, generatedAt: prior.generatedAt,
+          contentHash: crypto.createHash('sha256').update(JSON.stringify({ fullText, segments, version: TRANSCRIPTION_VERSION })).digest('hex'),
+        } });
+      }
       return { result: { jobId: job.id, revision: lesson.chapter.course.draftRevision }, fromState: {}, toState: { jobId: job.id } };
     });
   }
