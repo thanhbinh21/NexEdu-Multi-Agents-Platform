@@ -109,7 +109,7 @@ export async function syncPurchasedCreatorPathUpdates(
         if (!retained) {
           await enqueueEnrollmentCreatedOutbox(tx, {
             user_id: input.userId, course_id: content.contentId, course_version_id: content.courseVersionId!,
-            order_id: orderId, enrolled_at: grantedAt.toISOString(),
+            order_id: orderId, creator_path_id: input.pathId, enrolled_at: grantedAt.toISOString(),
           }, input.traceId, original.id);
         }
         entries.push({

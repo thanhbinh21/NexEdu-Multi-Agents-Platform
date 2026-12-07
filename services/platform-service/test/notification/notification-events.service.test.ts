@@ -144,6 +144,7 @@ describe('NotificationEventsService registered event handlers', () => {
   });
 
   it('keeps event consumers stopped unless both Platform runtime and the event worker are enabled', () => {
+    vi.stubEnv('PLATFORM_NOTIFICATION_EVENTS_ENABLED', 'false');
     vi.stubEnv('KAFKA_BROKER', 'localhost:9092');
     const startWithRetry = vi.spyOn(service as unknown as { startWithRetry: () => void }, 'startWithRetry').mockImplementation(() => undefined);
 
@@ -204,6 +205,41 @@ describe('NotificationEventsService registered event handlers', () => {
     }));
   });
 
+  it('sends one Path payment email for multiple Contents and does not resend a delivered event', async () => {
+    vi.mocked(userLib.getUserData).mockResolvedValue({ name: 'Learner', email: 'learner@example.test' } as never);
+    const event = envelope('path-payment', TOPICS.CREATOR_PATH_ORDER_COMPLETED, {
+      order_id: courseId, user_id: 'learner-1', creator_id: 'creator-1', creator_path_id: courseId,
+      path_revision: 1, path_fingerprint: 'published-path', path_title: 'Web development',
+      entries: [courseId, courseVersionId].map(contentId => ({
+        line_id: contentId, content_id: contentId, course_version_id: courseVersionId,
+        content_title: 'Content', content_slug: null, unit_price_vnd: 250_000,
+        charged_amount_vnd: 250_000, access_at_quote: 'NEW',
+      })),
+      amount: 500_000, currency: 'VND', payment_method: 'sepay',
+      payment_reference: 'path-reference', provider_transaction_id: 'path-transaction', paid_at: timestamp,
+    });
+
+    await service.replayDeadLetter(TOPICS.CREATOR_PATH_ORDER_COMPLETED, event);
+
+    expect(prisma.notification.upsert).toHaveBeenCalledOnce();
+    expect(prisma.notification.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ type: 'PAYMENT_SUCCESS', channel: 'EMAIL', status: 'PENDING',
+        metadata: expect.objectContaining({ creatorPathId: courseId }) }),
+    }));
+    expect(mailerLib.sendEmail).toHaveBeenCalledWith('learner@example.test', 'Đã ghi nhận thanh toán trên NexEdu', expect.any(String), event.event_id);
+    expect(prisma.notification.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'SENT' }),
+    }));
+    for (const result of [
+      { id: 'notification-1', status: 'SENT' },
+      { id: 'notification-1', status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNCERTAIN' },
+    ]) {
+      prisma.notification.upsert.mockResolvedValueOnce(result);
+      await service.replayDeadLetter(TOPICS.CREATOR_PATH_ORDER_COMPLETED, event);
+    }
+    expect(mailerLib.sendEmail).toHaveBeenCalledOnce();
+  });
+
   it('announces learning access only after the enrollment event', async () => {
     vi.mocked(userLib.getUserData).mockResolvedValue({ name: 'Learner', email: 'learner@example.test' } as never);
     const event = envelope(TOPICS.ENROLLMENT_CREATED, TOPICS.ENROLLMENT_CREATED, {
@@ -224,6 +260,22 @@ describe('NotificationEventsService registered event handlers', () => {
       }),
     }));
     expect(mailerLib.sendEmail).toHaveBeenCalledWith('learner@example.test', 'Nội dung đã sẵn sàng để học | NexEdu', expect.any(String), event.event_id);
+  });
+
+  it('does not send per-Content notifications for a purchased Creator Path, including retries', async () => {
+    for (const [index, topic] of [TOPICS.ENROLLMENT_CREATED, TOPICS.ENROLLMENT_CREATED_RETRY_30S].entries()) {
+      await service.replayDeadLetter(topic, envelope(`path-content-${index}`, topic, {
+        user_id: 'learner-1',
+        course_id: courseId,
+        course_version_id: courseVersionId,
+        creator_path_id: courseId,
+        order_id: 'paid-path-order',
+        enrolled_at: timestamp,
+      }));
+    }
+    expect(prisma.notification.upsert).not.toHaveBeenCalled();
+    expect(userLib.getUserData).not.toHaveBeenCalled();
+    expect(mailerLib.sendEmail).not.toHaveBeenCalled();
   });
 
   it('keeps the access email for a full-free Creator Path enrollment', async () => {
