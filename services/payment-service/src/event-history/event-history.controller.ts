@@ -89,6 +89,53 @@ export class EventHistoryController {
       }
 
       const currentState = foldOrderEvents(events);
+      const orderRecord = typeof (this.prisma as { order?: { findUnique?: unknown } }).order?.findUnique === 'function'
+        ? await this.prisma.order.findUnique({
+            where: { id: orderId },
+            select: {
+              productType: true,
+              creatorPathId: true,
+              productTitle: true,
+              courseTitle: true,
+              refund: {
+                select: {
+                  id: true,
+                  orderId: true,
+                  status: true,
+                  amount: true,
+                  currency: true,
+                  reason: true,
+                  requestedBy: true,
+                  providerReference: true,
+                  failureReason: true,
+                  attemptCount: true,
+                  requestedAt: true,
+                  executionPendingAt: true,
+                  confirmedAt: true,
+                  failedAt: true,
+                },
+              },
+            },
+          })
+        : null;
+      const refunds = orderRecord?.refund
+        ? [{
+            id: orderRecord.refund.id,
+            orderId: orderRecord.refund.orderId,
+            status: orderRecord.refund.status,
+            amount: Number(orderRecord.refund.amount.toString()),
+            currency: orderRecord.refund.currency,
+            reason: orderRecord.refund.reason,
+            requestedBy: orderRecord.refund.requestedBy,
+            providerReference: orderRecord.refund.providerReference,
+            failureReason: orderRecord.refund.failureReason,
+            attemptCount: orderRecord.refund.attemptCount,
+            requestedAt: orderRecord.refund.requestedAt.toISOString(),
+            executionPendingAt: orderRecord.refund.executionPendingAt?.toISOString() ?? null,
+            confirmedAt: orderRecord.refund.confirmedAt?.toISOString() ?? null,
+            failedAt: orderRecord.refund.failedAt?.toISOString() ?? null,
+          }]
+        : [];
       const response: ApiResponse<{
         orderId: string;
         currentState: {
@@ -97,7 +144,11 @@ export class EventHistoryController {
           amount: number;
           currency: string;
           userId: string;
+          productType: 'COURSE' | 'CREATOR_PATH';
           courseId: string;
+          courseTitle: string | null;
+          creatorPathId: string | null;
+          creatorPathTitle: string | null;
           instructorId: string;
           paidAt: string | null;
           expiresAt: string | null;
@@ -105,6 +156,22 @@ export class EventHistoryController {
           providerTransactionId: string | null;
           providerResponseCode: string | null;
         };
+        refunds: Array<{
+          id: string;
+          orderId: string;
+          status: string;
+          amount: number;
+          currency: string;
+          reason: string;
+          requestedBy: string;
+          providerReference: string | null;
+          failureReason: string | null;
+          attemptCount: number;
+          requestedAt: string;
+          executionPendingAt: string | null;
+          confirmedAt: string | null;
+          failedAt: string | null;
+        }>;
         totalEvents: number;
         events: Array<{
           id: string;
@@ -127,7 +194,13 @@ export class EventHistoryController {
             amount: currentState.amount,
             currency: currentState.currency,
             userId: currentState.userId,
+            productType: orderRecord?.productType ?? currentState.productType,
             courseId: currentState.courseId,
+            courseTitle: orderRecord?.courseTitle ?? currentState.courseTitle,
+            creatorPathId: orderRecord?.creatorPathId ?? currentState.creatorPathId,
+            creatorPathTitle: (orderRecord?.productType ?? currentState.productType) === 'CREATOR_PATH'
+              ? (orderRecord?.productTitle ?? currentState.creatorPathTitle)
+              : null,
             instructorId: currentState.instructorId,
             paidAt: currentState.paidAt?.toISOString() ?? null,
             expiresAt: currentState.expiresAt?.toISOString() ?? null,
@@ -135,6 +208,7 @@ export class EventHistoryController {
             providerTransactionId: currentState.providerTransactionId,
             providerResponseCode: currentState.providerResponseCode,
           },
+          refunds,
           totalEvents: events.length,
           events: events.map((event) => ({
             id: event.id,

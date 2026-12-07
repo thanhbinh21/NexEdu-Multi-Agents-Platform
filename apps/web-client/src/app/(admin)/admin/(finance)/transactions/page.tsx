@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
+  Info,
   RotateCcw,
   Scale,
   Wallet,
@@ -19,12 +20,48 @@ import {
 } from '@/app/actions/admin/reconciliation';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { AdminDataState, AdminDrawer, AdminMetricCard, AdminToolbar } from '@/components/admin/admin-primitives';
+import { AdminFinanceLoading } from '@/components/admin/admin-finance-widgets';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { SoftSelect } from '@/components/ui/soft-select';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { DEFAULT_ADMIN_TIME_ZONE } from '@/lib/admin-time';
+import { scheduleTask } from '@/lib/schedule-task';
+
+const TAB_STATUS_OPTIONS: Record<AdminTransactionsTab, Array<{ value: string; label: string }>> = {
+  inflow: [
+    { value: 'COMPLETED', label: 'Hoàn tất (COMPLETED)' },
+    { value: 'ALL', label: 'Tất cả trạng thái đơn' },
+    { value: 'PENDING', label: 'Chờ thanh toán (PENDING)' },
+    { value: 'FAILED', label: 'Thất bại (FAILED)' },
+    { value: 'EXPIRED', label: 'Hết hạn (EXPIRED)' },
+    { value: 'REFUNDED', label: 'Đã hoàn tiền (REFUNDED)' },
+  ],
+  refund: [
+    { value: 'ALL', label: 'Tất cả trạng thái hoàn tiền' },
+    { value: 'REQUESTED', label: 'Đã yêu cầu (REQUESTED)' },
+    { value: 'EXECUTION_PENDING', label: 'Chờ xác nhận (EXECUTION_PENDING)' },
+    { value: 'CONFIRMED', label: 'Đã xác nhận (CONFIRMED)' },
+    { value: 'FAILED', label: 'Thất bại (FAILED)' },
+  ],
+  payout: [
+    { value: 'ALL', label: 'Tất cả trạng thái chi trả' },
+    { value: 'PENDING', label: 'Chờ duyệt (PENDING)' },
+    { value: 'APPROVED', label: 'Đã duyệt (APPROVED)' },
+    { value: 'REJECTED', label: 'Từ chối (REJECTED)' },
+    { value: 'PAID', label: 'Đã chi trả (PAID)' },
+  ],
+  earning: [
+    { value: 'ALL', label: 'Tất cả trạng thái nghĩa vụ' },
+    { value: 'HELD', label: 'Đang tạm giữ (HELD)' },
+    { value: 'PENDING', label: 'Chờ chi trả (PENDING)' },
+    { value: 'AVAILABLE', label: 'Khả dụng (AVAILABLE)' },
+    { value: 'WITHDRAWN', label: 'Đã rút (WITHDRAWN)' },
+    { value: 'REFUNDED', label: 'Đã hoàn tiền (REFUNDED)' },
+  ],
+};
 
 const ICT_DATE_TIME = new Intl.DateTimeFormat('vi-VN', {
   timeZone: DEFAULT_ADMIN_TIME_ZONE,
@@ -51,7 +88,7 @@ function asStr(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-export default function AdminTransactionsPage() {
+function AdminTransactionsContent({ initialSearch }: { initialSearch: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawTab = searchParams.get('tab');
@@ -61,7 +98,8 @@ export default function AdminTransactionsPage() {
   const [data, setData] = useState<AdminTransactionsResultDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
+  const [statusFilter, setStatusFilter] = useState<string>(activeTab === 'inflow' ? 'COMPLETED' : 'ALL');
   const [page, setPage] = useState(1);
   const [selectedItem, setSelectedItem] = useState<Record<string, unknown> | null>(null);
 
@@ -74,6 +112,7 @@ export default function AdminTransactionsPage() {
         page,
         limit: 20,
         search: search.trim() || undefined,
+        status: statusFilter || undefined,
       });
       if (res.success && res.data) setData(res.data);
       else setError(res.message || 'Chưa thể tải sổ phát sinh tài chính.');
@@ -82,17 +121,19 @@ export default function AdminTransactionsPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeTab, page, search]);
+  }, [activeTab, page, search, statusFilter]);
 
   useEffect(() => {
-    void loadData();
+    return scheduleTask(() => void loadData());
   }, [loadData]);
 
   function switchTab(nextTab: AdminTransactionsTab) {
     setPage(1);
     setSearch('');
+    setStatusFilter(nextTab === 'inflow' ? 'COMPLETED' : 'ALL');
     setSelectedItem(null);
     const next = new URLSearchParams(searchParams.toString());
+    next.delete('search');
     if (nextTab === 'inflow') next.delete('tab');
     else next.set('tab', nextTab);
     const qs = next.toString();
@@ -100,13 +141,16 @@ export default function AdminTransactionsPage() {
   }
 
   const currencyEntries = Object.entries(data?.summary.totalsByCurrency ?? {});
+  const defaultTabStatus = activeTab === 'inflow' ? 'COMPLETED' : 'ALL';
+  const activeStatusLabel =
+    TAB_STATUS_OPTIONS[activeTab].find((opt) => opt.value === statusFilter)?.label ?? statusFilter;
 
   return (
     <div className="space-y-5 pb-4">
       <AdminPageHeader
-        eyebrow="Tài chính · Sổ phát sinh"
+        eyebrow="Tài chính · Sổ phát sinh (Read-only)"
         title="Giao dịch & Sổ phát sinh"
-        description="Theo dõi chính xác dòng tiền vào, hoàn tiền, chi trả Creator và nghĩa vụ doanh thu tách theo từng loại tiền tệ từ Payment owner."
+        description="Sổ phát sinh / projection chỉ đọc từ bản ghi Order, Payment, Refund, Earning và Payout tại Payment owner (không phải sổ cái kép double-entry)."
         meta={
           (data?.asOf || data?.summary.asOf) ? (
             <span>
@@ -124,6 +168,16 @@ export default function AdminTransactionsPage() {
           </Link>
         }
       />
+
+      <div role="status" className="flex items-start gap-2.5 rounded-2xl border border-info/30 bg-info/5 px-4 py-3 text-xs text-muted-foreground">
+        <Info className="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
+        <p className="leading-relaxed">
+          <strong className="text-foreground">Lưu ý sổ phát sinh:</strong> Dữ liệu tại đây là bản chiếu tác nghiệp theo từng phân mục.
+          {data?.summary.mixedStatuses
+            ? ' Tổng giá trị hiện đang cộng gộp nhiều trạng thái; hãy chọn bộ lọc trạng thái để xem tổng tách riêng từng nhóm.'
+            : ` Đang lọc theo: ${activeStatusLabel}.`}
+        </p>
+      </div>
 
       <nav
         aria-label="Phân loại sổ phát sinh"
@@ -170,7 +224,7 @@ export default function AdminTransactionsPage() {
               return (
                 <AdminMetricCard
                   key={currency}
-                  label={`Tổng giá trị (${currency})`}
+                  label={data.summary.mixedStatuses ? `Tổng cộng gộp nhiều trạng thái (${currency})` : `Tổng giá trị · ${activeStatusLabel} (${currency})`}
                   value={`${safeAmount.toLocaleString('vi-VN', { maximumFractionDigits: currency === 'VND' ? 0 : 2 })} ${currency}`}
                   hint={`${(group.count ?? 0).toLocaleString('vi-VN')} bản ghi · minor units: ${group.totalAmountMinor ?? '0'}`}
                 />
@@ -193,13 +247,31 @@ export default function AdminTransactionsPage() {
           setPage(1);
         }}
         searchPlaceholder="Tìm mã đơn, mã giao dịch, mã Creator hoặc người dùng..."
-        activeChips={
-          search.trim()
-            ? [{ key: 'search', label: `Từ khóa: ${search.trim()}`, onRemove: () => setSearch('') }]
-            : []
+        filters={
+          <div className="w-60">
+            <SoftSelect
+              aria-label="Lọc theo trạng thái"
+              size="sm"
+              value={statusFilter}
+              onValueChange={(value) => {
+                setStatusFilter(value);
+                setPage(1);
+              }}
+              options={TAB_STATUS_OPTIONS[activeTab]}
+            />
+          </div>
         }
+        activeChips={[
+          ...(search.trim()
+            ? [{ key: 'search', label: `Từ khóa: ${search.trim()}`, onRemove: () => { setSearch(''); setPage(1); } }]
+            : []),
+          ...(statusFilter !== defaultTabStatus
+            ? [{ key: 'status', label: `Trạng thái: ${activeStatusLabel}`, onRemove: () => { setStatusFilter(defaultTabStatus); setPage(1); } }]
+            : []),
+        ]}
         onReset={() => {
           setSearch('');
+          setStatusFilter(defaultTabStatus);
           setPage(1);
         }}
       />
@@ -209,9 +281,10 @@ export default function AdminTransactionsPage() {
         error={error}
         onRetry={() => void loadData()}
         empty={!loading && !error && (data?.items.length ?? 0) === 0}
-        isFiltered={Boolean(search.trim())}
+        isFiltered={Boolean(search.trim()) || statusFilter !== defaultTabStatus}
         onClearFilters={() => {
           setSearch('');
+          setStatusFilter(defaultTabStatus);
           setPage(1);
         }}
       >
@@ -475,10 +548,27 @@ export default function AdminTransactionsPage() {
                 <p className="font-semibold text-muted-foreground">Trạng thái</p>
                 <div className="mt-1"><StatusBadge status={asStr(selectedItem.status) || 'UNKNOWN'} size="sm" /></div>
               </div>
-              <div>
-                <p className="font-semibold text-muted-foreground">Số tiền</p>
-                <p className="mt-1 font-bold text-foreground">{formatCurrencyAmount(selectedItem)}</p>
-              </div>
+              {activeTab === 'earning' ? (
+                <>
+                  <div>
+                    <p className="font-semibold text-muted-foreground">Giá trị đơn (Gross)</p>
+                    <p className="mt-1 font-semibold text-foreground">{formatCurrencyAmount(selectedItem, 'grossAmount')}</p>
+                  </div>
+                  <div>
+                    <p className="font-semibold text-muted-foreground">Phí nền tảng (Platform Fee)</p>
+                    <p className="mt-1 font-semibold text-foreground">{formatCurrencyAmount(selectedItem, 'platformFee')}</p>
+                  </div>
+                  <div>
+                    <p className="font-semibold text-muted-foreground">Phần Creator (Net)</p>
+                    <p className="mt-1 font-bold text-foreground">{formatCurrencyAmount(selectedItem, 'netAmount')}</p>
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <p className="font-semibold text-muted-foreground">Số tiền</p>
+                  <p className="mt-1 font-bold text-foreground">{formatCurrencyAmount(selectedItem)}</p>
+                </div>
+              )}
               {asStr(selectedItem.paymentCode) && (
                 <div>
                   <p className="font-semibold text-muted-foreground">Mã thanh toán</p>
@@ -524,5 +614,19 @@ export default function AdminTransactionsPage() {
         )}
       </AdminDrawer>
     </div>
+  );
+}
+
+function AdminTransactionsWithSearch() {
+  const searchParams = useSearchParams();
+  const urlSearch = searchParams.get('search') ?? '';
+  return <AdminTransactionsContent key={urlSearch} initialSearch={urlSearch} />;
+}
+
+export default function AdminTransactionsPage() {
+  return (
+    <Suspense fallback={<AdminFinanceLoading label="Đang tải sổ phát sinh..." />}>
+      <AdminTransactionsWithSearch />
+    </Suspense>
   );
 }

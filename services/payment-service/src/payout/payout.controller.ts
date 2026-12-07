@@ -21,6 +21,7 @@ const listPayoutsQuerySchema = z.object({
   instructorId: z.string().trim().optional(),
   from: z.string().datetime({ offset: true }).optional(),
   to: z.string().datetime({ offset: true }).optional(),
+  toExclusive: z.enum(['true', 'false']).optional(),
   interval: z.enum(['hour', 'day', 'month']).default('month'),
 }).superRefine((query, context) => {
   if (Boolean(query.from) !== Boolean(query.to)) {
@@ -494,11 +495,12 @@ export class PayoutController {
     }
 
     try {
-      const { page, limit, status, instructorId, from, to, interval } = parsed.data;
+      const { page, limit, status, instructorId, from, to, toExclusive: toExclusiveRaw, interval } = parsed.data;
+      const toExclusive = toExclusiveRaw !== 'false';
       const where: Prisma.PayoutWhereInput = {};
       if (status) where.status = status;
       if (instructorId) where.instructorId = instructorId;
-      if (from && to) where.createdAt = { gte: new Date(from), lt: new Date(to) };
+      if (from && to) where.createdAt = { gte: new Date(from), ...(toExclusive ? { lt: new Date(to) } : { lte: new Date(to) }) };
 
       const intervalFormats = {
         hour: 'YYYY-MM-DD"T"HH24',
@@ -509,7 +511,11 @@ export class PayoutController {
       if (from && to) {
         // `created_at` is a naive UTC timestamp; convert the ISO boundaries to naive UTC explicitly.
         sqlFilters.push(Prisma.sql`p.created_at >= (${from}::timestamptz AT TIME ZONE 'UTC')`);
-        sqlFilters.push(Prisma.sql`p.created_at < (${to}::timestamptz AT TIME ZONE 'UTC')`);
+        sqlFilters.push(
+          toExclusive
+            ? Prisma.sql`p.created_at < (${to}::timestamptz AT TIME ZONE 'UTC')`
+            : Prisma.sql`p.created_at <= (${to}::timestamptz AT TIME ZONE 'UTC')`,
+        );
       }
       if (status) sqlFilters.push(Prisma.sql`p.status::text = ${status}`);
       if (instructorId) sqlFilters.push(Prisma.sql`p.instructor_id = ${instructorId}`);

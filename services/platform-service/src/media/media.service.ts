@@ -204,11 +204,21 @@ export class MediaService {
     type?: 'VIDEO' | 'IMAGE' | 'DOCUMENT';
     accessClass?: 'PUBLIC_CATALOG' | 'COURSE_CONTENT' | 'PRIVATE_DRAFT' | 'CREATOR_APPLICATION_EVIDENCE' | 'COMPANION_PRIVATE';
     status?: 'PENDING' | 'UPLOADED' | 'PROCESSED' | 'FAILED';
+    search?: string;
   }) {
     const where: Record<string, unknown> = { revokedAt: null, purgedAt: null };
     if (params.type) where.type = params.type;
     if (params.accessClass) where.accessClass = params.accessClass;
     if (params.status) where.status = params.status;
+    const trimmedSearch = params.search?.trim();
+    if (trimmedSearch) {
+      where.OR = [
+        { filename: { contains: trimmedSearch, mode: 'insensitive' } },
+        { uploaderId: { contains: trimmedSearch, mode: 'insensitive' } },
+        { courseId: { contains: trimmedSearch, mode: 'insensitive' } },
+        { creatorPathId: { contains: trimmedSearch, mode: 'insensitive' } },
+      ];
+    }
 
     const [items, total, aggregate, statusCounts, accessClassCounts] = await Promise.all([
       this.prisma.mediaAsset.findMany({

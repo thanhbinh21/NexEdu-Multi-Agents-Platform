@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, Info, Receipt, RotateCcw, Search, ShoppingCart, CircleDollarSign, Clock3, BadgeCheck, RefreshCw } from 'lucide-react';
@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
-import { AdminFinanceMetric } from '@/components/admin/admin-finance-widgets';
+import { AdminFinanceLoading, AdminFinanceMetric } from '@/components/admin/admin-finance-widgets';
 import { scheduleTask } from '@/lib/schedule-task';
 import { PageHeader, SectionHeader } from '@/components/ui/page-header';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -81,7 +81,7 @@ function statusDescription(status: OrderStatusFilter): string {
   return `Không tìm thấy đơn hàng ${label ?? 'phù hợp'} trong khoảng thời gian đã chọn.`;
 }
 
-export default function AdminOrdersPage() {
+function AdminOrdersContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -119,7 +119,7 @@ export default function AdminOrdersPage() {
           page,
           limit: 20,
           status: statusFilter === 'ALL' ? undefined : statusFilter,
-          userId: search || undefined,
+          search: search || undefined,
           from: timeRange.from,
           to: timeRange.to,
           toExclusive: true,
@@ -210,11 +210,11 @@ export default function AdminOrdersPage() {
         </div>
         <form onSubmit={handleSearch} className="flex w-full min-w-0 flex-wrap gap-2 sm:w-auto">
           <Input
-            aria-label="Tìm theo mã người mua"
-            placeholder="Tìm theo mã người mua..."
+            aria-label="Tìm theo mã đơn, mã thanh toán hoặc người mua"
+            placeholder="Tìm theo mã đơn, mã thanh toán, người mua..."
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
-            className="h-10 min-w-0 flex-1 rounded-xl bg-muted/40 text-sm sm:w-64"
+            className="h-10 min-w-0 flex-1 rounded-xl bg-muted/40 text-sm sm:w-72"
           />
           <Button type="submit" size="sm" variant="outline" className="h-10 gap-1.5 rounded-xl" disabled={loading}>
             <Search className="size-4" />
@@ -410,5 +410,13 @@ export default function AdminOrdersPage() {
         </>
       )}
     </div>
+  );
+}
+
+export default function AdminOrdersPage() {
+  return (
+    <Suspense fallback={<AdminFinanceLoading label="Đang tải danh sách đơn hàng..." />}>
+      <AdminOrdersContent />
+    </Suspense>
   );
 }

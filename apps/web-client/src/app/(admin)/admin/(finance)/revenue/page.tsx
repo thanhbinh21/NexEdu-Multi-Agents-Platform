@@ -1,13 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { DollarSign, Percent, ShoppingCart, TrendingUp } from 'lucide-react';
+import Link from 'next/link';
+import { AlertTriangle, DollarSign, Percent, ShoppingCart, TrendingUp } from 'lucide-react';
 import { getAdminRevenueAnalyticsAction, type AdminRevenueAnalyticsDto } from '@/app/actions/admin';
 import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
 import { AdminTimeSeriesChart, type AdminTimeSeries } from '@/components/admin/AdminTimeSeriesChart';
 import { ErrorState, LoadingState } from '@/components/ui/empty-state';
-import { AdminFinanceMetric } from '@/components/admin/admin-finance-widgets';
+import { AdminFinanceLoading, AdminFinanceMetric } from '@/components/admin/admin-finance-widgets';
 import { scheduleTask } from '@/lib/schedule-task';
 import { PageHeader, SectionHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
@@ -96,7 +97,12 @@ function RevenueRankingCard({ title, description, items }: RevenueRankingCardPro
   );
 }
 
-export default function AdminRevenuePage() {
+type AdminRevenueAnalyticsWithIntegrityDto = AdminRevenueAnalyticsDto & {
+  integrityWarning?: boolean;
+  anomalousEarningsCount?: number;
+};
+
+function AdminRevenueContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -107,7 +113,7 @@ export default function AdminRevenuePage() {
   );
   const timeRange = useMemo(() => resolveAdminTimeRange(filter), [filter]);
 
-  const [data, setData] = useState<AdminRevenueAnalyticsDto | null>(null);
+  const [data, setData] = useState<AdminRevenueAnalyticsWithIntegrityDto | null>(null);
   const [selectedMetric, setSelectedMetric] = useState<RevenueMetricKey>('grossRevenue');
   const [loading, setLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -204,6 +210,32 @@ export default function AdminRevenuePage() {
         />
       ) : (
         <>
+          {data?.integrityWarning && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
+                <div className="space-y-1">
+                  <p className="font-bold">Phát hiện dữ liệu thu nhập bất thường hoặc thiếu khớp nối</p>
+                  <p className="leading-relaxed text-amber-900">
+                    Tổng GMV trong kỳ không khớp với tổng phí nền tảng và phần ghi nhận Creator
+                    {typeof data.anomalousEarningsCount === 'number' && data.anomalousEarningsCount > 0
+                      ? ` (${data.anomalousEarningsCount.toLocaleString('vi-VN')} đơn hoàn tất thiếu hoặc lệch bản ghi doanh thu).`
+                      : '.'}{' '}
+                    Vui lòng kiểm tra và xử lý tại mục Đối soát tài chính.
+                  </p>
+                </div>
+              </div>
+              <Link href="/admin/reconciliation">
+                <Button type="button" size="sm" variant="outline" className="border-amber-400 bg-white text-amber-950 hover:bg-amber-100">
+                  Mở đối soát tài chính
+                </Button>
+              </Link>
+            </div>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <AdminFinanceMetric
               label="GMV"
@@ -304,5 +336,13 @@ export default function AdminRevenuePage() {
         </>
       )}
     </div>
+  );
+}
+
+export default function AdminRevenuePage() {
+  return (
+    <Suspense fallback={<AdminFinanceLoading label="Đang tải báo cáo doanh thu..." />}>
+      <AdminRevenueContent />
+    </Suspense>
   );
 }

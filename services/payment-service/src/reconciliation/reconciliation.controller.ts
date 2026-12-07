@@ -72,12 +72,11 @@ export class ReconciliationController {
   @Post(':id/verify')
   async verify(@Req() request: Request, @Res() response: Response): Promise<Response> {
     const traceId = readHeaderValue(request.headers['x-trace-id']);
-    if (!(await this.ensureReconcileCapability(request, response, traceId))) return response;
+    const actorId = await this.ensureReconcileCapability(request, response, traceId);
+    if (!actorId) return response;
     try {
-      const result = await this.reconciliation.scan(traceId);
-      const finding = await this.reconciliation.list(undefined, 500);
-      const current = finding.find((item) => item.id === request.params.id) || null;
-      return response.status(200).json({ success: true, code: 200, message: 'Đã kiểm tra lại trạng thái đối soát.', data: { current, scan: result.summary }, trace_id: traceId });
+      const result = await this.reconciliation.verifyFinding(request.params.id, actorId, traceId);
+      return response.status(200).json({ success: true, code: 200, message: 'Đã kiểm tra lại trạng thái đối soát.', data: result, trace_id: traceId });
     } catch (error) {
       const failed = failure(error, traceId);
       return response.status(failed.code).json(failed);

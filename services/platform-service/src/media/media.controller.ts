@@ -923,9 +923,17 @@ export class MediaController {
       typeof req.query.status === 'string' && ['PENDING', 'UPLOADED', 'PROCESSED', 'FAILED'].includes(req.query.status)
         ? (req.query.status as 'PENDING' | 'UPLOADED' | 'PROCESSED' | 'FAILED')
         : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 120) : '';
 
     try {
-      const data = await this.mediaService.listAdminAssets({ page, limit, type, accessClass, status });
+      const data = await this.mediaService.listAdminAssets({
+        page,
+        limit,
+        type,
+        accessClass,
+        status,
+        ...(search ? { search } : {}),
+      });
       return res.status(200).json({
         success: true,
         code: 200,

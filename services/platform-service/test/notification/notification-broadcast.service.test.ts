@@ -13,6 +13,7 @@ const campaign = {
   id: command.commandId,
   commandId: command.commandId,
   audience: command.audience,
+  channel: 'IN_APP' as const,
   title: command.title,
   body: command.body,
   status: 'QUEUED',
@@ -43,14 +44,21 @@ function makePrisma(seedCampaign = false) {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       groupBy: vi.fn().mockResolvedValue([{ broadcastId: campaign.id, status: 'PENDING', _count: { _all: 1 } }]),
     },
-    notification: { createMany: vi.fn() },
+    notification: {
+      createMany: vi.fn(),
+      upsert: vi.fn().mockResolvedValue({}),
+      groupBy: vi.fn().mockResolvedValue([]),
+      count: vi.fn().mockResolvedValue(0),
+    },
     tx,
   };
   return prisma;
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe('NotificationBroadcastService', () => {
@@ -102,7 +110,7 @@ describe('NotificationBroadcastService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(prisma.tx.notificationBroadcast.create).toHaveBeenCalledTimes(1);
     expect(prisma.tx.notificationBroadcastRecipient.createMany).toHaveBeenCalledWith({
-      data: [{ broadcastId: command.commandId, userId: learnerId }], skipDuplicates: true,
+      data: [{ broadcastId: command.commandId, userId: learnerId, channel: 'IN_APP' }], skipDuplicates: true,
     });
   });
 
@@ -280,5 +288,157 @@ describe('NotificationBroadcastService', () => {
     if (stage === 'stale') expect(prisma.notificationBroadcastRecipient.findMany).not.toHaveBeenCalled();
     expect(prisma.notificationBroadcastRecipient.updateMany.mock.calls.filter(([input]: any[]) => input.data.status === 'PROCESSING')).toHaveLength(0);
     expect(prisma.tx.notification.createMany).not.toHaveBeenCalled();
+  });
+
+  it('creates both IN_APP and EMAIL recipient rows when channel is BOTH and rejects channel mismatch replay', async () => {
+    const prisma = makePrisma();
+    prisma.tx.notificationBroadcast.create.mockImplementation(async ({ data }: any) => {
+      const created = { ...campaign, channel: data.channel };
+      prisma.notificationBroadcast.findUnique.mockResolvedValue(created);
+      return created;
+    });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true, code: 200, message: 'OK', data: { userIds: [learnerId] }, trace_id: 'trace-broadcast',
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new NotificationBroadcastService(prisma);
+
+    const created = await service.create({ ...command, channel: 'BOTH' }, adminId, 'trace-broadcast');
+
+    expect(created.channel).toBe('BOTH');
+    expect(prisma.tx.notificationBroadcastRecipient.createMany).toHaveBeenCalledWith({
+      data: [
+        { broadcastId: command.commandId, userId: learnerId, channel: 'IN_APP' },
+        { broadcastId: command.commandId, userId: learnerId, channel: 'EMAIL' },
+      ],
+      skipDuplicates: true,
+    });
+    await expect(service.create({ ...command, channel: 'IN_APP' }, adminId, 'trace-broadcast'))
+      .rejects.toThrow('BROADCAST_COMMAND_CONFLICT');
+  });
+
+  it('delivers EMAIL broadcast recipients via DEV_SINK as MOCKED notifications without calling Resend', async () => {
+    const prisma = makePrisma(true);
+    prisma.notificationBroadcast.findUnique.mockResolvedValue({ ...campaign, channel: 'EMAIL' });
+    prisma.notificationBroadcastRecipient.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'recipient-email-1', broadcastId: campaign.id }])
+      .mockResolvedValueOnce([{
+        id: 'recipient-email-1', broadcastId: campaign.id, userId: learnerId, channel: 'EMAIL', attemptCount: 1,
+      }]);
+    prisma.notificationBroadcastRecipient.groupBy.mockResolvedValue([
+      { broadcastId: campaign.id, channel: 'EMAIL', status: 'SENT', _count: { _all: 1 } },
+    ]);
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: { users: { [learnerId]: { name: 'Learner One', email: 'learner@example.test', role: 'LEARNER' } } },
+      trace_id: 'trace-broadcast',
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const emailDelivery = {
+      sendAdminNotificationEmail: vi.fn().mockResolvedValue({
+        deliveryMode: 'DEV_SINK',
+        sinkRecordedAt: '2026-12-05T10:00:00.000Z',
+        simulated: true,
+      }),
+    };
+    const service = new NotificationBroadcastService(prisma, emailDelivery as never);
+
+    await service.processNextBatch();
+
+    expect(emailDelivery.sendAdminNotificationEmail).toHaveBeenCalledWith(
+      'learner@example.test',
+      `[NexEdu] ${campaign.title}`,
+      expect.stringContaining(campaign.body),
+      `admin-broadcast-email:${campaign.id}:${learnerId}`,
+    );
+    expect(prisma.notification.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { eventId: `admin-broadcast-email:${campaign.id}:${learnerId}` },
+      create: expect.objectContaining({
+        userId: learnerId,
+        type: 'ADMIN_BROADCAST',
+        channel: 'EMAIL',
+        status: 'MOCKED',
+        metadata: expect.objectContaining({
+          broadcastId: campaign.id,
+          audience: campaign.audience,
+          deliveryMode: 'DEV_SINK',
+          sinkRecordedAt: '2026-12-05T10:00:00.000Z',
+        }),
+      }),
+    }));
+    expect(prisma.notificationBroadcastRecipient.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'recipient-email-1', status: 'PROCESSING' }),
+      data: expect.objectContaining({ status: 'SENT' }),
+    }));
+  });
+
+  it('reports truthful persistedCount, emailSinkCount, and readCount on broadcast DTO', async () => {
+    const prisma = makePrisma(true);
+    prisma.notificationBroadcast.findUnique.mockResolvedValue({ ...campaign, channel: 'BOTH', recipientCount: 3 });
+    prisma.notificationBroadcastRecipient.groupBy.mockResolvedValue([
+      { broadcastId: campaign.id, channel: 'IN_APP', status: 'SENT', _count: { _all: 3 } },
+      { broadcastId: campaign.id, channel: 'EMAIL', status: 'SENT', _count: { _all: 2 } },
+      { broadcastId: campaign.id, channel: 'EMAIL', status: 'FAILED', _count: { _all: 1 } },
+    ]);
+    prisma.notification.groupBy
+      .mockResolvedValueOnce([
+        { sourceResourceId: campaign.id, channel: 'IN_APP', status: 'SENT', _count: { _all: 3 } },
+        { sourceResourceId: campaign.id, channel: 'EMAIL', status: 'MOCKED', _count: { _all: 2 } },
+      ])
+      .mockResolvedValueOnce([
+        { sourceResourceId: campaign.id, _count: { _all: 1 } },
+      ]);
+    const service = new NotificationBroadcastService(prisma);
+
+    const dto = await service.get(campaign.id);
+
+    expect(dto).toMatchObject({
+      channel: 'BOTH',
+      recipientCount: 3,
+      persistedCount: 3,
+      emailSinkCount: 2,
+      emailSentCount: 0,
+      readCount: 1,
+      failedCount: 1,
+    });
+  });
+
+  it('marks EMAIL Notification row FAILED when email delivery fails and schedules recipient retry', async () => {
+    const prisma = makePrisma(true);
+    prisma.notificationBroadcast.findUnique.mockResolvedValue({ ...campaign, channel: 'EMAIL' });
+    prisma.notificationBroadcastRecipient.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'recipient-email-1', broadcastId: campaign.id }])
+      .mockResolvedValueOnce([{
+        id: 'recipient-email-1', broadcastId: campaign.id, userId: learnerId, channel: 'EMAIL', attemptCount: 1,
+      }]);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      code: 200,
+      message: 'OK',
+      data: { users: { [learnerId]: { name: 'Learner One', email: 'learner@example.test', role: 'LEARNER' } } },
+      trace_id: 'trace-broadcast',
+    }), { status: 200, headers: { 'content-type': 'application/json' } })));
+    const emailDelivery = {
+      sendAdminNotificationEmail: vi.fn().mockRejectedValue(new Error('EMAIL_DELIVERY_RETRYABLE')),
+    };
+    const service = new NotificationBroadcastService(prisma, emailDelivery as never);
+
+    await service.processNextBatch();
+
+    expect(prisma.notification.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { eventId: `admin-broadcast-email:${campaign.id}:${learnerId}` },
+      create: expect.objectContaining({
+        channel: 'EMAIL',
+        status: 'FAILED',
+      }),
+    }));
+    expect(prisma.notificationBroadcastRecipient.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: { in: ['recipient-email-1'] }, status: 'PROCESSING' }),
+      data: expect.objectContaining({ status: 'PENDING', lastErrorCode: 'BROADCAST_EMAIL_DELIVERY_FAILED' }),
+    }));
   });
 });

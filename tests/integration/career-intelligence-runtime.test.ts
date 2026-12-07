@@ -7,7 +7,35 @@ import { resolveAndVerifyDevelopmentTargets } from '../../scripts/lib/developmen
 const tokens: Record<string, string> = {};
 const plans = new Set<string>();
 const requests = new Set<string>();
+const requestMarkers = new Set<string>();
 let learningConnection = '';
+
+async function cleanupCareerFixtures(ids: string[], planIds: string[], markers: string[]) {
+  if (!learningConnection || (!ids.length && !planIds.length && !markers.length)) return;
+  const db = new pg.Client({ connectionString: learningConnection, connectionTimeoutMillis: 15_000 });
+  await db.connect();
+  try {
+    await db.query('BEGIN');
+    if (planIds.length) {
+      await db.query('DELETE FROM personal_roadmap_commands WHERE plan_id = ANY($1::text[])', [planIds]);
+      await db.query('DELETE FROM personal_roadmaps WHERE id = ANY($1::text[])', [planIds]);
+    }
+    if (ids.length) {
+      await db.query('DELETE FROM skill_support_request_commands WHERE request_id = ANY($1::text[])', [ids]);
+      await db.query('DELETE FROM skill_support_requests WHERE id = ANY($1::text[])', [ids]);
+    }
+    if (markers.length) {
+      const patterns = markers.map((marker) => `${marker.toLowerCase()}%`);
+      await db.query('DELETE FROM skill_support_requests WHERE normalized_label LIKE ANY($1::text[])', [patterns]);
+    }
+    await db.query('COMMIT');
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  } finally {
+    await db.end();
+  }
+}
 async function call(path: string, method = 'GET', input?: unknown, role = 'student') {
   const response = await fetch(`http://localhost:8000/learning${path}`, {
     method, headers: { 'Content-Type': 'application/json', ...(tokens[role] ? { Authorization: `Bearer ${tokens[role]}` } : {}) },
@@ -44,17 +72,7 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
       console.info(JSON.stringify({ scope: 'career-runtime-preserved-fixtures', planIds: [...plans], supportRequestIds: [...requests] }));
       return;
     }
-    if (!learningConnection || (!plans.size && !requests.size)) return;
-    const db = new pg.Client({ connectionString: learningConnection, connectionTimeoutMillis: 15_000 });
-    await db.connect();
-    try {
-      await db.query('BEGIN');
-      await db.query('DELETE FROM personal_roadmap_commands WHERE plan_id = ANY($1::text[])', [[...plans]]);
-      await db.query('DELETE FROM personal_roadmaps WHERE id = ANY($1::text[])', [[...plans]]);
-      await db.query('DELETE FROM skill_support_requests WHERE id = ANY($1::text[])', [[...requests]]);
-      await db.query('COMMIT');
-    } catch (error) { await db.query('ROLLBACK'); throw error; }
-    finally { await db.end(); }
+    await cleanupCareerFixtures([...requests], [...plans], [...requestMarkers]);
   }, 30_000);
 
   it.runIf(process.env.E2E_PRESERVE_CAREER_FIXTURES === 'true')('V2 atomically saves the exact owner preview, isolates other actors and replays a lost receipt', async () => {
@@ -204,42 +222,51 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
 
   it('looks up old normalized requests, paginates the backlog and rejects concurrent or empty resolutions', async () => {
     const marker = `stabilization-${randomUUID()}`;
+    requestMarkers.add(marker);
     const created = await call('/api/skill-support-requests', 'POST', { commandId: randomUUID(), skillLabel: `${marker} Spring   Boot` });
     expect(created.status).toBe(201);
     requests.add(created.data.id);
+    const bulkIds = Array.from({ length: 55 }, () => randomUUID());
+    const labels = bulkIds.map((_, index) => `${marker} queue ${index}`);
+    bulkIds.forEach(id => requests.add(id));
     const db = new pg.Client({ connectionString: learningConnection });
     await db.connect();
     try {
-      // Bounded fixtures in the existing owner DB exercise both former hard limits.
+      // Bounded fixtures in the existing owner DB exercise normalized lookup and max pageSize=50 pagination.
       await db.query('UPDATE skill_support_requests SET updated_at = $2 WHERE id = $1', [created.data.id, new Date('2020-01-01T00:00:00Z')]);
-      const ids = Array.from({ length: 105 }, () => randomUUID());
-      const labels = ids.map((_, index) => `${marker} queue ${index}`);
-      ids.forEach(id => requests.add(id));
-      await db.query('INSERT INTO skill_support_requests (id, owner_id, command_id, payload_hash, label, normalized_label, status, created_at, updated_at) SELECT fixture.id, original.owner_id, fixture.id, repeat(\'0\', 64), fixture.label, fixture.label, \'OPEN\', NOW(), NOW() FROM unnest($1::text[], $2::text[]) AS fixture(id, label) CROSS JOIN skill_support_requests original WHERE original.id = $3', [ids, labels, created.data.id]);
+      await db.query('INSERT INTO skill_support_requests (id, owner_id, command_id, payload_hash, label, normalized_label, status, created_at, updated_at) SELECT fixture.id, original.owner_id, fixture.id, repeat(\'0\', 64), fixture.label, fixture.label, \'OPEN\', NOW(), NOW() FROM unnest($1::text[], $2::text[]) AS fixture(id, label) CROSS JOIN skill_support_requests original WHERE original.id = $3', [bulkIds, labels, created.data.id]);
     } finally { await db.end(); }
-    const lookup = await call(`/api/skill-support-requests/lookup?skillLabel=${encodeURIComponent(`${marker} Ｓｐｒｉｎｇ　Ｂｏｏｔ`)}`);
-    expect(lookup.status).toBe(200);
-    expect(lookup.data.id).toBe(created.data.id);
-    const hidden = await call(`/api/skill-support-requests/lookup?skillLabel=${encodeURIComponent(`${marker} Spring Boot`)}`, 'GET', undefined, 'instructor');
-    expect(hidden.data).toBeNull();
-    const first = await call(`/api/admin/skill-support-requests?search=${marker}&page=1&pageSize=100`, 'GET', undefined, 'admin');
-    const second = await call(`/api/admin/skill-support-requests?search=${marker}&page=2&pageSize=100`, 'GET', undefined, 'admin');
-    expect(first.data.total).toBe(106);
-    expect(first.data.entries).toHaveLength(100);
-    expect(second.data.entries).toHaveLength(6);
-    expect(new Set([...first.data.entries, ...second.data.entries].map((entry: { id: string }) => entry.id)).size).toBe(106);
-    const request = first.data.entries.find((entry: { id: string }) => entry.id === created.data.id)
-      ?? second.data.entries.find((entry: { id: string }) => entry.id === created.data.id);
-    const empty = await call(`/api/admin/skill-support-requests/${created.data.id}`, 'PATCH', { expectedUpdatedAt: request.updatedAt, status: 'RESOLVED', resolvedCanonicalItemIds: [] }, 'admin');
-    expect(empty.status).toBe(400);
-    const outcomes = await Promise.all([
-      call(`/api/admin/skill-support-requests/${created.data.id}`, 'PATCH', { expectedUpdatedAt: request.updatedAt, status: 'CLOSED', note: 'Development concurrency A' }, 'admin'),
-      call(`/api/admin/skill-support-requests/${created.data.id}`, 'PATCH', { expectedUpdatedAt: request.updatedAt, status: 'CLOSED', note: 'Development concurrency B' }, 'admin'),
-    ]);
-    expect(outcomes.map(outcome => outcome.status).sort()).toEqual([200, 409]);
-    const resend = await call('/api/skill-support-requests', 'POST', { commandId: randomUUID(), skillLabel: `${marker} Spring Boot` });
-    expect(resend.data.id).toBe(created.data.id);
-    expect(resend.data.status).toBe('CLOSED');
+    try {
+      const lookup = await call(`/api/skill-support-requests/lookup?skillLabel=${encodeURIComponent(`${marker} Ｓｐｒｉｎｇ　Ｂｏｏｔ`)}`);
+      expect(lookup.status).toBe(200);
+      expect(lookup.data.id).toBe(created.data.id);
+      const hidden = await call(`/api/skill-support-requests/lookup?skillLabel=${encodeURIComponent(`${marker} Spring Boot`)}`, 'GET', undefined, 'instructor');
+      expect(hidden.data).toBeNull();
+      const oversizedPage = await call(`/api/admin/skill-support-requests?search=${marker}&page=1&pageSize=51`, 'GET', undefined, 'admin');
+      expect(oversizedPage.status).toBe(400);
+      const first = await call(`/api/admin/skill-support-requests?search=${marker}&page=1&pageSize=50`, 'GET', undefined, 'admin');
+      const second = await call(`/api/admin/skill-support-requests?search=${marker}&page=2&pageSize=50`, 'GET', undefined, 'admin');
+      expect(first.data.total).toBe(56);
+      expect(first.data.entries).toHaveLength(50);
+      expect(second.data.entries).toHaveLength(6);
+      expect(new Set([...first.data.entries, ...second.data.entries].map((entry: { id: string }) => entry.id)).size).toBe(56);
+      const request = first.data.entries.find((entry: { id: string }) => entry.id === created.data.id)
+        ?? second.data.entries.find((entry: { id: string }) => entry.id === created.data.id);
+      const empty = await call(`/api/admin/skill-support-requests/${created.data.id}`, 'PATCH', { expectedUpdatedAt: request.updatedAt, status: 'RESOLVED', resolvedCanonicalItemIds: [] }, 'admin');
+      expect(empty.status).toBe(400);
+      const outcomes = await Promise.all([
+        call(`/api/admin/skill-support-requests/${created.data.id}`, 'PATCH', { expectedUpdatedAt: request.updatedAt, status: 'CLOSED', note: 'Development concurrency A' }, 'admin'),
+        call(`/api/admin/skill-support-requests/${created.data.id}`, 'PATCH', { expectedUpdatedAt: request.updatedAt, status: 'CLOSED', note: 'Development concurrency B' }, 'admin'),
+      ]);
+      expect(outcomes.map(outcome => outcome.status).sort()).toEqual([200, 409]);
+      const resend = await call('/api/skill-support-requests', 'POST', { commandId: randomUUID(), skillLabel: `${marker} Spring Boot` });
+      expect(resend.data.id).toBe(created.data.id);
+      expect(resend.data.status).toBe('CLOSED');
+    } finally {
+      if (process.env.E2E_PRESERVE_CAREER_FIXTURES !== 'true') {
+        await cleanupCareerFixtures([created.data.id, ...bulkIds], [], [marker]);
+      }
+    }
   }, 120_000);
 
   it('replays a relink once while atomically retaining context and deriving current prerequisite origin', async () => {

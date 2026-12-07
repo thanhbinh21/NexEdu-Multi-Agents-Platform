@@ -35,12 +35,35 @@ type ManualRetryResult = {
 const DLQ_ERROR_CODES = new Set([
   'INVALID_EVENT_JSON', 'INVALID_EVENT_ENVELOPE', 'INVALID_EVENT_PAYLOAD',
   'HANDLER_FAILED', 'OWNER_REPLAY_FAILED', 'OWNER_REPLAY_UNAVAILABLE',
-  'REPLAY_POSTCONDITION_FAILED', 'KAFKA_EVENT_MOVED_TO_DLQ',
+  'REPLAY_POSTCONDITION_FAILED', 'KAFKA_EVENT_MOVED_TO_DLQ', 'UNKNOWN',
 ]);
+
+const SENSITIVE_DLQ_KEY_RE = /(password|token|secret|authorization|cookie|bankaccount|bank_account|iban|routingnumber)/i;
+
+function redactDlqData(value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (Array.isArray(value)) return value.map(redactDlqData);
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = SENSITIVE_DLQ_KEY_RE.test(k) ? '[REDACTED]' : redactDlqData(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+function classifyDlqErrorCode(errorMessage?: string | null, lastFailureReason?: string | null): string {
+  const msg = String(errorMessage ?? '').trim();
+  const reason = String(lastFailureReason ?? '').trim();
+  if (DLQ_ERROR_CODES.has(msg)) return msg;
+  if (/UNKNOWN/i.test(msg) || /UNKNOWN/i.test(reason)) return 'UNKNOWN';
+  return 'HANDLER_FAILED';
+}
 
 function mapFailedEvent(event: {
   id: string; topic: string; consumerId: string; eventId: string; traceId: string | null;
-  retryCount: number; status: string; errorMessage: string; createdAt: Date;
+  retryCount: number; status: string; errorMessage: string; lastFailureReason?: string | null; createdAt: Date;
 }) {
   return {
     id: event.id,
@@ -50,7 +73,7 @@ function mapFailedEvent(event: {
     traceId: event.traceId,
     retryCount: event.retryCount,
     status: event.status,
-    errorCode: DLQ_ERROR_CODES.has(event.errorMessage) ? event.errorMessage : 'HANDLER_FAILED',
+    errorCode: classifyDlqErrorCode(event.errorMessage, event.lastFailureReason),
     createdAt: event.createdAt,
   };
 }
@@ -171,7 +194,11 @@ export class DlqController {
         success: true,
         code: 200,
         message: 'OK',
-        data: { byStatus: statusMap, byTopic: topicMap },
+        data: {
+          pendingCount: (statusMap.PENDING ?? 0) + (statusMap.FAILED_AGAIN ?? 0),
+          byStatus: statusMap,
+          byTopic: topicMap,
+        },
         trace_id: traceId,
       };
       return res.status(200).json(response);
@@ -198,19 +225,43 @@ export class DlqController {
       const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
       const skip = (page - 1) * limit;
 
-      const status = req.query.status as string | undefined;
-      const topic = req.query.topic as string | undefined;
+      const status = typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : undefined;
+      const topic = typeof req.query.topic === 'string' ? req.query.topic.trim() : undefined;
+      const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
 
       const where: Record<string, unknown> = {};
-      if (status && ['PENDING', 'CLAIMED', 'FAILED_AGAIN', 'REPLAYED', 'RETRIED', 'RESOLVED', 'IGNORED'].includes(status)) {
+      const andConditions: Record<string, unknown>[] = [];
+      if (status === 'UNKNOWN') {
+        andConditions.push({
+          OR: [
+            { errorMessage: { contains: 'UNKNOWN', mode: 'insensitive' } },
+            { lastFailureReason: { contains: 'UNKNOWN', mode: 'insensitive' } },
+          ],
+        });
+      } else if (status && ['PENDING', 'CLAIMED', 'FAILED_AGAIN', 'REPLAYED', 'RETRIED', 'RESOLVED', 'IGNORED'].includes(status)) {
         where.status = status;
       }
       if (topic) where.topic = topic;
+      if (search) {
+        andConditions.push({
+          OR: [
+            { id: { contains: search, mode: 'insensitive' } },
+            { eventId: { contains: search, mode: 'insensitive' } },
+            { topic: { contains: search, mode: 'insensitive' } },
+            { traceId: { contains: search, mode: 'insensitive' } },
+            { errorMessage: { contains: search, mode: 'insensitive' } },
+            { lastFailureReason: { contains: search, mode: 'insensitive' } },
+          ],
+        });
+      }
+      if (andConditions.length > 0) {
+        where.AND = andConditions;
+      }
 
       const [events, total] = await Promise.all([
         this.prisma.failedEvent.findMany({
           where, skip, take: limit, orderBy: { createdAt: 'desc' },
-          select: { id: true, topic: true, consumerId: true, eventId: true, traceId: true, retryCount: true, status: true, errorMessage: true, createdAt: true },
+          select: { id: true, topic: true, consumerId: true, eventId: true, traceId: true, retryCount: true, status: true, errorMessage: true, lastFailureReason: true, createdAt: true },
         }),
         this.prisma.failedEvent.count({ where }),
       ]);
@@ -276,7 +327,12 @@ export class DlqController {
     try {
       const event = await this.prisma.failedEvent.findUnique({
         where: { id },
-        select: { id: true, topic: true, consumerId: true, eventId: true, traceId: true, retryCount: true, status: true, errorMessage: true, createdAt: true },
+        select: {
+          id: true, topic: true, consumerId: true, eventId: true, traceId: true,
+          retryCount: true, status: true, errorMessage: true, lastFailureReason: true,
+          resolvedBy: true, resolutionReason: true, retriedAt: true, claimedAt: true,
+          createdAt: true, payload: true,
+        },
       });
       if (!event) {
         const response: ApiResponse<null> = {
@@ -289,7 +345,31 @@ export class DlqController {
         return res.status(404).json(response);
       }
 
-      const safeEvent = mapFailedEvent(event);
+      const auditRows = typeof this.prisma.supportActionAudit?.findMany === 'function'
+        ? await this.prisma.supportActionAudit.findMany({
+            where: { resourceType: 'FAILED_EVENT', resourceId: id },
+            orderBy: { createdAt: 'desc' },
+            take: 20,
+            select: {
+              id: true, actorId: true, action: true, reason: true,
+              traceId: true, request: true, result: true, createdAt: true,
+            },
+          })
+        : [];
+
+      const safeEvent = {
+        ...mapFailedEvent(event),
+        resolvedBy: event.resolvedBy ?? null,
+        resolutionReason: event.resolutionReason ?? null,
+        retriedAt: event.retriedAt ?? null,
+        claimedAt: event.claimedAt ?? null,
+        payload: redactDlqData(event.payload ?? null),
+        supportActionAudit: auditRows.map((row) => ({
+          ...row,
+          request: redactDlqData(row.request),
+          result: redactDlqData(row.result),
+        })),
+      };
       const response: ApiResponse<typeof safeEvent> = {
         success: true,
         code: 200,
@@ -337,6 +417,17 @@ export class DlqController {
           trace_id: traceId,
         };
         return res.status(404).json(response);
+      }
+
+      if (classifyDlqErrorCode(event.errorMessage, event.lastFailureReason) === 'UNKNOWN') {
+        const response: ApiResponse<null> = {
+          success: false,
+          code: 409,
+          message: 'Sự kiện đang ở trạng thái bất định (UNKNOWN). Hệ thống chặn phát lại tự động để tránh trùng lặp tác động.',
+          data: null,
+          trace_id: traceId,
+        };
+        return res.status(409).json(response);
       }
 
       const learningOwner = event.consumerId === 'learning-service.enrollment-creator'
@@ -490,7 +581,10 @@ export class DlqController {
       };
       return res.status(200).json(response);
     } catch (err) {
-      logger.error({ errorCode: 'ADMIN_DLQ_REPLAY_FAILED', eventId: id, traceId }, 'Admin failed event retry failed');
+      const failure = err instanceof Error
+        ? { errorName: err.name, databaseCode: 'code' in err && typeof err.code === 'string' ? err.code : undefined }
+        : { errorName: 'UnknownError' };
+      logger.error({ errorCode: 'ADMIN_DLQ_REPLAY_FAILED', eventId: id, traceId, ...failure }, 'Admin failed event retry failed');
       if (err instanceof InvalidPaymentOrderCompletedEventError || err instanceof InvalidPaymentOrderRefundedEventError
         || err instanceof InvalidCreatorPathOrderCompletedEventError || err instanceof SyntaxError) {
         const response: ApiResponse<null> = {

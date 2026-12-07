@@ -59,7 +59,14 @@ function setup() {
 
 describe('skill support request lifecycle', () => {
   beforeEach(() => vi.spyOn(catalogClient, 'getPublicRoadmapCatalog').mockResolvedValue({
-    dataset: { id: 'catalog', items: [{ id: 'web.html' }], roadmaps: [], sources: [], resources: [], itemResourceMappings: [] },
+    dataset: {
+      id: 'catalog',
+      items: [{ id: 'web.html' }],
+      roadmaps: [{ id: 'web', status: 'SUPPORTED', placements: [{ id: 'p-web', itemId: 'web.html' }] }],
+      sources: [],
+      resources: [],
+      itemResourceMappings: [],
+    },
   } as any));
 
   it('deduplicates normalized labels per owner and replays an identical command without retaining source text', async () => {

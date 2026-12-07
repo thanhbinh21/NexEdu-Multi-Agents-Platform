@@ -4,13 +4,14 @@ import { careerNativeDraftSchema, isCareerSkillSelections } from '@lms/types';
 import { Injectable } from '@nestjs/common';
 import { ownerComposedRoadmapRecipeV3Schema, ownerEditRecipeV1Schema, ownerItemActionV2Schema, ownerStructureEditRecipeV3Schema, personalRoadmapCloneProposalViewSchema, personalRoadmapCommandAckSchema } from '@lms/types';
 import { agentOwnedRoadmapReadQueryV1Schema, agentReadPageV1Schema, agentRoadmapDetailQueryV1Schema, agentRoadmapReadDetailRowV1Schema, agentRoadmapReadSummaryV1Schema, careerCatalogFingerprint, creatorSelectorKey, hasRoadmapSearchWholePhrase, normalizePersonalRoadmapTitle, normalizeRoadmapSearchText, normalizeSkillSupportLabel, personalPlacementId, personalRoadmapProgressSummary, personalRoadmapWarnings, resolveRoadmapSearchTargets, roadmapIdentityPhrases, suggestPersonalRoadmapTitle, validatePersonalResourceSelections, validatePersonalRoadmapDocument } from '@lms/types';
-import type { AgentOwnedRoadmapReadQueryV1, AgentReadPageV1, AgentRoadmapDetailQueryV1, AgentRoadmapReadDetailRowV1, AgentRoadmapReadSummaryV1, AdminSkillSupportRequestPage, AdminSkillSupportRequestView, OwnerComposedRoadmapRecipeV3, OwnerEditRecipeV1, OwnerItemActionV2, OwnerPreparedProposal, OwnerRecipe, OwnerStructureEditRecipeV3, PersonalItemRef, PersonalProgressView, PersonalRoadmapCloneProposalView, PersonalRoadmapCommandAck, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapExpectedMapping, PersonalRoadmapItemView, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapOrigin, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, Roadmap, RoadmapCatalogSnapshot, RoadmapProgressStatus, SkillSupportRequestInput, SkillSupportRequestListQuery, SkillSupportRequestStatus, SkillSupportRequestTriageInput, SkillSupportRequestView } from '@lms/types';
+import type { AgentOwnedRoadmapReadQueryV1, AgentReadPageV1, AgentRoadmapDetailQueryV1, AgentRoadmapReadDetailRowV1, AgentRoadmapReadSummaryV1, AdminSkillSupportRequestPage, AdminSkillSupportRequestStatus, AdminSkillSupportRequestSummary, AdminSkillSupportRequestView, OwnerComposedRoadmapRecipeV3, OwnerEditRecipeV1, OwnerItemActionV2, OwnerPreparedProposal, OwnerRecipe, OwnerStructureEditRecipeV3, PersonalItemRef, PersonalProgressView, PersonalRoadmapCloneProposalView, PersonalRoadmapCommandAck, PersonalRoadmapCreateComposition, PersonalRoadmapCreateInput, PersonalRoadmapDocument, PersonalRoadmapExpectedMapping, PersonalRoadmapItemView, PersonalRoadmapListQuery, PersonalRoadmapListResult, PersonalRoadmapOrigin, PersonalRoadmapPreview, PersonalRoadmapPreviewInput, PersonalRoadmapProgressInput, PersonalRoadmapSaveInput, PersonalRoadmapView, Roadmap, RoadmapCatalogSnapshot, RoadmapProgressStatus, SkillSupportRequestContext, SkillSupportRequestFilterStatus, SkillSupportRequestInput, SkillSupportRequestListQuery, SkillSupportRequestSource, SkillSupportRequestStatus, SkillSupportRequestTriageInput, SkillSupportRequestView } from '@lms/types';
 import { z } from 'zod';
 import type { PersonalRoadmap, Prisma as PrismaTypes } from '../../../generated/prisma/index.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import type { CommandAck, PersonalCommandBoundary } from './personal-roadmap-command.js';
 import type { PreparedSkillsCreate, SkillsCreateRecipe, SkillsCreateDraftInput } from './personal-roadmap-skills.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
+import { getUserDisplayName, getUsersBatch } from '../../../infrastructure/clients/auth-client.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from '../clients/course-roadmap-client.js';
 import { MAX_REVISION, PERSONAL_UUID, PersonalRoadmapError, lockPersonalPlan, personalCommandHash, personalFingerprint, personalRecord, requirePersonalRevision, runPersonalCommand } from './personal-roadmap-command.js';
 import { blankPersonalDocument, clonePersonalTemplate, personalOrigin, prepareComposedRoadmapCreate, preparePersonalRoadmapEdit, prepareStructureEditDocument, reconcilePersonalDocument, type PreparedComposedCreate } from './personal-roadmap-structure.js';
@@ -192,20 +193,87 @@ function roadmapById(snapshot: Row, id: string) {
   if (!row) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
   return row;
 }
-const supportStatuses = new Set<SkillSupportRequestStatus>(['OPEN', 'RESOLVED', 'CLOSED']);
-function supportListQuery(value: unknown): Required<Pick<SkillSupportRequestListQuery, 'page' | 'pageSize'>> & Pick<SkillSupportRequestListQuery, 'status' | 'search'> {
-  if (!object(value) || !exact(value, ['status', 'search', 'page', 'pageSize'])
-    || value.status !== undefined && (typeof value.status !== 'string' || !supportStatuses.has(value.status as SkillSupportRequestStatus))
-    || value.search !== undefined && (typeof value.search !== 'string' || value.search.length > 100 || /[\u0000-\u001f\u007f]/.test(value.search))
-    || value.page !== undefined && (!Number.isSafeInteger(value.page) || Number(value.page) < 1)
-    || value.pageSize !== undefined && (!Number.isSafeInteger(value.pageSize) || Number(value.pageSize) < 1 || Number(value.pageSize) > 100)) {
+const supportStatuses = new Set<AdminSkillSupportRequestStatus>(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']);
+const supportFilterStatuses = new Set<SkillSupportRequestFilterStatus>(['ALL', 'OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED', 'LINKED', 'REJECTED']);
+const supportSources = new Set<SkillSupportRequestSource>(['AI', 'CV_JD', 'CAREER', 'MY_ROADMAP', 'OTHER']);
+
+function normalizeSupportFilterStatus(value: SkillSupportRequestFilterStatus | undefined): AdminSkillSupportRequestStatus | undefined {
+  if (!value || value === 'ALL') return undefined;
+  if (value === 'LINKED') return 'RESOLVED';
+  if (value === 'REJECTED') return 'CLOSED';
+  return value;
+}
+
+function normalizeSupportTriageStatus(value: unknown): AdminSkillSupportRequestStatus | null {
+  if (value === 'LINKED') return 'RESOLVED';
+  if (value === 'REJECTED') return 'CLOSED';
+  return typeof value === 'string' && supportStatuses.has(value as AdminSkillSupportRequestStatus)
+    ? (value as AdminSkillSupportRequestStatus)
+    : null;
+}
+
+function parseSupportContext(value: unknown): SkillSupportRequestContext | undefined {
+  if (value === undefined) return undefined;
+  if (!object(value) || !exact(value, ['planId', 'placementId', 'roadmapId', 'roadmapTitle'])) {
     throw err('INVALID_INPUT', 400, 'The request could not be completed');
   }
+  const clean: SkillSupportRequestContext = {};
+  for (const key of ['planId', 'placementId', 'roadmapId', 'roadmapTitle'] as const) {
+    const rawVal = value[key];
+    if (rawVal === undefined) continue;
+    if (typeof rawVal !== 'string' || !rawVal.trim() || rawVal.trim().length > 200 || /[\u0000-\u001f\u007f]/.test(rawVal)) {
+      throw err('INVALID_INPUT', 400, 'The request could not be completed');
+    }
+    clean[key] = rawVal.trim();
+  }
+  return Object.keys(clean).length ? clean : undefined;
+}
+
+function parseSupportDateBoundary(value: unknown): Date | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !value.trim()) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+  return new Date(parsed);
+}
+
+function supportListQuery(value: unknown): {
+  status?: AdminSkillSupportRequestStatus;
+  source?: SkillSupportRequestSource;
+  from?: Date;
+  to?: Date;
+  search?: string;
+  page: number;
+  pageSize: number;
+} {
+  if (!object(value) || !exact(value, ['status', 'source', 'from', 'to', 'search', 'page', 'pageSize'])
+    || value.status !== undefined && (typeof value.status !== 'string' || !supportFilterStatuses.has(value.status as SkillSupportRequestFilterStatus))
+    || value.source !== undefined && (typeof value.source !== 'string' || (value.source !== 'ALL' && !supportSources.has(value.source as SkillSupportRequestSource)))
+    || value.search !== undefined && (typeof value.search !== 'string' || value.search.length > 100 || /[\u0000-\u001f\u007f]/.test(value.search))
+    || value.page !== undefined && (!Number.isSafeInteger(value.page) || Number(value.page) < 1)
+    || value.pageSize !== undefined && (!Number.isSafeInteger(value.pageSize) || Number(value.pageSize) < 1 || Number(value.pageSize) > 50)) {
+    throw err('INVALID_INPUT', 400, 'The request could not be completed');
+  }
+  const from = parseSupportDateBoundary(value.from);
+  const to = parseSupportDateBoundary(value.to);
+  if (from && to && from.getTime() >= to.getTime()) throw err('INVALID_INPUT', 400, 'The request could not be completed');
   const page = value.page === undefined ? 1 : Number(value.page);
-  const pageSize = value.pageSize === undefined ? 50 : Number(value.pageSize);
+  const pageSize = value.pageSize === undefined ? 20 : Number(value.pageSize);
   if (!Number.isSafeInteger((page - 1) * pageSize)) throw err('INVALID_INPUT', 400, 'The request could not be completed');
   const search = typeof value.search === 'string' ? value.search.normalize('NFKC').trim().replace(/\s+/g, ' ') : '';
-  return { ...(value.status ? { status: value.status as SkillSupportRequestStatus } : {}), ...(search ? { search } : {}), page, pageSize };
+  const status = normalizeSupportFilterStatus(value.status as SkillSupportRequestFilterStatus | undefined);
+  const source = typeof value.source === 'string' && value.source !== 'ALL'
+    ? (value.source as SkillSupportRequestSource)
+    : undefined;
+  return {
+    ...(status ? { status } : {}),
+    ...(source ? { source } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+    ...(search ? { search } : {}),
+    page,
+    pageSize,
+  };
 }
 function parseExpectedMapping(value: unknown): PersonalRoadmapExpectedMapping | undefined {
   if (value === undefined) return undefined;
@@ -255,13 +323,38 @@ function normalizeSkillLabel(value: unknown): { label: string; normalizedLabel: 
   if (!label || label.length > 200 || /[\u0000-\u001f\u007f]/.test(label)) throw err('INVALID_INPUT', 400, 'A skill label must contain 1 to 200 characters');
   return { label, normalizedLabel: normalizeSkillSupportLabel(label) };
 }
+function formatRequesterDisplay(ownerId: string, resolvedName?: string | null): string {
+  const shortId = ownerId.slice(0, 8);
+  const cleanName = typeof resolvedName === 'string' ? resolvedName.trim() : '';
+  return cleanName ? `${cleanName} (#${shortId})` : `Học viên #${shortId}`;
+}
+
 function supportView(row: Row): SkillSupportRequestView {
   const resolved = Array.isArray(row.resolvedCanonicalItemIds) ? row.resolvedCanonicalItemIds.filter((id: unknown): id is string => typeof id === 'string') : [];
-  return { id: row.id, label: row.label, status: row.status, createdAt: new Date(row.createdAt).toISOString(), updatedAt: new Date(row.updatedAt).toISOString(),
-    ...(resolved.length ? { resolvedCanonicalItemIds: resolved } : {}) };
+  const source = typeof row.source === 'string' && supportSources.has(row.source as SkillSupportRequestSource)
+    ? (row.source as SkillSupportRequestSource)
+    : undefined;
+  const context = object(row.contextJson) ? (row.contextJson as SkillSupportRequestContext) : undefined;
+  const learnerStatus: SkillSupportRequestStatus = row.status === 'IN_PROGRESS' ? 'OPEN' : row.status;
+  return {
+    id: row.id,
+    label: row.label,
+    status: learnerStatus,
+    createdAt: new Date(row.createdAt).toISOString(),
+    updatedAt: new Date(row.updatedAt).toISOString(),
+    ...(resolved.length ? { resolvedCanonicalItemIds: resolved } : {}),
+    ...(source ? { source } : {}),
+    ...(context ? { context } : {}),
+  };
 }
-function adminSupportView(row: Row): AdminSkillSupportRequestView {
-  return { ...supportView(row), ownerId: row.ownerId, ...(row.adminNote ? { adminNote: row.adminNote } : {}) };
+function adminSupportView(row: Row, resolvedName?: string | null): AdminSkillSupportRequestView {
+  return {
+    ...supportView(row),
+    status: row.status as AdminSkillSupportRequestStatus,
+    ownerId: row.ownerId,
+    requesterDisplay: formatRequesterDisplay(row.ownerId, resolvedName ?? row.requesterName),
+    ...(row.adminNote ? { adminNote: row.adminNote } : {}),
+  };
 }
 
 @Injectable()
@@ -984,12 +1077,20 @@ export class PersonalRoadmapService {
     if (!intakeFlag.value) {
       throw err('SKILL_SUPPORT_INTAKE_DISABLED', 503, 'Chức năng gửi yêu cầu kỹ năng mới hiện đang tạm tắt.');
     }
-    if (!object(raw) || !exact(raw, ['commandId', 'skillLabel']) || typeof raw.commandId !== 'string' || !PERSONAL_UUID.test(raw.commandId)) {
+    if (!object(raw) || !exact(raw, ['commandId', 'skillLabel', 'source', 'context'])
+      || typeof raw.commandId !== 'string' || !PERSONAL_UUID.test(raw.commandId)
+      || raw.source !== undefined && (typeof raw.source !== 'string' || !supportSources.has(raw.source as SkillSupportRequestSource))) {
       throw err('INVALID_INPUT', 400, 'The request could not be completed');
     }
     const commandId = raw.commandId;
     const { label, normalizedLabel } = normalizeSkillLabel(raw.skillLabel);
-    const payloadHash = personalCommandHash(actor, 'SKILL_SUPPORT_REQUEST', null, { normalizedLabel });
+    const source = raw.source as SkillSupportRequestSource | undefined;
+    const context = parseSupportContext(raw.context);
+    const payloadHash = personalCommandHash(actor, 'SKILL_SUPPORT_REQUEST', null, {
+      normalizedLabel,
+      ...(source ? { source } : {}),
+      ...(context ? { context } : {}),
+    });
     const commandKey = { ownerId_commandId: { ownerId: actor, commandId } };
     const replay = async (client: typeof this.prisma) => {
       const receipt = await client.skillSupportRequestCommand.findUnique({ where: commandKey });
@@ -1001,6 +1102,7 @@ export class PersonalRoadmapService {
     };
     const prior = await replay(this.prisma);
     if (prior) return prior;
+    const requesterName = await getUserDisplayName(actor).catch(() => null);
     try {
       return await this.prisma.$transaction(async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`skill-support:${actor}`}))`;
@@ -1010,7 +1112,15 @@ export class PersonalRoadmapService {
         if (await tx.skillSupportRequestCommand.count({ where: { ownerId: actor, createdAt: { gte: today } } }) >= 100) throw err('SUPPORT_REQUEST_LIMIT', 429, 'Đã đạt giới hạn 100 yêu cầu kỹ năng trong ngày. Thử lại vào ngày mai.');
         const existing = await tx.skillSupportRequest.findFirst({ where: { ownerId: actor, normalizedLabel } });
         const request = existing ?? await tx.skillSupportRequest.create({ data: {
-          ownerId: actor, commandId, payloadHash, label, normalizedLabel, status: 'OPEN',
+          ownerId: actor,
+          commandId,
+          payloadHash,
+          label,
+          normalizedLabel,
+          status: 'OPEN',
+          ...(source ? { source } : {}),
+          ...(context ? { contextJson: json(context) } : {}),
+          ...(requesterName ? { requesterName } : {}),
         } });
         await tx.skillSupportRequestCommand.create({ data: { ownerId: actor, commandId, payloadHash, requestId: request.id } });
         return supportView(request);
@@ -1046,39 +1156,99 @@ export class PersonalRoadmapService {
   async listAdminSkillSupportRequests(actor: string, role: string, rawQuery: SkillSupportRequestListQuery = {}): Promise<AdminSkillSupportRequestPage> {
     this.requireAdmin(actor, role);
     const query = supportListQuery(rawQuery);
-    const where: Prisma.SkillSupportRequestWhereInput = {
-      ...(query.status ? { status: query.status } : {}),
+    const createdAtFilter = query.from || query.to
+      ? { ...(query.from ? { gte: query.from } : {}), ...(query.to ? { lt: query.to } : {}) }
+      : undefined;
+    const nonStatusWhere: Prisma.SkillSupportRequestWhereInput = {
+      ...(query.source ? { source: query.source } : {}),
+      ...(createdAtFilter ? { createdAt: createdAtFilter } : {}),
       ...(query.search ? { OR: [
         { label: { contains: query.search, mode: 'insensitive' } },
         { ownerId: { contains: query.search, mode: 'insensitive' } },
+        { requesterName: { contains: query.search, mode: 'insensitive' } },
         { id: query.search },
       ] } : {}),
     };
-    const total = await this.prisma.skillSupportRequest.count({ where });
+    const where: Prisma.SkillSupportRequestWhereInput = {
+      ...nonStatusWhere,
+      ...(query.status ? { status: query.status } : {}),
+    };
     const skip = (query.page - 1) * query.pageSize;
+    const [total, statusGroups] = await Promise.all([
+      this.prisma.skillSupportRequest.count({ where }),
+      typeof this.prisma.skillSupportRequest.groupBy === 'function'
+        ? this.prisma.skillSupportRequest.groupBy({ by: ['status'], where: nonStatusWhere, _count: { _all: true } })
+        : Promise.resolve([]),
+    ]);
     const rows = skip >= total ? [] : await this.prisma.skillSupportRequest.findMany({
       where, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], skip, take: query.pageSize,
     });
-    return { entries: rows.map(adminSupportView), total, page: query.page, pageSize: query.pageSize };
+    const missingNameIds = [...new Set(rows.filter((row: Row) => !row.requesterName).map((row: Row) => row.ownerId as string))];
+    const usersById = missingNameIds.length ? await getUsersBatch(missingNameIds) : {};
+    const summary: AdminSkillSupportRequestSummary = {
+      total: 0, open: 0, inProgress: 0, resolved: 0, closed: 0, linked: 0, rejected: 0,
+    };
+    for (const group of statusGroups) {
+      const count = group._count._all;
+      summary.total += count;
+      if (group.status === 'OPEN') summary.open += count;
+      else if (group.status === 'IN_PROGRESS') summary.inProgress += count;
+      else if (group.status === 'RESOLVED') { summary.resolved += count; summary.linked += count; }
+      else if (group.status === 'CLOSED') { summary.closed += count; summary.rejected += count; }
+    }
+    return {
+      entries: rows.map((row: Row) => {
+        const user = usersById[row.ownerId];
+        const resolvedName = row.requesterName || user?.name || user?.username || null;
+        return adminSupportView(row, resolvedName);
+      }),
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+      summary,
+    };
   }
 
   async triageSkillSupportRequest(actor: string, role: string, id: string, raw: unknown): Promise<AdminSkillSupportRequestView> {
     this.requireAdmin(actor, role);
-    if (!PERSONAL_UUID.test(id) || !object(raw) || !exact(raw, ['status', 'expectedUpdatedAt', 'resolvedCanonicalItemIds', 'note'])
-      || !supportStatuses.has(raw.status as SkillSupportRequestStatus)
+    const normalizedStatus = object(raw) ? normalizeSupportTriageStatus(raw.status) : null;
+    if (!PERSONAL_UUID.test(id) || !object(raw) || !exact(raw, ['status', 'expectedUpdatedAt', 'resolvedCanonicalItemIds', 'note', 'commandId'])
+      || !normalizedStatus
       || typeof raw.expectedUpdatedAt !== 'string' || !Number.isFinite(new Date(raw.expectedUpdatedAt).getTime())
       || new Date(raw.expectedUpdatedAt).toISOString() !== raw.expectedUpdatedAt
+      || raw.commandId !== undefined && (typeof raw.commandId !== 'string' || !PERSONAL_UUID.test(raw.commandId))
       || raw.note !== undefined && (typeof raw.note !== 'string' || raw.note.length > 500 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(raw.note))
       || raw.resolvedCanonicalItemIds !== undefined && (!Array.isArray(raw.resolvedCanonicalItemIds) || raw.resolvedCanonicalItemIds.length > 50
         || raw.resolvedCanonicalItemIds.some(itemId => typeof itemId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,119}$/i.test(itemId))
         || new Set(raw.resolvedCanonicalItemIds).size !== raw.resolvedCanonicalItemIds.length)
-      || raw.status !== 'RESOLVED' && raw.resolvedCanonicalItemIds !== undefined) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+      || normalizedStatus !== 'RESOLVED' && raw.resolvedCanonicalItemIds !== undefined) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+
+    const commandId = typeof raw.commandId === 'string' ? raw.commandId : undefined;
+    const idempotencyKey = commandId ? `skill-support-triage:${actor}:${id}:${commandId}` : undefined;
+    const payloadHash = commandId
+      ? personalCommandHash(actor, 'SKILL_SUPPORT_TRIAGE', id, {
+          status: normalizedStatus,
+          expectedUpdatedAt: raw.expectedUpdatedAt,
+          resolvedCanonicalItemIds: raw.resolvedCanonicalItemIds ?? null,
+          note: typeof raw.note === 'string' ? raw.note.trim() : null,
+        })
+      : undefined;
+
+    if (idempotencyKey && payloadHash) {
+      const priorAudit = await this.prisma.supportActionAudit.findUnique({ where: { idempotencyKey } });
+      if (priorAudit) {
+        if ((priorAudit.request as Row)?.payloadHash !== payloadHash) {
+          throw err('COMMAND_MISMATCH', 409, 'Command ID was already used for a different triage update');
+        }
+        return priorAudit.result as unknown as AdminSkillSupportRequestView;
+      }
+    }
 
     const current = await this.prisma.skillSupportRequest.findFirst({ where: { id } });
     if (!current) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
     const expectedUpdatedAt = new Date(raw.expectedUpdatedAt as string);
     if (new Date(current.updatedAt).getTime() !== expectedUpdatedAt.getTime()) throw err('SUPPORT_REQUEST_CONFLICT', 409, 'Skill support request changed; refresh before saving');
-    const status = raw.status as SkillSupportRequestStatus;
+    const status = normalizedStatus;
     const storedItemIds = Array.isArray(current.resolvedCanonicalItemIds)
       ? current.resolvedCanonicalItemIds.filter((itemId): itemId is string => typeof itemId === 'string') : [];
     const resolvedCanonicalItemIds = status === 'RESOLVED'
@@ -1087,12 +1257,22 @@ export class PersonalRoadmapService {
     if (status === 'RESOLVED' && resolvedCanonicalItemIds.length === 0) throw err('INVALID_INPUT', 400, 'A resolved request must link at least one public Item');
     if (resolvedCanonicalItemIds.length) {
       const catalog = await getPublicRoadmapCatalog();
-      const visible = new Set(catalog.dataset.items.map(item => item.id));
+      const visible = publicCanonicalItems(catalog);
       if (resolvedCanonicalItemIds.some(itemId => !visible.has(itemId))) throw err('ITEM_UNAVAILABLE', 409, 'An Item is no longer publicly available');
     }
+    const resolvedRequesterName = current.requesterName ?? await getUserDisplayName(current.ownerId).catch(() => null);
     const nextUpdatedAt = new Date(Math.max(Date.now(), expectedUpdatedAt.getTime() + 1));
     const adminNote = typeof raw.note === 'string' ? raw.note.trim() || null : undefined;
     const row = await this.prisma.$transaction(async tx => {
+      if (idempotencyKey && payloadHash) {
+        const existingAudit = await tx.supportActionAudit.findUnique({ where: { idempotencyKey } });
+        if (existingAudit) {
+          if ((existingAudit.request as Row)?.payloadHash !== payloadHash) {
+            throw err('COMMAND_MISMATCH', 409, 'Command ID was already used for a different triage update');
+          }
+          return { view: existingAudit.result as unknown as AdminSkillSupportRequestView };
+        }
+      }
       const result = await tx.skillSupportRequest.updateMany({ where: { id, updatedAt: expectedUpdatedAt }, data: {
         status, resolvedCanonicalItemIds, updatedAt: nextUpdatedAt,
         ...(adminNote === undefined ? {} : { adminNote }),
@@ -1100,9 +1280,24 @@ export class PersonalRoadmapService {
       if (!result.count) throw err('SUPPORT_REQUEST_CONFLICT', 409, 'Skill support request changed; refresh before saving');
       const updated = await tx.skillSupportRequest.findFirst({ where: { id } });
       if (!updated) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
-      return updated;
+      const view = adminSupportView(updated, resolvedRequesterName);
+      if (idempotencyKey && payloadHash) {
+        await tx.supportActionAudit.create({
+          data: {
+            actorId: actor,
+            action: 'SKILL_SUPPORT_TRIAGE',
+            resourceType: 'SkillSupportRequest',
+            resourceId: id,
+            reason: adminNote ?? status,
+            idempotencyKey,
+            request: json({ payloadHash }),
+            result: json(view),
+          },
+        });
+      }
+      return { view };
     });
-    return adminSupportView(row);
+    return row.view;
   }
 
   async get(actor: string, id: string): Promise<PersonalRoadmapView> {

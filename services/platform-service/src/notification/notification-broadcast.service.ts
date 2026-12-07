@@ -1,9 +1,12 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import type { ApiResponse, CreateNotificationBroadcast, NotificationBroadcastDto } from '@lms/types';
-import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import type { ApiResponse, CreateNotificationBroadcast, NotificationBroadcastChannel, NotificationBroadcastDto } from '@lms/types';
+import { canonicalRole, internalHeaders, readRuntimeSystemConfig } from '@lms/nestjs-common';
 import crypto, { randomUUID } from 'node:crypto';
 import { fetchWithTimeout } from '../lib/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { Prisma } from '../generated/prisma/index.js';
+import { EmailDeliveryService } from './email-delivery.service.js';
+import { EmailDeliveryError, sendAdminNotificationEmail, type AdminEmailDeliveryReceipt } from './resend.adapter.js';
 
 const BATCH_SIZE = 100;
 const MAX_ATTEMPTS = 5;
@@ -17,9 +20,30 @@ function isUniqueConstraintError(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'P2002');
 }
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character]!);
+}
+
+function renderBroadcastEmailHtml(title: string, body: string): string {
+  const safeTitle = escapeHtml(title);
+  const safeBody = escapeHtml(body).replace(/\r?\n/g, '<br/>');
+  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;color:#172033;">
+  <h2 style="margin:0 0 12px;color:#174ea6;">${safeTitle}</h2>
+  <div style="font-size:15px;line-height:1.6;color:#334155;">${safeBody}</div>
+  <p style="margin-top:20px;font-size:12px;color:#64748b;">Thông báo từ hệ thống NexEdu.</p>
+</div>`;
+}
+
 function broadcastMatches(broadcast: any, command: BroadcastCommand, adminId: string): boolean {
   return broadcast.createdBy === adminId
     && broadcast.audience === command.audience
+    && (broadcast.channel ?? 'IN_APP') === (command.channel ?? 'IN_APP')
     && broadcast.title === command.title
     && broadcast.body === command.body;
 }
@@ -33,7 +57,10 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
   private enabled = false;
   private startupReady = false;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly emailDelivery?: EmailDeliveryService,
+  ) {}
 
   async onModuleInit(): Promise<void> {
     if (process.env.PLATFORM_RUNTIME_ENABLED !== 'true' || process.env.PLATFORM_NOTIFICATION_BROADCAST_ENABLED !== 'true') return;
@@ -82,6 +109,9 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
       throw driftError;
     }
 
+    const channel: NotificationBroadcastChannel = command.channel ?? 'IN_APP';
+    const recipientChannels: Array<'IN_APP' | 'EMAIL'> = channel === 'BOTH' ? ['IN_APP', 'EMAIL'] : [channel];
+
     try {
       await this.prisma.$transaction(async (tx: any) => {
         await tx.notificationBroadcast.create({
@@ -89,6 +119,7 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
             id: command.commandId,
             commandId: command.commandId,
             audience: command.audience,
+            channel,
             title: command.title,
             body: command.body,
             createdBy: adminId,
@@ -97,10 +128,17 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
             status: 'QUEUED',
           },
         });
-        for (let offset = 0; offset < userIds.length; offset += 500) {
-          const batch = userIds.slice(offset, offset + 500);
+        const recipientRows = userIds.flatMap((userId: string) =>
+          recipientChannels.map((recipientChannel) => ({
+            broadcastId: command.commandId,
+            userId,
+            channel: recipientChannel,
+          })),
+        );
+        for (let offset = 0; offset < recipientRows.length; offset += 500) {
+          const batch = recipientRows.slice(offset, offset + 500);
           await tx.notificationBroadcastRecipient.createMany({
-            data: batch.map((userId: string) => ({ broadcastId: command.commandId, userId })),
+            data: batch,
             skipDuplicates: true,
           });
         }
@@ -197,67 +235,283 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
       const broadcast = await this.prisma.notificationBroadcast.findUnique({ where: { id: broadcastId } });
       if (!broadcast) return;
 
-      try {
-        const deliveredAt = new Date();
-        await this.prisma.$transaction(async (tx: any) => {
-          await tx.notification.createMany({
-            data: claimed.map((recipient: { userId: string }) => ({
-              userId: recipient.userId,
-              type: 'ADMIN_BROADCAST',
-              channel: 'IN_APP',
-              status: 'SENT',
-              title: broadcast.title,
-              body: broadcast.body,
-              metadata: { broadcastId: broadcast.id, audience: broadcast.audience },
-              eventId: `admin-broadcast:${broadcast.id}:${recipient.userId}`,
-              traceId: broadcast.traceId,
-              sourceService: 'notification-service',
-              sourceResourceType: 'ADMIN_BROADCAST',
-              sourceResourceId: broadcast.id,
-              sentAt: deliveredAt,
-            })),
-            skipDuplicates: true,
-          });
-          await tx.notificationBroadcastRecipient.updateMany({
-            where: { id: { in: claimed.map((recipient: { id: string }) => recipient.id) }, status: 'PROCESSING', claimToken },
-            data: { status: 'SENT', deliveredAt, claimToken: null, claimedAt: null, lastErrorCode: null },
-          });
-        });
-      } catch {
-        const now = Date.now();
-        const failedGroups = new Map<number, { ids: string[]; failed: boolean; nextAttemptAt: Date }>();
-        for (const recipient of claimed) {
-          const attemptCount = recipient.attemptCount;
-          const group = failedGroups.get(attemptCount);
-          if (group) {
-            group.ids.push(recipient.id);
-            continue;
-          }
-          const failed = recipient.attemptCount >= MAX_ATTEMPTS;
-          const backoff = Math.min(RETRY_BASE_MS * (2 ** Math.max(recipient.attemptCount - 1, 0)), 5 * 60_000);
-          failedGroups.set(attemptCount, {
-            ids: [recipient.id],
-            failed,
-            nextAttemptAt: new Date(now + backoff),
-          });
-        }
-        for (const group of failedGroups.values()) {
-          await this.prisma.notificationBroadcastRecipient.updateMany({
-            where: { id: { in: group.ids }, status: 'PROCESSING', claimToken },
-            data: {
-              status: group.failed ? 'FAILED' : 'PENDING',
-              nextAttemptAt: group.nextAttemptAt,
-              claimToken: null,
-              claimedAt: null,
-              lastErrorCode: 'BROADCAST_BATCH_DELIVERY_FAILED',
-            },
-          });
-        }
-        this.logger.warn({ errorCode: 'BROADCAST_BATCH_DELIVERY_FAILED', broadcastId, traceId: broadcast.traceId }, 'Broadcast delivery batch failed');
+      const inAppClaimed = claimed.filter((recipient: { channel?: string }) => (recipient.channel ?? 'IN_APP') === 'IN_APP');
+      const emailClaimed = claimed.filter((recipient: { channel?: string }) => recipient.channel === 'EMAIL');
+
+      if (inAppClaimed.length > 0) {
+        await this.deliverInAppBatch(broadcast, inAppClaimed, claimToken);
+      }
+      if (emailClaimed.length > 0) {
+        await this.deliverEmailBatch(broadcast, emailClaimed, claimToken);
       }
       await this.refreshStatus(broadcastId);
     } catch {
       this.logger.error({ errorCode: 'BROADCAST_WORKER_BATCH_FAILED' }, 'Broadcast worker batch failed');
+    }
+  }
+
+  private async deliverInAppBatch(
+    broadcast: any,
+    claimed: Array<{ id: string; userId: string; attemptCount: number }>,
+    claimToken: string,
+  ): Promise<void> {
+    try {
+      const deliveredAt = new Date();
+      await this.prisma.$transaction(async (tx: any) => {
+        await tx.notification.createMany({
+          data: claimed.map((recipient) => ({
+            userId: recipient.userId,
+            type: 'ADMIN_BROADCAST',
+            channel: 'IN_APP',
+            status: 'SENT',
+            title: broadcast.title,
+            body: broadcast.body,
+            metadata: { broadcastId: broadcast.id, audience: broadcast.audience },
+            eventId: `admin-broadcast:${broadcast.id}:${recipient.userId}`,
+            traceId: broadcast.traceId,
+            sourceService: 'notification-service',
+            sourceResourceType: 'ADMIN_BROADCAST',
+            sourceResourceId: broadcast.id,
+            sentAt: deliveredAt,
+          })),
+          skipDuplicates: true,
+        });
+        await tx.notificationBroadcastRecipient.updateMany({
+          where: { id: { in: claimed.map((recipient) => recipient.id) }, status: 'PROCESSING', claimToken },
+          data: { status: 'SENT', deliveredAt, claimToken: null, claimedAt: null, lastErrorCode: null },
+        });
+      });
+    } catch {
+      await this.requeueOrFailClaimed(claimed, claimToken, 'BROADCAST_BATCH_DELIVERY_FAILED');
+      this.logger.warn({ errorCode: 'BROADCAST_BATCH_DELIVERY_FAILED', broadcastId: broadcast.id, traceId: broadcast.traceId }, 'Broadcast delivery batch failed');
+    }
+  }
+
+  private async deliverEmailBatch(
+    broadcast: any,
+    claimed: Array<{ id: string; userId: string; attemptCount: number }>,
+    claimToken: string,
+  ): Promise<void> {
+    const emailFlag = await readRuntimeSystemConfig({
+      caller: 'platform-notification',
+      key: 'email_notifications_enabled',
+      fallback: true,
+      validate: (value): value is boolean => typeof value === 'boolean',
+      traceId: broadcast.traceId || '',
+    });
+
+    if (!emailFlag.value) {
+      for (const recipient of claimed) {
+        const eventId = `admin-broadcast-email:${broadcast.id}:${recipient.userId}`;
+        await this.upsertBroadcastEmailNotification(broadcast, recipient.userId, eventId, {
+          status: 'FAILED',
+          sentAt: null,
+          lastError: 'EMAIL_DISABLED_BY_CONFIG',
+          attemptCount: recipient.attemptCount,
+          metadata: { broadcastId: broadcast.id, audience: broadcast.audience, deliveryMode: 'DISABLED_BY_CONFIG' },
+        });
+      }
+      await this.prisma.notificationBroadcastRecipient.updateMany({
+        where: { id: { in: claimed.map((recipient) => recipient.id) }, status: 'PROCESSING', claimToken },
+        data: { status: 'FAILED', claimToken: null, claimedAt: null, lastErrorCode: 'EMAIL_DISABLED_BY_CONFIG' },
+      });
+      return;
+    }
+
+    const recipientsInfo = await this.fetchRecipientContacts(
+      claimed.map((recipient) => recipient.userId),
+      broadcast.traceId || '',
+    );
+    if (!recipientsInfo.ok) {
+      await this.requeueOrFailClaimed(claimed, claimToken, 'BROADCAST_EMAIL_DELIVERY_FAILED');
+      this.logger.warn({ errorCode: 'BROADCAST_EMAIL_DELIVERY_FAILED', broadcastId: broadcast.id, traceId: broadcast.traceId }, 'Broadcast email recipient lookup failed');
+      return;
+    }
+
+    const html = renderBroadcastEmailHtml(broadcast.title, broadcast.body);
+    const subject = `[NexEdu] ${broadcast.title}`;
+    const sendEmailFn = (to: string, subj: string, bodyHtml: string, idempotencyKey: string): Promise<AdminEmailDeliveryReceipt> =>
+      this.emailDelivery
+        ? this.emailDelivery.sendAdminNotificationEmail(to, subj, bodyHtml, idempotencyKey)
+        : sendAdminNotificationEmail(to, subj, bodyHtml, idempotencyKey);
+
+    const retryCandidates: Array<{ id: string; userId: string; attemptCount: number }> = [];
+    const permanentFailures: string[] = [];
+
+    for (const recipient of claimed) {
+      const eventId = `admin-broadcast-email:${broadcast.id}:${recipient.userId}`;
+      const contact = recipientsInfo.contacts.get(recipient.userId);
+      if (!contact?.email) {
+        await this.upsertBroadcastEmailNotification(broadcast, recipient.userId, eventId, {
+          status: 'FAILED',
+          sentAt: null,
+          lastError: 'EMAIL_RECIPIENT_MISSING',
+          attemptCount: recipient.attemptCount,
+          metadata: { broadcastId: broadcast.id, audience: broadcast.audience },
+        });
+        permanentFailures.push(recipient.id);
+        continue;
+      }
+
+      try {
+        const receipt = await sendEmailFn(contact.email, subject, html, eventId);
+        const isDevSink = receipt.deliveryMode === 'DEV_SINK';
+        const deliveredAt = new Date();
+        await this.upsertBroadcastEmailNotification(broadcast, recipient.userId, eventId, {
+          status: isDevSink ? 'MOCKED' : 'SENT',
+          sentAt: isDevSink ? null : deliveredAt,
+          lastError: null,
+          attemptCount: recipient.attemptCount,
+          metadata: {
+            broadcastId: broadcast.id,
+            audience: broadcast.audience,
+            deliveryMode: receipt.deliveryMode,
+            ...(isDevSink ? { sinkRecordedAt: receipt.sinkRecordedAt } : { messageId: receipt.messageId }),
+          },
+        });
+        await this.prisma.notificationBroadcastRecipient.updateMany({
+          where: { id: recipient.id, status: 'PROCESSING', claimToken },
+          data: { status: 'SENT', deliveredAt, claimToken: null, claimedAt: null, lastErrorCode: null },
+        });
+      } catch (error) {
+        const errorCode = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNAVAILABLE';
+        await this.upsertBroadcastEmailNotification(broadcast, recipient.userId, eventId, {
+          status: 'FAILED',
+          sentAt: null,
+          lastError: errorCode,
+          attemptCount: recipient.attemptCount,
+          metadata: { broadcastId: broadcast.id, audience: broadcast.audience },
+        });
+        if (errorCode === 'EMAIL_DELIVERY_UNCERTAIN') {
+          permanentFailures.push(recipient.id);
+        } else {
+          retryCandidates.push(recipient);
+        }
+      }
+    }
+
+    if (permanentFailures.length > 0) {
+      await this.prisma.notificationBroadcastRecipient.updateMany({
+        where: { id: { in: permanentFailures }, status: 'PROCESSING', claimToken },
+        data: { status: 'FAILED', claimToken: null, claimedAt: null, lastErrorCode: 'BROADCAST_EMAIL_DELIVERY_FAILED' },
+      });
+    }
+    if (retryCandidates.length > 0) {
+      await this.requeueOrFailClaimed(retryCandidates, claimToken, 'BROADCAST_EMAIL_DELIVERY_FAILED');
+    }
+  }
+
+  private async upsertBroadcastEmailNotification(
+    broadcast: any,
+    userId: string,
+    eventId: string,
+    outcome: {
+      status: 'SENT' | 'MOCKED' | 'FAILED';
+      sentAt: Date | null;
+      lastError: string | null;
+      attemptCount: number;
+      metadata: Prisma.InputJsonValue;
+    },
+  ): Promise<void> {
+    await this.prisma.notification.upsert({
+      where: { eventId },
+      create: {
+        userId,
+        type: 'ADMIN_BROADCAST',
+        channel: 'EMAIL',
+        status: outcome.status,
+        title: broadcast.title,
+        body: broadcast.body,
+        metadata: outcome.metadata,
+        eventId,
+        traceId: broadcast.traceId,
+        sourceService: 'notification-service',
+        sourceResourceType: 'ADMIN_BROADCAST',
+        sourceResourceId: broadcast.id,
+        attemptCount: outcome.attemptCount,
+        lastError: outcome.lastError,
+        sentAt: outcome.sentAt,
+      },
+      update: {
+        status: outcome.status,
+        sentAt: outcome.sentAt,
+        lastError: outcome.lastError,
+        attemptCount: outcome.attemptCount,
+        metadata: outcome.metadata,
+      },
+    });
+  }
+
+  private async requeueOrFailClaimed(
+    claimed: Array<{ id: string; attemptCount: number }>,
+    claimToken: string,
+    lastErrorCode: string,
+  ): Promise<void> {
+    const now = Date.now();
+    const failedGroups = new Map<number, { ids: string[]; failed: boolean; nextAttemptAt: Date }>();
+    for (const recipient of claimed) {
+      const attemptCount = recipient.attemptCount;
+      const group = failedGroups.get(attemptCount);
+      if (group) {
+        group.ids.push(recipient.id);
+        continue;
+      }
+      const failed = recipient.attemptCount >= MAX_ATTEMPTS;
+      const backoff = Math.min(RETRY_BASE_MS * (2 ** Math.max(recipient.attemptCount - 1, 0)), 5 * 60_000);
+      failedGroups.set(attemptCount, {
+        ids: [recipient.id],
+        failed,
+        nextAttemptAt: new Date(now + backoff),
+      });
+    }
+    for (const group of failedGroups.values()) {
+      await this.prisma.notificationBroadcastRecipient.updateMany({
+        where: { id: { in: group.ids }, status: 'PROCESSING', claimToken },
+        data: {
+          status: group.failed ? 'FAILED' : 'PENDING',
+          nextAttemptAt: group.nextAttemptAt,
+          claimToken: null,
+          claimedAt: null,
+          lastErrorCode,
+        },
+      });
+    }
+  }
+
+  private async fetchRecipientContacts(
+    userIds: string[],
+    traceId: string,
+  ): Promise<{ ok: true; contacts: Map<string, { email: string; name: string }> } | { ok: false }> {
+    const ids = [...new Set(userIds.filter(Boolean))];
+    if (ids.length === 0) return { ok: true, contacts: new Map() };
+    const baseUrl = (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '');
+    try {
+      const response = await fetchWithTimeout(`${baseUrl}/internal/users/batch`, {
+        method: 'POST',
+        headers: { ...internalHeaders('platform-notification', traceId), 'content-type': 'application/json' },
+        body: JSON.stringify({ userIds: ids.slice(0, BATCH_SIZE) }),
+      }, Number(process.env.INTERNAL_HTTP_TIMEOUT_MS || '5000'), 'READ');
+      const envelope = await response.json().catch(() => null) as ApiResponse<{ users?: unknown }> | null;
+      const users = envelope?.success && envelope.code === response.status && envelope.data?.users
+        && typeof envelope.data.users === 'object' && !Array.isArray(envelope.data.users)
+        ? envelope.data.users as Record<string, unknown>
+        : null;
+      if (!response.ok || !users) return { ok: false };
+      const contacts = new Map<string, { email: string; name: string }>();
+      for (const id of ids) {
+        const user = users[id];
+        if (!user || typeof user !== 'object' || Array.isArray(user)) continue;
+        const record = user as { email?: unknown; name?: unknown };
+        if (typeof record.email === 'string' && record.email.trim()) {
+          contacts.set(id, {
+            email: record.email.trim(),
+            name: typeof record.name === 'string' ? record.name.trim() : '',
+          });
+        }
+      }
+      return { ok: true, contacts };
+    } catch {
+      return { ok: false };
     }
   }
 
@@ -310,27 +564,87 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
 
   private async addCounts(rows: any[]): Promise<NotificationBroadcastDto[]> {
     if (rows.length === 0) return [];
+    const broadcastIds = rows.map((row) => row.id);
     const groups = await this.prisma.notificationBroadcastRecipient.groupBy({
-      by: ['broadcastId', 'status'],
-      where: { broadcastId: { in: rows.map((row) => row.id) } },
+      by: ['broadcastId', 'channel', 'status'],
+      where: { broadcastId: { in: broadcastIds } },
       _count: { _all: true },
     });
     const countMap = new Map<string, BroadcastCounts>();
+    const inAppSentMap = new Map<string, number>();
     for (const group of groups) {
       const counts = countMap.get(group.broadcastId) || { PENDING: 0, PROCESSING: 0, SENT: 0, FAILED: 0 };
-      counts[group.status as keyof BroadcastCounts] = group._count._all;
+      const status = group.status as keyof BroadcastCounts;
+      counts[status] += group._count._all;
       countMap.set(group.broadcastId, counts);
+      if ((group.channel ?? 'IN_APP') === 'IN_APP' && status === 'SENT') {
+        inAppSentMap.set(group.broadcastId, (inAppSentMap.get(group.broadcastId) || 0) + group._count._all);
+      }
     }
+
+    const persistedMap = new Map<string, number>();
+    const emailSinkMap = new Map<string, number>();
+    const emailSentMap = new Map<string, number>();
+    const readMap = new Map<string, number>();
+
+    if (typeof this.prisma.notification?.groupBy === 'function') {
+      const [notificationGroups, readGroups] = await Promise.all([
+        this.prisma.notification.groupBy({
+          by: ['sourceResourceId', 'channel', 'status'],
+          where: {
+            sourceResourceType: 'ADMIN_BROADCAST',
+            sourceResourceId: { in: broadcastIds },
+          },
+          _count: { _all: true },
+        }),
+        this.prisma.notification.groupBy({
+          by: ['sourceResourceId'],
+          where: {
+            sourceResourceType: 'ADMIN_BROADCAST',
+            sourceResourceId: { in: broadcastIds },
+            channel: 'IN_APP',
+            readAt: { not: null },
+          },
+          _count: { _all: true },
+        }),
+      ]);
+      for (const group of notificationGroups) {
+        const id = group.sourceResourceId;
+        if (!id) continue;
+        if (group.channel === 'IN_APP') {
+          persistedMap.set(id, (persistedMap.get(id) || 0) + group._count._all);
+        } else if (group.channel === 'EMAIL') {
+          if (group.status === 'MOCKED') {
+            emailSinkMap.set(id, (emailSinkMap.get(id) || 0) + group._count._all);
+          } else if (group.status === 'SENT') {
+            emailSentMap.set(id, (emailSentMap.get(id) || 0) + group._count._all);
+          }
+        }
+      }
+      for (const group of readGroups) {
+        if (group.sourceResourceId) {
+          readMap.set(group.sourceResourceId, group._count._all);
+        }
+      }
+    }
+
     return rows.map((row) => {
       const counts = countMap.get(row.id) || { PENDING: 0, PROCESSING: 0, SENT: 0, FAILED: 0 };
+      const channel: NotificationBroadcastChannel = row.channel ?? 'IN_APP';
+      const persistedCount = persistedMap.get(row.id) ?? inAppSentMap.get(row.id) ?? 0;
       return {
         id: row.id,
         audience: row.audience,
+        channel,
         title: row.title,
         body: row.body,
         status: row.status,
         recipientCount: row.recipientCount,
+        persistedCount,
         deliveredCount: counts.SENT,
+        emailSinkCount: emailSinkMap.get(row.id) ?? 0,
+        emailSentCount: emailSentMap.get(row.id) ?? 0,
+        readCount: readMap.get(row.id) ?? 0,
         pendingCount: counts.PENDING,
         processingCount: counts.PROCESSING,
         failedCount: counts.FAILED,
