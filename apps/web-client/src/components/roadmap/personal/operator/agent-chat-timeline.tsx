@@ -49,6 +49,7 @@ import {
 import { companionClonePersistenceMessage, cloneFlowFromPendingAction, type CompanionCloneFlow, type CompanionClonePending } from './companion-clone-state';
 import { CompanionMarkdown, formatCompanionDisplayText } from './companion-markdown';
 import { CompanionPracticeCard } from './companion-practice-card';
+import { InlineAgentActivityCard } from './inline-agent-activity-card';
 import { isTaintedCompanionTurn } from './companion-turn-privacy';
 import {
   companionApiBase,
@@ -151,12 +152,14 @@ function InlineTurnWorkflowLoader({
     previewResolutions: React.ComponentProps<typeof RoadmapWorkflowCard>['previewResolutions'];
     previewCatalogComplete: boolean;
     outcomeMessage: string;
+    commandError?: string;
     onEditProposal: (title: string, skills: string[]) => void;
     onReviseProposal: () => void;
     onConfirm: () => void;
     onCancel: () => void;
     onRecover: () => void;
     onRefresh: () => void;
+    onSubmitInput?: (answer: string) => void;
     onArchive: (id: string) => void;
   };
 }) {
@@ -301,12 +304,14 @@ function InlineTurnWorkflowLoader({
         previewResolutions={usingShared ? sharedOperatorHandlers!.previewResolutions : undefined}
         previewCatalogComplete={usingShared ? sharedOperatorHandlers!.previewCatalogComplete : true}
         outcomeMessage={usingShared ? sharedOperatorHandlers!.outcomeMessage : operatorOutcomeMessage(task)}
+        commandError={usingShared ? sharedOperatorHandlers!.commandError : (error || undefined)}
         onEditProposal={usingShared ? sharedOperatorHandlers!.onEditProposal : undefined}
         onReviseProposal={usingShared ? sharedOperatorHandlers!.onReviseProposal : () => undefined}
         onConfirm={usingShared ? sharedOperatorHandlers!.onConfirm : () => void runLocalAction('confirm')}
         onCancel={usingShared ? sharedOperatorHandlers!.onCancel : () => void runLocalAction('cancel')}
         onRecover={usingShared ? sharedOperatorHandlers!.onRecover : () => void runLocalAction('recover')}
         onRefresh={usingShared ? sharedOperatorHandlers!.onRefresh : () => setLocalReadRevision(v => v + 1)}
+        onSubmitInput={usingShared ? sharedOperatorHandlers!.onSubmitInput : undefined}
         onArchive={usingShared ? sharedOperatorHandlers!.onArchive : undefined}
       />
       {!usingShared && ['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status) && onSelectFeedback && (
@@ -379,6 +384,11 @@ export interface AgentChatTimelineProps {
   onOpenResearchActivity?: () => void;
   onRequestCancelResearchTask?: (task: ResearchViewV1) => void;
   onDelegationSettled?: () => void;
+  onOpenArtifact?: (artifactId: string) => void;
+  onOpenStudySession?: (sessionId: string) => void;
+  roadmapWorkflowStage?: string;
+  autoPreparingTurnId?: string | null;
+  onClarificationReply?: (answer: string) => void;
 }
 
 export function AgentChatTimeline(props: AgentChatTimelineProps) {
@@ -432,7 +442,13 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     onOpenResearchActivity,
     onRequestCancelResearchTask,
     onDelegationSettled,
+    onOpenArtifact,
+    onOpenStudySession,
+    roadmapWorkflowStage,
+    autoPreparingTurnId,
+    onClarificationReply,
   } = props;
+  const [clarifyInputs, setClarifyInputs] = useState<Record<string, string>>({});
   const researchActivity = useResearchActivity();
   const handleJumpToOriginTurn = useCallback((originTurnId: string) => {
     if (typeof document === 'undefined') return;
@@ -582,7 +598,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     return status === 'FAILED' || status === 'UNKNOWN';
   }));
 
-  const isEmpty = !conversation?.turns.length && !optimisticTurn && !showStandaloneOperator && !requestRecoveryId;
+  const isEmpty = !conversation?.turns.length && !optimisticTurn && !activeTurnPending && !showStandaloneOperator && !requestRecoveryId;
   const standaloneTaskId = showStandaloneOperator ? operatorTask?.taskId : undefined;
 
   useLayoutEffect(() => {
@@ -736,7 +752,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                 Hôm nay bạn muốn học hay lập lộ trình nào?
               </h2>
               <p className="mt-2 max-w-lg text-sm leading-relaxed text-muted-foreground">
-                Hỏi trực tiếp về kiến thức công nghệ, tra cứu Skill trong catalog NexEdu, hoặc gõ <code className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">/create-roadmap</code> để tạo My Roadmap ngay trong hội thoại.
+                Hỏi đáp kiến thức công nghệ, nhờ AI phân tích chuyên sâu, ôn tập cùng Study Coach hoặc yêu cầu lập My Roadmap ngay trong hội thoại.
               </p>
               <div className="mt-6 flex max-w-2xl flex-wrap justify-center gap-2">
                 {['Java khác JavaScript thế nào?', 'Giải thích JOIN trong SQL'].map((text) => (
@@ -751,7 +767,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                 ))}
                 <button
                   type="button"
-                  onClick={() => onQuickPrompt('/create-roadmap Học SQL từ con số 0', true)}
+                  onClick={() => onQuickPrompt('Lập lộ trình học SQL từ con số 0', true)}
                   className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3.5 py-1.5 text-xs font-semibold text-primary shadow-2xs transition-colors hover:bg-primary/15"
                 >
                   <Route className="size-3.5" aria-hidden="true" />
@@ -770,7 +786,11 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
           )}
 
           {/* Conversation turns */}
-          {conversation?.turns.map((turn) => {
+          {conversation?.turns.map((turn, turnIndex) => {
+            const isLatestTurn = turnIndex === (conversation?.turns.length ?? 0) - 1;
+            const hasSubsequentRoadmapAction = Boolean(
+              conversation?.turns.slice(turnIndex + 1).some((later) => later.actionRef?.kind === 'ROADMAP'),
+            );
             const decision = companionRoadmapDecisionForTurn(turn);
             const itemEditDecision = companionItemEditDecisionForTurn(turn);
             const runStatus = visibleCompanionTurnStatus(turn);
@@ -989,24 +1009,31 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                         </Button>
                       )}
                     </section>
-                  ) : decision && companionActionsEnabled ? (
-                    <section aria-label="Đề xuất My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4">
-                      <p className="text-sm font-medium text-foreground">
-                        {append
-                          ? `Xem trước việc thêm ${skillTitle} vào My Roadmap`
-                          : clone
-                            ? `Xem trước việc sao chép ${cloneTitle} vào My Roadmap`
-                            : `Xem trước My Roadmap về ${createGoal || 'mục tiêu đã chọn'}`}
-                      </p>
-                      <Button
-                        type="button" size="sm" className="mt-3"
-                        disabled={busy || actionPending || activeTurnPending || hasPending || (!clone && !operatorCapabilities?.enabled)}
-                        onClick={() => onOpenRoadmapDecision(turn, decision, cloneTitle)}
-                      >
-                        <Sparkles className="mr-1.5 size-4" aria-hidden="true" />
-                        Chuẩn bị bản xem trước
-                      </Button>
-                    </section>
+                  ) : decision && companionActionsEnabled && !hasSubsequentRoadmapAction ? (
+                    autoPreparingTurnId === turn.turnId ? (
+                      <section aria-label="Đang tạo bản xem trước My Roadmap" className="mr-auto flex w-full max-w-lg items-center gap-2.5 rounded-2xl border border-primary/30 bg-primary/5 p-4 text-sm text-foreground">
+                        <Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none text-primary" aria-hidden="true" />
+                        <span>Đang tạo bản xem trước My Roadmap về {createGoal || 'mục tiêu đã chọn'}...</span>
+                      </section>
+                    ) : (
+                      <section aria-label="Đề xuất My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4">
+                        <p className="text-sm font-medium text-foreground">
+                          {append
+                            ? `Xem trước việc thêm ${skillTitle} vào My Roadmap`
+                            : clone
+                              ? `Xem trước việc sao chép ${cloneTitle} vào My Roadmap`
+                              : `Xem trước My Roadmap về ${createGoal || 'mục tiêu đã chọn'}`}
+                        </p>
+                        <Button
+                          type="button" size="sm" className="mt-3"
+                          disabled={busy || actionPending || activeTurnPending || hasPending || (!clone && !operatorCapabilities?.enabled)}
+                          onClick={() => onOpenRoadmapDecision(turn, decision, cloneTitle)}
+                        >
+                          <Sparkles className="mr-1.5 size-4" aria-hidden="true" />
+                          Chuẩn bị bản xem trước
+                        </Button>
+                      </section>
+                    )
                   ) : itemEditDecision && companionActionsEnabled && onOpenItemEditDecision ? (
                     <section aria-label="Đề xuất chỉnh sửa My Roadmap" className="mr-auto w-full max-w-lg rounded-2xl border border-primary/30 bg-primary/5 p-4">
                       <p className="text-sm font-medium text-foreground">
@@ -1064,7 +1091,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                 )}
 
                 {safeResult && (
-                  <div className="mr-auto w-full rounded-2xl border border-border/70 bg-card/85 p-4 shadow-xs backdrop-blur-md sm:p-5">
+                  <div className="mr-auto w-full min-w-0 rounded-2xl border border-border/70 bg-card/85 p-4 shadow-xs backdrop-blur-md sm:p-5">
                     <div className="mb-3 flex items-center gap-2 border-b border-border/40 pb-2.5">
                       <Agent1Avatar className="size-6" />
                       <h2 className="text-xs font-semibold text-foreground">
@@ -1084,13 +1111,13 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                       </p>
                     ) : null}
 
-                    <div className="flex flex-col gap-3 text-sm leading-relaxed">
+                    <div className="flex min-w-0 flex-col gap-3 text-sm leading-relaxed">
                       {safeResult.blocks.map((block, index) => {
                         const citationDisplay = formatCitationBlock(
                           block.text, block.citationRefs, safeResult.supportingSources, conversationId, turn.turnId,
                         );
                         return (
-                          <div key={index}>
+                          <div key={index} className="min-w-0">
                             <CompanionMarkdown text={citationDisplay.text} />
                             {citationDisplay.remainingSourceIndexes.map((sourceIndex) => (
                               <a key={sourceIndex} href={`#source-${turn.turnId}-${sourceIndex}`} className="ml-1 text-xs text-primary underline" aria-label={`Nguồn hỗ trợ ${sourceIndex + 1}`}>
@@ -1178,6 +1205,67 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                       </p>
                     )}
                   </div>
+                )}
+
+                {turn.status === 'COMPLETED' && !turn.actionRef && !decision && !itemEditDecision && !hasSubsequentRoadmapAction
+                  && (turn.result?.actionDecision?.kind === 'CLARIFY' || (isLatestTurn && roadmapWorkflowStage === 'WAITING_INPUT'))
+                  && onClarificationReply && (() => {
+                    const draftReply = clarifyInputs[turn.turnId] ?? '';
+                    const clarifyDisabled = busy || actionPending || activeTurnPending || hasPending;
+                    return (
+                      <section role="region" aria-label="Cần làm rõ thông tin lộ trình" className="mr-auto grid w-full max-w-lg gap-2.5 rounded-2xl border border-primary/25 bg-primary/5 p-4 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-primary">Cần làm rõ thông tin</span>
+                          <span className="rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Chờ bổ sung</span>
+                        </div>
+                        <form
+                          className="flex flex-col gap-2 sm:flex-row sm:items-center"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            const trimmed = draftReply.trim();
+                            if (!trimmed || clarifyDisabled) return;
+                            setClarifyInputs((prev) => ({ ...prev, [turn.turnId]: '' }));
+                            onClarificationReply(trimmed);
+                          }}
+                        >
+                          <input
+                            type="text"
+                            aria-label="Trả lời bổ sung cho lộ trình"
+                            value={draftReply}
+                            disabled={clarifyDisabled}
+                            onChange={(event) => setClarifyInputs((prev) => ({ ...prev, [turn.turnId]: event.target.value }))}
+                            placeholder="Nhập câu trả lời ngắn để tạo lộ trình..."
+                            className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-xs text-foreground"
+                          />
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button type="submit" size="sm" disabled={clarifyDisabled || !draftReply.trim()}>
+                              Gửi trả lời
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={clarifyDisabled}
+                              onClick={() => {
+                                setClarifyInputs((prev) => ({ ...prev, [turn.turnId]: '' }));
+                                onClarificationReply('Bạn tự đề xuất hợp lý dựa trên catalog công khai giúp tôi.');
+                              }}
+                            >
+                              Tự đề xuất hợp lý
+                            </Button>
+                          </div>
+                        </form>
+                      </section>
+                    );
+                  })()}
+
+                {turn.agentActivity && (
+                  <InlineAgentActivityCard
+                    activity={turn.agentActivity}
+                    onOpenArtifact={onOpenArtifact}
+                    onOpenSession={onOpenStudySession}
+                    onOpenTasks={onOpenResearchActivity}
+                  />
                 )}
 
                 {turn.researchDelegationRef && conversationId && (
@@ -1343,7 +1431,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                   capabilities={operatorCapabilities}
                   catalog={catalog ?? null}
                   {...operatorWorkflowHandlers}
-                  onChooseSuggestion={(goal) => onQuickPrompt(`/create-roadmap ${goal}`, true)}
+                  onChooseSuggestion={(goal) => onQuickPrompt(`Lập lộ trình ${goal}`, true)}
                 />
               )}
             </div>

@@ -13,10 +13,8 @@ import { CompanionAttachmentService } from './media/companion-attachment.service
 import { EmailDeliveryService } from './notification/email-delivery.service.js';
 import { NotificationBroadcastService } from './notification/notification-broadcast.service.js';
 import { NotificationEventsService } from './notification/notification-events.service.js';
-import { assertPlatformRuntimeEnabled } from './lib/platform-runtime.js';
 
 async function bootstrap(): Promise<void> {
-  assertPlatformRuntimeEnabled();
   validatePlatformServiceEnv();
   const port = process.env.PORT || 3004;
   const uploadDir = process.env.LOCAL_UPLOAD_DIR || './uploads';

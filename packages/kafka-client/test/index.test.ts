@@ -11,7 +11,9 @@ import {
   PAYOUT_REQUESTED_RETRY,
   consumeTopicRoutes,
   calculateConsumerOffsetLag,
+  calculateConsumerTopicLags,
   ensureKafkaTopics,
+  isKafkaTelemetryEnabled,
   kafka,
   publishEvent,
   type KafkaEventEnvelope,
@@ -157,14 +159,61 @@ describe('consumeTopicRoutes', () => {
     ], [
       { topic: 'topic-a', partitions: [{ partition: 0, high: '11' }] },
     ])).toBeNull();
+    expect(calculateConsumerTopicLags([
+      { topic: 'topic-a', partitions: [{ partition: 0, offset: '7' }] },
+      { topic: 'topic-b', partitions: [{ partition: 0, offset: '3' }, { partition: 1, offset: '1' }] },
+    ], [
+      { topic: 'topic-a', partitions: [{ partition: 0, high: '11' }] },
+      { topic: 'topic-b', partitions: [{ partition: 0, high: '5' }, { partition: 1, high: '4' }] },
+    ])).toEqual([
+      { topic: 'topic-a', lag: 4 },
+      { topic: 'topic-b', lag: 5 },
+    ]);
   });
 
-  it('does not install broker sampling for consumers without a registered consumer group', async () => {
-    const kafka = fakeKafka();
-    await consumeTopicRoutes(kafka.consumer as unknown as Consumer, kafka.producer as unknown as Producer, {
+  it('does not install broker sampling for consumers without a registered consumer group or when telemetry is disabled', async () => {
+    const kafkaFake = fakeKafka();
+    await consumeTopicRoutes(kafkaFake.consumer as unknown as Consumer, kafkaFake.producer as unknown as Producer, {
       routes: [{ topic: TOPICS.PAYMENT_ORDER_COMPLETED, consumerId: 'test.handler', handler: vi.fn() }],
     });
-    expect(kafka.consumer.on).not.toHaveBeenCalled();
+    expect(kafkaFake.consumer.on).not.toHaveBeenCalled();
+
+    const prevEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    const prevDisabled = process.env.OTEL_SDK_DISABLED;
+    try {
+      vi.resetModules();
+      delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+      process.env.OTEL_SDK_DISABLED = 'true';
+      const isolated = await import('../src/index');
+      expect(isolated.isKafkaTelemetryEnabled()).toBe(false);
+      const fakeRawConsumer = {
+        connect: vi.fn().mockResolvedValue(undefined),
+        events: kafkaFake.consumer.events,
+        on: vi.fn(),
+        subscribe: vi.fn().mockResolvedValue(undefined),
+        run: vi.fn().mockResolvedValue(undefined),
+        commitOffsets: vi.fn().mockResolvedValue(undefined),
+      };
+      const adminMock = {
+        connect: vi.fn().mockResolvedValue(undefined),
+        listTopics: vi.fn().mockResolvedValue(Object.values(TOPICS)),
+        disconnect: vi.fn().mockResolvedValue(undefined),
+      };
+      vi.spyOn(isolated.kafka, 'admin').mockReturnValueOnce(adminMock as never);
+      vi.spyOn(isolated.kafka, 'consumer').mockReturnValueOnce(fakeRawConsumer as never);
+      const created = await isolated.createConsumer('test-group');
+      await isolated.consumeTopicRoutes(created, kafkaFake.producer as unknown as Producer, {
+        routes: [{ topic: TOPICS.PAYMENT_ORDER_COMPLETED, consumerId: 'test.handler', handler: vi.fn() }],
+      });
+      expect(fakeRawConsumer.on).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      vi.resetModules();
+      if (prevEndpoint === undefined) delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+      else process.env.OTEL_EXPORTER_OTLP_ENDPOINT = prevEndpoint;
+      if (prevDisabled === undefined) delete process.env.OTEL_SDK_DISABLED;
+      else process.env.OTEL_SDK_DISABLED = prevDisabled;
+    }
   });
 
   it('validates finance notifications and rejects bank data from payout events', () => {

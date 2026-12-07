@@ -53,6 +53,17 @@ describe('detached child result', () => {
     expect(output.disposition).toBe('PARTIAL');
     expect(output.limitations.length).toBeGreaterThan(0);
   });
+  it('deduplicates repeated valid sourceRefIds and clamps title to 200 Unicode code points', () => {
+    const longTitle = 'Phân tích chuyên sâu MVCC, VACUUM, Isolation Level và khóa đồng thời '.repeat(4).slice(0, 220);
+    const dupId = binding.sourceRefIds[0]!;
+    const output = bindAnalysisResult(binding, {
+      ...result,
+      title: longTitle,
+      sourceRefIds: [dupId, dupId],
+    });
+    expect(output.sourceRefIds).toEqual([dupId]);
+    expect(Array.from(output.artifact!.title).length).toBeLessThanOrEqual(200);
+  });
 });
 
 function joinFixture() {
@@ -212,4 +223,123 @@ it('completes JOIN_CHILD cleanly without throwing when conversation payloads wer
   expect(f.runtime.assertPacketCurrent).not.toHaveBeenCalled();
   expect(f.tx.aiChildTask.update).not.toHaveBeenCalled();
   expect(f.rows.at(-1)).toMatchObject({ id: joinJob.jobId, deliveryState: 'COMPLETE' });
+});
+
+it('hands off Knowledge Analyst artifact to Study Coach on JOIN_CHILD when followUpChildKind is STUDY_COACH', async () => {
+  const f = workerFixture();
+  const artifactId = randomUUID();
+  const bound = bindAnalysisResult(binding, { ...result, sourceRefIds: [] });
+  const followUpGoal = 'Ôn tập từ kết quả phân tích';
+  Object.assign(f.child, {
+    status: 'COMPLETED',
+    joinedAt: null,
+    backgroundRevision: 2,
+    result: bound,
+    resultHash: serviceBodyHash(bound),
+    resultRevision: 1,
+    binding: {
+      ...f.child.binding,
+      goal: 'Phân tích chuyên sâu',
+      followUpChildKind: 'STUDY_COACH',
+      followUpGoal,
+    },
+  });
+  Object.assign(f.child.parentRun, {
+    profileVersion: binding.profileVersion,
+    termsVersion: 'terms',
+  });
+  Object.assign(f.tx, {
+    learningCompanionConversation: {
+      findUnique: vi.fn(async () => ({
+        id: binding.conversationId,
+        ownerId: binding.ownerId,
+        status: 'ACTIVE',
+        engineVersion: 'UNIFIED_V1',
+        payloadExpiresAt: new Date(Date.now() + 60_000),
+        profileVersion: binding.profileVersion,
+        termsVersion: 'terms',
+      })),
+    },
+    aiUnifiedArtifact: { create: vi.fn(async () => ({ id: artifactId })) },
+    aiUnifiedRun: { ...f.tx.aiUnifiedRun, update: vi.fn(async () => ({})) },
+  });
+  Object.assign(f.tx.aiChildTask, { findFirst: vi.fn(async () => null) });
+  const handoffToStudyCoach = vi.fn(async () => ({ text: 'Mở ôn tập', sessionId: randomUUID() }));
+  Object.assign(f.runtime, { delegationHandler: { handoffToStudyCoach } });
+  const joinJob = {
+    ...f.job,
+    kind: 'JOIN_CHILD' as const,
+    jobId: randomUUID(),
+    targetRevision: 2,
+  };
+  f.rows.push({
+    id: joinJob.jobId,
+    job: joinJob,
+    schemaVersion: 4,
+    status: 'V4',
+    deliveryRevision: 1,
+    deliveryState: 'DELIVERED',
+    dedupeKey: 'join-handoff',
+  } as never);
+
+  await f.service.handle(joinJob, f.permits as never);
+
+  expect(f.tx.aiUnifiedArtifact.create).toHaveBeenCalledTimes(1);
+  expect(f.tx.aiUnifiedRun.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'COMPLETED' } }));
+  expect(handoffToStudyCoach).toHaveBeenCalledTimes(1);
+  expect(handoffToStudyCoach).toHaveBeenCalledWith(
+    expect.objectContaining({ userId: binding.ownerId }),
+    expect.objectContaining({ id: binding.parentRunId }),
+    expect.objectContaining({ kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: followUpGoal }),
+    expect.anything(),
+    expect.objectContaining({ isBackgroundHandoff: true, fromTaskId: f.child.id, artifactId, title: result.title }),
+    expect.anything(),
+  );
+});
+
+it('assertArtifactCurrent allows completed Analyst artifacts while follow-up Study Coach is running/failed, and blocks CANCELLED or non-handoff RUNNING', async () => {
+  const future = new Date(Date.now() + 60_000);
+  const artifact = {
+    id: randomUUID(),
+    ownerId: binding.ownerId,
+    conversationId: binding.conversationId,
+    parentRunId: binding.parentRunId,
+    childTaskId: binding.taskId,
+    status: 'AVAILABLE',
+    tombstonedAt: null,
+    payloadExpiresAt: future,
+    contextHash: binding.contextHash,
+    goalHash: binding.goalHash,
+    resultHash: 'r'.repeat(64),
+    resultRevision: 1,
+  } as any;
+  const makeChild = (parentStatus: string, followUpChildKind?: 'STUDY_COACH') => ({
+    id: binding.taskId,
+    status: 'COMPLETED',
+    joinedAt: new Date(),
+    binding: { ...binding, ...(followUpChildKind ? { followUpChildKind, followUpGoal: 'Quiz' } : {}) },
+    parentRun: {
+      id: binding.parentRunId,
+      status: parentStatus,
+      tombstonedAt: null,
+      contextHash: binding.contextHash,
+      goalHash: binding.goalHash,
+      contextPacket: { packetHash: binding.contextHash },
+    },
+  });
+  let currentChild = makeChild('RUNNING', 'STUDY_COACH');
+  const assertPacketCurrent = vi.fn(async () => currentChild.parentRun.contextPacket);
+  const service = new ChildTaskService({
+    prisma: { aiChildTask: { findFirst: vi.fn(async () => currentChild) } },
+    assertPacketCurrent,
+  } as any);
+  const actor = { userId: binding.ownerId, userRole: 'learner', traceId: 't' } as const;
+
+  await expect(service.assertArtifactCurrent(actor, artifact)).resolves.toBeUndefined();
+  currentChild = makeChild('UNKNOWN', 'STUDY_COACH');
+  await expect(service.assertArtifactCurrent(actor, artifact)).resolves.toBeUndefined();
+  currentChild = makeChild('CANCELLED', 'STUDY_COACH');
+  await expect(service.assertArtifactCurrent(actor, artifact)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+  currentChild = makeChild('RUNNING');
+  await expect(service.assertArtifactCurrent(actor, artifact)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
 });

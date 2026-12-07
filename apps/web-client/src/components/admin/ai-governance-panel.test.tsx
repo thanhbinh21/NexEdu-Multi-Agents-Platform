@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   AiGovernancePanel,
+  HistoricalAiUsageSection,
   featureTogglePatch,
   formatAiUsageMetric,
   formatEstimatedUsdMicros,
@@ -111,5 +112,35 @@ describe('Admin AI dashboard', () => {
     expect(result.runtimeError).toBe('');
     expect(result.usage).toBeNull();
     expect(result.usageError).not.toBe('');
+  });
+
+  it('LNK-04: shows provenance distinction for synthetic demo vs Neon and hides empty historical table header', () => {
+    const emptyHtml = renderToStaticMarkup(
+      <HistoricalAiUsageSection
+        history={{
+          source: 'SYNTHETIC_DEMO_REPORT_ONLY',
+          sources: ['SYNTHETIC_DEMO_REPORT_ONLY'],
+          accountingAuthority: 'REPORT_ONLY',
+          providerRequests: 0,
+          logicalRequests: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          knownTotalTokens: 0,
+          physicalGenerateAttempts: 0,
+          countTokenAttempts: 0,
+          costKnownAttempts: 0,
+          costMissingAttempts: 0,
+          observedCostUsdMicros: null,
+          reportedLatencyCount: 0,
+          averageLatencyMs: null,
+          incomplete: false,
+          unmeteredRequests: 0,
+          groups: [],
+        }}
+      />,
+    );
+    expect(emptyHtml).toContain('Dữ liệu demo synthetic');
+    expect(emptyHtml).not.toContain('Nguồn: Neon');
+    expect(emptyHtml).not.toContain('<thead');
   });
 });

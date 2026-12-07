@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { makeStore } from '@/lib/redux/store';
 import { AgentWorkspace } from './agent-workspace';
 import { AgentWorkspaceDraftStatus } from './agent-workspace-draft-status';
+import { InlineAgentActivityCard } from './inline-agent-activity-card';
 import { isDeepLinkWorkspaceDraftDetached } from './use-agent-workspace-draft';
 
 vi.mock('next/navigation', () => ({
@@ -18,6 +19,7 @@ describe('Agent unified workspace navigation and draft continuity', () => {
     const profileSource = readFileSync(new URL('../../../../app/(account)/profile/ProfileSettings.tsx', import.meta.url), 'utf8');
     expect(profileSource).toContain('/ai?view=preferences');
   });
+
   it('fences old preferences loads and closes the deep-linked view from every close control', () => {
     const source = readFileSync(new URL('./agent-workspace.tsx', import.meta.url), 'utf8');
     expect(source).toContain('requestGeneration !== prefsLoadGeneration.current');
@@ -25,7 +27,10 @@ describe('Agent unified workspace navigation and draft continuity', () => {
     expect(source).toContain('if (open) setPrefsDialogOpen(true);');
     expect(source).toContain('onClick={closePreferencesDialog}');
     expect(source).toContain('clearPreferenceDraft();');
+    expect(source).toContain('key={actorId ?? \'guest\'}');
+    expect(source).not.toContain('navigation.mount');
   });
+
   it('replaces dual Companion/Operator tabs with a unified workspace shell', () => {
     const store = makeStore();
     const markup = renderToStaticMarkup(<Provider store={store}><AgentWorkspace catalog={null} /></Provider>);
@@ -70,5 +75,59 @@ describe('Agent unified workspace navigation and draft continuity', () => {
     expect(sessionSource).toContain('setDraft: (value: string) => { workspaceDraft.markEdited(); setDraft(value); }');
     expect(workspaceSource).toContain('onQuickPrompt=');
     expect(workspaceSource).toContain('composerRef.current?.focus()');
+  });
+
+  it('omits routine saving/saved draft status banners and renders inline Multi-Agent activity cleanly', () => {
+    for (const routineStatus of ['loading', 'saving', 'saved', 'unsaved'] as const) {
+      const html = renderToStaticMarkup(<AgentWorkspaceDraftStatus status={routineStatus}
+        content={{ mode: 'COMPANION', text: 'Draft text' }} remoteView={null}
+        onRetry={vi.fn()} onUseRemote={vi.fn()} onOverwrite={vi.fn()} onClear={vi.fn()} />);
+      expect(html).toBe('');
+      expect(html).not.toContain('Đã lưu bản nháp trong NexEdu');
+      expect(html).not.toContain('Đang lưu bản nháp');
+    }
+
+    const now = '2026-12-06T12:00:00.000Z';
+    const activityHtml = renderToStaticMarkup(
+      <InlineAgentActivityCard
+        activity={{
+          overallStatus: 'COMPLETED',
+          agents: [
+            {
+              taskId: '11111111-1111-4111-8111-111111111111',
+              kind: 'KNOWLEDGE_ANALYST',
+              status: 'COMPLETED',
+              goal: 'Phân tích chuyên sâu SQL JOIN',
+              artifactId: '22222222-2222-4222-8222-222222222222',
+              artifactTitle: 'Tổng hợp SQL JOIN',
+              artifactSummary: 'So sánh INNER JOIN và LEFT JOIN',
+              startedAt: now,
+              updatedAt: now,
+              completedAt: now,
+            },
+            {
+              taskId: '33333333-3333-4333-8333-333333333333',
+              kind: 'STUDY_COACH',
+              status: 'ACTIVE',
+              goal: 'Ôn tập SQL JOIN',
+              sessionId: '44444444-4444-4444-8444-444444444444',
+              sessionStage: 'QUESTION',
+              handoffFromTaskId: '11111111-1111-4111-8111-111111111111',
+              startedAt: now,
+              updatedAt: now,
+              completedAt: now,
+            },
+          ],
+        }}
+        onOpenArtifact={vi.fn()}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    expect(activityHtml).toContain('Điều phối Multi-Agent');
+    expect(activityHtml).toContain('Knowledge Analyst');
+    expect(activityHtml).toContain('Study Coach');
+    expect(activityHtml).toContain('Đã chuyển giao kết quả từ Knowledge Analyst');
+    expect(activityHtml).toContain('Xem kết quả phân tích');
+    expect(activityHtml).toContain('Mở phiên ôn tập');
   });
 });

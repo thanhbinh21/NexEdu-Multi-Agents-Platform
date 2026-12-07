@@ -143,24 +143,22 @@ describe('NotificationEventsService registered event handlers', () => {
     expect(consumer.stop).toHaveBeenCalledOnce();
   });
 
-  it('keeps event consumers stopped unless both Platform runtime and the event worker are enabled', () => {
-    vi.stubEnv('PLATFORM_NOTIFICATION_EVENTS_ENABLED', 'false');
-    vi.stubEnv('KAFKA_BROKER', 'localhost:9092');
+  it('skips event consumer startup when KAFKA_BROKER is not configured', () => {
+    vi.stubEnv('KAFKA_BROKER', '');
     const startWithRetry = vi.spyOn(service as unknown as { startWithRetry: () => void }, 'startWithRetry').mockImplementation(() => undefined);
 
     service.onModuleInit();
 
     expect(startWithRetry).not.toHaveBeenCalled();
+    expect(service.isReady()).toBe(true);
   });
 
-  it('starts event consumers only after both Platform runtime and the event worker are enabled', () => {
+  it('starts event consumers automatically when KAFKA_BROKER is configured', () => {
     vi.stubEnv('DATABASE_URL', 'postgresql://user:pass@localhost:5432/platform_db');
     vi.stubEnv('DIRECT_URL', 'postgresql://user:pass@localhost:5432/platform_db');
     vi.stubEnv('INTERNAL_SERVICE_SECRET', 'test-internal-secret');
     vi.stubEnv('AUTH_EMAIL_MODE', 'mock');
     vi.stubEnv('KAFKA_BROKER', 'localhost:9092');
-    vi.stubEnv('PLATFORM_RUNTIME_ENABLED', 'true');
-    vi.stubEnv('PLATFORM_NOTIFICATION_EVENTS_ENABLED', 'true');
     const startWithRetry = vi.spyOn(service as unknown as { startWithRetry: () => void }, 'startWithRetry').mockImplementation(() => undefined);
 
     service.onModuleInit();

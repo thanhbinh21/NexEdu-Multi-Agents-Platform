@@ -232,7 +232,7 @@ export const aiInferenceIntentV1Schema = z.object({
   ownerId:authUserIdSchema, conversationId:z.string().uuid(), runRevision:positive(2_147_483_647), workflowEpoch:positive(2_147_483_647),
   purpose:z.enum(['MAIN','STUDY','ANALYSIS']), taskClass:taskClassSchema, contextHash:hash,
   messages:z.array(z.object({role:z.enum(['system','user','assistant']),content:z.string().min(1).max(96_000)}).strict()).min(1).max(32),
-  outputSchemaRef:z.enum(['ai.main.decision.v1','ai.main.decision.v2','ai.study.turn.v1','ai.study.turn.v2','ai.analysis.result.v1']),
+  outputSchemaRef:z.enum(['ai.main.decision.v1','ai.main.decision.v2','ai.study.turn.v1','ai.study.turn.v2','ai.study.batch.v1','ai.analysis.result.v1']),
   dataClass:dataClassSchema.optional(),
   consent:z.object({accepted:z.literal(true),termsVersion:name,profileVersion:z.string().regex(/^processing-v1\.[a-f0-9]{32}$/u),
     routeSet:aiProviderRouteSetConsentV1Schema.optional()}).strict(),
@@ -240,7 +240,7 @@ export const aiInferenceIntentV1Schema = z.object({
   maxOutputTokens:positive(12_000),deadlineAt:z.string().datetime({offset:true})
 }).strict().refine(intent => ({
   MAIN:['ai.main.decision.v1','ai.main.decision.v2'],
-  STUDY:['ai.study.turn.v1','ai.study.turn.v2'],
+  STUDY:['ai.study.turn.v1','ai.study.turn.v2','ai.study.batch.v1'],
   ANALYSIS:['ai.analysis.result.v1'],
 }[intent.purpose].includes(intent.outputSchemaRef))
   && (intent.purpose === 'MAIN' ? ['GROUNDED_CHAT','NATIVE_DECISION'].includes(intent.taskClass)

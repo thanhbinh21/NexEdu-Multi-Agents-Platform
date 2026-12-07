@@ -172,10 +172,10 @@ export class UnifiedWorkspaceService {
       metadataExpiresAt: { gt: now }, ...(position ? { OR: [{ createdAt: { lt: new Date(position.time) } },
         { createdAt: new Date(position.time), id: { lte: position.id } }] } : {}) },
       orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }], take: limit + 1 };
-    const [conversations, research, operators, sessions, artifacts, children] = await Promise.all([
+    const [conversations, research, operators, sessionsRaw, artifactsRaw, childrenRaw, deletedConversations] = await Promise.all([
       !query.kind || query.kind === 'CONVERSATION' ? db.learningCompanionConversation.findMany({ ...options,
         where: { ...where, ...(query.conversationId ? { id: query.conversationId } : {}),
-          ...(query.status ? { status: query.status } : {}), metadataExpiresAt: { gt: now } },
+          status: query.status ? query.status : { not: 'DELETED' }, metadataExpiresAt: { gt: now } },
         select: {
           id: true, revision: true, status: true, acceptedAt: true, updatedAt: true, payloadExpiresAt: true, workingState: true,
           turns: { where: { status: { in: ['COMPLETED', 'RUNNING', 'QUEUED'] }, payloadExpiresAt: { gt: now } },
@@ -191,10 +191,25 @@ export class UnifiedWorkspaceService {
       !query.kind || query.kind === 'STUDY_SESSION' ? db.aiStudySession.findMany({ ...unifiedOptions,
         select: { id: true, conversationId: true, revision: true, status: true, goal: true, createdAt: true, updatedAt: true, payloadExpiresAt: true, tombstonedAt: true } }) : [],
       !query.kind || query.kind === 'ARTIFACT' ? db.aiUnifiedArtifact.findMany({ ...unifiedOptions,
-        select: { id: true, conversationId: true, revision: true, status: true, kind: true, payload: true, createdAt: true, payloadExpiresAt: true, tombstonedAt: true } }) : [],
+        where: { ...unifiedOptions.where, status: query.status ? query.status : { not: 'DELETED' } },
+        select: { id: true, conversationId: true, childTaskId: true, revision: true, status: true, kind: true, payload: true, createdAt: true, payloadExpiresAt: true, tombstonedAt: true } }) : [],
       !query.kind || query.kind === 'CHILD_TASK' ? db.aiChildTask.findMany({ ...unifiedOptions,
         select: { id: true, conversationId: true, revision: true, status: true, kind: true, createdAt: true, updatedAt: true, payloadExpiresAt: true, tombstonedAt: true } }) : [],
+      typeof db.learningCompanionConversation?.findMany === 'function'
+        ? db.learningCompanionConversation.findMany({
+            where: { ownerId: actor.userId, status: 'DELETED' },
+            select: { id: true, status: true },
+          })
+        : Promise.resolve([]),
     ]);
+    const deletedConvIds = new Set(
+      (deletedConversations as Array<{ id: string; status?: string }>)
+        .filter((c) => c.status === 'DELETED')
+        .map((c) => c.id),
+    );
+    const sessions = (sessionsRaw as Array<any>).filter(row => !deletedConvIds.has(row.conversationId));
+    const artifacts = (artifactsRaw as Array<any>).filter(row => !deletedConvIds.has(row.conversationId));
+    const children = (childrenRaw as Array<any>).filter(row => !deletedConvIds.has(row.conversationId));
     const convTitleById = new Map<string, string>();
     const conversationItems: AiUnifiedHistoryRefV1[] = conversations.map((row: any) => {
       const title = deriveConversationTitle(row, now);
@@ -259,7 +274,8 @@ export class UnifiedWorkspaceService {
         };
       }) : []),
       ...sessions.map((row: any) => {
-        const expired = Boolean(row.tombstonedAt) || (row.payloadExpiresAt && row.payloadExpiresAt <= now) || ['EXPIRED', 'REVOKED'].includes(row.status);
+        const terminalEnded = ['CANCELLED', 'REVOKED'].includes(row.status);
+        const expired = row.status !== 'COMPLETED' && !terminalEnded && (row.status === 'EXPIRED' || Boolean(row.payloadExpiresAt && row.payloadExpiresAt <= now));
         const goal = !expired ? cleanText(row.goal) : '';
         const title = goal ? truncateText(`Ôn tập · ${goal}`, 120) : (expired ? 'Phiên ôn tập đã hết hạn' : 'Phiên ôn tập');
         const createdAt = row.createdAt.toISOString();
@@ -307,7 +323,18 @@ export class UnifiedWorkspaceService {
           openTarget: { kind: 'ARTIFACT' as const, conversationId: row.conversationId, artifactId: row.id },
         };
       }),
-      ...children.map((row: any) => {
+      ...children
+        .filter((row: any) => {
+          if (query.kind === 'CHILD_TASK') return true;
+          if (row.kind === 'STUDY_COACH' && sessions.some((s: any) => s.conversationId === row.conversationId)) {
+            return false;
+          }
+          if (row.kind === 'KNOWLEDGE_ANALYST' && row.status === 'COMPLETED' && artifacts.some((a: any) => a.childTaskId === row.id)) {
+            return false;
+          }
+          return true;
+        })
+        .map((row: any) => {
         const expired = Boolean(row.tombstonedAt) || (row.payloadExpiresAt && row.payloadExpiresAt <= now);
         const createdAt = row.createdAt.toISOString();
         const updatedAt = (row.updatedAt ?? row.createdAt).toISOString();
@@ -358,7 +385,18 @@ export class UnifiedWorkspaceService {
       ...(query.conversationId ? { conversationId: query.conversationId } : {}),
       ...(query.status ? { status: query.status } : {}),
       metadataExpiresAt: { gt: now } };
-    const [childRows, sessionRows, operatorRows] = await Promise.all([
+    const deletedConvs = typeof db.learningCompanionConversation?.findMany === 'function'
+      ? await db.learningCompanionConversation.findMany({
+          where: { ownerId: actor.userId, status: 'DELETED' },
+          select: { id: true, status: true },
+        })
+      : [];
+    const deletedConvIds = new Set(
+      (deletedConvs as Array<{ id: string; status?: string }>)
+        .filter((c) => c.status === 'DELETED')
+        .map((c) => c.id),
+    );
+    const [childRowsRaw, sessionRowsRaw, operatorRows] = await Promise.all([
       db.aiChildTask.findMany({
         where: {
           ...childWhere,
@@ -387,6 +425,8 @@ export class UnifiedWorkspaceService {
           })
         : Promise.resolve([]),
     ]);
+    const childRows = (childRowsRaw as Array<any>).filter(row => !deletedConvIds.has(row.conversationId));
+    const sessionRows = (sessionRowsRaw as Array<any>).filter(row => !deletedConvIds.has(row.conversationId));
 
     const studySessionConvIds = new Set(sessionRows.map((s: any) => s.conversationId));
     const projected: AiUnifiedTaskRefV1[] = [];
@@ -396,11 +436,15 @@ export class UnifiedWorkspaceService {
         // Dedupe Coach child task into the live StudySession entry for that conversation.
         continue;
       }
-      const expired = Boolean(row.tombstonedAt) || (row.payloadExpiresAt && row.payloadExpiresAt <= now);
+      const explicitEnded = ['CANCELLED', 'REVOKED', 'FAILED'].includes(row.status);
+      const expired = !explicitEnded && (row.status === 'EXPIRED' || Boolean(row.payloadExpiresAt && row.payloadExpiresAt <= now));
       const mappedStatus = safeTaskStatus(expired ? 'EXPIRED' : row.status);
       const artifact = mappedStatus === 'COMPLETED' && row.joinedAt && Array.isArray(row.artifacts) && row.artifacts.length && !expired
         ? row.artifacts[0] : undefined;
       const artifactPayload = artifact?.payload as { title?: unknown; summary?: unknown } | null | undefined;
+      const bindingGoal = typeof (row.binding as { goal?: unknown } | null)?.goal === 'string'
+        ? cleanText(String((row.binding as { goal?: unknown }).goal))
+        : '';
       const title = !expired && typeof artifactPayload?.title === 'string' && artifactPayload.title.trim()
         ? truncateText(`Phân tích · ${artifactPayload.title.trim()}`, 120)
         : (expired ? 'Tác vụ đã hết hạn' : (row.kind === 'STUDY_COACH' ? 'Ôn tập · Trợ lý học tập' : 'Phân tích kiến thức'));
@@ -408,6 +452,9 @@ export class UnifiedWorkspaceService {
       const allowedActions: Array<'OPEN' | 'CANCEL' | 'VIEW_RESULT'> = ['OPEN'];
       if ((mappedStatus === 'QUEUED' || mappedStatus === 'RUNNING') && !expired) allowedActions.push('CANCEL');
       if (artifact) allowedActions.push('VIEW_RESULT');
+      const goalSummary = !expired && typeof artifactPayload?.summary === 'string' && artifactPayload.summary.trim()
+        ? truncateText(artifactPayload.summary.trim(), 240)
+        : (!expired && bindingGoal ? truncateText(bindingGoal, 240) : undefined);
       projected.push({
         schemaVersion: 1,
         id: row.id,
@@ -419,8 +466,7 @@ export class UnifiedWorkspaceService {
         kind: row.kind,
         status: mappedStatus,
         title,
-        ...(typeof artifactPayload?.summary === 'string' && artifactPayload.summary.trim() && !expired
-          ? { goalSummary: truncateText(artifactPayload.summary.trim(), 240) } : {}),
+        ...(goalSummary ? { goalSummary } : {}),
         allowedActions,
         openTarget: { kind: 'JOB', conversationId: row.conversationId, jobId: row.id },
         ...(artifact ? { artifactId: artifact.id } : {}),
@@ -428,7 +474,8 @@ export class UnifiedWorkspaceService {
     }
 
     for (const s of sessionRows as Array<any>) {
-      const expired = Boolean(s.tombstonedAt) || (s.payloadExpiresAt && s.payloadExpiresAt <= now);
+      const explicitEnded = ['CANCELLED', 'REVOKED'].includes(s.status);
+      const expired = s.status !== 'COMPLETED' && !explicitEnded && (s.status === 'EXPIRED' || Boolean(s.payloadExpiresAt && s.payloadExpiresAt <= now));
       const mappedStatus = safeTaskStatus(expired ? 'EXPIRED' : s.status);
       if (query.status && mappedStatus !== query.status && s.status !== query.status) continue;
       const goal = !expired ? cleanText(s.goal) : '';

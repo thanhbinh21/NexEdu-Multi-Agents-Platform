@@ -96,7 +96,7 @@ export function DialogContent({ className, children, onClose, ...props }: Dialog
   return (
     <div
       className={cn(
-        'rounded-2xl border border-border/70 bg-white p-6 shadow-elevated transition-all md:p-8',
+        'rounded-2xl border border-border/70 bg-card text-card-foreground p-4 shadow-elevated transition-all sm:p-6 md:p-8',
         className
       )}
       onClick={(e) => e.stopPropagation()}
@@ -256,8 +256,11 @@ export function ConfirmDialog({
               try {
                 const result = await onConfirm();
                 if (result !== false) close();
-              } catch {
-                setConfirmationError('Không thể xác nhận thao tác. Hãy kiểm tra trạng thái rồi thử lại.');
+              } catch (err) {
+                const msg = err instanceof Error && (err as { userSafe?: boolean }).userSafe
+                  ? err.message
+                  : 'Không thể xác nhận thao tác. Hãy kiểm tra trạng thái rồi thử lại.';
+                setConfirmationError(msg);
               } finally {
                 pendingRef.current = false;
                 setPending(false);

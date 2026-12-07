@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import '@lms/logger/telemetry';
 import { closeCache } from '@lms/cache';
 import { logger, shutdownTelemetry } from '@lms/logger';
 import { configureAiRuntimeEnvironment, initializeAiRuntimeCache, loadLocalEnv } from './runtime-bootstrap.js';

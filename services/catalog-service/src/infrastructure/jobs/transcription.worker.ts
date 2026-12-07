@@ -1,9 +1,9 @@
 import '../../lib/load-env.js';
+import { shutdownTelemetry } from '@lms/logger/telemetry';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { DrainTracker } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
-import { shutdownTelemetry } from '@lms/logger/telemetry';
 import { TranscriptionModule } from '../../modules/transcription/transcription.module.js';
 import { TranscriptionWorker } from '../../modules/transcription/transcription.worker.js';
 process.env.COURSE_TRANSCRIPTION_WORKER_MODE = 'standalone';

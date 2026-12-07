@@ -118,7 +118,7 @@ export function formatInlineText(text: string): React.ReactNode {
     const key = `inline-${keyIndex++}`;
     if (earliest.type === 'code') {
       tokens.push(
-        <code key={key} className="rounded-md bg-secondary/80 px-1.5 py-0.5 font-mono text-xs text-secondary-foreground font-medium border border-border/40">
+        <code key={key} className="break-words rounded-md bg-secondary/80 px-1.5 py-0.5 font-mono text-xs text-secondary-foreground font-medium border border-border/40">
           {content}
         </code>
       );
@@ -253,7 +253,7 @@ export function CompanionMarkdown({ text }: { text: string }) {
   const chunks = normalized.split(/(```[\s\S]*?```)/g);
 
   return (
-    <div className="space-y-2.5 text-sm leading-relaxed text-foreground/90">
+    <div className="min-w-0 space-y-2.5 break-words text-sm leading-relaxed text-foreground/90">
       {chunks.map((rawChunk, chunkIdx) => {
         if (!rawChunk) return null;
 

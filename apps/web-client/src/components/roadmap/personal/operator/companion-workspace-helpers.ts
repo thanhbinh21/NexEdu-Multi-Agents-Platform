@@ -21,7 +21,7 @@ export function mayReplayPendingTurnAfterLookup(result: { success: boolean; code
 }
 
 export function clearSubmittedDraft(currentDraft: string, submittedText: string): string {
-  return currentDraft === submittedText ? '' : currentDraft;
+  return currentDraft.trim() === submittedText.trim() ? '' : currentDraft;
 }
 
 export function settledCompanionDraft(content: {
@@ -31,7 +31,7 @@ export function settledCompanionDraft(content: {
   pendingSubmit?: { requestId: string };
 }, submittedText: string) {
   const text = clearSubmittedDraft(content.text, submittedText);
-  if (!text && !content.contextRefs?.length) return null;
+  if (!text.trim()) return null;
   return { mode: 'COMPANION' as const, text, ...(content.conversationId ? { conversationId: content.conversationId } : {}),
     ...(content.contextRefs?.length ? { contextRefs: content.contextRefs } : {}) };
 }

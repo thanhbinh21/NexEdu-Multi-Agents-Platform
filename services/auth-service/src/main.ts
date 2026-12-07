@@ -1,5 +1,6 @@
-import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import './lib/load-env';
+import '@lms/logger/telemetry';
+import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';

@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { usePathname } from 'next/navigation';
 import {
   researchDelegationListV1Schema,
   researchDelegationViewV1Schema,
@@ -34,6 +35,10 @@ const ERROR_BACKOFF_MS = [5_000, 10_000, 30_000] as const;
 export function isEligibleResearchActorRole(role?: string | null): boolean {
   const normalized = (role ?? '').trim().toUpperCase();
   return ['STUDENT', 'LEARNER', 'CREATOR', 'INSTRUCTOR', 'ADMIN'].includes(normalized);
+}
+
+export function isResearchSuppressedRoute(pathname: string | null): boolean {
+  return Boolean(pathname && (pathname === '/admin' || pathname.startsWith('/admin/')));
 }
 
 export function mergeTaskMonotonic(
@@ -370,11 +375,13 @@ export function ResearchActivityProvider({
   overrideActorId?: string | null;
 }) {
   const hydrated = useHydrated();
+  const pathname = usePathname();
   const authUser = useAppSelector((state) => state.auth.user);
+  const suppressedRoute = isResearchSuppressedRoute(pathname);
 
   const actorId = overrideActorId !== undefined
     ? overrideActorId
-    : hydrated && authUser?.id && isEligibleResearchActorRole(authUser.role)
+    : hydrated && !suppressedRoute && authUser?.id && isEligibleResearchActorRole(authUser.role)
       ? authUser.id
       : null;
 

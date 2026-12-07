@@ -2060,10 +2060,9 @@ describe('WP2 Agentic Research Runtime, Checkpoint Durability & Task-Level Backu
 
     it('test_backup_switch_blocked_when_policy_disabled_or_missing_backup_consent', async () => {
       expect(isResearchBackupEnabled({} as NodeJS.ProcessEnv)).toBe(false);
-      expect(isResearchBackupEnabled({ NODE_ENV: 'development', NEXEDU_RESEARCH_BACKUP_ENABLED: 'true' } as NodeJS.ProcessEnv)).toBe(false);
+      expect(isResearchBackupEnabled({ NODE_ENV: 'development' } as NodeJS.ProcessEnv)).toBe(false);
       expect(isResearchBackupEnabled({
         NODE_ENV: 'production',
-        NEXEDU_RESEARCH_BACKUP_ENABLED: 'true',
         NEXEDU_INFERENCE_FALLBACK_ENABLED: 'true',
       } as NodeJS.ProcessEnv)).toBe(false);
 

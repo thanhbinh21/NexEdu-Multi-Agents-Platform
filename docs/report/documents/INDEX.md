@@ -1,32 +1,20 @@
 # Danh mục tài liệu báo cáo
 
-## Learning — bỏ cụm 3, kiểm tra cụm 5, 06/12/2026
+## RPT-032 — Chuẩn hóa định dạng cuối, 07/12/2026
 
-Theo yêu cầu PO, đã lược `spaced_review_items`, `spaced_review_cohorts`, `spaced_review_attempts` khỏi DBML Learning. Learning hiện **26 bảng**, hai cụm FK **21+5**; tổng sáu ERD **82 bảng**, Platform giữ nguyên. Parse/export và bảo toàn cấu trúc/FK giữ lại PASS. Các số 29 Learning/85 tổng bên dưới là lịch sử trước thay đổi này.
+Đã sửa trực tiếp Docs với revision guard/readback: thống nhất 160 heading hiện hữu, chuyển 50 tiêu đề dữ liệu sang Heading 4; 26 bullet sang văn xuôi; chuẩn hóa caption, đoạn chữ và hình; xóa 55 dòng trống chữ an toàn và thu gọn 28 đoạn phân cách cấu trúc, giữ bìa/header/footer. Sửa tác giả nguồn [9] từ M. thành C. Richardson sau xác minh nguồn. Readback xác nhận 77 caption hình/89 caption bảng khớp danh mục, 210 heading, không bullet; object ảnh không đổi. Revision và QA ghi tại `research/rpt032-final-verification.json`.
 
-Cụm năm bảng (`practical_tasks`, `practical_submissions`, `practical_reviews`, `practical_disputes`, `mastery_evidence`) chưa bị lược. Kiểm tra tiếp thấy luồng rubric cũ vẫn có caller Web: `apps/web-client/src/app/(creator)/creator/(workspace)/studio/(operations)/reviews/page.tsx:15` hiển thị phần mở rộng “Hàng chờ đánh giá theo rubric”, dòng18 gắn `InstructorPracticalReviewQueue`. Component gọi `getPracticalReviewQueueAction` và `reviewPracticalSubmissionAction` tại dòng53/90; actions ở `app/actions/learning.ts:595,603` gọi API backend. `foundation.controller.ts:387–465` ghi review, cập nhật submission và mastery evidence; endpoints dispute tại470/490/504 vẫn đăng ký. Đây là luồng tương thích/quản lý bài cũ, khác flow `creator_practice_submissions` mới hiển thị chính. Chưa đo traffic hoặc dữ liệu hiện có. PO mới yêu cầu kiểm tra tiếp cụm5, chưa chỉ định bỏ cụm5.
+PDF QA qua Drive fetch sau export thường lỗi 403. Sáu ERD đối chiếu pixel với PNG gốc: Auth/Payment/Platform sai số 0; Catalog/Learning/AI được Docs resample, sai số trung bình RGB lần lượt 0,753/0,755/0,466 trên thang 255. Giữ nguyên ảnh, không generate lại. Catalog/Learning chữ nhỏ khi in A4; chưa nghiệm thu độ đọc fine print. Native TOC cần refresh sau thêm Heading 4; không tự gán trang. Chưa audit độc lập toàn bộ ngữ nghĩa 5.752 đoạn/ô bảng hay kiểm trực quan từng trang; không coi kiểm cấu trúc là nghiệm thu đầy đủ nội dung. Phần thủ công theo handoff hiện hành.
 
+## RPT-031 — Hoàn thiện toàn báo cáo, 07/12/2026 — hiện hành
 
-## ERD hiện hành — cụm ít nhất 3 bảng, 06/12/2026
+Đã chỉnh trực tiếp [REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit) qua Google Drive Plugin với revision guard/readback. Chương 1–2 sửa đúng phần lỗi thời về một AI hợp nhất, giá trọn Creator Path và cập nhật quyền/nội dung; Chương 3 đồng bộ nghiệp vụ, AI, dữ liệu và hình; Chương 4–5 cùng phụ lục A–F đã có nội dung. Không duy trì báo cáo local hoặc Google Doc mới.
 
-Theo tiêu chí mới, loại bảng đơn và cụm đôi trên năm service ngoài Platform. Hiện Auth12 (cụm12), Catalog20 (14+6), Learning29 (21+5+3), Payment12 (8+4), AI5 (cụm5); Platform7 giữ nguyên. Tổng **85 bảng**, các số lượng bên dưới là lịch sử trước tiêu chí này. File cùng đường dẫn DBML đã sửa; parse/export, cấu trúc giữ lại và tính liên thông PASS. Không thêm FK giả, không thay DB hoặc kết luận bảng bị lược là chết.
+Giữ nguyên Use Case tổng quát và 25 đặc tả; nhập sáu ERD PO, 10 ảnh thực nghiệm thực tế (gồm câu trả lời có nguồn và luồng Analyst → Coach đã lưu), cập nhật hình bị ảnh hưởng. API cuối kiểm 77 caption hình/89 caption bảng, 79 inline images, 25 bảng UC; danh mục nội dung khớp caption, 22 từ viết tắt, 26 nguồn bên ngoài có citation. Header/footer/documentStyle so với baseline không đổi. [Manifest kiểm chứng](../research/rpt031-final-verification.json) chứa revision chính xác, object IDs, source hashes và scope.
 
-## Catalog ERD — bỏ bảng lẻ, 06/12/2026
+Runtime đang chạy được reuse theo ba role. Kiểm thử mới: Web 2 tệp/9 test đạt; Learning 1 tệp/6 test đạt; 0 skipped, exit 0. Đây là hồi quy quy tắc với dependency được kiểm soát; kết quả bundle E2E 2/2, sequential article 1/1 và AI đầy đủ được ghi riêng theo ngày/phạm vi lịch sử. Không gọi provider mới, giao dịch thật, đổi credentials, seed/xóa dữ liệu hay deploy. Báo cáo giữ giới hạn trang khóa học cũ tải lỗi và nguồn YouTube báo không tải được/không lưu tiến độ. Không suy hiệu quả học tập từ demo/tests.
 
-Catalog lược `instructor_profiles` và `roadmap_catalog_state` khỏi hình vì không có FK: hiện **20 bảng/23 FK**, không bảng đứng độc lập. Tổng bộ ERD hiện hành **106 bảng**; các service khác và Platform giữ nguyên. File cùng đường dẫn đã sửa, parse/export và bảo toàn bảng/FK giữ lại PASS. Các số 22 bảng Catalog và tổng 108/111 bên dưới là lịch sử trước tinh chỉnh này. Không xóa database.
-
-## AI ERD — bỏ bảng lẻ, 06/12/2026
-
-Theo phản hồi ảnh của PO, AI còn **15 bảng**, lược thêm governance config/transcription requests/job outbox vì không có FK trong bản rút gọn. Không còn bảng đứng độc lập; sáu nhóm FK thực được gắn TableGroup. Tổng bộ hiện hành **108 bảng**, Platform vẫn 7; giảm ngoài Platform 47/148 (31,76%). File AI cùng đường dẫn đã sửa, parse/export và bảo toàn 15 FK PASS. Các số 18 bảng AI/111 tổng bên dưới là lịch sử trước tinh chỉnh này.
-
-## ERD nghiệp vụ rút gọn — 06/12/2026
-
-Platform giữ 7 bảng; năm service còn lại lược 44/148 bảng (29,73%) thành 104, tổng hình hiện hành 111 bảng. [DBML hiện hành và phạm vi](../figures/DBML-HANDOFF.md); bảng vẫn active nhưng ẩn khỏi hình được ghi riêng, không thay schema/DB/code hoặc kết luận code chết. Các số liệu audit phía dưới giữ làm lịch sử, chưa sửa Google Docs.
-
-## DBML active — audit source, 06/12/2026
-
-PO yêu cầu chỉ giữ bảng còn dùng. Đã rà đủ 159 model theo caller Prisma/SQL và đường module/controller/worker/quan hệ lồng nhau; bộ local hiện giữ 155 bảng, loại 3 bảng không có caller và để riêng 1 bảng phụ thuộc feature flag chưa xác nhận. [File và audit từng service](../figures/DBML-HANDOFF.md). Không thay mô tả bảng, hình hoặc số liệu trong Google Docs; các số lượng DBML đầy đủ cũ bên dưới là lịch sử trước bộ lọc này.
-
+Review độc lập GPT-6 Luna High đã rà nguồn, ERD, sơ đồ, tài liệu tham khảo và phần biên tập; lỗi overview mua Course và consent/sequence đã sửa. Chưa nghiệm thu visual QA toàn trang Docs: PO refresh native TOC/số trang, hoàn tất caption/danh mục/cross-reference động nếu cần, kiểm A4/ERD fine print và điền hai ô phân công thật tại Bảng 1.1. [Handoff cụ thể](nexedu-main/AUTOMATIC-CAPTIONS-HANDOFF.md). Các checkpoint bên dưới là lịch sử theo phạm vi tương ứng.
 
 ## SSRC-030 — Scientific manuscript consolidation
 

@@ -34,7 +34,8 @@ export interface AiUsageOverview extends AiUsageMetrics {
   historical?: AiHistoricalUsageOverview;
 }
 export interface AiHistoricalUsageOverview extends AiUsageMetrics {
-  source: 'NEON_AI_REPORT_ONLY';
+  source: string;
+  sources?: string[];
   accountingAuthority: 'REPORT_ONLY';
   providerRequests: number;
   physicalGenerateAttempts: number | null;
@@ -46,7 +47,7 @@ export interface AiHistoricalUsageOverview extends AiUsageMetrics {
   averageLatencyMs: number | null;
   groups: (AiUsageMetrics & {
     day: string; capability: string; purpose: string; provider: string | null;
-    logicalModel: string | null; model: string | null; costKnownAttempts: number;
+    logicalModel: string | null; model: string | null; source?: string; costKnownAttempts: number;
     costMissingAttempts: number; observedCostUsdMicros: number | null;
     reportedLatencyCount: number; averageLatencyMs: number | null;
   })[];

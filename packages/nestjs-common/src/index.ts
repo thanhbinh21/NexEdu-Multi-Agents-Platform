@@ -118,8 +118,8 @@ export { ApiExceptionFilter, HttpExceptionFilter, isApiErrorResponse, safeHttpEx
 // Middleware
 export { LoggingMiddleware } from './middleware/logging.middleware';
 export { createDrainMiddleware, DrainInterceptor, DrainModule, DrainTracker, getDependencyRequestContext, type DependencyRequestContext } from './lifecycle/drain';
-export { createOwnerOutboxMetricRecorder, createOwnerOutboxPublishFailureCounter, recordOwnerOutboxMetrics,
-  recordOwnerOutboxPublishFailure, type OwnerOutboxSnapshot } from './observability/owner-outbox-metrics';
+export { createOwnerOutboxMetricRecorder, createOwnerOutboxPublishFailureCounter, createServiceReadinessRecorder,
+  getObservabilityMeter, recordOwnerOutboxMetrics, recordOwnerOutboxPublishFailure, recordServiceReadiness, type OwnerOutboxSnapshot } from './observability/owner-outbox-metrics';
 export { currentTraceParent } from './observability/trace-context';
 
 // Decorators

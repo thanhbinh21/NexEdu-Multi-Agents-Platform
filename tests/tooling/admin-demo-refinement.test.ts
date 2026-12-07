@@ -21,6 +21,11 @@ import {
   naturalDemoPersonalRoadmapTitle,
   isTechnicalDemoCourse,
   naturalDemoCourseTitle,
+  isTechnicalDemoInstructorRequest,
+  isResidualSkillSupportFixture,
+  resolveInstructorRequestDisplayName,
+  buildDisplayCandidateManifest,
+  fingerprintDisplayCandidates,
   readGlobalDisplayCandidates,
   assertAiAccountingUnchanged,
   assertF01Earnings,
@@ -34,6 +39,7 @@ import {
   parseRunOptions,
   requiredCoverage,
 } from '../../scripts/seed/admin-demo-refinement.mjs';
+import { resolveHoldHours, verifyExistingCohort } from '../../scripts/development/finance-demo-expansion.mjs';
 
 describe('admin demo refinement runner', () => {
   it('finds technical display names without changing protected admin identities', () => {
@@ -124,6 +130,12 @@ describe('admin demo refinement runner', () => {
     const clients = new Map([
       ['auth', { query: async (sql: string) => {
         calls.push({ owner: 'auth', sql });
+        if (sql.includes('FROM instructor_requests')) {
+          return { rows: [
+            { id: 'req-tech', user_id: 'nexedu-scenario-creator', full_name: 'Creator regression 1234abcd', user_name: 'Vũ Quang Minh' },
+            { id: 'req-clean', user_id: 'useful-admin', full_name: 'Nguyễn Thanh Bình', user_name: 'Nguyễn Thanh Bình' },
+          ] };
+        }
         return { rows: [
           { id: 'nexedu-scenario-creator', username: null, name: 'Creator regression 1234abcd', role: 'CREATOR', status: 'SUSPENDED' },
           { id: 'career-review-learner', username: null, name: 'Career review screenshot fixture', role: 'LEARNER', status: 'ACTIVE' },
@@ -159,6 +171,10 @@ describe('admin demo refinement runner', () => {
     ]);
     expect(candidates.courses.map(course => course.id)).toEqual(['archived-course']);
     expect(candidates.personalRoadmaps.map(roadmap => roadmap.id)).toEqual(['roadmap-career', 'roadmap-date', 'roadmap-unsupported']);
+    expect(candidates.instructorRequests.map(req => req.id)).toEqual(['req-tech']);
+    expect(buildDisplayCandidateManifest(candidates).some(entry => entry.owner === 'auth' && entry.field === 'instructor_requests.full_name' && entry.id === 'req-tech')).toBe(true);
+    expect(fingerprintDisplayCandidates({ ...candidates, instructorRequests: [] }))
+      .not.toBe(fingerprintDisplayCandidates(candidates));
     const authQuery = calls.find(call => call.owner === 'auth')!.sql;
     expect(authQuery).not.toMatch(/role::text\s+NOT IN|id LIKE 'nexedu-scenario-/i);
     expect(calls.find(call => call.owner === 'course' && call.sql.includes('FROM courses'))!.sql)
@@ -182,7 +198,10 @@ describe('admin demo refinement runner', () => {
     expect(parseRunOptions(['--apply'])).toEqual({ apply: true });
     expect(parseRunOptions(['--display-only'])).toEqual({ apply: false, displayOnly: true });
     expect(parseRunOptions(['--display-only', '--apply'])).toEqual({ apply: true, displayOnly: true });
+    expect(parseRunOptions(['--cleanup-skill-fixtures'])).toEqual({ apply: false, cleanupSkillFixtures: true });
+    expect(parseRunOptions(['--cleanup-skill-fixtures', '--apply'])).toEqual({ apply: true, cleanupSkillFixtures: true });
     expect(() => parseRunOptions(['--display-only', '--dry-run'])).toThrow(/already defaults/i);
+    expect(() => parseRunOptions(['--display-only', '--cleanup-skill-fixtures'])).toThrow(/choose either/i);
     expect(() => parseRunOptions(['--apply', '--dry-run'])).toThrow(/choose|conflict/i);
     expect(() => parseRunOptions(['--drop-all'])).toThrow(/unsupported/i);
   });
@@ -237,8 +256,8 @@ describe('admin demo refinement runner', () => {
     expect(orders.every(order => order.paymentCode.startsWith('DEV-DEMO-'))).toBe(true);
     expect(orders.every(order => Number(order.amount) === Number(order.platformFee) + Number(order.netAmount))).toBe(true);
     expect(orders.filter(order => order.payoutStatus).map(order => order.payoutStatus))
-      .toEqual(['PENDING', 'APPROVED', 'REJECTED', 'PAID']);
-    expect(orders[4]).toMatchObject({ status: 'COMPLETED', earningStatus: 'WITHDRAWN', payoutStatus: 'PAID' });
+      .toEqual(['PENDING', 'APPROVED', 'REJECTED']);
+    expect(orders[4]).toMatchObject({ status: 'COMPLETED', earningStatus: 'AVAILABLE', payoutStatus: null });
     expect(orders.every(order => order.providerTransactionId === null)).toBe(true);
     expect(orders.at(-1)!.expiresAt.getTime()).toBeGreaterThan(now.getTime());
     expect(orders.slice(0, 11).every(order => order.expiresAt.getTime() < now.getTime())).toBe(true);
@@ -412,5 +431,60 @@ describe('admin demo refinement runner', () => {
       .toThrow(/outside the verified synthetic in-app set/i);
     expect(() => assertF01SyntheticNotifications([{ ...notifications[0], metadata: { ...notifications[0].metadata, payoutId: 'unrelated' } }], artifacts))
       .toThrow(/outside the verified synthetic in-app set/i);
+  });
+
+  it('C-WP01: identifies stale instructor_requests display projections and residual test skill_support_requests', () => {
+    expect(isTechnicalDemoInstructorRequest({ id: 'ir-1', user_id: 'u-1', full_name: 'Creator regression 44e6516d', user_name: 'Võ Diệu Linh' })).toBe(true);
+    expect(isTechnicalDemoInstructorRequest({ id: 'ir-2', user_id: 'u-2', full_name: 'Võ Diệu Linh', user_name: 'Võ Diệu Linh' })).toBe(false);
+    expect(resolveInstructorRequestDisplayName({ id: 'ir-1', user_id: 'u-1', full_name: 'Creator regression 44e6516d', user_name: 'Võ Diệu Linh' }))
+      .toBe('Võ Diệu Linh');
+
+    expect(isResidualSkillSupportFixture({ id: 's-1', label: 'Career fixture fad26b60-4423-4fdc-b6f0-bf396d7a59b2' })).toBe(true);
+    expect(isResidualSkillSupportFixture({ id: 's-2', label: 'NexEdu Fixture Language' })).toBe(true);
+    expect(isResidualSkillSupportFixture({ id: 's-3', label: 'stabilization-5ec8bf8d-7a60-42fa-92ab-5afc3cace649 Spring Boot' })).toBe(true);
+    expect(isResidualSkillSupportFixture({ id: 's-4', label: 'short-1234 Spring Boot' })).toBe(false);
+    expect(isResidualSkillSupportFixture({ id: 'admin-demo-v1-skill-2026-12', label: 'Demo NexEdu 2026-12: Đọc kết quả API' })).toBe(false);
+  });
+
+  it('C-WP04: validates finance expansion HELD earning status against commercial policy earningHoldHours', () => {
+    const now = new Date('2026-12-06T08:00:00.000Z');
+    const learners = ['l-1', 'l-2', 'l-3'];
+    const courses = Array.from({ length: 12 }, (_, idx) => ({
+      id: `course-${idx}`, versionId: `ver-${idx}`, title: `Course ${idx}`, instructorId: `inst-${idx % 3}`, price: '299000.00',
+    }));
+    const policy = { id: 'pol-1', version: 'v1', revenueSharePct: '0.80', platformFeePct: '0.20', earningHoldHours: 168 };
+    const orders = buildFinanceExpansionOrders(now, learners, courses, policy, [], 24);
+    expect(resolveHoldHours(policy)).toBe(168);
+    const heldOrder = orders.find(o => o.month === '2026-12' && o.status === 'COMPLETED')!;
+    expect(heldOrder.earningStatus).toBe('HELD');
+    expect(heldOrder.availableAt!.getTime() - heldOrder.occurredAt.getTime()).toBe(168 * 3_600_000);
+
+    const dbRows = orders.map(order => ({
+      id: order.orderId,
+      status: order.status,
+      amount: order.amount,
+      course_id: order.courseId,
+      course_version_id: order.courseVersionId,
+      user_id: order.userId,
+      instructor_id: order.instructorId,
+      paid_at: order.paidAt,
+      expires_at: order.expiresAt,
+      created_at: order.occurredAt,
+      currency: 'VND',
+      payment_code: order.paymentCode,
+      trace_id: order.orderId,
+      provider_transaction_id: null,
+      revenue_share_pct: order.revenueSharePct,
+      platform_fee_pct: order.platformFeePct,
+      commercial_policy_snapshot: { demo: true, source: 'admin-finance-demo-expansion' },
+      completion_events: order.paidAt ? 1 : 0,
+      refunds: order.status === 'REFUNDED' ? 1 : 0,
+      earning_status: order.earningStatus,
+      earning_split: order.earningStatus ? `${order.amount}|${order.platformFee}|${order.netAmount}` : null,
+    }));
+    expect(() => verifyExistingCohort(dbRows, learners.map(id => ({ id })), courses, now, policy)).not.toThrow();
+    const stalePendingRows = dbRows.map(r => (r.id === heldOrder.orderId ? { ...r, earning_status: 'PENDING' } : r));
+    expect(() => verifyExistingCohort(stalePendingRows, learners.map(id => ({ id })), courses, now, policy))
+      .toThrow('FINANCE_EXPANSION_EXISTING_COHORT_MISMATCH');
   });
 });
