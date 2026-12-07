@@ -583,6 +583,8 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
     const enrollmentHandler = async (event: KafkaEventEnvelope<EnrollmentCreatedEvent>) => {
       const { user_id, course_id, order_id } = event.data;
       if (event.data.enrollment_kind === 'TRIAL' || order_id.startsWith('TRIAL-')) return;
+      // Path purchases already produce one payment notification for the whole Path.
+      if (event.data.creator_path_id) return;
 
       const notification = await withRetry(() =>
         this.prisma.notification.upsert({
