@@ -165,4 +165,28 @@ describe('OrderController admin orders analytics', () => {
     expect(prisma.order.aggregate).not.toHaveBeenCalled();
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
+
+  it('supports search across order id, paymentCode, and userId', async () => {
+    const prisma = makePrisma();
+    const response = createResponse();
+    const controller = new OrderController(prisma as never);
+
+    await controller.getAdminOrders({
+      query: { search: 'NEXEDU-42' },
+      headers: { 'x-trace-id': 'trace-admin-orders-search' },
+    } as never, response as never);
+
+    expect(prisma.order.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        OR: [
+          { id: { contains: 'NEXEDU-42', mode: 'insensitive' } },
+          { paymentCode: { contains: 'NEXEDU-42', mode: 'insensitive' } },
+          { userId: { contains: 'NEXEDU-42', mode: 'insensitive' } },
+        ],
+      }),
+    }));
+    const timelineQuery = prisma.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(timelineQuery.sql).toContain('ILIKE');
+    expect(timelineQuery.values).toContain('%NEXEDU-42%');
+  });
 });

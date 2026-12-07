@@ -85,9 +85,6 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
         aliases: ['/admin/creator-learning-paths'],
         icon: 'courses',
       },
-      { id: 'moderation', label: 'Kiểm duyệt & Q&A', href: '/admin/content/moderation', icon: 'faq' },
-      { id: 'faq-reports', label: 'Báo cáo FAQ', href: '/admin/course-faq-reports', icon: 'faq' },
-      { id: 'reviews', label: 'Đánh giá', href: '/admin/reviews', icon: 'reviews' },
       { id: 'categories', label: 'Danh mục', href: '/admin/categories', icon: 'categories' },
     ],
   },
@@ -96,7 +93,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     label: 'Học tập',
     items: [
       { id: 'learning-overview', label: 'Hoạt động học', href: '/admin/learning', icon: 'learning' },
-      { id: 'learning-enrollments', label: 'Ghi danh & Chứng chỉ', href: '/admin/learning/enrollments', icon: 'enrollments' },
+      { id: 'learning-enrollments', label: 'Học tập theo người học', href: '/admin/learning/enrollments', icon: 'enrollments' },
       { id: 'learning-assets', label: 'Tài sản Media', href: '/admin/learning/assets', icon: 'assets' },
     ],
   },
@@ -122,7 +119,18 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     id: 'support',
     label: 'Hỗ trợ & Thông báo',
     items: [
-      { id: 'support', label: 'Hỗ trợ', href: '/admin/support', aliases: ['/admin/community'], icon: 'support' },
+      {
+        id: 'support',
+        label: 'Hỗ trợ & Kiểm duyệt',
+        href: '/admin/support',
+        aliases: [
+          '/admin/community',
+          '/admin/content/moderation',
+          '/admin/course-faq-reports',
+          '/admin/reviews',
+        ],
+        icon: 'support',
+      },
       { id: 'notifications', label: 'Thông báo', href: '/admin/notifications', icon: 'notifications' },
     ],
   },

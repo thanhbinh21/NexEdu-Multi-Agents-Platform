@@ -230,18 +230,72 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
     if (!notification) throw new Error('NOTIFICATION_NOT_FOUND');
     if (notification.status !== 'FAILED') throw new Error('NOTIFICATION_NOT_RETRYABLE');
     if (notification.channel !== 'EMAIL') throw new Error('NOTIFICATION_CHANNEL_NOT_RETRYABLE');
-    if (notification.type !== 'PAYMENT_SUCCESS' && notification.type !== 'ENROLLMENT_CREATED') {
-      throw new Error('NOTIFICATION_RETRY_UNSUPPORTED');
-    }
-    if (!isRetryableEmailFailure(notification.lastError)) {
-      throw new Error(notification.lastError === 'EMAIL_DELIVERY_UNCERTAIN' ? 'NOTIFICATION_DELIVERY_UNCERTAIN' : 'NOTIFICATION_NOT_RETRYABLE');
-    }
 
-    const userData = await getUserData(notification.userId, notification.traceId || '');
-    if (!userData) throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');
     const metadata = (notification.metadata && typeof notification.metadata === 'object' && !Array.isArray(notification.metadata))
       ? notification.metadata as Record<string, unknown>
       : {};
+    const isSecurityReceipt = notification.sourceService === 'auth-service' || Boolean(metadata.securityEventType);
+    const isAdminDirect = notification.type === 'SYSTEM'
+      && !isSecurityReceipt
+      && (notification.sourceResourceType === 'ADMIN_DIRECT' || metadata.directMessage === true);
+    const isAdminBroadcast = notification.type === 'ADMIN_BROADCAST';
+    const isTransactional = notification.type === 'PAYMENT_SUCCESS' || notification.type === 'ENROLLMENT_CREATED';
+
+    if (!isTransactional && !isAdminDirect && !isAdminBroadcast) {
+      throw new Error('NOTIFICATION_RETRY_UNSUPPORTED');
+    }
+    if (isTransactional && !isRetryableEmailFailure(notification.lastError)) {
+      throw new Error(notification.lastError === 'EMAIL_DELIVERY_UNCERTAIN' ? 'NOTIFICATION_DELIVERY_UNCERTAIN' : 'NOTIFICATION_NOT_RETRYABLE');
+    }
+    if ((isAdminDirect || isAdminBroadcast) && notification.lastError === 'EMAIL_DELIVERY_UNCERTAIN') {
+      throw new Error('NOTIFICATION_DELIVERY_UNCERTAIN');
+    }
+
+    const userData = await getUserData(notification.userId, notification.traceId || '');
+    if (!userData || !userData.email) throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');
+
+    if (isAdminDirect || isAdminBroadcast) {
+      const retryClaim = await withRetry(() => this.prisma.notification.updateMany({
+        where: { id: notification.id, status: 'FAILED', lastError: notification.lastError },
+        data: { status: 'PENDING', lastError: null, attemptCount: { increment: 1 } },
+      }));
+      if (retryClaim.count !== 1) throw new Error('NOTIFICATION_NOT_RETRYABLE');
+
+      const safeTitle = String(notification.title || 'Thông báo từ NexEdu').replace(/[<>&"]/g, '');
+      const safeBody = String(notification.body || '').replace(/[<>&"]/g, '').replace(/\r?\n/g, '<br/>');
+      try {
+        const receipt = await this.emailDelivery.sendAdminNotificationEmail(
+          userData.email,
+          `[NexEdu] ${safeTitle}`,
+          `<p>${safeBody}</p>`,
+          notification.eventId || notification.id,
+        );
+        const isDevSink = receipt.deliveryMode === 'DEV_SINK';
+        const nextStatus = isDevSink ? 'MOCKED' : 'SENT';
+        await withRetry(() => this.prisma.notification.updateMany({
+          where: { id: notification.id, status: 'PENDING' },
+          data: {
+            status: nextStatus,
+            sentAt: isDevSink ? null : new Date(),
+            lastError: null,
+            metadata: {
+              ...metadata,
+              deliveryMode: receipt.deliveryMode,
+              ...(isDevSink ? { sinkRecordedAt: receipt.sinkRecordedAt } : { messageId: receipt.messageId }),
+            },
+          },
+        }));
+        return { id: notification.id, status: nextStatus };
+      } catch (error) {
+        const code = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNAVAILABLE';
+        await withRetry(() => this.prisma.notification.updateMany({
+          where: { id: notification.id, status: 'PENDING' },
+          data: { status: 'FAILED', lastError: code },
+        }));
+        throw new EmailDeliveryError(code);
+      }
+    }
+
     let html: string;
     let subject: string;
     if (notification.type === 'PAYMENT_SUCCESS') {

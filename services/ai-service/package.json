@@ -14,6 +14,8 @@
     "ai:background:restore": "node ../../scripts/with-development-database.mjs --service ai -- node dist/learning-operator/jobs/background-transport-activation.js --restore",
     "ai:background:backfill": "node ../../scripts/with-development-database.mjs --service ai -- node dist/learning-operator/jobs/background-transport-backfill.js",
     "ai:qualification": "node ../../scripts/with-development-database.mjs --service ai -- node dist/qualification/runner.js",
+    "ai:usage-history:import": "node ../../scripts/development/ai-usage-history.mjs",
+    "demo:finance:expand": "node ../../scripts/development/finance-demo-expansion.mjs",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:migrate": "node ../../scripts/with-development-database.mjs --service ai --migration-target -- prisma migrate dev",

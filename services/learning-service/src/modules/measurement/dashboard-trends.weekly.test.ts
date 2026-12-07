@@ -31,7 +31,7 @@ const fixture = Prisma.sql`
   )
 `;
 
-async function queryFixture(interval?: 'day' | 'week') {
+async function queryFixture(interval?: 'hour' | 'day' | 'week' | 'month', customRange?: { from: string; to: string }) {
   const db = new PrismaClient({ adapter: createLearningPrismaAdapter() });
   let body: { data: { interval: string; series: Array<{ bucketKey: string; enrollments: number; activeAccounts: number }> } };
   const response = {
@@ -43,7 +43,7 @@ async function queryFixture(interval?: 'day' | 'week') {
   } as never);
   try {
     await controller.getTrends({ headers: {}, query: {
-      from: '2026-10-24T17:00:00.000Z', to: '2026-11-09T17:00:00.000Z', ...(interval ? { interval } : {}),
+      from: customRange?.from ?? '2026-10-24T17:00:00.000Z', to: customRange?.to ?? '2026-11-09T17:00:00.000Z', ...(interval ? { interval } : {}),
     } } as never, response as never);
     return body!.data;
   } finally { await db.$disconnect(); }
@@ -59,6 +59,25 @@ describe('Weekly dashboard aggregation against PostgreSQL', () => {
       { bucketKey: '2026-11-09', enrollments: 1, activeAccounts: 1 },
     ]);
     expect(result.interval).toBe('week');
+  }, 20000);
+
+  it('deduplicates people across the full month bucket and formats YYYY-MM in Vietnam time', async () => {
+    const result = await queryFixture('month');
+    expect(result.interval).toBe('month');
+    expect(result.series).toEqual([
+      { bucketKey: '2026-10', enrollments: 4, activeAccounts: 2 },
+      { bucketKey: '2026-11', enrollments: 2, activeAccounts: 2 },
+    ]);
+  }, 20000);
+
+  it('buckets hourly events in Vietnam time with YYYY-MM-DDTHH format', async () => {
+    const result = await queryFixture('hour', { from: '2026-10-24T17:00:00.000Z', to: '2026-10-25T17:00:00.000Z' });
+    expect(result.interval).toBe('hour');
+    expect(result.series).toEqual([
+      { bucketKey: '2026-10-25T00', enrollments: 1, activeAccounts: 0 },
+      { bucketKey: '2026-10-25T01', enrollments: 0, activeAccounts: 1 },
+      { bucketKey: '2026-10-25T23', enrollments: 1, activeAccounts: 1 },
+    ]);
   }, 20000);
 
   it('preserves daily aggregation when interval is omitted', async () => {
