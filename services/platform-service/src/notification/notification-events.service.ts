@@ -410,22 +410,31 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
 
     const creatorPathPaymentHandler = async (event: KafkaEventEnvelope<CreatorPathOrderCompletedEvent>) => {
       const data = CreatorPathOrderCompletedSchema.parse(event.data);
-      await withRetry(() => this.prisma.notification.upsert({
+      const notification = await withRetry(() => this.prisma.notification.upsert({
         where: { eventId: event.event_id },
         create: {
           userId: data.user_id,
           type: 'PAYMENT_SUCCESS',
-          channel: 'IN_APP',
-          status: 'SENT',
+          channel: 'EMAIL',
+          status: 'PENDING',
           title: 'Đã nhận thanh toán',
           body: `Đã nhận ${data.amount.toLocaleString('vi-VN')} ${data.currency} cho đơn hàng lộ trình Creator. Hệ thống đang hoàn tất quyền học.`,
           metadata: { orderId: data.order_id, creatorPathId: data.creator_path_id, amount: data.amount, currency: data.currency },
           eventId: event.event_id,
           traceId: event.trace_id,
-          sentAt: new Date(),
         },
         update: {},
       }));
+      if (notification.status !== 'PENDING' && !(notification.status === 'FAILED' && isRetryableEmailFailure(notification.lastError))) return;
+      const userData = await getUserData(data.user_id, event.trace_id);
+      if (!userData?.email) throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');
+      await this.deliverEmail({
+        notificationId: notification.id,
+        eventId: event.event_id,
+        to: userData.email,
+        subject: 'Đã ghi nhận thanh toán trên NexEdu',
+        html: getPaymentSuccessTemplate(userData.name, data.amount, data.currency, data.order_id),
+      });
     };
     const creatorPathPaymentTopics: KafkaTopic[] = [
       TOPICS.CREATOR_PATH_ORDER_COMPLETED,
@@ -583,6 +592,8 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
     const enrollmentHandler = async (event: KafkaEventEnvelope<EnrollmentCreatedEvent>) => {
       const { user_id, course_id, order_id } = event.data;
       if (event.data.enrollment_kind === 'TRIAL' || order_id.startsWith('TRIAL-')) return;
+      // Path purchases already produce one payment notification for the whole Path.
+      if (event.data.creator_path_id) return;
 
       const notification = await withRetry(() =>
         this.prisma.notification.upsert({

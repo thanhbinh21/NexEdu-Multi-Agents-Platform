@@ -1,0 +1,322 @@
+{
+  "service": "auth-service",
+  "basis": "SOURCE_REACHABILITY_AUDIT; không phải đo traffic hoặc dữ liệu DB",
+  "column_policy": "Giữ các cột vật lý trong bảng active; cột tương thích không bị bỏ chỉ vì tên cũ.",
+  "tables": [
+    {
+      "model": "User",
+      "table": "users",
+      "status": "ACTIVE",
+      "purpose": "Tài khoản và xác thực",
+      "evidence": [
+        "services/auth-service/src/auth/auth.service.ts:185",
+        "services/auth-service/src/auth/auth.service.ts:244",
+        "services/auth-service/src/auth/auth.service.ts:299",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AuthController -> AuthService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "GoogleOAuthIdentity",
+      "table": "oauth_identities",
+      "status": "ACTIVE",
+      "purpose": "Định danh Google",
+      "evidence": [
+        "services/auth-service/src/auth/google-oauth.service.ts:174",
+        "services/auth-service/src/auth/google-oauth.service.ts:235",
+        "services/auth-service/src/auth/google-oauth.service.ts:272",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AuthController -> AuthService -> GoogleOAuthService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "GoogleOAuthState",
+      "table": "oauth_states",
+      "status": "ACTIVE",
+      "purpose": "State/PKCE Google",
+      "evidence": [
+        "services/auth-service/src/auth/google-oauth.service.ts:93",
+        "services/auth-service/src/auth/google-oauth.service.ts:114",
+        "services/auth-service/src/auth/google-oauth.service.ts:199",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AuthController -> AuthService -> GoogleOAuthService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "GoogleOAuthHandoff",
+      "table": "oauth_handoffs",
+      "status": "ACTIVE",
+      "purpose": "Mã bàn giao OAuth",
+      "evidence": [
+        "services/auth-service/src/auth/google-oauth.service.ts:314",
+        "services/auth-service/src/auth/google-oauth.service.ts:346",
+        "services/auth-service/src/auth/google-oauth.service.ts:377",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AuthController -> AuthService -> GoogleOAuthService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "PasswordResetToken",
+      "table": "password_reset_tokens",
+      "status": "ACTIVE",
+      "purpose": "Token đặt lại/thiết lập mật khẩu",
+      "evidence": [
+        "services/auth-service/src/auth/auth.service.ts:290",
+        "services/auth-service/src/auth/auth.service.ts:307",
+        "services/auth-service/src/auth/auth.service.ts:360",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AuthController password reset/setup -> AuthService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "RefreshToken",
+      "table": "refresh_tokens",
+      "status": "ACTIVE",
+      "purpose": "Xoay refresh token và chống replay",
+      "evidence": [
+        "services/auth-service/src/auth/session.service.ts:145",
+        "services/auth-service/src/auth/session.service.ts:187",
+        "services/auth-service/src/auth/session.service.ts:190",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AuthController refresh -> AuthService -> AuthSessionService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "AuthSession",
+      "table": "auth_sessions",
+      "status": "ACTIVE",
+      "purpose": "Phiên và thu hồi phiên",
+      "evidence": [
+        "services/auth-service/src/auth/session.service.ts:137",
+        "services/auth-service/src/auth/session.service.ts:263",
+        "services/auth-service/src/auth/session.service.ts:288",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AuthController sessions/refresh -> AuthSessionService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "AuthChallenge",
+      "table": "auth_challenges",
+      "status": "ACTIVE",
+      "purpose": "OTP đăng ký/xác minh/xác thực lại",
+      "evidence": [
+        "services/auth-service/src/auth/email-verification.service.ts:109",
+        "services/auth-service/src/auth/email-verification.service.ts:146",
+        "services/auth-service/src/auth/email-verification.service.ts:151",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AuthController -> AuthService -> EmailVerificationService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "AuditLog",
+      "table": "audit_logs",
+      "status": "ACTIVE",
+      "purpose": "Nhật ký bảo mật và quản trị",
+      "evidence": [
+        "services/auth-service/src/admin/admin.service.ts:897",
+        "services/auth-service/src/admin/admin.service.ts:898",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AdminController audit-logs; các service ghi audit mới",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "SystemConfig",
+      "table": "system_configs",
+      "status": "ACTIVE",
+      "purpose": "Cấu hình hệ thống",
+      "evidence": [
+        "services/auth-service/src/admin/admin.service.ts:924",
+        "services/auth-service/src/admin/admin.service.ts:951",
+        "services/auth-service/src/admin/admin.service.ts:952",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AdminController system-configs; InternalController đọc",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "SupportTicket",
+      "table": "support_tickets",
+      "status": "ACTIVE",
+      "purpose": "Yêu cầu hỗ trợ",
+      "evidence": [
+        "services/auth-service/src/support/support.service.ts:258",
+        "services/auth-service/src/support/support.service.ts:259",
+        "services/auth-service/src/support/support.service.ts:319",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "SupportController/AdminController -> SupportService/AdminService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "SupportTicketReply",
+      "table": "support_ticket_replies",
+      "status": "ACTIVE",
+      "purpose": "Phản hồi hỗ trợ",
+      "evidence": [
+        "services/auth-service/src/support/support.service.ts:448",
+        "services/auth-service/src/support/support.service.ts:466",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "SupportController reply -> SupportService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "SupportCaseEvent",
+      "table": "support_case_events",
+      "status": "ACTIVE",
+      "purpose": "Sự kiện hỗ trợ",
+      "evidence": [
+        "services/auth-service/src/support/support.service.ts:473",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "SupportService reply transaction ghi mới",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "InstructorRequest",
+      "table": "instructor_requests",
+      "status": "ACTIVE",
+      "purpose": "Hồ sơ ứng tuyển/cập nhật minh chứng Creator",
+      "evidence": [
+        "services/auth-service/src/instructor-request/instructor-request.service.ts:254",
+        "services/auth-service/src/instructor-request/instructor-request.service.ts:258",
+        "services/auth-service/src/instructor-request/instructor-request.service.ts:280",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "InstructorRequestController creator/application -> InstructorRequestService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "CreatorCredential",
+      "table": "creator_credentials",
+      "status": "ACTIVE",
+      "purpose": "Quyền Creator hiện hành",
+      "evidence": [
+        "services/auth-service/src/admin/admin.service.ts:677",
+        "services/auth-service/src/admin/admin.service.ts:704",
+        "services/auth-service/src/admin/admin.service.ts:715",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AdminController creator-credential; InternalService xác thực",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "CreatorAccessRequest",
+      "table": "creator_access_requests",
+      "status": "ACTIVE",
+      "purpose": "Duyệt yêu cầu/lời mời Creator",
+      "evidence": [
+        "services/auth-service/src/auth/creator-access.service.ts:83",
+        "services/auth-service/src/auth/creator-access.service.ts:94",
+        "services/auth-service/src/auth/creator-access.service.ts:142",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "CreatorAccessController/AdminCreatorAccessController -> CreatorAccessService",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "CreatorInvitationOutbox",
+      "table": "creator_invitation_outbox",
+      "status": "ACTIVE",
+      "purpose": "Outbox lời mời Creator",
+      "evidence": [
+        "services/auth-service/src/auth/creator-access.service.ts:170",
+        "services/auth-service/src/auth/creator-access.service.ts:174",
+        "services/auth-service/src/auth/creator-access.service.ts:423",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "CreatorAccessService ghi; main.ts startCreatorInvitationOutboxWorker",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "CreatorCredentialDecision",
+      "table": "creator_credential_decisions",
+      "status": "ACTIVE",
+      "purpose": "Quyết định quyền Creator",
+      "evidence": [
+        "services/auth-service/src/admin/admin.service.ts:653",
+        "services/auth-service/src/admin/admin.service.ts:730",
+        "services/auth-service/src/admin/admin.service.ts:758",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AdminController creator-credential -> AdminService ghi mới",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "NotificationOutbox",
+      "table": "notification_outbox",
+      "status": "ACTIVE",
+      "purpose": "Outbox thông báo Auth/hỗ trợ",
+      "evidence": [
+        "services/auth-service/src/notification-outbox/notification-outbox.ts:84",
+        "services/auth-service/src/notification-outbox/notification-outbox.ts:128",
+        "services/auth-service/src/notification-outbox/notification-outbox.ts:137",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "Các service enqueue; main.ts startAuthNotificationOutboxWorker",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "AdminCapabilityGrant",
+      "table": "admin_capability_grants",
+      "status": "ACTIVE",
+      "purpose": "Capability cho Admin",
+      "evidence": [
+        "services/auth-service/src/admin/admin-grants.service.ts:77",
+        "services/auth-service/src/admin/admin-grants.service.ts:166",
+        "services/auth-service/src/admin/admin-grants.service.ts:213",
+        "services/auth-service/src/app.module.ts"
+      ],
+      "reachability": "AdminController grants -> AdminGrantsService; internal verification",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "AdminReauthProof",
+      "table": "admin_reauth_proofs",
+      "status": "ACTIVE",
+      "purpose": "Bằng chứng xác thực lại một lần",
+      "evidence": [
+        "services/auth-service/src/admin/admin-grants.service.ts:329",
+        "services/auth-service/src/admin/admin-grants.service.ts:370",
+        "services/auth-service/src/admin/admin-grants.service.ts:387",
+        "services/auth-service/src/app.module.ts",
+        "services/auth-service/src/internal/internal.controller.ts:25"
+      ],
+      "reachability": "AdminController reauth/verify -> AdminGrantsService; InternalController /internal/admin/reauth/consume -> AdminGrantsService.consumeReauthProof",
+      "reason": "Truy cập Prisma trong controller/provider/worker được đăng ký từ entrypoint hiện hành; không dùng test/seed làm bằng chứng."
+    },
+    {
+      "model": "AiAccessGrant",
+      "table": "ai_access_grants",
+      "status": "INACTIVE",
+      "purpose": "Cơ chế grant/mutation quyền AI cũ còn trong schema",
+      "evidence": [
+        "services/auth-service/prisma/schema.prisma:502",
+        "services/auth-service/prisma/migrations/202611280001_ai_access_grants/migration.sql"
+      ],
+      "reachability": "Không có caller delegate/raw SQL trong apps/services/packages/scripts; ngoài schema/migration chỉ release packaging nhắc tên.",
+      "reason": "Đã tìm model, delegate lowerCamel và tên vật lý trên code sản phẩm; không tìm thấy runtime read/write. Không suy dữ liệu rỗng hoặc cấp quyền xóa DB."
+    },
+    {
+      "model": "AiAccessMutation",
+      "table": "ai_access_mutations",
+      "status": "INACTIVE",
+      "purpose": "Cơ chế grant/mutation quyền AI cũ còn trong schema",
+      "evidence": [
+        "services/auth-service/prisma/schema.prisma:521",
+        "services/auth-service/prisma/migrations/202611280001_ai_access_grants/migration.sql"
+      ],
+      "reachability": "Không có caller delegate/raw SQL trong apps/services/packages/scripts; ngoài schema/migration chỉ release packaging nhắc tên.",
+      "reason": "Đã tìm model, delegate lowerCamel và tên vật lý trên code sản phẩm; không tìm thấy runtime read/write. Không suy dữ liệu rỗng hoặc cấp quyền xóa DB."
+    }
+  ]
+}

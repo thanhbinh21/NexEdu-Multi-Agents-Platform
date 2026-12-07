@@ -1,0 +1,594 @@
+// Simplified business ERD: selected source-active catalog tables, 2026-12-06.
+// Source: services/catalog-service/prisma/schema.prisma and prisma/migrations/*/migration.sql.
+// Prisma UUID and @updatedAt behavior adds no database defaults unless SQL declares one.
+// Only SQL foreign keys are drawn; non-FK IDs remain logical references.
+Project nexedu_catalog {
+  database_type: 'PostgreSQL'
+  Note: 'Simplified report ERD: 20 of 32 source-active tables shown. Technical/history/workflow details are omitted for presentation; see ../DBML-SELECTION.json. This is not the full physical database schema or a deletion plan.'
+}
+Enum "CourseStatus" {
+  "DRAFT"
+  "PUBLISHED"
+  "ARCHIVED"
+}
+
+Enum "CourseVersionStatus" {
+  "DRAFT"
+  "PUBLISHED"
+  "RETIRED"
+}
+
+Enum "CourseLevel" {
+  "BEGINNER"
+  "INTERMEDIATE"
+  "ADVANCED"
+}
+
+Enum "LessonType" {
+  "VIDEO"
+  "ARTICLE"
+}
+
+Enum "LessonSourceType" {
+  "UPLOAD"
+  "YOUTUBE"
+}
+
+Table "categories" {
+  "id" TEXT [not null]
+  "name" TEXT [not null]
+  "slug" TEXT [not null]
+  "order" INTEGER [not null, default: 0]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "categories_pkey"]
+    name [unique, name: "categories_name_key"]
+    slug [unique, name: "categories_slug_key"]
+  }
+}
+
+Table "courses" {
+  "id" TEXT [not null]
+  "title" TEXT [not null]
+  "slug" TEXT [not null]
+  "creator_resource_kind" TEXT [not null, default: 'COURSE']
+  "description" TEXT
+  "thumbnail" TEXT
+  "price" DECIMAL(10,2) [not null, default: 0]
+  "draft_price" DECIMAL(10,2)
+  "authoring_draft" JSONB
+  "level" CourseLevel [not null, default: 'BEGINNER']
+  "status" CourseStatus [not null, default: 'DRAFT']
+  "discovery_status" TEXT [not null, default: 'VISIBLE']
+  "sale_status" TEXT [not null, default: 'OPEN']
+  "serving_status" TEXT [not null, default: 'AVAILABLE']
+  "moderation_version" INTEGER [not null, default: 1]
+  "moderation_reason" TEXT
+  "category_id" TEXT
+  "instructor_id" TEXT [not null]
+  "total_lessons" INTEGER [not null, default: 0]
+  "total_duration" INTEGER [not null, default: 0]
+  "average_rating" "DOUBLE PRECISION" [not null, default: 0]
+  "rating_count" INTEGER [not null, default: 0]
+  "enrollment_count" INTEGER [not null, default: 0]
+  "draft_revision" INTEGER [not null, default: 0]
+  "draft_editor_ids" JSONB [not null, default: '[]']
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  "creator_deleted_at" TIMESTAMP(3)
+  "qa_enabled" BOOLEAN
+  "qa_configuration_revision" INTEGER [not null, default: 0]
+
+  Indexes {
+    id [pk, name: "courses_pkey"]
+    slug [unique, name: "courses_slug_key"]
+    instructor_id [name: "courses_instructor_id_idx"]
+    (instructor_id, creator_resource_kind, status) [name: "courses_instructor_id_creator_resource_kind_status_idx"]
+    status [name: "courses_status_idx"]
+    category_id [name: "courses_category_id_idx"]
+    (average_rating [desc], enrollment_count [desc]) [name: "courses_average_rating_enrollment_count_idx"]
+    price [name: "courses_price_idx"]
+    (created_at [desc]) [name: "courses_created_at_idx"]
+    (status, category_id) [name: "courses_status_category_id_idx"]
+    (status, level) [name: "courses_status_level_idx"]
+    (status, created_at [desc]) [name: "courses_status_created_at_idx"]
+  }
+}
+
+Table "creator_learning_paths" {
+  "id" TEXT [not null]
+  "slug" TEXT [not null]
+  "creator_id" TEXT [not null]
+  "status" TEXT [not null, default: 'DRAFT']
+  "moderation_status" TEXT [not null, default: 'VISIBLE']
+  "moderation_version" INTEGER [not null, default: 0]
+  "moderation_reason" TEXT
+  "moderated_by" TEXT
+  "moderated_at" TIMESTAMP(3)
+  "draft_document" JSONB [not null]
+  "draft_revision" INTEGER [not null, default: 0]
+  "public_snapshot" JSONB
+  "public_revision" INTEGER
+  "public_fingerprint" TEXT
+  "published_at" TIMESTAMP(3)
+  "archived_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  "qa_enabled" BOOLEAN [default: false]
+  "qa_configuration_revision" INTEGER [not null, default: 0]
+
+  Indexes {
+    id [pk, name: "creator_learning_paths_pkey"]
+    slug [unique, name: "creator_learning_paths_slug_key"]
+    (creator_id, updated_at [desc]) [name: "creator_learning_paths_creator_id_updated_at_idx"]
+    (status, published_at [desc]) [name: "creator_learning_paths_status_published_at_idx"]
+    (moderation_status, published_at [desc]) [name: "creator_learning_paths_moderation_status_published_at_idx"]
+  }
+}
+
+Table "creator_learning_path_publications" {
+  "id" TEXT [not null]
+  "path_id" TEXT [not null]
+  "revision" INTEGER [not null]
+  "draft_revision" INTEGER [not null]
+  "fingerprint" TEXT [not null]
+  "snapshot" JSONB [not null]
+  "published_by" TEXT [not null]
+  "published_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "creator_learning_path_publications_pkey"]
+    (path_id, published_at [desc]) [name: "creator_learning_path_publications_path_id_published_at_idx"]
+    (path_id, revision) [unique, name: "creator_learning_path_publications_path_id_revision_key"]
+    (id, path_id) [unique, name: "creator_learning_path_publications_id_path_id_key"]
+  }
+}
+
+Table "creator_learning_path_moderation_actions" {
+  "id" TEXT [not null]
+  "path_id" TEXT [not null]
+  "command_id" TEXT [not null]
+  "action" TEXT [not null]
+  "from_status" TEXT [not null]
+  "to_status" TEXT [not null]
+  "moderation_version" INTEGER [not null]
+  "actor_id" TEXT [not null]
+  "reason" TEXT [not null]
+  "trace_id" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "creator_learning_path_moderation_actions_pkey"]
+    command_id [unique, name: "creator_learning_path_moderation_actions_command_id_key"]
+    (path_id, created_at [desc]) [name: "creator_learning_path_moderation_actions_path_id_created_at_idx"]
+  }
+}
+
+Table "creator_path_feedback_threads" {
+  "id" TEXT [not null]
+  "path_id" TEXT [not null]
+  "publication_id" TEXT [not null]
+  "creator_id" TEXT [not null]
+  "public_revision" INTEGER [not null]
+  "public_fingerprint" TEXT [not null]
+  "subject" VARCHAR(120) [not null]
+  "status" TEXT [not null, default: 'WAITING_CREATOR']
+  "created_by" TEXT [not null]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "creator_path_feedback_threads_pkey"]
+    (status, updated_at [desc]) [name: "creator_path_feedback_threads_status_updated_at_idx"]
+    (path_id, public_revision, created_at [desc]) [name: "creator_path_feedback_threads_path_id_public_revision_creat_idx"]
+    (creator_id, updated_at [desc]) [name: "creator_path_feedback_threads_creator_id_updated_at_idx"]
+  }
+}
+
+Table "creator_path_feedback_messages" {
+  "id" TEXT [not null]
+  "thread_id" TEXT [not null]
+  "author_id" TEXT [not null]
+  "author_role" TEXT [not null]
+  "message" TEXT [not null]
+  "report_updated" BOOLEAN [not null, default: false]
+  "updated_public_revision" INTEGER
+  "command_id" TEXT [not null]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "creator_path_feedback_messages_pkey"]
+    (thread_id, created_at, id) [name: "creator_path_feedback_messages_thread_id_created_at_id_idx"]
+    (author_id, command_id) [unique, name: "creator_path_feedback_messages_author_id_command_id_key"]
+  }
+}
+
+Table "creator_learning_path_submissions" {
+  "id" TEXT [not null]
+  "path_id" TEXT [not null]
+  "submitted_by" TEXT [not null]
+  "draft_revision" INTEGER [not null]
+  "fingerprint" TEXT [not null]
+  "snapshot" JSONB [not null]
+  "revision" INTEGER [not null, default: 1]
+  "status" TEXT [not null, default: 'SUBMITTED']
+  "reason" TEXT
+  "reviewed_by" TEXT
+  "reviewed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "creator_learning_path_submissions_pkey"]
+    (path_id, created_at [desc]) [name: "creator_learning_path_submissions_path_id_created_at_idx"]
+    (status, created_at, id) [name: "creator_learning_path_submissions_status_created_at_id_idx"]
+  }
+}
+
+Table "chapters" {
+  "id" TEXT [not null]
+  "title" TEXT [not null]
+  "order" INTEGER [not null, default: 0]
+  "is_published" BOOLEAN [not null, default: false]
+  "course_id" TEXT [not null]
+  "draft_removed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "chapters_pkey"]
+    course_id [name: "chapters_course_id_idx"]
+  }
+}
+
+Table "lessons" {
+  "id" TEXT [not null]
+  "title" TEXT [not null]
+  "order" INTEGER [not null, default: 0]
+  "video_url" TEXT
+  "media_asset_id" TEXT
+  "transcript_selections" JSONB
+  "source_type" LessonSourceType [not null, default: 'UPLOAD']
+  "content" TEXT
+  "duration" INTEGER [not null, default: 0]
+  "is_published" BOOLEAN [not null, default: false]
+  "is_free" BOOLEAN [not null, default: false]
+  "chapter_id" TEXT [not null]
+  "draft_removed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "lessons_pkey"]
+    chapter_id [name: "lessons_chapter_id_idx"]
+    media_asset_id [name: "lessons_media_asset_id_idx"]
+  }
+}
+
+Table "course_versions" {
+  "id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "version_number" INTEGER [not null]
+  "creator_resource_kind" TEXT [not null, default: 'COURSE']
+  "status" CourseVersionStatus [not null, default: 'DRAFT']
+  "title" TEXT [not null]
+  "category_id" TEXT
+  "description" TEXT
+  "thumbnail" TEXT
+  "price" DECIMAL(10,2) [not null, default: 0]
+  "level" CourseLevel [not null, default: 'BEGINNER']
+  "source_fingerprint" TEXT [not null]
+  "definition_quality" TEXT [not null, default: 'NATIVE_V2']
+  "outcomes" JSONB [not null, default: '[]']
+  "target_learners" JSONB [not null, default: '[]']
+  "prerequisites" JSONB [not null, default: '[]']
+  "workload" TEXT
+  "workload_breakdown" JSONB [not null, default: '{}']
+  "language" TEXT [not null, default: 'vi']
+  "completion_summary" TEXT
+  "accessibility_summary" TEXT
+  "completion_policy" JSONB [not null, default: '{}']
+  "creator_content" JSONB
+  "creator_content_document" JSONB
+  "creator_composition" JSONB
+  "published_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "course_versions_pkey"]
+    (course_id, status) [name: "course_versions_course_id_status_idx"]
+    creator_content_document [type: gin, name: "course_versions_creator_content_document_idx"]
+    (course_id, version_number) [unique, name: "course_versions_course_id_version_number_key"]
+    (course_id, source_fingerprint) [unique, name: "course_versions_course_id_source_fingerprint_key"]
+  }
+}
+
+Table "section_versions" {
+  "id" TEXT [not null]
+  "course_version_id" TEXT [not null]
+  "stable_section_key" TEXT [not null]
+  "title" TEXT [not null]
+  "order" INTEGER [not null, default: 0]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "section_versions_pkey"]
+    course_version_id [name: "section_versions_course_version_id_idx"]
+  }
+}
+
+Table "lesson_versions" {
+  "id" TEXT [not null]
+  "section_version_id" TEXT [not null]
+  "stable_lesson_key" TEXT [not null]
+  "title" TEXT [not null]
+  "order" INTEGER [not null, default: 0]
+  "type" LessonType [not null, default: 'VIDEO']
+  "video_source" LessonSourceType
+  "media_asset_id" TEXT
+  "video_url" TEXT
+  "content" TEXT
+  "duration" INTEGER [not null, default: 0]
+  "is_required" BOOLEAN [not null, default: true]
+  "is_free" BOOLEAN [not null, default: false]
+  "completion_rule" JSONB [not null, default: '{"type":"WATCH_THRESHOLD","thresholdPercent":80}']
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "lesson_versions_pkey"]
+    section_version_id [name: "lesson_versions_section_version_id_idx"]
+  }
+}
+
+Table "lesson_transcripts" {
+  "id" TEXT [not null]
+  "lesson_id" TEXT [not null]
+  "source_type" TEXT [not null]
+  "content_kind" TEXT [not null, default: 'VERBATIM_TRANSCRIPT']
+  "provider" TEXT
+  "model" TEXT
+  "media_asset_id" TEXT
+  "parent_transcript_id" TEXT
+  "language" TEXT [not null, default: 'vi']
+  "status" TEXT [not null, default: 'PENDING']
+  "full_text" TEXT
+  "review_status" TEXT [not null, default: 'PENDING']
+  "reviewed_by" TEXT
+  "reviewed_at" TIMESTAMP(3)
+  "lesson_version_id" TEXT
+  "segments" JSONB
+  "duration_sec" INTEGER
+  "duration_exact_sec" "DOUBLE PRECISION"
+  "file_size_mb" INTEGER
+  "confidence" "DOUBLE PRECISION"
+  "content_hash" TEXT
+  "video_hash" TEXT
+  "job_id" TEXT
+  "error_code" TEXT
+  "error_message" TEXT
+  "generated_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "lesson_transcripts_pkey"]
+    lesson_id [name: "lesson_transcripts_lesson_id_idx"]
+    status [name: "lesson_transcripts_status_idx"]
+    (source_type, status) [name: "lesson_transcripts_source_type_status_idx"]
+    lesson_version_id [name: "lesson_transcripts_lesson_version_id_idx"]
+    review_status [name: "lesson_transcripts_review_status_idx"]
+    video_hash [name: "lesson_transcripts_video_hash_idx"]
+  }
+}
+
+Table "certificate_templates" {
+  "id" TEXT [not null]
+  "instructor_id" TEXT [not null]
+  "name" TEXT [not null]
+  "description" TEXT
+  "preview_url" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "certificate_templates_pkey"]
+    instructor_id [name: "certificate_templates_instructor_id_idx"]
+  }
+}
+
+Table "course_certificate_templates" {
+  "id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "template_id" TEXT [not null]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "course_certificate_templates_pkey"]
+    template_id [name: "course_certificate_templates_template_id_idx"]
+    (course_id, template_id) [unique, name: "course_certificate_templates_course_id_template_id_key"]
+  }
+}
+
+Table "reviews" {
+  "id" TEXT [not null]
+  "user_id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "rating" INTEGER [not null]
+  "comment" TEXT
+  "is_flagged" BOOLEAN [not null, default: false]
+  "moderation_status" TEXT [not null, default: 'VISIBLE']
+  "moderation_version" INTEGER [not null, default: 1]
+  "moderation_reason" TEXT
+  "hidden_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "reviews_pkey"]
+    course_id [name: "reviews_course_id_idx"]
+    is_flagged [name: "reviews_is_flagged_idx"]
+    (user_id, course_id) [unique, name: "reviews_user_id_course_id_key"]
+  }
+}
+
+Table "course_review_submissions" {
+  "id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "course_version_id" TEXT [not null]
+  "submitted_by" TEXT [not null]
+  "editor_ids" JSONB [not null, default: '[]']
+  "draft_revision" INTEGER [not null]
+  "source_fingerprint" TEXT [not null]
+  "publish_input" JSONB [not null]
+  "revision" INTEGER [not null, default: 1]
+  "status" TEXT [not null, default: 'SUBMITTED']
+  "reason" TEXT
+  "reviewed_by" TEXT
+  "reviewed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "course_review_submissions_pkey"]
+    (course_id, created_at [desc]) [name: "course_review_submissions_course_id_created_at_idx"]
+    (status, created_at, id) [name: "course_review_submissions_status_created_at_id_idx"]
+    course_id [name: "course_review_submissions_active_course_idx", note: 'Partial UNIQUE in SQL only when status is SUBMITTED or APPROVED; not unconditional.']
+  }
+}
+
+Table "course_metadata_proposals" {
+  "id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "actor_id" TEXT [not null]
+  "base_draft_revision" INTEGER [not null]
+  "source_hash" TEXT [not null]
+  "source_context" TEXT [not null]
+  "targets" JSONB [not null]
+  "base_values" JSONB [not null]
+  "patch" JSONB [not null]
+  "mode" TEXT [not null]
+  "model" TEXT [not null]
+  "prompt_version" TEXT [not null]
+  "schema_version" TEXT [not null]
+  "usage" JSONB [not null, default: '{}']
+  "status" TEXT [not null, default: 'PROPOSED']
+  "selected_targets" JSONB
+  "applied_draft_revision" INTEGER
+  "applied_at" TIMESTAMP(3)
+  "rejected_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Checks {
+    `"status" IN ('GENERATING', 'FAILED', 'PROPOSED', 'APPLIED', 'REJECTED')` [name: 'course_metadata_proposals_status_check']
+  }
+
+  Indexes {
+    id [pk, name: "course_metadata_proposals_pkey"]
+    (course_id, created_at) [name: "course_metadata_proposals_course_id_created_at_idx"]
+    (actor_id, status, created_at) [name: "course_metadata_proposals_actor_id_status_created_at_idx"]
+    (actor_id, mode, created_at) [name: "course_metadata_proposals_actor_id_mode_created_at_idx"]
+  }
+}
+
+Table "creator_item_resource_proposals" {
+  "id" TEXT [not null]
+  "course_id" TEXT [not null]
+  "course_version_id" TEXT [not null]
+  "creator_id" TEXT [not null]
+  "source_kind" TEXT [not null]
+  "source_key" TEXT [not null]
+  "section_version_id" TEXT
+  "lesson_version_id" TEXT
+  "resource_key" TEXT
+  "target_item_id" TEXT [not null]
+  "coverage" TEXT [not null]
+  "context" TEXT [not null]
+  "outcome_ids" JSONB [not null, default: '[]']
+  "additional_value" TEXT
+  "rights_basis" TEXT
+  "editor_ids" JSONB [not null, default: '[]']
+  "revision" INTEGER [not null, default: 1]
+  "status" TEXT [not null, default: 'PROPOSED']
+  "review_reason" TEXT
+  "reviewed_by" TEXT
+  "reviewed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Checks {
+    `("source_kind" = 'COURSE' AND "section_version_id" IS NULL AND "lesson_version_id" IS NULL AND "resource_key" IS NULL) OR
+    ("source_kind" = 'SECTION' AND "section_version_id" IS NOT NULL AND "lesson_version_id" IS NULL AND "resource_key" IS NULL) OR
+    ("source_kind" = 'LESSON' AND "section_version_id" IS NULL AND "lesson_version_id" IS NOT NULL AND "resource_key" IS NULL) OR
+    ("source_kind" = 'RESOURCE' AND "section_version_id" IS NULL AND "lesson_version_id" IS NULL AND "resource_key" IS NOT NULL)` [name: 'creator_item_resource_proposals_source_check']
+    `"coverage" IN ('FULL', 'PARTIAL', 'CONTEXT', 'COMPREHENSIVE')` [name: 'creator_item_resource_proposals_coverage_check']
+    `"status" IN ('PROPOSED', 'APPROVED', 'CHANGES_REQUESTED', 'REJECTED', 'WITHDRAWN')` [name: 'creator_item_resource_proposals_status_check']
+    `"revision" > 0` [name: 'creator_item_resource_proposals_revision_check']
+    `length(btrim("context")) > 0` [name: 'creator_item_resource_proposals_context_check']
+  }
+
+  Indexes {
+    id [pk, name: "creator_item_resource_proposals_pkey"]
+    (creator_id, course_version_id, status) [name: "creator_item_resource_proposals_creator_id_course_version_i_idx"]
+    (target_item_id, source_key) [unique, name: "creator_item_resource_proposals_target_item_id_source_key_key"]
+  }
+}
+
+Ref "courses_category_id_fkey":"categories"."id" ?<? "courses"."category_id" [update: cascade, delete: set null]
+
+Ref "creator_learning_path_publications_path_id_fkey":"creator_learning_paths"."id" <? "creator_learning_path_publications"."path_id" [update: cascade, delete: restrict]
+
+Ref "creator_learning_path_moderation_actions_path_id_fkey":"creator_learning_paths"."id" <? "creator_learning_path_moderation_actions"."path_id" [update: cascade, delete: restrict]
+
+Ref "creator_path_feedback_threads_path_id_fkey":"creator_learning_paths"."id" <? "creator_path_feedback_threads"."path_id" [update: cascade, delete: restrict]
+
+Ref "creator_path_feedback_threads_publication_id_path_id_fkey":"creator_learning_path_publications".("id", "path_id") <? "creator_path_feedback_threads".("publication_id", "path_id") [update: cascade, delete: restrict]
+
+Ref "creator_path_feedback_messages_thread_id_fkey":"creator_path_feedback_threads"."id" <? "creator_path_feedback_messages"."thread_id" [update: cascade, delete: restrict]
+
+Ref "creator_learning_path_submissions_path_id_fkey":"creator_learning_paths"."id" <? "creator_learning_path_submissions"."path_id" [update: cascade, delete: cascade]
+
+
+
+
+Ref "chapters_course_id_fkey":"courses"."id" <? "chapters"."course_id" [update: cascade, delete: cascade]
+
+Ref "lessons_chapter_id_fkey":"chapters"."id" <? "lessons"."chapter_id" [update: cascade, delete: cascade]
+
+Ref "course_versions_course_id_fkey":"courses"."id" <? "course_versions"."course_id" [update: cascade, delete: cascade]
+
+Ref "section_versions_course_version_id_fkey":"course_versions"."id" <? "section_versions"."course_version_id" [update: cascade, delete: cascade]
+
+Ref "lesson_versions_section_version_id_fkey":"section_versions"."id" <? "lesson_versions"."section_version_id" [update: cascade, delete: cascade]
+
+Ref "lesson_transcripts_lesson_id_fkey":"lessons"."id" <? "lesson_transcripts"."lesson_id" [update: cascade, delete: cascade]
+
+
+
+Ref "course_certificate_templates_course_id_fkey":"courses"."id" <? "course_certificate_templates"."course_id" [update: cascade, delete: cascade]
+
+Ref "course_certificate_templates_template_id_fkey":"certificate_templates"."id" <? "course_certificate_templates"."template_id" [update: cascade, delete: cascade]
+
+Ref "reviews_course_id_fkey":"courses"."id" <? "reviews"."course_id" [update: cascade, delete: cascade]
+
+
+Ref "course_review_submissions_course_id_fkey":"courses"."id" <? "course_review_submissions"."course_id" [update: cascade, delete: cascade]
+
+Ref "course_review_submissions_course_version_id_fkey":"course_versions"."id" <? "course_review_submissions"."course_version_id" [update: cascade, delete: restrict]
+
+
+Ref "course_metadata_proposals_course_id_fkey":"courses"."id" <? "course_metadata_proposals"."course_id" [update: cascade, delete: restrict]
+
+Ref "creator_item_resource_proposals_course_id_fkey":"courses"."id" <? "creator_item_resource_proposals"."course_id" [update: cascade, delete: cascade]
+
+Ref "creator_item_resource_proposals_course_version_id_fkey":"course_versions"."id" <? "creator_item_resource_proposals"."course_version_id" [update: cascade, delete: restrict]
+
+Ref "creator_item_resource_proposals_section_version_id_fkey":"section_versions"."id" ?<? "creator_item_resource_proposals"."section_version_id" [update: cascade, delete: restrict]
+
+Ref "creator_item_resource_proposals_lesson_version_id_fkey":"lesson_versions"."id" ?<? "creator_item_resource_proposals"."lesson_version_id" [update: cascade, delete: restrict]

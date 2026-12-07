@@ -1,0 +1,366 @@
+// Simplified business ERD: selected source-active auth tables, 2026-12-06.
+// Source: services/auth-service/prisma/schema.prisma and prisma/migrations/*/migration.sql.
+// UUIDs and updated_at are supplied by Prisma; no database defaults are invented.
+// Only declared SQL foreign keys are drawn. Other *_id columns are logical references.
+Project nexedu_auth {
+  database_type: 'PostgreSQL'
+  Note: 'Selected report ERD: 12 tables in FK-connected components of at least 3 tables. Smaller components are omitted for presentation; see ../DBML-SELECTION.json. This is not the complete database schema or a deletion plan.'
+}
+
+Enum "UserRole" {
+  "LEARNER"
+  "CREATOR"
+  "STUDENT"
+  "ADMIN"
+}
+
+Enum "UserStatus" {
+  "ACTIVE"
+  "BANNED"
+  "SUSPENDED"
+}
+
+Enum "OAuthProvider" {
+  "GOOGLE"
+}
+
+Enum "OAuthIntent" {
+  "LOGIN"
+  "LINK"
+  "REAUTH"
+}
+
+Enum "OAuthHandoffIntent" {
+  "LOGIN"
+  "LINK"
+  "REAUTH"
+}
+
+Enum "AuthChallengePurpose" {
+  "REGISTER"
+  "EMAIL_VERIFY"
+  "REAUTH"
+}
+
+Enum "PasswordResetPurpose" {
+  "PASSWORD_RESET"
+  "PASSWORD_SETUP"
+}
+
+Enum "SessionPersistence" {
+  "SESSION"
+  "PERSISTENT"
+}
+
+Enum "OAuthOrigin" {
+  "LOGIN"
+  "REGISTER"
+}
+
+Table "users" {
+  "id" TEXT [not null]
+  "email" TEXT [not null]
+  "password" TEXT [not null]
+  "name" TEXT [not null]
+  "avatar" TEXT
+  "avatar_customized" BOOLEAN [not null, default: false]
+  "role" UserRole [not null, default: 'LEARNER']
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+  "source_type" TEXT [not null, default: 'CREDENTIALS']
+  "last_login_at" TIMESTAMP(3)
+  "email_verified_at" TIMESTAMP(3)
+  "password_set_at" TIMESTAMP(3)
+  "legacy_auth_allowed" BOOLEAN [not null, default: false]
+  "auth_version" INTEGER [not null, default: 0]
+  "ai_access_revision" INTEGER [not null, default: 0]
+  "status" UserStatus [not null, default: 'ACTIVE']
+  "became_instructor_at" TIMESTAMP(3)
+  "username" TEXT
+
+  Indexes {
+    id [pk, name: "users_pkey"]
+    email [unique, name: "users_email_key"]
+    username [unique, name: "users_username_key"]
+    `lower(btrim("email"))` [unique, name: "users_normalized_email_key"]
+  }
+}
+
+Table "oauth_identities" {
+  "id" TEXT [not null]
+  "provider" OAuthProvider [not null]
+  "provider_subject" TEXT [not null]
+  "user_id" TEXT [not null]
+  "email" TEXT [not null]
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "oauth_identities_pkey"]
+    user_id [name: "oauth_identities_user_id_idx"]
+    (provider, provider_subject) [unique, name: "oauth_identities_provider_provider_subject_key"]
+    (provider, user_id) [unique, name: "oauth_identities_provider_user_id_key"]
+  }
+}
+
+Table "oauth_states" {
+  "id" TEXT [not null]
+  "state_hash" TEXT [not null]
+  "nonce_hash" TEXT [not null]
+  "code_verifier_hash" TEXT [not null]
+  "intent" OAuthIntent [not null]
+  "origin" OAuthOrigin [not null, default: 'LOGIN']
+  "user_id" TEXT
+  "session_id" TEXT
+  "return_to" TEXT
+  "remember_me" BOOLEAN [not null, default: false]
+  "session_expires_at" TIMESTAMP(3)
+  "auth_version" INTEGER
+  "session_revision" TEXT
+  "reauth_challenge_id" TEXT
+  "expires_at" TIMESTAMP(3) [not null]
+  "consumed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "oauth_states_pkey"]
+    state_hash [unique, name: "oauth_states_state_hash_key"]
+    expires_at [name: "oauth_states_expires_at_idx"]
+    user_id [name: "oauth_states_user_id_idx"]
+    session_id [name: "oauth_states_session_id_idx"]
+  }
+}
+
+Table "oauth_handoffs" {
+  "id" TEXT [not null]
+  "code_hash" TEXT [not null]
+  "intent" OAuthHandoffIntent [not null, default: 'LOGIN']
+  "user_id" TEXT [not null]
+  "session_id" TEXT
+  "return_to" TEXT
+  "remember_me" BOOLEAN [not null, default: false]
+  "session_expires_at" TIMESTAMP(3)
+  "auth_version" INTEGER
+  "session_revision" TEXT
+  "reauth_challenge_id" TEXT
+  "provider_subject" TEXT
+  "provider_email" TEXT
+  "expires_at" TIMESTAMP(3) [not null]
+  "consumed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "oauth_handoffs_pkey"]
+    code_hash [unique, name: "oauth_handoffs_code_hash_key"]
+    user_id [name: "oauth_handoffs_user_id_idx"]
+    expires_at [name: "oauth_handoffs_expires_at_idx"]
+    session_id [name: "oauth_handoffs_session_id_idx"]
+  }
+}
+
+Table "password_reset_tokens" {
+  "id" TEXT [not null]
+  "token_hash" TEXT [not null]
+  "user_id" TEXT [not null]
+  "purpose" PasswordResetPurpose [not null, default: 'PASSWORD_RESET']
+  "expires_at" TIMESTAMP(3) [not null]
+  "used_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "password_reset_tokens_pkey"]
+    token_hash [unique, name: "password_reset_tokens_token_hash_key"]
+    user_id [name: "password_reset_tokens_user_id_idx"]
+    token_hash [name: "password_reset_tokens_token_hash_idx"]
+  }
+}
+
+Table "refresh_tokens" {
+  "id" TEXT [not null]
+  "token" TEXT [not null]
+  "user_id" TEXT [not null]
+  "expires_at" TIMESTAMP(3) [not null]
+  "persistence" SessionPersistence
+  "session_id" TEXT
+  "consumed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "refresh_tokens_pkey"]
+    token [unique, name: "refresh_tokens_token_key"]
+    user_id [name: "refresh_tokens_user_id_idx"]
+    session_id [name: "refresh_tokens_session_id_idx"]
+  }
+}
+
+Table "auth_sessions" {
+  "id" TEXT [not null]
+  "user_id" TEXT [not null]
+  "method" TEXT [not null]
+  "persistence" SessionPersistence [not null]
+  "device_label" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "last_seen_at" TIMESTAMP(3) [not null]
+  "expires_at" TIMESTAMP(3) [not null]
+  "revoked_at" TIMESTAMP(3)
+
+  Indexes {
+    id [pk, name: "auth_sessions_pkey"]
+    (user_id, created_at [desc]) [name: "auth_sessions_user_id_created_at_idx"]
+    (user_id, revoked_at, expires_at) [name: "auth_sessions_user_id_revoked_at_expires_at_idx"]
+  }
+}
+
+Table "auth_challenges" {
+  "id" TEXT [not null]
+  "ticket_hash" TEXT [not null]
+  "purpose" AuthChallengePurpose [not null]
+  "email" TEXT [not null]
+  "user_id" TEXT
+  "session_id" TEXT
+  "otp_hash" TEXT
+  "code_version" INTEGER [not null, default: 1]
+  "attempt_count" INTEGER [not null, default: 0]
+  "resend_count" INTEGER [not null, default: 0]
+  "auth_version" INTEGER
+  "session_revision" TEXT
+  "payload" JSONB
+  "expires_at" TIMESTAMP(3) [not null]
+  "consumed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "auth_challenges_pkey"]
+    ticket_hash [unique, name: "auth_challenges_ticket_hash_key"]
+    (user_id, purpose) [name: "auth_challenges_user_id_purpose_idx"]
+    (email, purpose) [name: "auth_challenges_email_purpose_idx"]
+    expires_at [name: "auth_challenges_expires_at_idx"]
+    session_id [name: "auth_challenges_session_id_idx"]
+  }
+}
+
+Table "creator_credentials" {
+  "id" TEXT [not null]
+  "user_id" TEXT [not null]
+  "status" TEXT [not null, default: 'ACTIVE']
+  "version" INTEGER [not null, default: 1]
+  "policy_version" TEXT [not null, default: 'platform-governance.v1']
+  "reason" TEXT
+  "effective_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "reviewed_by" TEXT
+  "appeal_status" TEXT [not null, default: 'NONE']
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "creator_credentials_pkey"]
+    user_id [unique, name: "creator_credentials_user_id_key"]
+    status [name: "creator_credentials_status_idx"]
+    effective_at [name: "creator_credentials_effective_at_idx"]
+  }
+}
+
+Table "creator_access_requests" {
+  "id" TEXT [not null]
+  "email" TEXT [not null]
+  "status" TEXT [not null, default: 'PENDING']
+  "reviewed_by" TEXT
+  "reviewed_at" TIMESTAMP(3)
+  "rejection_reason" TEXT
+  "invitation_code_hash" TEXT
+  "invitation_otp_hash" TEXT
+  "invitation_version" INTEGER [not null, default: 0]
+  "invitation_attempt_count" INTEGER [not null, default: 0]
+  "invitation_expires_at" TIMESTAMP(3)
+  "invitation_used_at" TIMESTAMP(3)
+  "email_delivery_status" TEXT [not null, default: 'NOT_SENT']
+  "email_delivery_message_id" TEXT
+  "email_delivery_error" TEXT
+  "user_id" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "creator_access_requests_pkey"]
+    email [unique, name: "creator_access_requests_email_key"]
+    user_id [unique, name: "creator_access_requests_user_id_key"]
+    (status, created_at [desc]) [name: "creator_access_requests_status_created_at_idx"]
+    (email_delivery_status, updated_at) [name: "creator_access_requests_email_delivery_status_updated_at_idx"]
+    invitation_code_hash [name: "creator_access_requests_invitation_code_hash_idx"]
+  }
+}
+
+Table "admin_capability_grants" {
+  "id" TEXT [not null]
+  "grantee_id" TEXT [not null]
+  "capability" TEXT [not null]
+  "scope" TEXT [not null, default: 'GLOBAL']
+  "valid_from" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "expires_at" TIMESTAMP(3)
+  "revoked_at" TIMESTAMP(3)
+  "revoked_by" TEXT
+  "granted_by" TEXT [not null]
+  "approval_ref" TEXT [not null]
+  "reason" TEXT
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+  "updated_at" TIMESTAMP(3) [not null]
+
+  Indexes {
+    id [pk, name: "admin_capability_grants_pkey"]
+    (grantee_id, capability, revoked_at) [name: "admin_capability_grants_grantee_id_capability_revoked_at_idx"]
+    expires_at [name: "admin_capability_grants_expires_at_idx"]
+  }
+}
+
+Table "admin_reauth_proofs" {
+  "id" TEXT [not null]
+  "actor_id" TEXT [not null]
+  "session_id" TEXT
+  "operation" TEXT [not null]
+  "target_id" TEXT [not null]
+  "payload_hash" TEXT [not null]
+  "token_hash" TEXT [not null]
+  "expires_at" TIMESTAMP(3) [not null]
+  "consumed_at" TIMESTAMP(3)
+  "created_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
+
+  Indexes {
+    id [pk, name: "admin_reauth_proofs_pkey"]
+    token_hash [unique, name: "admin_reauth_proofs_token_hash_key"]
+    (actor_id, operation, expires_at) [name: "admin_reauth_proofs_actor_id_operation_expires_at_idx"]
+  }
+}
+
+Ref "oauth_identities_user_id_fkey":"users"."id" <? "oauth_identities"."user_id" [update: cascade, delete: cascade]
+
+Ref "oauth_states_user_id_fkey":"users"."id" ?<? "oauth_states"."user_id" [update: cascade, delete: cascade]
+
+Ref "oauth_states_session_id_fkey":"auth_sessions"."id" ?<? "oauth_states"."session_id" [update: cascade, delete: set null]
+
+Ref "oauth_handoffs_user_id_fkey":"users"."id" <? "oauth_handoffs"."user_id" [update: cascade, delete: cascade]
+
+Ref "oauth_handoffs_session_id_fkey":"auth_sessions"."id" ?<? "oauth_handoffs"."session_id" [update: cascade, delete: set null]
+
+Ref "password_reset_tokens_user_id_fkey":"users"."id" <? "password_reset_tokens"."user_id" [update: cascade, delete: cascade]
+
+Ref "refresh_tokens_user_id_fkey":"users"."id" <? "refresh_tokens"."user_id" [update: cascade, delete: cascade]
+
+Ref "refresh_tokens_session_id_fkey":"auth_sessions"."id" ?<? "refresh_tokens"."session_id" [update: cascade, delete: set null]
+
+Ref "auth_sessions_user_id_fkey":"users"."id" <? "auth_sessions"."user_id" [update: cascade, delete: cascade]
+
+Ref "auth_challenges_user_id_fkey":"users"."id" ?<? "auth_challenges"."user_id" [update: cascade, delete: cascade]
+
+Ref "auth_challenges_session_id_fkey":"auth_sessions"."id" ?<? "auth_challenges"."session_id" [update: cascade, delete: set null]
+
+
+
+Ref "creator_credentials_user_id_fkey":"users"."id" - "creator_credentials"."user_id" [update: cascade, delete: cascade]
+
+Ref "creator_access_requests_user_id_fkey":"users"."id" - "creator_access_requests"."user_id" [update: cascade, delete: set null]
+
+
+
+Ref "admin_capability_grants_grantee_id_fkey":"users"."id" <? "admin_capability_grants"."grantee_id" [update: cascade, delete: cascade]
+
+Ref "admin_reauth_proofs_actor_id_fkey":"users"."id" <? "admin_reauth_proofs"."actor_id" [update: cascade, delete: cascade]

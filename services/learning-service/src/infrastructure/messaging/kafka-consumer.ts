@@ -442,6 +442,7 @@ export async function handleCreatorPathOrderCompletedEvent(
           course_id: entry.content_id,
           course_version_id: entry.course_version_id,
           order_id: validated.order_id,
+          creator_path_id: validated.creator_path_id,
           enrolled_at: new Date(validated.paid_at).toISOString(),
         }, event.trace_id, event.event_id);
         manifestEntries.push({

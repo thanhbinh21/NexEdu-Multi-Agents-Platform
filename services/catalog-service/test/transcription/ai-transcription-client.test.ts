@@ -21,6 +21,31 @@ describe('Catalog AI transcription worker transport', () => {
     expect(dispatch).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    [],
+    [{ start: 2, end: 1, text: 'Hello.' }],
+    [{ start: 0, end: 4, text: 'Hello.' }],
+    [{ start: 0, end: 2, text: 'Hello.' }, { start: 1, end: 3, text: 'Next.' }],
+  ].map(segments => [segments]))('rejects incomplete caption responses before the worker can persist them: %#', async (segments) => {
+    const dispatch = vi.fn().mockResolvedValue(Response.json({ success: true, code: 200,
+      data: { provider: 'gemini', model: 'gemini-3.5-flash-lite', fullText: 'Hello.', segments } }));
+    vi.stubGlobal('fetch', dispatch);
+    await expect(requestAiTranscription({ requestId: 'job-invalid-timing', audio: Buffer.from('audio'), duration: 3,
+      language: 'en', expectedModel: 'gemini-3.5-flash-lite' }))
+      .rejects.toMatchObject({ code: 'NO_SPEECH_OR_TIMESTAMPS' });
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
+  it('forwards a safe timing failure without retrying the provider request', async () => {
+    const dispatch = vi.fn().mockResolvedValue(Response.json({ success: false, code: 503,
+      data: { reason: 'INVALID_PROVIDER_TIMESTAMPS' } }, { status: 503 }));
+    vi.stubGlobal('fetch', dispatch);
+    await expect(requestAiTranscription({ requestId: 'job-invalid-timing', audio: Buffer.from('audio'), duration: 3,
+      language: 'en', expectedModel: 'gemini-3.5-flash-lite' }))
+      .rejects.toMatchObject({ code: 'NO_SPEECH_OR_TIMESTAMPS' });
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
   it('preserves its worker budget and audio payload bound, then cancels without replaying generation', async () => {
     vi.useFakeTimers();
     const controller = new AbortController();
