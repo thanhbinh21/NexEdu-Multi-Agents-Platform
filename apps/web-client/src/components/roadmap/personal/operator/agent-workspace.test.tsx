@@ -375,6 +375,90 @@ describe('Unified AI Chat Workspace (W2)', () => {
     expect(composerHtml).not.toContain('Hệ thống đang bận tạm thời');
     expect(composerHtml).toContain('placeholder="Tìm Skill công khai..."');
     expect(composerHtml).toContain('aria-label="Chọn nguồn học"');
+
+    const unifiedComposerHtml = renderToStaticMarkup(
+      <AgentChatComposer
+        value="Học Java Spring Boot từ đầu"
+        intentKind="create-roadmap"
+        actorId="learner-1"
+        busy={false}
+        hasPending={false}
+        activeTurn={null}
+        activeTurnPending={false}
+        canSubmit={true}
+        showLegacySkillPicker={false}
+        submitBlockedMessage={null}
+        selectedImage={null}
+        imageConsentAccepted={false}
+        imagePolicy={null}
+        canAttachImages={false}
+        selectedContexts={[]}
+        selectedSkillIds={[]}
+        catalog={catalog}
+        feedbackTask={null}
+        draftStatusNode={<span />}
+        commandMenuOpen={false}
+        commandMenuIndex={0}
+        onChangeValue={vi.fn()}
+        onSelectCommand={vi.fn()}
+        onCloseCommandMenu={vi.fn()}
+        onMoveCommandMenu={vi.fn()}
+        onToggleIntent={vi.fn()}
+        onToggleSkillId={vi.fn()}
+        onOpenContextPicker={vi.fn()}
+        onClearContext={vi.fn()}
+        onSelectImageFile={vi.fn()}
+        onClearImage={vi.fn()}
+        onToggleImageConsent={vi.fn()}
+        onClearFeedbackTask={vi.fn()}
+        onCancelActiveTurn={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(unifiedComposerHtml).not.toContain('Skill ưu tiên');
+    expect(unifiedComposerHtml).toContain('Tạo bản xem trước');
+    expect(unifiedComposerHtml).not.toMatch(/<button[^>]*type="submit"[^>]*disabled/);
+
+    const blockedComposerHtml = renderToStaticMarkup(
+      <AgentChatComposer
+        value="Học Java Spring Boot từ đầu"
+        intentKind="create-roadmap"
+        actorId="learner-1"
+        busy={false}
+        hasPending={false}
+        activeTurn={null}
+        activeTurnPending={false}
+        canSubmit={false}
+        showLegacySkillPicker={false}
+        submitBlockedMessage="Đang đồng bộ hội thoại và bản nháp, vui lòng chờ trong giây lát."
+        selectedImage={null}
+        imageConsentAccepted={false}
+        imagePolicy={null}
+        canAttachImages={false}
+        selectedContexts={[]}
+        selectedSkillIds={[]}
+        catalog={catalog}
+        feedbackTask={null}
+        draftStatusNode={<span />}
+        commandMenuOpen={false}
+        commandMenuIndex={0}
+        onChangeValue={vi.fn()}
+        onSelectCommand={vi.fn()}
+        onCloseCommandMenu={vi.fn()}
+        onMoveCommandMenu={vi.fn()}
+        onToggleIntent={vi.fn()}
+        onToggleSkillId={vi.fn()}
+        onOpenContextPicker={vi.fn()}
+        onClearContext={vi.fn()}
+        onSelectImageFile={vi.fn()}
+        onClearImage={vi.fn()}
+        onToggleImageConsent={vi.fn()}
+        onClearFeedbackTask={vi.fn()}
+        onCancelActiveTurn={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(blockedComposerHtml).toContain('Đang đồng bộ hội thoại và bản nháp, vui lòng chờ trong giây lát.');
   });
 
   it('separates legacy Research empty states from Unified Tasks drawer while preserving Báo cáo cũ archive link (WP9)', () => {
