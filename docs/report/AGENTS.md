@@ -1,5 +1,13 @@
 # Quy tắc soạn báo cáo và quản lý sơ đồ
 
+## Phạm vi hiện hành RPT-031 — Hoàn thiện toàn báo cáo (07/12/2026)
+
+Yêu cầu PO tại [REQUIREMENTS.md](REQUIREMENTS.md#rpt-031--hoàn-thiện-toàn-bộ-luận-văn-cuối-cùng-07122026) mở toàn bộ Chương 1–5, phần đầu, phụ lục và danh mục; thay các giới hạn lịch sử chỉ Chương 3/giữ trống ERD. Giữ nguyên Use Case tổng quát; import sáu PNG ERD do PO thiết kế, không generate lại. Google Docs chính là SSOT, dùng Google Drive Plugin, revision guard/readback; cấm browser/Chrome cho Docs. Browser chỉ dùng NexEdu Development và ảnh thực nghiệm. Không phát triển feature mới. Phần định dạng native plugin chưa hỗ trợ để PO xử lý, không tìm workaround. Danh mục nội dung đã đồng bộ bằng văn bản không phải nghiệm thu trường caption/TOC động hoặc số trang. Xem checkpoint RPT-031 đầu documents/INDEX.md và handoff native hiện hành.
+
+## Sơ đồ kiến trúc — ARCH-REFINE-003, 06/12/2026
+
+Áp dụng [architecture-diagrams.md](styles/architecture-diagrams.md) và [Architecture Library](figures/ARCHITECTURE-LIBRARY.md). Ưu tiên logo/icon, tên thành phần, layer, ít chữ/đường, một purpose mỗi hình. ARCH-016 chỉ tám nhóm logo/tên, không edges; ARCH-001 sáu peer service/DB riêng, không AI internals. Không đưa GIỮ/DỰ KIẾN/PROPOSED/TARGET, implementation status/task/checkpoint/lịch sử lên canvas chính thức; quản lý trạng thái/giới hạn/bằng chứng riêng trong README/registry/review. Đây là amendment presentation, không biến target architecture §13 thành deployment/runtime đã nghiệm thu. Giữ semantic safety của hình chuyên đề. Không sửa nguồn/config/data hoặc Google Docs khi task chỉ thư viện.
+
 ## Phạm vi hiện hành RPT-026 — Chương 3 refinement & implementation (03/12/2026)
 
 PO đã cho phép triển khai ngay toàn Chương3 theo Master Plan đã cập nhật, không chờ duyệt lại. Giữ25UC/nghiệp vụ, trống UseCase tổngquát/ERD. Bảng theo mẫu: thông tin chung gộp ô, luồng hai cột tác nhân/hệ thống. MỗiUC một Activity và một Sequence hoàn chỉnh, không panel, chữ thực≥10ptA4. Chốt ba mẫu01/17/10 qua tựreview trước đồngloạt; review độc lập→fix→verify. Dùng DrivePlugin/DocsAPI và renderlocal; cấm Chrome/browserautomation. Được dùng export/renderPlugin tạm choQAtrang, không duy trì báo cáo local song song. Main ghiDocs córevisionguard/readback; subagents theo cùngstyle. Chỉdocs/report vàCh3; khôngsource/DB/Ch1–2/Ch4/TOC/danhmục. Quy định này thay các giới hạn plan-only, browser và cấmexport trong các ghi chép lịch sử bên dưới.

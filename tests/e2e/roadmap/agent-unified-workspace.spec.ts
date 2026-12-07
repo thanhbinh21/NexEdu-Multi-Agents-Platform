@@ -1369,3 +1369,672 @@ test('Post-PO LIVE verification (2/2): large 32-item Selected Source overview an
     answerPreview: JSON.stringify(selTurn.result?.blocks ?? []).slice(0, 600),
   }));
 });
+
+test('Final Refinement LIVE E2E: Q&A -> Multi-Agent -> Coach -> Roadmap Create/Preview/Save -> Profile -> Admin', async ({ page, browser }) => {
+  test.skip(process.env.E2E_FINAL_REFINEMENT_LIVE !== 'true', 'Requires E2E_FINAL_REFINEMENT_LIVE=true.');
+  test.setTimeout(420_000);
+
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  await expect(page.locator('#workspace-composer')).toBeEditable({ timeout: 25_000 });
+
+  // Verify Operator allowApply === true on runtime
+  const opCap = (await (await aiRequest(page, '/api/learning-operator/capabilities')).json()).data;
+  expect(opCap).toMatchObject({ enabled: true, allowApply: true });
+
+  // 1. AI Profile V2 + Source Picker stability (no reload/flicker)
+  await page.getByRole('button', { name: 'Mở Hồ sơ AI' }).click();
+  const profileDialog = page.getByRole('dialog', { name: 'Hồ sơ AI' });
+  await expect(profileDialog).toBeVisible();
+  await profileDialog.getByRole('button', { name: 'Đóng' }).first().click();
+  await expect(profileDialog).toBeHidden();
+  // Reopen Hồ sơ AI to confirm zero loading flicker on second open
+  await page.getByRole('button', { name: 'Mở Hồ sơ AI' }).click();
+  await expect(profileDialog).toBeVisible();
+  await expect(profileDialog.getByText('Đang tải Hồ sơ AI…')).toHaveCount(0);
+  await profileDialog.getByRole('button', { name: 'Đóng' }).first().click();
+  await expect(profileDialog).toBeHidden();
+  console.log('E2E_STEP_1_PROFILE_OK');
+
+  await page.getByRole('button', { name: 'Chọn nguồn học' }).click();
+  const srcDialog = page.getByRole('dialog', { name: 'Nguồn cho câu hỏi' });
+  await expect(srcDialog).toBeVisible();
+  await srcDialog.getByRole('button', { name: 'Hoàn tất' }).click();
+  await expect(srcDialog).toBeHidden();
+  console.log('E2E_STEP_1B_SOURCE_PICKER_OK');
+
+  // Capture DOM identity to prove zero full-workspace remount on first message
+  await page.evaluate(() => {
+    (window as any).__sidebarNode = document.querySelector('aside');
+    (window as any).__composerNode = document.querySelector('#workspace-composer');
+  });
+
+  // 2. Normal Q&A -> direct ANSWER (no fake Multi-Agent activity)
+  await page.locator('#workspace-composer').fill('HTTP GET và POST khác nhau điểm chính nào? Giải thích ngắn gọn.');
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  const consentDlg = page.getByRole('dialog', { name: /Đồng ý sử dụng NexEdu AI|Bắt đầu trò chuyện/ });
+  if (await consentDlg.isVisible({ timeout: 4_000 }).catch(() => false)) {
+    await consentDlg.getByRole('button', { name: /Đồng ý và tiếp tục/ }).click();
+  }
+  await expect(page.locator('article').filter({ hasText: 'HTTP GET và POST' }).locator('p, li').nth(1)).toBeVisible({ timeout: 60_000 });
+  const domStable = await page.evaluate(() => ({
+    sameSidebar: (window as any).__sidebarNode === document.querySelector('aside'),
+    sameComposer: (window as any).__composerNode === document.querySelector('#workspace-composer'),
+  }));
+  expect(domStable).toEqual({ sameSidebar: true, sameComposer: true });
+  const qaConvId = new URL(page.url()).searchParams.get('conversation');
+  expect(qaConvId).toBeTruthy();
+  console.log('E2E_STEP_2_QA_OK', { qaConvId });
+
+  // 3. Combined Analysis + Practice -> Knowledge Analyst -> Study Coach handoff
+  await page.locator('#workspace-composer').fill(
+    'Hãy phân tích chuyên sâu về PostgreSQL Indexing (B-tree vs GIN) và mở phiên ôn tập ngắn cho mình sau khi phân tích xong.',
+  );
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+
+  // Expect inline Multi-Agent activity card to appear
+  const activityRegion = page.locator('[aria-label="Hoạt động phối hợp Multi-Agent"]');
+  await expect(activityRegion).toBeVisible({ timeout: 60_000 });
+  console.log('E2E_STEP_3A_MULTI_AGENT_VISIBLE_OK');
+
+  // While running/handing off, verify parallel Q&A still works
+  await expect(page.locator('#workspace-composer')).toBeEditable({ timeout: 30_000 });
+  await page.locator('#workspace-composer').fill('Trong khi chờ, cho mình hỏi RESTful nghĩa là gì một câu ngắn?');
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  await expect(page.locator('article').filter({ hasText: 'RESTful nghĩa là gì' })).toBeVisible({ timeout: 60_000 });
+  console.log('E2E_STEP_3B_PARALLEL_QA_OK');
+
+  // Wait for Study Coach CTA on the Multi-Agent card or manual fallback
+  const openCoachBtn = page.getByRole('button', { name: /Mở phiên ôn tập/ }).first();
+  await expect(openCoachBtn).toBeVisible({ timeout: 120_000 });
+  await expect(openCoachBtn).toBeEnabled({ timeout: 90_000 });
+  await openCoachBtn.click();
+  console.log('E2E_STEP_3C_HANDOFF_COACH_OPEN_OK');
+
+  // 4. Study Coach E2E: No panel blanking, MCQ choices if present, explain, NEXT, SUMMARY, reload restore
+  const coachSection = page.locator('[aria-labelledby="unified-workspace-focus-title"]');
+  await expect(coachSection).toBeVisible({ timeout: 20_000 });
+  await expect(coachSection.getByRole('heading', { level: 3 })).toBeVisible({ timeout: 20_000 });
+
+  // Watch for any flash of "Đang tải nội dung…" during answer submission
+  await page.evaluate(() => {
+    (window as any).__sawLoadingFlash = false;
+    const sec = document.querySelector('[aria-labelledby="unified-workspace-focus-title"]');
+    if (sec) {
+      const obs = new MutationObserver(() => {
+        if (sec.textContent?.includes('Đang tải nội dung…')) (window as any).__sawLoadingFlash = true;
+      });
+      obs.observe(sec, { childList: true, subtree: true, characterData: true });
+    }
+  });
+
+  const choiceGroup = coachSection.getByRole('group', { name: 'Các lựa chọn trắc nghiệm' });
+  if (await choiceGroup.isVisible().catch(() => false)) {
+    await choiceGroup.getByRole('button').first().click();
+  } else {
+    await coachSection.locator('#study-session-response').fill('B-tree phù hợp truy vấn so sánh bằng và khoảng, còn GIN phù hợp dữ liệu mảng hoặc JSONB.');
+  }
+  await coachSection.getByRole('button', { name: 'Gửi câu trả lời' }).click();
+  await expect(coachSection.getByText('Nhận xét từ Study Coach')).toBeVisible({ timeout: 60_000 });
+  expect(await page.evaluate(() => Boolean((window as any).__sawLoadingFlash))).toBe(false);
+
+  // Trigger AI Answer Analysis / Explanation
+  const explainBtn = coachSection.getByRole('button', { name: /Phân tích & giải thích đáp án/ });
+  if (await explainBtn.isVisible().catch(() => false)) {
+    await explainBtn.click();
+    await expect(coachSection.locator('p').filter({ hasText: 'Phân tích & giải thích đáp án' }).first()).toBeVisible({ timeout: 60_000 });
+  }
+
+  // Advance NEXT
+  const nextBtn = coachSection.getByRole('button', { name: /Tiếp câu khác|Hoàn thành & Tổng kết/ });
+  await expect(nextBtn).toBeVisible({ timeout: 15_000 });
+  await nextBtn.click();
+  await expect(coachSection.getByText(/Câu 2\/|Tổng kết phiên ôn tập/)).toBeVisible({ timeout: 60_000 });
+
+  // Finish to SUMMARY if still ACTIVE
+  const finishBtn = coachSection.getByRole('button', { name: /Kết thúc & Tổng kết/ });
+  if (await finishBtn.isVisible().catch(() => false)) {
+    await finishBtn.click();
+  }
+  await expect(coachSection.getByText('Tổng kết phiên ôn tập')).toBeVisible({ timeout: 60_000 });
+
+  // Reload and assert session summary restores
+  const coachSessionUrl = page.url();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('[aria-labelledby="unified-workspace-focus-title"]').getByText('Tổng kết phiên ôn tập')).toBeVisible({ timeout: 25_000 });
+  console.log('E2E_STEP_4_COACH_SUMMARY_RELOAD_OK', { coachSessionUrl });
+
+  // 5. Native Roadmap: Natural request -> Auto-Preview (or Clarification) -> Confirm & Save -> My Roadmap redirect
+  await page.goto(`${origin}/ai`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#workspace-composer')).toBeEditable({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Tạo & Sửa lộ trình', exact: true }).click();
+  await page.locator('#workspace-composer').fill('Tạo lộ trình học Backend với Java, Spring Boot và SQL trong 6 tuần, bạn tự chọn các mục phù hợp nhất trong catalog.');
+  await page.getByRole('button', { name: /^(?:Gửi|Tạo bản xem trước)$/u }).click();
+  if (await consentDlg.isVisible({ timeout: 3_000 }).catch(() => false)) {
+    await consentDlg.getByRole('button', { name: /Đồng ý và tiếp tục/ }).click();
+  }
+
+  // If AI asks clarification, answer via inline Clarification Card directly
+  const confirmRoadmapBtn = page.getByRole('button', { name: 'Xác nhận và lưu lộ trình', exact: true });
+  await expect.poll(async () => {
+    if (await confirmRoadmapBtn.isVisible().catch(() => false)) return 'PREVIEW';
+    const clarifyCard = page.getByRole('region', { name: 'Cần làm rõ thông tin lộ trình' });
+    if (await clarifyCard.isVisible().catch(() => false)) {
+      const autoSuggestBtn = clarifyCard.getByRole('button', { name: 'Tự đề xuất hợp lý' });
+      if (await autoSuggestBtn.isEnabled().catch(() => false)) {
+        await autoSuggestBtn.click();
+      }
+      return 'CLARIFIED';
+    }
+    const taskClarify = page.getByRole('region', { name: 'Bổ sung thông tin lộ trình' });
+    if (await taskClarify.isVisible().catch(() => false)) {
+      const autoBtn = taskClarify.getByRole('button', { name: 'Tự đề xuất hợp lý' });
+      if (await autoBtn.isEnabled().catch(() => false)) {
+        await autoBtn.click();
+      }
+      return 'TASK_CLARIFIED';
+    }
+    return 'WAITING';
+  }, { timeout: 150_000, intervals: [2_000, 3_000] }).toBe('PREVIEW');
+
+  await expect(confirmRoadmapBtn).toBeEnabled({ timeout: 20_000 });
+  await confirmRoadmapBtn.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận và lưu lộ trình' }).click();
+
+  // Wait for automatic redirect to /my-roadmaps/{planId}
+  await page.waitForURL((u) => /^\/my-roadmaps\/[^/]+$/u.test(new URL(u).pathname), { timeout: 90_000 });
+  const savedPlanUrl = page.url();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('main')).toBeVisible({ timeout: 20_000 });
+  console.log('E2E_STEP_5_ROADMAP_SAVED_OK', { savedPlanUrl });
+
+  // 6. Task drawer & mobile responsiveness
+  await page.goto(`${origin}/ai?view=tasks`, { waitUntil: 'domcontentloaded' });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.locator('#workspace-composer')).toBeVisible({ timeout: 20_000 });
+  const mobileWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(mobileWidth).toBeLessThanOrEqual(375);
+  console.log('E2E_STEP_6_MOBILE_OK', { mobileWidth });
+
+  // 7. Admin /admin/ai sanity check in isolated context (desktop + mobile)
+  const adminContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const adminPage = await adminContext.newPage();
+  const adminConsoleErrors: string[] = [];
+  adminPage.on('console', (msg) => {
+    if (msg.type() === 'error') adminConsoleErrors.push(msg.text());
+  });
+  await login(adminPage, process.env.E2E_ADMIN_EMAIL!, '/admin/ai');
+  await expect(adminPage.locator('main')).toBeVisible({ timeout: 25_000 });
+  await adminPage.setViewportSize({ width: 375, height: 812 });
+  expect(await adminPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  expect(adminConsoleErrors).toEqual([]);
+  await adminContext.close();
+  console.log('E2E_STEP_7_ADMIN_OK');
+
+  // Return browser session check logs
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  console.log(JSON.stringify({
+    evidence: 'FINAL_REFINEMENT_LIVE_E2E_PASS',
+    qaConvId,
+    coachSessionUrl,
+    savedPlanUrl,
+    mobileWidth,
+  }));
+});
+
+test('Final Refinement LIVE E2E — Part 2: Roadmap Create/Preview/Save -> Mobile -> Admin', async ({ page, browser }) => {
+  test.skip(process.env.E2E_FINAL_REFINEMENT_LIVE !== 'true', 'Requires E2E_FINAL_REFINEMENT_LIVE=true.');
+  test.setTimeout(300_000);
+
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  await expect(page.locator('#workspace-composer')).toBeEditable({ timeout: 25_000 });
+  const origin = new URL(page.url()).origin;
+
+  const opCap = (await (await aiRequest(page, '/api/learning-operator/capabilities')).json()).data;
+  expect(opCap).toMatchObject({ enabled: true, allowApply: true });
+
+  // 5. Native Roadmap: Natural request -> Auto-Preview (or Clarification) -> Confirm & Save -> My Roadmap redirect
+  await page.getByRole('button', { name: 'Tạo & Sửa lộ trình', exact: true }).click();
+  await page.locator('#workspace-composer').fill('Tạo lộ trình học Backend với Java, Spring Boot và SQL trong 6 tuần, bạn tự chọn các mục phù hợp nhất trong catalog.');
+  await page.getByRole('button', { name: /^(?:Gửi|Tạo bản xem trước)$/u }).click();
+  const consentDlg = page.getByRole('dialog', { name: /Đồng ý sử dụng NexEdu AI|Bắt đầu trò chuyện/ });
+  if (await consentDlg.isVisible({ timeout: 3_000 }).catch(() => false)) {
+    await consentDlg.getByRole('button', { name: /Đồng ý và tiếp tục/ }).click();
+  }
+
+  const confirmRoadmapBtn = page.getByRole('button', { name: 'Xác nhận và lưu lộ trình', exact: true });
+  await expect.poll(async () => {
+    if (await confirmRoadmapBtn.isVisible().catch(() => false)) return 'PREVIEW';
+    const clarifyCard = page.getByRole('region', { name: 'Cần làm rõ thông tin lộ trình' });
+    if (await clarifyCard.isVisible().catch(() => false)) {
+      const autoSuggestBtn = clarifyCard.getByRole('button', { name: 'Tự đề xuất hợp lý' });
+      if (await autoSuggestBtn.isEnabled().catch(() => false)) {
+        await autoSuggestBtn.click();
+      }
+      return 'CLARIFIED';
+    }
+    const taskClarify = page.getByRole('region', { name: 'Bổ sung thông tin lộ trình' });
+    if (await taskClarify.isVisible().catch(() => false)) {
+      const autoBtn = taskClarify.getByRole('button', { name: 'Tự đề xuất hợp lý' });
+      if (await autoBtn.isEnabled().catch(() => false)) {
+        await autoBtn.click();
+      }
+      return 'TASK_CLARIFIED';
+    }
+    return 'WAITING';
+  }, { timeout: 150_000, intervals: [2_000, 3_000] }).toBe('PREVIEW');
+
+  await expect(confirmRoadmapBtn).toBeEnabled({ timeout: 20_000 });
+  await confirmRoadmapBtn.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận và lưu lộ trình' }).click();
+
+  await page.waitForURL((u) => /^\/my-roadmaps\/[^/]+$/u.test(new URL(u).pathname), { timeout: 90_000 });
+  const savedPlanUrl = page.url();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('main')).toBeVisible({ timeout: 20_000 });
+  console.log('E2E_STEP_5_ROADMAP_SAVED_OK', { savedPlanUrl });
+
+  // 6. Task drawer & mobile responsiveness
+  await page.goto(`${origin}/ai?view=tasks`, { waitUntil: 'domcontentloaded' });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.locator('#workspace-composer')).toBeVisible({ timeout: 20_000 });
+  const mobileWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(mobileWidth).toBeLessThanOrEqual(375);
+  console.log('E2E_STEP_6_MOBILE_OK', { mobileWidth });
+
+  // 7. Admin /admin/ai sanity check in isolated context (desktop + mobile)
+  const adminContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const adminPage = await adminContext.newPage();
+  const adminConsoleErrors: string[] = [];
+  adminPage.on('console', (msg) => {
+    if (msg.type() === 'error') adminConsoleErrors.push(msg.text());
+  });
+  await login(adminPage, process.env.E2E_ADMIN_EMAIL!, '/admin/ai');
+  await expect(adminPage.locator('main')).toBeVisible({ timeout: 25_000 });
+  await adminPage.setViewportSize({ width: 375, height: 812 });
+  expect(await adminPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  expect(adminConsoleErrors).toEqual([]);
+  await adminContext.close();
+  console.log('E2E_STEP_7_ADMIN_OK');
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  console.log(JSON.stringify({
+    evidence: 'FINAL_REFINEMENT_LIVE_E2E_PART2_PASS',
+    savedPlanUrl,
+    mobileWidth,
+  }));
+});
+
+test('Admin binhdev: /my-roadmaps/operator redirects to /ai and Knowledge Analyst runs with parallel Q&A', async ({ page }) => {
+  test.skip(process.env.E2E_FINAL_REFINEMENT_LIVE !== 'true', 'Requires E2E_FINAL_REFINEMENT_LIVE=true.');
+  test.setTimeout(240_000);
+
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page, process.env.E2E_ADMIN_EMAIL!, '/my-roadmaps/operator');
+  await page.waitForURL((u) => new URL(u).pathname === '/ai', { timeout: 25_000 });
+  await expect(page.locator('#workspace-composer')).toBeEditable({ timeout: 25_000 });
+
+  await page.locator('#workspace-composer').fill('Phân tích chuyên sâu và so sánh Node.js với Spring Boot để phát triển Backend.');
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  const consentDlg = page.getByRole('dialog', { name: /Đồng ý sử dụng NexEdu AI|Bắt đầu trò chuyện/ });
+  if (await consentDlg.isVisible({ timeout: 4_000 }).catch(() => false)) {
+    await consentDlg.getByRole('button', { name: /Đồng ý và tiếp tục/ }).click();
+  }
+
+  const activityCard = page.getByRole('region', { name: 'Hoạt động phối hợp Multi-Agent' }).first();
+  await expect(activityCard).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Trợ lý AI hiện đang bận. Vui lòng thử lại sau.')).toHaveCount(0);
+
+  await expect(page.locator('#workspace-composer')).toBeEditable({ timeout: 30_000 });
+  await page.locator('#workspace-composer').fill('REST API là gì một câu ngắn?');
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  await expect(page.locator('article').filter({ hasText: 'REST API là gì' }).getByRole('heading', { level: 2 })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Trợ lý AI hiện đang bận. Vui lòng thử lại sau.')).toHaveCount(0);
+
+  const viewAnalysisBtn = page.getByRole('button', { name: /Xem kết quả|Xem bản phân tích/ }).first();
+  await expect(viewAnalysisBtn).toBeVisible({ timeout: 120_000 });
+  await expect(viewAnalysisBtn).toBeEnabled({ timeout: 60_000 });
+  await viewAnalysisBtn.click();
+
+  const focusSection = page.locator('[aria-labelledby="unified-workspace-focus-title"]');
+  await expect(focusSection).toBeVisible({ timeout: 25_000 });
+  await expect(focusSection.getByRole('heading', { level: 3 })).toBeVisible({ timeout: 25_000 });
+  const focusUrl = page.url();
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  console.log(JSON.stringify({
+    evidence: 'BINHDEV_ADMIN_MULTI_AGENT_LIVE_PASS',
+    redirectedPath: '/ai',
+    focusUrl,
+  }));
+});
+
+test('Final Phase LIVE: First-message stability, Batch Quiz (binhdev auto + manual), CPM accounting & Learner Handoff + Roadmap', async ({ page, browser }) => {
+  test.skip(process.env.E2E_BATCH_STUDY_LIVE !== 'true', 'Requires E2E_BATCH_STUDY_LIVE=true.');
+  test.setTimeout(480_000);
+
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page, process.env.E2E_ADMIN_EMAIL!, '/ai');
+  await expect(page.locator('#workspace-composer')).toBeEditable({ timeout: 25_000 });
+
+  // 1. First-message UI stability on new conversation (Q&A)
+  await page.evaluate(() => {
+    (window as any).__sawMsg = false;
+    (window as any).__flashWelcomeCount = 0;
+    (window as any).__flashWelcomeLog = [];
+    (window as any).__flashCapsCount = 0;
+    (window as any).__observeFirstSend = false;
+    const obs = new MutationObserver(() => {
+      if (!(window as any).__observeFirstSend) return;
+      const articles = document.querySelectorAll('main article').length;
+      const mainClone = document.querySelector('main')?.cloneNode(true) as HTMLElement | undefined;
+      mainClone?.querySelector('aside')?.remove();
+      const chatPaneText = mainClone?.textContent || '';
+      if (articles > 0) {
+        (window as any).__sawMsg = true;
+      }
+      if ((window as any).__sawMsg && chatPaneText.includes('Hôm nay bạn muốn học hay lập lộ trình nào?')) {
+        (window as any).__flashWelcomeCount += 1;
+        (window as any).__flashWelcomeLog.push({ t: Math.round(performance.now()), articles, url: location.search, head: chatPaneText.slice(0, 120) });
+      }
+      if (chatPaneText.includes('Đang kiểm tra trạng thái trợ lý...')) (window as any).__flashCapsCount += 1;
+    });
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+
+  await page.locator('#workspace-composer').fill('REST API là gì một câu ngắn?');
+  await page.evaluate(() => { (window as any).__observeFirstSend = true; });
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  const consentDlg = page.getByRole('dialog', { name: /Đồng ý sử dụng NexEdu AI|Bắt đầu trò chuyện/ });
+  if (await consentDlg.isVisible({ timeout: 3_000 }).catch(() => false)) {
+    await consentDlg.getByRole('button', { name: /Đồng ý và tiếp tục/ }).click();
+  }
+  await expect(page.locator('article').filter({ hasText: 'REST API là gì' }).getByRole('heading', { level: 2 })).toBeVisible({ timeout: 60_000 });
+  const firstSendStats = await page.evaluate(() => {
+    (window as any).__observeFirstSend = false;
+    return {
+      sawMsg: (window as any).__sawMsg,
+      welcomeFlash: (window as any).__flashWelcomeCount,
+      welcomeLog: (window as any).__flashWelcomeLog,
+      capsFlash: (window as any).__flashCapsCount,
+    };
+  });
+  console.log('BATCH_LIVE_STEP1_QA_STABILITY_DEBUG', JSON.stringify(firstSendStats));
+  expect(firstSendStats.sawMsg).toBe(true);
+  expect(firstSendStats.welcomeFlash).toBe(0);
+  expect(firstSendStats.capsFlash).toBe(0);
+
+  // 2. Automatic Study Coach activation -> Batch MCQ Quiz on binhdev
+  await page.locator('#workspace-composer').fill('Hãy tạo một bài ôn tập kiểm tra kiến thức về PostgreSQL B-Tree Index với Study Coach.');
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+  const openAutoCoachBtn = page.getByRole('button', { name: /Mở phiên ôn tập/ }).first();
+  await expect(openAutoCoachBtn).toBeVisible({ timeout: 120_000 });
+  await expect(openAutoCoachBtn).toBeEnabled({ timeout: 90_000 });
+  await openAutoCoachBtn.click();
+
+  const focusSection = page.locator('[aria-labelledby="unified-workspace-focus-title"]');
+  await expect(focusSection).toBeVisible({ timeout: 25_000 });
+  await expect(focusSection.getByRole('heading', { level: 3 })).toBeVisible({ timeout: 90_000 });
+
+  const autoUrl = new URL(page.url());
+  const autoConvId = autoUrl.searchParams.get('conversation')!;
+  const autoSessionId = autoUrl.searchParams.get('session')!;
+  expect(autoConvId).toBeTruthy();
+  expect(autoSessionId).toBeTruthy();
+
+  // Assert hidden-answer invariant on GET /sessions/:id before any choice click
+  const preAnswerRes = await aiRequest(page, `/api/learning-companion/conversations/${autoConvId}/sessions/${autoSessionId}`);
+  expect(preAnswerRes.status()).toBe(200);
+  const preAnswerJson = (await preAnswerRes.json()).data;
+  expect(preAnswerJson.quizMode).toBe('BATCH_MCQ_V1');
+  expect(preAnswerJson.questionTarget).toBeGreaterThanOrEqual(5);
+  expect(preAnswerJson.questionTarget).toBeLessThanOrEqual(10);
+  expect(preAnswerJson.quizItems).toBeUndefined();
+  expect(preAnswerJson.currentAnswer).toBeUndefined();
+  expect(preAnswerJson.explanation).toBeUndefined();
+
+  // Monitor panel for any loading flash during deterministic answer/next/finish
+  await page.evaluate(() => {
+    (window as any).__sawPanelLoading = false;
+    (window as any).__sawAiSpinner = false;
+    const sec = document.querySelector('[aria-labelledby="unified-workspace-focus-title"]');
+    if (sec) {
+      const obs = new MutationObserver(() => {
+        const t = sec.textContent || '';
+        if (t.includes('Đang tải nội dung…')) (window as any).__sawPanelLoading = true;
+        if (t.includes('Đang xử lý yêu cầu…') || t.includes('Đang khởi tạo bộ câu hỏi')) (window as any).__sawAiSpinner = true;
+      });
+      obs.observe(sec, { childList: true, subtree: true, characterData: true });
+    }
+  });
+
+  // Verify no textarea/extra Submit button; click Choice A directly -> instant grading
+  await expect(focusSection.locator('#study-session-response')).toHaveCount(0);
+  const q1Choices = focusSection.getByRole('group', { name: 'Các lựa chọn trắc nghiệm' }).getByRole('button');
+  await expect(q1Choices).toHaveCount(4);
+  const respondPromise = page.waitForResponse((res) =>
+    res.request().method() === 'POST'
+    && res.url().includes(`/sessions/${autoSessionId}/responses`),
+  );
+  await q1Choices.first().click();
+  const respondRes = await respondPromise;
+  expect(respondRes.status()).toBe(202);
+  const respondData = (await respondRes.json()).data;
+  expect(respondData.stage).toBe('REVEALED');
+  expect(respondData.pendingTurnId).toBeUndefined();
+  expect(respondData.currentAnswer).toBeDefined();
+  await expect(focusSection.getByText('Kết quả chấm nhanh')).toBeVisible({ timeout: 10_000 });
+  await expect(focusSection.getByText('Giải thích ngắn')).toBeVisible({ timeout: 10_000 });
+
+  // Click "Câu tiếp theo" -> instant Q2 without provider call
+  const nextPromise = page.waitForResponse((res) =>
+    res.request().method() === 'POST'
+    && res.url().includes(`/sessions/${autoSessionId}/next`),
+  );
+  await focusSection.getByRole('button', { name: 'Câu tiếp theo', exact: true }).click();
+  const nextRes = await nextPromise;
+  expect(nextRes.status()).toBe(202);
+  const nextData = (await nextRes.json()).data;
+  expect(nextData.currentQuestionIndex).toBe(2);
+  expect(nextData.pendingTurnId).toBeUndefined();
+  await expect(focusSection.getByText(new RegExp(`Câu 2/${preAnswerJson.questionTarget}`))).toBeVisible({ timeout: 10_000 });
+
+  // Answer Q2 directly
+  const q2Choices = focusSection.getByRole('group', { name: 'Các lựa chọn trắc nghiệm' }).getByRole('button');
+  await q2Choices.nth(1).click();
+  await expect(focusSection.getByText('Kết quả chấm nhanh')).toBeVisible({ timeout: 10_000 });
+
+  const quizFlashStats = await page.evaluate(() => ({
+    panelLoading: (window as any).__sawPanelLoading,
+    aiSpinner: (window as any).__sawAiSpinner,
+  }));
+  expect(quizFlashStats.panelLoading).toBe(false);
+  expect(quizFlashStats.aiSpinner).toBe(false);
+
+  // Opt-in "Phân tích thêm bằng AI"
+  await focusSection.getByRole('button', { name: 'Phân tích thêm bằng AI', exact: true }).click();
+  await expect(focusSection.getByText('Phân tích chuyên sâu từ AI')).toBeVisible({ timeout: 90_000 });
+  await expect(focusSection.getByText('Giải thích ngắn')).toBeVisible();
+
+  // Finish deterministically -> Summary -> Reload persistence
+  const finishPromise = page.waitForResponse((res) =>
+    res.request().method() === 'POST'
+    && res.url().includes(`/sessions/${autoSessionId}/finish`),
+  );
+  await focusSection.getByRole('button', { name: 'Kết thúc & Tổng kết', exact: true }).click();
+  const finishRes = await finishPromise;
+  expect(finishRes.status()).toBe(202);
+  const finishData = (await finishRes.json()).data;
+  expect(finishData.status).toBe('COMPLETED');
+  expect(finishData.pendingTurnId).toBeUndefined();
+  await expect(focusSection.getByText('Tổng kết phiên ôn tập')).toBeVisible({ timeout: 10_000 });
+  await expect(focusSection.getByText('Hướng cải thiện tiếp theo:')).toBeVisible();
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('[aria-labelledby="unified-workspace-focus-title"]').getByText('Tổng kết phiên ôn tập')).toBeVisible({ timeout: 25_000 });
+  console.log('BATCH_LIVE_STEP2_BINHDEV_AUTO_OK', { autoConvId, autoSessionId, target: preAnswerJson.questionTarget });
+
+  // 3. Manual Study Coach shortcut on binhdev (SIMPLE = 5 questions)
+  await page.getByRole('button', { name: 'Bắt đầu phiên ôn tập', exact: true }).click();
+  const studyDialog = page.getByRole('dialog', { name: 'Bắt đầu phiên ôn tập' });
+  await studyDialog.locator('#unified-study-goal').fill('HTTP status codes 200, 401, 403 và 404');
+  await studyDialog.locator('#unified-study-depth').selectOption('SIMPLE');
+  await studyDialog.getByRole('button', { name: 'Bắt đầu ôn tập', exact: true }).click();
+
+  await expect(focusSection.getByRole('heading', { level: 3 })).toBeVisible({ timeout: 90_000 });
+  await expect(focusSection.getByText('Câu 1/5')).toBeVisible({ timeout: 10_000 });
+  const manualUrl = new URL(page.url());
+  const manualSessionId = manualUrl.searchParams.get('session')!;
+  await focusSection.getByRole('group', { name: 'Các lựa chọn trắc nghiệm' }).getByRole('button').first().click();
+  await expect(focusSection.getByText('Kết quả chấm nhanh')).toBeVisible({ timeout: 10_000 });
+  await focusSection.getByRole('button', { name: 'Kết thúc & Tổng kết', exact: true }).click();
+  await expect(focusSection.getByText('Tổng kết phiên ôn tập')).toBeVisible({ timeout: 10_000 });
+  console.log('BATCH_LIVE_STEP3_BINHDEV_MANUAL_OK', { manualSessionId });
+
+  // 4. Learner context: First-message Roadmap stability + Analyst -> Coach Handoff Batch Quiz + Native Roadmap Save
+  const learnerContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const learnerPage = await learnerContext.newPage();
+  const learnerConsoleErrors: string[] = [];
+  learnerPage.on('console', (msg) => {
+    if (msg.type() === 'error') learnerConsoleErrors.push(msg.text());
+  });
+  await login(learnerPage, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  await expect(learnerPage.locator('#workspace-composer')).toBeEditable({ timeout: 25_000 });
+
+  // Combined Analyst -> Study Coach handoff with Batch Quiz
+  await learnerPage.locator('#workspace-composer').fill('Phân tích chuyên sâu về Redis cache và Database indexing rồi tạo một phiên ôn tập cho tôi.');
+  await learnerPage.getByRole('button', { name: 'Gửi', exact: true }).click();
+  const learnerConsent = learnerPage.getByRole('dialog', { name: /Đồng ý sử dụng NexEdu AI|Bắt đầu trò chuyện/ });
+  if (await learnerConsent.isVisible({ timeout: 3_000 }).catch(() => false)) {
+    await learnerConsent.getByRole('button', { name: /Đồng ý và tiếp tục/ }).click();
+  }
+  const handoffCoachBtn = learnerPage.getByRole('button', { name: /Mở phiên ôn tập/ }).first();
+  await expect(handoffCoachBtn).toBeVisible({ timeout: 150_000 });
+  await expect(handoffCoachBtn).toBeEnabled({ timeout: 90_000 });
+  await handoffCoachBtn.click();
+  const learnerFocus = learnerPage.locator('[aria-labelledby="unified-workspace-focus-title"]');
+  await expect(learnerFocus.getByRole('heading', { level: 3 })).toBeVisible({ timeout: 30_000 });
+  await learnerFocus.getByRole('group', { name: 'Các lựa chọn trắc nghiệm' }).getByRole('button').first().click();
+  await expect(learnerFocus.getByText('Kết quả chấm nhanh')).toBeVisible({ timeout: 10_000 });
+  await learnerFocus.getByRole('button', { name: 'Kết thúc & Tổng kết', exact: true }).click();
+  await expect(learnerFocus.getByText('Tổng kết phiên ôn tập')).toBeVisible({ timeout: 10_000 });
+  const handoffUrl = new URL(learnerPage.url());
+  const handoffSessionId = handoffUrl.searchParams.get('session')!;
+  console.log('BATCH_LIVE_STEP4A_LEARNER_HANDOFF_OK', { handoffSessionId });
+
+  // First-message Roadmap UI stability + Native Roadmap Create/Save regression check
+  await learnerPage.goto(`${origin}/ai`, { waitUntil: 'domcontentloaded' });
+  await expect(learnerPage.locator('#workspace-composer')).toBeEditable({ timeout: 25_000 });
+  await learnerPage.getByRole('button', { name: 'Tạo & Sửa lộ trình', exact: true }).click();
+  await expect(learnerPage.getByTestId('roadmap-workflow-strip')).toBeVisible({ timeout: 10_000 });
+
+  await learnerPage.evaluate(() => {
+    (window as any).__sawRmMsg = false;
+    (window as any).__rmWelcomeFlash = 0;
+    (window as any).__rmStripMissing = 0;
+    (window as any).__rmStripMissingLog = [];
+    (window as any).__observeRm = false;
+    const obs = new MutationObserver(() => {
+      if (!(window as any).__observeRm) return;
+      const mainClone = document.querySelector('main')?.cloneNode(true) as HTMLElement | undefined;
+      mainClone?.querySelector('aside')?.remove();
+      const chatPaneText = mainClone?.textContent || '';
+      if (document.querySelectorAll('main article').length > 0 && chatPaneText.includes('Tạo lộ trình học SQL cơ bản')) {
+        (window as any).__sawRmMsg = true;
+      }
+      if ((window as any).__sawRmMsg && chatPaneText.includes('Hôm nay bạn muốn học hay lập lộ trình nào?')) {
+        (window as any).__rmWelcomeFlash += 1;
+      }
+      const inInteractivePhase = chatPaneText.includes('Xác nhận và lưu lộ trình')
+        || Boolean(document.querySelector('[aria-label="Cần làm rõ thông tin lộ trình"]'));
+      if (!inInteractivePhase && !document.querySelector('[data-testid="roadmap-workflow-strip"]')) {
+        (window as any).__rmStripMissing += 1;
+        (window as any).__rmStripMissingLog.push({ url: location.search, head: chatPaneText.slice(0, 160) });
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+
+  await learnerPage.locator('#workspace-composer').fill('Tạo lộ trình học SQL cơ bản trong 4 tuần, bạn tự chọn các mục phù hợp nhất trong catalog.');
+  await learnerPage.evaluate(() => { (window as any).__observeRm = true; });
+  await learnerPage.getByRole('button', { name: /^(?:Gửi|Tạo bản xem trước)$/u }).click();
+  const rmConsent = learnerPage.getByRole('dialog', { name: /Đồng ý sử dụng NexEdu AI|Bắt đầu trò chuyện/ });
+  if (await rmConsent.isVisible({ timeout: 3_000 }).catch(() => false)) {
+    await rmConsent.getByRole('button', { name: /Đồng ý và tiếp tục/ }).click();
+  }
+
+  const confirmRoadmapBtn = learnerPage.getByRole('button', { name: 'Xác nhận và lưu lộ trình', exact: true });
+  await expect.poll(async () => {
+    if (await confirmRoadmapBtn.isVisible().catch(() => false)) return 'PREVIEW';
+    const clarifyCard = learnerPage.getByRole('region', { name: 'Cần làm rõ thông tin lộ trình' });
+    if (await clarifyCard.isVisible().catch(() => false)) {
+      const autoBtn = clarifyCard.getByRole('button', { name: 'Tự đề xuất hợp lý' });
+      if (await autoBtn.isEnabled().catch(() => false)) await autoBtn.click();
+      return 'CLARIFIED';
+    }
+    return 'WAITING';
+  }, { timeout: 150_000, intervals: [2_000, 3_000] }).toBe('PREVIEW');
+
+  const rmStability = await learnerPage.evaluate(() => {
+    (window as any).__observeRm = false;
+    return {
+      welcomeFlash: (window as any).__rmWelcomeFlash,
+      stripMissing: (window as any).__rmStripMissing,
+      stripMissingLog: (window as any).__rmStripMissingLog,
+    };
+  });
+  console.log('BATCH_LIVE_STEP4B_RM_STABILITY', JSON.stringify(rmStability));
+  expect(rmStability.welcomeFlash).toBe(0);
+  expect(rmStability.stripMissing).toBe(0);
+
+  await confirmRoadmapBtn.click();
+  await learnerPage.getByRole('dialog').getByRole('button', { name: 'Xác nhận và lưu lộ trình' }).click();
+  await learnerPage.waitForURL((u) => /^\/my-roadmaps\/[^/]+$/u.test(new URL(u).pathname), { timeout: 90_000 });
+  const savedPlanUrl = learnerPage.url();
+  expect(learnerConsoleErrors).toEqual([]);
+  await learnerContext.close();
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  console.log(JSON.stringify({
+    evidence: 'FINAL_PHASE_BATCH_QUIZ_LIVE_PASS',
+    autoConvId,
+    autoSessionId,
+    manualSessionId,
+    handoffSessionId,
+    savedPlanUrl,
+    rmStability,
+  }));
+});

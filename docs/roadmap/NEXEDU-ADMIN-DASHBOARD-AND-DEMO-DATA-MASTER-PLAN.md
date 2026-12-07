@@ -1,10 +1,14 @@
 # NexEdu — Admin Dashboard & Demo Data Master Plan
 
-> **CURRENT PHASE — 2026-12-06:** Implementation authorized. Current continuation is focused on AI Database localization, historical usage reporting, and AI Admin/runtime verification. Provider dispatch remains fenced pending authoritative accounting/quota and single-writer proof; Learning findings are deferred for a later report. No provider LIVE calls, real email, money transfer, credential changes, remote Neon deletion, production actions, commit/push/deploy. Observability Master Plan remains **PAUSED**.
-
-> **APPROVED FOR EXECUTION (PO Amendment — 06/12/2026 ICT):** PO đã phê duyệt triển khai Master Plan và chốt đơn giản hóa chiến lược dữ liệu cho Development: toàn bộ dữ liệu nghiệp vụ hiện tại là dev/test/demo (không phải khách hàng thật). Cho phép xóa dữ liệu test/fixture/rác/sai, xóa & tạo lại nhóm dữ liệu nghiệp vụ khi cần, thay thế 6 earning bất thường (F01) bằng dữ liệu Development nhất quán, dọn sạch 955 skill requests test không còn hữu ích, và seed lại bộ dữ liệu demo 12 tháng gọn, đẹp, nhất quán. Không over-engineering cơ chế khôi phục/archive/provenance cho dữ liệu test. Vẫn giữ nguyên kiểm chứng Development target, schema, credentials, `binhdev`, canonical knowledge có giá trị, tài nguyên thực và AI provider accounting (`nexedu_ai` / `UNKNOWN`). Không commit/push/deploy production.
+> **CURRENT RUNTIME SYNCHRONIZATION — 2026-12-06 19:02 ICT (CONSOLIDATED FLAGS & FULL DEMO RUNNING):** Sau khi hoàn tất đồng thời **[Mục 11](#11-po-amendment-plan-update--docker-nexedu-postgres-ai-local-ai-demo-data-linking-audit--p0p3-priority-2026-12-06)** (`L-WP0` → `L-WP4`, `C-WP01`, `C-WP03`, `C-WP04`, `C-WP05`), **Observability WP01–WP05** ([Observability Master Plan §10](NEXEDU-OBSERVABILITY-AND-TECHNICAL-MONITORING-MASTER-PLAN.md#10-execution-ledger--2026-12-06-ict)) và **Feature Flag Consolidation (§11.10)**, các feature flags dư thừa (`PLATFORM_*`, `NEXEDU_UNIFIED_AI_ENABLED`, `LEARNING_FOUNDATION_ENABLED`, `CAREER_V2_DISABLED` và các key chết) đã được loại bỏ khỏi source/ENV/Compose để chức năng hoàn thiện hoạt động mặc định; toàn bộ stack đang chạy ổn định qua `pnpm dev:services --with-web --with-observability` (`Observability ON`, `AI_PROVIDER_DISPATCH_ENABLED=true`). Các ghi chú lịch sử trước đây ở §10.6/§11.8 được giữ nguyên để truy vết.
 >
-> **Thứ tự ưu tiên triển khai:** (1) Fix toàn bộ lỗi chức năng, business logic, API và workflow theo ADM-01 → ADM-08 (ưu tiên sửa nguyên nhân gốc trong source); (2) Hoàn thiện UI/UX, tinh giản navigation, hợp nhất/loại bỏ các trang đã thống nhất; (3) Cleanup dữ liệu test không cần thiết và seed lại bộ dữ liệu demo 12 tháng nhất quán; (4) Kiểm thử toàn bộ Admin Dashboard bằng tài khoản `binhdev` + independent review.
+> **HISTORICAL CHECKPOINT — 2026-12-06 (LOCAL DEMO READY — P0/P1 IMPLEMENTED, VERIFIED & RUNNING):** Toàn bộ phạm vi P0/P1 thuộc **[Mục 11](#11-po-amendment-plan-update--docker-nexedu-postgres-ai-local-ai-demo-data-linking-audit--p0p3-priority-2026-12-06)** (`L-WP0` → `L-WP4`) cùng phần tồn đọng của `C-WP01`, `C-WP03`, `C-WP04`, `C-WP05` đã được triển khai, kiểm chứng bằng unit/tooling tests, build, 3 vòng independent subagent review (`pro` — `APPROVED`), API qua Kong và Playwright MCP với `binhdev`; stack Development Local tại thời điểm §11.8 chạy với `AI_PROVIDER_DISPATCH_ENABLED=false` và `AUTH_EMAIL_MODE=mock` khi Observability còn tạm dừng. Không provider LIVE calls hàng loạt, không email thật, không chuyển khoản ngân hàng thật, không xóa Neon từ xa, không commit/push/deploy production.
+
+> **HISTORICAL AUTHORIZATION BANNER (06/12/2026 ICT — giữ nguyên để truy vết §9–§10):** Implementation authorized for §10 baseline (`C-WP02` DB localization + 1,449 historical usage import đã PASS tại §10.6). Chi tiết vận hành cũ cho Neon/FROZEN-only được cập nhật và mở rộng bởi **Mục 11** bên dưới theo quyết định PO mới nhất.
+
+> **APPROVED FOR EXECUTION BASELINE (PO Amendment — 06/12/2026 ICT):** PO đã phê duyệt triển khai Master Plan và chốt đơn giản hóa chiến lược dữ liệu cho Development: toàn bộ dữ liệu nghiệp vụ hiện tại là dev/test/demo (không phải khách hàng thật). Cho phép xóa dữ liệu test/fixture/rác/sai, xóa & tạo lại nhóm dữ liệu nghiệp vụ khi cần, thay thế 6 earning bất thường (F01) bằng dữ liệu Development nhất quán, dọn sạch 955 skill requests test không còn hữu ích, và seed lại bộ dữ liệu demo 12 tháng gọn, đẹp, nhất quán. Không over-engineering cơ chế khôi phục/archive/provenance cho dữ liệu test. Vẫn giữ nguyên kiểm chứng Development target, schema, credentials, `binhdev`, canonical knowledge có giá trị, tài nguyên thực và AI provider accounting (`nexedu_ai` / quota thực tế). Không commit/push/deploy production.
+>
+> **Thứ tự ưu tiên lịch sử (§1–§9):** (1) Fix toàn bộ lỗi chức năng, business logic, API và workflow theo ADM-01 → ADM-08 (ưu tiên sửa nguyên nhân gốc trong source); (2) Hoàn thiện UI/UX, tinh giản navigation, hợp nhất/loại bỏ các trang đã thống nhất; (3) Cleanup dữ liệu test không cần thiết và seed lại bộ dữ liệu demo 12 tháng nhất quán; (4) Kiểm thử toàn bộ Admin Dashboard bằng tài khoản `binhdev` + independent review. *(Các hạng mục đã PASS giữ nguyên kết quả nghiệm thu; lộ trình triển khai phần còn lại tuân theo bảng P0–P3 tại §11.5–§11.6.)*
 
 **Goal:** Admin xử lý đúng vấn đề theo owner, dashboard phản ánh hoạt động học tri thức thực tế, và một bộ dữ liệu demo liên kết xuyên hệ thống có nội dung tiếng Việt tự nhiên.
 
@@ -526,3 +530,229 @@ Also inspect/update `packages/env-validator/src/index.ts`, AI Prisma service, `.
 **Excluded:** no remote Neon deletion, credential change, provider LIVE call, quota reset, worker replay, production operation or Observability implementation. Learning and finance findings are not re-audited in this AI-focused continuation.
 
 **Final independent AI re-review (GPT-6 Luna High, 2026-12-06):** confirmed the authenticated Admin and explicit importer-idempotency evidence gaps are closed. Local DB/reporting/runtime acceptance is complete; the sole remaining AI gate is safe authority/accounting bootstrap for provider dispatch. The reviewer confirmed `initial-authority-bootstrap.test.ts` is absent from the current checkout, so no failing missing-module test is claimed.
+
+---
+
+## 11. PO Amendment Plan Update — Docker `nexedu-postgres`, AI Local, AI Demo Data, Linking Audit & P0–P3 Priority (2026-12-06)
+
+> **Scope & Stage Guard:** Phần này cập nhật trực tiếp kế hoạch triển khai theo 5 quyết định PO mới nhất trên cùng Master Plan. Toàn bộ các gói việc đã PASS trước đó (`WP01`, `WP02`, `WP04`, `WP05`, `WP06`, `WP07`, `WP08`, `WP09`, `WP03` narrowed apply §9.3–§9.4, và `C-WP02` DB localization + 1,449 historical usage import §10.6) được **giữ nguyên trạng thái nghiệm thu**, không làm lại. Tài liệu không ghi mật khẩu, API key hay connection string chứa credentials.
+
+### 11.1 PostgreSQL Docker Standardization (`nexedu-postgres`)
+
+**Baseline kiểm chứng hiện tại (read-only audit 2026-12-06):**
+- `docker-compose.yml:48-62, 137-139` đang khai báo service `catalog-postgres` (`postgres:16-alpine`, `127.0.0.1:5433:5432`, alias mạng `course-db`, mount external volume `course-postgres-data` ánh xạ tới `olms-microservices_postgres-course-data`, healthcheck `pg_isready -U course_user -d nexedu_catalog`) nhưng **chưa khai báo `container_name:`**, nên Compose tạo container tên `nexedu-catalog-postgres-1`.
+- Trong cùng instance PostgreSQL này đang chứa sẵn **2 database độc lập**:
+  - `nexedu_catalog`: owner `course_user`, runtime role `nexedu_catalog_runtime` (675 khóa học đã kiểm chứng).
+  - `nexedu_ai`: owner `nexedu_ai_migrator`, runtime role `nexedu_ai_runtime` (`11` Prisma migrations đã apply, `1,449` historical report rows, active tables `0` rows).
+- `package.json:50-52` (`docker:up`, `docker:up:observability`, `docker:down`) và `tests/tooling/development-startup-safety.test.ts:454,456` đang kiểm tra tên service `catalog-postgres`.
+
+**Mục tiêu chuẩn hóa & nguyên tắc bảo toàn:**
+1. **Một container dùng chung tên `nexedu-postgres`:** đặt `container_name: nexedu-postgres` trong `docker-compose.yml` và thêm alias mạng `ai-db` bên cạnh `course-db`.
+2. **Giữ nguyên tên Compose service hoặc đồng bộ trọn gói có chủ đích:** giữ Compose service key `catalog-postgres` với `container_name: nexedu-postgres` giúp giữ nguyên `package.json` (`docker:up`, `docker:up:observability`, `docker:down`) và `tests/tooling/development-startup-safety.test.ts` mà không phá hợp đồng script; nếu muốn đổi cả Compose service key sang `postgres`, phải cập nhật đồng bộ `docker-compose.yml`, `package.json`, `tests/tooling/development-startup-safety.test.ts` và các tài liệu liên quan (không đổi nửa vời). Khuyến nghị: **chỉ đặt `container_name: nexedu-postgres` + alias `ai-db`** để giảm blast radius tối đa.
+3. **Database per Service, credentials, ownership, migrations & volume bất biến:**
+   - Tuyệt đối không dùng `docker compose down -v` và không xóa/tái tạo volume `olms-microservices_postgres-course-data`.
+   - Giữ nguyên hai database độc lập `nexedu_catalog` và `nexedu_ai`, cổng host `127.0.0.1:5433`, user/role riêng từng DB (`course_user`/`nexedu_catalog_runtime` vs `nexedu_ai_migrator`/`nexedu_ai_runtime`), không cấp quyền cross-DB và không dùng superuser cho runtime ứng dụng.
+4. **Quy trình cutover container không mất dữ liệu (`L-WP0`):**
+   - Tắt riêng service/container cũ (`docker compose -p nexedu stop catalog-postgres` rồi `docker rm nexedu-catalog-postgres-1` — không xóa volume).
+   - Cập nhật `container_name: nexedu-postgres` (và alias `ai-db`) trong `docker-compose.yml`.
+   - Khởi động lại bằng `pnpm docker:up` để tạo container `nexedu-postgres` gắn vào đúng volume `olms-microservices_postgres-course-data` và bật cả `nexedu-kafka-1` lẫn `nexedu-kong-1`.
+   - Xác minh kết nối & quyền cả hai DB bằng `node scripts/assert-development-env.mjs --service course --connect` và `node scripts/assert-development-env.mjs --service ai --connect`.
+
+**Hướng dẫn kiểm tra cả hai database bằng DBeaver (bắt buộc không dùng cross-DB superuser để kiểm tra runtime):**
+
+| Kết nối trong DBeaver | Host / Port | Database | Tài khoản sử dụng (lấy từ `.env` / `.env.migration.local` local, không lưu vào repo) | Phạm vi kiểm tra được phép |
+| :--- | :--- | :--- | :--- | :--- |
+| **Connection 1 — NexEdu Catalog** | `127.0.0.1` / `5433` | `nexedu_catalog` | `course_user` (xem đầy đủ schema + `_prisma_migrations`) hoặc `nexedu_catalog_runtime` (xác minh quyền least-privilege của runtime) | Bảng nghiệp vụ Catalog (`Course`, `CourseVersion`, `Category`, `LearningPath`, `InstructorProfile`...) |
+| **Connection 2 — NexEdu AI** | `127.0.0.1` / `5433` | `nexedu_ai` | `nexedu_ai_migrator` (xem đầy đủ schema + `_prisma_migrations`) hoặc `nexedu_ai_runtime` (xác minh quyền runtime; *lưu ý: `nexedu_ai_runtime` cố ý không có quyền SELECT `_prisma_migrations`*) | Bảng AI (`ai_runtime_authorities`, `ai_historical_usage_requests`, `ai_historical_usage_attempts`, `ai_study_sessions`, `ai_unified_runs`, `ai_provider_requests`...) |
+
+Các bước thao tác trong DBeaver:
+1. Mở **Database → New Database Connection → PostgreSQL** (tạo 2 connection tách biệt theo bảng trên; không gộp 1 connection bật *Show all databases* khi kiểm tra tách quyền).
+2. Tại tab **Main**: nhập `Host = 127.0.0.1`, `Port = 5433`, điền chính xác `Database` (`nexedu_catalog` hoặc `nexedu_ai`), `Authentication = Database Native`, nhập Username/Password tương ứng từ file env local của service.
+3. Tại tab **SSL**: bỏ chọn hoặc đặt `SSL mode = disable` (hoặc `prefer`) cho Docker PostgreSQL local trên loopback `127.0.0.1:5433`.
+4. Bấm **Test Connection** trên cả hai connection (yêu cầu trả về Connected tới PostgreSQL 16.x).
+5. Chạy SQL kiểm chứng đọc-chỉ trên từng tab connection:
+   - Trên Connection `nexedu_catalog`: kiểm tra `SELECT current_database(), current_user;` và kiểm tra số khóa học/đường dẫn học tập hiện hữu.
+   - Trên Connection `nexedu_ai`: kiểm tra `SELECT current_database(), current_user;` + kiểm tra bảng `ai_runtime_authorities` (`state`, `transport_lane`, `generation`, `epoch`), `ai_historical_usage_requests` (phân tách `source`) và các bảng active runtime.
+6. Kiểm tra chứng minh **Database per Service isolation**: từ connection `nexedu_ai` (user `nexedu_ai_runtime`), không truy cập được bảng thuộc `nexedu_catalog` và ngược lại.
+
+---
+
+### 11.2 AI Local Completion Strategy (`nexedu_ai` Runtime, API, Usage Tracking, Agents & Admin)
+
+**Hiện trạng gốc cần tháo gỡ (verified in source/DB):**
+1. DB `nexedu_ai` trên Docker local đã sạch và đủ 11 migrations (`§10.6`), các bảng active (`ai_provider_requests`, `ai_provider_attempts`, `ai_provider_daily_usage`, `ai_study_sessions`, `ai_unified_runs`, `learning_companion_conversations`, `learning_operator_tasks`, `research_tasks`) đều bằng `0`.
+2. Quyết định PO mới: **không restore, migrate hay khôi phục dữ liệu nghiệp vụ AI cũ từ Neon** (không cần conversations, tasks, jobs, outbox hay request payloads cũ).
+3. Ba điểm chặn kỹ thuật đang khiến local AI Agents & background capabilities trả `503 UNAVAILABLE` sau `C-WP02`:
+   - **Blocker A — Authority đang `FROZEN / DATABASE` và thiếu guarded clean-local bootstrap (`services/ai-service/src/learning-operator/jobs/background-transport-activation.ts:13-172`):** `activateAiBackgroundTransport` (`:37-92`) và `restoreAiBackgroundTransport` (`:94-172`) chỉ chuyển trạng thái khi `existing.state === 'ACTIVE'` hoặc khôi phục từ lane trước đó, chưa có luồng init cho clean local `FROZEN / DATABASE`. Vì vậy `services/ai-service/src/learning-companion/unified-companion.service.ts:468`, `services/ai-service/src/learning-companion/study-session.service.ts:437`, `services/ai-service/src/learning-operator/operator-task.service.ts:355,418` và `services/ai-service/src/learning-research/research-task.service.ts:780` từ chối nhận request mới.
+   - **Blocker B — Process role & worker readiness (`services/ai-service/src/capabilities/ai-capability.service.ts:692-728`, `services/ai-service/src/learning-operator/jobs/background-jobs.module.ts:70-79`):** `companion-text`, `operator-decision`, `research-text` đánh dấu `UNAVAILABLE / WORKER_UNAVAILABLE` nếu `ai-service` không chạy ở `AI_PROCESS_ROLE=combined` (hoặc thiếu Kafka/worker registration). Ngoài ra `nexedu-kafka-1` hiện đang Exited.
+   - **Blocker C — Redis quota & provider dispatch policy (`services/ai-service/src/agent-core/policies/ai-policy.ts:704-708`):** `canServeProviders=true` yêu cầu Redis (`CACHE_REDIS_URL`) và `AI_PROVIDER_DISPATCH_ENABLED !== 'false'`. Nếu dùng chung keyspace Redis với môi trường khác hoặc bật LIVE dispatch khi chưa cô lập, dễ va chạm quota/hold.
+
+**Chiến lược hoàn thiện AI Local (`L-WP1`) — tối thiểu, an toàn, đúng kiến trúc:**
+1. **Guarded Local Authority Initialization (thay thế phần đóng băng `C-WP02-B` chỉ riêng cho local DB sạch):** phần đóng băng `C-WP02-B` tại §10.3 áp dụng cho bối cảnh tránh ghi đè accounting thời điểm Neon cutover; `L-WP1` mở khóa có điều kiện **chỉ khi** `assert-development-env` xác nhận target là Docker local `nexedu_ai` **và** các bảng active (`ai_provider_requests`, `ai_provider_attempts`, `ai_provider_daily_usage`, active jobs/leases) đều bằng `0`, để chuyển `ai_runtime_authorities` từ `FROZEN / DATABASE (generation 1)` sang `ACTIVE / KAFKA` (ưu tiên bật kèm `nexedu-kafka-1` để đồng nhất kiến trúc event-driven). Tuyệt đối không nới guard ở staging/production.
+2. **Bật đủ local infra & process role chuẩn:** khởi động `nexedu-postgres`, `nexedu-kafka-1`, `nexedu-kong-1` và Redis local (`CACHE_REDIS_URL` dùng DB/prefix riêng cho dev local không đụng remote Neon holds); chạy `ai-service` với `AI_PROCESS_ROLE=combined` và `assert-development-env` cho service `ai`.
+3. **Phân tách hai mức nghiệm thu rõ ràng cho AI Local:**
+   - **Mức bắt buộc cho Demo (No External Spend Risk):** AI API, `healthz`/`readyz`, Kong routing (`/ai/*`, `/ai/internal/*` blocked 404), `AiRuntimeAuthority` = `ACTIVE`, worker probes sẵn sàng, Agent admission/session/workspace/check-in local DB persistence, usage tracking read/write cục bộ (kèm unit/integration với scripted provider tại ranh giới ngoài) và Admin `/admin/ai` + `/admin/work` hoạt động hoàn toàn bình thường trên Docker local.
+   - **Mức Optional LIVE LLM (nếu PO bật trong buổi demo):** chỉ bật `AI_PROVIDER_DISPATCH_ENABLED=true` khi PO cung cấp API key dev hợp lệ trong `.env` local (không commit) và xác nhận Redis quota namespace là local-only. Không dùng bất kỳ script nào copy/sửa quota thực tế từ Neon hay seed dữ liệu giả vào bảng quota thực.
+
+---
+
+### 11.3 AI Demo Data & Provenance Strategy
+
+**Phạm vi giữ lại từ lịch sử & xử lý thiếu hụt:**
+- **Dữ liệu đã có sẵn trong `nexedu_ai` (giữ nguyên, không chạy lại import Neon nặng nề):** `1,449` requests, `1,945` attempts, `5,410,077` input tokens, `1,272,940` output tokens, `170,880` USD micros với `source = 'NEON_AI_REPORT_ONLY'` (mốc `2026-11-01` → `2026-12-05`).
+- **Số lần check-in / kiểm tra (`ai_study_sessions`):** bảng này có ~15 dòng ở Neon trước đây nhưng không nằm trong bảng report-only đã import ở `C-WP02`. Theo quyết định PO: **không cần khôi phục nghiệp vụ cũ từ Neon** — nếu lấy được tổng aggregate đơn giản read-only thì ghi nhận bổ sung nhẹ, **nếu phức tạp hoặc thiếu liên kết thì bỏ qua ngay** và seed dữ liệu demo synthetic mới.
+
+**Chiến lược seed AI Demo Data mới (`L-WP3`) với provenance rõ ràng & cách ly quota:**
+1. **Nguồn dữ liệu Usage / Tokens / Cost cho `/admin/ai`:**
+   - Bổ sung một script idempotent có target guard (`nexedu_ai` local only, gắn cờ rõ `--synthetic-demo`) để seed các dòng **report-only synthetic** vào `ai_historical_usage_requests` và `ai_historical_usage_attempts` với provenance tách biệt hoàn toàn: `source = 'SYNTHETIC_DEMO_REPORT_ONLY'` (ID tiền tố xác định như `syn-demo-req-*`, `syn-demo-att-*`, xóa sạch/tái tạo an toàn chỉ trong phạm vi `source = 'SYNTHETIC_DEMO_REPORT_ONLY'`, **không chạm** các dòng `NEON_AI_REPORT_ONLY`).
+   - Rải dữ liệu synthetic trong cửa sổ **7 ngày gần nhất** tính tới ngày demo để bộ lọc mặc định `7 ngày` trên `/admin/ai` luôn hiển thị đủ breakdown theo capability (`MAIN`, `STUDY`, `ANALYSIS`, `career-intelligence` + `ROADMAP_GENERATION`, `research-text`), provider, model, token input/output, latency và cost (USD micros) mà vẫn giữ tỷ lệ realistic.
+2. **Dữ liệu Demo Check-in / Study Coach / Agent Activity (`AdminAiRuntimePanel`):**
+   - Theo `services/ai-service/src/admin/admin-ai.controller.ts:173-194` (`readUnifiedRuntimeProjection`) và `apps/web-client/src/components/admin/ai-runtime-panel.tsx:33-57`, khung **NexEdu AI · 7 ngày gần đây** tính `Hội thoại` từ `COUNT(DISTINCT conversation_id)` trên `ai_unified_runs`, `Phiên Coach` từ `ai_study_sessions` + `ai_child_tasks` (`kind = 'STUDY_COACH'`), và `ANALYSIS` từ `ai_child_tasks` (`kind = 'KNOWLEDGE_ANALYST'`). Khi seed dữ liệu demo hoàn tất cuối (`COMPLETED`) với ID/requestId xác định tiền tố `demo-synthetic-*`, cần seed nhất quán theo đúng các bảng đó (lưu ý `ai_unified_runs` có composite FK tới `ai_study_sessions` khi `session_id` khác NULL theo `services/ai-service/prisma/schema.prisma:591`; có thể kèm thêm `learning_companion_conversations` / `learning_operator_tasks` trạng thái `COMPLETED` để đồng bộ số liệu liên kết nếu cần).
+   - **Lưu ý thiết kế đúng cho `aiSignal` trên `/admin/work`:** `services/ai-service/src/admin/admin-learning-overview.ts:50,54` và `apps/web-client/src/app/(admin)/admin/work/page.tsx:614` chỉ bật cảnh báo `aiSignal` khi `activeOperatorTasks > 0 || unknownUsageAttempts > 0` (`QUEUED`, `RUNNING`, `UNKNOWN`). Vì giữ sạch trạng thái vận hành/accounting, các bản ghi demo `COMPLETED` sẽ cố ý giữ `aiSignal = 0` (ẩn banner cảnh báo vận hành).
+   - **Cấm tuyệt đối:** không tạo bản ghi ở trạng thái `QUEUED`, `RUNNING`, `RESERVED`, `DISPATCHING`, `UNKNOWN`; không ghi bất kỳ dòng nào vào `ai_provider_requests`, `ai_provider_attempts`, `ai_provider_daily_usage`; không phát message vào Kafka topic thật và không ghi vào Redis quota/hold keys. Nhờ vậy dữ liệu demo **bằng 0 ảnh hưởng** tới provider quota thực tế và CPM accounting khi AI Local vận hành thật.
+3. **Hiển thị phân biệt Provenance trên Admin UI:** gắn nhãn phân biệt rõ ràng giữa `NEON_AI_REPORT_ONLY` (Lịch sử đối soát đã trích xuất), `SYNTHETIC_DEMO_REPORT_ONLY` (Dữ liệu demo synthetic), và Active Local Provider Calls (`nexedu_ai` runtime thực tế).
+
+---
+
+### 11.4 Linking & Business Logic Audit Findings (Admin UI ↔ API/BFF ↔ Kong ↔ AI/Learning/Catalog/Payment ↔ DB)
+
+Toàn bộ liên kết giữa Admin pages, Server Actions (`apps/web-client/src/app/actions/admin/*.ts`), BFF API routes, Kong Gateway (`kong.yml`), `ai-service`, `learning-service`, `catalog-service`, `payment-service` và DB đã được đối soát trực tiếp từ source. Bảng dưới đây phân tách các lỗi cần sửa ngay trước demo (**P1**) với các lỗi UI/nhãn nhẹ có thể làm sau hoặc gộp nhanh (**P2/Deferred**):
+
+| ID | Mức ưu tiên | Vị trí source xác thực (`file:line`) | Lỗi linking / business logic phát hiện | Tác động trực tiếp lên Demo | Phương án fix tối thiểu |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **LNK-01** | **P1 — Fix ngay** | `apps/web-client/src/app/layout.tsx:36-38`<br>`apps/web-client/src/components/research/research-activity-provider.tsx:34-37, 539-550, 895-898`<br>`apps/web-client/src/components/research/floating-research-indicator.tsx:26-38` | `ResearchActivityProvider` coi `'ADMIN'` là actor hợp lệ và tự poll `GET /api/learning-research/tasks` trên mọi trang `/admin/*`; `FloatingResearchIndicator` cũng không ẩn trên `/admin*`. | Mọi trang Admin bị console/network `503` (ghi nhận từ WP10) nếu research lane chưa bật, hoặc hiện widget nghiên cứu học viên trên màn Admin. | Loại trừ đường dẫn `/admin*` (hoặc không poll/render indicator trong Admin shell); giữ nguyên hành vi cho Learner/Instructor. |
+| **LNK-02** | **P1 — Fix ngay** | `services/ai-service/src/admin/ai-usage-summary.ts:183-199` | SQL `readHistoricalAiUsageSummary` lọc `r.capability = ${filter.capability}` **trước khi** map `CASE WHEN r.capability = 'career-intelligence' AND r.routing_snapshot->>'operation' = 'ROADMAP_GENERATION' THEN 'career-roadmap-generation'`. | Chọn filter **"Career AI · Tạo lộ trình"** trên `/admin/ai` luôn trả `0` dòng dù dữ liệu lịch sử/synthetic có bản ghi này. | Chuẩn hóa capability (CTE hoặc biểu thức `CASE` đồng nhất) rồi mới áp dụng điều kiện lọc `capability`. |
+| **LNK-03** | **P1 — Fix ngay** | `services/ai-service/src/admin/ai-usage-summary.ts:103, 199`<br>`apps/web-client/src/components/admin/ai-governance-panel.tsx:142-164, 435-440` | Input tìm model hiển thị placeholder `(vd: deepseek, gpt-oss)` gợi ý tìm một phần tên, nhưng backend so khớp bằng `=` tuyệt đối và UI gọi API không debounce mỗi phím bấm. | Gõ `deepseek` hoặc `gemini` khi demo Admin AIUsage trả rỗng `0` dòng (vì model là `deepseek-chat`, `gemini-2.5-flash`...), gây cảm giác hỏng tìm kiếm. | Đổi điều kiện lọc model ở `ai-usage-summary.ts` sang escaped `ILIKE '%' || ... || '%'` (hỗ trợ lọc không phân biệt hoa thường) + thêm debounce 300ms ở input `AiGovernancePanel`. |
+| **LNK-04** | **P1 — Fix ngay** | `services/ai-service/src/admin/admin-ai.controller.ts:285-302, 374`<br>`services/ai-service/src/admin/ai-usage-summary.ts:180-250`<br>`apps/web-client/src/components/admin/ai-governance-panel.tsx:289-337, 590-627` | Usage summary SQL `readHistoricalAiUsageSummary` gộp chung mọi dòng `ai_historical_usage_requests` mà chưa group/filter theo `r.source`; controller hardcode `source: 'NEON_AI_REPORT_ONLY'` ở cả nhánh summary (`:301`) lẫn non-summary (`:374`); UI hardcode mô tả `"Nguồn: Neon..."`, vẫn render header bảng khi `groups.length === 0`, và KPI trên cùng chỉ đọc bảng active (`0` khi chưa bắn LIVE). | Không thể hiện rõ provenance giữa dữ liệu Neon trích xuất và dữ liệu synthetic demo mới seed; bảng trống thiếu `EmptyState` rõ ràng. | Cập nhật `ai-usage-summary.ts`, `admin-ai.controller.ts` và `ai-governance-panel.tsx` để hỗ trợ lọc/tách provenance (`NEON_AI_REPORT_ONLY`, `SYNTHETIC_DEMO_REPORT_ONLY`, Active Local) và thêm `EmptyState` khi lọc không có kết quả. |
+| **LNK-05** | **P1 — Verify/Gate** | `services/ai-service/src/learning-operator/jobs/background-transport-activation.ts:13-172`<br>`services/ai-service/src/capabilities/ai-capability.service.ts:692-728` | Authority ở `FROZEN / DATABASE` và role không có worker probes làm `/admin/ai` báo `WORKER_UNAVAILABLE` và Agents trả `503`. | Chặn toàn bộ demo AI Local runtime & Agent flows trên máy local. | Đã quy hoạch tại `L-WP1`: guarded local authority init (`FROZEN -> ACTIVE`) + chạy `AI_PROCESS_ROLE=combined` + `nexedu-kafka-1`. |
+| **LNK-06** | **P2 — Quick polish / Defer** | `apps/web-client/src/app/(admin)/admin/(learning)/learning/enrollments/page.tsx:39, 110-115, 287-302` | Tab `learners` rơi vào nhánh `else` nên vẫn hiện dropdown `"Lọc trạng thái chứng chỉ"` dù action `getAdminLearningLearnersAction` không dùng tham số này. | Filter thừa trên tab Người học (không gây lỗi runtime hay sai dữ liệu chính). | Chỉ render filter chứng chỉ khi tab hỗ trợ; nếu không kịp trong sprint demo có thể xếp P2. |
+| **LNK-07** | **P2 — Quick polish / Defer** | `apps/web-client/src/app/(admin)/admin/page.tsx:142, 219`<br>`apps/web-client/src/app/(admin)/admin/(operations)/system/page.tsx:180` | `admin/page.tsx` còn link qua route chuyển hướng `/admin/reviews` thay vì `/admin/support?tab=reviews`, và copy/system card còn nhắc thuật ngữ chứng chỉ đã nghỉ hưu (`issuedCertificates`). | Điều hướng vẫn redirect được, chỉ gây thừa 1 hop và lệch thuật ngữ nhẹ. | Đổi href thành `/admin/support?tab=reviews` và cập nhật copy cho khớp domain hiện hành. |
+| **LNK-08** | **P2 — Quick polish / Defer** | `apps/web-client/src/app/(admin)/admin/(content)/courses/page.tsx:35-36`<br>`apps/web-client/src/app/(admin)/admin/(learning)/learning/assets/page.tsx:196-202` | `courses/page.tsx` bỏ qua query `?tab=creatorPaths` khi điều hướng từ Dashboard; `assets/page.tsx` nút Clear Filters quên `setSearch('')`. | Bấm quick-link Lộ trình từ dashboard mở mặc định tab Khóa học; Clear Filters không xóa ô tìm kiếm text trên trang Tài nguyên. | Đọc `searchParams.get('tab')` cho tab ban đầu ở `courses/page.tsx` và thêm `setSearch('')` vào `onClearFilters` ở `assets/page.tsx`. |
+| **LNK-09** | **P3 — Defer (No UI scope)** | `services/learning-service/src/modules/measurement/pilot-metrics.controller.ts`<br>`apps/web-client/src/app/actions/admin/metrics.ts:37` (`getAdminPilotMetricsAction`)<br>`apps/web-client/src/components/admin/use-admin-dashboard.ts:7,60,76`<br>`apps/web-client/src/app/(admin)/admin/page.tsx:44` | `useAdminDashboard` vẫn fetch `getAdminPilotMetricsAction()`, nhưng `admin/page.tsx` không destructure/render `pilot`. | Không ảnh hưởng luồng demo Admin hiện tại. | Giữ nguyên backend/action như hiện trạng; không thêm màn hình mới trong đợt này. |
+
+---
+
+### 11.5 Priority Classification (P0 / P1 vs P2 / P3) & Preservation of Passed WPs
+
+**Nguyên tắc kỷ luật phạm vi:**
+- **Không làm lại các WP đã PASS:** `WP01`, `WP02`, `WP04`, `WP05`, `WP06`, `WP07`, `WP08`, `WP09`, `WP03` (đã verified apply + readback tại §9.3–§9.4), `C-WP02` (DB `nexedu_ai`, 11 migrations, 1,449 historical rows từ Neon, §10.6) và `C-WP03` baseline Catalog (`KEEP` 675 courses).
+- **Không mở rộng feature mới, không refactor diện rộng.**
+
+| Nhóm ưu tiên | Gói việc | Phạm vi cụ thể | Yêu cầu trước Demo |
+| :--- | :--- | :--- | :--- |
+| **P0 — Hạ tầng & AI Local Core** | **`L-WP0`** | Chuẩn hóa 1 container Docker `nexedu-postgres` (`nexedu_catalog` + `nexedu_ai`), bảo toàn volume `olms-microservices_postgres-course-data`, roles/ownership/migrations; verify kết nối & quyền 2 DB qua CLI + DBeaver. | **Bắt buộc trước mọi bước demo** |
+| **P0 — Hạ tầng & AI Local Core** | **`L-WP1`** | Hoàn thiện AI Local runtime: bật `nexedu-kafka-1` & Redis local namespace riêng; guarded local authority bootstrap (`FROZEN -> ACTIVE`); chạy `ai-service` ở `AI_PROCESS_ROLE=combined` để API, usage tracking, Agents và `/admin/ai` runtime probes hoạt động bình thường trên local không phụ thuộc Neon. | **Bắt buộc trước demo** |
+| **P1 — Fix lỗi Demo & Dữ liệu Demo** | **`L-WP2`** | Sửa 4 lỗi linking ảnh hưởng trực tiếp demo: `LNK-01` (tắt research polling/indicator trên `/admin*`), `LNK-02` (sửa lọc capability `career-roadmap-generation` trong `ai-usage-summary.ts`), `LNK-03` (tìm kiếm model `ILIKE` + debounce), `LNK-04` (phân biệt provenance `NEON_AI_REPORT_ONLY` vs `SYNTHETIC_DEMO_REPORT_ONLY` trong `ai-usage-summary.ts` + `admin-ai.controller.ts` + `ai-governance-panel.tsx` và thêm `EmptyState`). | **Bắt buộc trước demo** |
+| **P1 — Fix lỗi Demo & Dữ liệu Demo** | **`L-WP3`** | Optional check aggregate check-in đơn giản (bỏ qua nếu phức tạp) + seed dữ liệu demo AI synthetic (`SYNTHETIC_DEMO_REPORT_ONLY` calls/tokens/cost trong 7 ngày gần nhất + terminal `COMPLETED` `demo-synthetic-*` trên `ai_study_sessions`, `ai_unified_runs`, `ai_child_tasks`) cách ly 100% khỏi `ai_provider_daily_usage`, Redis quota/holds và Kafka accounting. | **Bắt buộc trước demo** |
+| **P1 — Xác nhận hoàn thành Demo** | **`L-WP4`** | Regression tests cho authority bootstrap, linking fixes, synthetic seed idempotency/quota-isolation; chạy live stack local + smoke test `binhdev` trên `/admin`, `/admin/work`, `/admin/ai` (usage filters, runtime panel, provenance) + Agent routes + kiểm tra 2 DB bằng DBeaver. | **Bắt buộc nghiệm thu trước demo** |
+| **P2 — UI Polish / Non-blocking** | **`L-WP5` (Optional)** | Các sửa nhỏ ít rủi ro nếu dư thời gian: `LNK-06` (`enrollments` orphan filter), `LNK-07` (`/admin/reviews` href & copy), `LNK-08` (`courses?tab=` & `assets` clear search); kiểm tra nhanh tình trạng hoàn thiện bổ sung `C-WP01` / `C-WP04` (`scripts/development/finance-demo-expansion.mjs` đã có sẵn trong repo — chỉ chạy thêm nếu PO yêu cầu tăng mật độ giao dịch 12 tháng trước demo). | **Có thể defer nếu sát giờ demo** |
+| **P3 — Deferred / Excluded** | — | `LNK-09` (UI mới cho `pilot-metrics`), `F09` Mindmap, `F10` durable cross-service audit retry, Observability Master Plan (`PAUSED`), khôi phục/migrate business payload cũ từ Neon, xóa dữ liệu Neon từ xa, hoặc thay đổi/deploy production. | **Không triển khai trong đợt này** |
+
+---
+
+### 11.6 Execution Order, Dependencies & Acceptance Criteria
+
+**Thứ tự thực thi bắt buộc (Dependency Chain):**
+
+```text
+[1. P0: L-WP0 Docker nexedu-postgres + DBeaver Readback]
+        │
+        ▼
+[2. P0: L-WP1 AI Local Authority Bootstrap + Combined Runtime] ──(song song được)──▶ [3. P1: L-WP2 Linking Fixes (LNK-01..04)]
+        │                                                                                      │
+        └───────────────────────────────────────┬──────────────────────────────────────────────┘
+                                                ▼
+                               [4. P1: L-WP3 Synthetic AI Demo Data Seed]
+                                                │
+                                                ▼
+                    [5. P1: L-WP4 Targeted Regressions + Live Local + binhdev Demo Check]
+                                                │
+                                 (Optional nếu còn thời gian)
+                                                ▼
+                               [6. P2: L-WP5 Low-risk Admin UI Polish (LNK-06..08)]
+```
+
+**Tiêu chí nghiệm thu bắt buộc (Acceptance Criteria) trước khi chốt Demo:**
+1. **AC-DB (PostgreSQL Docker & DBeaver):**
+   - `docker ps` hiển thị duy nhất 1 container PostgreSQL tên **`nexedu-postgres`** ở trạng thái `healthy` trên `127.0.0.1:5433`, gắn đúng volume `olms-microservices_postgres-course-data`, không tạo container Postgres thứ hai.
+   - `assert-development-env.mjs --service course --connect` và `--service ai --connect` cùng PASS; số khóa học `nexedu_catalog` (`675`) và migrations `nexedu_ai` (`11/11`) nguyên vẹn; kiểm tra tách biệt 2 DB bằng 2 connection độc lập trên **DBeaver** xác nhận thành công.
+2. **AC-AI-LOCAL (Runtime, API & Agents):**
+   - `ai_runtime_authorities` ở local chuyển an toàn sang `ACTIVE` bằng cơ chế có guard trên clean local DB (không xóa/ghi đè Neon, không copy CPM/UNKNOWN giả).
+   - `ai-service` (`AI_PROCESS_ROLE=combined`), `nexedu-kafka-1`, `nexedu-kong-1` chạy khỏe (`healthz`/`readyz` `200`); `AiCapabilityService` báo các capability Agent cục bộ sẵn sàng (không còn `503 WORKER_UNAVAILABLE`), các endpoint Admin `/ai/api/admin/usage`, `/runtime`, `/tasks` qua Kong trả `200`.
+3. **AC-AI-DEMO (Demo Data & Quota Isolation):**
+   - `ai_historical_usage_requests` giữ nguyên `1,449` dòng `NEON_AI_REPORT_ONLY` và có thêm nhóm dữ liệu demo `SYNTHETIC_DEMO_REPORT_ONLY` trong 7 ngày gần nhất; có dữ liệu terminal `COMPLETED` (`demo-synthetic-*`) đủ cho biểu đồ 7 ngày và bảng usage.
+   - `ai_provider_requests`, `ai_provider_attempts`, `ai_provider_daily_usage` trước và sau khi chạy synthetic seed vẫn sạch (không chứa bất kỳ dòng synthetic nào); Redis quota/hold keys và CPM accounting thực tế không bị ảnh hưởng; chạy seed lần 2 là idempotent (`no-op` hoặc upsert đúng phạm vi synthetic).
+4. **AC-LINKING (UI/API/DB Parity & Zero Demo Noise):**
+   - Duyệt toàn bộ `/admin`, `/admin/work`, `/admin/ai` bằng tài khoản `binhdev` không phát sinh request `503` từ `/api/learning-research/tasks`; lọc **"Career AI · Tạo lộ trình"** và gõ tìm model một phần (vd: `deepseek`) trên `/admin/ai` trả kết quả khớp DB; UI phân biệt rõ `SYNTHETIC_DEMO_REPORT_ONLY` vs `NEON_AI_REPORT_ONLY` và hiển thị `EmptyState` hợp lệ khi lọc rỗng.
+   - Không có lỗi regression mới trên bộ test narrow của `development-startup-safety.test.ts`, `development-targets.test.ts`, `ai-usage-summary` và `ai-governance-panel`.
+5. **AC-SCOPE (Bảo toàn & Cleanliness):**
+   - Không sửa đổi production/Neon, không làm lại các WP đã PASS (`WP01`–`WP09`, `C-WP02` history/migrations), không mở rộng scope ngoài danh sách P0/P1 (và P2 optional nếu đã chọn thực hiện).
+
+---
+
+### 11.7 Plan Update & Audit Handoff (2026-12-06)
+
+- **Trạng thái hiện tại:** `PLAN UPDATED & INDEPENDENTLY REVIEWED (APPROVED) — READY FOR PO APPROVAL` (đã chuyển tiếp sang triển khai và nghiệm thu P0/P1 tại `§11.8` dưới đây).
+- **Kết quả Independent Plan Review (read-only verification):** bản cập nhật §11 và phần banner đầu tài liệu đã qua vòng review độc lập đối chiếu trực tiếp với repository (`docker-compose.yml`, `package.json`, `ai-service`, `web-client`, `learning-service`) và `git status`; toàn bộ 6 hiệu chỉnh (route group paths `(admin)/admin/...`, `ai_unified_runs`/`ai_study_sessions`/`ai_child_tasks` + `/admin/work` `aiSignal` boundary, `actions/admin/metrics.ts`, tên hàm `activateAiBackgroundTransport`/`restoreAiBackgroundTransport`, `ai-usage-summary.ts` `r.source` grouping, và phân giới `C-WP02-B` vs `L-WP1`) đã được áp dụng và xác nhận **APPROVED** trước khi trình PO duyệt triển khai `L-WP0` → `L-WP4`.
+
+---
+
+### 11.8 Local Demo Execution Ledger & Acceptance Checkpoint (2026-12-06 ICT)
+
+#### 1. Trạng thái Work Packages (P0/P1 vs Preserved PASS)
+
+| Hạng mục | Trạng thái | Ghi chú / Bằng chứng chính |
+| :--- | :--- | :--- |
+| **`WP01`–`WP09`, `C-WP02`, `C-WP03` baseline** | **PASS (Preserved)** | Không làm lại; giữ nguyên `675` khóa học / `72` creator paths trên `nexedu_catalog`, `11/11` migrations và `1,449` dòng `NEON_AI_REPORT_ONLY` (`1,945` attempts) trên `nexedu_ai`. |
+| **`L-WP0` (Docker `nexedu-postgres`)** | **PASS** | `docker-compose.yml` chuẩn hóa `container_name: nexedu-postgres`, volume `olms-microservices_postgres-course-data`, aliases `[course-db, ai-db]`, cổng `127.0.0.1:5433->5432`; xác nhận `nexedu-postgres`, `nexedu-kafka-1`, `nexedu-kong-1` đều `healthy`. |
+| **`L-WP1` (AI Local + Combined Runtime)** | **PASS (Local Runtime)** | Thêm guarded `bootstrapLocalAiBackgroundTransport` (`--bootstrap-local`); `assertLocalAiDatabaseUrl` khóa `NODE_ENV !== 'production'`, `postgresql:`/`postgres:`, `localhost`/`127.0.0.1`, `/nexedu_ai`, `?schema=public`; bootstrap `ai_runtime_authorities` từ `FROZEN/DATABASE` sang `ACTIVE/KAFKA (gen 1)`; `ai-service` (`3007/readyz`) sẵn sàng với `providerDispatchEnabled: false`. *(Lưu ý: nghiệm thu local runtime tách biệt với nghiệm thu provider inference LIVE.)* |
+| **`L-WP2` (Admin Linking `LNK-01..04` + Learning build)** | **PASS** | `LNK-01` loại trừ `/admin*` khỏi research polling/indicator; `LNK-02` lọc `career-roadmap-generation` qua biểu thức `CASE` chuẩn; `LNK-03` tìm model bằng `ILIKE` + `ESCAPE '!'` và debounce 300ms + fix chip `onRemove` trước debounce; `LNK-04` phân tách `NEON_AI_REPORT_ONLY` vs `SYNTHETIC_DEMO_REPORT_ONLY` vs `'NONE'` và ẩn `<thead>` khi `groups.length === 0`; sửa syntax duplicate loop ở `services/learning-service/src/infrastructure/messaging/kafka-consumer.ts`. |
+| **`L-WP3` (Synthetic AI Demo Data)** | **PASS** | Thêm `scripts/development/ai-demo-synthetic-seed.mjs` (`ai:demo:seed`); seed idempotent `18` `SYNTHETIC_DEMO_REPORT_ONLY` requests/attempts trong cửa sổ 7 ngày và dữ liệu `COMPLETED` (`demo-synthetic-*`: `ai_study_sessions = 6`, `ai_unified_runs = 10`, `ai_child_tasks = 6`); giữ nguyên `ai_provider_requests = 0`, `ai_provider_attempts = 0`, `ai_provider_daily_usage = 0`, `ai_agent_job_outbox = 0`. |
+| **`C-WP01` (Identity & Residual Fixtures)** | **PASS** | Mở rộng `scripts/seed/admin-demo-refinement.mjs`: đồng bộ `41` bản ghi `auth.instructor_requests.full_name` (`remaining: 0`) và xóa sạch `19` residual fixture `learning.skill_support_requests` (`remainingMatched: 0`, giữ `12` bản ghi `admin-demo-v1-skill-*`). |
+| **`C-WP03` (Catalog Integrity)** | **PASS** | Xác nhận `675` courses, `72` creator paths, `0` missing active instructor profiles, `6` immutable snapshots nguyên vẹn (`2b658129...`). |
+| **`C-WP04` (Finance 12 tháng & Policy Alignment)** | **PASS** | Căn chỉnh `admin-demo-refinement.mjs` & `finance-demo-expansion.mjs` với `3` payouts (`PENDING`, `APPROVED`, `REJECTED`), `commercial_policies.earning_hold_hours` (`168h`), cập nhật `admin-demo-v2-earning-2026-12-01` sang `'HELD'`; `62` orders, `43` earnings, `6` refunds, `3` payouts đọc lại khớp `0` mismatch. |
+| **`L-WP4` / `C-WP05` (Tests, Reviews & Live Smoke)** | **PASS** | Tooling Vitest (`52/52`), `@lms/ai-service` (`51/51`), `web-client` (`20/20` sau sửa cuối; `38/38` xác nhận bởi subagent), `@lms/learning-service` (`20/20` + `9/9` kafka), `tsc --noEmit` & build xanh; 3 `pro` subagents (`AI Infrastructure`, `Admin Linking`, `Finance Data`) đều **APPROVED**; Kong API & Playwright MCP (`binhdev`, 12 desktop routes + 4 mobile `375x812` routes) đều `0` lỗi console/5xx/overflow. |
+| **`L-WP5` (`LNK-06..08`), `LNK-09`, `F09`, `F10`, Observability** | **Deferred / Excluded** | Giữ nguyên ranh giới phạm vi §11.5: không mở rộng feature hoặc refactor ngoài P0/P1. |
+
+#### 2. Thay đổi Source / Config / Data theo Owner
+
+- **Repo Infrastructure & Tooling:** `docker-compose.yml`, `.gitignore`, `tests/tooling/development-startup-safety.test.ts`, `scripts/development/ai-demo-synthetic-seed.mjs`, `tests/tooling/ai-demo-synthetic-seed.test.ts`, `scripts/seed/admin-demo-refinement.mjs`, `scripts/development/finance-demo-expansion.mjs`, `tests/tooling/admin-demo-refinement.test.ts`.
+- **AI Service (`services/ai-service`):** `package.json`, `src/learning-operator/jobs/background-transport-activation.ts`, `test/learning-operator/jobs/background-transport-activation.test.ts`, `src/admin/ai-usage-summary.ts`, `src/admin/admin-ai.controller.ts`, `test/admin/ai-usage-summary.test.ts`.
+- **Learning Service (`services/learning-service`):** `src/infrastructure/messaging/kafka-consumer.ts`.
+- **Web Client (`apps/web-client`):** `src/app/actions/admin/ai-governance.ts`, `src/components/admin/ai-governance-panel.tsx`, `src/components/admin/ai-governance-panel.test.tsx`, `src/components/research/research-activity-provider.tsx`, `src/components/research/research-activity-provider.actor-switch.test.tsx`, `src/components/research/floating-research-indicator.tsx`, `src/components/research/floating-research-indicator.test.tsx`.
+- **Local Runtime Services Running (tại checkpoint §11.8 trước khi bật lại AI dispatch & Observability):** Web (`http://localhost:3000/admin`), Kong (`http://localhost:8000`), Auth (`:3001`), Catalog (`:3002`), Payment (`:3003`), Platform Media & Notification (`:3004`), Learning (`:3006`), AI (`:3007`, lúc đó `providerDispatchEnabled: false`).
+
+---
+
+### 11.9 Synchronized Runtime & Full Feature Enablement Checkpoint (2026-12-06 18:08 ICT)
+
+> Checkpoint này đồng bộ trạng thái runtime hiện đang chạy sau khi hoàn tất cả **Admin & Demo Data (§11.8)** lẫn **Observability WP01–WP05** và khôi phục cấu hình vận hành Development theo quyết định PO.
+
+- **Khôi phục feature flag & rebuild runtime:**
+  - `services/ai-service/.env`: khôi phục `AI_PROVIDER_DISPATCH_ENABLED=true` (thay thế cờ tạm `false` của giai đoạn `C-WP02`/`L-WP1` trước đó).
+  - Giữ nguyên toàn bộ guard bảo vệ an toàn và tránh side-effect ngoài ý muốn: `NEXEDU_OPERATOR_ALLOW_APPLY=false` (`ai-service`, `learning-service`), `FAULT_INJECTION_ENABLED=false` (root, `catalog-service`), `DRAFT_ASSISTANCE_ENABLED=false`, `TECH_RADAR_ENABLED=false` (`catalog-service`), `PLATFORM_MEDIA_CLEANUP_ENABLED=false`, `PLATFORM_NOTIFICATION_EVENTS_ENABLED=false`, `PLATFORM_NOTIFICATION_BROADCAST_ENABLED=false` (`platform-service`), `AUTH_EMAIL_MODE` non-delivering/dev-redirect và mọi giới hạn quota/budget/CPM/UNKNOWN của AI & Tài chính.
+  - Chạy `pnpm build:shared` (exit `0`) để 7 shared packages (`@lms/*`) phản ánh đầy đủ thay đổi mới nhất trước khi khởi động lại stack.
+- **Stack & Docker Containers đang chạy (`pnpm dev:services --with-web --with-observability` — daemon `task-849`):**
+  - Docker (`nexedu`): `nexedu-postgres` (`Up (healthy)`, `127.0.0.1:5433`, chứa `nexedu_catalog` + `nexedu_ai`), `nexedu-kafka-1` (`Up (healthy)`, `127.0.0.1:9092`), `nexedu-kong-1` (`Up (healthy)`, `127.0.0.1:8000-8001`), `nexedu-otel-collector-1` (`127.0.0.1:4318`), `nexedu-prometheus-1` (`127.0.0.1:9090`), `nexedu-jaeger-1` (`127.0.0.1:16686`), `nexedu-grafana-1` (`Up (healthy)`, `127.0.0.1:3031`).
+  - Owner services & Web (`HTTP 200` trên tất cả 14 probe): Web (`:3000/login`), Auth (`:3001/readyz`), Catalog (`:3002/readyz`), Payment (`:3003/readyz`), Platform (`:3004/readyz`, `/media/readyz`, `/notification/readyz`), Learning (`:3006/readyz`), AI (`:3007/readyz`), Kong (`/course/api/courses?limit=1`, `/ai/readyz`), Grafana (`/api/health`), Prometheus (`/-/ready`), Jaeger (`/`).
+- **Kiểm chứng AI Local + Observability + Learner/Creator/Admin (an toàn, không bắn LIVE LLM hàng loạt):**
+  - `GET /ai/api/admin/runtime` (`200`): `providerDispatchEnabled: true`, `authority: ACTIVE / KAFKA (generation 1, epoch 1)`, 6 capabilities `HEALTHY / AVAILABLE` (`creator-metadata`, `creator-metadata-titles`, `career-intelligence`, `companion-text`, `operator-decision`, `research-text`; `draft-assistance` giữ `PROJECT_UNAVAILABLE`), `unified` 7-day synthetic stats nguyên vẹn (`conversationCount: 4`, `MAIN: 6`, `STUDY: 4`, `ANALYSIS: 3`), `heldUnknownAttempts: 0`.
+  - `GET /ai/api/admin/usage?view=summary` (`200`): giữ nguyên breakdown tách biệt `NEON_AI_REPORT_ONLY` và `SYNTHETIC_DEMO_REPORT_ONLY`. `GET /ai/api/admin/tasks` (`200`).
+  - Role reads qua Kong: Learner (`learner@nexedu.test`) `/learning/api/my-roadmaps` (`200`), `/course/api/courses?limit=5` (`200`); Creator (`creator@nexedu.test`) `/course/api/instructor/courses` (`200`).
+  - Playwright smoke (`/admin/ai` và `/admin/system` với `binhdev@gmail.com`): `0` console errors, `0` HTTP `>= 500`, `/admin/ai` hiển thị dữ liệu thật không cảnh báo tắt dispatch/503, `/admin/system` hiển thị `Giám sát kỹ thuật · Hoạt động`, KPI (`42 lượt/phút`, `4.750 ms`, `0%`), 1 nút `Mở giám sát kỹ thuật`, và `mobileOverflow: false` (`375×812`).
+
+---
+
+### 11.10 Feature Flag Consolidation & Final Runtime Configuration (2026-12-06 19:02 ICT)
+
+> Hợp nhất và loại bỏ toàn bộ feature flags nghiệp vụ dư thừa dựa trên audit toàn repo (`65dfc900`), bảo toàn 100% cơ chế bảo mật, quota, CPM/UNKNOWN, email sink sandbox và infrastructure topology modes, đồng thời xác nhận qua independent review (`29dac393`, `APPROVED`, 0 findings `[P0]-[P3]`).
+
+- **Flags đã loại bỏ hoàn toàn khỏi source/ENV/Compose (chức năng hoàn thiện mặc định always-on):**
+  - **Platform Cutover (`services/platform-service`, `packages/env-validator`, `.env.production.example`, `docker-compose.production.yml`):** xóa `services/platform-service/src/lib/platform-runtime.ts`, gỡ `PLATFORM_RUNTIME_ENABLED`, `PLATFORM_MEDIA_CLEANUP_ENABLED`, `PLATFORM_NOTIFICATION_EVENTS_ENABLED`, `PLATFORM_NOTIFICATION_BROADCAST_ENABLED` (khắc phục nguy cơ crash-on-boot mặc định ở `docker-compose.production.yml` khi chưa set cờ). `NotificationEventsService` tự khởi động Kafka consumer khi `KAFKA_BROKER` được cấu hình và bỏ qua an toàn trong HTTP-only test ngoài production; `NotificationBroadcastService` và `CompanionAttachmentService` tự khởi động worker với bắt lỗi DB/storage graceful; bảo vệ email thật giữ nguyên 100% qua `AUTH_EMAIL_MODE` (`mock`/`resend`), `EMAIL_DEV_REDIRECT` và DB switch `email_notifications_enabled`.
+  - **AI & Learning Completed Features:** gỡ `NEXEDU_UNIFIED_AI_ENABLED` (`services/ai-service/src/learning-companion/companion.module.ts` -> `enabled: () => true`, vẫn chịu `AiGovernanceService` + `AiUseGuard`), gỡ `LEARNING_FOUNDATION_ENABLED` (`services/learning-service/src/modules/roadmap-knowledge/foundation/foundation.controller.ts`), gỡ `CAREER_V2_DISABLED` (`services/learning-service/src/modules/roadmap-knowledge/roadmap/personal-roadmap.service.ts` & `.env.example`).
+  - **Dead / No-op / Unconsumed Keys:** gỡ `NEXEDU_COMPANION_ENABLED`, `NEXEDU_COMPANION_APPROVED_POLICY`, `NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED`, `NEXEDU_AGENT_MODEL_ROUTING_V1_ENABLED` khỏi `services/ai-service/.env` & `.env.example`; gỡ `DRAFT_ASSISTANCE_ENABLED`, `TECH_RADAR_ENABLED` khỏi `services/catalog-service/.env`; gỡ `COURSE_CIRCUIT_FAILURE_THRESHOLD`, `COURSE_CIRCUIT_RESET_MS`, `OUTBOX_MAX_ATTEMPTS` khỏi `.env.production.example`, `docker-compose.production.yml`, `services/payment-service/.env`; dọn phantom `PRACTICE_COACH_ENABLED` trong `practice-coach.test.ts` và `NEXEDU_RESEARCH_BACKUP_ENABLED` trong `research-wp2-runtime.test.ts`.
+- **Cơ chế an toàn, Governance & Infrastructure Modes giữ nguyên:** `AI_PROVIDER_DISPATCH_ENABLED=true` (dispatcher role vẫn khóa `false`), `NEXEDU_OPERATOR_ALLOW_APPLY=false`, `FAULT_INJECTION_ENABLED=false`, `AUTH_EMAIL_MODE`/`EMAIL_DEV_REDIRECT`, `SEPAY_*`/`PAYMENT_DEVELOPMENT_*`/`PAYOUT_*`, `CAREER_JD_URL_ENABLED`/`CAREER_V2_AI_PUBLIC_EXPORT_ENABLED`, `COURSE_METADATA_ASSISTANCE_*`/`*_TRANSCRIPTION_*`, `NEXEDU_MONITORING_MODE`/`OTEL_SDK_DISABLED`, `AI_PROCESS_ROLE`, `*_EMBEDDED_WORKERS`, và các công tắc DB `/admin/ai` & `/admin/system-config`.
+- **Kiểm chứng sau hợp nhất & Runtime đang chạy (`task-1039`):**
+  - `pnpm build:shared` (exit `0`), `tsc --noEmit` trên `@lms/{platform,ai,learning}-service` (exit `0`).
+  - Vitest PASS: `@lms/env-validator` `auth-env.test.ts` (`17/17`), `@lms/platform-service` (`5 files / 59/59`), `@lms/learning-service` (`3 files / 109/109`), `@lms/ai-service` `research-wp2-runtime.test.ts` (`27/27`), `tests/tooling` (`3 files / 58/58`).
+  - Live `pnpm dev:services --with-web --with-observability` (`task-1039`): 7 Docker containers healthy, 14 health/readiness endpoints (`web_login`, `auth_readyz`, `catalog_readyz`, `payment_readyz`, `platform_readyz`, `platform_media_readyz`, `platform_notification_readyz`, `learning_readyz`, `ai_readyz`, Kong, Grafana, Prometheus, Jaeger) đều `200`; log xác nhận `Notification event consumer running (routeCount: 32)`, `AI_PROVIDER_DISPATCH_ENABLED=true`, `ACTIVE/KAFKA`, Learner/Creator reads `200`; Playwright smoke `/admin/ai` & `/admin/system` PASS (`0` console error, `0` HTTP `>= 500`, `Giám sát kỹ thuật · Hoạt động`, `mobileOverflow: false`).

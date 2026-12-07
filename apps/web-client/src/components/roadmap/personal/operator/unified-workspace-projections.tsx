@@ -30,7 +30,7 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
     read.current?.abort();
     const controller = new AbortController();
     read.current = controller;
-    setState((previous) => ({ ...previous, loading: true, error: false }));
+    setState((previous) => ({ ...previous, loading: previous.items.length === 0 || Boolean(cursor), error: false }));
     const query = new URLSearchParams({ limit: '25' });
     if (cursor) query.set('cursor', cursor);
     const result = await personalApi<unknown>(`/api/learning-companion/${path}?${query}`, { method: 'GET', signal: controller.signal }, actorId);
@@ -77,7 +77,14 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
     return () => clearTimeout(timer);
   }, [actorId, hasActiveTasks, loadPage, state.loading]);
 
-  return { ...state, loadPage };
+  const removeByConversation = useCallback((conversationId: string) => {
+    setState((previous) => ({
+      ...previous,
+      items: previous.items.filter((item) => item.id !== conversationId && (item as { conversationId?: string }).conversationId !== conversationId),
+    }));
+  }, []);
+
+  return { ...state, loadPage, removeByConversation };
 }
 
 export function useUnifiedWorkspaceHistory(actorId: string | null, refreshKey: string) {
@@ -109,7 +116,7 @@ export function UnifiedWorkspaceHistory({ history, conversations, currentConvers
 }) {
   const details = new Map(conversations.map((conversation) => [conversation.id, conversation]));
   return (
-    <section aria-label="Lịch sử NexEdu AI">
+    <section aria-label="Lịch sử NexEdu AI" className="min-w-0">
       <h2 className="px-2 py-1 font-semibold text-muted-foreground">Lịch sử NexEdu AI</h2>
       {history.error && (
         <div role="alert" className="mx-2 mb-1 flex items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[11px] text-foreground">
@@ -121,7 +128,7 @@ export function UnifiedWorkspaceHistory({ history, conversations, currentConvers
       )}
       {history.loading && <p role="status" className="px-2 py-1 text-muted-foreground">Đang tải lịch sử…</p>}
       {!history.loading && !history.items.length && <p className="px-2 py-1 text-muted-foreground">Chưa có hoạt động nào.</p>}
-      <ul className="space-y-1">
+      <ul className="min-w-0 space-y-1">
         {history.items.map((item) => {
           const href = unifiedHistoryHref(item);
           if (!href) return null;
@@ -130,7 +137,7 @@ export function UnifiedWorkspaceHistory({ history, conversations, currentConvers
           const title = conversation?.title || item.title || historyLabels[item.kind];
           const timestamp = conversation?.lastActivity ?? item.activityAt ?? item.createdAt;
           return (
-            <li key={`${item.kind}:${item.id}`} className={cn('flex items-center gap-1 rounded-xl px-2.5 py-1.5 hover:bg-muted/60', active && 'bg-primary/10 text-primary')}>
+            <li key={`${item.kind}:${item.id}`} className={cn('flex w-full min-w-0 items-center gap-1 rounded-xl px-2.5 py-1.5 hover:bg-muted/60', active && 'bg-primary/10 text-primary')}>
               <Link href={href} aria-current={active ? 'page' : undefined} className="flex min-w-0 flex-1 items-start gap-2 py-1.5"
                 onClick={(event) => followLink(event, () => onOpen(item, href))}>
                 <MessageSquare className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -142,8 +149,8 @@ export function UnifiedWorkspaceHistory({ history, conversations, currentConvers
                 </span>
               </Link>
               {item.kind === 'CONVERSATION' && (
-                <Button type="button" size="icon-sm" variant="ghost" aria-label={`Xóa ${title}`} disabled={!canDelete} onClick={() => onDelete(item.id)}>
-                  <Trash2 className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                <Button type="button" size="icon-sm" variant="ghost" className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" aria-label={`Xóa ${title}`} disabled={!canDelete} onClick={() => onDelete(item.id)}>
+                  <Trash2 className="size-3.5" aria-hidden="true" />
                 </Button>
               )}
             </li>

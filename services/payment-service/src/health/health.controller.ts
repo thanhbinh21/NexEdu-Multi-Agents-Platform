@@ -2,6 +2,7 @@ import { Controller, Get, Req, Res, HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 import type { Response } from 'express';
 import type { ApiResponse } from '@lms/types';
+import { recordServiceReadiness } from '@lms/nestjs-common';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 @Controller()
@@ -25,6 +26,7 @@ export class HealthController {
     const traceId = (req.headers['x-trace-id'] as string) || '';
     try {
       await this.prisma.$queryRaw`SELECT 1`;
+      recordServiceReadiness(true);
       res.status(HttpStatus.OK).json({
         success: true,
         code: HttpStatus.OK,
@@ -33,6 +35,7 @@ export class HealthController {
         trace_id: traceId,
       } satisfies ApiResponse<{ service: string; ready: boolean }>);
     } catch {
+      recordServiceReadiness(false);
       res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
         success: false,
         code: HttpStatus.SERVICE_UNAVAILABLE,

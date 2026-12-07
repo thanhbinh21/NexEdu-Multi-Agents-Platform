@@ -1,3 +1,4 @@
+import { redirect } from 'next/navigation';
 import { getRoadmapCatalog } from '@/app/actions/roadmap';
 import { companionContextRefSchema, normalizeReturnIntent } from '@lms/types';
 import { AgentWorkspace } from '@/components/roadmap/personal/operator/agent-workspace';
@@ -7,6 +8,21 @@ export default async function LearningOperatorPage({ searchParams }: { searchPar
   const params = await searchParams;
   const taskId = isOperatorTaskId(params.task) ? params.task : undefined;
   const conversationId = isOperatorTaskId(params.conversation) ? params.conversation : undefined;
+  if (
+    params.task === undefined
+    && params.conversation === undefined
+    && params.edit === undefined
+    && params.view === undefined
+    && params.requestRecovery === undefined
+  ) {
+    const forward = new URLSearchParams();
+    for (const key of ['contextKind', 'id', 'roadmapId', 'courseId', 'lessonId', 'returnTo'] as const) {
+      const value = params[key];
+      if (typeof value === 'string' && value) forward.set(key, value);
+    }
+    const qs = forward.toString();
+    redirect(qs ? `/ai?${qs}` : '/ai');
+  }
   if (taskId && conversationId) {
     return <p role="alert">Chỉ mở một hội thoại hoặc một yêu cầu lộ trình mỗi lần.</p>;
   }

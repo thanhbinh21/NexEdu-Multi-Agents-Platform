@@ -235,3 +235,23 @@ export interface OrderEventHistoryDto {
   totalEvents: number;
   events: OrderEventItemDto[];
 }
+
+export type TechnicalMonitoringMode = 'development' | 'observability' | 'unknown';
+export type TechnicalMonitoringStatus = 'DISABLED' | 'OPERATIONAL' | 'DEGRADED' | 'UNKNOWN';
+
+export interface AdminTechnicalMonitoringDto {
+  mode: TechnicalMonitoringMode;
+  status: TechnicalMonitoringStatus;
+  statusLabel: string;
+  summary: string;
+  requestsPerMinute: number | null;
+  p95LatencyMs: number | null;
+  errorRatePct: number | null;
+  activeServices: number | null;
+  freshnessAt: string | null;
+  staleSeconds: number | null;
+  grafanaHref: string | null;
+  grafanaReachable: boolean | null;
+  prometheusReachable: boolean | null;
+  checkedAt: string;
+}

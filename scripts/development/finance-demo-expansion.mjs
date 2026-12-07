@@ -33,7 +33,8 @@ async function main(args = process.argv.slice(2)) {
           AND EXISTS (SELECT 1 FROM instructor_profiles ip WHERE ip.instructor_id=c.instructor_id)
           AND EXISTS (SELECT 1 FROM course_versions v WHERE v.course_id=c.id AND v.status='PUBLISHED') ORDER BY c.id`),
       clients.get('payment').query(`SELECT id,version,currency,revenue_share_pct::text AS "revenueSharePct",
-        platform_fee_pct::text AS "platformFeePct",payout_minimum::text AS "payoutMinimum",payout_maximum::text AS "payoutMaximum"
+        platform_fee_pct::text AS "platformFeePct",payout_minimum::text AS "payoutMinimum",
+        payout_maximum::text AS "payoutMaximum",earning_hold_hours AS "earningHoldHours"
         FROM commercial_policies WHERE status='ACTIVE' AND effective_from<=now() AND (effective_to IS NULL OR effective_to>now())
         ORDER BY effective_from DESC,created_at DESC LIMIT 1`),
     ]);
@@ -44,7 +45,7 @@ async function main(args = process.argv.slice(2)) {
       const month = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 11 + index % 12, 1));
       return `admin-demo-v2-order-${month.getUTCFullYear()}-${String(month.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.floor(index / 12) + 1).padStart(2, '0')}`;
     });
-    const existing = await clients.get('payment').query(`SELECT o.id,o.status,o.amount::text,o.course_id,o.course_version_id,o.user_id,o.instructor_id,
+    const selectExistingCohort = () => clients.get('payment').query(`SELECT o.id,o.status,o.amount::text,o.course_id,o.course_version_id,o.user_id,o.instructor_id,
       o.paid_at,o.expires_at,o.created_at,o.currency,o.payment_code,o.trace_id,o.provider_transaction_id,
       o.revenue_share_pct::text,o.platform_fee_pct::text,o.commercial_policy_snapshot,
       (SELECT count(*)::int FROM order_events e WHERE e.order_id=o.id AND e.event_type='ORDER_COMPLETED') AS completion_events,
@@ -52,12 +53,30 @@ async function main(args = process.argv.slice(2)) {
       (SELECT status FROM instructor_earnings e WHERE e.order_id=o.id) AS earning_status,
       (SELECT gross_amount::text||'|'||platform_fee::text||'|'||net_amount::text FROM instructor_earnings e WHERE e.order_id=o.id) AS earning_split
       FROM orders o WHERE o.id=ANY($1::text[]) ORDER BY o.id`, [ids]);
+    let existing = await selectExistingCohort();
     if (existing.rowCount !== 0 && existing.rowCount !== expectedCount) throw new Error('FINANCE_EXPANSION_PARTIAL_COHORT_REQUIRES_REVIEW');
     const existingEnrollments = await clients.get('learning').query(`SELECT user_id,course_id,order_id FROM enrollments
       WHERE user_id=ANY($1::text[]) ORDER BY user_id,course_id`, [learners.rows.map(row => row.id)]);
     const planned = existing.rowCount === expectedCount ? [] : buildFinanceExpansionOrders(new Date(), learners.rows.map(row => row.id), courses.rows, policy,
       existingEnrollments.rows, expectedCount);
-    if (existing.rowCount === expectedCount) verifyExistingCohort(existing.rows, learners.rows, courses.rows, new Date());
+    if (apply && existing.rowCount === expectedCount) {
+      const holdHours = resolveHoldHours(policy);
+      const healed = await clients.get('payment').query(
+        `UPDATE instructor_earnings e
+         SET status = 'HELD', available_at = o.paid_at + make_interval(hours => $2::int)
+         FROM orders o
+         WHERE e.order_id = o.id
+           AND o.id = ANY($1::text[])
+           AND o.status = 'COMPLETED'
+           AND o.paid_at IS NOT NULL
+           AND o.paid_at + make_interval(hours => $2::int) > now()
+           AND e.status = 'PENDING'
+           AND NOT EXISTS (SELECT 1 FROM payout_allocations a WHERE a.earning_id = e.id)`,
+        [ids, holdHours],
+      );
+      if (healed.rowCount > 0) existing = await selectExistingCohort();
+    }
+    if (existing.rowCount === expectedCount) verifyExistingCohort(existing.rows, learners.rows, courses.rows, new Date(), policy);
     const payout = await clients.get('payment').query(`SELECT p.id,p.status,p.amount::text,p.bank_account_masked,p.destination_snapshot,
       p.settlement_reference,p.settled_at,p.processed_at,p.attempt_count,e.id AS earning_id,e.order_id AS earning_order_id,
       e.status AS earning_status,a.id AS allocation_id,
@@ -141,8 +160,9 @@ async function insertOrder(clients, order, policy) {
   }
 }
 
-async function insertEnrollmentAndEarning(clients, order) {
+async function insertEnrollmentAndEarning(clients, order, policy) {
   const learning=clients.get('learning'); const payment=clients.get('payment');
+  const holdMs = resolveHoldHours(policy) * 3_600_000;
   if (order.paidAt) {
     const enrollmentId=`admin-demo-v2-enrollment-${order.month}-${order.slot}`;
     const revokedAt=order.status==='REFUNDED'?new Date(order.paidAt.getTime()+10_800_000):null;
@@ -158,7 +178,7 @@ async function insertEnrollmentAndEarning(clients, order) {
     VALUES ($1,$2,$3,$4,$5::numeric,$6::numeric,$7::numeric,$8::numeric,$9::numeric,$10,$11,$12)`,
   [`admin-demo-v2-earning-${order.month}-${order.slot}`,order.orderId,order.instructorId,order.courseId,order.amount,order.platformFee,
     order.revenueSharePct,order.platformFeePct,order.netAmount,order.earningStatus,
-    order.status==='REFUNDED'?null:new Date(order.occurredAt.getTime()+1_209_600_000),order.occurredAt]);
+    order.status==='REFUNDED'?null:(order.availableAt ?? new Date(order.occurredAt.getTime()+holdMs)),order.occurredAt]);
 }
 
 async function verifyPostState(clients, planned, revertedEarningId) {
@@ -199,9 +219,15 @@ async function verifyPostState(clients, planned, revertedEarningId) {
   }
 }
 
-function verifyExistingCohort(rows, learners, courses, now) {
+export function resolveHoldHours(policy) {
+  const hours = Number(policy?.earningHoldHours ?? 168);
+  return Number.isFinite(hours) && hours >= 0 ? Math.trunc(hours) : 168;
+}
+
+export function verifyExistingCohort(rows, learners, courses, now, policy = { earningHoldHours: 168 }) {
   const learnerIds=new Set(learners.map(row=>row.id));
   const courseById=new Map(courses.map(row=>[row.id,row]));
+  const holdMs = resolveHoldHours(policy) * 3_600_000;
   const counts=Object.fromEntries(['COMPLETED','REFUNDED','EXPIRED','PENDING'].map(status=>[status,0]));
   for (const row of rows) {
     const suffix=/^admin-demo-v2-order-(\d{4}-\d{2})-(\d{2})$/u.exec(row.id);
@@ -217,7 +243,7 @@ function verifyExistingCohort(rows, learners, courses, now) {
       || row.status==='PENDING' && new Date(row.expires_at)<=now || new Date(row.created_at)>now
       || paid!==Boolean(row.paid_at) || row.paid_at && new Date(row.paid_at)>now
       || row.completion_events!==(paid?1:0) || row.refunds!==(row.status==='REFUNDED'?1:0)
-      || row.earning_status!==(paid?(row.status==='REFUNDED'?'REFUNDED':new Date(row.paid_at).getTime()+1_209_600_000<=now.getTime()?'AVAILABLE':'PENDING'):null)
+      || row.earning_status!==(paid?(row.status==='REFUNDED'?'REFUNDED':new Date(row.paid_at).getTime()+holdMs<=now.getTime()?'AVAILABLE':'HELD'):null)
       || paid!==Boolean(row.earning_split) || paid&&!split) throw new Error('FINANCE_EXPANSION_EXISTING_COHORT_MISMATCH');
     counts[row.status]++;
   }
