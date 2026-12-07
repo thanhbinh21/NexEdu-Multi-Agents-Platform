@@ -1,0 +1,38 @@
+# Run with: docker compose -p nexedu -f docker-compose.yml -f docker-compose.ai-development.yml --profile ai up -d --build ai-service
+services:
+  ai-service:
+    profiles: [ai]
+    image: nexedu-ai-development:local
+    build:
+      context: .
+      dockerfile: scripts/development/Dockerfile.ai
+    env_file:
+      - path: ./services/ai-service/.env
+        format: raw
+      - path: ./services/ai-service/.env.docker.local
+        format: raw
+    environment:
+      NODE_ENV: development
+      PORT: "3007"
+      AUTH_SERVICE_URL: http://host.docker.internal:3001
+      COURSE_SERVICE_URL: http://host.docker.internal:3002
+      PLATFORM_SERVICE_URL: http://host.docker.internal:3004
+      LEARNING_SERVICE_URL: http://host.docker.internal:3006
+      KAFKA_BROKER: kafka:29092
+    ports:
+      - "127.0.0.1:${NEXEDU_AI_DOCKER_PORT:-3007}:3007"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      catalog-postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 35s
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3007/readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 45s

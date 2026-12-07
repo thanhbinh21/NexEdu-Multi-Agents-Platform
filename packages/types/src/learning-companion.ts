@@ -25,8 +25,8 @@ export const COMPANION_BOUNDS = {
   retrievalTimeoutMs: 3_000,
   turnsPerActorDay: null,
   turnsPerProfileDay: null,
-  payloadRetentionDays: 7,
-  metadataRetentionDays: 30,
+  payloadRetentionDays: 365,
+  metadataRetentionDays: 365,
 } as const;
 
 const uuid = z.string().uuid();
@@ -979,6 +979,44 @@ export const companionConversationViewSchema = z.object({
 });
 export type CompanionConversationView = z.infer<typeof companionConversationViewSchema>;
 
+export const aiTurnAgentActivityStatusSchema = z.enum([
+  'QUEUED',
+  'RUNNING',
+  'ACTIVE',
+  'COMPLETED',
+  'FAILED',
+  'CANCELLED',
+  'UNKNOWN',
+  'STALE',
+  'EXPIRED',
+  'REVOKED',
+]);
+export type AiTurnAgentActivityStatusV1 = z.infer<typeof aiTurnAgentActivityStatusSchema>;
+
+export const aiTurnAgentActivityItemSchema = z.object({
+  taskId: uuid,
+  kind: z.enum(['KNOWLEDGE_ANALYST', 'STUDY_COACH']),
+  status: aiTurnAgentActivityStatusSchema,
+  goal: boundedText,
+  sessionId: uuid.optional(),
+  sessionStage: z.enum(['QUESTION', 'FEEDBACK', 'REVEALED', 'SUMMARY']).optional(),
+  artifactId: uuid.optional(),
+  artifactTitle: boundedNonblank(240).optional(),
+  artifactSummary: boundedNonblank(2_000).optional(),
+  handoffFromTaskId: uuid.optional(),
+  followUpPlanned: z.boolean().optional(),
+  startedAt: isoDateTime,
+  updatedAt: isoDateTime,
+  completedAt: isoDateTime.optional(),
+}).strict();
+export type AiTurnAgentActivityItemV1 = z.infer<typeof aiTurnAgentActivityItemSchema>;
+
+export const aiTurnAgentActivitySchema = z.object({
+  overallStatus: z.enum(['RUNNING', 'HANDING_OFF', 'COMPLETED', 'FAILED', 'CANCELLED']),
+  agents: z.array(aiTurnAgentActivityItemSchema).min(1).max(4),
+}).strict();
+export type AiTurnAgentActivityV1 = z.infer<typeof aiTurnAgentActivitySchema>;
+
 export const companionTurnViewSchema = z.object({
   turnId: uuid,
   sequence: positiveRevision,
@@ -1001,6 +1039,7 @@ export const companionTurnViewSchema = z.object({
   }).strict().optional(),
   pendingAction: aiPendingActionV1Schema.optional(),
   harness: aiHarnessProjectionSchema.optional(),
+  agentActivity: aiTurnAgentActivitySchema.nullable().optional(),
   actionRecovery: z.object({
     turnId: uuid,
     requestId: uuid,
