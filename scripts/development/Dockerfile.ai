@@ -1,0 +1,22 @@
+FROM node:24-alpine AS build
+RUN corepack enable
+WORKDIR /app
+
+# Only AI and shared workspaces participate in this Development image.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.json ./
+COPY scripts ./scripts
+COPY packages ./packages
+COPY services/ai-service ./services/ai-service
+RUN pnpm install --filter @lms/ai-service... --frozen-lockfile
+RUN pnpm exec turbo run build --filter=@lms/ai-service && \
+    CI=true pnpm install --filter @lms/ai-service... --prod --frozen-lockfile --ignore-scripts && \
+    rm -rf /app/services/ai-service/src /app/services/ai-service/test /app/services/ai-service/prisma /app/scripts && \
+    rm -rf /app/packages/*/src /app/packages/*/test /app/packages/*/tests
+
+FROM node:24-alpine AS runtime
+WORKDIR /app
+COPY --from=build --chown=node:node /app /app
+ENV NODE_ENV=development
+USER node
+WORKDIR /app/services/ai-service
+CMD ["node", "dist/main.js"]
