@@ -1,5 +1,6 @@
 import { internalHeaders } from '@lms/nestjs-common';
 import { fetchWithTimeout } from '../../lib/http.js';
+import { segmentsSchema } from '../../modules/transcription/transcription-contract.js';
 
 const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:3007').replace(/\/$/, '');
 
@@ -15,7 +16,7 @@ export type AiTranscriptionProfile = {
 };
 
 export class AiTranscriptionClientError extends Error {
-  constructor(readonly code: 'AI_TRANSCRIPTION_UNAVAILABLE' | 'AI_TRANSCRIPTION_INVALID' = 'AI_TRANSCRIPTION_UNAVAILABLE') {
+  constructor(readonly code: 'AI_TRANSCRIPTION_UNAVAILABLE' | 'AI_TRANSCRIPTION_INVALID' | 'NO_SPEECH_OR_TIMESTAMPS' = 'AI_TRANSCRIPTION_UNAVAILABLE') {
     super(code);
     this.name = 'AiTranscriptionClientError';
   }
@@ -74,6 +75,7 @@ export async function requestAiTranscription(input: {
     const reason = envelope.data && typeof envelope.data === 'object' && !Array.isArray(envelope.data)
       ? (envelope.data as Record<string, unknown>).reason : undefined;
     if (reason === 'INVALID_INPUT') throw new AiTranscriptionClientError('AI_TRANSCRIPTION_INVALID');
+    if (reason === 'INVALID_PROVIDER_TIMESTAMPS') throw new AiTranscriptionClientError('NO_SPEECH_OR_TIMESTAMPS');
     throw new AiTranscriptionClientError();
   }
   const result = envelope.data as Record<string, unknown>;
@@ -82,6 +84,9 @@ export async function requestAiTranscription(input: {
       && typeof (segment as Record<string, unknown>).start === 'number'
       && typeof (segment as Record<string, unknown>).end === 'number'
       && typeof (segment as Record<string, unknown>).text === 'string')) throw new AiTranscriptionClientError();
+  if (!segmentsSchema(input.duration).safeParse(result.segments).success) {
+    throw new AiTranscriptionClientError('NO_SPEECH_OR_TIMESTAMPS');
+  }
   return result as { provider: 'groq' | 'gemini'; model: string; fullText: string; segments: Array<{ start: number; end: number; text: string }> };
 }
 
