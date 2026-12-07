@@ -1,5 +1,6 @@
-import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import './lib/load-env.js';
+import '@lms/logger/telemetry';
+import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import 'reflect-metadata';
 import express from 'express';
 import helmet from 'helmet';

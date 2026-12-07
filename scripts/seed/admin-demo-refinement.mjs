@@ -81,6 +81,26 @@ export function isTechnicalDemoProfile(row) {
   return /^(?:Creator (?:regression|lifecycle) [0-9a-f]{8}|WP[0-9]+ (?:Operator|Fallback|MVP) .+|Career .+ fixture)$/i.test(row?.display_name ?? '');
 }
 
+export function isTechnicalDemoInstructorRequest(row) {
+  return /^(?:Creator (?:regression|lifecycle) [0-9a-f]{8}|WP[0-9]+ (?:Operator|Fallback|MVP) .+|Career .+ fixture)$/i.test(row?.full_name ?? '');
+}
+
+export function isResidualSkillSupportFixture(row) {
+  if (String(row?.id ?? '').startsWith('admin-demo-v1-skill-')) return false;
+  return /^(?:Career fixture [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|NexEdu Fixture Language|stabilization-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} (?:Spring\s+Boot|queue \d+))$/i.test(row?.label ?? '');
+}
+
+export function resolveInstructorRequestDisplayName(reqRow, nameAssignments = new Map()) {
+  const assigned = nameAssignments.get(reqRow.user_id);
+  if (assigned) return assigned;
+  if (reqRow.user_name
+    && !isTechnicalDemoInstructorRequest({ full_name: reqRow.user_name })
+    && !isTechnicalDemoUser({ id: reqRow.user_id, name: reqRow.user_name })) {
+    return reqRow.user_name;
+  }
+  return naturalDemoUserName({ id: reqRow.user_id, name: reqRow.full_name });
+}
+
 export function isTechnicalDemoPersonalRoadmap(row) {
   const title = row?.title ?? '';
   return /^Unsupported information development fixture(?: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i.test(title)
@@ -166,8 +186,8 @@ export function naturalDemoCourseTitle(title) {
 }
 
 export function parseRunOptions(args) {
-  if (args.some(arg => !['--apply', '--dry-run', '--display-only'].includes(arg))) {
-    throw new Error('Unsupported option; use --dry-run (default), --apply, or --display-only.');
+  if (args.some(arg => !['--apply', '--dry-run', '--display-only', '--cleanup-skill-fixtures'].includes(arg))) {
+    throw new Error('Unsupported option; use --dry-run (default), --apply, --display-only, or --cleanup-skill-fixtures.');
   }
   if (args.includes('--apply') && args.includes('--dry-run')) {
     throw new Error('Choose either --apply or --dry-run.');
@@ -175,7 +195,14 @@ export function parseRunOptions(args) {
   if (args.includes('--display-only') && args.includes('--dry-run')) {
     throw new Error('Display-only already defaults to a read-only dry run.');
   }
-  return { apply: args.includes('--apply'), ...(args.includes('--display-only') ? { displayOnly: true } : {}) };
+  if (args.includes('--display-only') && args.includes('--cleanup-skill-fixtures')) {
+    throw new Error('Choose either --display-only or --cleanup-skill-fixtures.');
+  }
+  return {
+    apply: args.includes('--apply'),
+    ...(args.includes('--display-only') ? { displayOnly: true } : {}),
+    ...(args.includes('--cleanup-skill-fixtures') ? { cleanupSkillFixtures: true } : {}),
+  };
 }
 
 export function buildMonthBuckets(now = new Date()) {
@@ -357,7 +384,7 @@ export function buildMonthlyDemoOrders(now, learnerIds, courses, policy = {
   let activePayoutInstructorId = null;
   const monthlyCourses = events.map((event, index) => {
     const seen = seenCoursesByLearner.get(event.userId);
-    const payoutRequired = [0, 1, 2, 4].includes(index);
+    const payoutRequired = [0, 1, 2].includes(index);
     const source = payoutRequired ? payoutEligibleCourses : courses;
     const expectedOrderId = `admin-demo-v1-order-${event.month}`;
     const existingSeedEnrollment = existingEnrollments.find(row => row.order_id === expectedOrderId);
@@ -384,7 +411,7 @@ export function buildMonthlyDemoOrders(now, learnerIds, courses, policy = {
     // Match payment-service calculateRevenueSplit(): round Creator net half up, then derive platform fee.
     const netCents = (grossCents * BigInt(shareBasisPoints) + 5_000n) / 10_000n;
     const feeCents = grossCents - netCents;
-    if ([0, 1, 2, 4].includes(index) && (netCents < minPayoutCents || netCents > maxPayoutCents)) {
+    if ([0, 1, 2].includes(index) && (netCents < minPayoutCents || netCents > maxPayoutCents)) {
       throw new Error('The active Development payout policy excludes the selected demo Course amount.');
     }
     const amount = cents => `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`;
@@ -404,9 +431,9 @@ export function buildMonthlyDemoOrders(now, learnerIds, courses, policy = {
       commercialPolicyId: policy.id,
       commercialPolicyVersion: policy.version,
       status,
-      earningStatus: status === 'REFUNDED' ? 'REFUNDED' : status === 'COMPLETED' && index === 4 ? 'WITHDRAWN'
+      earningStatus: status === 'REFUNDED' ? 'REFUNDED'
         : status === 'COMPLETED' && [7, 10].includes(index) ? 'PENDING' : status === 'COMPLETED' ? 'AVAILABLE' : null,
-      payoutStatus: ({ 0: 'PENDING', 1: 'APPROVED', 2: 'REJECTED', 4: 'PAID' })[index] ?? null,
+      payoutStatus: ({ 0: 'PENDING', 1: 'APPROVED', 2: 'REJECTED' })[index] ?? null,
       expiresAt,
       providerTransactionId: null,
       paidAt: ['COMPLETED', 'REFUNDED'].includes(status) ? event.occurredAt : null,
@@ -427,6 +454,8 @@ export function buildFinanceExpansionOrders(now, learnerIds, courses, policy, ex
   const monthBuckets = buildMonthBuckets(now);
   const statuses = ['COMPLETED', 'COMPLETED', 'EXPIRED', 'COMPLETED', 'REFUNDED', 'COMPLETED',
     'EXPIRED', 'COMPLETED', 'COMPLETED', 'REFUNDED', 'COMPLETED', 'COMPLETED'];
+  const holdHours = Number(policy.earningHoldHours ?? 168);
+  const holdMs = (Number.isFinite(holdHours) && holdHours >= 0 ? holdHours : 168) * 3_600_000;
   return Array.from({ length: count }, (_, index) => {
     const month = monthBuckets[index % monthBuckets.length];
     const [year, monthNumber] = month.split('-').map(Number);
@@ -463,7 +492,8 @@ export function buildFinanceExpansionOrders(now, learnerIds, courses, policy, ex
       providerTransactionId: null,
       paidAt: ['COMPLETED', 'REFUNDED'].includes(status) ? occurredAt : null,
       earningStatus: status === 'REFUNDED' ? 'REFUNDED' : status === 'COMPLETED'
-        ? new Date(occurredAt.getTime() + 1_209_600_000) <= now ? 'AVAILABLE' : 'PENDING' : null,
+        ? new Date(occurredAt.getTime() + holdMs) <= now ? 'AVAILABLE' : 'HELD' : null,
+      availableAt: status === 'COMPLETED' ? new Date(occurredAt.getTime() + holdMs) : null,
     };
   });
 }
@@ -794,15 +824,17 @@ export async function readAiAccounting(client) {
 }
 
 export async function readGlobalDisplayCandidates(clients) {
-  const [users, personalRoadmaps] = await Promise.all([
-    clients.get('auth').query(
-      `SELECT id, username, name, role::text AS role, status::text AS status FROM users ORDER BY role, status, id`,
-    ),
-    clients.get('learning').query(
-      'SELECT id, owner_id, title, status, revision FROM personal_roadmaps ORDER BY id',
-    ),
-  ]);
+  const users = await clients.get('auth').query(
+    `SELECT id, username, name, role::text AS role, status::text AS status FROM users ORDER BY role, status, id`,
+  );
+  const instructorRequestsResult = await clients.get('auth').query(
+    `SELECT r.id, r.user_id, r.full_name, u.name AS user_name FROM instructor_requests r LEFT JOIN users u ON u.id = r.user_id ORDER BY r.id`,
+  );
+  const personalRoadmaps = await clients.get('learning').query(
+    'SELECT id, owner_id, title, status, revision FROM personal_roadmaps ORDER BY id',
+  );
   const technicalUsers = users.rows.filter(isTechnicalDemoUser);
+  const technicalInstructorRequests = instructorRequestsResult.rows.filter(isTechnicalDemoInstructorRequest);
   const course = clients.get('course');
   const courses = await course.query(`SELECT c.id, c.title, c.status, c.instructor_id FROM courses c WHERE c.status = 'ARCHIVED'
     AND c.instructor_id LIKE 'nexedu-scenario-%' AND c.title ~* '^Creator regression [0-9a-f]{8} .+$' ORDER BY c.id`);
@@ -817,6 +849,7 @@ export async function readGlobalDisplayCandidates(clients) {
   const candidateProfileIds = new Set(profileCandidates.map(profile => profile.instructor_id));
   return {
     users: technicalUsers,
+    instructorRequests: technicalInstructorRequests,
     creatorProfiles: profileCandidates,
     reservedDisplayNames: [
       ...users.rows.filter(user => !candidateUserIds.has(user.id)).map(user => user.name),
@@ -841,6 +874,14 @@ async function applyGlobalDisplayRefinements(clients, candidates, now) {
     );
     if (result.rowCount !== 1) throw new Error('A selected Development user changed during display refinement; transaction rolled back.');
   }
+  for (const reqRow of candidates.instructorRequests ?? []) {
+    const nextName = resolveInstructorRequestDisplayName(reqRow, nameAssignments);
+    const result = await clients.get('auth').query(
+      `UPDATE instructor_requests SET full_name = $2 WHERE id = $1 AND full_name = $3`,
+      [reqRow.id, nextName, reqRow.full_name],
+    );
+    if (result.rowCount !== 1) throw new Error('A selected Development instructor request changed during display refinement; transaction rolled back.');
+  }
   for (const profile of candidates.creatorProfiles) {
     const displayName = nameAssignments.get(profile.instructor_id);
     const result = await clients.get('course').query(
@@ -859,6 +900,7 @@ async function applyGlobalDisplayRefinements(clients, candidates, now) {
   }
   return {
     users: candidates.users.length,
+    instructorRequests: (candidates.instructorRequests ?? []).length,
     creatorProfiles: candidates.creatorProfiles.length,
     courses: candidates.courses.length,
     creatorPathDraftTitles: 0,
@@ -869,8 +911,8 @@ async function applyGlobalDisplayRefinements(clients, candidates, now) {
 }
 
 export function displayCandidateCounts(candidates) {
-  return Object.fromEntries(['users', 'creatorProfiles', 'personalRoadmaps', 'courses', 'creatorPaths', 'protectedCreatorPathSnapshots']
-    .map(key => [key, candidates[key].length]));
+  return Object.fromEntries(['users', 'instructorRequests', 'creatorProfiles', 'personalRoadmaps', 'courses', 'creatorPaths', 'protectedCreatorPathSnapshots']
+    .map(key => [key, (candidates[key] ?? []).length]));
 }
 
 export function buildDisplayCandidateManifest(candidates) {
@@ -881,6 +923,11 @@ export function buildDisplayCandidateManifest(candidates) {
   for (const row of candidates.users) entries.push({
     id: row.id, owner: 'auth', field: 'users.name', beforeHash: hash(row.name), afterHash: hash(nameAssignments.get(row.id)),
     disposition: 'REFINE', reason: 'Scenario identity; display name only. Username, credentials, role and status stay unchanged.',
+  });
+  for (const row of candidates.instructorRequests ?? []) entries.push({
+    id: row.id, owner: 'auth', field: 'instructor_requests.full_name', beforeHash: hash(row.full_name),
+    afterHash: hash(resolveInstructorRequestDisplayName(row, nameAssignments)),
+    disposition: 'REFINE', reason: 'Mutable Creator application projection synced to natural user display name.',
   });
   for (const row of candidates.creatorProfiles) entries.push({
     id: row.instructor_id, owner: 'course', field: 'instructor_profiles.display_name',
@@ -914,8 +961,8 @@ export function fingerprintDisplayManifest(entries) {
 }
 
 export function fingerprintDisplayCandidates(candidates) {
-  const stable = Object.fromEntries(['users', 'creatorProfiles', 'personalRoadmaps', 'courses', 'creatorPaths', 'protectedCreatorPathSnapshots'].map(key => [key,
-    [...candidates[key]].map(row => ({ id: row.id ?? row.instructor_id, display: row.name ?? row.title ?? row.display_name,
+  const stable = Object.fromEntries(['users', 'instructorRequests', 'creatorProfiles', 'personalRoadmaps', 'courses', 'creatorPaths', 'protectedCreatorPathSnapshots'].map(key => [key,
+    [...(candidates[key] ?? [])].map(row => ({ id: row.id ?? row.instructor_id, display: row.name ?? row.title ?? row.display_name ?? row.full_name,
       immutableSnapshot: row.public_snapshot ? createHash('sha256').update(JSON.stringify(row.public_snapshot)).digest('hex') : null,
     })).sort((a, b) => a.id.localeCompare(b.id))]));
   return createHash('sha256').update(JSON.stringify(stable)).digest('hex');
@@ -972,7 +1019,7 @@ async function readActiveCommercialPolicy(client, now) {
 }
 
 async function readReservedPayoutInstructorIds(client) {
-  const activePayoutIds = buildMonthBuckets().filter((_, index) => [0, 1, 2, 4].includes(index))
+  const activePayoutIds = buildMonthBuckets().filter((_, index) => [0, 1, 2].includes(index))
     .map(month => `admin-demo-v1-payout-${month}`);
   const { rows } = await client.query(
     `SELECT DISTINCT instructor_id FROM payouts
@@ -1031,7 +1078,7 @@ async function readDemoCohortReadback(clients, monthlyOrders, f05WindowRows, pro
     || orders.rows.reduce((sum, row) => sum + Number(row.unexpected_external_rows), 0) !== 0
     || Number(earnings.rows[0]?.count) !== 9 || Number(earnings.rows[0]?.mismatch_count) !== 0
     || Number(refunds.rows[0]?.count) !== 2 || Number(refunds.rows[0]?.chronology_or_actor_mismatches) !== 0
-    || enrollments.rows.length !== 9 || sources.rows.length !== 9 || payouts.rows.length !== 4
+    || enrollments.rows.length !== 9 || sources.rows.length !== 9 || payouts.rows.length !== 3
     || payouts.rows.some(row => Number(row.allocation_count) !== 1 || Number(row.allocation_state_mismatches)
       || Number(row.owner_amount_mismatches))) {
     throw new Error(`12-month demo owner readback failed safe checks: orders=${JSON.stringify(orderCounts)}; earnings=${JSON.stringify(earnings.rows[0])}; refunds=${JSON.stringify(refunds.rows[0])}; enrollments=${enrollments.rows.length}; sources=${sources.rows.length}; payouts=${JSON.stringify(payouts.rows.map(row => ({ status: row.status, allocations: row.allocation_count, allocationStateMismatches: row.allocation_state_mismatches, ownerAmountMismatches: row.owner_amount_mismatches })))}.`);
@@ -1085,17 +1132,47 @@ async function readDemoCohortReadback(clients, monthlyOrders, f05WindowRows, pro
 }
 
 async function main(argv = process.argv.slice(2)) {
-  const { apply, displayOnly = false } = parseRunOptions(argv);
-  const targets = await resolveAndVerifyDevelopmentTargets(displayOnly ? ['auth', 'course', 'learning'] : requiredOwners, { projectRoot: root });
-  const applyPreflight = displayOnly ? null : await preflightApply(targets);
+  const { apply, displayOnly = false, cleanupSkillFixtures = false } = parseRunOptions(argv);
+  const targetOwners = cleanupSkillFixtures ? ['learning', 'ai'] : displayOnly ? ['auth', 'course', 'learning'] : requiredOwners;
+  const targets = await resolveAndVerifyDevelopmentTargets(targetOwners, { projectRoot: root });
+  const applyPreflight = displayOnly || cleanupSkillFixtures ? null : await preflightApply(targets);
   const clients = new Map();
-  const writeOwners = new Set(apply ? (displayOnly ? ['auth', 'course', 'learning'] : ['auth', 'course', 'learning', 'payment', 'platform']) : []);
+  const writeOwners = new Set(apply
+    ? (cleanupSkillFixtures ? ['learning'] : displayOnly ? ['auth', 'course', 'learning'] : ['auth', 'course', 'learning', 'payment', 'platform'])
+    : []);
   try {
     for (const target of targets) {
       const client = new pg.Client({ connectionString: target.connectionString, connectionTimeoutMillis: 15_000 });
       await client.connect();
       await client.query(writeOwners.has(target.service) ? 'BEGIN ISOLATION LEVEL SERIALIZABLE' : 'BEGIN READ ONLY');
       clients.set(target.service, client);
+    }
+
+    if (cleanupSkillFixtures) {
+      const aiBefore = await readAiAccounting(clients.get('ai'));
+      const learning = clients.get('learning');
+      const { rows } = await learning.query(`SELECT id, status, label FROM skill_support_requests ORDER BY id`);
+      const targetsToRemove = rows.filter(isResidualSkillSupportFixture);
+      let deletedCount = 0;
+      if (apply && targetsToRemove.length) {
+        const res = await learning.query(`DELETE FROM skill_support_requests WHERE id = ANY($1::text[])`, [targetsToRemove.map(r => r.id)]);
+        deletedCount = res.rowCount ?? 0;
+      }
+      const { rows: afterRows } = await learning.query(`SELECT id, status, label FROM skill_support_requests ORDER BY id`);
+      const remainingMatched = afterRows.filter(isResidualSkillSupportFixture).length;
+      if (apply && (deletedCount !== targetsToRemove.length || remainingMatched !== 0)) {
+        throw new Error('Residual skill fixture cleanup verification failed; transaction rolled back.');
+      }
+      assertAiAccountingUnchanged(aiBefore, await readAiAccounting(clients.get('ai')));
+      if (apply) await learning.query('COMMIT');
+      process.stdout.write(`${JSON.stringify({
+        mode: apply ? 'CLEANUP-SKILL-FIXTURES APPLY' : 'CLEANUP-SKILL-FIXTURES DRY-RUN',
+        matched: targetsToRemove.length,
+        deleted: deletedCount,
+        remainingTotal: afterRows.length,
+        remainingMatched,
+      }, null, 2)}\n`);
+      return;
     }
 
     if (displayOnly) {
@@ -1559,6 +1636,7 @@ async function main(argv = process.argv.slice(2)) {
         remaining: displayCandidateCounts(displayRemaining),
         remainingMutable: {
           users: displayRemaining.users.length,
+          instructorRequests: (displayRemaining.instructorRequests ?? []).length,
           personalRoadmaps: displayRemaining.personalRoadmaps.length,
           courses: 0,
           creatorPaths: 0,

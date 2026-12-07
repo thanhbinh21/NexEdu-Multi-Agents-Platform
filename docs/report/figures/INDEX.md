@@ -1,5 +1,66 @@
 # Danh mục hình báo cáo
 
+## RPT-031 — Đồng bộ toàn báo cáo, 07/12/2026
+
+Đã import nguyên sáu PNG ERD của PO, chèn 10 ảnh thực nghiệm Development, thay 8 sơ đồ UC bị ảnh hưởng và ba hình kiến trúc bằng asset hiện hành, thêm ARCH-011 tại 3.65. Use Case tổng quát 3.1 giữ nguyên object và nội dung. Thứ tự cuối: Chương 3 có 3.1–3.67, Chương 4 có 4.1–4.10; tổng 77 caption hình và 79 inline images gồm hai logo bìa. Mỗi hình có caption/diễn giải; tỷ lệ sáu ERD được API xác nhận. Các ghi chép NEEDS_SYNC lịch sử cho ARCH-001/002/003/011 được thay bằng records dưới đây, không suy toàn bộ 13 hình thư viện đã được dùng.
+
+[Manifest/readback](../research/rpt031-final-verification.json) quản lý revision, hash, kích thước, object IDs và giới hạn. Không export báo cáo/không browser sửa Docs. Chưa nghiệm thu pagination A4 hoặc chữ ERD ở cỡ in; ảnh Catalog/Learning nhiều thực thể cần PO kiểm độ đọc, không generate lại. Các hình còn phù hợp được giữ.
+
+| Hình hiển thị | Tài sản canonical / ảnh thực tế | Object ID Google Docs |
+| --- | --- | --- |
+| 3.16 | [ACT-047-companion-qa.png](ACT-047-companion-qa/ACT-047-companion-qa.png) | `kix.zh33b23buabj` |
+| 3.17 | [SEQ-040-companion-qa.png](SEQ-040-companion-qa/SEQ-040-companion-qa.png) | `kix.gm745ue8e97v` |
+| 3.20 | [ACT-049-technology-research.png](ACT-049-technology-research/ACT-049-technology-research.png) | `kix.d9v87mk4qji3` |
+| 3.21 | [SEQ-042-technology-research.png](SEQ-042-technology-research/SEQ-042-technology-research.png) | `kix.s98cdt8wxktk` |
+| 3.22 | [ACT-050-delegated-research.png](ACT-050-delegated-research/ACT-050-delegated-research.png) | `kix.ksbm3tie5usl` |
+| 3.23 | [SEQ-043-delegated-research.png](SEQ-043-delegated-research/SEQ-043-delegated-research.png) | `kix.hd0yer39yqb1` |
+| 3.34 | [ACT-039-paid-course.png](ACT-039-paid-course/ACT-039-paid-course.png) | `kix.cif66lbtzdxr` |
+| 3.35 | [SEQ-032-paid-course.png](SEQ-032-paid-course/SEQ-032-paid-course.png) | `kix.cv7qyml6ys2v` |
+| 3.52 | [ARCH-001-system.png](ARCH-001-system/ARCH-001-system.png) | `kix.509hr0kjoqep` |
+| 3.54 | [ARCH-002-outbox.png](ARCH-002-outbox/ARCH-002-outbox.png) | `kix.rziavrdfhgzs` |
+| 3.57 | [erd_auth.png](ERD_ALL/erd_auth.png) | `kix.kz32r2no8en8` |
+| 3.58 | [erd_catalog.png](ERD_ALL/erd_catalog.png) | `kix.nigqnhdoxoj` |
+| 3.59 | [erd_learning.png](ERD_ALL/erd_learning.png) | `kix.e3i0w7wsi4g6` |
+| 3.60 | [erd_payment.png](ERD_ALL/erd_payment.png) | `kix.1yu4k9sho8tg` |
+| 3.61 | [erd_ai.png](ERD_ALL/erd_ai.png) | `kix.caox5zry4cyu` |
+| 3.62 | [erd_platform.png](ERD_ALL/erd_platform.png) | `kix.xmna6arjcp93` |
+| 3.64 | [ARCH-003-ai-retrieval.png](ARCH-003-ai-retrieval/ARCH-003-ai-retrieval.png) | `kix.kbeefv3w5mid` |
+| 3.65 | [ARCH-011-unified-multi-agent.png](ARCH-011-unified-multi-agent/ARCH-011-unified-multi-agent.png) | `kix.4hdswf2redr5` |
+| 4.1 | [02-canonical-knowledge.png](EXP-001-development-walkthrough/02-canonical-knowledge.png) | `kix.lp0ot2y13e6k` |
+| 4.2 | [01-learner-dashboard.png](EXP-001-development-walkthrough/01-learner-dashboard.png) | `kix.er5ldlywfman` |
+| 4.3 | [03-personal-roadmaps.png](EXP-001-development-walkthrough/03-personal-roadmaps.png) | `kix.i0nga8mpfihz` |
+| 4.4 | [07-unlocked-creator-path.png](EXP-001-development-walkthrough/07-unlocked-creator-path.png) | `kix.hhijfa9p6y94` |
+| 4.5 | [08-content-reader.png](EXP-001-development-walkthrough/08-content-reader.png) | `kix.2rdev3fqi6nz` |
+| 4.6 | [05-creator-content-authoring.png](EXP-001-development-walkthrough/05-creator-content-authoring.png) | `kix.10mqjjuttf0h` |
+| 4.7 | [04-ai-grounded-answer.png](EXP-001-development-walkthrough/04-ai-grounded-answer.png) | `kix.rozmtdp14uvd` |
+| 4.8 | [10-ai-analysis-study-coach.png](EXP-001-development-walkthrough/10-ai-analysis-study-coach.png) | `kix.9d66x4s7d7jl` |
+| 4.9 | [09-learner-orders.png](EXP-001-development-walkthrough/09-learner-orders.png) | `kix.kz3jkzfq9v1` |
+| 4.10 | [06-admin-overview.png](EXP-001-development-walkthrough/06-admin-overview.png) | `kix.6ktc2dx4iyar` |
+
+
+
+> **Registry kiến trúc hiện hành:** [Architecture Diagram Library](ARCHITECTURE-LIBRARY.md) quản lý 13 hình ARCH tiếng Việt đang duy trì, source references, renders và review. Các registry/report insertion records bên dưới giữ lịch sử; không đồng nghĩa ảnh trong Google Docs đã cập nhật theo bản export mới.
+
+## ARCH-AI-006 — AI Request Flow ba layer, 07/12/2026
+
+[ARCH-011](ARCH-011-unified-multi-agent/README.md) đã thay layout005 bằng Entry/Core AI/Business-Support; một Main ở trung tâm, bốn nhánh, CPM/Provider Adapter/Provider, Owner APIs/AI PostgreSQL/KafkaWorker/Redis. SVG/PNG4K từ canonical Draw.io; preview1280×720. Giữ source-backed ownership/gates, layer không deployment boundary. Google Docs/deck thực tế **NEEDS_SYNC**; các ghi chép005 phía dưới là lịch sử, không layout hiện hành.
+
+## ARCH-AI-005 — AI Request Flow, 07/12/2026
+
+[ARCH-011](ARCH-011-unified-multi-agent/README.md): một request Main → Context → CPM/Provider → nhánh xử lý → Response. Coach/Analyst/tools cùng AI Service; tool observations quay lại Main/CPM, child results kiểm/join; owner write chỉ Learning có grant + exact confirmation. Ba khối Main là ba hoạt động cùng coordinator. Draw.io/SVG/PNG4K đồng bộ; cùng một view16:9 dùng báo cáo/slide. Ảnh từng chèn Google Docs: **NEEDS_SYNC**, không thay ảnh trong task này.
+
+## ARCH-KAFKA-004 — Kafka / Event-Driven Flow, 07/12/2026
+
+[ARCH-002](ARCH-002-outbox/README.md) thiết kế lại quanh Payment → Learning ghi danh mới → Platform email; ba owner DB, Transactional Outbox, idempotency, retry 30s + 30s, shared `system.dead-letter`, Learning failure registry và replay vào đúng handler. Draw.io/SVG/PNG 4K đồng bộ, một view 16:9 dùng chung báo cáo/slide. Bản đã chèn trong Google Docs: **NEEDS_SYNC**, chưa thay ảnh trong lượt này; các insertion records phía dưới là lịch sử.
+
+## ARCH-REFINE-003 — Bộ tinh giản hiện hành, 07/12/2026
+
+[System Architecture](ARCH-001-system/README.md): sáu peer service/DB riêng, layers và Kafka chung; không AI internals. [Technology Stack](ARCH-016-technology-stack/README.md): đúng tám nhóm logo/tên, không edges. [Deployment Architecture](ARCH-017-target-deployment/README.md): placement theo §13, state/evidence ở README. Quy ước này thay cách gắn nhãn implementation của DEPLOY-002 trên canvas; các ghi chép cũ phía dưới là hồ sơ lượt trước. Cả 13 nguồn đã đồng bộ SVG/PNG 4K và kiểm hình; status/budget/runtime vẫn ở documentation, không trên hình chính thức. Không chèn Google Docs trong task này.
+
+## DEPLOY-002 — Đồng bộ §13, 06/12/2026
+
+Ba góc nhìn ưu tiên: [System Architecture](ARCH-001-system/README.md) — logic hiện có; [Technology Stack](ARCH-016-technology-stack/README.md) — GIỮ / DỰ KIẾN; [Deployment Architecture](ARCH-017-target-deployment/README.md) — TARGET chưa triển khai. Mỗi mục có Draw.io, SVG nhúng nguồn/logo và PNG 3840×2160. Các hình cơ chế liên quan được rà soát, không vẽ lại nếu không đổi nghĩa. Đường dẫn bàn giao tại Architecture Library; chưa chèn/thay ảnh trong Google Docs.
+
 ## SSRC-030 — Scientific method/integration figures
 
 Thiết kế lại tại nguồn canonical SSRC: [Figure 1](../../research/ssrc-2026/manuscript-v2/assets/criterion-verification-pipeline.drawio) và [Figure 2](../../research/ssrc-2026/manuscript-v2/assets/nexedu-advisor-capture-boundary.drawio). Hình 1 giải thích request–packet–LLM–sáu điều kiện–ma trận–quyết định; Hình 2 là ranh giới luồng đã đánh giá, hạ tầng độ bền và khung Unified riêng. Không checkpoint/count/accounting trong hình, không nối Analyst vào verifier. Draw.io exports SVG/PDF/PNG, validator 0 lỗi; kiểm trên PDF9trang. R8 preimages giữ riêng; không chèn/sửa Docs luận văn.
@@ -174,3 +235,8 @@ Nguồn kỹ thuật của 31 hình mới là .drawio; SVG/PNG sinh từ nguồn
 | NAV-001 | Cấu trúc điều hướng giữa khám phá, học tập và không gian theo vai trò | [Nguồn](NAV-001-navigation/NAV-001-navigation.drawio) | [SVG](NAV-001-navigation/NAV-001-navigation.svg) | [PNG](NAV-001-navigation/NAV-001-navigation.png) | Source reviewed; local render | DOC-001 · Hình 3.33 · `kix.vz6jjto4cyzm` | SYNCED · 02/12/2026 |
 
 Số hình báo cáo và mã tài sản là hai định danh khác nhau. Khi sửa, chỉnh nguồn chính, render và cập nhật đúng object/vị trí; đổi NEEDS_SYNC nếu Docs chưa cập nhật. Giữ mã ổn định, không tạo nguồn cạnh tranh. SYNCED xác nhận ảnh đã chèn/đọc lại, không thay kiểm thử ứng dụng; phạm vi visual QA tại checkpoint.
+
+## ARCH-001 redraw - 2026-12-06
+Updated [canonical source](ARCH-001-system/ARCH-001-system.drawio): two 16:9 pages, [overview](ARCH-001-system/ARCH-001-system-a.svg), [communication map](ARCH-001-system/ARCH-001-system-b.svg), PNG 3840x2160. [Source evidence and limits](ARCH-001-system/README.md). Local deliverables only; existing Google Docs image not updated.
+
+> **ARCH-REFINE-003:** [System Architecture](ARCH-001-system/README.md) là layers/sáu peer service; [Technology Stack](ARCH-016-technology-stack/README.md) chỉ tám nhóm logo/tên; [Deployment Architecture](ARCH-017-target-deployment/README.md) là placement. Không gắn nhãn trạng thái triển khai/task/checkpoint trên canvas. Trạng thái và giới hạn runtime ở README/registry/review; việc bỏ nhãn không xác nhận AWS đã triển khai.

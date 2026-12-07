@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { StatusBadge } from '@/components/ui/status-badge';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminDataState, AdminMetricCard, AdminPaginationBar, AdminToolbar, type AdminFilterChip } from './admin-primitives';
 import { AdminPageHeader } from './AdminPageHeader';
@@ -137,14 +138,25 @@ export function AiGovernancePanel() {
   const [from, setFrom] = useState(() => daysBefore(todayInICT(), 6));
   const [capability, setCapability] = useState('');
   const [model, setModel] = useState('');
+  const [debouncedModel, setDebouncedModel] = useState('');
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const trimmed = model.trim();
+    if (trimmed === debouncedModel) return;
+    const timer = setTimeout(() => {
+      setLoading(true);
+      setDebouncedModel(trimmed);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [model, debouncedModel]);
 
   useEffect(() => {
     let active = true;
     const range = resolveAiUsageDateRange(from, to);
     Promise.allSettled([
       getAiGovernanceAction(),
-      range ? getAiUsageOverviewAction({ ...range, capability, model: model.trim() })
+      range ? getAiUsageOverviewAction({ ...range, capability, model: debouncedModel })
         : Promise.resolve({ success: false, code: 400, data: null }),
     ]).then(([governanceResult, usageResult]) => {
       if (!active) return;
@@ -161,7 +173,7 @@ export function AiGovernancePanel() {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [refresh, from, to, capability, model]);
+  }, [refresh, from, to, capability, debouncedModel]);
 
   useEffect(() => {
     let active = true;
@@ -221,15 +233,19 @@ export function AiGovernancePanel() {
     activeChips.push({
       key: 'model',
       label: `Mô hình: ${model.trim()}`,
-      onRemove: () => { setLoading(true); setModel(''); },
+      onRemove: () => {
+        if (debouncedModel !== '') setLoading(true);
+        setModel('');
+        setDebouncedModel('');
+      },
     });
   }
 
   const applyPreset = (days: number) => {
     const nextTo = todayInICT();
     const nextFrom = daysBefore(nextTo, days - 1) < earliestUsageDate ? earliestUsageDate : daysBefore(nextTo, days - 1);
-    const current = { from, to, capability, model };
-    const next = { from: nextFrom, to: nextTo, capability, model };
+    const current = { from, to, capability, model: debouncedModel };
+    const next = { from: nextFrom, to: nextTo, capability, model: debouncedModel };
     setLoading(true);
     setError('');
     if (shouldForceAiUsageRefresh(current, next)) setRefresh((value) => value + 1);
@@ -240,7 +256,7 @@ export function AiGovernancePanel() {
   const resetFilters = () => {
     const nextTo = todayInICT();
     const next = { from: daysBefore(nextTo, 6), to: nextTo, capability: '', model: '' };
-    const current = { from, to, capability, model };
+    const current = { from, to, capability, model: debouncedModel };
     setLoading(true);
     setError('');
     if (shouldForceAiUsageRefresh(current, next)) setRefresh((value) => value + 1);
@@ -248,6 +264,7 @@ export function AiGovernancePanel() {
     setTo(nextTo);
     setCapability('');
     setModel('');
+    setDebouncedModel('');
   };
 
   return (
@@ -434,7 +451,7 @@ export function AiGovernancePanel() {
 
         <AdminToolbar
           searchValue={model}
-          onSearchChange={(val) => { setLoading(true); setError(''); setModel(val); }}
+          onSearchChange={(val) => { setError(''); setModel(val); }}
           searchPlaceholder="Lọc theo mô hình (vd: deepseek, gpt-oss)..."
           searchLabel="Lọc theo mô hình"
           activeChips={activeChips}
@@ -587,42 +604,62 @@ export function AiGovernancePanel() {
   );
 }
 
-function HistoricalAiUsageSection({ history }: { history?: AiHistoricalUsageOverview }) {
+function formatHistoricalSourceLabel(source?: string | null) {
+  if (source === 'SYNTHETIC_DEMO_REPORT_ONLY') return 'Dữ liệu demo synthetic';
+  if (source === 'NEON_AI_REPORT_ONLY') return 'Lịch sử Neon (đối soát)';
+  if (source === 'MIXED_REPORT_ONLY') return 'Lịch sử Neon & Dữ liệu demo synthetic';
+  return 'Báo cáo lịch sử / Demo';
+}
+
+export function HistoricalAiUsageSection({ history }: { history?: AiHistoricalUsageOverview }) {
   if (!history) return null;
   const rows = [...history.groups].sort((left, right) => right.day.localeCompare(left.day)
     || (left.provider ?? '').localeCompare(right.provider ?? '') || (left.model ?? '').localeCompare(right.model ?? ''));
+  const sourceBadge = formatHistoricalSourceLabel(history.source);
   return (
-    <section aria-label="Lịch sử sử dụng AI đã nhập" className="space-y-3 rounded-2xl border border-sky-200/70 bg-sky-50/50 p-4">
-      <div>
-        <h2 className="text-base font-bold text-foreground">Lịch sử sử dụng AI đã tích lũy</h2>
-        <p className="text-xs text-muted-foreground">Nguồn: Neon, chỉ phục vụ báo cáo; không tham gia quota, accounting hoặc dispatch hiện tại. Khoảng ngày dùng múi giờ ICT.</p>
+    <section aria-label="Báo cáo sử dụng AI lịch sử và demo" className="space-y-3 rounded-2xl border border-sky-200/70 bg-sky-50/50 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="text-base font-bold text-foreground">Báo cáo sử dụng AI lịch sử &amp; Demo</h2>
+          <p className="text-xs text-muted-foreground">Nguồn: {sourceBadge} · Chỉ phục vụ báo cáo, tách biệt khỏi quota, Redis HOLD và accounting thực tế. Khoảng ngày dùng múi giờ ICT.</p>
+        </div>
+        <StatusBadge status="ACTIVE" customLabel={sourceBadge} size="sm" />
       </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <AdminMetricCard label="Requests lịch sử" value={history.logicalRequests} hint={`${history.providerRequests.toLocaleString('vi-VN')} bản ghi provider`} icon={<Activity className="size-4" />} />
+        <AdminMetricCard label="Requests báo cáo" value={history.logicalRequests} hint={`${history.providerRequests.toLocaleString('vi-VN')} bản ghi provider`} icon={<Activity className="size-4" />} />
         <AdminMetricCard label="Token đã biết" value={history.knownTotalTokens ?? null} hint={`Input ${(history.knownInputTokens ?? 0).toLocaleString('vi-VN')} · Output ${(history.knownOutputTokens ?? 0).toLocaleString('vi-VN')} · ${history.usageUnknownAttempts ?? 0} lượt thiếu token`} icon={<Cpu className="size-4" />} />
-        <AdminMetricCard label="Chi phí lịch sử đã ghi nhận" value={history.observedCostUsdMicros == null ? 'Chưa có dữ liệu' : formatHistoricalAiCost(history.observedCostUsdMicros, 0)} hint={formatHistoricalAiCost(history.observedCostUsdMicros, history.costMissingAttempts)} icon={<Coins className="size-4" />} />
+        <AdminMetricCard label="Chi phí đã ghi nhận" value={history.observedCostUsdMicros == null ? 'Chưa có dữ liệu' : formatHistoricalAiCost(history.observedCostUsdMicros, 0)} hint={formatHistoricalAiCost(history.observedCostUsdMicros, history.costMissingAttempts)} icon={<Coins className="size-4" />} />
         <AdminMetricCard label="Kết quả request" value={`${history.succeeded ?? 0} hoàn tất · ${history.failed ?? 0} lỗi`} hint={`${history.unknown ?? 0} chưa rõ · ${history.reportedLatencyCount ? `latency TB ${history.averageLatencyMs?.toFixed(0) ?? '—'} ms` : 'nguồn không lưu latency'}`} icon={<Activity className="size-4" />} />
       </div>
-      <div className="overflow-x-auto rounded-xl border border-white/80 bg-card/90">
-        <Table className="min-w-[820px]">
-          <caption className="sr-only">Thống kê AI lịch sử theo ngày, provider và model</caption>
-          <TableHeader><TableRow>
-            <TableHead>Ngày (ICT)</TableHead><TableHead>Provider / model</TableHead><TableHead>Chức năng</TableHead>
-            <TableHead className="text-right">Requests</TableHead><TableHead className="text-right">Input / Output</TableHead>
-            <TableHead className="text-right">Chi phí đã biết</TableHead>
-          </TableRow></TableHeader>
-          <TableBody>{rows.map((row, index) => (
-            <TableRow key={`${row.day}:${row.provider}:${row.model}:${row.capability}:${index}`}>
-              <TableCell>{row.day}</TableCell>
-              <TableCell>{row.provider ?? 'Chưa xác định'} · {row.model ?? 'Chưa xác định'}</TableCell>
-              <TableCell>{capabilityNames[row.capability] ?? row.capability}</TableCell>
-              <TableCell className="text-right">{row.logicalRequests.toLocaleString('vi-VN')} · {row.succeeded ?? 0} OK / {row.failed ?? 0} lỗi / {row.unknown ?? 0} chưa rõ</TableCell>
-              <TableCell className="text-right">{(row.knownInputTokens ?? 0).toLocaleString('vi-VN')} / {(row.knownOutputTokens ?? 0).toLocaleString('vi-VN')}</TableCell>
-              <TableCell className="text-right">{formatHistoricalAiCost(row.observedCostUsdMicros, row.costMissingAttempts)}</TableCell>
-            </TableRow>
-          ))}</TableBody>
-        </Table>
-      </div>
+      {rows.length === 0 ? (
+        <EmptyState
+          compact
+          title="Chưa có dữ liệu báo cáo trong bộ lọc này"
+          description="Thử mở rộng khoảng ngày hoặc xóa bộ lọc chức năng/mô hình."
+        />
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-white/80 bg-card/90">
+          <Table className="min-w-[820px]">
+            <caption className="sr-only">Thống kê AI lịch sử và demo theo ngày, nguồn, provider và model</caption>
+            <TableHeader><TableRow>
+              <TableHead>Ngày (ICT)</TableHead><TableHead>Nguồn</TableHead><TableHead>Provider / model</TableHead><TableHead>Chức năng</TableHead>
+              <TableHead className="text-right">Requests</TableHead><TableHead className="text-right">Input / Output</TableHead>
+              <TableHead className="text-right">Chi phí đã biết</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>{rows.map((row, index) => (
+              <TableRow key={`${row.day}:${row.source ?? ''}:${row.provider}:${row.model}:${row.capability}:${index}`}>
+                <TableCell>{row.day}</TableCell>
+                <TableCell className="text-xs font-medium">{formatHistoricalSourceLabel(row.source ?? history.source)}</TableCell>
+                <TableCell>{row.provider ?? 'Chưa xác định'} · {row.model ?? 'Chưa xác định'}</TableCell>
+                <TableCell>{capabilityNames[row.capability] ?? row.capability}</TableCell>
+                <TableCell className="text-right">{row.logicalRequests.toLocaleString('vi-VN')} · {row.succeeded ?? 0} OK / {row.failed ?? 0} lỗi / {row.unknown ?? 0} chưa rõ</TableCell>
+                <TableCell className="text-right">{(row.knownInputTokens ?? 0).toLocaleString('vi-VN')} / {(row.knownOutputTokens ?? 0).toLocaleString('vi-VN')}</TableCell>
+                <TableCell className="text-right">{formatHistoricalAiCost(row.observedCostUsdMicros, row.costMissingAttempts)}</TableCell>
+              </TableRow>
+            ))}</TableBody>
+          </Table>
+        </div>
+      )}
     </section>
   );
 }

@@ -221,13 +221,14 @@ describe('Auth development recovery supervisor', () => {
 });
 
 // Launcher lifecycle unit boundary: no service, database, or preflight command is started.
-async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired') {
+async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired', extraArgs: string[] = [], configureSpawnSync?: () => void) {
   const children: Array<EventEmitter & { pid: number; killed: boolean; exitCode: number | null; signalCode: NodeJS.Signals | null; kill: ReturnType<typeof vi.fn> }> = [];
   const authChildren: typeof children = [];
   const authRuntimeRecords: Array<{ options: Record<string, unknown>; runtime: { stopOwnedTree: ReturnType<typeof vi.fn> } }> = [];
   const authSupervisors: Array<{ start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; getStatus: () => string }> = [];
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   spawnSyncMock.mockReturnValue({ status: 0 });
+  configureSpawnSync?.();
   const spawnChild = vi.fn((_command: string, _args: string[], _options: { env: NodeJS.ProcessEnv }) => {
     const child = Object.assign(new EventEmitter(), {
       pid: 30_000 + children.length,
@@ -282,13 +283,13 @@ async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired') {
     return originalOnce.call(process, event, listener);
   });
   vi.spyOn(console, 'log').mockImplementation(() => {});
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const activity = vi.spyOn(console, 'log');
   const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {});
   const launcherPath = path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs');
   const { AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment } = await import('../../scripts/lib/agent-dev-profile.mjs');
   const launcherProcess = Object.create(process, {
-    argv: { value: ['node', launcherPath, ...(profile ? ['--agent-profile', 'fixture.json'] : [])] },
+    argv: { value: ['node', launcherPath, ...(profile ? ['--agent-profile', 'fixture.json'] : []), ...extraArgs] },
   });
   const loadAgentDevProfileFromFile = () => {
     if (profile === 'expired') throw new Error('EXPIRED_AGENT_DEV_PROFILE');
@@ -310,7 +311,7 @@ async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired') {
     createAuthDevelopmentSupervisorForTest, createAuthProcessRuntime,
   );
   await vi.waitFor(() => expect(authChildren).toHaveLength(1));
-  return { children, authChildren, authRuntimeRecords, authSupervisors, handlers, diagnostics, activity, spawnChild };
+  return { children, authChildren, authRuntimeRecords, authSupervisors, handlers, diagnostics, activity, warn, spawnChild };
 }
 
 describe('development service failure isolation (launcher unit)', () => {
@@ -457,25 +458,85 @@ describe('development startup process ownership', () => {
     expect(packageManifest.scripts['docker:down']).not.toContain('down --remove-orphans');
   });
 
+  it('names the shared development PostgreSQL container nexedu-postgres on the preserved volume with both DB aliases', () => {
+    const compose = fs.readFileSync(path.resolve(import.meta.dirname, '../../docker-compose.yml'), 'utf8');
+    const postgresBlock = compose.split(/\r?\n[ \t]{2}kafka:/u)[0]?.split(/\r?\n[ \t]{2}catalog-postgres:/u)[1] ?? '';
+    expect(postgresBlock).toContain('container_name: nexedu-postgres');
+    expect(postgresBlock).toContain('aliases: [course-db, ai-db]');
+    expect(compose).toContain('name: olms-microservices_postgres-course-data');
+  });
+
   it('routes the Windows launchers through the same guarded development commands', () => {
     const root = path.resolve(import.meta.dirname, '../..');
     const start = fs.readFileSync(path.join(root, 'start-dev.bat'), 'utf8');
     const stop = fs.readFileSync(path.join(root, 'stop-dev.bat'), 'utf8');
 
     expect(start).toContain('call pnpm dev:services --with-web %*');
+    expect(stop).toContain('call pnpm docker:down:observability');
     expect(stop).toContain('call pnpm docker:down');
-    expect(`${start}\n${stop}`).not.toMatch(/docker compose|--remove-orphans/i);
+    expect(`${start}\n${stop}`).not.toMatch(/docker compose|--remove-orphans|-v\b/i);
   });
 
   it('checks configured targets, starts owned infrastructure, then verifies connectivity', () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
     const configured = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs']);");
-    const infrastructure = source.indexOf("run(pnpm, [withObservability ? 'docker:up:observability' : 'docker:up']);");
+    const infrastructure = source.indexOf("run(pnpm, ['docker:up']);");
+    const optionalObs = source.indexOf('runOptionalObservability();');
     const connected = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);");
 
     expect(configured).toBeGreaterThanOrEqual(0);
     expect(infrastructure).toBeGreaterThan(configured);
-    expect(connected).toBeGreaterThan(infrastructure);
+    expect(optionalObs).toBeGreaterThan(infrastructure);
+    expect(connected).toBeGreaterThan(optionalObs);
+  });
+
+  it('isolates default development mode from inherited OTel env and passes explicit mode to web', async () => {
+    vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', 'http://127.0.0.1:4318');
+    vi.stubEnv('OTEL_SERVICE_NAME', 'leaked-service');
+    vi.stubEnv('OTEL_TRACES_SAMPLER_ARG', '1');
+    vi.stubEnv('NODE_OPTIONS', '--max-old-space-size=2048 --import=file:///F:/khoaluan_final/nexedu/packages/logger/dist/telemetry.js');
+
+    const { spawnChild, handlers } = await loadLauncherLifecycle(undefined, ['--with-web']);
+    try {
+      const webCall = spawnChild.mock.calls.find(([, args]) => args.includes('web-client'));
+      const catalogCall = spawnChild.mock.calls.find(([, args]) => args.includes('@lms/catalog-service'));
+      expect(webCall?.[2].env.NEXEDU_MONITORING_MODE).toBe('development');
+      expect(webCall?.[2].env.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
+      expect(webCall?.[2].env.NODE_OPTIONS).toBeUndefined();
+
+      expect(catalogCall?.[2].env.NEXEDU_MONITORING_MODE).toBe('development');
+      expect(catalogCall?.[2].env.OTEL_SDK_DISABLED).toBe('true');
+      expect(catalogCall?.[2].env.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
+      expect(catalogCall?.[2].env.OTEL_SERVICE_NAME).toBeUndefined();
+      expect(catalogCall?.[2].env.NODE_OPTIONS).toBe('--max-old-space-size=2048');
+      expect(spawnSyncMock.mock.calls.some(([, args]) => Array.isArray(args) && args.includes('docker:up:observability'))).toBe(false);
+    } finally {
+      await handlers.get('SIGTERM')?.();
+    }
+  });
+
+  it('keeps business services starting when optional observability stack fails in --with-observability mode', async () => {
+    const { spawnChild, handlers, warn } = await loadLauncherLifecycle(undefined, ['--with-web', '--with-observability'], () => {
+      spawnSyncMock.mockImplementation((_cmd: string, args: string[]) => {
+        if (Array.isArray(args) && args.includes('docker:up:observability')) {
+          return { status: 1 };
+        }
+        return { status: 0 };
+      });
+    });
+    try {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('OBSERVABILITY_UNAVAILABLE'));
+      const webCall = spawnChild.mock.calls.find(([, args]) => args.includes('web-client'));
+      const catalogCall = spawnChild.mock.calls.find(([, args]) => args.includes('@lms/catalog-service'));
+      expect(webCall?.[2].env.NEXEDU_MONITORING_MODE).toBe('observability');
+      expect(webCall?.[2].env.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
+      expect(catalogCall?.[2].env.OTEL_EXPORTER_OTLP_ENDPOINT).toBe('http://127.0.0.1:4318');
+      expect(catalogCall?.[2].env.OTEL_SDK_DISABLED).toBe('false');
+      expect(catalogCall?.[2].env.OTEL_SERVICE_NAME).toBe('catalog-service');
+      expect(catalogCall?.[2].env.NODE_OPTIONS).toContain('telemetry.js');
+    } finally {
+      await handlers.get('SIGTERM')?.();
+    }
   });
 
   it('keeps the local Course PostgreSQL out of Neon cold-start warmup', () => {

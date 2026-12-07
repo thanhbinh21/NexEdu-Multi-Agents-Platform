@@ -1,6 +1,7 @@
 import KafkaJS from 'kafkajs';
 import type { Admin, Producer, Consumer, EachMessagePayload, ITopicConfig } from 'kafkajs';
 import { createHash, randomUUID } from 'crypto';
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import { context, metrics, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context } from '@opentelemetry/api';
 
@@ -22,39 +23,70 @@ const kafka = new Kafka({
 
 type CommittedTopicOffsets = Array<{ topic: string; partitions: Array<{ partition: number; offset: string }> }>;
 type HighWatermarks = Array<{ topic: string; partitions: Array<{ partition: number; high: string }> }>;
-interface ConsumerLagState { groupId: string; topics: string[]; lag?: number; reachable?: boolean; sampling: boolean; timer?: NodeJS.Timeout }
+interface ConsumerLagState { groupId: string; topics: string[]; lag?: number; topicLags?: Array<{ topic: string; lag: number }>; reachable?: boolean; lastSuccessEpochSeconds?: number; sampling: boolean; timer?: NodeJS.Timeout }
 
-export function calculateConsumerOffsetLag(committed: CommittedTopicOffsets, highWatermarks: HighWatermarks): number | null {
+export function calculateConsumerTopicLags(committed: CommittedTopicOffsets, highWatermarks: HighWatermarks): Array<{ topic: string; lag: number }> {
   const highByTopic = new Map(highWatermarks.map(({ topic, partitions }) => [topic,
     new Map(partitions.map(({ partition, high }) => [partition, Number(high)]))]));
-  let total = 0;
-  let samples = 0;
-  for (const { topic, partitions } of committed) for (const { partition, offset } of partitions) {
-    const committedOffset = Number(offset);
-    const high = highByTopic.get(topic)?.get(partition);
-    if (!Number.isSafeInteger(committedOffset) || committedOffset < 0 || !Number.isSafeInteger(high) || high! < committedOffset) continue;
-    total += high! - committedOffset;
-    samples++;
+  const result: Array<{ topic: string; lag: number }> = [];
+  for (const { topic, partitions } of committed) {
+    let topicTotal = 0;
+    let topicSamples = 0;
+    for (const { partition, offset } of partitions) {
+      const committedOffset = Number(offset);
+      const high = highByTopic.get(topic)?.get(partition);
+      if (!Number.isSafeInteger(committedOffset) || committedOffset < 0 || !Number.isSafeInteger(high) || high! < committedOffset) continue;
+      topicTotal += high! - committedOffset;
+      topicSamples++;
+    }
+    if (topicSamples > 0) result.push({ topic, lag: topicTotal });
   }
-  return samples > 0 ? total : null;
+  return result;
+}
+
+export function calculateConsumerOffsetLag(committed: CommittedTopicOffsets, highWatermarks: HighWatermarks): number | null {
+  const topicLags = calculateConsumerTopicLags(committed, highWatermarks);
+  if (topicLags.length === 0) return null;
+  return topicLags.reduce((sum, entry) => sum + entry.lag, 0);
 }
 
 const consumerGroups = new WeakMap<Consumer, string>();
 const activeConsumerLag = new Map<Consumer, ConsumerLagState>();
-metrics.getMeter('@lms/kafka-client').createObservableGauge('kafka.consumer.offset_lag', {
+const kafkaMeter = metrics.getMeter('@lms/kafka-client');
+kafkaMeter.createObservableGauge('kafka.consumer.offset_lag', {
   unit: '{message}',
   description: 'Committed-versus-high-watermark offset lag for active consumer groups in this process.',
 }).addCallback((result) => {
-  let total = 0;
-  let samples = 0;
-  for (const state of activeConsumerLag.values()) if (state.lag !== undefined) { total += state.lag; samples++; }
-  if (samples) result.observe(total);
+  const deduped = new Map<string, { groupId: string; topic: string; lag: number }>();
+  for (const state of activeConsumerLag.values()) {
+    if (!state.topicLags) continue;
+    for (const entry of state.topicLags) {
+      const safeTopic = telemetryTopics.has(entry.topic) ? entry.topic : 'unknown';
+      deduped.set(`${state.groupId}\0${safeTopic}`, { groupId: state.groupId, topic: safeTopic, lag: entry.lag });
+    }
+  }
+  for (const item of deduped.values()) {
+    result.observe(item.lag, { consumer_group: item.groupId, topic: item.topic });
+  }
 });
-metrics.getMeter('@lms/kafka-client').createObservableGauge('kafka.broker.available', {
+kafkaMeter.createObservableGauge('kafka.broker.available', {
   unit: '{broker}', description: 'Kafka Admin connectivity sample for active consumer groups.',
 }).addCallback((result) => {
   const samples = [...activeConsumerLag.values()].filter((state) => state.reachable !== undefined);
   if (samples.length) result.observe(samples.every((state) => state.reachable) ? 1 : 0);
+});
+kafkaMeter.createObservableGauge('nexedu.telemetry.snapshot.last_success', {
+  unit: 's', description: 'Unix epoch seconds of the most recent successful Kafka consumer lag snapshot.',
+}).addCallback((result) => {
+  const latestByGroup = new Map<string, number>();
+  for (const state of activeConsumerLag.values()) {
+    if (state.lastSuccessEpochSeconds === undefined) continue;
+    const prev = latestByGroup.get(state.groupId) ?? 0;
+    if (state.lastSuccessEpochSeconds > prev) latestByGroup.set(state.groupId, state.lastSuccessEpochSeconds);
+  }
+  for (const [groupId, epochSeconds] of latestByGroup.entries()) {
+    result.observe(epochSeconds, { capability: 'kafka_lag', consumer_group: groupId });
+  }
 });
 
 async function sampleConsumerGroup(state: ConsumerLagState): Promise<void> {
@@ -70,8 +102,11 @@ async function sampleConsumerGroup(state: ConsumerLagState): Promise<void> {
         topic,
         partitions: await admin.fetchTopicOffsets(topic),
       })));
-      state.lag = calculateConsumerOffsetLag(committed, highWatermarks) ?? undefined;
+      const topicLags = calculateConsumerTopicLags(committed, highWatermarks);
+      state.topicLags = topicLags;
+      state.lag = topicLags.length > 0 ? topicLags.reduce((sum, entry) => sum + entry.lag, 0) : undefined;
       state.reachable = true;
+      state.lastSuccessEpochSeconds = Math.floor(Date.now() / 1_000);
     };
     await Promise.race([sample(), new Promise<never>((_, reject) => {
       timeout = setTimeout(() => { void admin.disconnect().catch(() => undefined); reject(new Error('KAFKA_METRICS_SAMPLE_TIMEOUT')); }, 5_000);
@@ -79,6 +114,7 @@ async function sampleConsumerGroup(state: ConsumerLagState): Promise<void> {
     })]);
   } catch {
     state.lag = undefined;
+    state.topicLags = undefined;
     state.reachable = false;
   } finally {
     if (timeout) clearTimeout(timeout);
@@ -87,7 +123,29 @@ async function sampleConsumerGroup(state: ConsumerLagState): Promise<void> {
   }
 }
 
+function isPrivateOtlpEndpoint(value: string | undefined): boolean {
+  if (!value?.trim()) return false;
+  try {
+    const endpoint = new URL(value.trim());
+    const host = endpoint.hostname;
+    const ip = host.replace(/^\[|\]$/g, '');
+    const privateHost = ['localhost', 'otel-collector', 'opentelemetry-collector', '[::1]'].includes(host)
+      || (isIP(ip) === 4 && (/^127\./.test(ip) || /^10\./.test(ip) || /^192\.168\./.test(ip) || /^172\.(1[6-9]|2\d|3[01])\./.test(ip)))
+      || (isIP(ip) === 6 && /^f[cd]/i.test(ip));
+    return privateHost && ['http:', 'https:'].includes(endpoint.protocol)
+      && endpoint.pathname === '/' && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash;
+  } catch {
+    return false;
+  }
+}
+
+export function isKafkaTelemetryEnabled(): boolean {
+  return isPrivateOtlpEndpoint(process.env.OTEL_EXPORTER_OTLP_ENDPOINT)
+    && process.env.OTEL_SDK_DISABLED?.toLowerCase() !== 'true';
+}
+
 function trackConsumerLag(consumer: Consumer, topics: string[]): void {
+  if (!isKafkaTelemetryEnabled()) return;
   const groupId = consumerGroups.get(consumer);
   if (!groupId) return;
   const state: ConsumerLagState = { groupId, topics, sampling: false };
@@ -296,10 +354,11 @@ export const TOPICS = {
 
 export type KafkaTopic = (typeof TOPICS)[keyof typeof TOPICS];
 
-const telemetryTopics = new Set<string>(Object.values(TOPICS));
+const telemetryTopics = new Set<string>([...Object.values(TOPICS), ...AI_BACKGROUND_TOPIC_NAMES]);
 const messagingMeter = metrics.getMeter('@lms/kafka-client');
 const retryPublished = messagingMeter.createCounter('messaging.kafka.retry.published');
 const deadLetterPublished = messagingMeter.createCounter('messaging.kafka.dlq.published');
+const consumedMessages = messagingMeter.createCounter('messaging.kafka.consumed');
 
 async function sendWithTelemetry(producer: Producer, record: Parameters<Producer['send']>[0], parentContext: Context = context.active()): Promise<void> {
   const topic = telemetryTopics.has(record.topic) ? record.topic : 'unknown';
@@ -1123,10 +1182,13 @@ async function processRoutedMessage(
     envelope = { ...envelope, data: payloadResult.data };
   }
 
+  const metricTopic = telemetryTopics.has(route.topic) ? route.topic : 'unknown';
   try {
     await handler(envelope, payload);
     await commitMessage(consumer, payload);
+    consumedMessages.add(1, { topic: metricTopic, outcome: 'success' });
   } catch (err) {
+    consumedMessages.add(1, { topic: metricTopic, outcome: 'error' });
     const failureCode = stableFailureCode(err);
     deliveryFailure(failureCode);
     onError?.(new Error(failureCode), payload);

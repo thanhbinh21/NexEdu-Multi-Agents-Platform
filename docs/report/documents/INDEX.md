@@ -1,5 +1,15 @@
 # Danh mục tài liệu báo cáo
 
+## RPT-031 — Hoàn thiện toàn báo cáo, 07/12/2026 — hiện hành
+
+Đã chỉnh trực tiếp [REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit) qua Google Drive Plugin với revision guard/readback. Chương 1–2 sửa đúng phần lỗi thời về một AI hợp nhất, giá trọn Creator Path và cập nhật quyền/nội dung; Chương 3 đồng bộ nghiệp vụ, AI, dữ liệu và hình; Chương 4–5 cùng phụ lục A–F đã có nội dung. Không duy trì báo cáo local hoặc Google Doc mới.
+
+Giữ nguyên Use Case tổng quát và 25 đặc tả; nhập sáu ERD PO, 10 ảnh thực nghiệm thực tế (gồm câu trả lời có nguồn và luồng Analyst → Coach đã lưu), cập nhật hình bị ảnh hưởng. API cuối kiểm 77 caption hình/89 caption bảng, 79 inline images, 25 bảng UC; danh mục nội dung khớp caption, 22 từ viết tắt, 26 nguồn bên ngoài có citation. Header/footer/documentStyle so với baseline không đổi. [Manifest kiểm chứng](../research/rpt031-final-verification.json) chứa revision chính xác, object IDs, source hashes và scope.
+
+Runtime đang chạy được reuse theo ba role. Kiểm thử mới: Web 2 tệp/9 test đạt; Learning 1 tệp/6 test đạt; 0 skipped, exit 0. Đây là hồi quy quy tắc với dependency được kiểm soát; kết quả bundle E2E 2/2, sequential article 1/1 và AI đầy đủ được ghi riêng theo ngày/phạm vi lịch sử. Không gọi provider mới, giao dịch thật, đổi credentials, seed/xóa dữ liệu hay deploy. Báo cáo giữ giới hạn trang khóa học cũ tải lỗi và nguồn YouTube báo không tải được/không lưu tiến độ. Không suy hiệu quả học tập từ demo/tests.
+
+Review độc lập GPT-6 Luna High đã rà nguồn, ERD, sơ đồ, tài liệu tham khảo và phần biên tập; lỗi overview mua Course và consent/sequence đã sửa. Chưa nghiệm thu visual QA toàn trang Docs: PO refresh native TOC/số trang, hoàn tất caption/danh mục/cross-reference động nếu cần, kiểm A4/ERD fine print và điền hai ô phân công thật tại Bảng 1.1. [Handoff cụ thể](nexedu-main/AUTOMATIC-CAPTIONS-HANDOFF.md). Các checkpoint bên dưới là lịch sử theo phạm vi tương ứng.
+
 ## SSRC-030 — Scientific manuscript consolidation
 
 Bài SSRC được viết lại thành nghiên cứu độc lập với các nhóm có kiểm soát, LLM thực tế và tích hợp; giữ số liệu và validity, bỏ nhật ký phát triển. [Workspace](../../research/ssrc-2026/manuscript-v2/README.md) · [reviewer response](../../research/ssrc-2026/manuscript-v2/REVIEWER-RESPONSE.md) · [nghiệm thu](../../research/ssrc-2026/33-final-scientific-consolidation-and-acceptance.md). Không chỉnh luận văn Google Docs; R8 và hồ sơ cũ được giữ.

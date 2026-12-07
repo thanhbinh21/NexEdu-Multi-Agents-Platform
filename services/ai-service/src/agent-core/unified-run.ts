@@ -5,7 +5,7 @@ import type { Prisma } from '../generated/prisma/index.js';
 import { operatorError } from '../learning-operator/operator-task.service.js';
 
 type InferenceReservationIntent = {
-  requestId: string; runId: string; logicalStepId: string; ownerId: string; runRevision: number; workflowEpoch: number;
+  requestId: string; runId: string; logicalStepId: string; ownerId: string; runRevision: number; workflowEpoch: number; deadlineAt?: string;
 };
 
 export class UnifiedRunLedger {
@@ -70,7 +70,11 @@ export class UnifiedRunLedger {
         throw operatorError('STALE_TASK');
       }
       const now = new Date();
-      if (run.deadlineAt <= now) throw operatorError('EXPIRED');
+      const requestedDeadlineMs = intent.deadlineAt ? Date.parse(intent.deadlineAt) : NaN;
+      const effectiveDeadline = intent.logicalStepId === 'study-child' && Number.isFinite(requestedDeadlineMs)
+        ? new Date(Math.max(run.deadlineAt.getTime(), requestedDeadlineMs))
+        : run.deadlineAt;
+      if (effectiveDeadline <= now) throw operatorError('EXPIRED');
       if (run.reservedGenerates + run.usedGenerates >= run.maxGenerates) throw operatorError('QUOTA_EXCEEDED', 429);
       if (run.sessionId) {
         await tx.$queryRaw`SELECT id FROM ai_study_sessions WHERE id = ${run.sessionId} FOR UPDATE`;

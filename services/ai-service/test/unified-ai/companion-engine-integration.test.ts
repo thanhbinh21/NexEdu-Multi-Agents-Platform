@@ -83,4 +83,137 @@ describe('Companion unified engine integration', () => {
       ],
     });
   });
+
+  it('projects real Multi-Agent lifecycle and handoff lineage onto turn.agentActivity', async () => {
+    const now = new Date();
+    const future = new Date(now.getTime() + 60_000);
+    const turnId = '00000000-0000-4000-8000-000000000011';
+    const analystId = '00000000-0000-4000-8000-000000000012';
+    const coachId = '00000000-0000-4000-8000-000000000013';
+    const artifactId = '00000000-0000-4000-8000-000000000014';
+    const sessionId = '00000000-0000-4000-8000-000000000015';
+    const parentRunId = '00000000-0000-4000-8000-000000000016';
+    const baseBinding = {
+      schemaVersion: 1,
+      revision: 1,
+      parentEpoch: 1,
+      workflowEpoch: 1,
+      writerGeneration: 1,
+      goalHash: 'a'.repeat(64),
+      contextHash: 'b'.repeat(64),
+      inputHash: 'c'.repeat(64),
+      parentRunId,
+      conversationId: id,
+      ownerId: actor.userId,
+      profileVersion: 'p1',
+      allocationId: id,
+      deadlineAt: future.toISOString(),
+      expiresAt: future.toISOString(),
+    };
+    const prisma = {
+      aiUnifiedRun: {
+        findMany: vi.fn(async () => [
+          {
+            id: parentRunId,
+            turnId,
+            status: 'COMPLETED',
+            children: [
+              {
+                id: analystId,
+                kind: 'KNOWLEDGE_ANALYST',
+                status: 'COMPLETED',
+                sessionId: null,
+                sessionStage: null,
+                binding: {
+                  ...baseBinding,
+                  taskId: analystId,
+                  kind: 'KNOWLEDGE_ANALYST',
+                  purpose: 'ANALYSIS',
+                  sourceRefIds: [],
+                  goal: 'Phân tích chuyên sâu SQL JOIN',
+                  followUpChildKind: 'STUDY_COACH',
+                  followUpGoal: 'Ôn tập SQL JOIN',
+                },
+                joinedAt: now,
+                createdAt: now,
+                updatedAt: now,
+                payloadExpiresAt: future,
+                tombstonedAt: null,
+                session: null,
+                artifacts: [
+                  {
+                    id: artifactId,
+                    payload: { title: 'Tổng hợp SQL JOIN', summary: 'So sánh INNER và LEFT JOIN' },
+                    payloadExpiresAt: future,
+                  },
+                ],
+              },
+              {
+                id: coachId,
+                kind: 'STUDY_COACH',
+                status: 'COMPLETED',
+                sessionId,
+                sessionStage: 'QUESTION',
+                binding: {
+                  ...baseBinding,
+                  taskId: coachId,
+                  kind: 'STUDY_COACH',
+                  purpose: 'STUDY',
+                  sourceRefIds: [],
+                  session: { sessionId, revision: 1, stage: 'QUESTION', sourcePacketHash: 'd'.repeat(64) },
+                  goal: 'Ôn tập SQL JOIN',
+                  handoffFromTaskId: analystId,
+                  sourceArtifactId: artifactId,
+                },
+                joinedAt: now,
+                createdAt: now,
+                updatedAt: now,
+                payloadExpiresAt: future,
+                tombstonedAt: null,
+                session: {
+                  id: sessionId,
+                  status: 'ACTIVE',
+                  stage: 'QUESTION',
+                  goal: 'Ôn tập SQL JOIN',
+                  updatedAt: now,
+                  payloadExpiresAt: future,
+                  tombstonedAt: null,
+                },
+                artifacts: [],
+              },
+            ],
+          },
+        ]),
+      },
+    };
+    const service = new CompanionService(
+      prisma as any,
+      { turnTimeoutMs: 60_000 } as any,
+      {} as any,
+      {} as any,
+    );
+
+    const map = await (service as any).loadTurnAgentActivityMap([turnId], now);
+    const activity = map.get(turnId);
+
+    expect(activity).toBeDefined();
+    expect(activity.overallStatus).toBe('COMPLETED');
+    expect(activity.agents).toHaveLength(2);
+    expect(activity.agents[0]).toMatchObject({
+      taskId: analystId,
+      kind: 'KNOWLEDGE_ANALYST',
+      status: 'COMPLETED',
+      artifactId,
+      artifactTitle: 'Tổng hợp SQL JOIN',
+      followUpPlanned: true,
+    });
+    expect(activity.agents[1]).toMatchObject({
+      taskId: coachId,
+      kind: 'STUDY_COACH',
+      status: 'ACTIVE',
+      sessionId,
+      sessionStage: 'QUESTION',
+      handoffFromTaskId: analystId,
+    });
+  });
 });

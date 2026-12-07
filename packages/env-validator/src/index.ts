@@ -309,7 +309,9 @@ export const validatePlatformServiceEnv = () => validateEnv(baseEnvSchema, datab
 export const validatePlatformMediaEnv = () => validateEnv(storageEnvSchema);
 
 export const validatePlatformNotificationEnv = () => {
-  const notificationEnv = validateNotificationDeliveryEnv(process.env.PLATFORM_NOTIFICATION_EVENTS_ENABLED === 'true');
+  const notificationEnv = validateNotificationDeliveryEnv(
+    Boolean(process.env.KAFKA_BROKER?.trim()) || process.env.NODE_ENV === 'production',
+  );
   if (notificationEnv.NODE_ENV === 'production' && Number(process.env.DEMO_NOTIFICATION_FAIL_ATTEMPTS || '0') !== 0) {
     throw new Error('Demo notification fault injection is forbidden in production');
   }

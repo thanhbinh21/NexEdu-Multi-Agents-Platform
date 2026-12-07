@@ -11,6 +11,7 @@ describe('pending companion turn retry', () => {
 
   it('preserves a newer draft typed while retry lookup is pending', () => {
     expect(clearSubmittedDraft('original question', 'original question')).toBe('');
+    expect(clearSubmittedDraft('original question\n', 'original question')).toBe('');
     expect(clearSubmittedDraft('new draft', 'original question')).toBe('new draft');
   });
 
@@ -19,6 +20,7 @@ describe('pending companion turn retry', () => {
       contextRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.sql' }],
       pendingSubmit: { requestId: 'request-id' } }, 'original question')).toEqual({ mode: 'COMPANION', text: 'new draft',
       conversationId: 'conversation-id', contextRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.sql' }] });
-    expect(settledCompanionDraft({ text: 'original question' }, 'original question')).toBeNull();
+    expect(settledCompanionDraft({ text: 'original question', conversationId: 'conversation-id',
+      contextRefs: [{ kind: 'PUBLIC_ROADMAP', id: 'roadmap.sql' }] }, 'original question')).toBeNull();
   });
 });

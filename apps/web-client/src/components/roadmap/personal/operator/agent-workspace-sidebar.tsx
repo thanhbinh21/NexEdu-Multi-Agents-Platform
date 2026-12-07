@@ -95,11 +95,11 @@ export function AgentWorkspaceSidebar({
   const body = (
     <>
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-border/50 pb-3">
-        <div className="flex items-center gap-2.5">
-          <Agent1Avatar className="size-8" />
-          <div>
-            <p className="text-sm font-bold tracking-tight text-foreground">{workspaceTitle ?? 'Trợ lý học tập'}</p>
+      <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Agent1Avatar className="size-8 shrink-0" />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold tracking-tight text-foreground">{workspaceTitle ?? 'Trợ lý học tập'}</p>
             <p className="text-[11px] font-medium text-muted-foreground">
               {workspaceTitle === 'NexEdu AI' ? 'Hỏi đáp, ôn tập & lộ trình' : 'Hỏi đáp & Lập lộ trình'}
             </p>
@@ -150,7 +150,7 @@ export function AgentWorkspaceSidebar({
       </div>
 
         {/* Scrollable 3-group body */}
-        <div className="flex-1 space-y-4 overflow-y-auto py-1 pr-0.5 text-xs">
+        <div className="min-w-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto py-1 pr-0.5 text-xs">
           {/* Group 1: Conversations */}
           {historyNotice}
           {historyContent ?? <section aria-label="Hội thoại">
@@ -195,8 +195,8 @@ export function AgentWorkspaceSidebar({
                       >
                         <MessageSquare className="mt-0.5 size-3.5 shrink-0 opacity-75" aria-hidden="true" />
                         <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-1.5">
-                            <span className="block truncate font-medium">{item.title}</span>
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span className="block min-w-0 flex-1 truncate font-medium">{item.title}</span>
                             {activeResearchCount > 0 && (
                               <span
                                 data-testid={`conversation-research-badge-${item.id}`}
@@ -217,7 +217,7 @@ export function AgentWorkspaceSidebar({
                         aria-label={`Xóa hội thoại ${item.title}`}
                         disabled={newChatDisabled}
                         onClick={() => onDeleteConversation(item.id)}
-                        className="ml-1 shrink-0 rounded-md p-1.5 text-muted-foreground opacity-70 transition-opacity hover:bg-destructive/10 hover:text-destructive hover:opacity-100 focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
+                        className="ml-1 shrink-0 rounded-md p-1.5 text-muted-foreground opacity-75 transition-opacity hover:bg-destructive/10 hover:text-destructive hover:opacity-100 focus-visible:opacity-100"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -272,8 +272,8 @@ export function AgentWorkspaceSidebar({
                     >
                       <Route className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5">
-                          <span className="block truncate font-medium">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="block min-w-0 flex-1 truncate font-medium">
                             {item.kind === 'GOAL_TO_SKILLS' ? 'Lập lộ trình học' : item.kind === 'EDIT_OWNED_ROADMAP' ? 'Chỉnh sửa My Roadmap' : 'Lưu trữ lộ trình'}
                           </span>
                           {isRunning && (
@@ -312,9 +312,9 @@ export function AgentWorkspaceSidebar({
               <div className="space-y-1.5">
                 {hasCompanionDraft && companionDraftContent && (
                   <div className="flex items-start justify-between gap-2 rounded-xl border border-border/60 bg-background/60 px-2.5 py-2">
-                    <div className="flex min-w-0 items-start gap-2">
+                    <div className="flex min-w-0 flex-1 items-start gap-2">
                       <FileText className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <button type="button" className="text-left font-medium text-foreground hover:underline"
                           onClick={() => onResumeDraftSlot('COMPANION')}>Mở bản nháp hỏi đáp</button>
                         <p className="truncate text-[11px] text-muted-foreground">{companionDraftContent.text || 'Yêu cầu đang chờ kiểm tra'}</p>
@@ -323,7 +323,7 @@ export function AgentWorkspaceSidebar({
                     <button
                       type="button"
                       aria-label="Xóa bản nháp hỏi đáp"
-                      className="rounded p-1 text-muted-foreground hover:text-destructive"
+                      className="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive"
                       onClick={() => onClearDraftSlot('COMPANION')}
                     >
                       <Trash2 className="size-3" />
@@ -332,9 +332,9 @@ export function AgentWorkspaceSidebar({
                 )}
                 {hasOperatorDraft && operatorDraftContent && (
                   <div className="flex items-start justify-between gap-2 rounded-xl border border-border/60 bg-background/60 px-2.5 py-2">
-                    <div className="flex min-w-0 items-start gap-2">
+                    <div className="flex min-w-0 flex-1 items-start gap-2">
                       <FileText className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <button type="button" className="text-left font-medium text-foreground hover:underline"
                           onClick={() => onResumeDraftSlot('OPERATOR')}>Mở bản nháp lập lộ trình</button>
                         <p className="truncate text-[11px] text-muted-foreground">{operatorDraftContent.text || 'Chỉnh sửa đề xuất đang giữ'}</p>
@@ -343,7 +343,7 @@ export function AgentWorkspaceSidebar({
                     <button
                       type="button"
                       aria-label="Xóa bản nháp lập lộ trình"
-                      className="rounded p-1 text-muted-foreground hover:text-destructive"
+                      className="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive"
                       onClick={() => onClearDraftSlot('OPERATOR')}
                     >
                       <Trash2 className="size-3" />
@@ -401,7 +401,7 @@ export function AgentWorkspaceSidebar({
         aria-hidden={!open}
         inert={!open}
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-72 shrink-0 flex-col border-r border-border bg-card p-3.5 shadow-xl transition-all duration-200 md:relative md:inset-auto md:z-auto md:bg-card/50 md:shadow-none md:backdrop-blur-md',
+          'fixed inset-y-0 left-0 z-50 flex h-full min-h-0 w-72 max-w-[85vw] shrink-0 flex-col border-r border-border bg-card p-3.5 shadow-xl transition-all duration-200 md:relative md:inset-auto md:z-auto md:max-w-none md:bg-card/50 md:shadow-none md:backdrop-blur-md',
           open ? 'translate-x-0 md:w-72' : '-translate-x-full md:hidden',
         )}
       >

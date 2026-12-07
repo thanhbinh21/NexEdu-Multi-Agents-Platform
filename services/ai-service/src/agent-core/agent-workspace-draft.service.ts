@@ -7,7 +7,7 @@ import { deleteAgentWorkspaceDraftInputSchema, saveAgentWorkspaceDraftInputSchem
 import { AgentRuntimeError } from './agent-runtime.error.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 
-const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+const DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 type DraftMode = AgentWorkspaceDraftContent['mode'];
 type DraftActor = { userId: string; userRole: string; traceId: string };
 

@@ -86,8 +86,8 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
   constructor(private readonly prisma: PrismaService, private readonly emailDelivery: EmailDeliveryService) {}
 
   onModuleInit(): void {
-    if (process.env.PLATFORM_RUNTIME_ENABLED !== 'true' || process.env.PLATFORM_NOTIFICATION_EVENTS_ENABLED !== 'true') {
-      logger.info('[PLATFORM-NOTIFICATION] Event worker disabled for this process');
+    if (!process.env.KAFKA_BROKER?.trim()) {
+      logger.info('[PLATFORM-NOTIFICATION] KAFKA_BROKER not configured; skipping event consumer startup');
       return;
     }
     this.eventsEnabled = true;

@@ -91,6 +91,10 @@ import {
   researchUseSelectionV1Schema,
   researchUseV1Schema,
   hasValidCompanionAnswerReferences,
+  aiTurnAgentActivitySchema,
+  childTaskBindingV1Schema,
+  type AiTurnAgentActivityItemV1,
+  type AiTurnAgentActivityV1,
 } from '@lms/types';
 import { isResearchEvidenceProviderExportable } from '../learning-research/publisher-manifest.js';
 import { extractResearchSemanticTokens } from '../learning-research/research-validator.js';
@@ -3293,7 +3297,145 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async turnView(turn: LearningCompanionTurn, conversationStatus: string, signal: AbortSignal, now = new Date()): Promise<CompanionTurnView> {
+  private async loadTurnAgentActivityMap(turnIds: string[], now: Date): Promise<Map<string, AiTurnAgentActivityV1>> {
+    const result = new Map<string, AiTurnAgentActivityV1>();
+    if (!turnIds.length || typeof this.prisma.aiUnifiedRun?.findMany !== 'function') return result;
+    const runs = await this.prisma.aiUnifiedRun.findMany({
+      where: { turnId: { in: turnIds }, purpose: 'MAIN', tombstonedAt: null },
+      select: {
+        id: true,
+        turnId: true,
+        status: true,
+        children: {
+          where: { tombstonedAt: null },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: {
+            id: true,
+            kind: true,
+            status: true,
+            sessionId: true,
+            sessionStage: true,
+            binding: true,
+            joinedAt: true,
+            createdAt: true,
+            updatedAt: true,
+            payloadExpiresAt: true,
+            tombstonedAt: true,
+            session: {
+              select: {
+                id: true,
+                status: true,
+                stage: true,
+                goal: true,
+                updatedAt: true,
+                payloadExpiresAt: true,
+                tombstonedAt: true,
+              },
+            },
+            artifacts: {
+              where: { status: 'AVAILABLE', tombstonedAt: null },
+              orderBy: [{ createdAt: 'desc' }],
+              take: 1,
+              select: {
+                id: true,
+                payload: true,
+                payloadExpiresAt: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    for (const run of runs) {
+      if (!run.children.length) continue;
+      const agents: AiTurnAgentActivityItemV1[] = [];
+      for (const child of run.children) {
+        if (child.kind !== 'KNOWLEDGE_ANALYST' && child.kind !== 'STUDY_COACH') continue;
+        const parsedBinding = childTaskBindingV1Schema.safeParse(child.binding);
+        const childExplicitEnded = ['CANCELLED', 'REVOKED', 'FAILED'].includes(child.status);
+        const childExpired = !childExplicitEnded && (child.status === 'EXPIRED' || child.payloadExpiresAt <= now);
+        let status: AiTurnAgentActivityItemV1['status'] = childExpired
+          ? 'EXPIRED'
+          : (['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN', 'STALE', 'EXPIRED'].includes(child.status)
+            ? child.status as AiTurnAgentActivityItemV1['status']
+            : 'UNKNOWN');
+        if (!childExpired && child.kind === 'KNOWLEDGE_ANALYST' && child.status === 'COMPLETED' && !child.joinedAt) {
+          status = 'RUNNING';
+        }
+        if (!childExpired && child.kind === 'STUDY_COACH' && child.session) {
+          const sessionTerminalEnded = ['CANCELLED', 'REVOKED'].includes(child.session.status);
+          const sessionExpired = child.session.status !== 'COMPLETED'
+            && !sessionTerminalEnded
+            && (child.session.status === 'EXPIRED' || child.session.payloadExpiresAt <= now);
+          if (sessionExpired) status = 'EXPIRED';
+          else if (child.session.status === 'ACTIVE' && child.status === 'COMPLETED') status = 'ACTIVE';
+          else if (child.session.status === 'COMPLETED' && !child.session.tombstonedAt) status = 'COMPLETED';
+          else if (['CANCELLED', 'EXPIRED', 'REVOKED'].includes(child.session.status)) {
+            status = child.session.status as AiTurnAgentActivityItemV1['status'];
+          }
+        }
+        const rawGoal = (parsedBinding.success ? parsedBinding.data.goal : undefined) ?? child.session?.goal;
+        const goal = typeof rawGoal === 'string' && rawGoal.trim()
+          ? rawGoal.trim().slice(0, 4000)
+          : (child.kind === 'STUDY_COACH' ? 'Ôn tập kiến thức' : 'Phân tích chuyên sâu');
+        const artifact = !childExpired && child.kind === 'KNOWLEDGE_ANALYST' && child.status === 'COMPLETED' && child.joinedAt
+          ? child.artifacts.find(a => a.payloadExpiresAt > now)
+          : undefined;
+        const artifactPayload = record(artifact?.payload) ? artifact.payload : undefined;
+        const artifactTitle = typeof artifactPayload?.title === 'string' && artifactPayload.title.trim()
+          ? artifactPayload.title.trim().slice(0, 240)
+          : undefined;
+        const artifactSummary = typeof artifactPayload?.summary === 'string' && artifactPayload.summary.trim()
+          ? artifactPayload.summary.trim().slice(0, 2000)
+          : undefined;
+        const sessionStageRaw = child.session?.stage ?? child.sessionStage;
+        const sessionStage = sessionStageRaw && ['QUESTION', 'FEEDBACK', 'REVEALED', 'SUMMARY'].includes(sessionStageRaw)
+          ? sessionStageRaw as AiTurnAgentActivityItemV1['sessionStage']
+          : undefined;
+        const followUpPlanned = child.kind === 'KNOWLEDGE_ANALYST' && parsedBinding.success && parsedBinding.data.followUpChildKind === 'STUDY_COACH';
+        const handoffFromTaskId = parsedBinding.success ? parsedBinding.data.handoffFromTaskId : undefined;
+        const completedAt = (status === 'COMPLETED' || status === 'ACTIVE') && child.joinedAt
+          ? child.joinedAt.toISOString()
+          : undefined;
+        agents.push({
+          taskId: child.id,
+          kind: child.kind,
+          status,
+          goal,
+          ...(!childExpired && child.sessionId ? { sessionId: child.sessionId } : {}),
+          ...(!childExpired && sessionStage ? { sessionStage } : {}),
+          ...(artifact ? { artifactId: artifact.id } : {}),
+          ...(artifactTitle ? { artifactTitle } : {}),
+          ...(artifactSummary ? { artifactSummary } : {}),
+          ...(handoffFromTaskId ? { handoffFromTaskId } : {}),
+          ...(followUpPlanned ? { followUpPlanned: true } : {}),
+          startedAt: child.createdAt.toISOString(),
+          updatedAt: (child.session?.updatedAt ?? child.updatedAt).toISOString(),
+          ...(completedAt ? { completedAt } : {}),
+        });
+      }
+      if (!agents.length) continue;
+      const hasCoach = agents.some(a => a.kind === 'STUDY_COACH');
+      const analyst = agents.find(a => a.kind === 'KNOWLEDGE_ANALYST');
+      let overallStatus: AiTurnAgentActivityV1['overallStatus'] = 'COMPLETED';
+      if (agents.some(a => a.status === 'QUEUED' || a.status === 'RUNNING')) {
+        overallStatus = 'RUNNING';
+      } else if (analyst?.status === 'COMPLETED' && analyst.followUpPlanned && !hasCoach && run.status === 'RUNNING') {
+        overallStatus = 'HANDING_OFF';
+      } else if (agents.every(a => a.status === 'CANCELLED')) {
+        overallStatus = 'CANCELLED';
+      } else if (!agents.some(a => a.status === 'COMPLETED' || a.status === 'ACTIVE')
+        && agents.some(a => ['FAILED', 'UNKNOWN', 'STALE', 'EXPIRED', 'REVOKED'].includes(a.status))) {
+        overallStatus = 'FAILED';
+      }
+      const parsed = aiTurnAgentActivitySchema.safeParse({ overallStatus, agents: agents.slice(0, 4) });
+      if (parsed.success) result.set(run.turnId, parsed.data);
+    }
+    return result;
+  }
+
+  private async turnView(turn: LearningCompanionTurn, conversationStatus: string, signal: AbortSignal, now = new Date(),
+    agentActivity?: AiTurnAgentActivityV1): Promise<CompanionTurnView> {
     const status = parseTurnStatus(turn.status);
     const inputObj = record(turn.input) ? turn.input : undefined;
     const isPractice = inputObj?.mode === 'PRACTICE';
@@ -3511,6 +3653,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ...(researchDelegationRef ? { researchDelegationRef } : {}),
       ...(presentation ? { presentation } : {}),
       harness,
+      ...(agentActivity ? { agentActivity } : {}),
       ...(actionRecovery ? { actionRecovery } : {}),
       ...(imageRefs ? { imageRefs } : {})
     });
@@ -3518,7 +3661,12 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
   private async readTurnView(turn: LearningCompanionTurn, conversationStatus: string): Promise<CompanionTurnView> {
     const budget = timeoutSignal(new AbortController().signal, Math.min(COMPANION_BOUNDS.retrievalTimeoutMs, this.config.retrievalTimeoutMs || COMPANION_BOUNDS.retrievalTimeoutMs));
-    try { return await this.turnView(turn, conversationStatus, budget.signal); }
+    try {
+      const now = new Date();
+      const inputObj = record(turn.input) ? turn.input : undefined;
+      const activityMap = inputObj?.unified ? await this.loadTurnAgentActivityMap([turn.id], now) : undefined;
+      return await this.turnView(turn, conversationStatus, budget.signal, now, activityMap?.get(turn.id));
+    }
     finally { budget.close(); }
   }
 
@@ -3545,10 +3693,16 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const page = rows.slice(0, limit);
     const nextCursor = hasMore && page.length ? cursorFor(actor.userId, conversation.id, page.at(-1)!.sequence) : null;
     const projectionBudget = timeoutSignal(new AbortController().signal, Math.min(COMPANION_BOUNDS.retrievalTimeoutMs, this.config.retrievalTimeoutMs || COMPANION_BOUNDS.retrievalTimeoutMs));
+    const now = new Date();
+    const unifiedTurnIds = page.filter(t => record(t.input) && Boolean(t.input.unified)).map(t => t.id);
+    const activityMap = await this.loadTurnAgentActivityMap(unifiedTurnIds, now);
     let turns: CompanionTurnView[];
     try {
       turns = [];
-      for (const turn of page) turns.push(await this.turnView(await this.reconcileVisibleComposition(actor, turn), status, projectionBudget.signal));
+      for (const turn of page) {
+        const reconciled = await this.reconcileVisibleComposition(actor, turn);
+        turns.push(await this.turnView(reconciled, status, projectionBudget.signal, now, activityMap.get(reconciled.id)));
+      }
     } finally { projectionBudget.close(); }
     const consent = status === 'ACTIVE' && conversation.payloadExpiresAt instanceof Date && conversation.payloadExpiresAt > new Date()
       && conversation.profileVersion && conversation.termsVersion ? { profileVersion: conversation.profileVersion,
@@ -5475,8 +5629,18 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         if (conversation.status === 'DELETED') return { conversation, runningTurns: [] as LearningCompanionTurn[] };
         const rows = await tx.learningCompanionTurn.findMany({ where: { conversationId: id, ownerId: actor.userId,
           status: { in: [...TURN_PAYLOAD_STATUSES, 'COMPLETED'] } } });
-        const turns: Array<{ listedStatus: string; turn: LearningCompanionTurn }> = [];
-        for (const row of rows) turns.push({ listedStatus: row.status, turn: await lockCompanionTurn(tx, row.id) });
+        const turnIds = rows.map((r) => r.id).sort();
+        if (turnIds.length && typeof tx.$queryRaw === 'function') {
+          await tx.$queryRaw`SELECT id FROM learning_companion_turns WHERE "conversationId" = ${id} AND "ownerId" = ${actor.userId} AND id = ANY(${turnIds}) ORDER BY id FOR UPDATE`;
+        }
+        const lockedTurns = turnIds.length
+          ? await tx.learningCompanionTurn.findMany({ where: { id: { in: turnIds }, ownerId: actor.userId }, orderBy: { id: 'asc' } })
+          : [];
+        const statusById = new Map(rows.map((r) => [r.id, r.status]));
+        const turns: Array<{ listedStatus: string; turn: LearningCompanionTurn }> = lockedTurns.map((turn) => ({
+          listedStatus: statusById.get(turn.id) ?? turn.status,
+          turn,
+        }));
         const pendingRevocations = turns.filter(({ turn }) => isCloneActionResult(turn.result) && !revokedCloneTurnIds.has(turn.id))
           .map(({ turn }) => turn);
         if (pendingRevocations.length) return { pendingRevocations };
@@ -5564,7 +5728,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           status: 'DELETED', revision: { increment: 1 }, payloadExpiresAt: now, workingState: Prisma.DbNull,
         } });
         return { conversation: updatedConversation, runningTurns };
-      });
+      }, { timeout: 20_000, maxWait: 10_000 });
       if ('pendingRevocations' in attempt && attempt.pendingRevocations) {
         await revokeCloneTurns(attempt.pendingRevocations);
         continue;
@@ -5660,6 +5824,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           tombstonedAt: now,
           goal: null,
           sourceRefs: Prisma.DbNull,
+          studyState: Prisma.DbNull,
           question: Prisma.DbNull,
           openQuestionId: null,
           feedback: null,

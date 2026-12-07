@@ -46,6 +46,7 @@ services:
     pids_limit: 128
 
   catalog-postgres:
+    container_name: nexedu-postgres
     image: postgres:16-alpine
     restart: unless-stopped
     ports:
@@ -54,7 +55,7 @@ services:
       - course-postgres-data:/var/lib/postgresql/data
     networks:
       default:
-        aliases: [course-db]
+        aliases: [course-db, ai-db]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U course_user -d nexedu_catalog"]
       interval: 5s

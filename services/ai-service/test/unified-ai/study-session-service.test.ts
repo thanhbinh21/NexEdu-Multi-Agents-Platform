@@ -92,12 +92,27 @@ describe('Study session command journal', () => {
       ledger:{reserveInferenceIn:async () => ({id:randomUUID()})},
       invoke:vi.fn(async (...args:any[]) => {
         coachSpecification=args[4];
-        return {status:'SETTLED',result:{schemaVersion:1,stage:'QUESTION',question:{prompt:'What does LEFT JOIN preserve?'},sourceRefIds:[refId],limitations:[]}};
+        return {
+          status:'SETTLED',
+          result:{
+            schemaVersion:1,
+            questions: Array.from({ length: 7 }, (_, idx) => ({
+              prompt: `Câu ${idx + 1}: LEFT JOIN hoạt động thế nào?`,
+              choices: ['A. Giữ bản ghi bảng trái', 'B. Chỉ giữ bản ghi khớp', 'C. Xóa bảng phải', 'D. Tạo khóa chính'],
+              correctIndex: 0,
+              explanation: 'LEFT JOIN giữ toàn bộ hàng bảng trái.',
+              focusConcept: `LEFT JOIN ${idx + 1}`,
+            })),
+            sourceRefIds:[refId],
+            limitations:[],
+          },
+        };
       })};
 
     await new StudySessionService(runtime as any).delegateFromMain(actor,parent as any,
       {schemaVersion:1,kind:'DELEGATE',childKind:'STUDY_COACH',goal:expandedGoal},packet,new AbortController().signal);
 
+    expect(storedSession.sessionVersion).toBe(2);
     expect(storedSession.goal).toBe(learnerGoal);
     expect(storedSession.goalHash).toBe(serviceBodyHash(learnerGoal));
     expect(JSON.stringify(coachSpecification.messages)).toContain(learnerGoal);
@@ -321,7 +336,7 @@ describe('Study session command journal', () => {
     };
 
     const service = new StudySessionService(runtime);
-    // Test GENERAL free topic V2 start with SIMPLE (2/4/8)
+    // Test GENERAL free topic V2 BATCH_MCQ_V1 start with SIMPLE (5/10/8): 1 GENERATE for START, 0 for RESPOND/NEXT/FINISH, 1 opt-in for REVEAL
     const startView = await service.start(actor, convId, {
       schemaVersion: 2,
       requestId: randomUUID(),
@@ -333,97 +348,156 @@ describe('Study session command journal', () => {
       sessionVersion: 2,
       depth: 'SIMPLE',
       evidenceMode: 'GENERAL',
-      questionTarget: 2,
+      questionTarget: 5,
     });
-    expect(storedSession.maxResponses).toBe(4);
+    expect(storedSession.maxResponses).toBe(6);
     expect(storedSession.maxGenerates).toBe(8);
 
-    // Worker settles START QUESTION
+    // Worker settles START batch generation (1st and only mandatory provider call)
     runtime.invoke.mockResolvedValueOnce({
       status: 'SETTLED',
-      result: { schemaVersion: 2, stage: 'QUESTION', question: { prompt: 'Câu 1: LEFT JOIN là gì?' }, sourceRefIds: [], limitations: [] },
+      result: {
+        schemaVersion: 1,
+        questions: [
+          {
+            prompt: 'Câu 1: LEFT JOIN là gì?',
+            choices: ['A. Giữ toàn bộ hàng bảng trái', 'B. Chỉ lấy phần giao', 'C. Sắp xếp dữ liệu', 'D. Xóa dữ liệu trùng'],
+            correctIndex: 0,
+            explanation: 'LEFT JOIN giữ mọi hàng của bảng bên trái và điền NULL nếu bảng phải không khớp.',
+            focusConcept: 'SQL LEFT JOIN',
+          },
+          {
+            prompt: 'Câu 2: B-Tree Index tối ưu gì?',
+            choices: ['A. Truy vấn phạm vi & sắp xếp', 'B. Lưu file nhị phân', 'C. Mã hóa mật khẩu', 'D. Thay thế primary key'],
+            correctIndex: 0,
+            explanation: 'B-Tree duy trì thứ tự khóa nên tối ưu truy vấn phạm vi.',
+            focusConcept: 'B-Tree Index',
+          },
+          {
+            prompt: 'Câu 3: INNER JOIN trả về gì?',
+            choices: ['A. Chỉ các hàng khớp ở cả hai bảng', 'B. Toàn bộ bảng phải', 'C. Tích Descartes luôn đúng', 'D. Chỉ hàng NULL'],
+            correctIndex: 0,
+            explanation: 'INNER JOIN chỉ giữ các cặp hàng thỏa điều kiện nối.',
+            focusConcept: 'INNER JOIN',
+          },
+          {
+            prompt: 'Câu 4: Khi nào tránh thêm quá nhiều index?',
+            choices: ['A. Khi bảng ghi nhiều vì chậm INSERT/UPDATE', 'B. Khi bảng chỉ đọc', 'C. Khi muốn tăng tốc SELECT', 'D. Không bao giờ'],
+            correctIndex: 0,
+            explanation: 'Mỗi index phải được cập nhật khi ghi dữ liệu.',
+            focusConcept: 'Chi phí ghi của Index',
+          },
+          {
+            prompt: 'Câu 5: Composite Index ưu tiên cột nào trước?',
+            choices: ['A. Cột dẫn đầu (leftmost prefix)', 'B. Cột cuối cùng', 'C. Cột nullable nhất', 'D. Không theo thứ tự'],
+            correctIndex: 0,
+            explanation: 'B-Tree composite index tận dụng tốt nhất quy tắc leftmost prefix.',
+            focusConcept: 'Composite Index',
+          },
+        ],
+        sourceRefIds: [],
+        limitations: ['Kiến thức nền tảng chung'],
+      },
     });
     await service.runTurn(
       { ownerId: actor.userId, conversationId: convId, turnId: currentTurn.id, writerGeneration: 1, workerSlot: 0, leaseToken: 1 } as any,
       { ...currentTurn, status: 'RUNNING', leaseToken: 1, workerSlot: 0, leaseUntil: currentRun.deadlineAt },
       new AbortController().signal,
     );
+    expect(runtime.invoke).toHaveBeenCalledTimes(1);
+    expect(storedTurns).toHaveLength(1);
     const reloadedQ1 = await service.get(actor, convId, storedSession.id);
+    expect(reloadedQ1.quizMode).toBe('BATCH_MCQ_V1');
     expect(reloadedQ1.currentQuestionIndex).toBe(1);
+    expect(reloadedQ1).not.toHaveProperty('currentAnswer');
+    expect(reloadedQ1).not.toHaveProperty('explanation');
     const q1Id = reloadedQ1.question!.id;
 
-    // RESPOND -> FEEDBACK
-    await service.respond(actor, convId, storedSession.id, {
+    // Deterministic RESPOND -> instant REVEALED without provider call or new turn/run
+    const afterRespond = await service.respond(actor, convId, storedSession.id, {
       schemaVersion: 1,
       requestId: randomUUID(),
       expectedRevision: reloadedQ1.revision,
-      response: 'Giữ toàn bộ hàng bảng trái.',
+      response: 'A',
     });
-    runtime.invoke.mockResolvedValueOnce({
-      status: 'SETTLED',
-      result: { schemaVersion: 2, stage: 'FEEDBACK', feedback: 'Chính xác ý chính!', sourceRefIds: [], limitations: [] },
-    });
-    await service.runTurn(
-      { ownerId: actor.userId, conversationId: convId, turnId: currentTurn.id, writerGeneration: 1, workerSlot: 0, leaseToken: 1 } as any,
-      { ...currentTurn, status: 'RUNNING', leaseToken: 1, workerSlot: 0, leaseUntil: currentRun.deadlineAt },
-      new AbortController().signal,
-    );
-    const afterFeedback = await service.get(actor, convId, storedSession.id);
-    expect(afterFeedback.stage).toBe('FEEDBACK');
+    expect(afterRespond.stage).toBe('REVEALED');
+    expect(afterRespond.pendingTurnId).toBeUndefined();
+    expect(afterRespond.currentAnswer).toMatchObject({ selectedIndex: 0, correctIndex: 0, isCorrect: true, focusConcept: 'SQL LEFT JOIN' });
+    expect(afterRespond.explanation).toContain('LEFT JOIN giữ mọi hàng');
+    expect(runtime.invoke).toHaveBeenCalledTimes(1);
+    expect(storedTurns).toHaveLength(1);
 
     // Wrong questionId rejected for NEXT
     await expect(service.next(actor, convId, storedSession.id, {
       schemaVersion: 2,
       requestId: randomUUID(),
-      expectedRevision: afterFeedback.revision,
+      expectedRevision: afterRespond.revision,
       questionId: randomUUID(),
     })).rejects.toMatchObject({ code: 'STALE_TASK' });
 
-    // Valid NEXT with optional selfExplanation transitions to QUESTION for Câu 2
-    await service.next(actor, convId, storedSession.id, {
+    // Deterministic NEXT -> Câu 2 instantly with 0 provider calls
+    const reloadedQ2 = await service.next(actor, convId, storedSession.id, {
       schemaVersion: 2,
       requestId: randomUUID(),
-      expectedRevision: afterFeedback.revision,
+      expectedRevision: afterRespond.revision,
       questionId: q1Id,
-      selfExplanation: 'Bảng phải không khớp sẽ thành NULL.',
     });
-    runtime.invoke.mockResolvedValueOnce({
-      status: 'SETTLED',
-      result: { schemaVersion: 2, stage: 'QUESTION', question: { prompt: 'Câu 2: B-Tree Index tối ưu gì?' }, sourceRefIds: [], limitations: [] },
-    });
-    await service.runTurn(
-      { ownerId: actor.userId, conversationId: convId, turnId: currentTurn.id, writerGeneration: 1, workerSlot: 0, leaseToken: 1 } as any,
-      { ...currentTurn, status: 'RUNNING', leaseToken: 1, workerSlot: 0, leaseUntil: currentRun.deadlineAt },
-      new AbortController().signal,
-    );
-    const reloadedQ2 = await service.get(actor, convId, storedSession.id);
+    expect(reloadedQ2.stage).toBe('QUESTION');
     expect(reloadedQ2.currentQuestionIndex).toBe(2);
     expect(reloadedQ2.question?.prompt).toContain('B-Tree Index');
+    expect(reloadedQ2.pendingTurnId).toBeUndefined();
+    expect(runtime.invoke).toHaveBeenCalledTimes(1);
+    expect(storedTurns).toHaveLength(1);
 
-    // FINISH completes cleanly into SUMMARY
-    await service.finish(actor, convId, storedSession.id, {
-      schemaVersion: 2,
+    // Deterministic RESPOND on Q2 (wrong choice B) + opt-in AI deep analysis ("Phân tích thêm bằng AI")
+    const afterQ2Respond = await service.respond(actor, convId, storedSession.id, {
+      schemaVersion: 1,
       requestId: randomUUID(),
       expectedRevision: reloadedQ2.revision,
-      questionId: reloadedQ2.question!.id,
+      response: 'B',
     });
+    expect(afterQ2Respond.currentAnswer).toMatchObject({ selectedIndex: 1, correctIndex: 0, isCorrect: false, focusConcept: 'B-Tree Index' });
+
+    const revealAccepted = await service.reveal(actor, convId, storedSession.id, {
+      schemaVersion: 1,
+      requestId: randomUUID(),
+      expectedRevision: afterQ2Respond.revision,
+    });
+    expect(revealAccepted.pendingTurnId).toBeTruthy();
     runtime.invoke.mockResolvedValueOnce({
       status: 'SETTLED',
-      result: { schemaVersion: 2, stage: 'SUMMARY', summary: 'Bạn đã ôn 2 câu về JOIN và Index.', sourceRefIds: [], limitations: [] },
+      result: {
+        schemaVersion: 2,
+        stage: 'REVEALED',
+        explanation: 'Phân tích sâu: B-Tree lưu khóa có thứ tự nên hỗ trợ BETWEEN/ORDER BY, còn file nhị phân nên lưu ngoài DB hoặc object storage.',
+        sourceRefIds: [],
+        limitations: ['Kiến thức nền tảng chung'],
+      },
     });
     await service.runTurn(
       { ownerId: actor.userId, conversationId: convId, turnId: currentTurn.id, writerGeneration: 1, workerSlot: 0, leaseToken: 1 } as any,
       { ...currentTurn, status: 'RUNNING', leaseToken: 1, workerSlot: 0, leaseUntil: currentRun.deadlineAt },
       new AbortController().signal,
     );
-    const completedSummary = await service.get(actor, convId, storedSession.id);
+    expect(runtime.invoke).toHaveBeenCalledTimes(2);
+    const afterAiDeep = await service.get(actor, convId, storedSession.id);
+    expect(afterAiDeep.hasAiAnalysis).toBe(true);
+    expect(afterAiDeep.explanation).toContain('B-Tree duy trì thứ tự khóa');
+    expect(afterAiDeep.currentAnswer?.aiAnalysis).toContain('Phân tích sâu');
+
+    // Deterministic FINISH completes cleanly into SUMMARY with 0 extra provider calls
+    const completedSummary = await service.finish(actor, convId, storedSession.id, {
+      schemaVersion: 2,
+      requestId: randomUUID(),
+      expectedRevision: afterAiDeep.revision,
+      questionId: afterAiDeep.question!.id,
+    });
     expect(completedSummary.status).toBe('COMPLETED');
     expect(completedSummary.stage).toBe('SUMMARY');
-    expect(completedSummary.summary).toContain('JOIN và Index');
-    const summaryMessages = runtime.invoke.mock.calls.at(-1)![4].messages;
-    const summaryInput = JSON.parse(summaryMessages[1].content);
-    expect(summaryInput.priorResponses).toEqual([{ responseNumber: 1, text: 'Giữ toàn bộ hàng bảng trái.' }]);
-    expect(summaryMessages[0].content).toContain('Do not ask another question or suggest continuing this completed session');
+    expect(completedSummary.summary).toContain('2/5');
+    expect(completedSummary.summary).toContain('SQL LEFT JOIN');
+    expect(completedSummary.summary).toContain('B-Tree Index');
+    expect(runtime.invoke).toHaveBeenCalledTimes(2);
     expect(item.id).toBe('sql-join');
     expect(getPublicRoadmapCatalog).toBeDefined();
   });
@@ -577,5 +651,299 @@ describe('Study session command journal', () => {
     const changed = await (service as any).sourcesV2(actor, 'Quiz me on the roadmap', 'STANDARD', [ref], signal);
 
     expect(changed.hash).not.toBe(original.hash);
+  });
+
+  it('auto-activates V2 Study Coach cleanly in GENERAL mode when no catalog passages match', async () => {
+    const conversationId = randomUUID(), runId = randomUUID(), turnId = randomUUID(), sessionId = randomUUID();
+    const createdAt = new Date(Date.now() - 1000).toISOString();
+    const expiresAt = new Date(Date.now() + 60_000);
+    const expiresAtText = expiresAt.toISOString();
+    const learnerGoal = 'Ôn tập kỹ thuật Pomodoro và spaced repetition';
+    const packet = buildAiContextPacket({
+      ownerId: actor.userId, conversationId, turnId, runId, purpose: 'MAIN', goal: learnerGoal,
+      policyVersion: 'unified-ai-v1', termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentRevision: 10,
+      createdAt, expiresAt: expiresAtText, passages: [], allowedCapabilities: ['ANSWER', 'STUDY_COACH'],
+    });
+    const deadlineAt = new Date(Date.now() + 30_000);
+    const conversationRow = {
+      id: conversationId, ownerId: actor.userId, status: 'ACTIVE', engineVersion: 'UNIFIED_V1', revision: 10,
+      profileVersion: 'profile-v1', termsVersion: 'terms-v1', payloadExpiresAt: expiresAt, metadataExpiresAt: expiresAt,
+    };
+    const parent = {
+      id: runId, turnId, ownerId: actor.userId, conversationId, purpose: 'MAIN', status: 'RUNNING', revision: 1, workflowEpoch: 1,
+      writerGeneration: 1, goalHash: packet.goalHash, contextHash: packet.packetHash, requestId: randomUUID(), profileVersion: 'profile-v1',
+      termsVersion: 'terms-v1', policyVersion: 'unified-ai-v1', consentRevision: 10, deadlineAt, payloadExpiresAt: expiresAt,
+      metadataExpiresAt: expiresAt, reservedGenerates: 0,
+    };
+    const turn = { id: turnId, ownerId: actor.userId, conversationId, status: 'RUNNING', writerGeneration: 1, workerSlot: 1, leaseToken: 1, leaseUntil: deadlineAt };
+    let currentRun = parent as any;
+    let storedSession: any;
+    const tx = {
+      $queryRaw: async () => [{ lane: 'KAFKA' }], $executeRaw: async () => 0,
+      aiRuntimeAuthority: { findUnique: async () => ({ state: 'ACTIVE', generation: 1 }) },
+      learningCompanionConversation: { findUnique: async () => conversationRow },
+      learningCompanionTurn: { findFirst: async () => turn },
+      aiUnifiedRun: { findUnique: async () => currentRun, update: async ({ data }: any) => { currentRun = { ...currentRun, ...data }; return currentRun; } },
+      aiChildTask: { findFirst: async () => null, create: async ({ data }: any) => ({ ...data, id: randomUUID(), revision: 1, workflowEpoch: 1, leaseToken: 1 }),
+        updateMany: async () => ({ count: 1 }) },
+      aiStudySession: { create: async ({ data }: any) => { storedSession = { ...data, id: sessionId, revision: 1, stage: 'QUESTION', status: 'ACTIVE' }; return storedSession; },
+        updateMany: async ({ data }: any) => { storedSession = { ...storedSession, ...data }; return { count: 1 }; } },
+    };
+    const runtime = {
+      prisma: { $transaction: async (fn: any) => fn(tx) },
+      options: { assertActive: vi.fn() },
+      assertPacketCurrent: async () => packet,
+      routeConsentFor: async () => ({ version: 1 }),
+      ledger: { reserveInferenceIn: async () => ({ id: randomUUID() }) },
+      grounding: { retrieveCompanionKnowledgeWithDiagnostics: vi.fn(async () => ({ bundle: { query: learnerGoal, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } })) },
+      contexts: { resolveCompanionContexts: vi.fn(async () => ({ contexts: [], rejected: [] })) },
+      invoke: vi.fn(async () => ({
+        status: 'SETTLED',
+        result: {
+          schemaVersion: 1,
+          questions: Array.from({ length: 7 }, (_, idx) => ({
+            prompt: `Câu ${idx + 1}: Spaced repetition khác gì so với học nhồi nhét?`,
+            choices: ['A. Phân bổ lặp lại cách quãng', 'B. Học liên tục 10 tiếng', 'C. Bỏ qua kiểm tra lại', 'D. Ghi nhớ một lần'],
+            correctIndex: 0,
+            explanation: 'Lặp lại ngắt quãng củng cố trí nhớ dài hạn.',
+            focusConcept: `Spaced repetition ${idx + 1}`,
+          })),
+          sourceRefIds: [],
+          limitations: ['Kiến thức nền tảng chung'],
+        },
+      })),
+    };
+
+    const result = await new StudySessionService(runtime as any).delegateFromMain(
+      actor,
+      parent as any,
+      { schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: learnerGoal },
+      packet,
+      new AbortController().signal,
+    );
+
+    expect(result.sessionId).toBe(sessionId);
+    expect(storedSession.sessionVersion).toBe(2);
+    expect(storedSession.studyState).toMatchObject({
+      schemaVersion: 2,
+      evidenceMode: 'GENERAL',
+      quizMode: 'BATCH_MCQ_V1',
+      currentQuestionIndex: 1,
+      questionTarget: 7,
+    });
+  });
+
+  it('keeps packet passage refs allowed during SUMMARY for V2 GENERAL sessions', async () => {
+    const turnId = randomUUID(), runId = randomUUID(), deadlineAt = new Date(Date.now() + 60_000), refId = randomUUID();
+    const createdAt = new Date(Date.now() - 1000).toISOString(), expiresAtText = deadlineAt.toISOString();
+    const packet = buildAiContextPacket({
+      ownerId: actor.userId,
+      conversationId: c,
+      turnId,
+      runId,
+      purpose: 'STUDY',
+      goal: 'B-tree vs GIN',
+      policyVersion: 'unified-ai-v1',
+      termsVersion: 'terms-v1',
+      profileVersion: 'profile-v1',
+      consentRevision: 1,
+      createdAt,
+      expiresAt: expiresAtText,
+      passages: [{
+        sourceRef: {
+          schemaVersion: 1,
+          sourceOwner: 'CATALOG',
+          entityId: 'postgresql-advanced-types',
+          sectionLocator: 'item.scope',
+          contentFingerprint: 'b'.repeat(64),
+          refId,
+        },
+        rights: {
+          schemaVersion: 1,
+          accessScope: 'PUBLIC',
+          exportScope: 'APPROVED',
+          releaseStage: 'CONTENT',
+          fetchedAt: createdAt,
+          expiresAt: expiresAtText,
+        },
+        text: 'PostgreSQL hỗ trợ B-tree và GIN cho các kiểu dữ liệu khác nhau.',
+      }],
+    });
+    const run: any = {
+      id: runId, turnId, conversationId: c, ownerId: actor.userId, sessionId: s, sessionRevision: 3,
+      sessionStage: 'SUMMARY', purpose: 'STUDY', phase: 'STUDY_INVOKE_V1', status: 'QUEUED', writerGeneration: 1, revision: 1,
+      workflowEpoch: 1, deadlineAt, sourcePacketHash: 'source-hash', goalHash: serviceBodyHash('B-tree vs GIN'),
+      contextPacket: packet,
+    };
+    const turn: any = { id: turnId, ownerId: actor.userId, conversationId: c, status: 'RUNNING', writerGeneration: 1, workerSlot: 0, leaseToken: 1, leaseUntil: deadlineAt, input: { kind: 'FINISH' } };
+    let sessionUpdate: any;
+    const generalSession: any = {
+      ...session,
+      sessionVersion: 2,
+      goal: 'B-tree vs GIN',
+      goalHash: run.goalHash,
+      sourcePacketHash: run.sourcePacketHash,
+      stage: 'SUMMARY',
+      pendingTurnId: turnId,
+      revision: 3,
+      usedGenerates: 0,
+      reservedGenerates: 0,
+      maxGenerates: 10,
+      studyState: {
+        schemaVersion: 2,
+        depth: 'STANDARD',
+        evidenceMode: 'GENERAL',
+        questionTarget: 4,
+        currentQuestionIndex: 2,
+        currentQuestionAttemptCount: 0,
+        completedQuestionIds: [randomUUID()],
+        agenda: [
+          { index: 1, topic: 'B-tree', evidenceMode: 'GENERAL' },
+          { index: 2, topic: 'GIN', evidenceMode: 'GENERAL' },
+        ],
+      },
+    };
+    const tx: any = {
+      $queryRaw: vi.fn(async () => []),
+      learningCompanionTurn: { findFirst: vi.fn(async () => turn), findMany: vi.fn(async () => []) },
+      aiUnifiedRun: { findUnique: vi.fn(async () => run), findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 1 })) },
+      aiStudySession: {
+        findFirst: vi.fn(async () => generalSession),
+        updateMany: vi.fn(async ({ data }: any) => { sessionUpdate = data; return { count: 1 }; }),
+      },
+      aiStudySessionCommand: { findFirst: vi.fn(async () => ({ kind: 'FINISH' })) },
+      aiRunStepReservation: { findUnique: vi.fn(async () => null) },
+    };
+    const runtime: any = {
+      prisma: { ...tx, $transaction: async (fn: any) => fn(tx) },
+      assertConversation: vi.fn(async () => conversation),
+      assertPacketCurrent: vi.fn(async () => ({})),
+      invoke: vi.fn(async () => ({
+        status: 'SETTLED',
+        result: {
+          schemaVersion: 2,
+          stage: 'SUMMARY',
+          summary: 'Bạn đã hoàn thành tổng kết về B-tree và GIN.',
+          sourceRefIds: [refId],
+          limitations: ['Tóm tắt ngắn gọn.'],
+        },
+      })),
+    };
+    const outcome = await new StudySessionService(runtime).runTurn(
+      { turnId, ownerId: actor.userId, conversationId: c, workerSlot: 0, leaseToken: 1, writerGeneration: 1 },
+      turn,
+      new AbortController().signal,
+    );
+    expect(outcome).toMatchObject({ status: 'COMPLETED', dispatchState: 'SENT' });
+    expect(sessionUpdate).toMatchObject({ status: 'COMPLETED', summary: 'Bạn đã hoàn thành tổng kết về B-tree và GIN.' });
+  });
+
+  it('decouples background STUDY_COACH handoff deadline from an already-elapsed parentRun.deadlineAt', async () => {
+    const convId = randomUUID();
+    const runId = randomUUID();
+    const turnId = randomUUID();
+    const sessionId = randomUUID();
+    const pastParentDeadline = new Date(Date.now() - 5_000);
+    const futureExpiry = new Date(Date.now() + 86_400_000);
+    const parentRun: any = {
+      id: runId,
+      ownerId: actor.userId,
+      conversationId: convId,
+      turnId,
+      requestId: randomUUID(),
+      purpose: 'MAIN',
+      status: 'RUNNING',
+      revision: 1,
+      workflowEpoch: 1,
+      writerGeneration: 1,
+      profileVersion: 'v2',
+      termsVersion: 't2',
+      policyVersion: 'p2',
+      consentRevision: 1,
+      contextHash: 'c'.repeat(64),
+      goalHash: 'a'.repeat(64),
+      deadlineAt: pastParentDeadline,
+      payloadExpiresAt: futureExpiry,
+      metadataExpiresAt: futureExpiry,
+      reservedGenerates: 1,
+      sessionId: null,
+      tombstonedAt: null,
+    };
+    const packet: any = {
+      schemaVersion: 1,
+      runId,
+      turnId,
+      ownerId: actor.userId,
+      conversationId: convId,
+      purpose: 'MAIN',
+      goal: 'Phân tích rồi ôn tập PostgreSQL Index',
+      goalHash: parentRun.goalHash,
+      packetHash: parentRun.contextHash,
+      allowedCapabilities: ['STUDY_COACH'],
+      constraints: [],
+      candidateOrder: [],
+      passages: [],
+      selectedRefIds: [],
+      omissions: [],
+      dataClass: 'GENERAL',
+    };
+    const rawQuestions = Array.from({ length: 5 }, (_, idx) => ({
+      prompt: `Câu ${idx + 1} về B-Tree?`,
+      choices: ['A. Đúng', 'B. Sai 1', 'C. Sai 2', 'D. Sai 3'],
+      correctIndex: 0,
+      explanation: 'Giải thích ngắn.',
+      focusConcept: `Khái niệm ${idx + 1}`,
+    }));
+    let invokedDeadlineMs = 0;
+    const tx: any = {
+      $queryRaw: vi.fn(async () => []),
+      $executeRaw: vi.fn(async () => 0),
+      learningCompanionConversation: {
+        findUnique: vi.fn(async () => ({
+          id: convId, ownerId: actor.userId, status: 'ACTIVE', payloadExpiresAt: futureExpiry, profileVersion: 'v2', termsVersion: 't2',
+        })),
+      },
+      aiUnifiedRun: {
+        findUnique: vi.fn(async () => ({ ...parentRun, sessionId })),
+        update: vi.fn(async () => ({})),
+      },
+      aiChildTask: {
+        findFirst: vi.fn(async () => null),
+        create: vi.fn(async ({ data }: any) => data),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      aiStudySession: {
+        create: vi.fn(async ({ data }: any) => ({ id: sessionId, revision: 1, stage: 'QUESTION', usedGenerates: 0, reservedGenerates: 0, ...data })),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      aiRunStepReservation: { findUnique: vi.fn(async () => null) },
+    };
+    tx.aiUnifiedRun.findUnique = vi.fn()
+      .mockResolvedValueOnce(parentRun)
+      .mockResolvedValueOnce({ ...parentRun, sessionId });
+    const runtime: any = {
+      options: { assertActive: vi.fn(async () => {}) },
+      assertPacketCurrent: vi.fn(async () => packet),
+      routeConsentFor: vi.fn(async () => ({})),
+      ledger: { reserveInferenceIn: vi.fn(async () => ({ id: randomUUID() })) },
+      invoke: vi.fn(async (_actor: unknown, runArg: any) => {
+        invokedDeadlineMs = runArg.deadlineAt.getTime();
+        return { status: 'SETTLED', result: { schemaVersion: 1, questions: rawQuestions, sourceRefIds: [], limitations: [] } };
+      }),
+    };
+    const service = new StudySessionService({
+      ...runtime,
+      prisma: { ...tx, $transaction: async (fn: any) => fn(tx) },
+    });
+    const out = await service.delegateFromMain(
+      actor,
+      parentRun,
+      { schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Ôn tập B-Tree' },
+      packet,
+      undefined,
+      { isBackgroundHandoff: true, fromTaskId: randomUUID(), artifactId: randomUUID(), title: 'B-Tree', summary: 'Summary', body: 'Body' },
+    );
+    expect(out.sessionId).toBe(sessionId);
+    expect(invokedDeadlineMs).toBeGreaterThan(Date.now());
   });
 });
