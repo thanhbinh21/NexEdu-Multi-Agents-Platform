@@ -509,6 +509,7 @@ export const EnrollmentCreatedSchema = z.object({
   order_id: z.string(),
   enrolled_at: z.string().datetime(),
   enrollment_kind: z.enum(['TRIAL', 'FULL']).optional(),
+  creator_path_id: z.string().uuid().optional(),
 });
 
 export const CompletionDecidedSchema = z.object({
@@ -733,6 +734,7 @@ export interface EnrollmentCreatedEvent {
   order_id: string;
   enrolled_at: string;
   enrollment_kind?: 'TRIAL' | 'FULL';
+  creator_path_id?: string;
 }
 
 export interface CompletionDecidedEvent {
