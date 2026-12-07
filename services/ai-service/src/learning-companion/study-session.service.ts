@@ -5,7 +5,7 @@ import {
   aiStudySessionFinishV2Schema, aiStudySessionHintV1Schema, aiStudySessionNextV2Schema, aiStudySessionResponseV1Schema,
   aiStudySessionRevealV1Schema, aiStudySessionStageV1Schema, aiStudySessionStartRequestSchema, aiStudySessionStartV1Schema,
   aiStudyStateV2Schema, childTaskBindingV1Schema, companionContextRefsSchema, orderedRoadmapGroups,
-  type AiContextPacketV1, type AiRunDecisionV1, type AiStudyDepthV1, type AiStudyEvidenceModeV1, type AiStudySessionCancelV1,
+  type AiContextPacketV1, type AiRunDecisionV1, type AiRunDecisionV2, type AiStudyDepthV1, type AiStudyEvidenceModeV1, type AiStudySessionCancelV1,
   type AiStudySessionFinishV2, type AiStudySessionHintV1, type AiStudySessionNextV2, type AiStudySessionResponseV1,
   type AiStudySessionRevealV1, type AiStudySessionStartRequest, type AiStudySessionViewV1, type AiStudyStateV2,
   type CompanionContextRef, type CompanionDraftAnswer, type CompanionKnowledgeBundle,
@@ -17,9 +17,20 @@ import { readBackgroundTransportLane } from '../learning-operator/jobs/backgroun
 import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
 import { extractQueryConceptTokens } from './companion-grounding.js';
 import type { CompanionLease } from './companion.service.js';
-import { UnifiedCompanionService, persistUnifiedInvocation } from './unified-companion.service.js';
-import { publicRoadmapSnapshotFingerprint } from './unified-context.js';
-import { applyCoachOutput, coachMessages, nextStudyStage, parseStudyStateV2, projectStudySession, type StudyInvocation } from './study-coach.js';
+import { UnifiedCompanionService, persistUnifiedInvocation, type StudyHandoffContext } from './unified-companion.service.js';
+import { projectLearnerPreferenceConstraints, publicRoadmapSnapshotFingerprint } from './unified-context.js';
+import {
+  applyBatchQuizOutput,
+  applyCoachOutput,
+  buildDeterministicBatchSummary,
+  coachBatchMessages,
+  coachMessages,
+  nextStudyStage,
+  parseStudyStateV2,
+  projectStudySession,
+  resolveBatchChoiceIndex,
+  type StudyInvocation,
+} from './study-coach.js';
 
 type Tx = Prisma.TransactionClient;
 type StudyCommand = StudyInvocation | 'CANCEL';
@@ -261,9 +272,11 @@ export class StudySessionService {
         if (sourceItemCount === 0) throw unavailable();
       }
     } else {
-      const retrieval = typeof this.runtime.grounding.retrieveCompanionKnowledgeWithDiagnostics === 'function'
+      const retrieval = typeof this.runtime.grounding?.retrieveCompanionKnowledgeWithDiagnostics === 'function'
         ? await this.runtime.grounding.retrieveCompanionKnowledgeWithDiagnostics(goal, signal, { purpose: 'STUDY' })
-        : { bundle: await this.runtime.grounding.retrieveCompanionKnowledge(goal, signal) };
+        : typeof this.runtime.grounding?.retrieveCompanionKnowledge === 'function'
+          ? { bundle: await this.runtime.grounding.retrieveCompanionKnowledge(goal, signal) }
+          : { bundle: { query: goal, retrievalReason: 'NO_MATCH' as const, passages: [], relatedResources: [] } };
       const concepts = studyGoalConcepts(goal);
       const passagesByItem = new Map<string, Array<{ text: string }>>();
       for (const passage of retrieval.bundle.passages) {
@@ -338,12 +351,31 @@ export class StudySessionService {
     };
   }
 
+  private async loadLearnerProfileConstraints(actor: TaskActor): Promise<string[]> {
+    if (typeof this.db.aiLearnerPreference?.findMany !== 'function') return [];
+    const now = new Date();
+    const prefs = await this.db.aiLearnerPreference.findMany({
+      where: {
+        ownerId: actor.userId,
+        kind: { in: ['GOAL', 'BACKGROUND', 'SELF_ASSESSED_LEVEL', 'EXPLANATION_STYLE', 'STUDY_DEPTH'] },
+        tombstonedAt: null,
+        expiresAt: { gt: now },
+      },
+      orderBy: { confirmedAt: 'desc' },
+      take: 10,
+    }).catch(() => []);
+    return projectLearnerPreferenceConstraints(prefs, now);
+  }
+
   async get(actor: TaskActor, conversationId: string, id: string): Promise<AiStudySessionViewV1> {
     await this.runtime.options.assertActive(actor);
     const session = await this.findSession(this.db, actor.userId, conversationId, id);
     const isV2 = (session as { sessionVersion?: unknown }).sessionVersion === 2;
     try {
       await this.runtime.assertConversation(actor, conversationId);
+      if (session.status === 'COMPLETED' && !session.tombstonedAt) {
+        return projectStudySession(session);
+      }
       if (['CANCELLED', 'REVOKED', 'EXPIRED'].includes(session.status) || session.tombstonedAt || session.payloadExpiresAt <= new Date())
         return projectStudySession(session);
       if (isV2) {
@@ -434,9 +466,19 @@ export class StudySessionService {
           status: 'CANCELLED', revision: { increment: 1 }, tombstonedAt: new Date() } });
       } else {
         const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } });
-        if (!authority || authority.state !== 'ACTIVE' || !await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE',503);
-        if (await tx.learningCompanionTurn.findFirst({ where: { ownerId: actor.userId, status: { in: ['QUEUED','RUNNING'] } }, select:{id:true} }))
-          throw operatorError('BUSY',429);
+        if (!authority || authority.state !== 'ACTIVE') throw operatorError('UNAVAILABLE',503);
+        const existingV2State = session ? parseStudyStateV2(session as { sessionVersion?: unknown; studyState?: unknown }) : undefined;
+        const isDeterministicBatchAction = Boolean(
+          session
+          && existingV2State?.quizMode === 'BATCH_MCQ_V1'
+          && existingV2State.quizItems?.length
+          && (kind === 'RESPOND' || kind === 'NEXT' || kind === 'FINISH'),
+        );
+        if (!isDeterministicBatchAction) {
+          if (!await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE',503);
+          if (await tx.learningCompanionTurn.findFirst({ where: { ownerId: actor.userId, status: { in: ['QUEUED','RUNNING'] } }, select:{id:true} }))
+            throw operatorError('BUSY',429);
+        }
         if (!session && 'goal' in request && selectedV2) {
           const studyState: AiStudyStateV2 = {
             schemaVersion: 2,
@@ -468,6 +510,114 @@ export class StudySessionService {
             writerGeneration: authority.generation, profileVersion: current.profileVersion, termsVersion: current.termsVersion,
             policyVersion: 'unified-ai-v1', consentRevision: current.revision, metadataExpiresAt: current.metadataExpiresAt,
             payloadExpiresAt: new Date(Math.min(+current.payloadExpiresAt, parsedV1.timeboxMinutes ? Date.now() + parsedV1.timeboxMinutes * 60_000 : Infinity)) } });
+        } else if (session && kind !== 'START' && kind !== 'CANCEL' && isDeterministicBatchAction && existingV2State) {
+          if ('questionId' in request && request.questionId && session.openQuestionId !== request.questionId) {
+            throw operatorError('STALE_TASK');
+          }
+          const stage = nextStudyStage(session, kind);
+          const items = existingV2State.quizItems!;
+          const answers = existingV2State.quizAnswers ?? [];
+          if (kind === 'RESPOND') {
+            const currentItem = items.find((q) => q.id === session!.openQuestionId);
+            if (!currentItem) throw operatorError('STALE_TASK');
+            const selectedIndex = 'response' in request ? resolveBatchChoiceIndex(request.response, currentItem.choices) : null;
+            if (selectedIndex === null) throw operatorError('INVALID_INPUT', 400);
+            const isCorrect = selectedIndex === currentItem.correctIndex;
+            const correctLetter = String.fromCharCode(65 + currentItem.correctIndex);
+            const feedback = isCorrect
+              ? `Chính xác! Bạn đã chọn đúng đáp án ${correctLetter}.`
+              : `Chưa chính xác. Đáp án đúng là ${correctLetter}.`;
+            const nextState: AiStudyStateV2 = {
+              ...existingV2State,
+              currentQuestionAttemptCount: 1,
+              completedQuestionIds: existingV2State.completedQuestionIds.includes(currentItem.id)
+                ? existingV2State.completedQuestionIds
+                : [...existingV2State.completedQuestionIds, currentItem.id].slice(0, 10),
+              quizAnswers: [
+                ...answers,
+                {
+                  questionId: currentItem.id,
+                  index: currentItem.index,
+                  selectedIndex,
+                  isCorrect,
+                  focusConcept: currentItem.focusConcept,
+                  answeredAt: new Date().toISOString(),
+                },
+              ].slice(0, 10),
+            };
+            session = await tx.aiStudySession.update({ where: { id: session.id }, data: {
+              stage,
+              feedback,
+              hint: null,
+              explanation: currentItem.explanation,
+              studyState: json(nextState),
+              pendingTurnId: null,
+              revision: { increment: 1 },
+              consentRevision: current.revision,
+              writerGeneration: authority.generation,
+              responseCount: { increment: 1 },
+            } });
+          } else if (kind === 'NEXT') {
+            let nextState: AiStudyStateV2 = existingV2State;
+            if ('selfExplanation' in request && request.selfExplanation && 'questionId' in request && request.questionId) {
+              nextState = {
+                ...nextState,
+                selfExplanations: [...(nextState.selfExplanations ?? []), { questionId: request.questionId, note: request.selfExplanation }].slice(-10),
+              };
+            }
+            const nextItem = stage === 'QUESTION'
+              ? (items.find((q) => q.index === nextState.currentQuestionIndex + 1) ?? items[nextState.currentQuestionIndex])
+              : undefined;
+            if (stage === 'QUESTION' && nextItem) {
+              nextState = {
+                ...nextState,
+                currentQuestionIndex: nextItem.index,
+                currentQuestionAttemptCount: 0,
+              };
+              session = await tx.aiStudySession.update({ where: { id: session.id }, data: {
+                stage: 'QUESTION',
+                question: json({ id: nextItem.id, prompt: nextItem.prompt, choices: nextItem.choices }),
+                openQuestionId: nextItem.id,
+                feedback: null,
+                hint: null,
+                explanation: null,
+                studyState: json(nextState),
+                pendingTurnId: null,
+                revision: { increment: 1 },
+                consentRevision: current.revision,
+                writerGeneration: authority.generation,
+              } });
+            } else {
+              const summary = buildDeterministicBatchSummary(session.goal, nextState);
+              session = await tx.aiStudySession.update({ where: { id: session.id }, data: {
+                stage: 'SUMMARY',
+                status: 'COMPLETED',
+                summary,
+                feedback: null,
+                hint: null,
+                explanation: null,
+                studyState: json(nextState),
+                pendingTurnId: null,
+                revision: { increment: 1 },
+                consentRevision: current.revision,
+                writerGeneration: authority.generation,
+              } });
+            }
+          } else {
+            const summary = buildDeterministicBatchSummary(session.goal, existingV2State);
+            session = await tx.aiStudySession.update({ where: { id: session.id }, data: {
+              stage: 'SUMMARY',
+              status: 'COMPLETED',
+              summary,
+              feedback: null,
+              hint: null,
+              explanation: null,
+              pendingTurnId: null,
+              revision: { increment: 1 },
+              consentRevision: current.revision,
+              writerGeneration: authority.generation,
+            } });
+          }
         } else if (session && kind !== 'START' && kind !== 'CANCEL') {
           const isV2Session = (session as { sessionVersion?: unknown }).sessionVersion === 2;
           if ((kind === 'NEXT' || kind === 'FINISH') && !isV2Session) throw operatorError('STALE_TASK');
@@ -481,27 +631,29 @@ export class StudySessionService {
             if (state && kind === 'NEXT' && 'selfExplanation' in request && request.selfExplanation) {
               nextStateUpdate = json({
                 ...state,
-                selfExplanations: [...(state.selfExplanations ?? []), { questionId: request.questionId, note: request.selfExplanation }].slice(-6),
+                selfExplanations: [...(state.selfExplanations ?? []), { questionId: request.questionId, note: request.selfExplanation }].slice(-10),
               });
             }
           }
           session = await tx.aiStudySession.update({ where: { id: session.id }, data: {
             stage,
-            explanation: null,
+            ...(kind === 'REVEAL' && existingV2State?.quizMode === 'BATCH_MCQ_V1' ? {} : { explanation: null }),
             ...(kind === 'NEXT' || kind === 'FINISH' ? { feedback: null, hint: null } : {}),
             ...(nextStateUpdate ? { studyState: nextStateUpdate } : {}),
             revision: { increment: 1 }, consentRevision: current.revision, writerGeneration: authority.generation,
             ...(kind === 'RESPOND' ? { responseCount: { increment: 1 } } : {}),
           } });
         } else throw operatorError('INVALID_INPUT',400);
-        const turnRefs = (session as { sessionVersion?: unknown }).sessionVersion === 2
-          ? v2StoredRefs(session.sourceRefs)
-          : publicItems(session.sourceRefs);
-        const admitted = await persistUnifiedInvocation(tx, actor, current, { requestId: request.requestId, requestHash,
-          text: 'response' in request ? request.response : session.goal!, contextRefs: turnRefs, purpose: 'STUDY', commandKind: kind,
-          session: { id: session.id, revision: session.revision, stage: session.stage, sourcePacketHash: session.sourcePacketHash } }, authority.generation);
-        ({turnId, runId} = admitted);
-        session = await tx.aiStudySession.update({ where: { id: session.id }, data: { pendingTurnId: turnId } });
+        if (!isDeterministicBatchAction) {
+          const turnRefs = (session as { sessionVersion?: unknown }).sessionVersion === 2
+            ? v2StoredRefs(session.sourceRefs)
+            : publicItems(session.sourceRefs);
+          const admitted = await persistUnifiedInvocation(tx, actor, current, { requestId: request.requestId, requestHash,
+            text: 'response' in request ? request.response : session.goal!, contextRefs: turnRefs, purpose: 'STUDY', commandKind: kind,
+            session: { id: session.id, revision: session.revision, stage: session.stage, sourcePacketHash: session.sourcePacketHash } }, authority.generation);
+          ({turnId, runId} = admitted);
+          session = await tx.aiStudySession.update({ where: { id: session.id }, data: { pendingTurnId: turnId } });
+        }
       }
       return tx.aiStudySessionCommand.create({ data: { ownerId: actor.userId, conversationId, sessionId: session.id,
         kind, requestId: request.requestId, requestHash, expectedRevision: request.expectedRevision, resultRevision: session.revision, turnId, runId } });
@@ -536,110 +688,251 @@ export class StudySessionService {
     if (!turn) throw operatorError('STALE_TASK');
   }
 
-  async delegateFromMain(actor: TaskActor, parent: AiUnifiedRun, decision: Extract<AiRunDecisionV1,{kind:'DELEGATE'}>,
-    packet: AiContextPacketV1, parentSignal?: AbortSignal): Promise<{text:string; sessionId:string}> {
+  async delegateFromMain(
+    actor: TaskActor,
+    parent: AiUnifiedRun,
+    decision: Extract<AiRunDecisionV1 | AiRunDecisionV2, { kind: 'DELEGATE' }>,
+    packet: AiContextPacketV1,
+    parentSignal?: AbortSignal,
+    handoffContext?: StudyHandoffContext,
+  ): Promise<{ text: string; sessionId: string }> {
     if (parent.purpose !== 'MAIN' || parent.ownerId !== actor.userId || decision.childKind !== 'STUDY_COACH'
       || !packet.allowedCapabilities.includes('STUDY_COACH') || packet.packetHash !== parent.contextHash
       || packet.runId !== parent.id || packet.ownerId !== actor.userId || packet.conversationId !== parent.conversationId
-      || packet.turnId !== parent.turnId || packet.purpose !== 'MAIN') throw operatorError('FORBIDDEN',403);
-    if (+parent.deadlineAt <= Date.now()) throw operatorError('EXPIRED');
-    const timeout = AbortSignal.timeout(Math.max(1,+parent.deadlineAt - Date.now()));
-    const signal = parentSignal ? AbortSignal.any([parentSignal,timeout]) : timeout;
-    await this.runtime.assertPacketCurrent(actor,packet,signal);
-    const selected = packetSources(packet);
-    const routeSet = await this.runtime.routeConsentFor(parent,'STUDY_TURN');
-    const goalHash = packet.goalHash;
-    const inputHash = serviceBodyHash({parent:parent.id,epoch:parent.workflowEpoch,goalHash,packetHash:packet.packetHash});
+      || packet.turnId !== parent.turnId || packet.purpose !== 'MAIN') throw operatorError('FORBIDDEN', 403);
+    const isBackgroundHandoff = Boolean(handoffContext?.isBackgroundHandoff);
+    const stageDeadlineAt = isBackgroundHandoff
+      ? new Date(Math.min(Date.now() + AI_UNIFIED_LIMITS.runDeadlineMs, parent.payloadExpiresAt.getTime()))
+      : parent.deadlineAt;
+    if (+stageDeadlineAt <= Date.now()) throw operatorError('EXPIRED');
+    const timeout = AbortSignal.timeout(Math.max(isBackgroundHandoff ? 10_000 : 1, +stageDeadlineAt - Date.now()));
+    const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
+    await this.runtime.assertPacketCurrent(actor, packet, signal);
+
+    const studyGoal = handoffContext ? (decision.goal.trim() || packet.goal) : packet.goal;
+    const studyGoalHash = serviceBodyHash(studyGoal);
+    const childGoalHash = packet.goalHash;
+    const explicitPublicRefs = (packet.selectedSources ?? [])
+      .map(s => s.ref)
+      .filter((ref): ref is Extract<CompanionContextRef, { kind: 'ITEM' | 'PUBLIC_ROADMAP' | 'SKILL_ROADMAP' }> =>
+        ref.kind === 'ITEM' || ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP');
+    const selectedV2 = await this.sourcesV2(
+      actor,
+      studyGoal,
+      undefined,
+      explicitPublicRefs.length ? explicitPublicRefs : undefined,
+      signal,
+    );
+    const coverageNotes = [...selectedV2.coverageNotes];
+    if (handoffContext) {
+      coverageNotes.unshift(`Phiên ôn tập được chuyển giao từ phân tích: ${handoffContext.title}`.slice(0, 300));
+    }
+    const studyState: AiStudyStateV2 = {
+      schemaVersion: 2,
+      depth: selectedV2.depth,
+      evidenceMode: selectedV2.evidenceMode,
+      questionTarget: selectedV2.questionTarget,
+      currentQuestionIndex: 0,
+      completedQuestionIds: [],
+      currentQuestionAttemptCount: 0,
+      agenda: selectedV2.agenda,
+      ...(selectedV2.contextRefs.length ? { selectedSources: selectedV2.contextRefs } : {}),
+      ...(selectedV2.resolvedItemIds.length ? { resolvedItemIds: selectedV2.resolvedItemIds } : {}),
+      ...(coverageNotes.length ? { coverageNotes: coverageNotes.slice(0, 8) } : {}),
+    };
+    const questionEvidenceMode = studyState.agenda[0]?.evidenceMode ?? studyState.evidenceMode;
+    let coachPacket = packet;
+    if (questionEvidenceMode !== 'GENERAL' && selectedV2.contextRefs.length) {
+      const hasCatalogCoverage = packet.passages.some(p =>
+        p.sourceRef.sourceOwner === 'CATALOG'
+        && (selectedV2.resolvedItemIds.length === 0 || selectedV2.resolvedItemIds.includes(p.sourceRef.entityId)));
+      if (!hasCatalogCoverage) {
+        try {
+          const built = await this.runtime.buildContext(
+            actor,
+            { ...parent, purpose: 'STUDY' },
+            studyGoal,
+            selectedV2.contextRefs,
+            signal,
+          );
+          if (built.packet.passages.length > 0) coachPacket = built.packet;
+        } catch {
+          // Keep original packet when additional catalog hydration fails.
+        }
+      }
+    }
+    const allowedRefs = coachPacket.passages
+      .filter(p => (p.sourceRef.sourceOwner === 'CATALOG' || p.sourceRef.sourceOwner === 'EXTERNAL')
+        && p.rights.accessScope === 'PUBLIC' && p.rights.exportScope === 'APPROVED'
+        && p.rights.releaseStage === 'CONTENT')
+      .map(p => p.sourceRef.refId);
+    const learnerProfile = await this.loadLearnerProfileConstraints(actor);
+    const routeSet = await this.runtime.routeConsentFor(parent, 'STUDY_TURN');
+    const inputHash = serviceBodyHash({
+      parent: parent.id,
+      epoch: parent.workflowEpoch,
+      goalHash: childGoalHash,
+      packetHash: packet.packetHash,
+      studyGoalHash,
+      ...(handoffContext ? { handoffFromTaskId: handoffContext.fromTaskId, artifactId: handoffContext.artifactId } : {}),
+    });
+
     const admitted = await this.db.$transaction(async tx => {
       await operatorAdmissionLock(tx);
       await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${parent.conversationId} FOR UPDATE`;
-      const conversation = await tx.learningCompanionConversation.findUnique({where:{id:parent.conversationId}});
+      const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: parent.conversationId } });
       if (!conversation || conversation.ownerId !== actor.userId || conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()
         || conversation.profileVersion !== parent.profileVersion || conversation.termsVersion !== parent.termsVersion) throw operatorError('CONSENT_STALE');
-      await tx.$queryRaw`SELECT id FROM learning_companion_turns WHERE id = ${parent.turnId} FOR UPDATE`;
-      const turn = await tx.learningCompanionTurn.findFirst({where:{id:parent.turnId,ownerId:actor.userId,conversationId:parent.conversationId,
-        status:'RUNNING',writerGeneration:parent.writerGeneration,leaseUntil:{gt:new Date()}}});
-      if (!turn || turn.workerSlot === null) throw operatorError('STALE_TASK');
-      const lease: CompanionLease = {ownerId:actor.userId,conversationId:parent.conversationId,turnId:parent.turnId,
-        leaseToken:turn.leaseToken,workerSlot:turn.workerSlot,writerGeneration:parent.writerGeneration};
+      let lease: CompanionLease | undefined;
+      let leaseToken = 1;
+      if (!isBackgroundHandoff) {
+        await tx.$queryRaw`SELECT id FROM learning_companion_turns WHERE id = ${parent.turnId} FOR UPDATE`;
+        const turn = await tx.learningCompanionTurn.findFirst({ where: { id: parent.turnId, ownerId: actor.userId, conversationId: parent.conversationId,
+          status: 'RUNNING', writerGeneration: parent.writerGeneration, leaseUntil: { gt: new Date() } } });
+        if (!turn || turn.workerSlot === null) throw operatorError('STALE_TASK');
+        lease = { ownerId: actor.userId, conversationId: parent.conversationId, turnId: parent.turnId,
+          leaseToken: turn.leaseToken, workerSlot: turn.workerSlot, writerGeneration: parent.writerGeneration };
+        leaseToken = turn.leaseToken;
+      }
       await tx.$queryRaw`SELECT id FROM ai_unified_runs WHERE id = ${parent.id} FOR UPDATE`;
-      const current = await tx.aiUnifiedRun.findUnique({where:{id:parent.id}});
+      const current = await tx.aiUnifiedRun.findUnique({ where: { id: parent.id } });
       if (!current || current.status !== 'RUNNING' || current.revision !== parent.revision || current.workflowEpoch !== parent.workflowEpoch
-        || current.writerGeneration !== parent.writerGeneration || current.tombstonedAt || current.deadlineAt <= new Date()
+        || current.writerGeneration !== parent.writerGeneration || current.tombstonedAt || (!isBackgroundHandoff && current.deadlineAt <= new Date())
         || current.contextHash !== packet.packetHash || current.goalHash !== packet.goalHash) throw operatorError('STALE_TASK');
-      const prior = await tx.aiChildTask.findFirst({where:{parentRunId:parent.id}});
+      const prior = await tx.aiChildTask.findFirst({ where: { parentRunId: parent.id, kind: 'STUDY_COACH' } });
       if (prior) {
-        if (prior.kind !== 'STUDY_COACH' || prior.inputHash !== inputHash || prior.sessionId !== current.sessionId || !prior.sessionId)
+        if (prior.inputHash !== inputHash || prior.sessionId !== current.sessionId || !prior.sessionId)
           throw operatorError('REQUEST_MISMATCH');
-        if (prior.status === 'COMPLETED' && prior.joinedAt) return {alreadyJoined:prior.sessionId} as const;
+        if (prior.status === 'COMPLETED' && prior.joinedAt) return { alreadyJoined: prior.sessionId } as const;
         throw operatorError(prior.status === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : 'STALE_TASK');
       }
-      if (current.sessionId || current.reservedGenerates !== 0) throw operatorError('STALE_TASK');
-      const session = await tx.aiStudySession.create({data:{ownerId:actor.userId, conversationId:parent.conversationId,
-        requestId:parent.requestId, requestHash:inputHash, goal:packet.goal, goalHash, sourceRefs:json(selected.refs), sourcePacketHash:selected.hash,
-        pendingTurnId:parent.turnId, writerGeneration:parent.writerGeneration, profileVersion:parent.profileVersion, termsVersion:parent.termsVersion,
-        policyVersion:parent.policyVersion, consentRevision:parent.consentRevision, payloadExpiresAt:parent.payloadExpiresAt, metadataExpiresAt:parent.metadataExpiresAt}});
-      await tx.aiUnifiedRun.update({where:{id:parent.id},data:{sessionId:session.id,sessionRevision:session.revision,sessionStage:session.stage,sourcePacketHash:selected.hash}});
-      const specification = {purpose:'STUDY' as const,taskClass:'STUDY_TURN' as const,outputSchemaRef:'ai.study.turn.v1' as const,
-        messages:coachMessages('START','QUESTION',packet,session),maxOutputTokens:AI_UNIFIED_LIMITS.childOutputTokens};
+      if (current.sessionId || (!isBackgroundHandoff && current.reservedGenerates !== 0)) throw operatorError('STALE_TASK');
+      const sessionRequestId = isBackgroundHandoff ? randomUUID() : parent.requestId;
+      const session = await tx.aiStudySession.create({ data: {
+        ownerId: actor.userId, conversationId: parent.conversationId,
+        requestId: sessionRequestId, requestHash: inputHash, goal: studyGoal, goalHash: studyGoalHash,
+        sourceRefs: json(selectedV2.contextRefs), sourcePacketHash: selectedV2.hash,
+        sessionVersion: 2, studyState: json(studyState),
+        maxResponses: selectedV2.maxResponses, maxGenerates: selectedV2.maxGenerates,
+        pendingTurnId: parent.turnId, writerGeneration: parent.writerGeneration,
+        profileVersion: parent.profileVersion, termsVersion: parent.termsVersion,
+        policyVersion: parent.policyVersion, consentRevision: parent.consentRevision,
+        payloadExpiresAt: parent.payloadExpiresAt, metadataExpiresAt: parent.metadataExpiresAt,
+      } });
+      await tx.aiUnifiedRun.update({ where: { id: parent.id }, data: {
+        sessionId: session.id, sessionRevision: session.revision, sessionStage: session.stage, sourcePacketHash: selectedV2.hash,
+      } });
+      const specification = {
+        purpose: 'STUDY' as const,
+        taskClass: 'STUDY_TURN' as const,
+        outputSchemaRef: 'ai.study.batch.v1' as const,
+        messages: coachBatchMessages(
+          coachPacket,
+          session,
+          handoffContext ? { title: handoffContext.title, summary: handoffContext.summary, body: handoffContext.body } : undefined,
+          learnerProfile,
+        ),
+        maxOutputTokens: AI_UNIFIED_LIMITS.childOutputTokens,
+      };
       const logicalStepId = 'study-child';
-      const intent: AiInferenceIntentV1 = {schemaVersion:1,requestId:randomUUID(),runId:parent.id,logicalStepId,ownerId:actor.userId,
-        conversationId:parent.conversationId,runRevision:parent.revision,workflowEpoch:parent.workflowEpoch,contextHash:packet.packetHash,
-        dataClass:packet.dataClass ?? 'GENERAL', consent:{accepted:true,termsVersion:parent.termsVersion,profileVersion:parent.profileVersion,routeSet},
-        deadlineAt:parent.deadlineAt.toISOString(),...specification};
-      const allocation = await this.runtime.ledger.reserveInferenceIn(tx,intent);
+      const intent: AiInferenceIntentV1 = {
+        schemaVersion: 1, requestId: randomUUID(), runId: parent.id, logicalStepId, ownerId: actor.userId,
+        conversationId: parent.conversationId, runRevision: parent.revision, workflowEpoch: parent.workflowEpoch,
+        contextHash: packet.packetHash, dataClass: packet.dataClass ?? 'GENERAL',
+        consent: { accepted: true, termsVersion: parent.termsVersion, profileVersion: parent.profileVersion, routeSet },
+        deadlineAt: stageDeadlineAt.toISOString(), ...specification,
+      };
+      const allocation = await this.runtime.ledger.reserveInferenceIn(tx, intent);
       const taskId = randomUUID();
-      const binding = childTaskBindingV1Schema.parse({schemaVersion:1,taskId,revision:1,parentEpoch:parent.workflowEpoch,workflowEpoch:1,
-        writerGeneration:parent.writerGeneration,goalHash,contextHash:packet.packetHash,parentRunId:parent.id,conversationId:parent.conversationId,
-        ownerId:actor.userId,kind:'STUDY_COACH',inputHash,sourceRefIds:packet.passages.map(p=>p.sourceRef.refId),purpose:'STUDY',
-        profileVersion:parent.profileVersion,allocationId:allocation.id,deadlineAt:parent.deadlineAt.toISOString(),expiresAt:session.payloadExpiresAt.toISOString(),
-        session:{sessionId:session.id,revision:session.revision,stage:session.stage,sourcePacketHash:selected.hash}});
-      const child = await tx.aiChildTask.create({data:{id:taskId,parentRunId:parent.id,sessionId:session.id,sessionRevision:session.revision,
-        sessionStage:session.stage,ownerId:actor.userId,conversationId:parent.conversationId,kind:'STUDY_COACH',purpose:'STUDY',
-        status:'RUNNING',parentEpoch:parent.workflowEpoch,writerGeneration:parent.writerGeneration,goalHash,inputHash,contextHash:packet.packetHash,
-        binding:json(binding),allocationId:allocation.id,requestId:intent.requestId,requestHash:serviceBodyHash(intent),profileVersion:parent.profileVersion,
-        leaseToken:turn.leaseToken,leaseUntil:parent.deadlineAt,heartbeatAt:new Date(),deadlineAt:parent.deadlineAt,
-        deliveryUntil:session.payloadExpiresAt,payloadExpiresAt:session.payloadExpiresAt,metadataExpiresAt:session.metadataExpiresAt}});
-      return {session,child,binding,lease,specification,logicalStepId};
-    }, {timeout:15_000});
-    const text = 'Phiên ôn tập đã sẵn sàng.';
-    if (admitted.alreadyJoined !== undefined) return {sessionId:admitted.alreadyJoined,text};
-    const {session,child,binding,lease,specification,logicalStepId} = admitted;
-    const fence = {taskId:child.id,revision:child.revision,workflowEpoch:child.workflowEpoch,leaseToken:child.leaseToken};
-    try {
-      const view = await this.runtime.invoke(actor,parent,packet,logicalStepId,specification,signal,fence);
-      if (view.status !== 'SETTLED') throw operatorError(view.harness?.dispatchCertainty === 'NOT_SENT' ? 'UNAVAILABLE':'UNKNOWN_OUTCOME');
-      const {question} = applyCoachOutput('START','QUESTION',view.result,binding.sourceRefIds);
-      if (!question) throw operatorError('PROVIDER_RESPONSE_INVALID');
-      await this.runtime.assertPacketCurrent(actor,packet,signal);
-      signal.throwIfAborted();
-      await this.db.$transaction(async tx => {
-        await this.checkLease(tx,lease);
-        await tx.$queryRaw`SELECT id FROM ai_unified_runs WHERE id = ${parent.id} FOR UPDATE`;
-        const bound = await tx.aiUnifiedRun.findUnique({where:{id:parent.id}});
-        if (!bound || bound.status !== 'RUNNING' || bound.revision !== parent.revision || bound.workflowEpoch !== parent.workflowEpoch
-          || bound.sessionId !== session.id || bound.deadlineAt <= new Date() || bound.tombstonedAt) throw operatorError('STALE_TASK');
-        const accepted = await tx.aiStudySession.updateMany({where:{id:session.id,status:'ACTIVE',revision:session.revision,pendingTurnId:parent.turnId,
-          payloadExpiresAt:{gt:new Date()},tombstonedAt:null},data:{question:json(question),openQuestionId:question.id,pendingTurnId:null,revision:{increment:1}}});
-        if (accepted.count !== 1) throw operatorError('STALE_TASK');
-        const result = {schemaVersion:1,taskId:child.id,revision:child.revision,parentEpoch:parent.workflowEpoch,workflowEpoch:child.workflowEpoch,
-          writerGeneration:parent.writerGeneration,goalHash,contextHash:packet.packetHash,disposition:'COMPLETE',answer:text,
-          sourceRefIds:binding.sourceRefIds,limitations:[],session:binding.session};
-        const joined = await tx.aiChildTask.updateMany({where:{id:child.id,status:'RUNNING',revision:child.revision,leaseToken:child.leaseToken,
-          workflowEpoch:child.workflowEpoch,writerGeneration:child.writerGeneration,tombstonedAt:null},data:{status:'COMPLETED',result:json(result),
-          resultRevision:child.revision,resultHash:serviceBodyHash(result),joinedAt:new Date(),leaseUntil:null}});
-        if (joined.count !== 1) throw operatorError('STALE_TASK');
+      const binding = childTaskBindingV1Schema.parse({
+        schemaVersion: 1, taskId, revision: 1, parentEpoch: parent.workflowEpoch, workflowEpoch: 1,
+        writerGeneration: parent.writerGeneration, goalHash: childGoalHash, contextHash: packet.packetHash,
+        parentRunId: parent.id, conversationId: parent.conversationId, ownerId: actor.userId, kind: 'STUDY_COACH',
+        inputHash, sourceRefIds: allowedRefs, purpose: 'STUDY',
+        profileVersion: parent.profileVersion, allocationId: allocation.id,
+        deadlineAt: stageDeadlineAt.toISOString(), expiresAt: session.payloadExpiresAt.toISOString(),
+        session: { sessionId: session.id, revision: session.revision, stage: session.stage, sourcePacketHash: selectedV2.hash },
+        goal: studyGoal,
+        ...(handoffContext ? { handoffFromTaskId: handoffContext.fromTaskId, sourceArtifactId: handoffContext.artifactId } : {}),
       });
-      return {text,sessionId:session.id};
-    } catch (error) {
-      const step = await this.db.aiRunStepReservation.findUnique({where:{id:child.allocationId}});
-      const uncertain = !step || ['UNKNOWN','SENT','RESERVED'].includes(step.status);
+      const child = await tx.aiChildTask.create({ data: {
+        id: taskId, parentRunId: parent.id, sessionId: session.id, sessionRevision: session.revision,
+        sessionStage: session.stage, ownerId: actor.userId, conversationId: parent.conversationId, kind: 'STUDY_COACH', purpose: 'STUDY',
+        status: 'RUNNING', parentEpoch: parent.workflowEpoch, writerGeneration: parent.writerGeneration,
+        goalHash: childGoalHash, inputHash, contextHash: packet.packetHash,
+        binding: json(binding), allocationId: allocation.id, requestId: intent.requestId, requestHash: serviceBodyHash(intent),
+        profileVersion: parent.profileVersion, leaseToken, leaseUntil: stageDeadlineAt, heartbeatAt: new Date(),
+        deadlineAt: stageDeadlineAt, deliveryUntil: session.payloadExpiresAt,
+        payloadExpiresAt: session.payloadExpiresAt, metadataExpiresAt: session.metadataExpiresAt,
+      } });
+      return { session, child, binding, lease, specification, logicalStepId };
+    }, { timeout: 15_000 });
+
+    const text = 'Mình đã mở phiên ôn tập với Study Coach cho mục tiêu này. Bạn có thể bắt đầu trả lời ngay.';
+    if (admitted.alreadyJoined !== undefined) return { sessionId: admitted.alreadyJoined, text };
+    const { session, child, binding, lease, specification, logicalStepId } = admitted;
+    const fence = { taskId: child.id, revision: child.revision, workflowEpoch: child.workflowEpoch, leaseToken: child.leaseToken };
+    const handoffRun = isBackgroundHandoff ? { ...parent, deadlineAt: stageDeadlineAt } : parent;
+    try {
+      const view = await this.runtime.invoke(actor, handoffRun, packet, logicalStepId, specification, signal, fence);
+      if (view.status !== 'SETTLED') throw operatorError(view.harness?.dispatchCertainty === 'NOT_SENT' ? 'UNAVAILABLE' : 'UNKNOWN_OUTCOME');
+      const batch = applyBatchQuizOutput(view.result, binding.sourceRefIds, {
+        evidenceMode: studyState.evidenceMode,
+        questionTarget: studyState.questionTarget,
+      });
+      const firstItem = batch.items[0];
+      if (!firstItem) throw operatorError('PROVIDER_RESPONSE_INVALID');
+      const question = { id: firstItem.id, prompt: firstItem.prompt, choices: firstItem.choices };
+      await this.runtime.assertPacketCurrent(actor, packet, signal);
+      signal.throwIfAborted();
+      const updatedAgenda = batch.items.map((item, idx) => ({
+        index: item.index,
+        topic: item.focusConcept.slice(0, 200),
+        evidenceMode: studyState.agenda[idx]?.evidenceMode ?? studyState.evidenceMode,
+      }));
+      const updatedState: AiStudyStateV2 = {
+        ...studyState,
+        questionTarget: batch.items.length,
+        currentQuestionIndex: 1,
+        currentQuestionAttemptCount: 0,
+        agenda: updatedAgenda,
+        quizMode: 'BATCH_MCQ_V1',
+        quizItems: batch.items,
+        quizAnswers: [],
+      };
       await this.db.$transaction(async tx => {
-        if (uncertain) await this.runtime.ledger.settleInferenceIn(tx,child.requestId,'UNKNOWN');
-        await tx.aiStudySession.updateMany({where:{id:session.id,status:'ACTIVE',revision:session.revision,pendingTurnId:parent.turnId},
-          data:{...noPayload,status:'REVOKED',tombstonedAt:new Date(),revision:{increment:1}}});
-        await tx.aiChildTask.updateMany({where:{id:child.id,status:'RUNNING',revision:child.revision,leaseToken:child.leaseToken},
-          data:{status:uncertain ? 'UNKNOWN' : 'FAILED',leaseUntil:null}});
+        if (lease) await this.checkLease(tx, lease);
+        await tx.$queryRaw`SELECT id FROM ai_unified_runs WHERE id = ${parent.id} FOR UPDATE`;
+        const bound = await tx.aiUnifiedRun.findUnique({ where: { id: parent.id } });
+        if (!bound || bound.status !== 'RUNNING' || bound.revision !== parent.revision || bound.workflowEpoch !== parent.workflowEpoch
+          || bound.sessionId !== session.id || (isBackgroundHandoff ? stageDeadlineAt <= new Date() : bound.deadlineAt <= new Date()) || bound.tombstonedAt) throw operatorError('STALE_TASK');
+        const accepted = await tx.aiStudySession.updateMany({ where: { id: session.id, status: 'ACTIVE', revision: session.revision,
+          pendingTurnId: parent.turnId, payloadExpiresAt: { gt: new Date() }, tombstonedAt: null },
+          data: { question: json(question), openQuestionId: question.id, studyState: json(updatedState), pendingTurnId: null, revision: { increment: 1 } } });
+        if (accepted.count !== 1) throw operatorError('STALE_TASK');
+        const result = { schemaVersion: 1, taskId: child.id, revision: child.revision, parentEpoch: parent.workflowEpoch,
+          workflowEpoch: child.workflowEpoch, writerGeneration: parent.writerGeneration, goalHash: childGoalHash,
+          contextHash: packet.packetHash, disposition: 'COMPLETE', answer: text,
+          sourceRefIds: binding.sourceRefIds, limitations: [], session: binding.session };
+        const joined = await tx.aiChildTask.updateMany({ where: { id: child.id, status: 'RUNNING', revision: child.revision,
+          leaseToken: child.leaseToken, workflowEpoch: child.workflowEpoch, writerGeneration: parent.writerGeneration, tombstonedAt: null },
+          data: { status: 'COMPLETED', result: json(result), resultRevision: child.revision, resultHash: serviceBodyHash(result),
+            joinedAt: new Date(), leaseUntil: null } });
+        if (joined.count !== 1) throw operatorError('STALE_TASK');
+        if (isBackgroundHandoff) {
+          await tx.aiUnifiedRun.update({ where: { id: parent.id }, data: { status: 'COMPLETED' } });
+        }
+      });
+      return { text, sessionId: session.id };
+    } catch (error) {
+      const step = await this.db.aiRunStepReservation.findUnique({ where: { id: child.allocationId } });
+      const uncertain = !step || ['UNKNOWN', 'SENT', 'RESERVED'].includes(step.status);
+      await this.db.$transaction(async tx => {
+        if (uncertain) await this.runtime.ledger.settleInferenceIn(tx, child.requestId, 'UNKNOWN');
+        await tx.aiStudySession.updateMany({ where: { id: session.id, status: 'ACTIVE', revision: session.revision, pendingTurnId: parent.turnId },
+          data: { ...noPayload, status: 'REVOKED', tombstonedAt: new Date(), revision: { increment: 1 } } });
+        await tx.aiChildTask.updateMany({ where: { id: child.id, status: 'RUNNING', revision: child.revision, leaseToken: child.leaseToken },
+          data: { status: uncertain ? 'UNKNOWN' : 'FAILED', leaseUntil: null } });
       });
       throw operatorError(uncertain ? 'UNKNOWN_OUTCOME' : 'UNAVAILABLE');
     }
@@ -664,6 +957,7 @@ export class StudySessionService {
     const stepKey = { runId_logicalStepId:{runId:run.id,logicalStepId} };
     let outcome: StudyOutcome = { status:'FAILED', reason:'UNAVAILABLE', dispatchState:'NOT_SENT' };
     let update: ReturnType<typeof applyCoachOutput> | undefined;
+    let batchResult: ReturnType<typeof applyBatchQuizOutput> | undefined;
     try {
       const existing = await this.db.aiRunStepReservation.findUnique({where:stepKey});
       if (existing && ['UNKNOWN','SENT','RESERVED'].includes(existing.status)) {
@@ -708,17 +1002,27 @@ export class StudySessionService {
       run = {...run,status:'RUNNING',goalHash:packet.goalHash,contextHash:packet.packetHash};
       const input = row.input && typeof row.input === 'object' && !Array.isArray(row.input) ? row.input : {};
       if (kind === 'RESPOND' && typeof input.text !== 'string') throw operatorError('INVALID_INPUT');
+      const isBatchStart = isV2 && kind === 'START';
+      const batchProfile = isBatchStart ? await this.loadLearnerProfileConstraints(actor) : undefined;
       const priorResponses = isV2 && stage === 'SUMMARY' ? await this.priorResponses(actor, session) : [];
-      const specification = {
-        purpose:'STUDY' as const,
-        taskClass:'STUDY_TURN' as const,
-        outputSchemaRef: (isV2 ? 'ai.study.turn.v2' : 'ai.study.turn.v1') as 'ai.study.turn.v1' | 'ai.study.turn.v2',
-        maxOutputTokens:AI_UNIFIED_LIMITS.childOutputTokens,
-        messages:coachMessages(kind as StudyInvocation,stage,packet,session,kind === 'RESPOND' ? String(input.text) : undefined, priorResponses),
-      };
+      const specification = isBatchStart
+        ? {
+            purpose: 'STUDY' as const,
+            taskClass: 'STUDY_TURN' as const,
+            outputSchemaRef: 'ai.study.batch.v1' as const,
+            maxOutputTokens: AI_UNIFIED_LIMITS.childOutputTokens,
+            messages: coachBatchMessages(packet, session, undefined, batchProfile),
+          }
+        : {
+            purpose: 'STUDY' as const,
+            taskClass: 'STUDY_TURN' as const,
+            outputSchemaRef: (isV2 ? 'ai.study.turn.v2' : 'ai.study.turn.v1') as 'ai.study.turn.v1' | 'ai.study.turn.v2',
+            maxOutputTokens: AI_UNIFIED_LIMITS.childOutputTokens,
+            messages: coachMessages(kind as StudyInvocation, stage, packet, session, kind === 'RESPOND' ? String(input.text) : undefined, priorResponses),
+          };
       const result = existing?.status === 'SETTLED' && existing.providerRequestId
-        ? await this.runtime.cpm.getCapabilityRequest('ai-service','companion-text',existing.providerRequestId,['ai:companion:use'])
-        : await this.runtime.invoke(actor,run,packet,logicalStepId,specification,boundedSignal);
+        ? await this.runtime.cpm.getCapabilityRequest('ai-service', 'companion-text', existing.providerRequestId, ['ai:companion:use'])
+        : await this.runtime.invoke(actor, run, packet, logicalStepId, specification, boundedSignal);
       outcome.dispatchState = result.status === 'SETTLED' ? 'SENT' : result.harness?.dispatchCertainty ?? 'UNKNOWN';
       if (result.status !== 'SETTLED') throw operatorError(outcome.dispatchState === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : 'UNAVAILABLE');
       const targetIndex = kind === 'NEXT'
@@ -726,27 +1030,38 @@ export class StudySessionService {
         : Math.max(1, v2State?.currentQuestionIndex ?? 1);
       const currentAgenda = v2State?.agenda.find(a => a.index === targetIndex) ?? v2State?.agenda[0];
       const questionEvidenceMode = stage === 'SUMMARY' ? v2State?.evidenceMode : (currentAgenda?.evidenceMode ?? v2State?.evidenceMode);
-      const allowedRefs = isV2 && v2State && questionEvidenceMode === 'GENERAL'
+      const allowedRefs = isV2 && v2State && stage !== 'SUMMARY' && questionEvidenceMode === 'GENERAL'
         ? []
         : packet.passages.map(p => p.sourceRef.refId);
-      update = applyCoachOutput(
-        kind as StudyInvocation,
-        stage,
-        result.result,
-        allowedRefs,
-        isV2 && v2State ? {
-          sessionVersion: 2,
+      if (isBatchStart && v2State) {
+        batchResult = applyBatchQuizOutput(result.result, packet.passages.map(p => p.sourceRef.refId), {
           evidenceMode: v2State.evidenceMode,
-          questionEvidenceMode,
+          questionTarget: v2State.questionTarget,
+        });
+        const firstItem = batchResult.items[0];
+        if (!firstItem) throw operatorError('PROVIDER_RESPONSE_INVALID');
+        update = { question: { id: firstItem.id, prompt: firstItem.prompt, choices: firstItem.choices } };
+      } else {
+        update = applyCoachOutput(
+          kind as StudyInvocation,
           stage,
-          legacyMixedAgenda: stage !== 'SUMMARY' && currentAgenda?.evidenceMode === 'MIXED',
-        } : undefined,
-      );
+          result.result,
+          allowedRefs,
+          isV2 && v2State ? {
+            sessionVersion: 2,
+            evidenceMode: v2State.evidenceMode,
+            questionEvidenceMode,
+            stage,
+            legacyMixedAgenda: stage !== 'SUMMARY' && currentAgenda?.evidenceMode === 'MIXED',
+          } : undefined,
+        );
+      }
       await this.runtime.assertPacketCurrent(actor,packet,boundedSignal);
       boundedSignal.throwIfAborted();
       outcome = completed(session,'SENT');
     } catch (error) {
       update = undefined;
+      batchResult = undefined;
       const step = await this.db.aiRunStepReservation.findUnique({where:stepKey});
       const dispatchState = step?.status === 'SETTLED' ? 'SENT' : step && ['UNKNOWN','RESERVED','SENT'].includes(step.status) ? 'UNKNOWN' : outcome.dispatchState;
       const failure = code(error);
@@ -772,18 +1087,43 @@ export class StudySessionService {
       if (changed.count !== 1) throw operatorError('STALE_TASK');
       const currentIsV2 = (current as { sessionVersion?: unknown }).sessionVersion === 2;
       const currentState = currentIsV2 ? parseStudyStateV2(current as { sessionVersion?: unknown; studyState?: unknown }) : undefined;
-      const command = update && currentIsV2 && typeof tx.aiStudySessionCommand?.findFirst === 'function'
+      const command = currentIsV2 && typeof tx.aiStudySessionCommand?.findFirst === 'function'
         ? await tx.aiStudySessionCommand.findFirst({ where: { sessionId: session.id, ownerId: actor.userId, runId: boundRun.id, turnId: row.id } })
         : null;
       const cmdKind = command?.kind;
+      const isBatchReveal = cmdKind === 'REVEAL' && currentState?.quizMode === 'BATCH_MCQ_V1';
       let nextStateJson: Prisma.InputJsonValue | undefined;
       if (update && currentIsV2 && currentState) {
         let nextState = { ...currentState };
-        if (update.question && (cmdKind === 'START' || cmdKind === 'NEXT')) {
+        if (batchResult && cmdKind === 'START') {
+          nextState = {
+            ...nextState,
+            questionTarget: batchResult.items.length,
+            currentQuestionIndex: 1,
+            currentQuestionAttemptCount: 0,
+            agenda: batchResult.items.map((item, idx) => ({
+              index: item.index,
+              topic: item.focusConcept.slice(0, 200),
+              evidenceMode: nextState.agenda[idx]?.evidenceMode ?? nextState.evidenceMode,
+            })),
+            quizMode: 'BATCH_MCQ_V1',
+            quizItems: batchResult.items,
+            quizAnswers: [],
+          };
+        } else if (update.question && (cmdKind === 'START' || cmdKind === 'NEXT')) {
           nextState = {
             ...nextState,
             currentQuestionIndex: Math.min(nextState.questionTarget, nextState.currentQuestionIndex + 1),
             currentQuestionAttemptCount: 0,
+          };
+        }
+        if (isBatchReveal && current.openQuestionId && update.explanation) {
+          nextState = {
+            ...nextState,
+            aiDeepAnalysisByQuestionId: {
+              ...(nextState.aiDeepAnalysisByQuestionId ?? {}),
+              [current.openQuestionId]: update.explanation,
+            },
           };
         }
         if (cmdKind === 'RESPOND') {
@@ -793,13 +1133,13 @@ export class StudySessionService {
           nextState = {
             ...nextState,
             currentQuestionAttemptCount: Math.min(2, nextState.currentQuestionAttemptCount + 1),
-            completedQuestionIds: completedIds.slice(0, 6),
+            completedQuestionIds: completedIds.slice(0, 10),
           };
         }
         if (current.stage === 'REVEALED' && current.openQuestionId && !nextState.completedQuestionIds.includes(current.openQuestionId)) {
           nextState = {
             ...nextState,
-            completedQuestionIds: [...nextState.completedQuestionIds, current.openQuestionId].slice(0, 6),
+            completedQuestionIds: [...nextState.completedQuestionIds, current.openQuestionId].slice(0, 10),
           };
         }
         nextStateJson = json(nextState);
@@ -807,12 +1147,13 @@ export class StudySessionService {
       const closed = current.stage === 'SUMMARY' || (!currentIsV2 && current.usedGenerates + current.reservedGenerates >= current.maxGenerates);
       const stale = outcome.reason === 'SOURCE_UNAVAILABLE' || outcome.reason === 'CONSENT_STALE';
       const data: Prisma.AiStudySessionUpdateManyMutationInput = update ? {
-        ...update,
+        ...(isBatchReveal ? {} : update),
         ...(update.question ? { openQuestionId: update.question.id } : {}),
         ...(nextStateJson ? { studyState: nextStateJson } : {}),
         pendingTurnId: null,
         status: closed ? 'COMPLETED' : 'ACTIVE',
       } : stale ? { ...noPayload, status: 'REVOKED', tombstonedAt: now }
+        : isBatchReveal ? { pendingTurnId: null, status: 'ACTIVE' }
         : { ...noPayload, status: 'CANCELLED', tombstonedAt: now };
       await tx.aiStudySession.updateMany({where:{id:session.id,status:'ACTIVE',revision:boundRun.sessionRevision!,pendingTurnId:row.id},
         data:{...data, revision:{increment:1}}});

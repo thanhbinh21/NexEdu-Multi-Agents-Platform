@@ -109,9 +109,19 @@ export function normalizeNullishStudyCoachFields(raw: unknown): unknown {
   return cleaned;
 }
 
+export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const value = raw as Record<string, unknown>;
+  if (value.kind !== 'DELEGATE') return raw;
+  const optionalDelegateFields = new Set(['followUpChildKind', 'followUpGoal']);
+  return Object.fromEntries(
+    Object.entries(value).filter(([key, field]) => !(optionalDelegateFields.has(key) && (field === null || field === undefined))),
+  );
+}
+
 export const unifiedModelOutputs = new Map<string,z.ZodType<Record<string,unknown>>>([
   ['ai.main.decision.v1', aiRunDecisionV1Schema],
-  ['ai.main.decision.v2', aiRunDecisionV2Schema],
+  ['ai.main.decision.v2', z.preprocess(normalizeNullishMainDecisionFields, aiRunDecisionV2Schema)],
   ['ai.study.turn.v1', z.preprocess(normalizeNullishStudyCoachFields, z.object({schemaVersion:z.literal(1),stage:z.enum(['QUESTION','FEEDBACK','REVEALED','SUMMARY']),
     question:z.object({prompt:modelText(2000),choices:z.array(modelText(500)).min(2).max(8).optional()}).strict().optional(),
     feedback:modelText(3000).optional(),hint:modelText(2000).optional(),explanation:modelText(4000).optional(),summary:modelText(4000).optional(),
@@ -122,6 +132,18 @@ export const unifiedModelOutputs = new Map<string,z.ZodType<Record<string,unknow
     feedback:modelText(3000).optional(),hint:modelText(2000).optional(),explanation:modelText(4000).optional(),summary:modelText(4000).optional(),
     sourceRefIds,limitations}).strict().refine(v => (v.stage === 'REVEALED' || v.explanation === undefined)
       && ({QUESTION:v.question,FEEDBACK:v.feedback,REVEALED:v.explanation,SUMMARY:v.summary})[v.stage] !== undefined))],
+  ['ai.study.batch.v1', z.object({
+    schemaVersion: z.literal(1),
+    questions: z.array(z.object({
+      prompt: modelText(2_000),
+      choices: z.array(modelText(500)).length(4),
+      correctIndex: z.number().int().min(0).max(3),
+      explanation: modelText(2_000),
+      focusConcept: modelText(240),
+    }).strict()).min(5).max(10),
+    sourceRefIds,
+    limitations,
+  }).strict()],
   ['ai.analysis.result.v1', z.object({schemaVersion:z.literal(1),title:modelText(240),summary:modelText(2000),
     body:modelText(12_000),sourceRefIds,limitations}).strict()],
 ]);

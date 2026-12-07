@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   activateAiBackgroundTransport,
+  bootstrapLocalAiBackgroundTransport,
   pauseAiBackgroundTransport,
   restoreAiBackgroundTransport,
 } from '../../../src/learning-operator/jobs/background-transport-activation.js';
@@ -239,5 +240,122 @@ describe('AI background transport J9 fenced restore (KAFKA -> DATABASE)', () => 
     const conflict = frozenKafkaFixture({ casCount: 0 });
     await expect(restoreAiBackgroundTransport(conflict.prisma as never, { expectedGeneration: 5, apply: true }))
       .rejects.toThrow('BACKGROUND_RESTORE_CAS_CONFLICT');
+  });
+});
+
+describe('AI background transport guarded clean-local bootstrap', () => {
+  function cleanLocalFixture(options: {
+    state?: string;
+    generation?: number;
+    lane?: string;
+    nonEmptyModel?: string;
+    casCount?: number;
+  } = {}) {
+    const updateMany = vi.fn(async () => ({ count: options.casCount ?? 1 }));
+    const executeRaw = vi.fn(async () => undefined);
+    const queryRaw = vi.fn(async () => [{
+      state: options.state ?? 'FROZEN',
+      generation: options.generation ?? 1,
+      lane: options.lane ?? 'DATABASE',
+    }]);
+    const check = (name: string) => ({
+      findFirst: vi.fn(async () => options.nonEmptyModel === name ? { id: 'existing-row' } : null),
+    });
+    const tx = {
+      $executeRaw: executeRaw,
+      $queryRaw: queryRaw,
+      aiProviderRequest: check('aiProviderRequest'),
+      aiProviderAttempt: check('aiProviderAttempt'),
+      aiProviderDailyUsage: check('aiProviderDailyUsage'),
+      aiTranscriptionRequest: check('aiTranscriptionRequest'),
+      aiAgentJobOutbox: check('aiAgentJobOutbox'),
+      learningOperatorTask: check('learningOperatorTask'),
+      learningOperatorUsageAttempt: check('learningOperatorUsageAttempt'),
+      learningCompanionConversation: check('learningCompanionConversation'),
+      learningCompanionTurn: check('learningCompanionTurn'),
+      learningOperatorOperation: check('learningOperatorOperation'),
+      aiStudySession: check('aiStudySession'),
+      aiUnifiedRun: check('aiUnifiedRun'),
+      aiChildTask: check('aiChildTask'),
+      researchTask: check('researchTask'),
+      aiRuntimeAuthority: { updateMany },
+    };
+    const prisma = { $transaction: vi.fn(async (work: (client: typeof tx) => Promise<unknown>) => work(tx)) };
+    return { prisma, tx };
+  }
+
+  it('refuses remote non-local database URLs before inspecting authority', async () => {
+    const f = cleanLocalFixture();
+    await expect(bootstrapLocalAiBackgroundTransport(f.prisma as never, {
+      expectedGeneration: 1, apply: true, databaseUrl: 'postgresql://user:pass@ep-cool-pooler.us-east-2.aws.neon.tech/nexedu_ai',
+    })).rejects.toThrow('LOCAL_TARGET_REQUIRED');
+    expect(f.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses unless authority is FROZEN on DATABASE at expectedGeneration', async () => {
+    for (const bad of [{ state: 'ACTIVE' }, { lane: 'KAFKA' }, { generation: 2 }]) {
+      const f = cleanLocalFixture(bad);
+      await expect(bootstrapLocalAiBackgroundTransport(f.prisma as never, {
+        expectedGeneration: 1, apply: true, databaseUrl: 'postgresql://user:pass@127.0.0.1:5433/nexedu_ai',
+      })).resolves.toMatchObject({ ready: false, initialized: false, reason: 'AUTHORITY_NOT_READY' });
+      expect(f.tx.aiRuntimeAuthority.updateMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    'aiProviderRequest', 'aiProviderAttempt', 'aiProviderDailyUsage', 'aiAgentJobOutbox',
+    'learningOperatorTask', 'learningCompanionConversation', 'aiStudySession', 'aiUnifiedRun', 'researchTask',
+  ])('blocks bootstrap with LOCAL_STATE_NOT_EMPTY when %s has existing rows', async (nonEmptyModel) => {
+    const f = cleanLocalFixture({ nonEmptyModel });
+    await expect(bootstrapLocalAiBackgroundTransport(f.prisma as never, {
+      expectedGeneration: 1, apply: true, databaseUrl: 'postgresql://user:pass@127.0.0.1:5433/nexedu_ai',
+    })).resolves.toMatchObject({ ready: false, initialized: false, reason: 'LOCAL_STATE_NOT_EMPTY' });
+    expect(f.tx.aiRuntimeAuthority.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps dry-run read-only without taking admission lock', async () => {
+    const f = cleanLocalFixture();
+    await expect(bootstrapLocalAiBackgroundTransport(f.prisma as never, {
+      expectedGeneration: 1, apply: false, databaseUrl: 'postgresql://user:pass@127.0.0.1:5433/nexedu_ai',
+    })).resolves.toMatchObject({ ready: true, initialized: false, generation: 1, lane: 'KAFKA' });
+    expect(f.tx.$executeRaw).not.toHaveBeenCalled();
+    expect(f.tx.aiRuntimeAuthority.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('transitions clean local FROZEN/DATABASE generation to ACTIVE/KAFKA with CAS', async () => {
+    const f = cleanLocalFixture();
+    await expect(bootstrapLocalAiBackgroundTransport(f.prisma as never, {
+      expectedGeneration: 1, apply: true, databaseUrl: 'postgresql://user:pass@127.0.0.1:5433/nexedu_ai',
+    })).resolves.toMatchObject({ ready: true, initialized: true, generation: 1, lane: 'KAFKA' });
+    expect(f.tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(f.tx.aiRuntimeAuthority.updateMany).toHaveBeenCalledWith({
+      where: { id: 'ai', state: 'FROZEN', generation: 1, backgroundTransportLane: 'DATABASE' },
+      data: { state: 'ACTIVE', backgroundTransportLane: 'KAFKA' },
+    });
+
+    const conflict = cleanLocalFixture({ casCount: 0 });
+    await expect(bootstrapLocalAiBackgroundTransport(conflict.prisma as never, {
+      expectedGeneration: 1, apply: true, databaseUrl: 'postgresql://user:pass@127.0.0.1:5433/nexedu_ai',
+    })).rejects.toThrow('BACKGROUND_BOOTSTRAP_CAS_CONFLICT');
+  });
+
+  it('rejects non-postgres protocols, non-public schemas, and NODE_ENV=production', async () => {
+    const f = cleanLocalFixture();
+    await expect(bootstrapLocalAiBackgroundTransport(f.prisma as never, {
+      expectedGeneration: 1, apply: false, databaseUrl: 'http://localhost:5433/nexedu_ai',
+    })).rejects.toThrow('LOCAL_TARGET_REQUIRED');
+    await expect(bootstrapLocalAiBackgroundTransport(f.prisma as never, {
+      expectedGeneration: 1, apply: false, databaseUrl: 'postgresql://user:pass@127.0.0.1:5433/nexedu_ai?schema=shadow',
+    })).rejects.toThrow('LOCAL_TARGET_REQUIRED');
+
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      await expect(bootstrapLocalAiBackgroundTransport(f.prisma as never, {
+        expectedGeneration: 1, apply: false, databaseUrl: 'postgresql://user:pass@127.0.0.1:5433/nexedu_ai',
+      })).rejects.toThrow('LOCAL_TARGET_REQUIRED');
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+    }
   });
 });

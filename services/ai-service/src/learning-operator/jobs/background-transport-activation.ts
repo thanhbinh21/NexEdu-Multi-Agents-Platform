@@ -7,8 +7,29 @@ import { LIVE_OPERATOR_STATUSES, operatorAdmissionLock } from '../operator-task.
 import { applyLocalEnvDefaults } from '../../process-role.js';
 
 export type BackgroundTransportActivationInput = { expectedGeneration: number; apply: boolean };
+export type BackgroundTransportBootstrapInput = { expectedGeneration: number; apply: boolean; databaseUrl?: string };
 export type BackgroundTransportPauseInput = { expectedGeneration: number; apply: boolean };
 export type BackgroundTransportRestoreInput = { expectedGeneration: number; apply: boolean };
+
+function assertLocalAiDatabaseUrl(databaseUrl?: string): void {
+  if (process.env.NODE_ENV === 'production') throw new Error('LOCAL_TARGET_REQUIRED');
+  const raw = databaseUrl?.trim();
+  if (!raw) throw new Error('LOCAL_TARGET_REQUIRED');
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('LOCAL_TARGET_REQUIRED');
+  }
+  const dbName = parsed.pathname.replace(/^\//u, '');
+  const schema = parsed.searchParams.get('schema')?.trim() || 'public';
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol)
+    || !['127.0.0.1', 'localhost'].includes(parsed.hostname)
+    || dbName !== 'nexedu_ai'
+    || schema !== 'public') {
+    throw new Error('LOCAL_TARGET_REQUIRED');
+  }
+}
 
 export async function pauseAiBackgroundTransport(prisma: PrismaService, input: BackgroundTransportPauseInput) {
   if (!Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration < 1) throw new Error('INVALID_ACTIVATION_GENERATION');
@@ -171,6 +192,54 @@ export async function restoreAiBackgroundTransport(prisma: PrismaService, input:
   }, { timeout: 15_000 });
 }
 
+export async function bootstrapLocalAiBackgroundTransport(prisma: PrismaService, input: BackgroundTransportBootstrapInput) {
+  if (!Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration < 1) throw new Error('INVALID_ACTIVATION_GENERATION');
+  assertLocalAiDatabaseUrl(input.databaseUrl ?? process.env.DATABASE_URL_AI);
+  return prisma.$transaction(async tx => {
+    const [authority] = input.apply
+      ? await tx.$queryRaw<Array<{ state: string; generation: number; lane: string }>>`
+        SELECT state, generation, background_transport_lane AS lane
+        FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE
+      `
+      : await tx.$queryRaw<Array<{ state: string; generation: number; lane: string }>>`
+        SELECT state, generation, background_transport_lane AS lane
+        FROM ai_runtime_authorities WHERE id = 'ai'
+      `;
+    if (input.apply) await operatorAdmissionLock(tx, { authorityAlreadyLocked: true });
+    if (authority?.state !== 'FROZEN' || authority.generation !== input.expectedGeneration || authority.lane !== 'DATABASE') {
+      return { ready: false, initialized: false, reason: 'AUTHORITY_NOT_READY' };
+    }
+
+    const checks: Array<[string, Promise<{ id: string } | null>]> = [
+      ['AI_PROVIDER_REQUEST_PRESENT', tx.aiProviderRequest.findFirst({ select: { id: true } })],
+      ['AI_PROVIDER_ATTEMPT_PRESENT', tx.aiProviderAttempt.findFirst({ select: { id: true } })],
+      ['AI_PROVIDER_DAILY_USAGE_PRESENT', tx.aiProviderDailyUsage.findFirst({ select: { id: true } })],
+      ['AI_TRANSCRIPTION_REQUEST_PRESENT', tx.aiTranscriptionRequest.findFirst({ select: { id: true } })],
+      ['AI_AGENT_OUTBOX_PRESENT', tx.aiAgentJobOutbox.findFirst({ select: { id: true } })],
+      ['OPERATOR_TASK_PRESENT', tx.learningOperatorTask.findFirst({ select: { id: true } })],
+      ['OPERATOR_USAGE_ATTEMPT_PRESENT', tx.learningOperatorUsageAttempt.findFirst({ select: { id: true } })],
+      ['COMPANION_CONVERSATION_PRESENT', tx.learningCompanionConversation.findFirst({ select: { id: true } })],
+      ['COMPANION_TURN_PRESENT', tx.learningCompanionTurn.findFirst({ select: { id: true } })],
+      ['OPERATOR_OPERATION_PRESENT', tx.learningOperatorOperation.findFirst({ select: { id: true } })],
+      ['STUDY_SESSION_PRESENT', tx.aiStudySession.findFirst({ select: { id: true } })],
+      ['UNIFIED_RUN_PRESENT', tx.aiUnifiedRun.findFirst({ select: { id: true } })],
+      ['CHILD_TASK_PRESENT', tx.aiChildTask.findFirst({ select: { id: true } })],
+      ['RESEARCH_TASK_PRESENT', tx.researchTask.findFirst({ select: { id: true } })],
+    ];
+    const results = await Promise.all(checks.map(([, query]) => query));
+    const blockers = checks.filter((_, index) => Boolean(results[index])).map(([code]) => code);
+    if (blockers.length) return { ready: false, initialized: false, reason: 'LOCAL_STATE_NOT_EMPTY', blockers };
+    if (!input.apply) return { ready: true, initialized: false, generation: input.expectedGeneration, lane: 'KAFKA' as const };
+
+    const changed = await tx.aiRuntimeAuthority.updateMany({
+      where: { id: 'ai', state: 'FROZEN', generation: input.expectedGeneration, backgroundTransportLane: 'DATABASE' },
+      data: { state: 'ACTIVE', backgroundTransportLane: 'KAFKA' },
+    });
+    if (changed.count !== 1) throw new Error('BACKGROUND_BOOTSTRAP_CAS_CONFLICT');
+    return { ready: true, initialized: true, generation: input.expectedGeneration, lane: 'KAFKA' as const };
+  }, { timeout: 15_000 });
+}
+
 async function main(): Promise<void> {
   const serviceDir = path.dirname(fileURLToPath(import.meta.url));
   const envPath = [path.resolve(serviceDir, '../../../.env'), path.resolve(process.cwd(), '.env')].find(fs.existsSync);
@@ -179,6 +248,7 @@ async function main(): Promise<void> {
   let apply = false;
   let pause = false;
   let restore = false;
+  let bootstrapLocal = false;
   for (let index = 2; index < process.argv.length; index++) {
     const arg = process.argv[index];
     if (arg === '--generation') {
@@ -189,10 +259,12 @@ async function main(): Promise<void> {
     else if (arg === '--dry-run') apply = false;
     else if (arg === '--pause') pause = true;
     else if (arg === '--restore') restore = true;
+    else if (arg === '--bootstrap-local') bootstrapLocal = true;
     else generation = undefined;
   }
-  if (!Number.isSafeInteger(generation) || !generation || (pause && restore)) {
-    const command = pause ? 'pause' : restore ? 'restore' : 'activate';
+  const modeCount = Number(pause) + Number(restore) + Number(bootstrapLocal);
+  if (!Number.isSafeInteger(generation) || !generation || modeCount > 1) {
+    const command = pause ? 'pause' : restore ? 'restore' : bootstrapLocal ? 'bootstrap-local' : 'activate';
     process.stderr.write(`Usage: pnpm ai:background:${command} -- --generation <expected-generation> [--dry-run|--apply]\n`);
     process.exitCode = 2;
     return;
@@ -201,6 +273,7 @@ async function main(): Promise<void> {
   let prisma: PrismaService | undefined;
   let cacheReady = false;
   try {
+    if (bootstrapLocal) assertLocalAiDatabaseUrl(process.env.DATABASE_URL_AI);
     if (apply && !pause && !restore) {
       const redisUrl = process.env.CACHE_REDIS_URL?.trim();
       if (!redisUrl) throw new Error('BACKGROUND_REDIS_REQUIRED');
@@ -217,7 +290,9 @@ async function main(): Promise<void> {
       ? await pauseAiBackgroundTransport(prisma, { expectedGeneration: generation, apply })
       : restore
         ? await restoreAiBackgroundTransport(prisma, { expectedGeneration: generation, apply })
-        : await activateAiBackgroundTransport(prisma, { expectedGeneration: generation, apply });
+        : bootstrapLocal
+          ? await bootstrapLocalAiBackgroundTransport(prisma, { expectedGeneration: generation, apply })
+          : await activateAiBackgroundTransport(prisma, { expectedGeneration: generation, apply });
     process.stdout.write(`${JSON.stringify(result)}\n`);
     if (!result.ready) process.exitCode = 2;
   } catch {
