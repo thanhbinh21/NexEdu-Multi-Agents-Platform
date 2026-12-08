@@ -3,7 +3,7 @@
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 
 const NOTIFICATION_PREFIX =
-  process.env.NEXT_PUBLIC_NOTIFICATION_PREFIX || '/notification';
+  process.env.NOTIFICATION_PREFIX || process.env.NEXT_PUBLIC_NOTIFICATION_PREFIX || '/notification';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 

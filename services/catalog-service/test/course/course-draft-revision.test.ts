@@ -182,7 +182,8 @@ describe('CourseController draft revision', () => {
   });
 
   it('returns only published CourseVersion metadata for version-scoped Creator FAQ editing', async () => {
-    const publishedVersions = [{ id: 'version-2', versionNumber: 2, title: 'Published history', status: 'RETIRED', publishedAt: new Date() }];
+    const publishedAt = new Date();
+    const publishedVersions = [{ id: 'version-2', versionNumber: 2, title: 'Published history', status: 'RETIRED', publishedAt, sections: [] }];
     prisma.course.findUnique.mockResolvedValue({
       ...courseFixture(3), authoringDraft: null, versions: [{ id: 'version-3', versionNumber: 3, title: 'Current', completionPolicy: null }], _count: { chapters: 0 },
     });
@@ -195,7 +196,7 @@ describe('CourseController draft revision', () => {
     } as any, response);
 
     expect(state.status).toBe(200);
-    expect(state.body.data.publishedVersions).toEqual(publishedVersions);
+    expect(state.body.data.publishedVersions).toEqual([{ id: 'version-2', versionNumber: 2, title: 'Published history', status: 'RETIRED', publishedAt, lessons: [] }]);
     expect(prisma.courseVersion.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { courseId: 'course-1', publishedAt: { not: null } },
       orderBy: { versionNumber: 'desc' }, take: 50,

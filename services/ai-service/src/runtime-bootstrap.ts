@@ -1,17 +1,17 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadLocalEnv as loadEnvFile } from '@lms/env-validator';
 import { initCache } from '@lms/cache';
 import { loadServiceAuthConfig, loadServiceClientAuthConfig } from './integrations/service-client-auth.config.js';
 import { applyAiDevelopmentDefaults } from './config.js';
-import { applyLocalEnvDefaults, applyProviderDispatchForRole, resolveAiProcessRole } from './process-role.js';
+import { applyProviderDispatchForRole, resolveAiProcessRole } from './process-role.js';
 import { browserLiveSession } from './qualification/browser-live-session.js';
 
 export function loadLocalEnv(): void {
   const serviceDir = path.dirname(fileURLToPath(import.meta.url));
-  const candidatePaths = [path.resolve(serviceDir, '../.env'), path.resolve(process.cwd(), 'services/ai-service/.env'), path.resolve(process.cwd(), '.env')];
-  const envPath = candidatePaths.find(candidate => fs.existsSync(candidate));
-  if (envPath) applyLocalEnvDefaults(fs.readFileSync(envPath, 'utf8'), process.env);
+  loadEnvFile({
+    envPaths: [path.resolve(serviceDir, '../.env'), path.resolve(process.cwd(), 'services/ai-service/.env'), path.resolve(process.cwd(), '.env')],
+  });
   applyAiDevelopmentDefaults(process.env);
 }
 

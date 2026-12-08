@@ -3794,6 +3794,9 @@ export class LearningController {
       canManage = pathContext.actorCanManage;
       configurationRevision = pathContext.qaConfigurationRevision;
     } else if (input.actorRole === 'CREATOR' && input.courseId) {
+      if (course && (typeof course.instructorId !== 'string' || !course.instructorId.trim())) {
+        throw new ServiceUnavailableException('Course owner could not be verified');
+      }
       canManage = course?.instructorId === input.actorId;
       if (canManage) {
         const eligibility = await checkCreatorMutationEligibility(input.actorId, input.actorRole);

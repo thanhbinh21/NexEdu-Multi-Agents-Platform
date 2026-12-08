@@ -488,7 +488,7 @@ export async function assertRoadmapSnapshot(api, adminToken, baseline) {
   return snapshot;
 }
 
-const gateway = () => process.env.KONG_BASE_URL || process.env.GATEWAY_URL || 'http://localhost:8000';
+const gateway = () => process.env.GATEWAY_URL || process.env.KONG_BASE_URL || 'http://localhost:8000';
 
 async function ownerApi(path, { method = 'GET', token, body } = {}) {
   const response = await fetch(`${assertLocalGatewayUrl(gateway())}${path}`, {

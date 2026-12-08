@@ -1,5 +1,17 @@
 # Danh mục hình báo cáo
 
+## RPT-037 — Hình báo cáo khởi nghiệp riêng, 08/12/2026
+
+Đích Docs `15AijaR6hkIy2FMQli1kS7tB5-kOnf5iIPhhjePOQsYg`, tab `t.0`; không sửa hình luận văn gốc. Hình4.1 dùng BUS-001-value-ecosystem, native object `kix.cth6xoqm871t`,439pt; giữ nguồn drawio/PNG/SVG hiện có. Hình8.1 dùng [renderer](../research/startup-final-chart.py) và [PNG](../research/startup-finance-final-chart.png), dữ liệu từ startup-finance-model.json; chỉ3 kịch bản Path-only, không gồm Premium. Native object `kix.kcyqrrv0trdc`,439×344,93pt, căn giữa. Đã xem nguồn và PDF toàn trang29 của bản36trang; nhãn/đơn vị/legend không chồng. Hai hình đều có caption,diễn giải và có trong danh mục. Bản biểu đồ6đường cũ không còn được dùng trong Docs.
+
+## RPT-036 — Hình 3.1 do tác giả bổ sung, 08/12/2026
+
+Giữ nguyên bitmap lấy từ ảnh hiện hành trên Docs, không dùng bản UC local cũ hoặc vẽ lại. [Nguồn bitmap](../research/rpt036-usecase-original.png), SHA256 `6BB8271DB8984BFFC95E286BBBF68A3F1341E791DBAD15A95706FBD471CB3953`, 1187×2048px. Native object hiện `kix.d1fag9aiuqi5`, kích thước 336,1621×580pt, căn giữa; tiêu đề–hình–caption cùng trang PDF42. Chỉ thay bố trí, nội dung ảnh không đổi. Chi tiết nhỏ cần kiểm bản in A4. Các sơ đồ khác giữ nguyên.
+
+## RPT-033 — Kiến trúc và thực nghiệm bổ sung, 07/12/2026
+
+Đồng bộ plugin:3.52←ARCH001;3.53←ARCH009 thayC4;3.54←ARCH002;3.56←ARCH006;3.65←ARCH011. Thêm2.1←ARCH016;4.11←EXP11GuestBackend;4.12←EXP12CreatorContents;4.13←EXP13CreatorRevenue;4.14←ARCH017. AWS là thiết kế chưa nghiệm thucloud; ảnhCreator giữtrống/0doanhthu. EXP14Admin skeleton khôngembed. Không vẽ lạiUC/Activity/Sequence/ERD. Cuối82captionhình khớpdanhmục; objectIDs/revision trong `research/rpt033-final-verification.json`. Đã xem nguồn/trangPDF đại diện kiểm khung/caption; chữ nhỏ cần phóng to, ERDCatalog/Learning vẫn cần kiểm bản in.
+
 ## RPT-032 — Đối chiếu ERD trên bản render, 07/12/2026
 
 Sáu ảnh 3.57–3.62 giữ object IDs bên dưới, đúng thứ tự Auth/Catalog/Learning/Payment/AI/Platform. Đã so ảnh trích từ PDF plugin với PNG ERD_ALL: ba ảnh khớp pixel tuyệt đối, ba ảnh còn lại khớp nguồn sau resample (RGB MAE <0,76/255). Không generate/thay ảnh. Catalog/Learning chi tiết nhỏ trên A4 cần kiểm bản in hoặc xem phóng to; không khẳng định đạt legibility toàn bộ thuộc tính.
@@ -267,4 +279,8 @@ Hình tổng hợp mới: [README](ARCH-018-ai-governance/README.md) · [Draw.io
 # ARCH-019 — tinh giản icon grid, 07/12/2026
 
 [Core Engineering Techniques & Design Patterns](ARCH-019-core-engineering/README.md): giữ tám nhóm, 48→32 mục, bốn mục/nhóm; mỗi kỹ thuật có logo công nghệ phù hợp hoặc generic icon. Draw.io/SVG/PNG canonical cập nhật tại chỗ; không thay source hoặc ảnh nhúng Docs.
+
+## RPT-034 — Tái nhóm ảnh thực nghiệm, 08/12/2026
+
+Docs chính/tabt.0: nguồnEXP-001 giữ nguyên, chỉ chuyển3ảnh khỏi4.3.9. `11-guest-backend-roadmap-structure.png`→4.3.1/Hình4.2/object`kix.jstexemvl0vy`; `12-creator-contents.png`→4.3.5/Hình4.8/object`kix.mbki2rkmz3sx`; `13-creator-revenue.png`→4.3.5/Hình4.9/object`kix.2dpb60okg4ua`. Các caption4.1–4.14 đổi theo thứtự hiệnhành, danhmục82hình khớp body. Không thay UC/Activity/Sequence/ERD hoặc tạo ảnh giả; ba nhómAI ở3.5.5 dẫn lại các hình nghiệp vụ/điềuphối hiệncó để tránh trùng. PDF237trang quétcấu trúc, xem trangđại diện; không nghiệmthu từngảnh mới tại bảnin. [Manifest](../research/round4-final-verification.json).
 

@@ -73,7 +73,7 @@ describe('Learning Companion shared contracts', () => {
       features: { history: true, actions: false, context: true, practice: false, images: false, memory: false },
       bounds: { textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000, historyMessages: 16,
         inputTokens: 12000, passages: 6, contextRefs: 5, supportingCards: 3, relatedCards: 3, turnTimeoutMs: 90000, retrievalTimeoutMs: 3000,
-        turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 7, metadataRetentionDays: 30 } } as const;
+        turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 365, metadataRetentionDays: 365 } } as const;
     expect(companionCapabilitiesSchema.safeParse({ ...base, backupConsentProfile: profile }).success).toBe(true);
     expect(companionCapabilitiesSchema.safeParse(base).success).toBe(true);
     expect(companionCapabilitiesSchema.safeParse({ ...base, backupConsentProfile: { ...profile, apiKey: 'never-expose' } }).success).toBe(false);
@@ -433,7 +433,7 @@ describe('Learning Companion shared contracts', () => {
       textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000,
       historyMessages: 16, inputTokens: 12000, passages: 6, contextRefs: 5, supportingCards: 3, relatedCards: 3,
       turnTimeoutMs: 90000, retrievalTimeoutMs: 3000, turnsPerActorDay: null, turnsPerProfileDay: null,
-      payloadRetentionDays: 7, metadataRetentionDays: 30,
+      payloadRetentionDays: 365, metadataRetentionDays: 365,
     };
     const capabilities = {
       enabled: false, mode: 'OFF', reason: 'POLICY_NOT_APPROVED', termsVersion: null, profileVersion: null,
@@ -687,7 +687,7 @@ describe('Learning Companion shared contracts', () => {
         textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000,
         historyMessages: 16, inputTokens: 12000, passages: 6, contextRefs: 5,
         supportingCards: 3, relatedCards: 3, turnTimeoutMs: 90000, retrievalTimeoutMs: 3000,
-        turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 7, metadataRetentionDays: 30,
+        turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 365, metadataRetentionDays: 365,
       },
     }).success).toBe(true);
   });

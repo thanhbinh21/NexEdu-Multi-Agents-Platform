@@ -13,7 +13,7 @@ import {
 import { callApi } from '@/lib/server/api-client';
 import { z } from 'zod';
 
-const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
+const LEARNING_PREFIX = process.env.LEARNING_PREFIX || process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
 const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
 const routeIdSchema = (maximum = 180) => z.string().trim().min(1).max(maximum);
 

@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import { json as expressJson } from 'express';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { logger, shutdownTelemetry } from '@lms/logger';
+import { validateLearningServiceEnv } from '@lms/env-validator';
 import { startKafkaConsumers, stopKafkaConsumers } from './infrastructure/messaging/kafka-consumer.js';
 import { startDlqProcessor, stopDlqProcessor } from './infrastructure/messaging/dlq-processor.js';
 import { startLearningOutboxWorker, stopLearningOutboxWorker } from './infrastructure/messaging/outbox.js';
@@ -14,13 +15,7 @@ import { PrismaService } from './prisma/prisma.service.js';
 import { LearningExceptionFilter } from './common/filters/learning-exception.filter.js';
 import { ResponseStatusInterceptor } from './common/http.js';
 
-const requiredEnvVars = ['DATABASE_URL', 'COURSE_SERVICE_URL', 'INTERNAL_SERVICE_SECRET'] as const;
-for (const key of requiredEnvVars) {
-  if (!process.env[key]) {
-    process.stderr.write(`${JSON.stringify({ code: 'LEARNING_REQUIRED_CONFIGURATION_MISSING', key })}\n`);
-    process.exit(1);
-  }
-}
+validateLearningServiceEnv();
 
 const PORT = parseInt(process.env.PORT || '3006', 10);
 const embeddedWorkersEnabled = process.env.LEARNING_EMBEDDED_WORKERS !== 'false';

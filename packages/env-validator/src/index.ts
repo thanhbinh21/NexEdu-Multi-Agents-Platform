@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isIP } from 'node:net';
+export { applyEnvFileContents, loadLocalEnv, type LoadLocalEnvOptions } from './load-env.js';
 
 /**
  * Xac thuc bien moi truong bang Zod.
@@ -109,6 +110,10 @@ const googleOAuthEnvSchema = z.object({
 const storageEnvSchema = z.object({
   STORAGE_PROVIDER: z.enum(['local', 's3', 'cloudinary']).default('local'),
   CLOUDINARY_URL: z.string().url('CLOUDINARY_URL must be valid URL').optional(),
+  S3_BUCKET: z.string().min(1).optional(),
+  AWS_REGION: z.string().min(1).optional(),
+  AWS_ACCESS_KEY_ID: z.string().min(1).optional(),
+  AWS_SECRET_ACCESS_KEY: z.string().min(1).optional(),
 });
 
 // Platform Notification delivery (unified Resend API).
@@ -174,8 +179,9 @@ export function validateEnv<const S extends readonly z.ZodObject<any>[]>(
   const parsed = mergedSchema.safeParse(process.env);
 
   if (!parsed.success) {
+    const invalidKeys = Array.from(new Set(parsed.error.issues.map((issue) => issue.path.join('.')).filter(Boolean)));
     console.error(JSON.stringify({ errorCode: 'ENV_VALIDATION_FAILED' }));
-    throw new Error('ENV_VALIDATION_FAILED');
+    throw new Error(invalidKeys.length > 0 ? `ENV_VALIDATION_FAILED: ${invalidKeys.join(', ')}` : 'ENV_VALIDATION_FAILED');
   }
 
   return parsed.data as UnionToIntersection<z.infer<S[number]>>;
@@ -217,6 +223,17 @@ export function resolveAiServiceEnv(env: NodeJS.ProcessEnv = process.env) {
 
   if (identity(parsed.data.DATABASE_URL_AI) !== identity(parsed.data.DIRECT_URL_AI)) {
     throw new Error('DATABASE_URL_AI and DIRECT_URL_AI must identify the same AI database target.');
+  }
+  if (parsed.data.NODE_ENV === 'production') {
+    for (const key of ['INTERNAL_SERVICE_SECRET', 'CACHE_REDIS_URL'] as const) {
+      if (!env[key]?.trim()) {
+        throw new Error(`ENV_VALIDATION_FAILED: ${key}`);
+      }
+    }
+    const role = env.AI_PROCESS_ROLE ?? 'api';
+    if ((role === 'dispatcher' || role === 'worker') && !env.KAFKA_BROKER?.trim()) {
+      throw new Error('ENV_VALIDATION_FAILED: KAFKA_BROKER');
+    }
   }
   return parsed.data;
 }
@@ -304,9 +321,42 @@ function validateNotificationDeliveryEnv(requireKafka: boolean) {
   return env;
 }
 
+export const validateLearningServiceEnv = () => {
+  const env = validateEnv(
+    baseEnvSchema,
+    databaseEnvSchema,
+    kafkaEnvSchema.partial(),
+    internalServiceEnvSchema.extend({
+      COURSE_SERVICE_URL: z.string().url('COURSE_SERVICE_URL must be valid URL'),
+      AI_SERVICE_URL: z.string().url('AI_SERVICE_URL must be valid URL').optional(),
+    }),
+  );
+  if (env.NODE_ENV === 'production') {
+    for (const key of ['KAFKA_BROKER', 'AUTH_SERVICE_URL', 'PAYMENT_SERVICE_URL', 'PLATFORM_SERVICE_URL', 'AI_SERVICE_URL'] as const) {
+      if (!process.env[key]?.trim()) {
+        throw new Error(`ENV_VALIDATION_FAILED: ${key}`);
+      }
+    }
+  }
+  return env;
+};
+
 export const validatePlatformServiceEnv = () => validateEnv(baseEnvSchema, databaseEnvSchema, internalServiceEnvSchema);
 
-export const validatePlatformMediaEnv = () => validateEnv(storageEnvSchema);
+export const validatePlatformMediaEnv = () => {
+  const env = validateEnv(storageEnvSchema);
+  if (env.STORAGE_PROVIDER === 'cloudinary' && !env.CLOUDINARY_URL?.trim()) {
+    throw new Error('ENV_VALIDATION_FAILED: CLOUDINARY_URL');
+  }
+  if (env.STORAGE_PROVIDER === 's3') {
+    for (const key of ['S3_BUCKET', 'AWS_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'] as const) {
+      if (!env[key]?.trim()) {
+        throw new Error(`ENV_VALIDATION_FAILED: ${key}`);
+      }
+    }
+  }
+  return env;
+};
 
 export const validatePlatformNotificationEnv = () => {
   const notificationEnv = validateNotificationDeliveryEnv(

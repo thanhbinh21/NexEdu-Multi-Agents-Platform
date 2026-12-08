@@ -74,12 +74,12 @@ describe('runtime environment ownership', () => {
   });
 
   it('keeps the Career AI gate with both callers while centralizing provider credentials in AI', () => {
-    const env = { GEMINI_API_KEY: 'gemini-fixture', GROQ_API_KEY: 'groq-fixture', OPENAI_API_KEY: 'retired-fixture', DEEPGRAM_API_KEY: 'transcription-fixture',
+    const env = { GEMINI_API_KEY: 'gemini-fixture', GROQ_API_KEY: 'groq-fixture', OPENAI_API_KEY: 'retired-fixture',
       GOOGLE_CLIENT_SECRET: 'auth-fixture', RESEND_API_KEY: 'notification-fixture', TRANSCRIPT_WORKER_ENABLED: 'false', COURSE_METADATA_FREE_TIER_CONFIRMED: 'false', CAREER_JD_URL_ENABLED: 'true' };
     expect(ownerCommandEnvironment('learning', env)).toEqual({ CAREER_JD_URL_ENABLED: 'true' });
     expect(ownerCommandEnvironment('ai', env).CAREER_JD_URL_ENABLED).toBe('true');
     expect(ownerCommandEnvironment('ai', env)).toEqual({ GROQ_API_KEY: env.GROQ_API_KEY, CAREER_JD_URL_ENABLED: 'true',
-      DEEPGRAM_API_KEY: env.DEEPGRAM_API_KEY, TRANSCRIPT_WORKER_ENABLED: 'false' });
+      TRANSCRIPT_WORKER_ENABLED: 'false' });
     expect(ownerCommandEnvironment('course', env)).toEqual({ COURSE_METADATA_FREE_TIER_CONFIRMED: 'false', CAREER_JD_URL_ENABLED: 'true' });
   });
 
@@ -89,7 +89,6 @@ describe('runtime environment ownership', () => {
       NEXEDU_GEMINI_PROJECTS_JSON: '[]',
       GROQ_API_KEY: 'fixture-groq-key',
       NEXEDU_GROQ_ACCOUNT_ALIAS: 'fixture-account',
-      NEXEDU_AI_HYDROGEN_ROUTING: 'true',
       OPENROUTER_API_KEY: 'fixture-openrouter-key',
       NEXEDU_OPENROUTER_MODEL: 'inclusionai/ling-3.2-flash:free',
       NEXEDU_INFERENCE_FALLBACK_POLICY: 'fixture-policy',
@@ -100,7 +99,6 @@ describe('runtime environment ownership', () => {
     expect(ownerCommandEnvironment('ai', env)).toEqual({
       GROQ_API_KEY: env.GROQ_API_KEY,
       NEXEDU_GROQ_ACCOUNT_ALIAS: env.NEXEDU_GROQ_ACCOUNT_ALIAS,
-      NEXEDU_AI_HYDROGEN_ROUTING: 'true',
       DATABASE_URL_AI: env.DATABASE_URL_AI,
     });
     expect(ownerCommandEnvironment('ai', env).DIRECT_URL_AI).toBeUndefined();

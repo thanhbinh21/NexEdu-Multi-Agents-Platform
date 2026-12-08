@@ -3,7 +3,7 @@ import { cookies, headers } from 'next/headers';
 import { buildGoogleSessionCookieInstructions } from './google-auth-cookie';
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
-const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
+const AUTH_PREFIX = process.env.AUTH_PREFIX || process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
 const REQUEST_TIMEOUT_MS = 12_000;
 const LEGACY_AUTH_COOKIES = ['authPersistence', 'userName', 'userUsername', 'userAvatar', 'userAvatarOwnerId'];
 const TRANSIENT_AUTH_COOKIES = ['authRegistration', 'authEmailVerification', 'authReauth'];

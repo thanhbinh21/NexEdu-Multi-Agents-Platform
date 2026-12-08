@@ -1,18 +1,29 @@
 # Developer scripts
 
-Daily startup/seed/reset/test commands: [root README](../README.md#local-development). `dev:services` starts the dedicated local Course PostgreSQL plus existing Kong/Kafka and six owner services; it validates target configuration before Compose and verifies connectivity after containers start. `:bootstrap` performs database/migration/Prisma/shared build preparation. `dev:reset` is restricted to targets declaring `NODE_ENV=development`, keeps migration history and reseeds runtime fixtures.
+Unified developer, runtime, and deployment commands are documented in [root README](../README.md#local-development).
 
-`setup`, daily startup, bootstrap and E2E setup never seed or reset existing data. Seed/reset commands are explicit manual tools only. Canonical roadmap changes use incremental edits and the Course draft → review → publish workflow; the canonical importer is an explicit recovery tool, never a startup hook.
+## Core Orchestration (`scripts/development/`)
 
-`scripts/seed/canonical-content.ts` defines canonical content; `canonical.ts` provisions definitions into owner services; `canonical-producer-contract.ts` validates exact producer/version bindings. Foundation ownership/history: [recovery contract](seed/foundation-recovery/README.md). E2E setup owns its fixtures: [browser guide](../tests/e2e/README.md).
+- `dev-services.mjs`: Main launcher for the full NexEdu stack (`pnpm dev`: Docker infra + Observability + 6 owner services + Web). Supports `--bootstrap` (`pnpm dev:bootstrap`), `--only <target>` (`pnpm dev:only -- <target>`), `--built`, and `--ai-role=<role>`.
+- `stop-dev.mjs`: Cross-platform shutdown (`pnpm stop`) that stops local service ports (`3000,3001,3002,3003,3004,3006,3007`) and Docker containers without removing data volumes.
+- `health-check.mjs`: Unified runtime readiness check (`pnpm health`) inspecting Compose containers and HTTP `/readyz` across Web, Kong, all 6 owners, Prometheus, and Grafana.
+- `prepare-dev.mjs` & `kill-dev-ports.mjs`: Fail-closed port conflict checks and Next.js `.next/dev` cache cleanup.
+- `auth-process-runtime.mjs` & `auth-supervisor.mjs`: Auth `/livez` recovery supervisor and owned-process-tree cleanup.
+- `warmup-neon-db.js`: Pre-warms Neon endpoints before migrations (excluding local `catalog-postgres`).
 
-Current operational and recovery scripts remain explicit manual tools; benchmark invocation needs its own approved scope. Product/evidence authority: [Master Plan](../docs/roadmap/MASTER-PRODUCT-PLAN.md#11-technical-invariants-evidence-và-authority-map).
+## Guards & Shared Environment (`scripts/`, `scripts/lib/`)
 
-After M5 §20, the only current M5 script entry point is `m5-final-verification.mjs`, restricted to `history` / `config` inspection (optional `live-config` through the running development gateway). Capability regression uses the Course owner tests. Generation, preparation, freeze, diagnosis, ENV mutation, cleanup and evidence-writing modes are historical; do not replay them or overwrite the recorded secret scan.
+- `assert-development-env.mjs` & `with-development-database.mjs`: Verify approved owner database targets before migrations or DB commands; isolate `.env.migration.local` credentials from runtime processes.
+- `lib/runtime-environment.mjs`: Enforces strict per-owner env isolation (`ownerCommandEnvironment`, `webRuntimeEnvironment`, `serviceOrchestrationEnvironment`).
+- `prisma-postinstall.cjs` & `prisma-migrate-retry.js`: Windows Prisma generation lock recovery and migration retry wrappers.
 
-All other `scripts/m5-*` runners and `fixtures/m5-*` experiment artifacts are historical provenance, retained only for frozen hashes, evidence, replay guards or source/test/document references. They are not startup commands or a maintained benchmark suite. Exact families, pinning and current commands: [M5 tooling history](M5-HISTORY.md). This cleanup does not change M5 disposition or authorize another provider run.
+## Operations & Schema Release (`scripts/operations/`)
 
-Repository cleanup removed the retired bulk/Phase 7/Phase 22 seed workflows, Plan 2 fixture writers, database debug probes, four unpinned M5 v7 runners and obsolete Phase 2/7 metrics collectors. The active DLQ demo seed lives under `seed/`; Kong renderers and deployment tools live under `operations/`. Existing fixture data and frozen outcomes remain untouched. Use `metrics:learning` for the maintained Learning metrics CLI; canonical Roadmap data imports use `data/canonical/` directly.
+- `render-kong-config.mjs`: Renders `kong.yml` into ignored `kong.local.yml` or `kong.production.yml` with `__KONG_JWT_SECRET__` and environment upstreams.
+- `package-schema-release.mjs` & `release/runtime-role-grants.sql`: Builds and verifies deterministic six-owner schema release artifacts (`pnpm schema:release:package`, `pnpm schema:release:verify`).
+- `deploy-lightsail.sh`: Intentionally fail-closed deployment gate until an authorized production migration entrypoint is executed.
 
+## Seed & Verification (`scripts/seed/`, `scripts/verification/`)
 
-Retired pre-M6 source/secret scanners, the Phase 23 provider runner and Phase 7.2 target checker were removed; their historical evidence remains. The baseline comparison helper is now `verification/pre-m6-history.mjs` (manual, never automatic). Phase 23 regression tests still use phase23-benchmark-core.ts and phase22-canonical-content.ts.
+- `db:seed`, `setup`, and `dev:bootstrap` never reset or wipe business data. Explicit manual tools (`seed:demo`, `seed:clean`, `seed:dlq-demo`) live under `scripts/seed/`.
+- Historical M5 experiment artifacts (`m5-*`) and Phase 5 research helpers (`phase5-*`) are archived under `archive/` outside production Docker context.

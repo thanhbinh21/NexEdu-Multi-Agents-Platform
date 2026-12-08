@@ -36,7 +36,6 @@ jobs:
           pnpm --filter @lms/learning-service exec prisma validate
           pnpm --filter @lms/payment-service exec prisma validate
           pnpm --filter @lms/platform-service exec prisma validate
-          pnpm --filter @lms/payment-service exec prisma validate
           pnpm --filter @lms/ai-service exec prisma validate
 
       - name: Typecheck backend owners
@@ -51,4 +50,4 @@ jobs:
       - name: Lint backend service source
         run: pnpm exec eslint --config eslint.backend.config.mjs "services/*-service/src/**/*.ts"
 
-      - run: pnpm exec vitest run tests/architecture
+      - run: pnpm exec vitest run tests/architecture tests/tooling

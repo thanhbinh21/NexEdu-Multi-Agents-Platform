@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -323,9 +321,11 @@ async function signalUnixExact(records, signal) {
 
 function runQuietNodeTool(root, script, args, env, timeoutMs) {
   return new Promise((resolve) => {
+    const toolEnv = { ...env, OTEL_SDK_DISABLED: 'true' };
+    delete toolEnv.NODE_OPTIONS;
     const child = spawn(process.execPath, [path.join(root, script), ...args], {
       cwd: root,
-      env,
+      env: toolEnv,
       stdio: 'ignore',
       windowsHide: true,
     });

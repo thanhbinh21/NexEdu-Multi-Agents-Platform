@@ -1,5 +1,17 @@
 # Sổ yêu cầu báo cáo NexEdu
 
+## RPT-037 — Báo cáo khởi nghiệp độc lập, 08/12/2026
+
+PO tiếp tục giao hoàn thiện trực tiếp đến trạng thái sẵn sàng nộp: dùng toàn bộ nội dung đã chuẩn bị, xử lý mọi placeholder, review độc lập Luna High, chuẩn hóa A4/TNR/bảng native/header/footer/số trang/mục lục, xuất PDF và kiểm toàn bộ từng trang. Không hỏi lại hoặc lập master plan mới; tuyệt đối giữ khóa luận gốc, Phụ lục 4 và source NexEdu. Chỉ xác nhận SUBMIT-READY sau kiểm chứng; nếu plugin thiếu khả năng native thì ghi đúng blocker và thao tác thủ công tối thiểu.
+
+Đích duy nhất được phép ghi: Google Docs `15AijaR6hkIy2FMQli1kS7tB5-kOnf5iIPhhjePOQsYg`, tab t.0. PO giao tự quyết cấu trúc/nội dung/độ dài, nghiên cứu web/source/khóa luận và Phụ lục 4 chỉ đọc, hoàn thiện trực tiếp toàn Mini Report: thị trường, sản phẩm, BMC/SWOT, giá/kênh, tổ chức, tài chính/dòng tiền/hòa vốn, lộ trình, pháp lý/rủi ro và nguồn. Giữ thông tin bìa hiện tại; chưa đọc được bìa thì không tự tạo tên/MSSV. Phân biệt hiện thực/đề xuất/giả định; không tạo khảo sát hoặc doanh thu thật. Lưu nguồn hình tại kho báo cáo; Plugin ghi có revision guard/readback, cho phép xuất render QA. Không sửa khóa luận gốc/Phụ lục 4/source hoặc triển khai feature. Luna High được ưu tiên nghiên cứu/review; main ghi Docs để tránh xung đột.
+
+Trở ngại truy cập ban đầu đã giải quyết sau khi PO trả lời “Ok, check lại xem”: plugin đọc được tài liệu KHOINGHIEP_NEXEDDU và bìa hiện hành. Bảo toàn hai positioned objects, toàn bộ thông tin bìa (Nguyễn Thanh Bình 22660171; Nguyễn Minh Du 22680791; TS. Nguyễn Trọng Tiến), nội dung mới bắt đầu sau bìa. Chọn báo cáo chiến lược có kiểm chứng thay hồ sơ gọi vốn giả định traction: so sánh marketplace, thuê bao và B2B; ưu tiên pilot có kiểm soát, mô hình tài chính tách GMV/doanh thu/Creator payable/tiền mặt. Main ghi duy nhất, nghiên cứu ba lane độc lập thị trường/sản phẩm/tài chính, kiểm số học và render trước bàn giao.
+
+## RPT-033 — Chất lượng học thuật và triển khai, 07/12/2026
+
+PO giao chỉnh trực tiếp toàn báo cáo: header bảng #F0F0F0, caption dữ liệu tiếng Việt và nhãn đậm; bổ sung công nghệ/kỹ thuật, kiến trúc mới và ba nghiệp vụ AI; giữ ERD/UC/Activity/Sequence đã tốt. Tinh giản 50 đặc tả xuống nhóm cốt lõi, tóm lược dữ liệu hỗ trợ, không sửa source/schema/DB. Mở rộng thực nghiệm theo vai trò và thêm4.6 bằng chứng triển khai; không biến Development hoặc thiết kế AWS thành production. Viết lạiCh5 khoảng1.500–2.000 từ nếu phù hợp, chỉ nâng chất lượng chức năng hiện hữu; rà nguồn/phụ lụcAF, bỏ nhật ký/lệnh developer không cần thiết. Không implementation plan/feature mới, browser sửaDocs, production deployment hay sensitive config. Cho phép screenshot ứng dụng và review Luna High; main là writerDocs duy nhất. Native refresh ngoài plugin giao thủ công.
+
 ## ERD theo service — DBML, 06/12/2026
 
 PO chốt bỏ cụm ôn tập3 khỏi Learning và yêu cầu kiểm tra tiếp cụm thực hành5. Đã bỏ3 trong DBML, Learning26 (21+5), tổng82. Cụm5 hiện chưa bị bỏ: Web vẫn có hàng chờ rubric cho bài cũ, khác luồng creator_practice_submissions mới. Bằng chứng tại DBML-HANDOFF; chưa có yêu cầu bỏ cụm5.
@@ -19,3 +31,15 @@ Kết quả audit source: 155 ACTIVE, 3 INACTIVE không có caller (`ai_access_g
 Bổ sung cùng ngày: người dùng yêu cầu tiếp tục toàn bộ các service còn lại: Catalog, Learning, Payment, AI và Platform. Mỗi service một DBML đầy đủ để tự import, giữ cùng nguyên tắc nguồn và FK như Auth; chưa yêu cầu render hoặc chèn Google Docs.
 
 Người dùng yêu cầu tạo mã ERD để tự import vào dbdiagram, bắt đầu với Auth service. Bàn giao DBML local theo schema Prisma và migrations hiện hành, dùng tên vật lý, phân biệt FK thực với ID tham chiếu logic. Yêu cầu mới cho phép tạo nguồn ERD local; không yêu cầu chèn hình hoặc chỉnh Google Docs. Nguồn Auth: `figures/ERD-001-auth/auth-service.dbml`.
+
+## RPT-034 — Round 4: hoàn thiện học thuật toàn báo cáo, 08/12/2026
+
+PO cho phép chỉnh trực tiếp tài liệu hiện hành, giữ thành quả round trước, không phát triển feature. Đọc lại đầy đủ mẫu; hoàn thiện phần đầu/Ch1/Ch5, sửa Heading sai, chuẩn hóa chữ đen trừ URL tham khảo xanh, giữ header bảng xám. Bỏ Mục lục phụ lục riêng. Bổ sung header/footer theo mẫu và bảo toàn ngoại lệ; phần native ngoài plugin ghi bàn giao. Giữ 28 đặc tả và UC/Activity/Sequence/ERD đạt yêu cầu; bổ sung ba luồng AI bằng tài sản phù hợp. Mở rộng kế hoạch/kết quả test theo bằng chứng thật, giữ FAIL/skipped và ranh giới Development/AWS thiết kế. Phụ lục đổi thành 1 Kế hoạch, 2 Phân công Thành viên 1/2, 3 Nhật ký có mốc thật và dự thảo cần xác nhận, 4 Kế hoạch khởi nghiệp chi tiết; số tài chính giả định ghi rõ. Kiểm 29 nguồn, chia Việt/Anh, hyperlink thật và ngày truy cập có căn cứ 01–08/12. Main duy nhất ghi Docs có revision guard; Luna High nghiên cứu/review chỉ đọc. Không browser sửa Docs, giao dịch thật, đổi credentials, provider ngoài quyền hay production deploy. Render plugin QA được phép nếu hỗ trợ.
+
+## RPT-035 — Khôi phục định dạng và nghiệm thu in, 08/12/2026
+
+PO yêu cầu giữ nội dung/cấu trúc, khôi phục đậm Heading1–6 và tiêu đề bảng, chuẩn hóa Named Styles, header/footer trái/phải native TNR nghiêng không chuỗi space; đồng bộ danh mục/caption/link/số trang, kiểm trực quan từng trang render. Main ghi Docs; không browser sửa Docs. Khả năng API phải kiểm bằng reference hiện hành; tabStops read-only và không có request updateNamedStyles/refreshTOC/caption không được giả nhận đã hoàn thành. Tiếp tục sửa mọi phần API hỗ trợ và ghi rõ thao tác native còn thiếu nếu thực sự bị giới hạn.
+
+## RPT-036 — Final proofreading và print readiness, 08/12/2026
+
+PO yêu cầu giữ nội dung/cấu trúc hiện hành và4phụ lục; viết Lời cảm ơn trang trọng xưng chúng em, đúng1trangA4, chữ ký/tên hai tác giả cuối trang không ép bằng dòngtrống. Hình3.1 do PO bổ sung được giữ nguyên object/nội dung, chỉ căn kích thước/vị trí/caption. Soát lỗi chữ và nội dung trong bảng, bỏ văn phong bàn giao; giữ ô phâncông/nhật ký chưaxácnhận. Không thêm sơ đồAI/UI/bảng, không thay số liệu/kết quả thựcnghiệm/deployment. Plugin chỉnh Docs duy nhất; renderkiểm tổngthể từngtrang. Ghi đúng manual steps ngoàiAPI, không workaround saicấu trúc và không masterplan mới.

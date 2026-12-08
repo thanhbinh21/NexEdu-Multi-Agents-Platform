@@ -1,5 +1,39 @@
 # Danh mục tài liệu báo cáo
 
+## RPT-037 — Báo cáo khởi nghiệp riêng, 08/12/2026
+
+Đã ghi trực tiếp Google Docs `15AijaR6hkIy2FMQli1kS7tB5-kOnf5iIPhhjePOQsYg`, tab `t.0`, bằng Google Drive Plugin có revision guard/readback. Hoàn tất Chương 8, bốn bảng tài chính, Bảng9.1/10.1/10.2; tổng17 bảng native,2 hình nội dung,10 chương,14 nguồn. Không còn placeholder. Bìa/hai tác giả giữ nguyên. Mô hình tài chính được chạy selfcheck và Luna High review độc lập; sửa CAC Path, ranh giới chi trước T1, tăng trưởng/marketing độc lập và Premium chỉ là độ nhạy phản thực chưa chọn. Biểu đồ cuối chỉ phương án Creator Path, chữ lớn cho A4.
+
+PDF QA đã render và xem toàn bộ36 trang, mở riêng bảng8.3/8.4, hình8.1 và bảng10.2; không trang trắng/caption bảng riêng đầu trang. Tệp local chỉ evidence QA, không bản báo cáo song song. Chưa SUBMIT-READY: plugin/API không chèn được PAGE_NUMBER hoặc native TOC có số trang; hiện mục lục liên kết heading, danh mục văn bản đầy đủ. Thao tác UI tối thiểu trong [bàn giao](../research/startup-resume-handoff.md). Không sửa khóa luận gốc,Phụlục4,source hoặc deploy; không commit/push.
+
+## RPT-036 — Hiệu đính cuối và bản xuất kiểm tra, 08/12/2026
+
+Đã sửa trực tiếp Docs qua plugin/revision guard: Lời cảm ơn đầy đủ trong trang 4, ký tên hai tác giả; giữ nguyên bitmap Hình 3.1 do tác giả bổ sung, căn giữa và bố trí cùng tiêu đề/caption tại trang 42. Sửa lỗi dấu câu/dính chữ/khoảng trắng trong văn bản và bảng, giảm câu mang tính bàn giao nội bộ; giữ ô phân công/nhật ký chờ xác nhận, bốn phụ lục và các kết quả hiện hữu. Readback 198 Heading đậm, 82/76 caption khớp danh mục, 32 nguồn có hyperlink, số trang tự động. PDF hiện 236 trang, đã xem tổng thể tất cả trang qua 15 contact sheet và mở riêng vùng thay đổi; không trang trắng hoặc caption bảng riêng đầu trang theo quét. Chưa nghiệm thu bản in chữ nhỏ ERD. TOC/Named Styles/footer cùng hàng vẫn cần thao tác UI theo giới hạn API. [Bàn giao hiện hành](nexedu-main/AUTOMATIC-CAPTIONS-HANDOFF.md) · [Readback](../research/rpt036-final-verification.json) · [PDF kiểm tra](../research/rpt036-final-render.pdf).
+
+## RPT-035 — Khôi phục định dạng và kiểm trang cuối, 08/12/2026
+
+Đã sửa trực tiếp Docs qua plugin/revision guard. 198 Heading native đều đậm/đen/TNR; H1 14pt, H2–4 hiện dùng13pt, tiêu đề bảng và nhãn dữ liệu/luồng đậm. Không sửa định nghĩa Named Styles vì API không có request; không suy direct formatting là cập nhật style definitions. Header native hai cột căn trái/phải, TNR10 nghiêng và viền0,5pt. Footer bỏ manual spaces/dash, tên trái và PAGE_NUMBER phải bằng hai đoạn native; cùng dòng cần right-tab UI vì tabStops read-only.
+
+Phát hiện và khôi phục bảng nhật ký đã chèn nhầm vào trang nhận xét phản biện: hai bảng nhận xét20×1 trống, mỗi trang5/6 riêng. Nhật ký tuần thực nằm đúngPhụlục3, không còn giá trị tài chính chèn nhầm vào ô người thực hiện. Bảng tài chính thực khớp chi phíAI15k:−17,2/4,7/37,4triệu. Khôi phục ngắt trang phần đầu/chương, bỏ trang chỉ tiêu đềPHỤLỤC; cân cột kế hoạch/nhật ký, sửa4caption bảng mồ côi. Không thay nội dung khoa học hoặc code, không thêm kết quả test.
+
+PDF cuối234trang, không trangtrống/trang<100ký tự/ứng viên caption bảng ở đầu trang. Đã xem tổng thể234trang qua15contactsheet, mở riêng trang lỗi và các vùng thay đổi; chưa nghiệmthu bản in/từngôfineprintERD. Danh mục82hình/76bảng khớpbody,32nguồn cólink. Hình3.1 hiện chỉ caption, không đối tượngảnh; local35UC cũ không tự thay bộ25UC. NativeTOC/caption/crossref refresh còn ngoàiAPI; chưa tự nhận sẵn sàng in nộp. [Bằng chứng](../research/rpt035-final-verification.json) · [Bàn giao tác giả](nexedu-main/AUTOMATIC-CAPTIONS-HANDOFF.md) · [Giới hạn native](nexedu-main/NATIVE-FORMATTING-LIMITS.md).
+
+## RPT-034 — Round 4, 08/12/2026
+
+Đã chỉnh trực tiếp Docs chính bằng Drive Plugin, revision guard/readback; ba Luna High nghiên cứu và review chỉ đọc. Lời mở đầu 463 từ nằm trọn trang PDF22, Ch1 bắt đầu23; Abstract3, cảmơn4, nhậnxét5/6. Mở rộng chọn lọcCh1, biên tậpCh5; sửa6Heading sai và cácHeading trống phát sinh. Header/footer chữ đen, viền ngang từ Lời mở đầu, giữ auto PAGE_NUMBER và ngoại lệ phần đầu. Bỏ Mục lục phụ lục riêng. Tái nhóm3ảnhGuest/Creator vào đúng4.3.1/4.3.5, bỏ4.3.9; giữ dữ liệu thực và lỗi, không tạo ảnh giả. Giữ28đặc tả, UC/Activity/Sequence/ERD; bổ sung mô tả danh mụcJSON, quyết định chấm/hoàn thành và dữ liệuAI hỗ trợ tại3.4.9, sửa dẫnPhụlụcD cũ. Ba luồngAI dùng lại sơ đồ đã có, không vẽ trùng.
+
+Thêm kế hoạch7nhóm nghiệp vụ và15 kết quả kỹ thuật có ngày/cấp/giới hạn bên cạnh8quan sát cũ; phân biệt1977/80skips,841 và186hồi quy chạy04/12 với hồsơ tổnghợp05/12. Thamkhảo32nguồn, chiaViệt/Anh, URLnative xanh đủ32, truycập08/12 có nghiên cứu thực;55citation cũ đổi số. Phụlục1–4 gồm kếhoạch10tuần đềxuất, phâncôngTV1/2 chưa gán tên, nhật ký10tuần28/09–06/12 với commit kiểmđược/người thực hiện cần xác nhận, khởinghiệp có mô hình/đối thủ/tiếp cận/nguồn lực/4bảng tài chính-rủi ro. Số liệu kinh tế giả định, có biếnphíAI15k/người/tháng; kịch bản−17,2/4,7/37,4triệu, hòa vốn đơn giản334người, không phải kết quả kinh doanh thật.
+
+Readback:82caption hình/76caption bảng khớp danhmục; khôngHeading vănxuôi/trống;32nguồn có link; nguồn18dẫnởLời mởđầu. PDFcuối237trang, quét không trangtrống/trang<90ký tự; xem trựcquan Lời mởđầu và trangđại diện kiểmthử/khởinghiệp, không tự nhận đã xem từngô. Bật lặp hàngtiêuđề10bảng từ4.4trởđi. [Manifest](../research/round4-final-verification.json) · [render](../research/round4-render-check.json). Chưarefresh nativeTOC/caption/crossreference động ngoài plugin; PO refresh và xác nhận phâncông/nhậtký trước nộp. Khôngsource/DB/provider/giao dịch/deploy mới; không thayảnh lỗi bằngảnh chưa kiểmchứng. PDFQA là tạm, không duytrì báo cáo local song song.
+
+## RPT-033 — Chất lượng học thuật và tài liệu triển khai, 07/12/2026
+
+Đã chỉnh trực tiếp Docs chính qua plugin/revision guard: thêm2.13 công nghệ/2.14 kỹ thuật,3.5.5 tổng hợp ba nghiệp vụAI với hình đã có,4.3.9 ba ảnh thực,4.6 triển khai/CI/giám sát; viết lạiCh5 khoảng2.100 từ và phụ lụcAF. 28 bảng dữ liệu cốt lõi thay50 đặc tả, giữ ERD đầy đủ; bỏ71 dòng metadata khỏi bảng giữ lại, bổ sung3 trường khóa/phạm vi quyền thiếu (attempt_number, sequence, consent_scope). Dữ liệu hỗ trợ tóm lượcPhụlụcD, không sửa source/schema/database.
+
+Caption/danh mục đồng bộ82 hình/67 bảng;33 từ viết tắt,29 nguồn ngoài được dẫn chiếu. Header bảng nội dung #F0F0F0;84 nhãn dữ liệu đậm. Bìa/header/footer, UC/Activity/Sequence/ERD bảo toàn. Thay5 ảnh kiến trúc bằng canonical mới; C4→ARCH009 quyền sở hữu dữ liệu. HìnhAWS diễn giải là thiết kế chưa có cloud evidence. Review Luna High độc lập dữ liệu/AI/học thuật/deployment phát hiện3 trường cần giữ và phạm vi citation cần thu hẹp; đã sửa/readback. [Manifest](../research/rpt033-final-verification.json).
+
+Runtime Development được khởi động trên stack hiện hữu, AI API-only để không dispatchprovider;3ảnhGuest/Creator từ dữ liệu thật, không tạo giao dịch/fixture. ẢnhAdmin mới skeleton nên không embed. Không tạo kết quảAI mới. PDF cuối223 trang, không trang trắng/heading lẻ theo quét cấu trúc; xem trang thay đổi đại diện, không coi là kiểm từng ô bằng mắt. PO cần refresh nativeTOC/số trang/caption động, kiểm bản inERD fineprint và điền phân công thật Bảng1.1.
+
 ## RPT-032 — Chuẩn hóa định dạng cuối, 07/12/2026
 
 Đã sửa trực tiếp Docs với revision guard/readback: thống nhất 160 heading hiện hữu, chuyển 50 tiêu đề dữ liệu sang Heading 4; 26 bullet sang văn xuôi; chuẩn hóa caption, đoạn chữ và hình; xóa 55 dòng trống chữ an toàn và thu gọn 28 đoạn phân cách cấu trúc, giữ bìa/header/footer. Sửa tác giả nguồn [9] từ M. thành C. Richardson sau xác minh nguồn. Readback xác nhận 77 caption hình/89 caption bảng khớp danh mục, 210 heading, không bullet; object ảnh không đổi. Revision và QA ghi tại `research/rpt032-final-verification.json`.
