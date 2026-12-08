@@ -8,12 +8,12 @@ services:
       dockerfile: scripts/development/Dockerfile.ai
     env_file:
       - path: ./services/ai-service/.env
-        format: raw
       - path: ./services/ai-service/.env.docker.local
         format: raw
     environment:
       NODE_ENV: development
       PORT: "3007"
+      AI_PROCESS_ROLE: combined
       AUTH_SERVICE_URL: http://host.docker.internal:3001
       COURSE_SERVICE_URL: http://host.docker.internal:3002
       PLATFORM_SERVICE_URL: http://host.docker.internal:3004
@@ -31,7 +31,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 35s
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3007/readyz"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3007/readyz"]
       interval: 15s
       timeout: 5s
       retries: 6
