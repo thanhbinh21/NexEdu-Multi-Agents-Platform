@@ -164,6 +164,7 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
       if (control.signal.aborted || this.stopping || !readTranscriptionConfig().enabled) throw new Error('TRANSCRIPTION_DISABLED');
       let segments: Segment[] = [];
       let fullText: string;
+      let sourceLanguage: 'vi' | 'en' | undefined;
       if (config.mode === 'mock') {
         segments = [{ start: 0, end: Math.min(duration, 5), text: 'Development mock transcript. Không phải kết quả nhận diện giọng nói.' }];
         fullText = segments.map(segment => segment.text).join(' ');
@@ -174,10 +175,12 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
         if (control.signal.aborted || this.stopping || !readTranscriptionConfig().enabled) throw new Error('TRANSCRIPTION_DISABLED');
         const result = await requestAiTranscription({ requestId: job.id, audio: audioBytes, duration,
           language: job.language as 'vi' | 'en' | 'auto', expectedModel: job.model,
+          targetLanguage: job.targetLanguage as 'vi' | 'en' | undefined,
           signal: control.signal, deadlineAt: startedAt + 600_000 });
         if (result.model !== job.model) throw new Error('AI_TRANSCRIPTION_MODEL_CHANGED');
         fullText = result.fullText;
         segments = result.segments;
+        sourceLanguage = result.sourceLanguage;
       }
       await this.current(job);
       const finalAssets = await fetchInternalMediaReadiness([job.mediaAssetId!]);
@@ -194,7 +197,9 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
         } });
         if (updated.count !== 1) throw new Error('LOST_JOB_LEASE');
         await tx.lessonTranscript.create({ data: { id: `stt-${job.id}`, lessonId: lesson.id, sourceType: 'AUTO_STT', provider: job.provider, model: job.model,
-          language: job.language === 'auto' ? 'und' : job.language, contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY', reviewStatus: 'PENDING',
+          language: job.targetLanguage ?? (job.language === 'auto' ? 'und' : job.language), sourceLanguage,
+          contentKind: job.targetLanguage && sourceLanguage && sourceLanguage !== job.targetLanguage
+            ? 'TRANSLATED_TRANSCRIPT' : 'VERBATIM_TRANSCRIPT', status: 'READY', reviewStatus: 'PENDING',
           mediaAssetId: job.mediaAssetId, videoHash: digest, jobId: job.id, durationSec: seconds, durationExactSec: duration, fullText, segments,
           contentHash: crypto.createHash('sha256').update(JSON.stringify({ fullText, segments, version: TRANSCRIPTION_VERSION })).digest('hex'), generatedAt: new Date() } });
       });

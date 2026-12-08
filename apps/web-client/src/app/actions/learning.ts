@@ -88,6 +88,8 @@ export interface LearnDataDto {
 }
 
 export interface LearnerTranscriptDto {
+  contentKind?: string;
+  sourceLanguage?: string | null;
   id: string;
   lessonVersionId: string | null;
   language: string;

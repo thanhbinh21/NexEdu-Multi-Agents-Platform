@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { readTranscriptionConfig, segmentsSchema, selectDraftTranscripts, groupWords } from '../../src/modules/transcription/transcription-contract.js';
+import { readTranscriptionConfig, segmentsSchema, selectDraftTranscripts, groupWords, createJobSchema } from '../../src/modules/transcription/transcription-contract.js';
+import { pickBestVerbatimTranscript, pickBestCaptionTranscript } from '../../src/lib/transcript-context.js';
 
 describe('Creator transcription contracts', () => {
   it('keeps transcription job creation development-only and disabled by default', () => {
@@ -39,5 +40,20 @@ describe('Creator transcription contracts', () => {
   it('groups provider word timing without inventing caption timestamps', () => {
     const result = groupWords([{ start: 1, end: 1.4, text: 'Hello' }, { start: 1.5, end: 2, text: 'world.' }, { start: 4, end: 5, text: 'Next' }]);
     expect(result).toEqual([{ start: 1, end: 2, text: 'Hello world.' }, { start: 4, end: 5, text: 'Next' }]);
+  });
+  it('allows explicitly selected approved translations to publish without classifying them as verbatim', () => {
+    const translation = { id: 'translated', language: 'vi', sourceType: 'AUTO_STT', contentKind: 'TRANSLATED_TRANSCRIPT',
+      status: 'READY', reviewStatus: 'APPROVED', fullText: 'Xin chào.', mediaAssetId: 'video' };
+    const lesson = { mediaAssetId: 'video', transcriptSelections: { vi: translation.id } };
+    expect(selectDraftTranscripts(lesson, [translation])).toEqual([translation]);
+    expect(selectDraftTranscripts(lesson, [{ ...translation, reviewStatus: 'PENDING' }])).toEqual([]);
+    expect(pickBestVerbatimTranscript([translation])).toBeUndefined();
+    expect(pickBestCaptionTranscript([translation])).toEqual(translation);
+  });
+  it('keeps legacy language hints compatible and validates a distinct target language', () => {
+    const command = { commandId: '11111111-1111-4111-8111-111111111111', expectedRevision: 0, language: 'auto', providerConsent: true };
+    expect(createJobSchema.parse(command)).not.toHaveProperty('targetLanguage');
+    expect(createJobSchema.parse({ ...command, targetLanguage: 'vi' })).toMatchObject({ language: 'auto', targetLanguage: 'vi' });
+    expect(createJobSchema.safeParse({ ...command, targetLanguage: 'auto' }).success).toBe(false);
   });
 });

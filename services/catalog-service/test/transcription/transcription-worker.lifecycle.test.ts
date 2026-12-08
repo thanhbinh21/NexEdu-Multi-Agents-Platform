@@ -48,6 +48,33 @@ function job() {
 }
 
 describe('transcription worker stop and drain', () => {
+  it.each([['en', 'vi'], ['vi', 'en'], ['en', 'en'], ['vi', 'vi']] as const)
+    ('persists %s audio targeting %s with accurate caption provenance', async (sourceLanguage, targetLanguage) => {
+      vi.stubEnv('NODE_ENV', 'test'); vi.stubEnv('COURSE_TRANSCRIPTION_ENABLED', 'true'); vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'gemini');
+      const current = { id: 'lesson-1', mediaAssetId: 'asset-1', draftRemovedAt: null,
+        chapter: { courseId: 'course-1', draftRemovedAt: null, course: { status: 'PUBLISHED', instructorId: 'creator-1' } } };
+      const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn(),
+        transcriptJob: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+        transcriptQuotaUsage: { aggregate: vi.fn().mockResolvedValue({ _sum: { seconds: 0 } }), create: vi.fn() },
+        lesson: { findUnique: vi.fn().mockResolvedValue(current) }, lessonTranscript: { create: vi.fn() } };
+      const prisma = { transcriptJob: tx.transcriptJob, $transaction: vi.fn(async work => work(tx)) };
+      const worker = new TranscriptionWorker(prisma as never, {} as never) as any;
+      worker.current = vi.fn().mockResolvedValue(current);
+      mocks.fetchMedia.mockResolvedValue(new Map([['asset-1', { contentSha256: job().videoHash, uploaderId: 'creator-1',
+        courseId: 'course-1', lessonId: 'lesson-1', type: 'VIDEO', status: 'PROCESSED' }]]));
+      mocks.withDraftLock.mockResolvedValue({ course: { status: 'PUBLISHED' } });
+      mocks.extractAudio.mockResolvedValue(5); mocks.readAudio.mockResolvedValue(Buffer.from('audio'));
+      const segments = [{ start: 1, end: 2, text: targetLanguage === 'vi' ? 'Xin chào.' : 'Hello.' }];
+      mocks.requestTranscript.mockResolvedValue({ model: 'model-1', provider: 'gemini', sourceLanguage,
+        fullText: segments[0].text, segments });
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('x')));
+      await worker.process({ ...job(), provider: 'gemini', language: 'auto', targetLanguage });
+      expect(mocks.requestTranscript).toHaveBeenCalledWith(expect.objectContaining({ language: 'auto', targetLanguage }));
+      expect(tx.lessonTranscript.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+        language: targetLanguage, sourceLanguage, segments, reviewStatus: 'PENDING',
+        contentKind: sourceLanguage === targetLanguage ? 'VERBATIM_TRANSCRIPT' : 'TRANSLATED_TRANSCRIPT',
+      }) });
+    });
   it('stops admission immediately and exposes an awaitable drain before resource closure', async () => {
     const worker = new TranscriptionWorker({} as never, {} as never) as any;
     const active = new AbortController(); worker.active = active;

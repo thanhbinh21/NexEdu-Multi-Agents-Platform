@@ -193,7 +193,7 @@ export class CreatorReviewService {
                     transcripts: {
                       where: {
                         lessonVersionId: null,
-                        contentKind: 'VERBATIM_TRANSCRIPT',
+                        contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] },
                         status: 'READY',
                         reviewStatus: 'APPROVED',
                       },
@@ -337,6 +337,7 @@ export class CreatorReviewService {
                       lessonVersionId: versionLesson.id,
                       contentKind: t.contentKind,
                       language: t.language,
+                      sourceLanguage: t.sourceLanguage,
                     },
                   });
                   if (!existingT) {
@@ -351,6 +352,7 @@ export class CreatorReviewService {
                         model: t.model,
                         parentTranscriptId: t.parentTranscriptId,
                         language: t.language,
+                        sourceLanguage: t.sourceLanguage,
                         status: t.status,
                         reviewStatus: t.reviewStatus,
                         reviewedBy: t.reviewedBy,
@@ -650,7 +652,7 @@ export class CreatorReviewService {
       ? await this.prisma.lessonTranscript.findMany({
           where: {
             lessonVersionId: { in: lessonVersionIds },
-            contentKind: 'VERBATIM_TRANSCRIPT',
+            contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] },
             status: 'READY',
             reviewStatus: 'APPROVED',
           },
