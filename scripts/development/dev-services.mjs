@@ -140,6 +140,19 @@ const withoutAi = cliArgs.has('--without-ai');
 const withObservability = cliArgs.has('--with-observability');
 const useBuilt = cliArgs.has('--built');
 const aiRoleArgs = process.argv.filter((arg) => arg.startsWith('--ai-role='));
+function isCheckoutDockerAiRunning() {
+  const result = spawnSync('docker', [
+    'ps', '--filter', 'label=com.docker.compose.project=nexedu',
+    '--filter', 'label=com.docker.compose.service=ai-service', '--filter', 'status=running',
+    '--format', '{{.Label "com.docker.compose.project.working_dir"}}',
+  ], { encoding: 'utf8', timeout: 5_000, windowsHide: true });
+  if (result.error || result.status !== 0) return false;
+  const normalize = (value) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+  return (result.stdout ?? '').split(/\r?\n/u).some((directory) => directory.trim() && normalize(directory.trim()) === normalize(root));
+}
+// Explicit profiles/roles keep their own launch contract and existing port guard.
+const dockerAiRunning = !withoutAi && !agentProfilePath && aiRoleArgs.length === 0 && isCheckoutDockerAiRunning();
+if (dockerAiRunning) console.log('[dev:services] Docker AI is already running for this checkout; skipping host AI and port 3007.');
 const aiRoles = agentProfile ? [serviceEnv.AI_PROCESS_ROLE] : (aiRoleArgs.length ? aiRoleArgs.map((arg) => arg.slice('--ai-role='.length)) : ['combined']);
 const roleCounts = new Map();
 for (const role of aiRoles) roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
@@ -190,7 +203,8 @@ if (agentProfile && agentProfile.mode !== 'SAFE_OFF') {
     await client.end();
   }
 }
-run(process.execPath, ['scripts/development/prepare-dev.mjs', '--scope', agentProfile ? (withWeb ? 'all' : 'services') : (withWeb ? 'all' : 'services')]);
+run(process.execPath, ['scripts/development/prepare-dev.mjs', '--scope', withWeb ? 'all' : 'services',
+  ...(withoutAi || dockerAiRunning ? ['--without-ai'] : [])]);
 
 function runOptionalObservability() {
   console.log(`[dev:services] ${pnpm} docker:up:observability`);
@@ -239,7 +253,7 @@ const baseServices = agentProfilePath
     ];
 const services = baseServices;
 if (withWeb) services.push('web-client');
-const selectedServices = withoutAi ? services.filter(filter => filter !== '@lms/ai-service') : services;
+const selectedServices = withoutAi || dockerAiRunning ? services.filter(filter => filter !== '@lms/ai-service') : services;
 
 if (withObservability) {
   serviceEnv.NODE_ENV = 'development';

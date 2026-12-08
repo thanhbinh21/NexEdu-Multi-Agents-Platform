@@ -31,7 +31,7 @@ function getScope() {
 }
 
 const scope = getScope();
-const ports = PORT_SCOPES[scope];
+const ports = PORT_SCOPES[scope].filter((port) => port !== 3007 || !process.argv.includes('--without-ai'));
 
 if ((scope === 'web' || scope === 'all') && fs.existsSync(nextLock)) {
   console.error(`Next.js development lock exists at ${nextLock}; startup leaves it untouched. Confirm no Web process is active before removing a stale lock manually.`);

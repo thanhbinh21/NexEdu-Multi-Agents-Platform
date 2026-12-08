@@ -53,6 +53,8 @@
     "docker:down:observability": "node scripts/development/assert-compose-project.mjs && docker compose -p nexedu -f docker-compose.yml -f docker-compose.observability.yml stop jaeger otel-collector prometheus grafana",
     "docker:logs": "node scripts/development/assert-compose-project.mjs && docker compose -p nexedu logs -f",
     "docker:health": "node scripts/development/assert-compose-project.mjs && docker compose -p nexedu ps",
+    "docker:up:ai": "node scripts/development/assert-compose-project.mjs && docker compose -p nexedu -f docker-compose.yml -f docker-compose.ai-development.yml --profile ai up -d --build --wait ai-service",
+    "docker:down:ai": "node scripts/development/assert-compose-project.mjs && docker compose -p nexedu -f docker-compose.yml -f docker-compose.ai-development.yml --profile ai stop ai-service",
     "docker:prod:up": "bash scripts/operations/deploy-lightsail.sh",
     "docker:prod:down": "node scripts/development/assert-compose-project.mjs && docker compose -p nexedu --env-file .env.production -f docker-compose.yml -f docker-compose.production.yml down",
     "deploy:lightsail": "bash scripts/operations/deploy-lightsail.sh",

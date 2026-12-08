@@ -8,8 +8,9 @@ COPY scripts ./scripts
 COPY packages ./packages
 COPY services/ai-service ./services/ai-service
 RUN pnpm install --filter @lms/ai-service... --frozen-lockfile
+# Keep Development dependencies: shared workspaces resolve Nest peer dependencies
+# through their local devDependency links, which pnpm --prod removes.
 RUN pnpm exec turbo run build --filter=@lms/ai-service && \
-    CI=true pnpm install --filter @lms/ai-service... --prod --frozen-lockfile --ignore-scripts && \
     rm -rf /app/services/ai-service/src /app/services/ai-service/test /app/services/ai-service/prisma /app/scripts && \
     rm -rf /app/packages/*/src /app/packages/*/test /app/packages/*/tests
 
