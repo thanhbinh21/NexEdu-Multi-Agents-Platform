@@ -38,6 +38,40 @@ describe('OpenAI-compatible transcription provider', () => {
 
 describe('Gemini transcription provider', () => {
   it.each([
+    ['en', 'vi', 'Xin chào.'], ['vi', 'en', 'Hello.'],
+    ['en', 'en', 'Hello.'], ['vi', 'vi', 'Xin chào.'],
+  ] as const)('returns timed output for %s audio targeting %s', async (sourceLanguage, targetLanguage, text) => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { headers: { 'x-goog-upload-url': 'https://generativelanguage.googleapis.com/upload-test' } }))
+      .mockResolvedValueOnce(Response.json({ file: { name: 'files/test_audio', uri: 'https://generativelanguage.googleapis.com/v1beta/files/test_audio' } }))
+      .mockResolvedValueOnce(Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({
+        sourceLanguage, segments: [{ start: 0.25, end: 1.8, text }],
+      }) }] } }] }))
+      .mockResolvedValueOnce(new Response(null));
+    vi.stubGlobal('fetch', fetch);
+    await expect(transcribeGeminiCaptions({ audio: Buffer.from('fixture'), duration: 3, language: 'auto',
+      targetLanguage, key: 'test-key', signal: AbortSignal.timeout(5000) }))
+      .resolves.toEqual({ fullText: text, segments: [{ start: 0.25, end: 1.8, text }], sourceLanguage });
+    const body = JSON.parse(fetch.mock.calls[2][1]?.body as string);
+    expect(body.systemInstruction.parts[0].text).toContain(`Output language: ${targetLanguage}`);
+    expect(body.systemInstruction.parts[0].text).toContain('same as the output language, transcribe verbatim');
+    expect(body.systemInstruction.parts[0].text).not.toContain('Do not summarize, translate');
+    expect(body.generationConfig.responseSchema.required).toContain('sourceLanguage');
+    const outputName = targetLanguage === 'vi' ? 'Vietnamese' : 'English';
+    expect(body.systemInstruction.parts[0].text).toContain(`Every segment.text must be in ${outputName}`);
+    expect(body.contents[0].parts[1].text).toContain(`in ${outputName}`);
+    expect(body.generationConfig.responseSchema.properties.segments.items.properties.text.description).toContain(outputName);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('rejects targeted output without source-language provenance', () => {
+    const value = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({
+      segments: [{ start: 0, end: 1, text: 'Hello.' }],
+    }) }] } }] };
+    expect(() => parseGeminiGenerateTranscript(value, 3, 'en')).toThrow('INVALID_PROVIDER_TRANSCRIPT');
+  });
+
+  it.each([
     ['blocked', 'STOP', true, 'PROVIDER_BLOCKED'],
     ['incomplete', 'MAX_TOKENS', false, 'PROVIDER_OUTPUT_INCOMPLETE'],
   ])('rejects %s responses instead of falling back to text', (_name, finishReason, blocked, code) => {

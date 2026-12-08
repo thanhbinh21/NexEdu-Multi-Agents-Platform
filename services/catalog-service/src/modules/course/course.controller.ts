@@ -1713,7 +1713,7 @@ export class CourseController {
               const sourceTranscripts = await tx.lessonTranscript.findMany({
                 where: {
                   lessonVersionId: sourceLesson.id,
-                  contentKind: 'VERBATIM_TRANSCRIPT',
+                  contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] },
                   status: 'READY',
                   reviewStatus: 'APPROVED',
                 },
@@ -1732,6 +1732,7 @@ export class CourseController {
                     parentTranscriptId: transcript.id,
                     jobId: transcript.jobId,
                     language: transcript.language,
+                    sourceLanguage: transcript.sourceLanguage,
                     status: transcript.status,
                     reviewStatus: transcript.reviewStatus,
                     reviewedBy: transcript.reviewedBy,
@@ -2251,7 +2252,7 @@ export class CourseController {
       const captions = await this.prisma.lessonTranscript.findMany({
         where: {
           lessonVersionId: lesson.id,
-          contentKind: 'VERBATIM_TRANSCRIPT',
+          contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] },
           status: 'READY',
           reviewStatus: 'APPROVED',
         },
@@ -2320,12 +2321,12 @@ export class CourseController {
         const transcripts = await this.prisma.lessonTranscript.findMany({
           where: {
             lessonVersionId: lesson.id,
-            contentKind: 'VERBATIM_TRANSCRIPT',
+            contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] },
             status: 'READY',
             reviewStatus: 'APPROVED',
           },
           orderBy: { language: 'asc' },
-          select: { language: true },
+          select: { language: true, sourceLanguage: true },
         });
         selection = {
           selectorType,
@@ -2340,6 +2341,7 @@ export class CourseController {
             duration: lesson.duration,
             captions: transcripts.map((transcript) => ({
               language: transcript.language,
+              sourceLanguage: transcript.sourceLanguage,
               label: transcript.language.toUpperCase(),
               src: `/media/api/public/preview/course-versions/${encodeURIComponent(version.id)}/lessons/${encodeURIComponent(lesson.id)}/captions/${encodeURIComponent(transcript.language)}`,
             })),
@@ -2358,12 +2360,12 @@ export class CourseController {
         const transcripts = lessons.length > 0 ? await this.prisma.lessonTranscript.findMany({
           where: {
             lessonVersionId: { in: lessons.map((lesson) => lesson.id) },
-            contentKind: 'VERBATIM_TRANSCRIPT',
+            contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] },
             status: 'READY',
             reviewStatus: 'APPROVED',
           },
           orderBy: [{ lessonVersionId: 'asc' }, { language: 'asc' }],
-          select: { lessonVersionId: true, language: true },
+          select: { lessonVersionId: true, language: true, sourceLanguage: true },
         }) : [];
         const captionsByLesson = new Map<string, typeof transcripts>();
         for (const transcript of transcripts) {
@@ -2384,6 +2386,7 @@ export class CourseController {
             duration: lesson.duration,
             captions: (captionsByLesson.get(lesson.id) ?? []).map((transcript) => ({
               language: transcript.language,
+              sourceLanguage: transcript.sourceLanguage,
               label: transcript.language.toUpperCase(),
               src: `/media/api/public/preview/course-versions/${encodeURIComponent(version.id)}/lessons/${encodeURIComponent(lesson.id)}/captions/${encodeURIComponent(transcript.language)}`,
             })),

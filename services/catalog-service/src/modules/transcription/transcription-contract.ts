@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { pickBestVerbatimTranscript, type TranscriptCandidate } from '../../lib/transcript-context.js';
+import { pickBestCaptionTranscript, type TranscriptCandidate } from '../../lib/transcript-context.js';
 
 export const TRANSCRIPTION_VERSION = 'verbatim-caption-v3';
 export const MAX_VIDEO_SECONDS = 1800;
@@ -56,14 +56,15 @@ export function selectDraftTranscripts<T extends DraftCandidate>(lesson: { media
       && (!row.mediaAssetId || row.mediaAssetId === lesson.mediaAssetId));
     if (Object.prototype.hasOwnProperty.call(selections, language)) {
       const chosen = candidates.filter(row => row.id === selections[language]);
-      const selected = pickBestVerbatimTranscript(chosen);
+      const selected = pickBestCaptionTranscript(chosen);
       return selected ? [selected] : [];
     }
     // New AI results require explicit selection; preserve source priority for legacy artifacts.
-    const selected = pickBestVerbatimTranscript(candidates.filter(row => row.sourceType !== 'AUTO_STT' || !row.mediaAssetId));
+    const selected = pickBestCaptionTranscript(candidates.filter(row => row.sourceType !== 'AUTO_STT' || !row.mediaAssetId));
     return selected ? [selected] : [];
   });
 }
 
 export const commandSchema = z.object({ commandId: z.string().uuid(), expectedRevision: z.number().int().nonnegative() }).strict();
-export const createJobSchema = commandSchema.extend({ language: z.enum(['vi', 'en', 'auto']), providerConsent: z.literal(true) }).strict();
+export const createJobSchema = commandSchema.extend({ language: z.enum(['vi', 'en', 'auto']),
+  targetLanguage: z.enum(['vi', 'en']).optional(), providerConsent: z.literal(true) }).strict();

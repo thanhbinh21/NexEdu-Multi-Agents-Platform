@@ -138,6 +138,70 @@ describe('Transcription commands on the normal development Course database', () 
     expect(await db.transcriptJob.count({ where: { lessonId } })).toBe(before);
   });
 
+  it('reuses only the requested output language and preserves translation provenance during edits', async () => {
+    const original = await db.lessonTranscript.create({ data: { lessonId, sourceType: 'AUTO_STT',
+      contentKind: 'VERBATIM_TRANSCRIPT', provider: 'gemini', model: 'gemini-3.5-flash-lite', language: 'en',
+      videoHash: 'd'.repeat(64), mediaAssetId: mediaId, status: 'READY', reviewStatus: 'APPROVED',
+      durationExactSec: 10, fullText: 'Hello.', segments: [{ start: 1, end: 2, text: 'Hello.' }] } });
+    const lookup = (target?: 'vi' | 'en') => (service as any).reusableCaption(db, actor.userId, 'd'.repeat(64), 'gemini', 'gemini-3.5-flash-lite', target);
+    expect(await lookup('vi')).toBeNull();
+    expect(await lookup('en')).toBeNull(); // Old language hints are not detected source-language evidence.
+    await db.lessonTranscript.update({ where: { id: original.id }, data: { sourceLanguage: 'en' } });
+    expect(await lookup('en')).toMatchObject({ source: { id: original.id } });
+    const translation = await db.lessonTranscript.create({ data: { lessonId, sourceType: 'AUTO_STT',
+      contentKind: 'TRANSLATED_TRANSCRIPT', sourceLanguage: 'en', provider: 'gemini', model: 'gemini-3.5-flash-lite', language: 'vi',
+      videoHash: 'd'.repeat(64), mediaAssetId: mediaId, status: 'READY', reviewStatus: 'APPROVED',
+      durationExactSec: 10, fullText: 'Xin chào.', segments: [{ start: 1, end: 2, text: 'Xin chào.' }] } });
+    expect(await lookup('vi')).toMatchObject({ source: { id: translation.id, sourceLanguage: 'en', contentKind: 'TRANSLATED_TRANSCRIPT' } });
+    expect(await lookup()).toMatchObject({ source: { id: original.id } });
+    // Use the owner edit command with its exact media digest; the reviewed source remains untouched.
+    await db.lessonTranscript.update({ where: { id: translation.id }, data: { videoHash: 'a'.repeat(64) } });
+    const saved = await service.mutate(courseId, lessonId, translation.id, 'save', { ...await command(),
+      segments: [{ start: 1, end: 2, text: 'Xin chào bạn.' }] }, actor);
+    expect(await db.lessonTranscript.findUnique({ where: { id: saved.transcriptId } }))
+      .toMatchObject({ contentKind: 'TRANSLATED_TRANSCRIPT', sourceLanguage: 'en', language: 'vi', reviewStatus: 'PENDING' });
+  });
+
+  it('recovers an approved published caption after the mutable source becomes stale', async () => {
+    vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'gemini');
+    vi.mocked(getAiTranscriptionProfile).mockResolvedValue({ enabled: true, configured: true, mode: 'gemini',
+      provider: 'gemini', model: 'gemini-3.5-flash-lite', qualified: false, unqualifiedTest: true, message: '' });
+    const version = await db.courseVersion.create({ data: { courseId, versionNumber: 1, title: 'Caption snapshot fixture',
+      status: 'PUBLISHED', publishedAt: new Date(), sourceFingerprint: crypto.randomUUID() } });
+    const section = await db.sectionVersion.create({ data: { courseVersionId: version.id, stableSectionKey: chapterId, title: 'Source' } });
+    const snapshotLesson = await db.lessonVersion.create({ data: { sectionVersionId: section.id,
+      stableLessonKey: `lesson:${lessonId}`, title: 'Snapshot', mediaAssetId: mediaId } });
+    const segments = [{ start: 1, end: 2, text: 'Approved speech.' }];
+    const snapshot = await db.lessonTranscript.create({ data: { lessonId, lessonVersionId: snapshotLesson.id,
+      sourceType: 'AUTO_STT', contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY', reviewStatus: 'APPROVED',
+      provider: 'gemini', model: 'gemini-3.5-flash-lite', language: 'en', videoHash: 'a'.repeat(64),
+      mediaAssetId: mediaId, durationExactSec: 10, fullText: 'Approved speech.', segments } });
+    const lookup = () => (service as any).reusableCaption(db, actor.userId, 'a'.repeat(64), 'gemini', 'gemini-3.5-flash-lite');
+    try {
+      expect(await lookup()).toMatchObject({ source: { id: snapshot.id }, segments });
+      const created = await service.create(courseId, lessonId, { ...await command(), language: 'en', providerConsent: true }, actor);
+      const job = await db.transcriptJob.findUniqueOrThrow({ where: { id: created.jobId } });
+      expect(job).toMatchObject({ status: 'COMPLETED', dispatchedAt: null, reservedSeconds: 0 });
+      expect(await db.lessonTranscript.findUnique({ where: { id: job.transcriptId! } }))
+        .toMatchObject({ parentTranscriptId: snapshot.id, lessonVersionId: null, reviewStatus: 'PENDING', segments });
+      expect(await db.transcriptQuotaUsage.count({ where: { jobId: job.id } })).toBe(0);
+      expect(await db.lessonTranscript.findUnique({ where: { id: snapshot.id } })).toEqual(snapshot);
+      await db.courseVersion.update({ where: { id: version.id }, data: { status: 'DRAFT' } });
+      expect(await lookup()).toBeNull();
+      await db.courseVersion.update({ where: { id: version.id }, data: { status: 'PUBLISHED' } });
+      await db.lessonVersion.update({ where: { id: snapshotLesson.id }, data: { mediaAssetId: crypto.randomUUID() } });
+      expect(await lookup()).toBeNull();
+      await db.lessonVersion.update({ where: { id: snapshotLesson.id }, data: { mediaAssetId: mediaId, stableLessonKey: crypto.randomUUID() } });
+      expect(await lookup()).toBeNull();
+      await db.lessonVersion.update({ where: { id: snapshotLesson.id }, data: { stableLessonKey: `lesson:${lessonId}` } });
+      await db.lessonTranscript.update({ where: { id: snapshot.id }, data: { lessonVersionId: crypto.randomUUID() } });
+      expect(await lookup()).toBeNull();
+    } finally {
+      await db.lessonTranscript.delete({ where: { id: snapshot.id } });
+      await db.courseVersion.delete({ where: { id: version.id } });
+    }
+  });
+
   it('reuses only approved same-owner identical-media captions, preserving their language without dispatch or quota', async () => {
     vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'gemini');
     vi.mocked(getAiTranscriptionProfile).mockResolvedValue({ enabled: true, configured: true, mode: 'gemini',
