@@ -48,7 +48,7 @@ describe('Course exact free selector preview', () => {
     expect(prisma.lessonTranscript.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         lessonVersionId: 'lesson-v2-free',
-        contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY', reviewStatus: 'APPROVED',
+        contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] }, status: 'READY', reviewStatus: 'APPROVED',
       },
     }));
   });

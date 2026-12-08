@@ -29,6 +29,7 @@ type LegacyLesson = {
     model?: string | null;
     parentTranscriptId?: string | null;
     language: string;
+    sourceLanguage?: string | null;
     status: string;
     reviewStatus: string;
     reviewedBy: string | null;
@@ -452,7 +453,7 @@ export class CourseVersionService {
                 transcripts: {
                   where: {
                     lessonVersionId: null,
-                    contentKind: 'VERBATIM_TRANSCRIPT',
+                    contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] },
                     status: 'READY',
                     reviewStatus: 'APPROVED',
                   },
@@ -787,6 +788,7 @@ export class CourseVersionService {
                   model: transcript.model,
                   parentTranscriptId: transcript.parentTranscriptId,
                   language: transcript.language,
+                  sourceLanguage: transcript.sourceLanguage,
                   status: transcript.status,
                   reviewStatus: transcript.reviewStatus,
                   reviewedBy: transcript.reviewedBy,

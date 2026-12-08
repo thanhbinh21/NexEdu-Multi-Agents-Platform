@@ -51,11 +51,12 @@ export async function requestAiTranscription(input: {
   audio: Buffer;
   duration: number;
   language: 'vi' | 'en' | 'auto';
+  targetLanguage?: 'vi' | 'en';
   expectedModel: string;
   traceId?: string;
   signal?: AbortSignal;
   deadlineAt?: number;
-}): Promise<{ provider: 'groq' | 'gemini'; model: string; fullText: string; segments: Array<{ start: number; end: number; text: string }> }> {
+}): Promise<{ provider: 'groq' | 'gemini'; model: string; fullText: string; sourceLanguage?: 'vi' | 'en'; segments: Array<{ start: number; end: number; text: string }> }> {
   let response: Response;
   try {
     response = await fetchWithTimeout(`${AI_SERVICE_URL}/internal/ai/transcriptions/generate`, {
@@ -63,7 +64,8 @@ export async function requestAiTranscription(input: {
       signal: input.signal,
       headers: { ...internalHeaders('course-service', input.traceId), 'Content-Type': 'application/json' },
       body: JSON.stringify({ requestId: input.requestId, audioBase64: input.audio.toString('base64'),
-        duration: input.duration, language: input.language, expectedModel: input.expectedModel }),
+        duration: input.duration, language: input.language, expectedModel: input.expectedModel,
+        ...(input.targetLanguage ? { targetLanguage: input.targetLanguage } : {}) }),
     }, Math.min(600_000, (input.deadlineAt ?? Date.now() + 600_000) - Date.now()),
     { dependency: 'ai', capability: 'transcription-generate', operation: 'UNSAFE_WRITE', maxRequestBytes: 36 * 1024 * 1024 });
   } catch {
@@ -84,10 +86,13 @@ export async function requestAiTranscription(input: {
       && typeof (segment as Record<string, unknown>).start === 'number'
       && typeof (segment as Record<string, unknown>).end === 'number'
       && typeof (segment as Record<string, unknown>).text === 'string')) throw new AiTranscriptionClientError();
+  if (input.targetLanguage && result.sourceLanguage !== 'vi' && result.sourceLanguage !== 'en') {
+    throw new AiTranscriptionClientError('AI_TRANSCRIPTION_INVALID');
+  }
   if (!segmentsSchema(input.duration).safeParse(result.segments).success) {
     throw new AiTranscriptionClientError('NO_SPEECH_OR_TIMESTAMPS');
   }
-  return result as { provider: 'groq' | 'gemini'; model: string; fullText: string; segments: Array<{ start: number; end: number; text: string }> };
+  return result as { provider: 'groq' | 'gemini'; model: string; fullText: string; sourceLanguage?: 'vi' | 'en'; segments: Array<{ start: number; end: number; text: string }> };
 }
 
 export async function deleteAiTranscriptionProviderFile(name: string, traceId?: string): Promise<boolean> {

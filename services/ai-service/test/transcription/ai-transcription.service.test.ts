@@ -56,6 +56,7 @@ function createHarness(governance?: AiGovernanceService) {
 afterEach(() => {
   vi.unstubAllEnvs();
   provider.transcribeOpenAiCompatibleAudio.mockReset();
+  provider.transcribeGeminiCaptions.mockReset();
   loggerMock.warn.mockReset();
 });
 
@@ -82,6 +83,14 @@ describe('AI transcription request ownership and replay', () => {
     vi.stubEnv('AI_TRANSCRIPTION_MODE', 'openai-compatible');
     vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_API_KEY', 'synthetic-test-key');
+  };
+
+  const configureGemini = () => {
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('AI_TRANSCRIPTION_ENABLED', 'true');
+    vi.stubEnv('AI_TRANSCRIPTION_MODE', 'gemini');
+    vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'true');
+    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_API_KEY', 'synthetic-gemini-test-key');
   };
 
   it('uses HTTP 200 for the successful transcription response envelope', () => {
@@ -143,15 +152,53 @@ describe('AI transcription request ownership and replay', () => {
   });
 
   it('advertises Gemini from its dedicated transcription profile without general Gemini routing flags', () => {
-    vi.stubEnv('NODE_ENV', 'test');
-    vi.stubEnv('AI_TRANSCRIPTION_ENABLED', 'true');
-    vi.stubEnv('AI_TRANSCRIPTION_MODE', 'gemini');
-    vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'true');
-    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_API_KEY', 'synthetic-gemini-test-key');
+    configureGemini();
     const { service } = createHarness();
 
     expect(service.getProfile()).toMatchObject({ enabled: true, configured: true, mode: 'gemini',
       provider: 'gemini', model: 'gemini-3.5-flash-lite', qualified: true });
+  });
+
+  it('forwards the target language to Gemini and preserves its detected source language', async () => {
+    configureGemini();
+    const { service, readRow } = createHarness();
+    const request = { ...input, expectedModel: 'gemini-3.5-flash-lite', language: 'auto' as const, targetLanguage: 'vi' as const };
+    const generated = { fullText: 'Xin chào.', segments: [{ start: 0.25, end: 1.8, text: 'Xin chào.' }], sourceLanguage: 'en' as const };
+    provider.transcribeGeminiCaptions.mockResolvedValue(generated);
+
+    await expect(service.transcribe(request)).resolves.toEqual({ provider: 'gemini', model: 'gemini-3.5-flash-lite', ...generated });
+
+    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+    expect(provider.transcribeGeminiCaptions.mock.calls[0][0]).toMatchObject({ language: 'auto', targetLanguage: 'vi' });
+    expect(readRow()).toMatchObject({ status: 'COMPLETED', result: { provider: 'gemini', sourceLanguage: 'en' } });
+  });
+
+  it('rejects a reused request ID when its target language changes without redispatching', async () => {
+    configureGemini();
+    const { service, prisma } = createHarness();
+    provider.transcribeGeminiCaptions.mockResolvedValue({ fullText: 'Xin chào.',
+      segments: [{ start: 0.25, end: 1.8, text: 'Xin chào.' }], sourceLanguage: 'en' });
+    const request = { ...input, expectedModel: 'gemini-3.5-flash-lite', language: 'auto' as const, targetLanguage: 'vi' as const };
+
+    await service.transcribe(request);
+    await expect(service.transcribe({ ...request, targetLanguage: 'en' }))
+      .rejects.toMatchObject<Partial<AiTranscriptionError>>({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409 });
+
+    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+    expect(prisma.aiTranscriptionRequest.create).toHaveBeenCalledOnce();
+  });
+
+  it('fails closed when a Groq request asks for a target language before admission or dispatch', async () => {
+    configure();
+    const { service, prisma } = createHarness();
+
+    await expect(service.transcribe({ ...input, targetLanguage: 'en' }))
+      .rejects.toMatchObject<Partial<AiTranscriptionError>>({ code: 'TARGET_LANGUAGE_UNSUPPORTED', statusCode: 400 });
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.aiTranscriptionRequest.create).not.toHaveBeenCalled();
+    expect(provider.transcribeOpenAiCompatibleAudio).not.toHaveBeenCalled();
+    expect(provider.transcribeGeminiCaptions).not.toHaveBeenCalled();
   });
 
   it('denies transcription provider work in qualification mode', async () => {
@@ -167,7 +214,7 @@ describe('AI transcription request ownership and replay', () => {
 
   it('transcribes buffered audio once and returns the retained result on replay', async () => {
     configure();
-    const { service, readRow } = createHarness();
+    const { service, prisma, readRow } = createHarness();
     const generated = [{ start: 0, end: 1, text: 'Xin chào' }];
     provider.transcribeOpenAiCompatibleAudio.mockResolvedValue(generated);
 
@@ -179,6 +226,8 @@ describe('AI transcription request ownership and replay', () => {
     const [request] = provider.transcribeOpenAiCompatibleAudio.mock.calls[0];
     expect(request.audio).toEqual(Buffer.from(input.audioBase64, 'base64'));
     expect(request).toMatchObject({ key: 'synthetic-test-key', duration: 12, language: 'vi' });
+    expect(prisma.aiTranscriptionRequest.create.mock.calls[0][0].data.inputHash)
+      .toBe('634889f134221ea30c9dc1ae5250e262126752ff1359b472ae09b65971ab4cbf');
     expect(readRow()).toMatchObject({ status: 'COMPLETED', cleanupFile: null });
     expect(readRow()?.resultExpiresAt).toBeInstanceOf(Date);
   });

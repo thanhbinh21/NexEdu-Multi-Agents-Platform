@@ -4,6 +4,23 @@ import { requestAiTranscription } from '../../src/infrastructure/clients/ai-tran
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('Catalog AI transcription worker transport', () => {
+  it('sends the explicit target independently of ASR hints and preserves source language', async () => {
+    const result = { provider: 'gemini', model: 'gemini-3.5-flash-lite', sourceLanguage: 'en',
+      fullText: 'Xin chào.', segments: [{ start: 1, end: 2, text: 'Xin chào.' }] };
+    const dispatch = vi.fn().mockResolvedValue(Response.json({ success: true, code: 200, data: result }));
+    vi.stubGlobal('fetch', dispatch);
+    await expect(requestAiTranscription({ requestId: 'targeted', audio: Buffer.from('audio'), duration: 3,
+      language: 'auto', targetLanguage: 'vi', expectedModel: result.model })).resolves.toEqual(result);
+    expect(JSON.parse(dispatch.mock.calls[0][1].body)).toMatchObject({ language: 'auto', targetLanguage: 'vi' });
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+  it('refuses targeted output with missing source language instead of mislabeling it as verbatim', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ success: true, code: 200, data: {
+      provider: 'gemini', model: 'gemini-3.5-flash-lite', fullText: 'Xin chào.', segments: [{ start: 1, end: 2, text: 'Xin chào.' }],
+    } })));
+    await expect(requestAiTranscription({ requestId: 'targeted', audio: Buffer.from('audio'), duration: 3,
+      language: 'auto', targetLanguage: 'vi', expectedModel: 'gemini-3.5-flash-lite' })).rejects.toMatchObject({ code: 'AI_TRANSCRIPTION_INVALID' });
+  });
   it('accepts Gemini captions without changing their provider provenance', async () => {
     const result = { provider: 'gemini', model: 'gemini-3.5-flash-lite', fullText: 'Hello.', segments: [{ start: 0, end: 1, text: 'Hello.' }] };
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ success: true, code: 200, data: result })));
