@@ -1,6 +1,12 @@
 x-service-defaults: &service-defaults
   restart: unless-stopped
   stop_grace_period: 35s
+  mem_limit: 256m
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
   build:
     context: .
     dockerfile: Dockerfile.service
@@ -11,11 +17,27 @@ x-service-defaults: &service-defaults
     INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?Set INTERNAL_SERVICE_SECRET in .env.production}
     CORS_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env.production}
     INTERNAL_HTTP_TIMEOUT_MS: ${INTERNAL_HTTP_TIMEOUT_MS:-2000}
+    OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+    NODE_OPTIONS: --max-old-space-size=192
   networks: [default]
 
 services:
+  grafana:
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?Set GRAFANA_ADMIN_USER in .env.production}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env.production}
+
+  redis-coordination:
+    ports: !reset []
+
+  redis-cache:
+    ports: !reset []
+
+  catalog-postgres:
+    ports: !reset []
+
   kafka:
-    image: apache/kafka:4.3.1
+    image: apache/kafka-native:4.3.1
     ports: !reset []
     environment:
       KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT://:29092
@@ -40,6 +62,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes: !override
       - ./kong.production.yml:/kong/declarative/kong.yml:ro
+    networks: [default, ai-internal]
 
   auth-service:
     <<: *service-defaults
@@ -52,9 +75,15 @@ services:
       <<: *service-environment
       OTEL_SERVICE_NAME: auth-service
       PLATFORM_SERVICE_URL: http://platform-service:3004
+      PAYMENT_SERVICE_URL: http://payment-service:3003
+      LEARNING_SERVICE_URL: http://learning-service:3006
+      AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
       NEXEDU_PROCESS_ROLE: api
       JWT_SECRET: ${KONG_JWT_SECRET:?Set KONG_JWT_SECRET in .env.production}
-      REDIS_URL: ${REDIS_URL:?Set REDIS_URL in .env.production}
+      REDIS_URL: ${REDIS_URL:-redis://redis-coordination:6379}
+    depends_on:
+      redis-coordination:
+        condition: service_healthy
     networks: [default, ai-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3001/readyz"]
@@ -76,12 +105,17 @@ services:
       NEXEDU_PROCESS_ROLE: api
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
-      FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
-      COURSE_FAULT_DELAY_MS: ${COURSE_FAULT_DELAY_MS:-0}
-      # HTTP-only: workers run as sibling containers below
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:-redis://redis-cache:6379}
+      # HTTP-only: enrollment worker runs as sibling container below.
       COURSE_EMBEDDED_WORKERS: "false"
       AI_SERVICE_URL: http://ai-service:3007
+    depends_on:
+      catalog-postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
     networks: [default, ai-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3002/readyz"]
@@ -89,7 +123,7 @@ services:
       timeout: 5s
       retries: 3
 
-  # course-service Kafka: learning.enrollment.created → enrollmentCount
+  # course-service Kafka: learning.enrollment.created -> enrollmentCount
   course-enrollment-worker:
     <<: *service-defaults
     build:
@@ -101,11 +135,11 @@ services:
       <<: *service-environment
       OTEL_SERVICE_NAME: catalog-enrollment-worker
       NEXEDU_PROCESS_ROLE: enrollment-worker
-      NODE_OPTIONS: --import=/app/packages/logger/dist/telemetry.js
+      NODE_OPTIONS: --import=/app/packages/logger/dist/telemetry.js --max-old-space-size=160
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
-    command: ["node", "/app/services/catalog-service/dist/infrastructure/jobs/enrollment.worker.js"]
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:-redis://redis-cache:6379}
+    command: ["node", "/app/dist/infrastructure/jobs/enrollment.worker.js"]
     depends_on:
       kafka:
         condition: service_healthy
@@ -126,11 +160,16 @@ services:
       NEXEDU_PROCESS_ROLE: api
       COURSE_SERVICE_URL: http://catalog-service:3002
       AUTH_SERVICE_URL: http://auth-service:3001
+      LEARNING_SERVICE_URL: http://learning-service:3006
       OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
       OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
       PAYMENT_INSTRUCTOR_SHARE_RATIO: ${PAYMENT_INSTRUCTOR_SHARE_RATIO:-0.7}
-      PAYOUT_CREATION_ENABLED: "false"
-      SEPAY_WEBHOOK_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}/payment/api/sepay/webhook
+      PAYMENT_CREATOR_PATH_PURCHASE_ENABLED: ${PAYMENT_CREATOR_PATH_PURCHASE_ENABLED:-true}
+      PAYOUT_CREATION_ENABLED: ${PAYOUT_CREATION_ENABLED:-true}
+      PAYOUT_MANUAL_APPROVAL_ENABLED: ${PAYOUT_MANUAL_APPROVAL_ENABLED:-true}
+    depends_on:
+      kafka:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3003/readyz"]
       interval: 30s
@@ -149,10 +188,14 @@ services:
       OTEL_SERVICE_NAME: platform-service
       AUTH_SERVICE_URL: http://auth-service:3001
       NEXEDU_PROCESS_ROLE: api
-      STORAGE_PROVIDER: ${MEDIA_STORAGE_PROVIDER:?Set MEDIA_STORAGE_PROVIDER in .env.production}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-s3}
       MEDIA_PUBLIC_BASE_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}/media
+      WEB_APP_URL: ${APP_ORIGIN:?Set APP_ORIGIN in .env.production}
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
+    depends_on:
+      kafka:
+        condition: service_healthy
     networks: [default, ai-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3004/readyz"]
@@ -171,13 +214,16 @@ services:
       <<: *service-environment
       OTEL_SERVICE_NAME: learning-service
       PLATFORM_SERVICE_URL: http://platform-service:3004
+      AUTH_SERVICE_URL: http://auth-service:3001
       NEXEDU_PROCESS_ROLE: api
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       COURSE_SERVICE_URL: http://catalog-service:3002
       PAYMENT_SERVICE_URL: http://payment-service:3003
       OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
       OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
       AI_SERVICE_URL: http://ai-service:3007
+    depends_on:
+      kafka:
+        condition: service_healthy
     networks: [default, ai-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3006/readyz"]
@@ -186,9 +232,7 @@ services:
       retries: 3
 
   ai-service:
-    profiles: [ai]
-    restart: unless-stopped
-    stop_grace_period: 35s
+    <<: *service-defaults
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -197,15 +241,25 @@ services:
       - path: ${AI_ENV_FILE:-./services/ai-service/.env.production}
         required: false
     environment:
-      NODE_ENV: production
+      <<: *service-environment
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-service
       PLATFORM_SERVICE_URL: http://platform-service:3004
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:-redis://redis-cache:6379}
       AI_PROCESS_ROLE: api
-      AI_PROVIDER_DISPATCH_ENABLED: "false"
+      AI_PROVIDER_DISPATCH_ENABLED: ${AI_PROVIDER_DISPATCH_ENABLED:-true}
+      NEXEDU_RESEARCH_GRAPH_ENABLED: ${NEXEDU_RESEARCH_GRAPH_ENABLED:-true}
+      NEXEDU_RESEARCH_V2_ENABLED: ${NEXEDU_RESEARCH_V2_ENABLED:-true}
+      NEXEDU_MULTI_AGENT_V1_ENABLED: ${NEXEDU_MULTI_AGENT_V1_ENABLED:-true}
+      NEXEDU_INFERENCE_FALLBACK_ENABLED: ${NEXEDU_INFERENCE_FALLBACK_ENABLED:-true}
       AUTH_SERVICE_URL: http://auth-service:3001
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
     expose: ["3007"]
     networks: [ai-internal]
     healthcheck:
@@ -215,9 +269,7 @@ services:
       retries: 3
 
   ai-dispatcher:
-    profiles: [ai]
-    restart: unless-stopped
-    stop_grace_period: 35s
+    <<: *service-defaults
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -226,21 +278,26 @@ services:
       - path: ${AI_ENV_FILE:-./services/ai-service/.env.production}
         required: false
     environment:
-      NODE_ENV: production
+      <<: *service-environment
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-dispatcher
       PLATFORM_SERVICE_URL: http://platform-service:3004
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:-redis://redis-cache:6379}
       AI_PROCESS_ROLE: dispatcher
+      # Security invariant: dispatcher never holds or invokes provider API keys.
       AI_PROVIDER_DISPATCH_ENABLED: "false"
       AUTH_SERVICE_URL: http://auth-service:3001
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
     networks: [ai-internal]
 
   ai-worker:
-    profiles: [ai]
-    restart: unless-stopped
-    stop_grace_period: 35s
+    <<: *service-defaults
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -249,18 +306,30 @@ services:
       - path: ${AI_ENV_FILE:-./services/ai-service/.env.production}
         required: false
     environment:
-      NODE_ENV: production
+      <<: *service-environment
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-worker
       PLATFORM_SERVICE_URL: http://platform-service:3004
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:-redis://redis-cache:6379}
       AI_PROCESS_ROLE: worker
+      AI_PROVIDER_DISPATCH_ENABLED: ${AI_PROVIDER_DISPATCH_ENABLED:-true}
+      NEXEDU_RESEARCH_GRAPH_ENABLED: ${NEXEDU_RESEARCH_GRAPH_ENABLED:-true}
+      NEXEDU_RESEARCH_V2_ENABLED: ${NEXEDU_RESEARCH_V2_ENABLED:-true}
+      NEXEDU_MULTI_AGENT_V1_ENABLED: ${NEXEDU_MULTI_AGENT_V1_ENABLED:-true}
+      NEXEDU_INFERENCE_FALLBACK_ENABLED: ${NEXEDU_INFERENCE_FALLBACK_ENABLED:-true}
       AUTH_SERVICE_URL: http://auth-service:3001
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
     networks: [ai-internal]
 
   web-client:
     <<: *service-defaults
+    mem_limit: 384m
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -269,11 +338,32 @@ services:
         NEXT_PUBLIC_GATEWAY_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}
     environment:
       NODE_ENV: production
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
       GATEWAY_URL: http://kong:8000
-      NEXT_PUBLIC_GATEWAY_URL: ${PUBLIC_GATEWAY_URL:?Set PUBLIC_GATEWAY_URL in .env.production}
       AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
+      NEXEDU_GRAFANA_URL: http://grafana:3000
+      NEXEDU_PROMETHEUS_URL: http://prometheus:9090
+      NODE_OPTIONS: --max-old-space-size=300
+    depends_on:
+      kong:
+        condition: service_healthy
     ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  observability-prometheus-data: !override {}
+  course-postgres-data: !override {}
+  kafka-kraft-data: !override {}
+  redis-coordination-data:
+  grafana-settings:
 
 networks:
+  default: !override
+    driver: bridge
   ai-internal:
     driver: bridge

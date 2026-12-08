@@ -15,24 +15,40 @@ ARG SERVICE_FILTER
 ARG NEXT_PUBLIC_GATEWAY_URL
 ENV NEXT_PUBLIC_GATEWAY_URL="${NEXT_PUBLIC_GATEWAY_URL}"
 RUN pnpm exec turbo run build --filter="${SERVICE_FILTER}" && \
-    CI=true pnpm install --prod --frozen-lockfile --ignore-scripts && \
-    rm -rf /app/services/*/src /app/services/*/test /app/services/*/tests /app/services/*/prisma /app/services/*/*.tsbuildinfo && \
-    rm -rf /app/packages/*/src /app/packages/*/test /app/packages/*/tests /app/packages/*/*.tsbuildinfo && \
-    rm -rf /app/apps/*/src /app/apps/*/test /app/apps/*/tests /app/apps/*/*.tsbuildinfo && \
-    rm -rf /app/scripts /app/archive /app/secrets /app/.env* /app/tsconfig.json /app/turbo.json && \
-    find /app -type f \( -name '*.tsbuildinfo' -o -name '*.map' \) -delete
+    mkdir -p /prod && \
+    case "${SERVICE_FILTER}" in \
+      web-client) \
+        cp -R /app/apps/web-client/.next/standalone/. /prod/ && \
+        mkdir -p /prod/apps/web-client/.next && \
+        cp -R /app/apps/web-client/.next/static /prod/apps/web-client/.next/static && \
+        if [ -d /app/apps/web-client/public ]; then cp -R /app/apps/web-client/public /prod/apps/web-client/public; fi ;; \
+      @lms/*) \
+        SERVICE_DIR="/app/services/${SERVICE_FILTER#@lms/}" && \
+        pnpm --filter="${SERVICE_FILTER}" --prod deploy /prod && \
+        rm -rf /prod/src /prod/test /prod/tests /prod/prisma /prod/dist && \
+        cp -R "${SERVICE_DIR}/dist" /prod/dist && \
+        for pkg in cache db-prisma env-validator kafka-client logger nestjs-common types; do \
+          if [ -d "/prod/node_modules/@lms/${pkg}" ] && [ -d "/app/packages/${pkg}/dist" ]; then \
+            rm -rf "/prod/node_modules/@lms/${pkg}/dist" && \
+            cp -R "/app/packages/${pkg}/dist" "/prod/node_modules/@lms/${pkg}/dist"; \
+          fi; \
+        done && \
+        mkdir -p /prod/packages/logger && \
+        cp -R /app/packages/logger/dist /prod/packages/logger/dist ;; \
+      *) echo "Unsupported SERVICE_FILTER: ${SERVICE_FILTER}" >&2 && exit 64 ;; \
+    esac && \
+    find /prod -type f \( -name '*.tsbuildinfo' -o -name '*.map' -o -name '.env*' \) -delete
 
 FROM node:24-alpine AS runtime
 
-RUN corepack enable
 WORKDIR /app
 
-COPY --from=build --chown=node:node /app /app
-RUN mkdir -p /app/services/platform-service/uploads && chown node:node /app/services/platform-service/uploads
+COPY --from=build --chown=node:node /prod /app
+RUN mkdir -p /app/uploads /app/services/platform-service/uploads && chown -R node:node /app/uploads /app/services/platform-service/uploads
 
 ARG SERVICE_FILTER
 ENV SERVICE_FILTER="${SERVICE_FILTER}"
 ENV NODE_ENV=production
 USER node
 
-CMD ["sh", "-c", "case \"$SERVICE_FILTER\" in web-client) cd /app/apps/web-client && exec node node_modules/next/dist/bin/next start ;; @lms/*) cd \"/app/services/${SERVICE_FILTER#@lms/}\" && exec node --import /app/packages/logger/dist/telemetry.js dist/main.js ;; *) exit 64 ;; esac"]
+CMD ["sh", "-c", "case \"$SERVICE_FILTER\" in web-client) exec node /app/apps/web-client/server.js ;; @lms/*) exec node --import /app/packages/logger/dist/telemetry.js /app/dist/main.js ;; *) exit 64 ;; esac"]

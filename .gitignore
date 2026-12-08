@@ -116,6 +116,7 @@ Thumbs.db
 
 .playwright-mcp/
 /.tmp/
+/.superpowers/
 /artifacts/playwright/
 /artifacts/release/
 # Agent evaluation preparation/checkpoints stay local; executed manifests and raw runs remain reviewable.

@@ -5,19 +5,45 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import pg from 'pg';
-import { AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment, loadAgentDevProfileFromFile } from '../lib/agent-dev-profile.mjs';
+import { deriveAgentProfileEnvironment, loadAgentDevProfileFromFile } from '../lib/agent-dev-profile.mjs';
 import { resolveDevelopmentTarget } from '../lib/development-targets.mjs';
 import { ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment } from '../lib/runtime-environment.mjs';
 import { createAuthDevelopmentSupervisor, createAuthProcessRuntime } from './auth-process-runtime.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
-const cliArgs = new Set(process.argv.slice(2));
-const authOnly = cliArgs.has('--auth-only');
+const argv = process.argv.slice(2);
+const cliArgs = new Set(argv);
+
+const ONLY_TARGET_MAP = new Map([
+  ['web', ['web-client']],
+  ['auth', ['@lms/auth-service']],
+  ['catalog', ['@lms/catalog-service']],
+  ['course', ['@lms/catalog-service']],
+  ['learning', ['@lms/learning-service']],
+  ['payment', ['@lms/payment-service']],
+  ['platform', ['@lms/platform-service']],
+  ['ai', ['@lms/ai-service']],
+]);
+
+function readOnlyTarget() {
+  const eqArg = argv.find((arg) => arg.startsWith('--only='));
+  if (eqArg) return eqArg.slice('--only='.length).trim().toLowerCase();
+  const idx = argv.indexOf('--only');
+  if (idx >= 0 && argv[idx + 1] && !argv[idx + 1].startsWith('--')) {
+    return argv[idx + 1].trim().toLowerCase();
+  }
+  return undefined;
+}
 
 function run(command, args) {
   console.log(`[dev:services] ${command} ${args.join(' ')}`);
-  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', env: process.env, shell: process.platform === 'win32' && command.endsWith('.cmd') });
+  const result = spawnSync(command, args, {
+    cwd: root,
+    stdio: 'inherit',
+    env: process.env,
+    shell: process.platform === 'win32' && command.endsWith('.cmd'),
+  });
   if (result.error) {
     console.error(`[dev:services] ${result.error.message}`);
   }
@@ -37,86 +63,6 @@ function stripTelemetryImport(nodeOptions) {
   return filtered.length > 0 ? filtered.join(' ') : undefined;
 }
 
-function applyDevelopmentTelemetryOff(env) {
-  const next = { ...env, NEXEDU_MONITORING_MODE: 'development', OTEL_SDK_DISABLED: 'true' };
-  delete next.OTEL_EXPORTER_OTLP_ENDPOINT;
-  delete next.OTEL_SERVICE_NAME;
-  delete next.OTEL_TRACES_SAMPLER_ARG;
-  delete next.NEXEDU_PROCESS_ROLE;
-  const cleanedOptions = stripTelemetryImport(next.NODE_OPTIONS);
-  if (cleanedOptions) next.NODE_OPTIONS = cleanedOptions;
-  else delete next.NODE_OPTIONS;
-  return next;
-}
-
-async function runAuthOnly() {
-  const args = process.argv.slice(2);
-  const profileRequested = args.some((arg) => arg === '--agent-profile' || arg.startsWith('--agent-profile='));
-  const unsupportedFlags = args.filter((arg) => [
-    '--bootstrap', '--setup', '--with-web', '--without-ai', '--with-observability',
-  ].includes(arg) || arg.startsWith('--ai-role=') || arg.startsWith('--concurrency='));
-  if (profileRequested || unsupportedFlags.length > 0) {
-    const flags = [...unsupportedFlags, ...(profileRequested ? ['--agent-profile'] : [])];
-    console.error('[dev:auth] AUTH_ONLY_INCOMPATIBLE_FLAGS', { flags });
-    return 2;
-  }
-
-  run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'auth', '--connect']);
-  run(process.execPath, ['scripts/development/kill-dev-ports.mjs', '--check', '--port=3001']);
-
-  const useBuiltAuth = cliArgs.has('--built');
-  const authDirectory = path.join(root, 'services', 'auth-service');
-  const runtime = createAuthProcessRuntime({
-    root,
-    command: useBuiltAuth ? process.execPath : pnpm,
-    args: useBuiltAuth ? [path.join(authDirectory, 'dist', 'main.js')] : ['--filter', '@lms/auth-service', 'dev'],
-    cwd: useBuiltAuth ? authDirectory : root,
-    env: ownerCommandEnvironment('auth', applyDevelopmentTelemetryOff(serviceOrchestrationEnvironment())),
-    port: 3001,
-  });
-
-  let supervisor;
-  let complete;
-  const completion = new Promise((resolve) => { complete = resolve; });
-  let stoppingAuthOnly = false;
-  const stopAuthOnly = async (signal, code) => {
-    if (stoppingAuthOnly) return;
-    stoppingAuthOnly = true;
-    try { await supervisor.stop(signal); } catch {
-      logAuthSupervisorEvent('SERVICE_STOP_INCOMPLETE', { reasonCode: 'AUTH_SUPERVISOR_STOP_FAILED' });
-    }
-    complete(supervisor.getStatus() === 'stopped' ? code : 1);
-  };
-  supervisor = createAuthDevelopmentSupervisor({
-    ...runtime,
-    onEvent: (event, metadata) => {
-      logAuthSupervisorEvent(event, metadata);
-      if (['SERVICE_RECOVERY_BLOCKED', 'SERVICE_RECOVERY_EXHAUSTED', 'SERVICE_STOP_INCOMPLETE'].includes(event)) {
-        void stopAuthOnly('SIGTERM', 1);
-      }
-    },
-  });
-  process.once('SIGINT', async () => { await stopAuthOnly('SIGINT', 0); });
-  process.once('SIGTERM', async () => { await stopAuthOnly('SIGTERM', 0); });
-  await supervisor.start();
-  if (['blocked', 'exhausted', 'stop-incomplete'].includes(supervisor.getStatus())) {
-    await stopAuthOnly('SIGTERM', 1);
-  }
-  return completion;
-}
-
-if (authOnly) {
-  const authOnlyExitCode = await runAuthOnly();
-  await new Promise((resolve) => process.stdout.write('', resolve));
-  process.exit(authOnlyExitCode);
-}
-
-const agentProfileArgIndex = process.argv.findIndex((arg) => arg === '--agent-profile' || arg.startsWith('--agent-profile='));
-const agentProfilePath = agentProfileArgIndex >= 0
-  ? (process.argv[agentProfileArgIndex].includes('=')
-    ? process.argv[agentProfileArgIndex].split('=')[1]
-    : process.argv[agentProfileArgIndex + 1])
-  : undefined;
 function loadAgentDevProfileSafely(filePath, rootDir) {
   try {
     return loadAgentDevProfileFromFile(filePath, rootDir);
@@ -127,33 +73,74 @@ function loadAgentDevProfileSafely(filePath, rootDir) {
   }
 }
 
+const onlyTarget = readOnlyTarget();
+if (onlyTarget !== undefined && onlyTarget !== 'services' && !ONLY_TARGET_MAP.has(onlyTarget)) {
+  console.error(`[dev:services] Unknown --only target "${onlyTarget}". Use: web, services, auth, catalog, learning, payment, platform, ai.`);
+  process.exit(2);
+}
+
+const agentProfileArgIndex = argv.findIndex((arg) => arg === '--agent-profile' || arg.startsWith('--agent-profile='));
+const agentProfilePath = agentProfileArgIndex >= 0
+  ? (argv[agentProfileArgIndex].includes('=')
+    ? argv[agentProfileArgIndex].split('=')[1]
+    : argv[agentProfileArgIndex + 1])
+  : undefined;
+
 const defaultAgentProfilePath = '.agent-dev-profile.local.json';
 const defaultAgentProfile = !agentProfilePath && fs.existsSync(path.resolve(root, defaultAgentProfilePath))
-  ? loadAgentDevProfileSafely(defaultAgentProfilePath, root) : undefined;
-const agentProfile = agentProfilePath ? loadAgentDevProfileSafely(agentProfilePath, root)
-  : defaultAgentProfile?.operational || defaultAgentProfile?.mode === 'SAFE_OFF' ? defaultAgentProfile : undefined;
+  ? loadAgentDevProfileSafely(defaultAgentProfilePath, root)
+  : undefined;
+const agentProfile = agentProfilePath
+  ? loadAgentDevProfileSafely(agentProfilePath, root)
+  : defaultAgentProfile?.operational || defaultAgentProfile?.mode === 'SAFE_OFF'
+    ? defaultAgentProfile
+    : undefined;
+
 const rawServiceEnv = serviceOrchestrationEnvironment();
-const serviceEnv = agentProfile ? deriveAgentProfileEnvironment(agentProfile, rawServiceEnv) : rawServiceEnv;
+const serviceEnv = agentProfile ? deriveAgentProfileEnvironment(agentProfile, rawServiceEnv) : { ...rawServiceEnv };
 const bootstrap = cliArgs.has('--bootstrap') || cliArgs.has('--setup');
-const withWeb = cliArgs.has('--with-web');
-const withoutAi = cliArgs.has('--without-ai');
-const withObservability = cliArgs.has('--with-observability');
 const useBuilt = cliArgs.has('--built');
-const aiRoleArgs = process.argv.filter((arg) => arg.startsWith('--ai-role='));
+
+const aiRoleArgs = argv.filter((arg) => arg.startsWith('--ai-role='));
 const aiRoles = agentProfile ? [serviceEnv.AI_PROCESS_ROLE] : (aiRoleArgs.length ? aiRoleArgs.map((arg) => arg.slice('--ai-role='.length)) : ['combined']);
+
 const roleCounts = new Map();
 for (const role of aiRoles) roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
-if (aiRoles.length > 4 || aiRoles.some((role) => !['api', 'dispatcher', 'worker', 'combined'].includes(role))
-  || [...roleCounts].some(([role, count]) => role !== 'worker' && count > 1) || (roleCounts.get('worker') ?? 0) > 2
-  || roleCounts.has('combined') && aiRoles.length > 1) {
+if (
+  aiRoles.length > 4
+  || aiRoles.some((role) => !['api', 'dispatcher', 'worker', 'combined'].includes(role))
+  || [...roleCounts].some(([role, count]) => role !== 'worker' && count > 1)
+  || (roleCounts.get('worker') ?? 0) > 2
+  || (roleCounts.has('combined') && aiRoles.length > 1)
+) {
   console.error('[dev:services] use one API, one dispatcher, up to two workers, or one Development-only combined role');
   process.exit(2);
 }
 if (roleCounts.has('combined')) console.log('[dev:services] combined AI role is limited to Development');
 
+const allServices = [
+  '@lms/auth-service',
+  ...aiRoles.map(() => '@lms/ai-service'),
+  '@lms/catalog-service',
+  '@lms/learning-service',
+  '@lms/platform-service',
+  '@lms/payment-service',
+  'web-client',
+];
+
+const selectedServices = onlyTarget === undefined
+  ? allServices
+  : onlyTarget === 'services'
+    ? allServices.filter((filter) => filter !== 'web-client')
+    : ONLY_TARGET_MAP.get(onlyTarget) ?? [];
+
+const includesWeb = selectedServices.includes('web-client');
+const includesBackend = selectedServices.some((filter) => filter !== 'web-client');
+const prepareScope = includesWeb && includesBackend ? 'all' : includesWeb ? 'web' : 'services';
+
 function concurrency() {
-  const cliValue = process.argv.find((arg) => arg.startsWith('--concurrency='))?.split('=')[1];
-  const fallback = Math.min(16, (withWeb ? 7 : 6) + aiRoles.length - 1);
+  const cliValue = argv.find((arg) => arg.startsWith('--concurrency='))?.split('=')[1];
+  const fallback = Math.min(16, selectedServices.length);
   const value = Number(cliValue ?? process.env.NEXEDU_DEV_CONCURRENCY ?? fallback);
   if (!Number.isInteger(value) || value <= 0 || value > 16) return fallback;
   if (value < fallback) {
@@ -163,15 +150,20 @@ function concurrency() {
   return value;
 }
 
-if (agentProfilePath) {
-  run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'auth', '--connect']);
-  run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'course', '--connect']);
-  run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'learning', '--connect']);
-  run(process.execPath, ['scripts/assert-development-env.mjs', '--service', 'ai', '--connect']);
-} else {
+if (includesBackend) {
   run(process.execPath, ['scripts/assert-development-env.mjs']);
 }
-if (agentProfile && agentProfile.mode !== 'SAFE_OFF') {
+
+run(process.execPath, ['scripts/development/prepare-dev.mjs', '--scope', prepareScope]);
+
+if (onlyTarget !== 'web') {
+  run(pnpm, ['docker:up']);
+}
+if (includesBackend) {
+  run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
+}
+
+if (agentProfile && agentProfile.mode !== 'SAFE_OFF' && selectedServices.includes('@lms/ai-service')) {
   const aiDbUrl = process.env.DATABASE_URL_AI || resolveDevelopmentTarget('ai').connectionString;
   if (!aiDbUrl) {
     console.error('[dev:agent] Missing AI database URL for authority verification');
@@ -190,32 +182,7 @@ if (agentProfile && agentProfile.mode !== 'SAFE_OFF') {
     await client.end();
   }
 }
-run(process.execPath, ['scripts/development/prepare-dev.mjs', '--scope', agentProfile ? (withWeb ? 'all' : 'services') : (withWeb ? 'all' : 'services')]);
 
-function runOptionalObservability() {
-  console.log(`[dev:services] ${pnpm} docker:up:observability`);
-  const result = spawnSync(pnpm, ['docker:up:observability'], {
-    cwd: root,
-    stdio: 'inherit',
-    env: process.env,
-    shell: process.platform === 'win32' && pnpm.endsWith('.cmd'),
-    timeout: 120_000,
-  });
-  if (result.error || result.status !== 0) {
-    console.warn('[dev:services] OBSERVABILITY_UNAVAILABLE: optional monitoring stack did not become ready; business services will continue without observability.');
-    return false;
-  }
-  return true;
-}
-
-// Reuse the repository's existing infrastructure, database and migration flow.
-run(pnpm, ['docker:up']);
-if (withObservability) {
-  runOptionalObservability();
-}
-if (!agentProfile) {
-  run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
-}
 if (bootstrap) {
   console.log('[dev:services] bootstrap: warmup, migrations, Prisma clients and shared packages');
   run(pnpm, ['warmup:db']);
@@ -225,43 +192,31 @@ if (bootstrap) {
   run(pnpm, ['prisma:generate:ai']);
   run(pnpm, ['build:shared']);
 } else {
-  console.log('[dev:services] daily mode: skipped warmup, migrations, Prisma generate and shared build; use --bootstrap after schema or dependency changes');
+  console.log('[dev:services] daily mode: skipped warmup, migrations, Prisma generate and shared build; use pnpm dev:bootstrap after schema or dependency changes');
 }
-const baseServices = agentProfilePath
-  ? [...AGENT_SUBSET_SERVICES]
-  : [
-      '@lms/auth-service',
-      ...aiRoles.map(() => '@lms/ai-service'),
-      '@lms/catalog-service',
-      '@lms/learning-service',
-      '@lms/platform-service',
-      '@lms/payment-service',
-    ];
-const services = baseServices;
-if (withWeb) services.push('web-client');
-const selectedServices = withoutAi ? services.filter(filter => filter !== '@lms/ai-service') : services;
 
-if (withObservability) {
-  serviceEnv.NODE_ENV = 'development';
-  serviceEnv.NEXEDU_MONITORING_MODE = 'observability';
-  serviceEnv.OTEL_SDK_DISABLED = 'false';
-  serviceEnv.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318';
-  serviceEnv.OTEL_TRACES_SAMPLER_ARG = '1';
-  const preload = `--import=${pathToFileURL(path.join(root, 'packages/logger/dist/telemetry.js')).href}`;
-  const cleanedOptions = stripTelemetryImport(serviceEnv.NODE_OPTIONS);
-  serviceEnv.NODE_OPTIONS = [cleanedOptions, preload].filter(Boolean).join(' ');
-} else {
-  Object.assign(serviceEnv, applyDevelopmentTelemetryOff(serviceEnv));
-  for (const key of ['OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_SERVICE_NAME', 'OTEL_TRACES_SAMPLER_ARG', 'NEXEDU_PROCESS_ROLE']) {
-    delete serviceEnv[key];
+// Enable OpenTelemetry and technical monitoring by default across the unified stack.
+serviceEnv.NODE_ENV = 'development';
+serviceEnv.OTEL_SDK_DISABLED = process.env.OTEL_SDK_DISABLED || 'false';
+serviceEnv.OTEL_EXPORTER_OTLP_ENDPOINT = process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://127.0.0.1:4318';
+serviceEnv.OTEL_TRACES_SAMPLER_ARG = process.env.OTEL_TRACES_SAMPLER_ARG || '1';
+if (serviceEnv.OTEL_SDK_DISABLED !== 'true') {
+  const telemetryFilePath = path.join(root, 'packages/logger/dist/telemetry.js');
+  if (fs.existsSync(telemetryFilePath)) {
+    const preload = `--import=${pathToFileURL(telemetryFilePath).href}`;
+    const cleanedOptions = stripTelemetryImport(serviceEnv.NODE_OPTIONS);
+    serviceEnv.NODE_OPTIONS = [cleanedOptions, preload].filter(Boolean).join(' ');
+  } else {
+    console.warn('[dev:services] OpenTelemetry preload missing (packages/logger/dist/telemetry.js); run pnpm dev:bootstrap to build shared packages.');
   }
-  if (!stripTelemetryImport(serviceEnv.NODE_OPTIONS)) delete serviceEnv.NODE_OPTIONS;
 }
+
 const children = new Set();
 let stopping = false;
 let exitCode = 0;
 let authSupervisor;
 let stopPromise;
+
 const stop = (signal) => {
   if (stopPromise) return stopPromise;
   stopping = true;
@@ -269,16 +224,22 @@ const stop = (signal) => {
     const realChildren = [...children].filter((child) => Array.isArray(child.stdio) && child.exitCode === null);
     for (const child of children) if (!child.killed) child.kill(signal);
     if (authSupervisor) {
-      try { await authSupervisor.stop(signal); } catch {
+      try {
+        await authSupervisor.stop(signal);
+      } catch {
         exitCode = 1;
-        console.error('[dev:services] SERVICE_STOP_INCOMPLETE', { service: '@lms/auth-service', role: 'api', reasonCode: 'AUTH_SUPERVISOR_STOP_FAILED' });
+        console.error('[dev:services] SERVICE_STOP_INCOMPLETE', {
+          service: '@lms/auth-service',
+          role: 'api',
+          reasonCode: 'AUTH_SUPERVISOR_STOP_FAILED',
+        });
       }
     }
     if (realChildren.length > 0) {
       await Promise.race([
-        Promise.all(realChildren.map((child) => child.exitCode !== null
+        Promise.all(realChildren.map((child) => (child.exitCode !== null
           ? Promise.resolve()
-          : new Promise((resolve) => child.once('exit', resolve)))),
+          : new Promise((resolve) => child.once('exit', resolve))))),
         new Promise((resolve) => {
           const timer = setTimeout(resolve, 4_000);
           timer.unref?.();
@@ -294,12 +255,15 @@ for (const filter of selectedServices.slice(0, concurrency())) {
   const packageOwner = filter.replace(/^@lms\//, '').replace(/-service$/, '');
   const owner = packageOwner === 'catalog' ? 'course' : packageOwner;
   const currentAiRole = owner === 'ai' ? aiRoles[nextAiRole++] : undefined;
-  const childEnv = owner === 'web-client' ? webRuntimeEnvironment(serviceEnv) : ownerCommandEnvironment(owner, {
-    ...serviceEnv,
-    ...(agentProfile && owner === 'learning' ? { NODE_ENV: 'development' } : {}),
-    ...(withObservability ? { OTEL_SERVICE_NAME: filter.replace(/^@lms\//, ''), NEXEDU_PROCESS_ROLE: currentAiRole ?? 'api' } : {}),
-    ...(currentAiRole ? { AI_PROCESS_ROLE: currentAiRole, ...(currentAiRole === 'combined' ? { NODE_ENV: 'development' } : {}) } : {}),
-  });
+  const childEnv = owner === 'web-client'
+    ? webRuntimeEnvironment(serviceEnv)
+    : ownerCommandEnvironment(owner, {
+        ...serviceEnv,
+        OTEL_SERVICE_NAME: filter.replace(/^@lms\//, ''),
+        NEXEDU_PROCESS_ROLE: currentAiRole ?? 'api',
+        ...(currentAiRole ? { AI_PROCESS_ROLE: currentAiRole, ...(currentAiRole === 'combined' ? { NODE_ENV: 'development' } : {}) } : {}),
+      });
+
   if (owner === 'ai' && currentAiRole === 'dispatcher') {
     for (const key of Object.keys(childEnv)) if (/^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(key)) delete childEnv[key];
     delete childEnv.NEXEDU_GEMINI_PROJECTS_JSON;
@@ -308,6 +272,7 @@ for (const filter of selectedServices.slice(0, concurrency())) {
     delete childEnv.DEEPSEEK_API_KEY;
     childEnv.AI_PROVIDER_DISPATCH_ENABLED = 'false';
   }
+
   const serviceDirName = filter.replace(/^@lms\//, '');
   if (owner === 'auth') {
     const authDirectory = path.join(root, 'services', serviceDirName);
@@ -352,11 +317,13 @@ for (const filter of selectedServices.slice(0, concurrency())) {
   child.on('exit', (code, signal) => {
     children.delete(child);
     if (stopping) return;
-    // A failed child must not take down independent owners (or the optional Web).
-    // Even an unexpected clean exit means a long-running service is unavailable.
     exitCode = 1;
     console.error('[dev:services] SERVICE_EXITED', {
-      service: filter, role: currentAiRole ?? 'api', code, signal, remainingServices: children.size,
+      service: filter,
+      role: currentAiRole ?? 'api',
+      code,
+      signal,
+      remainingServices: children.size,
     });
     console.error('[dev:services] Other services remain running; restart the stopped service separately.');
   });

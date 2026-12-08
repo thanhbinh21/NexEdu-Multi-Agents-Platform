@@ -16,7 +16,7 @@ const nextLock = path.join(root, 'apps', 'web-client', '.next', 'dev', 'lock');
 const PORT_SCOPES = {
   web: [3000],
   services: [3001, 3002, 3003, 3004, 3006, 3007],
-  all: [3000, 3001, 3002, 3003, 3004, 3006, 3007, 3101],
+  all: [3000, 3001, 3002, 3003, 3004, 3006, 3007],
 };
 
 function getScope() {

@@ -1,5 +1,5 @@
 const DEFAULT_POLICY = Object.freeze({
-  startupGraceMs: 45_000,
+  startupGraceMs: 120_000,
   pollIntervalMs: 1_000,
   unhealthyGraceMs: 15_000,
   stableForMs: 60_000,

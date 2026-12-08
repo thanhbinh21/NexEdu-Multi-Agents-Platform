@@ -14,7 +14,7 @@ describe('CompanionController (AI Service)', () => {
     bounds: {
       textChars: 4000, requestBytes: 16384, answerChars: 12000, answerTokens: 3000, historyMessages: 16,
       inputTokens: 12000, passages: 6, contextRefs: 5, supportingCards: 3, relatedCards: 3, turnTimeoutMs: 90000,
-      retrievalTimeoutMs: 3000, turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 7, metadataRetentionDays: 30,
+      retrievalTimeoutMs: 3000, turnsPerActorDay: null, turnsPerProfileDay: null, payloadRetentionDays: 365, metadataRetentionDays: 365,
     },
   };
   const dummyCompanion = {

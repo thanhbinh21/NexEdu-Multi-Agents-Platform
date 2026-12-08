@@ -54,15 +54,21 @@ describe('Learning Operator unified workspace route', () => {
     expect(getRoadmapCatalog).toHaveBeenCalledTimes(1);
   });
 
-  it('passes only validated opaque context preselection and ignores source text', async () => {
+  it('redirects clean context preselection to /ai while ignoring source text and passes validated preselect when workspace views stay open', async () => {
     const roadmapId = 'ce75d596-89df-4ad2-a3ee-8f6b7bab9b5f';
-    const page = await LearningOperatorPage({ searchParams: Promise.resolve({ contextKind: 'ITEM', id: 'item.runtime', roadmapId, text: 'private source' }) });
+    await expect(LearningOperatorPage({ searchParams: Promise.resolve({ contextKind: 'ITEM', id: 'item.runtime', roadmapId, text: 'private source' }) }))
+      .rejects.toThrow('NEXT_REDIRECT');
+
+    const page = await LearningOperatorPage({ searchParams: Promise.resolve({ view: 'tasks', contextKind: 'ITEM', id: 'item.runtime', roadmapId, text: 'private source' }) });
     expect(page.props.preselect).toEqual({ kind: 'ITEM', id: 'item.runtime', roadmapId });
     expect(page.props).not.toHaveProperty('text');
   });
 
-  it('accepts a public item link without a private roadmap binding', async () => {
-    const page = await LearningOperatorPage({ searchParams: Promise.resolve({ contextKind: 'ITEM', id: 'item.runtime' }) });
+  it('redirects clean public item links to /ai and preserves direct preselect when staying on a view', async () => {
+    await expect(LearningOperatorPage({ searchParams: Promise.resolve({ contextKind: 'ITEM', id: 'item.runtime' }) }))
+      .rejects.toThrow('NEXT_REDIRECT');
+
+    const page = await LearningOperatorPage({ searchParams: Promise.resolve({ view: 'tasks', contextKind: 'ITEM', id: 'item.runtime' }) });
     expect(page.props.preselect).toEqual({ kind: 'ITEM', id: 'item.runtime' });
   });
 

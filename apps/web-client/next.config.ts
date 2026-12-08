@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 import path from "path";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   devIndicators: false,
   logging: {
     incomingRequests: {
@@ -56,6 +57,19 @@ const nextConfig: NextConfig = {
         protocol: "https",
         hostname: "res.cloudinary.com",
       },
+      ...(() => {
+        const raw = process.env.NEXT_PUBLIC_GATEWAY_URL?.trim();
+        if (!raw) return [];
+        try {
+          const parsed = new URL(raw);
+          if ((parsed.protocol === "http:" || parsed.protocol === "https:") && !["localhost", "127.0.0.1"].includes(parsed.hostname)) {
+            return [{ protocol: parsed.protocol.slice(0, -1) as "http" | "https", hostname: parsed.hostname }];
+          }
+        } catch {
+          // Ignore malformed build-time URL; validator handles runtime config.
+        }
+        return [];
+      })(),
     ],
   },
 };

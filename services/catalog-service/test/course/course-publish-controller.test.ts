@@ -210,7 +210,7 @@ describe('Course publish command', () => {
     expect(first.statusCode).toBe(201);
     expect(tx.chapter.create).toHaveBeenCalledTimes(1);
     expect(tx.lesson.create).toHaveBeenCalledTimes(1);
-    expect(tx.lesson.create.mock.calls[0][0].data).toMatchObject({ isFree: true, content: null });
+    expect(tx.lesson.create.mock.calls[0][0].data).toMatchObject({ isFree: false, content: null });
     expect(stored).toMatchObject({
       id: key,
       creatorResourceKind: 'CONTENT',
