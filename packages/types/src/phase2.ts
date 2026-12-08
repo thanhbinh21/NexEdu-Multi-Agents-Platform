@@ -206,7 +206,7 @@ export interface CertificateVerificationResult {
 
 // ─── Media & Transcript Contracts ─────────────────────────────────────────────
 
-export type TranscriptContentKind = 'VERBATIM_TRANSCRIPT' | 'AI_CONTEXT';
+export type TranscriptContentKind = 'VERBATIM_TRANSCRIPT' | 'TRANSLATED_TRANSCRIPT' | 'AI_CONTEXT';
 
 export type TranscriptReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 

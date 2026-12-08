@@ -4,7 +4,8 @@ import type { Prisma } from '../generated/prisma/index.js';
 export const TRANSCRIPT_PRIORITY = ['MANUAL', 'SUBTITLE_UPLOAD', 'AUTO_STT'] as const;
 
 export type TranscriptSourceType = (typeof TRANSCRIPT_PRIORITY)[number] | string;
-export type TranscriptContentKind = 'VERBATIM_TRANSCRIPT' | 'AI_CONTEXT';
+export type TranscriptContentKind = 'VERBATIM_TRANSCRIPT' | 'TRANSLATED_TRANSCRIPT' | 'AI_CONTEXT';
+export const CAPTION_CONTENT_KINDS = ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'];
 
 export type LessonForAiContext = {
   id: string;
@@ -82,7 +83,7 @@ export function pickBestTranscript<T extends TranscriptCandidate>(transcripts: T
   );
 }
 
-/** P2-09 & ADR-009: learner playback only exposes approved verbatim transcripts. */
+/** Selects approved original wording for callers that must exclude translations. */
 export function pickBestVerbatimTranscript<T extends TranscriptCandidate>(transcripts: T[]): T | undefined {
   const verbatimOnly = transcripts.filter(
     (item) =>
@@ -98,4 +99,13 @@ export function pickBestVerbatimTranscript<T extends TranscriptCandidate>(transc
     if (priority !== 0) return priority;
     return (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0);
   })[0];
+}
+
+/** Approved translations are captions, but never evidence of the original spoken wording. */
+export function pickBestCaptionTranscript<T extends TranscriptCandidate>(transcripts: T[]): T | undefined {
+  const captions = transcripts.filter(item => item.sourceType !== 'AUTO_CONTEXT'
+    && CAPTION_CONTENT_KINDS.includes(item.contentKind ?? getContentKindForSource(item.sourceType))
+    && item.status === 'READY' && item.reviewStatus === 'APPROVED' && Boolean(item.fullText?.trim()));
+  return captions.sort((a, b) => getTranscriptPriority(a.sourceType) - getTranscriptPriority(b.sourceType)
+    || (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0))[0];
 }

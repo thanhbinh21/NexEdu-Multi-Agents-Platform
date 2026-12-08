@@ -37,15 +37,16 @@ export class AiTranscriptionController {
     try {
       const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
         ? request.body as Record<string, unknown> : {};
-      const allowed = ['requestId', 'audioBase64', 'duration', 'language', 'expectedModel'];
+      const allowed = ['requestId', 'audioBase64', 'duration', 'language', 'targetLanguage', 'expectedModel'];
       if (Object.keys(body).some((key) => !allowed.includes(key)) || typeof body.requestId !== 'string'
         || typeof body.audioBase64 !== 'string' || typeof body.duration !== 'number'
+        || (body.targetLanguage !== undefined && !['vi', 'en'].includes(String(body.targetLanguage)))
         || !['vi', 'en', 'auto'].includes(String(body.language)) || typeof body.expectedModel !== 'string') {
         throw new AiTranscriptionError('INVALID_INPUT', 400);
       }
       const data = await this.transcriptions.transcribe({
         requestId: body.requestId, audioBase64: body.audioBase64, duration: body.duration,
-        language: body.language as 'vi' | 'en' | 'auto', expectedModel: body.expectedModel,
+        language: body.language as 'vi' | 'en' | 'auto', targetLanguage: body.targetLanguage as 'vi' | 'en' | undefined, expectedModel: body.expectedModel,
       });
       return { success: true, code: 200, message: 'Transcription completed', data, trace_id: traceId };
     } catch (error) {
