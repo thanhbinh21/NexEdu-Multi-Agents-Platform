@@ -8,6 +8,9 @@ let isConnected = false;
 let initPromise: Promise<void> | null = null;
 
 const STARTUP_CONNECT_TIMEOUT_MS = 5000;
+const REDIS_KEEPALIVE_PING_MS = 180_000;
+// Upstash Free Tier rejects >1 MB items and catalog already keeps large snapshots in L1 RAM.
+const MAX_CACHE_VALUE_BYTES = 512 * 1024;
 
 /** Khoi tao ket noi Redis cho cache layer voi bounded timeout de tranh treo bootstrap */
 export async function initCache(redisUrl: string): Promise<void> {
@@ -20,8 +23,10 @@ export async function initCache(redisUrl: string): Promise<void> {
         // Upstash dung rediss:// (TLS) — bat TLS tu dong theo URL scheme
         cacheClient = createClient({
           url: redisUrl,
+          pingInterval: REDIS_KEEPALIVE_PING_MS,
           socket: {
             tls: redisUrl.startsWith('rediss://'),
+            connectTimeout: STARTUP_CONNECT_TIMEOUT_MS,
             reconnectStrategy: (retries) => {
               // Bounded reconnect backoff to gracefully recover when Upstash serverless closes idle sockets
               return Math.min(retries * 500, 3000);
@@ -102,11 +107,14 @@ export async function cacheGet<T>(
   logger.debug({ key }, '[Cache] MISS');
   const result = await fn();
 
-  // Ghi cache non-blocking de khong lam cham response
+  // Ghi cache non-blocking va tranh day payload qua lon vao external Free Tier Redis
   if (result !== null && result !== undefined) {
-    cacheClient.setEx(key, ttlSeconds, JSON.stringify(result)).catch(() => {
-      // Ghi cache loi → bo qua, request van thanh cong
-    });
+    const serialized = JSON.stringify(result);
+    if (Buffer.byteLength(serialized, 'utf8') <= MAX_CACHE_VALUE_BYTES) {
+      cacheClient.setEx(key, ttlSeconds, serialized).catch(() => {
+        // Ghi cache loi → bo qua, request van thanh cong
+      });
+    }
   }
 
   return result;

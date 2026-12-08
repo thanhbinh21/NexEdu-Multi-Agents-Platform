@@ -11,7 +11,7 @@ const CACHE_TTL_MS = 15_000;
 const PROBE_TIMEOUT_MS = 1_000;
 const OVERALL_TIMEOUT_MS = 2_000;
 const MAX_BODY_BYTES = 64 * 1024;
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', 'prometheus', 'grafana']);
 
 const PROMQL_RPS_PER_MIN = 'sum(rate(http_server_request_duration_seconds_count[5m])) * 60';
 const PROMQL_P95_MS = 'histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket[5m]))) * 1000';
@@ -26,11 +26,8 @@ export async function clearTechnicalMonitoringCache(): Promise<void> {
   cachedSnapshot = null;
 }
 
-function resolveMonitoringMode(raw: string | undefined): TechnicalMonitoringMode {
-  const normalized = raw?.trim().toLowerCase();
-  if (normalized === 'development') return 'development';
-  if (normalized === 'observability') return 'observability';
-  return 'unknown';
+function resolveMonitoringBase(raw: string | undefined, fallback: string): string {
+  return resolveLoopbackBase(raw, fallback);
 }
 
 function resolveLoopbackBase(raw: string | undefined, fallback: string): string {
@@ -153,57 +150,7 @@ export async function getAdminTechnicalMonitoringAction(options?: {
 
   const nowMs = Date.now();
   const checkedAt = new Date(nowMs).toISOString();
-  const mode = resolveMonitoringMode(process.env.NEXEDU_MONITORING_MODE);
-
-  if (mode === 'development') {
-    return {
-      success: true,
-      code: 200,
-      message: 'Giám sát kỹ thuật đang tắt theo chế độ Development mặc định.',
-      data: {
-        mode,
-        status: 'DISABLED',
-        statusLabel: 'Disabled',
-        summary: 'Chế độ Development mặc định đang bật: không chạy collector, Prometheus hoặc probes giám sát.',
-        requestsPerMinute: null,
-        p95LatencyMs: null,
-        errorRatePct: null,
-        activeServices: null,
-        freshnessAt: null,
-        staleSeconds: null,
-        grafanaHref: null,
-        grafanaReachable: null,
-        prometheusReachable: null,
-        checkedAt,
-      },
-      trace_id: '',
-    };
-  }
-
-  if (mode === 'unknown') {
-    return {
-      success: true,
-      code: 200,
-      message: 'Chưa xác định chế độ giám sát kỹ thuật.',
-      data: {
-        mode,
-        status: 'UNKNOWN',
-        statusLabel: 'Chưa xác định',
-        summary: 'Không nhận diện được ý định khởi chạy giám sát từ tiến trình hiện tại; không thực hiện truy vấn ngoài.',
-        requestsPerMinute: null,
-        p95LatencyMs: null,
-        errorRatePct: null,
-        activeServices: null,
-        freshnessAt: null,
-        staleSeconds: null,
-        grafanaHref: null,
-        grafanaReachable: null,
-        prometheusReachable: null,
-        checkedAt,
-      },
-      trace_id: '',
-    };
-  }
+  const mode: TechnicalMonitoringMode = 'observability';
 
   if (!options?.forceRefresh && cachedSnapshot && cachedSnapshot.expiresAt > nowMs) {
     return {
@@ -215,9 +162,11 @@ export async function getAdminTechnicalMonitoringAction(options?: {
     };
   }
 
-  const grafanaBase = resolveLoopbackBase(process.env.NEXEDU_GRAFANA_URL, 'http://127.0.0.1:3031');
-  const prometheusBase = resolveLoopbackBase(process.env.NEXEDU_PROMETHEUS_URL, 'http://127.0.0.1:9090');
-  const grafanaHref = `${grafanaBase}/d/nexedu-foundation/nexedu-technical-monitoring`;
+  const grafanaBase = resolveMonitoringBase(process.env.NEXEDU_GRAFANA_URL, 'http://127.0.0.1:3031');
+  const prometheusBase = resolveMonitoringBase(process.env.NEXEDU_PROMETHEUS_URL, 'http://127.0.0.1:9090');
+  const grafanaHref = grafanaBase.startsWith('http://grafana')
+    ? 'http://127.0.0.1:3031/d/nexedu-foundation/nexedu-technical-monitoring'
+    : `${grafanaBase}/d/nexedu-foundation/nexedu-technical-monitoring`;
 
   const overallController = new AbortController();
   const overallTimer = setTimeout(() => overallController.abort(), OVERALL_TIMEOUT_MS);

@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Layers, Route, Sparkles } from 'lucide-react';
 import type { Roadmap } from '@lms/types';
+import type { RoadmapSummaryItem } from '@/app/actions/roadmap';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { getRoadmapKindTheme } from '@/components/roadmap/reader/roadmap-tech-theme';
@@ -33,10 +34,24 @@ const PREFERRED_SKILL_ORDER = [
   'linux',
 ];
 
+type RoadmapDiscoveryCardItem = Roadmap | RoadmapSummaryItem;
+
 interface RoadmapDiscoveryTabsProps {
-  roleRoadmaps: Roadmap[];
-  skillRoadmaps: Roadmap[];
+  roleRoadmaps: RoadmapDiscoveryCardItem[];
+  skillRoadmaps: RoadmapDiscoveryCardItem[];
   totalRoadmapsCount: number;
+}
+
+function roadmapInScope(roadmap: RoadmapDiscoveryCardItem): string[] {
+  return 'inScopePreview' in roadmap ? roadmap.inScopePreview : roadmap.scope.inScope;
+}
+
+function roadmapPlacementCount(roadmap: RoadmapDiscoveryCardItem): number {
+  return 'placementCount' in roadmap ? roadmap.placementCount : roadmap.placements.length;
+}
+
+function roadmapBranchCount(roadmap: RoadmapDiscoveryCardItem): number {
+  return 'branchCount' in roadmap ? roadmap.branchCount : roadmap.branches.length;
 }
 
 export function RoadmapDiscoveryTabs({
@@ -172,32 +187,37 @@ export function RoadmapDiscoveryTabs({
                     </p>
 
                     {/* Scope topic tags */}
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {roadmap.scope.inScope.slice(0, 3).map((topic) => (
-                        <span
-                          key={topic}
-                          className="inline-flex items-center gap-1 rounded-lg border border-border/50 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-foreground/85"
-                        >
-                          <span className="size-1 rounded-full bg-primary/60" aria-hidden="true" />
-                          {topic}
-                        </span>
-                      ))}
-                      {roadmap.scope.inScope.length > 3 && (
-                        <span className="rounded-lg bg-muted/30 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                          +{roadmap.scope.inScope.length - 3}
-                        </span>
-                      )}
-                    </div>
+                    {(() => {
+                      const inScope = roadmapInScope(roadmap);
+                      return (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {inScope.slice(0, 3).map((topic) => (
+                            <span
+                              key={topic}
+                              className="inline-flex items-center gap-1 rounded-lg border border-border/50 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-foreground/85"
+                            >
+                              <span className="size-1 rounded-full bg-primary/60" aria-hidden="true" />
+                              {topic}
+                            </span>
+                          ))}
+                          {inScope.length > 3 && (
+                            <span className="rounded-lg bg-muted/30 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                              +{inScope.length - 3}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Footer metrics & CTA */}
                   <div className="mt-4 flex items-center justify-between border-t border-border/50 pt-3 text-xs text-muted-foreground">
                     <span className="flex items-center gap-1.5 font-medium">
-                      <span className="font-bold text-foreground">{roadmap.placements.length}</span> chủ đề
-                      {roadmap.branches.length > 0 && (
+                      <span className="font-bold text-foreground">{roadmapPlacementCount(roadmap)}</span> chủ đề
+                      {roadmapBranchCount(roadmap) > 0 && (
                         <>
                           <span>·</span>
-                          <span className="font-bold text-foreground">{roadmap.branches.length}</span> nhánh
+                          <span className="font-bold text-foreground">{roadmapBranchCount(roadmap)}</span> nhánh
                         </>
                       )}
                     </span>

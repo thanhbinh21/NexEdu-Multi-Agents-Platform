@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({ create: vi.fn(), stop: vi.fn().mockResolvedVal
 vi.mock('@nestjs/core', async (importOriginal) => ({ ...await importOriginal<object>(), NestFactory: { create: mocks.create } }));
 vi.mock('../src/app.module.js', () => ({ AppModule: class {} }));
 vi.mock('../src/infrastructure/runtime/load-env.js', () => ({}));
+vi.mock('@lms/env-validator', () => ({ validateLearningServiceEnv: vi.fn() }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, shutdownTelemetry: mocks.telemetry }));
 vi.mock('../src/infrastructure/messaging/outbox.js', () => ({ startLearningOutboxWorker: vi.fn(), stopLearningOutboxWorker: mocks.stop }));
 vi.mock('../src/infrastructure/messaging/kafka-consumer.js', () => ({ startKafkaConsumers: vi.fn(), stopKafkaConsumers: mocks.stop }));

@@ -26,6 +26,7 @@ describe('public Course discovery visibility', () => {
 
   const excludedSlugWhere = {
     AND: [
+      { creatorResourceKind: 'COURSE' },
       { NOT: { slug: { startsWith: 'p2-published-price-acceptance-' } } },
       { NOT: { slug: { startsWith: 'm3-media-delivery-acceptance-' } } },
       { NOT: { slug: 'foundation-runtime-publish-verification' } },
@@ -102,7 +103,7 @@ describe('public Course discovery visibility', () => {
 
     expect(res.statusCode).toBe(200);
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { status: 'PUBLISHED', OR: [{ slug: 'nexedu-canonical-course' }, { id: 'nexedu-canonical-course' }] },
+      where: { creatorResourceKind: 'COURSE', status: 'PUBLISHED', OR: [{ slug: 'nexedu-canonical-course' }, { id: 'nexedu-canonical-course' }] },
     }));
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({

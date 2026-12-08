@@ -4,6 +4,8 @@ import { logger } from '@lms/logger';
 let redisClient: RedisClientType | null = null;
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 ngay
+const REDIS_KEEPALIVE_PING_MS = 180_000;
+const REDIS_CONNECT_TIMEOUT_MS = 5_000;
 
 /** Khoi tao ket noi Redis cho session storage */
 export async function initRedis(redisUrl: string): Promise<RedisClientType> {
@@ -12,14 +14,15 @@ export async function initRedis(redisUrl: string): Promise<RedisClientType> {
   // Upstash dung rediss:// (TLS) — node-redis tu xu ly khi url bat dau bang rediss://
   redisClient = createClient({
     url: redisUrl,
+    pingInterval: REDIS_KEEPALIVE_PING_MS,
     socket: {
       tls: redisUrl.startsWith('rediss://'),
+      connectTimeout: REDIS_CONNECT_TIMEOUT_MS,
       reconnectStrategy: (retries) => {
-        if (retries > 3) {
-          logger.warn('[Auth Redis] Qua 3 lan retry ket noi that bai — ngung thu lai de tranh spam log');
-          return false; // Ngung retry vo tan
+        if (retries === 3 || retries % 10 === 0) {
+          logger.warn('[Auth Redis] Dang ket noi lai Redis sau gian doan');
         }
-        return Math.min(retries * 500, 2000);
+        return Math.min(retries * 500, 5_000);
       },
     },
   });

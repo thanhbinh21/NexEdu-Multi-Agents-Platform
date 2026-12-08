@@ -1,7 +1,7 @@
 import { fetchWithTimeout } from '../../lib/http.js';
 import { canonicalRole, internalHeaders } from '@lms/nestjs-common';
 
-const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://localhost:3001';
+const getAuthServiceUrl = () => (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').trim().replace(/\/+$/u, '');
 const PUBLIC_CREATOR_LIMIT = 500;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -77,7 +77,7 @@ function isPublicCreatorProjection(value: unknown): value is {
 
 export async function fetchPublicCreators(traceId?: string): Promise<PublicCreatorProjection> {
   try {
-    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/public-creators`, {
+    const response = await fetchWithTimeout(`${getAuthServiceUrl()}/internal/public-creators`, {
       method: 'GET',
       headers: {
         ...internalHeaders('course-service', traceId),
@@ -107,7 +107,7 @@ export async function fetchPublicCreators(traceId?: string): Promise<PublicCreat
 
 export async function fetchInternalInstructors(traceId?: string): Promise<InternalInstructorUser[]> {
   try {
-    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/instructors`, {
+    const response = await fetchWithTimeout(`${getAuthServiceUrl()}/internal/instructors`, {
       method: 'GET',
       headers: {
         ...internalHeaders('course-service', traceId),
@@ -141,7 +141,7 @@ export async function fetchInternalUsersBatch(
   if (userIds.length === 0) return {};
 
   try {
-    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/users/batch`, {
+    const response = await fetchWithTimeout(`${getAuthServiceUrl()}/internal/users/batch`, {
       method: 'POST',
       headers: {
         ...internalHeaders('course-service', traceId),
@@ -167,7 +167,7 @@ export async function fetchInternalUsersBatch(
 
 /** Return the current, allowlisted Admin recipients without crossing Auth database ownership. */
 export async function fetchInternalAdminIds(traceId?: string): Promise<string[]> {
-  const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/admins`, {
+  const response = await fetchWithTimeout(`${getAuthServiceUrl()}/internal/admins`, {
     method: 'GET',
     headers: {
       ...internalHeaders('course-service', traceId),
@@ -225,7 +225,7 @@ export async function checkCurrentAccountAccess(
 
   try {
     const response = await fetchWithTimeout(
-      `${(process.env.AUTH_SERVICE_URL || 'http://localhost:3001').replace(/\/$/, '')}/internal/users/${encodeURIComponent(id)}`,
+      `${getAuthServiceUrl()}/internal/users/${encodeURIComponent(id)}`,
       { headers: internalHeaders('course-service', traceId), signal: context?.signal },
       5_000, { dependency: 'auth', capability: 'account', operation: 'READ', parentDeadlineAt: context?.deadlineAt },
     );
@@ -301,7 +301,7 @@ function isCreatorMutationEligibility(value: unknown): value is CreatorEligibili
 
 export async function fetchCreatorEligibility(userId: string, traceId?: string): Promise<CreatorEligibility | null> {
   try {
-    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
+    const response = await fetchWithTimeout(`${getAuthServiceUrl()}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
       method: 'GET',
       headers: {
         ...internalHeaders('course-service', traceId),
@@ -327,7 +327,7 @@ export async function checkCreatorMutationEligibility(
   if (canonicalRole(userRole) !== 'creator') return { allowed: true };
 
   try {
-    const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
+    const response = await fetchWithTimeout(`${getAuthServiceUrl()}/internal/creators/${encodeURIComponent(userId)}/eligibility`, {
       method: 'GET',
       headers: {
         ...internalHeaders('course-service', traceId),

@@ -1,5 +1,9 @@
 # Kho báo cáo NexEdu
 
+## Hiện hành — RPT-033, 07/12/2026
+
+Báo cáo chính đã được biên tập học thuật và tinh giản dữ liệu qua Google Docs Plugin:28 bảng cốt lõi, phần công nghệ/kỹ thuật, ba nghiệp vụAI, triển khai/giám sát,Chương5 và phụ lụcAF. 82captionhình/67captionbảng khớp danh mục,33từviếttắt,29nguồn được dẫn. Thiết kếAWS được phân biệt với bằng chứng thực nghiệm; không production deployment. [Điểm tiếp tục/giới hạn](documents/INDEX.md), [manifest](research/rpt033-final-verification.json). NativeTOC/sốtrang/captionđộng và bảninERD chữ nhỏ còn thao tác thủ công. Các phạm vi bên dưới là lịch sử khi mâu thuẫn RPT033.
+
 ## Hiện hành — RPT-031, 07/12/2026
 
 Toàn báo cáo chính đã được biên tập qua Google Drive Plugin theo yêu cầu hoàn thiện cuối; các phạm vi Chương 3/plan-only bên dưới là lịch sử. Điểm tiếp tục và kiểm chứng ở [documents/INDEX.md](documents/INDEX.md), bằng chứng RPT-031 ở `research/rpt031-final-verification.json`. Giữ nguyên Use Case tổng quát; sáu ERD của PO và ảnh thực nghiệm được chèn trực tiếp. Không bản báo cáo local, không browser sửa Docs, không thay đổi source sản phẩm hay production. Danh mục nội dung được đồng bộ; refresh native TOC/caption/page và kiểm pagination A4 còn cần thao tác thủ công theo [handoff](documents/nexedu-main/AUTOMATIC-CAPTIONS-HANDOFF.md).

@@ -7,11 +7,10 @@ Domain suites live in `creator/`, `admin/`, and `roadmap/`. Cross-domain journey
 Start the normal runtime first:
 
 ```bash
-pnpm dev:services
-pnpm dev:web
+pnpm dev
 ```
 
-`pnpm test:e2e` verifies that configured owner databases are development targets; it does not seed canonical data or reset runtime state. Prepare only the fixture required by a journey before running it. Set `E2E_SKIP_SEED=true` when supplying fixture IDs owned by a test or rehearsal. Development accounts may be synchronized separately with `pnpm dev:seed:accounts`; full development seeding and reset remain explicit operator commands and are never invoked by test startup.
+`pnpm test:e2e` verifies that configured owner databases are development targets; it does not seed canonical data or reset runtime state. Prepare only the fixture required by a journey before running it. Set `E2E_SKIP_SEED=true` when supplying fixture IDs owned by a test or rehearsal. Development accounts may be synchronized separately with `pnpm db:seed`; full development seeding remains an explicit operator command and is never invoked by test startup.
 
 Useful commands:
 

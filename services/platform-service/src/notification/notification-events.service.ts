@@ -87,7 +87,12 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
 
   onModuleInit(): void {
     if (!process.env.KAFKA_BROKER?.trim()) {
-      logger.info('[PLATFORM-NOTIFICATION] KAFKA_BROKER not configured; skipping event consumer startup');
+      if (process.env.NODE_ENV === 'production') {
+        this.eventsEnabled = true;
+        logger.error({ code: 'KAFKA_BROKER_MISSING' }, '[PLATFORM-NOTIFICATION] KAFKA_BROKER is required in production');
+      } else {
+        logger.warn({ code: 'KAFKA_BROKER_MISSING' }, '[PLATFORM-NOTIFICATION] KAFKA_BROKER not configured; skipping event consumer startup');
+      }
       return;
     }
     this.eventsEnabled = true;

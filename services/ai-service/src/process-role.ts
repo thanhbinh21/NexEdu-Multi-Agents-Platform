@@ -1,4 +1,7 @@
+import { applyEnvFileContents } from '@lms/env-validator';
 import { developmentSession } from './agent-core/policies/development-session.js';
+
+export const applyLocalEnvDefaults = applyEnvFileContents;
 
 export type AiProcessRole = 'api' | 'dispatcher' | 'worker' | 'combined';
 
@@ -29,17 +32,4 @@ export function applyProviderDispatchForRole(role: AiProcessRole, env: NodeJS.Pr
   }
 }
 
-/** Preserve launcher-provided process configuration over local development defaults. */
-export function applyLocalEnvDefaults(contents: string, env: NodeJS.ProcessEnv): void {
-  for (const line of contents.split(/\r?\n/u)) {
-    const entry = line.trim();
-    if (!entry || entry.startsWith('#')) continue;
-    const separator = entry.indexOf('=');
-    if (separator <= 0) continue;
-    const key = entry.slice(0, separator).trim();
-    if (!key || env[key] !== undefined) continue;
-    let value = entry.slice(separator + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
-    env[key] = value;
-  }
-}
+

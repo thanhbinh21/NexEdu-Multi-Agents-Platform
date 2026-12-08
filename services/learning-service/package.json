@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@lms/cache": "workspace:*",
+    "@lms/env-validator": "workspace:*",
     "@lms/kafka-client": "workspace:*",
     "@lms/logger": "workspace:*",
     "@lms/nestjs-common": "workspace:*",
@@ -34,10 +35,9 @@
     "cheerio": "1.1.2",
     "express": "5.2.1",
     "helmet": "^8.1.0",
-    "ipaddr.js": "2.2.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "zod": "^3.22.4"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@nestjs/cli": "^11.0.0",
@@ -46,8 +46,8 @@
     "@types/node": "^20.10.6",
     "prisma": "^6.6.0",
     "ts-loader": "^9.5.1",
-    "tsx": "^4.7.0",
+    "tsx": "^4.21.0",
     "typescript": "^5.7.2",
-    "vitest": "^4.1.0"
+    "vitest": "^4.1.12"
   }
 }

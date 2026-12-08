@@ -1704,7 +1704,7 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
     harness.row.result = { pendingIntent: { operation: 'CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' },
       unresolvedFields: [], originatingTurnId: turnId, stateRevision: 1, status: 'READY_TO_PREVIEW' } };
     harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]);
-    harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([harness.row]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValue([harness.row]);
     vi.spyOn(harness.service.attachments, 'revokeConversation').mockResolvedValue({ purgePendingCount: 0 } as any);
 
     await harness.service.deleteConversation({ userId: ownerId, userRole: 'learner', traceId: 'trace-1' }, conversationId);
@@ -1866,7 +1866,7 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
     harness.row.result = { pendingIntent: { operation: 'CLONE', sourceRef: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' },
       unresolvedFields: [], originatingTurnId: turnId, stateRevision: 1, status: 'READY_TO_PREVIEW' } };
     harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]);
-    harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([harness.row]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValue([harness.row]);
     harness.contexts.owner.cancelCloneProposalForTurn.mockResolvedValueOnce({ status: 'CONFIRMED' });
     vi.spyOn(harness.service.attachments, 'revokeConversation').mockResolvedValue({ purgePendingCount: 0 } as any);
 
@@ -1891,7 +1891,7 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
     harness.row.usageJournal = { recoveryLocator: { version: 1, originTurnId: turnId, childTaskId: taskId } };
     harness.row.result = { composition: { status: 'UNKNOWN' } };
     harness.prisma.learningCompanionTurn.findMany.mockResolvedValueOnce([{ ...harness.row }]);
-    harness.tx.learningCompanionTurn.findMany.mockResolvedValueOnce([harness.row]);
+    harness.tx.learningCompanionTurn.findMany.mockResolvedValue([harness.row]);
     vi.spyOn(harness.service.attachments, 'revokeConversation').mockResolvedValue({ purgePendingCount: 0 } as any);
 
     await harness.service.deleteConversation({ userId: ownerId, userRole: 'learner', traceId: 'trace-1' }, conversationId);

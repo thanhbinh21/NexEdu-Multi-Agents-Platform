@@ -67,6 +67,7 @@ artifacts/playwright
 **/__tests__/**
 
 # Production images contain owner code and schema only.
+/scripts/fixtures/m5-*
 /scripts/seed
 /scripts/seed/**
 /scripts/research
@@ -77,8 +78,14 @@ artifacts/playwright
 /scripts/operations/release/**
 /apps/web-client/public/demo
 /apps/web-client/public/demo/**
+/services/media-service
+/services/media-service/**
 /services/platform-service/uploads
 /services/platform-service/uploads/**
+/services/.tmp
+/services/.tmp/**
+/scripts/.tmp-*
+/.agent-dev-*.local.json
 /secrets
 /secrets/**
 **/secrets

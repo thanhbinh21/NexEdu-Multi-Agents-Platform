@@ -3,11 +3,12 @@
   "cacheDir": ".cache/turbo",
   "cacheMaxAge": "3d",
   "cacheMaxSize": "2GB",
-  "globalDependencies": ["**/.env"],
+  "globalDependencies": ["**/.env", "**/.env.local"],
   "concurrency": "2",
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": ["NEXT_PUBLIC_*"],
       "outputs": [
         "dist/**",
         ".next/**",

@@ -4,9 +4,9 @@ import { revalidatePath, revalidateTag } from 'next/cache';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import type { LessonProgressDto, MyCourseSummary, CourseProgressResponse } from './learning';
 
-const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
+const LEARNING_PREFIX = process.env.LEARNING_PREFIX || process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
 const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
-const COURSE_PREFIX = process.env.NEXT_PUBLIC_COURSE_PREFIX || '/course';
+const COURSE_PREFIX = process.env.COURSE_PREFIX || process.env.NEXT_PUBLIC_COURSE_PREFIX || '/course';
 
 export interface CourseReviewDto {
   id: string;
