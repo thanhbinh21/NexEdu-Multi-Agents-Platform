@@ -215,6 +215,11 @@ export function creatorDirectoryFilterSql(q: string, ids: string[], expertiseIds
   ) ${pathFilter}`;
 }
 
+function unwrapSettled<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === 'rejected') throw result.reason;
+  return result.value;
+}
+
 @Controller('api/instructors')
 export class InstructorController {
   constructor(private readonly prisma: PrismaService) {}
@@ -418,10 +423,14 @@ export class InstructorController {
     try {
       const { q, sortBy, page, limit, expertise, verified, hasPaths } = parsedQuery.data;
 
-      const projection = await fetchPublicCreators(traceId);
+      const [projResult, instrResult] = await Promise.allSettled([
+        fetchPublicCreators(traceId),
+        fetchInternalInstructors(traceId),
+      ]);
+      const projection = unwrapSettled(projResult);
       if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
       const publicIds = new Set(projection.creatorIds);
-      const instructors = (await fetchInternalInstructors(traceId)).filter(instructor => publicIds.has(instructor.id));
+      const instructors = unwrapSettled(instrResult).filter(instructor => publicIds.has(instructor.id));
       const sourceInstructorIds = instructors.map((instructor) => instructor.id);
       const expertiseMatches = q ? instructors
         .filter(({ creatorCredibility }) => creatorCredibility
@@ -757,13 +766,16 @@ export class InstructorController {
         return res.status(404).json(response);
       }
 
-      const projection = await fetchPublicCreators(traceId);
-      if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
-      if (!projection.creatorIds.includes(profile.instructorId)) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy hồ sơ công khai.', data: null, trace_id: traceId });
-      const [creator, accountUsers] = await Promise.all([
-        fetchInternalInstructors(traceId).then((items) => items.find((item) => item.id === profile.instructorId)),
+      const [projResult, instrResult, accountsResult] = await Promise.allSettled([
+        fetchPublicCreators(traceId),
+        fetchInternalInstructors(traceId),
         fetchInternalUsersBatch([profile.instructorId], traceId),
       ]);
+      const projection = unwrapSettled(projResult);
+      if (!projection.available) return res.status(503).json({ success: false, code: 503, message: 'Chưa tải được hồ sơ người sáng tạo.', data: null, trace_id: traceId });
+      if (!projection.creatorIds.includes(profile.instructorId)) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy hồ sơ công khai.', data: null, trace_id: traceId });
+      const creator = unwrapSettled(instrResult).find((item) => item.id === profile.instructorId);
+      const accountUsers = unwrapSettled(accountsResult);
       const account = accountUsers[profile.instructorId];
       const accountAvatar = resolveCreatorAvatar(account, profile.avatar);
       const enrichedProfile = { ...profile, avatar: accountAvatar, creatorCredibility: creator?.creatorCredibility ?? null };

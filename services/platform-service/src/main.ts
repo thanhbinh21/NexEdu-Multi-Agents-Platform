@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
 import { logger } from '@lms/logger';
 import { shutdownTelemetry } from '@lms/logger/telemetry';
-import { validatePlatformServiceEnv } from '@lms/env-validator';
+import { validatePlatformMediaEnv, validatePlatformNotificationEnv, validatePlatformServiceEnv } from '@lms/env-validator';
 import { createDrainMiddleware, DrainInterceptor, DrainTracker } from '@lms/nestjs-common';
 import { AppModule } from './app.module.js';
 import { MediaExceptionFilter } from './common/filters/media-exception.filter.js';
@@ -16,6 +16,8 @@ import { NotificationEventsService } from './notification/notification-events.se
 
 async function bootstrap(): Promise<void> {
   validatePlatformServiceEnv();
+  validatePlatformMediaEnv();
+  validatePlatformNotificationEnv();
   const port = process.env.PORT || 3004;
   const uploadDir = process.env.LOCAL_UPLOAD_DIR || './uploads';
   await fs.mkdir(uploadDir, { recursive: true }).catch(() => undefined);
@@ -37,7 +39,8 @@ async function bootstrap(): Promise<void> {
   app.enableCors({ origin: process.env.CORS_ORIGIN || 'http://localhost:3000', credentials: true });
   app.useGlobalFilters(new MediaExceptionFilter());
 
-  await app.listen(port);
+  if (process.env.NEXEDU_DEV_LOOPBACK_ONLY === 'true') await app.listen(port, '127.0.0.1');
+  else await app.listen(port);
   logger.info({ port }, '[PLATFORM-SERVICE] Listening');
 
   let shutdownPromise: Promise<void> | undefined;

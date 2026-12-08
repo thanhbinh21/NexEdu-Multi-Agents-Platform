@@ -9,7 +9,11 @@ vi.mock('../src/generated/prisma/index.js', () => ({ Prisma: {}, PrismaClient: c
 vi.mock('../src/prisma/prisma.service.js', () => ({ PrismaService: class {} }));
 vi.mock('node:fs/promises', () => ({ default: { mkdir: async () => {} }, mkdir: async () => {} }));
 vi.mock('../src/app.module.js', () => ({ AppModule: class AppModule {} }));
-vi.mock('@lms/env-validator', () => ({ validatePlatformServiceEnv: harness.validateEnv }));
+vi.mock('@lms/env-validator', () => ({
+  validatePlatformServiceEnv: harness.validateEnv,
+  validatePlatformMediaEnv: vi.fn(),
+  validatePlatformNotificationEnv: vi.fn(),
+}));
 vi.mock('@nestjs/core', () => ({ NestFactory: { create: harness.create } }));
 vi.mock('@lms/logger', () => ({ logger: { info() {}, error() {}, fatal() {} } }));
 vi.mock('@lms/logger/telemetry', () => ({ shutdownTelemetry: async () => { harness.order.push('telemetry'); } }));

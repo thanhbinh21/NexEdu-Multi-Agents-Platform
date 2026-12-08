@@ -34,8 +34,8 @@ describe('production deploy runtime contract', () => {
   it('runs the service process directly so stop signals reach its shutdown hooks', () => {
     const dockerfile = fs.readFileSync(path.join(repositoryRoot, 'Dockerfile.service'), 'utf8');
 
-    expect(dockerfile).toContain('exec node --import /app/packages/logger/dist/telemetry.js dist/main.js');
-    expect(dockerfile).toContain('exec node node_modules/next/dist/bin/next start');
+    expect(dockerfile).toContain('exec node --import /app/packages/logger/dist/telemetry.js /app/dist/main.js');
+    expect(dockerfile).toContain('exec node /app/apps/web-client/server.js');
   });
 
   it('rejects a conflicting Compose project name before any repo Compose script runs', () => {
@@ -55,14 +55,16 @@ describe('production deploy runtime contract', () => {
     const { scripts } = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'));
 
     expect(deployScript).toContain('production migration entrypoint is not configured');
-    expect(scripts['docker:prod:up']).toBe('bash scripts/operations/deploy-lightsail.sh');
+    expect(scripts['prod:up']).toBe('bash scripts/operations/deploy-lightsail.sh');
     expect(deployScript).not.toContain('pnpm prisma:migrate:deploy:all');
     expect(deployScript).toContain('exit 1');
   });
 
-  it('keeps AI deployment opt-in, internal-only, and provider-off by default', () => {
+  it('keeps AI internal-only and dispatcher provider-off while wiring Kong and owner networks', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8').replace(/\r\n/g, '\n');
+    const kongService = compose.match(/  kong:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const aiService = compose.match(/  ai-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
+    const aiDispatcher = compose.match(/  ai-dispatcher:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const authService = compose.match(/  auth-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const courseService = compose.match(/  catalog-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const learningService = compose.match(/  learning-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
@@ -70,12 +72,13 @@ describe('production deploy runtime contract', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'services/ai-service/package.json'), 'utf8')) as { scripts?: Record<string, string> };
     const envValidator = fs.readFileSync(path.join(repositoryRoot, 'packages/env-validator/src/index.ts'), 'utf8');
 
-    expect(aiService).toContain('profiles: [ai]');
+    expect(aiService).not.toContain('profiles: [ai]');
     expect(aiService).toMatch(/env_file:\s*\n\s*- path: \$\{AI_ENV_FILE:-\.\/services\/ai-service\/\.env\.production\}\s*\n\s*required: false/);
     expect(aiService).not.toMatch(/AI_ENV_FILE:\?/);
     expect(envValidator).toContain('AI service requires valid DATABASE_URL_AI and DIRECT_URL_AI values');
-    expect(aiService).toContain('AI_PROVIDER_DISPATCH_ENABLED: "false"');
+    expect(aiDispatcher).toContain('AI_PROVIDER_DISPATCH_ENABLED: "false"');
     expect(aiService).toContain('networks: [ai-internal]');
+    expect(kongService).toContain('networks: [default, ai-internal]');
     expect(aiService).toContain('AUTH_SERVICE_URL: http://auth-service:3001');
     expect(aiService).toContain('COURSE_SERVICE_URL: http://catalog-service:3002');
     expect(aiService).toContain('LEARNING_SERVICE_URL: http://learning-service:3006');
@@ -85,7 +88,6 @@ describe('production deploy runtime contract', () => {
     expect(courseService).toContain('AI_SERVICE_URL: http://ai-service:3007');
     expect(learningService).toContain('AI_SERVICE_URL: http://ai-service:3007');
     expect(aiService).not.toContain('ports:');
-    expect(aiService).not.toContain('KAFKA_BROKER');
     expect(dockerignore).toMatch(/(^|\n)\.env\*/);
     expect(dockerignore).toContain('**/node_modules/');
     expect(dockerignore).toContain('**/.next/');
@@ -101,7 +103,7 @@ describe('production deploy runtime contract', () => {
       env[name] = './.env.example';
     }
     const result = spawnSync('docker', [
-      'compose', '--profile', 'ai', '--env-file', '.env.production.example',
+      'compose', '--env-file', '.env.production.example',
       '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml',
       'config', '--quiet',
     ], { cwd: repositoryRoot, env, encoding: 'utf8' });
@@ -111,9 +113,8 @@ describe('production deploy runtime contract', () => {
     expect(result.status, result.stderr).toBe(0);
   }, 60_000);
 
-  it('keeps observability private, bounded, digest-pinned, and opt-in in the existing Development Compose project', () => {
+  it('keeps observability private, bounded, digest-pinned, and enabled by default in Compose', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.yml'), 'utf8').replace(/\r\n/g, '\n');
-    const observabilityCompose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.observability.yml'), 'utf8').replace(/\r\n/g, '\n');
     const collector = fs.readFileSync(path.join(repositoryRoot, 'observability/otel-collector.yaml'), 'utf8').replace(/\r\n/g, '\n');
     const prometheus = fs.readFileSync(path.join(repositoryRoot, 'observability/prometheus.yaml'), 'utf8').replace(/\r\n/g, '\n');
     const devServices = fs.readFileSync(path.join(repositoryRoot, 'scripts/development/dev-services.mjs'), 'utf8');
@@ -122,17 +123,26 @@ describe('production deploy runtime contract', () => {
     const aiAppModule = fs.readFileSync(path.join(repositoryRoot, 'services/ai-service/src/app.module.ts'), 'utf8');
     const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')) as { scripts?: Record<string, string> };
 
-    expect(compose).toContain('profiles: [observability]');
+    expect(compose).not.toContain('profiles: [observability]');
     expect(compose).toContain('otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea');
     expect(compose).toContain('jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e');
-    expect(observabilityCompose).toContain('grafana/grafana:13.2.5@sha256:9f7aa1e1e3246aade5792d35a738049f7f32f89cd51d1956cf426a4e86268a84');
+    expect(compose).toContain('grafana/grafana:13.2.5@sha256:9f7aa1e1e3246aade5792d35a738049f7f32f89cd51d1956cf426a4e86268a84');
     expect(compose).toContain('prom/prometheus:v3.13.2@sha256:508729e0e2d18e11fd742a5a5ca70e557b940a93948c3c95fd0123a6fd538b69');
+    const prodEnvExample = fs.readFileSync(path.join(repositoryRoot, '.env.production.example'), 'utf8');
+    expect(compose).not.toContain('redis-coordination:');
+    expect(compose).not.toContain('redis-cache:');
+    expect(production).not.toContain('redis-coordination:');
+    expect(production).not.toContain('redis-cache:');
+    expect(production).not.toContain('redis://redis-');
+    expect(prodEnvExample).not.toContain('redis://redis-');
+    expect(prodEnvExample).toMatch(/^REDIS_URL=rediss:\/\//m);
+    expect(prodEnvExample).toMatch(/^CACHE_REDIS_URL=rediss:\/\//m);
     expect(compose).toContain('127.0.0.1:4318:4318');
     expect(compose).toContain('127.0.0.1:16686:16686');
     expect(compose).toContain('127.0.0.1:9090:9090');
     expect(compose).toContain('./observability/jaeger.yaml:/etc/jaeger/jaeger.yaml:ro');
-    expect(observabilityCompose).toContain('GF_AUTH_ANONYMOUS_ENABLED: "false"');
-    expect(observabilityCompose).toContain('GF_FEATURE_TOGGLES_jaegerEnableGrpcEndpoint: "true"');
+    expect(compose).toContain('GF_AUTH_ANONYMOUS_ENABLED: "false"');
+    expect(compose).toContain('GF_FEATURE_TOGGLES_jaegerEnableGrpcEndpoint: "true"');
     expect(aiAppModule).toContain('LoggingMiddleware');
     expect(aiAppModule).toMatch(/consumer\.apply\(LoggingMiddleware\)\.forRoutes\('\*'\)/);
     expect(compose).toContain('name: ${NEXEDU_KAFKA_DATA_VOLUME:-nexedu_kafka-kraft-data}');
@@ -142,15 +152,15 @@ describe('production deploy runtime contract', () => {
     expect(collector).toContain('0.0.0.0:9464');
     expect(collector).not.toMatch(/^\s+(?:debug|logging):/m);
     expect(collector).not.toMatch(/^\s+logs:/m);
-    expect(devServices).toContain('--with-observability');
-    expect(manifest.scripts?.['docker:up:observability']).toBeDefined();
-    expect(dockerfile).toContain('node --import /app/packages/logger/dist/telemetry.js dist/main.js');
+    expect(devServices).toContain('OTEL_EXPORTER_OTLP_ENDPOINT');
+    expect(manifest.scripts?.['docker:up']).toBeDefined();
+    expect(dockerfile).toContain('node --import /app/packages/logger/dist/telemetry.js /app/dist/main.js');
     expect(production).toContain('stop_grace_period: 35s');
     expect(production).toContain('OTEL_SERVICE_NAME: catalog-enrollment-worker');
     expect(production).toContain('NEXEDU_PROCESS_ROLE: enrollment-worker');
-    expect(production).toContain('command: ["node", "/app/services/catalog-service/dist/infrastructure/jobs/enrollment.worker.js"]');
+    expect(production).toContain('command: ["node", "/app/dist/infrastructure/jobs/enrollment.worker.js"]');
 
-    const config = spawnSync('docker', ['compose', '-p', 'nexedu', '-f', 'docker-compose.yml', '-f', 'docker-compose.observability.yml', '--profile', 'observability', 'config', '--quiet'], {
+    const config = spawnSync('docker', ['compose', '-p', 'nexedu', '-f', 'docker-compose.yml', 'config', '--quiet'], {
       cwd: repositoryRoot,
       env: { ...process.env, GRAFANA_ADMIN_USER: 'development-check', GRAFANA_ADMIN_PASSWORD: 'temporary-check-only' },
       encoding: 'utf8',

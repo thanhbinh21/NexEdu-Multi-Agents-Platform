@@ -1,29 +1,7 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import { loadLocalEnv } from '@lms/env-validator';
 
-export function loadLocalEnv(): void {
-  if (process.env.NODE_ENV === 'test' || process.env.VITEST) return;
-  const envPath = path.resolve(process.cwd(), '.env');
-  if (!fs.existsSync(envPath)) return;
+export { loadLocalEnv };
 
-  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-
-    const separator = trimmed.indexOf('=');
-    if (separator <= 0) continue;
-
-    const key = trimmed.slice(0, separator).trim();
-    let value = trimmed.slice(separator + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"'))
-      || (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-
-    if (process.env[key] === undefined) process.env[key] = value;
-  }
+if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+  loadLocalEnv();
 }
-
-loadLocalEnv();

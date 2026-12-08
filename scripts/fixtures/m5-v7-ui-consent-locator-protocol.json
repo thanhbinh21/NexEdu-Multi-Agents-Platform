@@ -1,9 +1,0 @@
-{
-  "observedAt": "2026-10-06T14:56:07.373Z",
-  "classification": "TECHNICAL_DEVELOPMENT_EVIDENCE",
-  "reason": "Existing sr-only Checkbox visual label intercepts pointer; normal user label click instead of hidden input check. Third UI preparation zero generation. Original claims retained.",
-  "maxUiGenerations": 1,
-  "model": "qwen/qwen3.8-27b",
-  "testSha256": "19695b9b4945869883457d8b90d746928425ecf2674a79bbdaccf6b25fee8948",
-  "promptChanges": false
-}

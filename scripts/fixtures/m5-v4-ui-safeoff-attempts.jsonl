@@ -1,5 +1,0 @@
-{"observedAt":"2026-10-04T17:36:41.193Z","creator":"LOGIN_UPSTREAM_ERROR_TIMEOUT","learner":"NOT_RUN_SERIAL_DEPENDENCY","providerCalls":0,"credentialIncident":"DEVELOPMENT_PASSWORD_IN_AUTO_ERROR_SNAPSHOT","remediation":"PASSWORD_ROTATED_ENV_ACCOUNT_SYNC_PENDING_SNAPSHOT_REDACTED","providerCredentialsAffected":false}
-{"observedAt":"2026-10-04T17:50:14.521Z","creator":"LOGIN_DESTINATION_TIMEOUT_EXPECTED_INSTRUCTOR_ACTUAL_STUDIO","learner":"NOT_RUN_SERIAL_DEPENDENCY","providerCalls":0,"credentialIncident":"NONE_NEW","previousAttemptRetained":true}
-{"observedAt":"2026-10-04T17:51:05.301Z","creator":"FAIL_ASSISTANCE_CONFIG_MISSING_INITIAL_LOAD_RACE","learner":"NOT_RUN_SERIAL_DEPENDENCY","providerCalls":0,"credentialIncident":"NONE_NEW","loginStatus":200,"passwordRotation":"ENV_AND_SEEDED_ACCOUNTS_VERIFIED_LOGIN_200"}
-{"observedAt":"2026-10-04T17:53:49.776Z","learner":"PASS_DISABLED_READ_UNIT_VISIBLE","creator":"PENDING_RACE_FIX","providerCalls":0}
-{"observedAt":"2026-10-04T17:55:33.645Z","creator":"PASS_MANUAL_EDITOR_SAFE_OFF","learner":"PASS_DISABLED_READ_UNIT_VISIBLE","providerCalls":0,"previousFailuresRetained":true}

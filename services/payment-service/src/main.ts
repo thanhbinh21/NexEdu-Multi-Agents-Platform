@@ -46,7 +46,8 @@ async function bootstrap(): Promise<void> {
   app.use(express.urlencoded({ extended: true, limit: '512kb' }));
   app.useGlobalFilters(new PaymentExceptionFilter());
 
-  await app.listen(PORT);
+  if (process.env.NEXEDU_DEV_LOOPBACK_ONLY === 'true') await app.listen(PORT, '127.0.0.1');
+  else await app.listen(PORT);
   logger.info(`[PAYMENT-SERVICE] Listening on port ${PORT}`);
   logger.info(`NODE_ENV: ${process.env.NODE_ENV}`);
 

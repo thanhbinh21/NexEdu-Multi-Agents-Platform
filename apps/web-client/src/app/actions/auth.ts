@@ -19,8 +19,9 @@ import {
 } from '@/lib/auth/server-session';
 import type { AuthSessionMetadata } from '@/lib/auth/server-session';
 
-const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8000';
-const AUTH_PREFIX = process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth';
+const GATEWAY_URL = (process.env.GATEWAY_URL || 'http://localhost:8000').trim().replace(/\/+$/u, '');
+const rawAuthPrefix = (process.env.AUTH_PREFIX || process.env.NEXT_PUBLIC_AUTH_PREFIX || '/auth').trim().replace(/\/+$/u, '');
+const AUTH_PREFIX = rawAuthPrefix.startsWith('/') ? rawAuthPrefix : `/${rawAuthPrefix}`;
 const AUTH_REQUEST_TIMEOUT_MS = 12_000;
 
 type UserRole = 'LEARNER' | 'CREATOR' | 'ADMIN' | 'STUDENT';

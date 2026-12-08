@@ -287,7 +287,7 @@ async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired', extraArgs
   const activity = vi.spyOn(console, 'log');
   const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {});
   const launcherPath = path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs');
-  const { AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment } = await import('../../scripts/lib/agent-dev-profile.mjs');
+  const { deriveAgentProfileEnvironment } = await import('../../scripts/lib/agent-dev-profile.mjs');
   const launcherProcess = Object.create(process, {
     argv: { value: ['node', launcherPath, ...(profile ? ['--agent-profile', 'fixture.json'] : []), ...extraArgs] },
   });
@@ -303,11 +303,11 @@ async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired', extraArgs
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   await new AsyncFunction('spawn', 'spawnSync', 'fs', 'path', 'fileURLToPath', 'pathToFileURL',
     'ownerCommandEnvironment', 'serviceOrchestrationEnvironment', 'webRuntimeEnvironment', 'moduleUrl', 'process',
-    'AGENT_SUBSET_SERVICES', 'deriveAgentProfileEnvironment', 'loadAgentDevProfileFromFile',
+    'deriveAgentProfileEnvironment', 'loadAgentDevProfileFromFile',
     'createAuthDevelopmentSupervisor', 'createAuthProcessRuntime', source)(
-    spawnChild, spawnSyncMock, { existsSync: () => false }, path, fileURLToPath, pathToFileURL,
+    spawnChild, spawnSyncMock, { existsSync: (filePath: string) => String(filePath).endsWith('telemetry.js') }, path, fileURLToPath, pathToFileURL,
     ownerCommandEnvironment, serviceOrchestrationEnvironment, webRuntimeEnvironment, pathToFileURL(launcherPath).href, launcherProcess,
-    AGENT_SUBSET_SERVICES, deriveAgentProfileEnvironment, loadAgentDevProfileFromFile,
+    deriveAgentProfileEnvironment, loadAgentDevProfileFromFile,
     createAuthDevelopmentSupervisorForTest, createAuthProcessRuntime,
   );
   await vi.waitFor(() => expect(authChildren).toHaveLength(1));
@@ -465,19 +465,19 @@ describe('development startup process ownership', () => {
     expect(prepare).toContain('3007');
   });
 
-  it('can supervise the existing development stack without AI for outage verification', () => {
+  it('supports unified full-system default and targeted --only debugging', () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
-    expect(source).toContain("const withoutAi = cliArgs.has('--without-ai');");
-    expect(source).toContain("services.filter(filter => filter !== '@lms/ai-service')");
+    expect(source).toContain('readOnlyTarget()');
+    expect(source).toContain("onlyTarget === 'services'");
     expect(source).toContain('selectedServices.slice(0, concurrency())');
   });
 
   it('can start API, dispatcher, and two AI workers in the existing development stack', () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
-    expect(source).toContain("process.argv.filter((arg) => arg.startsWith('--ai-role='))");
+    expect(source).toContain("argv.filter((arg) => arg.startsWith('--ai-role='))");
     expect(source).toContain('...aiRoles.map(() => \'@lms/ai-service\')');
     expect(source).toContain('AI_PROCESS_ROLE: currentAiRole');
-    expect(source).toContain('(withWeb ? 7 : 6) + aiRoles.length - 1');
+    expect(source).toContain('Math.min(16, selectedServices.length)');
     expect(source).not.toContain("childEnv.AI_PROVIDER_DISPATCH_ENABLED = 'true';");
     expect(source).toContain("if (owner === 'ai' && currentAiRole === 'dispatcher') {");
     const aiManifest = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../services/ai-service/package.json'), 'utf8')) as {
@@ -497,16 +497,16 @@ describe('development startup process ownership', () => {
   });
 
   it('prepares an existing development installation without automatically seeding or resetting data', () => {
-    for (const name of ['setup', 'setup:db', 'dev:services', 'dev:services:bootstrap']) {
+    for (const name of ['setup', 'db:setup', 'dev', 'dev:bootstrap']) {
       expect(packageManifest.scripts[name]).toBeDefined();
       expect(packageManifest.scripts[name]).not.toMatch(/(?:^|\s|:)(?:seed|reset)(?:\s|:|$)/);
     }
   });
 
-  it('starts and stops only the required development containers without orphan removal', () => {
-    expect(packageManifest.scripts['docker:up']).toContain('docker compose -p nexedu up -d --wait catalog-postgres kafka kong');
+  it('starts and stops development containers cleanly without orphan removal or volume destruction', () => {
+    expect(packageManifest.scripts['docker:up']).toContain('docker compose -p nexedu up -d --wait');
     expect(packageManifest.scripts['docker:up']).not.toContain('--remove-orphans');
-    expect(packageManifest.scripts['docker:down']).toContain('docker compose -p nexedu stop catalog-postgres kafka kong');
+    expect(packageManifest.scripts['docker:down']).toContain('docker compose -p nexedu stop');
     expect(packageManifest.scripts['docker:down']).not.toContain('down --remove-orphans');
   });
 
@@ -522,66 +522,34 @@ describe('development startup process ownership', () => {
     const root = path.resolve(import.meta.dirname, '../..');
     const start = fs.readFileSync(path.join(root, 'start-dev.bat'), 'utf8');
     const stop = fs.readFileSync(path.join(root, 'stop-dev.bat'), 'utf8');
+    const stopScript = fs.readFileSync(path.join(root, 'scripts/development/stop-dev.mjs'), 'utf8');
 
-    expect(start).toContain('call pnpm dev:services --with-web %*');
-    expect(stop).toContain('call pnpm docker:down:observability');
-    expect(stop).toContain('call pnpm docker:down');
-    expect(`${start}\n${stop}`).not.toMatch(/docker compose|--remove-orphans|-v\b/i);
+    expect(start).toContain('call pnpm dev %*');
+    expect(stop).toContain('call pnpm stop');
+    expect(stopScript).not.toContain('--port=3005');
+    expect(`${start}\n${stop}\n${stopScript}`).not.toMatch(/--remove-orphans|-v\b/i);
   });
 
   it('checks configured targets, starts owned infrastructure, then verifies connectivity', () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
     const configured = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs']);");
     const infrastructure = source.indexOf("run(pnpm, ['docker:up']);");
-    const optionalObs = source.indexOf('runOptionalObservability();');
     const connected = source.indexOf("run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);");
 
     expect(configured).toBeGreaterThanOrEqual(0);
     expect(infrastructure).toBeGreaterThan(configured);
-    expect(optionalObs).toBeGreaterThan(infrastructure);
-    expect(connected).toBeGreaterThan(optionalObs);
+    expect(connected).toBeGreaterThan(infrastructure);
   });
 
-  it('isolates default development mode from inherited OTel env and passes explicit mode to web', async () => {
-    vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', 'http://127.0.0.1:4318');
-    vi.stubEnv('OTEL_SERVICE_NAME', 'leaked-service');
-    vi.stubEnv('OTEL_TRACES_SAMPLER_ARG', '1');
-    vi.stubEnv('NODE_OPTIONS', '--max-old-space-size=2048 --import=file:///F:/khoaluan_final/nexedu/packages/logger/dist/telemetry.js');
-
-    const { spawnChild, handlers } = await loadLauncherLifecycle(undefined, ['--with-web']);
+  it('enables OpenTelemetry by default for backend services while keeping web isolated from backend telemetry env', async () => {
+    const { spawnChild, handlers } = await loadLauncherLifecycle();
     try {
       const webCall = spawnChild.mock.calls.find(([, args]) => args.includes('web-client'));
       const catalogCall = spawnChild.mock.calls.find(([, args]) => args.includes('@lms/catalog-service'));
-      expect(webCall?.[2].env.NEXEDU_MONITORING_MODE).toBe('development');
+      expect(webCall).toBeDefined();
       expect(webCall?.[2].env.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
       expect(webCall?.[2].env.NODE_OPTIONS).toBeUndefined();
 
-      expect(catalogCall?.[2].env.NEXEDU_MONITORING_MODE).toBe('development');
-      expect(catalogCall?.[2].env.OTEL_SDK_DISABLED).toBe('true');
-      expect(catalogCall?.[2].env.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
-      expect(catalogCall?.[2].env.OTEL_SERVICE_NAME).toBeUndefined();
-      expect(catalogCall?.[2].env.NODE_OPTIONS).toBe('--max-old-space-size=2048');
-      expect(spawnSyncMock.mock.calls.some(([, args]) => Array.isArray(args) && args.includes('docker:up:observability'))).toBe(false);
-    } finally {
-      await handlers.get('SIGTERM')?.();
-    }
-  });
-
-  it('keeps business services starting when optional observability stack fails in --with-observability mode', async () => {
-    const { spawnChild, handlers, warn } = await loadLauncherLifecycle(undefined, ['--with-web', '--with-observability'], () => {
-      spawnSyncMock.mockImplementation((_cmd: string, args: string[]) => {
-        if (Array.isArray(args) && args.includes('docker:up:observability')) {
-          return { status: 1 };
-        }
-        return { status: 0 };
-      });
-    });
-    try {
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('OBSERVABILITY_UNAVAILABLE'));
-      const webCall = spawnChild.mock.calls.find(([, args]) => args.includes('web-client'));
-      const catalogCall = spawnChild.mock.calls.find(([, args]) => args.includes('@lms/catalog-service'));
-      expect(webCall?.[2].env.NEXEDU_MONITORING_MODE).toBe('observability');
-      expect(webCall?.[2].env.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
       expect(catalogCall?.[2].env.OTEL_EXPORTER_OTLP_ENDPOINT).toBe('http://127.0.0.1:4318');
       expect(catalogCall?.[2].env.OTEL_SDK_DISABLED).toBe('false');
       expect(catalogCall?.[2].env.OTEL_SERVICE_NAME).toBe('catalog-service');
@@ -664,12 +632,17 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
     expect(spawnChild.mock.calls.every(([, , { env }]) => env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON === undefined)).toBe(true);
   });
 
-  it('routes pnpm dev:agent to dev-services with --agent-profile and isolates core Agent subset services', () => {
-    expect(packageManifest.scripts['dev:agent']).toBe(
-      'node scripts/development/dev-services.mjs --agent-profile .agent-dev-profile.local.json --with-web',
-    );
-    const devServicesSource = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
-    expect(devServicesSource).toContain('--agent-profile');
+  it('supports operational agent profile overrides without dropping non-agent services from the unified stack', async () => {
+    const { spawnChild, handlers } = await loadLauncherLifecycle('SAFE_OFF');
+    try {
+      expect(packageManifest.scripts.dev).toBe('node scripts/development/dev-services.mjs');
+      const spawnedTargets = spawnChild.mock.calls.map(([, args]) => args.join(' '));
+      expect(spawnedTargets.some(target => target.includes('@lms/payment-service'))).toBe(true);
+      expect(spawnedTargets.some(target => target.includes('@lms/platform-service'))).toBe(true);
+      expect(spawnedTargets.some(target => target.includes('web-client'))).toBe(true);
+    } finally {
+      await handlers.get('SIGTERM')?.();
+    }
   });
 
   it('writes task-target native grant bounds through the profile CLI', () => {

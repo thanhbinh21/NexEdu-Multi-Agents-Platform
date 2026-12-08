@@ -141,15 +141,17 @@ export class AuthSessionService {
           createdAt: now, lastSeenAt: now, expiresAt: refreshTokenExpiry, revokedAt: null,
         },
       });
-      await tx.user.update({ where: { id: currentUser.id }, data: { lastLoginAt: now } });
-      await tx.refreshToken.create({
-        data: { token: hashOAuthSecret(tokens.refreshToken), userId: currentUser.id, sessionId, expiresAt: refreshTokenExpiry, persistence },
-      });
-      await writeAuditLog({
-        actorId: currentUser.id, actorRole: currentUser.role, action: 'USER_LOGIN',
-        resourceType: 'USER', resourceId: currentUser.id,
-        payload: { method: 'PASSWORD', authSecurityEventVersion: 1 }, traceId,
-      }, tx);
+      await Promise.all([
+        tx.user.update({ where: { id: currentUser.id }, data: { lastLoginAt: now } }),
+        tx.refreshToken.create({
+          data: { token: hashOAuthSecret(tokens.refreshToken), userId: currentUser.id, sessionId, expiresAt: refreshTokenExpiry, persistence },
+        }),
+        writeAuditLog({
+          actorId: currentUser.id, actorRole: currentUser.role, action: 'USER_LOGIN',
+          resourceType: 'USER', resourceId: currentUser.id,
+          payload: { method: 'PASSWORD', authSecurityEventVersion: 1 }, traceId,
+        }, tx),
+      ]);
       return { user: currentUser, tokens, sessionId, loginAt: now, persistence, expiresAt: refreshTokenExpiry, sessionSeconds: refreshSeconds };
       }));
     } catch (error) {

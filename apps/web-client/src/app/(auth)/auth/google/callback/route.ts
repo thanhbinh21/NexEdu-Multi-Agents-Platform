@@ -3,7 +3,7 @@ import { googleOAuthFailureHref, loginDestination, normalizeReturnIntent } from 
 import { buildAuthSessionCookieEntries } from '@/lib/auth/server-session';
 import { buildGoogleSessionCookieHeaders } from '@/lib/auth/google-auth-cookie';
 
-const gatewayUrl = process.env.GATEWAY_URL || 'http://localhost:8000';
+const gatewayUrl = (process.env.GATEWAY_URL || 'http://localhost:8000').trim().replace(/\/+$/u, '');
 
 function withCookieHeaders(response: NextResponse, cookies: Array<{ name: string; value: string; maxAge?: number; path?: string }>): NextResponse {
   const headers = buildGoogleSessionCookieHeaders({

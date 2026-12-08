@@ -34,7 +34,6 @@ describe('getAdminTechnicalMonitoringAction', () => {
   });
 
   it('enforces current ADMIN authorization before reading cache or probing', async () => {
-    vi.stubEnv('NEXEDU_MONITORING_MODE', 'observability');
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     sessionMock.mockResolvedValueOnce({ status: 'forbidden' });
@@ -48,39 +47,22 @@ describe('getAdminTechnicalMonitoringAction', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('returns Disabled with zero network probes in development mode', async () => {
-    vi.stubEnv('NEXEDU_MONITORING_MODE', 'development');
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-
-    const res = await getAdminTechnicalMonitoringAction();
-
-    expect(res.success).toBe(true);
-    expect(res.data).toMatchObject({
-      mode: 'development',
-      status: 'DISABLED',
-      statusLabel: 'Disabled',
-      requestsPerMinute: null,
-      p95LatencyMs: null,
-      errorRatePct: null,
-      grafanaHref: null,
-    });
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('fails safe to Unknown with zero probes when launch intent env is missing', async () => {
+  it('probes observability endpoints by default without requiring NEXEDU_MONITORING_MODE and reports UNKNOWN when unreachable', async () => {
     vi.stubEnv('NEXEDU_MONITORING_MODE', '');
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('ECONNREFUSED'));
 
     const res = await getAdminTechnicalMonitoringAction();
 
+    expect(fetchSpy).toHaveBeenCalled();
     expect(res.success).toBe(true);
     expect(res.data).toMatchObject({
-      mode: 'unknown',
+      mode: 'observability',
       status: 'UNKNOWN',
       statusLabel: 'Chưa xác định',
-      grafanaHref: null,
+      grafanaReachable: false,
+      prometheusReachable: false,
+      grafanaHref: 'http://127.0.0.1:3031/d/nexedu-foundation/nexedu-technical-monitoring',
     });
-    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('blocks non-loopback SSRF overrides and rejects redirects or oversized payloads', async () => {

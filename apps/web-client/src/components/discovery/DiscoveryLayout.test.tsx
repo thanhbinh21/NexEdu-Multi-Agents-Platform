@@ -49,7 +49,7 @@ describe('Creator Path discovery', () => {
     };
     const html = renderToStaticMarkup(<DiscoveryLayout paths={[paidPath]} />);
 
-    expect(html).toContain('Tổng giá niêm yết');
+    expect(html).toContain('Giá trọn lộ trình');
     expect(html).toContain('3.000đ');
     expect(html).toContain('Xem chi tiết &amp; giá');
   });

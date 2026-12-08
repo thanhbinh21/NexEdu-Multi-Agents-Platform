@@ -16,7 +16,7 @@ import type {
 import { callApi, readRequestAccountId, type ApiResponse } from '@/lib/server/api-client';
 import type { MediaDeliveryPayload } from '@/lib/learning/lesson-media-delivery';
 
-const LEARNING_PREFIX = process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
+const LEARNING_PREFIX = process.env.LEARNING_PREFIX || process.env.NEXT_PUBLIC_LEARNING_PREFIX || '/learning';
 const LEARNING_API_PREFIX = `${LEARNING_PREFIX}/api`;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
