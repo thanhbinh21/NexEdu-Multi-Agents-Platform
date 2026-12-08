@@ -27,12 +27,6 @@ services:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?Set GRAFANA_ADMIN_USER in .env.production}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env.production}
 
-  redis-coordination:
-    ports: !reset []
-
-  redis-cache:
-    ports: !reset []
-
   catalog-postgres:
     ports: !reset []
 
@@ -80,10 +74,7 @@ services:
       AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
       NEXEDU_PROCESS_ROLE: api
       JWT_SECRET: ${KONG_JWT_SECRET:?Set KONG_JWT_SECRET in .env.production}
-      REDIS_URL: ${REDIS_URL:-redis://redis-coordination:6379}
-    depends_on:
-      redis-coordination:
-        condition: service_healthy
+      REDIS_URL: ${REDIS_URL:?Set REDIS_URL in .env.production}
     networks: [default, ai-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3001/readyz"]
@@ -105,7 +96,7 @@ services:
       NEXEDU_PROCESS_ROLE: api
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:-redis://redis-cache:6379}
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       # HTTP-only: enrollment worker runs as sibling container below.
       COURSE_EMBEDDED_WORKERS: "false"
       AI_SERVICE_URL: http://ai-service:3007
@@ -113,8 +104,6 @@ services:
       catalog-postgres:
         condition: service_healthy
       kafka:
-        condition: service_healthy
-      redis-cache:
         condition: service_healthy
     networks: [default, ai-internal]
     healthcheck:
@@ -138,7 +127,7 @@ services:
       NODE_OPTIONS: --import=/app/packages/logger/dist/telemetry.js --max-old-space-size=160
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:-redis://redis-cache:6379}
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
     command: ["node", "/app/dist/infrastructure/jobs/enrollment.worker.js"]
     depends_on:
       kafka:
@@ -245,7 +234,7 @@ services:
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-service
       PLATFORM_SERVICE_URL: http://platform-service:3004
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:-redis://redis-cache:6379}
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       AI_PROCESS_ROLE: api
       AI_PROVIDER_DISPATCH_ENABLED: ${AI_PROVIDER_DISPATCH_ENABLED:-true}
       NEXEDU_RESEARCH_GRAPH_ENABLED: ${NEXEDU_RESEARCH_GRAPH_ENABLED:-true}
@@ -257,8 +246,6 @@ services:
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
       kafka:
-        condition: service_healthy
-      redis-cache:
         condition: service_healthy
     expose: ["3007"]
     networks: [ai-internal]
@@ -282,7 +269,7 @@ services:
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-dispatcher
       PLATFORM_SERVICE_URL: http://platform-service:3004
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:-redis://redis-cache:6379}
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       AI_PROCESS_ROLE: dispatcher
       # Security invariant: dispatcher never holds or invokes provider API keys.
       AI_PROVIDER_DISPATCH_ENABLED: "false"
@@ -291,8 +278,6 @@ services:
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
       kafka:
-        condition: service_healthy
-      redis-cache:
         condition: service_healthy
     networks: [ai-internal]
 
@@ -310,7 +295,7 @@ services:
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-worker
       PLATFORM_SERVICE_URL: http://platform-service:3004
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:-redis://redis-cache:6379}
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       AI_PROCESS_ROLE: worker
       AI_PROVIDER_DISPATCH_ENABLED: ${AI_PROVIDER_DISPATCH_ENABLED:-true}
       NEXEDU_RESEARCH_GRAPH_ENABLED: ${NEXEDU_RESEARCH_GRAPH_ENABLED:-true}
@@ -322,8 +307,6 @@ services:
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
       kafka:
-        condition: service_healthy
-      redis-cache:
         condition: service_healthy
     networks: [ai-internal]
 
@@ -359,7 +342,6 @@ volumes:
   observability-prometheus-data: !override {}
   course-postgres-data: !override {}
   kafka-kraft-data: !override {}
-  redis-coordination-data:
   grafana-settings:
 
 networks:

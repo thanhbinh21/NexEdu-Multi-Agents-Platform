@@ -15,7 +15,7 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import { getRoadmapCatalog } from '@/app/actions/roadmap';
+import { getRoadmapSummaries } from '@/app/actions/roadmap';
 import { listPublicCreatorLearningPathCardsAction } from '@/app/actions/creator-learning-path';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeFinalSecondaryCta, HomeLearningCta } from '@/components/home/home-learning-cta';
@@ -29,12 +29,26 @@ import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 
 async function FeaturedRoadmapsSection() {
-  const result = await getRoadmapCatalog();
+  const result = await getRoadmapSummaries({ limit: 100 });
   if (!result.success || !result.data) {
-    return null;
+    return (
+      <section className="space-y-6" aria-labelledby="featured-roadmaps-title">
+        <div className="space-y-2">
+          <h2 id="featured-roadmaps-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+            Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng chuyên sâu
+          </h2>
+        </div>
+        <ErrorState
+          compact
+          title="Chưa tải được danh mục lộ trình"
+          description="Bạn có thể thử tải lại để khám phá các lộ trình chuẩn hóa."
+          action={<HomeRetryButton />}
+        />
+      </section>
+    );
   }
 
-  const { roadmaps } = result.data.dataset;
+  const roadmaps = result.data.items;
   const roleRoadmaps = roadmaps.filter((r) => r.kind === 'ROLE_BASED');
   const skillRoadmaps = roadmaps.filter((r) => r.kind === 'SKILL_BASED');
 
@@ -58,7 +72,7 @@ async function FeaturedRoadmapsSection() {
       <RoadmapDiscoveryTabs
         roleRoadmaps={roleRoadmaps}
         skillRoadmaps={skillRoadmaps}
-        totalRoadmapsCount={roadmaps.length}
+        totalRoadmapsCount={result.data.counts.total}
       />
     </section>
   );
