@@ -99,3 +99,51 @@ Các hạng mục sau **chưa được thực thi hoặc nghiệm thu** trong đ
 3. **Tối ưu tài nguyên & vận hành VPS (`DEFERRED`):** Chưa triển khai lên VPS (Lightsail / Dokploy / Traefik / Let's Encrypt / Cloudflare DNS) và chưa đo đạc mức tiêu thụ RAM/CPU thực tế so với `mem_limit` dự kiến trong [NEXEDU-SYSTEM-ARCHITECTURE.md §13](file:///F:/khoaluan_final/nexedu/docs/architecture/NEXEDU-SYSTEM-ARCHITECTURE.md).
 4. **Hoàn thiện Production Secrets & Kong Config (`DEFERRED`):** Chưa tạo các file `.env.production` thực tế ngoài Git, chưa render `kong.production.yml` kèm JWT secret thật, chưa xác minh domain Resend hoặc kích hoạt LIVE SePay/AI credentials.
 5. **Production Schema Release & DB Execution (`DEFERRED`):** `pnpm schema:release:verify` hiện fail do `ai-service migration 20261129090000_companion_consent_scope` chưa nằm trong allowlist release; việc cập nhật allowlist release manifest, chạy `migrate deploy`, `runtime-role-grants.sql` và khởi động DB integration tests với Postgres (`127.0.0.1:5433`) thực hiện khi chuẩn bị phát hành production.
+
+---
+
+## 5. Khắc phục Runtime Regression & Chuẩn hóa External Upstash Redis (`VERIFIED`)
+
+Sau khi hoàn thành Pre-Deployment Cleanup (`5b41e9d2`), kiểm tra thực tế trên stack đang chạy, Prometheus, Jaeger, Upstash Redis và trình duyệt đã xác định và khắc phục toàn bộ các nguyên nhân gốc sau (không phải do Cold Start hay Redux):
+
+### 5.1 Nguyên nhân gốc đã xác minh
+
+1. **Kong Gateway OOM-Thrashing (`docker-compose.yml`):** Commit `5b41e9d2` đặt `mem_limit: 256m` trong khi giữ `KONG_NGINX_WORKER_PROCESSES` mặc định (`auto`) và `KONG_MEM_CACHE_SIZE` mặc định (`128m` cùng các shared dict nội bộ). Khi có tải đồng thời, container `nexedu-kong-1` chạm trần `255.8MiB / 256MiB (99.90%)`, `OOMKilled: true`, CPU `371–402%`, gây rớt socket (`UND_ERR_SOCKET: other side closed`), HTTP `502` và khựng `2–21s` trên trang chủ `/`, Google OAuth capability, `/roadmaps` và `/creators`.
+2. **Homepage `/` tải toàn bộ catalog 2.5 MB và nuốt lỗi (`apps/web-client/src/app/(public)/page.tsx`):** `FeaturedRoadmapsSection()` gọi `getRoadmapCatalog()` (`2,514,017` bytes) dù thẻ giao diện chỉ cần dữ liệu tóm tắt (`~33 KB`), đồng thời trả về `null` khi lỗi khiến mục lộ trình tiêu biểu biến mất thầm lặng.
+3. **Ngắt socket TLS nhàn rỗi trên Upstash, lỗi dừng retry vĩnh viễn ở Auth Redis & ghi key vượt giới hạn (`services/auth-service/src/lib/redis.ts`, `packages/cache/src/index.ts`):** Đo trực tiếp trên `more-cod-198621.upstash.io:6379` (`64.000MB`, `optimistic-volatile`, TLS connect `3115ms`, `PING 92–591ms`) cho thấy socket TLS nhàn rỗi bị đóng sau khoảng `270s`. Auth Redis có `if (retries > 3) return false` làm Auth Redis ngừng kết nối vĩnh viễn (`503`), còn `@lms/cache` cố `SETEX` payload `2.5 MB` của roadmap snapshot (vượt trần `1 MB` của Upstash Free Tier) dù `RoadmapService` đã giữ L1 RAM cache.
+4. **Dấu `/` cuối ENV URL & gọi tuần tự liên dịch vụ (`auth-client.ts`, `instructor.controller.ts`, `session.service.ts`):**
+   - Express 5 trong `auth-service` trả `404` nếu path có `//internal/...`; các caller chưa chuẩn hóa `.trim().replace(/\/+$/u, '')` có nguy cơ nối sai URL.
+   - `InstructorController` gọi tuần tự `fetchPublicCreators` rồi mới gọi `fetchInternalInstructors` / `fetchInternalUsersBatch`; `AuthSessionService.login()` ghi tuần tự trong `$transaction` tới Neon PostgreSQL `ap-southeast-1` (`80–708ms` RTT, `bcrypt` cost=10 `297ms`).
+
+### 5.2 Kiến trúc External Upstash Redis & Khuyến nghị tách Instance
+
+- **Đánh giá toàn bộ Redis consumers:**
+  - `auth-service` (`REDIS_URL`): `session:*` (soft fallback), `auth:refresh-rotated:*` (fail-closed `503`), `auth:login-failures:*`, `auth:email-action:*`, `auth:challenge-resend:*` (fail-closed `503`), `auth:diagnostic:*`. Yêu cầu `noeviction` để key bảo mật không bị đẩy ra khi cache tăng dung lượng.
+  - `catalog-service` (`CACHE_REDIS_URL`): `cache:courses:list:*`, `cache:categories:*`, `cache:courses:price-range*`, `cache:roadmaps:published:*` (payload `>512 KB` được bỏ qua khỏi Redis, giữ ở L1 RAM). Dữ liệu dùng lại được (`allkeys-lru` an toàn).
+  - `ai-service` (`CACHE_REDIS_URL`): `nexedu:ai:background-worker-permits:v1/v2` (Lua lease `PEXPIRE`), `nexedu:ai:browser-live:*`, `reconcileDevelopmentSession`, `ai-runtime-metrics`, `cache:ai:resp:*`.
+- **Kết luận tách instance:** Phù hợp đúng biên `REDIS_URL` / `CACHE_REDIS_URL` sẵn có mà không over-engineering: khuyến nghị dùng **2 Upstash Free Tier instance** (tổng cộng 2 instance: giữ instance `more-cod-198621` hiện tại cho `REDIS_URL` của Auth/Coordination và cung cấp **+1 Upstash Free Tier URL mới** cho `CACHE_REDIS_URL` của Catalog + AI khi tách quota; chưa bật billing). Sau khi xác minh External Upstash hoạt động đầy đủ, đã gỡ bỏ toàn bộ container/fallback Redis local (`redis-coordination`, `redis-cache`, `redis-coordination-data`) khỏi [docker-compose.yml](file:///F:/khoaluan_final/nexedu/docker-compose.yml), [docker-compose.production.yml](file:///F:/khoaluan_final/nexedu/docker-compose.production.yml), [.env.production.example](file:///F:/khoaluan_final/nexedu/.env.production.example) và [README.md](file:///F:/khoaluan_final/nexedu/README.md).
+
+### 5.3 Các thay đổi đã thực hiện
+
+- **Kong Gateway & Compose (`docker-compose.yml`, `docker-compose.production.yml`, `.env.production.example`, `README.md`, `tests/tooling/deployment-runtime-contract.test.ts`):** Đặt `KONG_NGINX_WORKER_PROCESSES: ${KONG_NGINX_WORKER_PROCESSES:-2}`, `KONG_MEM_CACHE_SIZE: 64m`, `mem_limit: 512m` cho `kong`; gỡ `redis-coordination`, `redis-cache`, `redis-coordination-data` và fallback `redis://redis-*`; chuẩn hóa `.env.production.example` dùng `rediss://`; cập nhật contract test để chặn Redis local tái xuất hiện.
+- **External Redis Keepalive, Reconnect & Guard (`packages/cache/src/index.ts`, `services/auth-service/src/lib/redis.ts` + tests):** Thêm `pingInterval: 180_000` (nhỏ hơn ngưỡng ngắt socket `270s`), `connectTimeout: 5_000`, bỏ giới hạn dừng vĩnh viễn `retries > 3` ở Auth Redis (`Math.min(retries * 500, 5_000)`), và thêm `MAX_CACHE_VALUE_BYTES = 512 * 1024` trong `@lms/cache`.
+- **Homepage & Error Boundary (`apps/web-client/src/app/(public)/page.tsx`, `apps/web-client/src/components/home/roadmap-discovery-tabs.tsx` + `.test.tsx`):** Chuyển `FeaturedRoadmapsSection` sang `getRoadmapSummaries({ limit: 100 })` (`~33 KB`) và hiển thị `ErrorState` kèm `HomeRetryButton` thay vì nuốt lỗi trả `null`.
+- **Auth Login & Creator/URL Normalization (`services/auth-service/src/auth/session.service.ts`, `services/catalog-service/src/modules/instructor/instructor.controller.ts`, `services/catalog-service/src/infrastructure/clients/auth-client.ts`, `services/catalog-service/src/lib/audit.ts`, `services/payment-service/src/lib/audit.ts`, `apps/web-client/src/lib/env.ts`, `apps/web-client/src/app/actions/auth.ts`, `apps/web-client/src/lib/auth/server-session.ts`, `apps/web-client/src/app/(auth)/auth/google/callback/route.ts`):** Song song hóa ghi DB trong transaction của `AuthSessionService.login` qua `Promise.all`; song song hóa `fetchPublicCreators`, `fetchInternalInstructors`, `fetchInternalUsersBatch` qua `Promise.allSettled` trong `InstructorController`; chuẩn hóa loại bỏ dấu `/` cuối cho các base URL ENV.
+
+### 5.4 Số liệu Trước / Sau & Kết quả kiểm chứng sau khi gỡ Redis local
+
+| Hạng mục đo | Trước khi sửa | Sau khi sửa (không còn Redis local) |
+|---|---|---|
+| Kong Container (`nexedu-kong-1`) | `OOMKilled: true`, `255.8MiB / 256MiB (99.90%)`, `371–402% CPU` | `OOMKilled: false`, `247.7MiB / 512MiB (48.38%)`, `0.34% CPU`, 0 container Redis local |
+| `Kong /auth/google/capabilities` | `37–5,256ms` + rớt kết nối | `6/6 OK`, `47, 9, 7, 6, 7, 8ms` (`avg 14ms`) |
+| `Kong /course/api/public/roadmaps/summaries?limit=100` | `502 / 4.6s` khi Kong OOM | `6/6 OK`, `81, 66, 79, 53, 54, 54ms` (`avg 65ms`, `~33 KB` vs `2.5 MB`) |
+| `Kong /course/api/instructors` | `488–2,434ms` + ~30% `UND_ERR_SOCKET` | `5/5 OK`, `551, 879, 825, 549, 569ms` (`avg 675ms`) |
+| `Kong /course/api/instructors/ngo-minh-tam` | Lỗi chập chờn qua Kong | `5/5 OK`, `566, 1127, 792, 1543, 836ms` (`avg 973ms`) |
+| `Web /` (Homepage SSR) | `4.6–12.5s`, mất mục lộ trình tiêu biểu khi lỗi | `5/5 OK`, `691, 507, 482, 458, 554ms` (`avg 538ms`), đủ `66` lộ trình |
+| `Web /login` (SSR) | Bị nghẽn check Google OAuth & compile/Kong | `5/5 OK`, `137, 95, 99, 90, 88ms` (`avg 102ms`) |
+| `Web /roadmaps` (SSR) | Bị drop/502 chập chờn qua Kong | `5/5 OK`, `773, 745, 931, 732, 702ms` (`avg 777ms`) |
+| `Web /creators` (SSR) | Thiếu dữ liệu một phần khi `auth-client`/Kong lỗi | `5/5 OK`, `1327, 2810, 1162, 1736, 1699ms` (`avg 1747ms`) |
+
+- **Playwright Browser & Creator Studio:** Kiểm thử thực tế bằng Playwright MCP (`1280x800` & `375x812`) trên `/`, `/login` (form + nút `Tiếp tục với Google` sẵn sàng), `/roadmaps` (`66` lộ trình, đủ bộ lọc), `/creators` (`24` Creator, đủ facet), `/creators/ngo-minh-tam` (`2` lộ trình công khai) đều đạt **0 console error**; đăng nhập Creator chạy qua `/creator/studio`, `/creator/studio/contents`, `/creator/studio/learning-paths`, `/creator/studio/analytics`, `/creator/studio/qa` đều render đầy đủ tiêu đề chính với `errWords=[]`.
+- **Telemetry & Runtime Logs:** Prometheus ghi nhận `1101` HTTP requests, `http_server_request_errors_total = []`, `nexedu_http_dependency_failures_total = []`; Jaeger `/api/v3/services` hiển thị đủ 6 owner services (`auth-service`, `catalog-service`, `payment-service`, `platform-service`, `learning-service`, `ai-service`); log runtime (`task-701.log`) có **0 lỗi** `CACHE_REDIS_ERROR`, `REDIS_CONNECTION_ERROR`, `ECONNREFUSED`, hay `OOM`.
+- **Unit Tests & TypeScript (`tsc --noEmit`):** `@lms/cache` build PASS; `packages/cache/test/index.test.ts` + `packages/env-validator/test/auth-env.test.ts` **2/2 files (20/20 PASS)**; `tests/tooling/deployment-runtime-contract.test.ts` + `tests/tooling/runtime-environment.test.ts` **2/2 files (24/24 PASS)**; `@lms/auth-service` **29/29 files (305/305 PASS)**; `@lms/catalog-service` **78/78 files (595/595 PASS)**; `@lms/payment-service` (`--maxWorkers=2`) **32 passed, 1 skipped** (`payout-uncertainty.database.test.ts`, **307 passed, 1 skipped**); `web-client` **176/176 files (948/948 PASS)**; `tsc --noEmit` trên `@lms/auth-service`, `@lms/catalog-service`, `@lms/payment-service`, `web-client` exit 0.

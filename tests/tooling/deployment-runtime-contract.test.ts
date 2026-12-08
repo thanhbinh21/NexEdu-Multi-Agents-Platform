@@ -128,8 +128,15 @@ describe('production deploy runtime contract', () => {
     expect(compose).toContain('jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e');
     expect(compose).toContain('grafana/grafana:13.2.5@sha256:9f7aa1e1e3246aade5792d35a738049f7f32f89cd51d1956cf426a4e86268a84');
     expect(compose).toContain('prom/prometheus:v3.13.2@sha256:508729e0e2d18e11fd742a5a5ca70e557b940a93948c3c95fd0123a6fd538b69');
-    expect(compose).toContain('redis-coordination:');
-    expect(compose).toContain('redis-cache:');
+    const prodEnvExample = fs.readFileSync(path.join(repositoryRoot, '.env.production.example'), 'utf8');
+    expect(compose).not.toContain('redis-coordination:');
+    expect(compose).not.toContain('redis-cache:');
+    expect(production).not.toContain('redis-coordination:');
+    expect(production).not.toContain('redis-cache:');
+    expect(production).not.toContain('redis://redis-');
+    expect(prodEnvExample).not.toContain('redis://redis-');
+    expect(prodEnvExample).toMatch(/^REDIS_URL=rediss:\/\//m);
+    expect(prodEnvExample).toMatch(/^CACHE_REDIS_URL=rediss:\/\//m);
     expect(compose).toContain('127.0.0.1:4318:4318');
     expect(compose).toContain('127.0.0.1:16686:16686');
     expect(compose).toContain('127.0.0.1:9090:9090');

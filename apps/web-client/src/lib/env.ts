@@ -1,12 +1,17 @@
 import { z } from 'zod';
 
+const normalizedUrl = (fallback?: string) => {
+  const schema = z.string().transform((value) => value.trim().replace(/\/+$/u, '')).pipe(z.string().url());
+  return fallback ? schema.default(fallback) : schema.optional();
+};
+
 const webServerEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-  GATEWAY_URL: z.string().url().default('http://localhost:8000'),
-  NEXT_PUBLIC_GATEWAY_URL: z.string().url().default('http://localhost:8000'),
+  GATEWAY_URL: normalizedUrl('http://localhost:8000'),
+  NEXT_PUBLIC_GATEWAY_URL: normalizedUrl('http://localhost:8000'),
   AUTH_COOKIE_DOMAIN: z.string().optional(),
-  NEXEDU_GRAFANA_URL: z.string().url().optional(),
-  NEXEDU_PROMETHEUS_URL: z.string().url().optional(),
+  NEXEDU_GRAFANA_URL: normalizedUrl(),
+  NEXEDU_PROMETHEUS_URL: normalizedUrl(),
 });
 
 export type WebServerEnv = z.infer<typeof webServerEnvSchema>;

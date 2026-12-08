@@ -1,7 +1,7 @@
 import { fetchWithTimeout } from './http.js';
 import { internalHeaders } from '@lms/nestjs-common';
 
-const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://localhost:3001';
+const AUTH_SERVICE_URL = (process.env.AUTH_SERVICE_URL || 'http://localhost:3001').trim().replace(/\/+$/u, '');
 
 export async function writeAuditLog(input: {
   actorId: string;

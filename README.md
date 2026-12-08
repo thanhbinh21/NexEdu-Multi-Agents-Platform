@@ -91,7 +91,7 @@ Startup validates AI ENV and rejects retired/unknown Operator/Companion settings
 
 ## Local development
 
-On Windows, run `start-dev.bat` (or cross-platform `pnpm dev`) to start the complete NexEdu system: Docker infrastructure (Catalog PostgreSQL, Kafka KRaft, Kong Gateway, `redis-coordination`, `redis-cache`, OTel Collector, Prometheus, Jaeger, Grafana), all six owner services with workers/AI, and `apps/web-client`. Open [NexEdu](http://localhost:3000) after Web is ready. Use `pnpm stop` (or `stop-dev.bat`) to stop local processes and containers cleanly without removing data volumes.
+On Windows, run `start-dev.bat` (or cross-platform `pnpm dev`) to start the complete NexEdu system: Docker infrastructure (Catalog PostgreSQL, Kafka KRaft, Kong Gateway, OTel Collector, Prometheus, Jaeger, Grafana) + External Upstash Redis (`REDIS_URL`, `CACHE_REDIS_URL`), all six owner services with workers/AI, and `apps/web-client`. Open [NexEdu](http://localhost:3000) after Web is ready. Use `pnpm stop` (or `stop-dev.bat`) to stop local processes and containers cleanly without removing data volumes.
 
 ```bash
 # Daily full-system startup (infra + observability + 6 services + web)
