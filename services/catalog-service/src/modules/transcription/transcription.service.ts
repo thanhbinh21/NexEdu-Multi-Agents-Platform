@@ -10,6 +10,7 @@ import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '..
 import { getAiTranscriptionProfile } from '../../infrastructure/clients/ai-transcription-client.js';
 import { commandSchema, createJobSchema, MAX_VIDEO_SECONDS, readTranscriptionConfig, segmentsSchema, TRANSCRIPTION_VERSION } from './transcription-contract.js';
 import { probeTranscriptionTools } from './transcription-audio.js';
+import { CAPTION_CONTENT_KINDS } from '../../lib/transcript-context.js';
 
 export interface TranscriptActor { userId: string; userRole: string; traceId?: string }
 export type JobRow = Prisma.TranscriptJobGetPayload<Record<string, never>>;
@@ -63,12 +64,12 @@ export class TranscriptionService {
   async list(courseId: string, lessonId: string, actor: TranscriptActor) {
     const lesson = await this.owned(courseId, lessonId, actor);
     const [rows, job] = await Promise.all([
-      this.prisma.lessonTranscript.findMany({ where: { lessonId, lessonVersionId: null, contentKind: 'VERBATIM_TRANSCRIPT' }, orderBy: { createdAt: 'desc' } }),
+      this.prisma.lessonTranscript.findMany({ where: { lessonId, lessonVersionId: null, contentKind: { in: CAPTION_CONTENT_KINDS } }, orderBy: { createdAt: 'desc' } }),
       this.prisma.transcriptJob.findFirst({ where: { lessonId, actorId: actor.userId }, orderBy: { createdAt: 'desc' } }),
     ]);
     const selections = (lesson.transcriptSelections || {}) as Record<string, string>;
     return { revision: lesson.chapter.course.draftRevision, transcripts: rows.map(row => ({
-      id: row.id, language: row.language, sourceType: row.sourceType, provider: row.provider, model: row.model,
+      id: row.id, language: row.language, sourceLanguage: row.sourceLanguage, contentKind: row.contentKind, sourceType: row.sourceType, provider: row.provider, model: row.model,
       status: row.status, reviewStatus: row.reviewStatus, fullText: row.fullText, segments: Array.isArray(row.segments) ? row.segments : [],
       durationSec: row.durationExactSec ?? row.durationSec, parentTranscriptId: row.parentTranscriptId, mediaAssetId: row.mediaAssetId,
       selected: selections[row.language] === row.id, stale: row.status === 'STALE' || Boolean(row.mediaAssetId && row.mediaAssetId !== lesson.mediaAssetId),
@@ -84,14 +85,31 @@ export class TranscriptionService {
   }
 
   private async reusableCaption(tx: Prisma.TransactionClient, actorId: string, digest: string,
-    provider: string, model: string) {
+    provider: string, model: string, targetLanguage?: 'vi' | 'en') {
     const candidates = await tx.lessonTranscript.findMany({ where: {
-      videoHash: digest, sourceType: 'AUTO_STT', contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY',
-      reviewStatus: 'APPROVED', lessonVersionId: null, mediaAssetId: { not: null }, provider, model,
+      videoHash: digest, sourceType: 'AUTO_STT',
+      contentKind: targetLanguage ? { in: CAPTION_CONTENT_KINDS } : 'VERBATIM_TRANSCRIPT', status: 'READY',
+      ...(targetLanguage ? { language: targetLanguage } : {}),
+      reviewStatus: 'APPROVED', mediaAssetId: { not: null }, provider, model,
       lesson: { draftRemovedAt: null, chapter: { draftRemovedAt: null,
         course: { instructorId: actorId, status: { not: 'ARCHIVED' } } } },
     }, orderBy: { createdAt: 'desc' }, take: 10 });
     for (const source of candidates) {
+      // Historical language was only an ASR hint; never treat it as detected provenance.
+      if (targetLanguage && (!['vi', 'en'].includes(source.sourceLanguage || '')
+        || (source.contentKind === 'VERBATIM_TRANSCRIPT' && source.sourceLanguage !== targetLanguage)
+        || (source.contentKind === 'TRANSLATED_TRANSCRIPT' && source.sourceLanguage === targetLanguage))) continue;
+      if (source.contentKind === 'TRANSLATED_TRANSCRIPT' && !['vi', 'en'].includes(source.sourceLanguage || '')) continue;
+      if (source.lessonVersionId) {
+        // Only an authentic published snapshot may outlive the mutable draft's media binding.
+        const snapshot = await tx.lessonVersion.findFirst({ where: {
+          id: source.lessonVersionId, stableLessonKey: `lesson:${source.lessonId}`, mediaAssetId: source.mediaAssetId,
+          sectionVersion: { courseVersion: { status: 'PUBLISHED', publishedAt: { not: null },
+            course: { instructorId: actorId, status: { not: 'ARCHIVED' },
+              chapters: { some: { lessons: { some: { id: source.lessonId } } } } } } },
+        }, select: { id: true } });
+        if (!snapshot) continue;
+      }
       const duration = source.durationExactSec;
       if (!duration || !Number.isFinite(duration) || duration <= 0 || duration > MAX_VIDEO_SECONDS) continue;
       const checked = segmentsSchema(duration).safeParse(source.segments);
@@ -114,6 +132,9 @@ export class TranscriptionService {
     if (!initialConfig.enabled || ((initialConfig.mode === 'openai-compatible' || initialConfig.mode === 'gemini') && (!aiProfile?.enabled || !aiProfile.model))) {
       throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
     }
+    if (input.targetLanguage && initialConfig.mode !== 'mock' && aiProfile?.provider !== 'gemini') {
+      throw new BadRequestException('Chức năng dịch transcript chưa khả dụng với cấu hình hiện tại.');
+    }
     if (lesson.sourceType !== 'UPLOAD' || !lesson.mediaAssetId) throw new BadRequestException('Cần video upload đã lưu.');
     const source = (await fetchInternalMediaReadiness([lesson.mediaAssetId], actor.traceId)).get(lesson.mediaAssetId);
     const digest = source?.contentSha256;
@@ -135,15 +156,15 @@ export class TranscriptionService {
       if (current.mediaAssetId !== lesson.mediaAssetId) throw new ConflictException('STALE_MEDIA');
       const active = await tx.transcriptJob.findFirst({ where: { lessonId, status: { in: ['QUEUED', 'PROCESSING'] } } });
       if (active) throw new ConflictException('Lesson đang có job. Hãy chờ kết quả.');
-      // Language input is an ASR hint, not a translation request. Preserve the approved source language.
+      // Legacy language remains an ASR hint; targeted commands require the exact output language.
       // An approved result for this owner's identical media needs no new provider dispatch.
       const reusable = config.mode === 'mock' ? null : await this.reusableCaption(tx, actor.userId, digest,
-        aiProfile!.provider, aiProfile!.model!);
+        aiProfile!.provider, aiProfile!.model!, input.targetLanguage);
       const jobId = crypto.randomUUID();
       const transcriptId = `stt-${jobId}`;
       // No network call under draft lock. Media ownership/readiness is verified by worker before dispatch.
       const job = await tx.transcriptJob.create({ data: { id: jobId, lessonId, actorId: actor.userId, mediaAssetId: current.mediaAssetId,
-        sourceType: 'UPLOAD', language: input.language, provider: config.mode === 'mock' ? 'mock' : aiProfile!.provider,
+        sourceType: 'UPLOAD', language: input.language, targetLanguage: input.targetLanguage, provider: config.mode === 'mock' ? 'mock' : aiProfile!.provider,
         model: config.mode === 'mock' ? config.model : aiProfile!.model!, phase: 'QUEUED',
         sourceUrl: null, videoHash: digest, status: reusable ? 'COMPLETED' : 'QUEUED',
         ...(reusable ? { phase: 'COMPLETED', transcriptId, completedAt: new Date() } : {}) } });
@@ -151,7 +172,8 @@ export class TranscriptionService {
         const { source: prior, segments, duration } = reusable;
         const fullText = segments.map(segment => segment.text).join(' ');
         await tx.lessonTranscript.create({ data: {
-          id: transcriptId, lessonId, sourceType: 'AUTO_STT', contentKind: 'VERBATIM_TRANSCRIPT',
+          id: transcriptId, lessonId, sourceType: 'AUTO_STT', contentKind: prior.contentKind,
+          sourceLanguage: prior.sourceLanguage,
           status: 'READY', reviewStatus: 'PENDING', language: prior.language, provider: prior.provider, model: prior.model,
           parentTranscriptId: prior.id, mediaAssetId: current.mediaAssetId, videoHash: digest, jobId: job.id,
           durationSec: Math.ceil(duration), durationExactSec: duration, fullText, segments, generatedAt: prior.generatedAt,
@@ -178,7 +200,7 @@ export class TranscriptionService {
       const locked = await withCourseDraftLock(tx, courseId, input.expectedRevision, actor);
       if (locked.course.status === 'ARCHIVED') throw new ConflictException('Course đã archive.');
       const current = await tx.lesson.findFirst({ where: { id: lessonId, draftRemovedAt: null, chapter: { courseId, draftRemovedAt: null } } });
-      const row = await tx.lessonTranscript.findFirst({ where: { id, lessonId, lessonVersionId: null, contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY' } });
+      const row = await tx.lessonTranscript.findFirst({ where: { id, lessonId, lessonVersionId: null, contentKind: { in: CAPTION_CONTENT_KINDS }, status: 'READY' } });
       if (!current || !row) throw new NotFoundException('Không có bản transcript có thể sửa.');
       if (current.mediaAssetId !== lesson.mediaAssetId || (row.mediaAssetId && row.mediaAssetId !== current.mediaAssetId)
         || (row.mediaAssetId && row.videoHash && (!digest || digest !== row.videoHash))) throw new ConflictException('STALE_MEDIA: Video đã thay đổi hoặc chưa xác minh được nguồn.');
@@ -188,7 +210,7 @@ export class TranscriptionService {
         if (!parsed.success) throw new BadRequestException(parsed.error.issues[0]?.message || 'Invalid segments');
         const fullText = parsed.data.map(s => s.text).join(' ');
         transcriptId = crypto.randomUUID();
-        await tx.lessonTranscript.create({ data: { lessonId, id: transcriptId, sourceType: row.sourceType, contentKind: 'VERBATIM_TRANSCRIPT',
+        await tx.lessonTranscript.create({ data: { lessonId, id: transcriptId, sourceType: row.sourceType, contentKind: row.contentKind, sourceLanguage: row.sourceLanguage,
           language: row.language, provider: row.provider, model: row.model, mediaAssetId: row.mediaAssetId, parentTranscriptId: row.id,
           status: 'READY', reviewStatus: 'PENDING', fullText, segments: parsed.data, durationSec: row.durationSec, durationExactSec: row.durationExactSec,
           videoHash: row.videoHash, contentHash: crypto.createHash('sha256').update(JSON.stringify(parsed.data)).digest('hex'), jobId: row.jobId } });

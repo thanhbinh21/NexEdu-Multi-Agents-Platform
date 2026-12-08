@@ -9,7 +9,7 @@ export async function listCreatorTranscripts(courseId: string, lessonId: string)
   return callApi<CreatorTranscriptList>(`${base(courseId, lessonId)}/transcripts`, { method: 'GET' }, true);
 }
 export async function createTranscriptionJob(courseId: string, lessonId: string, input: {
-  commandId: string; expectedRevision: number; language: 'vi' | 'en' | 'auto'; providerConsent: true;
+  commandId: string; expectedRevision: number; language: 'vi' | 'en' | 'auto'; targetLanguage?: 'vi' | 'en'; providerConsent: true;
 }) {
   return callApi<{ jobId: string; revision: number; replayed: boolean }>(`${base(courseId, lessonId)}/jobs`, { method: 'POST', body: JSON.stringify(input) }, true);
 }

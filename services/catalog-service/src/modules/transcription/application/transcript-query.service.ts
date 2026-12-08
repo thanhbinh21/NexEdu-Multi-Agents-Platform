@@ -3,7 +3,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service.j
 import { buildLessonAiContext } from '../../../lib/lesson-ai-context.js';
 import { checkLearnerEnrollmentVersion } from '../../../infrastructure/clients/learning-client.js';
 import { canDeliverLearnerTranscript } from '../domain/transcript-entitlement.js';
-import { computeContentHash, pickBestTranscript, pickBestVerbatimTranscript, type LessonForAiContext, type TranscriptCandidate } from '../../../lib/transcript-context.js';
+import { computeContentHash, pickBestTranscript, pickBestCaptionTranscript, type LessonForAiContext, type TranscriptCandidate } from '../../../lib/transcript-context.js';
 
 type LessonTranscriptForContext = TranscriptCandidate & {
   lessonId?: string;
@@ -138,11 +138,11 @@ export class TranscriptQueryService {
       take: 5,
       select: {
         id: true, lessonId: true, sourceType: true, contentKind: true, status: true, reviewStatus: true, reviewedAt: true,
-        lessonVersionId: true, fullText: true, segments: true, language: true, durationSec: true, confidence: true,
+        lessonVersionId: true, fullText: true, segments: true, language: true, sourceLanguage: true, durationSec: true, confidence: true,
         errorCode: true, errorMessage: true, generatedAt: true, videoHash: true, jobId: true, updatedAt: true,
       },
     });
-    return learnerDelivery ? pickBestVerbatimTranscript(transcripts) : pickBestTranscript(transcripts);
+    return learnerDelivery ? pickBestCaptionTranscript(transcripts) : pickBestTranscript(transcripts);
   }
 
   async getApprovedLessonTranscripts(lessonId: string, userId: string, userRole: string, requestedVersionId: string | null, traceId: string) {
@@ -187,24 +187,25 @@ export class TranscriptQueryService {
               ...(pinnedLesson?.mediaAssetId ? [{ mediaAssetId: pinnedLesson.mediaAssetId }] : []),
             ],
           } : { lessonVersionId: null }),
-          contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY', reviewStatus: 'APPROVED', fullText: { not: null },
+          contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] }, status: 'READY', reviewStatus: 'APPROVED', fullText: { not: null },
         },
         orderBy: [{ language: 'asc' }, { updatedAt: 'desc' }],
         select: {
           id: true, sourceType: true, contentKind: true, status: true, reviewStatus: true, fullText: true, segments: true,
-          language: true, lessonVersionId: true, mediaAssetId: true, updatedAt: true,
+          language: true, sourceLanguage: true, lessonVersionId: true, mediaAssetId: true, updatedAt: true,
         },
       });
       const exactRows = rows.filter((row) => row.lessonVersionId === requestedVersionId);
       const sameMediaRows = pinnedLesson?.mediaAssetId
-        ? rows.filter((row) => row.lessonVersionId !== requestedVersionId && row.mediaAssetId === pinnedLesson.mediaAssetId)
+        ? rows.filter((row) => row.lessonVersionId !== requestedVersionId && row.mediaAssetId === pinnedLesson.mediaAssetId
+          && row.contentKind === 'VERBATIM_TRANSCRIPT')
         : [];
       const languages = [...new Set([...exactRows, ...sameMediaRows].map((row) => row.language))];
       const transcripts = languages.flatMap((language) => {
-        const exact = pickBestVerbatimTranscript(exactRows.filter((row) => row.language === language));
-        const transcript = exact ?? pickBestVerbatimTranscript(sameMediaRows.filter((row) => row.language === language));
+        const exact = pickBestCaptionTranscript(exactRows.filter((row) => row.language === language));
+        const transcript = exact ?? pickBestCaptionTranscript(sameMediaRows.filter((row) => row.language === language));
         return transcript?.fullText
-          ? [{ id: transcript.id, lessonVersionId: transcript.lessonVersionId, language, fullText: transcript.fullText, segments: transcript.segments }]
+          ? [{ id: transcript.id, lessonVersionId: transcript.lessonVersionId, language, sourceLanguage: transcript.sourceLanguage, contentKind: transcript.contentKind, fullText: transcript.fullText, segments: transcript.segments }]
           : [];
       });
       return { statusCode: 200, message: 'Approved transcripts fetched', data: transcripts };

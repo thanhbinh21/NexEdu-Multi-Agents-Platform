@@ -315,6 +315,42 @@ async function loadLauncherLifecycle(profile?: 'SAFE_OFF' | 'expired', extraArgs
 }
 
 describe('development service failure isolation (launcher unit)', () => {
+  it('reuses the running Docker AI from this checkout without starting a host AI or checking its port', async () => {
+    const checkout = path.resolve(import.meta.dirname, '../..');
+    const { spawnChild, handlers, activity } = await loadLauncherLifecycle(undefined, [], () => {
+      spawnSyncMock.mockImplementation((command: string) => command === 'docker'
+        ? { status: 0, stdout: `${checkout}\n` }
+        : { status: 0 });
+    });
+    try {
+      expect(spawnChild.mock.calls.some(([, args]) => args.includes('@lms/ai-service'))).toBe(false);
+      expect(spawnChild.mock.calls.some(([, args]) => args.includes('@lms/learning-service'))).toBe(true);
+      const preparation = spawnSyncMock.mock.calls.find(([, args]) => args.includes('scripts/development/prepare-dev.mjs'));
+      expect(preparation?.[1]).toContain('--without-ai');
+      expect(activity).toHaveBeenCalledWith(expect.stringContaining('Docker AI'));
+    } finally { await handlers.get('SIGTERM')?.(); }
+  });
+
+  it('keeps host AI available when Docker AI belongs to a different checkout', async () => {
+    const { spawnChild, handlers } = await loadLauncherLifecycle(undefined, [], () => {
+      spawnSyncMock.mockImplementation((command: string) => command === 'docker'
+        ? { status: 0, stdout: `${path.resolve(import.meta.dirname, '../../../other-checkout')}\n` }
+        : { status: 0 });
+    });
+    try {
+      expect(spawnChild.mock.calls.some(([, args]) => args.includes('@lms/ai-service'))).toBe(true);
+    } finally { await handlers.get('SIGTERM')?.(); }
+  });
+
+  it('passes --without-ai to port preparation when AI is explicitly excluded', async () => {
+    const { spawnChild, handlers } = await loadLauncherLifecycle(undefined, ['--without-ai']);
+    try {
+      expect(spawnChild.mock.calls.some(([, args]) => args.includes('@lms/ai-service'))).toBe(false);
+      const preparation = spawnSyncMock.mock.calls.find(([, args]) => args.includes('scripts/development/prepare-dev.mjs'));
+      expect(preparation?.[1]).toContain('--without-ai');
+    } finally { await handlers.get('SIGTERM')?.(); }
+  });
+
   it.each([{ code: 7, signal: null }, { code: 0, signal: null }, { code: null, signal: 'SIGTERM' }, { code: 4294967295, signal: null }])('keeps siblings alive after an unexpected exit ($code, $signal)', async ({ code, signal }) => {
     const { children, authChildren, authRuntimeRecords, authSupervisors, diagnostics, activity, handlers } = await loadLauncherLifecycle();
     expect(children.length).toBeGreaterThan(1);
@@ -404,6 +440,22 @@ async function stopOwnedListener(child: ChildProcess): Promise<void> {
 }
 
 describe('development startup process ownership', () => {
+  it.each(['services', 'all'])('excludes the Docker AI port from %s preparation while still checking other services', (scope) => {
+    const script = path.resolve(import.meta.dirname, '../../scripts/development/prepare-dev.mjs');
+    const source = fs.readFileSync(script, 'utf8')
+      .replace(/^#![^\r\n]*/, '')
+      .replace(/^import .*;\r?\n/gm, '')
+      .replaceAll('import.meta.url', 'moduleUrl');
+    const checkPorts = vi.fn().mockReturnValue({ status: 0 });
+    const fakeProcess = Object.create(process, { argv: { value: ['node', script, '--scope', scope, '--without-ai'] } });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    new Function('spawnSync', 'process', 'fs', 'path', 'fileURLToPath', 'moduleUrl', source)(
+      checkPorts, fakeProcess, { existsSync: () => false }, path, fileURLToPath, pathToFileURL(script).href,
+    );
+    expect(checkPorts.mock.calls[0]?.[1]).not.toContain('--port=3007');
+    expect(checkPorts.mock.calls[0]?.[1]).toContain('--port=3001');
+  });
+
   it('includes the provider-off AI service in the owned service runtime on port 3007', () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
     const prepare = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/prepare-dev.mjs'), 'utf8');
@@ -416,7 +468,7 @@ describe('development startup process ownership', () => {
   it('can supervise the existing development stack without AI for outage verification', () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/dev-services.mjs'), 'utf8');
     expect(source).toContain("const withoutAi = cliArgs.has('--without-ai');");
-    expect(source).toContain("const selectedServices = withoutAi ? services.filter(filter => filter !== '@lms/ai-service') : services;");
+    expect(source).toContain("services.filter(filter => filter !== '@lms/ai-service')");
     expect(source).toContain('selectedServices.slice(0, concurrency())');
   });
 
