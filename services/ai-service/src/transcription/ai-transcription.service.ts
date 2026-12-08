@@ -87,8 +87,8 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
     return deleted;
   }
 
-  async transcribe(input: { requestId: string; audioBase64: string; duration: number; language: 'vi' | 'en' | 'auto'; expectedModel: string }): Promise<{
-    provider: 'gemini' | 'groq'; model: string; fullText: string; segments: Segment[];
+  async transcribe(input: { requestId: string; audioBase64: string; duration: number; language: 'vi' | 'en' | 'auto'; targetLanguage?: 'vi' | 'en'; expectedModel: string }): Promise<{
+    provider: 'gemini' | 'groq'; model: string; fullText: string; segments: Segment[]; sourceLanguage?: 'vi' | 'en';
   }> {
     if (isAiQualificationRuntime()) throw new AiTranscriptionError('UNAVAILABLE', 503);
     const current = profile();
@@ -96,6 +96,7 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
       : process.env.AI_TRANSCRIPTION_API_KEY?.trim();
     if (!current.enabled || !current.model || !key) throw new AiTranscriptionError('UNAVAILABLE', 503);
     const model = current.model;
+    if (input.targetLanguage && current.provider !== 'gemini') throw new AiTranscriptionError('TARGET_LANGUAGE_UNSUPPORTED', 400);
     if (!/^[0-9a-f-]{36}$/iu.test(input.requestId) || input.expectedModel !== model
       || !Number.isFinite(input.duration) || input.duration <= 0 || input.duration > 1800
       || input.audioBase64.length > Math.ceil(MAX_TRANSCRIPTION_AUDIO_BYTES * 4 / 3) + 4
@@ -109,7 +110,7 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
     }
     const audioHash = createHash('sha256').update(audio).digest('hex');
     const inputHash = createHash('sha256').update(JSON.stringify({ audioHash, duration: input.duration,
-      language: input.language, expectedModel: input.expectedModel })).digest('hex');
+      language: input.language, expectedModel: input.expectedModel, ...(input.targetLanguage ? { targetLanguage: input.targetLanguage } : {}) })).digest('hex');
     const existing = await this.prisma.aiTranscriptionRequest.findUnique({ where: {
       callerService_requestId: { callerService: REQUEST_CALLER, requestId: input.requestId },
     } });
@@ -139,7 +140,7 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
     try {
       const response = current.provider === 'gemini'
         ? { provider: 'gemini' as const, model, ...await transcribeGeminiCaptions({ audio, key, duration: input.duration,
-          language: input.language, signal: AbortSignal.timeout(600_000),
+          language: input.language, targetLanguage: input.targetLanguage, signal: AbortSignal.timeout(600_000),
           onFileUploaded: async name => { await this.prisma.aiTranscriptionRequest.update({ where: { id: admitted.id }, data: { cleanupFile: name } }); },
           onFileCleanup: async (name, deleted) => {
             if (deleted) await this.prisma.aiTranscriptionRequest.updateMany({ where: { id: admitted.id, cleanupFile: name }, data: { cleanupFile: null } });
@@ -158,10 +159,10 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private readPrior(prior: any, inputHash: string): { provider: 'gemini' | 'groq'; model: string; fullText: string; segments: Segment[] } {
+  private readPrior(prior: any, inputHash: string): { provider: 'gemini' | 'groq'; model: string; fullText: string; segments: Segment[]; sourceLanguage?: 'vi' | 'en' } {
     if (prior.inputHash !== inputHash) throw new AiTranscriptionError('IDEMPOTENCY_CONFLICT', 409);
     if (prior.status === 'COMPLETED' && prior.result && prior.resultExpiresAt && prior.resultExpiresAt > new Date()) {
-      return prior.result as { provider: 'gemini' | 'groq'; model: string; fullText: string; segments: Segment[] };
+      return prior.result as { provider: 'gemini' | 'groq'; model: string; fullText: string; segments: Segment[]; sourceLanguage?: 'vi' | 'en' };
     }
     throw new AiTranscriptionError(prior.status === 'COMPLETED' ? 'RESULT_EXPIRED' : 'DISPATCH_OUTCOME_UNKNOWN', 409);
   }

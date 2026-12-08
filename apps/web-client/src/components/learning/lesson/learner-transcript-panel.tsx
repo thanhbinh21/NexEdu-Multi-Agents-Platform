@@ -319,7 +319,7 @@ function TranscriptLanguagePicker({
         onValueChange={onValueChange}
         options={transcripts.map((item) => ({
           value: item.language,
-          label: transcriptLanguageLabel(item.language),
+          label: `${transcriptLanguageLabel(item.language)}${item.contentKind === 'TRANSLATED_TRANSCRIPT' ? ' · Bản dịch' : ''}`,
         }))}
       />
     </label>

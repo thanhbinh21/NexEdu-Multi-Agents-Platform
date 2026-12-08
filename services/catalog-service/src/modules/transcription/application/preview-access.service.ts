@@ -80,7 +80,7 @@ export class PreviewAccessService {
         && Boolean(lessonVersion.isFree || Number(courseVersion.price ?? 0) === 0);
       if (!allowed) return { statusCode: 403, message: 'Captions preview is not available', data: null };
       const transcript = await this.prisma.lessonTranscript.findFirst({
-        where: { lessonVersionId: id, language, contentKind: 'VERBATIM_TRANSCRIPT', reviewStatus: 'APPROVED' },
+        where: { lessonVersionId: id, language, contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] }, reviewStatus: 'APPROVED' },
         select: { fullText: true, segments: true, language: true },
       });
       return transcript
@@ -191,7 +191,7 @@ export class PreviewAccessService {
         return { statusCode: 403, message: 'Captions preview is not available', data: null };
       }
       const transcript = await this.prisma.lessonTranscript.findFirst({
-        where: { lessonVersionId: lesson.id, language, contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY', reviewStatus: 'APPROVED' },
+        where: { lessonVersionId: lesson.id, language, contentKind: { in: ['VERBATIM_TRANSCRIPT', 'TRANSLATED_TRANSCRIPT'] }, status: 'READY', reviewStatus: 'APPROVED' },
         select: { fullText: true, segments: true, language: true },
       });
       if (!transcript) return { statusCode: 404, message: 'Captions not found', data: null };

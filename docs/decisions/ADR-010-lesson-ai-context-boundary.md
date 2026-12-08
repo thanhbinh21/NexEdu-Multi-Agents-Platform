@@ -16,6 +16,10 @@ NexEdu cần grounded context cho capability AI trong tương lai, nhưng không
 
 ## Decision
 
+### Output-language amendment — 2026-12-08
+
+Theo yêu cầu PO, Creator chọn tiếng Việt/Anh làm ngôn ngữ đầu ra: cùng ngôn ngữ audio chép nguyên văn; khác ngôn ngữ dịch caption theo timestamp, không lồng tiếng. `TRANSLATED_TRANSCRIPT` là artifact caption riêng, không phải VERBATIM_TRANSCRIPT hoặc AI_CONTEXT; lưu ngôn ngữ nguồn/đích và label bản dịch. Optional targetLanguage trên command/job tách khỏi source hint cũ; các record cũ không bị diễn giải lại. Bản dịch tiếp tục cần explicit draft selection và approval trước khi snapshot publish; learner chỉ nhận translation đúng pinned LessonVersion, không mở compatibility overlay mới cho translation. Giữ artifact lineage, media hash/binding, ownership, CAS/idempotency, quota/no-replay và qualification. AI context và verbatim selectors tiếp tục loại translation. Xem [contract và kiểm chứng](../development/CREATOR-VIDEO-TRANSCRIPTION.md#output-language-feature--2026-12-08).
+
 1. `Transcript` chỉ là artifact verbatim có provenance. `Caption` là artifact accessibility/timed presentation; `ASR Transcript` là transcript với provenance ASR, provider/model, media hash và review state.
 2. `Instructor Content` và course/lesson metadata là source riêng, không được gọi là transcript.
 3. `Lesson AI Context` là payload internal được resolve on-demand. Payload bắt buộc có `resolution`, `sources`, `provenance`, `qualityState` và `fallbackUsed`.
@@ -35,6 +39,8 @@ PO cho phép giữ phần lời nói hợp lệ của phản hồi Gemini đã h
 Theo yêu cầu PO khôi phục chia timestamp, lượt AI tạo mới phải có caption hợp lệ; thay fallback văn bản thuần khi timestamp lỗi tại amendment 05/12 ở trên. Cho phép gộp các phrase giao nhau nhưng có mốc hợp lệ/start tăng dần bằng chính outer boundaries provider trả, giữ toàn bộ lời thoại và giới hạn mỗi đoạn gộp 6 giây/2.000 ký tự. Không tạo/nội suy hoặc sửa mốc thiếu/đảo ngược/vượt video; các lỗi đó không được trả thành công dạng text-only. Catalog validate lại timing trước persistence. Giữ bản lịch sử, pending review, consent/quota, qualification và no-replay. Xem [contract hiện hành](../development/CREATOR-VIDEO-TRANSCRIPTION.md).
 
 Follow-up sau Gemini 503: lệnh tạo draft được dùng lại caption AUTO_STT đã duyệt của cùng Creator cho SHA-256 video giống hệt, cùng provider/model, source chưa xóa/archive, fullText và mọi timestamp hợp lệ. Tạo artifact con PENDING riêng, bind media đích, giữ source language/generation metadata và parent lineage; không tự duyệt/chọn/publish hoặc đổi published snapshot. ASR language hint không biến bản nguyên văn thành translation. Job hoàn tất tại Catalog, không dispatch/reserve quota mới; history/UNKNOWN/quota cũ giữ nguyên. Đây không phải caption overlay trực tiếp cho learner/version khác và không mở provider LIVE.
+
+Correction 2026-12-08: nguồn reuse cũng có thể là transcript snapshot READY/APPROVED của CourseVersion PUBLISHED có publishedAt, sau khi xác minh LessonVersion/stable lesson key/media và cùng course/Creator. Vì snapshot bất biến có thể còn hợp lệ khi draft source đã STALE, không giới hạn lookup ở `lessonVersionId=null`. Giữ hash/text/timing validation và PENDING artifact con; không sửa snapshot, không mở overlay khác version hoặc inference retry. Xem [evidence/contract](../development/CREATOR-VIDEO-TRANSCRIPTION.md#snapshot-recovery-correction--2026-12-08).
 
 ### Creator STT amendment — 2026-10-24
 

@@ -470,11 +470,12 @@ model LessonTranscript {
   // MANUAL | SUBTITLE_UPLOAD | AUTO_STT | AUTO_CONTEXT
 
   contentKind  String    @default("VERBATIM_TRANSCRIPT") @map("content_kind")
-  // VERBATIM_TRANSCRIPT | AI_CONTEXT
+  // VERBATIM_TRANSCRIPT | TRANSLATED_TRANSCRIPT | AI_CONTEXT
   provider     String?   // whisper | youtube_api | manual
   model        String?
   mediaAssetId String? @map("media_asset_id")
   parentTranscriptId String? @map("parent_transcript_id")
+  sourceLanguage String? @map("source_language")
   language     String    @default("vi")
   status       String    @default("PENDING") @map("status")
   // PENDING | PROCESSING | READY | FAILED | STALE | NEEDS_MANUAL_TRANSCRIPT | TOO_LARGE | UNSUPPORTED_SOURCE
@@ -533,6 +534,7 @@ model TranscriptJob {
   actorId     String? @map("actor_id")
   mediaAssetId String? @map("media_asset_id")
   language    String @default("auto")
+  targetLanguage String? @map("target_language")
   phase       String @default("QUEUED")
   leaseToken  String? @map("lease_token")
   dispatchedAt DateTime? @map("dispatched_at")
