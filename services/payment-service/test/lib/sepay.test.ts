@@ -46,7 +46,6 @@ describe('SePay payment and webhook boundary', () => {
     expect(() => loadSePayConfig({ ...env, SEPAY_SANDBOX_CONFIRMED: 'false' })).toThrow(/sandbox account/);
     expect(() => loadSePayConfig({ ...env, SEPAY_TEST_WEBHOOK_SECRET: 'replace-with-sepay-webhook-secret' })).toThrow(/non-placeholder/);
     expect(() => loadSePayConfig({ ...env, SEPAY_WEBHOOK_MODE: 'live' })).toThrow(/Test Mode webhook/);
-    expect(() => loadSePayConfig({ ...env, NODE_ENV: 'production' })).toThrow(/cannot be used outside development/);
   });
 
   it('requires a Test Mode webhook secret in development instead of reusing the Live secret', () => {
@@ -67,6 +66,66 @@ describe('SePay payment and webhook boundary', () => {
     expect(() => loadSePayConfig(env)).toThrow(/SEPAY_TEST_WEBHOOK_SECRET is required/);
   });
 
+  it('uses the confirmed sandbox and Test Mode secret in production without switching to Live', () => {
+    const env = {
+      NODE_ENV: 'production',
+      PAYMENT_CURRENCY: 'VND',
+      SEPAY_ACCOUNT_NUMBER: 'sandbox-account',
+      SEPAY_BANK_ACCOUNT: 'sandbox-account',
+      SEPAY_BANK_NAME: 'Sandbox Bank',
+      SEPAY_ACCOUNT_NAME: 'NEXEDU TEST',
+      SEPAY_WEBHOOK_MODE: 'test',
+      SEPAY_WEBHOOK_SECRET: 'live-webhook-secret',
+      SEPAY_TEST_WEBHOOK_SECRET: 'test-webhook-secret',
+      SEPAY_API_URL: 'https://userapi-sandbox.sepay.vn/v2',
+      SEPAY_API_TOKEN: 'test-api-token',
+      SEPAY_SANDBOX_ACCOUNT: 'sandbox-account',
+      SEPAY_SANDBOX_CONFIRMED: 'true',
+    } as NodeJS.ProcessEnv;
+
+    expect(loadSePayConfig(env)).toMatchObject({
+      webhookMode: 'test',
+      webhookSecret: 'test-webhook-secret',
+      apiUrl: 'https://userapi-sandbox.sepay.vn/v2',
+    });
+    expect(() => loadSePayConfig({ ...env, SEPAY_SANDBOX_ACCOUNT: 'another-account' })).toThrow(/sandbox account/);
+    expect(() => loadSePayConfig({ ...env, SEPAY_SANDBOX_CONFIRMED: 'false' })).toThrow(/sandbox account/);
+    expect(() => loadSePayConfig({ ...env, SEPAY_API_URL: 'https://userapi.sepay.vn/v2' })).toThrow(/sandbox API host/);
+  });
+
+  it('continues allowing a complete production Live configuration', () => {
+    const env = {
+      NODE_ENV: 'production',
+      PAYMENT_CURRENCY: 'VND',
+      SEPAY_ACCOUNT_NUMBER: 'live-account',
+      SEPAY_BANK_NAME: 'Bank',
+      SEPAY_ACCOUNT_NAME: 'NEXEDU',
+      SEPAY_WEBHOOK_MODE: 'live',
+      SEPAY_WEBHOOK_SECRET: 'live-webhook-secret',
+      SEPAY_API_URL: 'https://userapi.sepay.vn/v2',
+      SEPAY_API_TOKEN: 'live-api-token',
+    } as NodeJS.ProcessEnv;
+
+    expect(loadSePayConfig(env)).toMatchObject({
+      webhookMode: 'live',
+      webhookSecret: 'live-webhook-secret',
+      apiUrl: 'https://userapi.sepay.vn/v2',
+    });
+  });
+
+  it('rejects unknown webhook modes before treating a config as Live', () => {
+    expect(() => loadSePayConfig({
+      NODE_ENV: 'production',
+      SEPAY_ACCOUNT_NUMBER: 'live-account',
+      SEPAY_BANK_NAME: 'Bank',
+      SEPAY_ACCOUNT_NAME: 'NEXEDU',
+      SEPAY_WEBHOOK_MODE: 'unexpected',
+      SEPAY_WEBHOOK_SECRET: 'live-webhook-secret',
+      SEPAY_API_URL: 'https://userapi.sepay.vn/v2',
+      SEPAY_API_TOKEN: 'live-api-token',
+    } as NodeJS.ProcessEnv)).toThrow(/SEPAY_WEBHOOK_MODE must be test or live/);
+  });
+
   it('rejects a Test Mode webhook mode outside development', () => {
     const env = {
       NODE_ENV: 'production',
@@ -80,7 +139,7 @@ describe('SePay payment and webhook boundary', () => {
       SEPAY_API_TOKEN: 'live-api-token',
     } as NodeJS.ProcessEnv;
 
-    expect(() => loadSePayConfig(env)).toThrow(/Test Mode webhook cannot be used outside development/);
+    expect(() => loadSePayConfig(env)).toThrow(/sandbox API host/);
   });
 
   it('builds QR/payment info from a server-owned integer VND amount and canonical order code', () => {

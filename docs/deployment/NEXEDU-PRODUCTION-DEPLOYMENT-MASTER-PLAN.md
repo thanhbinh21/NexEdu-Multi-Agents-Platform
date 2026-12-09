@@ -1,6 +1,7 @@
 ﻿# NexEdu Production Deployment Master Plan
 
-> **PLAN FINALIZATION — quyết định PO 09/12/2026.** Chỉ cập nhật tài liệu, đối chiếu source/ENV và SSH read-only. Chưa authorize installation, sửa source/config, chuyển secrets, migration, deployment hoặc LIVE provider calls.
+> **PAUSED theo yêu cầu PO —09/12/2026:** dừng deployment để xử lý ổ C đầy trước. Chỉ tiếp tục khi PO yêu cầu lại; không commit/push/GHCR/P3 hoặc thao tác deployment thêm. Source/evidence P1/P2 được giữ nguyên.
+> **Authorization lịch sử:** PO đã authorize P1/P2 ngày09/12/2026. P3 dừng local writers/cutover/apply migration phải PO xác nhận trước; commit/push, LIVE calls, giao dịch thật và public go-live vẫn cần quyền riêng. Evidence mới nhất ở execution ledger §8.
 > Khi được giao implementation: dùng Superpowers executing-plans/subagent-driven-development, TDD cho sửa hành vi, review và verification-before-completion; Ponytail giữ thay đổi nhỏ nhất. Không tự commit/push.
 
 **Goal:** chạy toàn bộ nghiệp vụ NexEdu trên VPS 4GB hiện hữu, kế thừa local đang hoạt động; Codex làm kỹ thuật, PO phối hợp dashboard khi cần.
@@ -222,3 +223,61 @@ Nghiên cứu nền tảng đã thực hiện ở lượt trước, không làm 
 **Verification:** SSH read-only inventory PASS; local ENV chỉ kiểm privately presence/names và nonsecret modes/URLs. Không DB/provider test, install, chuyển secrets, render ENV/Kong, build/runtime tests, migration/restore/deploy hoặc LIVE calls. Chỉ sửa tài liệu này; chưa claim Production readiness.
 
 Independent static review bằng GPT-6 Luna High đã đối chiếu hai modes và phản biện bản final; gap standalone transcription binding được bổ sung ở §2.2/P1. Review tài liệu không thay runtime verification.
+
+## 8. Execution ledger — P1/P2 ngày09/12/2026
+
+**Baseline thực thi:** HEAD `4c5057e608d0f65a7f1ae868d5149f9d9c85975a`, working tree sạch lúc bắt đầu (khác snapshot planning cũ). Không commit/push bởi Codex. P1/P2 làm song song theo yêu cầu PO; chưa P3.
+
+| Phase/gate | Actual progress/evidence | Trạng thái |
+|---|---|---|
+| P0 | Recheck SSH/sudo/host; RAM available3357MiB, disk74GB trước cài; access giữ nguyên | PASS |
+| P1 runtime | Production-only monitoring profiles, SDK off + Web mode binding, standalone Catalog transcription worker, Catalog image ffmpeg/ffprobe, seven image overrides, private Dokploy edge/Traefik labels; Development full mode không đổi | Implemented, focused tests PASS |
+| P1 config | `.env.production` +6 owner files kế thừa local, dispatcher ENV đã lọc provider keys; DIRECT_URL_AI của dispatcher alias runtime credential để thỏa validator mà không cấp migrator credential. Kong renderer production/check PASS; Compose config quiet PASS cả local và VPS | PASS configuration-only |
+| P1 schema | Explicit29 forward migrations; package + verify PASS. Artifact `nexedu-schema-v1-5cb110f7420a05850880e869b68ae0b0e23d47d2a25de4542c9a75a976c2b386`; giữ baseline/grants/manifest hashes. Migration entrypoint explicit P3/owner/expected-target, Prisma rồi verified runtime ACL qua psql | Source/tests prepared; chưa DB execution |
+| P1 deployment command | Default prepare chỉ render/config/pull; start cần `P3_CUTOVER_APPROVED=true`, không tự migration. Off-mode stop monitoring theo exact Compose ownership labels, không cần đọc missing Grafana credential file | Focused tests PASS |
+| P1 images | Auth/Catalog build thành công ngoài VPS; offline image smoke syntax Auth và Catalog transcription/ffmpeg/ffprobe PASS, network none. Learning compile xong nhưng build failed ở runtime COPY với Docker Desktop RPC EOF/WSL VHDX error | PARTIAL; chưa7/7 |
+| P1 CI/GHCR | Manual workflow7 images + schema artifact, GITHUB_TOKEN, immutable SHA tags/digests; Web URL fallback api.nexedu.click. Chưa push/publish/remote workflow vì quyền GitHub/commit-push riêng | PREPARED / PENDING |
+| P1 SePay | Giữ existing test-mode sandbox: sửa validation tách explicit payment mode khỏi NODE_ENV; sandbox HTTPS host/account/confirmation/test-secret guards giữ nguyên, Development không cho LIVE và prod LIVE giữ guards | Unit/typechecks PASS, chưa provider calls |
+| P2 install | Docker28.5.0, Compose5.8.1, Dokployv0.31.8, Traefikv3.8.0; Dokploy + control-plane PostgreSQL1/1, HTTP ingress default404; chưa application containers | PASS foundation |
+| P2 management | Installer pinned SHA256 `7dcd32bd869f970a610f1562d244ea59bc478072963eaa52772c66c4bf55fc04`; upstream kept, reviewed copy bỏ public3000 publish. SSH tunnel localhost13000 tới Dokploy task private gateway; HTTP200, PO xác nhận tạo/login admin | PASS; task IP có thể đổi khi recreate, tunnel cần refresh |
+| P2 tools | Nodev24.24.0 tarball checksum verified, pnpm8.15.0 theo workspace, Prisma6.19.3 và psql16 client có sẵn để vận hành scripts sau này; không execute migration | PASS tooling |
+| P2 files | Runtime ENV/Kong transferred SSH tới `/opt/nexedu`, directories700/files600; deployment scripts/Compose/schema artifact transferred; remote renderer --check, Compose config --quiet và Prisma version PASS | PASS; không app start |
+| P2 DNS/TLS | PO lưu2 A records và gửi screenshot. Authoritative trace vẫn `catba.vclouddns.com`/`haiphong.vclouddns.com`; screenshot Cloudflare pending và3 root A cũ103.* cùng tồn tại | PENDING delegation/cleanup; chưa certificate/app HTTPS acceptance |
+| P3–P6 | Không dừng local writers, không restore/cutover, không migrate/grant DB, không LIVE/provider/money/go-live | NOT STARTED |
+
+**Kiểm thử:** deployment+runtime contracts17/17 PASS; schema runner/ACL17/17 PASS theo subagent (stub-only, không DB); Admin monitoring5/5 + TypeScript PASS; SePay config/webhook28/28, env-validator19/19 + TypeScript PASS. Full `pnpm test:architecture` lần đầu240/243,3 failures:2 launcher regressions và1 Windows Auth process-capture race. Root-cause independent review xác nhận launcher mất Docker-AI reuse/--without-ai trong rewrite cũ; đã restore, mocked launcher10/10 PASS. Auth isolated2/2 PASS; full retest còn1 source-string bounded-concurrency assertion đang điều chỉnh theo filtered host-service list. Không tuyên bố broad suite PASS trước kết quả cuối.
+
+**Rulings:** reuse local credentials là yêu cầu PO explicit, không rotate/tạo credentials mới theo generic review recommendation. Giữ shared target và exclusive-writer cutover gate. Dokploy tự tạo internal metadata secrets lúc installation mới không thay bất kỳ business/provider credentials hiện hữu. Prisma migration success một mình chưa đủ: runtime ACL step đã được bổ sung theo independent review, failures propagate, password chỉ trong temp pgpass600 và cleanup.
+
+**Blocker build ngoài VPS:** Docker Desktop local WSL stopped/RPC error khi build Learning; ổ C còn khoảng8–34MB theo probes (Docker data VHDX khoảng36.6GB). Không có evidence VPS thiếu RAM. Không xóa/reset Docker data, không prune volumes/images hoặc đổi máy build sang VPS4GB; đang kiểm recovery hiện hữu và phần build cache có thể xử lý an toàn. Auth/Catalog image PASS không là GHCR final-release PASS.
+
+**PO checkpoints đang cần:** Cloudflare Overview cung cấp2 assigned nameservers rồi cập nhật iNET và bỏ đúng3 root A103.*; GitHub commit/push/publish cần quyền tương ứng sau concrete changes/review. Dokploy account checkpoint đã hoàn tất; chưa bấm Deploy NexEdu. Trên host xuất hiện một hello-world sample sau thao tác UI; Codex giữ nguyên, không suy đó là NexEdu runtime.
+
+**Safety evidence:** đến checkpoint này không application process nào được Codex start trên VPS, không DB migration/ACL/cutover/LIVE calls. No-monitor mode giữ business audit/CPM/governance. Các checklist P1/P2 chưa được đánh dấu toàn bộ hoàn tất vì images/GHCR/DNS/TLS còn pending.
+
+### 8.1 Final technical checkpoint trước GitHub publication permission
+
+- Full `pnpm test:architecture` retest cuối: **24 files /249 tests PASS**. Hai launcher regressions đã sửa bằng existing behavior (same-checkout Docker AI reuse và --without-ai); source-string bounded-concurrency assertion được bảo toàn với filtered launch list. Auth process fixture isolated2/2 và broad retest PASS; không bỏ/skip assertions để lấy PASS. Task-specific test temp dùng ổ F do C gần đầy, không đổi system-wide TEMP.
+- Schema migration suite **18/18 PASS** sau sửa review: TLS preflight trước bất kỳ child process, weak modes bị từ chối; absent sslmode được normalize require cho Prisma. Verified ACL chạy sau Prisma, failure propagate; migration credentials qua temp pgpass600 được cleanup, child env allowlisted. Đây là stub/unit evidence, không là migration/ACL runtime PASS.
+- SePay inherited `.env.production` đã qua **pure startup validator** với NODE_ENVproduction + existing confirmed Test Mode, không network. Prod sandbox giữ exact host/account/confirmation/test-secret; Live guards và webhook signatures giữ nguyên. Không cần PO gửi keys mới để sửa runtime compatibility này.
+- Admin off mode dùng `mode=disabled`, không gán nhầm Development; kiểm role trước shortcut/cache, không probe absent monitoring targets. Action5/5 và Web typecheck PASS. Deployment contracts + command tests17/17 PASS; broad suite đã bao phủ chúng.
+- Remote syntax/renderer/Compose config validation PASS sau transfer final scripts. Không start business services. PO Dokploy login đã xác nhận; UI chỉ qua SSH tunnel, không public3000.
+- P3 **migration prerequisites mới phát hiện từ static ENV**, chưa query DB: cả6 runtime/direct URL pairs cùng username, nên distinct-role ACL guard fail-closed nếu gọi runner; Catalog PostgreSQL hiện chưa có TLS migration setup. Không tạo role/credentials hoặc hạ guard để vượt. Khi PO authorize P3 cần kiểm trạng thái schema thật/pending migrations và giải quyết đúng phần cần áp dụng; không suy mọi DB phải migrate lại hoặc tự redesign database trước P1/P2.
+- DNS authoritative đang ở VCloudDNS; screenshot Cloudflare pending, PO đã được hướng dẫn bỏ3 root A103.* và cung cấp2 assigned Cloudflare NS để cập nhật iNET. Chưa yêu cầu cấp cert khi delegation chưa đúng.
+- Docker Desktop local recovery bằng supported start/restart đã thử nhưng backend/WSL không phục hồi; không force-kill toàn WSL, reset VHDX, prune volumes/images hay xóa personal files. C chỉ còn vài chục MB, Docker data VHDX~36.6GB; local Docker-dependent runtime chưa thể xác minh phục hồi. Hướng tiếp tục build đúng kiến trúc là GH Actions, cần quyền GitHub publication; không đem build sang VPS4GB để né lỗi.
+- Candidate source review accepted theo phạm vi đã kiểm; secret-value scan của diff/new source PASS với41 existing secret values, actual runtime files vẫn Git-ignored. **Chưa commit/push/publish GHCR**, chưa GitHub authentication mới. Workflow manual sẽ dùng GITHUB_TOKEN, emit7 lowercased digest references/artifacts, không cần thêm provider/API credentials.
+
+**Quyền đang chờ:** commit source/config/tests/docs P1/P2 lên nhánh riêng `deployment/nexedu-production-p1-p2`, push origin và cho chạy manual image-release workflow để build/publish7 GHCR images. Đây không bao gồm app start/cutover/P3, LIVE hoặc public go-live. Nếu PO chọn tự tích hợp source qua GitHub UI, Codex cung cấp diff/artifacts và tiếp tục verify sau khi workflow có thể chạy.
+
+### 8.2 PO pause và xử lý ổ C —09/12/2026
+
+PO yêu cầu dừng deployment, fix ổ C rồi báo cáo tài liệu trước khi làm phần khác. Không có approval commit/push/GHCR; không tiếp tục VPS/deployment.
+
+- Root cause observed: ổ C chỉ còn vài chục MB, Docker Desktop WSL/VHDX bị lỗi trong build; không là evidence thiếu RAM VPS.
+- Dọn bằng package-manager commands: npm cache clean và pnpm prune cache cũ trên C; giữ pnpm store active trên F. C thu hồi khoảng1GB ban đầu.
+- Khôi phục Docker Desktop sau khi xác minh WSL VM đã stopped và chỉ dừng đúng hung Docker binaries thuộc `C:/Program Files/Docker/Docker/`. Docker28.4.0 hoạt động lại; không reset/unregister distribution hoặc xóa VHDX.
+- Docker reports build cache19.49GB. Dọn6.614GB old cache và12.69GB reclaimable build cache tiếp theo bằng buildx, không system/image/volume prune. Images IDs và volume names trước/sau giống nhau (14 images,68 volumes); không chạy business tests hoặc provider calls.
+- `fstrim` Docker data filesystem đã chạy; non-sparse VHDX không trả space về C ngay, nên cần compact offline. Docker đã dừng; exclusive-open check đúng `C:/Users/iambi/AppData/Local/Docker/wsl/disk/docker_data.vhdx` PASS trước compact.
+- PO cho thực hiện bước UAC; elevated DiskPart launched lúc21:43 ICT với script chỉ `select vdisk` exact path, `compact vdisk`, `exit`. Không format/clean/delete. Source VHDX trước compact36,596,350,976 bytes. Log/status ở `.superpowers/disk-cleanup/compact-result.log` / `compact-status.json` (local ignored).
+- Checkpoint đang chờ: DiskPart tới98%, chưa có completion/status; ổ C khoảng1.05GiB trống. Chưa claim đã fix hoàn toàn, chưa start Docker trong lúc compact; sau completion phải verify daemon/images/volumes và actual free C rồi mới đóng mục này. Deployment vẫn PAUSED kể cả disk fix xong, chờ PO yêu cầu tiếp tục.
+- Sau hơn18 phút ở98% với rất ít disk I/O và không giảm kích thước VHDX, theo yêu cầu PO xử lý tiếp, đã gửi Ctrl+C tới console riêng của đúng DiskPart13568/parent18372 (identity verified), không TerminateProcess/force reboot. DiskPart và parent đã thoát nhưng exclusive-open check VHDX vẫn locked sau10 giây; không mount/start Docker hoặc retry compact. C còn khoảng1.2GiB; chưa có compact success. Bước operator tiếp theo: lưu công việc, Windows Restart thông thường để giải phóng residual lock, rồi Codex kiểm Docker/data trước khi chọn recovery tiếp. Không coi process exit là data-integrity PASS; chưa verify post-cancel images/volumes vì VHDX còn khóa.

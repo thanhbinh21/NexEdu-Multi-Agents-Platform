@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
@@ -6,6 +7,14 @@ import { describe, expect, it } from 'vitest';
 const repositoryRoot = path.resolve(import.meta.dirname, '../..');
 
 describe('production deploy runtime contract', () => {
+  it('initializes only the Catalog owner database and keeps provider keys out of dispatcher binding', () => {
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
+    const postgres = compose.match(/  catalog-postgres:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:)/)?.[0] ?? '';
+    expect(postgres).toContain('POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?');
+    const dispatcher = compose.match(/  ai-dispatcher:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:)/)?.[0] ?? '';
+    expect(dispatcher).toContain('AI_DISPATCHER_ENV_FILE');
+    expect(dispatcher).not.toContain('path: ${AI_ENV_FILE:');
+  });
   it('never defaults production services to Development credential files', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
     for (const owner of ['auth', 'catalog', 'payment', 'platform', 'learning']) {
@@ -31,6 +40,39 @@ describe('production deploy runtime contract', () => {
     expect(dockerfile).not.toContain('node:20-alpine');
   });
 
+  it('keeps production monitoring opt-in and binds the standalone transcription worker', () => {
+    const production = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8').replace(/\r\n/g, '\n');
+    const worker = production.match(/  course-transcription-worker:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nvolumes:|$)/)?.[0] ?? '';
+    const dockerfile = fs.readFileSync(path.join(repositoryRoot, 'Dockerfile.service'), 'utf8');
+    const networks = production.match(/networks:\n([\s\S]*)$/)?.[1] ?? '';
+
+    const base = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.yml'), 'utf8').replace(/\r\n/g, '\n');
+    for (const service of ['otel-collector', 'prometheus', 'jaeger', 'grafana']) {
+      const section = base.match(new RegExp(`  ${service}:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nvolumes:|$)`))?.[0] ?? '';
+      expect(section).not.toContain('profiles:');
+      expect(production).toMatch(new RegExp(`  ${service}:\\n    profiles: \\[monitoring\\]`));
+    }
+    expect(production).toContain('env_file: ${OBSERVABILITY_ENV_FILE:-./observability/.env.production}');
+    expect(production).toContain('OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}');
+    const web = production.match(/  web-client:\n([\s\S]*?)(?=\nvolumes:|$)/)?.[0] ?? '';
+    expect(web).toContain('MONITORING_MODE: ${MONITORING_MODE:-off}');
+    expect(worker).toContain('args: { SERVICE_FILTER: "@lms/catalog-service" }');
+    expect(worker).toContain('COURSE_ENV_FILE');
+    expect(worker).toContain('command: ["node", "/app/dist/infrastructure/jobs/transcription.worker.js"]');
+    expect(worker).toContain('NEXEDU_PROCESS_ROLE: transcription-worker');
+    expect(dockerfile).toContain('apk add --no-cache ffmpeg');
+    for (const [name, fallback] of Object.entries({
+      AUTH_IMAGE: 'auth-service', CATALOG_IMAGE: 'catalog-service', PAYMENT_IMAGE: 'payment-service',
+      PLATFORM_IMAGE: 'platform-service', LEARNING_IMAGE: 'learning-service', AI_IMAGE: 'ai-service', WEB_IMAGE: 'web-client',
+    })) {
+      expect(production).toContain(`image: \u0024{${name}:-nexedu/${fallback}:local}`);
+    }
+    expect(networks).toContain('dokploy-network:');
+    expect(production).toContain('traefik.http.routers.nexedu-web.rule: Host(`${WEB_HOST:-nexedu.click}`)');
+    expect(production).toContain('traefik.http.routers.nexedu-api.rule: Host(`${API_HOST:-api.nexedu.click}`)');
+    expect(production).toContain('ports: !reset []');
+  });
+
   it('runs the service process directly so stop signals reach its shutdown hooks', () => {
     const dockerfile = fs.readFileSync(path.join(repositoryRoot, 'Dockerfile.service'), 'utf8');
 
@@ -50,14 +92,15 @@ describe('production deploy runtime contract', () => {
     expect(target.status).toBe(0);
   });
 
-  it('blocks deployment until an authorized production migration entrypoint exists', () => {
+  it('routes production start through its explicit cutover-gated entrypoint', () => {
     const deployScript = fs.readFileSync(path.join(repositoryRoot, 'scripts/operations/deploy-lightsail.sh'), 'utf8');
+    const productionDeploy = fs.readFileSync(path.join(repositoryRoot, 'scripts/operations/deploy-production.mjs'), 'utf8');
     const { scripts } = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'));
 
-    expect(deployScript).toContain('production migration entrypoint is not configured');
+    expect(deployScript).toContain('exec node scripts/operations/deploy-production.mjs');
     expect(scripts['prod:up']).toBe('bash scripts/operations/deploy-lightsail.sh');
-    expect(deployScript).not.toContain('pnpm prisma:migrate:deploy:all');
-    expect(deployScript).toContain('exit 1');
+    expect(productionDeploy).toContain('P3_CUTOVER_APPROVED');
+    expect(productionDeploy).not.toContain('prisma:migrate:deploy:all');
   });
 
   it('keeps AI internal-only and dispatcher provider-off while wiring Kong and owner networks', () => {
@@ -78,7 +121,7 @@ describe('production deploy runtime contract', () => {
     expect(envValidator).toContain('AI service requires valid DATABASE_URL_AI and DIRECT_URL_AI values');
     expect(aiDispatcher).toContain('AI_PROVIDER_DISPATCH_ENABLED: "false"');
     expect(aiService).toContain('networks: [ai-internal]');
-    expect(kongService).toContain('networks: [default, ai-internal]');
+    expect(kongService).toContain('networks: [default, ai-internal, dokploy-network]');
     expect(aiService).toContain('AUTH_SERVICE_URL: http://auth-service:3001');
     expect(aiService).toContain('COURSE_SERVICE_URL: http://catalog-service:3002');
     expect(aiService).toContain('LEARNING_SERVICE_URL: http://learning-service:3006');
@@ -96,7 +139,7 @@ describe('production deploy runtime contract', () => {
     expect(manifest.scripts?.['prisma:migrate:deploy']).toContain('prisma-migrate-retry.js');
   });
 
-  it('parses production Compose without an AI env file while AI runtime validation still fails closed', () => {
+  it('parses lightweight production Compose without AI or monitoring credential files', () => {
     const env = { ...process.env };
     delete env.AI_ENV_FILE;
     for (const name of ['AUTH_ENV_FILE', 'COURSE_ENV_FILE', 'LEARNING_ENV_FILE', 'PLATFORM_ENV_FILE', 'PAYMENT_ENV_FILE']) {
@@ -107,6 +150,30 @@ describe('production deploy runtime contract', () => {
       '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml',
       'config', '--quiet',
     ], { cwd: repositoryRoot, env, encoding: 'utf8' });
+
+    if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    expect(result.error?.message).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+  }, 60_000);
+
+  it('parses full-monitoring production Compose with its dedicated credential file', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexedu-monitoring-'));
+    const credentialFile = path.join(tempDir, 'monitoring.env');
+    fs.writeFileSync(credentialFile, 'GF_SECURITY_ADMIN_USER=monitoring-check\nGF_SECURITY_ADMIN_PASSWORD=temporary-check-only\n');
+    const result = spawnSync('docker', [
+      'compose', '--profile', 'monitoring', '--env-file', '.env.production.example',
+      '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml', 'config', '--quiet',
+    ], {
+      cwd: repositoryRoot,
+      env: {
+        ...process.env,
+        OBSERVABILITY_ENV_FILE: credentialFile,
+        AUTH_ENV_FILE: './.env.example', COURSE_ENV_FILE: './.env.example',
+        PAYMENT_ENV_FILE: './.env.example', PLATFORM_ENV_FILE: './.env.example', LEARNING_ENV_FILE: './.env.example',
+      },
+      encoding: 'utf8',
+    });
+    fs.rmSync(tempDir, { recursive: true, force: true });
 
     if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOENT') return;
     expect(result.error?.message).toBeUndefined();

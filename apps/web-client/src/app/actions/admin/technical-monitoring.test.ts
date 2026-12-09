@@ -34,6 +34,7 @@ describe('getAdminTechnicalMonitoringAction', () => {
   });
 
   it('enforces current ADMIN authorization before reading cache or probing', async () => {
+    vi.stubEnv('MONITORING_MODE', 'off');
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     sessionMock.mockResolvedValueOnce({ status: 'forbidden' });
@@ -45,6 +46,42 @@ describe('getAdminTechnicalMonitoringAction', () => {
     const unauth = await getAdminTechnicalMonitoringAction();
     expect(unauth).toMatchObject({ success: false, code: 401, data: null });
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('reports configured off mode without probing or returning synthetic metrics', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+      JSON.stringify({ status: 'success', data: { resultType: 'vector', result: [{ value: [1733480000, '1'] }] } }),
+      { status: 200 },
+    ));
+    const enabled = await getAdminTechnicalMonitoringAction();
+    expect(enabled.success).toBe(true);
+    expect(fetchSpy).toHaveBeenCalled();
+
+    fetchSpy.mockClear();
+    vi.stubEnv('MONITORING_MODE', 'off');
+
+    const res = await getAdminTechnicalMonitoringAction();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(res).toMatchObject({
+      success: true,
+      code: 200,
+      data: {
+        mode: 'disabled',
+        status: 'DISABLED',
+        statusLabel: 'Đã tắt',
+        summary: 'Giám sát kỹ thuật đang tắt theo cấu hình.',
+        requestsPerMinute: null,
+        p95LatencyMs: null,
+        errorRatePct: null,
+        activeServices: null,
+        freshnessAt: null,
+        staleSeconds: null,
+        grafanaHref: null,
+        grafanaReachable: null,
+        prometheusReachable: null,
+      },
+    });
   });
 
   it('probes observability endpoints by default without requiring NEXEDU_MONITORING_MODE and reports UNKNOWN when unreachable', async () => {
