@@ -23,6 +23,7 @@ import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-pa
 import type { CreatorPathPurchaseQuoteDto } from '@lms/types';
 import { getCreatorPathContentLessonHref, withCreatorPathReturnContext } from '@/lib/creator/creator-path-reader-navigation';
 import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
+import { resolveCreatorPathAssetUrl } from '@/lib/creator/creator-path-asset-url';
 import { withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { cn } from '@/lib/utils';
 import { useAppSelector } from '@/lib/redux/hooks';
@@ -630,7 +631,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
               />
               <div className="flex min-w-0 items-center gap-3">
                 <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-white bg-white shadow-sm" aria-hidden="true">
-                  <InstructorAvatar src={path.creatorAvatar} alt="" fallback={path.creatorName?.trim().charAt(0).toLocaleUpperCase() || 'C'} />
+                  <InstructorAvatar src={resolveCreatorPathAssetUrl(path.creatorAvatar)} alt="" fallback={path.creatorName?.trim().charAt(0).toLocaleUpperCase() || 'C'} />
                 </span>
                 <p className="min-w-0 text-sm leading-6 text-muted-foreground">
                   {path.creatorProfileSlug ? (

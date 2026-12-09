@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
+import { resolveCreatorPathAssetUrl } from '@/lib/creator/creator-path-asset-url';
 
 type ThumbnailPalette = {
   background: string;
@@ -116,7 +117,7 @@ export function CreatorLearningPathCardThumbnail({ src, title, index, viewMode =
   badgeLabel?: string;
 }) {
   const palette = getPalette(title, index);
-  const normalizedSrc = src?.trim();
+  const normalizedSrc = resolveCreatorPathAssetUrl(src);
   const sizes = viewMode === 'compact'
     ? '(max-width: 768px) 96px, 112px'
     : viewMode === 'list'
