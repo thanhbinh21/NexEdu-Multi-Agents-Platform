@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { callApi } from '@/lib/server/api-client';
 import { proxyPersonalApi, readPersonalJson, validatePersonalMutation } from './personal-roadmap-bff';
@@ -9,8 +9,21 @@ const request = (headers: Record<string, string>, body = '{}') => new NextReques
 const validHeaders = { Origin: origin, 'Content-Type': 'application/json' };
 
 beforeEach(() => vi.clearAllMocks());
+afterEach(() => vi.unstubAllEnvs());
 
 describe('My Roadmap browser mutation boundary', () => {
+  it('checks the configured public origin behind HTTPS termination without trusting client forwarded headers', () => {
+    vi.stubEnv('APP_ORIGIN', 'https://nexedu.click');
+    const proxyRequest = (origin?: string, site = 'same-origin') => new NextRequest('https://0.0.0.0:3000/api/my-roadmaps', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}),
+        'sec-fetch-site': site, 'x-forwarded-host': 'foreign.example', 'x-forwarded-proto': 'http' }, body: '{}',
+    });
+    expect(validatePersonalMutation(proxyRequest('https://nexedu.click'))).toBeNull();
+    for (const value of [undefined, 'http://nexedu.click', 'https://foreign.example', 'https://0.0.0.0:3000']) {
+      expect(validatePersonalMutation(proxyRequest(value))?.status).toBe(403);
+    }
+    expect(validatePersonalMutation(proxyRequest('https://nexedu.click', 'cross-site'))?.status).toBe(403);
+  });
   it('rejects missing, foreign and cross-site origins before proxying any mutation', () => {
     for (const headers of [
       { 'Content-Type': 'application/json' },
