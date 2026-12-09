@@ -80,6 +80,13 @@ describe('production deploy runtime contract', () => {
     expect(dockerfile).toContain('exec node /app/apps/web-client/server.js');
   });
 
+  it('preserves the deployed logger package for the backend telemetry preload', () => {
+    const dockerfile = fs.readFileSync(path.join(repositoryRoot, 'Dockerfile.service'), 'utf8');
+
+    expect(dockerfile).toContain('ln -s ../node_modules/@lms/logger /prod/packages/logger');
+    expect(dockerfile).toContain("OTEL_SDK_DISABLED=true node --import /app/packages/logger/dist/telemetry.js -e ''");
+  });
+
   it('rejects a conflicting Compose project name before any repo Compose script runs', () => {
     const conflict = spawnSync(process.execPath, ['scripts/development/assert-compose-project.mjs'], {
       cwd: repositoryRoot, env: { ...process.env, COMPOSE_PROJECT_NAME: 'unexpected-project' }, encoding: 'utf8',
