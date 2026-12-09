@@ -408,6 +408,7 @@ services:
       NODE_ENV: production
       HOSTNAME: "0.0.0.0"
       PORT: "3000"
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env.production}
       GATEWAY_URL: http://kong:8000
       MONITORING_MODE: ${MONITORING_MODE:-off}
       OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}

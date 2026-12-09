@@ -16,7 +16,7 @@ export function validatePersonalMutation(request: NextRequest): NextResponse | n
     return error(403, 'Hãy mở NexEdu trực tiếp rồi thử lại.');
   }
   const origin = request.headers.get('origin');
-  if (!origin || origin !== request.nextUrl.origin) return error(403, 'Hãy tải lại trang NexEdu rồi thử lại.');
+  if (!origin || origin !== (process.env.APP_ORIGIN || request.nextUrl.origin)) return error(403, 'Hãy tải lại trang NexEdu rồi thử lại.');
   if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
     return error(400, 'Yêu cầu thiếu dữ liệu hợp lệ. Hãy tải lại trang rồi thử lại.');
   }
