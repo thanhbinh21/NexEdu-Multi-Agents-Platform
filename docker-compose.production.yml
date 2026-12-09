@@ -2,7 +2,7 @@ x-service-defaults: &service-defaults
   restart: unless-stopped
   stop_grace_period: 35s
   mem_limit: 256m
-  logging:
+  logging: &production-logging
     driver: json-file
     options:
       max-size: "10m"
@@ -45,6 +45,7 @@ services:
       GF_FEATURE_TOGGLES_jaegerEnableGrpcEndpoint: "true"
 
   catalog-postgres:
+    logging: *production-logging
     ports: !reset []
     networks:
       ai-internal: {}
@@ -56,6 +57,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
 
   kafka:
+    logging: *production-logging
     image: apache/kafka-native:4.3.1
     ports: !reset []
     networks: [default, ai-internal]
@@ -74,6 +76,7 @@ services:
       retries: 10
 
   kong:
+    logging: *production-logging
     environment:
       KONG_DATABASE: "off"
       KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
