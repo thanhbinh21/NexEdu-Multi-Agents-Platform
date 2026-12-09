@@ -33,7 +33,7 @@
     "setup": "pnpm db:setup && pnpm build:shared",
     "warmup:db": "node scripts/development/warmup-neon-db.js",
     "turbo:cache:clean": "node scripts/maintenance/cleanup-turbo-cache.mjs",
-    "prisma:generate:all": "pnpm -r --workspace-concurrency=1 --filter ./services/* --if-present run prisma:generate",
+    "prisma:generate:all": "pnpm -r --workspace-concurrency=1 --filter \"./services/*\" --if-present run prisma:generate",
     "prisma:migrate:deploy:all": "node scripts/assert-development-env.mjs --connect && pnpm prisma:migrate:deploy:core && pnpm prisma:migrate:deploy:ai",
     "prisma:generate:core": "pnpm --filter @lms/auth-service prisma:generate && pnpm --filter @lms/catalog-service prisma:generate && pnpm --filter @lms/learning-service prisma:generate && pnpm --filter @lms/platform-service prisma:generate && pnpm --filter @lms/payment-service prisma:generate",
     "prisma:generate:ai": "pnpm --filter @lms/ai-service prisma:generate",
