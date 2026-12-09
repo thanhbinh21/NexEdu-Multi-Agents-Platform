@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
+import { resolveCreatorPathAssetUrl } from '@/lib/creator/creator-path-asset-url';
 import { CreatorLearningPathCardThumbnail } from './creator-learning-path-card-thumbnail';
 
 type CreatorLearningPathCardProps = {
@@ -87,7 +88,7 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = '
 
             {!isCompact && <div className="flex min-w-0 items-center gap-2 pt-0.5">
               <InstructorAvatar
-                src={path.creatorAvatar}
+                src={resolveCreatorPathAssetUrl(path.creatorAvatar)}
                 alt={path.creatorName ? `Ảnh đại diện ${path.creatorName}` : ''}
                 className="size-6"
               />
