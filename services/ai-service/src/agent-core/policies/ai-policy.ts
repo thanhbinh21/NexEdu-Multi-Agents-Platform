@@ -707,7 +707,7 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false, ap
     || (env.AI_PROVIDER_DISPATCH_ENABLED === undefined && env.NODE_ENV === 'development');
   const canServeProviders = providerDispatchEnabled && env.NODE_ENV === 'development' && Boolean(env.CACHE_REDIS_URL?.trim());
   const canServeDeepSeek = providerDispatchEnabled && env.NODE_ENV === 'production' && Boolean(env.CACHE_REDIS_URL?.trim());
-  const canonicalRoutes = loadCanonicalRoutes(env, canServeProviders && authorityActive, makeDisabledProfile('companion-text'), approvedCatalog);
+  const canonicalRoutes = loadCanonicalRoutes(env, (canServeProviders || canServeDeepSeek) && authorityActive, makeDisabledProfile('companion-text'), approvedCatalog);
   const invalidEnv = invalidAiEnvironmentKeys(env,canonicalRoutes?.status ?? null);
   const operatorEnabled = env.NODE_ENV === 'development' && env.NEXEDU_OPERATOR_ENABLED === 'true'
     && env.NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED === 'true'
