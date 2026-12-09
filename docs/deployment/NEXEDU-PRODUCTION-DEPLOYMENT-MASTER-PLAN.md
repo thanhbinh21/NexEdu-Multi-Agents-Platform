@@ -1,0 +1,224 @@
+﻿# NexEdu Production Deployment Master Plan
+
+> **PLAN FINALIZATION — quyết định PO 09/12/2026.** Chỉ cập nhật tài liệu, đối chiếu source/ENV và SSH read-only. Chưa authorize installation, sửa source/config, chuyển secrets, migration, deployment hoặc LIVE provider calls.
+> Khi được giao implementation: dùng Superpowers executing-plans/subagent-driven-development, TDD cho sửa hành vi, review và verification-before-completion; Ponytail giữ thay đổi nhỏ nhất. Không tự commit/push.
+
+**Goal:** chạy toàn bộ nghiệp vụ NexEdu trên VPS 4GB hiện hữu, kế thừa local đang hoạt động; Codex làm kỹ thuật, PO phối hợp dashboard khi cần.
+
+**Authority:** [System Architecture §13](../architecture/NEXEDU-SYSTEM-ARCHITECTURE.md#13-target-deployment-architecture--technology-stack), [Cleanup Plan](NEXEDU-PRE-DEPLOYMENT-CLEANUP-MASTER-PLAN.md), [Master Product Plan](../roadmap/MASTER-PRODUCT-PLAN.md), [AGENT-POLICY](../../AGENT-POLICY.md). Quyết định PO mới thay yêu cầu giữ monitoring luôn bật, nghiên cứu RAM8GB và tạo cấu hình/credentials Production riêng ở bản plan trước. Domain/security/data invariants giữ nguyên.
+
+## 1. Quyết định và evidence P0
+
+- Giữ Lightsail `nexedu-production`, Singapore, IPv4 `192.0.2.1`, 2CPU/4GB/SSD80GB; domain `nexedu.click`, iNET + Cloudflare Free. Singapore thay tham chiếu us-east-1 cũ.
+- Docker/Dokploy Compose, Traefik trước Web/Kong, sáu owners Auth/Catalog/Learning/Payment/AI/Platform, Kafka KRaft, Catalog PostgreSQL16 và đầy đủ jobs/workers hiện hữu. Năm Neon owners, hai External Upstash TLS, Cloudinary và integrations dùng nguyên tài nguyên/credentials local.
+- **Khởi chạy không monitoring stack trước**; giữ business logs/audit, AI governance/accounting. Có thể bật full monitoring bằng cùng stack sau khi ứng dụng chạy được. Không cắt nghiệp vụ hoặc security controls.
+- Build ngoài VPS, đích GitHub Actions → GHCR → Dokploy. Manual Run workflow/Deploy trên dashboard được chấp nhận, không cần tự động hóa mọi bước.
+- Không nâng gói, bật billing, thêm resource/credentials/provider. Không dùng tổng memory caps làm blocker trước deployment. Chỉ đề xuất giải pháp khác nếu có evidence thiếu tài nguyên thật.
+
+### 1.1 SSH và inventory đã kiểm chứng
+
+Lúc **09/12/2026 10:37 UTC / 17:37 ICT**, SSH từ Codex bằng key `~/.ssh/example.pem`, user `ubuntu`, host `192.0.2.1` thành công; giữ BatchMode và StrictHostKeyChecking. Không sửa key, credentials hoặc firewall. Timeout cũ là lịch sử; PO đã bật lại VPS, chưa có host logs chứng minh duy nhất nguyên nhân timeout là stopped.
+
+| Surface | Evidence read-only |
+|---|---|
+| OS/CPU | Ubuntu24.04.5 LTS, kernel7.0.0-1014-aws, x86_64, `nproc=2` |
+| RAM | `free -m`: total3832MiB, used473MiB, available3358MiB; swap0 |
+| Disk | root77GB, used2.1GB, available75GB; NVMe80GB |
+| State | uptime12 phút, load0.08/0.02/0.01, failed systemd units0, NTP synchronized; không reboot-required marker |
+| Tools/quyền | Git/curl có; `sudo -n true` PASS |
+| Docker/Dokploy | `docker` không trên PATH; `/var/lib/docker` và `/etc/dokploy` absent theo probes |
+| Ports/firewall | SSH22 IPv4/IPv6, DNS loopback; không listener80/443/3000; UFW inactive. Lightsail firewall dashboard chưa đọc |
+| Exit status | Inventory đầu exit1 vì phép test directory cuối trả absent; follow-up explicit probes exit0 xác nhận sudo/CPU/paths/NTP |
+
+**Access P0: PASS.** Không còn yêu cầu PO sửa SSH/firewall vì timeout cũ. Đây chưa là application capacity/deployment PASS.
+
+Local baseline: HEAD `a299283633f555999a2e9c39f7963ef57eb10bb8` có dirty changes hiện hữu; record candidate/diff trước build, không reset/stash/commit hộ. Lần audit trước `gh auth status` chưa login và DNS A trả ba IP `103.*`; recheck ở implementation, không coi snapshot cũ là hiện trạng vĩnh viễn.
+
+### 1.2 Kế thừa, không làm lại
+
+Cleanup §§2–5 đã ghi ENV loader, Dockerfile pnpm deploy/standalone, Kafka image alignment, hai Upstash tách endpoints, keepalive/payload guard, Kong512MiB/2 workers/cache64m và Development regression/runtime evidence. Giữ fixes này. Redis local trong Cleanup §3 là lịch sử, §5.5/source mới hơn thắng.
+
+Gap còn thật: images/ingress/host chưa deploy; `kong.production.yml` chưa render nhưng **renderer đã có**; deploy script fail-closed do thiếu production migration entrypoint; schema release allowlist chưa theo đủ migrations. Không viết lại renderer/ENV loader hoặc mở cleanup campaign mới.
+
+## 2. ENV hiện hữu và runtime modes
+
+### 2.1 Kế thừa cấu hình, chỉ đổi deployment values
+
+Đã kiểm privately presence/tên biến có giá trị, không in secrets:
+
+| Nguồn | Cấu hình hiện hữu |
+|---|---|
+| `.env`, `apps/web-client/.env.local` | Shared internal/Kong secrets và Web config |
+| `services/auth-service/.env` | DB/directURL, Redis, JWT/internal/OTP, Google clientID/secret/redirect |
+| `services/catalog-service/.env` | Catalog DB/directURL, Redis cache, owner integrations |
+| `services/learning-service/.env` | Learning DB/directURL, service auth |
+| `services/payment-service/.env` | Payment DB/directURL, SePay token/account/secrets/test-mode config |
+| `services/platform-service/.env` | Platform DB/directURL, CloudinaryURL/provider, Resend key/sender |
+| `services/ai-service/.env` | AI DB/directURL, Redis, service keys, Groq/DeepSeek/transcription keys và provider routing/flags |
+
+Không yêu cầu PO cung cấp lại các giá trị này. Presence không chứng minh credential valid; Codex kiểm runtime theo quyền khi implementation. Giữ nguyên account/model/profile/consent policy, không clone Neon/tạo Redis/rotate keys.
+
+`.env.production` nếu Compose yêu cầu chỉ là **bản kết xuất runtime kế thừa** từ local, không là hệ thống config song song. Giữ owner-specific values và precedence; dùng `AUTH_ENV_FILE`, `COURSE_ENV_FILE`, `PAYMENT_ENV_FILE`, `LEARNING_ENV_FILE`, `PLATFORM_ENV_FILE`, `AI_ENV_FILE` hiện có. Compose shared interpolation lấy đúng Redis/JWT/internal values local; không để defaults ghi đè config đang hoạt động. Không gộp mọi secrets rồi cấp cho mọi container; dispatcher không nhận provider keys chỉ vì dùng chung AI env_file.
+
+| Giá trị bắt buộc thích nghi | Trên VPS |
+|---|---|
+| `NODE_ENV` | `production`; không dùng development để né validator |
+| `APP_ORIGIN`, `WEB_APP_URL`, `CORS_ORIGIN` | `https://nexedu.click` tại service dùng biến tương ứng |
+| `PUBLIC_GATEWAY_URL`, Web `NEXT_PUBLIC_GATEWAY_URL` | `https://api.nexedu.click`; public Web URL phải đúng lúc build |
+| Web server `GATEWAY_URL` | `http://kong:8000` |
+| `GOOGLE_REDIRECT_URL` | `https://api.nexedu.click/auth/google/callback`; Auth exchange xong chuyển về Web `/auth/google/callback` |
+| Internal hosts | Docker DNS auth3001/catalog3002/payment3003/platform3004/learning3006/ai3007 theo overlay; Kafka `kafka:29092`; Catalog `catalog-postgres:5432`, giữ DB name/user/password |
+| `MEDIA_PUBLIC_BASE_URL` nếu dùng | `https://api.nexedu.click/media`; giữ `STORAGE_PROVIDER=cloudinary` thay fallback s3 của overlay |
+| Cookie/paths/networks | HTTPS Secure, giữ host-only cookie nếu source flow đủ; không tự mở domain rộng. Bind paths/volumes trên VPS |
+| Monitoring | Mode nhẹ `OTEL_SDK_DISABLED=true` cho APIs/workers; full=false và endpoint `http://otel-collector:4318` |
+
+Sau approval, chuyển files qua SSH/SCP mã hóa vào thư mục chỉ operator đọc, mode600. Không in content, truyền secret qua command arguments/CI logs, commit Git hoặc bake images. Chỉ nhờ PO khi thiếu/hết quyền thật sự hoặc cần đăng ký URL mới.
+
+**SePay — incompatibility thực tế cần xử lý:** local `SEPAY_WEBHOOK_MODE=test`; `packages/env-validator/src/index.ts:269–279` yêu cầu Live config trước bootstrap khi ngoài development, còn `services/payment-service/src/lib/sepay.ts` yêu cầu live/non-sandbox. `main.ts` có catch quanh loadSePayConfig nhưng không quanh startup env validator, nên không suy Payment sẽ start được với test mode. Codex kiểm live-compatible values hiện có trước; không đổi mode/account sang live mù, tắt validator, bỏ Payment hoặc lấy key mới mặc định. Nếu chỉ có sandbox config, báo chính xác field thiếu và PO chốt phương án trước full-stack startup; sửa hỗ trợ sandbox ở production runtime nếu PO chọn cần review/TDD riêng. Host/images/network vẫn chuẩn bị song song, không chờ dashboard này mới bắt đầu.
+
+### 2.2 Hai modes hiện hữu: reuse semantics, không chạy development launcher trên VPS
+
+| Mode | Source/command | Hành vi |
+|---|---|---|
+| Có monitoring | `pnpm dev` | Full infra + Collector/Prometheus/Jaeger/Grafana, SDK enabled mặc định |
+| Không monitoring | `pnpm dev:ssrc` = `node scripts/development/dev-services.mjs --without-monitoring` | Compose chỉ start CatalogPG/Kafka/Kong, backend/Web/AI roles vẫn chạy; SDK disabled |
+| Health local tương ứng | `node scripts/development/health-check.mjs --without-monitoring` | Bỏ Prometheus/Grafana probes, giữ Web/Kong/sáu APIs |
+
+Evidence: `package.json`, `scripts/development/dev-services.mjs:103,161–165,203–218`, health-check và README mode descriptions. Đây là **Development modes**, launcher set NODE_ENV=development/target guards/host-port checks; không gọi nguyên `pnpm dev:ssrc` trên VPS.
+
+Production adaptation nhỏ nhất trong existing Compose/deploy path: chọn services rõ ràng + map `OTEL_SDK_DISABLED`; không thêm config system hoặc launcher mới. Danh sách nhẹ từ overlay: `catalog-postgres kafka kong auth-service catalog-service course-enrollment-worker payment-service platform-service learning-service ai-service ai-dispatcher ai-worker web-client`. Đối chiếu delta jobs/transcription/embedded roles lúc implementation để không bỏ worker hoặc chạy trùng. Dokploy/Traefik control plane độc lập với selection này.
+
+**Gap worker đã xác minh, phải sửa trong P1:** overlay đặt `COURSE_EMBEDDED_WORKERS=false` nhưng chưa có standalone transcription service. Thêm binding `course-transcription-worker` vào existing production overlay, tái dùng Catalog image/env và entrypoint có sẵn `node /app/dist/infrastructure/jobs/transcription.worker.js` (source `services/catalog-service/src/infrastructure/jobs/transcription.worker.ts` tự đặt standalone mode). Đưa service này vào **cả danh sách nhẹ và full**, startup/readiness/resource checks; không viết lại worker hoặc bật lại toàn bộ embedded Catalog jobs gây trùng enrollment consumer. Kiểm media/audio dependencies trong image theo existing transcription contract. Đây là gap production process binding, không phải cắt/thiết kế lại nghiệp vụ.
+
+Base monitoring services hiện không có profiles. Vì vậy mode nhẹ không dùng `compose up -d` không chỉ định service. Full→nhẹ cần **stop đúng** `otel-collector prometheus jaeger grafana` đã chạy, giữ volumes; `up` danh sách nhẹ không tự stop chúng. Nhẹ→full thêm bốn services, bật SDK và Collector endpoint. Có thể map binary mode vào script hiện hữu, không tạo tầng config khác.
+
+Monitoring off chỉ bỏ metrics/traces backend/dashboards. **Giữ JSON logs/redaction/rotation, business/payment audit, outbox/DLQ/idempotency, CPM admission/quota/permits, token/attempt accounting, UNKNOWN/reservations, consent/ownership/receipts/fences và auth controls.** `packages/logger/src/telemetry.ts` tôn trọng SDK disabled, không thay durable audit DB.
+
+Admin System Monitoring hiện probe Grafana/Prometheus và label observability dù targets vắng. Codex cần sửa nhỏ để phản ánh mode không monitoring bằng trạng thái rõ ràng trong UI, không báo business outage hoặc giả metrics PASS; giữ authorization. Đây là runtime-mode adaptation, không redesign UI. Health script local không phù hợp private backend ports trên VPS: kiểm readyz trong container network và HTTPS qua Kong, không mở ports để tiện test.
+
+### 2.3 Sizing thực dụng trên4GB
+
+Khởi chạy mode nhẹ trước, quan sát `free`, `docker stats`, cgroup OOM/restart counters, disk và latency sau mỗi tầng/smoke. **Không benchmark campaign hoặc phép cộng caps trước deployment.** Gate thật: business services/roles ready, focused journeys chạy được, không OOM/restart loop/5xx do resource/disk exhaustion. Giữ Kong fix, bounded concurrency/pools hiện hữu, build ngoài host.
+
+Nếu có failure thực tế: Codex tìm process/knob gây áp lực, sửa nhỏ/retest trong4GB. Không cắt nghiệp vụ/governance; chỉ trình giải pháp khác kèm số đo nếu vẫn không ổn, không tự nâng gói. Full monitoring là lựa chọn vận hành sau initial startup, không là gate nghiệm thu mode nhẹ.
+
+## 3. PO–Codex: dashboard actions khi thật sự cần
+
+Codex chịu trách nhiệm source/config/scripts, Docker/Dokploy/Traefik/Kong, migration, CI/CD, deploy, tests/browser/logs, root-cause→fix→retest và rollback trong scope đã duyệt. PO không sửa YAML, chạy Docker hoặc viết scripts. Không bắt PO đi qua mọi dashboard trước khi bắt đầu.
+
+| Thời điểm | PO truy cập/chọn | Fields và values | Codex kiểm chứng/tiếp tục |
+|---|---|---|---|
+| **Đầu tiên** | Review plan trong chat | Approve implementation giữ4GB/mode nhẹ, reuse local ENV; local chỉ dừng writers ở cutover. Production data tests và LIVE scope theo quyền được duyệt | Bắt đầu P1/P2 song song; chưa tự gọi provider hoặc dừng local ngay |
+| DNS song song build | [Cloudflare](https://dash.cloudflare.com/) → `nexedu.click` → DNS → Records | A `@`=`192.0.2.1`, A `api`=`192.0.2.1`, Proxy=DNS only, TTL=Auto. Review conflicting A/AAAA, giữ records mail. Chỉ nếu delegation thiếu: [iNET](https://inet.vn/) → domain → Nameservers, nhập đúng hai NS Cloudflare hiển thị | Codex kiểm authoritative NS/A/AAAA/CAA, propagation/TLS HTTP-01; không cần API token |
+| AWS khi cần xem budget/state | [Lightsail](https://lightsail.aws.amazon.com/) → Singapore → `nexedu-production` → Networking; [Billing](https://console.aws.amazon.com/billing/) → Credits | Giữ Running/staticIP hiện hữu, HTTP/HTTPS như đã mở. Không đổi SSH/firewall khi không có lỗi. Chỉ xem credit balance/expiry/eligible services, không bật paid features | SSH/sudo đã đạt; Codex tự cài/config sau approval, không nhờ PO thao tác Linux |
+| GitHub trước publish nếu access thiếu | [Repository](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform) → Settings → Actions → General; Actions tab | Giữ visibility; allow workflow repo. Workflow Codex chuẩn bị dùng contents:read/packages:write. PO login browser theo device flow do Codex mở hoặc bấm Run workflow tại ref Codex nêu | Codex build/publish bảy images/lấy digests. Remote workflow cần source đã lên GitHub; commit/push cần quyền riêng, nếu chưa có Codex chuẩn bị diff và nhờ PO tích hợp qua UI, không bỏ qua gate |
+| Dokploy sau cài host | Browser `http://localhost:13000` qua SSH tunnel Codex mở tới host3000; xác nhận tunnel ở đúng máy PO | PO trực tiếp tạo/login admin, không gửi password chat; project=NexEdu, environment=production, Compose=nexedu; Web domain=`nexedu.click`, target `web-client:3000`; API domain=`api.nexedu.click`, target `kong:8000`, HTTPS | Codex cung cấp/config networks/labels/compose. Dokploy dùng host3000 nên bỏ Web host publish3000 hoặc đổi binding; Traefik vẫn target container3000. PO bấm Deploy khi Codex xác nhận data gates đủ |
+| GHCR pull nếu cần auth | Dokploy → Registry/registry fields | Server=`ghcr.io`, image path/digest Codex lấy từ build; reuse existing auth. Chỉ khi private pull thiếu quyền thật Codex nêu đúng package/read permission rồi nhờ PO | Codex pull-check trên VPS; không mặc định tạo PAT hoặc webhook tokens |
+| OAuth trước browser smoke | [Google Cloud](https://console.cloud.google.com/) → project đang dùng → Google Auth Platform → Clients → current Web client | Authorized redirect URI=`https://api.nexedu.click/auth/google/callback`; origin=`https://nexedu.click` nếu flow yêu cầu. Giữ local callbacks; Audience/domain chỉ sửa nếu Google yêu cầu | Codex kế thừa clientID/secret, đổi runtime URLs; kiểm state/PKCE/cookies/redirect về Web |
+| Resend chỉ khi sender chưa dùng được | [Resend Domains](https://resend.com/domains) → current sender domain | Giữ current key/sender. Nếu cần `nexedu.click`, Add domain, rồi Cloudflare nhập name/type/value **đúng records Resend cấp**; Codex đưa bảng cụ thể khi dashboard trả, không bịa DKIM/SPF | Codex kiểm DNS/sender và một email test khi có quyền; không đòi key mới |
+| SePay config incompatible | [SePay](https://my.sepay.vn/) → current account → Webhooks/Tích hợp Webhooks → NexEdu | URL=`https://api.nexedu.click/payment/api/sepay/webhook`, method POST, signed secret/account giữ hiện hữu nếu compatible; local đang test nên mode/API/account cần khớp source contract trước Payment bootstrap. Codex chỉ rõ missing fields sau private check | Codex kiểm startup validation, signature/timestamp/idempotency/receipt; không tự bật LIVE, đổi token hay chuyển khoản thật |
+| Cloud DB/cache/media chỉ khi lỗi | [Neon](https://console.neon.tech/), [Upstash](https://console.upstash.com/), [Cloudinary](https://console.cloudinary.com/) → exact resource đang bind local | Không tạo resource/clone DB/đổi key; PO chỉ kiểm paused/quota/permissions theo error và resource identity Codex đưa privately | Codex tự map ENV/verify authorized connectivity; không hỏi lại connection strings. Redis Auth và cache+AI permits giữ noeviction, không FLUSH |
+| AI khi thiếu quota/right/LIVE allowance | Dashboard provider hiện hành, ví dụ [Groq](https://console.groq.com/), [Google AI Studio](https://aistudio.google.com/), [DeepSeek](https://platform.deepseek.com/) hoặc existing gateway | Giữ account/model/keys/routes/profile; PO xem quota/terms khi cần, approve bounded LIVE smoke/serving scope riêng, không tăng billing | Codex chạy consent/CPM/worker/accounting theo quyền; reuse key không cấp quyền LIVE và không thử inference ở phase plan |
+| Sau smoke | Review concrete summary trong chat | Approve public serving/effects còn cần quyền, release/cutover scope và accepted limitations | Codex mở traffic, theo dõi, tự fix/rollback trong scope; không lặp nhiều approval checkpoints |
+
+NS/DKIM records, registry digest, resource IDs và secret-dependent fields phải lấy từ dashboard/artifact thật. Codex chuẩn bị bảng field/value đầy đủ ở thời điểm đó, PO chỉ nhập/bấm, không tự thiết kế kỹ thuật. Google AI Studio nếu dùng persistent session vẫn đọc `C:/Users/iambi/.codex/browser/GOOGLE-AI-STUDIO.md`, PO tự login, không export auth.
+
+## 4. Execution P0–P6 theo critical path
+
+**P0 access DONE → P1 artifacts và P2 host/DNS song song → P3 exclusive data handover → P4 startup nhẹ → P5 focused smoke/rollback check → P6 serving.** Không chờ full monitoring hoặc automated CD/webhook hoàn chỉnh mới chạy được.
+
+### P0 — Xác minh đầu vào
+
+- [x] SSH/read-only inventory/sudo/ports/RAM/disk, không sửa key/firewall.
+- [x] Private ENV presence inventory và đối chiếu monitoring modes/SePay mismatch từ source.
+- [ ] Khi approve: record candidate ref + dirty diff/config delta, current writers/process inventory. Không reset/stash/commit hộ thay đổi có sẵn.
+
+**G0:** access PASS; implementation approval là điều kiện mutation, không hỏi lại RAM/credentials/SLO campaign.
+
+### P1 — Images/config kế thừa (song song P2)
+
+- [ ] Reuse Dockerfile/overlay/loader; thêm mode selection vào existing deploy path, map SDK disabled và Admin monitoring state theo §2.2. Giữ jobs/transcription/embedded roles hiện hành.
+- [ ] Bind `course-transcription-worker` theo §2.2, dùng existing Catalog entrypoint/image; worker hiện không được chạy khi chỉ dùng overlay cũ. Smoke worker readiness/audio tooling và approved transcription journey trước claim Creator transcription ready, không gọi LIVE khi chưa có quyền.
+- [ ] Kết xuất ENV runtime từ local, chỉ đổi bảng §2.1; role-specific secrets, AI dispatcher không có provider keys. Validate required fields privately, gồm Payment mode compatibility.
+- [ ] Reuse `node scripts/operations/render-kong-config.mjs production` rồi `production --check`; source Kong JWT/internal/identity contract giữ nguyên. Validate merged Compose, không dump secret output.
+- [ ] Build Linux amd64 Web+sáu services ngoài VPS; smoke native dependencies/Prisma/generated paths; publish GHCR immutable commit tag/resolved digests. AI roles cùng image; enrollment worker dùng Catalog image. Minimal manual workflow/Deploy đủ cho lần đầu.
+- [ ] Reconcile schema release migrations/allowlist, reuse `scripts/operations/package-schema-release.mjs` và package/verify commands. Runtime Dockerfile loại Prisma assets nên migration dùng schema release artifact/tooling riêng, không thêm secrets vào image. Không pending thì verify ledger/grants, không apply lại.
+- [ ] Thay blocker `scripts/operations/deploy-lightsail.sh` bằng sequence an toàn tối thiểu sau khi production migration target path đã rõ; không bypass Development guard để chạy Production. TDD cho script/behavior mới, reuse regression/tooling tests; không lặp cleanup đã đạt.
+
+**G1 trước start app:** images pull được, env/config/Kong hợp lệ, schema artifact sẵn, Payment config compatible; không cần full automated CD.
+
+### P2 — Host/ingress (song song P1 và PO DNS/OAuth)
+
+- [ ] **Codex đầu tiên khi approve:** chốt working-tree/config delta, recheck SSH target, cài Docker/Compose/Dokploy pinned release nếu vẫn thiếu. Review installer, không sửa key/firewall hoặc nâng system packages không cần thiết.
+- [ ] Một Compose project ổn định/private app-data networks, explicit edge chỉ Web/Kong; admin qua SSH tunnel. Resolve host3000 Dokploy/Web conflict; Traefik target container ports. Data/admin ports không public kể cả Docker bypass UFW.
+- [ ] Secrets directory/permissions, volumes/paths/ACME state; chưa nối active app writers trước G3. PO DNS, Codex kiểm NS/cert challenge/TLS; route chưa có backend trước P4 ghi đúng trạng thái.
+- [ ] Registry pull/Dokploy manual deployment path sẵn; không cần webhook token.
+
+**G2:** host foundation/management private/SSH còn hoạt động; DNS/TLS đạt trước HTTPS go-live. Không start data writers để thử ingress.
+
+### P3 — Backup và chuyển một nơi chạy
+
+- [ ] Giữ 5 Neon URLs, 2 Redis endpoints và Cloudinary hiện hữu; verify owner/role identities privately. Catalog local là dữ liệu cần chuyển host, giữ database/user/password/IDs và cross-owner references.
+- [ ] Inventory media references/Cloudinary assets; local uploads còn dùng phải backup/mount persistent; không để overlay fallback s3 hoặc container-local storage làm mất assets khi recreate.
+- [ ] Sau khi host/images sẵn mới chốt cutover với PO. Codex dừng admissions/worker/writers local qua lifecycle hiện có, drain bounded, record outbox/offsets/pending tasks. Không chạy local/VPS đồng thời trên shared DB/Redis/providers; không reset permits/UNKNOWN/reservations.
+- [ ] Consistent Catalog pg_dump+grants/checksum, giữ source original/off-host copy trước migration/cutover. Bảo vệ Neon history/receipts/accounting, không restore cloud DB nếu vẫn dùng target cũ. Kafka preserve quiesced volume/clusterID/offsets hoặc chứng minh reconciled handover nếu broker mới; không bắt đầu queue trống cho nhanh, không copy live logs/PG directory mù.
+- [ ] Restore Catalog lên VPS và kiểm IDs/counts/owner invariants/media references. Lần restore cutover là evidence thật, không bắt dựng thêm rehearsal stack. Nếu pending migration: apply verified schema release một owner/lần, grants đúng role; không reset/down-migrate/reseed. Nếu không pending chỉ verify.
+
+**G3 trước active writers:** backup/checksums/restore readback đạt, bindings/queue đúng, local writers đã dừng/fence, schema/grants đủ. Không yêu cầu paid snapshot/DR campaign để bắt đầu nhưng không bỏ data protection.
+
+### P4 — Start nhẹ, đo thực tế
+
+- [ ] Start CatalogPG/Kafka, chờ DB/broker metadata ready (không chỉ TCP), rồi APIs/dependency readiness, background jobs/enrollment/AI dispatcher-worker và Web/Kong.
+- [ ] Kiểm embeddedWorkersEnabled Payment/Learning, Platform notification/email và existing transcription roles; role=api không đồng nghĩa không có effects. Không thêm worker trùng embedded consumer.
+- [ ] Chặn dispatch/effects **chưa có quyền Production** bằng guards hiện hữu trong bootstrap; dispatcher dispatch=false vẫn có thể publish jobs. Không đổi provider configuration ENABLED hoặc tắt Development ngoài approved cutover. Mở authorized lanes trước serving acceptance, không để capability disabled im lặng.
+- [ ] SDK disabled, không start bốn monitoring services; JSON logs và private readiness + HTTPS/browser. `free`/stats/OOM/restarts/disk sau từng tầng; root-cause→fix→retest trên4GB.
+
+**G4:** đầy đủ business APIs/roles ready, không duplicate writers/unintended effects, không OOM/restart loop; monitoring absent không fail gate.
+
+### P5 — Focused smoke và rollback check
+
+- [ ] HTTPS browser home/catalog, login/logout/Google cookies, Student/Creator/Admin permissions, learning data/progress, media, creator workspace. Scoped fixture writes theo approval; synthetic evidence không chứng minh human usefulness.
+- [ ] JWT/ownership/internal route/spoofed headers checks, Kong ingress và service auth, no secret/error disclosure. Code regressions kiểm trên đúng Development boundary trước release; Production smoke trong scope được duyệt.
+- [ ] Một scoped event journey: outbox→Kafka→consumer→persisted readback, worker health/no duplicate effects; reuse historical fault tests khi không đổi boundary.
+- [ ] Integration smoke OAuth/media/email/SePay/AI theo quyền riêng. Không tự chuyển khoản hoặc gọi provider; AI consent→CPM→worker→result/reload/SSE và usage ledger cần bounded LIVE approval. Chưa có quyền ghi NOT VERIFIED, không giả PASS/full serving.
+- [ ] Giữ current + compatible previous digests/config, kiểm rollback command/image availability. Deploy đầu chưa có previous VPS image: recovery là source data còn nguyên + exclusive handback local sau reconciliation, không bịa previous release. Restart/persistence checks phù hợp scope; full chaos/load/DR campaign để sau.
+
+**G5 trước public serving:** focused functionality/security/data integrity PASS, không resource failure thật, critical integration evidence/authority đủ. Payment incompatibility hoặc thiếu AI serving rights phải giải quyết trước claim toàn bộ NexEdu ready; không tự cắt tính năng để đóng gate.
+
+### P6 — Mở phục vụ rồi tối ưu
+
+- [ ] PO review concrete smoke/release summary và approve serving/effects còn cần quyền; Codex mở traffic, theo dõi/fix/rollback trong scope, không hỏi sau mỗi command/lỗi.
+- [ ] Record digests, changed ENV names (không values), checksums/bindings/pending UNKNOWN/rollback; log rotation, resource/restart/disk/cert checks. Không hứa Grafana alerts khi không chạy stack.
+- [ ] Full monitoring khi cần: start4 services, enable SDK/endpoint, kiểm metrics/traces; có thể quay về mode nhẹ không đổi audit/governance. Giữ retention, Jaeger ephemeral traces không là durable audit store.
+
+**G6:** public DNS/TLS/readiness/browser serving PASS đúng mode, không competing local writers, PO acceptance recorded. Chat session không là on-call daemon24/7; automated checks thực tế cần cấu hình trên host, PO báo lỗi để Codex tiếp tục xử lý.
+
+## 5. Phân loại bắt buộc và backlog
+
+| Mốc | Bắt buộc | Đưa sau mốc này |
+|---|---|---|
+| Bắt đầu chuẩn bị deployment | PO implementation approval; access đã PASS; reuse ENV/4GB/mode nhẹ | Toàn bộ dashboards, upgrade research, sizing campaign, automatic CD |
+| Start business stack | Images/env/network/Kong; Payment compatible; backup/restore Catalog/queue handover; exclusive writers; schema/grants | Full monitoring, new resources/keys, rehearsal stack |
+| Public go-live | DNS/TLS, focused smoke/auth/integrity, critical integrations có quyền/evidence, không resource failure thật, rollback/data recovery path | Formal SLA/p95, full chaos/DR exercise, paid snapshots/alert integration |
+| Post-deployment backlog | Monitoring theo nhu cầu, deeper performance/load profiling, scheduled backup/restore drills/alerts, auto-CD/webhook, hardening không bắt buộc | Không được trì hoãn auth/secret validation, signature/idempotency, audit/governance, known critical security fixes hoặc data backup dưới nhãn hardening |
+
+## 6. Failure handling và rollback
+
+- App/config failure: logs redacted, freeze affected admissions/jobs, restore previous compatible image/config nếu có; readiness/authenticated readback rồi mở lại. Không đổi DNS cho routine rollback.
+- Resource failure thật: cgroup/OOM/stats tìm process/knob, sửa nhỏ/retest4GB; không upgrade/cắt nghiệp vụ tự động. Monitoring off không đồng nghĩa audit off.
+- Migration/data failure: giữ write freeze/source backup, không reset/down-migrate/restore đè live data mù; image rollback phải schema-compatible. Recovery reconcile new writes và actual RPO.
+- Queue/provider uncertainty: preserve outbox/offsets/attempts/UNKNOWN/reservations/receipts/fences; không FLUSH/seek-earliest/blanket replay/refund-replace operation bất định.
+- Quay về local: stop/fence VPS writers/consumers trước, reconcile Catalog/new writes/queue/shared Neon/Redis rồi handback độc quyền. Source data nguyên không cho phép bỏ writes mới trên VPS.
+- Không `docker compose down -v`, prune volumes, broad delete/reseed hoặc đổi credentials để chữa lỗi. Security/data corruption/duplicate effects dừng lane bị ảnh hưởng, giữ lane độc lập an toàn.
+
+## 7. Bước tiếp theo và evidence boundary
+
+**PO đầu tiên:** approve implementation theo plan này; dashboard đầu tiên có thể làm song song là Cloudflare DNS với records ở §3. Không cần cung cấp lại credentials hoặc xử lý SSH cũ.
+
+**Codex đầu tiên khi authorize:** chốt current candidate/config delta và triển khai P2 Docker/Compose/Dokploy trên VPS đã inventory, song song P1 artifacts/ENV kế thừa. Đến P3 mới dừng local writers/chuyển data. Nếu GitHub publish thiếu quyền, báo đúng action cần PO, không dừng toàn bộ host preparation.
+
+Nghiên cứu nền tảng đã thực hiện ở lượt trước, không làm lại/không nâng versions theo latest: [Dokploy](https://docs.dokploy.com/docs/core/installation), [Compose](https://docs.dokploy.com/docs/core/docker-compose), [Docker merge](https://docs.docker.com/reference/compose-file/merge/), [Docker firewall](https://docs.docker.com/engine/network/packet-filtering-firewalls/), [GHCR](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images), [Neon pooling](https://neon.com/docs/connect/connection-pooling), [Upstash eviction](https://upstash.com/docs/redis/features/eviction). Account/credit/quota thực tế quyết định, không bật paid features từ plan.
+
+**Verification:** SSH read-only inventory PASS; local ENV chỉ kiểm privately presence/names và nonsecret modes/URLs. Không DB/provider test, install, chuyển secrets, render ENV/Kong, build/runtime tests, migration/restore/deploy hoặc LIVE calls. Chỉ sửa tài liệu này; chưa claim Production readiness.
+
+Independent static review bằng GPT-6 Luna High đã đối chiếu hai modes và phản biện bản final; gap standalone transcription binding được bổ sung ở §2.2/P1. Review tài liệu không thay runtime verification.

@@ -1399,7 +1399,7 @@ export class UnifiedCompanionService {
     run = { ...run, status: 'RUNNING', contextHash: packet.packetHash, contextPacket: packet as unknown as Prisma.JsonValue, goalHash: packet.goalHash };
     const addEvidence = (extra: AiContextPacketV1['passages'], forAnalysis = false) => {
       const next = rebuildPacketWithPassages(packet, extra, forAnalysis);
-      if (!containsSources(next, requiredSources)) throw operatorError('SOURCE_UNAVAILABLE', 409);
+      if (!forAnalysis && !containsSources(next, requiredSources)) throw operatorError('SOURCE_UNAVAILABLE', 409);
       return next;
     };
     const observations: unknown[] = [];
@@ -1501,7 +1501,7 @@ export class UnifiedCompanionService {
           'When a learner asks to create a customized or multi-stage roadmap combining skills/items across Catalog roadmaps, first READ via search_public_roadmaps and read_public_roadmap (max 2 read rounds) to inspect exact itemId, sourceRoadmapId, and sourcePlacementId values, then emit PREPARE with ROADMAP_COMPOSITION containing non-empty custom stages (groups partitioning items) and only observed Catalog refs; never fabricate IDs or prerequisites. If Catalog lacks coverage, state explicit gaps cleanly.',
           'When a learner asks to add/rename/move stages or move items within an owned My Roadmap, and working.activeOwnerTarget is present, emit PREPARE with ROADMAP_STRUCTURE_EDIT changes (or ROADMAP_ITEM_ACTION for single item/title actions). For APPEND_SKILL, first search_public_roadmaps and use an exact returned SKILL_BASED id. You cannot execute or confirm native effects directly.',
           'For ROADMAP_ITEM_ACTION or ROADMAP_STRUCTURE_EDIT, activeOwnerTarget identifies the target only. Use the complete, current read_owned_roadmap observation groups and placement IDs for structural changes; do not invent IDs or ask learners to provide them. If that observation is unavailable, incomplete, or stale, explain that the plan must be reopened before preparing the edit.',
-          'Use DELEGATE intentionally based on learner need: (1) Normal Q&A or simple explanations -> ANSWER directly (do NOT delegate greetings or simple questions). (2) Deep multi-source analysis, thorough comparison, or research synthesis -> DELEGATE with childKind KNOWLEDGE_ANALYST and a clear goal; omit followUpChildKind and followUpGoal unless the learner also explicitly asks for review/quiz/practice. (3) Review, recall quiz, or practice session ("ôn tập", "kiểm tra kiến thức", "luyện tập") -> DELEGATE with childKind STUDY_COACH and a concise goal. (4) Combined deep analysis AND follow-up review/practice -> DELEGATE with childKind KNOWLEDGE_ANALYST, goal for analysis, followUpChildKind STUDY_COACH, and followUpGoal for the review.',
+          'Use DELEGATE intentionally based on learner need: (1) Normal Q&A or simple explanations -> ANSWER directly (do NOT delegate greetings or simple questions). (2) Deep multi-source analysis, thorough comparison, or research synthesis -> DELEGATE with childKind KNOWLEDGE_ANALYST and a concise brief goal (do NOT copy learner profile into goal or requirements). Omit followUpChildKind and followUpGoal unless the learner also explicitly asks for review/quiz/practice. When comparing 2-3 explicit options/versions against concrete mandatory constraints, attach criterionAssessment ({ options: [{ id, productId, release? }], criteria: [{ id, text, applicability?: { productId?, release?, platform?, topic? } }] }), plus optional optionLabels (human-readable option names) and analysisBrief ({ preferences?, focusNotes? }). CRITICAL: criterionAssessment.criteria MUST contain ONLY true mandatory constraints required by the user; put soft preferences ("ưu tiên", "nếu được", "không bắt buộc"), caveats, defaults, or restrictions not mandated by the user into analysisBrief.preferences/focusNotes instead. Do NOT invent release versions (e.g., React 19) or narrow applicability.topic/platform when the user did not specify them. Always use canonical source-matching productId (e.g. "postgresql", "react", "kafka", "rabbitmq", "nestjs", "redis", "nodejs") and put specific Hook/API/variant names in optionLabels/id. Omit criterionAssessment for ordinary broad explanations/architectural synthesis. (3) Review, recall quiz, or practice session ("ôn tập", "kiểm tra kiến thức", "luyện tập") -> DELEGATE with childKind STUDY_COACH and a concise goal. (4) Combined deep analysis AND follow-up review/practice -> DELEGATE with childKind KNOWLEDGE_ANALYST, goal for analysis, followUpChildKind STUDY_COACH, and followUpGoal for the review.',
           'No agent/provider/model identities in answers. Never claim grades, mastery or a saved native effect.',
           'Output the registered decision schema, schemaVersion 2. Cite only packet sourceRef.refId; general examples are explicitly general.',
           'If source evidence is missing, say what is unverified; conditional general advice is allowed without fabricated citations. Do not infer Roadmap prerequisites from Item order; state relationships only when a source passage provides them.',
@@ -1730,25 +1730,48 @@ export class UnifiedCompanionService {
         if (!this.delegation) throw operatorError('UNAVAILABLE', 503);
         if (decision.childKind === 'KNOWLEDGE_ANALYST') {
           const preFreezeExtra: Array<AiContextPassageV1 | import('@lms/types').AiContextPassageV2> = [];
+          const catalogQuery = input.text.trim().slice(0, 200) || decision.goal.slice(0, 200);
           const catalogCount = packet.passages.filter(p => p.sourceRef.sourceOwner === 'CATALOG').length;
           if (catalogCount < 2 && typeof this.grounding.retrieveCompanionKnowledgeWithDiagnostics === 'function') {
             try {
-              const catRes = await this.grounding.retrieveCompanionKnowledgeWithDiagnostics(decision.goal, signal, { purpose: 'ANALYSIS' });
+              const catRes = await this.grounding.retrieveCompanionKnowledgeWithDiagnostics(catalogQuery, signal, { purpose: 'ANALYSIS' });
               preFreezeExtra.push(...projectKnowledgePassages(catRes.bundle.passages, run.payloadExpiresAt.toISOString()));
             } catch (err) {
               if (signal.aborted) throw err;
             }
           }
-          const externalQuery = `${input.text}\n${decision.goal}`;
-          if (packet.passages.length + preFreezeExtra.length < 3 || inferApprovedPublisherKeys(externalQuery).length > 0) {
+          const optionLabels = decision.schemaVersion === 2 ? decision.optionLabels : undefined;
+          const criterionQueries = decision.schemaVersion === 2 && decision.criterionAssessment
+            ? decision.criterionAssessment.options.map((opt) => {
+                const label = optionLabels?.[opt.id] ?? (opt.id.startsWith('OPT_') ? '' : opt.id);
+                const criteriaFocus = decision.criterionAssessment!.criteria.slice(0, 2).map((c) => c.text).join(' ');
+                return [opt.productId, opt.release, label, criteriaFocus].filter(Boolean).join(' ').slice(0, 180);
+              })
+            : undefined;
+          const conciseUserQuery = input.text.trim().slice(0, 200);
+          const externalQuery = conciseUserQuery || decision.goal.slice(0, 200);
+          const existingExternalUrls = new Set(
+            packet.passages.flatMap(p =>
+              p.sourceRef.sourceOwner === 'EXTERNAL' && 'normalizedUrl' in p.sourceRef && p.sourceRef.normalizedUrl
+                ? [p.sourceRef.normalizedUrl]
+                : [],
+            ),
+          );
+          if (packet.passages.length + preFreezeExtra.length < 3 || inferApprovedPublisherKeys(externalQuery).length > 0 || Boolean(criterionQueries)) {
             try {
-              const extRes = await acquireApprovedExternalEvidence({ query: externalQuery, signal, runExpiresAt: run.payloadExpiresAt });
+              const extRes = await acquireApprovedExternalEvidence({
+                query: externalQuery,
+                ...(criterionQueries?.length ? { queries: [conciseUserQuery, ...criterionQueries].filter(Boolean).slice(0, 4), subQuestions: criterionQueries } : {}),
+                ...(existingExternalUrls.size ? { excludeUrls: existingExternalUrls } : {}),
+                signal,
+                runExpiresAt: run.payloadExpiresAt,
+              });
               preFreezeExtra.push(...extRes.passages);
             } catch (err) {
               if (signal.aborted) throw err;
             }
           }
-          if (preFreezeExtra.length) {
+          if (preFreezeExtra.length || (decision.schemaVersion === 2 && decision.criterionAssessment && packet.passages.length > 0)) {
             packet = addEvidence(preFreezeExtra, true);
             await this.prisma.aiUnifiedRun.updateMany({ where: { ...failureFence, status: 'RUNNING' },
               data: { contextHash: packet.packetHash, contextPacket: json(packet) } });

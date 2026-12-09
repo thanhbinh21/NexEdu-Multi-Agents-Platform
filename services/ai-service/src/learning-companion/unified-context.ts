@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AI_UNIFIED_LIMITS, COMPANION_BOUNDS, aiAnyContextPassageSchema, aiContextPacketV1Schema, aiConversationWorkingStateV1Schema, aiSelectedSourceProjectionV2Schema, companionDraftAnswerSchema, orderedRoadmapGroups,
   type AiContextPacketV1, type AiConversationWorkingStateV1, type AiProfilePreferenceRefV2, type AiQueryPurposeV1, type AiSelectedSourceProjectionV2, type CompanionContextRef, type ResolvedCompanionContext, type Roadmap, type RoadmapDataset, type RoadmapWorkflowV1 } from '@lms/types';
+import { estimateAdmittedWireTokens } from '../infrastructure/llm/token-estimator.js';
 
 type PacketInput = Pick<AiContextPacketV1, 'ownerId' | 'conversationId' | 'turnId' | 'runId' | 'purpose' | 'goal'
   | 'policyVersion' | 'termsVersion' | 'profileVersion' | 'consentRevision' | 'createdAt' | 'expiresAt'> & {
@@ -20,12 +21,20 @@ type PacketInput = Pick<AiContextPacketV1, 'ownerId' | 'conversationId' | 'turnI
   allowedCapabilities?: AiContextPacketV1['allowedCapabilities'];
   preOmissions?: AiContextPacketV1['omissions'];
   inputBudgetTokens?: number;
+  maxPacketBytes?: number;
+  reservedInputTokens?: number;
 };
 
 export function buildAiContextPacket(input: PacketInput): AiContextPacketV1 {
   const budget = Math.min(input.inputBudgetTokens ?? AI_UNIFIED_LIMITS.mainInputTokens,
     input.purpose === 'MAIN' ? AI_UNIFIED_LIMITS.mainInputTokens : AI_UNIFIED_LIMITS.childInputTokens);
-  if (!Number.isSafeInteger(budget) || budget < 1) throw new TypeError('INVALID_CONTEXT_BUDGET');
+  const maxPacketBytes = input.maxPacketBytes ?? 40_000;
+  const reservedInputTokens = input.reservedInputTokens ?? (input.purpose === 'MAIN' ? 1_600 : 1_200);
+  if (!Number.isSafeInteger(budget) || budget < 1
+    || !Number.isSafeInteger(maxPacketBytes) || maxPacketBytes < 1
+    || !Number.isSafeInteger(reservedInputTokens) || reservedInputTokens < 0) {
+    throw new TypeError('INVALID_CONTEXT_BUDGET');
+  }
   const packet: Omit<AiContextPacketV1, 'packetHash'> = {
     schemaVersion: 1, packetId: randomUUID(), ownerId: input.ownerId, conversationId: input.conversationId,
     turnId: input.turnId, runId: input.runId, purpose: input.purpose, dataClass: input.dataClass ?? 'GENERAL',
@@ -45,8 +54,14 @@ export function buildAiContextPacket(input: PacketInput): AiContextPacketV1 {
     termsVersion: input.termsVersion, profileVersion: input.profileVersion, consentRevision: input.consentRevision,
     createdAt: input.createdAt, expiresAt: input.expiresAt,
   };
-  // UTF-8 bytes are a conservative token bound; CPM checks the actual serialized wire packet as well.
-  const fits = () => Buffer.byteLength(JSON.stringify(packet), 'utf8') + 128 <= budget;
+  const fits = () => {
+    const serialized = JSON.stringify(packet);
+    const wireBytes = Buffer.byteLength(serialized, 'utf8');
+    if (wireBytes + 128 > maxPacketBytes) return false;
+    // Initial BPE input cannot exceed UTF-8 byte count, so small packets skip full BPE passes.
+    if (Math.ceil(wireBytes * 1.1) + reservedInputTokens <= budget) return true;
+    return estimateAdmittedWireTokens(serialized, reservedInputTokens) <= budget;
+  };
   const compactSelectedSources = (force = false) => {
     const sources = packet.selectedSources;
     if (!sources?.length) return;
@@ -75,14 +90,22 @@ export function buildAiContextPacket(input: PacketInput): AiContextPacketV1 {
         delete item.outcome;
       }
     }
-    while (!fits()) {
+    const shrinkOneItem = () => {
       const source = [...sources].reverse().find(candidate => candidate.includedItems.length > 0);
-      if (!source) break;
+      if (!source) return false;
       const removed = source.includedItems.pop()!;
       source.includedItemCount = source.includedItems.length;
       source.omittedItemCount = source.totalItemCount - source.includedItemCount;
       source.omittedItems = [...new Set([...source.omittedItems, removed.id])].slice(0, 20);
       source.coverage = 'PARTIAL';
+      return true;
+    };
+    const fitsBytes = () => Buffer.byteLength(JSON.stringify(packet), 'utf8') + 128 <= maxPacketBytes;
+    while (!fitsBytes()) {
+      if (!shrinkOneItem()) break;
+    }
+    while (!fits()) {
+      if (!shrinkOneItem()) break;
     }
     if (!fits()) {
       for (const source of sources) {

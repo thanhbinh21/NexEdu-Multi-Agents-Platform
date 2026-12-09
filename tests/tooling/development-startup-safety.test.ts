@@ -844,3 +844,43 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
     expect(devServicesSource).toContain('loadAgentDevProfileSafely');
   });
 });
+
+describe('Lightweight development startup (--without-monitoring / dev:ssrc)', () => {
+  it('defines dev:ssrc calling dev-services.mjs --without-monitoring and keeps default dev/stop scripts unchanged', () => {
+    expect(packageManifest.scripts['dev:ssrc']).toBe('node scripts/development/dev-services.mjs --without-monitoring');
+    expect(packageManifest.scripts.dev).toBe('node scripts/development/dev-services.mjs');
+    expect(packageManifest.scripts.stop).toBe('node scripts/development/stop-dev.mjs');
+  });
+
+  it('starts only core Compose services and disables child OTEL exporter under --without-monitoring while spawning full app stack', async () => {
+    const prevOtel = process.env.OTEL_SDK_DISABLED;
+    delete process.env.OTEL_SDK_DISABLED;
+    const { spawnChild, handlers } = await loadLauncherLifecycle(undefined, ['--without-monitoring']);
+    try {
+      const dockerCall = spawnSyncMock.mock.calls.find(([, args]) => Array.isArray(args) && args[0] === 'docker:up');
+      expect(dockerCall?.[1]).toEqual(['docker:up', 'catalog-postgres', 'kafka', 'kong']);
+
+      const spawnedFilters = spawnChild.mock.calls.map(([, args]) => args.join(' '));
+      for (const expectedFilter of ['@lms/auth-service', '@lms/ai-service', '@lms/catalog-service', '@lms/learning-service', '@lms/platform-service', '@lms/payment-service', 'web-client']) {
+        expect(spawnedFilters.some(cmd => cmd.includes(expectedFilter))).toBe(true);
+      }
+
+      const catalogCall = spawnChild.mock.calls.find(([, args]) => args.includes('@lms/catalog-service'));
+      expect(catalogCall?.[2].env.OTEL_SDK_DISABLED).toBe('true');
+      expect(catalogCall?.[2].env.NODE_ENV).toBe('development');
+      expect(catalogCall?.[2].env.NODE_OPTIONS).toBeUndefined();
+      expect(process.env.OTEL_SDK_DISABLED).toBeUndefined();
+    } finally {
+      if (prevOtel !== undefined) process.env.OTEL_SDK_DISABLED = prevOtel;
+      await handlers.get('SIGTERM')?.();
+    }
+  });
+
+  it('skips only Prometheus and Grafana checks in health-check when --without-monitoring is passed', () => {
+    const healthSource = fs.readFileSync(path.resolve(import.meta.dirname, '../../scripts/development/health-check.mjs'), 'utf8');
+    expect(healthSource).toContain('--without-monitoring');
+    expect(healthSource).toContain('http://127.0.0.1:9090/-/healthy');
+    expect(healthSource).toContain('http://127.0.0.1:3031/api/health');
+    expect(healthSource).toContain('http://127.0.0.1:3007/readyz');
+  });
+});

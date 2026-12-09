@@ -46,6 +46,17 @@ export interface CreatorCourseCatalogEntry {
   title: string;
 }
 
+export interface CreatorPathBatchMetadata {
+  id: string;
+  slug: string;
+  title: string;
+  description: string | null;
+  thumbnailUrl: string | null;
+  estimatedHours: number | null;
+  learningMode: string;
+  status: string;
+}
+
 export interface LessonCompanionContext {
   courseId: string;
   courseVersionId: string;
@@ -287,6 +298,92 @@ export async function getCourseVersionById(versionId: string, options: CourseLoo
   }
 }
 
+export async function getCoursesAndVersionsBatch(
+  courseIds: string[],
+  versionIds: string[],
+  options: CourseLookupOptions = {},
+): Promise<{ courses: Record<string, CourseBasicInfo>; versions: Record<string, CourseVersionInfo> }> {
+  const uniqueCourseIds = Array.from(new Set(courseIds.filter(Boolean)));
+  const uniqueVersionIds = Array.from(new Set(versionIds.filter(Boolean)));
+  const courses: Record<string, CourseBasicInfo> = {};
+  const versions: Record<string, CourseVersionInfo> = {};
+  if (uniqueCourseIds.length === 0 && uniqueVersionIds.length === 0) {
+    return { courses, versions };
+  }
+
+  const chunkSize = 50;
+  const totalChunks = Math.max(
+    1,
+    Math.ceil(uniqueCourseIds.length / chunkSize),
+    Math.ceil(uniqueVersionIds.length / chunkSize),
+  );
+
+  try {
+    for (let i = 0; i < totalChunks; i++) {
+      const courseChunk = uniqueCourseIds.slice(i * chunkSize, (i + 1) * chunkSize);
+      const versionChunk = uniqueVersionIds.slice(i * chunkSize, (i + 1) * chunkSize);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+      const abort = () => controller.abort(options.signal?.reason);
+      if (options.signal?.aborted) abort();
+      else options.signal?.addEventListener('abort', abort, { once: true });
+
+      try {
+        const res = await fetchWithTimeout(
+          `${COURSE_SERVICE_URL}/internal/courses/batch`,
+          {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+              ...internalHeaders('learning-service'),
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ courseIds: courseChunk, versionIds: versionChunk }),
+          },
+          TIMEOUT_MS,
+          'READ',
+        );
+        if (!res.ok) throw new ServiceUnavailableException('Course dependency unavailable');
+        const json: unknown = await res.json();
+        if (!isRecord(json)
+          || json.success !== true
+          || json.code !== res.status
+          || !isRecord(json.data)
+          || !Array.isArray(json.data.courses)
+          || !Array.isArray(json.data.versions)) {
+          throw new ServiceUnavailableException('Course response unavailable');
+        }
+        for (const item of json.data.courses) {
+          const id = isRecord(item) && typeof item.id === 'string' ? item.id : '';
+          if (!id || !isStrictCourseBasicInfo(item, id)) {
+            throw new ServiceUnavailableException('Course response unavailable');
+          }
+          courses[id] = item;
+        }
+        for (const item of json.data.versions) {
+          const id = isRecord(item) && typeof item.id === 'string' ? item.id : '';
+          if (!id || !isCourseVersionWithSafeCurriculum(item, id)) {
+            throw new ServiceUnavailableException('Course version unavailable');
+          }
+          versions[id] = item;
+        }
+      } finally {
+        clearTimeout(timer);
+        options.signal?.removeEventListener('abort', abort);
+      }
+    }
+    return { courses, versions };
+  } catch (err) {
+    logger.warn({ event: 'course.batch.lookup_failed', courseCount: uniqueCourseIds.length, versionCount: uniqueVersionIds.length }, '[learning-service] getCoursesAndVersionsBatch failed');
+    if (options.throwOnUnavailable) {
+      throw err instanceof ServiceUnavailableException
+        ? err
+        : new ServiceUnavailableException('Course dependency unavailable; retry the library');
+    }
+    return { courses, versions };
+  }
+}
+
 function isCreatorPathPurchaseManifest(value: unknown, expectedPathId: string): value is CreatorLearningPathPurchaseCatalog {
   if (!isRecord(value) || value.pathId !== expectedPathId || !Number.isSafeInteger(value.pathRevision) || Number(value.pathRevision) < 0
     || typeof value.pathFingerprint !== 'string' || !value.pathFingerprint || value.pathFingerprint.length > 128
@@ -388,6 +485,78 @@ export async function getCreatorPathPurchaseManifest(
       throw err instanceof ServiceUnavailableException ? err : new ServiceUnavailableException('Creator Path unavailable; retry');
     }
     return null;
+  }
+}
+
+export async function getCreatorPathsMetadataBatch(
+  pathIds: string[],
+  options: CourseLookupOptions = {},
+): Promise<Record<string, CreatorPathBatchMetadata>> {
+  const uniquePathIds = Array.from(new Set(pathIds.filter((id) => typeof id === 'string' && id.trim().length > 0)));
+  const metadataById: Record<string, CreatorPathBatchMetadata> = {};
+  if (uniquePathIds.length === 0) return metadataById;
+
+  const chunkSize = 50;
+  try {
+    for (let i = 0; i < uniquePathIds.length; i += chunkSize) {
+      const chunk = uniquePathIds.slice(i, i + chunkSize);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+      const abort = () => controller.abort(options.signal?.reason);
+      if (options.signal?.aborted) abort();
+      else options.signal?.addEventListener('abort', abort, { once: true });
+
+      try {
+        const res = await fetchWithTimeout(
+          `${COURSE_SERVICE_URL}/internal/creator-learning-paths/batch`,
+          {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+              ...internalHeaders('learning-service'),
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ pathIds: chunk }),
+          },
+          TIMEOUT_MS,
+          'READ',
+        );
+        if (!res.ok) throw new ServiceUnavailableException('Creator Path dependency unavailable');
+        const json: unknown = await res.json();
+        if (!isRecord(json)
+          || json.success !== true
+          || json.code !== res.status
+          || !isRecord(json.data)
+          || !Array.isArray(json.data.paths)) {
+          throw new ServiceUnavailableException('Creator Path batch response unavailable');
+        }
+        for (const item of json.data.paths) {
+          if (!isRecord(item) || typeof item.id !== 'string' || typeof item.title !== 'string') continue;
+          metadataById[item.id] = {
+            id: item.id,
+            slug: typeof item.slug === 'string' ? item.slug : '',
+            title: item.title,
+            description: typeof item.description === 'string' ? item.description : null,
+            thumbnailUrl: typeof item.thumbnailUrl === 'string' ? item.thumbnailUrl : null,
+            estimatedHours: typeof item.estimatedHours === 'number' && Number.isFinite(item.estimatedHours) ? item.estimatedHours : null,
+            learningMode: typeof item.learningMode === 'string' ? item.learningMode : 'FREE',
+            status: typeof item.status === 'string' ? item.status : 'PUBLISHED',
+          };
+        }
+      } finally {
+        clearTimeout(timer);
+        options.signal?.removeEventListener('abort', abort);
+      }
+    }
+    return metadataById;
+  } catch (err) {
+    logger.warn({ event: 'creator_path.batch.lookup_failed', pathCount: uniquePathIds.length }, '[learning-service] getCreatorPathsMetadataBatch failed');
+    if (options.throwOnUnavailable) {
+      throw err instanceof ServiceUnavailableException
+        ? err
+        : new ServiceUnavailableException('Creator Path dependency unavailable; retry the library');
+    }
+    return metadataById;
   }
 }
 

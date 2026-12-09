@@ -2,6 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   AI_PROFILE_V2_KEYS,
+  aiAnalysisOptionLabelsV1Schema,
+  aiAnalysisRecommendationV1Schema,
+  aiCriterionArtifactViewV1Schema,
   aiUnifiedHistoryPageV1Schema, aiUnifiedListQueryV1Schema, aiUnifiedTaskPageV1Schema, aiUnifiedArtifactViewV1Schema,
   aiUnifiedDeleteV1Schema, aiLearnerPreferenceConfirmV1Schema, aiLearnerPreferenceForgetV1Schema, aiLearnerPreferenceViewV1Schema,
   aiProfileBatchSaveV2Schema, aiProfileViewV2Schema,
@@ -12,6 +15,7 @@ import {
 import { Prisma } from '../generated/prisma/index.js';
 import { operatorAdmissionLock, operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { mapDisplayLimitations } from '../learning-research/knowledge-analyst.js';
+import { APPROVED_PUBLISHERS } from '../learning-research/publisher-manifest.js';
 import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
 import type { UnifiedCompanionService } from './unified-companion.service.js';
 import type { ChildTaskService } from '../agent-core/child-task.service.js';
@@ -80,31 +84,63 @@ export function formatCatalogDisplaySources(
   if (!Array.isArray(sourceRefs)) return { sources: [], unavailable: false };
   const itemById = new Map((dataset?.items ?? []).map(item => [item.id, item]));
   const roadmapById = new Map((dataset?.roadmaps ?? []).map(r => [r.id, r]));
+  const publisherLabelByKey = new Map(APPROVED_PUBLISHERS.map(p => [p.publisherKey, p.label]));
   const out: AiDisplaySourceV1[] = [];
+  const groupedByIdentity = new Map<string, { index: number; sections: string[]; aliasRefIds: string[] }>();
   let unavailable = false;
+  const pushOrGroup = (identityKey: string, entry: AiDisplaySourceV1) => {
+    const existing = groupedByIdentity.get(identityKey);
+    if (!existing) {
+      groupedByIdentity.set(identityKey, {
+        index: out.length,
+        sections: [entry.sectionLabel],
+        aliasRefIds: [entry.refId],
+      });
+      out.push(entry);
+      return;
+    }
+    if (!existing.aliasRefIds.includes(entry.refId)) {
+      existing.aliasRefIds.push(entry.refId);
+    }
+    if (entry.sectionLabel && !existing.sections.includes(entry.sectionLabel)) {
+      existing.sections.push(entry.sectionLabel);
+    }
+    const target = out[existing.index]!;
+    out[existing.index] = {
+      ...target,
+      sectionLabel: truncateText(existing.sections.join(', '), 200),
+      ...(existing.aliasRefIds.length > 1 ? { aliasRefIds: [...existing.aliasRefIds].slice(0, 24) } : {}),
+    };
+  };
   for (const raw of sourceRefs) {
     if (!raw || typeof raw !== 'object') continue;
     const ref = raw as {
       refId?: unknown; sourceOwner?: unknown; entityId?: unknown; sectionLocator?: unknown;
-      normalizedUrl?: unknown; publisherKey?: unknown;
+      normalizedUrl?: unknown; publisherKey?: unknown; contentFingerprint?: unknown;
+      courseVersionId?: unknown; lessonVersionId?: unknown;
     };
     if (typeof ref.refId !== 'string' || !ref.refId) continue;
+    const fingerprint = typeof ref.contentFingerprint === 'string' ? ref.contentFingerprint : '';
     if (ref.sourceOwner === 'EXTERNAL') {
       const url = typeof ref.normalizedUrl === 'string' ? ref.normalizedUrl : undefined;
-      const pub = typeof ref.publisherKey === 'string' ? ref.publisherKey : 'Tài liệu tham khảo';
-      out.push({
+      const pubKey = typeof ref.publisherKey === 'string' ? ref.publisherKey : '';
+      const pubLabel = (pubKey ? publisherLabelByKey.get(pubKey) : undefined) ?? (pubKey || 'Tài liệu tham khảo');
+      const identityKey = `EXTERNAL:${url ?? (typeof ref.entityId === 'string' ? ref.entityId : ref.refId)}:${fingerprint}`;
+      pushOrGroup(identityKey, {
         refId: ref.refId,
-        label: truncateText(pub, 200),
+        label: truncateText(pubLabel, 200),
         sectionLabel: truncateText(url ?? (typeof ref.sectionLocator === 'string' ? ref.sectionLocator : 'Tài liệu ngoài'), 200),
-        ...(url ? { href: url.slice(0, 500) } : {}),
+        ...(url ? { href: url.slice(0, 1_000) } : {}),
         kind: 'EXTERNAL_DOC',
       });
       continue;
     }
     const entityId = typeof ref.entityId === 'string' ? ref.entityId : '';
+    const versionScope = `${typeof ref.courseVersionId === 'string' ? ref.courseVersionId : ''}:${typeof ref.lessonVersionId === 'string' ? ref.lessonVersionId : ''}`;
     const roadmap = roadmapById.get(entityId);
     if (roadmap) {
-      out.push({
+      const identityKey = `ROADMAP:${entityId}:${fingerprint}:${versionScope}`;
+      pushOrGroup(identityKey, {
         refId: ref.refId,
         label: truncateText(roadmap.title, 200),
         sectionLabel: 'Tổng quan lộ trình',
@@ -134,7 +170,10 @@ export function formatCatalogDisplaySources(
                 ? 'Tổng quan lộ trình kỹ năng'
                 : undefined;
     if (!item || !knownSectionLabel) unavailable = true;
-    out.push({
+    const identityKey = item
+      ? `ITEM:${entityId}:${fingerprint}:${versionScope}`
+      : `UNRESOLVED:${ref.refId}`;
+    pushOrGroup(identityKey, {
       refId: ref.refId,
       label: truncateText(item?.title ?? 'Nguồn học NexEdu', 200),
       sectionLabel: knownSectionLabel ?? 'Nguồn chưa xác minh',
@@ -303,7 +342,7 @@ export class UnifiedWorkspaceService {
         const payload = !expired ? (row.payload as { title?: unknown; summary?: unknown } | null) : null;
         const rawTitle = cleanText(payload?.title);
         const rawSummary = cleanText(payload?.summary);
-        const title = rawTitle ? truncateText(`Phân tích · ${rawTitle}`, 120) : (expired ? 'Kết quả không còn khả dụng' : 'Kết quả học tập');
+        const title = rawTitle ? truncateText(`Phân tích · ${rawTitle}`, 120) : (expired ? 'Kết quả không còn khả dụng' : 'Kết quả phân tích');
         const createdAt = row.createdAt.toISOString();
         return {
           schemaVersion: 1 as const,
@@ -567,7 +606,15 @@ export class UnifiedWorkspaceService {
         status = isTransientAvailabilityError(err) ? 'UNAVAILABLE' : 'REVOKED';
       }
     }
-    const payload = artifact.payload as { title: string; summary: string; body: string; limitations: string[] } | null;
+    const payload = artifact.payload as {
+      title: string;
+      summary: string;
+      body: string;
+      limitations: string[];
+      criterionVerification?: unknown;
+      recommendation?: unknown;
+      optionLabels?: unknown;
+    } | null;
     let displaySources: AiDisplaySourceV1[] | undefined;
     if (status === 'AVAILABLE' && Array.isArray(artifact.sourceRefs) && artifact.sourceRefs.length) {
       const hasCatalogRefs = artifact.sourceRefs.some((source: unknown) => !!source && typeof source === 'object'
@@ -588,6 +635,15 @@ export class UnifiedWorkspaceService {
     const displayLimitations = status === 'AVAILABLE' && payload?.limitations
       ? mapDisplayLimitations(payload.limitations)
       : undefined;
+    const parsedCriterionVerification = status === 'AVAILABLE' && payload?.criterionVerification
+      ? aiCriterionArtifactViewV1Schema.safeParse(payload.criterionVerification)
+      : undefined;
+    const parsedRecommendation = status === 'AVAILABLE' && payload?.recommendation
+      ? aiAnalysisRecommendationV1Schema.safeParse(payload.recommendation)
+      : undefined;
+    const parsedOptionLabels = status === 'AVAILABLE' && payload?.optionLabels
+      ? aiAnalysisOptionLabelsV1Schema.safeParse(payload.optionLabels)
+      : undefined;
     return aiUnifiedArtifactViewV1Schema.parse({
       schemaVersion: 1,
       id,
@@ -599,10 +655,16 @@ export class UnifiedWorkspaceService {
       expiresAt: artifact.payloadExpiresAt.toISOString(),
       ...(status === 'AVAILABLE' && payload ? {
         resultHash: artifact.resultHash,
-        ...payload,
+        title: payload.title,
+        summary: payload.summary,
+        body: payload.body,
+        limitations: payload.limitations,
         sources: artifact.sourceRefs,
         ...(displaySources?.length ? { displaySources } : {}),
         ...(displayLimitations?.length ? { displayLimitations } : {}),
+        ...(parsedCriterionVerification?.success ? { criterionVerification: parsedCriterionVerification.data } : {}),
+        ...(parsedRecommendation?.success ? { recommendation: parsedRecommendation.data } : {}),
+        ...(parsedOptionLabels?.success ? { optionLabels: parsedOptionLabels.data } : {}),
       } : {}),
     });
   }
