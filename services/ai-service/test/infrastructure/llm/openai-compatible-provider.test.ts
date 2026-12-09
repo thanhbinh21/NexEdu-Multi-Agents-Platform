@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getEncoding } from 'js-tiktoken';
 import { describe, expect, it, vi } from 'vitest';
-import { AiProviderRegistry, normalizeNullishMainDecisionFields } from '../../../src/infrastructure/llm/provider-registry.js';
+import { AiProviderRegistry, normalizeNullishMainDecisionFields, unifiedModelOutputs } from '../../../src/infrastructure/llm/provider-registry.js';
 import { aiRunDecisionV2Schema } from '@lms/types';
 import { OpenAiCompatibleProviderAdapter, OpenAiCompatibleProviderTransport, toStrictJsonSchema } from '../../../src/infrastructure/llm/openai-compatible-provider.js';
 import { type fetchBounded } from '@lms/nestjs-common';
@@ -1317,5 +1317,61 @@ describe('Groq provider adapter', () => {
       text: 'INNER JOIN chỉ giữ dòng khớp.',
       sourceRefIds: [],
     });
+  });
+
+  it('validates and normalizes ai.analysis.result.v3 up to 24k chars and sanitizes ordinary synthesis recommendation metadata without relaxing criterionAssessment', () => {
+    const schema = unifiedModelOutputs.get('ai.analysis.result.v3')!;
+    const refA = randomUUID();
+    const longBody = `${'Phân tích Authentication và Authorization trong Spring Security. '.repeat(260)}[${refA}]`;
+    expect(longBody.length).toBeGreaterThan(12_000);
+    expect(longBody.length).toBeLessThan(24_000);
+
+    const parsed = schema.parse({
+      schemaVersion: 3,
+      title: 'Authentication vs Authorization trong Spring Security',
+      summary: '  Tóm tắt trọng tâm.  ',
+      body: longBody,
+      sourceRefIds: [refA, refA],
+      limitations: ['   ', 'Nguồn chưa nêu ví dụ Spring Security 7.', 'Nguồn chưa nêu ví dụ Spring Security 7.', 'x'.repeat(550)],
+      recommendation: {
+        optionIds: ['Tách Authentication và Method Security'],
+        summary: 'Kết hợp SecurityFilterChain và @PreAuthorize.',
+        conditions: [
+          { text: '  ', optionId: 'blank-text' },
+          { text: 'Kiểm tra quyền sở hữu tài nguyên trong service.', optionId: '   ', criterionId: null },
+          { text: 'Áp dụng ACL nếu phân quyền theo tenant.', optionId: 'Phương án Tenant' },
+        ],
+        sourceRefIds: [refA, refA],
+      },
+      criterionAssessment: null,
+    });
+
+    expect(parsed.sourceRefIds).toEqual([refA]);
+    expect((parsed.body as string).length).toBeGreaterThan(12_000);
+    expect(parsed.limitations).toEqual(['Nguồn chưa nêu ví dụ Spring Security 7.', 'x'.repeat(500)]);
+    expect(parsed.criterionAssessment).toBeUndefined();
+    expect(parsed.recommendation).toEqual({
+      optionIds: ['Tach-Authentication-va-Method-Security'],
+      summary: 'Kết hợp SecurityFilterChain và @PreAuthorize.',
+      conditions: [
+        { text: 'Kiểm tra quyền sở hữu tài nguyên trong service.' },
+        { text: 'Áp dụng ACL nếu phân quyền theo tenant.', optionId: 'Phuong-an-Tenant' },
+      ],
+      sourceRefIds: [refA],
+    });
+
+    const strictInvalidWithMatrix = schema.safeParse({
+      schemaVersion: 3,
+      title: 'Strict matrix test',
+      summary: 'Summary',
+      body: 'Body',
+      sourceRefIds: [],
+      limitations: [],
+      criterionAssessment: {
+        packetId: 'not-a-sha256',
+        cells: [],
+      },
+    });
+    expect(strictInvalidWithMatrix.success).toBe(false);
   });
 });

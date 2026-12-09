@@ -5,6 +5,7 @@ import { ownerStructureEditChangeV3Schema } from './owner-edit.js';
 
 export const AI_LEGACY_ENGINE_VERSION = 'LEGACY_V1';
 export const AI_UNIFIED_ENGINE_VERSION = 'UNIFIED_V1';
+export const AI_ANALYSIS_BODY_MAX_CHARS = 24_000;
 export const AI_UNIFIED_LIMITS = {
   runGenerates: 6,
   runDeadlineMs: 180_000,
@@ -421,7 +422,7 @@ export const childTaskBindingV1Schema = z.object({
 export type ChildTaskBindingV1 = z.infer<typeof childTaskBindingV1Schema>;
 
 const unifiedReadCatalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
-const artifactContent = { title: text(200), summary: text(2_000), body: answerText };
+const artifactContent = { title: text(200), summary: text(2_000), body: text(AI_ANALYSIS_BODY_MAX_CHARS) };
 const suggestedIntent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('APPEND_SKILL'), skillRoadmapId: unifiedReadCatalogId, summary: text(1_000) }).strict(),
   z.object({ kind: z.enum(['CONTINUE_STUDY', 'ROADMAP']), summary: text(1_000) }).strict(),

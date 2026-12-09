@@ -10,6 +10,7 @@ import {
 } from '@lms/types';
 import type { AiStudySession } from '../generated/prisma/index.js';
 import { unifiedModelOutputs } from '../infrastructure/llm/provider-registry.js';
+import { stripPlainTextCitationMarkers } from '../learning-research/knowledge-analyst.js';
 import { operatorError } from '../learning-operator/operator-task.service.js';
 
 export type StudyInvocation = 'START' | 'RESPOND' | 'HINT' | 'REVEAL' | 'NEXT' | 'FINISH';
@@ -349,6 +350,9 @@ export function coachBatchMessages(
       'Use the learner’s language (Vietnamese when the goal is in Vietnamese). Never issue grades, infer mastery, or change schedules.',
       `Return JSON strictly matching schemaVersion 1: { schemaVersion: 1, questions: [...], sourceRefIds: [...], limitations: [...] }. Generate exactly ${targetCount} distinct, progressively varied recall and practical scenario questions covering the goal and agenda topics.`,
       'Adapt question framing and explanation tone to learnerProfile when helpful while prioritizing the session goal.',
+      ...(analysisContext ? [
+        'When analysisContext is provided, base the quiz questions, practical scenarios, and distractors directly on the key findings, distinctions, mechanisms, and pitfalls in analysisContext so the learner is quizzed on the exact analysis just produced (do not include raw UUID citation markers in questions or explanations).',
+      ] : []),
       'For EVERY question in questions: include ONLY { prompt, choices, correctIndex, explanation, focusConcept }. choices must have exactly 4 distinct concise strings formatted as ["A. ...", "B. ...", "C. ...", "D. ..."]. correctIndex must be an integer 0..3 matching the right option. explanation must clearly explain in 1-3 concise sentences why the right option is correct and why the common distractor is wrong. focusConcept must be a short 2-8 word concept label.',
       'Never include null fields or extra properties. Cite only given reference ids.',
       ...(useGeneralOnly || evidenceMode === 'MIXED'
@@ -366,8 +370,8 @@ export function coachBatchMessages(
       ...(analysisContext ? {
         analysisContext: {
           title: analysisContext.title,
-          summary: analysisContext.summary,
-          keyFindings: analysisContext.body.slice(0, 2_500),
+          summary: stripPlainTextCitationMarkers(analysisContext.summary),
+          keyFindings: stripPlainTextCitationMarkers(analysisContext.body).slice(0, 6_000),
         },
       } : {}),
       sources: visibleSources,
@@ -445,8 +449,8 @@ export function coachMessages(kind: StudyInvocation, stage: AiStudySessionStageV
       ...(analysisContext ? {
         analysisContext: {
           title: analysisContext.title,
-          summary: analysisContext.summary,
-          keyFindings: analysisContext.body.slice(0, 2_500),
+          summary: stripPlainTextCitationMarkers(analysisContext.summary),
+          keyFindings: stripPlainTextCitationMarkers(analysisContext.body).slice(0, 6_000),
         },
       } : {}),
       sources: visibleSources,

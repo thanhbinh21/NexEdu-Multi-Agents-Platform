@@ -786,5 +786,28 @@ describe('Knowledge Analyst criterion-evidence verification', () => {
     expect(dupRefsDeduped.recommendation?.summary).not.toContain('(Điều kiện:');
     expect(dupRefsDeduped.artifact?.summary).not.toContain(ev18Id);
     expect(dupRefsDeduped.artifact?.summary).toContain('Ưu tiên PostgreSQL 18');
+
+    const longSynthBinding = {
+      schemaVersion: 1 as const, taskId: randomUUID(), revision: 1, parentEpoch: 1, workflowEpoch: 1, writerGeneration: 1,
+      goalHash: packet.goalHash, contextHash: packet.packetHash, inputHash: serviceBodyHash({ goal: 'auth' }),
+      parentRunId: randomUUID(), conversationId: randomUUID(), ownerId: 'learner-1', kind: 'KNOWLEDGE_ANALYST' as const,
+      purpose: 'ANALYSIS' as const, profileVersion: 'p-1', sourceRefIds: [ev17Id], allocationId: randomUUID(),
+      deadlineAt: future, expiresAt: future,
+      analysisOutputSchemaRef: 'ai.analysis.result.v3' as const,
+      goal: 'Authentication vs Authorization',
+    };
+    const longSynthBody = `${'SecurityFilterChain tách biệt AuthenticationFilter và AuthorizationFilter. '.repeat(220)}[${ev17Id}]`;
+    expect(longSynthBody.length).toBeGreaterThan(12_000);
+    const boundLong = bindAnalysisResult(longSynthBinding, {
+      schemaVersion: 3,
+      title: 'Spring Security Authentication vs Authorization',
+      summary: `Tóm tắt [${ev17Id}].`,
+      body: longSynthBody,
+      sourceRefIds: [ev17Id],
+      limitations: [],
+    });
+    expect(boundLong.artifact?.body.length).toBeGreaterThan(12_000);
+    expect(boundLong.artifact?.body).toContain(ev17Id);
+    expect(boundLong.artifact?.summary).toBe('Tóm tắt.');
   });
 });

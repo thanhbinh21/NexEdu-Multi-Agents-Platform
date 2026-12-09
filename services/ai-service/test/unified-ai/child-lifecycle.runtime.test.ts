@@ -296,6 +296,61 @@ it('hands off Knowledge Analyst artifact to Study Coach on JOIN_CHILD when follo
     expect.objectContaining({ isBackgroundHandoff: true, fromTaskId: f.child.id, artifactId, title: result.title }),
     expect.anything(),
   );
+
+  const f2 = workerFixture();
+  const artifactId2 = randomUUID();
+  Object.assign(f2.child, {
+    status: 'COMPLETED',
+    joinedAt: null,
+    backgroundRevision: 2,
+    result: bound,
+    resultHash: serviceBodyHash(bound),
+    resultRevision: 1,
+    binding: {
+      ...f2.child.binding,
+      goal: 'Phân tích chuyên sâu',
+      followUpChildKind: 'STUDY_COACH',
+      followUpGoal,
+    },
+  });
+  Object.assign(f2.child.parentRun, {
+    profileVersion: binding.profileVersion,
+    termsVersion: 'terms',
+  });
+  Object.assign(f2.tx, {
+    learningCompanionConversation: {
+      findUnique: vi.fn(async () => ({
+        id: binding.conversationId,
+        ownerId: binding.ownerId,
+        status: 'ACTIVE',
+        engineVersion: 'UNIFIED_V1',
+        payloadExpiresAt: new Date(Date.now() + 60_000),
+        profileVersion: binding.profileVersion,
+        termsVersion: 'terms',
+      })),
+    },
+    aiUnifiedArtifact: { create: vi.fn(async () => ({ id: artifactId2 })) },
+    aiUnifiedRun: { ...f2.tx.aiUnifiedRun, update: vi.fn(async () => ({})) },
+  });
+  Object.assign(f2.tx.aiChildTask, { findFirst: vi.fn(async () => null) });
+  const detachedHandoff = vi.fn(async () => ({ text: 'Mở ôn tập', sessionId: randomUUID() }));
+  Object.assign(f2.runtime, { delegationHandler: { handoffToStudyCoach: detachedHandoff } });
+  const joinJob2 = { ...f2.job, kind: 'JOIN_CHILD' as const, jobId: randomUUID(), targetRevision: 2 };
+  f2.rows.push({
+    id: joinJob2.jobId,
+    job: joinJob2,
+    schemaVersion: 4,
+    status: 'V4',
+    deliveryRevision: 1,
+    deliveryState: 'DELIVERED',
+    dedupeKey: 'join-handoff-detached',
+  } as never);
+  let detachedTask: ((signal: AbortSignal) => Promise<void>) | undefined;
+  await f2.service.handle(joinJob2, f2.permits as never, undefined, (fn) => { detachedTask = fn; });
+  expect(detachedHandoff).not.toHaveBeenCalled();
+  expect(detachedTask).toBeTypeOf('function');
+  await detachedTask!(new AbortController().signal);
+  expect(detachedHandoff).toHaveBeenCalledTimes(1);
 });
 
 it('assertArtifactCurrent allows completed Analyst artifacts while follow-up Study Coach is running/failed, and blocks CANCELLED or non-handoff RUNNING', async () => {
