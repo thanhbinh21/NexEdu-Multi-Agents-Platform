@@ -372,7 +372,7 @@ describe('Unified Main persisted invocation', () => {
     vi.spyOn(service, 'buildContext').mockResolvedValue({ packet,
       bundle: { query: 'Explain authentication', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } });
     vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
-    vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID',
+    const invokeSpy = vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID',
       authoritativeSettledInvalidResponse: true, harness: { dispatchCertainty: 'SENT' } } as any);
 
     const outcome = await service.runTurn({ turnId: 'turn', conversationId: 'conversation', ownerId: actor.userId, writerGeneration: 1 } as any,
@@ -394,7 +394,7 @@ describe('Unified Main persisted invocation', () => {
     vi.spyOn(service, 'buildContext').mockResolvedValue({ packet,
       bundle: { query: 'Explain authentication', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } });
     vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
-    vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID',
+    const invokeSpy = vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID',
       harness: { dispatchCertainty: 'SENT' } } as any);
 
     const outcome = await service.runTurn({ turnId: 'turn', conversationId: 'conversation', ownerId: actor.userId, writerGeneration: 1 } as any,
@@ -417,7 +417,7 @@ describe('Unified Main persisted invocation', () => {
     vi.spyOn(service, 'buildContext').mockResolvedValue({ packet,
       bundle: { query: 'Explain authentication', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } });
     vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
-    vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'SETTLED', requestId: 'request', result: { schemaVersion: 1,
+    const invokeSpy = vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'SETTLED', requestId: 'request', result: { schemaVersion: 1,
       kind: 'ANSWER', text: 'Unsupported citation.', sourceRefIds: ['missing-passage'] } } as any);
 
     const outcome = await service.runTurn({ turnId: 'turn', conversationId: 'conversation', ownerId: actor.userId, writerGeneration: 1 } as any,
@@ -1821,5 +1821,369 @@ describe('Unified Main persisted invocation', () => {
     expect(compacted[1]?.data).not.toHaveProperty('nextCursor');
     expect(compacted[1]?.data?.relations).toEqual([{ fromPlacementId: 'a', toPlacementId: 'b', type: 'PREREQUISITE' }]);
     expect(compacted[2]?.data?.nextCursor).toBe('cursor-latest');
+  });
+
+  it('preserves technical keywords past Vietnamese lead text in external acquisition excerpt selection', async () => {
+    const fillerTail = 'x '.repeat(1_800);
+    const html = `<html><head><title>PostgreSQL Release Notes</title></head><body><main>`
+      + `<h1>Overview</h1><p>${fillerTail}</p>`
+      + `<h2>SQL/JSON Features</h2><p>PostgreSQL 17 supports JSON_TABLE to query JSON values as relational columns safely.</p>`
+      + `</main></body></html>`;
+    const longVietnameseQuery = 'Xin hãy phân tích thật kỹ càng và chi tiết dựa trên tài liệu chính thức xem hệ quản trị cơ sở dữ liệu nào đáp ứng tốt cho bài toán của nhóm chúng tôi '
+      + 'khi đội ngũ kỹ thuật đang cân nhắc kỹ lưỡng giữa các phiên bản ổn định trong hệ thống backend hiện đại\n'
+      + 'So sánh hỗ trợ JSON_TABLE giữa PostgreSQL 16 và PostgreSQL 17';
+
+    const ext = await acquireApprovedExternalEvidence({
+      query: longVietnameseQuery,
+      urls: ['https://www.postgresql.org/docs/17/release-17.html'],
+      signal: new AbortController().signal,
+      runExpiresAt: new Date(Date.now() + 300_000),
+      deps: {
+        fetchUrl: async () => Object.assign(Readable.from([html]), {
+          statusCode: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }) as any,
+      },
+    });
+
+    expect(ext.passages).toHaveLength(1);
+    expect(ext.passages[0]!.text).toContain('JSON_TABLE');
+  });
+
+  it('B2: infers targeted publishers, balances multi-option/version candidates within 2/4 bounds, keeps explicit seeds outside inferred family, and deduplicates derived analysis packets', async () => {
+    const { inferApprovedPublisherKeys } = externalAcquisition;
+
+    // React Hooks without explicit "React" word still target react-docs; NestJS prefers nestjs-site-docs without FastAPI.
+    expect(inferApprovedPublisherKeys('So sánh useState, useReducer và useRef cho form')).toEqual(['react-docs']);
+    expect(inferApprovedPublisherKeys('NestJS Express và Fastify khi giữ Multer')).toEqual(['nestjs-site-docs']);
+    // Generic words or substring collisions must not trigger unrelated publishers.
+    expect(inferApprovedPublisherKeys('Quản lý bài toán cấu trúc dữ liệu nội bộ')).toEqual([]);
+
+    // No-match returns NO_MATCH with 0 HTTP fetches (no nodejs-docs fallback).
+    const noMatchFetch = vi.fn();
+    const noMatch = await acquireApprovedExternalEvidence({
+      query: 'Redis Sorted Set leaderboard',
+      signal: new AbortController().signal,
+      runExpiresAt: new Date(Date.now() + 300_000),
+      deps: { fetchUrl: noMatchFetch as any },
+    });
+    expect(noMatch.reason).toBe('NO_MATCH');
+    expect(noMatchFetch).not.toHaveBeenCalled();
+
+    // PG17/18 balanced selection across versions + approved seed outside inferred family + 2/4 cap enforcement.
+    let indexGets = 0;
+    let sourceGets = 0;
+    const fetchedUrls: string[] = [];
+    const pgExt = await acquireApprovedExternalEvidence({
+      query: 'PostgreSQL 17 vs 18 virtual generated columns',
+      subQuestions: [
+        'PostgreSQL 17 virtual generated columns',
+        'PostgreSQL 18 virtual generated columns',
+      ],
+      urls: ['https://nodejs.org/api/events.html'],
+      signal: new AbortController().signal,
+      runExpiresAt: new Date(Date.now() + 300_000),
+      deps: {
+        fetchUrl: async (url: URL) => {
+          fetchedUrls.push(url.href);
+          if (url.href.endsWith('/index.html')) {
+            indexGets++;
+            const html = url.href.includes('/17/')
+              ? '<main><a href="/docs/17/ddl-generated-columns.html">17 Generated Columns</a><a href="/docs/17/sql-select.html">17 SELECT</a><a href="/docs/17/ddl-basics.html">17 Basics</a></main>'
+              : '<main><a href="/docs/18/ddl-generated-columns.html">18 Generated Columns</a><a href="https://docs.python.org/3/library/venv.html">Python venv</a></main>';
+            return Object.assign(Readable.from([html]), {
+              statusCode: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            }) as any;
+          }
+          sourceGets++;
+          const body = url.href.includes('/17/')
+            ? '<main><p>PostgreSQL 17 supports stored generated columns only.</p></main>'
+            : url.href.includes('/18/')
+              ? '<main><p>PostgreSQL 18 supports virtual generated columns as the default.</p></main>'
+              : '<main><p>Node.js Events API handles event emitters and listeners.</p></main>';
+          return Object.assign(Readable.from([`<head><title>Doc</title></head><body>${body}</body>`]), {
+            statusCode: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          }) as any;
+        },
+      },
+    });
+    expect(indexGets).toBeLessThanOrEqual(2);
+    expect(sourceGets).toBeLessThanOrEqual(4);
+    // Explicit seed outside inferred postgresql-docs family is preserved; unrelated python link from index is excluded.
+    expect(pgExt.passages.some(p => p.sourceRef.normalizedUrl === 'https://nodejs.org/api/events.html')).toBe(true);
+    expect(pgExt.passages.some(p => p.sourceRef.normalizedUrl?.includes('docs.python.org'))).toBe(false);
+    expect(pgExt.passages.some(p => p.sourceRef.normalizedUrl?.includes('/docs/17/'))).toBe(true);
+    expect(pgExt.passages.some(p => p.sourceRef.normalizedUrl?.includes('/docs/18/'))).toBe(true);
+
+    // Analysis packet rebuild drops unrelated Catalog noise while preserving relevant and selected passages.
+    const nowIso = new Date().toISOString();
+    const futureIso = new Date(Date.now() + 120_000).toISOString();
+    const noisyBase = buildAiContextPacket({
+      ownerId: 'learner-1',
+      conversationId: '00000000-0000-4000-8000-000000000090',
+      turnId: '00000000-0000-4000-8000-000000000091',
+      runId: '00000000-0000-4000-8000-000000000092',
+      purpose: 'MAIN',
+      goal: 'So sánh PostgreSQL 17 và 18 về virtual generated columns',
+      policyVersion: 'p1',
+      termsVersion: 't1',
+      profileVersion: 'pr1',
+      consentRevision: 1,
+      createdAt: nowIso,
+      expiresAt: futureIso,
+      passages: [
+        {
+          sourceRef: { schemaVersion: 1, refId: 'cat-python-venv', sourceOwner: 'CATALOG', entityId: 'python-venv', sectionLocator: 'item.summary', contentFingerprint: 'b'.repeat(64) },
+          rights: { schemaVersion: 1, accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'CONTENT', fetchedAt: nowIso, expiresAt: futureIso },
+          text: 'Python virtualenv creates isolated virtual environments for Python packages.',
+        },
+      ],
+    });
+    const cleaned = rebuildPacketWithPassages(noisyBase, pgExt.passages, true);
+    expect(cleaned.passages.some(p => p.sourceRef.refId === 'cat-python-venv')).toBe(false);
+    expect(cleaned.passages.some(p => p.sourceRef.sourceOwner === 'EXTERNAL')).toBe(true);
+
+    // Single bounded gap pass inside the same invocation covers an uncovered subQuestion within 2/4 bounds.
+    let gapSourceGets = 0;
+    const kafkaRabbitExt = await acquireApprovedExternalEvidence({
+      query: 'So sánh Kafka và RabbitMQ Streams về event replay',
+      subQuestions: [
+        'Kafka retained log consumer offset replay',
+        'RabbitMQ Streams non-destructive replay',
+      ],
+      signal: new AbortController().signal,
+      runExpiresAt: new Date(Date.now() + 300_000),
+      deps: {
+        fetchUrl: async (url: URL) => {
+          if (url.href === 'https://kafka.apache.org/43/') {
+            return Object.assign(Readable.from(['<main><a href="/43/documentation/design/">Kafka Design</a></main>']), {
+              statusCode: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            }) as any;
+          }
+          if (url.href === 'https://www.rabbitmq.com/sitemap.xml') {
+            return Object.assign(Readable.from(['<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://www.rabbitmq.com/docs/streams</loc></url><url><loc>https://www.rabbitmq.com/docs/compare/kafka</loc></url></urlset>']), {
+              statusCode: 200,
+              headers: { 'content-type': 'application/xml' },
+            }) as any;
+          }
+          gapSourceGets++;
+          const body = url.href.includes('kafka.apache.org')
+            ? '<main><p>Apache Kafka retains log segments and tracks consumer offsets for replay.</p></main>'
+            : url.href.includes('/docs/streams')
+              ? '<main><p>RabbitMQ Streams provide non-destructive multi-consumer message replay.</p></main>'
+              : '<main><p>RabbitMQ overview comparison.</p></main>';
+          return Object.assign(Readable.from([`<head><title>Broker Docs</title></head><body>${body}</body>`]), {
+            statusCode: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          }) as any;
+        },
+      },
+    });
+    expect(gapSourceGets).toBeLessThanOrEqual(4);
+    expect(kafkaRabbitExt.passages.some(p => p.sourceRef.publisherKey === 'kafka-docs')).toBe(true);
+    expect(kafkaRabbitExt.passages.some(p => p.sourceRef.normalizedUrl === 'https://www.rabbitmq.com/docs/streams')).toBe(true);
+  });
+
+  it('delegates KNOWLEDGE_ANALYST across turns without 409 SOURCE_UNAVAILABLE when analysis cleanup drops prior non-relevant sources', async () => {
+    const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const { service } = fixture();
+    const conversationId = uid(91);
+    const turn1Id = uid(92);
+    const turn2Id = uid(93);
+    const runId = uid(94);
+    const priorExtRefId = uid(99);
+    const priorCatalogRefId = 'cat-python-venv';
+    const catPgRefId = uid(95);
+    const nowIso = new Date().toISOString();
+    const futureIso = new Date(Date.now() + 300_000).toISOString();
+
+    const packet = buildAiContextPacket({
+      ownerId: actor.userId,
+      conversationId,
+      turnId: turn2Id,
+      runId,
+      purpose: 'MAIN',
+      goal: 'So sánh PostgreSQL 17 và 18 về virtual generated columns',
+      policyVersion: 'unified-ai-v1',
+      termsVersion: 'terms-v1',
+      profileVersion: 'profile-v1',
+      consentRevision: 1,
+      createdAt: nowIso,
+      expiresAt: futureIso,
+      passages: [
+        {
+          sourceRef: { schemaVersion: 1, refId: priorCatalogRefId, sourceOwner: 'CATALOG', entityId: 'python-venv', sectionLocator: 'item.summary', contentFingerprint: 'b'.repeat(64) },
+          rights: { schemaVersion: 1, accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'CONTENT', fetchedAt: nowIso, expiresAt: futureIso },
+          text: 'Python virtualenv isolates Python environments.',
+        },
+      ],
+    });
+    // Prior turn external history (`priorExtRefId`) and noisy Catalog passage (`priorCatalogRefId`) are cleaned cleanly during analysis handoff.
+    const priorPacket = buildAiContextPacket({
+      ownerId: actor.userId,
+      conversationId,
+      turnId: turn1Id,
+      runId: uid(96),
+      purpose: 'MAIN',
+      goal: 'Python virtualenv là gì?',
+      policyVersion: 'unified-ai-v1',
+      termsVersion: 'terms-v1',
+      profileVersion: 'profile-v1',
+      consentRevision: 1,
+      createdAt: nowIso,
+      expiresAt: futureIso,
+      passages: [
+        {
+          sourceRef: {
+            schemaVersion: 2,
+            refId: priorExtRefId,
+            sourceOwner: 'EXTERNAL',
+            entityId: 'react.useState',
+            sectionLocator: 'reference',
+            contentFingerprint: 'b'.repeat(64),
+            publisherKey: 'react-docs',
+            rightsRef: 'REACT_DOCS',
+            normalizedUrl: 'https://react.dev/reference/react/useState',
+            fetchedAt: nowIso,
+            expiresAt: futureIso,
+          },
+          rights: { schemaVersion: 1, accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'CONTENT', fetchedAt: nowIso, expiresAt: futureIso },
+          text: 'useState is a React Hook that lets you add a state variable to your component.',
+        },
+      ],
+    });
+    const run: any = {
+      id: runId,
+      turnId: turn2Id,
+      ownerId: actor.userId,
+      conversationId,
+      status: 'QUEUED',
+      purpose: 'MAIN',
+      revision: 1,
+      workflowEpoch: 1,
+      writerGeneration: 1,
+      deadlineAt: new Date(Date.now() + 60_000),
+      policyVersion: 'unified-ai-v1',
+      termsVersion: 'terms-v1',
+      profileVersion: 'profile-v1',
+      consentRevision: 1,
+      payloadExpiresAt: new Date(Date.now() + 60_000),
+    };
+
+    Object.assign(service.prisma, {
+      learningCompanionConversation: { findUnique: vi.fn(async () => ({ id: conversationId, ownerId: actor.userId, workingState: null })), updateMany: vi.fn(async () => ({ count: 1 })) },
+      aiLearnerPreference: { findMany: vi.fn(async () => []) },
+      aiUnifiedRun: {
+        findUnique: vi.fn(async () => run),
+        findMany: vi.fn(async () => [{
+          id: uid(96),
+          ownerId: actor.userId,
+          conversationId,
+          turnId: turn1Id,
+          status: 'COMPLETED',
+          purpose: 'MAIN',
+          contextHash: priorPacket.packetHash,
+          goalHash: priorPacket.goalHash,
+          profileVersion: priorPacket.profileVersion,
+          termsVersion: priorPacket.termsVersion,
+          policyVersion: priorPacket.policyVersion,
+          consentRevision: priorPacket.consentRevision,
+          contextPacket: priorPacket,
+          payloadExpiresAt: futureIso,
+          steps: historicalMainStep(),
+        }]),
+        updateMany: vi.fn(async ({ data }) => { Object.assign(run, data); return { count: 1 }; }),
+      },
+      aiRunStepReservation: { findMany: vi.fn(async () => []) },
+      learningCompanionTurn: {
+        findMany: vi.fn(async () => [{
+          id: turn1Id,
+          ownerId: actor.userId,
+          conversationId,
+          sequence: 1,
+          status: 'COMPLETED',
+          input: { text: 'React useState là gì?' },
+          result: {
+            answer: {
+              groundingStatus: 'GROUNDED',
+              blocks: [{ text: 'useState manages component state.', evidence: 'GROUNDED', citationRefs: [priorExtRefId] }],
+              supportingSources: [],
+              relatedResources: [],
+            },
+            contextSummary: [],
+          },
+        }]),
+      },
+      aiContextPacket: { create: vi.fn(async () => ({ id: uid(97) })) },
+    });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    vi.mocked(service.routeConsentFor).mockResolvedValue({ approvedRoutes: [{ dataClasses: ['GENERAL'] }] } as any);
+    vi.spyOn(service, 'buildContext').mockResolvedValue({
+      packet,
+      bundle: { query: 'So sánh PostgreSQL 17 và 18', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+    });
+    vi.spyOn(service, 'assertPacketCurrent').mockImplementation(async (_a, pkt) => pkt as any);
+    const invokeSpy = vi.spyOn(service, 'invoke').mockResolvedValue({
+      status: 'SETTLED',
+      result: {
+        schemaVersion: 2,
+        kind: 'DELEGATE',
+        childKind: 'KNOWLEDGE_ANALYST',
+        goal: 'So sánh PostgreSQL 17 và 18 về virtual generated columns',
+        optionLabels: { 'opt-pg17': 'PostgreSQL 17', 'opt-pg18': 'PostgreSQL 18' },
+        analysisBrief: { preferences: [], focusNotes: [] },
+        criterionAssessment: {
+          options: [
+            { id: 'opt-pg17', productId: 'postgresql', release: '17' },
+            { id: 'opt-pg18', productId: 'postgresql', release: '18' },
+          ],
+          criteria: [
+            { id: 'c1', text: 'Hỗ trợ virtual generated column mặc định' },
+          ],
+        },
+      },
+    } as any);
+    const retrieveMock = vi.fn(async () => ({
+          bundle: {
+            query: 'PostgreSQL 18',
+            passages: [{
+              refId: catPgRefId,
+              target: { kind: 'ITEM', itemId: 'postgresql-generated-columns' },
+              title: 'PostgreSQL 18 Virtual Generated Columns',
+              locator: 'coreIdea:virtual-generated-columns',
+              contentHash: 'd'.repeat(64),
+              retrievedAt: nowIso,
+              text: 'PostgreSQL 18 adds virtual generated columns by default.',
+            }],
+            relatedResources: [],
+            retrievalReason: 'MATCH',
+          },
+          diagnostics: { omissions: [] },
+        }));
+    Object.assign(service, {
+      grounding: {
+        retrieveCompanionKnowledgeWithDiagnostics: retrieveMock,
+      },
+    });
+    let capturedFrozenPacket: any;
+    const delegateMock = vi.fn(async (_actor: any, _run: any, _decision: any, frozenPacket: any) => {
+      capturedFrozenPacket = frozenPacket;
+      return { text: 'Đang phân tích sâu.', taskId: uid(98) };
+    });
+    service.attachDelegation({ delegate: delegateMock });
+
+    const outcome = await service.runTurn(
+      { turnId: turn2Id, conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: turn2Id, sequence: 2, input: { text: 'So sánh PostgreSQL 17 và 18 về virtual generated columns' } } as any,
+      new AbortController().signal,
+    );
+    expect(outcome.status).toBe('COMPLETED');
+    expect(invokeSpy).toHaveBeenCalledTimes(1);
+    expect(delegateMock).toHaveBeenCalledTimes(1);
+    expect(capturedFrozenPacket.passages.some((p: any) => p.sourceRef.refId === priorCatalogRefId)).toBe(false);
+    expect(capturedFrozenPacket.passages.some((p: any) => p.sourceRef.refId === catPgRefId)).toBe(true);
   });
 });

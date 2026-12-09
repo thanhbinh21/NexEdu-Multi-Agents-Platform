@@ -219,4 +219,30 @@ describe('Provider-Agnostic ENV Configuration (NEXEDU_AI_<SCOPE>_*)', () => {
     expect(badUrl.valid).toBe(false);
     expect(badUrl.errors[0]).toContain('BASE_URL:MISSING_OR_INVALID_PUBLIC_HTTPS');
   });
+
+  it('permits high reasoningEffort on deepseek scope and rejects unsupported efforts', () => {
+    const dsHighEnv: NodeJS.ProcessEnv = {
+      NODE_ENV: 'development',
+      CACHE_REDIS_URL: 'redis://127.0.0.1:6379',
+      RESEARCH_KEY: 'secret-research-key',
+      NEXEDU_AI_RESEARCH_PROVIDER: 'deepseek',
+      NEXEDU_AI_RESEARCH_MODEL: 'deepseek-v4.1-flash',
+      NEXEDU_AI_RESEARCH_BASE_URL: 'https://api.deepseek.example/v1',
+      NEXEDU_AI_RESEARCH_API_KEY_ENV: 'RESEARCH_KEY',
+      NEXEDU_AI_RESEARCH_REASONING_EFFORT: 'high',
+    };
+    expect(validateProviderConfiguration(dsHighEnv)).toEqual({ valid: true, errors: [] });
+    const resolved = resolveConfiguredProviderForCapability('research-text', {
+      maxPromptBytes: 256_000, maxInputTokens: 96_000, maxOutputTokens: 8_000,
+    }, dsHighEnv);
+    expect(resolved.errors).toEqual([]);
+    expect(resolved.config?.reasoningEffort).toBe('high');
+
+    const invalidEffort = validateProviderConfiguration({
+      ...dsHighEnv,
+      NEXEDU_AI_RESEARCH_REASONING_EFFORT: 'max',
+    });
+    expect(invalidEffort.valid).toBe(false);
+    expect(invalidEffort.errors.join(',')).toContain('NEXEDU_AI_RESEARCH_REASONING_EFFORT');
+  });
 });

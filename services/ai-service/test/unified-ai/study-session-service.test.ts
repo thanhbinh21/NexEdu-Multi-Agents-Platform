@@ -7,6 +7,7 @@ vi.mock('../../src/learning-companion/course-roadmap.source.js', () => ({
 }));
 import { getPublicRoadmapCatalog } from '../../src/learning-companion/course-roadmap.source.js';
 import { buildAiContextPacket } from '../../src/learning-companion/unified-context.js';
+import { coachBatchMessages } from '../../src/learning-companion/study-coach.js';
 
 const actor = { userId: 'learner', userRole: 'learner', traceId: 'test' };
 const c = randomUUID(), s = randomUUID(), requestId = randomUUID();
@@ -945,5 +946,55 @@ describe('Study session command journal', () => {
     );
     expect(out.sessionId).toBe(sessionId);
     expect(invokedDeadlineMs).toBeGreaterThan(Date.now());
+  });
+
+  it('coachBatchMessages embeds stripped analysisContext up to 6,000 chars and instructs quiz grounding', () => {
+    const packet = buildAiContextPacket({
+      runId: randomUUID(),
+      conversationId: c,
+      ownerId: actor.userId,
+      turnId: randomUUID(),
+      purpose: 'MAIN',
+      goal: 'Authentication vs Authorization',
+      policyVersion: 'unified-ai-v1',
+      termsVersion: conversation.termsVersion,
+      profileVersion: conversation.profileVersion,
+      consentRevision: conversation.revision,
+      createdAt: new Date().toISOString(),
+      expiresAt: conversation.payloadExpiresAt.toISOString(),
+      passages: [],
+      allowedCapabilities: ['STUDY_COACH'],
+    });
+    const refId = randomUUID();
+    const longAnalysis = `${'AuthenticationFilter thiết lập SecurityContext trước AuthorizationFilter. '.repeat(60)}[${refId}]`;
+    const messages = coachBatchMessages(
+      packet,
+      {
+        ...session,
+        sessionVersion: 2,
+        goal: 'Ôn tập Spring Security',
+        studyState: {
+          schemaVersion: 2,
+          depth: 'STANDARD',
+          evidenceMode: 'GENERAL',
+          questionTarget: 7,
+          currentQuestionIndex: 0,
+          completedQuestionIds: [],
+          currentQuestionAttemptCount: 0,
+          agenda: [{ index: 1, topic: 'Authentication vs Authorization', evidenceMode: 'GENERAL' }],
+        },
+      } as any,
+      {
+        title: 'Spring Security Authentication vs Authorization',
+        summary: `Phân tích hai lớp bảo vệ [${refId}].`,
+        body: longAnalysis,
+      },
+    );
+    expect(messages[0]?.content).toContain('When analysisContext is provided, base the quiz questions');
+    const userPayload = JSON.parse(messages[1]!.content);
+    expect(userPayload.analysisContext.summary).toBe('Phân tích hai lớp bảo vệ.');
+    expect(userPayload.analysisContext.keyFindings.length).toBeGreaterThan(2_500);
+    expect(userPayload.analysisContext.keyFindings.length).toBeLessThanOrEqual(6_000);
+    expect(userPayload.analysisContext.keyFindings).not.toContain(refId);
   });
 });

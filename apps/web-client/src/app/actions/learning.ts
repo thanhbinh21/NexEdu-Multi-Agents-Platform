@@ -346,6 +346,11 @@ export interface LearnerCreatorPathManifestDto {
   accessType?: 'FULL_PATH' | 'TRIAL';
   pathTitle?: string;
   pathSlug?: string;
+  thumbnailUrl?: string | null;
+  description?: string | null;
+  estimatedHours?: number | null;
+  lastAccessedAt?: string | null;
+  nextContentId?: string | null;
   manifest: Record<string, unknown>;
   learningMode: 'FREE' | 'SEQUENTIAL';
   contentOrder: string[];

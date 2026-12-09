@@ -980,6 +980,24 @@ services:
             - "~*.+"
         plugins: *media-protected-plugins
 
+  - name: platform-private-upload-upstream
+    url: http://host.docker.internal:3004
+    connect_timeout: 2000
+    # Private uploads stream up to 100 MiB and verify provider commit metadata.
+    read_timeout: 65000
+    write_timeout: 65000
+    retries: 0
+    routes:
+      - name: media-private-upload-route
+        paths:
+          - /media/api/upload/private
+        strip_path: false
+        methods: [PUT]
+        headers:
+          authorization:
+            - "~*.+"
+        plugins: *media-protected-plugins
+
   - name: ai-service
     url: http://host.docker.internal:3007
     connect_timeout: 2000

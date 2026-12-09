@@ -23,7 +23,7 @@ import {
   type ResearchModeV1,
 } from '@lms/types';
 import { BoundedHttpError, fetchBounded, serviceBodyHash, validatePublicHttpsUrl } from '@lms/nestjs-common';
-import { getEncoding } from 'js-tiktoken';
+import { estimateAdmittedWireTokens, sharedO200kTokenizer } from './token-estimator.js';
 import { aiInferenceIntentV1Schema, isCurrentAiProviderRouteSetConsent, routeMeetsRequirements,
   unifiedRouteSetProfileVersion, type TaskClass } from '../../agent-core/policies/canonical-routes.js';
 export type { UnifiedProviderResultV1 } from '../../agent-core/policies/canonical-routes.js';
@@ -66,7 +66,7 @@ import {
 } from './provider-registry.js';
 
 const MAX_RESPONSE_BYTES = AI_REQUEST_MAX_BYTES;
-const sharedTokenizer = getEncoding('o200k_base');
+const sharedTokenizer = sharedO200kTokenizer;
 type RecordValue = Record<string, unknown>;
 const isRecord = (value: unknown): value is RecordValue => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -370,7 +370,11 @@ function usesMaxTokensField(profile: ProviderProfile): boolean {
 }
 
 function resolveReasoningEffort(profile: ProviderProfile, preparedKind: PreparedProviderRequest['kind'], stepEffort?: string): string | undefined {
-  if (profile.provider === 'deepseek' || profile.provider === 'vibi') return undefined;
+  if (profile.provider === 'vibi') return undefined;
+  if (profile.provider === 'deepseek') {
+    if (profile.reasoningEffort === 'none') return undefined;
+    return profile.reasoningEffort;
+  }
   if (profile.reasoningEffort === 'none') return undefined;
   if (profile.reasoningEffort) return profile.reasoningEffort;
   if (stepEffort) return stepEffort.toLowerCase();
@@ -561,7 +565,7 @@ export class OpenAiCompatibleProviderAdapter {
     const jsonObject = route.capabilities.structuredOutput === 'JSON_OBJECT';
     const instructions = !nativeTools && jsonObject ? [{role:'system',content:'Return one JSON object matching this schema.\n' + json(outputSchema)}] : [];
     const messages = [...instructions,...input.messages as Array<{role:'system'|'user'|'assistant';content:string}>];
-    const maxOutputTokens = request.options.maxOutputTokens;
+    const maxOutputTokens = Math.min(request.options.maxOutputTokens, route.limits.maxOutputTokens);
     const responseFormat = jsonObject ? {type:'json_object'} : {
       type:'json_schema',json_schema:{name:'nexedu_output',strict:false,schema:outputSchema} };
     const body = {model:profile.model,messages,
@@ -572,7 +576,7 @@ export class OpenAiCompatibleProviderAdapter {
       stream:route.options.streaming === true,...(route.options.streaming ? {stream_options:{include_usage:true}} : {})};
     const generationBody = json(body);
     // Compatible providers can tokenize the same wire body differently from the local tokenizer.
-    const inputEstimateTokens = Math.ceil(sharedTokenizer.encode(generationBody,[],[]).length * 1.1) + route.limits.headroom;
+    const inputEstimateTokens = estimateAdmittedWireTokens(generationBody, route.limits.headroom);
     if (!routeMeetsRequirements(route,{taskClass:input.taskClass as TaskClass,inputTokens:inputEstimateTokens,maxOutputTokens,
       wireBytes:Buffer.byteLength(generationBody),structuredOutput:'JSON_OBJECT',tools:nativeTools,streaming:route.options.streaming === true,
       deadlineAt:request.deadlineAt})) {
@@ -740,7 +744,16 @@ export class OpenAiCompatibleProviderAdapter {
       let value: unknown;
       try { value = JSON.parse(message.content); } catch { throw malformed('INVALID_JSON'); }
       const result = unifiedModelOutputs.get(request.inputSchema)?.safeParse(value);
-      if (!result?.success) throw malformed('INVALID_UNIFIED_RESULT');
+      if (!result?.success) {
+        console.warn('[OpenAiCompatibleProviderTransport] Unified schema validation failed', {
+          inputSchema: request.inputSchema,
+          issues: result?.error.issues.slice(0, 6).map((issue) => ({
+            path: issue.path.join('.'),
+            code: issue.code,
+          })) ?? [],
+        });
+        throw malformed('INVALID_UNIFIED_RESULT');
+      }
       return withDetails({result:{mode:'JSON_INTENT',decision:result.data},usage,providerRequestId:responseId,responseHash,actualUsdMicros,reportedCostStatus});
     }
     const qualityPlan = prepared.kind === 'RESEARCH_PLAN_V2' && prepared.canonicalStep?.qualityVersion === 1;

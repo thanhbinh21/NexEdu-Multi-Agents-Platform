@@ -20,7 +20,7 @@ import type {
 import { creatorAllowsDedicatedQa, parseCreatorContentDocument } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { getCourseById, getLessonById, getCourseVersionById, getCreatorPathPurchaseManifest, getCreatorPathQaContext, getCreatorContentCatalog, getCreatorCourseCatalog, type CourseBasicInfo, type CourseVersionInfo } from '../../infrastructure/clients/course-client.js';
+import { getCourseById, getLessonById, getCourseVersionById, getCreatorPathPurchaseManifest, getCreatorPathsMetadataBatch, getCreatorPathQaContext, getCreatorContentCatalog, getCreatorCourseCatalog, type CourseBasicInfo, type CourseVersionInfo } from '../../infrastructure/clients/course-client.js';
 import { checkCreatorMutationEligibility, getUserDisplayName, getUsersBatch } from '../../infrastructure/clients/auth-client.js';
 import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence, readSupportTicketStatus } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../../common/http.js';
@@ -2741,36 +2741,116 @@ export class LearningController {
     }
 
     const uniqueRegistrations = [...latestByRevision.values()];
-    const data: Array<Record<string, unknown>> = [];
+    const activeStates: Array<NonNullable<Awaited<ReturnType<LearningController['creatorPathLearningState']>>>> = [];
     for (let index = 0; index < uniqueRegistrations.length; index += 8) {
       const states = await Promise.all(uniqueRegistrations.slice(index, index + 8).map((registration) =>
         this.creatorPathLearningState(userId, registration.pathId, registration.pathRevision),
       ));
-      const titledStates = await Promise.all(states.map(async (state) => {
-        if (!state || state.entitledContentIds.length === 0) return null;
-        const savedTitle = typeof state.snapshot.pathTitle === 'string' ? state.snapshot.pathTitle : undefined;
-        const savedSlug = typeof state.snapshot.pathSlug === 'string' ? state.snapshot.pathSlug : undefined;
-        const catalog = savedTitle && savedSlug ? null : await getCreatorPathPurchaseManifest(state.registration.pathId);
-        return { state, pathTitle: savedTitle ?? catalog?.title, pathSlug: savedSlug ?? catalog?.pathSlug };
-      }));
-      for (const titledState of titledStates) {
-        if (!titledState) continue;
-        const { state, pathTitle, pathSlug } = titledState;
-        data.push({
-          ...state.registration,
-          ...(pathTitle ? { pathTitle } : {}),
-          ...(pathSlug ? { pathSlug } : {}),
-          learningMode: state.learningMode,
-          contentOrder: state.contentOrder,
-          completedContentIds: state.completedContentIds,
-          unlockedContentIds: state.unlockedContentIds,
-          entitledContentIds: state.entitledContentIds,
-        });
+      for (const state of states) {
+        if (state && state.entitledContentIds.length > 0) {
+          activeStates.push(state);
+        }
       }
     }
 
+    const pathIds = Array.from(new Set(activeStates.map((state) => state.registration.pathId)));
+    const allContentIds = Array.from(new Set(activeStates.flatMap((state) => state.contentOrder)));
+
+    const [pathMetaById, resumeStates, lessonProgressRows] = await Promise.all([
+      getCreatorPathsMetadataBatch(pathIds),
+      allContentIds.length > 0 && this.prisma.lessonResumeState?.findMany
+        ? this.prisma.lessonResumeState.findMany({
+            where: { enrollment: { userId, courseId: { in: allContentIds }, revokedAt: null } },
+            orderBy: { updatedAt: 'desc' },
+            select: { updatedAt: true, enrollment: { select: { courseId: true } } },
+          })
+        : Promise.resolve([]),
+      allContentIds.length > 0 && this.prisma.lessonProgress?.findMany
+        ? this.prisma.lessonProgress.findMany({
+            where: { userId, courseId: { in: allContentIds } },
+            orderBy: { updatedAt: 'desc' },
+            select: { courseId: true, updatedAt: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const latestContentActivity = new Map<string, Date>();
+    for (const row of resumeStates) {
+      const courseId = row.enrollment?.courseId;
+      if (!courseId) continue;
+      const existing = latestContentActivity.get(courseId);
+      if (!existing || row.updatedAt > existing) latestContentActivity.set(courseId, row.updatedAt);
+    }
+    for (const row of lessonProgressRows) {
+      const existing = latestContentActivity.get(row.courseId);
+      if (!existing || row.updatedAt > existing) latestContentActivity.set(row.courseId, row.updatedAt);
+    }
+
+    const items = activeStates.map((state) => {
+      const pathMeta = pathMetaById[state.registration.pathId];
+      const savedTitle = typeof state.snapshot.pathTitle === 'string' && state.snapshot.pathTitle.trim()
+        ? state.snapshot.pathTitle.trim()
+        : undefined;
+      const savedSlug = typeof state.snapshot.pathSlug === 'string' && state.snapshot.pathSlug.trim()
+        ? state.snapshot.pathSlug.trim()
+        : undefined;
+      const pathTitle = savedTitle ?? pathMeta?.title;
+      const pathSlug = savedSlug ?? (pathMeta?.slug || undefined);
+
+      const completedSet = new Set(state.completedContentIds);
+      const unlockedSet = new Set(state.unlockedContentIds);
+      const entitledSet = new Set(state.entitledContentIds);
+
+      let pathLastAccessedAt: Date | null = null;
+      let resumedIncompleteContentId: string | null = null;
+      let resumedIncompleteAt: Date | null = null;
+
+      for (const contentId of state.contentOrder) {
+        const accessedAt = latestContentActivity.get(contentId);
+        if (!accessedAt) continue;
+        if (!pathLastAccessedAt || accessedAt > pathLastAccessedAt) {
+          pathLastAccessedAt = accessedAt;
+        }
+        if (!completedSet.has(contentId) && unlockedSet.has(contentId) && entitledSet.has(contentId)) {
+          if (!resumedIncompleteAt || accessedAt > resumedIncompleteAt) {
+            resumedIncompleteAt = accessedAt;
+            resumedIncompleteContentId = contentId;
+          }
+        }
+      }
+
+      const firstOpenContentId = state.contentOrder.find(
+        (contentId) => !completedSet.has(contentId) && unlockedSet.has(contentId) && entitledSet.has(contentId),
+      ) ?? null;
+      const firstEntitledContentId = state.contentOrder.find((contentId) => entitledSet.has(contentId)) ?? null;
+      const nextContentId = resumedIncompleteContentId ?? firstOpenContentId ?? firstEntitledContentId;
+
+      return {
+        ...state.registration,
+        ...(pathTitle ? { pathTitle } : {}),
+        ...(pathSlug ? { pathSlug } : {}),
+        thumbnailUrl: pathMeta?.thumbnailUrl ?? null,
+        description: pathMeta?.description ?? null,
+        estimatedHours: pathMeta?.estimatedHours ?? null,
+        lastAccessedAt: pathLastAccessedAt ? pathLastAccessedAt.toISOString() : null,
+        nextContentId,
+        learningMode: state.learningMode,
+        contentOrder: state.contentOrder,
+        completedContentIds: state.completedContentIds,
+        unlockedContentIds: state.unlockedContentIds,
+        entitledContentIds: state.entitledContentIds,
+      };
+    });
+
+    items.sort((a, b) => {
+      const aActivity = a.lastAccessedAt ? Date.parse(a.lastAccessedAt) : 0;
+      const bActivity = b.lastAccessedAt ? Date.parse(b.lastAccessedAt) : 0;
+      if (aActivity !== bActivity) return bActivity - aActivity;
+      return b.createdAt.getTime() - a.createdAt.getTime();
+    });
+
     return res.status(200).json({
-      success: true, code: 200, message: 'Đã tải lộ trình đã mở khóa.', data, trace_id: traceId,
+      success: true, code: 200, message: 'Đã tải lộ trình đã mở khóa.', data: items, trace_id: traceId,
     });
   }
 

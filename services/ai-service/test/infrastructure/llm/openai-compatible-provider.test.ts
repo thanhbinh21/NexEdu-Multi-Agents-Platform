@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { getEncoding } from 'js-tiktoken';
 import { describe, expect, it, vi } from 'vitest';
-import { AiProviderRegistry } from '../../../src/infrastructure/llm/provider-registry.js';
+import { AiProviderRegistry, normalizeNullishMainDecisionFields, unifiedModelOutputs } from '../../../src/infrastructure/llm/provider-registry.js';
+import { aiRunDecisionV2Schema } from '@lms/types';
 import { OpenAiCompatibleProviderAdapter, OpenAiCompatibleProviderTransport, toStrictJsonSchema } from '../../../src/infrastructure/llm/openai-compatible-provider.js';
 import { type fetchBounded } from '@lms/nestjs-common';
 import { loadDeepSeekServingProfile, VIBI_COMPLETIONS_URL, type ProviderProfile } from '../../../src/agent-core/policies/ai-policy.js';
@@ -72,6 +73,40 @@ describe('unified provider wire modes', () => {
       ...selected.canonicalRoute!.limits, maxInputTokens: localTokens + 256,
     } } };
     expect(() => adapter.prepareUnifiedForAdmission(unified, bounded)).toThrow('POLICY_DENIED');
+  });
+
+  it('uses higher child output token budget on DeepSeek while clamping to secondary route limits', () => {
+    const selected = unifiedProfile();
+    const request = unifiedRequest(selected);
+    const highBudgetRequest = {
+      ...request,
+      input: { ...request.input, maxOutputTokens: 12_000 },
+      options: { ...request.options, maxOutputTokens: 12_000 },
+    };
+    const deepSeekRoute = {
+      ...selected,
+      maxOutputTokens: 12_000,
+      canonicalRoute: {
+        ...selected.canonicalRoute!,
+        limits: { ...selected.canonicalRoute!.limits, contextWindow: 128_000, maxOutputTokens: 12_000 },
+      },
+    };
+    const preparedPrimary = adapter.prepareUnifiedForAdmission(highBudgetRequest, deepSeekRoute);
+    expect(preparedPrimary.maxOutputTokens).toBe(12_000);
+    expect(JSON.parse(preparedPrimary.generationBody).max_tokens).toBe(12_000);
+
+    const groqSecondary = {
+      ...selected,
+      maxOutputTokens: 4_000,
+      canonicalRoute: {
+        ...selected.canonicalRoute!,
+        limits: { ...selected.canonicalRoute!.limits, maxOutputTokens: 4_000 },
+        options: { ...selected.canonicalRoute!.options, outputTokenField: 'max_completion_tokens' as const },
+      },
+    };
+    const preparedSecondary = adapter.prepareUnifiedForAdmission(highBudgetRequest, groqSecondary);
+    expect(preparedSecondary.maxOutputTokens).toBe(4_000);
+    expect(JSON.parse(preparedSecondary.generationBody).max_completion_tokens).toBe(4_000);
   });
 
   it('normalizes null unused Coach fields before strict output validation without weakening the stage schema', () => {
@@ -156,6 +191,25 @@ describe('unified provider wire modes', () => {
     }
     expect(() => adapter.extract(jsonRequest, json, jsonPrepared, { ...response([call]), model: json.model })).toThrow();
   });
+
+  it('emits configured high reasoning_effort on deepseek Unified requests', () => {
+    const selected = unifiedProfile();
+    const dsRoute = {
+      ...selected,
+      provider: 'deepseek' as const,
+      model: 'deepseek-v4.1-flash',
+      reasoningEffort: 'high' as const,
+      canonicalRoute: {
+        ...selected.canonicalRoute!,
+        processorId: 'deepseek',
+        capabilities: { ...selected.canonicalRoute!.capabilities, reasoningModes: ['none', 'low', 'medium', 'high'] as any },
+        options: { ...selected.canonicalRoute!.options, reasoningEffort: 'high' as any },
+      },
+    };
+    const dsReq = unifiedRequest(dsRoute);
+    const preparedDs = adapter.prepareUnifiedForAdmission(dsReq, dsRoute);
+    expect(JSON.parse(preparedDs.generationBody).reasoning_effort).toBe('high');
+  });
 });
 
 describe('Groq provider adapter', () => {
@@ -196,6 +250,33 @@ describe('Groq provider adapter', () => {
     expect(body).toMatchObject({ model: 'vendor/deepseek-alias', max_tokens: 256, tool_choice: 'required' });
     expect(body).not.toHaveProperty('max_completion_tokens');
     expect(body).not.toHaveProperty('reasoning_effort');
+
+    const explicitHigh = adapter.prepare(request, { ...deepseek, reasoningEffort: 'high' });
+    expect(JSON.parse(explicitHigh.generationBody).reasoning_effort).toBe('high');
+
+    const explicitNone = adapter.prepare(request, { ...deepseek, reasoningEffort: 'none' });
+    expect(JSON.parse(explicitNone.generationBody)).not.toHaveProperty('reasoning_effort');
+
+    const researchDeepseek = { ...deepseek, capability: 'research-text', requiredScope: 'ai:research:synthesize',
+      reasoningEffort: 'high' } as unknown as ProviderProfile;
+    const synthReq: any = {
+      purpose: 'research-text',
+      inputSchema: 'research.plan.v2',
+      dataPolicy: 'GENERAL',
+      consent: { accepted: true, profileVersion: researchDeepseek.profileVersion, termsVersion: researchDeepseek.termsVersion },
+      input: {
+        goal: 'Compare PG16 and PG17 JSON_TABLE.',
+        language: 'vi',
+        qualityVersion: 1,
+        contentVersion: 1,
+        finalizationVersion: 2,
+        asOf: '2026-12-01T00:00:00.000Z',
+        allowedPublishers: ['postgresql-docs'],
+      },
+      options: { maxOutputTokens: 2_000 },
+    };
+    const preparedResearch = adapter.prepare(synthReq, researchDeepseek);
+    expect(JSON.parse(preparedResearch.generationBody).reasoning_effort).toBe('high');
   });
 
   it('prepares Vibi tool calls using the shared fixed Chat Completions transport protocol', () => {
@@ -1187,5 +1268,110 @@ describe('Groq provider adapter', () => {
         message: 'Mình không thể vượt quyền đồng ý hoặc chạy tác vụ cho tài khoản khác.',
       },
     });
+  });
+
+  it('normalizes nullish, blank, and extra optional fields on ai.main.decision.v2 ANSWER and DELEGATE payloads', () => {
+    const normalizedDelegate = normalizeNullishMainDecisionFields({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST',
+      goal: 'So sánh NestJS Express và Fastify với Multer',
+      optionLabels: { 'opt-express': 'NestJS Express', 'opt-blank': '   ' },
+      analysisBrief: { preferences: ['  ', 'Ưu tiên giữ Multer'], focusNotes: [] },
+      followUpChildKind: null,
+      followUpGoal: '   ',
+      criterionAssessment: {
+        options: [
+          { id: 'opt-express', productId: 'nestjs', release: '', platform: 'node', label: 'NestJS Express' },
+          { id: 'opt-fastify', productId: 'nestjs', release: null },
+        ],
+        criteria: [
+          { id: 'c1', text: 'Giữ nguyên Multer upload', applicability: { productId: null, topic: '' } },
+        ],
+      },
+    });
+    const parsedDelegate = aiRunDecisionV2Schema.parse(normalizedDelegate);
+    expect(parsedDelegate.kind).toBe('DELEGATE');
+    if (parsedDelegate.kind === 'DELEGATE') {
+      expect(parsedDelegate.optionLabels).toEqual({ 'opt-express': 'NestJS Express' });
+      expect(parsedDelegate.analysisBrief).toEqual({ preferences: ['Ưu tiên giữ Multer'] });
+      expect(parsedDelegate.criterionAssessment?.options).toEqual([
+        { id: 'opt-express', productId: 'nestjs' },
+        { id: 'opt-fastify', productId: 'nestjs' },
+      ]);
+      expect(parsedDelegate.criterionAssessment?.criteria).toEqual([
+        { id: 'c1', text: 'Giữ nguyên Multer upload' },
+      ]);
+    }
+
+    const parsedAnswer = aiRunDecisionV2Schema.parse(normalizeNullishMainDecisionFields({
+      schemaVersion: 2,
+      kind: 'ANSWER',
+      text: 'INNER JOIN chỉ giữ dòng khớp.',
+      sourceRefIds: [],
+      queryPurpose: null,
+    }));
+    expect(parsedAnswer).toEqual({
+      schemaVersion: 2,
+      kind: 'ANSWER',
+      text: 'INNER JOIN chỉ giữ dòng khớp.',
+      sourceRefIds: [],
+    });
+  });
+
+  it('validates and normalizes ai.analysis.result.v3 up to 24k chars and sanitizes ordinary synthesis recommendation metadata without relaxing criterionAssessment', () => {
+    const schema = unifiedModelOutputs.get('ai.analysis.result.v3')!;
+    const refA = randomUUID();
+    const longBody = `${'Phân tích Authentication và Authorization trong Spring Security. '.repeat(260)}[${refA}]`;
+    expect(longBody.length).toBeGreaterThan(12_000);
+    expect(longBody.length).toBeLessThan(24_000);
+
+    const parsed = schema.parse({
+      schemaVersion: 3,
+      title: 'Authentication vs Authorization trong Spring Security',
+      summary: '  Tóm tắt trọng tâm.  ',
+      body: longBody,
+      sourceRefIds: [refA, refA],
+      limitations: ['   ', 'Nguồn chưa nêu ví dụ Spring Security 7.', 'Nguồn chưa nêu ví dụ Spring Security 7.', 'x'.repeat(550)],
+      recommendation: {
+        optionIds: ['Tách Authentication và Method Security'],
+        summary: 'Kết hợp SecurityFilterChain và @PreAuthorize.',
+        conditions: [
+          { text: '  ', optionId: 'blank-text' },
+          { text: 'Kiểm tra quyền sở hữu tài nguyên trong service.', optionId: '   ', criterionId: null },
+          { text: 'Áp dụng ACL nếu phân quyền theo tenant.', optionId: 'Phương án Tenant' },
+        ],
+        sourceRefIds: [refA, refA],
+      },
+      criterionAssessment: null,
+    });
+
+    expect(parsed.sourceRefIds).toEqual([refA]);
+    expect((parsed.body as string).length).toBeGreaterThan(12_000);
+    expect(parsed.limitations).toEqual(['Nguồn chưa nêu ví dụ Spring Security 7.', 'x'.repeat(500)]);
+    expect(parsed.criterionAssessment).toBeUndefined();
+    expect(parsed.recommendation).toEqual({
+      optionIds: ['Tach-Authentication-va-Method-Security'],
+      summary: 'Kết hợp SecurityFilterChain và @PreAuthorize.',
+      conditions: [
+        { text: 'Kiểm tra quyền sở hữu tài nguyên trong service.' },
+        { text: 'Áp dụng ACL nếu phân quyền theo tenant.', optionId: 'Phuong-an-Tenant' },
+      ],
+      sourceRefIds: [refA],
+    });
+
+    const strictInvalidWithMatrix = schema.safeParse({
+      schemaVersion: 3,
+      title: 'Strict matrix test',
+      summary: 'Summary',
+      body: 'Body',
+      sourceRefIds: [],
+      limitations: [],
+      criterionAssessment: {
+        packetId: 'not-a-sha256',
+        cells: [],
+      },
+    });
+    expect(strictInvalidWithMatrix.success).toBe(false);
   });
 });

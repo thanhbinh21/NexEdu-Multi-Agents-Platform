@@ -26,7 +26,13 @@ export async function joinChildResult(tx: Prisma.TransactionClient, child: AiChi
   });
   if (decision !== 'ACCEPT' || !result.success || !result.data.artifact || !child.resultRevision || !child.resultHash
     || serviceBodyHash(result.data) !== child.resultHash) return 'STALE';
-  const payload = { ...result.data.artifact, limitations: result.data.limitations };
+  const payload = {
+    ...result.data.artifact,
+    limitations: result.data.limitations,
+    ...(result.data.criterionVerification ? { criterionVerification: result.data.criterionVerification } : {}),
+    ...(result.data.recommendation ? { recommendation: result.data.recommendation } : {}),
+    ...(result.data.optionLabels ? { optionLabels: result.data.optionLabels } : {}),
+  };
   const sourceRefs = result.data.sourceRefIds.map(id => passages.find(p => p.sourceRef.refId === id)!.sourceRef);
   const created = await tx.aiUnifiedArtifact.create({ data: {
     ownerId: run.ownerId, conversationId: run.conversationId, parentRunId: run.id, childTaskId: child.id,

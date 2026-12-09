@@ -11,7 +11,7 @@ import { operatorError, type TaskActor } from '../learning-operator/operator-tas
 import { lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
 import { enqueueBackgroundJobV4 } from '../learning-operator/jobs/background-job-outbox.js';
 import { RedisBackgroundWorkerPermitStore } from '../learning-operator/jobs/background-worker-permit.store.js';
-import { analysisIntent, analystPassages, bindAnalysisResult } from '../learning-research/knowledge-analyst.js';
+import { analysisIntent, analystPassages, bindAnalysisResult, freezeCriterionAssessmentForAnalyst } from '../learning-research/knowledge-analyst.js';
 import { loadAuthorityCapacityPolicy } from '../learning-research/research-scheduling.js';
 import { joinChildResult } from './child-result-join.js';
 
@@ -53,7 +53,21 @@ export class ChildTaskService {
         return prior.id;
       }
       const id = randomUUID();
-      const intent = analysisIntent(parent, packet, randomUUID(), routeSet);
+      const criterionAssessment = decision.schemaVersion === 2 && decision.criterionAssessment
+        ? freezeCriterionAssessmentForAnalyst({
+          request: decision.criterionAssessment,
+          packet,
+          asOf: parent.createdAt.toISOString(),
+        })
+        : undefined;
+      const analysisBrief = decision.schemaVersion === 2 ? decision.analysisBrief : undefined;
+      const optionLabels = decision.schemaVersion === 2 ? decision.optionLabels : undefined;
+      const intent = analysisIntent(parent, packet, randomUUID(), routeSet, criterionAssessment, {
+        outputSchemaRef: 'ai.analysis.result.v3',
+        delegatedGoal: decision.goal,
+        ...(optionLabels ? { optionLabels } : {}),
+        ...(analysisBrief ? { analysisBrief } : {}),
+      });
       const allocation = await this.runtime.ledger.reserveInferenceIn(tx, intent);
       const expiry = new Date(Math.min(parent.payloadExpiresAt.getTime(), Date.parse(packet.expiresAt)));
       const requestedFollowUp = decision.schemaVersion === 2 && decision.followUpChildKind === 'STUDY_COACH'
@@ -68,7 +82,11 @@ export class ChildTaskService {
         sourceRefIds: analystPassages(packet).map(p => p.sourceRef.refId), profileVersion: parent.profileVersion, allocationId: allocation.id,
         deadlineAt: parent.deadlineAt.toISOString(), expiresAt: expiry.toISOString(),
         goal: decision.goal,
+        analysisOutputSchemaRef: 'ai.analysis.result.v3',
+        ...(optionLabels ? { optionLabels } : {}),
+        ...(analysisBrief ? { analysisBrief } : {}),
         ...(requestedFollowUp ?? {}),
+        ...(criterionAssessment ? { criterionAssessment } : {}),
       });
       const child = await tx.aiChildTask.create({ data: {
         id, parentRunId: parent.id, ownerId: actor.userId, conversationId: parent.conversationId, kind: binding.kind, purpose: binding.purpose,
@@ -197,7 +215,7 @@ export class ChildTaskService {
 
   async handle(job: AiBackgroundJobV4, permits: RedisBackgroundWorkerPermitStore, heartbeat?: () => Promise<void>,
     startDetached?: (execute: (signal: AbortSignal) => Promise<void>) => void): Promise<void> {
-    if (job.kind === 'JOIN_CHILD') return this.join(job);
+    if (job.kind === 'JOIN_CHILD') return this.join(job, startDetached);
     const claim = await this.runtime.prisma.$transaction(async tx => {
       const authority = await this.authority(tx);
       const child = await this.lock(tx, job.targetId);
@@ -264,7 +282,22 @@ export class ChildTaskService {
     try {
       const packet = await this.runtime.assertPacketCurrent(asActor(child), child.parentRun.contextPacket, signal);
       const routeSet = await this.runtime.routeConsentFor(child.parentRun, 'KNOWLEDGE_SYNTHESIS');
-      const intent = analysisIntent(child.parentRun, packet, child.allocation.providerRequestId!, routeSet);
+      const parsedBinding = childTaskBindingV1Schema.parse(child.binding);
+      const intent = analysisIntent(
+        child.parentRun,
+        packet,
+        child.allocation.providerRequestId!,
+        routeSet,
+        parsedBinding.criterionAssessment,
+        parsedBinding.analysisOutputSchemaRef === 'ai.analysis.result.v3'
+          ? {
+              outputSchemaRef: 'ai.analysis.result.v3',
+              ...(parsedBinding.goal ? { delegatedGoal: parsedBinding.goal } : {}),
+              ...(parsedBinding.optionLabels ? { optionLabels: parsedBinding.optionLabels } : {}),
+              ...(parsedBinding.analysisBrief ? { analysisBrief: parsedBinding.analysisBrief } : {}),
+            }
+          : undefined,
+      );
       if (child.allocation.requestHash !== serviceBodyHash(intent) || child.inputHash !== serviceBodyHash(intent.messages)) throw operatorError('STALE_TASK');
       const view = await this.runtime.cpm.submitUnifiedInference('ai-service', intent, ['ai:companion:use'], signal,
         { taskId: child.id, revision: child.revision, workflowEpoch: child.workflowEpoch, leaseToken: child.leaseToken });
@@ -351,7 +384,10 @@ export class ChildTaskService {
     });
   }
 
-  private async join(job: AiBackgroundJobV4) {
+  private async join(
+    job: AiBackgroundJobV4,
+    startDetached?: (execute: (signal: AbortSignal) => Promise<void>) => void,
+  ) {
     const snapshot = await this.runtime.prisma.aiChildTask.findUnique({ where: { id: job.targetId }, include: { parentRun: true } });
     let packet: AiContextPacketV1 | null = null;
     if (snapshot?.status === 'COMPLETED' && !snapshot.joinedAt && !snapshot.tombstonedAt
@@ -422,43 +458,68 @@ export class ChildTaskService {
       await this.completeJob(tx, job);
     });
     if (handoffPending) {
-      const handoffFn = this.runtime.delegationHandler?.handoffToStudyCoach;
-      if (handoffFn) {
-        try {
-          await handoffFn(
-            handoffPending.actor,
-            handoffPending.parentRun,
-            {
-              schemaVersion: 2,
-              kind: 'DELEGATE',
-              childKind: 'STUDY_COACH',
-              goal: handoffPending.followUpGoal,
-            },
-            handoffPending.packet,
-            {
-              isBackgroundHandoff: true,
-              fromTaskId: handoffPending.fromTaskId,
-              artifactId: handoffPending.artifact.id,
-              title: handoffPending.artifact.title,
-              summary: handoffPending.artifact.summary,
-              body: handoffPending.artifact.body,
-            },
-            AbortSignal.timeout(120_000),
-          );
-        } catch (error) {
-          const errCode = (error as { code?: string })?.code;
-          const nextStatus = errCode === 'UNKNOWN_OUTCOME' ? 'UNKNOWN' : 'FAILED';
+      const pending = handoffPending;
+      const runHandoff = async (stopping?: AbortSignal) => {
+        const handoffFn = this.runtime.delegationHandler?.handoffToStudyCoach;
+        if (handoffFn) {
+          try {
+            const timeout = AbortSignal.timeout(120_000);
+            const signal = stopping ? AbortSignal.any([stopping, timeout]) : timeout;
+            await handoffFn(
+              pending.actor,
+              pending.parentRun,
+              {
+                schemaVersion: 2,
+                kind: 'DELEGATE',
+                childKind: 'STUDY_COACH',
+                goal: pending.followUpGoal,
+              },
+              pending.packet,
+              {
+                isBackgroundHandoff: true,
+                fromTaskId: pending.fromTaskId,
+                artifactId: pending.artifact.id,
+                title: pending.artifact.title,
+                summary: pending.artifact.summary,
+                body: pending.artifact.body,
+              },
+              signal,
+            );
+          } catch (error) {
+            const errCode = (error as { code?: string })?.code;
+            console.warn('[ChildTaskService] Study Coach handoff failed', {
+              taskId: pending.fromTaskId,
+              parentRunId: pending.parentRun.id,
+              code: errCode ?? 'UNKNOWN',
+            });
+            const nextStatus = errCode === 'UNKNOWN_OUTCOME' ? 'UNKNOWN' : 'FAILED';
+            await this.runtime.prisma.aiUnifiedRun.updateMany({
+              where: {
+                id: pending.parentRun.id,
+                status: 'RUNNING',
+                workflowEpoch: pending.parentRun.workflowEpoch,
+                writerGeneration: pending.parentRun.writerGeneration,
+              },
+              data: { status: nextStatus },
+            });
+          }
+        } else {
           await this.runtime.prisma.aiUnifiedRun.updateMany({
-            where: { id: handoffPending.parentRun.id, status: 'RUNNING', workflowEpoch: handoffPending.parentRun.workflowEpoch },
-            data: { status: nextStatus },
+            where: {
+              id: pending.parentRun.id,
+              status: 'RUNNING',
+              workflowEpoch: pending.parentRun.workflowEpoch,
+              writerGeneration: pending.parentRun.writerGeneration,
+            },
+            data: { status: 'COMPLETED' },
           });
         }
-      } else {
-        await this.runtime.prisma.aiUnifiedRun.updateMany({
-          where: { id: handoffPending.parentRun.id, status: 'RUNNING', workflowEpoch: handoffPending.parentRun.workflowEpoch },
-          data: { status: 'COMPLETED' },
-        });
+      };
+      if (startDetached) {
+        startDetached(runHandoff);
+        return;
       }
+      await runHandoff();
     }
   }
 }

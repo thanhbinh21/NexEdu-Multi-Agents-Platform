@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const withoutMonitoring = process.argv.slice(2).includes('--without-monitoring');
 
 spawnSync(process.execPath, [path.join(root, 'scripts/development/assert-compose-project.mjs')], { cwd: root, stdio: 'inherit' });
 spawnSync('docker', ['compose', '-p', 'nexedu', 'ps'], { cwd: root, stdio: 'inherit' });
@@ -17,8 +18,12 @@ const endpoints = [
   ['platform-service', 'http://127.0.0.1:3004/readyz'],
   ['learning-service', 'http://127.0.0.1:3006/readyz'],
   ['ai-service', 'http://127.0.0.1:3007/readyz'],
-  ['prometheus', 'http://127.0.0.1:9090/-/healthy'],
-  ['grafana', 'http://127.0.0.1:3031/api/health'],
+  ...(withoutMonitoring
+    ? []
+    : [
+        ['prometheus', 'http://127.0.0.1:9090/-/healthy'],
+        ['grafana', 'http://127.0.0.1:3031/api/health'],
+      ]),
 ];
 
 let failures = 0;

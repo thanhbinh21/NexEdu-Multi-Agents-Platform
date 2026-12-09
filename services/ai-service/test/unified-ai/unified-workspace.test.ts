@@ -411,4 +411,148 @@ describe('Unified workspace read boundaries', () => {
     ]);
     expect(mappedLimitations[3]?.text).not.toContain('INTERNAL_CUSTOM_CODE');
   });
+
+  it('projects persisted criterionVerification safely when AVAILABLE and withholds it when REVOKED or historical', async () => {
+    const convId = '00000000-0000-4000-8000-000000000601';
+    const artifactId = '00000000-0000-4000-8000-000000000602';
+    const runId = '00000000-0000-4000-8000-000000000603';
+    const now = new Date();
+    const criterionVerification = {
+      methodVersion: 'criterion-evidence-v2' as const,
+      packetHash: 'a'.repeat(64),
+      assessmentHash: 'b'.repeat(64),
+      asOf: now.toISOString(),
+      options: [{ id: 'pg-16', productId: 'postgresql', release: '16' }, { id: 'pg-17', productId: 'postgresql', release: '17' }],
+      criteria: [{ id: 'c1', text: 'JSON_TABLE support' }],
+      evidence: [{
+        id: 'ev-17', url: 'https://www.postgresql.org/docs/17/release-17.html', publisherKey: 'postgresql-docs',
+        productId: 'postgresql', release: '17', metadataBasis: 'PINNED_URL' as const,
+      }],
+      cells: [
+        {
+          optionId: 'pg-16', criterionId: 'c1', rawVerdict: 'INSUFFICIENT' as const, effectiveVerdict: 'INSUFFICIENT' as const,
+          anchors: [], reasonSummaries: ['Chưa có trích đoạn xác thực cho phương án này.'],
+        },
+        {
+          optionId: 'pg-17', criterionId: 'c1', rawVerdict: 'SUPPORTED' as const, effectiveVerdict: 'SUPPORTED' as const,
+          anchors: [{
+            evidenceId: 'ev-17', quote: 'PostgreSQL 17 adds JSON_TABLE.', relation: 'SUPPORTS' as const,
+            valid: true, resolvedSpan: { start: 0, end: 31 },
+            checks: [{ guard: 'P_id' as const, status: 'PASS' as const }],
+          }],
+          reasonSummaries: [],
+        },
+      ],
+      decision: {
+        type: 'RECOMMEND' as const,
+        optionId: 'pg-17',
+        reason: 'KEEP' as const,
+        summary: 'Đề xuất pg-17 sau khi kiểm chứng cấu trúc.',
+      },
+      structuralNotice: 'Kiểm chứng cấu trúc xác minh trích dẫn, quyền xuất nguồn và phạm vi phiên bản.',
+    };
+    let artifactStatus: 'AVAILABLE' | 'REVOKED' = 'AVAILABLE';
+    const runtime = {
+      prisma: {
+        aiUnifiedArtifact: {
+          findFirst: vi.fn(async () => ({
+            id: artifactId, conversationId: convId, ownerId: 'learner-1', parentRunId: runId, revision: 1,
+            kind: 'KNOWLEDGE_ANALYSIS', status: artifactStatus, createdAt: now,
+            payloadExpiresAt: new Date(now.getTime() + 60_000),
+            payload: { title: 'PG 16 vs 17', summary: 'Summary', body: 'Body', limitations: [], criterionVerification },
+            sourceRefs: [], resultHash: 'c'.repeat(64),
+          })),
+        },
+        aiUnifiedRun: { findUnique: vi.fn(async () => ({ ownerId: 'learner-1', conversationId: convId, contextPacket: {} })) },
+      },
+      options: { assertActive: vi.fn(async () => {}) },
+      assertConversation: vi.fn(async () => ({})),
+      assertPacketCurrent: vi.fn(async () => ({})),
+    };
+    const service = new UnifiedWorkspaceService(
+      runtime as any,
+      { assertArtifactCurrent: vi.fn(async () => {}) } as any,
+    );
+    const availableView = await service.artifact({ userId: 'learner-1', userRole: 'learner', traceId: '' }, convId, artifactId);
+    expect(availableView.status).toBe('AVAILABLE');
+    expect(availableView.criterionVerification?.decision).toMatchObject({ type: 'RECOMMEND', optionId: 'pg-17' });
+
+    artifactStatus = 'REVOKED';
+    const revokedView = await service.artifact({ userId: 'learner-1', userRole: 'learner', traceId: '' }, convId, artifactId);
+    expect(revokedView.status).toBe('REVOKED');
+    expect(revokedView.criterionVerification).toBeUndefined();
+  });
+
+  it('B3: projects recommendation and optionLabels when AVAILABLE and hides them when REVOKED/UNAVAILABLE', async () => {
+    const convId = '00000000-0000-4000-8000-000000000701';
+    const artifactId = '00000000-0000-4000-8000-000000000702';
+    const runId = '00000000-0000-4000-8000-000000000703';
+    const now = new Date();
+    const recommendation = {
+      optionIds: ['opt-1'],
+      summary: 'Khuyến nghị chọn PostgreSQL 18.',
+      conditions: [{ text: 'Kiểm tra giới hạn kiểu dữ liệu', optionId: 'opt-1', criterionId: 'c2' }],
+      sourceRefIds: [],
+    };
+    const optionLabels = { 'opt-1': 'PostgreSQL 18', 'opt-2': 'PostgreSQL 17' };
+    let artifactStatus: 'AVAILABLE' | 'REVOKED' = 'AVAILABLE';
+    const runtime = {
+      prisma: {
+        aiUnifiedArtifact: {
+          findFirst: vi.fn(async () => ({
+            id: artifactId, conversationId: convId, ownerId: 'learner-1', parentRunId: runId, revision: 1,
+            kind: 'KNOWLEDGE_ANALYSIS', status: artifactStatus, createdAt: now,
+            payloadExpiresAt: new Date(now.getTime() + 60_000),
+            payload: { title: 'PG 17 vs 18', summary: recommendation.summary, body: 'Body', limitations: [], recommendation, optionLabels },
+            sourceRefs: [], resultHash: 'c'.repeat(64),
+          })),
+        },
+        aiUnifiedRun: { findUnique: vi.fn(async () => ({ ownerId: 'learner-1', conversationId: convId, contextPacket: {} })) },
+      },
+      options: { assertActive: vi.fn(async () => {}) },
+      assertConversation: vi.fn(async () => ({})),
+      assertPacketCurrent: vi.fn(async () => ({})),
+    };
+    const service = new UnifiedWorkspaceService(runtime as any, { assertArtifactCurrent: vi.fn(async () => {}) } as any);
+    const available = await service.artifact({ userId: 'learner-1', userRole: 'learner', traceId: '' }, convId, artifactId);
+    expect(available.recommendation).toEqual(recommendation);
+    expect(available.optionLabels).toEqual(optionLabels);
+
+    artifactStatus = 'REVOKED';
+    const revoked = await service.artifact({ userId: 'learner-1', userRole: 'learner', traceId: '' }, convId, artifactId);
+    expect(revoked.recommendation).toBeUndefined();
+    expect(revoked.optionLabels).toBeUndefined();
+  });
+
+  it('B4: groups display sources by document identity and fingerprint without merging distinct versions or titles', () => {
+    const fpA = 'a'.repeat(64);
+    const fpB = 'b'.repeat(64);
+    const dataset = {
+      roadmaps: [{
+        id: 'rm-1', slug: 'backend', title: 'Backend', description: '', kind: 'ROLE_BASED' as const, status: 'SUPPORTED' as const,
+        scope: { audience: 'dev', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
+        groups: [], placements: [{ id: 'p1', itemId: 'outbox-pattern', groupId: undefined, order: 1 }], relations: [],
+      }],
+      items: [{
+        id: 'outbox-pattern', title: 'Transactional Outbox Pattern', summary: 'Summary', aliases: [], tags: [],
+        content: { sourceIds: ['s1'], scope: '', inScope: [], outOfScope: [], outcomes: [], coreIdeas: [], examples: [] },
+      }],
+    };
+    const { sources, unavailable } = formatCatalogDisplaySources([
+      { schemaVersion: 1, refId: '11111111-1111-4111-8111-111111111101', sourceOwner: 'CATALOG', entityId: 'outbox-pattern', sectionLocator: 'coreIdea:1', contentFingerprint: fpA },
+      { schemaVersion: 1, refId: '11111111-1111-4111-8111-111111111102', sourceOwner: 'CATALOG', entityId: 'outbox-pattern', sectionLocator: 'example:0', contentFingerprint: fpA },
+      { schemaVersion: 1, refId: '11111111-1111-4111-8111-111111111103', sourceOwner: 'CATALOG', entityId: 'outbox-pattern', sectionLocator: 'item.summary', contentFingerprint: fpB },
+      { schemaVersion: 2, refId: '11111111-1111-4111-8111-111111111104', sourceOwner: 'EXTERNAL', entityId: 'postgresql-docs', sectionLocator: 'ext.1', contentFingerprint: fpA, publisherKey: 'postgresql-docs', rightsRef: 'PG', normalizedUrl: 'https://www.postgresql.org/docs/17/ddl-generated-columns.html', fetchedAt: '2026-12-09T00:00:00.000Z', expiresAt: '2026-12-10T00:00:00.000Z' },
+      { schemaVersion: 2, refId: '11111111-1111-4111-8111-111111111105', sourceOwner: 'EXTERNAL', entityId: 'postgresql-docs', sectionLocator: 'ext.2', contentFingerprint: fpA, publisherKey: 'postgresql-docs', rightsRef: 'PG', normalizedUrl: 'https://www.postgresql.org/docs/18/ddl-generated-columns.html', fetchedAt: '2026-12-09T00:00:00.000Z', expiresAt: '2026-12-10T00:00:00.000Z' },
+    ], dataset as any);
+    expect(unavailable).toBe(false);
+    // Same item + same fingerprint merged into 1; different fingerprint kept separate; PG17 & PG18 kept separate.
+    expect(sources).toHaveLength(4);
+    expect(sources[0]?.aliasRefIds).toEqual([
+      '11111111-1111-4111-8111-111111111101',
+      '11111111-1111-4111-8111-111111111102',
+    ]);
+    expect(sources[0]?.sectionLabel).toContain('Ý tưởng cốt lõi');
+    expect(sources[0]?.sectionLabel).toContain('Ví dụ');
+  });
 });

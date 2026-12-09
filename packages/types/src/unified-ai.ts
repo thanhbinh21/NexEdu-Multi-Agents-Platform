@@ -5,6 +5,7 @@ import { ownerStructureEditChangeV3Schema } from './owner-edit.js';
 
 export const AI_LEGACY_ENGINE_VERSION = 'LEGACY_V1';
 export const AI_UNIFIED_ENGINE_VERSION = 'UNIFIED_V1';
+export const AI_ANALYSIS_BODY_MAX_CHARS = 24_000;
 export const AI_UNIFIED_LIMITS = {
   runGenerates: 6,
   runDeadlineMs: 180_000,
@@ -18,9 +19,9 @@ export const AI_UNIFIED_LIMITS = {
   metadataRetentionDays: 365,
   preferenceRetentionDays: 365,
   mainInputTokens: 20_000,
-  mainOutputTokens: 3_000,
+  mainOutputTokens: 6_000,
   childInputTokens: 16_000,
-  childOutputTokens: 4_000,
+  childOutputTokens: 12_000,
 } as const;
 
 export const AI_PROFILE_V2_KEYS = [
@@ -232,6 +233,172 @@ export const aiStudySessionRefV1Schema = z.object({
 }).strict();
 export type AiStudySessionRefV1 = z.infer<typeof aiStudySessionRefV1Schema>;
 
+export const aiCriterionOptionSpecV1Schema = z.object({
+  id: identifier,
+  productId: identifier,
+  release: text(120).optional(),
+}).strict();
+export type AiCriterionOptionSpecV1 = z.infer<typeof aiCriterionOptionSpecV1Schema>;
+
+export const aiCriterionSpecV1Schema = z.object({
+  id: identifier,
+  text: text(400),
+  applicability: z.object({
+    productId: identifier.optional(),
+    release: text(120).optional(),
+    platform: text(160).optional(),
+    topic: text(160).optional(),
+  }).strict().optional(),
+}).strict();
+export type AiCriterionSpecV1 = z.infer<typeof aiCriterionSpecV1Schema>;
+
+export const aiCriterionEvidenceMetadataHintV1Schema = z.object({
+  url: z.string().trim().min(1).max(2_048),
+  productId: identifier.optional(),
+  release: text(120).optional(),
+  platform: text(160).optional(),
+  topic: text(160).optional(),
+  metadataBasis: z.enum(['PINNED_URL', 'EXPLICIT_STATEMENT', 'REVIEWED_SNAPSHOT']),
+  metadataSpan: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
+}).strict().refine((item) => item.metadataBasis === 'PINNED_URL' || item.metadataSpan !== undefined, {
+  message: 'Statement and reviewed metadata require a source span',
+});
+export type AiCriterionEvidenceMetadataHintV1 = z.infer<typeof aiCriterionEvidenceMetadataHintV1Schema>;
+
+const criterionAssessmentCoreFields = {
+  options: z.array(aiCriterionOptionSpecV1Schema).min(2).max(3)
+    .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'Option IDs must be distinct'),
+  criteria: z.array(aiCriterionSpecV1Schema).min(1).max(3)
+    .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'Criterion IDs must be distinct'),
+};
+
+export const aiCriterionAssessmentSpecV1Schema = z.object(criterionAssessmentCoreFields).strict();
+export type AiCriterionAssessmentSpecV1 = z.infer<typeof aiCriterionAssessmentSpecV1Schema>;
+
+export const aiCriterionAssessmentRequestV1Schema = z.object({
+  ...criterionAssessmentCoreFields,
+  evidenceMetadata: z.array(aiCriterionEvidenceMetadataHintV1Schema).max(24)
+    .refine((items) => new Set(items.map((item) => item.url)).size === items.length, 'Metadata URLs must be distinct').optional(),
+}).strict();
+export type AiCriterionAssessmentRequestV1 = z.infer<typeof aiCriterionAssessmentRequestV1Schema>;
+
+export const aiFrozenCriterionEvidenceSpecV1Schema = z.object({
+  id: identifier,
+  url: z.string().trim().min(1).max(2_048),
+  excerpt: z.string().min(1).max(1_600),
+  excerptHash: hash,
+  rightsRef: text(160),
+  productId: identifier.optional(),
+  release: text(120).optional(),
+  platform: text(160).optional(),
+  topic: text(160).optional(),
+  metadataBasis: z.enum(['PINNED_URL', 'EXPLICIT_STATEMENT', 'REVIEWED_SNAPSHOT']),
+  metadataSpan: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
+  rightsRecord: z.object({
+    sourceKind: z.enum(['EXTERNAL', 'NEXEDU_PUBLIC']),
+    publisherKey: text(160),
+    normalizedUrl: z.string().trim().min(1).max(2_048),
+    entityId: text(160).optional(),
+    rightsRef: text(160),
+    rightsExpiry: timestamp.optional(),
+    contentHash: hash.optional(),
+  }).strict(),
+}).strict();
+export type AiFrozenCriterionEvidenceSpecV1 = z.infer<typeof aiFrozenCriterionEvidenceSpecV1Schema>;
+
+export const aiFrozenCriterionAssessmentV1Schema = z.object({
+  methodVersion: z.literal('criterion-evidence-v2'),
+  asOf: timestamp,
+  packetHash: hash,
+  options: z.array(aiCriterionOptionSpecV1Schema).min(2).max(3),
+  criteria: z.array(aiCriterionSpecV1Schema).min(1).max(3),
+  evidence: z.array(aiFrozenCriterionEvidenceSpecV1Schema).max(24),
+}).strict();
+export type AiFrozenCriterionAssessmentV1 = z.infer<typeof aiFrozenCriterionAssessmentV1Schema>;
+
+const criterionGuardSchema = z.enum(['P_id', 'P_exp', 'P_span', 'P_opt', 'P_ver', 'P_scope']);
+const criterionVerdictSchema = z.enum(['SUPPORTED', 'CONTRADICTED', 'INSUFFICIENT', 'CONFLICT']);
+export const aiCriterionArtifactViewV1Schema = z.object({
+  methodVersion: z.literal('criterion-evidence-v2'),
+  packetHash: hash,
+  assessmentHash: hash,
+  asOf: timestamp,
+  draftTopOptionId: identifier.optional(),
+  options: z.array(aiCriterionOptionSpecV1Schema).min(2).max(3),
+  criteria: z.array(aiCriterionSpecV1Schema).min(1).max(3),
+  evidence: z.array(z.object({
+    id: identifier,
+    url: z.string().trim().min(1).max(2_048),
+    publisherKey: text(160),
+    productId: identifier.optional(),
+    release: text(120).optional(),
+    platform: text(160).optional(),
+    topic: text(160).optional(),
+    metadataBasis: z.enum(['PINNED_URL', 'EXPLICIT_STATEMENT', 'REVIEWED_SNAPSHOT']),
+  }).strict()).max(24),
+  cells: z.array(z.object({
+    optionId: identifier,
+    criterionId: identifier,
+    rawVerdict: criterionVerdictSchema,
+    effectiveVerdict: criterionVerdictSchema,
+    anchors: z.array(z.object({
+      evidenceId: identifier,
+      quote: text(1_000),
+      relation: z.enum(['SUPPORTS', 'CONTRADICTS']),
+      valid: z.boolean(),
+      resolvedSpan: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
+      checks: z.array(z.object({
+        guard: criterionGuardSchema,
+        status: z.enum(['PASS', 'FAIL', 'UNAVAILABLE', 'NOT_REQUIRED']),
+        reasonSummary: text(240).optional(),
+      }).strict()).max(6),
+    }).strict()).max(2),
+    reasonSummaries: z.array(text(240)).max(8),
+  }).strict()).max(9),
+  decision: z.union([
+    z.object({
+      type: z.literal('RECOMMEND'),
+      optionId: identifier,
+      reason: z.enum(['KEEP', 'RESELECT']),
+      summary: text(400),
+    }).strict(),
+    z.object({
+      type: z.literal('DEFER'),
+      reason: z.enum(['UNCLEAR', 'NO_FEASIBLE_OPTION', 'CONFLICT', 'INSUFFICIENT']),
+      blockingCells: z.array(z.object({ optionId: identifier, criterionId: identifier }).strict()).max(9),
+      summary: text(400),
+    }).strict(),
+  ]),
+  structuralNotice: text(400),
+}).strict();
+export type AiCriterionArtifactViewV1 = z.infer<typeof aiCriterionArtifactViewV1Schema>;
+
+export const aiAnalysisBriefV1Schema = z.object({
+  preferences: z.array(text(300)).max(6).optional(),
+  focusNotes: z.array(text(300)).max(6).optional(),
+}).strict();
+export type AiAnalysisBriefV1 = z.infer<typeof aiAnalysisBriefV1Schema>;
+
+export const aiAnalysisOptionLabelsV1Schema = z.record(identifier, text(120))
+  .refine((labels) => Object.keys(labels).length <= 3, 'At most 3 option labels');
+export type AiAnalysisOptionLabelsV1 = z.infer<typeof aiAnalysisOptionLabelsV1Schema>;
+
+export const aiAnalysisRecommendationConditionV1Schema = z.object({
+  text: text(400),
+  optionId: identifier.optional(),
+  criterionId: identifier.optional(),
+}).strict();
+export type AiAnalysisRecommendationConditionV1 = z.infer<typeof aiAnalysisRecommendationConditionV1Schema>;
+
+export const aiAnalysisRecommendationV1Schema = z.object({
+  optionIds: z.array(identifier).max(3)
+    .refine((ids) => new Set(ids).size === ids.length, 'Recommendation option IDs must be distinct'),
+  summary: text(1_200),
+  conditions: z.array(aiAnalysisRecommendationConditionV1Schema).max(6),
+  sourceRefIds: refIds,
+}).strict();
+export type AiAnalysisRecommendationV1 = z.infer<typeof aiAnalysisRecommendationV1Schema>;
+
 const childIdentity = {
   ...v1, taskId: uuid, revision, parentEpoch: revision, workflowEpoch: revision, writerGeneration: revision,
   goalHash: hash, contextHash: hash,
@@ -241,17 +408,21 @@ export const childTaskBindingV1Schema = z.object({
   inputHash: hash, sourceRefIds: refIds, purpose, profileVersion: identifier, allocationId: uuid,
   deadlineAt: timestamp, expiresAt: timestamp, session: aiStudySessionRefV1Schema.optional(),
   goal: learnerText.optional(),
+  analysisOutputSchemaRef: z.enum(['ai.analysis.result.v1', 'ai.analysis.result.v2', 'ai.analysis.result.v3']).optional(),
+  optionLabels: aiAnalysisOptionLabelsV1Schema.optional(),
+  analysisBrief: aiAnalysisBriefV1Schema.optional(),
   followUpChildKind: z.literal('STUDY_COACH').optional(),
   followUpGoal: learnerText.optional(),
   handoffFromTaskId: uuid.optional(),
   sourceArtifactId: uuid.optional(),
+  criterionAssessment: aiFrozenCriterionAssessmentV1Schema.optional(),
 }).strict().refine((binding) => Date.parse(binding.deadlineAt) <= Date.parse(binding.expiresAt)
   && (binding.kind === 'STUDY_COACH' ? binding.purpose === 'STUDY' && binding.session !== undefined
     : binding.purpose === 'ANALYSIS' && binding.session === undefined));
 export type ChildTaskBindingV1 = z.infer<typeof childTaskBindingV1Schema>;
 
 const unifiedReadCatalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
-const artifactContent = { title: text(200), summary: text(2_000), body: answerText };
+const artifactContent = { title: text(200), summary: text(2_000), body: text(AI_ANALYSIS_BODY_MAX_CHARS) };
 const suggestedIntent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('APPEND_SKILL'), skillRoadmapId: unifiedReadCatalogId, summary: text(1_000) }).strict(),
   z.object({ kind: z.enum(['CONTINUE_STUDY', 'ROADMAP']), summary: text(1_000) }).strict(),
@@ -261,12 +432,16 @@ const suggestedIntent = z.discriminatedUnion('kind', [
 const childDisposition = z.enum(['COMPLETE', 'PARTIAL', 'INSUFFICIENT_EVIDENCE', 'FAILED']);
 export const childResultV1Schema = z.object({
   ...childIdentity, disposition: childDisposition, answer: answerText.optional(), artifact: z.object(artifactContent).strict().optional(),
+  criterionVerification: aiCriterionArtifactViewV1Schema.optional(),
+  recommendation: aiAnalysisRecommendationV1Schema.optional(),
+  optionLabels: aiAnalysisOptionLabelsV1Schema.optional(),
   sourceRefIds: refIds, session: aiStudySessionRefV1Schema.optional(), limitations, suggestedIntent: suggestedIntent.optional(),
 }).strict().refine((result) => {
   const hasContent = result.answer !== undefined || result.artifact !== undefined;
   return result.disposition === 'COMPLETE' || result.disposition === 'PARTIAL'
     ? hasContent
-    : !hasContent && result.suggestedIntent === undefined && result.sourceRefIds.length === 0;
+    : !hasContent && result.criterionVerification === undefined && result.recommendation === undefined
+      && result.optionLabels === undefined && result.suggestedIntent === undefined && result.sourceRefIds.length === 0;
 });
 export type ChildResultV1 = z.infer<typeof childResultV1Schema>;
 
@@ -380,8 +555,11 @@ export const aiRunDecisionV2Schema = z.discriminatedUnion('kind', [
     kind: z.literal('DELEGATE'),
     childKind: aiUnifiedChildKindV1Schema,
     goal: learnerText,
+    optionLabels: aiAnalysisOptionLabelsV1Schema.optional(),
+    analysisBrief: aiAnalysisBriefV1Schema.optional(),
     followUpChildKind: z.literal('STUDY_COACH').optional(),
     followUpGoal: learnerText.optional(),
+    criterionAssessment: aiCriterionAssessmentSpecV1Schema.optional(),
   }).strict(),
   z.object({ ...v2, kind: z.literal('STOP'), reason: z.enum(['BUDGET', 'INSUFFICIENT_EVIDENCE', 'UNAVAILABLE']) }).strict(),
 ]).superRefine((decision, ctx) => {
@@ -390,6 +568,27 @@ export const aiRunDecisionV2Schema = z.discriminatedUnion('kind', [
       code: z.ZodIssueCode.custom,
       path: ['followUpChildKind'],
       message: 'followUpChildKind is only supported when childKind is KNOWLEDGE_ANALYST',
+    });
+  }
+  if (decision.kind === 'DELEGATE' && decision.criterionAssessment !== undefined && decision.childKind !== 'KNOWLEDGE_ANALYST') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['criterionAssessment'],
+      message: 'criterionAssessment is only supported when childKind is KNOWLEDGE_ANALYST',
+    });
+  }
+  if (decision.kind === 'DELEGATE' && decision.optionLabels !== undefined && decision.childKind !== 'KNOWLEDGE_ANALYST') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['optionLabels'],
+      message: 'optionLabels is only supported when childKind is KNOWLEDGE_ANALYST',
+    });
+  }
+  if (decision.kind === 'DELEGATE' && decision.analysisBrief !== undefined && decision.childKind !== 'KNOWLEDGE_ANALYST') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['analysisBrief'],
+      message: 'analysisBrief is only supported when childKind is KNOWLEDGE_ANALYST',
     });
   }
   if (decision.kind === 'DELEGATE' && decision.followUpGoal !== undefined && decision.followUpChildKind === undefined) {
@@ -558,9 +757,10 @@ export type AiDisplayAllowedActionV1 = z.infer<typeof aiDisplayAllowedActionV1Sc
 
 export const aiDisplaySourceV1Schema = z.object({
   refId: identifier,
+  aliasRefIds: z.array(identifier).max(24).optional(),
   label: text(200),
   sectionLabel: text(200),
-  href: z.string().max(500).optional(),
+  href: z.string().max(1_000).optional(),
   kind: z.enum(['CATALOG_ITEM', 'PUBLIC_ROADMAP', 'SKILL_ROADMAP', 'EXTERNAL_DOC', 'OTHER']),
 }).strict();
 export type AiDisplaySourceV1 = z.infer<typeof aiDisplaySourceV1Schema>;
@@ -615,13 +815,18 @@ export const aiUnifiedArtifactViewV1Schema = z.object({
   body: artifactContent.body.optional(), sources: z.array(aiAnySourceRefSchema).max(24).optional(), limitations: limitations.optional(),
   displaySources: z.array(aiDisplaySourceV1Schema).max(24).optional(),
   displayLimitations: z.array(aiDisplayLimitationV1Schema).max(12).optional(),
+  criterionVerification: aiCriterionArtifactViewV1Schema.optional(),
+  recommendation: aiAnalysisRecommendationV1Schema.optional(),
+  optionLabels: aiAnalysisOptionLabelsV1Schema.optional(),
 }).strict().refine((artifact) => artifact.status === 'AVAILABLE'
   ? artifact.resultHash !== undefined && artifact.title !== undefined && artifact.summary !== undefined
     && artifact.body !== undefined && artifact.sources !== undefined && artifact.limitations !== undefined
     && new Set(artifact.sources.map((source) => source.refId)).size === artifact.sources.length
   : artifact.resultHash === undefined && artifact.title === undefined && artifact.summary === undefined
     && artifact.body === undefined && artifact.sources === undefined && artifact.limitations === undefined
-    && artifact.displaySources === undefined && artifact.displayLimitations === undefined);
+    && artifact.displaySources === undefined && artifact.displayLimitations === undefined
+    && artifact.criterionVerification === undefined && artifact.recommendation === undefined
+    && artifact.optionLabels === undefined);
 export type AiUnifiedArtifactViewV1 = z.infer<typeof aiUnifiedArtifactViewV1Schema>;
 
 const historyKind = z.enum(['CONVERSATION', 'LEGACY_RESEARCH', 'LEGACY_OPERATOR', 'STUDY_SESSION', 'ARTIFACT', 'CHILD_TASK']);

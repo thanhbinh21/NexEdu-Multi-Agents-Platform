@@ -6,6 +6,7 @@ import { bindAnalysisResult } from '../../src/learning-research/knowledge-analys
 import { joinChildResult } from '../../src/agent-core/child-result-join.js';
 import { ChildTaskService } from '../../src/agent-core/child-task.service.js';
 import { analysisIntent } from '../../src/learning-research/knowledge-analyst.js';
+import { buildAiContextPacket } from '../../src/learning-companion/unified-context.js';
 import { buildAiProviderRouteSetConsent } from '../../src/agent-core/policies/canonical-routes.js';
 
 const routeSet = buildAiProviderRouteSetConsent(['PRIMARY', 'SECONDARY'].map((slot, index) => ({
@@ -295,6 +296,61 @@ it('hands off Knowledge Analyst artifact to Study Coach on JOIN_CHILD when follo
     expect.objectContaining({ isBackgroundHandoff: true, fromTaskId: f.child.id, artifactId, title: result.title }),
     expect.anything(),
   );
+
+  const f2 = workerFixture();
+  const artifactId2 = randomUUID();
+  Object.assign(f2.child, {
+    status: 'COMPLETED',
+    joinedAt: null,
+    backgroundRevision: 2,
+    result: bound,
+    resultHash: serviceBodyHash(bound),
+    resultRevision: 1,
+    binding: {
+      ...f2.child.binding,
+      goal: 'Phân tích chuyên sâu',
+      followUpChildKind: 'STUDY_COACH',
+      followUpGoal,
+    },
+  });
+  Object.assign(f2.child.parentRun, {
+    profileVersion: binding.profileVersion,
+    termsVersion: 'terms',
+  });
+  Object.assign(f2.tx, {
+    learningCompanionConversation: {
+      findUnique: vi.fn(async () => ({
+        id: binding.conversationId,
+        ownerId: binding.ownerId,
+        status: 'ACTIVE',
+        engineVersion: 'UNIFIED_V1',
+        payloadExpiresAt: new Date(Date.now() + 60_000),
+        profileVersion: binding.profileVersion,
+        termsVersion: 'terms',
+      })),
+    },
+    aiUnifiedArtifact: { create: vi.fn(async () => ({ id: artifactId2 })) },
+    aiUnifiedRun: { ...f2.tx.aiUnifiedRun, update: vi.fn(async () => ({})) },
+  });
+  Object.assign(f2.tx.aiChildTask, { findFirst: vi.fn(async () => null) });
+  const detachedHandoff = vi.fn(async () => ({ text: 'Mở ôn tập', sessionId: randomUUID() }));
+  Object.assign(f2.runtime, { delegationHandler: { handoffToStudyCoach: detachedHandoff } });
+  const joinJob2 = { ...f2.job, kind: 'JOIN_CHILD' as const, jobId: randomUUID(), targetRevision: 2 };
+  f2.rows.push({
+    id: joinJob2.jobId,
+    job: joinJob2,
+    schemaVersion: 4,
+    status: 'V4',
+    deliveryRevision: 1,
+    deliveryState: 'DELIVERED',
+    dedupeKey: 'join-handoff-detached',
+  } as never);
+  let detachedTask: ((signal: AbortSignal) => Promise<void>) | undefined;
+  await f2.service.handle(joinJob2, f2.permits as never, undefined, (fn) => { detachedTask = fn; });
+  expect(detachedHandoff).not.toHaveBeenCalled();
+  expect(detachedTask).toBeTypeOf('function');
+  await detachedTask!(new AbortController().signal);
+  expect(detachedHandoff).toHaveBeenCalledTimes(1);
 });
 
 it('assertArtifactCurrent allows completed Analyst artifacts while follow-up Study Coach is running/failed, and blocks CANCELLED or non-handoff RUNNING', async () => {
@@ -342,4 +398,73 @@ it('assertArtifactCurrent allows completed Analyst artifacts while follow-up Stu
   await expect(service.assertArtifactCurrent(actor, artifact)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
   currentChild = makeChild('RUNNING');
   await expect(service.assertArtifactCurrent(actor, artifact)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+});
+
+it('builds Knowledge Analyst prompt using full 12,000 output tokens without artificial 2,000-token or 500-char summary soft caps', () => {
+  const run = {
+    id: randomUUID(), ownerId: 'learner-1', conversationId: randomUUID(), revision: 1, workflowEpoch: 1,
+    profileVersion: 'deepseek-v4-flash-dev', termsVersion: 'terms-v1', deadlineAt: new Date(Date.now() + 60_000),
+  };
+  const packet = buildAiContextPacket({
+    ownerId: 'learner-1', conversationId: run.conversationId, turnId: randomUUID(), runId: run.id,
+    purpose: 'ANALYSIS', goal: 'So sánh PostgreSQL 16 và PostgreSQL 17.', policyVersion: 'p1',
+    termsVersion: 't1', profileVersion: 'pr1', consentRevision: 1,
+    createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    passages: [],
+  });
+  const intent = analysisIntent(run as never, packet as never, randomUUID(), routeSet);
+  const sys = intent.messages[0]!.content;
+  expect(intent.maxOutputTokens).toBe(12_000);
+  expect(sys).not.toContain('within 2,000 output tokens');
+  expect(sys).not.toContain('summary within 500 characters');
+  expect(sys).toContain('2,000');
+});
+
+it('B1: preserves exact legacy request/input hash for v1/v2 children while binding v3 brief in worker reconstruction', async () => {
+  const f = workerFixture();
+  f.permits.releaseWithPolicy.mockResolvedValue(undefined);
+  f.runtime.cpm.submitUnifiedInference.mockResolvedValue({
+    requestId: f.requestId,
+    status: 'SETTLED',
+    result: {
+      mode: 'JSON_INTENT',
+      decision: {
+        schemaVersion: 3,
+        title: 'Compare A and B',
+        summary: 'Option A fits simpler ops.',
+        body: 'Detailed comparison.',
+        sourceRefIds: [],
+        limitations: [],
+        recommendation: {
+          optionIds: [],
+          summary: 'Option A fits simpler ops.',
+          conditions: [],
+          sourceRefIds: [],
+        },
+      },
+    },
+  } as never);
+  const v3Intent = analysisIntent(f.child.parentRun as never, f.child.parentRun.contextPacket as never, f.requestId, routeSet, undefined, {
+    outputSchemaRef: 'ai.analysis.result.v3',
+    delegatedGoal: 'Compare two items concisely',
+    optionLabels: { a: 'Option A', b: 'Option B' },
+    analysisBrief: { preferences: ['Prefer simpler ops'] },
+  });
+  Object.assign(f.allocation, { requestHash: serviceBodyHash(v3Intent) });
+  Object.assign(f.child, {
+    inputHash: serviceBodyHash(v3Intent.messages),
+    binding: {
+      ...f.child.binding,
+      goal: 'Compare two items concisely',
+      analysisOutputSchemaRef: 'ai.analysis.result.v3',
+      optionLabels: { a: 'Option A', b: 'Option B' },
+      analysisBrief: { preferences: ['Prefer simpler ops'] },
+    },
+  });
+  await f.handle();
+  expect(f.runtime.cpm.submitUnifiedInference).toHaveBeenCalledTimes(1);
+  expect(f.runtime.cpm.submitUnifiedInference.mock.calls[0]![1]).toMatchObject({
+    outputSchemaRef: 'ai.analysis.result.v3',
+  });
+  expect(f.child.status).toBe('COMPLETED');
 });

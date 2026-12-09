@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import type { ApiResponse } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { getCourseById, getCourseVersionById, getCreatorPathPurchaseManifest } from '../../infrastructure/clients/course-client.js';
+import { getCourseById, getCoursesAndVersionsBatch, getCreatorPathPurchaseManifest } from '../../infrastructure/clients/course-client.js';
 import { enqueueEnrollmentCreatedOutbox } from '../../infrastructure/messaging/outbox.js';
 import { AuthGuard } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../../common/http.js';
@@ -318,18 +318,15 @@ export class EnrollmentController {
 
       // A dependency outage is not an empty course. Missing 404s stay nullable so
       // the library can preserve the enrollment without inventing source data.
-      const courseDetails: Record<string, any> = {};
-      const versionDetails: Record<string, any> = {};
-      await Promise.all([
-        ...courseIds.map(async (id) => {
-          const c = await getCourseById(id, { throwOnUnavailable: true });
-          if (c) courseDetails[id] = c;
-        }),
-        ...enrollments.filter((e) => e.courseVersionId).map(async (e) => {
-          const v = await getCourseVersionById(e.courseVersionId!, { throwOnUnavailable: true });
-          if (v) versionDetails[e.courseVersionId!] = v;
-        }),
-      ]);
+      const uniqueCourseIds = Array.from(new Set(courseIds));
+      const uniqueVersionIds = Array.from(
+        new Set(enrollments.map((e) => e.courseVersionId).filter((v): v is string => Boolean(v))),
+      );
+      const { courses: courseDetails, versions: versionDetails } = await getCoursesAndVersionsBatch(
+        uniqueCourseIds,
+        uniqueVersionIds,
+        { throwOnUnavailable: true },
+      );
       const result = enrollments.map((e) => {
         const course = courseDetails[e.courseId] || null;
         const version = e.courseVersionId ? versionDetails[e.courseVersionId] : null;

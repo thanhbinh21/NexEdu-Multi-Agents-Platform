@@ -259,7 +259,7 @@ function ActivityForActor({ userId }: { userId: string }) {
             <h3 className="font-semibold">{path.pathTitle || 'Lộ trình Creator'}</h3>
             <p className="mt-1 text-sm text-muted-foreground">{path.completedContentIds.length}/{path.contentOrder.length} nội dung đã hoàn thành · Phiên bản {path.pathRevision}</p>
           </div>
-          <Button asChild variant="outline" size="sm"><Link href="/dashboard/creator-paths">Mở lộ trình</Link></Button>
+          <Button asChild variant="outline" size="sm"><Link href={`/dashboard/courses?pathId=${encodeURIComponent(path.pathId)}`}>Mở lộ trình</Link></Button>
         </li>)}
       </ul>
     </section>}
