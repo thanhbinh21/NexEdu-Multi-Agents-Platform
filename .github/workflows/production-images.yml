@@ -1,7 +1,15 @@
 name: Production image release
 
 on:
+  push:
+    branches: [deploy]
+    paths-ignore:
+      - 'docs/**'
   workflow_dispatch:
+
+concurrency:
+  group: production-images-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
