@@ -394,6 +394,8 @@ services:
 
   web-client:
     <<: *service-defaults
+    volumes:
+      - ./public/demo:/app/apps/web-client/public/demo:ro
     image: ${WEB_IMAGE:-nexedu/web-client:local}
     mem_limit: 384m
     build:

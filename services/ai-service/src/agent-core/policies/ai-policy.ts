@@ -464,7 +464,8 @@ export function loadDeepSeekServingProfile(
   env: Env = process.env,
 ): ProviderProfile | undefined {
   const binding = loadDeepSeekBinding(env);
-  if (env.NODE_ENV !== 'development' || env.AI_QUALIFICATION_MODE || env.AI_PROVIDER_DISPATCH_ENABLED === 'false'
+  if ((env.NODE_ENV !== 'development' && !(env.NODE_ENV === 'production' && env.AI_PROVIDER_DISPATCH_ENABLED === 'true'))
+    || env.AI_QUALIFICATION_MODE || env.AI_PROVIDER_DISPATCH_ENABLED === 'false'
     || !binding || !ELIGIBLE_CAPABILITIES.has(base.capability) || !base.configured) return undefined;
   const { apiKey, model, endpoint, logicalModelId, gatewayId, accountAlias } = binding;
   const termsVersion = 'deepseek-authorized-processing-v1';
@@ -705,6 +706,7 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false, ap
   const providerDispatchEnabled = env.AI_PROVIDER_DISPATCH_ENABLED === 'true'
     || (env.AI_PROVIDER_DISPATCH_ENABLED === undefined && env.NODE_ENV === 'development');
   const canServeProviders = providerDispatchEnabled && env.NODE_ENV === 'development' && Boolean(env.CACHE_REDIS_URL?.trim());
+  const canServeDeepSeek = providerDispatchEnabled && env.NODE_ENV === 'production' && Boolean(env.CACHE_REDIS_URL?.trim());
   const canonicalRoutes = loadCanonicalRoutes(env, canServeProviders && authorityActive, makeDisabledProfile('companion-text'), approvedCatalog);
   const invalidEnv = invalidAiEnvironmentKeys(env,canonicalRoutes?.status ?? null);
   const operatorEnabled = env.NODE_ENV === 'development' && env.NEXEDU_OPERATOR_ENABLED === 'true'
@@ -720,7 +722,7 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false, ap
 
   for (const capability of capabilities) {
     const baseDisabled = makeDisabledProfile(capability);
-    if (!canServeProviders || capability === 'draft-assistance'
+    if ((!canServeProviders && !canServeDeepSeek) || capability === 'draft-assistance'
       || (capability === 'research-text' && env.NEXEDU_RESEARCH_ENABLED === 'false')) {
       capabilityCandidates[capability] = [baseDisabled];
       continue;

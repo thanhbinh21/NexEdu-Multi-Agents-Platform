@@ -475,6 +475,43 @@ function groqFixtureProfile() {
       inputMicrosPerMillion: 0n, outputMicrosPerMillion: 0n } };
 }
 
+describe('production DeepSeek serving gate', () => {
+  const productionEnv = {
+    NODE_ENV: 'production',
+    AI_PROVIDER_DISPATCH_ENABLED: 'true',
+    CACHE_REDIS_URL: 'redis://cache.example.invalid',
+    DEEPSEEK_API_KEY: 'unit-only',
+    DEEPSEEK_BASE_URL: 'https://gateway.example.invalid/v1',
+    DEEPSEEK_MODEL: 'deepseek-v4-flash',
+  };
+
+  it('allows the current DeepSeek profile only with explicit production dispatch', () => {
+    const policy = loadAiPolicy(productionEnv, true);
+
+    expect(policy.capabilityCandidates['research-text'].map(({ provider }) => provider)).toEqual(['deepseek']);
+    expect(policy.capabilityCandidates['research-text'][0]).toMatchObject({ provider: 'deepseek', enabled: true });
+    expect(policy.canonicalRoutes).toBeUndefined();
+  });
+
+  it('keeps production provider dispatch disabled by default', () => {
+    const { AI_PROVIDER_DISPATCH_ENABLED: _enabled, ...env } = productionEnv;
+
+    expect(loadAiPolicy(env, true).capabilityCandidates['research-text'].map(({ provider }) => provider)).toEqual(['disabled']);
+  });
+
+  it('keeps a configured production profile disabled without active authority', () => {
+    expect(loadAiPolicy(productionEnv, false).capabilityCandidates['research-text'][0])
+      .toMatchObject({ provider: 'deepseek', configured: true, enabled: false });
+  });
+
+  it('refuses serving profiles during qualification mode', () => {
+    expect(loadDeepSeekServingProfile(profile('account'), true, {
+      ...productionEnv,
+      AI_QUALIFICATION_MODE: 'LIVE',
+    })).toBeUndefined();
+  });
+});
+
 async function dispatchGroqFixture(service: AiCapabilityService, body: AiCapabilityRequest, profile: ProviderProfile, signal?: AbortSignal) {
   const authority = { generation: 1, state: 'ACTIVE' };
   const now = new Date();
