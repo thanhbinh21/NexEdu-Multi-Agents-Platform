@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { executeProductionMigration } from '../../scripts/operations/migrate-production.mjs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createSchemaRelease, verifySchemaRelease } from '../../scripts/operations/package-schema-release.mjs';
+import { createSchemaRelease, verifySchemaRelease, verifyStandaloneSchemaRelease } from '../../scripts/operations/package-schema-release.mjs';
 
 const temporaryRoots: string[] = [];
 
@@ -78,6 +80,20 @@ describe('schema-only release artifact', () => {
     expect(first.directory.startsWith(releaseRoot)).toBe(true);
   });
 
+  it('requires an explicit release entry for every active forward migration', () => {
+    const packageJson = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../package.json'), 'utf8'));
+    const declared = new Set([...packageJson.scripts['schema:release:package'].matchAll(/--allow-forward=([^ ]+)/g)].map((match: RegExpMatchArray) => match[1]));
+    for (const service of ['ai', 'auth', 'catalog', 'learning', 'payment', 'platform']) {
+      const migrationRoot = path.resolve(import.meta.dirname, `../../services/${service}-service/prisma/migrations`);
+      for (const entry of fs.readdirSync(migrationRoot, { withFileTypes: true })) {
+        if (entry.isDirectory() && entry.name !== '0_baseline') {
+          expect(declared, `${service}-service/${entry.name}`).toContain(`${service}-service/${entry.name}`);
+        }
+      }
+    }
+    expect(declared.size).toBe(29);
+  });
+
   it('includes a checksummed secret-free runtime ACL recipe that excludes the Prisma ledger', () => {
     const root = createRepositoryFixture();
     const release = createSchemaRelease(root);
@@ -139,6 +155,204 @@ describe('schema-only release artifact', () => {
     const root = createRepositoryFixture();
     expect(() => verifySchemaRelease(root)).toThrow(/not been packaged/);
     expect(fs.existsSync(path.join(root, 'artifacts'))).toBe(false);
+  });
+
+  it('requires explicit production authorization and exact target identity before spawning migration', async () => {
+    const root = createRepositoryFixture();
+    const release = createSchemaRelease(root);
+    let spawned = false;
+    const args = { release: release.directory, owner: 'auth', expectedTarget: 'db.example:5432/authdb', apply: true };
+
+    await expect(executeProductionMigration(args, {
+      env: { NODE_ENV: 'production', DIRECT_URL: 'postgresql://user:secret@db.example:5432/authdb' },
+      run: async () => { spawned = true; return 0; },
+    })).rejects.toThrow(/authorization/);
+    expect(spawned).toBe(false);
+
+    await expect(executeProductionMigration(args, {
+      env: {
+        NODE_ENV: 'production', NEXEDU_P3_MIGRATION_AUTHORIZED: 'true',
+        DIRECT_URL: 'postgresql://user:secret@db.example:5432/otherdb',
+        DATABASE_URL: 'postgresql://runtime:secret@db.example:5432/authdb',
+      },
+      run: async () => { spawned = true; return 0; },
+    })).rejects.toThrow(/target/);
+    expect(spawned).toBe(false);
+  });
+
+  it('invokes one owner from the verified artifact using the identity-checked direct URL', async () => {
+    const root = createRepositoryFixture();
+    const release = createSchemaRelease(root);
+    const directUrl = 'postgresql://migrator:secret@db.example:5432/authdb';
+    let invocation: { args: string[]; env: NodeJS.ProcessEnv } | undefined;
+    const code = await executeProductionMigration(
+      { release: release.directory, owner: 'auth', expectedTarget: 'db.example:5432/authdb', apply: true },
+      {
+        env: { NODE_ENV: 'production', NEXEDU_P3_MIGRATION_AUTHORIZED: 'true', DIRECT_URL: directUrl, DATABASE_URL: 'postgresql://runtime:secret@pooler.example:5432/authdb' },
+        run: async (args: string[], env: NodeJS.ProcessEnv) => { invocation = { args, env }; return 0; },
+        spawnProcess: (_command: string, _args: string[], _options: unknown) => {
+          const child = new EventEmitter();
+          queueMicrotask(() => child.emit('close', 0));
+          return child;
+        },
+      },
+    );
+    expect(code).toBe(0);
+    expect(invocation?.args).toEqual(['--schema', path.join(release.directory, 'auth-service', 'prisma', 'schema.prisma')]);
+    expect(invocation?.env.DATABASE_URL).toBe(`${directUrl}?sslmode=require`);
+    expect(invocation?.env.DIRECT_URL).toBe(`${directUrl}?sslmode=require`);
+  });
+
+  it('runs the packaged runtime ACL after migrations with role checks and a protected pgpass file', async () => {
+    const root = createRepositoryFixture();
+    const release = createSchemaRelease(root);
+    const calls: string[] = [];
+    let passFilePath = '';
+    const directUrl = 'postgresql://auth_migrator:p%3A%5Css@db.example:5432/authdb?sslmode=require';
+    const runtimeUrl = 'postgresql://auth_runtime:runtime-password@pooler.example:5432/authdb';
+    const code = await executeProductionMigration(
+      { release: release.directory, owner: 'auth', expectedTarget: 'db.example:5432/authdb', apply: true },
+      {
+        env: { NODE_ENV: 'production', NEXEDU_P3_MIGRATION_AUTHORIZED: 'true', DIRECT_URL: directUrl, DATABASE_URL: runtimeUrl, PGPASSWORD: 'must-not-be-used', JWT_SECRET: 'not-for-psql' },
+        run: async () => { calls.push('migrate'); return 0; },
+        runPrisma: async (_args: string[], env: NodeJS.ProcessEnv) => {
+          calls.push('migrate');
+          expect(env.DATABASE_URL).toBe(`${directUrl.replace('?sslmode=require', '')}?sslmode=require`);
+          expect(env.JWT_SECRET).toBeUndefined();
+          return 0;
+        },
+        spawnProcess: (command: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
+          calls.push('acl');
+          expect(command).toMatch(/^psql(?:\.exe)?$/);
+          expect(args).toContain(path.join(release.directory, 'runtime-role-grants.sql'));
+          expect(args).toContain('owner=auth');
+          expect(args).toContain('expected_database=authdb');
+          expect(args).toContain('runtime_role=auth_runtime');
+          expect(args).toContain('migration_role=auth_migrator');
+          expect(args.join(' ')).not.toContain('p:\\ss');
+          const passFile = options.env.PGPASSFILE!;
+          passFilePath = passFile;
+          if (process.platform !== 'win32') expect(fs.statSync(passFile).mode & 0o777).toBe(0o600);
+          expect(fs.readFileSync(passFile, 'utf8')).toContain('auth_migrator:p\\:\\\\ss');
+          expect(options.env.PGSSLMODE).toBe('require');
+          expect(options.env.PGPASSWORD).toBeUndefined();
+          expect(options.env.DIRECT_URL).toBeUndefined();
+          expect(options.env.DATABASE_URL).toBeUndefined();
+          const child = new EventEmitter();
+          queueMicrotask(() => child.emit('close', 0));
+          return child;
+        },
+      },
+    );
+    expect(code).toBe(0);
+    expect(calls).toEqual(['migrate', 'acl']);
+    expect(fs.existsSync(passFilePath)).toBe(false);
+  });
+
+  it('uses the AI-specific runtime and migration URL bindings', async () => {
+    const root = createRepositoryFixture();
+    const release = createSchemaRelease(root);
+    const directUrl = 'postgresql://ai_migrator:secret@ai-db.example:5432/aidb';
+    let databaseEnv: NodeJS.ProcessEnv | undefined;
+    let aclDetails: { owner: string; runtimeRole: string; migrationRole: string } | undefined;
+    const code = await executeProductionMigration(
+      { release: release.directory, owner: 'ai', expectedTarget: 'ai-db.example:5432/aidb', apply: true },
+      {
+        env: {
+          NODE_ENV: 'production', NEXEDU_P3_MIGRATION_AUTHORIZED: 'true',
+          DIRECT_URL_AI: directUrl, DATABASE_URL_AI: 'postgresql://ai_runtime:secret@pooler.example:5432/aidb',
+          DIRECT_URL: 'postgresql://wrong:secret@wrong.example:5432/wrong',
+          DATABASE_URL: 'postgresql://wrong:secret@wrong.example:5432/wrong',
+        },
+        run: async (_args: string[], env: NodeJS.ProcessEnv) => { databaseEnv = env; return 0; },
+        runPsql: async (details: { owner: string; runtimeRole: string; migrationRole: string }) => { aclDetails = details; return 0; },
+      },
+    );
+    expect(code).toBe(0);
+    expect(databaseEnv?.DATABASE_URL_AI).toBe(`${directUrl}?sslmode=require`);
+    expect(databaseEnv?.DIRECT_URL_AI).toBe(`${directUrl}?sslmode=require`);
+    expect(aclDetails).toMatchObject({ owner: 'ai', runtimeRole: 'ai_runtime', migrationRole: 'ai_migrator' });
+  });
+
+  it('rejects missing or weak migration TLS modes before spawning either database command', async () => {
+    const root = createRepositoryFixture();
+    const release = createSchemaRelease(root);
+    let spawned = 0;
+    for (const sslmode of ['disable', 'allow', 'prefer']) {
+      await expect(executeProductionMigration(
+        { release: release.directory, owner: 'auth', expectedTarget: 'db.example:5432/authdb', apply: true },
+        {
+          env: {
+            NODE_ENV: 'production', NEXEDU_P3_MIGRATION_AUTHORIZED: 'true',
+            DIRECT_URL: `postgresql://auth_migrator:secret@db.example:5432/authdb?sslmode=${sslmode}`,
+            DATABASE_URL: 'postgresql://auth_runtime:secret@pooler.example:5432/authdb',
+          },
+          run: async () => { spawned += 1; return 0; },
+          spawnProcess: () => { spawned += 1; throw new Error('psql must not run'); },
+        },
+      )).rejects.toThrow(/TLS/);
+    }
+    expect(spawned).toBe(0);
+  });
+
+  it('stops before migrations when runtime and migration role/database identities do not match safely', async () => {
+    const root = createRepositoryFixture();
+    const release = createSchemaRelease(root);
+    let migrations = 0;
+    const base = { NODE_ENV: 'production', NEXEDU_P3_MIGRATION_AUTHORIZED: 'true', DIRECT_URL: 'postgresql://auth_migrator:secret@db.example:5432/authdb' };
+    for (const runtimeUrl of [
+      'postgresql://auth_migrator:secret@pooler.example:5432/authdb',
+      'postgresql://auth_runtime:secret@pooler.example:5432/otherdb',
+    ]) {
+      await expect(executeProductionMigration(
+        { release: release.directory, owner: 'auth', expectedTarget: 'db.example:5432/authdb', apply: true },
+        { env: { ...base, DATABASE_URL: runtimeUrl }, run: async () => { migrations += 1; return 0; }, runPrisma: async () => { migrations += 1; return 0; } },
+      )).rejects.toThrow(/role|database/i);
+    }
+    expect(migrations).toBe(0);
+  });
+
+  it('does not run ACL grants if Prisma migration fails', async () => {
+    const root = createRepositoryFixture();
+    const release = createSchemaRelease(root);
+    let acl = 0;
+    const code = await executeProductionMigration(
+      { release: release.directory, owner: 'auth', expectedTarget: 'db.example:5432/authdb', apply: true },
+      {
+        env: { NODE_ENV: 'production', NEXEDU_P3_MIGRATION_AUTHORIZED: 'true', DIRECT_URL: 'postgresql://auth_migrator:secret@db.example:5432/authdb', DATABASE_URL: 'postgresql://auth_runtime:secret@db.example:5432/authdb' },
+        run: async () => 7,
+        runPrisma: async () => 7,
+        runPsql: async () => { acl += 1; return 0; },
+      },
+    );
+    expect(code).toBe(7);
+    expect(acl).toBe(0);
+  });
+
+  it('returns ACL failure after migration so deployment cannot treat the release as complete', async () => {
+    const root = createRepositoryFixture();
+    const release = createSchemaRelease(root);
+    const code = await executeProductionMigration(
+      { release: release.directory, owner: 'auth', expectedTarget: 'db.example:5432/authdb', apply: true },
+      {
+        env: { NODE_ENV: 'production', NEXEDU_P3_MIGRATION_AUTHORIZED: 'true', DIRECT_URL: 'postgresql://auth_migrator:secret@db.example:5432/authdb', DATABASE_URL: 'postgresql://auth_runtime:secret@pooler.example:5432/authdb' },
+        run: async () => 0,
+        runPsql: async () => 9,
+      },
+    );
+    expect(code).toBe(9);
+  });
+
+  it('verifies standalone release hashes and rejects artifact tampering before migration', async () => {
+    const root = createRepositoryFixture();
+    const release = createSchemaRelease(root);
+    const artifact = verifyStandaloneSchemaRelease(release.directory);
+    expect(artifact.sha256).toBe(release.sha256);
+    fs.appendFileSync(path.join(release.directory, 'runtime-role-grants.sql'), '-- modified\n');
+    await expect(executeProductionMigration(
+      { release: release.directory, owner: 'auth', expectedTarget: 'db.example:5432/authdb', apply: true },
+      { env: { NODE_ENV: 'production', NEXEDU_P3_MIGRATION_AUTHORIZED: 'true', DIRECT_URL: 'postgresql://u:p@db.example:5432/authdb', DATABASE_URL: 'postgresql://runtime:p@db.example:5432/authdb' }, run: async () => 0 },
+    )).rejects.toThrow(/checksum|content address/i);
   });
 
   it('preserves the applied Auth access-grant migration name only when explicitly allowlisted', () => {

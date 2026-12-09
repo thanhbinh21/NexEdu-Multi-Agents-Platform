@@ -84,6 +84,7 @@ function monitoringBadgeVariant(status: AdminTechnicalMonitoringDto['status']): 
 }
 
 function formatMonitoringFreshness(monitoring: AdminTechnicalMonitoringDto): string {
+  if (monitoring.mode === 'disabled') return 'Giám sát kỹ thuật đang tắt theo cấu hình';
   if (monitoring.mode === 'development') return 'Chế độ Development mặc định — không truy vấn giám sát';
   if (!monitoring.freshnessAt) return 'Chưa có dấu thời gian thu thập mới';
   const updatedText = ICT_TIME.format(new Date(monitoring.freshnessAt));

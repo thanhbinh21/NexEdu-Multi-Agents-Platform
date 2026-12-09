@@ -150,6 +150,31 @@ export async function getAdminTechnicalMonitoringAction(options?: {
 
   const nowMs = Date.now();
   const checkedAt = new Date(nowMs).toISOString();
+  if (process.env.MONITORING_MODE === 'off') {
+    return {
+      success: true,
+      code: 200,
+      message: 'Đã tải trạng thái giám sát kỹ thuật.',
+      data: {
+        mode: 'disabled',
+        status: 'DISABLED',
+        statusLabel: 'Đã tắt',
+        summary: 'Giám sát kỹ thuật đang tắt theo cấu hình.',
+        requestsPerMinute: null,
+        p95LatencyMs: null,
+        errorRatePct: null,
+        activeServices: null,
+        freshnessAt: null,
+        staleSeconds: null,
+        grafanaHref: null,
+        grafanaReachable: null,
+        prometheusReachable: null,
+        checkedAt,
+      },
+      trace_id: '',
+    };
+  }
+
   const mode: TechnicalMonitoringMode = 'observability';
 
   if (!options?.forceRefresh && cachedSnapshot && cachedSnapshot.expiresAt > nowMs) {

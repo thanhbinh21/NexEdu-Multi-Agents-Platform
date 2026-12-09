@@ -213,6 +213,46 @@ describe('Payment service environment validation', () => {
     expect(validatePaymentServiceEnv().SEPAY_WEBHOOK_MODE).toBe('test');
   });
 
+  it('accepts only a confirmed sandbox SePay configuration for production Test Mode', () => {
+    const sandboxConfig = {
+      NODE_ENV: 'production',
+      SEPAY_ACCOUNT_NUMBER: 'sandbox-account',
+      SEPAY_BANK_ACCOUNT: 'sandbox-account',
+      SEPAY_BANK_NAME: 'Test bank',
+      SEPAY_ACCOUNT_NAME: 'Test account',
+      SEPAY_WEBHOOK_MODE: 'test',
+      SEPAY_TEST_WEBHOOK_SECRET: 'test-only-secret',
+      SEPAY_API_URL: 'https://userapi-sandbox.sepay.vn/v2',
+      SEPAY_API_TOKEN: 'test-only-token',
+      SEPAY_SANDBOX_ACCOUNT: 'sandbox-account',
+      SEPAY_SANDBOX_CONFIRMED: 'true',
+    };
+
+    stubPaymentEnv(sandboxConfig);
+    expect(validatePaymentServiceEnv().SEPAY_WEBHOOK_MODE).toBe('test');
+    stubPaymentEnv({ ...sandboxConfig, SEPAY_SANDBOX_CONFIRMED: 'false' });
+    expect(() => validatePaymentServiceEnv()).toThrow('confirmed SePay sandbox configuration');
+    stubPaymentEnv({ ...sandboxConfig, SEPAY_SANDBOX_ACCOUNT: 'different-account' });
+    expect(() => validatePaymentServiceEnv()).toThrow('confirmed SePay sandbox configuration');
+    stubPaymentEnv({ ...sandboxConfig, SEPAY_API_URL: 'https://userapi.sepay.vn/v2' });
+    expect(() => validatePaymentServiceEnv()).toThrow('confirmed SePay sandbox configuration');
+  });
+
+  it('continues requiring a complete Live SePay configuration for production Live Mode', () => {
+    stubPaymentEnv({
+      NODE_ENV: 'production',
+      SEPAY_ACCOUNT_NUMBER: 'live-account',
+      SEPAY_BANK_NAME: 'Bank',
+      SEPAY_ACCOUNT_NAME: 'NEXEDU',
+      SEPAY_WEBHOOK_MODE: 'live',
+      SEPAY_WEBHOOK_SECRET: 'live-only-secret',
+      SEPAY_API_URL: 'https://userapi.sepay.vn/v2',
+      SEPAY_API_TOKEN: 'live-only-token',
+    });
+
+    expect(validatePaymentServiceEnv().SEPAY_WEBHOOK_MODE).toBe('live');
+  });
+
   it('requires complete Live provider configuration outside development', () => {
     stubPaymentEnv({ NODE_ENV: 'production' });
     expect(() => validatePaymentServiceEnv()).toThrow('complete Live SePay configuration');
