@@ -1,3 +1,4 @@
+import { BackgroundWorkerReadiness } from '../learning-operator/jobs/background-worker-readiness.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { RemoteOwnerClient } from '../integrations/learning/remote-owner.client.js';
 import { validateResearchContext, researchContextAdditionalText } from '../integrations/learning/research-context-validation.js';
@@ -533,8 +534,8 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     return () => { this.backgroundReadinessProbes.delete(probe); };
   }
 
-  private backgroundWorkerReady(): boolean {
-    if (this.backgroundReadinessProbes.size === 0) return false;
+  private async backgroundWorkerReady(generation: number): Promise<boolean> {
+    if (this.backgroundReadinessProbes.size === 0) return new BackgroundWorkerReadiness().hasHealthyWorker(generation);
     try { return [...this.backgroundReadinessProbes].every(probe => probe()); }
     catch { return false; }
   }
@@ -694,7 +695,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     const authority = await this.authority();
     const authorityActive = authority?.state === 'ACTIVE';
     const workerRequiredCapabilities = new Set<AiCapability>(['companion-text', 'operator-decision', 'research-text']);
-    const workerReady = this.backgroundWorkerReady();
+    const workerReady = authorityActive && await this.backgroundWorkerReady(authority.generation);
     const profiles = await Promise.all(this.registry.getAllCapabilityProfiles(true).map(async (profile) => {
       try {
         const resolution = await this.resolveCapabilityProfile(profile.capability, authorityActive, undefined, 0, authority);
@@ -863,7 +864,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (authority.backgroundTransportLane !== undefined && authority.backgroundTransportLane !== 'KAFKA') {
         return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'TRANSPORT_LANE_INACTIVE' };
       }
-      if (!this.backgroundWorkerReady()) {
+      if (!await this.backgroundWorkerReady(authority.generation)) {
         return { availabilityState: 'DEGRADED_CAPACITY', availabilityReason: 'WORKER_UNAVAILABLE' };
       }
       const evalResult = await this.evaluateCapabilityRoutes(capability, { authoritySnapshot: authority });
