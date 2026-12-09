@@ -6,6 +6,7 @@ import {
   aiUnifiedArtifactViewV1Schema,
   aiUnifiedTaskRefV1Schema,
   type AiAnySourceRef,
+  type AiCriterionArtifactViewV1,
   type AiStudySessionViewV1,
   type AiUnifiedArtifactViewV1,
   type AiUnifiedTaskRefV1,
@@ -14,8 +15,12 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { newPersonalCommandId, personalApi } from '../personal-client';
-import { CompanionMarkdown, formatCompanionDisplayText } from './companion-markdown';
+import { CompanionMarkdown, formatCompanionDisplayText, formatInlineText } from './companion-markdown';
 import { workspaceLinkUnavailable, type UnifiedWorkspaceFocus } from './agent-workspace-state';
+
+function isSafeDisplayHref(href: string | undefined): href is string {
+  return Boolean(href && (/^https?:\/\//iu.test(href) || /^\/(?!\/)/u.test(href)));
+}
 
 type FocusKind = Exclude<UnifiedWorkspaceFocus['kind'], 'workflow'>;
 type ReadFocus = { kind: FocusKind; id: string };
@@ -25,7 +30,7 @@ type FocusReadback =
   | { kind: 'artifact'; data: AiUnifiedArtifactViewV1 };
 
 const endpoint = { session: 'sessions', job: 'tasks', artifact: 'artifacts' } as const;
-const focusHeading = { session: 'Phiên ôn tập', job: 'Tác vụ phân tích', artifact: 'Kết quả học tập' } as const;
+const focusHeading = { session: 'Phiên ôn tập', job: 'Tác vụ phân tích', artifact: 'Kết quả phân tích' } as const;
 
 export async function readUnifiedWorkspaceFocus(
   actorId: string,
@@ -116,6 +121,233 @@ export function legacyFocusSourceLabel(source: AiAnySourceRef): string {
   return source.sourceOwner === 'EXTERNAL'
     ? source.normalizedUrl ?? source.publisherKey ?? 'Tài liệu tham khảo'
     : 'Nguồn NexEdu chưa thể xác minh';
+}
+
+const verdictBadgeLabel: Record<'SUPPORTED' | 'CONTRADICTED' | 'INSUFFICIENT' | 'CONFLICT', { label: string; className: string }> = {
+  SUPPORTED: { label: 'Đạt kiểm chứng', className: 'border-success/40 bg-success/10 text-success' },
+  CONTRADICTED: { label: 'Bị phủ định', className: 'border-destructive/40 bg-destructive/10 text-destructive' },
+  INSUFFICIENT: { label: 'Chưa đủ căn cứ', className: 'border-warning/40 bg-warning/10 text-warning' },
+  CONFLICT: { label: 'Có mâu thuẫn', className: 'border-warning/50 bg-warning/15 text-warning' },
+};
+
+const guardLabelVi: Record<'P_id' | 'P_exp' | 'P_span' | 'P_opt' | 'P_ver' | 'P_scope', string> = {
+  P_id: 'Định danh nguồn',
+  P_exp: 'Quyền sử dụng & hạn nguồn',
+  P_span: 'Trích dẫn nguyên văn',
+  P_opt: 'Khớp sản phẩm & phương án',
+  P_ver: 'Khớp dải phiên bản',
+  P_scope: 'Khớp nền tảng & chủ đề',
+};
+
+const guardStatusVi: Record<'PASS' | 'FAIL' | 'UNAVAILABLE' | 'NOT_REQUIRED', { label: string; className: string }> = {
+  PASS: { label: 'Đạt', className: 'text-success' },
+  FAIL: { label: 'Chưa đạt', className: 'text-destructive' },
+  UNAVAILABLE: { label: 'Chưa xác định', className: 'text-muted-foreground' },
+  NOT_REQUIRED: { label: 'Không bắt buộc', className: 'text-muted-foreground' },
+};
+
+function formatNaturalOptionLabel(
+  optionId: string,
+  optionLabels?: Record<string, string>,
+  option?: AiCriterionArtifactViewV1['options'][number],
+): string {
+  const mapped = optionLabels?.[optionId]?.trim();
+  if (mapped) return mapped;
+  if (option) {
+    const product = option.productId;
+    return option.release ? `${product} ${option.release}` : (optionId.startsWith('OPT_') ? product : optionId);
+  }
+  return optionId;
+}
+
+export function CriterionVerificationSection({
+  verification,
+  optionLabels,
+  defaultExpanded = false,
+}: {
+  verification: AiCriterionArtifactViewV1;
+  optionLabels?: Record<string, string>;
+  defaultExpanded?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const isRecommend = verification.decision.type === 'RECOMMEND';
+  const evidenceMap = new Map(verification.evidence.map((item) => [item.id, item]));
+  const criterionMap = new Map(verification.criteria.map((item) => [item.id, item]));
+  const optionMap = new Map(verification.options.map((item) => [item.id, item]));
+  const cellMap = new Map(verification.cells.map((cell) => [`${cell.optionId}\u0000${cell.criterionId}`, cell]));
+  const labelFor = (optionId: string) => formatNaturalOptionLabel(optionId, optionLabels, optionMap.get(optionId));
+
+  return (
+    <div className="space-y-2.5">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+      >
+        {expanded ? 'Ẩn bảng so sánh' : 'Xem bảng so sánh'}
+      </Button>
+      {expanded && (
+        <section aria-label="Kiểm chứng bằng chứng theo tiêu chí" className="space-y-3 rounded-xl border border-border/70 bg-card/80 p-3.5 text-sm">
+          <div
+            role="status"
+            className={cn(
+              'space-y-1 rounded-lg border px-3 py-2.5',
+              isRecommend ? 'border-success/40 bg-success/10' : 'border-warning/40 bg-warning/10',
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold text-foreground">Kiểm chứng bằng chứng</p>
+              <span
+                className={cn(
+                  'rounded-full border px-2 py-0.5 text-xs font-medium',
+                  isRecommend ? 'border-success/40 bg-background/80 text-success' : 'border-warning/40 bg-background/80 text-warning',
+                )}
+              >
+                {isRecommend ? 'Đạt toàn bộ tiêu chí bắt buộc' : 'Chưa xác minh đủ toàn bộ tiêu chí'}
+              </span>
+            </div>
+            <p className="text-xs leading-relaxed text-foreground/90">{verification.decision.summary}</p>
+            {verification.decision.type === 'DEFER' && verification.decision.blockingCells.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Ô tiêu chí chưa thông qua:{' '}
+                {verification.decision.blockingCells
+                  .map((cell) => `${labelFor(cell.optionId)} · ${criterionMap.get(cell.criterionId)?.text ?? cell.criterionId}`)
+                  .join('; ')}
+              </p>
+            )}
+          </div>
+
+          <p className="rounded-lg border border-border/60 bg-background/60 px-3 py-2 text-xs text-muted-foreground">
+            {verification.structuralNotice}
+          </p>
+
+          <div className="overflow-x-auto rounded-lg border border-border/70 bg-background/70">
+            <table className="w-full min-w-[480px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-border/70 bg-muted/40">
+                  <th scope="col" className="px-3 py-2 font-semibold text-foreground">Phương án</th>
+                  {verification.criteria.map((criterion) => (
+                    <th key={criterion.id} scope="col" className="px-3 py-2 font-semibold text-foreground">
+                      {criterion.text}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {verification.options.map((option) => (
+                  <tr key={option.id} className="border-b border-border/60 last:border-b-0 align-top">
+                    <th scope="row" className="whitespace-nowrap px-3 py-2.5 font-medium text-foreground">
+                      {labelFor(option.id)}
+                    </th>
+                    {verification.criteria.map((criterion) => {
+                      const cell = cellMap.get(`${option.id}\u0000${criterion.id}`);
+                      if (!cell) {
+                        return <td key={criterion.id} className="px-3 py-2.5 text-muted-foreground">—</td>;
+                      }
+                      const effective = verdictBadgeLabel[cell.effectiveVerdict];
+                      const rawChanged = cell.rawVerdict !== cell.effectiveVerdict;
+                      return (
+                        <td key={criterion.id} className="min-w-[180px] space-y-1.5 px-3 py-2.5">
+                          <span className={cn('inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium', effective.className)}>
+                            {effective.label}
+                          </span>
+                          {rawChanged && (
+                            <p className="text-[11px] text-muted-foreground">
+                              Nhận định ban đầu: <span className="font-medium text-foreground">{verdictBadgeLabel[cell.rawVerdict].label}</span>
+                              {' → '}{effective.label}
+                            </p>
+                          )}
+                          {cell.reasonSummaries.length > 0 && (
+                            <p className="text-[11px] text-muted-foreground">{cell.reasonSummaries[0]}</p>
+                          )}
+                          {(cell.anchors.length > 0 || cell.reasonSummaries.length > 1) && (
+                            <details className="pt-0.5">
+                              <summary className="cursor-pointer select-none text-[11px] font-medium text-primary hover:underline">
+                                Chi tiết bằng chứng
+                              </summary>
+                              <div className="mt-1.5 space-y-2">
+                                {cell.reasonSummaries.length > 1 && (
+                                  <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-muted-foreground">
+                                    {cell.reasonSummaries.slice(1).map((reason, idx) => (
+                                      <li key={idx}>{reason}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                                {cell.anchors.map((anchor, anchorIdx) => {
+                                  const source = evidenceMap.get(anchor.evidenceId);
+                                  return (
+                                    <div key={`${anchor.evidenceId}:${anchorIdx}`} className="space-y-1 rounded-md border border-border/60 bg-muted/30 p-2 text-xs">
+                                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                        <span className={cn('font-medium', anchor.relation === 'SUPPORTS' ? 'text-success' : 'text-destructive')}>
+                                          {anchor.relation === 'SUPPORTS' ? 'Ủng hộ' : 'Phủ định'}
+                                        </span>
+                                        {source && (
+                                          isSafeDisplayHref(source.url) ? (
+                                            <a
+                                              href={source.url}
+                                              target={source.url.startsWith('http') ? '_blank' : undefined}
+                                              rel={source.url.startsWith('http') ? 'noopener noreferrer' : undefined}
+                                              className="truncate text-primary underline underline-offset-2 hover:text-primary/80"
+                                            >
+                                              {source.url}
+                                            </a>
+                                          ) : (
+                                            <span className="truncate text-muted-foreground">{source.url}</span>
+                                          )
+                                        )}
+                                      </div>
+                                      <blockquote className="border-l-2 border-primary/40 pl-2 italic text-foreground/90">
+                                        &ldquo;{anchor.quote}&rdquo;
+                                      </blockquote>
+                                      {source && (
+                                        <div className="flex flex-wrap gap-1 text-[11px] text-muted-foreground">
+                                          {source.productId && <span className="rounded bg-background px-1.5 py-0.5">{source.productId}</span>}
+                                          {source.release && <span className="rounded bg-background px-1.5 py-0.5">phiên bản {source.release}</span>}
+                                          {source.platform && <span className="rounded bg-background px-1.5 py-0.5">{source.platform}</span>}
+                                          {source.topic && <span className="rounded bg-background px-1.5 py-0.5">{source.topic}</span>}
+                                        </div>
+                                      )}
+                                      {anchor.checks.length > 0 && (
+                                        <details className="pt-1">
+                                          <summary className="cursor-pointer select-none text-[11px] font-medium text-primary hover:underline">
+                                            Chi tiết 6 bước kiểm chứng ({anchor.checks.filter((c) => c.status === 'PASS').length}/{anchor.checks.length} đạt)
+                                          </summary>
+                                          <ul className="mt-1 space-y-0.5 text-[11px]">
+                                            {anchor.checks.map((check) => {
+                                              const statusInfo = guardStatusVi[check.status];
+                                              return (
+                                                <li key={check.guard} className="flex flex-col gap-0.5">
+                                                  <span className="flex items-center justify-between gap-2">
+                                                    <span className="text-foreground">{guardLabelVi[check.guard]}</span>
+                                                    <span className={cn('font-medium', statusInfo.className)}>{statusInfo.label}</span>
+                                                  </span>
+                                                  {check.reasonSummary && <span className="text-muted-foreground">{check.reasonSummary}</span>}
+                                                </li>
+                                              );
+                                            })}
+                                          </ul>
+                                        </details>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </details>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </div>
+  );
 }
 
 export function UnifiedWorkspaceFocusPanel({
@@ -674,14 +906,68 @@ export function UnifiedWorkspaceFocusPanel({
           );
         })()}
         {view?.kind === 'artifact' && (view.data.status === 'AVAILABLE' ? (
-          <article className="space-y-3">
+          <article className="space-y-4">
             <h3 className="text-h3">{view.data.title}</h3>
-            <p className="text-sm text-muted-foreground">{view.data.summary}</p>
+            {view.data.recommendation ? (
+              <section aria-label="Đề xuất phân tích" className="space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3.5 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-primary">Đề xuất phân tích</span>
+                  {view.data.recommendation.optionIds.map((optionId) => (
+                    <span
+                      key={optionId}
+                      className="rounded-full border border-primary/30 bg-background/80 px-2.5 py-0.5 text-xs font-medium text-foreground"
+                    >
+                      {formatNaturalOptionLabel(
+                        optionId,
+                        view.data.optionLabels,
+                        view.data.criterionVerification?.options.find((opt) => opt.id === optionId),
+                      )}
+                    </span>
+                  ))}
+                </div>
+                <div className="leading-relaxed text-foreground">
+                  <CompanionMarkdown
+                    text={formatCompanionDisplayText(view.data.recommendation.summary, {
+                      displaySources: view.data.displaySources ?? view.data.sources,
+                    })}
+                  />
+                </div>
+                {view.data.recommendation.conditions.length > 0 && (
+                  <div className="space-y-1 border-t border-primary/15 pt-2 text-xs text-muted-foreground">
+                    <p className="font-medium text-foreground/90">Điều kiện áp dụng cần lưu ý</p>
+                    <ul className="list-disc space-y-0.5 pl-4">
+                      {view.data.recommendation.conditions.map((cond, idx) => (
+                        <li key={idx}>
+                          {formatInlineText(formatCompanionDisplayText(cond.text, {
+                            displaySources: view.data.displaySources ?? view.data.sources,
+                          }))}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </section>
+            ) : (
+              <div className="text-sm text-muted-foreground">
+                <CompanionMarkdown
+                  text={formatCompanionDisplayText(view.data.summary ?? '', {
+                    displaySources: view.data.displaySources ?? view.data.sources,
+                  })}
+                />
+              </div>
+            )}
             {view.data.body && (
               <CompanionMarkdown
                 text={formatCompanionDisplayText(view.data.body, {
                   displaySources: view.data.displaySources ?? view.data.sources,
                 })}
+              />
+            )}
+            {view.data.criterionVerification && (
+              <CriterionVerificationSection
+                key={`${view.data.id}:${view.data.revision}`}
+                verification={view.data.criterionVerification}
+                optionLabels={view.data.optionLabels}
               />
             )}
             {!!(view.data.displaySources?.length || view.data.sources?.length) && (
@@ -691,7 +977,7 @@ export function UnifiedWorkspaceFocusPanel({
                   {view.data.displaySources?.length
                     ? view.data.displaySources.map((source) => (
                         <li key={source.refId} className="leading-relaxed">
-                          {source.href ? (
+                          {isSafeDisplayHref(source.href) ? (
                             <a
                               href={source.href}
                               target={source.href.startsWith('http') ? '_blank' : undefined}
@@ -717,8 +1003,8 @@ export function UnifiedWorkspaceFocusPanel({
               </section>
             )}
             {!!(view.data.displayLimitations?.length || view.data.limitations?.length) && (
-              <section aria-label="Giới hạn của kết quả" className="space-y-1 text-sm">
-                <h4 className="font-semibold">Giới hạn của kết quả</h4>
+              <section aria-label="Giới hạn cần lưu ý" className="space-y-1 text-sm">
+                <h4 className="font-semibold">Giới hạn cần lưu ý</h4>
                 <ul className="list-disc space-y-1 pl-6">
                   {view.data.displayLimitations?.length
                     ? view.data.displayLimitations.map((limitation, index) => (
@@ -743,7 +1029,7 @@ export function UnifiedWorkspaceFocusPanel({
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => onPrepareRoadmapFromArtifact(view.data.summary ?? view.data.title ?? '', view.data.id, view.data.title ?? 'Kết quả học tập')}
+                  onClick={() => onPrepareRoadmapFromArtifact(view.data.summary ?? view.data.title ?? '', view.data.id, view.data.title ?? 'Kết quả phân tích')}
                 >
                   Chuẩn bị lộ trình từ kết quả này
                 </Button>

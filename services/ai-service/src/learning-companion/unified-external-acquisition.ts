@@ -10,6 +10,8 @@ import {
 import {
   collectResearchEvidence,
   searchPublisherIndex,
+  selectBalancedCandidatesForQuestions,
+  tokenizeResearchTermsV2,
   type ResearchCandidateRef,
   type ResearchReaderDeps,
 } from '../learning-research/research-source-reader.js';
@@ -19,7 +21,7 @@ export const UNIFIED_EXTERNAL_BOUNDS = {
   maxIndexGets: 2,
   maxSourceGets: 4,
   timeoutMs: 6_000,
-  maxExcerptChars: 2_400,
+  maxExcerptChars: 3_200,
 } as const;
 
 export type ExternalAcquisitionResult = {
@@ -28,26 +30,70 @@ export type ExternalAcquisitionResult = {
   reason?: 'UNSUPPORTED_PUBLISHER' | 'NO_MATCH';
 };
 
+const EXPLICIT_PUBLISHER_ALIASES: Record<string, readonly string[]> = {
+  'postgresql-docs': ['postgresql', 'postgres', 'pg16', 'pg17', 'pg18', 'pg 16', 'pg 17', 'pg 18', 'generated columns'],
+  'react-docs': ['react', 'reactjs', 'usestate', 'usereducer', 'useref', 'useeffect', 'usememo', 'usecallback', 'react hooks'],
+  'nestjs-site-docs': ['nestjs', 'nest.js', 'multer', 'http adapter'],
+  'kafka-docs': ['kafka', 'apache kafka'],
+  'rabbitmq-docs': ['rabbitmq', 'rabbit mq', 'amqp', 'rabbitmq streams'],
+  'fastapi-docs': ['fastapi'],
+  'python-docs': ['python', 'virtualenv', 'venv', 'plistlib'],
+  'nodejs-docs': ['nodejs', 'node.js'],
+  'nextjs-docs': ['nextjs', 'next.js'],
+  'spring-boot-docs': ['spring boot', 'spring-boot'],
+  'docker-docs': ['docker', 'dockerfile'],
+  'kubernetes-docs': ['kubernetes', 'k8s'],
+  'sqlite-docs': ['sqlite'],
+  'mdn-docs': ['mdn', 'css', 'dom', 'html', 'web api'],
+  'w3c-standards': ['w3c', 'wcag'],
+  'ietf-rfc': ['rfc', 'oauth', 'jwt'],
+  'owasp-cheatsheets': ['owasp'],
+  'floating-ui-docs': ['floating ui', 'floating-ui'],
+  'duckdb-docs': ['duckdb'],
+  'datafusion-docs': ['datafusion'],
+};
+
+function hasBoundaryTerm(lowerText: string, term: string): boolean {
+  const escaped = term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/\s+/gu, '\\s+');
+  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'u').test(lowerText);
+}
+
 export function extractExternalUrls(text: string): string[] {
   return [...new Set([...text.matchAll(/https?:\/\/[^\s<>"')\]]+/giu)].map(match => match[0]))].slice(0, 8);
 }
 
 export function inferApprovedPublisherKeys(query: string): string[] {
   const lower = query.toLocaleLowerCase('en');
-  const matched = new Set<string>();
+  const explicitMatched = new Set<string>();
+  const hintMatched = new Set<string>();
   for (const rawUrl of extractExternalUrls(query)) {
     const approved = matchApprovedPublisherUrl(rawUrl, APPROVED_PUBLISHER_SCOPE_V2);
-    if (approved) matched.add(approved.publisherKey);
+    if (approved) explicitMatched.add(approved.publisherKey);
   }
   for (const publisher of APPROVED_PUBLISHERS) {
     if (!publisher.allowProviderExport || !APPROVED_PUBLISHER_SCOPE_V2.includes(publisher.publisherKey)) continue;
     const hostHit = lower.includes(publisher.host.toLowerCase());
-    const hintHit = (publisher.topicHints ?? []).some(hint => lower.includes(hint.toLowerCase()));
-    const keyStem = publisher.publisherKey.replace(/-docs$|-standards$|-cheatsheets$|-rfc$/u, '');
-    const stemHit = keyStem.length >= 3 && lower.includes(keyStem);
-    if (hostHit || hintHit || stemHit) matched.add(publisher.publisherKey);
+    const keyStem = publisher.publisherKey.replace(/-docs$|-standards$|-cheatsheets$|-rfc$|-site-docs$/u, '');
+    const stemHit = keyStem.length >= 3 && hasBoundaryTerm(lower, keyStem);
+    const aliasHit = (EXPLICIT_PUBLISHER_ALIASES[publisher.publisherKey] ?? []).some(alias => hasBoundaryTerm(lower, alias));
+    if (hostHit || stemHit || aliasHit) {
+      explicitMatched.add(publisher.publisherKey);
+      continue;
+    }
+    const hintHit = (publisher.topicHints ?? []).some(hint => hasBoundaryTerm(lower, hint));
+    if (hintHit) hintMatched.add(publisher.publisherKey);
   }
-  return [...matched].slice(0, 4);
+  if (explicitMatched.has('nestjs-site-docs')) explicitMatched.delete('nestjs-docs');
+  const merged = [...explicitMatched];
+  if (merged.length < 2) {
+    for (const key of hintMatched) {
+      if (!merged.includes(key)) merged.push(key);
+    }
+  }
+  if (merged.includes('nestjs-site-docs')) {
+    return merged.filter(key => key !== 'nestjs-docs').slice(0, 4);
+  }
+  return merged.slice(0, 4);
 }
 
 function deterministicExternalUuid(normalizedUrl: string): string {
@@ -104,21 +150,29 @@ function toExternalPassage(
 
 export async function acquireApprovedExternalEvidence(params: {
   query: string;
+  queries?: readonly string[];
+  subQuestions?: readonly string[];
   publisherKeys?: readonly string[];
   urls?: readonly string[];
+  excludeUrls?: ReadonlySet<string>;
   signal: AbortSignal;
   runExpiresAt: Date;
   deps?: ResearchReaderDeps;
 }): Promise<ExternalAcquisitionResult> {
-  const rawUrls = [...new Set([...(params.urls ?? []), ...extractExternalUrls(params.query)])];
+  const combinedQueryText = [params.query, ...(params.queries ?? []), ...(params.subQuestions ?? [])].join('\n');
+  const rawUrls = [...new Set([...(params.urls ?? []), ...extractExternalUrls(combinedQueryText)])];
   const approvedSeeds: string[] = [];
+  const seedPublishers = new Set<string>();
   const unsupportedUrls: string[] = [];
   for (const url of rawUrls) {
-    if (matchApprovedPublisherUrl(url, APPROVED_PUBLISHER_SCOPE_V2)) approvedSeeds.push(url);
-    else unsupportedUrls.push(url);
+    const matched = matchApprovedPublisherUrl(url, APPROVED_PUBLISHER_SCOPE_V2);
+    if (matched) {
+      approvedSeeds.push(url);
+      seedPublishers.add(matched.publisherKey);
+    } else unsupportedUrls.push(url);
   }
   const explicitKeys = (params.publisherKeys ?? []).filter(key => APPROVED_PUBLISHER_SCOPE_V2.includes(key));
-  const publisherFamilies = explicitKeys.length ? explicitKeys : inferApprovedPublisherKeys(params.query);
+  const publisherFamilies = explicitKeys.length ? explicitKeys : inferApprovedPublisherKeys(combinedQueryText);
   if (!approvedSeeds.length && !publisherFamilies.length) {
     return {
       passages: [],
@@ -126,24 +180,44 @@ export async function acquireApprovedExternalEvidence(params: {
       reason: unsupportedUrls.length ? 'UNSUPPORTED_PUBLISHER' : 'NO_MATCH',
     };
   }
+  const explicitLines = [
+    ...(params.queries ?? []),
+    ...(params.subQuestions ?? []),
+    ...params.query.split(/\r?\n+/u).reverse(),
+  ]
+    .map(q => q.trim().slice(0, 200))
+    .filter(Boolean);
+  const queries = [...new Set(explicitLines)].slice(0, 4);
+  if (!queries.length) queries.push('official documentation');
+  const subQuestions = [...new Set((params.subQuestions ?? []).map(q => q.trim().slice(0, 200)).filter(Boolean))]
+    .slice(0, 4)
+    .map((question, idx) => ({ questionId: `sq-${idx}`, question, desiredEvidenceKind: 'MANUAL' as const }));
+  const effectiveFamilies = publisherFamilies.length ? publisherFamilies : [...seedPublishers];
+  const allowedFamilies = new Set([...effectiveFamilies, ...seedPublishers]);
   const plan: ResearchPlanV1 = {
     version: 1,
-    queries: [params.query.trim().slice(0, 200) || 'official documentation'],
-    publisherFamilies: publisherFamilies.length ? publisherFamilies : ['nodejs-docs'],
+    queries,
+    publisherFamilies: effectiveFamilies,
     clarificationNeeded: false,
-    subQuestions: [],
+    subQuestions,
   };
+  let usedIndexGets = 0;
+  const needsIndexDiscovery = publisherFamilies.some(family => !seedPublishers.has(family));
+  const maxIndexGets = approvedSeeds.length && !needsIndexDiscovery ? 0 : UNIFIED_EXTERNAL_BOUNDS.maxIndexGets;
   let candidates: ResearchCandidateRef[] = [];
   try {
     candidates = await searchPublisherIndex(plan, {
       policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2,
       publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
-      maxIndexGets: approvedSeeds.length ? 0 : UNIFIED_EXTERNAL_BOUNDS.maxIndexGets,
+      maxIndexGets,
       seeds: approvedSeeds,
+      ...(params.excludeUrls?.size ? { excludeUrls: params.excludeUrls } : {}),
+      onIndexGet: () => { usedIndexGets++; },
     }, params.signal, params.deps);
   } catch {
     candidates = [];
   }
+  candidates = candidates.filter(candidate => allowedFamilies.has(candidate.publisherKey));
   if (!candidates.length) {
     return {
       passages: [],
@@ -151,20 +225,112 @@ export async function acquireApprovedExternalEvidence(params: {
       reason: unsupportedUrls.length ? 'UNSUPPORTED_PUBLISHER' : 'NO_MATCH',
     };
   }
-  const tokens = params.query.toLowerCase().split(/\s+/u).filter(t => t.length >= 2).slice(0, 8);
-  const { evidence } = await collectResearchEvidence(candidates, {
+  const technicalIdentifiers = (combinedQueryText.match(/\b[A-Za-z0-9]+(?:[_.-][A-Za-z0-9]+)+\b|\b[A-Z]{2,}[A-Za-z0-9_]*\b|\b(?:1[4-9]|2\d|\d+\.\d+)\b/gu) ?? [])
+    .map(t => t.toLowerCase());
+  const tokensV2 = tokenizeResearchTermsV2(queries.join(' '));
+  const fallbackTokens = combinedQueryText.toLowerCase().split(/\s+/u).filter(t => t.length >= 2);
+  const tokens = [...new Set([...technicalIdentifiers, ...tokensV2, ...fallbackTokens])].slice(0, 32);
+  const seedUrlSet = new Set(approvedSeeds
+    .map(u => matchApprovedPublisherUrl(u, APPROVED_PUBLISHER_SCOPE_V2)?.normalizedUrl)
+    .filter((u): u is string => Boolean(u)));
+  const balancedPool = subQuestions.length > 1
+    ? selectBalancedCandidatesForQuestions(
+        candidates,
+        subQuestions,
+        Math.max(UNIFIED_EXTERNAL_BOUNDS.maxSourceGets * 2, candidates.length),
+        params.excludeUrls,
+        PUBLISHER_INDEX_POLICY_VERSION_V2,
+      )
+    : candidates;
+  const balancedCandidates = [
+    ...balancedPool.filter(c => seedUrlSet.has(c.normalizedUrl)),
+    ...balancedPool.filter(c => !seedUrlSet.has(c.normalizedUrl)),
+  ];
+  const hasGapOpportunity = subQuestions.length > 1
+    && (candidates.length > UNIFIED_EXTERNAL_BOUNDS.maxSourceGets || usedIndexGets < maxIndexGets);
+  const firstPassLimit = hasGapOpportunity
+    ? Math.max(1, UNIFIED_EXTERNAL_BOUNDS.maxSourceGets - 1)
+    : UNIFIED_EXTERNAL_BOUNDS.maxSourceGets;
+  const firstPass = await collectResearchEvidence(balancedCandidates, {
     policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2,
     publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
     maxWireBytes: 512 * 1024,
     maxDecodedBytes: 2 * 1024 * 1024,
     maxChars: UNIFIED_EXTERNAL_BOUNDS.maxExcerptChars,
     maxExcerptChars: UNIFIED_EXTERNAL_BOUNDS.maxExcerptChars,
-    maxSourceGets: UNIFIED_EXTERNAL_BOUNDS.maxSourceGets,
+    maxSourceGets: firstPassLimit,
+    ...(params.excludeUrls?.size ? { excludeUrls: params.excludeUrls } : {}),
     queryTokens: tokens,
     timeoutMs: UNIFIED_EXTERNAL_BOUNDS.timeoutMs,
   }, params.signal, params.deps);
 
-  const passages = evidence
+  const collected = [...firstPass.evidence];
+  const remainingSourceGets = UNIFIED_EXTERNAL_BOUNDS.maxSourceGets - firstPass.sourceGets;
+  const remainingIndexGets = maxIndexGets - usedIndexGets;
+  if (remainingSourceGets > 0 && subQuestions.length > 1 && !params.signal.aborted) {
+    const uncoveredQuestions = subQuestions.filter(sq => {
+      const sqTokens = tokenizeResearchTermsV2(sq.question).filter(t => t.length >= 2);
+      if (!sqTokens.length) return false;
+      const requiredHits = Math.min(2, sqTokens.length);
+      return !collected.some(ev => {
+        const hay = `${ev.normalizedUrl} ${ev.title} ${ev.excerpt}`.toLowerCase();
+        return sqTokens.filter(tok => hay.includes(tok)).length >= requiredHits;
+      });
+    });
+    if (uncoveredQuestions.length > 0) {
+      const excludeUrls = new Set<string>([
+        ...(params.excludeUrls ?? []),
+        ...firstPass.evidence.map(e => e.normalizedUrl).filter((u): u is string => Boolean(u)),
+        ...firstPass.failedUrls,
+      ]);
+      let gapPool = candidates.filter(c => !excludeUrls.has(c.normalizedUrl));
+      if (gapPool.length === 0 && remainingIndexGets > 0) {
+        try {
+          const extraCandidates = await searchPublisherIndex({
+            ...plan,
+            queries: uncoveredQuestions.map(q => q.question).slice(0, 4),
+            subQuestions: uncoveredQuestions,
+          }, {
+            policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2,
+            publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+            maxIndexGets: remainingIndexGets,
+            excludeUrls,
+          }, params.signal, params.deps);
+          gapPool = extraCandidates.filter(c => allowedFamilies.has(c.publisherKey) && !excludeUrls.has(c.normalizedUrl));
+        } catch {
+          gapPool = [];
+        }
+      }
+      const gapCandidates = selectBalancedCandidatesForQuestions(
+        gapPool,
+        uncoveredQuestions,
+        remainingSourceGets,
+        excludeUrls,
+        PUBLISHER_INDEX_POLICY_VERSION_V2,
+      );
+      if (gapCandidates.length > 0) {
+        const gapPass = await collectResearchEvidence(gapCandidates, {
+          policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2,
+          publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+          maxWireBytes: 512 * 1024,
+          maxDecodedBytes: 2 * 1024 * 1024,
+          maxChars: UNIFIED_EXTERNAL_BOUNDS.maxExcerptChars,
+          maxExcerptChars: UNIFIED_EXTERNAL_BOUNDS.maxExcerptChars,
+          maxSourceGets: remainingSourceGets,
+          excludeUrls,
+          queryTokens: tokens,
+          timeoutMs: UNIFIED_EXTERNAL_BOUNDS.timeoutMs,
+        }, params.signal, params.deps);
+        for (const item of gapPass.evidence) {
+          if (!collected.some(existing => existing.contentHash === item.contentHash || existing.normalizedUrl === item.normalizedUrl)) {
+            collected.push(item);
+          }
+        }
+      }
+    }
+  }
+
+  const passages = collected
     .map(item => toExternalPassage(item, params.runExpiresAt))
     .filter((item): item is AiContextPassageV2 => item !== null)
     .slice(0, UNIFIED_EXTERNAL_BOUNDS.maxSourceGets);
@@ -176,16 +342,54 @@ export async function acquireApprovedExternalEvidence(params: {
   };
 }
 
+function passageIdentityKey(passage: AiAnyContextPassage): string {
+  const ref = passage.sourceRef;
+  const docId = ref.sourceOwner === 'EXTERNAL' ? ref.normalizedUrl : ref.entityId;
+  return `${ref.sourceOwner}:${docId}:${ref.contentFingerprint}:${ref.sectionLocator}`;
+}
+
+const SUBJECT_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'compare', 'comparison', 'what', 'how', 'why', 'when', 'where', 'which',
+  'so', 'giai', 'phan', 'tich', 'tim', 'hay', 'xin', 'cho', 'voi', 'nhu', 've', 'khi',
+]);
+
+function extractGoalSubjectEntities(goal: string): string[] {
+  const matches = goal.match(/\b(?:[A-Z][A-Za-z0-9+#.-]{1,}|[a-z]+(?:[A-Z][a-z0-9]*)+)\b/gu) ?? [];
+  return [...new Set(matches
+    .map(m => m.toLocaleLowerCase('en'))
+    .filter(m => m.length >= 2 && !SUBJECT_STOPWORDS.has(m)))];
+}
+
+function passageMatchesSubject(passage: AiAnyContextPassage, subjectEntities: readonly string[], subjectTokens: readonly string[]): boolean {
+  const hay = `${passage.sourceRef.entityId} ${passage.text ?? ''}`.toLocaleLowerCase('en');
+  if (subjectEntities.length > 0) return subjectEntities.some(entity => hay.includes(entity));
+  if (!subjectTokens.length) return true;
+  return subjectTokens.some(tok => hay.includes(tok));
+}
+
 export function rebuildPacketWithPassages(
   base: AiContextPacketV1,
   extraPassages: readonly AiAnyContextPassage[],
   selectAllForAnalysis = false,
 ): AiContextPacketV1 {
-  const mergedPassages = [...base.passages];
-  for (const candidate of extraPassages) {
-    if (!mergedPassages.some(existing => existing.sourceRef.refId === candidate.sourceRef.refId)) {
-      mergedPassages.push(candidate);
-    }
+  const selectedSet = new Set(base.selectedRefIds);
+  const subjectEntities = selectAllForAnalysis ? extractGoalSubjectEntities(base.goal) : [];
+  const subjectTokens = selectAllForAnalysis
+    ? tokenizeResearchTermsV2(base.goal).filter(tok => tok.length >= 3 && !SUBJECT_STOPWORDS.has(tok))
+    : [];
+  const basePassages = selectAllForAnalysis && extraPassages.length > 0
+    ? base.passages.filter(p => selectedSet.has(p.sourceRef.refId) || passageMatchesSubject(p, subjectEntities, subjectTokens))
+    : [...base.passages];
+  const mergedPassages: AiAnyContextPassage[] = [];
+  const seenRefIds = new Set<string>();
+  const seenIdentityKeys = new Set<string>();
+  for (const candidate of [...basePassages, ...extraPassages]) {
+    const idKey = passageIdentityKey(candidate);
+    if (seenRefIds.has(candidate.sourceRef.refId)) continue;
+    if (selectAllForAnalysis && seenIdentityKeys.has(idKey)) continue;
+    seenRefIds.add(candidate.sourceRef.refId);
+    seenIdentityKeys.add(idKey);
+    mergedPassages.push(candidate);
   }
   const firstInternal = mergedPassages.find(p => p.sourceRef.sourceOwner === 'CATALOG');
   const firstExternal = mergedPassages.find(p => p.sourceRef.sourceOwner === 'EXTERNAL');
@@ -194,7 +398,7 @@ export function rebuildPacketWithPassages(
   const orderedIds = orderedPassages.map(passage => passage.sourceRef.refId);
   const selectedRefIds = selectAllForAnalysis
     ? orderedIds
-    : [...new Set([...base.selectedRefIds, ...extraPassages.map(passage => passage.sourceRef.refId)])];
+    : [...new Set([...base.selectedRefIds, ...extraPassages.map(passage => passage.sourceRef.refId)])].filter(id => orderedIds.includes(id));
   const baseCreatedMs = Date.parse(base.createdAt);
   const maxFetchedMs = mergedPassages.reduce((max, passage) => {
     const fetchedMs = Date.parse(passage.rights.fetchedAt);

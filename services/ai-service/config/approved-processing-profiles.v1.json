@@ -92,14 +92,15 @@
         "structuredOutput": "JSON_OBJECT",
         "streaming": false,
         "reasoningModes": [
-          "none"
+          "none",
+          "high"
         ],
         "tokenCount": "LOCAL_O200K"
       },
       "limits": {
         "timeoutMs": 120000,
         "maxInputTokens": 32000,
-        "maxOutputTokens": 4000,
+        "maxOutputTokens": 12000,
         "maxWireBytes": 65536,
         "contextWindow": 128000,
         "headroom": 512,
@@ -108,7 +109,8 @@
         "tpm": 60000
       },
       "options": {
-        "outputTokenField": "max_tokens"
+        "outputTokenField": "max_tokens",
+        "reasoningEffort": "high"
       }
     },
     {
@@ -204,14 +206,15 @@
         "structuredOutput": "JSON_OBJECT",
         "streaming": false,
         "reasoningModes": [
-          "none"
+          "none",
+          "high"
         ],
         "tokenCount": "LOCAL_O200K"
       },
       "limits": {
         "timeoutMs": 120000,
         "maxInputTokens": 32000,
-        "maxOutputTokens": 4000,
+        "maxOutputTokens": 12000,
         "maxWireBytes": 65536,
         "contextWindow": 128000,
         "headroom": 512,
@@ -220,7 +223,8 @@
         "tpm": 60000
       },
       "options": {
-        "outputTokenField": "max_tokens"
+        "outputTokenField": "max_tokens",
+        "reasoningEffort": "high"
       }
     }
   ]

@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { AiStudySessionViewV1, CompanionConversationView, OperatorCapabilities, OperatorTaskView, RoadmapCatalogSnapshot } from '@lms/types';
+import { aiUnifiedArtifactViewV1Schema, type AiCriterionArtifactViewV1, type AiStudySessionViewV1, type CompanionConversationView, type OperatorCapabilities, type OperatorTaskView, type RoadmapCatalogSnapshot } from '@lms/types';
 import { AgentChatTimeline } from './agent-chat-timeline';
 import type { AgentChatTimelineProps } from './agent-chat-timeline';
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
-import { canRevealCoachExplanation, canRespondToStudyStage, legacyFocusSourceLabel, readUnifiedWorkspaceFocus, safeFocusErrorMessage, studyResponseActionLabel, studySummaryAction } from './unified-workspace-focus';
+import { CompanionMarkdown, formatCompanionDisplayText } from './companion-markdown';
+import { CriterionVerificationSection, canRevealCoachExplanation, canRespondToStudyStage, legacyFocusSourceLabel, readUnifiedWorkspaceFocus, safeFocusErrorMessage, studyResponseActionLabel, studySummaryAction } from './unified-workspace-focus';
 import { operatorOutcomeMessage, operatorTaskNeedsRecovery, operatorVisibleStatus } from './learning-operator-state';
 import {
   resolveWorkspaceHeaderTitle,
@@ -683,5 +684,235 @@ describe('Conversation / Draft / Task isolation & Scroll state (Bugs #1, #2, #3)
       scrollTop: 350,
       previousScrollTop: 300,
     })).toBe(false);
+  });
+
+  it('renders criterionVerification cleanly for RECOMMEND and DEFER without SSRC wording and preserves historical artifacts', () => {
+    const verification: AiCriterionArtifactViewV1 = {
+      methodVersion: 'criterion-evidence-v2',
+      packetHash: 'a'.repeat(64),
+      assessmentHash: 'b'.repeat(64),
+      asOf: '2026-12-03T08:00:00.000Z',
+      options: [
+        { id: 'pg-16', productId: 'postgresql', release: '16' },
+        { id: 'pg-17', productId: 'postgresql', release: '17' },
+      ],
+      criteria: [{ id: 'c1', text: 'Native JSON_TABLE support' }],
+      evidence: [{
+        id: 'ev-17',
+        url: 'https://www.postgresql.org/docs/17/release-17.html',
+        publisherKey: 'postgresql-docs',
+        productId: 'postgresql',
+        release: '17',
+        metadataBasis: 'PINNED_URL',
+      }],
+      cells: [
+        {
+          optionId: 'pg-16',
+          criterionId: 'c1',
+          rawVerdict: 'SUPPORTED',
+          effectiveVerdict: 'INSUFFICIENT',
+          anchors: [],
+          reasonSummaries: ['Chưa có trích đoạn xác thực cho phương án này.'],
+        },
+        {
+          optionId: 'pg-17',
+          criterionId: 'c1',
+          rawVerdict: 'SUPPORTED',
+          effectiveVerdict: 'SUPPORTED',
+          anchors: [{
+            evidenceId: 'ev-17',
+            quote: 'PostgreSQL 17 supports JSON_TABLE.',
+            relation: 'SUPPORTS',
+            valid: true,
+            resolvedSpan: { start: 0, end: 34 },
+            checks: [
+              { guard: 'P_id', status: 'PASS' },
+              { guard: 'P_exp', status: 'PASS' },
+              { guard: 'P_span', status: 'PASS' },
+              { guard: 'P_opt', status: 'PASS' },
+              { guard: 'P_ver', status: 'PASS' },
+              { guard: 'P_scope', status: 'NOT_REQUIRED' },
+            ],
+          }],
+          reasonSummaries: [],
+        },
+      ],
+      decision: {
+        type: 'RECOMMEND',
+        optionId: 'pg-17',
+        reason: 'KEEP',
+        summary: 'Đề xuất pg-17 vì đáp ứng tiêu chí bắt buộc.',
+      },
+      structuralNotice: 'Kiểm chứng cấu trúc xác minh trích dẫn, quyền sử dụng nguồn và phạm vi phiên bản.',
+    };
+
+    const defaultHtml = renderToStaticMarkup(<CriterionVerificationSection verification={verification} />);
+    expect(defaultHtml).toContain('Xem bảng so sánh');
+    expect(defaultHtml).not.toContain('PostgreSQL 17 supports JSON_TABLE.');
+    expect(defaultHtml).not.toContain('Định danh nguồn');
+    expect(defaultHtml).not.toContain('Nhận định ban đầu');
+    expect(defaultHtml).not.toContain('SSRC');
+
+    const recommendHtml = renderToStaticMarkup(
+      <CriterionVerificationSection
+        verification={verification}
+        optionLabels={{ 'pg-16': 'PostgreSQL 16', 'pg-17': 'PostgreSQL 17' }}
+        defaultExpanded
+      />,
+    );
+    expect(recommendHtml).toContain('Ẩn bảng so sánh');
+    expect(recommendHtml).toContain('Kiểm chứng bằng chứng');
+    expect(recommendHtml).toContain('<table');
+    expect(recommendHtml).toContain('PostgreSQL 17');
+    expect(recommendHtml).not.toContain('>pg-17<');
+    expect(recommendHtml).toContain('PostgreSQL 17 supports JSON_TABLE.');
+    expect(recommendHtml).toContain('phiên bản 17');
+    expect(recommendHtml).toContain('Định danh nguồn');
+    expect(recommendHtml).toContain('Khớp dải phiên bản');
+    expect(recommendHtml).toContain('Nhận định ban đầu');
+    expect(recommendHtml).not.toContain('SSRC');
+
+    const deferHtml = renderToStaticMarkup(
+      <CriterionVerificationSection
+        defaultExpanded
+        optionLabels={{ 'pg-16': 'PostgreSQL 16', 'pg-17': 'PostgreSQL 17' }}
+        verification={{
+          ...verification,
+          decision: {
+            type: 'DEFER',
+            reason: 'INSUFFICIENT',
+            blockingCells: [{ optionId: 'pg-16', criterionId: 'c1' }],
+            summary: 'Một số tiêu chí bắt buộc chưa đủ bằng chứng xác thực.',
+          },
+        }}
+      />,
+    );
+    expect(deferHtml).toContain('Kiểm chứng bằng chứng');
+    expect(deferHtml).not.toContain('Chưa thể chốt lựa chọn');
+    expect(deferHtml).not.toContain('Hoãn kết luận');
+    expect(deferHtml).toContain('PostgreSQL 16 · Native JSON_TABLE support');
+
+    const legacy = aiUnifiedArtifactViewV1Schema.parse({
+      schemaVersion: 1,
+      id: '33333333-3333-4333-8333-333333333333',
+      conversationId: '11111111-1111-4111-8111-111111111111',
+      revision: 2,
+      kind: 'KNOWLEDGE_ANALYSIS',
+      status: 'AVAILABLE',
+      createdAt: '2026-12-03T08:00:00.000Z',
+      expiresAt: '2099-12-04T08:00:00.000Z',
+      resultHash: 'a'.repeat(64),
+      title: 'Kết quả học SQL',
+      summary: 'Bản tóm tắt',
+      body: 'Nội dung',
+      sources: [],
+      limitations: [],
+    });
+    expect(legacy.criterionVerification).toBeUndefined();
+  });
+
+  it('validates long canonical hrefs up to 1000 chars, renders recommendation citations via CompanionMarkdown, and strips javascript: URLs in CriterionVerificationSection', () => {
+    const longHref = `https://www.postgresql.org/docs/18/${'a'.repeat(850)}.html`;
+    const evId = '55555555-5555-4555-8555-555555555555';
+    const parsed = aiUnifiedArtifactViewV1Schema.parse({
+      schemaVersion: 1,
+      id: '33333333-3333-4333-8333-333333333333',
+      conversationId: '11111111-1111-4111-8111-111111111111',
+      revision: 3,
+      kind: 'KNOWLEDGE_ANALYSIS',
+      status: 'AVAILABLE',
+      createdAt: '2026-12-03T08:00:00.000Z',
+      expiresAt: '2099-12-04T08:00:00.000Z',
+      resultHash: 'a'.repeat(64),
+      title: 'Phân tích PostgreSQL',
+      summary: 'Ưu tiên PostgreSQL 18.',
+      body: `Nội dung [${evId}].`,
+      sources: [{
+        schemaVersion: 2,
+        refId: evId,
+        sourceOwner: 'EXTERNAL',
+        publisherKey: 'postgresql-docs',
+        entityId: 'postgresql.18.ddl-generated-columns',
+        normalizedUrl: longHref,
+        sectionLocator: 'ddl-generated-columns',
+        contentFingerprint: 'a'.repeat(64),
+        rightsRef: 'PUBLIC',
+        fetchedAt: '2026-12-03T08:00:00.000Z',
+        expiresAt: '2099-12-04T08:00:00.000Z',
+      }],
+      displaySources: [{
+        refId: evId,
+        aliasRefIds: [evId],
+        label: 'Tài liệu PostgreSQL 18',
+        sectionLabel: 'Mục Virtual Generated Columns',
+        kind: 'EXTERNAL_DOC',
+        href: longHref,
+      }],
+      recommendation: {
+        optionIds: ['opt-pg18'],
+        summary: `Chọn PostgreSQL 18 cho virtual generated columns [${evId}].`,
+        conditions: [{ text: 'Kiểm tra quyền nâng cấp.', optionId: 'opt-pg18', criterionId: 'c1' }],
+        sourceRefIds: [evId],
+      },
+      limitations: [],
+    });
+    expect(parsed.displaySources?.[0]?.href).toBe(longHref);
+
+    const recHtml = renderToStaticMarkup(
+      <CompanionMarkdown
+        text={formatCompanionDisplayText(parsed.recommendation!.summary, {
+          displaySources: parsed.displaySources,
+        })}
+      />,
+    );
+    expect(recHtml).toContain('>1</a>');
+    expect(recHtml).toContain(longHref);
+
+    const unsafeHtml = renderToStaticMarkup(
+      <CriterionVerificationSection
+        defaultExpanded
+        optionLabels={{ 'opt-pg18': 'PostgreSQL 18' }}
+        verification={{
+          methodVersion: 'criterion-evidence-v2',
+          packetHash: 'a'.repeat(64),
+          assessmentHash: 'b'.repeat(64),
+          asOf: '2026-12-03T08:00:00.000Z',
+          options: [{ id: 'opt-pg18', productId: 'postgresql', release: '18' }],
+          criteria: [{ id: 'c1', text: 'Hỗ trợ virtual generated columns' }],
+          evidence: [{
+            id: evId,
+            url: 'javascript:alert(1)',
+            publisherKey: 'postgresql-docs',
+            productId: 'postgresql',
+            release: '18',
+            metadataBasis: 'PINNED_URL',
+          }],
+          cells: [{
+            optionId: 'opt-pg18',
+            criterionId: 'c1',
+            rawVerdict: 'INSUFFICIENT',
+            effectiveVerdict: 'INSUFFICIENT',
+            anchors: [{
+              evidenceId: evId,
+              quote: 'PostgreSQL 18 virtual columns',
+              relation: 'CONTRADICTS',
+              valid: false,
+              checks: [],
+            }],
+            reasonSummaries: ['Đang kiểm tra trích dẫn.'],
+          }],
+          decision: {
+            type: 'DEFER',
+            reason: 'INSUFFICIENT',
+            blockingCells: [{ optionId: 'opt-pg18', criterionId: 'c1' }],
+            summary: 'Chưa đủ bằng chứng.',
+          },
+          structuralNotice: 'Kiểm chứng cấu trúc xác minh trích dẫn, quyền sử dụng nguồn và phạm vi phiên bản.',
+        }}
+      />,
+    );
+    expect(unsafeHtml).not.toContain('<a ');
+    expect(unsafeHtml).not.toContain('href=');
+    expect(unsafeHtml).toContain('PostgreSQL 18 virtual columns');
   });
 });

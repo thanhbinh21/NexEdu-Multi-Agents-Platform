@@ -4,6 +4,7 @@ import type { AiTurnAgentActivityItemV1, AiTurnAgentActivityV1 } from '@lms/type
 import { ArrowRight, BookOpen, BrainCircuit, CheckCircle2, GraduationCap, Loader2, Sparkles, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { formatCompanionDisplayText } from './companion-markdown';
 
 const OVERALL_STATUS_META: Record<
   AiTurnAgentActivityV1['overallStatus'],
@@ -165,7 +166,9 @@ export function InlineAgentActivityCard({
                     <p className="break-words font-semibold text-foreground">{agent.artifactTitle}</p>
                   )}
                   {agent.artifactSummary && (
-                    <p className="mt-1 line-clamp-3 break-words text-muted-foreground">{agent.artifactSummary}</p>
+                    <p className="mt-1 line-clamp-3 break-words text-muted-foreground">
+                      {formatCompanionDisplayText(agent.artifactSummary)}
+                    </p>
                   )}
                   {onOpenArtifact && (
                     <div className="mt-2">

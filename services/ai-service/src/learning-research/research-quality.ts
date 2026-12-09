@@ -816,7 +816,7 @@ export type FinalizeCriterionEvidenceV2ReportResult =
   | { valid: true; result: ResearchResultV1; verification: ResearchCriterionEvidenceV2Verification }
   | { valid: false; code: 'RESEARCH_OUTPUT_INVALID' };
 
-function excerptWithinUtf16Limit(value: string, limit = 1_600): string {
+export function excerptWithinUtf16Limit(value: string, limit = 1_600): string {
   let result = '';
   for (const point of value) {
     if (result.length + point.length > limit) break;

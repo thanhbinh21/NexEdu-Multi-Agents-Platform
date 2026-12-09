@@ -357,10 +357,17 @@ function candidateItems(dataset: RoadmapDataset, query: string): ItemCandidate[]
   }
 
   const visibleItems = dataset.items.filter((item) => visibleItemIds.has(item.id));
+  const rawTopic = explicitTopicSwitchQuery(query) ?? query;
   const topicQuery = primaryCatalogTopicQuery(query, visibleItems);
   const topicTokens = new Set(tokens(topicQuery));
-  const namedTopicTokens = [...new Set(((explicitTopicSwitchQuery(query) ?? query).match(/[A-Z][A-Za-z0-9+#.-]*(?![\p{L}\p{N}])/gu) ?? [])
+  const titleMatchedNamedTokens = [...new Set((rawTopic.match(/[A-Z][A-Za-z0-9+#.-]*(?![\p{L}\p{N}])/gu) ?? [])
     .flatMap(tokens).filter(token => topicTokens.has(token)))];
+  const explicitTechTokens = [...new Set((rawTopic.match(/(?:^|[\s(])([A-Z][A-Za-z0-9+#.-]{1,}|[a-z]+(?:[A-Z][a-z0-9]*)+)(?=$|[\s),.:;!?])/gu) ?? [])
+    .map(m => m.replace(/^[\s(]+/u, ''))
+    .filter(raw => /^[A-Za-z0-9+#.-]+$/u.test(raw))
+    .flatMap(tokens)
+    .filter(token => token.length >= 2 && !QUERY_STOPWORDS.has(token) && !CATALOG_INTENT_WORDS.has(token)))];
+  const namedTopicTokens = [...new Set([...titleMatchedNamedTokens, ...explicitTechTokens])];
   const titleTokensByItem = new Map(visibleItems.map((item) => [item.id, new Set(tokens(item.title))]));
   const titleTokenFrequencies = new Map<string, number>();
   for (const item of visibleItems) {

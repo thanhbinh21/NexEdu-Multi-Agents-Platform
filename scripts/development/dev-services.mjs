@@ -100,6 +100,7 @@ const rawServiceEnv = serviceOrchestrationEnvironment();
 const serviceEnv = agentProfile ? deriveAgentProfileEnvironment(agentProfile, rawServiceEnv) : { ...rawServiceEnv };
 const bootstrap = cliArgs.has('--bootstrap') || cliArgs.has('--setup');
 const useBuilt = cliArgs.has('--built');
+const withoutMonitoring = cliArgs.has('--without-monitoring');
 
 const aiRoleArgs = argv.filter((arg) => arg.startsWith('--ai-role='));
 const aiRoles = agentProfile ? [serviceEnv.AI_PROCESS_ROLE] : (aiRoleArgs.length ? aiRoleArgs.map((arg) => arg.slice('--ai-role='.length)) : ['combined']);
@@ -157,7 +158,11 @@ if (includesBackend) {
 run(process.execPath, ['scripts/development/prepare-dev.mjs', '--scope', prepareScope]);
 
 if (onlyTarget !== 'web') {
-  run(pnpm, ['docker:up']);
+  if (withoutMonitoring) {
+    run(pnpm, ['docker:up', 'catalog-postgres', 'kafka', 'kong']);
+  } else {
+    run(pnpm, ['docker:up']);
+  }
 }
 if (includesBackend) {
   run(process.execPath, ['scripts/assert-development-env.mjs', '--connect']);
@@ -197,7 +202,7 @@ if (bootstrap) {
 
 // Enable OpenTelemetry and technical monitoring by default across the unified stack.
 serviceEnv.NODE_ENV = 'development';
-serviceEnv.OTEL_SDK_DISABLED = process.env.OTEL_SDK_DISABLED || 'false';
+serviceEnv.OTEL_SDK_DISABLED = withoutMonitoring ? 'true' : (process.env.OTEL_SDK_DISABLED || 'false');
 serviceEnv.OTEL_EXPORTER_OTLP_ENDPOINT = process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://127.0.0.1:4318';
 serviceEnv.OTEL_TRACES_SAMPLER_ARG = process.env.OTEL_TRACES_SAMPLER_ARG || '1';
 if (serviceEnv.OTEL_SDK_DISABLED !== 'true') {

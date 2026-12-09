@@ -240,7 +240,7 @@ describe('Working state, ordinals and learner preferences', () => {
       passages: [p1, p2],
       selectedRefIds: ['p-1', 'p-2'],
       candidateOrder: ['p-1', 'p-2'],
-      inputBudgetTokens: 1_550,
+      maxPacketBytes: 1_550,
     });
     expect(packet.passages.length).toBeLessThan(2);
     expect(packet.omissions).toContainEqual({ refId: 'p-2', reason: 'BUDGET' });
@@ -352,5 +352,84 @@ describe('Working state, ordinals and learner preferences', () => {
     });
 
     expect(changed).not.toBe(original);
+  });
+
+  it('budgets rich Vietnamese and technical comparison passages by o200k_base tokens instead of UTF-8 bytes while preserving separate byte ceilings', () => {
+    const now = Date.now();
+    const vietPassage = (idx: number) => ({
+      sourceRef: {
+        schemaVersion: 1 as const,
+        refId: `vi-${idx}`,
+        sourceOwner: 'CATALOG' as const,
+        entityId: 'postgres-comparison',
+        sectionLocator: `example:${idx}`,
+        contentFingerprint: 'b'.repeat(64),
+      },
+      rights: {
+        schemaVersion: 1 as const,
+        accessScope: 'PUBLIC' as const,
+        exportScope: 'APPROVED' as const,
+        releaseStage: 'CONTENT' as const,
+        fetchedAt: new Date(now - 5_000).toISOString(),
+        expiresAt: new Date(now + 120_000).toISOString(),
+      },
+      // ~2,400 UTF-8 bytes each across 8 passages = ~22 KB JSON (> old 16,000 byte limit),
+      // while remaining comfortably below 16,000 o200k_base input tokens + reserve.
+      text: `Phân tích hiệu năng PostgreSQL ${16 + (idx % 2)} với chỉ mục GIN, JSON_TABLE và kiểm thử tải thực tế ở mục ${idx}. `.repeat(18),
+    });
+
+    const packet = buildAiContextPacket({
+      ownerId: 'learner-1',
+      conversationId: id(101),
+      turnId: id(102),
+      runId: id(103),
+      purpose: 'ANALYSIS',
+      goal: 'So sánh chi tiết PostgreSQL 16 và PostgreSQL 17 cho dữ liệu JSONB.',
+      policyVersion: 'p1',
+      termsVersion: 't1',
+      profileVersion: 'pr1',
+      consentRevision: 1,
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + 60_000).toISOString(),
+      passages: Array.from({ length: 8 }, (_, idx) => vietPassage(idx + 1)),
+    });
+
+    expect(Buffer.byteLength(JSON.stringify(packet), 'utf8')).toBeGreaterThan(16_000);
+    expect(packet.passages).toHaveLength(8);
+    expect(packet.omissions).toEqual([]);
+  });
+
+  it('reserves system/schema/headroom input tokens when checking token capacity', () => {
+    const now = Date.now();
+    const packet = buildAiContextPacket({
+      ownerId: 'learner-1',
+      conversationId: id(104),
+      turnId: id(105),
+      runId: id(106),
+      purpose: 'ANALYSIS',
+      goal: 'So sánh PostgreSQL 16 và 17',
+      policyVersion: 'p1',
+      termsVersion: 't1',
+      profileVersion: 'pr1',
+      consentRevision: 1,
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + 60_000).toISOString(),
+      passages: [
+        {
+          sourceRef: {
+            schemaVersion: 1, refId: 'tok-1', sourceOwner: 'CATALOG', entityId: 'pg',
+            sectionLocator: 'example:1', contentFingerprint: 'c'.repeat(64),
+          },
+          rights: {
+            schemaVersion: 1, accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'CONTENT',
+            fetchedAt: new Date(now - 1_000).toISOString(), expiresAt: new Date(now + 120_000).toISOString(),
+          },
+          text: 'PostgreSQL 17 introduces JSON_TABLE syntax and planner memory gains. '.repeat(35),
+        },
+      ],
+      inputBudgetTokens: 1_550,
+    });
+    expect(packet.passages).toHaveLength(0);
+    expect(packet.omissions).toContainEqual({ refId: 'tok-1', reason: 'BUDGET' });
   });
 });

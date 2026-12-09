@@ -43,6 +43,61 @@ function safeCreatorResourceSummary(value: string | undefined): string | null {
   return sanitized || null;
 }
 
+const COURSE_INTERNAL_SELECT = {
+  id: true, title: true, slug: true, creatorResourceKind: true, price: true, status: true,
+  saleStatus: true, servingStatus: true, instructorId: true, totalLessons: true,
+  totalDuration: true, level: true, thumbnail: true, qaEnabled: true, qaConfigurationRevision: true,
+  versions: {
+    where: { status: 'PUBLISHED' as const },
+    orderBy: { versionNumber: 'desc' as const },
+    take: 1,
+    select: { id: true, versionNumber: true },
+  },
+};
+
+const COURSE_VERSION_INTERNAL_INCLUDE = {
+  sections: { orderBy: { order: 'asc' as const }, include: { lessons: { orderBy: { order: 'asc' as const } } } },
+};
+
+const MAX_INTERNAL_BATCH_IDS = 200;
+
+function parseBatchIdList(value: unknown): string[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_INTERNAL_BATCH_IDS) return null;
+  const deduped = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') return null;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > 128) return null;
+    deduped.add(trimmed);
+  }
+  return Array.from(deduped);
+}
+
+function projectInternalCourse(course: {
+  price: { toNumber(): number };
+  saleStatus: string;
+  servingStatus: string;
+  versions?: Array<{ id: string; versionNumber: number }>;
+  [key: string]: unknown;
+}) {
+  if (!['OPEN', 'STOPPED'].includes(course.saleStatus)) {
+    throw new Error('COURSE_SALE_STATUS_UNAVAILABLE');
+  }
+  if (!['AVAILABLE', 'UNAVAILABLE'].includes(course.servingStatus)) {
+    throw new Error('COURSE_SERVING_STATUS_UNAVAILABLE');
+  }
+  const activeVersion = course.versions?.[0];
+  return {
+    ...course,
+    price: course.price.toNumber(),
+    saleStatus: course.saleStatus,
+    servingStatus: course.servingStatus,
+    activeVersionId: activeVersion?.id ?? null,
+    activeVersionNumber: activeVersion?.versionNumber ?? null,
+  };
+}
+
 @Injectable()
 export class InternalCourseQueryService {
   constructor(
@@ -54,27 +109,139 @@ export class InternalCourseQueryService {
     try {
       const course = await this.prisma.course.findUnique({
         where: { id },
-        select: {
-          id: true, title: true, slug: true, creatorResourceKind: true, price: true, status: true,
-          saleStatus: true, servingStatus: true, instructorId: true, totalLessons: true,
-          totalDuration: true, level: true, thumbnail: true, qaEnabled: true, qaConfigurationRevision: true,
-          versions: { where: { status: 'PUBLISHED' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { id: true, versionNumber: true } },
-        },
+        select: COURSE_INTERNAL_SELECT,
       });
       if (!course) return result(404, 'Course not found', null, traceId);
       if (!['OPEN', 'STOPPED'].includes(course.saleStatus)) return result(503, 'Course sale status is unavailable', null, traceId);
       if (!['AVAILABLE', 'UNAVAILABLE'].includes(course.servingStatus)) return result(503, 'Course serving status is unavailable', null, traceId);
-      const activeVersion = course.versions?.[0];
-      return result(200, 'OK', {
-        ...course,
-        price: course.price.toNumber(),
-        saleStatus: course.saleStatus,
-        servingStatus: course.servingStatus,
-        activeVersionId: activeVersion?.id ?? null,
-        activeVersionNumber: activeVersion?.versionNumber ?? null,
-      }, traceId);
+      return result(200, 'OK', projectInternalCourse(course), traceId);
     } catch (err) {
       logger.error({ err, id }, 'getCourseByIdInternal error');
+      return result(500, 'Internal Server Error', null, traceId);
+    }
+  }
+
+  async getCoursesAndVersionsBatch(
+    input: { courseIds?: unknown; versionIds?: unknown },
+    traceId: string,
+  ): Promise<InternalCourseQueryResult> {
+    const courseIds = parseBatchIdList(input.courseIds);
+    const versionIds = parseBatchIdList(input.versionIds);
+    if (!courseIds || !versionIds) {
+      return result(400, 'Invalid batch lookup parameters', null, traceId);
+    }
+    if (courseIds.length === 0 && versionIds.length === 0) {
+      return result(200, 'OK', { courses: [], versions: [] }, traceId);
+    }
+
+    try {
+      const [rawCourses, rawVersions] = await Promise.all([
+        courseIds.length > 0
+          ? this.prisma.course.findMany({ where: { id: { in: courseIds } }, select: COURSE_INTERNAL_SELECT })
+          : Promise.resolve([]),
+        versionIds.length > 0
+          ? this.prisma.courseVersion.findMany({
+              where: { id: { in: versionIds }, status: { not: 'DRAFT' } },
+              include: COURSE_VERSION_INTERNAL_INCLUDE,
+            })
+          : Promise.resolve([]),
+      ]);
+
+      const courses = rawCourses.map((course) => projectInternalCourse(course));
+      const versions = rawVersions.map((version) => ({ ...version, price: Number(version.price) }));
+      return result(200, 'OK', { courses, versions }, traceId);
+    } catch (err) {
+      if (err instanceof Error && (err.message === 'COURSE_SALE_STATUS_UNAVAILABLE' || err.message === 'COURSE_SERVING_STATUS_UNAVAILABLE')) {
+        return result(503, 'Course lifecycle status is unavailable', null, traceId);
+      }
+      logger.error({ err, traceId }, 'getCoursesAndVersionsBatch error');
+      return result(500, 'Internal Server Error', null, traceId);
+    }
+  }
+
+  async getCreatorPathsBatch(
+    input: { pathIds?: unknown },
+    traceId: string,
+  ): Promise<InternalCourseQueryResult> {
+    const pathIds = parseBatchIdList(input.pathIds);
+    if (!pathIds) {
+      return result(400, 'Invalid batch lookup parameters', null, traceId);
+    }
+    if (pathIds.length === 0) {
+      return result(200, 'OK', { paths: [] }, traceId);
+    }
+
+    try {
+      const rows = await this.prisma.creatorLearningPath.findMany({
+        where: { id: { in: pathIds } },
+        select: {
+          id: true,
+          slug: true,
+          status: true,
+          publicSnapshot: true,
+          draftDocument: true,
+        },
+      });
+
+      const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+        typeof value === 'object' && value !== null && !Array.isArray(value);
+
+      const pickString = (...values: unknown[]): string | null => {
+        for (const value of values) {
+          if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (trimmed.length > 0) return trimmed;
+          }
+        }
+        return null;
+      };
+
+      const pickThumbnailUrl = (...values: unknown[]): string | null => {
+        for (const value of values) {
+          if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (trimmed.startsWith('https://') || trimmed.startsWith('http://') || trimmed.startsWith('/')) {
+              return trimmed.slice(0, 1000);
+            }
+          }
+        }
+        return null;
+      };
+
+      const pickPositiveNumber = (...values: unknown[]): number | null => {
+        for (const value of values) {
+          if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+            return value;
+          }
+        }
+        return null;
+      };
+
+      const paths = rows.map((row) => {
+        const pub = isPlainObject(row.publicSnapshot) ? row.publicSnapshot : {};
+        const draft = isPlainObject(row.draftDocument) ? row.draftDocument : {};
+        const title = pickString(pub.title, draft.title) ?? row.slug;
+        const rawDescription = pickString(pub.description, draft.description);
+        const description = rawDescription ? safeCreatorResourceSummary(rawDescription) : null;
+        const thumbnailUrl = pickThumbnailUrl(pub.thumbnailUrl, draft.thumbnailUrl);
+        const estimatedHours = pickPositiveNumber(pub.estimatedHours, draft.estimatedHours);
+        const learningMode = pickString(pub.learningMode, draft.learningMode) ?? 'FREE';
+
+        return {
+          id: row.id,
+          slug: row.slug,
+          title,
+          description,
+          thumbnailUrl,
+          estimatedHours,
+          learningMode,
+          status: row.status,
+        };
+      });
+
+      return result(200, 'OK', { paths }, traceId);
+    } catch (err) {
+      logger.error({ err, traceId }, 'getCreatorPathsBatch error');
       return result(500, 'Internal Server Error', null, traceId);
     }
   }
@@ -155,7 +322,7 @@ export class InternalCourseQueryService {
     try {
       const version = await this.prisma.courseVersion.findUnique({
         where: { id },
-        include: { sections: { orderBy: { order: 'asc' }, include: { lessons: { orderBy: { order: 'asc' } } } } },
+        include: COURSE_VERSION_INTERNAL_INCLUDE,
       });
       if (!version || version.status === 'DRAFT') return result(404, 'Course version not found', null, traceId);
       return result(200, 'OK', { ...version, price: Number(version.price) }, traceId);

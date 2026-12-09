@@ -112,12 +112,158 @@ export function normalizeNullishStudyCoachFields(raw: unknown): unknown {
 export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
   const value = raw as Record<string, unknown>;
+  const stripNullish = (obj: Record<string, unknown>, keys: Set<string>, dropBlankString = false) =>
+    Object.fromEntries(
+      Object.entries(obj).filter(([key, field]) => {
+        if (!keys.has(key)) return true;
+        if (field === null || field === undefined) return false;
+        if (dropBlankString && typeof field === 'string' && field.trim().length === 0) return false;
+        return true;
+      }),
+    );
+
+  if (value.kind === 'ANSWER' || value.kind === 'READ') {
+    return stripNullish(value, new Set(['queryPurpose']), true);
+  }
   if (value.kind !== 'DELEGATE') return raw;
-  const optionalDelegateFields = new Set(['followUpChildKind', 'followUpGoal']);
-  return Object.fromEntries(
-    Object.entries(value).filter(([key, field]) => !(optionalDelegateFields.has(key) && (field === null || field === undefined))),
-  );
+
+  const optionalDelegateFields = new Set(['optionLabels', 'analysisBrief', 'followUpChildKind', 'followUpGoal', 'criterionAssessment']);
+  const cleaned = stripNullish(value, optionalDelegateFields, true);
+
+  if (cleaned.optionLabels && typeof cleaned.optionLabels === 'object' && !Array.isArray(cleaned.optionLabels)) {
+    const validLabels = Object.fromEntries(
+      Object.entries(cleaned.optionLabels as Record<string, unknown>)
+        .filter(([, v]) => typeof v === 'string' && v.trim().length > 0)
+        .map(([k, v]) => [k, (v as string).trim()]),
+    );
+    if (Object.keys(validLabels).length > 0) {
+      cleaned.optionLabels = validLabels;
+    } else {
+      delete cleaned.optionLabels;
+    }
+  }
+
+  if (cleaned.analysisBrief && typeof cleaned.analysisBrief === 'object' && !Array.isArray(cleaned.analysisBrief)) {
+    const rawBrief = cleaned.analysisBrief as Record<string, unknown>;
+    const briefEntries: Array<[string, unknown]> = [];
+    for (const key of ['preferences', 'focusNotes'] as const) {
+      if (Array.isArray(rawBrief[key])) {
+        const items = rawBrief[key]
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => item.trim());
+        if (items.length > 0) briefEntries.push([key, items]);
+      }
+    }
+    if (briefEntries.length > 0) {
+      cleaned.analysisBrief = Object.fromEntries(briefEntries);
+    } else {
+      delete cleaned.analysisBrief;
+    }
+  }
+
+  if (cleaned.criterionAssessment && typeof cleaned.criterionAssessment === 'object' && !Array.isArray(cleaned.criterionAssessment)) {
+    const ca = cleaned.criterionAssessment as Record<string, unknown>;
+    cleaned.criterionAssessment = {
+      ...ca,
+      ...(Array.isArray(ca.options) ? {
+        options: ca.options.map((opt) => {
+          if (!opt || typeof opt !== 'object' || Array.isArray(opt)) return opt;
+          const o = opt as Record<string, unknown>;
+          const rel = typeof o.release === 'string' && o.release.trim().length > 0 ? o.release.trim() : undefined;
+          return {
+            id: o.id,
+            productId: o.productId,
+            ...(rel !== undefined ? { release: rel } : {}),
+          };
+        }),
+      } : {}),
+      ...(Array.isArray(ca.criteria) ? {
+        criteria: ca.criteria.map((crit) => {
+          if (!crit || typeof crit !== 'object' || Array.isArray(crit)) return crit;
+          const cleanedCrit = stripNullish(crit as Record<string, unknown>, new Set(['applicability']), true);
+          if (cleanedCrit.applicability && typeof cleanedCrit.applicability === 'object' && !Array.isArray(cleanedCrit.applicability)) {
+            const strippedApp = stripNullish(
+              cleanedCrit.applicability as Record<string, unknown>,
+              new Set(['productId', 'release', 'platform', 'topic']),
+              true,
+            );
+            if (Object.keys(strippedApp).length > 0) {
+              cleanedCrit.applicability = strippedApp;
+            } else {
+              delete cleanedCrit.applicability;
+            }
+          }
+          return cleanedCrit;
+        }),
+      } : {}),
+    };
+  }
+  return cleaned;
 }
+
+function normalizeNullishAnalysisResultV2Fields(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const value = raw as Record<string, unknown>;
+  const ca = value.criterionAssessment;
+  if (!ca || typeof ca !== 'object' || Array.isArray(ca)) return raw;
+  const caObj = ca as Record<string, unknown>;
+  return {
+    ...value,
+    criterionAssessment: {
+      ...Object.fromEntries(Object.entries(caObj).filter(([k, v]) => !(k === 'draftTopOptionId' && (v === null || v === undefined)))),
+      ...(Array.isArray(caObj.cells) ? {
+        cells: caObj.cells.map((cell) => {
+          if (!cell || typeof cell !== 'object' || Array.isArray(cell)) return cell;
+          const cellObj = cell as Record<string, unknown>;
+          return {
+            ...cellObj,
+            ...(Array.isArray(cellObj.anchors) ? {
+              anchors: cellObj.anchors.map((anchor) => {
+                if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) return anchor;
+                return Object.fromEntries(Object.entries(anchor as Record<string, unknown>)
+                  .filter(([k, v]) => !(k === 'locator' && (v === null || v === undefined))));
+              }),
+            } : {}),
+          };
+        }),
+      } : {}),
+    },
+  };
+}
+
+function normalizeNullishAnalysisResultV3Fields(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const base = normalizeNullishAnalysisResultV2Fields(raw) as Record<string, unknown>;
+  const cleaned = Object.fromEntries(
+    Object.entries(base).filter(([k, v]) => !((k === 'recommendation' || k === 'criterionAssessment') && (v === null || v === undefined))),
+  );
+  if (cleaned.recommendation && typeof cleaned.recommendation === 'object' && !Array.isArray(cleaned.recommendation)) {
+    const rec = cleaned.recommendation as Record<string, unknown>;
+    cleaned.recommendation = {
+      ...rec,
+      conditions: Array.isArray(rec.conditions)
+        ? rec.conditions.map((cond) => {
+            if (!cond || typeof cond !== 'object' || Array.isArray(cond)) return cond;
+            return Object.fromEntries(Object.entries(cond as Record<string, unknown>)
+              .filter(([k, v]) => !((k === 'optionId' || k === 'criterionId') && (v === null || v === undefined))));
+          })
+        : [],
+    };
+  }
+  return cleaned;
+}
+
+const analysisResultV3Identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/u);
+const analysisResultV3RecommendationSchema = z.object({
+  optionIds: z.array(analysisResultV3Identifier).max(3),
+  summary: modelText(1_200),
+  conditions: z.array(z.object({
+    text: modelText(400),
+    optionId: analysisResultV3Identifier.optional(),
+    criterionId: analysisResultV3Identifier.optional(),
+  }).strict()).max(6),
+  sourceRefIds,
+}).strict();
 
 export const unifiedModelOutputs = new Map<string,z.ZodType<Record<string,unknown>>>([
   ['ai.main.decision.v1', aiRunDecisionV1Schema],
@@ -146,6 +292,19 @@ export const unifiedModelOutputs = new Map<string,z.ZodType<Record<string,unknow
   }).strict()],
   ['ai.analysis.result.v1', z.object({schemaVersion:z.literal(1),title:modelText(240),summary:modelText(2000),
     body:modelText(12_000),sourceRefIds,limitations}).strict()],
+  ['ai.analysis.result.v2', z.preprocess(normalizeNullishAnalysisResultV2Fields, z.object({schemaVersion:z.literal(2),
+    title:modelText(240),summary:modelText(2000),body:modelText(12_000),sourceRefIds,limitations,
+    criterionAssessment:researchCriterionEvidenceV2AssessmentSchema}).strict())],
+  ['ai.analysis.result.v3', z.preprocess(normalizeNullishAnalysisResultV3Fields, z.object({
+    schemaVersion: z.literal(3),
+    title: modelText(240),
+    summary: modelText(2000),
+    body: modelText(12_000),
+    sourceRefIds,
+    limitations,
+    recommendation: analysisResultV3RecommendationSchema.optional(),
+    criterionAssessment: researchCriterionEvidenceV2AssessmentSchema.optional(),
+  }).strict())],
 ]);
 
 const planIssueFields = new Set(['version', 'researchMode', 'outputProfile', 'includeArchitectureBlueprint', 'includeComparisonMatrix', 'includeSkillLinks',
