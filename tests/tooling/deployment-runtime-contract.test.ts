@@ -103,6 +103,27 @@ describe('production deploy runtime contract', () => {
     expect(productionDeploy).not.toContain('prisma:migrate:deploy:all');
   });
 
+  it('connects AI roles to the shared owner database and Kafka only on private networks', () => {
+    const production = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8').replace(/\r\n/g, '\n');
+    const base = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.yml'), 'utf8').replace(/\r\n/g, '\n');
+    const section = (source: string, service: string) => source.match(new RegExp(`  ${service}:\\n([\\s\\S]*?)(?=\\n  [a-z][a-z0-9-]*:\\n|\\nvolumes:|$)`))?.[0] ?? '';
+    const postgres = section(production, 'catalog-postgres');
+    const kafka = section(production, 'kafka');
+    const basePostgres = section(base, 'catalog-postgres');
+
+    expect(basePostgres).toContain('default:\n        aliases: [course-db, ai-db]');
+    expect(postgres).toContain('ai-internal: {}');
+    expect(postgres).toContain('ports: !reset []');
+    expect(kafka).toContain('networks: [default, ai-internal]');
+    expect(kafka).toContain('ports: !reset []');
+    for (const role of ['ai-service', 'ai-dispatcher', 'ai-worker']) {
+      const service = section(production, role);
+      expect(service).toContain('networks: [ai-internal]');
+      expect(service).toContain('catalog-postgres:\n        condition: service_healthy');
+      expect(service).toContain('kafka:\n        condition: service_healthy');
+    }
+  });
+
   it('keeps AI internal-only and dispatcher provider-off while wiring Kong and owner networks', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8').replace(/\r\n/g, '\n');
     const kongService = compose.match(/  kong:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
