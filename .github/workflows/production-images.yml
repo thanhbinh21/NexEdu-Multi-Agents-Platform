@@ -29,13 +29,13 @@ jobs:
           run_install: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Package current owner schemas and migrations
-        run: pnpm schema:release:package -- --release-root=.tmp/schema-release
+        run: pnpm schema:release:package --release-root=.tmp/schema-release
       - name: Verify packaged release
-        run: pnpm schema:release:verify -- --release-root=.tmp/schema-release
+        run: pnpm schema:release:verify --release-root=.tmp/schema-release
       - uses: actions/upload-artifact@v7
         with:
           name: schema-release-${{ github.sha }}
-          path: .tmp/schema-release/nexedu-schema-v1-*/
+          path: .tmp/schema-release/
           if-no-files-found: error
           retention-days: 30
 
