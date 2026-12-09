@@ -46,6 +46,8 @@ services:
 
   catalog-postgres:
     ports: !reset []
+    networks:
+      ai-internal: {}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Reuse the Catalog database user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Reuse the Catalog database password}
@@ -56,6 +58,7 @@ services:
   kafka:
     image: apache/kafka-native:4.3.1
     ports: !reset []
+    networks: [default, ai-internal]
     environment:
       KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT://:29092
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092
@@ -310,6 +313,8 @@ services:
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
+      catalog-postgres:
+        condition: service_healthy
       kafka:
         condition: service_healthy
     expose: ["3007"]
@@ -343,6 +348,8 @@ services:
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
+      catalog-postgres:
+        condition: service_healthy
       kafka:
         condition: service_healthy
     networks: [ai-internal]
@@ -373,6 +380,8 @@ services:
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
+      catalog-postgres:
+        condition: service_healthy
       kafka:
         condition: service_healthy
     networks: [ai-internal]

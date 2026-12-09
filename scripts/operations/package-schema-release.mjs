@@ -156,7 +156,7 @@ function verifyStandaloneSchemaRelease(directory) {
   const seen = new Set();
   for (const entry of manifest.files) {
     if (!entry || !(SERVICES.includes(entry.owner) || (entry.owner === 'shared' && entry.path === 'runtime-role-grants.sql')) || typeof entry.path !== 'string' || seen.has(entry.path)
-      || !/^(?:runtime-role-grants\.sql|(?:ai|auth|catalog|learning|payment|platform)-service\/prisma\/(?:schema\.prisma|migrations\/(?:migration_lock\.toml|(?:0_baseline|\d{14}_[a-z0-9_]+)\/migration\.sql)))$/.test(entry.path)) {
+      || !/^(?:runtime-role-grants\.sql|(?:ai|auth|catalog|learning|payment|platform)-service\/prisma\/(?:schema\.prisma|migrations\/(?:migration_lock\.toml|(?:0_baseline|202611280001_ai_access_grants|\d{14}_[a-z0-9_]+)\/migration\.sql)))$/.test(entry.path)) {
       throw new Error('Schema release manifest contains an invalid file entry.');
     }
     if (entry.path !== 'runtime-role-grants.sql' && entry.owner !== entry.path.split('/')[0].replace(/-service$/, '')) {

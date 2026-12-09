@@ -365,6 +365,7 @@ describe('schema-only release artifact', () => {
     const options = { forwardMigrations: [key] };
     const release = createSchemaRelease(root, options);
     expect(verifySchemaRelease(root, options)).toEqual(release);
+    expect(verifyStandaloneSchemaRelease(release.directory).sha256).toBe(release.sha256);
     expect(release.manifest.files.some((file: { path: string }) => file.path === `${key.split('/')[0]}/prisma/migrations/${key.split('/')[1]}/migration.sql`)).toBe(true);
     fs.renameSync(migration, migration.replace('ai_access_grants', 'other_change'));
     expect(() => createSchemaRelease(root, { forwardMigrations: [key.replace('ai_access_grants', 'other_change')] })).toThrow(/not allowlisted/);
