@@ -403,7 +403,9 @@ function selectIndexUrlsForQuery(
   }
 
   if (publisherKey === 'react-docs') {
-    const preferRef = [...queryTokens].some((t) => t.includes('hook') || t.includes('component') || t.includes('server') || t.includes('reference'));
+    const preferRef = [...queryTokens].some((t) =>
+      t.includes('hook') || t.includes('component') || t.includes('server') || t.includes('reference')
+      || /^use(?:state|reducer|ref|effect|memo|callback|context|id|transition)$/u.test(t));
     return [...indexUrls].sort((a, b) => {
       const aR = a.includes('/reference/') ? 1 : 0;
       const bR = b.includes('/reference/') ? 1 : 0;

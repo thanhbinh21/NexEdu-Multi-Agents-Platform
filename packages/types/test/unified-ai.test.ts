@@ -279,4 +279,193 @@ describe('unified AI versioned contracts', () => {
       ],
     }).success).toBe(true);
   });
+
+  it('validates optional criterionAssessment on DELEGATE and criterionVerification on child results and AVAILABLE artifacts', () => {
+    const criterionAssessment = {
+      options: [
+        { id: 'pg-16', productId: 'postgresql', release: '16' },
+        { id: 'pg-17', productId: 'postgresql', release: '17' },
+      ],
+      criteria: [
+        { id: 'c1', text: 'Native JSON_TABLE support', applicability: { productId: 'postgresql', topic: 'json' } },
+      ],
+    };
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST',
+      goal: 'So sánh PostgreSQL 16 và 17 cho JSON_TABLE',
+      criterionAssessment,
+    }).success).toBe(true);
+
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'STUDY_COACH',
+      goal: 'Quiz',
+      criterionAssessment,
+    }).success).toBe(false);
+
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST',
+      goal: 'Invalid single option',
+      criterionAssessment: { ...criterionAssessment, options: [criterionAssessment.options[0]] },
+    }).success).toBe(false);
+
+    const criterionVerification = {
+      methodVersion: 'criterion-evidence-v2' as const,
+      packetHash: hash,
+      assessmentHash: otherHash,
+      asOf: at,
+      draftTopOptionId: 'pg-17',
+      options: criterionAssessment.options,
+      criteria: criterionAssessment.criteria,
+      evidence: [
+        {
+          id: 'ev-1',
+          url: 'https://www.postgresql.org/docs/17/release-17.html',
+          publisherKey: 'postgresql-docs',
+          productId: 'postgresql',
+          release: '17',
+          metadataBasis: 'PINNED_URL' as const,
+        },
+      ],
+      cells: [
+        {
+          optionId: 'pg-16',
+          criterionId: 'c1',
+          rawVerdict: 'INSUFFICIENT' as const,
+          effectiveVerdict: 'INSUFFICIENT' as const,
+          anchors: [],
+          reasonSummaries: ['Chưa có trích đoạn xác thực cho phương án này.'],
+        },
+        {
+          optionId: 'pg-17',
+          criterionId: 'c1',
+          rawVerdict: 'SUPPORTED' as const,
+          effectiveVerdict: 'SUPPORTED' as const,
+          anchors: [
+            {
+              evidenceId: 'ev-1',
+              quote: 'PostgreSQL 17 supports JSON_TABLE.',
+              relation: 'SUPPORTS' as const,
+              valid: true,
+              resolvedSpan: { start: 0, end: 34 },
+              checks: [{ guard: 'P_id' as const, status: 'PASS' as const }],
+            },
+          ],
+          reasonSummaries: [],
+        },
+      ],
+      decision: {
+        type: 'RECOMMEND' as const,
+        optionId: 'pg-17',
+        reason: 'KEEP' as const,
+        summary: 'Đề xuất pg-17 vì đáp ứng các tiêu chí bắt buộc qua kiểm chứng cấu trúc.',
+      },
+      structuralNotice: 'Kiểm chứng cấu trúc xác minh trích dẫn, quyền xuất nguồn và phạm vi metadata.',
+    };
+
+    expect(contracts.aiUnifiedArtifactViewV1Schema.safeParse({
+      ...v1, id, conversationId: id, revision: 1, kind: 'KNOWLEDGE_ANALYSIS', status: 'AVAILABLE',
+      createdAt: at, expiresAt, resultHash: hash, title: 'So sánh PG16 vs PG17', summary: 'Tóm tắt',
+      body: 'Chi tiết', sources: [], limitations: [], criterionVerification,
+    }).success).toBe(true);
+
+    expect(contracts.aiUnifiedArtifactViewV1Schema.safeParse({
+      ...v1, id, conversationId: id, revision: 1, kind: 'KNOWLEDGE_ANALYSIS', status: 'REVOKED',
+      createdAt: at, expiresAt, criterionVerification,
+    }).success).toBe(false);
+  });
+
+  it('supports optional Unified brief and optionLabels on DELEGATE and childTaskBindingV1 without altering scientific schemas', () => {
+    const criterionAssessment = {
+      options: [
+        { id: 'opt-use-state', productId: 'react' },
+        { id: 'opt-use-reducer', productId: 'react' },
+      ],
+      criteria: [
+        { id: 'c1', text: 'Triggers UI re-render on state update' },
+      ],
+    };
+
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST',
+      goal: 'So sánh useState và useReducer cho form phức tạp',
+      optionLabels: { 'opt-use-state': 'useState', 'opt-use-reducer': 'useReducer' },
+      analysisBrief: {
+        preferences: ['Ưu tiên code dễ bảo trì nếu hiệu năng tương đương'],
+        focusNotes: ['Giải thích khác biệt re-render và ví dụ form'],
+      },
+      criterionAssessment,
+    }).success).toBe(true);
+
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'STUDY_COACH',
+      goal: 'Ôn tập React',
+      optionLabels: { 'opt-use-state': 'useState' },
+    }).success).toBe(false);
+
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST',
+      goal: 'Quá nhiều nhãn',
+      optionLabels: { a: '1', b: '2', c: '3', d: '4' },
+    }).success).toBe(false);
+
+    expect(contracts.childTaskBindingV1Schema.safeParse({
+      ...v1,
+      taskId: id,
+      revision: 1,
+      parentEpoch: 1,
+      workflowEpoch: 1,
+      writerGeneration: 1,
+      goalHash: hash,
+      contextHash: otherHash,
+      inputHash: hash,
+      parentRunId: id,
+      conversationId: otherId,
+      ownerId: 'learner-1',
+      kind: 'KNOWLEDGE_ANALYST',
+      purpose: 'ANALYSIS',
+      profileVersion: 'processing-v1.' + 'a'.repeat(32),
+      allocationId: id,
+      sourceRefIds: [],
+      deadlineAt: at,
+      expiresAt,
+      goal: 'So sánh useState và useReducer',
+      analysisOutputSchemaRef: 'ai.analysis.result.v3',
+      optionLabels: { 'opt-use-state': 'useState', 'opt-use-reducer': 'useReducer' },
+      analysisBrief: {
+        preferences: ['Ưu tiên dễ bảo trì'],
+        focusNotes: ['Kèm ví dụ'],
+      },
+    }).success).toBe(true);
+
+    const recommendation = {
+      optionIds: ['opt-use-reducer'],
+      summary: 'Nên dùng useReducer cho form nhiều trường phụ thuộc nhau.',
+      conditions: [{ text: 'Kiểm tra lại khi nâng cấp React.', optionId: 'opt-use-reducer', criterionId: 'c1' }],
+      sourceRefIds: [id],
+    };
+    const optionLabels = { 'opt-use-state': 'useState', 'opt-use-reducer': 'useReducer' };
+
+    expect(contracts.aiUnifiedArtifactViewV1Schema.safeParse({
+      ...v1, id, conversationId: id, revision: 1, kind: 'KNOWLEDGE_ANALYSIS', status: 'AVAILABLE',
+      createdAt: at, expiresAt, resultHash: hash, title: 'React Hooks', summary: recommendation.summary,
+      body: 'Chi tiết phân tích', sources: [], limitations: [], recommendation, optionLabels,
+    }).success).toBe(true);
+
+    expect(contracts.aiUnifiedArtifactViewV1Schema.safeParse({
+      ...v1, id, conversationId: id, revision: 1, kind: 'KNOWLEDGE_ANALYSIS', status: 'UNAVAILABLE',
+      createdAt: at, expiresAt, recommendation, optionLabels,
+    }).success).toBe(false);
+  });
 });

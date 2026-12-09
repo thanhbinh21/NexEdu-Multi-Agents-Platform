@@ -500,4 +500,75 @@ describe('Approved knowledge export manifest and 8+4 retrieval regressions', () 
     const healthy = await health.ready({ headers: {} }, { status: vi.fn() } as any);
     expect(healthy.data).toMatchObject({ service: 'ai-service', ready: true, groundingPolicyConfigured: true });
   });
+
+  it('B2: keeps PostgreSQL generated-columns and NestJS Multer queries free of unrelated Python virtualenv or FastAPI items', async () => {
+    const { dataset, srcs, exportPolicy } = buildCatalogFixture();
+    srcs.push(
+      { id: 'src.py.venv', title: 'Python Virtualenv Docs', publisher: 'NexEdu Test Ref', url: 'https://docs.example.com/src.py.venv', version: '2026-12-01', accessedAt: '2026-12-01', useBasis: 'Reference', language: 'en' },
+      { id: 'src.fastapi', title: 'FastAPI File Upload Docs', publisher: 'NexEdu Test Ref', url: 'https://docs.example.com/src.fastapi', version: '2026-12-01', accessedAt: '2026-12-01', useBasis: 'Reference', language: 'en' },
+    );
+    exportPolicy.sources.push(
+      { sourceId: 'src.py.venv', metadataHash: sourceMetadataHash(srcs.at(-2)!), allowedFields: ['summary', 'scope', 'coreIdeas', 'examples'] },
+      { sourceId: 'src.fastapi', metadataHash: sourceMetadataHash(srcs.at(-1)!), allowedFields: ['summary', 'scope', 'coreIdeas', 'examples'] },
+    );
+    dataset.items.push(
+      {
+        id: 'python-virtualenv',
+        title: 'Python Virtual Environments (venv)',
+        summary: 'Tạo môi trường virtual environment cho Python.',
+        aliases: ['virtual environment'],
+        tags: ['python'],
+        content: {
+          sourceIds: ['src.py.venv'],
+          scope: 'Quản lý virtual environment và packages trong Python.',
+          inScope: ['venv'],
+          outOfScope: [],
+          outcomes: [{ id: 'o-venv', description: 'Tạo virtual environment' }],
+          coreIdeas: [{ id: 'core-venv', title: 'Virtual environments', explanation: 'Virtual environment cô lập dependencies Python.', sourceIds: ['src.py.venv'] }],
+          examples: [],
+        },
+      } as any,
+      {
+        id: 'fastapi-files',
+        title: 'FastAPI Request Files và Upload',
+        summary: 'Xử lý upload file với FastAPI và Pydantic.',
+        aliases: ['file upload'],
+        tags: ['fastapi'],
+        content: {
+          sourceIds: ['src.fastapi'],
+          scope: 'Upload file qua UploadFile trong FastAPI.',
+          inScope: ['file upload'],
+          outOfScope: [],
+          outcomes: [{ id: 'o-fa', description: 'Upload file với FastAPI' }],
+          coreIdeas: [{ id: 'core-fa', title: 'File upload', explanation: 'FastAPI nhận multipart file qua UploadFile.', sourceIds: ['src.fastapi'] }],
+          examples: [],
+        },
+      } as any,
+    );
+    dataset.roadmaps.push({
+      id: 'roadmap.python',
+      slug: 'python-backend',
+      kind: 'ROLE_BASED',
+      status: 'SUPPORTED',
+      title: 'Python Backend',
+      description: 'Python & FastAPI',
+      scope: { audience: 'Backend', inScope: ['Python'], outOfScope: [], entryAssumptions: [], outcomes: [] },
+      placements: [{ id: 'p.venv', itemId: 'python-virtualenv' }, { id: 'p.fa', itemId: 'fastapi-files' }],
+      relations: [],
+    } as any);
+
+    vi.stubEnv('NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON', JSON.stringify(exportPolicy));
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    vi.mocked(getPublicRoadmapItem).mockImplementation(async (itemId: string) => {
+      const item = dataset.items.find((i) => i.id === itemId);
+      if (!item) return null;
+      return { item, sources: srcs.filter((s) => item.content.sourceIds.includes(s.id)), resources: [], resourceMappings: [] } as any;
+    });
+
+    const pgRes = await retrieveCompanionKnowledgeWithDiagnostics('So sánh PostgreSQL 17 và PostgreSQL 18 về virtual generated columns', new AbortController().signal);
+    expect(pgRes.bundle.passages.some(p => p.target.kind === 'ITEM' && p.target.itemId === 'python-virtualenv')).toBe(false);
+
+    const nestRes = await retrieveCompanionKnowledgeWithDiagnostics('So sánh NestJS Express và Fastify khi giữ Multer upload file', new AbortController().signal);
+    expect(nestRes.bundle.passages.some(p => p.target.kind === 'ITEM' && p.target.itemId === 'fastapi-files')).toBe(false);
+  });
 });

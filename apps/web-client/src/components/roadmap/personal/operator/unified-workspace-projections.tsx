@@ -96,7 +96,7 @@ const historyLabels: Record<AiUnifiedHistoryRefV1['kind'], string> = {
   LEGACY_OPERATOR: 'Yêu cầu lộ trình',
   LEGACY_RESEARCH: 'Nghiên cứu công nghệ',
   STUDY_SESSION: 'Phiên ôn tập',
-  ARTIFACT: 'Kết quả học tập',
+  ARTIFACT: 'Kết quả phân tích',
   CHILD_TASK: 'Tác vụ',
 };
 

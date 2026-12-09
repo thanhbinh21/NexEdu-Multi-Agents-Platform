@@ -177,4 +177,34 @@ describe('canonical CPM route configuration', () => {
     expect(policy.canonicalRoutes.candidates('GROUNDED_CHAT').map((c) => c.model)).toEqual(['openai/gpt-oss-120b', 'deepseek-v4.1-flash']);
     expect(policy.canonicalRoutes.candidates('KNOWLEDGE_SYNTHESIS').map((c) => c.model)).toEqual(['deepseek-v4.1-flash', 'openai/gpt-oss-120b']);
   });
+
+  it('allows high reasoningEffort on deepseek canonical profiles', () => {
+    const deepseekCaps = { ...capabilities, reasoningModes: ['none', 'low', 'medium', 'high'] };
+    const deepseekOpts = { outputTokenField: 'max_tokens', reasoningEffort: 'high', unifiedWireMode: 'JSON_INTENT' };
+    const deepseekCatalog = {
+      version: 1,
+      profiles: [
+        {
+          ...catalog.profiles[0]!,
+          id: 'deepseek-v4-flash-dev',
+          processorId: 'deepseek',
+          gatewayId: 'xah-gateway',
+          model: 'deepseek-v4.1-flash',
+          capabilities: deepseekCaps,
+          options: deepseekOpts,
+        },
+        catalog.profiles[1]!,
+      ],
+    };
+    const env = configuredFor(deepseekCatalog as typeof catalog);
+    env.NEXEDU_AI_PRIMARY_CAPABILITIES_JSON = JSON.stringify(deepseekCaps);
+    env.NEXEDU_AI_PRIMARY_OPTIONS_JSON = JSON.stringify(deepseekOpts);
+
+    const ready = loadAiPolicy(env, true, deepseekCatalog).canonicalRoutes;
+    expect(ready?.status).toBe('READY');
+    if (ready?.status !== 'READY') throw new Error('expected READY canonical routes');
+    const dsRoute = ready.candidates('KNOWLEDGE_SYNTHESIS').find((c) => c.canonicalRoute?.processorId === 'deepseek');
+    expect(dsRoute?.reasoningEffort).toBe('high');
+    expect(dsRoute?.canonicalRoute?.options.reasoningEffort).toBe('high');
+  });
 });

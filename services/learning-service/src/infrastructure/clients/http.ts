@@ -1,8 +1,13 @@
 import { callDependency, childDeadlineAt, fetchBounded, getDependencyRequestContext, normalizeDependencyName, resolveDependencyDeadline } from '@lms/nestjs-common';
 
-export async function fetchWithTimeout(input: string | URL, init: RequestInit = {}, timeoutMs = 10_000): Promise<Response> {
+export async function fetchWithTimeout(
+  input: string | URL,
+  init: RequestInit = {},
+  timeoutMs = 10_000,
+  operationOverride?: 'READ' | 'IDEMPOTENT_WRITE' | 'UNSAFE_WRITE',
+): Promise<Response> {
   const parent = getDependencyRequestContext();
-  const operation = ['GET', 'HEAD'].includes((init.method || 'GET').toUpperCase()) ? 'READ' : 'UNSAFE_WRITE';
+  const operation = operationOverride ?? (['GET', 'HEAD'].includes((init.method || 'GET').toUpperCase()) ? 'READ' : 'UNSAFE_WRITE');
   const localDeadlineAt = Date.now() + Math.min(timeoutMs, operation === 'READ' ? 5_000 : 10_000);
   const deadlineAt = resolveDependencyDeadline({
     serverDeadlineAt: parent ? childDeadlineAt(parent.deadlineAt, localDeadlineAt) : localDeadlineAt,

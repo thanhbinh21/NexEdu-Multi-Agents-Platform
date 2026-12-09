@@ -138,4 +138,27 @@ describe('CompanionMarkdown (R03 & R08 regressions)', () => {
     expect(html).toContain('[8] chưa có nguồn');
     expect(html).toContain(`[${ref}] [1]</code>`);
   });
+
+  it('B4: resolves grouped aliasRefIds to one display number, marks short hex markers unverified without linking, and keeps [row] and code intact', () => {
+    const refA1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+    const refA2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+    const formatted = formatCompanionDisplayText(
+      'Outbox tránh dual-write [fd0b] và đảm bảo idempotency [67a]. Chi tiết thêm [row] ở mục này.',
+      {
+        displaySources: [{ refId: refA1, aliasRefIds: [refA1, refA2], href: '/roadmaps/backend/items/outbox' }],
+      },
+    );
+    expect(formatted).not.toContain('[fd0b]');
+    expect(formatted).not.toContain('[67a]');
+    expect(formatted).toContain('trích dẫn chưa xác minh');
+    expect(formatted).toContain('[row]');
+
+    const grouped = formatCompanionDisplayText(
+      `Ý tưởng [${refA1}] và ví dụ \`[${refA2}]\`, giữ nguyên \`[fd0b]\` và \`const x = 1\`.`,
+      {
+        displaySources: [{ refId: refA1, aliasRefIds: [refA1, refA2], href: '/roadmaps/backend/items/outbox' }],
+      },
+    );
+    expect(grouped).toBe('Ý tưởng [1](/roadmaps/backend/items/outbox) và ví dụ [1](/roadmaps/backend/items/outbox), giữ nguyên `[fd0b]` và `const x = 1`.');
+  });
 });

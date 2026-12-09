@@ -42,6 +42,35 @@ export class InternalController {
   }
 
   /**
+   * POST /internal/courses/batch — hydrate multiple courses and published versions in one call.
+   */
+  @Post('internal/courses/batch')
+  @UseGuards(InternalGuard)
+  async getCoursesBatchInternal(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      courseIds?: unknown;
+      versionIds?: unknown;
+    };
+    const outcome = await this.courseQueries.getCoursesAndVersionsBatch(body, traceId);
+    return res.status(outcome.statusCode).json(outcome.body);
+  }
+
+  /**
+   * POST /internal/creator-learning-paths/batch — hydrate multiple Creator Learning Paths metadata in one call.
+   */
+  @Post('internal/creator-learning-paths/batch')
+  @UseGuards(InternalGuard)
+  async getCreatorPathsBatchInternal(@Req() req: Request, @Res() res: Response): Promise<Response> {
+    const traceId = (req.headers['x-trace-id'] as string) || '';
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      pathIds?: unknown;
+    };
+    const outcome = await this.courseQueries.getCreatorPathsBatch(body, traceId);
+    return res.status(outcome.statusCode).json(outcome.body);
+  }
+
+  /**
    * GET /internal/courses/:id — tra ve thong tin toi thieu de tinh gia.
    */
   @Get('internal/courses/:id')
