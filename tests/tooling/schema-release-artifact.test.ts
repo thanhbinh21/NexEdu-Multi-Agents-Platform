@@ -91,7 +91,8 @@ describe('schema-only release artifact', () => {
         }
       }
     }
-    expect(declared.size).toBe(29);
+    expect(declared.has('ai-service/20261210121000_align_unified_child_deadline')).toBe(true);
+    expect(declared.size).toBe(30);
   });
 
   it('includes a checksummed secret-free runtime ACL recipe that excludes the Prisma ledger', () => {
