@@ -126,6 +126,17 @@ describe('Knowledge Analyst criterion-evidence verification', () => {
     expect(frozen.evidence[0]!.excerpt).toContain(restriction);
     expect(frozen.evidence[0]!.excerpt.length).toBeLessThanOrEqual(1_600);
   });
+  it('uses remaining excerpt space for nearby scope beyond the immediately adjacent sentence', () => {
+    const restriction = 'This release implements only the persisted kind.';
+    const text = `Computed attributes can be persisted or virtual. The first kind occupies disk space. The second is evaluated when read. ${restriction} ${'Background reference material. '.repeat(75)}`;
+    const packet = { ...makePacket([makeExternalPassage(randomUUID(), pg17Url, text)]), goal: 'Computed attributes' };
+    const frozen = freezeCriterionAssessmentForAnalyst({ packet, asOf: now, request: {
+      options: [{ id: 'p16', productId: 'postgresql', release: '16' }, { id: 'p17', productId: 'postgresql', release: '17' }],
+      criteria: [{ id: 'virtual', text: 'Virtual computed attributes' }],
+    } });
+    expect(frozen.evidence[0]!.excerpt).toContain(restriction);
+    expect(frozen.evidence[0]!.excerpt.length).toBeLessThanOrEqual(1_600);
+  });
   it('freezes URL-pinned source metadata without fabrication and verifies RECOMMEND KEEP cleanly', () => {
     const ev17Quote = 'PostgreSQL 17 adds JSON_TABLE for relational projection.';
     const ev16Quote = 'PostgreSQL 16 lacks SQL/JSON JSON_TABLE support.';
