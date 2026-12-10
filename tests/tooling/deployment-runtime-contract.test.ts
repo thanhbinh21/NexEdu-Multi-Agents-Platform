@@ -8,7 +8,7 @@ const repositoryRoot = path.resolve(import.meta.dirname, '../..');
 
 describe('production deploy runtime contract', () => {
   it('initializes only the Catalog owner database and keeps provider keys out of dispatcher binding', () => {
-    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8').replace(/\r\n/g, '\n');
     const postgres = compose.match(/  catalog-postgres:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:)/)?.[0] ?? '';
     expect(postgres).toContain('POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?');
     const dispatcher = compose.match(/  ai-dispatcher:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:)/)?.[0] ?? '';
