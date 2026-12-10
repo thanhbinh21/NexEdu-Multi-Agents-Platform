@@ -5823,6 +5823,1096 @@
         "coreIdeas",
         "examples"
       ]
+    },
+    {
+      "sourceId": "wave1.airflow.concepts",
+      "metadataHash": "1e413e831fcd531ec79946a80a908eb353bef0fced657be76b4354d8eb4d678d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.angular.forms",
+      "metadataHash": "e115f2898647f12fd25e9ae3484e58e376854aa8aa36d2ae2f19e95f22efd820",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.angular.routing",
+      "metadataHash": "9ef136e20b88fe1d5c7decf72bafb91ece49355bbe6beba4043496afba3a137e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.angular.testing",
+      "metadataHash": "fcc38ddfe7e210083b9bea1dd7c313db4095ef678f52ec8ff3444600119d7cb7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.argocd.docs",
+      "metadataHash": "2249720f17c41ecda08998cc596bdb87bafb0749e954721070f1dbf8856970da",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.aws.cloudwatch",
+      "metadataHash": "d8bcf0e8e83a70c666eccd855745469361e306b3e0fe3ac93e13e68e52fae2a0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.aws.iam-evaluation",
+      "metadataHash": "fb11ff51cb1b7c252a972b0f65a64492f8857f0bd2ebc5a309b1b873851a7bbc",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.aws.kms",
+      "metadataHash": "33d0dfe922c8261980253a923eaef4af2f76cf96acc997df9eec5d907831a950",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.aws.well-architected-rel",
+      "metadataHash": "81c37bebfab9a6c15c593b9b823cfdd709451a392ffc69dbb1a95685f4338360",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.azure.rate-limiting",
+      "metadataHash": "d030b13e59eb5840d6724189e04d0a1d681fa9411a5b2c84134c2d77f25409be",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.azure.sharding",
+      "metadataHash": "797137688bcedd3b5e684398984fa45c03ec2ed9372294ee9894126111d3b3e9",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.cisa.sbom",
+      "metadataHash": "c5bd3334b568674b45247ee5358c9d4c83ba1c4fe07edcac43a4521ad6b150f2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.cloudflare.firewall",
+      "metadataHash": "41b76b3456cb7a813a8f8bffb3a730fb5d99e5a96ed6eafa53effa2936f015d0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.dbt.models",
+      "metadataHash": "071e71554e73d1a0085d95bc87b64de80cd1c974856e11be4779b0068da6414c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.docker.build-cache",
+      "metadataHash": "5b3ba18278a2dcf57a567b0caf49d836801a9c3d0e5dd202b2f983f65afe794d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.docker.multistage",
+      "metadataHash": "88a627e51dc274bbeb21c6266e3dd626060357ba9abec3093c1dbc8d8b04bb3d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.docker.network",
+      "metadataHash": "26de9bd8171cdf41c448b2cdd9c4acfdaf54469d74dc5a52c510977d08fc6a21",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.docker.volumes",
+      "metadataHash": "ef5d6878d24ba2f0d461321af61318684c6aaa59b5d8a0645820fb4491f83f20",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.evanmiller.ab",
+      "metadataHash": "7a4890c9a6963bd52f6636c5f5e20b8b60b3f6a2652e4ade3f068f33abf0072c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.express.routing",
+      "metadataHash": "def68c81fa252dc0ebf7e29a183d8d63a954b6e3524b88f4a08ca2acde7140b0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.fastapi.async",
+      "metadataHash": "5590ea53de730c9951a7005d0092e59df734131c9ebb7daeb0de04c223b0e0c3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.fastify.docs",
+      "metadataHash": "90e63286aa094f761885e1bd9f7991162d0cda62b40c01d5892a53aa9150a6ae",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.finops.framework",
+      "metadataHash": "303822d930a6b9ca627f99cfdd7cbaffa1c9433ef72efd07775079a2bbdcd000",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.fowler.canary",
+      "metadataHash": "75b77864ba0a1175fb7bbf922c52a2187ebeec6b490161b20b68c6753a97e1e8",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.fowler.tdd",
+      "metadataHash": "f1b3e885b48bde90c11dcd8aba3bbddcd6e5c98bf733d3839277292f4d713a02",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.fowler.testdouble",
+      "metadataHash": "62a934af39c084ed2d8fb85e1e98f645968fc55b009f46cf0c72ce1c1380fb38",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.gh.flow",
+      "metadataHash": "380aa921babb6386c2cf0cb2045b15de330dbb28e5dc0ab1bb560f6147892b0e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.git.branching",
+      "metadataHash": "dc57ce654f726a72bca2f9eeae9c5f28beb896e8ad2f9ad0384ee4b04a0806e1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.google.ml-gradient",
+      "metadataHash": "5ba939195f17f38e403f4133416112490149af10cf72e9be101e78e36b1bdf92",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.hashicorp.vault",
+      "metadataHash": "da784fe84542e973dd683d63059fc4511f4875406b233812c3e7eb54ad6dd1a4",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.helm.docs",
+      "metadataHash": "6148b857159359511d3d2345eda946e452347df229a6e56447e464fa941afd83",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.iceberg.spec",
+      "metadataHash": "b0d11103be3e0240de8b25c89f69a7a2428d1df095591f3ceff9a075e23d0eb6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.ietf.rfc3022",
+      "metadataHash": "39e230e29be19a4a717cbe05a5ae3c1d8b12a930cad0260253d32ce7d9b8cdda",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.istqb.glossary",
+      "metadataHash": "de8d862f17638936c23243fba54c140923449e72b5422dfc62d95b9ba13541eb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.java.generics",
+      "metadataHash": "6c2d0ad631a0d76f547c9fece68e9084c113d1bcad58479787fc894c15c73c00",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.java.lambda",
+      "metadataHash": "5860a8d3401c6db2f8acbac1dfe3c525cdfc7fe1a1386a8dfa798ce88d5498da",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.java.records",
+      "metadataHash": "6b610a41696a9087087f31b1e95ab0ba937dc4deec075ab46a60807f47b1126e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.java.streams",
+      "metadataHash": "04bfb0c615d54a4627b0ea2427d75b05ff047bb31443c895230f1d2682a887b1",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.junit5.userguide",
+      "metadataHash": "22814cac6fb580e9faf20ae0183376f3cdae7b8a8eff7e60902552014b93798a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.k6.docs",
+      "metadataHash": "e3aafa4b159bf875ccc8fd1a410ee8998598cf9eea0cec80d9ea49aee7f6a7a0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.k6.thresholds",
+      "metadataHash": "ec42faa41d6326cb8a27df9abcd6f1e7fc82a75a4cdd9052d49a26f59c00cd7c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.k8s.hpa",
+      "metadataHash": "bd9bd2c32a6f7cda2032217c13df8198d6b6e1794fcd8e5a2ecf11dc8478e8bc",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.k8s.persistent-volumes",
+      "metadataHash": "a1464e0d032063cd4e83f479883f65d77220d8b265b43c870778d11e81721f24",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.k8s.rbac",
+      "metadataHash": "cb9ce28762b9e9d18ff1994d80ddb4bc2ad349b264faf5ab55fc518d46eb671e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.k8s.workloads",
+      "metadataHash": "f2a7350d93c090f50ff83c8d2382f1aceee324843d78578dccfc1f173a97df6e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.linux.man-ip-ss",
+      "metadataHash": "fba9b9f84a1902abe09cd910a1f76ac50ef59c72d5975ba2bc4542e44a4753fc",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.linux.man-journalctl",
+      "metadataHash": "cf54028a8648ae65a0653159b21214ec2cdeb8035fac6ecbbd715b57977bcf51",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.csp",
+      "metadataHash": "4fbb26dad6567070c133bca560cff2155a96a31016313b22fd6d5b43d938e906",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.css-animations",
+      "metadataHash": "42bfba41101aaea077d3536b80cc274a702c8430f108a91ed7b63bd305050d5d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.css-box-model",
+      "metadataHash": "7a6654cf5391818e264282b3c7cdc580c6241b92a07b365aa0a3ff8b1329a3ad",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.css-cascade",
+      "metadataHash": "b37ebff5c3b46e3f8bf37300fd3f808ccd02bada4c29065491cb1cead46c36ce",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.css-stacking",
+      "metadataHash": "d631e20c9933a29d3647df41154514463fbaf68ea83b728a60b457b928188cc2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.html-form-validation",
+      "metadataHash": "0d0b065d31b14dfc2d7cce488a0a144dedbed691b4699304be9c7cecf50345ec",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.html-picture",
+      "metadataHash": "0cca2074a4f918ce42728329a8e2343b4065e549965919c2a867116862b3b28c",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.js-closures",
+      "metadataHash": "db472477a5d575cfde020ff32640758b2309052443c4dfa27a2f9933628b094d",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.js-dom-events",
+      "metadataHash": "df507744d2b5c5d3185c4da1402d29d1eea2c887b4aaf85fedbeaa44078f8d76",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.js-event-loop",
+      "metadataHash": "93d7ab2eb699fbdc7f5905b61883c61a4bd2de1b6d08ad01f001cca295f89f18",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.js-fetch",
+      "metadataHash": "990fc66c03ac6db35f2f535ee157ca914edf565a7994a56bcb62c1bfa0b09706",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mdn.js-inheritance",
+      "metadataHash": "ebea4ad1bd9530bb592f30fb852a5c763cb655419f6608e1f3181cd83d29d384",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.metricflow.semantic",
+      "metadataHash": "4c74e58b4a4bd6ac113f1e497e3e7a6abe8c16560f8ce88143cb655833935f12",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.mockito.docs",
+      "metadataHash": "f47aa3eae08bde0b3219d976a893f1750b158276c67dde1aa8e0b03587690e5f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.nextjs.middleware",
+      "metadataHash": "b9ed0e984c062f5d2749f51d20bc3cc3cb7f4b8680ada2668b70609740b57d5e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.nextjs.server-actions",
+      "metadataHash": "ecf188edbd2c404141fe2a24617345aef0b959f71807834c6b1f9e4c283959d6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.nist.hypothesis",
+      "metadataHash": "5e7b7ffcfeaad8659eac77d0b9d78aac562c1f39d0f4d4a922d4075d80e52522",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.node.event-loop",
+      "metadataHash": "064ed62feed626a958f41768e7088da3da02ce3ab3415fd365b5b4596bcf9f31",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.node.test-runner",
+      "metadataHash": "9ff9ab1a4624a36c34d101fbd162b4bc468465f424b314a2af8477ed507b0eaa",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.numpy.basics",
+      "metadataHash": "708090164e1dd8c8c858fc12a5e66586185031524c1e9c05fba30bc538386ea6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.openai.evals",
+      "metadataHash": "353ab6017be33bb14f2b36a3c20f63eb1eb7481ab085a7f9b0fa4992af65a77b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.owasp.dom-xss",
+      "metadataHash": "c0de986940365337164c957b0083def38eddf318fefcbceaa8f580b15ce98b61",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.owasp.llm-top10",
+      "metadataHash": "b12eef0eacd9f724b9f0888bf9c7ba5cafee02a77aac184796c98f8ee2799175",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pandas.userguide",
+      "metadataHash": "7f218ad266aeec55395755d08cde41ed4f0d4f9f08a4a7876923ff46e0bcf6fd",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.parquet.docs",
+      "metadataHash": "0577372d8dd69981c1e8b0b9533fca032faef992463d066c27bf3cdcba41c31a",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pg18.backup-dump",
+      "metadataHash": "2c636a1740eadb960d2a5985b0c6e013952c44dcb1d93f2c89331e68bc2477e6",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pg18.json",
+      "metadataHash": "747bde35415671bc38197861f9a785194c2c7b7f9add342bcf813c9823e880e2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pg18.mvcc",
+      "metadataHash": "86861eda4a28de0eee3987f15d49f84b72717b0ce5825baa149f998e82853720",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pg18.rls",
+      "metadataHash": "e964dafac83e7e85b316586b2f6332d852105506bece16ed166aeb2ed4f60e44",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pg18.textsearch",
+      "metadataHash": "a0ab70fc1bcf49db6665f4df39e0b803431a35d1768a993ea82c996a1c14f576",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pg18.triggers",
+      "metadataHash": "a7ebbc46cdfcfd653ab69829c52c131f1fc35ca2b0271afac3e934acd0e21d2e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pg18.vacuum-backup",
+      "metadataHash": "cad4621c27a06b99395279663b2cf884dbe42acd46c82674c70fadb7596fea98",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pg18.views-constraints",
+      "metadataHash": "bee520e5e159e91128379bb1bbeaf1d639cf60f4bc7473a87266379180c9762b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pg18.window-functions",
+      "metadataHash": "564b5847278ef18a43317d4a6746681b347299e447265adbfb6a2b1faef6c814",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.polars.userguide",
+      "metadataHash": "f55d02158856246b8b4758bebb359634a2c3070294777fe239b72dfe008320eb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.pytest.getting-started",
+      "metadataHash": "c4c2bf7ce920b145211700d0ea8f16e840e4de4cabed7c2719973396371edf37",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.python.asyncio",
+      "metadataHash": "55ac68901cc256f88f3fa4bb842e694febad97ff5d7379d585941c3d21d7204f",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.python.classes",
+      "metadataHash": "3213fd6393fcf1b16df78ee80ec76f1296e350422200694204bee1fec3d053eb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.python.typing",
+      "metadataHash": "513983778edfe56dc57b330020ebf91d2e48e38da976a164e0e63cde77669a2b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.react.effects",
+      "metadataHash": "8602396524df308b628cc20390773a7b8978b4e272d172a7b88c8387fce960d7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.react.hooks-rules",
+      "metadataHash": "43c167fe59da47776c3e22341ad99c1bc828ddb0928d57791813709259804015",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.reactrouter.home",
+      "metadataHash": "e61126edcafabfe720bf36772b8ed00d70b2b8e37ffebeaca40a65535a1f0138",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.redis.cluster",
+      "metadataHash": "6e2891e50d3a32744a7369777c8fec3b33425873105dd0e4129012fb92624783",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.redis.eviction",
+      "metadataHash": "802748166f25dc3b2b6d9dde615702185337f22e281a9dc48d750094ca45785e",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.redis.pubsub",
+      "metadataHash": "dc61695eed9c4d1db9964178474742938aa3be8bb1812bf746e134792c9e76fe",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.redis.ratelimit",
+      "metadataHash": "ef497567292693c9a5b298d7e7b259a831bcc4390b8016274f4f03cfe9d25168",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.sb41.extconfig",
+      "metadataHash": "c98bf41eb06854a3d1e12d758843bfaee16c5ea3a63ceb2d549161786155611b",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.sb41.using",
+      "metadataHash": "4796400bd01ad6254d1d912b3851c9019237214107eba7bf2b39c4a6a7b0e825",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.sigstore.cosign",
+      "metadataHash": "7a9345f1edd0e81a7bb65fd55db4e7a5f0d5fd41deb9dee08e544d7ca64192f5",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.sklearn.evaluation",
+      "metadataHash": "663e0b6f493752d4784cfcf7828f536c1a7ece8e77eba8e07f576fef76cfe472",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.sklearn.preprocessing",
+      "metadataHash": "290e636e39081e83d6dd7b6f60ea3251d5411723120387a8cc5958de2c0f7ffb",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.tanstack.query",
+      "metadataHash": "3dec19b7eba6268623c99f946575bde5798bd3170f406e1d2ed6e7e91d18efd3",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.tf.modules",
+      "metadataHash": "913a2d52564f10e2dc01a7bc7585bc52c6b5a984b3fa82d8dbef1cc532b4f063",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.tf.workspaces",
+      "metadataHash": "baa5085e75d2757e60df387832405da6e93a33b5fb98e4c2c8d2d5bb98052041",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.ts.generics",
+      "metadataHash": "c79cafb1502fe00225f8670791ad5c0f48edb9061f9c9f7267923646cb914ade",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.ts.narrowing",
+      "metadataHash": "422961f8145372d9ecd8293505c2b2c2b92f58fdb6ab97d77e331b49ec6f9c81",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.ts.tsconfig",
+      "metadataHash": "885dd76d3c5905262d26bd21a0daeb5632ea293518cf06c10375fd03f495d5f0",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.ts.utility-types",
+      "metadataHash": "4fca4a6cf93fbb6d620f95a3409696113b703437fb204c0494bba810c9c28999",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.vite.guide",
+      "metadataHash": "2fa4a22e66b4e9796a635317d3bc1387a310801cd0de871a87df52c932e51fb7",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.webdev.css-animations",
+      "metadataHash": "e90e6bd26a270127034d6b36625a45d7bc03a3fb13dab234356d57a9ef0c0898",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.webdev.seo-metadata",
+      "metadataHash": "1c1a96e9bae0d25542bb630aed10010376322a0c6713d6e8e56f9cf1dbeb69d2",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
+    },
+    {
+      "sourceId": "wave1.zod.intro",
+      "metadataHash": "bd2eb0776e29c8f292e548de7a2d2b94478bebc81e2ebb4181bf1d5bac1d9c89",
+      "allowedFields": [
+        "summary",
+        "scope",
+        "coreIdeas",
+        "examples"
+      ]
     }
   ]
 }

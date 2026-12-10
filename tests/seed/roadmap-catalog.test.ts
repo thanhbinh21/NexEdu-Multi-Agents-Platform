@@ -12,7 +12,7 @@ describe('canonical Roadmap seed',()=>{
     expect(roadmaps.filter(r=>r.kind==='ROLE_BASED')).toHaveLength(5);
     expect(roadmaps.filter(r=>r.kind==='SKILL_BASED')).toHaveLength(5);
     const ids=new Set(roadmaps.flatMap(r=>r.placements.map(p=>p.itemId)));
-    expect(ids.size).toBe(45);
+    expect(ids.size).toBe(89);
     for(const item of data.items.filter(i=>ids.has(i.id))){
       const questions=item.content.reviewQuestions??[];
       expect(questions.length,item.id).toBeGreaterThanOrEqual(15);
