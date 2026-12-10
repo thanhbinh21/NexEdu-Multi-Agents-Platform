@@ -20,7 +20,7 @@ const capabilitiesSchema = z.object({ modalities: z.tuple([z.literal('TEXT')]), 
   structuredOutput: z.enum(['NONE','JSON_OBJECT','JSON_SCHEMA']), streaming: z.boolean(),
   reasoningModes: z.array(z.enum(['none','low','medium','high'])).min(1).max(4).refine(v => new Set(v).size === v.length),
   tokenCount: z.literal('LOCAL_O200K') }).strict();
-const limitsSchema = z.object({ timeoutMs: positive(180_000), maxInputTokens: positive(2_000_000),
+const limitsSchema = z.object({ timeoutMs: positive(600_000), maxInputTokens: positive(2_000_000),
   maxOutputTokens: positive(256_000), maxWireBytes: positive(AI_REQUEST_MAX_BYTES), contextWindow: positive(2_000_000),
   headroom: z.number().int().min(0).max(256_000), maxConcurrency: positive(1000), rpm: positive(100_000),
   tpm: positive(100_000_000), rpd: positive(10_000_000).optional(), tpd: positive(1_000_000_000).optional() }).strict();

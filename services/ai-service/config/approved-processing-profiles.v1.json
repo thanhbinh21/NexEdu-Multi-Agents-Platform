@@ -212,7 +212,7 @@
         "tokenCount": "LOCAL_O200K"
       },
       "limits": {
-        "timeoutMs": 180000,
+        "timeoutMs": 600000,
         "maxInputTokens": 32000,
         "maxOutputTokens": 32000,
         "maxWireBytes": 65536,
