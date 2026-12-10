@@ -19,6 +19,20 @@ function response(body: string, mime = 'text/html'): IncomingMessage {
 }
 
 describe('V2 research source scope', () => {
+  it('extracts nested list paragraphs once and retains parent text and later restrictions', async () => {
+    const quote = 'The expression can only use immutable functions.';
+    const url = 'https://www.postgresql.org/docs/18/ddl-generated-columns.html';
+    const evidence = await collectResearchEvidence([{ evidenceId: 'nested', sourceKind: 'EXTERNAL',
+      publisherKey: 'postgresql-docs', normalizedUrl: url, rightsRef: 'POSTGRESQL_DOC_LICENSE', score: 100 }], {
+      policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+      maxSourceGets: 1, maxWireBytes: 512_000, maxDecodedBytes: 2_000_000, maxChars: 3200,
+      queryTokens: ['immutable', 'functions'], maxExcerptChars: 3200,
+    }, new AbortController().signal, { fetchUrl: async () => response(`<main><h1>Generated columns</h1><p>${'Background reference material. '.repeat(120)}</p><ul><li>Restriction:<p>${quote}</p><ul><li><p>Only built-in functions are allowed.</p></li></ul></li></ul></main>`) });
+    const excerpt = evidence.evidence[0]!.excerpt!;
+    expect(excerpt.split(quote).length - 1).toBe(1);
+    expect(excerpt).toContain('Restriction:');
+    expect(excerpt.split('Only built-in functions are allowed.').length - 1).toBe(1);
+  });
   it('keeps a caller-balanced evidence need ahead of a higher global-score duplicate within the GET cap', async () => {
     const candidates = [
       { publisherKey: 'kafka-docs', normalizedUrl: 'https://kafka.apache.org/43/streams/architecture/', score: 66 },

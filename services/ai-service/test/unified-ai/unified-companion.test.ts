@@ -1141,6 +1141,41 @@ describe('Unified Main persisted invocation', () => {
     expect(balanced.passages[1]?.sourceRef.sourceOwner).toBe('EXTERNAL');
   });
 
+  it('uses complete long evidence needs when selecting official excerpts', async () => {
+    const phrase = 'The generation expression must use immutable functions.';
+    const result = await acquireApprovedExternalEvidence({
+      query: 'PostgreSQL generated columns',
+      subQuestions: [`${'Documentation background '.repeat(25)} immutable functions`],
+      urls: ['https://www.postgresql.org/docs/18/ddl-generated-columns.html'],
+      signal: new AbortController().signal, runExpiresAt: new Date(Date.now() + 300_000),
+      deps: { fetchUrl: async () => Object.assign(Readable.from([
+        `<main><h1>Generated columns</h1><p>${'General generated columns overview. '.repeat(120)}</p><h2>Restrictions</h2><p>${phrase}</p></main>`,
+      ]), { statusCode: 200, headers: { 'content-type': 'text/html' } }) as any },
+    });
+    expect(result.passages[0]?.text).toContain(phrase);
+  });
+
+  it('does not count shared option labels as coverage for a missing mandatory criterion', async () => {
+    const readUrls: string[] = [];
+    const result = await acquireApprovedExternalEvidence({
+      query: 'NestJS Foo Bar', subQuestions: ['NestJS Foo', 'NestJS Bar'],
+      coverageNeeds: [{ subject: 'NestJS Foo', criterion: 'Encrypted payloads' },
+        { subject: 'NestJS Bar', criterion: 'Encrypted payloads' }],
+      signal: new AbortController().signal, runExpiresAt: new Date(Date.now() + 300_000),
+      deps: { fetchUrl: async (url: URL) => {
+        if (url.pathname === '/llms.txt') return Object.assign(Readable.from([
+          [1, 2, 3, 4].map(i => `[NestJS Foo Bar ${i}](https://docs.nestjs.com/guide-${i}.md)`).join('\n'),
+        ]), { statusCode: 200, headers: { 'content-type': 'text/plain' } }) as any;
+        readUrls.push(url.href);
+        return Object.assign(Readable.from([url.pathname.endsWith('4.md')
+          ? 'NestJS Foo and Bar support encrypted payloads.' : 'NestJS Foo and Bar basic configuration.']),
+        { statusCode: 200, headers: { 'content-type': 'text/plain' } }) as any;
+      } },
+    });
+    expect(readUrls, JSON.stringify(readUrls)).toContain('https://docs.nestjs.com/guide-4.md');
+    expect(result.passages.some(p => p.text?.includes('encrypted payloads'))).toBe(true);
+  });
+
   it('preserves preference and source provenance when rebuilding a packet', () => {
     const expiresAt = new Date(Date.now() + 120_000).toISOString();
     const itemRef = { kind: 'ITEM' as const, id: 'sql-joins' };
@@ -2314,13 +2349,18 @@ describe('Unified Main persisted invocation', () => {
             { id: 'pg17', productId: 'postgresql', release: '17' },
             { id: 'pg18', productId: 'postgresql', release: '18' },
           ],
-          criteria: [{ id: 'virtual', text: 'Hỗ trợ Virtual Generated Columns' }],
+          criteria: [
+            { id: 'virtual', text: `Virtual generated columns ${'required behavior '.repeat(8)}` },
+            { id: 'udf', text: 'Immutable user-defined functions' },
+            { id: 'partition', text: 'Partition pruning' },
+          ],
         },
       },
     } as any);
     const acquireSpy = vi.spyOn(externalAcquisition, 'acquireApprovedExternalEvidence').mockResolvedValue({
       passages: [],
       unsupportedUrls: [],
+      reason: 'NO_MATCH',
     });
     const delegateMock = vi.fn(async () => ({ text: 'Đang phân tích sâu.', taskId: uid(105) }));
     service.attachDelegation({ delegate: delegateMock });
@@ -2334,6 +2374,8 @@ describe('Unified Main persisted invocation', () => {
       expect(outcome.status).toBe('COMPLETED');
       expect(acquireSpy).toHaveBeenCalledTimes(1);
       expect(acquireSpy.mock.calls[0]?.[0]?.urls).toEqual([pg17Url, pg18Url]);
+      expect(acquireSpy.mock.calls[0]?.[0]?.subQuestions?.every(q => q.includes('Partition pruning'))).toBe(true);
+      expect(delegateMock.mock.calls[0]?.[3]?.omissions).toContainEqual({ reason: 'UNAVAILABLE' });
     } finally {
       acquireSpy.mockRestore();
     }
