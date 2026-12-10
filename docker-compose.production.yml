@@ -128,6 +128,8 @@ services:
 
   catalog-service:
     <<: *service-defaults
+    # Expanded canonical draft validation exceeded the former 256 MiB container limit.
+    mem_limit: 512m
     image: ${CATALOG_IMAGE:-nexedu/catalog-service:local}
     build:
       context: .
@@ -137,6 +139,7 @@ services:
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: catalog-service
+      NODE_OPTIONS: --max-old-space-size=384
       PLATFORM_SERVICE_URL: http://platform-service:3004
       NEXEDU_PROCESS_ROLE: api
       AUTH_SERVICE_URL: http://auth-service:3001
