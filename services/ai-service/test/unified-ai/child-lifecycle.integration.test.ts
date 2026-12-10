@@ -94,7 +94,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     await closeCache().catch(() => undefined);
   }, 180_000);
 
-  async function seedParentAndChild(opts: { childStatus?: 'QUEUED' | 'RUNNING' | 'CANCELLED'; expiredLease?: boolean; allocationStatus?: 'RESERVED' | 'SENT'; deliveryExpired?: boolean } = {}) {
+  async function seedParentAndChild(opts: { childStatus?: 'QUEUED' | 'RUNNING' | 'CANCELLED'; expiredLease?: boolean; allocationStatus?: 'RESERVED' | 'SENT'; deliveryExpired?: boolean; deadlineMs?: number } = {}) {
     const ownerId = randomUUID();
     const conversationId = randomUUID();
     const turnId = randomUUID();
@@ -102,8 +102,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     const childId = randomUUID();
     const providerRequestId = randomUUID();
     const now = Date.now();
-    const expiresAt = new Date(now + 10 * 60_000);
-    const deadlineAt = new Date(now + 120_000);
+    const expiresAt = new Date(now + Math.max(10 * 60_000, (opts.deadlineMs ?? 120_000) + 60_000));
+    const deadlineAt = new Date(now + (opts.deadlineMs ?? 120_000));
     const deliveryUntil = opts.deliveryExpired ? new Date(now - 5_000) : expiresAt;
     createdConversationIds.push(conversationId);
     createdProviderRequestIds.push(providerRequestId);
@@ -299,6 +299,15 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     createdOutboxIds.push(runJob.jobId);
     return { ownerId, conversationId, runId, childId, providerRequestId, fullPacket, binding, runJob };
   }
+
+  it('persists a child with the full 600-second parent deadline and rejects a longer child lifetime', async () => {
+    const fixture = await seedParentAndChild({ deadlineMs: 600_000 });
+    const child = await prisma.aiChildTask.findUniqueOrThrow({ where: { id: fixture.childId } });
+    const parent = await prisma.aiUnifiedRun.findUniqueOrThrow({ where: { id: fixture.runId } });
+    expect(child.deadlineAt).toEqual(parent.deadlineAt);
+    await expect(prisma.$executeRaw`UPDATE ai_child_tasks SET deadline_at = created_at + INTERVAL '600.001 seconds'
+      WHERE id = ${fixture.childId}`).rejects.toMatchObject({ code: 'P2010', meta: { code: '23514' } });
+  });
 
   function childServiceWithScriptedCpm(opts: {
     onSubmit?: () => Promise<unknown>;

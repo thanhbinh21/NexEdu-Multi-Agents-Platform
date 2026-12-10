@@ -380,6 +380,70 @@ describe('Knowledge Analyst criterion-evidence verification', () => {
     })).toThrow();
   });
 
+  it('keeps matrix excerpts once while preserving references under the child input cap', () => {
+    const passages = Array.from({ length: 14 }, (_, index) => {
+      const refId = `88888888-8888-4888-8888-${String(index + 1).padStart(12, '0')}`;
+      const excerpt = `PostgreSQL 17 JSON_TABLE behavior for source ${index + 1}. ${'This excerpt contains verified implementation details and operational boundaries. '.repeat(14)}`;
+      return makeExternalPassage(refId, pg17Url, excerpt);
+    });
+    const packet = makePacket(passages);
+    const frozen = freezeCriterionAssessmentForAnalyst({
+      request: {
+        options: [{ id: 'pg-16', productId: 'postgresql', release: '16' }, { id: 'pg-17', productId: 'postgresql', release: '17' }],
+        criteria: [{ id: 'c1', text: 'Supports JSON_TABLE' }],
+      },
+      packet,
+      asOf: now,
+    });
+    const largeCatalog = {
+      ...catalog,
+      profiles: catalog.profiles.map(profile => ({ ...profile, limits: {
+        ...profile.limits, maxInputTokens: 32_000, maxOutputTokens: 32_000, maxWireBytes: 128_000, contextWindow: 64_000,
+      } })),
+    };
+    const env = configured();
+    for (const slot of ['PRIMARY', 'SECONDARY']) {
+      env[`NEXEDU_AI_${slot}_LIMITS_JSON`] = JSON.stringify(largeCatalog.profiles[0]!.limits);
+    }
+    const routes = loadAiPolicy(env, true, largeCatalog).canonicalRoutes;
+    if (routes?.status !== 'READY') throw new Error('expected READY canonical routes');
+    const candidates = routes.candidates('KNOWLEDGE_SYNTHESIS');
+    const routeSet = buildAiProviderRouteSetConsent(candidates.map(profile => profile.canonicalRoute!));
+    const run = { ...makeRun(packet), profileVersion: routeSet.routeSetVersion };
+    const intent = analysisIntent(run as never, packet, randomUUID(), routeSet, frozen, {
+      outputSchemaRef: 'ai.analysis.result.v3',
+      delegatedGoal: 'Compare PostgreSQL 16 and 17 JSON_TABLE support',
+      optionLabels: { 'pg-16': 'PostgreSQL 16', 'pg-17': 'PostgreSQL 17' },
+    });
+    const payload = JSON.parse(intent.messages[1]!.content);
+    expect(payload.criterionEvidence).toHaveLength(14);
+    for (const evidence of frozen.evidence) {
+      expect(payload.criterionEvidence.find((item: any) => item.evidenceId === evidence.id)?.excerpt).toBe(evidence.excerpt);
+      expect(payload.passages.find((item: any) => item.refId === evidence.id)).toMatchObject({
+        refId: evidence.id,
+        entityId: 'postgresql-docs',
+        locator: 'heading:sql-json',
+      });
+      expect(payload.passages.find((item: any) => item.refId === evidence.id)).not.toHaveProperty('text');
+    }
+
+    const selected = candidates[0]!;
+    const prepared = new OpenAiCompatibleProviderAdapter().prepareUnifiedForAdmission({
+      requestId: intent.requestId,
+      callerService: 'ai-service',
+      purpose: 'analysis',
+      resource: { kind: 'UNIFIED_RUN', id: run.id, revision: 1 },
+      inputSchema: 'ai.analysis.result.v3',
+      dataPolicy: 'GENERAL',
+      consent: intent.consent,
+      input: intent,
+      options: { maxOutputTokens: intent.maxOutputTokens },
+      deadlineAt: future,
+    } as any, selected);
+    expect(prepared.inputEstimateTokens).toBeLessThanOrEqual(16_000);
+    expect(prepared.maxOutputTokens).toBe(32_000);
+  });
+
   it('admits ai.analysis.result.v2 through OpenAiCompatibleProviderAdapter and persists verification on joinChildResult', async () => {
     const highOutCatalog = {
       ...catalog,
@@ -809,5 +873,22 @@ describe('Knowledge Analyst criterion-evidence verification', () => {
     expect(boundLong.artifact?.body.length).toBeGreaterThan(12_000);
     expect(boundLong.artifact?.body).toContain(ev17Id);
     expect(boundLong.artifact?.summary).toBe('Tóm tắt.');
+  });
+
+  it('preserves deep analysis guidance with room for HIGH reasoning and the complete artifact', () => {
+    const packet = makePacket([]);
+    const run = {
+      id: packet.runId, ownerId: packet.ownerId, conversationId: packet.conversationId,
+      revision: 1, workflowEpoch: 1, profileVersion: 'p-1', termsVersion: 't-1',
+      deadlineAt: new Date(Date.now() + 120_000),
+    };
+    const req = analysisIntent(run as never, packet, randomUUID(), routeSet, undefined, {
+      outputSchemaRef: 'ai.analysis.result.v3',
+    });
+    const sys = String(req.messages[0]?.content ?? '');
+    expect(sys).toContain('4,000–10,000');
+    expect(sys).toContain('failure scenarios');
+    expect(sys).toContain('32,000-token');
+    expect(req.maxOutputTokens).toBe(32_000);
   });
 });

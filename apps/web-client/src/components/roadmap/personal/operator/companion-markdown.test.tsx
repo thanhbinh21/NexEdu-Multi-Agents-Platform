@@ -49,6 +49,15 @@ describe('CompanionMarkdown (R03 & R08 regressions)', () => {
     expect(html).not.toContain('const separator = &quot;\n&quot;;');
   });
 
+  it('preserves multiplication operators in prose and does not pair emphasis across inline code', () => {
+    const text = 'CREATE TABLE a (b int AS (a * 2) STORED); CREATE TABLE b (b int AS (a * 2) VIRTUAL); Use `quantity * unit_price` and *verify*.';
+    const html = renderToStaticMarkup(<CompanionMarkdown text={text} />);
+    expect(html).toContain('a * 2) STORED');
+    expect(html).toContain('a * 2) VIRTUAL');
+    expect(html).toContain('quantity * unit_price</code>');
+    expect(html).toContain('>verify</em>');
+  });
+
   it('renders inline formatting, lists and markdown tables cleanly', () => {
     const text = [
       '### Tổng quan',
@@ -137,6 +146,16 @@ describe('CompanionMarkdown (R03 & R08 regressions)', () => {
     expect(html.match(/href="\/roadmaps\/backend\/items\/item-http"/gu)).toHaveLength(1);
     expect(html).toContain('[8] chưa có nguồn');
     expect(html).toContain(`[${ref}] [1]</code>`);
+  });
+
+  it('resolves parenthesized citations whose exact UUIDs are individually backticked', () => {
+    const refA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const refB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const formatted = formatCompanionDisplayText(
+      `Claim (ref \`${refA}\`, \`${refB}\`). Keep \`const id = "${refA}"\`.`,
+      { displaySources: [{ refId: refA }, { refId: refB }] },
+    );
+    expect(formatted).toBe(`Claim [1] [2]. Keep \`const id = "${refA}"\`.`);
   });
 
   it('B4: resolves grouped aliasRefIds to one display number, marks short hex markers unverified without linking, and keeps [row] and code intact', () => {

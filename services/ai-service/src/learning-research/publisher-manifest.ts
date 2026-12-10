@@ -195,7 +195,7 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     rightsRef: 'APACHE_KAFKA_DOCS_APACHE_2_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
     attribution: 'Apache Kafka contributors — Apache License 2.0; summaries by NexEdu',
     licenseUrl: 'https://github.com/apache/kafka-site/blob/markdown/hugo.yaml',
-    topicHints: ['kafka', 'broker', 'topic', 'partition', 'consumer group', 'kraft', 'event streaming'],
+    topicHints: ['kafka', 'broker', 'topic', 'partition', 'consumer', 'consumers', 'consumer group', 'offset', 'retention', 'replay', 'log', 'kraft', 'event streaming'],
   },
   {
     publisherKey: 'rabbitmq-docs', label: 'RabbitMQ Official Documentation', host: 'www.rabbitmq.com',
@@ -204,7 +204,7 @@ export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
     rightsRef: 'RABBITMQ_DOCS_APACHE_2_0_OR_MPL_2_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
     attribution: 'RabbitMQ documentation contributors — Apache-2.0 OR MPL-2.0; summaries by NexEdu',
     licenseUrl: 'https://github.com/rabbitmq/rabbitmq-website#copyright-and-license',
-    topicHints: ['rabbitmq', 'amqp', 'exchange', 'quorum queue', 'message broker', 'routing key'],
+    topicHints: ['rabbitmq', 'amqp', 'exchange', 'quorum', 'quorum queue', 'message broker', 'routing key', 'stream', 'streams', 'consumer', 'consumers', 'offset', 'retention', 'replay', 'event streaming'],
   },
   {
     publisherKey: 'spring-boot-docs', label: 'Spring Boot Official Documentation', host: 'docs.spring.io',

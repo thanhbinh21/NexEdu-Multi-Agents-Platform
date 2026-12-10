@@ -1020,8 +1020,12 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       prepared.unifiedChildFence = childFence;
       const tokens = prepared.inputEstimateTokens!;
       const main = intent.purpose === 'MAIN';
+      const outputLimit = main ? AI_UNIFIED_LIMITS.mainOutputTokens
+        : intent.outputSchemaRef === 'ai.analysis.result.v3' ? AI_UNIFIED_LIMITS.analystOutputTokens
+          : AI_UNIFIED_LIMITS.childOutputTokens;
       if (tokens > (main ? AI_UNIFIED_LIMITS.mainInputTokens : AI_UNIFIED_LIMITS.childInputTokens)
-        || prepared.maxOutputTokens > (main ? AI_UNIFIED_LIMITS.mainOutputTokens : AI_UNIFIED_LIMITS.childOutputTokens)) continue;
+        || prepared.maxOutputTokens > outputLimit
+        || intent.outputSchemaRef === 'ai.analysis.result.v3' && prepared.maxOutputTokens !== intent.maxOutputTokens) continue;
       const capacity = await this.inspectOpenAiCompatibleCapacity(this.prisma,profile,this.providerAccountPool(profile),tokens + prepared.maxOutputTokens);
       if (capacity.ok) ready.push({profile,prepared});
       else if (capacity.kind === 'WAIT_CAPACITY') waiting = true;

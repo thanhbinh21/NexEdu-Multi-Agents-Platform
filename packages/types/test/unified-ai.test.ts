@@ -138,8 +138,10 @@ describe('unified AI versioned contracts', () => {
     expect(contracts).toHaveProperty('aiUnifiedRunBudgetV1Schema');
     const { aiUnifiedRunBudgetV1Schema, aiStudySessionBudgetV1Schema } = contracts;
     expect(aiUnifiedRunBudgetV1Schema.safeParse({ ...v1, ...configuredBudget }).success).toBe(true);
+    expect(aiUnifiedRunBudgetV1Schema.safeParse({ ...v1, ...configuredBudget, deadlineMs: 300_000 }).success).toBe(true);
+    expect(aiUnifiedRunBudgetV1Schema.safeParse({ ...v1, ...configuredBudget, deadlineMs: 600_000 }).success).toBe(true);
     for (const patch of [{ maxGenerates: 7 }, { maxCorrectiveRounds: 3 }, { maxChildDepth: 2 },
-      { maxActiveChildren: 2 }, { deadlineMs: 180_001 }]) {
+      { maxActiveChildren: 2 }, { deadlineMs: 600_001 }]) {
       expect(aiUnifiedRunBudgetV1Schema.safeParse({ ...v1, ...configuredBudget, ...patch }).success).toBe(false);
     }
     expect(aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 24, maxResponses: 12 }).success).toBe(true);

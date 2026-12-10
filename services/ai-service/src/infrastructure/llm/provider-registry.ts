@@ -110,9 +110,37 @@ export function normalizeNullishStudyCoachFields(raw: unknown): unknown {
   return cleaned;
 }
 
+const IDENTIFIER_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/u;
+
+function pickAllowedKeys(obj: Record<string, unknown>, allowed: ReadonlySet<string>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(obj).filter(([key]) => allowed.has(key)));
+}
+
+function normalizeIdentifierOrSlug(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (IDENTIFIER_REGEX.test(trimmed)) return trimmed.slice(0, 160);
+  const ascii = trimmed
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/gu, '')
+    .replace(/[đĐ]/gu, (ch) => (ch === 'đ' ? 'd' : 'D'));
+  const slug = ascii
+    .replace(/[^a-zA-Z0-9._:-]+/gu, '-')
+    .replace(/^[^a-zA-Z0-9]+/u, '')
+    .replace(/-+$/u, '')
+    .slice(0, 160);
+  return IDENTIFIER_REGEX.test(slug) ? slug : undefined;
+}
+
 export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
-  const value = raw as Record<string, unknown>;
+  const rawObj = raw as Record<string, unknown>;
+  const value: Record<string, unknown> = {
+    ...rawObj,
+    ...(rawObj.schemaVersion === '2' ? { schemaVersion: 2 } : {}),
+    ...(typeof rawObj.kind === 'string' ? { kind: rawObj.kind.trim().toUpperCase() } : {}),
+  };
   const stripNullish = (obj: Record<string, unknown>, keys: Set<string>, dropBlankString = false) =>
     Object.fromEntries(
       Object.entries(obj).filter(([key, field]) => {
@@ -123,20 +151,75 @@ export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
       }),
     );
 
-  if (value.kind === 'ANSWER' || value.kind === 'READ') {
-    return stripNullish(value, new Set(['queryPurpose']), true);
+  if (value.kind === 'ANSWER') {
+    const cleanedAnswer = stripNullish(
+      pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'text', 'sourceRefIds', 'queryPurpose'])),
+      new Set(['queryPurpose']),
+      true,
+    );
+    if (typeof cleanedAnswer.text === 'string') cleanedAnswer.text = clampUnicodeText(cleanedAnswer.text, 12_000);
+    cleanedAnswer.sourceRefIds = dedupeTrimmedStrings(cleanedAnswer.sourceRefIds, 24);
+    return cleanedAnswer;
   }
-  if (value.kind !== 'DELEGATE') return raw;
+  if (value.kind === 'CLARIFY') {
+    const cleanedClarify = pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'question']));
+    if (typeof cleanedClarify.question === 'string') cleanedClarify.question = clampUnicodeText(cleanedClarify.question, 2_000);
+    return cleanedClarify;
+  }
+  if (value.kind === 'READ') {
+    return stripNullish(
+      pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'calls', 'queryPurpose'])),
+      new Set(['queryPurpose']),
+      true,
+    );
+  }
+  if (value.kind === 'PREPARE') {
+    return pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'intent']));
+  }
+  if (value.kind === 'STOP') {
+    const cleanedStop = pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'reason']));
+    if (typeof cleanedStop.reason === 'string') cleanedStop.reason = cleanedStop.reason.trim().toUpperCase();
+    return cleanedStop;
+  }
+  if (value.kind !== 'DELEGATE') return value;
 
+  const delegateAllowed = new Set(['schemaVersion', 'kind', 'childKind', 'goal', 'optionLabels', 'analysisBrief', 'followUpChildKind', 'followUpGoal', 'criterionAssessment']);
   const optionalDelegateFields = new Set(['optionLabels', 'analysisBrief', 'followUpChildKind', 'followUpGoal', 'criterionAssessment']);
-  const cleaned = stripNullish(value, optionalDelegateFields, true);
+  const cleaned = stripNullish(pickAllowedKeys(value, delegateAllowed), optionalDelegateFields, true);
+  if (typeof cleaned.childKind === 'string') cleaned.childKind = cleaned.childKind.trim().toUpperCase();
+  if (typeof cleaned.goal === 'string') cleaned.goal = clampUnicodeText(cleaned.goal, 4_000);
+
+  if (cleaned.childKind !== 'KNOWLEDGE_ANALYST') {
+    delete cleaned.optionLabels;
+    delete cleaned.analysisBrief;
+    delete cleaned.followUpChildKind;
+    delete cleaned.followUpGoal;
+    delete cleaned.criterionAssessment;
+    return cleaned;
+  }
+
+  if (typeof cleaned.followUpChildKind === 'string') {
+    cleaned.followUpChildKind = cleaned.followUpChildKind.trim().toUpperCase();
+    if (cleaned.followUpChildKind !== 'STUDY_COACH') delete cleaned.followUpChildKind;
+  }
+  if (cleaned.followUpChildKind === undefined) {
+    delete cleaned.followUpGoal;
+  } else if (typeof cleaned.followUpGoal === 'string') {
+    const clampedFollowUp = clampUnicodeText(cleaned.followUpGoal, 4_000);
+    if (clampedFollowUp) cleaned.followUpGoal = clampedFollowUp;
+    else delete cleaned.followUpGoal;
+  }
 
   if (cleaned.optionLabels && typeof cleaned.optionLabels === 'object' && !Array.isArray(cleaned.optionLabels)) {
-    const validLabels = Object.fromEntries(
-      Object.entries(cleaned.optionLabels as Record<string, unknown>)
-        .filter(([, v]) => typeof v === 'string' && v.trim().length > 0)
-        .map(([k, v]) => [k, (v as string).trim()]),
-    );
+    const validLabels: Record<string, string> = {};
+    for (const [k, v] of Object.entries(cleaned.optionLabels as Record<string, unknown>)) {
+      if (typeof v !== 'string') continue;
+      const clampedLabel = clampUnicodeText(v, 120);
+      const id = normalizeIdentifierOrSlug(k);
+      if (!clampedLabel || !id || Object.hasOwn(validLabels, id)) continue;
+      validLabels[id] = clampedLabel;
+      if (Object.keys(validLabels).length >= 3) break;
+    }
     if (Object.keys(validLabels).length > 0) {
       cleaned.optionLabels = validLabels;
     } else {
@@ -150,8 +233,10 @@ export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
     for (const key of ['preferences', 'focusNotes'] as const) {
       if (Array.isArray(rawBrief[key])) {
         const items = rawBrief[key]
-          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-          .map((item) => item.trim());
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => clampUnicodeText(item, 300))
+          .filter(Boolean)
+          .slice(0, 6);
         if (items.length > 0) briefEntries.push([key, items]);
       }
     }
@@ -164,40 +249,32 @@ export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
 
   if (cleaned.criterionAssessment && typeof cleaned.criterionAssessment === 'object' && !Array.isArray(cleaned.criterionAssessment)) {
     const ca = cleaned.criterionAssessment as Record<string, unknown>;
-    cleaned.criterionAssessment = {
-      ...ca,
-      ...(Array.isArray(ca.options) ? {
-        options: ca.options.map((opt) => {
+    const options = Array.isArray(ca.options)
+      ? ca.options.map((opt) => {
           if (!opt || typeof opt !== 'object' || Array.isArray(opt)) return opt;
-          const o = opt as Record<string, unknown>;
-          const rel = typeof o.release === 'string' && o.release.trim().length > 0 ? o.release.trim() : undefined;
-          return {
-            id: o.id,
-            productId: o.productId,
-            ...(rel !== undefined ? { release: rel } : {}),
-          };
-        }),
-      } : {}),
-      ...(Array.isArray(ca.criteria) ? {
-        criteria: ca.criteria.map((crit) => {
+          const option = { ...(opt as Record<string, unknown>) };
+          if (option.release == null || typeof option.release === 'string' && !option.release.trim()) delete option.release;
+          return option;
+        })
+      : [];
+    const criteria = Array.isArray(ca.criteria)
+      ? ca.criteria.map((crit) => {
           if (!crit || typeof crit !== 'object' || Array.isArray(crit)) return crit;
-          const cleanedCrit = stripNullish(crit as Record<string, unknown>, new Set(['applicability']), true);
-          if (cleanedCrit.applicability && typeof cleanedCrit.applicability === 'object' && !Array.isArray(cleanedCrit.applicability)) {
-            const strippedApp = stripNullish(
-              cleanedCrit.applicability as Record<string, unknown>,
-              new Set(['productId', 'release', 'platform', 'topic']),
-              true,
-            );
-            if (Object.keys(strippedApp).length > 0) {
-              cleanedCrit.applicability = strippedApp;
-            } else {
-              delete cleanedCrit.applicability;
+          const criterion = { ...(crit as Record<string, unknown>) };
+          if (criterion.applicability == null) delete criterion.applicability;
+          else if (typeof criterion.applicability === 'object' && !Array.isArray(criterion.applicability)) {
+            const applicability = { ...(criterion.applicability as Record<string, unknown>) };
+            for (const key of ['productId', 'release', 'platform', 'topic']) {
+              const value = applicability[key];
+              if (value == null || typeof value === 'string' && !value.trim()) delete applicability[key];
             }
+            if (Object.keys(applicability).length) criterion.applicability = applicability;
+            else delete criterion.applicability;
           }
-          return cleanedCrit;
-        }),
-      } : {}),
-    };
+          return criterion;
+        })
+      : [];
+    cleaned.criterionAssessment = { ...ca, options, criteria };
   }
   return cleaned;
 }
@@ -236,20 +313,6 @@ function clampUnicodeText(value: string, max: number): string {
   return excerptWithinUtf16Limit(value.trim(), max).trim();
 }
 
-function slugifyV3OptionId(raw: string): string | undefined {
-  const ascii = raw
-    .trim()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/gu, '')
-    .replace(/[đĐ]/gu, (ch) => (ch === 'đ' ? 'd' : 'D'));
-  const slug = ascii
-    .replace(/[^a-zA-Z0-9._:-]+/gu, '-')
-    .replace(/^[^a-zA-Z0-9]+/u, '')
-    .replace(/-+$/u, '')
-    .slice(0, 160);
-  return /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/u.test(slug) ? slug : undefined;
-}
-
 function dedupeTrimmedStrings(values: unknown, maxItems: number): string[] {
   if (!Array.isArray(values)) return [];
   const seen = new Set<string>();
@@ -268,15 +331,14 @@ function dedupeTrimmedStrings(values: unknown, maxItems: number): string[] {
 function normalizeNullishAnalysisResultV3Fields(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
   const base = normalizeNullishAnalysisResultV2Fields(raw) as Record<string, unknown>;
+  const rootAllowed = new Set(['schemaVersion', 'title', 'summary', 'body', 'sourceRefIds', 'limitations', 'recommendation', 'criterionAssessment']);
   const cleaned = Object.fromEntries(
-    Object.entries(base).filter(([k, v]) => !((k === 'recommendation' || k === 'criterionAssessment') && (v === null || v === undefined))),
+    Object.entries(base).filter(([k, v]) => rootAllowed.has(k) && !((k === 'recommendation' || k === 'criterionAssessment') && (v === null || v === undefined))),
   );
   if (typeof cleaned.title === 'string') cleaned.title = clampUnicodeText(cleaned.title, 240);
   if (typeof cleaned.summary === 'string') cleaned.summary = clampUnicodeText(cleaned.summary, 2_000);
   if (typeof cleaned.body === 'string') cleaned.body = clampUnicodeText(cleaned.body, AI_ANALYSIS_BODY_MAX_CHARS);
-  if (Array.isArray(cleaned.sourceRefIds)) {
-    cleaned.sourceRefIds = dedupeTrimmedStrings(cleaned.sourceRefIds, 24);
-  }
+  cleaned.sourceRefIds = dedupeTrimmedStrings(cleaned.sourceRefIds, 24);
   if (Array.isArray(cleaned.limitations)) {
     const seen = new Set<string>();
     const normalizedLimitations: string[] = [];
@@ -289,8 +351,10 @@ function normalizeNullishAnalysisResultV3Fields(raw: unknown): unknown {
       if (normalizedLimitations.length >= 12) break;
     }
     cleaned.limitations = normalizedLimitations;
+  } else {
+    cleaned.limitations = [];
   }
-  if (cleaned.recommendation && typeof cleaned.recommendation === 'object' && !Array.isArray(cleaned.recommendation)) {
+  if (cleaned.criterionAssessment === undefined && cleaned.recommendation && typeof cleaned.recommendation === 'object' && !Array.isArray(cleaned.recommendation)) {
     const rec = cleaned.recommendation as Record<string, unknown>;
     const hasCriterionAssessment = cleaned.criterionAssessment !== undefined;
     const rawOptionIds = Array.isArray(rec.optionIds)
@@ -298,11 +362,7 @@ function normalizeNullishAnalysisResultV3Fields(raw: unknown): unknown {
       : [];
     const normalizedOptionIds = hasCriterionAssessment
       ? rawOptionIds
-      : [...new Set(rawOptionIds.flatMap((id) => {
-          if (/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/u.test(id)) return [id];
-          const slug = slugifyV3OptionId(id);
-          return slug ? [slug] : [];
-        }))].slice(0, 3);
+      : [...new Set(rawOptionIds.flatMap((id) => normalizeIdentifierOrSlug(id) ?? []))].slice(0, 3);
     const normalizedConditions = Array.isArray(rec.conditions)
       ? rec.conditions.flatMap((cond) => {
           if (!cond || typeof cond !== 'object' || Array.isArray(cond)) return [];
@@ -310,24 +370,53 @@ function normalizeNullishAnalysisResultV3Fields(raw: unknown): unknown {
           if (typeof condObj.text !== 'string') return [];
           const textVal = clampUnicodeText(condObj.text, 400);
           if (!textVal) return [];
-          const entries = Object.entries(condObj).flatMap(([k, v]) => {
-            if (k !== 'optionId' && k !== 'criterionId') return [[k, v] as const];
+          const entries = (['optionId', 'criterionId'] as const).flatMap((k) => {
+            const v = condObj[k];
             if (typeof v !== 'string' || v.trim().length === 0) return [];
             const trimmed = v.trim();
-            if (hasCriterionAssessment || /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/u.test(trimmed)) return [[k, trimmed] as const];
-            const slug = slugifyV3OptionId(trimmed);
-            return slug ? [[k, slug] as const] : [];
+            if (hasCriterionAssessment) return [[k, trimmed] as const];
+            const id = normalizeIdentifierOrSlug(trimmed);
+            return id ? [[k, id] as const] : [];
           });
           return [{ ...Object.fromEntries(entries), text: textVal }];
         }).slice(0, 6)
       : [];
-    cleaned.recommendation = {
-      ...rec,
-      optionIds: normalizedOptionIds,
-      ...(typeof rec.summary === 'string' ? { summary: clampUnicodeText(rec.summary, 1_200) } : {}),
-      conditions: normalizedConditions,
-      ...(Array.isArray(rec.sourceRefIds) ? { sourceRefIds: dedupeTrimmedStrings(rec.sourceRefIds, 24) } : {}),
-    };
+    const recSummary = typeof rec.summary === 'string' ? clampUnicodeText(rec.summary, 1_200) : '';
+    if (!recSummary && normalizedOptionIds.length === 0 && normalizedConditions.length === 0) {
+      delete cleaned.recommendation;
+    } else {
+      cleaned.recommendation = {
+        optionIds: normalizedOptionIds,
+        summary: recSummary,
+        conditions: normalizedConditions,
+        sourceRefIds: dedupeTrimmedStrings(rec.sourceRefIds, 24),
+      };
+    }
+  }
+  if (cleaned.criterionAssessment && typeof cleaned.criterionAssessment === 'object' && !Array.isArray(cleaned.criterionAssessment)) {
+    const ca = cleaned.criterionAssessment as Record<string, unknown>;
+    const cleanAssessment: Record<string, unknown> = pickAllowedKeys(ca, new Set(['packetId', 'draftTopOptionId', 'cells']));
+    if (typeof cleanAssessment.draftTopOptionId === 'string' && !cleanAssessment.draftTopOptionId.trim()) {
+      delete cleanAssessment.draftTopOptionId;
+    }
+    if (Array.isArray(cleanAssessment.cells)) {
+      cleanAssessment.cells = cleanAssessment.cells.map((cell) => {
+        if (!cell || typeof cell !== 'object' || Array.isArray(cell)) return cell;
+        const cleanCell = pickAllowedKeys(cell as Record<string, unknown>, new Set(['optionId', 'criterionId', 'rawVerdict', 'anchors']));
+        if (Array.isArray(cleanCell.anchors)) {
+          cleanCell.anchors = cleanCell.anchors.map((anchor) => {
+            if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) return anchor;
+            const cleanAnchor = pickAllowedKeys(anchor as Record<string, unknown>, new Set(['evidenceId', 'quote', 'relation', 'locator']));
+            if (cleanAnchor.locator && typeof cleanAnchor.locator === 'object' && !Array.isArray(cleanAnchor.locator)) {
+              cleanAnchor.locator = pickAllowedKeys(cleanAnchor.locator as Record<string, unknown>, new Set(['start', 'end']));
+            }
+            return cleanAnchor;
+          });
+        }
+        return cleanCell;
+      });
+    }
+    cleaned.criterionAssessment = cleanAssessment;
   }
   return cleaned;
 }

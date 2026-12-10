@@ -53,6 +53,49 @@ export interface AiHistoricalUsageOverview extends AiUsageMetrics {
   })[];
 }
 
+export type AiOperationRequestStatus = 'SUCCEEDED' | 'FAILED' | 'UNKNOWN' | 'PENDING';
+export type AiOperationsCostBasis = 'PROVIDER_REPORTED' | 'ESTIMATED_CONFIGURED' | 'MIXED' | 'UNPRICED';
+
+export interface AiOperationsRequestItem {
+  id: string;
+  requestId: string;
+  createdAt: string;
+  capability: string;
+  purpose: 'MAIN' | 'STUDY' | 'ANALYSIS' | null;
+  provider: string | null;
+  model: string | null;
+  logicalModel: string | null;
+  status: AiOperationRequestStatus;
+  rawStatus: string;
+  attemptCount: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  estimatedCostUsdMicros: number | null;
+  costBasis: AiOperationsCostBasis;
+  errorSummary: string | null;
+}
+
+export interface AiOperationsOverview {
+  summary: {
+    totalRequests: number;
+    succeeded: number;
+    failed: number;
+    unknown: number;
+    pending: number;
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    estimatedCostUsdMicros: number | null;
+    costBasis: AiOperationsCostBasis;
+    pricedRequests: number;
+    missingUsageRequests: number;
+  };
+  items: AiOperationsRequestItem[];
+  range: { from: string; to: string; basis?: string };
+  asOf: string;
+}
+
 export async function getAiGovernanceAction() {
   return callApi<AiGovernanceView>('/ai/api/admin/ai-governance', { method: 'GET' }, true);
 }
@@ -66,4 +109,19 @@ export async function getAiUsageOverviewAction(params: { from: string; to: strin
   if (params.model) query.set('model', params.model);
   query.set('groupBy', 'user,capability,model,day');
   return callApi<AiUsageOverview>(`/ai/api/admin/usage?${query}`, { method: 'GET' }, true);
+}
+export async function getAiOperationsUsageAction(params: {
+  from: string;
+  to: string;
+  capability?: string;
+  model?: string;
+  status?: string;
+  limit?: number;
+}) {
+  const query = new URLSearchParams({ view: 'operations', from: params.from, to: params.to });
+  if (params.capability) query.set('capability', params.capability);
+  if (params.model) query.set('model', params.model);
+  if (params.status) query.set('status', params.status);
+  if (params.limit) query.set('limit', String(params.limit));
+  return callApi<AiOperationsOverview>(`/ai/api/admin/usage?${query}`, { method: 'GET' }, true);
 }
