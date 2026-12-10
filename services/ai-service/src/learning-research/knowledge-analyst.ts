@@ -168,13 +168,17 @@ function selectRelevantAnalysisExcerpt(text: string, queryTerms: readonly string
     for (const term of next.hits) uncovered.delete(term);
   }
   if (selected.size) {
-    for (const index of [...selected]) {
-      for (const neighbor of [index - 1, index + 1]) {
-        const sentence = sentences[neighbor];
-        if (sentence && !selected.has(neighbor) && used + sentence.length + 5 <= maxUtf16) {
-          selected.add(neighbor);
-          used += sentence.length + 5;
-        }
+    const anchors = [...selected];
+    const context = sentences.map((sentence, index) => ({ sentence, index,
+      distance: Math.min(...anchors.map(anchor => Math.abs(index - anchor))),
+      hits: matchingResearchTerms(sentence, terms).size,
+    })).filter(item => !selected.has(item.index))
+      .sort((a, b) => Number(b.distance === 1) - Number(a.distance === 1)
+        || b.hits - a.hits || a.distance - b.distance || a.index - b.index);
+    for (const item of context) {
+      if (used + item.sentence.length + 5 <= maxUtf16) {
+        selected.add(item.index);
+        used += item.sentence.length + 5;
       }
     }
     return [...selected].sort((a, b) => a - b).map((index, position, order) =>
