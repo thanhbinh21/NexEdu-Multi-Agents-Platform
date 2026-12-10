@@ -3,7 +3,13 @@ import { AdminGuard, readHeaderValue, verifyAdminCapability } from '@lms/nestjs-
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
-import { readAiUsageSummary, readHistoricalAiUsageSummary, usageRange } from './ai-usage-summary.js';
+import {
+  readAiOperationsUsage,
+  readAiUsageSummary,
+  readHistoricalAiUsageSummary,
+  usageRange,
+  type AiOperationRequestStatus,
+} from './ai-usage-summary.js';
 import { AdminActorClient } from '../integrations/auth/admin-actor.client.js';
 
 interface AiRequest {
@@ -268,9 +274,10 @@ export class AdminAiController {
     @Query('to') to?: string,
     @Query('model') model?: string,
     @Query('groupBy') groupBy?: string,
+    @Query('status') statusFilter?: string,
   ) {
     const traceId = readHeaderValue(req.headers['x-trace-id']);
-    if (view === 'summary') {
+    if (view === 'summary' || view === 'operations') {
       const actorId = (req.userId || readHeaderValue(req.headers['x-user-id'])).trim();
       const bearer = /^Bearer\s+([^\s,]+)$/iu.exec(readHeaderValue(req.headers.authorization))?.[1] ?? '';
       try {
@@ -281,6 +288,34 @@ export class AdminAiController {
         res.status(code);
         return { success: false, code, message: code === 403 ? 'Bạn chưa có quyền xem thống kê AI.'
           : 'Chưa thể xác minh quyền quản trị. Vui lòng thử lại sau.', data: null, trace_id: traceId };
+      }
+      if (view === 'operations') {
+        const validStatuses = new Set(['SUCCEEDED', 'FAILED', 'UNKNOWN', 'PENDING']);
+        const normalizedStatus = statusFilter?.trim() ? statusFilter.trim().toUpperCase() : undefined;
+        let range: ReturnType<typeof usageRange>;
+        try {
+          range = usageRange(from, to);
+          if (capability && capability.length > 120 || model && model.length > 160
+            || normalizedStatus && !validStatuses.has(normalizedStatus)) {
+            throw new Error('INVALID_FILTER');
+          }
+        } catch {
+          res.status(422);
+          return { success: false, code: 422, message: 'Hãy chọn bộ lọc và khoảng thời gian hợp lệ (tối đa 90 ngày).', data: null, trace_id: traceId };
+        }
+        try {
+          const operations = await readAiOperationsUsage(this.prisma, range, {
+            capability: capability?.trim() || undefined,
+            model: model?.trim() || undefined,
+            status: normalizedStatus as AiOperationRequestStatus | undefined,
+            limit: Number(rawLimit) || 50,
+          });
+          res.status(200);
+          return { success: true, code: 200, message: 'Đã tải dữ liệu vận hành AI.', data: operations, trace_id: traceId };
+        } catch {
+          res.status(503);
+          return { success: false, code: 503, message: 'Chưa thể tải dữ liệu vận hành AI. Vui lòng thử lại sau.', data: null, trace_id: traceId };
+        }
       }
       let range: ReturnType<typeof usageRange>;
       try {

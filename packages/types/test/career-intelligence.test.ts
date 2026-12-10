@@ -308,7 +308,7 @@ describe('career intelligence contracts', () => {
   it('prioritizes a qualified public Item title over incidental content mentions', async () => {
     const result = await matchCareerRoadmaps(publicCatalog(), { requirements: [requirement('react', 'React')] });
 
-    expect(result.mappings[0]).toMatchObject({ status: 'PARTIAL', itemIds: ['react-fundamentals'] });
+    expect(result.mappings[0]).toMatchObject({ status: 'EXACT', itemIds: ['react-fundamentals'] });
   });
 
   it.each([
@@ -338,7 +338,7 @@ describe('career intelligence contracts', () => {
 
     expect(result.mappings).toMatchObject([
       { requirementId: requirements[0]!.id, status: 'UNSUPPORTED', itemIds: [] },
-      { requirementId: requirements[1]!.id, status: 'PARTIAL', itemIds: ['llm-applications'] },
+      { requirementId: requirements[1]!.id, status: 'PARTIAL', itemIds: ['llm-applications', 'llm-evals-agents-guardrails'] },
       { requirementId: requirements[2]!.id, status: 'PARTIAL', itemIds: ['rag-architecture-embeddings'] },
     ]);
     expect(result.recommendations[0]?.roadmapId).toBe('roadmap.ai-ml-engineer');
@@ -363,8 +363,8 @@ describe('career intelligence contracts', () => {
       requirement('llm-vi', 'Mô hình ngôn ngữ lớn'),
     ] });
     expect(result.mappings).toMatchObject([
-      { requirementId: 'llm-en', status: 'PARTIAL', itemIds: ['llm-applications'] },
-      { requirementId: 'llm-vi', status: 'PARTIAL', itemIds: ['llm-applications'] },
+      { requirementId: 'llm-en', status: 'PARTIAL', itemIds: ['llm-applications', 'llm-evals-agents-guardrails'] },
+      { requirementId: 'llm-vi', status: 'PARTIAL', itemIds: ['llm-applications', 'llm-evals-agents-guardrails'] },
     ]);
   });
 

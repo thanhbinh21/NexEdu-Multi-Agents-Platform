@@ -144,6 +144,43 @@ function verifyArtifact(directory, expectedFiles, manifestBytes) {
   }
 }
 
+function verifyStandaloneSchemaRelease(directory) {
+  const root = fs.realpathSync(directory);
+  const manifestBytes = fs.readFileSync(path.join(root, 'MANIFEST.json'));
+  const sha256 = hash(manifestBytes);
+  if (path.basename(root) !== `nexedu-schema-v1-${sha256}`) throw new Error('Schema release content address does not match its manifest.');
+  const manifest = JSON.parse(manifestBytes.toString('utf8'));
+  if (manifest.format !== 'nexedu-schema-release/v1' || JSON.stringify(manifest.owners) !== JSON.stringify(SERVICES)
+    || !Array.isArray(manifest.files)) throw new Error('Unsupported schema release manifest.');
+  const files = [];
+  const seen = new Set();
+  for (const entry of manifest.files) {
+    if (!entry || !(SERVICES.includes(entry.owner) || (entry.owner === 'shared' && entry.path === 'runtime-role-grants.sql')) || typeof entry.path !== 'string' || seen.has(entry.path)
+      || !/^(?:runtime-role-grants\.sql|(?:ai|auth|catalog|learning|payment|platform)-service\/prisma\/(?:schema\.prisma|migrations\/(?:migration_lock\.toml|(?:0_baseline|202611280001_ai_access_grants|\d{14}_[a-z0-9_]+)\/migration\.sql)))$/.test(entry.path)) {
+      throw new Error('Schema release manifest contains an invalid file entry.');
+    }
+    if (entry.path !== 'runtime-role-grants.sql' && entry.owner !== entry.path.split('/')[0].replace(/-service$/, '')) {
+      throw new Error('Schema release manifest owner does not match its file path.');
+    }
+    seen.add(entry.path);
+    const source = path.join(root, ...entry.path.split('/'));
+    const stat = fs.lstatSync(source);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Schema release contains an unsupported filesystem entry.');
+    const bytes = fs.readFileSync(source);
+    if (hash(bytes) !== entry.sha256) throw new Error('Schema release file checksum mismatch.');
+    files.push({ path: entry.path, bytes });
+  }
+  const expectedOwners = new Set(SERVICES);
+  for (const owner of expectedOwners) {
+    for (const suffix of [`${owner}-service/prisma/schema.prisma`, `${owner}-service/prisma/migrations/migration_lock.toml`, `${owner}-service/prisma/migrations/0_baseline/migration.sql`]) {
+      if (!seen.has(suffix)) throw new Error('Schema release is missing required owner schema files.');
+    }
+  }
+  if (!seen.has('runtime-role-grants.sql')) throw new Error('Schema release is missing the runtime grant recipe.');
+  verifyArtifact(root, files, manifestBytes);
+  return { directory: root, manifest, sha256 };
+}
+
 function releaseSpec(repositoryRoot, forwardMigrations) {
   const root = fs.realpathSync(repositoryRoot);
   const files = collectFiles(root, forwardMigrations);
@@ -211,7 +248,7 @@ function verifySchemaRelease(repositoryRoot, { releaseRoot = path.join(repositor
   return { directory, manifest, sha256 };
 }
 
-export { createSchemaRelease, verifySchemaRelease };
+export { createSchemaRelease, verifySchemaRelease, verifyStandaloneSchemaRelease };
 
 const scriptPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === pathToFileURL(scriptPath).href) {
@@ -219,14 +256,16 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === pat
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
     const args = process.argv.slice(2);
     const forwardMigrations = args.filter(arg => arg.startsWith('--allow-forward=')).map(arg => arg.slice('--allow-forward='.length));
+    const releaseRootArg = args.filter(arg => arg.startsWith('--release-root='));
     const verifyOnly = args.includes('--verify');
-    if (args.some(arg => arg !== '--verify' && !arg.startsWith('--allow-forward='))
+    if (args.some(arg => arg !== '--verify' && !arg.startsWith('--allow-forward=') && !arg.startsWith('--release-root='))
       || args.filter(arg => arg === '--verify').length > 1
+      || releaseRootArg.length > 1 || releaseRootArg.some(arg => !arg.slice('--release-root='.length))
       || forwardMigrations.length !== new Set(forwardMigrations).size
       || forwardMigrations.some(value => !isForwardMigration(value))) {
-      throw new Error('Usage: node scripts/operations/package-schema-release.mjs [--verify] [--allow-forward=<owner-service>/<timestamp_name> ...]');
+      throw new Error('Usage: node scripts/operations/package-schema-release.mjs [--verify] [--release-root=<path>] [--allow-forward=<owner-service>/<timestamp_name> ...]');
     }
-    const options = { forwardMigrations };
+    const options = { forwardMigrations, ...(releaseRootArg.length ? { releaseRoot: path.resolve(root, releaseRootArg[0].slice('--release-root='.length)) } : {}) };
     const release = verifyOnly ? verifySchemaRelease(root, options) : createSchemaRelease(root, options);
     console.log(`schema_release=${path.relative(root, release.directory).split(path.sep).join('/')}`);
     console.log(`manifest_sha256=${release.sha256}`);

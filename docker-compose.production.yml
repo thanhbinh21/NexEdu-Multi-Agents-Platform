@@ -2,7 +2,7 @@ x-service-defaults: &service-defaults
   restart: unless-stopped
   stop_grace_period: 35s
   mem_limit: 256m
-  logging:
+  logging: &production-logging
     driver: json-file
     options:
       max-size: "10m"
@@ -18,21 +18,50 @@ x-service-defaults: &service-defaults
     CORS_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env.production}
     INTERNAL_HTTP_TIMEOUT_MS: ${INTERNAL_HTTP_TIMEOUT_MS:-2000}
     OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+    OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}
     NODE_OPTIONS: --max-old-space-size=192
   networks: [default]
 
 services:
+  otel-collector:
+    profiles: [monitoring]
+
+  prometheus:
+    profiles: [monitoring]
+
+  jaeger:
+    profiles: [monitoring]
+
   grafana:
-    environment:
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?Set GRAFANA_ADMIN_USER in .env.production}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env.production}
+    profiles: [monitoring]
+    env_file: ${OBSERVABILITY_ENV_FILE:-./observability/.env.production}
+    environment: !override
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "false"
+      GF_FEATURE_TOGGLES_jaegerEnableGrpcEndpoint: "true"
 
   catalog-postgres:
+    logging: *production-logging
     ports: !reset []
+    networks:
+      ai-internal: {}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Reuse the Catalog database user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Reuse the Catalog database password}
+      POSTGRES_DB: ${POSTGRES_DB:?Reuse the Catalog database name}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
 
   kafka:
+    restart: unless-stopped
+    logging: *production-logging
     image: apache/kafka-native:4.3.1
     ports: !reset []
+    networks: [default, ai-internal]
     environment:
       KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT://:29092
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092
@@ -48,6 +77,8 @@ services:
       retries: 10
 
   kong:
+    restart: unless-stopped
+    logging: *production-logging
     environment:
       KONG_DATABASE: "off"
       KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
@@ -56,10 +87,23 @@ services:
       - "127.0.0.1:8000:8000"
     volumes: !override
       - ./kong.production.yml:/kong/declarative/kong.yml:ro
-    networks: [default, ai-internal]
+    networks: [default, ai-internal, dokploy-network]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.nexedu-api.rule: Host(`${API_HOST:-api.nexedu.click}`)
+      traefik.http.routers.nexedu-api.entrypoints: websecure
+      traefik.http.routers.nexedu-api.tls: "true"
+      traefik.http.routers.nexedu-api.tls.certresolver: letsencrypt
+      traefik.http.services.nexedu-api.loadbalancer.server.port: "8000"
+      traefik.http.routers.nexedu-api-http.rule: Host(`${API_HOST:-api.nexedu.click}`)
+      traefik.http.routers.nexedu-api-http.entrypoints: web
+      traefik.http.routers.nexedu-api-http.middlewares: nexedu-https-redirect
+      traefik.http.middlewares.nexedu-https-redirect.redirectscheme.scheme: https
 
   auth-service:
     <<: *service-defaults
+    image: ${AUTH_IMAGE:-nexedu/auth-service:local}
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -84,6 +128,9 @@ services:
 
   catalog-service:
     <<: *service-defaults
+    # Expanded canonical draft validation exceeded the former 256 MiB container limit.
+    mem_limit: 512m
+    image: ${CATALOG_IMAGE:-nexedu/catalog-service:local}
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -92,6 +139,7 @@ services:
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: catalog-service
+      NODE_OPTIONS: --max-old-space-size=384
       PLATFORM_SERVICE_URL: http://platform-service:3004
       NEXEDU_PROCESS_ROLE: api
       AUTH_SERVICE_URL: http://auth-service:3001
@@ -115,6 +163,7 @@ services:
   # course-service Kafka: learning.enrollment.created -> enrollmentCount
   course-enrollment-worker:
     <<: *service-defaults
+    image: ${CATALOG_IMAGE:-nexedu/catalog-service:local}
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -135,8 +184,32 @@ services:
       catalog-service:
         condition: service_healthy
 
+  course-transcription-worker:
+    <<: *service-defaults
+    image: ${CATALOG_IMAGE:-nexedu/catalog-service:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE_FILTER: "@lms/catalog-service" }
+    env_file: ${COURSE_ENV_FILE:-./services/catalog-service/.env.production}
+    environment:
+      <<: *service-environment
+      OTEL_SERVICE_NAME: catalog-transcription-worker
+      NEXEDU_PROCESS_ROLE: transcription-worker
+      NODE_OPTIONS: --import=/app/packages/logger/dist/telemetry.js --max-old-space-size=160
+      AUTH_SERVICE_URL: http://auth-service:3001
+      LEARNING_SERVICE_URL: http://learning-service:3006
+      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+    command: ["node", "/app/dist/infrastructure/jobs/transcription.worker.js"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+
   payment-service:
     <<: *service-defaults
+    image: ${PAYMENT_IMAGE:-nexedu/payment-service:local}
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -167,6 +240,7 @@ services:
 
   platform-service:
     <<: *service-defaults
+    image: ${PLATFORM_IMAGE:-nexedu/platform-service:local}
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -194,6 +268,7 @@ services:
 
   learning-service:
     <<: *service-defaults
+    image: ${LEARNING_IMAGE:-nexedu/learning-service:local}
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -222,6 +297,8 @@ services:
 
   ai-service:
     <<: *service-defaults
+    mem_limit: 384m
+    image: ${AI_IMAGE:-nexedu/ai-service:local}
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -233,6 +310,7 @@ services:
       <<: *service-environment
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-service
+      NODE_OPTIONS: --max-old-space-size=320
       PLATFORM_SERVICE_URL: http://platform-service:3004
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       AI_PROCESS_ROLE: api
@@ -245,29 +323,34 @@ services:
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
+      catalog-postgres:
+        condition: service_healthy
       kafka:
         condition: service_healthy
     expose: ["3007"]
     networks: [ai-internal]
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3007/readyz"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3007/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3
 
   ai-dispatcher:
     <<: *service-defaults
+    mem_limit: 384m
+    image: ${AI_IMAGE:-nexedu/ai-service:local}
     build:
       context: .
       dockerfile: Dockerfile.service
       args: { SERVICE_FILTER: "@lms/ai-service" }
     env_file:
-      - path: ${AI_ENV_FILE:-./services/ai-service/.env.production}
+      - path: ${AI_DISPATCHER_ENV_FILE:-./services/ai-service/.env.production.dispatcher}
         required: false
     environment:
       <<: *service-environment
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-dispatcher
+      NODE_OPTIONS: --max-old-space-size=320
       PLATFORM_SERVICE_URL: http://platform-service:3004
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       AI_PROCESS_ROLE: dispatcher
@@ -277,12 +360,16 @@ services:
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
+      catalog-postgres:
+        condition: service_healthy
       kafka:
         condition: service_healthy
     networks: [ai-internal]
 
   ai-worker:
     <<: *service-defaults
+    mem_limit: 384m
+    image: ${AI_IMAGE:-nexedu/ai-service:local}
     build:
       context: .
       dockerfile: Dockerfile.service
@@ -294,6 +381,7 @@ services:
       <<: *service-environment
       PORT: "3007"
       OTEL_SERVICE_NAME: ai-worker
+      NODE_OPTIONS: --max-old-space-size=320
       PLATFORM_SERVICE_URL: http://platform-service:3004
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
       AI_PROCESS_ROLE: worker
@@ -306,12 +394,17 @@ services:
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
+      catalog-postgres:
+        condition: service_healthy
       kafka:
         condition: service_healthy
     networks: [ai-internal]
 
   web-client:
     <<: *service-defaults
+    volumes:
+      - ./public/demo:/app/apps/web-client/public/demo:ro
+    image: ${WEB_IMAGE:-nexedu/web-client:local}
     mem_limit: 384m
     build:
       context: .
@@ -323,7 +416,10 @@ services:
       NODE_ENV: production
       HOSTNAME: "0.0.0.0"
       PORT: "3000"
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env.production}
       GATEWAY_URL: http://kong:8000
+      MONITORING_MODE: ${MONITORING_MODE:-off}
+      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}
       AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
       NEXEDU_GRAFANA_URL: http://grafana:3000
       NEXEDU_PROMETHEUS_URL: http://prometheus:9090
@@ -331,7 +427,20 @@ services:
     depends_on:
       kong:
         condition: service_healthy
-    ports: ["127.0.0.1:3000:3000"]
+    ports: !reset []
+    expose: ["3000"]
+    networks: [default, dokploy-network]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.nexedu-web.rule: Host(`${WEB_HOST:-nexedu.click}`)
+      traefik.http.routers.nexedu-web.entrypoints: websecure
+      traefik.http.routers.nexedu-web.tls: "true"
+      traefik.http.routers.nexedu-web.tls.certresolver: letsencrypt
+      traefik.http.services.nexedu-web.loadbalancer.server.port: "3000"
+      traefik.http.routers.nexedu-web-http.rule: Host(`${WEB_HOST:-nexedu.click}`)
+      traefik.http.routers.nexedu-web-http.entrypoints: web
+      traefik.http.routers.nexedu-web-http.middlewares: nexedu-https-redirect
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
       interval: 30s
@@ -349,3 +458,6 @@ networks:
     driver: bridge
   ai-internal:
     driver: bridge
+  dokploy-network:
+    external: true
+    name: dokploy-network

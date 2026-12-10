@@ -8,7 +8,7 @@
 
 **Current release direction (2026-11-27).** [Service Ownership](SERVICE-OWNERSHIP.md) defines the six logical owners. [Platform ADR](../decisions/ADR-019-platform-service-ownership.md) covers separate Media and Notification workloads in the supporting owner. Older Media/Notification runtime observations are pre-cutover evidence.
 
-**Verified Development topology.** Auth, Learning, Payment, AI and Platform use five Neon owner databases; Platform reuses the Notification project. Catalog uses Docker PostgreSQL at `127.0.0.1:5433/nexedu_catalog` with its existing persistent volume. The six clean baselines are applied; Phase 3 verification, retained recovery sources and release gates are recorded in the [database execution ledger](../roadmap/NEXEDU-DATABASE-ARCHITECTURE-AND-DATA-LIFECYCLE-MASTER-PLAN.md#64-execution-ledger). This is a Development binding, not production deployment approval.
+**Verified Development topology.** Auth, Learning, Payment, and Platform use four Neon owner databases; Platform reuses the former Notification project. AI and Catalog use separate databases and owner roles on local PostgreSQL on the same host. The six clean baselines are applied; Phase 3 verification, retained recovery sources and release gates are recorded in the [database execution ledger](../roadmap/NEXEDU-DATABASE-ARCHITECTURE-AND-DATA-LIFECYCLE-MASTER-PLAN.md#64-execution-ledger). This corrects the recorded baseline topology, not a new architecture change, and is not production deployment approval.
 
 > **Agent documentation consolidation — 2026-11-02:** The current Agent-specific architecture authorities are [Architecture Standards](../ai-agent/NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md) and [Development Master Plan](../ai-agent/NEXEDU-AGENT-AUDIT-AND-DEVELOPMENT-MASTER-PLAN.md). Blueprint/Technical Architecture links below preserve dated source/evidence snapshots, not a second current Agent architecture. System ownership/strategic targets and G1 PARTIAL remain unchanged; see [Agent entry](../ai-agent/README.md).
 
@@ -62,7 +62,7 @@ Web → same-origin Next.js BFF → Kong → owner service. Kong xác minh ident
 | Auth | Account/session, OAuth, role/Creator credential, security notification intents | Security/session decision không thuộc AI |
 | Course | Canonical Role/Skill/Item catalog, resources/editorial; Course draft/published CourseVersion; Creator assistance proposals | Canonical roadmap draft/published dataset/fingerprint khác hệ immutable CourseVersion; CAS revision không tự là content version |
 | Learning | Progress/cursor, PersonalRoadmap/receipts; pinned enrollment, assessment/grading/completion/certificate, retrieval/knowledge; public Agent façade và native owner APIs | Exact confirmation/fences, business mutation + native receipt/proof cùng Learning transaction; roadmap tick không là mastery/certificate |
-| AI | Companion/Operator runtime/history/tasks; centralized provider registry/credentials, quota/usage journal; AI-owned Neon schema | Không đọc Learning/Course DB; HTTP owner prepare/confirm/execute/receipt/readback; DB-backed runner G1, chưa Kafka AI jobs |
+| AI | Companion/Operator runtime/history/tasks; centralized provider registry/credentials, quota/usage journal; AI-owned local PostgreSQL database and owner role | Không đọc Learning/Course DB; HTTP owner prepare/confirm/execute/receipt/readback; DB-backed runner G1, chưa Kafka AI jobs |
 | Payment | Order, provider receipts/audit, ledger/earning/refund/payout, reconciliation/outbox | Payment xác nhận financial facts; Learning sở hữu enrollment/access projection. Order + audit log không phải full Event Sourcing |
 | Media | Asset metadata/binding, bytes/storage adapter, private upload/delivery/lifecycle | Course giữ content reference; AI giữ conversation authority qua Learning compatibility façade; Image Live vẫn SAFE-OFF |
 | Notification | Inbox/read state, delivery status/attempts, templates/email, consumers/internal APIs | Không chỉ gửi email, không tính lại payment/enrollment/completion |
@@ -71,12 +71,12 @@ Mỗi owner có Prisma schema/migrations riêng; **chưa chứng minh credential
 
 ### 2.2. AI, Redis, Media và development topology
 
-- **AI Service độc lập — CURRENT G1:** `services/ai-service/` sở hữu task/conversation/turn/attempt, DB claim/lease/runner và provider management. AI Neon runtime role riêng đã được kiểm tra read-only; không superuser/createdb/createrole hoặc schema CREATE. Capability memory=false không có nghĩa không lưu history.
+- **AI Service độc lập — CURRENT G1:** `services/ai-service/` sở hữu task/conversation/turn/attempt, DB claim/lease/runner và provider management. AI dùng local PostgreSQL trên cùng host với Catalog, trong database và owner role riêng. Capability memory=false không có nghĩa không lưu history.
 - **Native apply giữ local atomicity trong Learning:** AgentOwnerService kiểm current actor/consent/source/exact grant/fence; native PersonalRoadmap effect + receipt + owner proof cùng transaction. AI gọi HTTP và đồng bộ qua ACK/receipt/readback, không có cross-database transaction. Feedback/revision và cancel giữ owner control epoch.
 - **Provider management — CURRENT G1:** dispatch/credentials/registry/shared Redis quota/durable request-attempt accounting thuộc AI. Learning là keyless compatibility façade/client; Course giữ domain validation/proposal/CAS/Apply và dùng central capability API. Old Learning provider modules còn trong source nhưng không được AppModule đăng ký; đây là P2 residue, không second active dispatcher. Explicit provider-off fail closed; UNKNOWN không tự refund/redispatch.
 - **Redis đã có vai trò thật:** Auth session, Course cache-aside/invalidation và Gemini atomic admission. Cache package dùng Redis protocol client, không tự suy Upstash REST. RedisGeminiQuotaStore dùng Lua/project-model keys cùng hash tag, minute RPM/TPM và Pacific-day RPD. Quota-store unavailable chặn generation; cache đọc có fallback DB.
 - **Storage abstraction đã có:** local/Cloudinary/S3, routing theo storage-key prefix. Factory ưu tiên CLOUDINARY_URL nếu có rồi mới xét STORAGE_PROVIDER. S3 constructor chưa có custom endpoint, chưa thể khẳng định R2 dùng ngay chỉ bằng ENV. Private S3 không trả getFileUrl; bytes đi qua Media, không mặc định phát signed URL cho mọi asset.
-- **Docker đã có trong config/scripts:** Compose development chứa Course PostgreSQL/Kafka KRaft/Kong; Dockerfile.service và production overlay có application service/worker containers. Target mở rộng cùng pattern cho AI API/workers, giữ Neon. Chưa chạy build/deploy hoặc kiểm DB endpoint hiệu lực. Kafka single-node/replication factor 1 trong config không phải HA.
+- **Docker đã có trong config/scripts:** Compose development chứa Catalog PostgreSQL/Kafka KRaft/Kong; Dockerfile.service và production overlay có application service/worker containers. Target mở rộng cùng pattern cho AI API/workers; AI và Catalog giữ databases/roles riêng trên local PostgreSQL cùng host. Chưa chạy build/deploy hoặc kiểm DB endpoint hiệu lực. Kafka single-node/replication factor 1 trong config không phải HA.
 
 ### 2.3. Event inventory đã trace
 
@@ -113,7 +113,7 @@ Các nhận xét “chưa thấy/chưa chứng minh” chỉ giới hạn source
 
 **Vấn đề trước cutover:** provider credentials/policy/usage từng rải trên nhiều paths và orchestration gắn Learning runtime/database. G1 đã tách các active paths; legacy source residue và phần runtime chưa đủ evidence được ghi trong final review.
 
-**CURRENT G1:** AI Service sở hữu orchestration và Centralized AI Provider Management (§6.4/§6.5) với codebase/schema/Neon riêng. Learning/Course/Media/Payment/Auth/Notification giữ business ownership. G1 chạy DB-backed pumps; independent worker/Kafka topology đầy đủ vẫn thuộc future target, không được suy PASS từ separation.
+**CURRENT G1:** AI Service sở hữu orchestration và Centralized AI Provider Management (§6.4/§6.5) với codebase/schema và local PostgreSQL database/owner role riêng trên cùng host với Catalog. Learning/Course/Media/Payment/Auth/Notification giữ business ownership. G1 chạy DB-backed pumps; independent worker/Kafka topology đầy đủ vẫn thuộc future target, không được suy PASS từ separation.
 
 AI giữ conversation/turn/task/checkpoint, provider request/attempt/usage ledger, orchestration proposals/read projections. Learning giữ PersonalRoadmap, authoritative owner grant/command/receipt và learning facts. Course giữ draft proposal/source lineage, review/CAS/partial Apply/publish. Media giữ asset bytes/binding/lifecycle. “AI không là data owner” được hiểu là không sở hữu domain facts của service khác; AI vẫn sở hữu AI runtime state.
 
@@ -165,7 +165,7 @@ flowchart TB
   C -->|"internal AI capability"| A
   L -->|"internal AI capability"| A
   A --> W["AI workers: DB runner G1; Kafka G3+"]
-  A --> AD[("AI-owned Neon DB - job outbox from G3")]
+  A --> AD[("AI owner PostgreSQL DB - job outbox from G3")]
   W --> AD
   W --> R[("Redis admission / leases / cache")]
   W --> V["Approved AI Providers"]
@@ -410,7 +410,7 @@ Các ràng buộc dưới đây áp dụng chung. [G1 Master Implementation Plan
 | Learning ai-policy/GeminiGenerationService, Operator provider/quota store, Companion/Career adapters | Chuyển provider registry/routing/adapters/quota/journal vào AI owner; capability contracts thay direct provider imports | Role model policies, consent/source rights/deadline/caps; historical attempt/UNKNOWN reservations không reset |
 | Course metadata → Learning internal generation | Course client chuyển sang AI internal API; Learning endpoint có thể là forwarding compatibility adapter cho caller chưa đổi | Course vẫn giữ brief/prompt intent, allowed fields, Creator rights, source snapshot/CAS/partial Apply; không tạo thêm inference khi replay |
 | Course draft-assistance direct Gemini/Groq candidates | Di chuyển provider transport/credentials ra AI, profile riêng cho draft assistance, Course tiếp tục schema/citation/domain validation | Không lấy quyền metadata suy thành quyền unit assistance/STT; preserve existing proposal/usage/source lineage/allowlists |
-| Operator/Companion task/conversation ở Learning | Mapping IDs/schema/lifecycle rõ, single writer theo task/cohort; chuyển AI state sang AI-owned Neon, Learning giữ domain receipt/grant/commands | History/cursor/API compatibility, exact confirmation, owner proof/readback, retention/delete, unresolved old tasks |
+| Operator/Companion task/conversation ở Learning | Mapping IDs/schema/lifecycle rõ, single writer theo task/cohort; chuyển AI state sang AI-owned PostgreSQL, Learning giữ domain receipt/grant/commands | History/cursor/API compatibility, exact confirmation, owner proof/readback, retention/delete, unresolved old tasks |
 | Timer/DB task pump | G1 chuyển runner DB-backed sang AI và giữ durable leases/Redis admission; G3 mới chuyển transport sang Kafka jobs/outbox + consumer groups | Không hai runners cùng dispatch; task ID/attempt ID/fence giữ xuyên cutover |
 | Key references hiện tại trong Learning/Course source paths | Inventory tên refs, provider/project identity, purpose/quota pool, eligibility và caller access mà không copy/log giá trị; mount secret chỉ vào AI dispatch components | Giữ separate capability permissions/projects khi source yêu cầu, không gom keys vào một unrestricted pool |
 
@@ -452,7 +452,7 @@ sequenceDiagram
   actor U as Learner
   participant B as BFF / Kong
   participant A as AI Agent 1 / Orchestrator
-  participant D as AI Neon DB + outbox
+  participant D as AI owner PostgreSQL DB + outbox
   participant K as Kafka
   participant S as Agent 2 Knowledge Research
   participant C as Course Owner API
@@ -502,25 +502,25 @@ G1 chỉ có Agent 1 và DB runner: bỏ child/delegation/Kafka edges khỏi G1 
 
 **Rủi ro:** revoke không thu hồi bản đã download; capability/CDN invalidation có độ trễ cần đo/công bố. Delete DB và provider không atomic, dùng intent/checkpoint/reconciler, không xóa bytes trước references/legal-retention check. Giữ legacy keys và exact-object provenance trong recovery; không tự mass-delete assets.
 
-### 7.2. Neon PostgreSQL và Docker application services — PO STRATEGIC TARGET
+### 7.2. Owner PostgreSQL databases và Docker application services — PO STRATEGIC TARGET
 
-> **Deployment reconciliation 06/12:** [§13](#13-target-deployment-architecture--technology-stack) giữ năm Neon owners và Catalog PostgreSQL tự quản theo baseline hiện tại. Đề xuất mọi owner đều dùng Neon/không local DB trong snapshot dưới đây không áp dụng cho target Catalog đã chọn ở §13.
+> **Deployment reconciliation:** [§13](#13-target-deployment-architecture--technology-stack) giữ bốn Neon owners (Auth, Learning, Payment, Platform) và local PostgreSQL databases/roles riêng cho AI và Catalog cùng host. Các đề xuất cũ mọi owner dùng Neon được thay bằng topology này; đây là hiệu chỉnh baseline hiện hữu, không phải thay đổi kiến trúc mới.
 
 **Vấn đề:** AI owner/API/workers tăng pool/transaction load; cần environment tái lập và recovery mà không đổi DB provider.
 
-**RECOMMENDED database:** giữ Neon PostgreSQL; mỗi owner (gồm AI mới) có database/schema/roles/grants và migration lineage độc lập. Chung Neon infrastructure không cấp quyền query chéo. Pool budget tính API replicas + Kafka workers + outbox/reconcilers của mọi owner; đặt timeout/concurrency cap, batch/index theo query plan. AI task/outbox/usage trong AI transaction, domain mutation/receipt trong owner transaction, không DB lock qua provider/remote call.
+**Database topology:** giữ Neon PostgreSQL cho Auth, Learning, Payment và Platform; AI và Catalog dùng local PostgreSQL với databases/owner roles/migration lineage riêng. Co-location không cấp quyền query chéo. Pool budget tính API replicas + Kafka workers + outbox/reconcilers của mọi owner; đặt timeout/concurrency cap, batch/index theo query plan. AI task/outbox/usage trong AI transaction, domain mutation/receipt trong owner transaction, không DB lock qua provider/remote call.
 
 [Neon transaction pooling](https://neon.com/docs/connect/connection-pooling) có giới hạn session features: kiểm Prisma/driver/migration direct-vs-pooled endpoint và version tương thích. Migration dùng credential được cấp đúng quyền, không phát admin DB role cho app workers. Schema cutover có additive/backward compatibility cho readers cũ, verification/checksum và rollback/readback phù hợp; không sửa applied history/destructive reset để giả migration thành công.
 
-**RECOMMENDED Docker:** application services, AI API/workers, outbox consumers và hạ tầng cần thiết dùng images/Compose phù hợp, reuse Dockerfile.service/production overlay. Neon tiếp tục là managed external PostgreSQL; không thêm local DB vào production vì service được containerize. Docker development profile tái lập được app/dependencies; existing native dev commands có thể giữ để debug, không thay mục tiêu Docker application/deployment reproducibility. Build artifacts không chứa secrets; runtime injection chỉ trao AI provider keys cho AI dispatch components, health/readiness/network/resource limits và graceful shutdown rõ cho workers. Không public internal dispatch API hoặc broker/admin ports ngoài boundary cần thiết.
+**Docker:** application services, AI API/workers, owner PostgreSQL và hạ tầng cần thiết dùng images/Compose phù hợp, reuse Dockerfile.service/production overlay. Giữ local PostgreSQL cho AI/Catalog trên cùng host, với database/role/data ownership tách biệt; Neon vẫn là managed PostgreSQL cho bốn owner còn lại. Docker development profile tái lập app/dependencies; existing native dev commands có thể giữ để debug. Build artifacts không chứa secrets; runtime injection chỉ trao AI provider keys cho AI dispatch components, health/readiness/network/resource limits và graceful shutdown rõ cho workers. Không public internal dispatch API hoặc broker/admin ports ngoài boundary cần thiết.
 
 **Điều kiện hiện thực hóa:** task được authorize chốt environment profile, service identities/secrets, pool/migration/readiness contract. **Lợi ích/kiểm chứng:** cùng source/lockfile build được app/worker images; startup config validation, SIGTERM/drain/rebalance, cold/warm p95/pool waits, export/import/restore drill và measured RTO/RPO theo mục tiêu môi trường. Không claim container health là DB migration/provider acceptance.
 
-**Rủi ro:** Neon compute/storage/transfer/connection/PITR caps theo plan, scale-to-zero/region latency, shared infra failure; containers một node không tự HA/backup. Course local volume ở development vẫn có data protection, không disposable mặc định. Backup/retention/restore và grant audits là owner responsibilities, không giao hết cho Docker.
+**Rủi ro:** Neon compute/storage/transfer/connection/PITR caps theo plan, scale-to-zero/region latency, shared infra failure; containers một node không tự HA/backup. Catalog và AI local PostgreSQL volume ở development vẫn cần data protection, không disposable mặc định. Backup/retention/restore và grant audits là owner responsibilities, không giao hết cho Docker.
 
 ### 7.3. Infrastructure upgrades tương lai — FUTURE RESEARCH, ngoài target hiện tại
 
-S3/R2 hoặc self-host PostgreSQL chỉ nghiên cứu khi có yêu cầu/cost/limits rõ và **quyết định PO riêng**, không prerequisite của AI Service/Kafka/Redis/Docker. Không tự đề xuất thay Cloudinary/Neon như task kế tiếp.
+S3/R2 hoặc vị trí database khác ngoài PostgreSQL local hiện có cho AI và Catalog chỉ nghiên cứu khi có yêu cầu/chi phí/giới hạn rõ và **quyết định PO riêng**, không phải điều kiện tiên quyết của AI Service/Kafka/Redis/Docker. Không tự đề xuất thay Cloudinary hoặc Neon của bốn owners như task kế tiếp.
 
 | Candidate tương lai | Giá trị có thể nghiên cứu | Điều kiện/rủi ro cần giữ |
 |---|---|---|
@@ -565,7 +565,7 @@ flowchart TB
   A --> R
   O --> R
   O --> N[("Neon owner DBs - isolated")]
-  A --> D[("AI-owned Neon DB")]
+    A --> D[("AI owner PostgreSQL DB")]
   W --> D
   X --> N
   X --> D
@@ -708,7 +708,7 @@ Development accounts/fixtures chứng minh correctness/permissions/recovery/perf
 
 | Nhóm | Mục tiêu/phạm vi | Điều kiện bắt đầu | Nghiệm thu / ranh giới nhóm kế |
 |---|---|---|---|
-| **G1 — Agent 1 Completion & AI Service Separation · P0** | Hoàn thiện Text/Core residuals/PREPARED recovery; independent AI Service/Neon owner; provider registry/credentials/quota/usage tập trung; DB runner; minimal AB1/AB2 và baseline AB3 | Đọc Blueprint §B.6/§C.10/source; freeze eligibility/consent/bounds/evidence; chốt remote owner/security/receipt contracts trước extraction | Agent 1 core/recovery regression, compatible history/tasks/proofs, no caller AI keys, single writer/admission authority, safe cutover/rollback/Docker. **Không Kafka AI jobs, Agent 2 hoặc orchestration**; không cần full G2 để hoàn tất baseline thiết yếu của G1 |
+| **G1 — Agent 1 Completion & AI Service Separation · P0** | Hoàn thiện Text/Core residuals/PREPARED recovery; independent AI Service/database owner; provider registry/credentials/quota/usage tập trung; DB runner; minimal AB1/AB2 và baseline AB3 | Đọc Blueprint §B.6/§C.10/source; freeze eligibility/consent/bounds/evidence; chốt remote owner/security/receipt contracts trước extraction | Agent 1 core/recovery regression, compatible history/tasks/proofs, no caller AI keys, single writer/admission authority, safe cutover/rollback/Docker. **Không Kafka AI jobs, Agent 2 hoặc orchestration**; không cần full G2 để hoàn tất baseline thiết yếu của G1 |
 | **G2 — Microservices Foundation · P1** | Chuẩn hóa AB1/AB2/AB3 trên owners: communication/security/deadlines/retry/breaker/consistency/reconcile/OTel/performance | G1 owner/API contracts và baseline có thể reuse; inventory toàn-system gaps | Cross-owner contracts/scopes/drain/fault isolation và end-to-end traces/metrics/load baseline; không redesign Agent 1 hoặc thêm Agent 2. Full standardization sau G1, không trì hoãn G1 auth/receipt/observability tới G2 |
 | **G3 — Agent 1 Kafka Background Jobs · P1** | AI job outbox/Kafka/groups/worker pool/bounded retry/DLQ/replay, DB task/checkpoint authority | G1 independent AI + shared quota/fences, G2 communication/reliability/observability baseline | Agent 1 alone crash/rebalance/duplicate/lost ACK/Kafka outage recovery, lag/backpressure/owner replay; **chưa Agent 2** |
 | **G4 — Agent 2 Knowledge Research · P1** | Dedicated role/tools/scopes/evidence schema/public NexEdu knowledge research | G1 provider/AI foundation, G2 rights/contracts, G3 worker mechanics; source-use policy cho approved data | Typed source-backed outputs/current fingerprint/no-match/limitations, own evaluation and tool scope; no owner writes/no Multi-Agent tree requirement |
@@ -767,7 +767,7 @@ Current G1: separate AI DB/provider authority and keyless owner fa-ades exist; t
 |---|---|---|
 | Web và backend | Next.js Web/BFF; sáu owners Auth, Catalog, Learning, Payment, AI, Platform; Platform gồm Media và Notification | Giữ các service/container riêng; một host không biến hệ thống thành monolith |
 | Gateway | Kong DB-less, JWT và identity forwarding; owner kiểm role/resource ownership; internal routes có service authentication | Mọi public business API vẫn qua Kong; reverse proxy mới không thay authorization |
-| Business databases | Auth, Learning, Payment, AI, Platform dùng năm database Neon; Catalog dùng PostgreSQL 16 Docker và persistent volume hiện hữu | Giữ năm Neon, giữ Catalog PostgreSQL tự quản; không tự chuyển Catalog sang Neon hoặc gộp DB |
+| Business databases | Auth, Learning, Payment, Platform dùng bốn database Neon; AI và Catalog dùng database/owner role riêng trên local PostgreSQL | Giữ bốn Neon owners; AI và Catalog cùng host PostgreSQL nhưng tách database/roles; không hợp nhất dữ liệu |
 | Events và AI execution | Kafka KRaft; transactional outbox, idempotent consumers, retry/DLQ; AI có API/dispatcher/worker roles | Giữ broker và process roles; dispatcher/worker không phải domain service mới |
 | Redis | Source dùng hai biến tách biệt (`REDIS_URL` cho Auth session/coordination và `CACHE_REDIS_URL` cho Catalog cache + AI quota/permits) qua External Upstash Redis TLS; không dùng container Redis local trong Compose | Redis là dependency bắt buộc qua `rediss://`; ENV thực tế nằm ngoài Git |
 | Media và integrations | Cloudinary storage adapter; OAuth, payment webhook và notification/email owner flows hiện có | Tái dùng integration/account hiện hữu; không mở quyền dùng tiền thật hoặc thay vendor |
@@ -809,7 +809,7 @@ Nhãn **GIỮ** chỉ công nghệ đã có trong source/config, không hàm ý 
 | Background processing | Existing owner workers/outbox pumps; AI dispatcher + worker containers | Cùng VPS, dùng image của owner tương ứng; một replica cho mỗi role cần thiết ở baseline | Roles/logic GIỮ; placement DỰ KIẾN |
 | Event transport | Apache Kafka 4.x KRaft, một broker/controller | Private Docker network, persistent volume trên SSD Lightsail; giữ topic/group/contracts hiện hữu | GIỮ; target image pin phải đối chiếu base/overlay |
 | Distributed state/cache | Two External Upstash Redis TLS instances (`REDIS_URL` cho Auth coordination/session; `CACHE_REDIS_URL` cho Catalog cache & AI coordination/permits) | Managed SaaS ngoài VPS qua `rediss://`; không chạy Redis local containers trên VPS hay trong Compose; không dùng Redis của Dokploy cho nghiệp vụ | ĐÃ TÁCH 2 INSTANCES VÀ XÁC MINH DEVELOPMENT TLS |
-| Relational persistence | Neon PostgreSQL + Prisma cho năm owners; PostgreSQL 16 + Prisma cho Catalog | Neon ngoài VPS; Catalog container private với persistent volume trên SSD Lightsail, owner role riêng | GIỮ; Catalog host placement DỰ KIẾN |
+| Relational persistence | Neon PostgreSQL + Prisma cho Auth, Learning, Payment, Platform; local PostgreSQL + Prisma cho AI và Catalog | Bốn Neon owners ngoài VPS; AI/Catalog PostgreSQL trên cùng host, với databases và owner roles riêng, persistent storage trên SSD Lightsail | GIỮ topology/ownership; host placement DỰ KIẾN |
 | Media/CDN | Cloudinary hiện có, Platform Media authorization | SaaS ngoài VPS; asset metadata vẫn thuộc Platform DB | GIỮ |
 | AI inference | Existing verified Free Tier profiles, ưu tiên Groq profile hiện hữu qua Central Provider Manager | Provider SaaS ngoài VPS; chỉ AI execution role được cấp credential cần thiết, không đưa key vào Web/callers | GIỮ; free eligibility/quota deployment chưa xác minh |
 | Observability | OTel Collector, Prometheus, Grafana, Jaeger; JSON container logs | Cùng VPS, private observability network; dashboard chính hiện hữu, operator truy cập qua SSH tunnel | GIỮ; placement DỰ KIẾN |
@@ -828,7 +828,7 @@ Nhãn **GIỮ** chỉ công nghệ đã có trong source/config, không hàm ý 
 | Owner → owner / AI capability API | Private HTTP với service authentication và owner scopes hiện hữu; internal routes vẫn bảo vệ, không trở thành public route vì đặt sau Kong |
 | Outbox → Kafka → worker/consumer → owner DB | Async facts/jobs; Kafka vận chuyển, PostgreSQL giữ durable business/task/receipt truth. Giữ idempotency, retry/DLQ, fencing và uncertainty |
 | Owner → Redis | Private Redis protocol; cache lỗi có fallback theo contract, coordination/admission lỗi fail closed. Cache eviction không được xóa state điều phối/session |
-| Owner → DB của chính owner | SQL; Neon kết nối TLS với runtime pool giới hạn, Catalog trong private data network. Không cross-service SQL hoặc chia sẻ owner credentials |
+| Owner → DB của chính owner | SQL; Auth/Learning/Payment/Platform dùng Neon TLS với runtime pool giới hạn; AI/Catalog dùng local PostgreSQL trong private data network, database và owner role riêng. Không cross-service SQL hoặc chia sẻ owner credentials |
 | Platform → Cloudinary / email provider | TLS outbound; chỉ public asset hoặc delivery được owner authorize mới tới browser, không biến private material thành public CDN URL |
 | AI execution → approved provider | TLS outbound qua existing manager/admission/usage ledger; giữ consent, export rights, quota và UNKNOWN/no-replay. Không thêm paid fallback khi free quota hết |
 | External OAuth/payment → public callback/webhook | Qua HTTPS ingress/Kong theo contract; giữ state/signature/idempotency và ownership. Downtime/restart có thể ảnh hưởng nhận callback/webhook; không coi một VPS là HA |
@@ -843,7 +843,7 @@ Dokploy UI, Grafana, Jaeger UI, Prometheus, Collector, Kong Admin, Kafka, Redis 
 
 ### 13.5. Data preservation, Free Tier và observability
 
-**Data:** năm Neon owners tiếp tục là nguồn dữ liệu hiện hành; Catalog giữ PostgreSQL tự quản trên persistent disk. Volume Catalog/Kafka đang ở máy Development không tự tồn tại trên Lightsail. Đưa dataset/volume sang host được phục vụ sau này cần task bảo toàn dữ liệu riêng; không reset/reseed hoặc biến database recovery-only thành active target. Không chạy local và deployed writers cạnh tranh trên cùng dữ liệu/queue. Business records, receipts, attempts, UNKNOWN/accounting và published/version-bound evidence không phải telemetry để áp retention tùy ý.
+**Data:** bốn Neon owners (Auth, Learning, Payment, Platform) tiếp tục là nguồn dữ liệu hiện hành; AI và Catalog giữ các database/owner role riêng trên local PostgreSQL cùng host. Volume PostgreSQL/Kafka đang ở máy Development không tự tồn tại trên Lightsail. Đưa dataset/volume sang host được phục vụ sau này cần task bảo toàn dữ liệu riêng; không reset/reseed hoặc biến database recovery-only thành active target. Không chạy local và deployed writers cạnh tranh trên cùng dữ liệu/queue. Business records, receipts, attempts, UNKNOWN/accounting và published/version-bound evidence không phải telemetry để áp retention tùy ý.
 
 Persistent volumes trên SSD Lightsail giữ Catalog, Kafka, Dokploy metadata, certificates và Prometheus (Redis sử dụng External Upstash ngoài VPS). Chọn Lightsail instance snapshots làm lớp bảo vệ host data, kết hợp bảo toàn recovery sources hiện hữu; snapshot cùng account không phải HA, và không chứng minh backup application-consistent/restore đã kiểm thử. Đây là đổi placement/storage platform, không thay database ownership hoặc dữ liệu. Không coi Neon Free restore window là backup dài hạn hay tự chuyển DB sang RDS. Chi tiết backup/recovery/data binding dành cho Master Plan sau.
 
@@ -878,7 +878,7 @@ Cloudflare DNS Free không cấp domain miễn phí; nếu cần mua/gia hạn t
 
 **Hướng nâng cấp:** nếu quan sát thực tế cho thấy baseline không đủ, chuyển lên Lightsail Linux 8 GB RAM theo quyết định PO, giữ nguyên stack và ownership. Đơn giá gói IPv4 8 GB là 44 USD/tháng trước snapshot/phát sinh, riêng bundle cao hơn credit 30 USD khoảng 14 USD nếu dùng trọn tháng. Nâng giữa kỳ phải tính lại thời gian sử dụng, snapshot và mọi overlap; không mặc định 30 USD vẫn đủ. Chưa nâng cấp hoặc lập quy trình migration trong task này. Không tự bỏ Kafka/Redis/workers/observability, cắt capability hoặc hạ safety guards để vừa máy. [Lightsail bundle pricing](https://aws.amazon.com/lightsail/pricing/).
 
-Single-host outage ảnh hưởng toàn compute; năm Neon/Cloudinary vẫn ngoài host nhưng ứng dụng ngừng phục vụ. Cấu hình 4 GB là baseline PO chọn, không phải kết quả qualification hoặc cam kết đủ tải.
+Single-host outage ảnh hưởng toàn compute; bốn Neon databases, Upstash và Cloudinary vẫn ngoài host nhưng ứng dụng ngừng phục vụ. Cấu hình 4 GB là baseline PO chọn, không phải kết quả qualification hoặc cam kết đủ tải.
 
 ### 13.7. Nguồn thống nhất cho ba loại sơ đồ
 
@@ -886,7 +886,7 @@ Single-host outage ảnh hưởng toàn compute; năm Neon/Cloudinary vẫn ngo�
 |---|---|
 | **System Architecture** | Sáu domain owners, Web/BFF, Kong, HTTP/event contracts, owner DB isolation và external SaaS; co-location một host không xóa logical boundaries |
 | **Technology Stack** | Tám nhóm logo/tên công nghệ ở §13.3; không vẽ edges/pipeline/protocol. Quan hệ và trust boundary ở §13.4 được thể hiện có chọn lọc tại System/Deployment Architecture, không nhồi vào catalogue |
-| **Deployment Architecture** | Một Lightsail Linux 4 GB/Ubuntu/Docker/Dokploy; containers/worker roles/private networks/SSD persistent/static IPv4; năm Neon ngoài host + Catalog PostgreSQL trong host; GHCR/Actions ngoài host; Cloudflare DNS only, Traefik HTTPS trước Kong; budget/giới hạn RAM và hướng nâng 8 GB ở §13.6 |
+| **Deployment Architecture** | Một Lightsail Linux 4 GB/Ubuntu/Docker/Dokploy; containers/worker roles/private networks/SSD persistent/static IPv4; bốn Neon ngoài host + AI/Catalog databases riêng trên local PostgreSQL cùng host; GHCR/Actions ngoài host; Cloudflare DNS only, Traefik HTTPS trước Kong; budget/giới hạn RAM và hướng nâng 8 GB ở §13.6 |
 
 **Consumer diagrams đã đồng bộ 06/12/2026:** [System Architecture](../report/figures/ARCH-001-system/README.md), [Technology Stack](../report/figures/ARCH-016-technology-stack/README.md), [Deployment Architecture](../report/figures/ARCH-017-target-deployment/README.md). Nguồn Draw.io, SVG và PNG 4K nằm tại thư viện; chưa chèn Google Docs.
 

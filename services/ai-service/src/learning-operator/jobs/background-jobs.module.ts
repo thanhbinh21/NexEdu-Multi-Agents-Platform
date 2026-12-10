@@ -1,4 +1,6 @@
 import { Module, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { BackgroundWorkerReadiness } from './background-worker-readiness.js';
 import { InternalGuard, ServiceTokenGuard } from '@lms/nestjs-common';
 import { PrismaModule } from '../../infrastructure/prisma/prisma.module.js';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
@@ -52,6 +54,11 @@ import { AI_QUALIFICATION_RUNTIME, type AiQualificationRuntimeConfig } from '../
 })
 export class BackgroundJobsModule implements OnModuleInit, OnModuleDestroy {
   private readonly unsubscribes: Array<() => void> = [];
+  private readonly readiness = new BackgroundWorkerReadiness();
+  private readonly workerId = randomUUID();
+  private readinessGeneration?: number;
+  private readinessTimer?: ReturnType<typeof setInterval>;
+  private readinessUpdate?: Promise<void>;
 
   constructor(
     private readonly dispatcher: BackgroundJobDispatcherService,
@@ -60,9 +67,17 @@ export class BackgroundJobsModule implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly worker?: BackgroundJobWorkerService,
     @Optional() private readonly capabilityService?: AiCapabilityService,
     @Optional() private readonly researchTasks?: ResearchTaskService,
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   onModuleInit(): void {
+    if (canConsumeAiJobs(resolveAiProcessRole())) {
+      this.readinessTimer = setInterval(() => {
+        if (this.readinessUpdate) return;
+        this.readinessUpdate = this.updateReadiness().finally(() => { this.readinessUpdate = undefined; });
+      }, 5_000);
+      this.readinessTimer.unref();
+    }
     const notify = () => this.dispatcher.notifyDue();
     if (this.tasks?.onJobEnqueued) this.unsubscribes.push(this.tasks.onJobEnqueued(notify));
     if (this.companion?.onJobEnqueued) this.unsubscribes.push(this.companion.onJobEnqueued(notify));
@@ -79,7 +94,27 @@ export class BackgroundJobsModule implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  onModuleDestroy(): void {
+  private async updateReadiness(): Promise<void> {
+    try {
+      const authority = await this.prisma?.aiRuntimeAuthority.findUnique({ where: { id: 'ai' },
+        select: { generation: true, state: true, backgroundTransportLane: true } });
+      if (this.readinessGeneration !== undefined && (this.readinessGeneration !== authority?.generation
+        || !this.worker?.isReady() || authority?.state !== 'ACTIVE' || authority.backgroundTransportLane !== 'KAFKA')) {
+        await this.readiness.remove(this.workerId, this.readinessGeneration);
+        this.readinessGeneration = undefined;
+      }
+      if (!this.worker?.isReady() || authority?.state !== 'ACTIVE' || authority.backgroundTransportLane !== 'KAFKA') return;
+      this.readinessGeneration = authority.generation;
+      await this.readiness.heartbeat(this.workerId, authority.generation);
+    } catch {
+      // A failed authority read cannot refresh the expiring readiness evidence.
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.readinessTimer) clearInterval(this.readinessTimer);
+    await this.readinessUpdate;
+    if (this.readinessGeneration !== undefined) await this.readiness.remove(this.workerId, this.readinessGeneration);
     while (this.unsubscribes.length) this.unsubscribes.pop()?.();
   }
 }

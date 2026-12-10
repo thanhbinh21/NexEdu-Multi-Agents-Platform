@@ -170,6 +170,12 @@ function parseStrictToolArguments(raw: string): unknown {
   }
 }
 
+function parseUnifiedJsonIntentContent(raw: string): unknown {
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```$/iu.exec(trimmed);
+  return parseStrictToolArguments(fenced ? fenced[1]!.trim() : trimmed);
+}
+
 function json(value: unknown): string {
   try { const encoded = JSON.stringify(value); if (encoded !== undefined) return encoded; } catch { /* validation below */ }
   throw new AiProviderInputError();
@@ -562,6 +568,15 @@ export class OpenAiCompatibleProviderAdapter {
     const nativeTools = route.options.unifiedWireMode === 'NATIVE_TOOLS';
     const toolDefinitions=intent.success?intent.data.tools:undefined;
     const outputSchema = z.toJSONSchema(schema,{unrepresentable:'any',io:'input'});
+    if (request.inputSchema === 'ai.analysis.result.v3') {
+      const capCriterionQuote = (node: unknown): void => {
+        if (Array.isArray(node)) { node.forEach(capCriterionQuote); return; }
+        if (!isRecord(node)) return;
+        if (isRecord(node.properties) && isRecord(node.properties.quote)) node.properties.quote.maxLength = 120;
+        Object.values(node).forEach(capCriterionQuote);
+      };
+      capCriterionQuote(outputSchema);
+    }
     const jsonObject = route.capabilities.structuredOutput === 'JSON_OBJECT';
     const instructions = !nativeTools && jsonObject ? [{role:'system',content:'Return one JSON object matching this schema.\n' + json(outputSchema)}] : [];
     const messages = [...instructions,...input.messages as Array<{role:'system'|'user'|'assistant';content:string}>];
@@ -742,7 +757,7 @@ export class OpenAiCompatibleProviderAdapter {
         throw malformed('INVALID_UNIFIED_RESULT');
       }
       let value: unknown;
-      try { value = JSON.parse(message.content); } catch { throw malformed('INVALID_JSON'); }
+      try { value = parseUnifiedJsonIntentContent(message.content); } catch { throw malformed('INVALID_JSON'); }
       const result = unifiedModelOutputs.get(request.inputSchema)?.safeParse(value);
       if (!result?.success) {
         console.warn('[OpenAiCompatibleProviderTransport] Unified schema validation failed', {

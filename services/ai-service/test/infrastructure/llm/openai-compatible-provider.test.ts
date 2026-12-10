@@ -144,6 +144,34 @@ describe('unified provider wire modes', () => {
       .toEqual({ mode: 'JSON_INTENT', decision: unifiedDecision });
   });
 
+  it('advertises the v3 criterion quote code-point limit and keeps runtime validation aligned', () => {
+    const selected = unifiedProfile();
+    const base = unifiedRequest(selected);
+    const req = { ...base, inputSchema: 'ai.analysis.result.v3', input: { ...base.input,
+      purpose: 'ANALYSIS', taskClass: 'KNOWLEDGE_SYNTHESIS', logicalStepId: 'knowledge-analysis',
+      outputSchemaRef: 'ai.analysis.result.v3', maxOutputTokens: 1_000 }, options: { maxOutputTokens: 1_000 } };
+    const prepared = adapter.prepareUnifiedForAdmission(req, selected);
+    const systemInstruction = JSON.parse(prepared.generationBody).messages.find((message: any) => message.role === 'system').content as string;
+    const wireSchema = JSON.parse(systemInstruction.slice(systemInstruction.indexOf('\n') + 1));
+    const visit = (value: any): any[] => {
+      if (Array.isArray(value)) return value.flatMap(visit);
+      if (value && typeof value === 'object') return [
+        ...(value.properties?.quote ? [value.properties.quote] : []),
+        ...Object.values(value).flatMap(visit),
+      ];
+      return [];
+    };
+    expect(visit(wireSchema)).toHaveLength(1);
+    expect(visit(wireSchema)[0]).toMatchObject({ maxLength: 120 });
+
+    const output = unifiedModelOutputs.get('ai.analysis.result.v3')!;
+    const assessment = (quote: string) => output.safeParse({ schemaVersion: 3, title: 'Analysis', summary: 'Summary', body: 'Body',
+      sourceRefIds: [], limitations: [], criterionAssessment: { packetId: 'b'.repeat(64), cells: [{ optionId: 'option-a',
+        criterionId: 'criterion-a', rawVerdict: 'SUPPORTED', anchors: [{ evidenceId: 'evidence-a', quote, relation: 'SUPPORTS' }] }] } });
+    expect(assessment('😀'.repeat(120)).success).toBe(true);
+    expect(assessment('😀'.repeat(121)).success).toBe(false);
+  });
+
   it('distinguishes a length-truncated unified result from an invalid result shape', () => {
     const selected = unifiedProfile();
     const unified = unifiedRequest(selected);
@@ -1282,7 +1310,7 @@ describe('Groq provider adapter', () => {
       followUpGoal: '   ',
       criterionAssessment: {
         options: [
-          { id: 'opt-express', productId: 'nestjs', release: '', platform: 'node', label: 'NestJS Express' },
+          { id: 'opt-express', productId: 'nestjs', release: '' },
           { id: 'opt-fastify', productId: 'nestjs', release: null },
         ],
         criteria: [
@@ -1317,6 +1345,55 @@ describe('Groq provider adapter', () => {
       text: 'INNER JOIN chỉ giữ dòng khớp.',
       sourceRefIds: [],
     });
+  });
+
+  it('rejects incomplete or malformed mandatory criterion matrices instead of normalizing away criteria and options', () => {
+    const base = {
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST',
+      goal: 'Compare options against mandatory requirements',
+    };
+    const validOptions = [
+      { id: 'express', productId: 'nestjs' },
+      { id: 'fastify', productId: 'nestjs' },
+    ];
+    const validCriteria = [
+      { id: 'upload', text: 'Must preserve Multer upload support' },
+    ];
+
+    for (const criterionAssessment of [
+      { options: validOptions, criteria: [...validCriteria, { id: 'second', text: 'Second mandatory criterion' },
+        { id: 'third', text: 'Third mandatory criterion' }, { id: 'fourth', text: 'Fourth mandatory criterion' }] },
+      { options: validOptions, criteria: [...validCriteria, { id: 'upload', text: 'A conflicting duplicate criterion' }] },
+      { options: [...validOptions, { id: 'express', productId: 'nestjs' }], criteria: validCriteria },
+      { options: [...validOptions, { id: 'broken', productId: '@nestjs' }], criteria: validCriteria },
+      { options: validOptions, criteria: [...validCriteria, { id: 'bad id', text: 'Malformed criterion identity' }] },
+      { options: [{ id: 'x'.repeat(161), productId: 'nestjs' }, validOptions[1]], criteria: validCriteria },
+      { options: [{ id: 'express', productId: 'nestjs', release: 'v'.repeat(121) }, validOptions[1]], criteria: validCriteria },
+      { options: validOptions, criteria: [{ id: 'long-text', text: 'x'.repeat(401) }] },
+      { options: validOptions, criteria: [{ id: 'invalid-applicability', text: 'Must remain applicable', applicability: { productId: '@nestjs' } }] },
+    ]) {
+      expect(aiRunDecisionV2Schema.safeParse(normalizeNullishMainDecisionFields({ ...base, criterionAssessment })).success).toBe(false);
+    }
+  });
+
+  it('keeps unsupported criterion matrix fields for strict schema rejection instead of silently erasing them', () => {
+    const raw = {
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST',
+      goal: 'Compare options',
+      criterionAssessment: {
+        options: [{ id: 'express', productId: 'nestjs', label: 'Express option' }, { id: 'fastify', productId: 'nestjs' }],
+        criteria: [{ id: 'upload', text: 'Must support upload', applicability: { productId: 'nestjs', unsupportedScope: 'drop me' } }],
+      },
+    };
+
+    const normalized = normalizeNullishMainDecisionFields(raw) as typeof raw;
+    expect(normalized.criterionAssessment.options[0]).toHaveProperty('label', 'Express option');
+    expect(normalized.criterionAssessment.criteria[0]?.applicability).toHaveProperty('unsupportedScope', 'drop me');
+    expect(aiRunDecisionV2Schema.safeParse(normalized).success).toBe(false);
   });
 
   it('validates and normalizes ai.analysis.result.v3 up to 24k chars and sanitizes ordinary synthesis recommendation metadata without relaxing criterionAssessment', () => {
@@ -1373,5 +1450,189 @@ describe('Groq provider adapter', () => {
       },
     });
     expect(strictInvalidWithMatrix.success).toBe(false);
+  });
+
+  it('unwraps markdown-fenced JSON_INTENT payloads and normalizes strict model formatting noise on main.decision.v2 and analysis.result.v3', () => {
+    const rawProfileV2 = unifiedProfile('JSON_INTENT');
+    const profileV2 = {
+      ...rawProfileV2,
+      maxInputTokens: 32_000,
+      canonicalRoute: {
+        ...rawProfileV2.canonicalRoute!,
+        limits: { ...rawProfileV2.canonicalRoute!.limits, maxInputTokens: 32_000, maxWireBytes: 128_000, contextWindow: 64_000 },
+      },
+    } as typeof rawProfileV2;
+    const baseReq = unifiedRequest(profileV2);
+    const reqMain: any = {
+      ...baseReq,
+      inputSchema: 'ai.main.decision.v2',
+      input: {
+        ...baseReq.input,
+        logicalStepId: 'main.1',
+        outputSchemaRef: 'ai.main.decision.v2',
+        messages: [{ role: 'user', content: 'So sánh Express và Fastify với Multer' }],
+      },
+    };
+    const prepared = adapter.prepareUnifiedForAdmission(reqMain, profileV2);
+    const wrapCompletion = (content: string) => ({
+      id: 'gen_v2',
+      model: profileV2.model,
+      choices: [{ finish_reason: 'stop', message: { content } }],
+      usage: { prompt_tokens: 20, completion_tokens: 12, total_tokens: 32, cost: '0.0001' },
+    });
+    const fencedDecision = {
+      schemaVersion: '2',
+      kind: 'delegate',
+      childKind: 'knowledge_analyst',
+      goal: '  So sánh NestJS Express và Fastify với Multer  ',
+      reasoning: 'Transient model wrapper key',
+      optionLabels: {
+        'NestJS Express': 'NestJS Express Platform Adapter',
+        'NestJS Fastify': 'NestJS Fastify Adapter',
+        third: 'x'.repeat(160),
+        fourth: 'Extra fourth option stripped',
+      },
+      analysisBrief: {
+        preferences: ['a'.repeat(350)],
+        focusNotes: ['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7'],
+        extraNote: 'ignored',
+      },
+      followUpChildKind: 'study_coach',
+      followUpGoal: '   ',
+      criterionAssessment: {
+        options: [
+          { id: 'opt-express', productId: 'nestjs', release: '11' },
+          { id: 'opt-fastify', productId: 'nestjs', release: '' },
+          { id: 'opt-3', productId: 'nestjs' },
+        ],
+        criteria: [
+          { id: 'crit-1', text: 'Multer upload support', applicability: { productId: 'nestjs' } },
+          { id: 'c2', text: 'c2' },
+          { id: 'c3', text: 'c3' },
+        ],
+      },
+    };
+    const extracted = adapter.extract(reqMain, profileV2, prepared, wrapCompletion(`\`\`\`json\n${JSON.stringify(fencedDecision)}\n\`\`\``));
+    expect(extracted.result).toMatchObject({
+      mode: 'JSON_INTENT',
+      decision: {
+        schemaVersion: 2,
+        kind: 'DELEGATE',
+        childKind: 'KNOWLEDGE_ANALYST',
+        followUpChildKind: 'STUDY_COACH',
+        optionLabels: { 'NestJS-Express': 'NestJS Express Platform Adapter', 'NestJS-Fastify': 'NestJS Fastify Adapter', third: 'x'.repeat(120) },
+      },
+    });
+    const decisionObj = (extracted.result as any).decision;
+    expect(decisionObj.analysisBrief.preferences[0].length).toBeLessThanOrEqual(300);
+    expect(decisionObj.analysisBrief.focusNotes).toHaveLength(6);
+    expect(decisionObj.followUpGoal).toBeUndefined();
+    expect(decisionObj.criterionAssessment.options).toHaveLength(3);
+    expect(decisionObj.criterionAssessment.criteria).toHaveLength(3);
+    expect(decisionObj.criterionAssessment.criteria[0].text).toBe('Multer upload support');
+
+    // Malformed non-JSON still rejected cleanly
+    expect(() => adapter.extract(reqMain, profileV2, prepared, wrapCompletion('not valid json at all'))).toThrow();
+
+    // Non-empty malformed criterionAssessment on DELEGATE must fail validation cleanly instead of degrading silently
+    expect(() => adapter.extract(reqMain, profileV2, prepared, wrapCompletion(JSON.stringify({
+      schemaVersion: 2,
+      kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST',
+      goal: 'So sánh 2 lựa chọn',
+      criterionAssessment: {
+        options: [{ id: 'only-one', productId: 'pg' }],
+        criteria: [{ id: 'c1', text: 'Virtual generated columns' }],
+      },
+    })))).toThrow();
+
+    // analysis.result.v3 strips extra keys / blank recommendation / blank draftTopOptionId, preserves strict semantic guards
+    const schemaV3 = unifiedModelOutputs.get('ai.analysis.result.v3')!;
+    const packetHash = 'b'.repeat(64);
+    const refA = randomUUID();
+    const cleanedV3 = schemaV3.parse({
+      schemaVersion: 3,
+      title: 'NestJS Express vs Fastify + Multer',
+      summary: 'Express dùng trực tiếp Multer.',
+      body: `Phân tích chi tiết [${refA}].`,
+      confidence: 0.9,
+      sourceRefIds: [refA],
+      criterionAssessment: {
+        packetId: packetHash,
+        draftTopOptionId: '  ',
+        notes: 'unexpected key on criterionAssessment',
+        cells: [
+          {
+            optionId: 'opt-express',
+            criterionId: 'c1',
+            rawVerdict: 'SUPPORTED',
+            explanation: 'unexpected key on cell',
+            anchors: [
+              {
+                evidenceId: refA,
+                quote: 'Multer integration works on Express',
+                relation: 'SUPPORTS',
+                locator: { start: 10, end: 45, extra: true },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(cleanedV3.limitations).toEqual([]);
+    expect(cleanedV3.recommendation).toBeUndefined();
+    expect((cleanedV3.criterionAssessment as any).draftTopOptionId).toBeUndefined();
+
+    const emptyRecommendationV3 = schemaV3.parse({
+      schemaVersion: 3,
+      title: 'Empty recommendation case',
+      summary: 'Summary',
+      body: 'Body',
+      sourceRefIds: [],
+      limitations: [],
+      recommendation: {
+        optionIds: [],
+        summary: '   ',
+        conditions: [],
+        rationale: 'empty placeholder should be omitted cleanly',
+      },
+    });
+    expect(emptyRecommendationV3.recommendation).toBeUndefined();
+
+    const malformedRecommendationWithAssessment = schemaV3.safeParse({
+      schemaVersion: 3,
+      title: 'Malformed recommendation case',
+      summary: 'Summary',
+      body: 'Body',
+      sourceRefIds: [],
+      limitations: [],
+      recommendation: {
+        optionIds: ['opt-a', 'opt-b', 'opt-c', 'opt-d'],
+        summary: 'Keep this prose attached to the invalid recommendation.',
+        conditions: [],
+        sourceRefIds: [],
+      },
+      criterionAssessment: { packetId: packetHash, cells: [] },
+    });
+    expect(malformedRecommendationWithAssessment.success).toBe(false);
+    expect(malformedRecommendationWithAssessment.error.issues).toContainEqual(expect.objectContaining({
+      path: ['recommendation', 'optionIds'],
+      code: 'too_big',
+    }));
+
+    // Semantic corruption on criterionAssessment must still fail strictly
+    const invalidVerdict = schemaV3.safeParse({
+      schemaVersion: 3,
+      title: 'Invalid verdict case',
+      summary: 'Summary',
+      body: 'Body',
+      sourceRefIds: [refA],
+      limitations: [],
+      criterionAssessment: {
+        packetId: packetHash,
+        cells: [{ optionId: 'opt-a', criterionId: 'c1', rawVerdict: 'supported', anchors: [] }],
+      },
+    });
+    expect(invalidVerdict.success).toBe(false);
   });
 });

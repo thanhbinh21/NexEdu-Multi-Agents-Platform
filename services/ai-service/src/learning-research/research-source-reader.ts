@@ -47,6 +47,7 @@ export type ResearchReadPolicy = {
   versionConstraint?: string;
   timeoutMs?: number;
   excludeUrls?: ReadonlySet<string>;
+  preserveCandidateOrder?: boolean;
 };
 
 export type ResearchReaderDeps = {
@@ -100,6 +101,11 @@ const VI_EN_QUERY_EXPANSIONS: ReadonlyArray<[RegExp, readonly string[]]> = [
   [/tuong\s*thich|trinh\s*duyet|du\s*phong\s*trinh\s*duyet/gu, ['fallback', 'compatibility', 'positioning']],
   [/bo\s*nho|tran\s*bo\s*nho|gioi\s*han|out-of-core|spill/gu, ['spill', 'memory', 'limit', 'tuning', 'temp_directory', 'memory_limit']],
   [/cuon|overflow|clipping/gu, ['scroll', 'clipping', 'overflow', 'shift', 'flip']],
+  [/(?:phat|doc|tua)\s*lai\s*(?:cac\s*)?su\s*kien|event\s*replay|\breplay\b|luu\s*tru\s*(?:su\s*kien|du\s*lieu)|\bretention\b/gu, ['replay', 'stream', 'retention', 'offset', 'log', 'design']],
+  [/luong\s*su\s*kien|luong\s*du\s*lieu|event\s*stream|\bstreams?\b/gu, ['stream', 'design', 'architecture', 'log']],
+  [/nhieu\s*nhom\s*consumer|nhom\s*consumer|consumer\s*groups?|doc\s*doc\s*lap|tieu\s*thu\s*doc\s*lap/gu, ['consumer', 'group', 'offset', 'stream', 'design']],
+  [/hang\s*doi|message\s*broker/gu, ['queue', 'quorum', 'broker', 'stream', 'consumer']],
+  [/tai\s*tep|tai\s*file|upload|multipart/gu, ['upload', 'file', 'multipart', 'adapter', 'performance']],
 ];
 
 function foldVietnamese(input: string): string {
@@ -111,7 +117,7 @@ function foldVietnamese(input: string): string {
     .toLowerCase();
 }
 
-function tokenizeResearchTermsForScope(text: string, expanded: boolean): string[] {
+function tokenizeResearchTermsForScope(text: string, expanded: boolean, applySynExpansions = true): string[] {
   const folded = foldVietnamese(text);
   const lower = expanded ? folded : text.toLowerCase();
   const stopwords = expanded ? RESEARCH_STOPWORDS_V2 : RESEARCH_STOPWORDS;
@@ -126,10 +132,12 @@ function tokenizeResearchTermsForScope(text: string, expanded: boolean): string[
       }
     }
   }
-  for (const [pattern, expansions] of VI_EN_QUERY_EXPANSIONS) {
-    pattern.lastIndex = 0;
-    if (pattern.test(folded)) {
-      for (const kw of expansions) out.add(kw);
+  if (applySynExpansions) {
+    for (const [pattern, expansions] of VI_EN_QUERY_EXPANSIONS) {
+      pattern.lastIndex = 0;
+      if (pattern.test(folded)) {
+        for (const kw of expansions) out.add(kw);
+      }
     }
   }
   return [...out];
@@ -168,7 +176,8 @@ function researchTermForms(value: string): Set<string> {
 }
 
 function matchingResearchTerms(text: string, queryTokens: readonly string[]): Set<string> {
-  const sourceTerms = tokenizeResearchTermsV2(text).flatMap((term) => [...researchTermForms(term)]);
+  // Tokenize candidate URLs/titles literally so query-synonym expansions never fabricate false path hits.
+  const sourceTerms = tokenizeResearchTermsForScope(text, true, false).flatMap((term) => [...researchTermForms(term)]);
   const source = new Set(sourceTerms);
   return new Set(queryTokens.filter((token) => !isVersionOnlyTerm(token)
     && !/^\d{1,2}$/u.test(token)
@@ -206,6 +215,8 @@ function hasVersionPathSegment(path: string): boolean {
   return path.split('/').some((segment) => /^(?:v\d+(?:\.\d+)*|\d{2}|\d+\.\d+(?:\.\d+)?)$/iu.test(segment));
 }
 
+const HOST_NOISE_LABELS = new Set(['www', 'docs', 'api', 'developer', 'cheatsheetseries', 'raw', 'githubusercontent', 'com', 'org', 'io', 'dev', 'net', 'edu', 'gov']);
+
 function scoreCandidate(
   url: string,
   title: string,
@@ -215,14 +226,22 @@ function scoreCandidate(
 ): number {
   const lowerUrl = url.toLowerCase();
   let urlPath = lowerUrl;
+  let urlHost = '';
   try {
-    urlPath = new URL(url).pathname.toLowerCase();
+    const parsedUrl = new URL(url);
+    urlPath = parsedUrl.pathname.toLowerCase();
+    urlHost = parsedUrl.hostname.toLowerCase();
   } catch {
     urlPath = lowerUrl;
   }
+  const hostStemText = urlHost
+    .split('.')
+    .filter((label) => label && !HOST_NOISE_LABELS.has(label))
+    .join(' ');
   const lowerTitle = title.toLowerCase();
   const haystack = `${lowerTitle} ${urlPath}`;
   const pathMatches = improvedRanking ? matchingResearchTerms(urlPath, [...queryTokens]) : undefined;
+  const hostMatches = improvedRanking && hostStemText ? matchingResearchTerms(hostStemText, [...queryTokens]) : undefined;
   const titleMatches = improvedRanking ? matchingResearchTerms(lowerTitle, [...queryTokens]) : undefined;
   let score = 0;
   let tokenMatches = 0;
@@ -231,10 +250,16 @@ function scoreCandidate(
     if (improvedRanking && (isVersionOnlyTerm(token) || /^\d{1,2}$/u.test(token) || RESEARCH_STOPWORDS_V2.has(token))) continue;
     const pathMatch = improvedRanking ? pathMatches!.has(token)
       : hasBoundaryToken(urlPath, token) || (token.length >= 5 && urlPath.includes(token));
+    const hostMatch = improvedRanking
+      ? Boolean(hostMatches?.has(token))
+      : Boolean(hostStemText && hasBoundaryToken(hostStemText, token));
     const titleMatch = improvedRanking ? titleMatches!.has(token)
       : hasBoundaryToken(lowerTitle, token) || (token.length >= 5 && lowerTitle.includes(token));
     if (pathMatch) {
       score += 14;
+      tokenMatches++;
+    } else if (hostMatch) {
+      score += 12;
       tokenMatches++;
     } else if (titleMatch) {
       score += 10;
@@ -242,7 +267,25 @@ function scoreCandidate(
     }
   }
 
-  if (improvedRanking && !versionConstraint?.trim() && hasVersionPathSegment(urlPath)) score -= 8;
+  const lastSegment = urlPath.replace(/\/+$/u, '').split('/').pop()?.replace(/\.(?:html|md)$/u, '') ?? '';
+  if (lastSegment) {
+    const lastSegmentForms = researchTermForms(foldVietnamese(lastSegment));
+    if ([...queryTokens].some((t) => t.length >= 4 && !RESEARCH_STOPWORDS_V2.has(t)
+      && [...researchTermForms(t)].some((form) => lastSegmentForms.has(form)))) {
+      score += 8;
+    }
+  }
+
+  if (improvedRanking && !versionConstraint?.trim() && (hasVersionPathSegment(urlPath) || urlPath.includes('/next/'))) score -= 8;
+  if (urlPath.includes('/docs/next/')) score -= 6;
+  if (urlPath.includes('/blog/')) score -= 6;
+  const wantsCli = [...queryTokens].some((t) => ['cli', 'sh', 'script', 'command', 'man'].includes(t));
+  if (!wantsCli && (urlPath.includes('-sh/') || urlPath.includes('/man/'))) score -= 18;
+  const archTopics = ['replay', 'retention', 'offset', 'log', 'design', 'architecture', 'consumer', 'group', 'stream', 'streams'];
+  if ((urlPath.endsWith('/design/') || urlPath.endsWith('/design/design/')) && archTopics.some((t) => queryTokens.has(t))) {
+    score += 12;
+    tokenMatches++;
+  }
 
   // Domain hub affinity so table-of-contents entries for Functions/Queries/SQL rank cleanly above minor chapters.
   if (urlPath.endsWith('/functions.html') && (queryTokens.has('json') || queryTokens.has('sql') || queryTokens.has('table'))) {
@@ -267,7 +310,13 @@ function scoreCandidate(
   ) {
     score -= 28;
   }
-  if ((lowerUrl.endsWith('/release.html') || /\/release-\d+\.html$/u.test(lowerUrl)) && queryTokens.size > 0) {
+  const pgDdlTopics = ['ddl', 'generated', 'virtual', 'stored', 'column', 'columns', 'identity', 'constraint', 'constraints', 'partition', 'partitioning', 'table', 'schema'];
+  if ((urlPath.endsWith('/ddl.html') || urlPath.includes('/ddl-')) && pgDdlTopics.some((t) => queryTokens.has(t))) {
+    score += 18;
+    tokenMatches++;
+  }
+  const wantsReleaseNotes = ['release', 'changelog', 'changes', 'migration', 'upgrade', 'notes'].some((t) => queryTokens.has(t));
+  if ((lowerUrl.endsWith('/release.html') || /\/release-\d+\.html$/u.test(lowerUrl)) && wantsReleaseNotes) {
     score += 8;
   }
   if (
@@ -764,7 +813,7 @@ export async function searchPublisherIndex(
         title: matched.normalizedUrl,
         rightsRef: matched.rightsRef,
         score: policy.policyVersion === PUBLISHER_INDEX_POLICY_VERSION_V2
-          ? Math.max(1, scoreCandidate(matched.normalizedUrl, '', queryTokens, policy.versionConstraint, improvedRanking)) : 120,
+          ? Math.max(100, scoreCandidate(matched.normalizedUrl, '', queryTokens, policy.versionConstraint, improvedRanking)) : 120,
       });
     }
   }
@@ -1098,7 +1147,8 @@ export async function collectResearchEvidence(
   const filteredCandidates = readPolicy.excludeUrls
     ? candidates.filter((c) => !readPolicy.excludeUrls!.has(c.normalizedUrl))
     : candidates;
-  const diversified = interleaveCandidatesByPublisher(filteredCandidates);
+  // Callers balancing distinct evidence needs have already established their priority.
+  const diversified = readPolicy.preserveCandidateOrder ? filteredCandidates : interleaveCandidatesByPublisher(filteredCandidates);
   const pending: QueuedCandidate[] = diversified.map((c, idx) => ({
     ...c,
     depth: 0,
@@ -1134,6 +1184,7 @@ export async function collectResearchEvidence(
           }
           if (added) {
             pending.sort((a, b) => {
+              if (readPolicy.preserveCandidateOrder && a.depth !== b.depth) return a.depth - b.depth;
               const aPri = a.depth === 1 ? a.score : (a.orderBoost ?? a.score);
               const bPri = b.depth === 1 ? b.score : (b.orderBoost ?? b.score);
               return bPri - aPri;

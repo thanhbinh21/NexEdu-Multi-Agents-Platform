@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { isValidProviderJsonSchema, validatePublicHttpsUrl } from '@lms/nestjs-common';
-import { AI_REQUEST_MAX_BYTES, authUserIdSchema } from '@lms/types';
+import { AI_REQUEST_MAX_BYTES, AI_UNIFIED_LIMITS, authUserIdSchema } from '@lms/types';
 import { z } from 'zod';
 import type { ProviderProfile } from './ai-policy.js';
 
@@ -237,12 +237,14 @@ export const aiInferenceIntentV1Schema = z.object({
   consent:z.object({accepted:z.literal(true),termsVersion:name,profileVersion:z.string().regex(/^processing-v1\.[a-f0-9]{32}$/u),
     routeSet:aiProviderRouteSetConsentV1Schema.optional()}).strict(),
   tools:z.array(unifiedToolSchema).min(1).max(8).refine(tools=>new Set(tools.map(tool=>tool.name)).size===tools.length).optional(),
-  maxOutputTokens:positive(12_000),deadlineAt:z.string().datetime({offset:true})
+  maxOutputTokens:positive(AI_UNIFIED_LIMITS.analystOutputTokens),deadlineAt:z.string().datetime({offset:true})
 }).strict().refine(intent => ({
   MAIN:['ai.main.decision.v1','ai.main.decision.v2'],
   STUDY:['ai.study.turn.v1','ai.study.turn.v2','ai.study.batch.v1'],
   ANALYSIS:['ai.analysis.result.v1','ai.analysis.result.v2','ai.analysis.result.v3'],
 }[intent.purpose].includes(intent.outputSchemaRef))
+  && intent.maxOutputTokens <= (intent.outputSchemaRef === 'ai.analysis.result.v3'
+    ? AI_UNIFIED_LIMITS.analystOutputTokens : AI_UNIFIED_LIMITS.childOutputTokens)
   && (intent.purpose === 'MAIN' ? ['GROUNDED_CHAT','NATIVE_DECISION'].includes(intent.taskClass)
     : intent.taskClass === (intent.purpose === 'STUDY' ? 'STUDY_TURN' : 'KNOWLEDGE_SYNTHESIS'))
   && Buffer.byteLength(JSON.stringify(intent)) <= AI_REQUEST_MAX_BYTES

@@ -303,8 +303,9 @@ export class ChildTaskService {
         { taskId: child.id, revision: child.revision, workflowEpoch: child.workflowEpoch, leaseToken: child.leaseToken });
       if (signal.aborted) await this.recover(job, child);
       else await this.finish(job, child, view);
-    } catch {
-      await this.recover(job, child);
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'CAPACITY_WAIT' && Date.now() < child.deadlineAt.getTime()) await this.defer(job, child);
+      else await this.recover(job, child);
     } finally {
       clearInterval(timer);
       await renewal;

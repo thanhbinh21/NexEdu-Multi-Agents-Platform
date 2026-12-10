@@ -323,12 +323,24 @@ describe('development database target gate', () => {
   });
 
   it('validates service URL overrides before selecting them', () => {
-    expect(() => resolveDevelopmentTarget('auth', {
-      env: { NODE_ENV: 'development', DATABASE_URL_AUTH: authUrl('ep-wrong.c-2.us-east-1.aws.neon.tech') },
-    })).toThrow(/expected Neon project/);
-    expect(() => resolveDevelopmentTarget('auth', {
-      env: { NODE_ENV: 'development', DATABASE_URL: authUrl('ep-wrong.c-2.us-east-1.aws.neon.tech') },
-    })).toThrow(/expected Neon project/);
+    const projectRoot = fs.mkdtempSync(path.join(process.cwd(), '.tmp-auth-override-target-'));
+    const ownerDirectory = path.join(projectRoot, 'services', 'auth-service');
+    fs.mkdirSync(ownerDirectory, { recursive: true });
+    fs.writeFileSync(path.join(projectRoot, 'development-targets.local.json'), JSON.stringify({
+      auth: { endpointId: 'ep-fixture-approved', projectId: 'fixture-project', branchId: 'fixture-branch' },
+    }));
+    fs.writeFileSync(path.join(ownerDirectory, '.env'), `NODE_ENV=development\nDIRECT_URL=${authUrl('ep-fixture-approved.ap-southeast-1.aws.neon.tech')}\n`);
+    try {
+      for (const env of [
+        { NODE_ENV: 'development', DATABASE_URL_AUTH: authUrl('ep-wrong.c-2.us-east-1.aws.neon.tech') },
+        { NODE_ENV: 'development', DATABASE_URL: authUrl('ep-wrong.c-2.us-east-1.aws.neon.tech') },
+      ]) {
+        expect(() => resolveDevelopmentTarget('auth', { projectRoot, env }))
+          .toThrow(/expected Neon project fixture-project, branch fixture-branch, endpoint ep-fixture-approved/);
+      }
+    } finally {
+      fs.rmSync(projectRoot, { recursive: true, force: true });
+    }
   });
 
   it('routes database-facing service commands through the target gate', () => {

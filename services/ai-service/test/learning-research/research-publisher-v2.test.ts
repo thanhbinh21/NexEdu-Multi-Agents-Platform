@@ -9,7 +9,7 @@ import {
   isResearchEvidenceProviderExportable,
   matchApprovedPublisherUrl,
 } from '../../src/learning-research/publisher-manifest.js';
-import { readResearchSource, searchPublisherIndex } from '../../src/learning-research/research-source-reader.js';
+import { collectResearchEvidence, readResearchSource, searchPublisherIndex, selectBalancedCandidatesForQuestions } from '../../src/learning-research/research-source-reader.js';
 
 function response(body: string, mime = 'text/html'): IncomingMessage {
   const stream = Readable.from([Buffer.from(body)]) as unknown as IncomingMessage;
@@ -19,6 +19,30 @@ function response(body: string, mime = 'text/html'): IncomingMessage {
 }
 
 describe('V2 research source scope', () => {
+  it('keeps a caller-balanced evidence need ahead of a higher global-score duplicate within the GET cap', async () => {
+    const candidates = [
+      { publisherKey: 'kafka-docs', normalizedUrl: 'https://kafka.apache.org/43/streams/architecture/', score: 66 },
+      { publisherKey: 'rabbitmq-docs', normalizedUrl: 'https://www.rabbitmq.com/docs/classic-queues', score: 54 },
+      { publisherKey: 'rabbitmq-docs', normalizedUrl: 'https://www.rabbitmq.com/docs/streams', score: 48 },
+      { publisherKey: 'kafka-docs', normalizedUrl: 'https://kafka.apache.org/43/design/', score: 60 },
+    ].map((candidate, index) => ({ ...candidate, evidenceId: `ev-${index}`, sourceKind: 'EXTERNAL' as const,
+      title: candidate.normalizedUrl, rightsRef: matchApprovedPublisherUrl(candidate.normalizedUrl, APPROVED_PUBLISHER_SCOPE_V2)!.rightsRef }));
+    const readUrls: string[] = [];
+    const result = await collectResearchEvidence(candidates, {
+      policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+      maxSourceGets: 3, maxWireBytes: 512_000, maxDecodedBytes: 2_000_000, maxChars: 3200,
+      preserveCandidateOrder: true,
+    }, new AbortController().signal, {
+      fetchUrl: async (url) => {
+        readUrls.push(url.href);
+        return response(`<main><p>Unique evidence at ${url.pathname}.</p></main>`);
+      },
+    });
+    expect(result.sourceGets).toBe(3);
+    expect(readUrls).toEqual(candidates.slice(0, 3).map(candidate => candidate.normalizedUrl));
+    expect(result.evidence.some(evidence => evidence.normalizedUrl.endsWith('/docs/streams'))).toBe(true);
+  });
+
   it('keeps newly approved publisher hosts out of legacy policy while allowing the explicit V2 scope', () => {
     const kafkaUrl = 'https://kafka.apache.org/intro/';
     expect(APPROVED_PUBLISHER_SCOPE_V1).toContain('nestjs-docs');
@@ -28,6 +52,28 @@ describe('V2 research source scope', () => {
     expect(matchApprovedPublisherUrl(kafkaUrl)).toBeNull();
     expect(matchApprovedPublisherUrl(kafkaUrl, APPROVED_PUBLISHER_SCOPE_V2)?.publisherKey).toBe('kafka-docs');
     expect(PUBLISHER_INDEX_POLICY_VERSION_V2).toBe('publisher-index-v2');
+  });
+
+  it('keeps balanced top-level needs ahead of newly discovered child links', async () => {
+    const urls = ['https://www.postgresql.org/docs/18/index.html', 'https://nodejs.org/api/events.html',
+      'https://www.postgresql.org/docs/17/ddl-generated-columns.html'];
+    const candidates = urls.map((normalizedUrl, index) => {
+      const matched = matchApprovedPublisherUrl(normalizedUrl, APPROVED_PUBLISHER_SCOPE_V2)!;
+      return { ...matched, evidenceId: `top-${index}`, sourceKind: 'EXTERNAL' as const, title: normalizedUrl, score: 50 - index };
+    });
+    const readUrls: string[] = [];
+    await collectResearchEvidence(candidates, {
+      policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+      maxSourceGets: 3, maxWireBytes: 512_000, maxDecodedBytes: 2_000_000, maxChars: 3200,
+      preserveCandidateOrder: true, queryTokens: ['sql', 'select', 'queries'],
+    }, new AbortController().signal, {
+      fetchUrl: async (url) => {
+        readUrls.push(url.href);
+        const child = url.href === urls[0] ? '<a href="/docs/18/sql-select.html">SQL SELECT queries</a>' : '';
+        return response(`<main><p>Unique documentation at ${url.pathname}.</p>${child}</main>`);
+      },
+    });
+    expect(readUrls).toEqual(urls);
   });
 
   it('discovers Kafka only when the V2 publisher scope is explicitly supplied', async () => {
@@ -135,7 +181,8 @@ describe('V2 research source scope', () => {
         return response(`- [Kafka transport](${url})`, 'text/plain');
       },
     });
-    expect(v2[0]?.normalizedUrl).toBe(url);
+    expect(v2[0]?.normalizedUrl).toBe('https://docs.nestjs.com/websockets/gateways.md');
+    expect(v2.some(candidate => candidate.normalizedUrl === url)).toBe(true);
     expect(matchApprovedPublisherUrl(url)).toBeNull();
     expect(matchApprovedPublisherUrl(url.slice(0, -3), APPROVED_PUBLISHER_SCOPE_V2)?.normalizedUrl).toBe(url);
     expect(matchApprovedPublisherUrl('https://docs.nestjs.com/script.js', APPROVED_PUBLISHER_SCOPE_V2)).toBeNull();
@@ -180,5 +227,153 @@ describe('V2 research source scope', () => {
       },
     );
     expect(requested[0]).toBe('https://developer.mozilla.org/en-US/docs/Web/CSS');
+  });
+
+  it('keeps explicit V2 seed priority >= 100 and prefers canonical streams/ddl docs over release notes or consumer-cancel', async () => {
+    const pgIndex = `<main>
+      <a href="/docs/17/release.html">Release Notes</a>
+      <a href="/docs/17/ddl.html">Chapter 5. Data Definition</a>
+    </main>`;
+    const pgCandidates = await searchPublisherIndex(
+      {
+        version: 1,
+        subQuestions: [{ questionId: 'q1', question: 'PostgreSQL 17 virtual generated columns', desiredEvidenceKind: 'MANUAL' }],
+        queries: ['PostgreSQL 17 virtual generated columns'],
+        publisherFamilies: ['postgresql-docs'],
+        clarificationNeeded: false,
+      },
+      {
+        policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2,
+        publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+        versionConstraint: '17',
+        maxIndexGets: 1,
+        seeds: ['https://www.postgresql.org/docs/17/ddl-generated-columns.html'],
+      },
+      new AbortController().signal,
+      { fetchUrl: async () => response(pgIndex) },
+    );
+    const rel = pgCandidates.find((c) => c.normalizedUrl === 'https://www.postgresql.org/docs/17/release.html');
+    const ddl = pgCandidates.find((c) => c.normalizedUrl === 'https://www.postgresql.org/docs/17/ddl.html');
+    expect((ddl?.score ?? -999)).toBeGreaterThan(rel?.score ?? -999);
+
+    const rmqSitemap = `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <url><loc>https://www.rabbitmq.com/docs/consumer-cancel</loc></url>
+      <url><loc>https://www.rabbitmq.com/docs/consumer-prefetch</loc></url>
+      <url><loc>https://www.rabbitmq.com/docs/consumers</loc></url>
+      <url><loc>https://www.rabbitmq.com/docs/3.13/streams</loc></url>
+      <url><loc>https://www.rabbitmq.com/docs/next/streams</loc></url>
+      <url><loc>https://www.rabbitmq.com/docs/streams</loc></url>
+      <url><loc>https://www.rabbitmq.com/docs/stream-core-plugin-comparison</loc></url>
+    </urlset>`;
+    const rmqCandidates = await searchPublisherIndex(
+      {
+        version: 1,
+        subQuestions: [{ questionId: 'q2', question: 'rabbitmq Có khả năng đọc lại các sự kiện đã xử lý và nhiều nhóm consumer độc lập', desiredEvidenceKind: 'MANUAL' }],
+        queries: ['So sánh Apache Kafka và RabbitMQ về phát lại sự kiện và nhiều consumer group đọc độc lập'],
+        publisherFamilies: ['rabbitmq-docs'],
+        clarificationNeeded: false,
+      },
+      {
+        policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2,
+        publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+        maxIndexGets: 1,
+      },
+      new AbortController().signal,
+      { fetchUrl: async () => response(rmqSitemap, 'application/xml') },
+    );
+    expect(rmqCandidates.slice(0, 2).map((c) => c.normalizedUrl)).toContain('https://www.rabbitmq.com/docs/streams');
+
+    const mixedBalanced = selectBalancedCandidatesForQuestions(
+      [
+        {
+          evidenceId: 'ev-k-cli',
+          sourceKind: 'EXTERNAL',
+          publisherKey: 'kafka-docs',
+          normalizedUrl: 'https://kafka.apache.org/43/streams/developer-guide/kafka-streams-group-sh/',
+          title: 'Kafka Streams Group Tool',
+          rightsRef: 'APACHE_KAFKA_DOCS_APACHE_2_0',
+          score: 30,
+        },
+        {
+          evidenceId: 'ev-k-design',
+          sourceKind: 'EXTERNAL',
+          publisherKey: 'kafka-docs',
+          normalizedUrl: 'https://kafka.apache.org/43/design/design/',
+          title: 'Design',
+          rightsRef: 'APACHE_KAFKA_DOCS_APACHE_2_0',
+          score: 28,
+        },
+        {
+          evidenceId: 'ev-r-cancel',
+          sourceKind: 'EXTERNAL',
+          publisherKey: 'rabbitmq-docs',
+          normalizedUrl: 'https://www.rabbitmq.com/docs/consumer-cancel',
+          title: 'https://www.rabbitmq.com/docs/consumer-cancel',
+          rightsRef: 'RABBITMQ_DOCS_APACHE_2_0_OR_MPL_2_0',
+          score: 14,
+        },
+        {
+          evidenceId: 'ev-r-streams',
+          sourceKind: 'EXTERNAL',
+          publisherKey: 'rabbitmq-docs',
+          normalizedUrl: 'https://www.rabbitmq.com/docs/streams',
+          title: 'https://www.rabbitmq.com/docs/streams',
+          rightsRef: 'RABBITMQ_DOCS_APACHE_2_0_OR_MPL_2_0',
+          score: 28,
+        },
+      ],
+      [
+        { questionId: 'opt-k', question: 'kafka Có khả năng đọc lại sự kiện và nhiều nhóm consumer độc lập' },
+        { questionId: 'opt-r', question: 'rabbitmq Có khả năng đọc lại sự kiện và nhiều nhóm consumer độc lập' },
+      ],
+      4,
+      undefined,
+      PUBLISHER_INDEX_POLICY_VERSION_V2,
+    );
+    expect(mixedBalanced.slice(0, 2).map((c) => c.normalizedUrl)).toEqual([
+      'https://kafka.apache.org/43/design/design/',
+      'https://www.rabbitmq.com/docs/streams',
+    ]);
+  });
+
+  it('reads an explicit off-topic V2 seed within a tight source budget despite stronger index matches', async () => {
+    const seedUrl = 'https://www.postgresql.org/docs/17/tutorial-start.html';
+    const indexedUrl = 'https://www.postgresql.org/docs/17/ddl-generated-columns.html';
+    const candidates = await searchPublisherIndex({
+      version: 1,
+      subQuestions: [{ questionId: 'q1', question: 'PostgreSQL 17 generated columns' , desiredEvidenceKind: 'MANUAL' }],
+      queries: ['PostgreSQL 17 generated columns'],
+      publisherFamilies: ['postgresql-docs'],
+      clarificationNeeded: false,
+    }, {
+      policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2,
+      publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+      versionConstraint: '17',
+      maxIndexGets: 1,
+      seeds: [seedUrl],
+    }, new AbortController().signal, {
+      fetchUrl: async () => response(`<main><a href="${indexedUrl}">PostgreSQL generated columns stored or virtual</a></main>`),
+    });
+    const seed = candidates.find((candidate) => candidate.normalizedUrl === seedUrl);
+    const indexed = candidates.find((candidate) => candidate.normalizedUrl === indexedUrl);
+    expect(seed).toBeDefined();
+    expect(indexed).toBeDefined();
+
+    const readUrls: string[] = [];
+    const result = await collectResearchEvidence(candidates, {
+      policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2,
+      publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+      maxSourceGets: 1,
+    }, new AbortController().signal, {
+      fetchUrl: async (url) => {
+        readUrls.push(url.href);
+        return response(`<html><head><title>${url.pathname}</title></head><body><main><p>Unique documentation text from ${url.pathname}.</p></main></body></html>`);
+      },
+    });
+
+    expect(result.sourceGets).toBe(1);
+    expect(readUrls).toEqual([seedUrl]);
+    expect(result.evidence.map((evidence) => evidence.normalizedUrl)).toEqual([seedUrl]);
+    expect(result.failedUrls).toEqual([]);
   });
 });
