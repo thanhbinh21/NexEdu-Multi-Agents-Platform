@@ -136,6 +136,9 @@ describe('production deploy runtime contract', () => {
     const kongService = compose.match(/  kong:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const aiService = compose.match(/  ai-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     expect(aiService).toContain('mem_limit: 512m');
+    const aiWorker = compose.match(/  ai-worker:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
+    expect(aiWorker).toContain('mem_limit: 512m');
+    expect(aiWorker).toContain('NODE_OPTIONS: --max-old-space-size=320');
     const aiDispatcher = compose.match(/  ai-dispatcher:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const authService = compose.match(/  auth-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
     const courseService = compose.match(/  catalog-service:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nnetworks:|$)/)?.[0] ?? '';
