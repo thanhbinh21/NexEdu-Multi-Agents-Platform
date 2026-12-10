@@ -84,6 +84,35 @@ describe('Unified Main result projection', () => {
       multiPacket.passages.find((p: any) => p.sourceRef.refId === id).sourceRef.entityId));
     expect(distinctItems.size).toBeLessThanOrEqual(3);
   });
+  it('retains source attribution and license when a direct answer already includes the official URL', () => {
+    const url = 'https://raw.githubusercontent.com/redis/redis-doc/master/docs/data-types/hashes.md';
+    const refId = '00000000-0000-4000-8000-0000000000ff';
+    const answer = projectUnifiedDecision({ schemaVersion: 1, kind: 'ANSWER',
+      text: `Redis legacy source: ${url}`, sourceRefIds: [refId] }, {
+      passages: [{ sourceRef: { refId, sourceOwner: 'EXTERNAL', publisherKey: 'redis-docs', normalizedUrl: url } }],
+    } as any);
+    expect(answer.blocks[0].text).toContain('CC BY-SA 4.0');
+    expect(answer.blocks[0].text).toContain('https://github.com/redis/redis-doc/blob/master/LICENSE');
+    const longAnswer = projectUnifiedDecision({ schemaVersion: 1, kind: 'ANSWER',
+      text: 'Useful detail. '.repeat(1000).slice(0, 12_000 - url.length) + url, sourceRefIds: [refId] }, {
+      passages: [{ sourceRef: { refId, sourceOwner: 'EXTERNAL', publisherKey: 'redis-docs', normalizedUrl: url } }],
+    } as any);
+    expect(Array.from(longAnswer.blocks[0].text).length).toBeLessThanOrEqual(12_000);
+    expect(longAnswer.blocks[0].text).toContain(url);
+    expect(longAnswer.blocks[0].text).toContain('https://github.com/redis/redis-doc/blob/master/LICENSE');
+  });
+  it('withholds a direct answer when its source attribution alone cannot fit the response contract', () => {
+    const passages = Array.from({ length: 24 }, (_, index) => ({ sourceRef: {
+      refId: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, sourceOwner: 'EXTERNAL',
+      publisherKey: 'redis-docs', normalizedUrl: `https://raw.githubusercontent.com/redis/redis-doc/master/docs/${index}-${'a'.repeat(880)}.md`,
+    } }));
+    const answer = projectUnifiedDecision({ schemaVersion: 1, kind: 'ANSWER', text: 'Claim requiring attribution',
+      sourceRefIds: passages.map(p => p.sourceRef.refId) }, { passages } as any);
+    expect(answer.blocks[0].text).not.toContain('Claim requiring attribution');
+    expect(answer.blocks[0].text).toContain('nguồn');
+    expect(answer.blocks[0].evidence).toBe('GENERAL');
+    expect(answer.blocks[0].citationRefs).toEqual([]);
+  });
   it('projects a native request as a proposal and never claims the owner effect occurred', () => {
     const answer = projectUnifiedDecision({ schemaVersion: 1, kind: 'PREPARE', intent: { kind: 'ROADMAP', summary: 'Review access control' } }, packet);
     expect(answer.actionDecision).toEqual({ kind: 'PREPARE_CREATE', goal: 'Review access control' });
@@ -1939,10 +1968,10 @@ describe('Unified Main persisted invocation', () => {
     // Generic words or substring collisions must not trigger unrelated publishers.
     expect(inferApprovedPublisherKeys('Quản lý bài toán cấu trúc dữ liệu nội bộ')).toEqual([]);
 
-    // No-match returns NO_MATCH with 0 HTTP fetches (no nodejs-docs fallback).
+    // Unknown products return NO_MATCH with zero HTTP fetches.
     const noMatchFetch = vi.fn();
     const noMatch = await acquireApprovedExternalEvidence({
-      query: 'Redis Sorted Set leaderboard',
+      query: 'UnknownProduct leaderboard',
       signal: new AbortController().signal,
       runExpiresAt: new Date(Date.now() + 300_000),
       deps: { fetchUrl: noMatchFetch as any },

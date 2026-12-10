@@ -29,6 +29,7 @@ import type { CompanionLease } from './companion.service.js';
 import { APPROVED_PUBLISHERS, APPROVED_PUBLISHER_SCOPE_V2, matchApprovedPublisherUrl } from '../learning-research/publisher-manifest.js';
 import { buildAiContextPacket, buildNextWorkingState, buildSelectedSourceProjections, compactWorkingState, inferQueryPurpose, isExplicitTopicChange, isSelectedOverviewQuery, parseWorkingState, projectLearnerPreferenceConstraints, projectLearnerPreferenceRefs, projectPersistedWorkingTurns, projectSelectedPublicItemIds, publicRoadmapSnapshotFingerprint, resolveOrdinalReference } from './unified-context.js';
 import { acquireApprovedExternalEvidence, extractExternalUrls, inferApprovedPublisherKeys, rebuildPacketWithPassages } from './unified-external-acquisition.js';
+import { excerptWithinUtf16Limit } from '../learning-research/research-quality.js';
 
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 const duration = (days: number) => days * 86_400_000;
@@ -338,13 +339,26 @@ export function projectUnifiedDecision(raw: unknown, packet: AiContextPacketV1,
     }
     const externalUrls = [...new Set(citedPassages
       .map(p => p.sourceRef.sourceOwner === 'EXTERNAL' ? p.sourceRef.normalizedUrl : undefined)
-      .filter((url): url is string => typeof url === 'string' && !decision.text.includes(url)))];
-    const text = externalUrls.length
-      ? `${decision.text}\n\nNguồn tài liệu chính thức đã đối chiếu:\n${externalUrls.map(url => `- ${url}`).join('\n')}`
-      : decision.text;
+      .filter((url): url is string => typeof url === 'string'))];
+    const attributions = [...new Set(citedPassages.flatMap(p => {
+      const ref = p.sourceRef;
+      if (ref.sourceOwner !== 'EXTERNAL') return [];
+      const publisher = APPROVED_PUBLISHERS.find(item => item.publisherKey === ref.publisherKey);
+      return publisher?.attribution && publisher.licenseUrl ? [`${publisher.attribution} — ${publisher.licenseUrl}`] : [];
+    }))];
+    const suffix = [externalUrls.length ? `Nguồn tài liệu chính thức đã đối chiếu:\n${externalUrls.map(url => `- ${url}`).join('\n')}` : '',
+      ...attributions].filter(Boolean).map(part => `\n\n${part}`).join('');
+    if (suffix.length >= COMPANION_BOUNDS.answerChars) return companionDraftAnswerSchema.parse({
+      groundingStatus: 'GENERAL', blocks: [{ evidence: 'GENERAL', citationRefs: [],
+        text: 'Chưa thể cung cấp câu trả lời kèm đầy đủ nguồn tham khảo. Bạn có thể hỏi riêng từng phần cần đối chiếu để tiếp tục.' }],
+    });
+    const bodyLimit = Math.max(0, COMPANION_BOUNDS.answerChars - suffix.length);
+    const body = decision.text.length > bodyLimit
+      ? `${excerptWithinUtf16Limit(decision.text, Math.max(0, bodyLimit - 1)).trimEnd()}…` : decision.text;
+    const attributedText = `${body}${suffix}`;
     const evidence = catalogRefs.length ? 'GROUNDED' : 'GENERAL';
     return companionDraftAnswerSchema.parse({ groundingStatus: evidence,
-      blocks: [{ text, evidence, citationRefs: catalogRefs }] });
+      blocks: [{ text: attributedText, evidence, citationRefs: catalogRefs }] });
   }
   if (decision.kind === 'CLARIFY') return companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL',
     blocks: [{ text: decision.question, evidence: 'GENERAL', citationRefs: [] }] });

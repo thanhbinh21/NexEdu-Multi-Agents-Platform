@@ -899,7 +899,10 @@ export async function searchPublisherIndex(
           }
         } else {
           if (new URL(matchedIndex.normalizedUrl).pathname.endsWith('.md')) {
-            refs.push({ url: matchedIndex.normalizedUrl, title: body.match(/^#{1,6}\s+(.+)$/mu)?.[1] ?? publisher.label });
+            const frontmatter = body.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u)?.[1];
+            const title = frontmatter?.match(/^title:\s*["']?([^"'\r\n]+)["']?\s*$/mu)?.[1]
+              ?? body.match(/^#{1,6}\s+(.+)$/mu)?.[1] ?? publisher.label;
+            refs.push({ url: matchedIndex.normalizedUrl, title });
           }
           for (const match of body.matchAll(/\[([^\]\n]{1,300})\]\(([^\s)]+)\)/gu)) refs.push({ title: match[1]!, url: match[2]! });
         }
