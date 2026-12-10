@@ -18,24 +18,33 @@ Tài liệu hướng dẫn cấu trúc tổ chức và lưu trữ dữ liệu n�
 
 ```
 data/canonical/
-├── items/                             # Canonical Roadmap Items phân tách theo domain
-│   ├── part1-frontend-backend.ts      # 34 items: Frontend, Node.js, Spring Boot, Java
-│   ├── part2-backend-data.ts          # 35 items: SQL, PostgreSQL, Redis, Kafka, Microservices
-│   ├── part3-devops-cloud.ts          # 35 items: Docker, Kubernetes, Linux, Git, CI/CD, Cloud
-│   ├── part4-aiml-security-qa.ts      # 35 items: AI/ML, PyTorch, LLM, Security, QA, Testing
-│   └── index.ts                       # Aggregator xuất CANDIDATE_ITEMS
-├── roadmaps/                          # 70 Roadmaps (25 Role-based, 45 Skill-based)
+├── items/                             # Canonical Roadmap Items phân tách theo domain (188 items)
+│   ├── part1-frontend-backend.ts      # Base Frontend, Node.js, Spring Boot, Java
+│   ├── part2-backend-data.ts          # Base SQL, PostgreSQL, Redis, Kafka, Microservices
+│   ├── part3-devops-cloud.ts          # Base Docker, Kubernetes, Linux, Git, CI/CD, Cloud
+│   ├── part4-aiml-security-qa.ts      # Base AI/ML, PyTorch, LLM, Security, QA, Testing
+│   ├── wave1-frontend.ts              # 12 Wave 1 items: HTML/CSS, JS/TS, React/Next, Angular
+│   ├── wave1-backend.ts               # 13 Wave 1 items: Node, Python, Java, SQL/PG, Redis
+│   ├── wave1-devops-cloud.ts          # 11 Wave 1 items: Network, Docker, K8s, AWS, Linux, DevSecOps
+│   ├── wave1-data-ai-qa.ts            # 10 Wave 1 items: Data Eng, Analytics, AI/ML/LLM, QA, Scale
+│   ├── wave1-enrich-part1..4.ts       # Wave 1 enrichment patches cho 65 items (qua wave1-merge.ts)
+│   └── index.ts                       # Aggregator xuất CANDIDATE_ITEMS (188 items)
+├── roadmaps/                          # 70 Roadmaps (25 Role-based, 45 Skill-based; 35 nâng cấp Wave 1)
 │   ├── roles.ts                       # Base role roadmaps (Backend, Frontend, DevOps, AI, etc.)
 │   ├── roles-expanded.ts              # Specialized & expanded role roadmaps
 │   ├── skills.ts                      # Skill-based technology roadmaps
+│   ├── wave1-upgrades-roles.ts        # Wave 1 multi-stage upgrades cho 13 Role roadmaps
+│   ├── wave1-upgrades-skills.ts       # Wave 1 multi-stage upgrades cho 22 Skill roadmaps
 │   └── index.ts                       # Aggregator xuất ALL_CANDIDATE_ROADMAPS (70 roadmaps)
-├── sources/                           # Canonical Sources (Tài liệu đặc tả, chuẩn kỹ thuật)
+├── sources/                           # Canonical Sources (690 nguồn chính thức)
 │   ├── sources.ts
-│   └── index.ts                       # Xuất CANDIDATE_SOURCES
+│   ├── enrichment-wave1.ts            # 109 nguồn chính thức bổ sung cho Wave 1
+│   └── index.ts                       # Xuất CANDIDATE_SOURCES (690 sources)
 ├── resources/                         # Curated Resources & Item-Resource Mappings
 │   ├── resources.ts                   # Educational resources
 │   ├── mappings.ts                    # Verified associations
-│   └── index.ts                       # Xuất ROADMAP_RESOURCES & ITEM_RESOURCE_MAPPINGS
+│   ├── enrichment-wave1.ts            # Wave 1 FREE REVIEWED resources (191 mới, 36 promoted) & mappings (208 mới, 54 promoted)
+│   └── index.ts                       # Xuất ROADMAP_RESOURCES (515) & ITEM_RESOURCE_MAPPINGS (575)
 ├── coverage/                          # Historical crosswalk & coverage manifests
 │   ├── family-crosswalk.json          # 40 historical family crosswalk entries
 │   └── index.ts
@@ -49,12 +58,12 @@ data/canonical/
 
 ## 3. Các bất biến dữ liệu bắt buộc (Data Invariants)
 
-- **Dataset Content SHA-256 Hash**: `0d72207a32cc8b3d522430a4cc37278b4a6752cee713d3201e4338df35c9ec95`
-- **Roadmaps Total**: `70` (Role-based: `25`, Skill-based: `45`; không suy editorial acceptance từ số lượng)
-- **Canonical Items Total**: `142` (Unique stable IDs: 142)
-- **Sources Total**: `581`
-- **Resources Total**: `324`
-- **Item-Resource Mappings Total**: `367`
+- **Dataset Content SHA-256 Hash**: `002b4a00d866c09ddfc6be8c9b2750ee6ce552bdc474d4686bbc70988d15aecc`
+- **Roadmaps Total**: `70` (Role-based: `25`, Skill-based: `45`; Wave 1 upgraded: `35`; không suy editorial acceptance từ số lượng)
+- **Canonical Items Total**: `188` (Unique stable IDs: 188)
+- **Sources Total**: `690`
+- **Resources Total**: `515`
+- **Item-Resource Mappings Total**: `575`
 - **Historical Family Entries**: `40`
 
 ---
