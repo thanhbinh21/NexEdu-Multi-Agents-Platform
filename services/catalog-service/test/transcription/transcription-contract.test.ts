@@ -7,20 +7,28 @@ describe('Creator transcription contracts', () => {
     expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true' }).enabled).toBe(false);
     expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_MODE: 'mock', COURSE_TRANSCRIPTION_ENABLED: 'true' }).enabled).toBe(false);
   });
-  it('accepts the restored Gemini lane only in development', () => {
+  it('accepts configured Gemini transcription in development and production', () => {
     expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini' }))
       .toMatchObject({ enabled: true, mode: 'gemini', provider: 'gemini' });
-    expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini' }).enabled).toBe(false);
+    expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini' }))
+      .toMatchObject({ enabled: true, mode: 'gemini', provider: 'gemini' });
   });
-  it('keeps Course in charge of job availability while provider qualification stays in AI Service', () => {
+  it('accepts configured OpenAI-compatible transcription in development and production', () => {
     const testEnv = { NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'openai-compatible' };
     const config = readTranscriptionConfig(testEnv);
     expect(config.enabled).toBe(true);
     expect(config.model).toBe('ai-service:transcription');
     expect(config.provider).toBe('groq');
     expect(config.mode).toBe('openai-compatible');
-    expect(readTranscriptionConfig({ ...testEnv, NODE_ENV: 'production' }).enabled).toBe(false);
+    expect(readTranscriptionConfig({ ...testEnv, NODE_ENV: 'production' }))
+      .toMatchObject({ enabled: true, mode: 'openai-compatible', provider: 'groq' });
     expect(readTranscriptionConfig({ ...testEnv, COURSE_TRANSCRIPTION_ENABLED: 'false' }).enabled).toBe(false);
+  });
+  it('refuses mock transcription in production while retaining the development mock', () => {
+    expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'mock' }))
+      .toMatchObject({ enabled: true, mode: 'mock', provider: 'mock' });
+    expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'mock' }))
+      .toMatchObject({ enabled: false, mode: 'disabled', provider: 'disabled' });
   });
   it('rejects inverted, overlapping and out-of-range segments', () => {
     expect(segmentsSchema(10).safeParse([{ start: 4, end: 3, text: 'bad' }]).success).toBe(false);

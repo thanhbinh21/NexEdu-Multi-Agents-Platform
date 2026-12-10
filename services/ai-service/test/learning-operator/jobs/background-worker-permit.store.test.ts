@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { BackgroundWorkerReadiness } from '../../../src/learning-operator/jobs/background-worker-readiness.js';
 import { RedisBackgroundWorkerPermitStore } from '../../../src/learning-operator/jobs/background-worker-permit.store.js';
 
 const identity = { ownerId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', targetId: '11111111-1111-4111-8111-111111111111', leaseToken: 8, writerGeneration: 3 };
@@ -73,5 +74,32 @@ describe('AI background worker permits', () => {
     expect(renewed.permitValidUntil?.getTime()).toBe(expiresMs + 10_000);
 
     await expect(store.releaseWithPolicy(identity, policy, 'RESEARCH')).resolves.toBeUndefined();
+  });
+});
+
+describe('AI background worker readiness', () => {
+  it('heartbeats and checks readiness in a generation-scoped Redis lease', async () => {
+    const evaluate = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(1).mockResolvedValueOnce(1);
+    const readiness = new BackgroundWorkerReadiness(() => ({ eval: evaluate }));
+
+    await expect(readiness.heartbeat('worker-a', 7)).resolves.toBe(true);
+    await expect(readiness.hasHealthyWorker(7)).resolves.toBe(true);
+    await expect(readiness.remove('worker-a', 7)).resolves.toBe(true);
+    expect(evaluate.mock.calls.map(([, options]) => options.keys[0])).toEqual([
+      'nexedu:ai:background-worker-readiness:v1:{global}:generation:7',
+      'nexedu:ai:background-worker-readiness:v1:{global}:generation:7',
+      'nexedu:ai:background-worker-readiness:v1:{global}:generation:7',
+    ]);
+  });
+
+  it('fails closed for absent, expired, invalid-generation, or unavailable Redis evidence', async () => {
+    const unavailable = new BackgroundWorkerReadiness(() => null);
+    await expect(unavailable.hasHealthyWorker(7)).resolves.toBe(false);
+    await expect(unavailable.heartbeat('worker-a', 7)).resolves.toBe(false);
+    const expired = new BackgroundWorkerReadiness(() => ({ eval: vi.fn(async () => 0) }));
+    await expect(expired.hasHealthyWorker(7)).resolves.toBe(false);
+    await expect(expired.hasHealthyWorker(8)).resolves.toBe(false);
+    const invalid = new BackgroundWorkerReadiness(() => ({ eval: vi.fn(async () => 1) }));
+    await expect(invalid.hasHealthyWorker(0)).resolves.toBe(false);
   });
 });

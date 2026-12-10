@@ -13,7 +13,7 @@ This is the six-owner release contract. The pre-cutover Development release keep
 
 ## Allowed dependency direction
 
-Development binds these six owners to five Neon databases (Auth, Learning, Payment, AI, Platform on the former Notification project) and one persistent Docker PostgreSQL database (Catalog, `nexedu_catalog`). Historical Media/Notification and Catalog Neon sources are recovery-only. Exact bindings, role checks and retention status belong to the [database execution ledger](../roadmap/NEXEDU-DATABASE-ARCHITECTURE-AND-DATA-LIFECYCLE-MASTER-PLAN.md#64-execution-ledger).
+Development binds the Auth, Learning, Payment, and Platform owners to four Neon databases; AI and Catalog use separate databases and owner roles on local PostgreSQL on the same host. Platform reuses the former Notification project. Historical Media/Notification and Catalog Neon sources are recovery-only. Exact bindings, role checks and retention status belong to the [database execution ledger](../roadmap/NEXEDU-DATABASE-ARCHITECTURE-AND-DATA-LIFECYCLE-MASTER-PLAN.md#64-execution-ledger). This corrects the recorded baseline topology; it does not introduce a new architecture change.
 
 ```text
 Web → Kong → owning service API

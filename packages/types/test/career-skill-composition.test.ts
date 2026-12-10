@@ -26,7 +26,7 @@ describe('career skill composition', () => {
   it('upgrades a catalog Item choice to the whole corresponding Skill Roadmap when one exists', async () => {
     const result = await buildCareerSkillComposition(catalog(), [selection('manual-sql', 'SQL', { kind: 'ITEM', id: 'sql' })]);
     expect(result.outcomes[0]).toMatchObject({ status: 'FULL_ROADMAP', roadmapId: 'roadmap.sql' });
-    expect(result.outcomes[0]?.itemIds).toHaveLength(7);
+    expect(result.outcomes[0]?.itemIds).toHaveLength(8);
   });
   it('gives a selected CV or manual skill a completable learning path without a JD priority', async () => {
     const composition = await buildCareerSkillComposition(catalog(), [selection('cv-sql', 'SQL', undefined, 'UNSPECIFIED')]);
@@ -44,16 +44,24 @@ describe('career skill composition', () => {
 
     expect(result.outcomes.map(({ status }) => status)).toEqual(['FULL_ROADMAP', 'FULL_ROADMAP', 'FULL_ROADMAP', 'FULL_ROADMAP']);
     expect(result.outcomes[0]?.itemIds).toEqual([
-      'data-modeling-fundamentals', 'sql', 'sql-advanced-queries', 'sql-schema-evolution',
-      'sql-transactions', 'sql-query-plans', 'sql-safe-queries',
+      'data-modeling-fundamentals', 'sql', 'sql-views-constraints-triggers', 'sql-schema-evolution',
+      'sql-advanced-queries', 'sql-safe-queries', 'sql-transactions', 'sql-query-plans',
     ]);
-    expect(result.outcomes[1]?.itemIds).toEqual(['javascript-fundamentals', 'typescript-fundamentals']);
+    expect(result.outcomes[1]?.itemIds).toEqual([
+      'javascript-fundamentals', 'js-scope-closures-oop', 'typescript-fundamentals',
+      'ts-type-system-generics', 'ts-tsconfig-zod-boundaries',
+      'nodejs-backend-fundamentals', 'frontend-state-security-build', 'software-testing',
+    ]);
     expect(result.outcomes[2]?.itemIds).toEqual([
-      'linux-fundamentals', 'docker', 'docker-compose-orchestration', 'docker-security-best-practices',
+      'linux-fundamentals', 'docker', 'docker-multistage-buildkit',
+      'docker-networking-volumes', 'docker-compose-orchestration', 'docker-security-best-practices',
     ]);
     expect(result.outcomes[3]?.roadmapId).toBe('roadmap.git-github');
-    expect(result.outcomes[3]?.itemIds).toEqual(['git-collaboration', 'git-recovery', 'git-github-workflow', 'git-repository-hygiene']);
-    expect(result.canonicalItems.map(({ itemId }) => itemId)).toHaveLength(17);
+    expect(result.outcomes[3]?.itemIds).toEqual([
+      'git-collaboration', 'git-branching-strategies', 'git-recovery',
+      'git-github-workflow', 'git-repository-hygiene',
+    ]);
+    expect(result.canonicalItems.map(({ itemId }) => itemId)).toHaveLength(27);
     expect(result.canonicalItems.filter(({ itemId }) => result.outcomes[0]!.itemIds.includes(itemId)).every(({ importance }) => importance === 'REQUIRED')).toBe(true);
     expect(result.canonicalItems.filter(({ itemId }) => result.outcomes[1]!.itemIds.includes(itemId)).every(({ importance }) => importance === 'REQUIRED')).toBe(true);
     expect(result.canonicalItems.filter(({ itemId }) => result.outcomes[2]!.itemIds.includes(itemId)).every(({ importance }) => importance === 'OPTIONAL')).toBe(true);
@@ -63,7 +71,7 @@ describe('career skill composition', () => {
     const result = await buildCareerSkillComposition(catalog(), [selection('sql-advanced', 'SQL náng cao')]);
 
     expect(result.outcomes[0]).toMatchObject({ status: 'FULL_ROADMAP', roadmapId: 'roadmap.sql' });
-    expect(result.outcomes[0]?.itemIds).toHaveLength(7);
+    expect(result.outcomes[0]?.itemIds).toHaveLength(8);
   });
 
   it.each([

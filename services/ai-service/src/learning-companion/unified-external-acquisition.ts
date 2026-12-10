@@ -59,7 +59,10 @@ function hasBoundaryTerm(lowerText: string, term: string): boolean {
 }
 
 export function extractExternalUrls(text: string): string[] {
-  return [...new Set([...text.matchAll(/https?:\/\/[^\s<>"')\]]+/giu)].map(match => match[0]))].slice(0, 8);
+  const cleaned = [...text.matchAll(/https?:\/\/[^\s<>"')\]]+/giu)]
+    .map(match => match[0].replace(/[.,;:!?'"\])}]+$/u, ''))
+    .filter(Boolean);
+  return [...new Set(cleaned)].slice(0, 8);
 }
 
 export function inferApprovedPublisherKeys(query: string): string[] {
@@ -203,7 +206,7 @@ export async function acquireApprovedExternalEvidence(params: {
   };
   let usedIndexGets = 0;
   const needsIndexDiscovery = publisherFamilies.some(family => !seedPublishers.has(family));
-  const maxIndexGets = approvedSeeds.length && !needsIndexDiscovery ? 0 : UNIFIED_EXTERNAL_BOUNDS.maxIndexGets;
+  const maxIndexGets = UNIFIED_EXTERNAL_BOUNDS.maxIndexGets;
   let candidates: ResearchCandidateRef[] = [];
   try {
     candidates = await searchPublisherIndex(plan, {
@@ -233,6 +236,7 @@ export async function acquireApprovedExternalEvidence(params: {
   const seedUrlSet = new Set(approvedSeeds
     .map(u => matchApprovedPublisherUrl(u, APPROVED_PUBLISHER_SCOPE_V2)?.normalizedUrl)
     .filter((u): u is string => Boolean(u)));
+  const explicitSeedMode = Boolean(params.urls?.length && seedUrlSet.size > 0 && !needsIndexDiscovery);
   const balancedPool = subQuestions.length > 1
     ? selectBalancedCandidatesForQuestions(
         candidates,
@@ -242,11 +246,17 @@ export async function acquireApprovedExternalEvidence(params: {
         PUBLISHER_INDEX_POLICY_VERSION_V2,
       )
     : candidates;
+  const highestDiscoveredScore = balancedPool.reduce(
+    (max, candidate) => seedUrlSet.has(candidate.normalizedUrl) ? max : Math.max(max, candidate.score),
+    0,
+  );
   const balancedCandidates = [
-    ...balancedPool.filter(c => seedUrlSet.has(c.normalizedUrl)),
+    ...balancedPool
+      .filter(c => seedUrlSet.has(c.normalizedUrl))
+      .map(c => ({ ...c, score: Math.max(c.score, highestDiscoveredScore + 1) })),
     ...balancedPool.filter(c => !seedUrlSet.has(c.normalizedUrl)),
   ];
-  const hasGapOpportunity = subQuestions.length > 1
+  const hasGapOpportunity = !explicitSeedMode && subQuestions.length > 1
     && (candidates.length > UNIFIED_EXTERNAL_BOUNDS.maxSourceGets || usedIndexGets < maxIndexGets);
   const firstPassLimit = hasGapOpportunity
     ? Math.max(1, UNIFIED_EXTERNAL_BOUNDS.maxSourceGets - 1)
@@ -259,6 +269,7 @@ export async function acquireApprovedExternalEvidence(params: {
     maxChars: UNIFIED_EXTERNAL_BOUNDS.maxExcerptChars,
     maxExcerptChars: UNIFIED_EXTERNAL_BOUNDS.maxExcerptChars,
     maxSourceGets: firstPassLimit,
+    preserveCandidateOrder: subQuestions.length > 1,
     ...(params.excludeUrls?.size ? { excludeUrls: params.excludeUrls } : {}),
     queryTokens: tokens,
     timeoutMs: UNIFIED_EXTERNAL_BOUNDS.timeoutMs,
@@ -317,6 +328,7 @@ export async function acquireApprovedExternalEvidence(params: {
           maxChars: UNIFIED_EXTERNAL_BOUNDS.maxExcerptChars,
           maxExcerptChars: UNIFIED_EXTERNAL_BOUNDS.maxExcerptChars,
           maxSourceGets: remainingSourceGets,
+          preserveCandidateOrder: true,
           excludeUrls,
           queryTokens: tokens,
           timeoutMs: UNIFIED_EXTERNAL_BOUNDS.timeoutMs,

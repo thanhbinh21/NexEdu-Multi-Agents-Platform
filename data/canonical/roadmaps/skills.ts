@@ -6258,8 +6258,13 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "groups": [
       {
         "id": "foundation",
-        "title": "Nền tảng và thực hành",
+        "title": "Snapshot Git, Phân nhánh & Khôi phục Lịch sử",
         "order": 0
+      },
+      {
+        "id": "github-hygiene",
+        "title": "Quy trình Pull Request GitHub & Vệ sinh Repo",
+        "order": 1
       }
     ],
     "choiceSets": [],
@@ -6284,7 +6289,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "git-github-workflow",
         "itemId": "git-github-workflow",
-        "groupId": "foundation",
+        "groupId": "github-hygiene",
         "order": 2,
         "importance": "REQUIRED",
         "context": "Pull request và review trên GitHub: dùng trong phạm vi Git và GitHub."
@@ -6292,7 +6297,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "git-repository-hygiene",
         "itemId": "git-repository-hygiene",
-        "groupId": "foundation",
+        "groupId": "github-hygiene",
         "order": 3,
         "importance": "REQUIRED",
         "context": "Ignore rules, secret và tag phát hành: dùng trong phạm vi Git và GitHub."
@@ -7844,8 +7849,18 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "groups": [
       {
         "id": "foundation",
-        "title": "Nền tảng và thực hành",
+        "title": "Ngôn ngữ Java Core, Collections & I/O",
         "order": 0
+      },
+      {
+        "id": "concurrency-jvm",
+        "title": "Streams, Concurrency & Chẩn đoán JVM",
+        "order": 1
+      },
+      {
+        "id": "build-testing",
+        "title": "Build Tools, JUnit 5 & Mockito Testing",
+        "order": 2
       }
     ],
     "choiceSets": [],
@@ -7870,7 +7885,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "java-concurrency",
         "itemId": "java-concurrency",
-        "groupId": "foundation",
+        "groupId": "concurrency-jvm",
         "order": 2,
         "importance": "REQUIRED",
         "context": "Concurrency và Java Memory Model: dùng trong phạm vi Java."
@@ -7878,7 +7893,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "java-jvm-diagnostics",
         "itemId": "java-jvm-diagnostics",
-        "groupId": "foundation",
+        "groupId": "concurrency-jvm",
         "order": 3,
         "importance": "REQUIRED",
         "context": "Chẩn đoán JVM có bằng chứng: dùng trong phạm vi Java."
@@ -7886,7 +7901,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "java-build-testing",
         "itemId": "java-build-testing",
-        "groupId": "foundation",
+        "groupId": "build-testing",
         "order": 4,
         "importance": "REQUIRED",
         "context": "Build và kiểm thử ứng dụng Java: dùng trong phạm vi Java."
@@ -11424,8 +11439,13 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "groups": [
       {
         "id": "foundation",
-        "title": "Nền tảng và thực hành",
+        "title": "Giao thức TCP/IP, Subnets, Switching & NAT",
         "order": 0
+      },
+      {
+        "id": "application-ops",
+        "title": "DNS, TLS 1.3, Proxy & Chẩn đoán Linux Stack",
+        "order": 1
       }
     ],
     "choiceSets": [],
@@ -11450,7 +11470,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "networking-dns-resolution",
         "itemId": "networking-dns-resolution",
-        "groupId": "foundation",
+        "groupId": "application-ops",
         "order": 2,
         "importance": "REQUIRED",
         "context": "DNS resolution và cache: dùng trong phạm vi Mạng máy tính."
@@ -11458,7 +11478,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "networking-tls-certificates",
         "itemId": "networking-tls-certificates",
-        "groupId": "foundation",
+        "groupId": "application-ops",
         "order": 3,
         "importance": "REQUIRED",
         "context": "TLS và chứng chỉ máy chủ: dùng trong phạm vi Mạng máy tính."
@@ -11466,7 +11486,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "networking-intermediaries",
         "itemId": "networking-intermediaries",
-        "groupId": "foundation",
+        "groupId": "application-ops",
         "order": 4,
         "importance": "REQUIRED",
         "context": "Proxy, load balancer và trust boundary: dùng trong phạm vi Mạng máy tính."
@@ -15955,8 +15975,18 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "groups": [
       {
         "id": "foundation",
-        "title": "Nền tảng và thực hành",
+        "title": "Nền tảng DI/IoC & Spring Web MVC",
         "order": 0
+      },
+      {
+        "id": "data-security",
+        "title": "Dữ liệu JPA/Transactions & Bảo mật JWT",
+        "order": 1
+      },
+      {
+        "id": "testing-ops",
+        "title": "Kiểm thử Tích hợp, Actuator & Vận hành",
+        "order": 2
       }
     ],
     "choiceSets": [],
@@ -15981,7 +16011,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "spring-boot-persistence",
         "itemId": "spring-boot-persistence",
-        "groupId": "foundation",
+        "groupId": "data-security",
         "order": 2,
         "importance": "REQUIRED",
         "context": "Persistence và transaction với Spring Data JPA: dùng trong phạm vi Spring Boot."
@@ -15989,7 +16019,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "spring-boot-security",
         "itemId": "spring-boot-security",
-        "groupId": "foundation",
+        "groupId": "data-security",
         "order": 3,
         "importance": "REQUIRED",
         "context": "Spring Security và authorization theo resource: dùng trong phạm vi Spring Boot."
@@ -15997,7 +16027,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "spring-boot-testing",
         "itemId": "spring-boot-testing",
-        "groupId": "foundation",
+        "groupId": "testing-ops",
         "order": 4,
         "importance": "REQUIRED",
         "context": "Unit và integration test cho Spring Boot: dùng trong phạm vi Spring Boot."
@@ -16005,7 +16035,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "spring-boot-operations",
         "itemId": "spring-boot-operations",
-        "groupId": "foundation",
+        "groupId": "testing-ops",
         "order": 5,
         "importance": "REQUIRED",
         "context": "Health, Actuator và đóng gói Spring Boot: dùng trong phạm vi Spring Boot."
@@ -16454,8 +16484,18 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
     "groups": [
       {
         "id": "foundation",
-        "title": "Nền tảng và thực hành",
+        "title": "Mô hình Quan hệ, DDL, Views & Schema Evolution",
         "order": 0
+      },
+      {
+        "id": "querying-safety",
+        "title": "Truy vấn Nâng cao & An toàn SQL",
+        "order": 1
+      },
+      {
+        "id": "transactions-perf",
+        "title": "Giao dịch ACID & Indexing/Query Plans",
+        "order": 2
       }
     ],
     "choiceSets": [],
@@ -16480,8 +16520,8 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "sql-advanced-queries",
         "itemId": "sql-advanced-queries",
-        "groupId": "foundation",
-        "order": 2,
+        "groupId": "querying-safety",
+        "order": 10,
         "importance": "REQUIRED",
         "context": "Subquery, CTE và window function: dùng trong phạm vi SQL."
       },
@@ -16489,31 +16529,31 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "id": "sql-schema-evolution",
         "itemId": "sql-schema-evolution",
         "groupId": "foundation",
-        "order": 3,
+        "order": 2,
         "importance": "REQUIRED",
         "context": "DDL và migration an toàn: dùng trong phạm vi SQL."
       },
       {
         "id": "sql-transactions",
         "itemId": "sql-transactions",
-        "groupId": "foundation",
-        "order": 4,
+        "groupId": "transactions-perf",
+        "order": 20,
         "importance": "REQUIRED",
         "context": "Transaction, isolation và ràng buộc dữ liệu: dùng trong phạm vi SQL."
       },
       {
         "id": "sql-query-plans",
         "itemId": "sql-query-plans",
-        "groupId": "foundation",
-        "order": 5,
+        "groupId": "transactions-perf",
+        "order": 21,
         "importance": "REQUIRED",
         "context": "Index và đọc query plan: dùng trong phạm vi SQL."
       },
       {
         "id": "sql-safe-queries",
         "itemId": "sql-safe-queries",
-        "groupId": "foundation",
-        "order": 6,
+        "groupId": "querying-safety",
+        "order": 11,
         "importance": "REQUIRED",
         "context": "Parameter binding và SQL injection: dùng trong phạm vi SQL."
       }

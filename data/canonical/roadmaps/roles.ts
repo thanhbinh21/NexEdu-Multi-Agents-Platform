@@ -885,8 +885,38 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
     "groups": [
       {
         "id": "foundation",
-        "title": "Nền tảng và thực hành",
+        "title": "Nền tảng Lập trình, Git & Mạng máy tính",
         "order": 0
+      },
+      {
+        "id": "api-security",
+        "title": "Giao thức HTTP, Thiết kế API & Bảo mật",
+        "order": 1
+      },
+      {
+        "id": "storage-caching",
+        "title": "Bộ nhớ đệm Redis & Xử lý Tác vụ nền",
+        "order": 2
+      },
+      {
+        "id": "java-runtime",
+        "title": "Java Core, Concurrency & Chẩn đoán JVM",
+        "order": 3
+      },
+      {
+        "id": "postgresql-sql",
+        "title": "Cơ sở dữ liệu SQL & PostgreSQL",
+        "order": 4
+      },
+      {
+        "id": "spring-boot-backend",
+        "title": "Phát triển Backend với Spring Boot",
+        "order": 5
+      },
+      {
+        "id": "testing-scale",
+        "title": "Kiểm thử, CI/CD & Kiến trúc Phân tán",
+        "order": 6
       }
     ],
     "choiceSets": [
@@ -3689,7 +3719,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "http-api-fundamentals",
         "itemId": "http-api-fundamentals",
-        "groupId": "foundation",
+        "groupId": "api-security",
         "order": 6,
         "importance": "REQUIRED",
         "context": "HTTP và API: dùng trong phạm vi Lập trình viên Backend."
@@ -3697,7 +3727,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "backend-api-security",
         "itemId": "backend-api-security",
-        "groupId": "foundation",
+        "groupId": "api-security",
         "order": 7,
         "importance": "REQUIRED",
         "context": "Danh tính phiên và quyền trên API: dùng trong phạm vi Lập trình viên Backend."
@@ -3705,7 +3735,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "backend-cache-consistency",
         "itemId": "backend-cache-consistency",
-        "groupId": "foundation",
+        "groupId": "storage-caching",
         "order": 8,
         "importance": "REQUIRED",
         "context": "Cache và tính nhất quán: dùng trong phạm vi Lập trình viên Backend."
@@ -3713,7 +3743,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "backend-background-work",
         "itemId": "backend-background-work",
-        "groupId": "foundation",
+        "groupId": "storage-caching",
         "order": 9,
         "importance": "REQUIRED",
         "context": "Queue, retry và idempotency: dùng trong phạm vi Lập trình viên Backend."
@@ -3721,39 +3751,39 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "software-testing",
         "itemId": "software-testing",
-        "groupId": "foundation",
-        "order": 10,
+        "groupId": "testing-scale",
+        "order": 32,
         "importance": "REQUIRED",
         "context": "Nền tảng Kiểm thử Phần mềm: dùng trong phạm vi Lập trình viên Backend."
       },
       {
         "id": "cicd-pipeline-design",
         "itemId": "cicd-pipeline-design",
-        "groupId": "foundation",
-        "order": 11,
+        "groupId": "testing-scale",
+        "order": 33,
         "importance": "REQUIRED",
         "context": "Thiết kế Quy trình CI/CD Hiện đại: GitHub Actions và GitLab CI: dùng trong phạm vi Lập trình viên Backend."
       },
       {
         "id": "cicd-fundamentals",
         "itemId": "cicd-fundamentals",
-        "groupId": "foundation",
-        "order": 12,
+        "groupId": "testing-scale",
+        "order": 34,
         "importance": "REQUIRED",
         "context": "Nền tảng CI/CD: dùng trong phạm vi Lập trình viên Backend."
       },
       {
         "id": "backend-distributed-failures",
         "itemId": "backend-distributed-failures",
-        "groupId": "foundation",
-        "order": 13,
+        "groupId": "testing-scale",
+        "order": 35,
         "importance": "REQUIRED",
         "context": "Timeout và lỗi phân tán: dùng trong phạm vi Lập trình viên Backend."
       },
       {
         "id": "java-fundamentals",
         "itemId": "java-fundamentals",
-        "groupId": "foundation",
+        "groupId": "java-runtime",
         "order": 14,
         "importance": "REQUIRED",
         "context": "Nền tảng Java: dùng trong phạm vi Lập trình viên Backend.",
@@ -3766,7 +3796,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "java-io-streams",
         "itemId": "java-io-streams",
-        "groupId": "foundation",
+        "groupId": "java-runtime",
         "order": 15,
         "importance": "REQUIRED",
         "context": "Java I/O và xử lý luồng dữ liệu: dùng trong phạm vi Lập trình viên Backend.",
@@ -3779,7 +3809,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "java-concurrency",
         "itemId": "java-concurrency",
-        "groupId": "foundation",
+        "groupId": "java-runtime",
         "order": 16,
         "importance": "REQUIRED",
         "context": "Concurrency và Java Memory Model: dùng trong phạm vi Lập trình viên Backend.",
@@ -3792,7 +3822,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "java-jvm-diagnostics",
         "itemId": "java-jvm-diagnostics",
-        "groupId": "foundation",
+        "groupId": "java-runtime",
         "order": 17,
         "importance": "REQUIRED",
         "context": "Chẩn đoán JVM có bằng chứng: dùng trong phạm vi Lập trình viên Backend.",
@@ -3805,7 +3835,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "java-build-testing",
         "itemId": "java-build-testing",
-        "groupId": "foundation",
+        "groupId": "java-runtime",
         "order": 18,
         "importance": "REQUIRED",
         "context": "Build và kiểm thử ứng dụng Java: dùng trong phạm vi Lập trình viên Backend.",
@@ -3818,7 +3848,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "data-modeling-fundamentals",
         "itemId": "data-modeling-fundamentals",
-        "groupId": "foundation",
+        "groupId": "postgresql-sql",
         "order": 19,
         "importance": "REQUIRED",
         "context": "Nền tảng Mô hình hóa Dữ liệu: dùng trong phạm vi Lập trình viên Backend.",
@@ -3831,7 +3861,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "sql",
         "itemId": "sql",
-        "groupId": "foundation",
+        "groupId": "postgresql-sql",
         "order": 20,
         "importance": "REQUIRED",
         "context": "SQL: dùng trong phạm vi Lập trình viên Backend.",
@@ -3844,7 +3874,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "sql-advanced-queries",
         "itemId": "sql-advanced-queries",
-        "groupId": "foundation",
+        "groupId": "postgresql-sql",
         "order": 21,
         "importance": "REQUIRED",
         "context": "Subquery, CTE và window function: dùng trong phạm vi Lập trình viên Backend.",
@@ -3857,7 +3887,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "sql-schema-evolution",
         "itemId": "sql-schema-evolution",
-        "groupId": "foundation",
+        "groupId": "postgresql-sql",
         "order": 22,
         "importance": "REQUIRED",
         "context": "DDL và migration an toàn: dùng trong phạm vi Lập trình viên Backend.",
@@ -3870,7 +3900,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "sql-transactions",
         "itemId": "sql-transactions",
-        "groupId": "foundation",
+        "groupId": "postgresql-sql",
         "order": 23,
         "importance": "REQUIRED",
         "context": "Transaction, isolation và ràng buộc dữ liệu: dùng trong phạm vi Lập trình viên Backend.",
@@ -3883,7 +3913,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "sql-query-plans",
         "itemId": "sql-query-plans",
-        "groupId": "foundation",
+        "groupId": "postgresql-sql",
         "order": 24,
         "importance": "REQUIRED",
         "context": "Index và đọc query plan: dùng trong phạm vi Lập trình viên Backend.",
@@ -3896,7 +3926,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "sql-safe-queries",
         "itemId": "sql-safe-queries",
-        "groupId": "foundation",
+        "groupId": "postgresql-sql",
         "order": 25,
         "importance": "REQUIRED",
         "context": "Parameter binding và SQL injection: dùng trong phạm vi Lập trình viên Backend.",
@@ -3909,7 +3939,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "spring-boot-foundations",
         "itemId": "spring-boot-foundations",
-        "groupId": "foundation",
+        "groupId": "spring-boot-backend",
         "order": 26,
         "importance": "REQUIRED",
         "context": "Nền tảng Spring Boot: dùng trong phạm vi Lập trình viên Backend.",
@@ -3922,7 +3952,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "spring-boot-web",
         "itemId": "spring-boot-web",
-        "groupId": "foundation",
+        "groupId": "spring-boot-backend",
         "order": 27,
         "importance": "REQUIRED",
         "context": "Spring Boot MVC, validation và lỗi HTTP: dùng trong phạm vi Lập trình viên Backend.",
@@ -3935,7 +3965,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "spring-boot-persistence",
         "itemId": "spring-boot-persistence",
-        "groupId": "foundation",
+        "groupId": "spring-boot-backend",
         "order": 28,
         "importance": "REQUIRED",
         "context": "Persistence và transaction với Spring Data JPA: dùng trong phạm vi Lập trình viên Backend.",
@@ -3948,7 +3978,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "spring-boot-security",
         "itemId": "spring-boot-security",
-        "groupId": "foundation",
+        "groupId": "spring-boot-backend",
         "order": 29,
         "importance": "REQUIRED",
         "context": "Spring Security và authorization theo resource: dùng trong phạm vi Lập trình viên Backend.",
@@ -3961,7 +3991,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "spring-boot-testing",
         "itemId": "spring-boot-testing",
-        "groupId": "foundation",
+        "groupId": "spring-boot-backend",
         "order": 30,
         "importance": "REQUIRED",
         "context": "Unit và integration test cho Spring Boot: dùng trong phạm vi Lập trình viên Backend.",
@@ -3974,7 +4004,7 @@ const BASE_ROLE_ROADMAPS: Roadmap[] = [
       {
         "id": "spring-boot-operations",
         "itemId": "spring-boot-operations",
-        "groupId": "foundation",
+        "groupId": "spring-boot-backend",
         "order": 31,
         "importance": "REQUIRED",
         "context": "Health, Actuator và đóng gói Spring Boot: dùng trong phạm vi Lập trình viên Backend.",

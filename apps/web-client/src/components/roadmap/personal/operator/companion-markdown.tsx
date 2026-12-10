@@ -63,6 +63,7 @@ function formatProseCitations(
 }
 
 const BACKTICK_UUID_CITATION_PATTERN = /`(\[\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\s*,\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})*\s*\])`/giu;
+const BACKTICK_PAREN_CITATION_PATTERN = /\((ref|source|nguồn)\s+(`?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`?(?:\s*,\s*`?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`?)*)\)/giu;
 
 export function formatCompanionDisplayText(
   text: string,
@@ -74,7 +75,8 @@ export function formatCompanionDisplayText(
 ): string {
   return text.split(/(```[\s\S]*?```)/g).map((chunk) => {
     if (chunk.startsWith('```') && chunk.endsWith('```') && chunk.length >= 6) return chunk;
-    const normalizedChunk = chunk.replace(BACKTICK_UUID_CITATION_PATTERN, '$1');
+    const normalizedChunk = chunk.replace(BACKTICK_UUID_CITATION_PATTERN, '$1')
+      .replace(BACKTICK_PAREN_CITATION_PATTERN, (_match, label: string, ids: string) => `(${label} ${ids.replace(/`/gu, '')})`);
     return normalizedChunk.split(/(`[^`]+`)/g).map((part) => (
       part.startsWith('`') && part.endsWith('`') ? part : formatProseCitations(part, options)
     )).join('');
@@ -95,8 +97,8 @@ export function formatInlineText(text: string): React.ReactNode {
     const boldItalicMatch = remaining.match(/^(.*?)\*\*\*([^*]+)\*\*\*([\s\S]*)$/);
     // 3. Bold: **text**
     const boldMatch = remaining.match(/^(.*?)\*\*([^*]+)\*\*([\s\S]*)$/);
-    // 4. Italic: *text* (excluding cases like * list items if any)
-    const italicMatch = remaining.match(/^(.*?)\*([^*]+)\*([\s\S]*)$/);
+    // Emphasis must touch non-whitespace text and cannot consume an inline code span.
+    const italicMatch = remaining.match(/^(.*?)\*([^\s*`](?:[^*`]*[^\s*`])?)\*([\s\S]*)$/);
     // 5. Safe Link: [label](url) — http/https or root-relative only
     const linkMatch = remaining.match(/^(.*?)\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)([\s\S]*)$/);
 

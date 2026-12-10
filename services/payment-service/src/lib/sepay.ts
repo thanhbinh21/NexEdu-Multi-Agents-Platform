@@ -87,6 +87,9 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
     throw new Error('SEPAY_API_URL must be a valid HTTPS endpoint');
   }
   const webhookMode = env.SEPAY_WEBHOOK_MODE?.trim().toLowerCase() || 'live';
+  if (webhookMode !== 'test' && webhookMode !== 'live') {
+    throw new Error('SEPAY_WEBHOOK_MODE must be test or live');
+  }
   if (env.NODE_ENV === 'development') {
     if (webhookMode !== 'test') {
       throw new Error('Development payment requires an explicitly configured Test Mode webhook');
@@ -98,15 +101,23 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
     if (!sandboxAccount || sandboxAccount !== accountNumber || env.SEPAY_SANDBOX_CONFIRMED !== 'true') {
       throw new Error('Development payment requires an explicitly confirmed SePay sandbox account');
     }
-  } else {
-    if (webhookMode !== 'live') {
-      throw new Error('Test Mode webhook cannot be used outside development');
+  } else if (webhookMode === 'test') {
+    if (env.NODE_ENV !== 'production') {
+      throw new Error('SePay Test Mode requires development or production runtime');
     }
+    if (apiHost !== 'userapi-sandbox.sepay.vn') {
+      throw new Error('Production Test Mode requires the SePay sandbox API host');
+    }
+    const sandboxAccount = env.SEPAY_SANDBOX_ACCOUNT?.trim();
+    if (!sandboxAccount || sandboxAccount !== accountNumber || env.SEPAY_SANDBOX_CONFIRMED !== 'true') {
+      throw new Error('Production Test Mode requires an explicitly confirmed SePay sandbox account');
+    }
+  } else {
     if (apiHost === 'userapi-sandbox.sepay.vn') {
       throw new Error('The SePay sandbox API host cannot be used outside development');
     }
   }
-  const webhookSecret = env.NODE_ENV === 'development'
+  const webhookSecret = webhookMode === 'test'
     ? required('SEPAY_TEST_WEBHOOK_SECRET')
     : required('SEPAY_WEBHOOK_SECRET');
   if (/^(replace-with|change-this)/i.test(webhookSecret)) {

@@ -33,7 +33,7 @@ function callbackFailure(request: NextRequest, oauthCookieName: string | null): 
       request.nextUrl.searchParams.get('returnTo'),
       isLink,
     );
-  return withGooglePkceCleanup(NextResponse.redirect(new URL(href, request.url)), oauthCookieName);
+  return withGooglePkceCleanup(NextResponse.redirect(new URL(href, process.env.APP_ORIGIN || request.url)), oauthCookieName);
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -73,7 +73,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (isLink) {
       if (data?.linked !== true) return callbackFailure(request, oauthCookieName);
       const safeReturnTo = normalizeReturnIntent(data.returnTo) || '/profile?tab=security';
-      const destination = new URL(safeReturnTo, request.url);
+      const destination = new URL(safeReturnTo, process.env.APP_ORIGIN || request.url);
       if (destination.pathname === '/profile' && destination.searchParams.get('tab') === 'security') {
         destination.searchParams.set('oauthStatus', 'google_linked');
       }
@@ -86,7 +86,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       if (typeof data?.reauthTicket !== 'string' || !Number.isFinite(maxAge) || maxAge <= 0) {
         return callbackFailure(request, oauthCookieName);
       }
-      const destination = new URL('/profile?tab=security&oauthStatus=google_reauthenticated', request.url);
+      const destination = new URL('/profile?tab=security&oauthStatus=google_reauthenticated', process.env.APP_ORIGIN || request.url);
       return withCookieHeaders(withGooglePkceCleanup(NextResponse.redirect(destination), oauthCookieName), [
         { name: 'authReauth', value: data.reauthTicket, maxAge },
       ]);
@@ -94,7 +94,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     if (typeof data?.accessToken !== 'string' || typeof data?.refreshToken !== 'string'
       || !data.session || !data.user) return callbackFailure(request, oauthCookieName);
-    const destination = new URL(loginDestination(data.user.role, data.returnTo ?? null), request.url);
+    const destination = new URL(loginDestination(data.user.role, data.returnTo ?? null), process.env.APP_ORIGIN || request.url);
     const response = withGooglePkceCleanup(NextResponse.redirect(destination), oauthCookieName);
     return withCookieHeaders(response, [
       ...buildAuthSessionCookieEntries({

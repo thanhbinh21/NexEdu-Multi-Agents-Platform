@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 vi.mock('@/lib/server/api-client', () => ({ callApi: vi.fn(), fetchAuthenticatedCompanionAttachment: vi.fn(), uploadAuthenticatedCompanionAttachment: vi.fn() }));
 import { callApi, fetchAuthenticatedCompanionAttachment, uploadAuthenticatedCompanionAttachment } from '@/lib/server/api-client';
@@ -14,6 +14,20 @@ const request = (body: unknown, site = origin) => new NextRequest(`${origin}/api
 });
 describe('Companion BFF trust boundary', () => {
   beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.unstubAllEnvs());
+  it('accepts configured HTTPS origin behind the proxy and rejects internal or foreign origins', async () => {
+    vi.stubEnv('APP_ORIGIN', 'https://nexedu.click');
+    const body = { requestId: id, expectedRevision: 1, text: 'HTTP 401 là gì?' };
+    const proxyRequest = (site: string) => new NextRequest('https://0.0.0.0:3000/api/learning-companion/conversations', {
+      method: 'POST', headers: { origin: site, 'content-type': 'application/json', 'x-expected-user-id': 'student' }, body: JSON.stringify(body),
+    });
+    vi.mocked(callApi).mockResolvedValue({ success: true, code: 202, message: 'OK', data: { turnId: id }, trace_id: '' });
+    expect((await companionCommand(proxyRequest('https://nexedu.click'), 'turn', id)).status).toBe(202);
+    for (const site of ['https://0.0.0.0:3000', 'http://nexedu.click', 'https://foreign.example']) {
+      expect((await companionCommand(proxyRequest(site), 'turn', id)).status).toBe(403);
+    }
+    expect(callApi).toHaveBeenCalledTimes(1);
+  });
   it('recovers a turn by its original request with a strict actor-bound GET', async () => {
     const requestId = '00000000-0000-4000-8000-000000000002';
     const url = `${origin}/api/learning-companion/conversations/${id}/turns?requestId=${requestId}`;

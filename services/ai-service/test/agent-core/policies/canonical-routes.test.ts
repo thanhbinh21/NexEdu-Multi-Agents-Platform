@@ -11,6 +11,19 @@ import { validateProviderConfiguration } from '../../../src/agent-core/policies/
 import { aiInferenceIntentV1Schema, buildAiProviderRouteSetConsent, isCurrentAiProviderRouteSetConsent } from '../../../src/agent-core/policies/canonical-routes.js';
 
 describe('canonical CPM route configuration', () => {
+  it('serves approved unified routes in production only with explicit dispatch, cache and active authority', () => {
+    const env = { ...configured(), NODE_ENV: 'production', CACHE_REDIS_URL: 'redis://fixture', AI_PROVIDER_DISPATCH_ENABLED: 'true' };
+    const candidates = (input: NodeJS.ProcessEnv, active = true) => {
+      const routes = loadAiPolicy(input, active, catalog).canonicalRoutes;
+      if (routes?.status !== 'READY') throw new Error('fixture not configured');
+      return routes.candidates('GROUNDED_CHAT');
+    };
+    expect(candidates(env).some(profile => profile.enabled)).toBe(true);
+    expect(candidates({ ...env, AI_PROVIDER_DISPATCH_ENABLED: undefined }).every(profile => !profile.enabled)).toBe(true);
+    expect(candidates({ ...env, AI_PROVIDER_DISPATCH_ENABLED: 'false' }).every(profile => !profile.enabled)).toBe(true);
+    expect(candidates({ ...env, CACHE_REDIS_URL: '' }).every(profile => !profile.enabled)).toBe(true);
+    expect(candidates(env, false).every(profile => !profile.enabled)).toBe(true);
+  });
   it('keeps the new unified routes independent from active legacy provider scopes', () => {
     const key = 'legacy-test-key';
     const model = 'openai/gpt-oss-120b';
@@ -85,6 +98,14 @@ describe('canonical CPM route configuration', () => {
     const ownerIntent = { ...intent, consent: { ...intent.consent,
       profileVersion: scopedConsent.routeSetVersion, routeSet: scopedConsent } };
     expect(aiInferenceIntentV1Schema.safeParse(ownerIntent).success).toBe(true);
+    const analysis = { ...ownerIntent, purpose: 'ANALYSIS', taskClass: 'KNOWLEDGE_SYNTHESIS',
+      outputSchemaRef: 'ai.analysis.result.v3', maxOutputTokens: 32_000 };
+    expect(aiInferenceIntentV1Schema.safeParse(analysis).success).toBe(true);
+    expect(aiInferenceIntentV1Schema.safeParse({ ...analysis, maxOutputTokens: 32_001 }).success).toBe(false);
+    expect(aiInferenceIntentV1Schema.safeParse({ ...analysis, outputSchemaRef: 'ai.analysis.result.v2' }).success).toBe(false);
+    expect(aiInferenceIntentV1Schema.safeParse({ ...ownerIntent, maxOutputTokens: 12_001 }).success).toBe(false);
+    expect(aiInferenceIntentV1Schema.safeParse({ ...analysis, purpose: 'STUDY', taskClass: 'STUDY_TURN',
+      outputSchemaRef: 'ai.study.batch.v1' }).success).toBe(false);
     const request = { resource: { kind: 'UNIFIED_RUN', id: ownerIntent.runId, revision: 1 }, inputSchema: ownerIntent.outputSchemaRef,
       dataPolicy: 'OWNER_SCOPED_READ', input: ownerIntent, options: { maxOutputTokens: 64 },
       consent: { accepted: true, profileVersion: scopedConsent.routeSetVersion, termsVersion: ownerIntent.consent.termsVersion } } as never;

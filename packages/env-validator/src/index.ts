@@ -87,6 +87,25 @@ const livePaymentProviderEnvSchema = z.object({
   SEPAY_API_TOKEN: z.string().min(1),
 });
 
+const confirmedSandboxPaymentProviderEnvSchema = z.object({
+  SEPAY_ACCOUNT_NUMBER: z.string().trim().min(1),
+  SEPAY_BANK_ACCOUNT: z.string().trim().min(1).optional(),
+  SEPAY_BANK_NAME: z.string().trim().min(1),
+  SEPAY_ACCOUNT_NAME: z.string().trim().min(1),
+  SEPAY_WEBHOOK_MODE: z.literal('test'),
+  SEPAY_TEST_WEBHOOK_SECRET: z.string().trim().min(1),
+  SEPAY_API_URL: z.string().url().refine((value) => {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname.toLowerCase() === 'userapi-sandbox.sepay.vn';
+  }),
+  SEPAY_API_TOKEN: z.string().trim().min(1),
+  SEPAY_SANDBOX_ACCOUNT: z.string().trim().min(1),
+  SEPAY_SANDBOX_CONFIRMED: z.literal('true'),
+}).refine((value) =>
+  value.SEPAY_SANDBOX_ACCOUNT === value.SEPAY_ACCOUNT_NUMBER
+  && (!value.SEPAY_BANK_ACCOUNT || value.SEPAY_BANK_ACCOUNT === value.SEPAY_ACCOUNT_NUMBER),
+);
+
 // Service discovery noi bo (payment -> course de verify price)
 const internalServiceEnvSchema = z.object({
   COURSE_SERVICE_URL: z.string().url('COURSE_SERVICE_URL must be valid URL').optional(),
@@ -275,7 +294,11 @@ export const validatePaymentServiceEnv = () => {
     internalServiceEnvSchema,
   );
 
-  if (env.NODE_ENV !== 'development' && !livePaymentProviderEnvSchema.safeParse(process.env).success) {
+  if (env.NODE_ENV === 'production' && env.SEPAY_WEBHOOK_MODE === 'test') {
+    if (!confirmedSandboxPaymentProviderEnvSchema.safeParse(process.env).success) {
+      throw new Error('Payment service requires a complete confirmed SePay sandbox configuration.');
+    }
+  } else if (env.NODE_ENV !== 'development' && !livePaymentProviderEnvSchema.safeParse(process.env).success) {
     throw new Error('Payment service requires a complete Live SePay configuration.');
   }
   return env;

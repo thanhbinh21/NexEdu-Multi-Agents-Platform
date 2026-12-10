@@ -8,7 +8,7 @@ export const AI_UNIFIED_ENGINE_VERSION = 'UNIFIED_V1';
 export const AI_ANALYSIS_BODY_MAX_CHARS = 24_000;
 export const AI_UNIFIED_LIMITS = {
   runGenerates: 6,
-  runDeadlineMs: 180_000,
+  runDeadlineMs: 600_000,
   correctiveRounds: 2,
   analystCorrectiveRounds: 1,
   childDepth: 1,
@@ -19,9 +19,10 @@ export const AI_UNIFIED_LIMITS = {
   metadataRetentionDays: 365,
   preferenceRetentionDays: 365,
   mainInputTokens: 20_000,
-  mainOutputTokens: 6_000,
+  mainOutputTokens: 12_000,
   childInputTokens: 16_000,
   childOutputTokens: 12_000,
+  analystOutputTokens: 32_000,
 } as const;
 
 export const AI_PROFILE_V2_KEYS = [

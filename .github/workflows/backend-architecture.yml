@@ -24,6 +24,9 @@ jobs:
       - name: Generate owner Prisma clients
         run: pnpm prisma:generate:all
 
+      - name: Build shared packages
+        run: pnpm build:shared
+
       - name: Validate owner Prisma schemas
         env:
           DATABASE_URL: postgresql://127.0.0.1:5432/schema_validation

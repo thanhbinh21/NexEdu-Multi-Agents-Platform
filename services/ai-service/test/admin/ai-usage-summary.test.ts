@@ -280,3 +280,249 @@ it('LNK-04: returns complete empty historical fields and NONE source when 0 hist
   expect(status).toHaveBeenCalledWith(200);
   expect(res.data.historical.source).toBe('NONE');
 });
+
+it('OPS-01: estimates configured USD cost transparently without overwriting provider-reported billing and rejects unpriced or missing usage', async () => {
+  const {
+    estimateAttemptCostUsdMicros,
+    loadConfiguredUsagePricing,
+    summarizeSafeAiRequestError,
+  } = await import('../../src/admin/ai-usage-pricing.js');
+
+  const pricing = loadConfiguredUsagePricing({
+    NEXEDU_AI_ESTIMATED_PRICING_JSON: JSON.stringify({
+      'custom-model': { inputMicrosPerMillion: 500_000, outputMicrosPerMillion: 1_500_000 },
+    }),
+  });
+  expect(estimateAttemptCostUsdMicros({
+    provider: 'openai-compatible',
+    model: 'deepseek-v4.1-flash',
+    logicalModel: 'deepseek-v4.1-flash',
+    observedInputTokens: 1_000_000,
+    observedOutputTokens: 500_000,
+    observedUsdMicros: null,
+  }, pricing)).toEqual({ costUsdMicros: 280_000, basis: 'ESTIMATED_CONFIGURED' });
+
+  expect(estimateAttemptCostUsdMicros({
+    provider: 'openrouter',
+    model: 'custom-model',
+    logicalModel: 'custom-model',
+    observedInputTokens: 100_000,
+    observedOutputTokens: 100_000,
+    observedUsdMicros: 9_999,
+  }, pricing)).toEqual({ costUsdMicros: 9_999, basis: 'PROVIDER_REPORTED' });
+
+  expect(estimateAttemptCostUsdMicros({
+    provider: 'openrouter',
+    model: 'custom-free-model',
+    logicalModel: 'custom-free-model',
+    observedInputTokens: 1_000,
+    observedOutputTokens: 500,
+    observedUsdMicros: 0,
+  }, pricing)).toEqual({ costUsdMicros: 0, basis: 'PROVIDER_REPORTED' });
+
+  expect(estimateAttemptCostUsdMicros({
+    provider: 'openai-compatible',
+    model: 'deepseek-v4.1-flash',
+    logicalModel: 'deepseek-v4.1-flash',
+    observedInputTokens: null,
+    observedOutputTokens: null,
+    observedUsdMicros: null,
+  }, pricing)).toEqual({ costUsdMicros: null, basis: 'UNPRICED' });
+
+  expect(summarizeSafeAiRequestError('FAILED', { reason: 'PROVIDER_RESPONSE_INVALID', rawSecret: 'sk-leak' }, [
+    'SETTLED|DIAG=FINISH_LENGTH',
+  ])).toBe('Vượt giới hạn độ dài phản hồi');
+  expect(summarizeSafeAiRequestError('FAILED', { reason: 'PROVIDER_RESPONSE_INVALID' }, [
+    'SETTLED|DIAG=INVALID_UNIFIED_RESULT',
+  ])).not.toContain('sk-leak');
+  expect(summarizeSafeAiRequestError('SETTLED', null, [])).toBeNull();
+});
+
+it('OPS-02: readAiOperationsUsage excludes historical tables, enforces exact totals-vs-list math, and serves controller view=operations', async () => {
+  const { readAiOperationsUsage } = await import('../../src/admin/ai-usage-summary.js');
+  const now = new Date('2026-12-10T06:00:00.000Z');
+  const db = {
+    $queryRaw: vi.fn()
+      .mockResolvedValueOnce([
+        {
+          totalRequests: 3,
+          succeeded: 1,
+          failed: 1,
+          unknown: 1,
+          pending: 0,
+          missingUsageRequests: 1,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          provider: 'openai-compatible',
+          model: 'deepseek-v4.1-flash',
+          logicalModel: 'deepseek-v4.1-flash',
+          reportedRequests: 1,
+          resolvableRequests: 2,
+          reportedPricedAttempts: 1,
+          reportedUsdMicros: 500,
+          fallbackKnownAttempts: 1,
+          fallbackInputTokens: 1_000,
+          fallbackOutputTokens: 500,
+          knownAttempts: 2,
+          knownInputTokens: 2_000,
+          knownOutputTokens: 1_000,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 'req-3',
+          requestId: 'r-3',
+          createdAt: now,
+          capability: 'companion-text',
+          purpose: 'ANALYSIS',
+          provider: 'openai-compatible',
+          model: 'deepseek-v4.1-flash',
+          logicalModel: 'deepseek-v4.1-flash',
+          rawStatus: 'SETTLED',
+          result: null,
+          attemptCount: 2,
+          knownUsageAttempts: 2,
+          inputTokens: 2_000,
+          outputTokens: 1_000,
+          reportedUsdMicros: 500,
+          reportedPricedAttempts: 1,
+          fallbackKnownAttempts: 1,
+          fallbackInputTokens: 1_000,
+          fallbackOutputTokens: 500,
+          outcomes: ['SETTLED|OPENAI_COMPATIBLE'],
+        },
+        {
+          id: 'req-2',
+          requestId: 'r-2',
+          createdAt: new Date(now.getTime() - 10_000),
+          capability: 'companion-text',
+          purpose: 'MAIN',
+          provider: 'openai-compatible',
+          model: 'deepseek-v4.1-flash',
+          logicalModel: 'deepseek-v4.1-flash',
+          rawStatus: 'FAILED',
+          result: { reason: 'PROVIDER_RESPONSE_INVALID' },
+          attemptCount: 1,
+          knownUsageAttempts: 0,
+          inputTokens: null,
+          outputTokens: null,
+          reportedUsdMicros: 0,
+          reportedPricedAttempts: 0,
+          fallbackKnownAttempts: 0,
+          fallbackInputTokens: 0,
+          fallbackOutputTokens: 0,
+          outcomes: ['SETTLED|DIAG=FINISH_LENGTH'],
+        },
+        {
+          id: 'req-1',
+          requestId: 'r-1',
+          createdAt: new Date(now.getTime() - 20_000),
+          capability: 'companion-text',
+          purpose: 'STUDY',
+          provider: 'openai-compatible',
+          model: 'deepseek-v4.1-flash',
+          logicalModel: 'deepseek-v4.1-flash',
+          rawStatus: 'UNKNOWN',
+          result: { reason: 'UNKNOWN_OUTCOME' },
+          attemptCount: 1,
+          knownUsageAttempts: 0,
+          inputTokens: null,
+          outputTokens: null,
+          reportedUsdMicros: 0,
+          reportedPricedAttempts: 0,
+          fallbackKnownAttempts: 0,
+          fallbackInputTokens: 0,
+          fallbackOutputTokens: 0,
+          outcomes: ['GENERATE_OPENAI_COMPATIBLE_CALLER_ABORTED_HTTP_NONE'],
+        },
+      ]),
+  };
+  const range = usageRange('2026-12-09T17:00:00.000Z', '2026-12-10T17:00:00.000Z');
+  const ops = await readAiOperationsUsage(db as never, range, { limit: 25 });
+  const sqlAll = db.$queryRaw.mock.calls.map((c) => String((c[0] as { sql?: string })?.sql ?? '')).join('\n');
+  expect(sqlAll).toContain('ai_provider_requests');
+  expect(sqlAll).not.toContain('ai_historical_usage_requests');
+  expect(ops.summary).toMatchObject({
+    totalRequests: 3,
+    succeeded: 1,
+    failed: 1,
+    unknown: 1,
+    pending: 0,
+    inputTokens: 2_000,
+    outputTokens: 1_000,
+    totalTokens: 3_000,
+    costBasis: 'MIXED',
+    pricedRequests: 2,
+  });
+  expect(ops.summary.pricedRequests).toBeLessThanOrEqual(ops.summary.totalRequests);
+  // 500 reported + configured estimate on (1000 in, 500 out) = 500 + 280 = 780 micros
+  expect(ops.summary.estimatedCostUsdMicros).toBe(780);
+  expect(ops.items).toHaveLength(3);
+  expect(ops.items[0]).toMatchObject({
+    requestId: 'r-3',
+    status: 'SUCCEEDED',
+    costBasis: 'MIXED',
+    estimatedCostUsdMicros: 780,
+    errorSummary: null,
+  });
+  expect(ops.items[1]).toMatchObject({ requestId: 'r-2', status: 'FAILED', errorSummary: 'Vượt giới hạn độ dài phản hồi' });
+  expect(ops.items[2]).toMatchObject({ requestId: 'r-1', status: 'UNKNOWN', errorSummary: 'Hết thời gian chờ hoặc bị hủy giữa chừng' });
+
+  const auth = { assertAdminActor: vi.fn().mockResolvedValue(undefined) };
+  const controller = new AdminAiController(db as never, {} as never, auth as never);
+  const statusFn = vi.fn();
+  db.$queryRaw
+    .mockResolvedValueOnce([{ totalRequests: 0, succeeded: 0, failed: 0, unknown: 0, pending: 0, missingUsageRequests: 0 }])
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([]);
+  const ctrlRes = await controller.getUsage('25', undefined, {
+    headers: { authorization: 'Bearer ok', 'x-user-id': 'admin-1', 'x-trace-id': 't-ops' },
+  }, { status: statusFn }, 'operations', '2026-12-09T17:00:00Z', '2026-12-10T17:00:00Z') as { data: { summary: { totalRequests: number }; items: unknown[] } };
+  expect(statusFn).toHaveBeenCalledWith(200);
+  expect(ctrlRes.data.summary.totalRequests).toBe(0);
+  expect(ctrlRes.data.items).toEqual([]);
+});
+
+it('includes current transcription in operational totals and list without inventing usage or double counting CPM', async () => {
+  const { readAiOperationsUsage } = await import('../../src/admin/ai-usage-summary.js');
+  const db = { $queryRaw: vi.fn()
+    .mockResolvedValueOnce([{ totalRequests: 1, succeeded: 1, failed: 0, unknown: 0, pending: 0, missingUsageRequests: 1 }])
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ id: 'transcription:t-1', requestId: 't-1', createdAt: new Date(),
+      capability: 'transcription', purpose: null, provider: 'gemini', model: 'gemini-3.5-flash-lite',
+      logicalModel: 'gemini-3.5-flash-lite', rawStatus: 'SETTLED', result: null, attemptCount: 0,
+      knownUsageAttempts: 0, inputTokens: null, outputTokens: null, outcomes: [] }]) };
+  const ops = await readAiOperationsUsage(db as never, usageRange('2026-12-09T00:00:00Z', '2026-12-10T00:00:00Z'), { capability: 'transcription' });
+  const sql = db.$queryRaw.mock.calls.map(call => String((call[0] as { sql?: string }).sql)).join('\n');
+  expect(sql).toContain('FROM ai_transcription_requests');
+  expect(sql).toMatch(/NOT EXISTS[\s\S]*caller_service[\s\S]*request_id/u);
+  expect(sql).not.toContain('ai_historical_usage_requests');
+  expect(ops.summary).toMatchObject({ totalRequests: 1, succeeded: 1, missingUsageRequests: 1,
+    inputTokens: 0, outputTokens: 0, pricedRequests: 0, estimatedCostUsdMicros: null });
+  expect(ops.items[0]).toMatchObject({ capability: 'transcription', status: 'SUCCEEDED',
+    inputTokens: null, outputTokens: null, totalTokens: null, estimatedCostUsdMicros: null });
+});
+
+it('OPS-03: includes provider-reported cost even when token usage is missing', async () => {
+  const { readAiOperationsUsage } = await import('../../src/admin/ai-usage-summary.js');
+  const db = {
+    $queryRaw: vi.fn()
+      .mockResolvedValueOnce([{ totalRequests: 1, succeeded: 0, failed: 0, unknown: 1, pending: 0, missingUsageRequests: 1 }])
+      .mockResolvedValueOnce([{
+        provider: 'openrouter', model: 'custom-model', logicalModel: 'custom-model',
+        reportedRequests: 1, resolvableRequests: 0, reportedPricedAttempts: 1, reportedUsdMicros: 900,
+        fallbackKnownAttempts: 0, fallbackInputTokens: 0, fallbackOutputTokens: 0,
+        knownAttempts: 0, knownInputTokens: 0, knownOutputTokens: 0,
+      }])
+      .mockResolvedValueOnce([]),
+  };
+
+  const ops = await readAiOperationsUsage(db as never, usageRange('2026-12-09T00:00:00Z', '2026-12-10T00:00:00Z'), {});
+  const modelSql = (db.$queryRaw.mock.calls[1]?.[0] as { sql?: string }).sql ?? '';
+  const reportedCostFilter = modelSql.match(/sum\(a\.observed_usd_micros\) FILTER \(\s*WHERE([\s\S]*?)\), 0\)::bigint AS "reportedUsdMicros"/u)?.[1] ?? '';
+
+  expect(reportedCostFilter).not.toMatch(/observed_(input|output)_tokens/u);
+  expect(ops.summary).toMatchObject({ estimatedCostUsdMicros: 900, costBasis: 'PROVIDER_REPORTED', pricedRequests: 1 });
+});

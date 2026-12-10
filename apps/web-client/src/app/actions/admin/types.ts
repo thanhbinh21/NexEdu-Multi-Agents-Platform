@@ -236,7 +236,7 @@ export interface OrderEventHistoryDto {
   events: OrderEventItemDto[];
 }
 
-export type TechnicalMonitoringMode = 'development' | 'observability' | 'unknown';
+export type TechnicalMonitoringMode = 'development' | 'disabled' | 'observability' | 'unknown';
 export type TechnicalMonitoringStatus = 'DISABLED' | 'OPERATIONAL' | 'DEGRADED' | 'UNKNOWN';
 
 export interface AdminTechnicalMonitoringDto {

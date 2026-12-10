@@ -21,6 +21,32 @@ describe('Google handoff callback recovery', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each(['failure', 'login', 'link', 'reauth'] as const)('uses the configured public origin for %s behind the production proxy', async (flow) => {
+    vi.stubEnv('APP_ORIGIN', 'https://nexedu.click');
+    vi.stubEnv('NODE_ENV', 'production');
+    const data = flow === 'link'
+      ? { linked: true, returnTo: '/profile?tab=security' }
+      : flow === 'reauth'
+        ? { reauthTicket: 'server-only-proof', expiresAt: new Date(Date.now() + 300_000).toISOString() }
+        : { accessToken: 'access', refreshToken: 'refresh', session: { persistence: 'session', expiresAt: new Date(Date.now() + 3600_000).toISOString() }, user: { role: 'LEARNER' } };
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ success: true, data }) });
+    const query = new URLSearchParams();
+    if (flow !== 'failure') query.set('handoff', 'single-use-handoff');
+    if (flow === 'link') query.set('oauthLink', '1');
+    if (flow === 'reauth') query.set('oauthReauth', '1');
+    const request = new NextRequest(`https://0.0.0.0:3000/auth/google/callback?${query}`, {
+      headers: { cookie: `accessToken=${currentAccessToken()}`, 'x-forwarded-host': 'attacker.example', 'x-forwarded-proto': 'http' },
+    });
+    const response = await GET(request);
+    const destination = new URL(response.headers.get('location')!);
+    expect(destination.origin).toBe('https://nexedu.click');
+    expect(destination.pathname).toBe(flow === 'failure' ? '/login' : flow === 'login' ? '/dashboard' : '/profile');
+    expect(response.headers.get('set-cookie')).toContain('HttpOnly; Secure; SameSite=Lax');
+    expect(destination.href).not.toContain('single-use-handoff');
+    expect(destination.href).not.toContain('server-only-proof');
   });
 
   it('returns a failed Register handoff to Register with its safe continuation', async () => {

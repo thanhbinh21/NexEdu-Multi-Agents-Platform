@@ -96,7 +96,7 @@ export async function companionConsent(request: NextRequest, conversationId: str
 }
 export async function companionDelete(request: NextRequest, conversationId: string) {
   if (!uuid.safeParse(conversationId).success) return invalid();
-  if (request.headers.get('origin') !== request.nextUrl.origin || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') return invalid(403);
+  if (request.headers.get('origin') !== (process.env.APP_ORIGIN || request.nextUrl.origin) || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') return invalid(403);
   return proxy(request, `${prefix}/conversations/${conversationId}`, 'DELETE');
 }
 
@@ -282,7 +282,7 @@ export async function companionAttachment(
   const path = `/conversations/${conversationId}/attachments${attachmentId ? `/${attachmentId}${action ? `/${action}` : ''}` : ''}`;
 
   if (attachmentId && action === 'upload' && method === 'PUT') {
-    if (request.headers.get('origin') !== request.nextUrl.origin || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') return invalid(403);
+    if (request.headers.get('origin') !== (process.env.APP_ORIGIN || request.nextUrl.origin) || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') return invalid(403);
     const mimeType = request.headers.get('content-type')?.toLowerCase();
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType ?? '')) return invalid(415);
     const contentLength = request.headers.get('content-length');
@@ -321,7 +321,7 @@ export async function companionAttachment(
   }
 
   if (attachmentId && !action && method === 'DELETE') {
-    if (request.headers.get('origin') !== request.nextUrl.origin || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') {
+    if (request.headers.get('origin') !== (process.env.APP_ORIGIN || request.nextUrl.origin) || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') {
       return invalid(403);
     }
     return proxy(request, prefix + path, 'DELETE');

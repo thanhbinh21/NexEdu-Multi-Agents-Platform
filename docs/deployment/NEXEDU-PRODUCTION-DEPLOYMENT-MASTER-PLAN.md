@@ -1,6 +1,9 @@
-﻿# NexEdu Production Deployment Master Plan
+# NexEdu Production Deployment Master Plan
 
-> **PLAN FINALIZATION — quyết định PO 09/12/2026.** Chỉ cập nhật tài liệu, đối chiếu source/ENV và SSH read-only. Chưa authorize installation, sửa source/config, chuyển secrets, migration, deployment hoặc LIVE provider calls.
+> **CURRENT — 10/12/2026: P0–P6 / G6 PASS — PUBLIC GO-LIVE.** PO explicitly approved P6 after §8.14. Web/API are public over HTTPS; temporary P4/P5 egress fences removed. Existing 4GB/no-monitor/SePay Test Mode/provider/consent/CPM/accounting controls retained. Final evidence §8.15; operations guide §9.
+
+> **IMPLEMENTATION RESUMED — PO09/12/2026:** sự cố C đã xử lý; tiếp tục P1/P2 từ Ledger§8. Chỉ dùng nhánh `deploy` kế thừa `binhdevk4`, PO authorize commit/push nhánh này và Actions build/publish7 GHCR images. Không force-push hoặc push vào `binhdevk4`; P1–P6 tiếp tục cùng `deploy`. P3 stop writers/data cutover/migration, LIVE/money và public go-live vẫn cần xác nhận/quyền riêng.
+> **Authorization lịch sử:** PO đã authorize P1/P2 ngày09/12/2026. P3 dừng local writers/cutover/apply migration phải PO xác nhận trước; commit/push, LIVE calls, giao dịch thật và public go-live vẫn cần quyền riêng. Evidence mới nhất ở execution ledger §8.
 > Khi được giao implementation: dùng Superpowers executing-plans/subagent-driven-development, TDD cho sửa hành vi, review và verification-before-completion; Ponytail giữ thay đổi nhỏ nhất. Không tự commit/push.
 
 **Goal:** chạy toàn bộ nghiệp vụ NexEdu trên VPS 4GB hiện hữu, kế thừa local đang hoạt động; Codex làm kỹ thuật, PO phối hợp dashboard khi cần.
@@ -137,32 +140,32 @@ NS/DKIM records, registry digest, resource IDs và secret-dependent fields phả
 
 ### P1 — Images/config kế thừa (song song P2)
 
-- [ ] Reuse Dockerfile/overlay/loader; thêm mode selection vào existing deploy path, map SDK disabled và Admin monitoring state theo §2.2. Giữ jobs/transcription/embedded roles hiện hành.
-- [ ] Bind `course-transcription-worker` theo §2.2, dùng existing Catalog entrypoint/image; worker hiện không được chạy khi chỉ dùng overlay cũ. Smoke worker readiness/audio tooling và approved transcription journey trước claim Creator transcription ready, không gọi LIVE khi chưa có quyền.
-- [ ] Kết xuất ENV runtime từ local, chỉ đổi bảng §2.1; role-specific secrets, AI dispatcher không có provider keys. Validate required fields privately, gồm Payment mode compatibility.
-- [ ] Reuse `node scripts/operations/render-kong-config.mjs production` rồi `production --check`; source Kong JWT/internal/identity contract giữ nguyên. Validate merged Compose, không dump secret output.
-- [ ] Build Linux amd64 Web+sáu services ngoài VPS; smoke native dependencies/Prisma/generated paths; publish GHCR immutable commit tag/resolved digests. AI roles cùng image; enrollment worker dùng Catalog image. Minimal manual workflow/Deploy đủ cho lần đầu.
-- [ ] Reconcile schema release migrations/allowlist, reuse `scripts/operations/package-schema-release.mjs` và package/verify commands. Runtime Dockerfile loại Prisma assets nên migration dùng schema release artifact/tooling riêng, không thêm secrets vào image. Không pending thì verify ledger/grants, không apply lại.
-- [ ] Thay blocker `scripts/operations/deploy-lightsail.sh` bằng sequence an toàn tối thiểu sau khi production migration target path đã rõ; không bypass Development guard để chạy Production. TDD cho script/behavior mới, reuse regression/tooling tests; không lặp cleanup đã đạt.
+- [x] Reuse Dockerfile/overlay/loader; thêm mode selection vào existing deploy path, map SDK disabled và Admin monitoring state theo §2.2. Giữ jobs/transcription/embedded roles hiện hành.
+- [x] Bind `course-transcription-worker` theo §2.2, dùng existing Catalog entrypoint/image; entrypoints/audio tooling đã smoke; runtime readiness và approved transcription journey thuộc P4/P5 trước claim Creator transcription ready, không gọi LIVE khi chưa có quyền.
+- [x] Kết xuất ENV runtime từ local, chỉ đổi bảng §2.1; role-specific secrets, AI dispatcher không có provider keys. Validate required fields privately, gồm Payment mode compatibility.
+- [x] Reuse `node scripts/operations/render-kong-config.mjs production` rồi `production --check`; source Kong JWT/internal/identity contract giữ nguyên. Validate merged Compose, không dump secret output.
+- [x] Build Linux amd64 Web+sáu services ngoài VPS; smoke native dependencies/Prisma/generated paths; publish GHCR immutable commit tag/resolved digests. AI roles cùng image; enrollment worker dùng Catalog image. Minimal manual workflow/Deploy đủ cho lần đầu.
+- [x] Reconcile schema release migrations/allowlist, reuse `scripts/operations/package-schema-release.mjs` và package/verify commands. Runtime Dockerfile loại Prisma assets nên migration dùng schema release artifact/tooling riêng, không thêm secrets vào image. Artifact đã verify trên VPS; owner ledger/grants còn thiếu ở Catalog/AI xử lý trong P3. Không pending thì không apply lại.
+- [x] Thay blocker `scripts/operations/deploy-lightsail.sh` bằng sequence an toàn tối thiểu sau khi production migration target path đã rõ; không bypass Development guard để chạy Production. TDD cho script/behavior mới, reuse regression/tooling tests; không lặp cleanup đã đạt.
 
-**G1 trước start app:** images pull được, env/config/Kong hợp lệ, schema artifact sẵn, Payment config compatible; không cần full automated CD.
+**G1 P1/P2 preparation PASS (evidence §8.5), final Backend CI PASS; G3 vẫn bắt buộc trước writers. G1 trước start app:** images pull được, env/config/Kong hợp lệ, schema artifact sẵn, Payment config compatible; không cần full automated CD.
 
 ### P2 — Host/ingress (song song P1 và PO DNS/OAuth)
 
-- [ ] **Codex đầu tiên khi approve:** chốt working-tree/config delta, recheck SSH target, cài Docker/Compose/Dokploy pinned release nếu vẫn thiếu. Review installer, không sửa key/firewall hoặc nâng system packages không cần thiết.
-- [ ] Một Compose project ổn định/private app-data networks, explicit edge chỉ Web/Kong; admin qua SSH tunnel. Resolve host3000 Dokploy/Web conflict; Traefik target container ports. Data/admin ports không public kể cả Docker bypass UFW.
-- [ ] Secrets directory/permissions, volumes/paths/ACME state; chưa nối active app writers trước G3. PO DNS, Codex kiểm NS/cert challenge/TLS; route chưa có backend trước P4 ghi đúng trạng thái.
-- [ ] Registry pull/Dokploy manual deployment path sẵn; không cần webhook token.
+- [x] **Codex đầu tiên khi approve:** chốt working-tree/config delta, recheck SSH target, cài Docker/Compose/Dokploy pinned release nếu vẫn thiếu. Review installer, không sửa key/firewall hoặc nâng system packages không cần thiết.
+- [x] Một Compose project ổn định/private app-data networks, explicit edge chỉ Web/Kong; admin qua SSH tunnel. Resolve host3000 Dokploy/Web conflict; Traefik target container ports. Data/admin ports không public kể cả Docker bypass UFW.
+- [x] Secrets directory/permissions, volumes/paths/ACME state; chưa nối active app writers trước G3. PO DNS, Codex kiểm NS/cert challenge/TLS; route chưa có backend trước P4 ghi đúng trạng thái.
+- [x] Registry login/pull và existing Codex Compose prepare path sẵn; Dokploy control plane/UI qua SSH tunnel. Chưa tạo/start NexEdu app từ UI hoặc vận hành stack thứ hai; không cần webhook token.
 
 **G2:** host foundation/management private/SSH còn hoạt động; DNS/TLS đạt trước HTTPS go-live. Không start data writers để thử ingress.
 
 ### P3 — Backup và chuyển một nơi chạy
 
-- [ ] Giữ 5 Neon URLs, 2 Redis endpoints và Cloudinary hiện hữu; verify owner/role identities privately. Catalog local là dữ liệu cần chuyển host, giữ database/user/password/IDs và cross-owner references.
+- [ ] Giữ4 Neon owner URLs,2 Redis endpoints và Cloudinary hiện hữu; verify owner/role identities privately. Catalog và AI hiện cùng PostgreSQL local nhưng database/role riêng, đều cần chuyển host, giữ database/user/password/IDs và cross-owner references.
 - [ ] Inventory media references/Cloudinary assets; local uploads còn dùng phải backup/mount persistent; không để overlay fallback s3 hoặc container-local storage làm mất assets khi recreate.
 - [ ] Sau khi host/images sẵn mới chốt cutover với PO. Codex dừng admissions/worker/writers local qua lifecycle hiện có, drain bounded, record outbox/offsets/pending tasks. Không chạy local/VPS đồng thời trên shared DB/Redis/providers; không reset permits/UNKNOWN/reservations.
-- [ ] Consistent Catalog pg_dump+grants/checksum, giữ source original/off-host copy trước migration/cutover. Bảo vệ Neon history/receipts/accounting, không restore cloud DB nếu vẫn dùng target cũ. Kafka preserve quiesced volume/clusterID/offsets hoặc chứng minh reconciled handover nếu broker mới; không bắt đầu queue trống cho nhanh, không copy live logs/PG directory mù.
-- [ ] Restore Catalog lên VPS và kiểm IDs/counts/owner invariants/media references. Lần restore cutover là evidence thật, không bắt dựng thêm rehearsal stack. Nếu pending migration: apply verified schema release một owner/lần, grants đúng role; không reset/down-migrate/reseed. Nếu không pending chỉ verify.
+- [ ] Consistent Catalog và AI pg_dump+grants/checksum, giữ source original/off-host copy trước migration/cutover. Bảo vệ Neon history/receipts/accounting, không restore cloud DB nếu vẫn dùng target cũ. Kafka preserve quiesced volume/clusterID/offsets hoặc chứng minh reconciled handover nếu broker mới; không bắt đầu queue trống cho nhanh, không copy live logs/PG directory mù.
+- [ ] Restore Catalog và AI lên VPS và kiểm IDs/counts/owner invariants/media references. Lần restore cutover là evidence thật, không bắt dựng thêm rehearsal stack. Nếu pending migration: apply verified schema release một owner/lần, grants đúng role; không reset/down-migrate/reseed. Nếu không pending chỉ verify.
 
 **G3 trước active writers:** backup/checksums/restore readback đạt, bindings/queue đúng, local writers đã dừng/fence, schema/grants đủ. Không yêu cầu paid snapshot/DR campaign để bắt đầu nhưng không bỏ data protection.
 
@@ -177,19 +180,19 @@ NS/DKIM records, registry digest, resource IDs và secret-dependent fields phả
 
 ### P5 — Focused smoke và rollback check
 
-- [ ] HTTPS browser home/catalog, login/logout/Google cookies, Student/Creator/Admin permissions, learning data/progress, media, creator workspace. Scoped fixture writes theo approval; synthetic evidence không chứng minh human usefulness.
-- [ ] JWT/ownership/internal route/spoofed headers checks, Kong ingress và service auth, no secret/error disclosure. Code regressions kiểm trên đúng Development boundary trước release; Production smoke trong scope được duyệt.
-- [ ] Một scoped event journey: outbox→Kafka→consumer→persisted readback, worker health/no duplicate effects; reuse historical fault tests khi không đổi boundary.
-- [ ] Integration smoke OAuth/media/email/SePay/AI theo quyền riêng. Không tự chuyển khoản hoặc gọi provider; AI consent→CPM→worker→result/reload/SSE và usage ledger cần bounded LIVE approval. Chưa có quyền ghi NOT VERIFIED, không giả PASS/full serving.
-- [ ] Giữ current + compatible previous digests/config, kiểm rollback command/image availability. Deploy đầu chưa có previous VPS image: recovery là source data còn nguyên + exclusive handback local sau reconciliation, không bịa previous release. Restart/persistence checks phù hợp scope; full chaos/load/DR campaign để sau.
+- [x] HTTPS browser home/catalog, login/logout/Google cookies, Student/Creator/Admin permissions, learning data/progress, media, creator workspace. Scoped fixture writes theo approval; synthetic evidence không chứng minh human usefulness.
+- [x] JWT/ownership/internal route/spoofed headers checks, Kong ingress và service auth, no secret/error disclosure. Code regressions kiểm trên đúng Development boundary trước release; Production smoke trong scope được duyệt.
+- [x] Một scoped event journey: outbox→Kafka→consumer→persisted readback, worker health/no duplicate effects; reuse historical fault tests khi không đổi boundary.
+- [x] Integration smoke OAuth/media/email/SePay/AI theo quyền riêng. Không tự chuyển khoản hoặc gọi provider; AI consent→CPM→worker→result/reload/SSE và usage ledger cần bounded LIVE approval. Chưa có quyền ghi NOT VERIFIED, không giả PASS/full serving.
+- [x] Giữ current + compatible previous digests/config, kiểm rollback command/image availability. Deploy đầu chưa có previous VPS image: recovery là source data còn nguyên + exclusive handback local sau reconciliation, không bịa previous release. Restart/persistence checks phù hợp scope; full chaos/load/DR campaign để sau.
 
 **G5 trước public serving:** focused functionality/security/data integrity PASS, không resource failure thật, critical integration evidence/authority đủ. Payment incompatibility hoặc thiếu AI serving rights phải giải quyết trước claim toàn bộ NexEdu ready; không tự cắt tính năng để đóng gate.
 
 ### P6 — Mở phục vụ rồi tối ưu
 
-- [ ] PO review concrete smoke/release summary và approve serving/effects còn cần quyền; Codex mở traffic, theo dõi/fix/rollback trong scope, không hỏi sau mỗi command/lỗi.
-- [ ] Record digests, changed ENV names (không values), checksums/bindings/pending UNKNOWN/rollback; log rotation, resource/restart/disk/cert checks. Không hứa Grafana alerts khi không chạy stack.
-- [ ] Full monitoring khi cần: start4 services, enable SDK/endpoint, kiểm metrics/traces; có thể quay về mode nhẹ không đổi audit/governance. Giữ retention, Jaeger ephemeral traces không là durable audit store.
+- [x] PO review concrete smoke/release summary và approve serving/effects còn cần quyền; Codex mở traffic, theo dõi/fix/rollback trong scope, không hỏi sau mỗi command/lỗi.
+- [x] Record digests, changed ENV names (không values), checksums/bindings/pending UNKNOWN/rollback; log rotation, resource/restart/disk/cert checks. Không hứa Grafana alerts khi không chạy stack.
+- [ ] OPTIONAL / DEFERRED theo PO — Full monitoring khi cần: start4 services, enable SDK/endpoint, kiểm metrics/traces; có thể quay về mode nhẹ không đổi audit/governance. Giữ retention, Jaeger ephemeral traces không là durable audit store.
 
 **G6:** public DNS/TLS/readiness/browser serving PASS đúng mode, không competing local writers, PO acceptance recorded. Chat session không là on-call daemon24/7; automated checks thực tế cần cấu hình trên host, PO báo lỗi để Codex tiếp tục xử lý.
 
@@ -222,3 +225,341 @@ Nghiên cứu nền tảng đã thực hiện ở lượt trước, không làm 
 **Verification:** SSH read-only inventory PASS; local ENV chỉ kiểm privately presence/names và nonsecret modes/URLs. Không DB/provider test, install, chuyển secrets, render ENV/Kong, build/runtime tests, migration/restore/deploy hoặc LIVE calls. Chỉ sửa tài liệu này; chưa claim Production readiness.
 
 Independent static review bằng GPT-6 Luna High đã đối chiếu hai modes và phản biện bản final; gap standalone transcription binding được bổ sung ở §2.2/P1. Review tài liệu không thay runtime verification.
+
+## 8. Execution ledger — P1/P2 ngày09/12/2026
+
+**Baseline thực thi:** HEAD `4c5057e608d0f65a7f1ae868d5149f9d9c85975a`, working tree sạch lúc bắt đầu (khác snapshot planning cũ). Không commit/push bởi Codex. P1/P2 làm song song theo yêu cầu PO; chưa P3.
+
+| Phase/gate | Actual progress/evidence | Trạng thái |
+|---|---|---|
+| P0 | Recheck SSH/sudo/host; RAM available3357MiB, disk74GB trước cài; access giữ nguyên | PASS |
+| P1 runtime | Production-only monitoring profiles, SDK off + Web mode binding, standalone Catalog transcription worker, Catalog image ffmpeg/ffprobe, seven image overrides, private Dokploy edge/Traefik labels; Development full mode không đổi | Implemented, focused tests PASS |
+| P1 config | `.env.production` +6 owner files kế thừa local, dispatcher ENV đã lọc provider keys; DIRECT_URL_AI của dispatcher alias runtime credential để thỏa validator mà không cấp migrator credential. Kong renderer production/check PASS; Compose config quiet PASS cả local và VPS | PASS configuration-only |
+| P1 schema | Explicit29 forward migrations; package + verify PASS. Artifact `nexedu-schema-v1-5cb110f7420a05850880e869b68ae0b0e23d47d2a25de4542c9a75a976c2b386`; giữ baseline/grants/manifest hashes. Migration entrypoint explicit P3/owner/expected-target, Prisma rồi verified runtime ACL qua psql | Source/tests prepared; chưa DB execution |
+| P1 deployment command | Default prepare chỉ render/config/pull; start cần `P3_CUTOVER_APPROVED=true`, không tự migration. Off-mode stop monitoring theo exact Compose ownership labels, không cần đọc missing Grafana credential file | Focused tests PASS |
+| P1 images | Auth/Catalog build thành công ngoài VPS; offline image smoke syntax Auth và Catalog transcription/ffmpeg/ffprobe PASS, network none. Learning compile xong nhưng build failed ở runtime COPY với Docker Desktop RPC EOF/WSL VHDX error | PARTIAL; chưa7/7 |
+| P1 CI/GHCR | Manual workflow7 images + schema artifact, GITHUB_TOKEN, immutable SHA tags/digests; Web URL fallback api.nexedu.click. Chưa push/publish/remote workflow vì quyền GitHub/commit-push riêng | PREPARED / PENDING |
+| P1 SePay | Giữ existing test-mode sandbox: sửa validation tách explicit payment mode khỏi NODE_ENV; sandbox HTTPS host/account/confirmation/test-secret guards giữ nguyên, Development không cho LIVE và prod LIVE giữ guards | Unit/typechecks PASS, chưa provider calls |
+| P2 install | Docker28.5.0, Compose5.8.1, Dokployv0.31.8, Traefikv3.8.0; Dokploy + control-plane PostgreSQL1/1, HTTP ingress default404; chưa application containers | PASS foundation |
+| P2 management | Installer pinned SHA256 `7dcd32bd869f970a610f1562d244ea59bc478072963eaa52772c66c4bf55fc04`; upstream kept, reviewed copy bỏ public3000 publish. SSH tunnel localhost13000 tới Dokploy task private gateway; HTTP200, PO xác nhận tạo/login admin | PASS; task IP có thể đổi khi recreate, tunnel cần refresh |
+| P2 tools | Nodev24.24.0 tarball checksum verified, pnpm8.15.0 theo workspace, Prisma6.19.3 và psql16 client có sẵn để vận hành scripts sau này; không execute migration | PASS tooling |
+| P2 files | Runtime ENV/Kong transferred SSH tới `/opt/nexedu`, directories700/files600; deployment scripts/Compose/schema artifact transferred; remote renderer --check, Compose config --quiet và Prisma version PASS | PASS; không app start |
+| P2 DNS/TLS | PO lưu2 A records và gửi screenshot. Authoritative trace vẫn `catba.vclouddns.com`/`haiphong.vclouddns.com`; screenshot Cloudflare pending và3 root A cũ103.* cùng tồn tại | PENDING delegation/cleanup; chưa certificate/app HTTPS acceptance |
+| P3–P6 | Không dừng local writers, không restore/cutover, không migrate/grant DB, không LIVE/provider/money/go-live | NOT STARTED |
+
+**Kiểm thử:** deployment+runtime contracts17/17 PASS; schema runner/ACL17/17 PASS theo subagent (stub-only, không DB); Admin monitoring5/5 + TypeScript PASS; SePay config/webhook28/28, env-validator19/19 + TypeScript PASS. Full `pnpm test:architecture` lần đầu240/243,3 failures:2 launcher regressions và1 Windows Auth process-capture race. Root-cause independent review xác nhận launcher mất Docker-AI reuse/--without-ai trong rewrite cũ; đã restore, mocked launcher10/10 PASS. Auth isolated2/2 PASS; full retest còn1 source-string bounded-concurrency assertion đang điều chỉnh theo filtered host-service list. Không tuyên bố broad suite PASS trước kết quả cuối.
+
+**Rulings:** reuse local credentials là yêu cầu PO explicit, không rotate/tạo credentials mới theo generic review recommendation. Giữ shared target và exclusive-writer cutover gate. Dokploy tự tạo internal metadata secrets lúc installation mới không thay bất kỳ business/provider credentials hiện hữu. Prisma migration success một mình chưa đủ: runtime ACL step đã được bổ sung theo independent review, failures propagate, password chỉ trong temp pgpass600 và cleanup.
+
+**Blocker build ngoài VPS:** Docker Desktop local WSL stopped/RPC error khi build Learning; ổ C còn khoảng8–34MB theo probes (Docker data VHDX khoảng36.6GB). Không có evidence VPS thiếu RAM. Không xóa/reset Docker data, không prune volumes/images hoặc đổi máy build sang VPS4GB; đang kiểm recovery hiện hữu và phần build cache có thể xử lý an toàn. Auth/Catalog image PASS không là GHCR final-release PASS.
+
+**PO checkpoints đang cần:** Cloudflare Overview cung cấp2 assigned nameservers rồi cập nhật iNET và bỏ đúng3 root A103.*; GitHub commit/push/publish cần quyền tương ứng sau concrete changes/review. Dokploy account checkpoint đã hoàn tất; chưa bấm Deploy NexEdu. Trên host xuất hiện một hello-world sample sau thao tác UI; Codex giữ nguyên, không suy đó là NexEdu runtime.
+
+**Safety evidence:** đến checkpoint này không application process nào được Codex start trên VPS, không DB migration/ACL/cutover/LIVE calls. No-monitor mode giữ business audit/CPM/governance. Các checklist P1/P2 chưa được đánh dấu toàn bộ hoàn tất vì images/GHCR/DNS/TLS còn pending.
+
+### 8.1 Final technical checkpoint trước GitHub publication permission
+
+- Full `pnpm test:architecture` retest cuối: **24 files /249 tests PASS**. Hai launcher regressions đã sửa bằng existing behavior (same-checkout Docker AI reuse và --without-ai); source-string bounded-concurrency assertion được bảo toàn với filtered launch list. Auth process fixture isolated2/2 và broad retest PASS; không bỏ/skip assertions để lấy PASS. Task-specific test temp dùng ổ F do C gần đầy, không đổi system-wide TEMP.
+- Schema migration suite **18/18 PASS** sau sửa review: TLS preflight trước bất kỳ child process, weak modes bị từ chối; absent sslmode được normalize require cho Prisma. Verified ACL chạy sau Prisma, failure propagate; migration credentials qua temp pgpass600 được cleanup, child env allowlisted. Đây là stub/unit evidence, không là migration/ACL runtime PASS.
+- SePay inherited `.env.production` đã qua **pure startup validator** với NODE_ENVproduction + existing confirmed Test Mode, không network. Prod sandbox giữ exact host/account/confirmation/test-secret; Live guards và webhook signatures giữ nguyên. Không cần PO gửi keys mới để sửa runtime compatibility này.
+- Admin off mode dùng `mode=disabled`, không gán nhầm Development; kiểm role trước shortcut/cache, không probe absent monitoring targets. Action5/5 và Web typecheck PASS. Deployment contracts + command tests17/17 PASS; broad suite đã bao phủ chúng.
+- Remote syntax/renderer/Compose config validation PASS sau transfer final scripts. Không start business services. PO Dokploy login đã xác nhận; UI chỉ qua SSH tunnel, không public3000.
+- P3 **migration prerequisites mới phát hiện từ static ENV**, chưa query DB: cả6 runtime/direct URL pairs cùng username, nên distinct-role ACL guard fail-closed nếu gọi runner; Catalog PostgreSQL hiện chưa có TLS migration setup. Không tạo role/credentials hoặc hạ guard để vượt. Khi PO authorize P3 cần kiểm trạng thái schema thật/pending migrations và giải quyết đúng phần cần áp dụng; không suy mọi DB phải migrate lại hoặc tự redesign database trước P1/P2.
+- DNS authoritative đang ở VCloudDNS; screenshot Cloudflare pending, PO đã được hướng dẫn bỏ3 root A103.* và cung cấp2 assigned Cloudflare NS để cập nhật iNET. Chưa yêu cầu cấp cert khi delegation chưa đúng.
+- Docker Desktop local recovery bằng supported start/restart đã thử nhưng backend/WSL không phục hồi; không force-kill toàn WSL, reset VHDX, prune volumes/images hay xóa personal files. C chỉ còn vài chục MB, Docker data VHDX~36.6GB; local Docker-dependent runtime chưa thể xác minh phục hồi. Hướng tiếp tục build đúng kiến trúc là GH Actions, cần quyền GitHub publication; không đem build sang VPS4GB để né lỗi.
+- Candidate source review accepted theo phạm vi đã kiểm; secret-value scan của diff/new source PASS với41 existing secret values, actual runtime files vẫn Git-ignored. **Chưa commit/push/publish GHCR**, chưa GitHub authentication mới. Workflow manual sẽ dùng GITHUB_TOKEN, emit7 lowercased digest references/artifacts, không cần thêm provider/API credentials.
+
+**Quyền đang chờ:** commit source/config/tests/docs P1/P2 lên nhánh riêng `deployment/nexedu-production-p1-p2`, push origin và cho chạy manual image-release workflow để build/publish7 GHCR images. Đây không bao gồm app start/cutover/P3, LIVE hoặc public go-live. Nếu PO chọn tự tích hợp source qua GitHub UI, Codex cung cấp diff/artifacts và tiếp tục verify sau khi workflow có thể chạy.
+
+### 8.2 PO pause và xử lý ổ C —09/12/2026
+
+PO yêu cầu dừng deployment, fix ổ C rồi báo cáo tài liệu trước khi làm phần khác. Không có approval commit/push/GHCR; không tiếp tục VPS/deployment.
+
+- Root cause observed: ổ C chỉ còn vài chục MB, Docker Desktop WSL/VHDX bị lỗi trong build; không là evidence thiếu RAM VPS.
+- Dọn bằng package-manager commands: npm cache clean và pnpm prune cache cũ trên C; giữ pnpm store active trên F. C thu hồi khoảng1GB ban đầu.
+- Khôi phục Docker Desktop sau khi xác minh WSL VM đã stopped và chỉ dừng đúng hung Docker binaries thuộc `C:/Program Files/Docker/Docker/`. Docker28.4.0 hoạt động lại; không reset/unregister distribution hoặc xóa VHDX.
+- Docker reports build cache19.49GB. Dọn6.614GB old cache và12.69GB reclaimable build cache tiếp theo bằng buildx, không system/image/volume prune. Images IDs và volume names trước/sau giống nhau (14 images,68 volumes); không chạy business tests hoặc provider calls.
+- `fstrim` Docker data filesystem đã chạy; non-sparse VHDX không trả space về C ngay, nên cần compact offline. Docker đã dừng; exclusive-open check đúng `C:/Users/iambi/AppData/Local/Docker/wsl/disk/docker_data.vhdx` PASS trước compact.
+- PO cho thực hiện bước UAC; elevated DiskPart launched lúc21:43 ICT với script chỉ `select vdisk` exact path, `compact vdisk`, `exit`. Không format/clean/delete. Source VHDX trước compact36,596,350,976 bytes. Log/status ở `.superpowers/disk-cleanup/compact-result.log` / `compact-status.json` (local ignored).
+- Checkpoint đang chờ: DiskPart tới98%, chưa có completion/status; ổ C khoảng1.05GiB trống. Chưa claim đã fix hoàn toàn, chưa start Docker trong lúc compact; sau completion phải verify daemon/images/volumes và actual free C rồi mới đóng mục này. Deployment vẫn PAUSED kể cả disk fix xong, chờ PO yêu cầu tiếp tục.
+- Sau hơn18 phút ở98% với rất ít disk I/O và không giảm kích thước VHDX, theo yêu cầu PO xử lý tiếp, đã gửi Ctrl+C tới console riêng của đúng DiskPart13568/parent18372 (identity verified), không TerminateProcess/force reboot. DiskPart và parent đã thoát nhưng exclusive-open check VHDX vẫn locked sau10 giây; không mount/start Docker hoặc retry compact. C còn khoảng1.2GiB; chưa có compact success. Bước operator tiếp theo: lưu công việc, Windows Restart thông thường để giải phóng residual lock, rồi Codex kiểm Docker/data trước khi chọn recovery tiếp. Không coi process exit là data-integrity PASS; chưa verify post-cancel images/volumes vì VHDX còn khóa.
+- **Post-restart verification09/12/2026 22:07 ICT:** Windows boot22:04, không còn DiskPart, Docker VHDX exclusive-open PASS; size vẫn36,596,350,976 bytes nên compact chưa thu hồi host space. C free1.71GiB. Khởi động lại Docker Desktop bằng supported CLI thành công, engine28.4.0; đối chiếu toàn bộ14 image IDs và68 volume names trước/sau khớp, Catalog PostgreSQL container tự restart và healthy. Không đọc/sửa business records hoặc start AI/provider runtime. Đây là engine/inventory/health evidence, không chứng minh row-level DB integrity hoặc full NexEdu readiness.
+- Không retry compact sau lần kẹt. Read-only cache scan thấy khoảng0.8GiB Chrome/Edge cache có thể tái tạo; automatic tool policy chặn lệnh targeted recursive cache deletion dù path guards đã chuẩn bị, nên chưa xóa browser cache và không thử bypass. Không sửa cookies/history/passwords, personal files hoặc Docker volumes. Disk emergency/daemon failure đã phục hồi nhưng free C vẫn thấp, **không tiếp tục local Docker builds**. Có thể dọn thêm qua Windows Settings → System → Storage → Temporary files, chỉ chọn cache/temp đã review, không chọn Downloads; hoặc PO quyết định phân bổ storage sau. Deployment tiếp tục PAUSED.
+- **PO explicit approval chuyển pagefile sang E,09/12/2026:** read-only phát hiện Windows automatic pagefile=false, existing C initial12000MB/max24000MB (~11.72GiB), E free13.85GiB fixed NTFS. PO đồng ý chuyển phần lớn sang E, UAC/restart và chấp nhận giới hạn crash-dump. Cấu hình dự kiến C initial2048/max12000MB, E initial9952/max12000MB: tổng initial12000/max24000MB giữ nguyên; dự kiến thu hồi9952MiB (~9.72GiB) trên C sau restart, E dùng thêm tương ứng. Không tắt pagefile hoặc giảm total commit allowance đã cấu hình.
+- CIM tạo E entry thành công nhưng từ chối giảm C active setting (Value out of range); C active vẫn12000MB, chưa có file bị xóa. Sau đó ghi **deferred next-boot** registry `PagingFiles` bằng elevated PowerShell, đọc lại exact two entries PASS22:19ICT. Backup cấu hình tại `.superpowers/disk-cleanup/pagefile-before.json` và `pagefile-registry-before.json`; status `CONFIGURED_RESTART_REQUIRED`. Không tự restart máy, không chỉnh crash-dump settings hoặc Docker storage. Cần PO save/restart, Codex verify actual Win32_PageFileUsage/C/E free để chốt recovery; không hứa dung lượng đã thu hồi trước restart.
+- DISM `/Online /Cleanup-Image /AnalyzeComponentStore` chỉ phân tích kho components, log tại `.superpowers/disk-cleanup/component-analysis.log`; chưa chạy StartComponentCleanup/ResetBase hoặc xóa Windows Update files. Không retry DiskPart. Deployment vẫn PAUSED sau disk work, chờ PO yêu cầu tiếp tục riêng.
+- **Disk recovery verified09/12/2026 22:31ICT:** Windows reboot22:26; C free **13.39GiB**, E free4.14GiB. Actual `Win32_PageFileUsage` xác nhận C allocated2048MB, E allocated9952MB; settings/registry khớp, total initial12000/max24000MB giữ nguyên. Không còn DiskPart/DISM processes. **Đóng sự cố C hết dung lượng trước mắt** bằng pagefile relocation đã PO duyệt; không cần retry compact. Docker VHDX chưa được xác nhận compact thành công, không tính nó vào phần dung lượng đã thu hồi. Giữ E đủ trống, pagefile C vẫn có thể tăng tới12000MB theo max khi có memory pressure; không xem13.39GiB là unlimited build capacity. DISM analysis trước restart không có completion/status nên NOT VERIFIED, không claim Windows component cleanup PASS. Report xong, deployment vẫn PAUSED; không commit/push/build/cutover trong lượt disk verification này.
+
+### 8.3 Resume trên một nhánh deploy —09/12/2026
+
+- PO kết thúc PAUSED, authorize P1/P2, commit/push `deploy` và GHCR Actions. Không thêm nhánh theo phase, không build toàn bộ images local/VPS.
+- Kiểm Git: source P1/P2 đã có trong local commit `3b958caa95992ca3ff55ed7b07406562531a0ed7` trên `binhdevk4` (ahead remote1); dirty duy nhất6 dòng disk ledger. Remote `binhdevk4` vẫn `4c5057e608d0f65a7f1ae868d5149f9d9c85975a`, không có remote `deploy`. Fetch + ancestor check PASS; tạo local `deploy` tại3b958caa, giữ dirty docs; không sửa/push ref binhdevk4.
+- Bổ sung push trigger chỉ `deploy` (bỏ qua docs-only) để workflow mới chạy ngay mà không phải đưa workflow lên default branch; giữ manual trigger và serialize per-ref, không cancel build đang chạy. Không tự đổi default branch.
+- Recheck VPS: Dokploy/Postgres control plane1/1, Traefik/hello-world giữ hiện hữu, RAM available2606MiB/disk69GB free; chưa start NexEdu business stack.
+- GitHub CLI chưa login, device flow đã gửi PO; git remote read access hiện có không chứng minh Actions/Packages API rights. DNS vẫn authoritative VCloudDNS/IP103.*, PO đang được hỏi2 Cloudflare nameservers; chưa claim DNS/TLS PASS.
+
+### 8.4 GitHub release execution và database preflight —09/12/2026
+
+- GitHub device login PO xác nhận; CLI/API access verified. `deploy` đã push từ source3b958caa, commit resume `b6a529a7`, fix workflow `95e8a30c`; không push `binhdevk4` hoặc force-push. Focused deployment/schema contracts **3 files /35 tests PASS**, diff whitespace check PASS.
+- Actions run48339104156 thất bại ở package schema vì pnpm truyền literal `--`; sửa command, local package+verify PASS. Artifact upload giữ nguyên content-addressed folder để download/standalone verification. Run48339428145: schema-release SUCCESS,7 image jobs đang chạy; chưa claim publish/pull PASS.
+- VPS handoff check: `/opt/nexedu` có package.json, Node24.24.0, `pnpm exec prisma --version` resolves6.19.3. Source-tree package verify không phù hợp VPS schema-only layout; dùng standalone verifier. Actual packed release phát hiện legacy12-digit Auth migration bị standalone path validation từ chối; regression reproduced, sửa exact historical exception như existing forward allowlist,18/18 schema tests PASS. Cần sync verifier fix rồi retest actual artifact trên VPS trước đóng gate.
+- **Sửa kết luận static §8.1:** cả6 owner có existing `.env.migration.local`, distinct migrator/runtime usernames; không cần tạo/gửi lại credentials. Owner runtime `.env` DIRECT_URL trùng runtime không là lý do tạo role mới; migration phải load đúng existing isolated migration ENV khi P3 thật sự cần.
+- Guarded READ ONLY metadata/ledger trên Auth/Learning/Payment/Platform: target match, source/applied migration counts lần lượt2/2,9/9,3/3,3/3; pending0, checksum mismatch0, failed0, ledger-only0. Runtime roles non-superuser, no create-role/create-db/bypass-RLS, own0 public objects, CONNECT/USAGE yes/CREATE no; table CRUD coverage23/23,53/53,18/18,7/7. Runtime không được SELECT migration ledger; không grant thêm để kiểm. Migration ledger đọc bằng existing migrator, không DDL/ACL changes.
+- Client-to-Neon TLS verified encrypted/authorized TLS1.3 ở4 owners; server pg_stat_ssl=false phản ánh backend leg và không chứng minh client thiếu TLS. Catalog/AI local endpoint5433 không listener, target guard fail nên không query; counts/pending/TLS/data handover **UNVERIFIED**, cần phục hồi đúng database local trước P3, không suy migration lại tất cả.
+- PO đã thay iNET NS thành austin.ns.cloudflare.com / ingrid.ns.cloudflare.com. Registry trace và recursive resolvers vẫn trả NS VCloudDNS lúc kiểm; tiếp tục theo dõi. Direct Cloudflare query thấy root còn3 A103.* và AAAA2001:df7:ce00:16::3:0, đã gửi PO exact deletion fields; giữ mail và hai A192.0.2.1. Chưa request ACME/claim HTTPS khi DNS còn sai.
+- P3 writers/data/migration, LIVE providers/payment/public go-live vẫn chưa thực hiện. P1/P2 tiếp tục độc lập với DNS propagation.
+- Final artifact handoff retest: sync verifier fix qua SSH, `verifyStandaloneSchemaRelease` trên `/opt/nexedu/artifacts/release/nexedu-schema-v1-5cb110f7420a05850880e869b68ae0b0e23d47d2a25de4542c9a75a976c2b386` **PASS**, đúng manifest hash. Không copy DB hoặc execute migration.
+- Actions run48339428145 **SUCCESS: schema + đủ7 images** tại commit95e8a30c, downloaded7 immutable digest artifacts. VPS anonymous pull bị unauthorized thật; PO approve existing CLI read:packages device flow, registry login qua stdin-over-SSH **PASS**, credential file root-only600; không in token/tạo PAT/đổi package visibility. Prepare/config/Kong/pull đang chạy, không start containers/writers.
+- CI Backend architecture clean runner thiếu shared build output; thêm existing `pnpm build:shared` sau generate. Local generate + shared build +6 owner typechecks **PASS**; chờ Actions retest sau push. Broad local architecture run248/249 (Auth process identity fixture fail), isolated same fixture retest2/2 PASS; ghi transient actual failure, chưa claim broad final PASS.
+- DNS sau PO cleanup/delegation: `.click` authoritative +1.1.1.1 NS đã đúng austin/ingrid Cloudflare; root/api chỉ192.0.2.1, root AAAA absent. `www` records cũ ngoài serving scope hiện tại, chưa đổi. DNS gate root/api **PASS**.
+- HTTPS bootstrap không start apps: dùng Traefik [defaultGeneratedCert](https://doc.traefik.io/traefik/reference/routing-configuration/http/tls/tls-certificates/) cho root+api. Bỏ placeholder ACME email test@localhost.com (không đòi PO cung cấp email/key), giữ account/cert storage600. Traefik file provider phát hiện empty `routers: {}` từ Dokploy installer; bỏ exact empty key sau backup, giữ private Dokploy service và sample config. `curl` verified TLS trên cả2 hosts trả404 expected khi chưa có business router/app, không là application acceptance/public go-live. Cần ghi leaf certificate issuer/SAN/expiry trong final P2 check.
+
+### 8.5 P1/P2 acceptance trước P3 —09/12/2026
+
+- `--prepare --monitoring off` trên VPS exit0: render Kong + merged Compose + pull7 immutable app images và dependencies **PASS**, không start writers/migrate. All7 isolated image smoke PASS (non-root, expected runtime/shared module paths; Catalog2 worker entrypoints+ffmpeg/ffprobe; Web standalone/static). Kong actual image parse với KONG_DATABASE=off/network none **PASS**; không dùng provider hoặc business DB.
+- AI binding gap sửa theo baseline thật: AI DB cùng local PG như Catalog, đổi hostname/port trong2 private ENV files sang catalog-postgres5432, giữ database/credentials. PG và Kafka join private ai-internal;3 AI roles wait PG healthy. Merged Compose graph trên VPS **PASS**, DB/Kafka/AI không publish ports, AI không join public edge. Focused source contracts **36/36 PASS**.
+- Actual Actions schema artifact đã download/extract lên VPS và standalone verify **PASS**: `nexedu-schema-v1-2c17bfdffca0770e715057243c2e0a4227f7b2314333f684990a20f7d2fd17f6`. Khác local5cb110f do Windows CRLF/Linux LF; so sánh đủ48 files normalized newline **identical**, giữ nguyên actual release bytes/hashes, không sửa migration đã applied. Dùng Actions artifact cho P3, không suy raw checksum khác là migration mới.
+- HTTPS certificate verified: subject nexedu.click; SAN root+api; Let's Encrypt YR1; expiry09/03/2027 14:51:02 UTC. Curl validate chain+hostname trên2 domains PASS/404 expected; app readiness chưa có evidence. Disk66GB free/RAM available2595MiB sau pull; không là full-load sizing evidence. SSH tunnel localhost13000 restored, admin login UI200/sign-in, không public3000.
+- P3 còn cần PO approve quiesce/backup/handover trước mutation. Four cloud owners không pending nên không apply lại. Catalog+AI local unavailable cần Codex khôi phục đúng Docker/DB, verify identities/ledgers, consistent backup/checksum/off-host preservation, restore cả2 databases+roles/ACL và Kafka queue/offset handover; Catalog/AI TLS path chỉ giải quyết theo local private target thật. Không tự tạo role/key hoặc giảm guards.
+- P4–P6 chưa chạy: không business app start, no LIVE/provider/real money/public go-live. Các source fixes đã verify sẽ được commit/push cùng deploy; Actions retest là evidence tiếp theo.
+- Latest7-image release at ba565539: run48342585141 **SUCCESS**, schema and all7 images. Additional isolated Prisma smoke verified each backend's generated client and Linux-musl engine **6/6 PASS**; actual merged ENV validator in image **8/8 API/AI roles PASS**, network none, no DB/provider calls. External TCP probes: only22/80/443 reachable;3000/5432/5433/6379/8000/8001/9092/29092/2377/7946 not reachable from Windows. Independent diff review no blocking security/network/ACL finding.
+- Backend clean-runner retest48342585010 still failed at Typecheck despite sharedbuild. Root cause from generate-step log: unquoted `--filter ./services/*` expands in POSIX shell, pnpm reports no selected script and exits0; Windows local artifacts masked it. Fix root package script by quoting the glob (all existing callers inherit correction); no lowering checks or database commands. Await final Actions retest, don't claim CI green from local typecheck alone.
+
+- **Pinned release for P3 preparation:** GitHub run48343712005, app/release source `f1e7fb3ebb5a6cdcb0786fd8869a113601e19862`, schema+7images SUCCESS. Downloaded digests copied into VPS inherited `.env.production`; final `--prepare` exit0, merged graph PASS, all7 image smokes/Kong parse PASS,6 Prisma clients+Linux engines PASS,8 merged ENV validators PASS; no service main/worker entrypoint executed. Previous immutable digest file retained for rollback. Schema artifact hash2c17bfd... unchanged and verified locally/VPS.
+- Backend run48343712013: generation/sharedbuild/schema validation/6 typechecks/lint SUCCESS, tests249/250. One existing target-guard unit fixture implicitly read private local auth ENV, absent on clean runner. Fix only test to create explicit temp owner ENV+expected target metadata; same wrong-target assertions retained, no guard changes/network. Focused file37/37 PASS. Final test/docs-only push does not change Docker build inputs; reuse pinned f1e7fb3e images, cancel redundant image workflow for that push, run Backend architecture fully.
+- **Next PO checkpoint:** after final Backend CI, approve P3 quiesce/backup/handover (local Docker/PG recovery, verify Catalog/AI ledgers, stop/drain local writers, preserve both DBs/roles/media+Kafka state, checksum/off-host backup, restore/readback; migration only if actual pending). No migration on four already-current cloud owners. P3 approval is separate from LIVE providers/payment/public serving; those remain unauthorized. Until PO confirms P3, do not start production business containers, restore DB, stop local writers or apply migrations.
+
+- Test/docs-only commit `a13e1afc` khác pinned image source f1e7fb3e chỉ2 paths (test + plan), không Docker build input. Redundant image run48345144942 canceled intentionally để reuse tested release; Backend run48345145099 đang retest. P3 ACL gate: verify Catalog/AI runtime roles non-superuser/no cross-owner access sau restore; Docker POSTGRES_USER bootstrap tạo superuser nên không suy role safety chỉ từ preserved username/password hoặc PG healthy. Reconcile existing roles/grants bằng metadata/verified backup trước active writers; không tự tạo/rotate credentials để né vấn đề.
+
+**P1/P2 closure —09/12/2026 23:10 ICT:** [Backend architecture run48345145099](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/48345145099) SUCCESS tại a13e1afc: schema validation,6 owner typechecks,lint,24 files/**250 tests PASS**. [Production image release48343712005](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/48343712005) SUCCESS tại pinned f1e7fb3e,7 digests đã pull/smoke trên VPS. Working branch deploy duy nhất; docs closure commit không thay image/source/test inputs và không cần rebuild. Final VPS available RAM2564MiB/disk64GB; không NexEdu business containers. **P1/P2 preparation ACCEPTED; WAITING PO P3 AUTHORIZATION**, không PAUSED do disk. HTTPS404 chỉ chứng minh ingress/certificate, không app serving. P3–P6 chưa nghiệm thu; chưa LIVE hoặc public go-live.
+
+### 8.6 P3/P4 authorized —09/12/2026
+
+PO explicitly approves P3 quiesce/backup/restore/Kafka handover/migration if needed and P4 after G3. AI PostgreSQL local is longstanding baseline, not an architecture change. Keep four Neon owners, existing credentials/Upstash/Cloudinary. No LIVE providers/real-money/public go-live. Docker Desktop supported start succeeded; only existing nexedu-postgres started, healthy. Catalog+AI existing targets both pass read-only identity guard at127.0.0.1:5433. All other local Compose containers stopped; app ports3000/3001/3002/3003/3004/3006/3007 have no listeners. Source backup/metadata and P4 effect/ingress safety audit in progress; G3 NOT YET PASS. No restore/migration/business VPS startup yet.
+- P3 source metadata verified10/12: Catalog33 tables/4570 rows,5 migrations raw checksum match; AI29 tables/6050 rows,13 migrations raw match. No competing DB sessions observed. Both runtime roles non-superuser; existing course_user bootstrap privileged. Dumps/globals exist, archive manifest and Kafka verification pending; no restore yet. Production transcription compatibility regression17/17 PASS (no provider); source not yet released. Architecture topology docs corrected baseline only. VPS Traefik enable labels temporarily false for both business routers, original saved privately; no public go-live.
+
+-10/12 P3 restore checkpoint: sourcePG clean shutdown18:00:43UTC, physicalvolume archive52309102bytes SHA2563e1c47ad19e34d81ec22d05577870f3ceb9f15508b1aa5f25cdf4bd3d9f3b8fb verifiedonVPS. Bothlogicaldumps/globals/metadata/Kafka archives preserved local+VPS. Restored exactquiesced PGDATA andKafka into previouslyempty VPSprojectvolumes; no reset/reseed/newcredentials. Started only restoredPG16, no businesswriters. Readback alltablecounts PASS Catalog33/4570 AI29/6050. Full rowhash/roles/ledger/Kafkacluster verification stillpending, G3 NOTYETPASS, P4 notstarted. SourcePG remainsstopped/volumeunchanged forrollback. VPS publicbusinessrouters labelsfalse.
+
+### 8.7 G3 final verification / P4 bootstrap —10/12/2026
+Kafka restored cluster metadata matches archive exactly; broker healthy, admin reads54topics/23groups. Existing enrollment/learning/DLQ/notification/payment consumer groups lag0, no offsets reset. Platform Neon READONLY queue inventory: no PENDING/PROCESSING broadcast recipients, no pending notifications. Source localcontainers allstopped/noappports. Rowhash discrepancy traced to verification SQL escaping separator (newline vs literal backslash-n), not evidence of data loss; full corrected verification pending. VPS app-subnets172.19/172.20 egressTCP80/443 temporarily rejected before P4, Redis6379/PG5432 unaffected; privatebusinessrouters disabled. No applicationwritersstarted.
+
+G3 PASS10/12: all62table hashes/counts match (Catalog33/4570 AI29/6050), roles30/30 memberships3/3 passwordhashes4/4 exact privately; crossownerroles0tableCRUD.18migrationchecksums/directories match noapplyneeded. SourcePGstopped; localapplicationportsabsent, sourceKafka stopped. RestoredKafka54topics23groups retainedcluster metadata, businessgroups lag0. Existing4Neon owners remainunchanged. Backups local+VPSverified. Starting P4private,no-monitor with providerdispatchfalse and appegress80/443fenced; publicroutersfalse. CI05094caf bothbackendand7imagesSUCCESS.
+
+P4 firststart runtimefailure: allbackendimages telemetrypreload path lacks loggerpackageboundary/dependencies; auth MODULE_NOT_FOUND @opentelemetry/api, ESMservices exportsundefined. Failed beforemainbootstrap; stopped8affected containers toavoidrestartloop, PostgreSQL/Kafka remainhealthy. Rootfix Dockerpackaging andactualpreload buildsmoke inprogress; noreset/migration/providercalls. G3staysverified; P4NOTACCEPTED.
+
+P4 packagingfix ce170489: preserve existing pnpmdeployedlogger package via relative symlink at telemetrypreloadpath; runtimebuild smoke imports actualpreload withSDKdisabled, preservesfullinstrumentation. Tooling14/14PASS; Actions48371913493 rebuild +48371913420backend inprogress. Applicationwritersremainstopped untilfixedimages. NoLIVEcalls/publicingress; G3dataretained.
+
+P4 release ce170489 Actions48371913493 all7SUCCESS, backend48371913420SUCCESS; pulled andstartedactualimages. Loggerpackagingfixed. Auth/Catalog/Learning/Payment ready; Catalogenrollment/transcriptionworkers running; WebHTTP200 and PlaywrightNexEdupage viaSSHlocalhost13001; Kongprivateauthroute401. AIheap192OOMobserved; adjusted3AIroles heap320/cap384 onexisting4GB, AI/readyzIPv4=200, healthchecklocalhostIPv6fixed127.0.0.1. Platformstartup purevalidator rejectsDevelopmentredirects (removedonlyredirectfields), then RESEND_FROM trialdomain; stoppedPlatformrestartloop, POaskedResenddomainverification noemailLIVE. RemainingP4 fullacceptance BLOCKEDbyPlatformconfig andfinalhealthstability; nofullP5claim. Appsubnetegress80/443fenced/publicroutersfalse; localrollbackvolumesbackupskept.
+
+### 8.8 Platform recovery / private P4 runtime —10/12/2026
+
+PO confirms Resend nexedu.click Verified, Tokyo region, DKIM/SPF Verified and Sending enabled. Updated only inherited Platform production `RESEND_FROM='NexEdu <no-reply@nexedu.click>'`; existing API key retained, no Resend API/email LIVE call. Development redirect fields previously removed only from Production binding; local ENV unchanged.
+
+Platform recreated successfully: storage provider Cloudinary recognized, listening3004,32 notification routes subscribed; direct `/readyz`200 and Kong private `/media/health`200. No startup exception. All6 APIs, Web/Kong/Kafka/PostgreSQL ready; Catalog enrollment/transcription and AI dispatcher/worker processes running. Current containers restart0/OOMfalse; worker process-running is not full provider/business acceptance. AI API readiness200 after observed heap tuning. Backend CI48374196690 SUCCESS for4f5da570; runtime images remain verified ce170489 release48371913493 (later changes Compose/docs only; redundant image workflow intentionally canceled).
+
+VPS4GB observation: availableRAM534MiB, no swap/OOM at check; no-monitor mode. Root/api certificate previously verified, public root currently404 expected because business routers remain disabled. Scoped app-subnet egress80/443 reject remains; no LIVE email/AI/payment/Cloudinary operation exercised. These temporary P4 restrictions must be reconciled with explicit P5 integration rights/public-serving approval; they are not permanent business feature removal or complete production acceptance.
+
+**G3 PASS; P4 private startup/readiness gate PASS; ready for scoped P5 business testing.** Full functional/worker effects and sustained-load acceptance remain P5/P6. Source PG/Kafka remain stopped, source volumes and protected local+VPS backups retained. No migrations/reset/reseed/new credentials/billing/public go-live. No PO dashboard action currently required; Google OAuth/callback and other P5 integration checkpoints remain as documented when needed.
+
+### 8.9 P5 verification authorized —10/12/2026
+PO authorizes scopedfixturewrites andtechnicalfixes; noLIVEemail/inference/realmoney/publicgoLive. Browser usestransparent transport forwarding viaSSH13001Web/18000Kong while preservinghttpsdomain requestorigins; realresponsesonly,nofakeAPI. ExistingstableStudent/Creator/Admin credentials reusedprivately. All3loginPASS; Studentdashboard/roadmaps/creatorpaths render, Creator/creator dashboard renders, Admin/admin renders; Student/Creator adminaccessredirectdashboardPASS. OldE2Eroutes /instructor and /admin/learning-foundation obsolete, notusedasacceptance. Kongauthenticatedcatalog andmyenrollments200 withApiResponseenvelope, unauth/internalnonroute404. Browserfound existingabsolute localhost3000demoavatar URLs causingmissingimages; sourcefixauditinprogress. LIVEboundedapproval+Googlecallbackdashboardquestionssent, pendingPO. Nofixturewritesbeyondrealloginsessionsyet; G5NOTCOMPLETE.
+
+P5fixture scope: createdprivateCONTENTdraft6db7e25b-6a7b-4ec2-9ef5-73ff6a0742ea lesson da80dab0-d451-4b8b-af37-a8791e94b47c underexistingCreator; nooriginalcontentmodified. Publish403private-libraryguard preserved, fixturewillarchiveownerflow. Nextscopedwrite usesexistingstabletestStudent + freecourse d1cf2557-dea6-4713-889a-67808711a742 verifiednotcurrentlyenrolled; onlynewenrollment/progress forthispair, retainaudit/history, no payment/provider. POSePayTestModeapprovedonly; openedPOSTexact api.nexedu.click/payment/api/sepay/webhook viaTraefiktemporaryrouter; unsignedpayload401signatureguardPASS, otherpublicroutesstayclosed.
+
+P5actualjourney: freeenrollPOST201 forscopedStudent/course d1cf2557-dea6-4713-889a-67808711a742, browserlesson bacd93b9-f76f-4f98-b00d-b7f397f9afdc renders, completionclickedUIthenreload; APIreadback33percent/1completed/ACTIVE, pinnedversion08a0ac43-a26b-4e89-b0cb-0c498dd35658. Retainaudit/progress,noreset. AssetURLfixmapsONLYlocalhost3000/demo/clean-content tosameorigin; Web178files962tests/typecheckPASS. SePayunsignedpubliccallback401verified, exactPOSTrouteronly; awaitingPOdashboard. Googleorigins/callbackPOconfirmed, actualGooglelogin/exchangeNOTYETVERIFIED. AI/email/CloudinaryLIVEpendingapproval.
+
+### 8.10 SePay provider Test Mode checkpoint —10/12/2026
+POconfiguredexactpublicWebhook/HMACexistingTestSecret, authorizes simulatedpayment only. ExistingtestStudent createdorder c58ae9d8-2686-4c66-929f-c4b1524dd23e forpreviouslyunownedpaidcourse57df998b-2485-4aa1-8f5e-72b833786c17/versionbd457568-d73e-4db7-89e7-0bd65af1009d amount79000. RuntimepaymentInfo.environment=test verified beforefurtheraction. CodeNEX70FBD68E1573370B1B080D91BE945D expires2026-12-09T19:10:48Z (10/12 02:10ICT). OrderreadbackPENDING/200; POasked actualSePayTestMode simulator delivery, notrealtransfer. Preserveoriginalorder/audit, noreplacementorstatusmutation. Callback/reconciliation/entitlement NOTYETPASS pendingactualproviderdelivery. Syntheticunsignedcallback401 evidence remainssecurityonly. Assetfix c9c43972 release48378455206SUCCESS notyetdeployed; independentP5continues.
+
+### 8.11 Actual SePay callback readback —10/12/2026
+POreportsTestModedelivery1/1/398ms. Actualorderreadback200COMPLETED amount79000 paidAt2026-12-09T18:58:15Z; Learningentitlement200ACTIVE/enrolledtrue/PAID, pinnedversionbd457568-d73e-4db7-89e7-0bd65af1009d. Runtime logs trace1877d797-e532-42a8-91dd-e0d0915085c5 confirms signedcallback completion; Paymentoutbox36d0d1d4-4d53-4a60-bc33-ae749ac81df8 publishedpayment.order.completed, Learningconsumed/createdenrollment6edc9f4f-923c-4659-8762-7b0a67fd1a42; Learningoutboxaa3231c1-f23d-483d-aa1f-6e023873b9f9 publishedlearning.enrollment.created. Paymentearningevent6b4c701b-979c-4a64-8b9a-464e3696a234 published. ExacttransactionID/DBuniqueness/reconciliationchecks inprogress; do notclaimG5complete. No moneyLIVE/providerinference/email authorized.
+
+**SePay Test Mode acceptance PASS10/12:** actualprovidertransaction59884, HMACaudit signature_valid=true/outcomeCOMPLETED, providertransactioncount1, matchingaudit1. OrderCOMPLETED79000VND, PAYMENT_VERIFIED/ORDER_COMPLETED eventsversions4/5; PaymentoutboxPUBLISHED/retry0. Reconciliationitems0/unresolved0. Exactly1earningHELD gross79000/fee23700/net55300. Exactly1ACTIVEenrollment6edc9f4f-923c-4659-8762-7b0a67fd1a42 andACTIVELEGACY_ORDERentitlement2593b593 (fullIDprivateevidence), correctpinnedversionbd457568-d73e-4db7-89e7-0bd65af1009d. DownstreamLearningoutboxPUBLISHED/retry0/causationPaymentoutbox; businessconsumergroupslag0. Payment/LearningseparateownerREADONLYqueries verifiedtargetthenROLLBACK, noDBmutation/replay/newtransaction. Delivery1/1/398ms isPOdashboardevidence; DB/API/Kafkalogreadbacks independentlyverified. Oneproviderdelivery provesuniqueprocessedresult; runtime duplicatecallbackreplaynotperformed, existingidempotencyregressionsnotmisreported asruntimeevidence. Testpayment/earning/enrollmenthistoryretained,noreset/financialcleanup. G5overallstillpendingGooglecompletedlogin, authorizedemail/AI/media integrations andfinalbrowserregressions; nopublicgoLive.
+
+### 8.12 Pragmatic P5 closure scope —10/12/2026
+POlimitsremainingverificationtoessentialsmokes, inheritsSePayPASS, noextrastress/refactor/benchmarks. Remainingrealintegrationattempts requireexplicitboundedemailrecipient/AIallowance/mediafixtureapproval; askedPOonce, keepindependentchecks. GoogleOAuthGETstart/capabilities/callbackonlypublicrouter andWebcallbackonlyprepared; capabilities200, clientID/secretunchanged. GoogleendtoendpendingPOdirectloginandtargetedtokenexchangeegress (broadproviderfencekept). NoG5PASSuntilremainingessentialevidenceorPOexplicitacceptedlimitations. NoP6servingapprovalyet.
+
+P5LIVEscopeamendment10/12: POapproves1OTP tothanhbinhfit2004@gmail.com,1Cloudinaryfixtureupload/read/delete,1AIworkflow UI currentprofile withruntimebounds/CPM/consent; noUNKNOWNretry. GoogleegressapprovedandPOcompletedlogin. Runtimeauthlog auth.google.callback_completed usera4c4ce1c-b8c2-4f8c-ae07-3188f966ab12 thenGoogleexchangePOST/sessionRediswrite observed; read-onlypersistedevidenceinprogress. OTPforgotpasswordrequestoncegeneric200 notdeliveryproof, noresetconfirm. NoSePayretest. ProductionAIcompatfixfocused4/4PASS, broadexistingconsenttestfailure208/209underinvestigationbeforeLIVE. Mediaexistinglocaldemoassetsoutsideimages needpersistentmount; preservedoriginalstaticfiles noDBrewrite.
+
+P5CloudinaryPASS actualPlatformcontainerexistingcredentials: exactly1pixelPNGupload/1api.resource read/1destroy, fixture nexedu-p5-smoke/a73a57d0-853b-47c6-810f-e5dfa5b0e52a removedproviderack. Publicstaticdemoassets copiedfromexistinglocalbaselineandmountedreadonly persistent./public/demo; GETknownavatar200 afterrecreate, nocatalogDBrewrite. AIfocusedproductiongates4/4PASS; broaderunrelatedalternateconsenttestfailsidenticallyatBASE (confirmedtemporaryhunkrevert/restore), noconsentlogicchanged; recordriskforboundedUIguardcheck, noUNKNOWNretry.
+
+P5GoogleOAuthPASS: POdirectlogin +auth.google.callback_completed runtimeevent; guardedAuthREADONLY exactuserid readback1activeGOOGLEsession/1handoffconsumed, tokenexchange/RedisSESSION_CACHE_WRITTEN observed, nosensitivetokensprinted. OTPrecipientnotexistinguser count0 soforgotrequestdidnotsend; subsequentregistrationchallenge request(validpasswordpolicy)202 andactualPlatformResendmessage01a25c39-cd40-7476-8022-0b74db716fcb simulated=false. Exactly1emailproviderrequest succeeded, inboxconfirmationpendingPO; nochallengeconfirmed/accountcreated/passwordchanged. CloudinaryPASSalreadyrecorded. AIrelease53a78056Actions48382768780inprogress, runtimeflagsremainfalseuntilboundedsmoke.
+
+P5ResendOTP PASS POinboxconfirmed, nosendagain/nofinishregistration. Google+CloudinaryPASS. AIrelease53a78056Actions48382768780all7SUCCESS deployedAPI; UIcapabilities200disabled reasonWORKER_UNAVAILABLE, no inferencecalled. Aligningworker/dispatcherreleaseandcheckingheartbeat beforeapproved1workflow. G5NOTYETCOMPLETE, noP6trafficopen. AIboundedegressonlyexistinggatewayapi.xah.io443allow. RetainCPM/governance/history, noUNKNOWNretry.
+
+P5essentialstatus10/12: ResendOTP inboxPOconfirmedPASS, GooglepersistedGOOGLEsession+consumedhandoffPASS, CloudinaryoneassetcleanupPASS; noSePayrerun. AI53a78056deployedAPIworkerdispatcher, requestUIcapabilitiesreasonWORKER_UNAVAILABLE beforeinference; exactsourcegap BackgroundJobsModule registerslocalreadinessprobeonlydispatcher/worker, APIrolehasnone -> backgroundWorkerReadyfalse. Independentfixinvestigationinprogress, nocombinedproductionrole/noguardbypass; approved1workflow remainsunexecuted. P5notclosed/P6awaituntilactualAIoperational orPOacceptedlimitation.
+
+### 8.13 P5 worker readiness recovery — 10/12/2026
+PO continuation authorizes implementation/commit/push/build/redeploy on `deploy` only and direct AI LIVE testing/debugging on existing provider/account/profile/quota with current runtime bounds; no artificial test-call cap, billing, new credentials, accounting reset or historical replay. Public go-live remains a separate PO confirmation after concrete P5 evidence. Inherit Google OAuth, Resend OTP, Cloudinary and SePay Test Mode PASS; no retest.
+
+Checkpoint: only pre-existing dirty work was readiness regression tests. Root cause confirmed: API has no process-local worker probe. Minimal fix adds Redis-server-time worker leases (15s TTL, 5s heartbeat), keyed by runtime authority generation, published only by healthy consuming roles under ACTIVE/KAFKA authority; API reads leases when no local probe exists. Missing/expired/invalid-generation/Redis failure stays fail closed; shutdown removes only this worker member. No schema, CPM, provider policy, governance/accounting or role topology changes; local probes preserved.
+
+Validation: initial regression RED (missing implementation; then missing API lookup/heartbeat), focused 10/10 GREEN and AI tsc exit0. Capability + jobs focused 218/219: alternate-consent failure previously recorded at §8.12. Full suite default parallelism stopped after excessive local contention; rerun with bounded test workers (does not change application runtime). Baseline source restored temporarily via try/finally and tested: both alternate-consent and UC3 delegated-history tests fail at unchanged HEAD too (218/220 baseline PASS); no production change made to mask them. Independent GPT-6 Luna High review found no guard/generation defect; startup signal waits first 5s tick, accepted minor readiness warm-up with fail-closed behavior. Remote release and actual Redis/process/provider verification PENDING; P5/P6 not closed.
+
+Runtime evidence for 471a8d75: Actions images48391417653 all7 SUCCESS; backend48391417745 SUCCESS. AI API/dispatcher/worker redeployed to `sha256:28d9b51f51ccb9eec2c3a9ee7ca59843b3dbf2fd2fe91fedba8f97cd4ac2f896`; previous744f8f72 image retained and `/opt/nexedu/backups/p5-before-471a8d75.env` mode600 retained. Actual existing Redis verifies heartbeat/read, other-generation denial, independent member removal, 15s expiry and absent-cache fail-closed. Production authority generation1 ACTIVE/KAFKA. Actual stop Worker -> API capabilities200 enabledfalse/WORKER_UNAVAILABLE; start Worker -> enabledtrue/INFERENCE_READY/READY. No provider call yet.
+
+Additional blocker discovered through actual UI capabilities: unifiedEnabledfalse because canonical unified routes receive development-only canServeProviders; previous production compatibility fix enabled legacy DeepSeek only. One-line production adaptation reuses existing explicit-dispatch/cache/authority conditions for canonical routes without changing approved catalog/bindings, consent, CPM or runtime limits. Regression RED then policy/canonical/jobs46/46 GREEN; tsc exit0. Full AI suite at471a8d75:2143PASS/3FAIL/84SKIP (136files,401s); failures alternate-consent durable fence, UC3 delegated-history boundary, and legacy actor allowlist delegation fixture (NOT_FOUND because conversation expiry); first two baseline-confirmed, third path unchanged by readiness. These are not represented as PASS or production regressions. P5 remains open until actual unified workflow works and usage/result readback is verified.
+
+5107a1f7 released: images48393462457 all7 SUCCESS; backend48393462454 SUCCESS. AI roles now pinned `sha256:3dc9c075b5add60959a9116b9ac8c73dbd5794553f602a6605fee4821106a187`, capabilities200 enabledtrue/unifiedEnabledtrue/READY. No provider inference dispatched: UI draft save exposed a separate Web proxy-origin defect before admission. Exact invalid-body POST public Originhttps://nexedu.click403, internal Originhttps://0.0.0.0:3000 reaches validator400, proving NextRequest internal URL mismatch. CSRF remains enforced; do not rewrite browser Origin to bypass it.
+
+Minimal Web fix: bind existing APP_ORIGIN into Production Web, compare against that trusted server value in shared personal-mutation guard and the three Companion deletion/upload guards; local fallback unchanged. Two regression tests RED ->25/25 GREEN; deployment tooling19/19, Web tsc PASS. Independent Luna High security review: no material blocker; no client-forwarded-header trust. Native production dependency audit:0critical/0high/1moderate (fast-xml-parser XMLValidator DoS advisory), deferred outside this focused hotfix; no dependency change. Full Web suite started, actual workflow/persistence/accounting still pending. Preserve all earlier integration PASS and previous images/ENV; public ingress remains closed.
+
+### 8.14 P5 focused acceptance / P6 prepared — 10/12/2026 03:26 ICT
+
+**P5 focused technical acceptance PASS.** Inherit OAuth, OTP inbox, Cloudinary cleanup and SePay Test Mode PASS without retesting. Backend architecture48395627417 and all7 image jobs48395627485 SUCCESS at91200698. Full Web178files/964tests PASS; typecheck and CSRF regression25/25; deployment tooling19/19 PASS. Origin runtime retest: public Origin invalid body400, foreign/internal origins403; normal draft save succeeds through UI. Same-actor authenticated BFF/Kong path retained; spoofed Admin headers without JWT401 and internal gateway route404.
+
+**Actual AI LIVE, not mock:** fresh consent through Web, conversation `5a23db32-8b55-4707-abf0-f49292a027f2`, turn `830798d9-8934-4e07-bf5b-9e3cd5f686d2`, unified run `786ee5cb-e1e9-4f3c-b3d8-8035098a2dee`. Question HTTP401/403 answered in Vietnamese with examples and supporting HTTP/API Catalog card. UI renders final answer and reload reads it again. Turn/run COMPLETED, usedGenerates1/reservedGenerates0. Provider attempt `6bae7302-81ad-4912-a955-d508ab41c990` SETTLED at2026-12-09T20:21:54.232Z:6989input/815output tokens, reasoning83; `COST=MISSING|ACCOUNTING=UNREPORTED_NONZERO_POSSIBLE` preserved, monetary amount unknown (not claimed zero). Provider request `ca58b6ef-4365-45e3-910f-e736eabbfb4b`. Job `172ad8b4-e7f8-442f-8858-dfd2d022edd6` COMPLETE, publish1/execution1/retry0. Attempt counts399→400SETTLED; historicalUNKNOWN2 unchanged. No replay/refund/financial cleanup. Current unified Web uses its existing polling/terminal-result flow; no browser SSE claim or new transport implementation.
+
+**Runtime release:** AI API/worker/dispatcher remain5107a1f7 `sha256:3dc9c075b5add60959a9116b9ac8c73dbd5794553f602a6605fee4821106a187`; Web91200698 `sha256:d40d10deb13e1c2574a1511b03e63802a37e8fd53afad8cfce6aa8d285bef3e0`. Other business images inherited unchanged. Only Web APP_ORIGIN binding added (https production origin), no secret/DB/schema/model/billing/governance/accounting change. Existing Redis readiness signal gen1 tested TTL/isolation/member removal; actual worker-stop -> unavailable, start -> READY. Previous compatible digests present; private ENV backups p5-before-471a8d75.env, p5-before-5107a1f7.env, p5-before-91200698.env and Compose backups retained under `/opt/nexedu/backups/`, mode600 for ENV. Schema unchanged; rollback is image/config only, never restore old data over new writes.
+
+**P6 operations preparation:** reuse existing10m×3 JSON log rotation for Kong/Kafka/PostgreSQL as well as apps (4-line Compose anchor delta, no image input change; tooling19/19 and independent Luna review PASS). Recreated exactly3 infra services, allhealthy. Saved AI answer survives actual PostgreSQL/Kafka/Kong recreation; Worker rejoined automatically and API returned enabledtrue/unifiedEnabledtrue/READY after transient fail-closed. All14 project containers restart0/OOMfalse; effective rotation10m×3 verified each. 4GB/no-monitor: availableRAM513MiB, disk56GB; no swap or capacity benchmark claim. Protected P3 dumps, PGDATA/Kafka archives retained, local business/PG/Kafka writers remain stopped. DNS/TLS verification0errors; public Web/API404 intentionally remains before approval. Monitoring optional/deferred; JSON/business/accounting logs kept.
+
+**Known limits, not hidden PASS:** full AI suite2143PASS/3FAIL/84SKIP as recorded§8.13; no broad-suite green claim. Default first5s readiness warm-up accepted. One moderate fast-xml-parser advisory, no high/critical in production dependency audit; dependency campaign deferred. Historical private Creator smoke draft6db7e25b-6a7b-4ec2-9ef5-73ff6a0742ea and financial/progress/AI evidence retained; no broad cleanup. Human usefulness/load/SLA/DR study not part of this focused deployment acceptance.
+
+**Concrete P6 approval still needed:** open existing HTTPS Web/API business routers at nexedu.click/api.nexedu.click and remove only temporary NexEdu P4/P5 outbound HTTP(S) test fences (currently app subnets172.19/172.20 rejected except named integration destinations), restoring normal configured integration/AI serving behind existing consent/CPM/ownership/runtime controls. Keep SePay Test Mode/no real-money transfers, existing provider/account/quota, Free Tier/billing unchanged and no monitoring stack. Codex then verifies direct public browser/API/TLS and resource health; G6 stays NOT PASS until PO confirmation and actual public verification. No dashboard action otherwise needed.
+
+### 8.15 P6 PUBLIC GO-LIVE / G6 PASS — 10/12/2026
+
+**Authorization:** PO explicitly approved public Web/API, removal of exactly the temporary P4/P5 egress fences, normal configured integrations/AI serving, essential operational fixes and commit/push only on `deploy`. Retain 4GB/no monitoring, SePay Test Mode/no real-money transfers, inherited credentials/providers/quotas and consent/CPM/governance/accounting. No further approval was required.
+
+**Executed:** verified two intentionally closed runtime Traefik labels before opening Web/Kong. Removed only rules tagged `nexedu-p4-no-live`, `nexedu-p5-essential`, `nexedu-p5-ai-one` for app subnets172.19/172.20; no firewall flush/unrelated rule deletion. `DOCKER-USER` now has no temporary rules, matching its pre-fence baseline. Recreated only Web/Kong for routing labels. Pre-change snapshots remain `/opt/nexedu/backups/p6-before-public-compose.yml` and `p6-before-public-iptables.rules`. The opening script was disposable/one-time, not an idempotent updater; do not rerun it over the original rollback snapshots.
+
+**Fresh direct public evidence, no forwarding or fake responses:**
+
+| Boundary | Actual observation |
+|---|---|
+| Web HTTPS | `https://nexedu.click/`200; real browser title/hero rendered |
+| Catalog page | `/roadmaps`200; “Khám phá Roadmap” rendered; no5xx observed during these navigations |
+| API HTTPS | `https://api.nexedu.click/media/health`200 |
+| HTTPS enforcement | HTTP Web/API302 to corresponding HTTPS URLs; curl TLS verification0 |
+| Authentication | Protected `/learning/api/my-enrollments`401 with ApiResponse successfalse/code401; `/internal/ai/capabilities`404 |
+| Authenticated public AI | Playwright forwarding removed; direct `/ai?conversation=5a23db32-8b55-4707-abf0-f49292a027f2` reads P5 saved answer. Capabilities200 enabledtrue/unifiedtrue/READY; no new inference required |
+| Owner readiness | Auth/Catalog/Payment/Platform/Learning readyz200 from container network; AI readyz200 inside owner container. Web intentionally reaches AI through Kong, not directly |
+| Runtime | All14 running, restart0/OOMfalse, json-file10m×3; six APIs ready, Web/Kong/PG/Kafka healthy, workers process-running |
+| Exposure | External TCP probes to3000/8001/5432/9092/2377/7946 did not connect; Dokploy/data/admin endpoints remain private |
+| Capacity | AvailableRAM461MiB/disk56GB at post-open check; no OOM/restart loop. Focused smoke, not load/SLA evidence |
+| Recovery/writers | P3 recovery artifacts retained; local business app ports absent and local Docker containers stopped |
+
+Initial Web404 immediately after recreation was transient before Docker health/Traefik discovery; subsequent direct HTTPS/browser checks200. No source fix was needed for it.
+
+**Essential operational correction:** Kong/Kafka restart policies were `no` because they do not inherit app defaults. Added exactly `restart: unless-stopped` for those two Production services and applied `docker update --restart unless-stopped` without restarting them. All14 now use unless-stopped; Docker systemd enabled/active. Remote Compose configquietPASS, tooling19/19PASS; independent Luna review found no blocker. Compose-only change, no image rebuild. Actual VPS power-cycle was not performed.
+
+**Quick debt disposition:** no new critical function/security/data/cost blocker identified. AI suite remains2143PASS/3FAIL/84SKIP: alternate-consent expectation conflicts with the adapter's enforced Math.min output cap; UC3 fixture hits baseline STALE_TASK before generation; delegation fixture payload expired. Moderate fast-xml-parser5.12.0 advisory is transitive through Platform AWS SDK; no direct XMLValidator/XMLParser import found, active storage Cloudinary. Track test/dependency maintenance without broad remediation here. Provider monetary amount remains UNKNOWN/COST=MISSING, not zero; account quota/runtime bounds stay authoritative. No billing, new provider/account/key, financial transaction, replay/refund/reset or UNKNOWN reconciliation. Previously passed OAuth/OTP/Cloudinary/SePay were not rerun.
+
+**G6 PASS / deployment technical closure.** Public serving has PO approval and verified DNS/TLS/browser/API/readiness/recovery boundaries in the approved mode. Current nonsecret runtime manifest/checksums are stored privately at `/opt/nexedu/backups/p6-live-manifest.json`; ENV values are not committed. Continuous on-call/alerts, load/SLA, human usefulness, future monitoring and full restore drills are not claimed.
+
+## 9. Báo cáo Deployment cuối cùng và hướng dẫn vận hành
+
+### 9.1 Hệ thống đang phục vụ
+
+- Web **https://nexedu.click**, Gateway **https://api.nexedu.click**. API root `/` không bắt buộc có route; dùng `/media/health`200 hoặc protected endpoint401 khi chưa có JWT để kiểm tra Gateway.
+- VPS `ubuntu@192.0.2.1`, Lightsail `nexedu-production`, Singapore,4GB; Compose project `nexedu` tại `/opt/nexedu`. Có14 business/infra containers, thêm Dokploy/Traefik control plane riêng; không chạy Collector/Prometheus/Jaeger/Grafana.
+- AI3 roles dùng source5107a1f7, Web91200698, pinned digests tại§8.14. Các owner khác kế thừa image đã nghiệm thu. Toàn bộ image refs, revisions, logging/restart policies và checksums hiện tại nằm trong `/opt/nexedu/backups/p6-live-manifest.json` (không chứa ENV secrets).
+- Giữ **SePay Test Mode**: không yêu cầu người dùng chuyển tiền thật, không coi simulated earnings là đối soát tiền thật. OAuth/OTP/media giữ cấu hình đã verified.
+- AI dùng DeepSeek primary/Groq backup hiện hữu, consent và CPM/quota/runtime bounds. Không tăng quota, bật billing, thay keys/routes hay replay UNKNOWN để chữa lỗi. Free Tier/quota theo tài khoản thực tế; `COST=MISSING` không có nghĩa chi phí0.
+
+### 9.2 SSH, health và logs
+
+Trên máy Windows hiện có, mở PowerShell:
+
+```powershell
+ssh -i ~/.ssh/example.pem -o StrictHostKeyChecking=yes ubuntu@192.0.2.1
+```
+
+Trong SSH Ubuntu, định nghĩa shorthand cho phiên terminal hiện tại:
+
+```bash
+cd /opt/nexedu
+dc() { sudo docker compose -p nexedu --env-file .env.production -f docker-compose.yml -f docker-compose.production.yml "$@"; }
+dc config --quiet
+dc ps
+sudo docker stats --no-stream
+free -m
+df -h /
+dc logs --since 10m --tail 100 ai-service ai-worker ai-dispatcher
+```
+
+Kiểm tra Web public, API health và AI capabilities trong UI đã đăng nhập. Process chạy không tự chứng minh provider READY. Logs xoay10MB×3/container; durable business/accounting history vẫn ở owner storage. Khi báo lỗi, gửi trace ID và lỗi đã redact; không gửi ENV, cookie/token. Mode này không có dashboard/alert monitoring tự động, và chat Codex không phải daemon trực24/7.
+
+### 9.3 Restart hoặc start stack
+
+Restart đúng service đang cần, giữ nguyên phiên bản/config của container:
+
+```bash
+dc restart web-client
+# Với AI: chờ tác vụ đang chạy hoàn tất trước khi restart cả nhóm.
+dc restart ai-service ai-dispatcher ai-worker
+dc ps
+```
+
+Đổi image/ENV phải dùng `up`, không chỉ `restart`. Chờ bootstrap/Kafka rejoin/Redis heartbeat và quan sát health; không restart liên tục một service đang warm-up. Guard tạm unavailable khi dependency/worker chưa sẵn sàng là hành vi fail-closed.
+
+Để start sau khi đã stop hoặc sau khi bật VPS, dùng danh sách rõ ràng của mode không monitoring:
+
+```bash
+dc up -d --no-build --wait catalog-postgres kafka kong
+dc up -d --no-build --wait auth-service catalog-service course-enrollment-worker course-transcription-worker payment-service platform-service learning-service ai-service ai-dispatcher ai-worker web-client
+dc ps
+```
+
+Không dùng Compose project/config khác, start local writers cùng owner DB, hoặc chạy lệnh xóa volumes/reset/reseed/FLUSH. Khi health lỗi, đọc logs đúng owner và sửa nguyên nhân; không bỏ guard/replay operation bất định.
+
+### 9.4 Cập nhật phiên bản và rollback
+
+1. Sửa/review/test và push **duy nhất nhánh `deploy`**. Không force-push, không đổi `binhdevk4`, không build trên VPS4GB.
+2. Chờ GitHub Actions **Production image release** SUCCESS và Backend CI/applicable checks PASS. Lấy các artifact `image-reference-…/image-reference.env` chứa GHCR digest, cùng packaged schema release khi cần. Giữ registry authentication hiện hữu; không tạo PAT/key mới nếu pull vẫn hoạt động.
+3. Trên VPS, backup Compose và `.env.production` với timestamp riêng trước cập nhật. Giữ quyền file ENV600. Ví dụ sau chỉ tạo bản sao:
+
+```bash
+release_stamp=$(date -u +%Y%m%dT%H%M%SZ)
+sudo cp -p .env.production "backups/pre-update-${release_stamp}.env"
+sudo cp -p docker-compose.production.yml "backups/pre-update-${release_stamp}-compose.yml"
+```
+
+4. Chỉ đổi các `*_IMAGE` bị ảnh hưởng sang **immutable digests** đã duyệt; giữ ENV/credentials còn lại. Chỉ đồng bộ/review Compose/Kong nếu release thực sự đổi chúng, giữ production URLs, private networks, public routers, logging/restart policies. Chạy `dc config --quiet`, pull rồi recreate nhóm bị ảnh hưởng. AI3 roles phải cùng AI image; Catalog API/enrollment/transcription phải cùng Catalog image. Ví dụ AI-only update tương thích schema:
+
+```bash
+dc pull ai-service ai-dispatcher ai-worker
+dc up -d --no-build --no-deps ai-service ai-dispatcher ai-worker
+dc ps
+```
+
+5. Kiểm readiness, public UI/API và logs/resources tương ứng. Không tự chạy lại email/payment/provider smoke cho thay đổi không liên quan. Nếu có migration, dùng packaged release và `scripts/operations/migrate-production.mjs` cùng owner/target/ACL/backup gates; `up` không tự cấp quyền migration, không sửa/reset migration đã áp dụng.
+6. Với lỗi image còn tương thích schema: trả riêng affected image digest(s) về phiên bản trước, giữ ENV/security/data hiện tại, recreate rồi verify. Không restore mù toàn bộ ENV/Compose lịch sử hoặc routing snapshot trước go-live. Không restore DB/queue cũ đè writes đã nhận sau go-live; UNKNOWN/accounting/fence phải theo recovery flow của operation gốc.
+
+Recovery artifacts P3 còn tại `/opt/nexedu/backups/p3-20261209-231804/`; config snapshots và manifest P5/P6 nằm ở thư mục backups cha. Đây là nguồn phục hồi, không phải quyền overwrite dữ liệu live. Off-host scheduled backup/restore drills và automatic CD là follow-up, chưa được cấu hình bởi task này.
+
+### 9.5 Stop/start VPS an toàn
+
+- Trước downtime: thông báo maintenance/ngừng submissions mới, chờ AI/native/payment work đang chạy settle. Không ngắt operation bất định rồi tạo operation mới để retry. Giữ ledger, outbox và tất cả volumes.
+- Trong SSH Ubuntu, stop apps/workers gracefully trước, infrastructure sau:
+
+```bash
+dc stop -t 90 web-client ai-dispatcher ai-worker ai-service course-enrollment-worker course-transcription-worker auth-service catalog-service payment-service platform-service learning-service
+dc stop -t 60 kong kafka catalog-postgres
+```
+
+- Vào **Lightsail → Singapore → nexedu-production → Stop**. Giữ instance, disks/static IP, DNS và external owners; không chọn Delete hoặc dọn Docker data. Acceptance này không thực hiện power-cycle thật.
+- Khi dùng lại: **Start**, chờ Running/SSH, kiểm tra IP vẫn192.0.2.1, SSH vào và chạy hai lệnh `dc up` ở§9.3. `unless-stopped` nhớ việc operator đã stop nên **Start VPS không thay thế bước start stack này**. Docker đã enabled tại boot; xem control-plane Swarm bằng `sudo docker service ls`.
+- Recheck HTTPS/UI, `dc ps`, logs và AI READY sau warm-up. Nếu IP đổi, đối chiếu static-IP/DNS hiện hữu trước khi coi phục hồi thành công. Không bật local writers để bù cho VPS đang dừng.
+
+### 9.6 Truy cập Dokploy riêng tư
+
+Reuse admin đã tạo ở P2, không tạo/reset account mới. Port3000 không public. Target SSH tunnel đã kiểm chứng là Dokploy task172.18.0.4:3000:
+
+```powershell
+ssh -N -i ~/.ssh/example.pem -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:13000:172.18.0.4:3000 ubuntu@192.0.2.1
+```
+
+Giữ terminal mở, vào **http://127.0.0.1:13000** trên cùng máy Windows. Tunnel đã trảHTTP200. Nếu13000 đã có tunnel hiện hữu, reuse thay vì mở thêm. Đóng terminal để kết thúc tunnel; không mở port quản trị ra public.
+
+IP task có thể đổi khi reschedule. Từ SSH Ubuntu, lấy network addresses hiện tại:
+
+```bash
+dokploy_pid=$(sudo docker inspect --format '{{.State.Pid}}' $(sudo docker ps -q --filter label=com.docker.swarm.service.name=dokploy))
+sudo nsenter -t "$dokploy_pid" -n ip -4 -o addr
+```
+
+Dùng địa chỉ docker_gwbridge172.18.x.x host truy cập được trong `-L`; overlayVIP10.0.1.5 đã thử và không đáp ứng từ host. Không export browser authentication state.
+
+Runtime business hiện được quản lý bằng Compose qua SSH tại `/opt/nexedu`, dùng Traefik/control plane Dokploy. Task này chưa cấu hình automatic Dokploy CD/webhook. Không tạo/deploy stack thứ hai từ template trống hoặc mặc định nút Deploy dashboard có đúng live ENV/volumes/images; cần review/import cấu hình hiện hành trước một controlled update riêng.
