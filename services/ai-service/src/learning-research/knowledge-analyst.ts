@@ -114,6 +114,7 @@ const CANONICAL_PRODUCT_ALIASES: Record<string, string> = {
 };
 
 const PUBLISHER_PRIMARY_PRODUCT: Record<string, string> = {
+  'redis-docs': 'redis',
   'postgresql-docs': 'postgresql',
   'nodejs-docs': 'nodejs',
   'react-docs': 'react',

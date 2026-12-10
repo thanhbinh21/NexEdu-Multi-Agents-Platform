@@ -19,6 +19,34 @@ function response(body: string, mime = 'text/html'): IncomingMessage {
 }
 
 describe('V2 research source scope', () => {
+  it('uses Markdown frontmatter titles so a generic first heading does not hide another option', async () => {
+    const candidates = await searchPublisherIndex({ version: 1, queries: ['Redis Sorted Set Redis Hash'],
+      publisherFamilies: ['redis-docs'], subQuestions: [], clarificationNeeded: false }, {
+      policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: APPROVED_PUBLISHER_SCOPE_V2, maxIndexGets: 2,
+    }, new AbortController().signal, { fetchUrl: async url => response(
+      `\uFEFF---\ntitle: "Redis ${url.pathname.includes('hashes') ? 'Hashes' : 'Sorted sets'}"\n---\n## Basic commands\nAn official data type reference.`, 'text/plain') });
+    expect(candidates.find(c => c.normalizedUrl.endsWith('hashes.md'))?.title).toBe('Redis Hashes');
+  });
+  it('approves only the licensed official Redis legacy documentation paths in V2', async () => {
+    const sorted = 'https://raw.githubusercontent.com/redis/redis-doc/master/docs/data-types/sorted-sets.md';
+    const hash = 'https://raw.githubusercontent.com/redis/redis-doc/master/docs/data-types/hashes.md';
+    expect(matchApprovedPublisherUrl(sorted)).toBeNull();
+    expect(matchApprovedPublisherUrl(sorted, APPROVED_PUBLISHER_SCOPE_V2)?.rightsRef).toBe('REDIS_DOCS_CC_BY_SA_4_0');
+    for (const url of ['https://redis.io/docs/latest/develop/data-types/hashes/',
+      'https://raw.githubusercontent.com/other/repo/master/secret.md',
+      `${hash}?token=secret`, 'https://raw.githubusercontent.com/redis/redis-doc/master/clients/private.json']) {
+      expect(matchApprovedPublisherUrl(url, APPROVED_PUBLISHER_SCOPE_V2)).toBeNull();
+    }
+    const result = await collectResearchEvidence([sorted, hash].map((url, i) => ({ evidenceId: `redis-${i}`,
+      sourceKind: 'EXTERNAL' as const, publisherKey: 'redis-docs', normalizedUrl: url,
+      rightsRef: 'REDIS_DOCS_CC_BY_SA_4_0', score: 100 })), {
+      policyVersion: PUBLISHER_INDEX_POLICY_VERSION_V2, publisherKeys: APPROVED_PUBLISHER_SCOPE_V2,
+      maxSourceGets: 2, maxWireBytes: 512_000, maxDecodedBytes: 2_000_000, maxChars: 3200,
+    }, new AbortController().signal, { fetchUrl: async url => response(
+      `Redis legacy ${url.pathname.includes('hashes') ? 'Hash field-value pairs' : 'Sorted Set ranked scores'} documentation.`, 'text/plain') });
+    expect(result.evidence).toHaveLength(2);
+    expect(result.evidence.every(e => e.licenseUrl?.includes('redis/redis-doc') && e.attribution?.includes('CC BY-SA 4.0'))).toBe(true);
+  });
   it('extracts nested list paragraphs once and retains parent text and later restrictions', async () => {
     const quote = 'The expression can only use immutable functions.';
     const url = 'https://www.postgresql.org/docs/18/ddl-generated-columns.html';
