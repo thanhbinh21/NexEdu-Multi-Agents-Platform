@@ -1,5 +1,13 @@
 import { Prisma } from '../generated/prisma/index.js';
 import type { PrismaService } from '../infrastructure/prisma/prisma.service.js';
+import {
+  computeConfiguredTokenUsdMicros,
+  estimateAttemptCostUsdMicros,
+  loadConfiguredUsagePricing,
+  resolveConfiguredModelPricing,
+  summarizeSafeAiRequestError,
+  type CostBasis,
+} from './ai-usage-pricing.js';
 type UsageAttempt = { phase: string; dispatchState: string; observedInputTokens: number | null; observedOutputTokens: number | null; observedUsdMicros?: bigint | number | null };
 type UsageRequest = { id: string; requestId: string; callerService: string; capability: string; purpose?: string | null; provider: string | null;
   model: string | null; status: string; routingSnapshot: unknown; ownerResourceRef?: string | null; attempts: UsageAttempt[] };
@@ -299,4 +307,346 @@ export async function readHistoricalAiUsageSummary(db: Pick<PrismaService, '$que
     .map(group => ('source' in group && typeof group.source === 'string' ? group.source : null))
     .filter((value): value is string => Boolean(value)))].sort();
   return { ...project(total.counters), sources, outcomeBasis: 'PROVIDER_INFERENCE' as const, productSuccessRate: null, groups };
+}
+
+export type AiOperationRequestStatus = 'SUCCEEDED' | 'FAILED' | 'UNKNOWN' | 'PENDING';
+
+export function normalizeOperationRequestStatus(rawStatus: string): AiOperationRequestStatus {
+  if (['SETTLED', 'COMPLETED', 'THUMBNAIL_SETTLED'].includes(rawStatus)) return 'SUCCEEDED';
+  if (['FAILED', 'CANCELLED', 'EXPIRED', 'THUMBNAIL_REJECTED', 'THUMBNAIL_QUOTA'].includes(rawStatus)) return 'FAILED';
+  if (['UNKNOWN', 'THUMBNAIL_UNKNOWN'].includes(rawStatus)) return 'UNKNOWN';
+  return 'PENDING';
+}
+
+export type AiOperationsUsageItem = {
+  id: string;
+  requestId: string;
+  createdAt: string;
+  capability: string;
+  purpose: 'MAIN' | 'STUDY' | 'ANALYSIS' | null;
+  provider: string | null;
+  model: string | null;
+  logicalModel: string | null;
+  status: AiOperationRequestStatus;
+  rawStatus: string;
+  attemptCount: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  estimatedCostUsdMicros: number | null;
+  costBasis: CostBasis;
+  errorSummary: string | null;
+};
+
+/**
+ * Operational view backed by current CPM and transcription journals; usage comes only from observed attempts.
+ * Guarantees totals-vs-list math consistency and excludes Neon historical and synthetic demo tables.
+ */
+export async function readAiOperationsUsage(
+  db: Pick<PrismaService, '$queryRaw'>,
+  range: ReturnType<typeof usageRange>,
+  filter: { capability?: string; model?: string; status?: AiOperationRequestStatus; limit?: number },
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const modelPattern = modelSearchPattern(filter.model);
+  const limit = Math.min(100, Math.max(1, Number(filter.limit) || 50));
+  const pricing = loadConfiguredUsagePricing(env);
+
+  const scopedCte = Prisma.sql`
+    WITH journal AS (
+      SELECT id, caller_service, request_id, created_at, purpose, provider, model, status, result, routing_snapshot, capability
+      FROM ai_provider_requests
+      UNION ALL
+      SELECT 'transcription:' || t.id, t.caller_service, t.request_id, t.created_at, NULL::text, 'gemini', t.model,
+        CASE WHEN t.status = 'COMPLETED' THEN 'SETTLED' ELSE t.status END, NULL::jsonb, NULL::jsonb, 'transcription'
+      FROM ai_transcription_requests t
+      WHERE NOT EXISTS (
+        SELECT 1 FROM ai_provider_requests p WHERE p.caller_service = t.caller_service AND p.request_id = t.request_id
+      )
+    ), scoped AS (
+      SELECT r.id, r.request_id, r.created_at, r.purpose, r.provider, r.model, r.status, r.result,
+        COALESCE(r.routing_snapshot->>'logicalModelId', r.model) AS logical_model,
+        CASE WHEN r.capability = 'career-intelligence' AND r.routing_snapshot->>'operation' = 'ROADMAP_GENERATION'
+          THEN 'career-roadmap-generation' ELSE r.capability END AS norm_capability,
+        CASE
+          WHEN r.status IN ('SETTLED', 'COMPLETED', 'THUMBNAIL_SETTLED') THEN 'SUCCEEDED'
+          WHEN r.status IN ('FAILED', 'CANCELLED', 'EXPIRED', 'THUMBNAIL_REJECTED', 'THUMBNAIL_QUOTA') THEN 'FAILED'
+          WHEN r.status IN ('UNKNOWN', 'THUMBNAIL_UNKNOWN') THEN 'UNKNOWN'
+          ELSE 'PENDING'
+        END AS norm_status
+      FROM journal r
+      WHERE r.created_at >= ${range.from} AND r.created_at < ${range.to}
+        ${filter.capability ? Prisma.sql`AND (CASE WHEN r.capability = 'career-intelligence' AND r.routing_snapshot->>'operation' = 'ROADMAP_GENERATION' THEN 'career-roadmap-generation' ELSE r.capability END) = ${filter.capability}` : Prisma.empty}
+        ${modelPattern ? Prisma.sql`AND (r.model ILIKE ${modelPattern} ESCAPE '!' OR COALESCE(r.routing_snapshot->>'logicalModelId', '') ILIKE ${modelPattern} ESCAPE '!')` : Prisma.empty}
+        ${filter.status ? Prisma.sql`AND (CASE WHEN r.status IN ('SETTLED', 'COMPLETED', 'THUMBNAIL_SETTLED') THEN 'SUCCEEDED' WHEN r.status IN ('FAILED', 'CANCELLED', 'EXPIRED', 'THUMBNAIL_REJECTED', 'THUMBNAIL_QUOTA') THEN 'FAILED' WHEN r.status IN ('UNKNOWN', 'THUMBNAIL_UNKNOWN') THEN 'UNKNOWN' ELSE 'PENDING' END) = ${filter.status}` : Prisma.empty}
+    )
+  `;
+
+  type SummaryCountsRow = {
+    totalRequests: number;
+    succeeded: number;
+    failed: number;
+    unknown: number;
+    pending: number;
+    missingUsageRequests: number;
+  };
+  type ModelBucketRow = {
+    provider: string | null;
+    model: string | null;
+    logicalModel: string | null;
+    reportedRequests: number;
+    resolvableRequests: number;
+    reportedPricedAttempts: number;
+    reportedUsdMicros: number;
+    fallbackKnownAttempts: number;
+    fallbackInputTokens: number;
+    fallbackOutputTokens: number;
+    knownAttempts: number;
+    knownInputTokens: number;
+    knownOutputTokens: number;
+  };
+  type RecentRow = {
+    id: string;
+    requestId: string;
+    createdAt: Date | string;
+    capability: string;
+    purpose: string | null;
+    provider: string | null;
+    model: string | null;
+    logicalModel: string | null;
+    rawStatus: string;
+    result: unknown;
+    attemptCount: number;
+    knownUsageAttempts: number;
+    inputTokens: number | null;
+    outputTokens: number | null;
+    reportedUsdMicros: number;
+    reportedPricedAttempts: number;
+    fallbackKnownAttempts: number;
+    fallbackInputTokens: number;
+    fallbackOutputTokens: number;
+    outcomes: string[] | null;
+  };
+
+  const [countRows, bucketRows, recentRows] = await Promise.all([
+    db.$queryRaw<SummaryCountsRow[]>(Prisma.sql`
+      ${scopedCte}
+      SELECT
+        count(*)::int AS "totalRequests",
+        count(*) FILTER (WHERE s.norm_status = 'SUCCEEDED')::int AS succeeded,
+        count(*) FILTER (WHERE s.norm_status = 'FAILED')::int AS failed,
+        count(*) FILTER (WHERE s.norm_status = 'UNKNOWN')::int AS unknown,
+        count(*) FILTER (WHERE s.norm_status = 'PENDING')::int AS pending,
+        count(*) FILTER (
+          WHERE s.norm_capability = 'transcription' OR EXISTS (
+            SELECT 1 FROM ai_provider_attempts a
+            WHERE a.request_row_id = s.id
+              AND a.phase = 'GENERATE'
+              AND a.dispatch_state NOT IN ('NOT_SENT', 'RESERVED')
+              AND (a.observed_input_tokens IS NULL OR a.observed_output_tokens IS NULL)
+          )
+        )::int AS "missingUsageRequests"
+      FROM scoped s
+    `),
+    db.$queryRaw<ModelBucketRow[]>(Prisma.sql`
+      ${scopedCte}
+      SELECT
+        s.provider,
+        s.model,
+        s.logical_model AS "logicalModel",
+        count(DISTINCT s.id) FILTER (
+          WHERE a.observed_usd_micros IS NOT NULL
+        )::int AS "reportedRequests",
+        count(DISTINCT s.id) FILTER (
+          WHERE a.observed_input_tokens IS NOT NULL
+            AND a.observed_output_tokens IS NOT NULL
+        )::int AS "resolvableRequests",
+        count(a.id) FILTER (
+          WHERE a.observed_usd_micros IS NOT NULL
+        )::int AS "reportedPricedAttempts",
+        COALESCE(sum(a.observed_usd_micros) FILTER (
+          WHERE a.observed_usd_micros IS NOT NULL
+        ), 0)::bigint AS "reportedUsdMicros",
+        count(a.id) FILTER (
+          WHERE a.observed_usd_micros IS NULL
+            AND a.observed_input_tokens IS NOT NULL
+            AND a.observed_output_tokens IS NOT NULL
+        )::int AS "fallbackKnownAttempts",
+        COALESCE(sum(a.observed_input_tokens) FILTER (
+          WHERE a.observed_usd_micros IS NULL
+            AND a.observed_input_tokens IS NOT NULL
+            AND a.observed_output_tokens IS NOT NULL
+        ), 0)::bigint AS "fallbackInputTokens",
+        COALESCE(sum(a.observed_output_tokens) FILTER (
+          WHERE a.observed_usd_micros IS NULL
+            AND a.observed_input_tokens IS NOT NULL
+            AND a.observed_output_tokens IS NOT NULL
+        ), 0)::bigint AS "fallbackOutputTokens",
+        count(a.id) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL)::int AS "knownAttempts",
+        COALESCE(sum(a.observed_input_tokens) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL), 0)::bigint AS "knownInputTokens",
+        COALESCE(sum(a.observed_output_tokens) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL), 0)::bigint AS "knownOutputTokens"
+      FROM scoped s
+      JOIN ai_provider_attempts a ON a.request_row_id = s.id
+      WHERE a.phase = 'GENERATE'
+        AND a.dispatch_state NOT IN ('NOT_SENT', 'RESERVED')
+      GROUP BY s.provider, s.model, s.logical_model
+    `),
+    db.$queryRaw<RecentRow[]>(Prisma.sql`
+      ${scopedCte},
+      recent AS (
+        SELECT * FROM scoped ORDER BY created_at DESC, id DESC LIMIT ${limit}
+      )
+      SELECT
+        r.id,
+        r.request_id AS "requestId",
+        r.created_at AS "createdAt",
+        r.norm_capability AS capability,
+        r.purpose,
+        r.provider,
+        r.model,
+        r.logical_model AS "logicalModel",
+        r.status AS "rawStatus",
+        r.result,
+        count(a.id)::int AS "attemptCount",
+        count(a.id) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL)::int AS "knownUsageAttempts",
+        CASE WHEN count(a.id) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL) > 0
+          THEN COALESCE(sum(a.observed_input_tokens) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL), 0)::bigint ELSE NULL END AS "inputTokens",
+        CASE WHEN count(a.id) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL) > 0
+          THEN COALESCE(sum(a.observed_output_tokens) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL), 0)::bigint ELSE NULL END AS "outputTokens",
+        COALESCE(sum(a.observed_usd_micros) FILTER (
+          WHERE a.observed_usd_micros IS NOT NULL
+        ), 0)::bigint AS "reportedUsdMicros",
+        count(a.id) FILTER (
+          WHERE a.observed_usd_micros IS NOT NULL
+        )::int AS "reportedPricedAttempts",
+        count(a.id) FILTER (
+          WHERE a.observed_usd_micros IS NULL
+            AND a.observed_input_tokens IS NOT NULL
+            AND a.observed_output_tokens IS NOT NULL
+        )::int AS "fallbackKnownAttempts",
+        COALESCE(sum(a.observed_input_tokens) FILTER (
+          WHERE a.observed_usd_micros IS NULL
+            AND a.observed_input_tokens IS NOT NULL
+            AND a.observed_output_tokens IS NOT NULL
+        ), 0)::bigint AS "fallbackInputTokens",
+        COALESCE(sum(a.observed_output_tokens) FILTER (
+          WHERE a.observed_usd_micros IS NULL
+            AND a.observed_input_tokens IS NOT NULL
+            AND a.observed_output_tokens IS NOT NULL
+        ), 0)::bigint AS "fallbackOutputTokens",
+        ARRAY_REMOVE(ARRAY_AGG(a.outcome ORDER BY a.attempt_number DESC), NULL) AS outcomes
+      FROM recent r
+      LEFT JOIN ai_provider_attempts a ON a.request_row_id = r.id
+        AND a.phase = 'GENERATE'
+        AND a.dispatch_state NOT IN ('NOT_SENT', 'RESERVED')
+      GROUP BY r.id, r.request_id, r.created_at, r.norm_capability, r.purpose, r.provider, r.model, r.logical_model, r.status, r.result
+      ORDER BY r.created_at DESC, r.id DESC
+    `),
+  ]);
+
+  const counts = countRows[0] ?? { totalRequests: 0, succeeded: 0, failed: 0, unknown: 0, pending: 0, missingUsageRequests: 0 };
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let totalCostMicros = 0;
+  let sawReported = false;
+  let sawEstimated = false;
+  let pricedRequestsTotal = 0;
+
+  for (const bucket of bucketRows) {
+    totalInputTokens += Number(bucket.knownInputTokens ?? 0);
+    totalOutputTokens += Number(bucket.knownOutputTokens ?? 0);
+    const repCount = Number(bucket.reportedPricedAttempts ?? 0);
+    const repMicros = Number(bucket.reportedUsdMicros ?? 0);
+    const rate = resolveConfiguredModelPricing(bucket.model, bucket.logicalModel, pricing);
+    const fbCount = Number(bucket.fallbackKnownAttempts ?? 0);
+    if (repCount > 0) {
+      sawReported = true;
+      totalCostMicros += repMicros;
+    }
+    if (fbCount > 0 && rate) {
+      sawEstimated = true;
+      totalCostMicros += computeConfiguredTokenUsdMicros(
+        Number(bucket.fallbackInputTokens ?? 0),
+        Number(bucket.fallbackOutputTokens ?? 0),
+        rate,
+      );
+    }
+    pricedRequestsTotal += rate
+      ? Number(bucket.resolvableRequests ?? 0)
+      : Number(bucket.reportedRequests ?? 0);
+  }
+
+  const costBasis: CostBasis = sawReported && sawEstimated
+    ? 'MIXED'
+    : sawReported
+      ? 'PROVIDER_REPORTED'
+      : sawEstimated
+        ? 'ESTIMATED_CONFIGURED'
+        : 'UNPRICED';
+
+  const items: AiOperationsUsageItem[] = recentRows.map((row) => {
+    const status = normalizeOperationRequestStatus(row.rawStatus);
+    const knownAttempts = Number(row.knownUsageAttempts ?? 0);
+    const inTok = knownAttempts > 0 && row.inputTokens !== null ? Number(row.inputTokens) : null;
+    const outTok = knownAttempts > 0 && row.outputTokens !== null ? Number(row.outputTokens) : null;
+    const repCount = Number(row.reportedPricedAttempts ?? 0);
+    const repMicros = Number(row.reportedUsdMicros ?? 0);
+    const fbCount = Number(row.fallbackKnownAttempts ?? 0);
+    const rate = resolveConfiguredModelPricing(row.model, row.logicalModel, pricing);
+    const hasReported = repCount > 0;
+    const hasFallback = fbCount > 0 && rate !== null;
+    let itemCost: number | null = null;
+    let itemBasis: CostBasis = 'UNPRICED';
+    if (hasReported || hasFallback) {
+      itemCost = (hasReported ? repMicros : 0)
+        + (hasFallback ? computeConfiguredTokenUsdMicros(Number(row.fallbackInputTokens ?? 0), Number(row.fallbackOutputTokens ?? 0), rate) : 0);
+      itemBasis = hasReported && hasFallback ? 'MIXED' : hasReported ? 'PROVIDER_REPORTED' : 'ESTIMATED_CONFIGURED';
+    }
+    const purpose = row.purpose === 'MAIN' || row.purpose === 'STUDY' || row.purpose === 'ANALYSIS' ? row.purpose : null;
+    return {
+      id: row.id,
+      requestId: row.requestId,
+      createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : new Date(row.createdAt).toISOString(),
+      capability: row.capability,
+      purpose,
+      provider: row.provider,
+      model: row.model,
+      logicalModel: row.logicalModel,
+      status,
+      rawStatus: row.rawStatus,
+      attemptCount: Number(row.attemptCount ?? 0),
+      inputTokens: inTok,
+      outputTokens: outTok,
+      totalTokens: inTok !== null && outTok !== null ? inTok + outTok : null,
+      estimatedCostUsdMicros: itemCost,
+      costBasis: itemBasis,
+      errorSummary: summarizeSafeAiRequestError(row.rawStatus, row.result, Array.isArray(row.outcomes) ? row.outcomes : []),
+    };
+  });
+
+  const totalRequests = Number(counts.totalRequests ?? 0);
+  const succeeded = Number(counts.succeeded ?? 0);
+  const failed = Number(counts.failed ?? 0);
+  const unknown = Number(counts.unknown ?? 0);
+  const pending = Number(counts.pending ?? 0);
+
+  return {
+    summary: {
+      totalRequests,
+      succeeded,
+      failed,
+      unknown,
+      pending,
+      inputTokens: totalInputTokens,
+      outputTokens: totalOutputTokens,
+      totalTokens: totalInputTokens + totalOutputTokens,
+      estimatedCostUsdMicros: costBasis === 'UNPRICED' ? null : totalCostMicros,
+      costBasis,
+      pricedRequests: Math.min(totalRequests, pricedRequestsTotal),
+      missingUsageRequests: Number(counts.missingUsageRequests ?? 0),
+    },
+    items,
+    range: { from: range.from.toISOString(), to: range.to.toISOString(), basis: 'REQUEST_CREATED_AT' as const },
+    asOf: new Date().toISOString(),
+  };
 }

@@ -212,9 +212,9 @@
         "tokenCount": "LOCAL_O200K"
       },
       "limits": {
-        "timeoutMs": 120000,
+        "timeoutMs": 180000,
         "maxInputTokens": 32000,
-        "maxOutputTokens": 12000,
+        "maxOutputTokens": 32000,
         "maxWireBytes": 65536,
         "contextWindow": 128000,
         "headroom": 512,

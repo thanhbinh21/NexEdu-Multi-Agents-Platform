@@ -28,7 +28,7 @@ import type { RemoteCompanionContextResolver } from './remote-companion-context.
 import type { CompanionLease } from './companion.service.js';
 import { APPROVED_PUBLISHERS, APPROVED_PUBLISHER_SCOPE_V2, matchApprovedPublisherUrl } from '../learning-research/publisher-manifest.js';
 import { buildAiContextPacket, buildNextWorkingState, buildSelectedSourceProjections, compactWorkingState, inferQueryPurpose, isExplicitTopicChange, isSelectedOverviewQuery, parseWorkingState, projectLearnerPreferenceConstraints, projectLearnerPreferenceRefs, projectPersistedWorkingTurns, projectSelectedPublicItemIds, publicRoadmapSnapshotFingerprint, resolveOrdinalReference } from './unified-context.js';
-import { acquireApprovedExternalEvidence, inferApprovedPublisherKeys, rebuildPacketWithPassages } from './unified-external-acquisition.js';
+import { acquireApprovedExternalEvidence, extractExternalUrls, inferApprovedPublisherKeys, rebuildPacketWithPassages } from './unified-external-acquisition.js';
 
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 const duration = (days: number) => days * 86_400_000;
@@ -1497,11 +1497,13 @@ export class UnifiedCompanionService {
           'When context.sourceMode is SELECTED, prioritize context.selectedSources and context.selectedRefIds first; read actual passage explanations and examples rather than only titles. If the learner asks an unrelated question not covered by the selected source(s), explicitly state that the selected source does not cover this topic before offering any clearly labeled general explanation with sourceRefIds: [].',
           'Clearly distinguish three knowledge origins in your prose when relevant: (1) verified NexEdu Catalog passages (cited via sourceRefIds), (2) approved external/Internet documentation passages (sourceOwner EXTERNAL, explicitly noted as external web documentation with their URL), and (3) general model knowledge (explicitly framed as general foundational knowledge without fake citations).',
           'Use ANSWER for a useful direct explanation, CLARIFY only for missing essential information, READ for public Catalog/external knowledge or authorized metadata.',
+          'When the learner requires official documentation or version-specific evidence, use READ to acquire the relevant concrete documentation before delegating unless existing passages already cover the requested requirements. A publisher match or a document title alone is not evidence coverage. Prefer the documentation for the named product or feature over adjacent tools or protocol setup pages, and use a follow-up READ when the operative explanation is missing. Keep this research within two READ rounds, then pass explicit remaining evidence gaps to the Analyst.',
           'When working.workflowMode is ROADMAP, the learner has already selected Create/Edit My Roadmap mode: do NOT answer with a generic Q&A explanation or ask whether they want a roadmap. Keep working.roadmapWorkflow.activeGoal as the primary roadmap goal when processing clarification replies; emit CLARIFY with at most one concise bundled question only when essential info is missing; otherwise immediately READ relevant Catalog roadmaps/items (search_public_roadmaps + read_public_roadmap) and emit PREPARE (ROADMAP_COMPOSITION, ROADMAP_STRUCTURE_EDIT, or ROADMAP_ITEM_ACTION) with reasonable defaults so the Preview generates automatically.',
           'When a learner asks to create a customized or multi-stage roadmap combining skills/items across Catalog roadmaps, first READ via search_public_roadmaps and read_public_roadmap (max 2 read rounds) to inspect exact itemId, sourceRoadmapId, and sourcePlacementId values, then emit PREPARE with ROADMAP_COMPOSITION containing non-empty custom stages (groups partitioning items) and only observed Catalog refs; never fabricate IDs or prerequisites. If Catalog lacks coverage, state explicit gaps cleanly.',
           'When a learner asks to add/rename/move stages or move items within an owned My Roadmap, and working.activeOwnerTarget is present, emit PREPARE with ROADMAP_STRUCTURE_EDIT changes (or ROADMAP_ITEM_ACTION for single item/title actions). For APPEND_SKILL, first search_public_roadmaps and use an exact returned SKILL_BASED id. You cannot execute or confirm native effects directly.',
           'For ROADMAP_ITEM_ACTION or ROADMAP_STRUCTURE_EDIT, activeOwnerTarget identifies the target only. Use the complete, current read_owned_roadmap observation groups and placement IDs for structural changes; do not invent IDs or ask learners to provide them. If that observation is unavailable, incomplete, or stale, explain that the plan must be reopened before preparing the edit.',
           'Use DELEGATE intentionally based on learner need: (1) Normal Q&A or simple explanations -> ANSWER directly (do NOT delegate greetings or simple questions). (2) Deep multi-source analysis, thorough comparison, or research synthesis -> DELEGATE with childKind KNOWLEDGE_ANALYST and a concise brief goal (do NOT copy learner profile into goal or requirements). Omit followUpChildKind and followUpGoal unless the learner also explicitly asks for review/quiz/practice. When comparing 2-3 explicit options/versions against concrete mandatory constraints, attach criterionAssessment ({ options: [{ id, productId, release? }], criteria: [{ id, text, applicability?: { productId?, release?, platform?, topic? } }] }), plus optional optionLabels (human-readable option names) and analysisBrief ({ preferences?, focusNotes? }). CRITICAL: criterionAssessment.criteria MUST contain ONLY true mandatory constraints required by the user; put soft preferences ("ưu tiên", "nếu được", "không bắt buộc"), caveats, defaults, or restrictions not mandated by the user into analysisBrief.preferences/focusNotes instead. Do NOT invent release versions (e.g., React 19) or narrow applicability.topic/platform when the user did not specify them. Always use canonical source-matching productId (e.g. "postgresql", "react", "kafka", "rabbitmq", "nestjs", "redis", "nodejs") and put specific Hook/API/variant names in optionLabels/id. Omit criterionAssessment for ordinary broad explanations/architectural synthesis. (3) Review, recall quiz, or practice session ("ôn tập", "kiểm tra kiến thức", "luyện tập") -> DELEGATE with childKind STUDY_COACH and a concise goal. (4) Combined deep analysis AND follow-up review/practice -> DELEGATE with childKind KNOWLEDGE_ANALYST, goal for analysis, followUpChildKind STUDY_COACH, and followUpGoal for the review.',
+          'A delegation brief preserves the learner request; it must not expand it into an exhaustive new checklist, speculative compatibility claims, or extra research questions. Keep the brief focused (normally <=600 characters); preserve the requested depth, mandatory constraints, preferences and follow-up intent. The specialist also receives the original learner goal and sources.',
           'No agent/provider/model identities in answers. Never claim grades, mastery or a saved native effect.',
           'Output the registered decision schema, schemaVersion 2. Cite only packet sourceRef.refId; general examples are explicitly general.',
           'If source evidence is missing, say what is unverified; conditional general advice is allowed without fabricated citations. Do not infer Roadmap prerequisites from Item order; state relationships only when a source passage provides them.',
@@ -1757,10 +1759,35 @@ export class UnifiedCompanionService {
                 : [],
             ),
           );
-          if (packet.passages.length + preFreezeExtra.length < 3 || inferApprovedPublisherKeys(externalQuery).length > 0 || Boolean(criterionQueries)) {
+          const existingPublishers = new Set(
+            packet.passages.flatMap((p) =>
+              p.sourceRef.sourceOwner === 'EXTERNAL' && 'publisherKey' in p.sourceRef && p.sourceRef.publisherKey
+                ? [p.sourceRef.publisherKey]
+                : [],
+            ),
+          );
+          const approvedExplicitUrls = [...new Set(
+            extractExternalUrls([input.text, decision.goal].filter(Boolean).join('\n'))
+              .flatMap(rawUrl => {
+                const approved = matchApprovedPublisherUrl(rawUrl, APPROVED_PUBLISHER_SCOPE_V2);
+                return approved ? [approved.normalizedUrl] : [];
+              }),
+          )];
+          const missingExplicitUrls = approvedExplicitUrls.filter(url => !existingExternalUrls.has(url));
+          const mentionedPublishers = inferApprovedPublisherKeys([externalQuery, ...(criterionQueries ?? [])].filter(Boolean).join(' '));
+          const hasUncoveredPublisher = mentionedPublishers.some((k) => !existingPublishers.has(k));
+          const minCriteriaOptions = decision.schemaVersion === 2 && decision.criterionAssessment
+            ? Math.max(2, decision.criterionAssessment.options.length)
+            : 0;
+          const shouldAcquireExternal = missingExplicitUrls.length > 0
+            || hasUncoveredPublisher
+            || (Boolean(criterionQueries) && existingExternalUrls.size < minCriteriaOptions)
+            || (approvedExplicitUrls.length === 0 && packet.passages.length + preFreezeExtra.length < 3);
+          if (shouldAcquireExternal) {
             try {
               const extRes = await acquireApprovedExternalEvidence({
                 query: externalQuery,
+                ...(missingExplicitUrls.length ? { urls: missingExplicitUrls } : {}),
                 ...(criterionQueries?.length ? { queries: [conciseUserQuery, ...criterionQueries].filter(Boolean).slice(0, 4), subQuestions: criterionQueries } : {}),
                 ...(existingExternalUrls.size ? { excludeUrls: existingExternalUrls } : {}),
                 signal,

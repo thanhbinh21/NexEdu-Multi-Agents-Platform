@@ -98,6 +98,14 @@ describe('canonical CPM route configuration', () => {
     const ownerIntent = { ...intent, consent: { ...intent.consent,
       profileVersion: scopedConsent.routeSetVersion, routeSet: scopedConsent } };
     expect(aiInferenceIntentV1Schema.safeParse(ownerIntent).success).toBe(true);
+    const analysis = { ...ownerIntent, purpose: 'ANALYSIS', taskClass: 'KNOWLEDGE_SYNTHESIS',
+      outputSchemaRef: 'ai.analysis.result.v3', maxOutputTokens: 32_000 };
+    expect(aiInferenceIntentV1Schema.safeParse(analysis).success).toBe(true);
+    expect(aiInferenceIntentV1Schema.safeParse({ ...analysis, maxOutputTokens: 32_001 }).success).toBe(false);
+    expect(aiInferenceIntentV1Schema.safeParse({ ...analysis, outputSchemaRef: 'ai.analysis.result.v2' }).success).toBe(false);
+    expect(aiInferenceIntentV1Schema.safeParse({ ...ownerIntent, maxOutputTokens: 12_001 }).success).toBe(false);
+    expect(aiInferenceIntentV1Schema.safeParse({ ...analysis, purpose: 'STUDY', taskClass: 'STUDY_TURN',
+      outputSchemaRef: 'ai.study.batch.v1' }).success).toBe(false);
     const request = { resource: { kind: 'UNIFIED_RUN', id: ownerIntent.runId, revision: 1 }, inputSchema: ownerIntent.outputSchemaRef,
       dataPolicy: 'OWNER_SCOPED_READ', input: ownerIntent, options: { maxOutputTokens: 64 },
       consent: { accepted: true, profileVersion: scopedConsent.routeSetVersion, termsVersion: ownerIntent.consent.termsVersion } } as never;

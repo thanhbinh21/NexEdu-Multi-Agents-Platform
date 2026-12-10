@@ -168,6 +168,24 @@ it('finishes a successful child and persists one JOIN locator despite duplicate 
   expect(JSON.stringify(f.rows.at(-1))).not.toContain(result.body);
 });
 
+it('defers pre-admission capacity wait without settling or replacing the reserved inference', async () => {
+  const f = workerFixture();
+  f.permits.releaseWithPolicy.mockResolvedValue(undefined);
+  f.runtime.cpm.submitUnifiedInference.mockRejectedValueOnce(Object.assign(new Error('Capacity temporarily busy'), { code: 'CAPACITY_WAIT' }));
+  await f.handle();
+  expect(f.child.status).toBe('QUEUED');
+  expect(f.child.parentRun.status).toBe('RUNNING');
+  expect(f.allocation.status).toBe('RESERVED');
+  expect(f.runtime.ledger.settleInferenceIn).not.toHaveBeenCalled();
+  expect(f.rows[0]).toMatchObject({ deliveryState: 'RETRY_WAIT', deliveryRevision: 2 });
+  expect(f.rows[0]!.nextAttemptAt.getTime()).toBeLessThanOrEqual(f.child.deadlineAt.getTime());
+  await f.service.handle({ ...f.job, deliveryRevision: 2 }, f.permits as never);
+  expect(f.child.status).toBe('COMPLETED');
+  expect(f.runtime.cpm.submitUnifiedInference).toHaveBeenCalledTimes(2);
+  expect(f.runtime.cpm.submitUnifiedInference.mock.calls.map(call => call[1].requestId)).toEqual([f.requestId, f.requestId]);
+  expect(f.runtime.ledger.settleInferenceIn).toHaveBeenCalledTimes(1);
+});
+
 it('recovers an expired SENT claim by original lookup and holds UNKNOWN without submitting again', async () => {
   const f = workerFixture();
   Object.assign(f.child, { status: 'RUNNING', leaseToken: 1, leaseUntil: new Date(0) });
@@ -178,6 +196,23 @@ it('recovers an expired SENT claim by original lookup and holds UNKNOWN without 
   expect(f.child.status).toBe('UNKNOWN');
   expect(f.allocation.status).toBe('UNKNOWN');
   expect(f.rows).toHaveLength(1);
+});
+
+it.each([false, true])('handles shutdown racing a capacity check without extending an expired child (expired=%s)', async expired => {
+  const f = workerFixture();
+  f.permits.releaseWithPolicy.mockResolvedValue(undefined);
+  const stopping = new AbortController();
+  f.runtime.cpm.submitUnifiedInference.mockImplementationOnce(async () => {
+    stopping.abort();
+    if (expired) f.child.deadlineAt = new Date(Date.now() - 1);
+    throw Object.assign(new Error('Capacity temporarily busy'), { code: 'CAPACITY_WAIT' });
+  });
+  let running: Promise<void> | undefined;
+  await f.service.handle(f.job, f.permits as never, undefined, execute => { running = execute(stopping.signal); });
+  await running;
+  expect(f.child.status).toBe(expired ? 'EXPIRED' : 'QUEUED');
+  expect(f.allocation.status).toBe(expired ? 'NOT_SENT' : 'RESERVED');
+  if (!expired) expect(f.runtime.ledger.settleInferenceIn).not.toHaveBeenCalled();
 });
 
 it('recovers a settled provider result after a worker crash without another generation', async () => {

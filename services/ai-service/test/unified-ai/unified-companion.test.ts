@@ -1071,6 +1071,8 @@ describe('Unified Main persisted invocation', () => {
 
     expect(outcome.status).toBe('COMPLETED');
     expect(delegateMock).toHaveBeenCalledOnce();
+    // HIGH reasoning and the structured delegation share the output allowance.
+    expect(infer.mock.calls.map(call => call[4].maxOutputTokens)).toEqual([12_000, 12_000, 12_000]);
     const step2Payload = JSON.parse(infer.mock.calls[1]![4].messages[1]!.content);
     expect(step2Payload.observations).toEqual([
       { capability: 'search_owned_roadmaps', status: 'DENIED', reason: 'PRIVATE_EXPORT_REQUIRED' },
@@ -1850,6 +1852,49 @@ describe('Unified Main persisted invocation', () => {
     expect(ext.passages[0]!.text).toContain('JSON_TABLE');
   });
 
+  it('reads a relevant same-publisher index result after an explicit leaf URL while keeping the seed first', async () => {
+    const seedUrl = 'https://www.postgresql.org/docs/18/release-18.html';
+    const supplementalUrl = 'https://www.postgresql.org/docs/18/ddl-generated-columns.html';
+    const supplementalOverviewUrl = 'https://www.postgresql.org/docs/18/ddl.html';
+    const sourceUrls: string[] = [];
+    let indexGets = 0;
+    const ext = await acquireApprovedExternalEvidence({
+      query: 'PostgreSQL 18 virtual generated columns',
+      urls: [seedUrl],
+      signal: new AbortController().signal,
+      runExpiresAt: new Date(Date.now() + 300_000),
+      deps: {
+        fetchUrl: async (url: URL) => {
+          if (url.pathname.endsWith('/index.html') || url.pathname === '/docs/release/') {
+            indexGets++;
+            return Object.assign(Readable.from(['<main><a href="/docs/18/ddl-generated-columns.html">Generated columns</a><a href="/docs/18/ddl.html">Data definition language</a></main>']), {
+              statusCode: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            }) as any;
+          }
+          sourceUrls.push(url.href);
+          const body = url.href === seedUrl
+            ? '<main><h1>Release notes</h1><p>PostgreSQL 18 release information and general changes.</p></main>'
+            : url.href === supplementalUrl
+              ? '<main><h1>Generated columns</h1><p>PostgreSQL 18 supports virtual generated columns calculated when read.</p></main>'
+              : '<main><h1>Data definition language</h1><p>PostgreSQL schema definition describes virtual columns and generated expressions.</p></main>';
+          return Object.assign(Readable.from([`<head><title>PostgreSQL docs</title></head><body>${body}</body>`]), {
+            statusCode: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+          }) as any;
+        },
+      },
+    });
+
+    expect(indexGets).toBeLessThanOrEqual(2);
+    expect(sourceUrls.length).toBeGreaterThanOrEqual(3);
+    expect(sourceUrls.length).toBeLessThanOrEqual(4);
+    expect(sourceUrls).toEqual([seedUrl, supplementalUrl, supplementalOverviewUrl]);
+    expect(sourceUrls).toContain(supplementalUrl);
+    expect(sourceUrls).toContain(supplementalOverviewUrl);
+    expect(ext.passages.map(p => p.sourceRef.normalizedUrl)).toEqual(expect.arrayContaining([seedUrl, supplementalUrl, supplementalOverviewUrl]));
+  });
+
   it('B2: infers targeted publishers, balances multi-option/version candidates within 2/4 bounds, keeps explicit seeds outside inferred family, and deduplicates derived analysis packets', async () => {
     const { inferApprovedPublisherKeys } = externalAcquisition;
 
@@ -1988,6 +2033,7 @@ describe('Unified Main persisted invocation', () => {
   });
 
   it('delegates KNOWLEDGE_ANALYST across turns without 409 SOURCE_UNAVAILABLE when analysis cleanup drops prior non-relevant sources', async () => {
+    vi.spyOn(externalAcquisition, 'acquireApprovedExternalEvidence').mockResolvedValue({ passages: [], unsupportedUrls: [] });
     const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const { service } = fixture();
     const conversationId = uid(91);
@@ -2185,5 +2231,220 @@ describe('Unified Main persisted invocation', () => {
     expect(delegateMock).toHaveBeenCalledTimes(1);
     expect(capturedFrozenPacket.passages.some((p: any) => p.sourceRef.refId === priorCatalogRefId)).toBe(false);
     expect(capturedFrozenPacket.passages.some((p: any) => p.sourceRef.refId === catPgRefId)).toBe(true);
+  });
+
+  it('preserves explicit official URLs beyond 200 characters on direct DELEGATE pre-freeze without trailing punctuation corruption', async () => {
+    const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const { service } = fixture();
+    const conversationId = uid(101);
+    const turnId = uid(102);
+    const runId = uid(103);
+    const nowIso = new Date().toISOString();
+    const futureIso = new Date(Date.now() + 300_000).toISOString();
+    const pg17Url = 'https://www.postgresql.org/docs/17/ddl-generated-columns.html';
+    const pg18Url = 'https://www.postgresql.org/docs/18/ddl-generated-columns.html';
+    const longPrompt = 'Tôi đang lựa chọn giữa PostgreSQL 17 và PostgreSQL 18 cho một hệ thống mới. Yêu cầu bắt buộc duy nhất là hỗ trợ Virtual Generated Columns, tức giá trị được tính toán khi đọc mà không cần lưu trữ giá trị tính toán. Hãy phân tích, so sánh và đề xuất dựa trên hai tài liệu chính thức: '
+      + `${pg17Url}, ${pg18Url}.`;
+    expect(longPrompt.length).toBeGreaterThan(250);
+
+    const packet = buildAiContextPacket({
+      ownerId: actor.userId,
+      conversationId,
+      turnId,
+      runId,
+      purpose: 'MAIN',
+      goal: longPrompt,
+      policyVersion: 'unified-ai-v1',
+      termsVersion: 'terms-v1',
+      profileVersion: 'profile-v1',
+      consentRevision: 1,
+      createdAt: nowIso,
+      expiresAt: futureIso,
+      passages: [],
+    });
+    const run: any = {
+      id: runId,
+      ownerId: actor.userId,
+      conversationId,
+      turnId,
+      status: 'QUEUED',
+      purpose: 'MAIN',
+      contextHash: packet.packetHash,
+      goalHash: packet.goalHash,
+      profileVersion: packet.profileVersion,
+      termsVersion: packet.termsVersion,
+      policyVersion: packet.policyVersion,
+      consentRevision: packet.consentRevision,
+      contextPacket: packet,
+      deadlineAt: new Date(Date.now() + 60_000),
+      payloadExpiresAt: new Date(Date.now() + 60_000),
+      revision: 1,
+      workflowEpoch: 1,
+      writerGeneration: 1,
+    };
+    Object.assign(service.prisma, {
+      learningCompanionConversation: { findUnique: vi.fn(async () => ({ id: conversationId, ownerId: actor.userId, workingState: null })), updateMany: vi.fn(async () => ({ count: 1 })) },
+      aiLearnerPreference: { findMany: vi.fn(async () => []) },
+      aiUnifiedRun: {
+        findUnique: vi.fn(async () => run),
+        findMany: vi.fn(async () => []),
+        updateMany: vi.fn(async ({ data }) => { Object.assign(run, data); return { count: 1 }; }),
+      },
+      aiRunStepReservation: { findMany: vi.fn(async () => []) },
+      learningCompanionTurn: { findMany: vi.fn(async () => []) },
+      aiContextPacket: { create: vi.fn(async () => ({ id: uid(104) })) },
+    });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    vi.mocked(service.routeConsentFor).mockResolvedValue({ approvedRoutes: [{ dataClasses: ['GENERAL'] }] } as any);
+    vi.spyOn(service, 'buildContext').mockResolvedValue({
+      packet,
+      bundle: { query: longPrompt, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+    });
+    vi.spyOn(service, 'assertPacketCurrent').mockImplementation(async (_a, pkt) => pkt as any);
+    vi.spyOn(service, 'invoke').mockResolvedValue({
+      status: 'SETTLED',
+      result: {
+        schemaVersion: 2,
+        kind: 'DELEGATE',
+        childKind: 'KNOWLEDGE_ANALYST',
+        goal: 'So sánh PostgreSQL 17 và PostgreSQL 18 về Virtual Generated Columns',
+        optionLabels: { pg17: 'PostgreSQL 17', pg18: 'PostgreSQL 18' },
+        criterionAssessment: {
+          options: [
+            { id: 'pg17', productId: 'postgresql', release: '17' },
+            { id: 'pg18', productId: 'postgresql', release: '18' },
+          ],
+          criteria: [{ id: 'virtual', text: 'Hỗ trợ Virtual Generated Columns' }],
+        },
+      },
+    } as any);
+    const acquireSpy = vi.spyOn(externalAcquisition, 'acquireApprovedExternalEvidence').mockResolvedValue({
+      passages: [],
+      unsupportedUrls: [],
+    });
+    const delegateMock = vi.fn(async () => ({ text: 'Đang phân tích sâu.', taskId: uid(105) }));
+    service.attachDelegation({ delegate: delegateMock });
+
+    const outcome = await service.runTurn(
+      { turnId, conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: turnId, sequence: 1, input: { text: longPrompt } } as any,
+      new AbortController().signal,
+    );
+    try {
+      expect(outcome.status).toBe('COMPLETED');
+      expect(acquireSpy).toHaveBeenCalledTimes(1);
+      expect(acquireSpy.mock.calls[0]?.[0]?.urls).toEqual([pg17Url, pg18Url]);
+    } finally {
+      acquireSpy.mockRestore();
+    }
+  });
+
+  it('acquires uncovered co-mentioned publishers on DELEGATE even when an explicit URL was already fetched', async () => {
+    const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const { service } = fixture();
+    const conversationId = uid(111);
+    const turnId = uid(112);
+    const runId = uid(113);
+    const nowIso = new Date().toISOString();
+    const futureIso = new Date(Date.now() + 300_000).toISOString();
+    const kafkaUrl = 'https://kafka.apache.org/43/design/design/';
+    const prompt = `So sánh Apache Kafka và RabbitMQ về replay (${kafkaUrl}).`;
+
+    const existingKafkaPassage = {
+      sourceRef: {
+        schemaVersion: 2 as const,
+        refId: uid(114),
+        sourceOwner: 'EXTERNAL' as const,
+        entityId: 'kafka-docs',
+        sectionLocator: 'sec-1',
+        contentFingerprint: 'a'.repeat(64),
+        publisherKey: 'kafka-docs',
+        rightsRef: 'APACHE_KAFKA_DOCS_APACHE_2_0',
+        normalizedUrl: kafkaUrl,
+        fetchedAt: nowIso,
+        expiresAt: futureIso,
+      },
+      rights: {
+        schemaVersion: 1 as const,
+        accessScope: 'PUBLIC' as const,
+        exportScope: 'APPROVED' as const,
+        releaseStage: 'CONTENT' as const,
+        fetchedAt: nowIso,
+        expiresAt: futureIso,
+      },
+      text: 'Apache Kafka retains messages in log partitions.',
+    };
+
+    const packet = buildAiContextPacket({
+      ownerId: actor.userId,
+      conversationId,
+      turnId,
+      runId,
+      purpose: 'MAIN',
+      goal: prompt,
+      policyVersion: 'unified-ai-v1',
+      termsVersion: 'terms-v1',
+      profileVersion: 'profile-v1',
+      consentRevision: 1,
+      createdAt: nowIso,
+      expiresAt: futureIso,
+      passages: [existingKafkaPassage as any],
+    });
+    const run: any = {
+      id: runId, ownerId: actor.userId, conversationId, turnId, status: 'QUEUED', purpose: 'MAIN',
+      contextHash: packet.packetHash, goalHash: packet.goalHash, profileVersion: packet.profileVersion,
+      termsVersion: packet.termsVersion, policyVersion: packet.policyVersion, consentRevision: packet.consentRevision,
+      contextPacket: packet, deadlineAt: new Date(Date.now() + 60_000), payloadExpiresAt: new Date(Date.now() + 60_000),
+      revision: 1, workflowEpoch: 1, writerGeneration: 1,
+    };
+    Object.assign(service.prisma, {
+      learningCompanionConversation: { findUnique: vi.fn(async () => ({ id: conversationId, ownerId: actor.userId, workingState: null })), updateMany: vi.fn(async () => ({ count: 1 })) },
+      aiLearnerPreference: { findMany: vi.fn(async () => []) },
+      aiUnifiedRun: { findUnique: vi.fn(async () => run), findMany: vi.fn(async () => []), updateMany: vi.fn(async ({ data }) => { Object.assign(run, data); return { count: 1 }; }) },
+      aiRunStepReservation: { findMany: vi.fn(async () => []) },
+      learningCompanionTurn: { findMany: vi.fn(async () => []) },
+      aiContextPacket: { create: vi.fn(async () => ({ id: uid(115) })) },
+    });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    vi.mocked(service.routeConsentFor).mockResolvedValue({ approvedRoutes: [{ dataClasses: ['GENERAL'] }] } as any);
+    vi.spyOn(service, 'buildContext').mockResolvedValue({
+      packet,
+      bundle: { query: prompt, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+    });
+    vi.spyOn(service, 'assertPacketCurrent').mockImplementation(async (_a, pkt) => pkt as any);
+    vi.spyOn(service, 'invoke').mockResolvedValue({
+      status: 'SETTLED',
+      result: {
+        schemaVersion: 2,
+        kind: 'DELEGATE',
+        childKind: 'KNOWLEDGE_ANALYST',
+        goal: 'So sánh Apache Kafka và RabbitMQ về replay',
+        criterionAssessment: {
+          options: [
+            { id: 'kafka', productId: 'kafka' },
+            { id: 'rabbitmq', productId: 'rabbitmq' },
+          ],
+          criteria: [{ id: 'replay', text: 'Hỗ trợ đọc lại sự kiện' }],
+        },
+      },
+    } as any);
+    const acquireSpy = vi.spyOn(externalAcquisition, 'acquireApprovedExternalEvidence').mockResolvedValue({
+      passages: [],
+      unsupportedUrls: [],
+    });
+    service.attachDelegation({ delegate: vi.fn(async () => ({ text: 'Đang phân tích sâu.', taskId: uid(116) })) });
+
+    const outcome = await service.runTurn(
+      { turnId, conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: turnId, sequence: 1, input: { text: prompt } } as any,
+      new AbortController().signal,
+    );
+    try {
+      expect(outcome.status).toBe('COMPLETED');
+      expect(acquireSpy).toHaveBeenCalledTimes(1);
+      expect(acquireSpy.mock.calls[0]?.[0]?.excludeUrls?.has(kafkaUrl)).toBe(true);
+    } finally {
+      acquireSpy.mockRestore();
+    }
   });
 });
