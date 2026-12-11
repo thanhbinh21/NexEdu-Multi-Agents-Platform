@@ -1,12 +1,12 @@
 # NexEdu Product Completion — Master Implementation Plan
 
-> **Trạng thái: PLAN — CHỜ PO REVIEW VÀ PHÊ DUYỆT.** Ngày 11/12/2026. Chưa implementation; checkbox thực thi bên dưới chưa được mở. Chỉ làm việc trên `binhdevk4`. Production chỉ được khảo sát read-only.
+> **Trạng thái hiện hành — 11/12/2026: POST-IMPLEMENTATION REVIEW / FIX / VERIFY ĐƯỢC PO CHO PHÉP.** Group 01 đã có source implementation trong working tree `binhdevk4`; PO tiếp tục authorize hoàn thiện UI public và các trang chi tiết/liên quan tại §10. Các phần PLAN/checklist chưa cập nhật bên dưới giữ thiết kế và provenance, không thu hồi quyền sửa UI trong lượt này. Production chỉ khảo sát read-only; không commit/push/deploy hoặc đổi AI/business/security boundaries.
 >
 > **For agentic workers:** sau khi PO phê duyệt, dùng Superpowers `executing-plans` hoặc `subagent-driven-development` theo cách thực thi được giao; TDD cho thay đổi hành vi, review độc lập và verification-before-completion. Đọc lại `AGENT-POLICY.md` trước thực thi. Không coi tài liệu này là quyền commit/push, provider LIVE hoặc deployment.
 
 **Goal:** hoàn thiện trải nghiệm sản phẩm hiện hữu theo từng nhóm yêu cầu PO; Group 01 giúp người dùng hiểu NexEdu, tìm Roadmap và nội dung Creator, nhận biết tình trạng ghi danh và di chuyển giữa các trang public một cách nhất quán.
 
-**Architecture:** tái sử dụng public shell, tokens và components hiện có. Các thay đổi trình bày public được bật tường minh trên bốn route trong Group 01; giữ mặc định của shared shell và AI workspace. Sorting Roadmap xử lý tại lớp Web trên dataset public hiện có; trạng thái ghi danh lấy từ Learning qua action xác thực hiện hữu, tách khỏi dữ liệu Catalog public.
+**Architecture:** tái sử dụng public shell, tokens và components hiện có. Các thay đổi trình bày public được bật tường minh trên bốn route ban đầu và các trang chi tiết/giới thiệu đã review tại §10; giữ mặc định của shared shell và AI workspace. Sorting Roadmap xử lý tại lớp Web trên dataset public hiện có; trạng thái ghi danh lấy từ Learning qua action xác thực hiện hữu, tách khỏi dữ liệu Catalog public.
 
 **Tech Stack:** Next.js 16.4.6 / React 19.2.3, TypeScript, Tailwind 4, Lucide, UI primitives NexEdu, Vitest và Playwright hiện có. Không thêm dependencies, theme hoặc Design System.
 
@@ -15,7 +15,7 @@
 ## 1. Phạm vi và nguyên tắc xuyên suốt
 
 1. PO xác nhận SSRC đã hoàn thành và submit. **SSRC: CLOSED BY PO**; không nghiên cứu tiếp, rerun, mở rộng tính năng hoặc làm thêm việc phục vụ SSRC. Thông tin submit là xác nhận của PO, không phải lần kiểm tra cổng hội nghị trong task này.
-2. Group 01 gồm Homepage, Header/Footer và bốn trang public: `/`, `/roadmaps`, `/creator-paths`, `/creators`. Public detail pages là dependency cần bảo toàn điều hướng, không phải phạm vi redesign mới.
+2. Group 01 ban đầu gồm `/`, `/roadmaps`, `/creator-paths`, `/creators` và Header/Footer. PO tiếp tục cho phép refinement các public detail, nội dung học public và trang giới thiệu có liên kết trực tiếp; phạm vi đã thực hiện ở §10. Không bắt buộc redesign trang đang hoạt động tốt.
 3. Homepage/Header/Footer được redesign composition; Explorer và Directory chỉ refinement. Giữ logo, bảng màu xanh, phong cách light blue-glass và typography family hiện có; tránh thêm màu, motion và decoration không có tác dụng.
 4. **Giữ nguyên AI Assistant UI và toàn bộ AI business logic.** Không sửa `components/ai/**`, AI routes/services/CPM/governance, AI theme, task tray, consent, inference hoặc CV/JD workflow. Được sửa câu chữ/CTA marketing về AI trên Homepage và navigation public; không được biến sửa nội dung giới thiệu thành sửa workspace AI.
 5. Không sửa schema/migration, payment, authentication, authorization, enrollment/entitlement decisions, grading, publish/version hoặc dữ liệu gốc. Badge trên card chỉ mô tả trạng thái được đọc; owner detail/reader tiếp tục quyết định quyền truy cập.
@@ -27,7 +27,7 @@
 
 | Nhóm | Phạm vi | Trạng thái | Điều kiện bắt đầu |
 |---|---|---|---|
-| Group 01 | Public UI/UX Refinement | PLAN — chờ PO review | PO phê duyệt hướng thiết kế, phạm vi và acceptance trong tài liệu này |
+| Group 01 | Public UI/UX Refinement + linked public details | Đã review/fix/verify các assertions kỹ thuật tại §10; chưa đóng toàn bộ acceptance | PO đã authorize refinement. Chờ visual/product review; private/commerce-flow evidence còn thiếu được ghi rõ ở §10.3 |
 
 Các nhóm tiếp theo được bổ sung vào cùng tài liệu khi PO cung cấp yêu cầu. Chưa có backlog AI hoặc nhóm tính năng mới được mở từ kế hoạch này.
 
@@ -151,7 +151,7 @@ Roadmap hệ thống vẫn mở theo baseline, không thêm enrollment lock. Cat
 ### 5.2 Nhận diện và layout chung
 
 - Design read: nền tảng học công nghệ cho người tự học, ngôn ngữ trực quan hiện đại, gọn, đáng tin; giữ light blue-glass của NexEdu. Homepage thiên về giúp hiểu và chọn điểm bắt đầu; các trang catalog thiên về tìm và so sánh.
-- Khung nội dung chung giữ `max-w-7xl` (1280px), padding 16px mobile / 32px từ md; Navbar, main và Footer cùng trục. Background/section có thể full-bleed trong variant đã scope; nội dung đọc không kéo tràn toàn màn hình. Không bắt buộc full-width.
+- Khung discovery hiện được triển khai và review ở `max-w-[1400px]`, padding 16px mobile / 24px từ sm / 40px từ lg; Navbar, main và Footer cùng trục. Đây là điều chỉnh của implementation so với đề xuất 1280px ban đầu, đã kiểm tra 320–1440px tại §10. Default shell vẫn giữ 1280px; nội dung đọc có thể dùng measure hẹp hơn trong container chung. Homepage có section full-bleed.
 - Spacing đề xuất: 32–40px giữa sections mobile, 56–64px desktop; nội bộ section 16–24px; grid gap 16–24px. Dùng Tailwind scale hiện có, không thêm token chỉ để thay vài class.
 - H1 Homepage 32px mobile / khoảng 48–56px desktop; catalog 30–36px mobile / 40–48px desktop. Body 14–16px, metadata chủ yếu 12–14px; tránh dùng 9–10px cho thông tin cần ra quyết định. Không đổi font family/primary color.
 - Một CTA chính/section; hierarchy dựa trên typography/spacing, giảm badge viền, panel lồng panel, màu category ngẫu nhiên và animated décor. Giữ motion nhẹ và `prefers-reduced-motion`; không autoplay progress hoặc tạo số liệu learner giả cho Hero.
@@ -199,7 +199,7 @@ Thống nhất Input/Button/Select hoặc SoftSelect hiện hữu, control heigh
 
 - [ ] Xác nhận branch `binhdevk4`, dirty work, source revision và current public contracts; không checkout `deploy` hoặc tạo stack khác.
 - [ ] Đọc hướng dẫn Next.js installed trước khi sửa code; lập danh sách consumers của `PublicPageShell`, `AppShell`, Navbar/Footer và cards.
-- [ ] Chốt `publicPresentation?: 'default' | 'discovery'` xuyên `PublicPageShell → AppShell → SharedNavbar/SharedFooter`; **default giữ behavior/layout cũ**. Chỉ bốn page trong Group 01 opt-in; AI `constrainedViewport`, routes/workspaces khác không nhận variant.
+- [x] `publicPresentation?: 'default' | 'discovery'` xuyên `PublicPageShell → AppShell → SharedNavbar/SharedFooter`; **default giữ behavior/layout cũ**. Bốn page ban đầu và các trang public đã review tại §10 opt-in; AI `constrainedViewport` không nhận variant.
 - [ ] Lưu baseline visual/checks Development cho default AI shell và navigation trước thay đổi; không dispatch AI/provider để chụp UI.
 
 **Acceptance:** danh sách file/consumer rõ ràng; không cần schema/new dependency; AI/public-default boundary có regression assertion. Không làm bản sao navigation data hoặc một AppShell thứ hai.
@@ -311,18 +311,18 @@ Năm rủi ro phải có test rõ trong phases: **account switch/late response**
 
 | Nội dung | Quyết định/giới hạn hiện tại | Ảnh hưởng |
 |---|---|---|
-| Hướng Homepage/Nav/Footer | Đề xuất ở §5, giữ khung 1280px, redesign composition | Chờ PO phê duyệt plan/visual direction trước implementation |
+| Hướng Homepage/Nav/Footer | Đã có implementation composition; discovery 1400px, default 1280px | PO cho phép refinement; kết quả kỹ thuật §10, visual/product approval vẫn thuộc PO |
 | Popularity | Loại khỏi Group 01 vì thiếu contract đúng cấp Roadmap | Không phải blocker; không tạo metric mới |
 | Badge enrollment | Chọn label theo quyền/ghi danh Content thực tế, không claim full-Path ownership | Đáp ứng chỉ báo truy cập mà không đổi Learning/Payment contracts |
 | Full-Path/trial provenance riêng | Không có trong `MyCourseSummary`; manifest-list GET còn side effect | Không thêm các nhãn nguồn quyền này; yêu cầu riêng nếu PO muốn phân biệt sâu hơn |
 | Full DTO cap 100 | Snapshot 48, chưa phải scalability qualification | Không fetch vô hạn hoặc giả facet toàn hệ thống; backend facets/pagination là scope riêng nếu cần |
-| Avatar localhost | Root cause tại consumer raw URL so với helper đang dùng ở Path cards | Đề xuất sửa consumer; không dữ liệu Production hoặc global avatar rewrite |
-| Production/source parity | Chưa xác minh image SHA; chỉ đối chiếu behavior quan sát với source | Chụp lại Development đúng revision khi implementation; không gọi Production là kết quả sửa |
+| Avatar localhost | Consumer Directory/profile đã dùng resolver hiện hữu | Không sửa dữ liệu Production hoặc global avatar; ảnh nguồn bên ngoài hỏng vẫn dùng fallback |
+| Production/source parity | Chưa xác minh deployed image SHA; chỉ đối chiếu behavior quan sát với source | Development browser/source evidence đã ghi tại §10; không gọi Production là kết quả vừa sửa |
 | Aesthetic validation | Browser baseline và agent review không thay PO visual approval | Ghi nhận product validation riêng; không tự close Group 01 |
 
 ## 9. Checkpoint và cách tiếp tục
 
-### 9.1 Planning checkpoint — 11/12/2026
+### 9.1 Planning checkpoint — 11/12/2026 (lịch sử trước implementation; trạng thái mới ở §10)
 
 - Đã khảo sát bốn trang Production Guest ở desktop/mobile, menu mobile, hai query combinations và lỗi avatar; lưu chín screenshot baseline ở §3.3.
 - Đã audit source/components/data contracts trên `binhdevk4`; hai subagent **GPT-6 Luna High** rà soát UI reuse và contract sorting/enrollment; parent kiểm tra lại source quan trọng, đặc biệt `placements.length`, learner reads, manifest GET side effects và avatar resolver.
@@ -334,3 +334,71 @@ Năm rủi ro phải có test rõ trong phases: **account switch/late response**
 ### 9.2 Mẫu checkpoint cho các lượt implementation đã được duyệt
 
 Ghi nối tiếp tại đây: task/phase được PO duyệt, source/runtime revision, file/contract thay đổi, command + exit code + test counts/skipped, browser/actor/fixture/target evidence, independent review, giới hạn còn lại và phase tiếp theo. Không tạo Master Plan song song cho mỗi lượt refinement.
+
+## 10. Post-implementation review và public detail continuity — PO 11/12/2026
+
+**Quyền hiện hành:** PO yêu cầu review → fix → verify Group 01 và public pages liên kết trực tiếp, tự sửa UI/lỗi chức năng nhỏ có nguyên nhân rõ; vấn đề nghiệp vụ/contract lớn ghi backlog. Giữ `binhdevk4`; không đổi `deploy`, AI UI/logic, auth, payment, enrollment/entitlement hoặc security boundaries. Không cần phê duyệt từng tinh chỉnh UI trong phạm vi này.
+
+**Baseline:** HEAD `99137fcb`; source Group 01 có sẵn trong working tree (22 file modified và một sort component mới), không phải source do lượt review này tạo lại. Master Plan chưa có evidence implementation; lượt này bổ sung kết quả thực tế, không nhận lại test counts từ task khác.
+
+**Hướng xử lý:** giữ composition/brand mới của Group 01; chỉ bật discovery shell trên các trang public đã review, sửa tràn/nhịp đọc và copy sai theo contract hiện hữu. Không đổi default shell hoặc constrained AI workspace; không redesign các reader đang hoạt động tốt.
+
+- [x] Review browser bốn trang danh sách, Creator profile, Path detail, Roadmap/Skill và Item reader; thêm about/support/contribute/legal theo navigation.
+- [x] Sửa list/detail header/container continuity bằng opt-in hiện hữu; Creator profile giữ dữ liệu/links/credibility, card đủ chỗ đọc.
+- [x] Sửa Item reader mobile: đo được aside/content rộng 435px trong viewport 390px, dù shell clip làm `scrollWidth` trông hợp lệ; khắc phục min-width/grid và wrap thay vì ẩn nội dung.
+- [x] Path detail: giảm hero décor/heading quá lớn, wrap nguồn dài, sửa copy prorating lỗi thời thành giá cố định/ghi danh miễn phí theo contract; không sửa checkout, trial, pin, sequence hoặc ownership decisions. Thêm regression cho copy.
+- [x] Review source độc lập Group 01, sửa defect có bằng chứng bằng TDD; chạy regression/typecheck/lint/build phù hợp và browser lại trên Development thật đã xác minh. Giới hạn private-actor E2E ở §10.3.
+- [x] Ghi kết quả từng trang và backlog nghiệp vụ, cùng giới hạn kiểm chứng bên dưới; chỉ technical acceptance cho assertions thực chạy, không tự tuyên bố PO visual/product acceptance.
+
+**Runtime preflight:** dùng stack Development hiện hữu, Web localhost:3000, Kong localhost:8000. `node scripts/assert-development-env.mjs --connect` exit 0: Catalog/AI local PostgreSQL 5433 và các owner Development Neon được xác minh read-only; không khởi động stack mới, không Production SSH/DB. Identity của runtime/config sẽ được đối chiếu trước mọi kiểm thử có mutation; khảo sát Guest và UI read không cần tạo dữ liệu.
+
+### 10.1 Trang đã review và kết quả refinement
+
+| Trang / mẫu đã mở trên Development | Kết quả và thay đổi trong lượt này |
+|---|---|
+| `/` + Header/Footer | Giữ composition Group 01 hiện có; review hierarchy, CTA, sections và footer ở desktop/mobile. Chặn các thay đổi kích thước/copy của discovery lan sang default/AI shell. |
+| `/roadmaps` | Kiểm tra topic sorting, filter controls và các regression hiện hữu. Sửa suggestion trong empty state làm mất `kind/domain/sort`; chỉ reset pagination theo helper hiện hữu. Quick view có named dialog, mở bằng bàn phím đưa focus tới nút đóng và Escape trả focus về trigger; không sửa global Popover/AI. Không thêm popularity hoặc entry point AI. |
+| `/creator-paths` | Sửa Hero bị clip ở 320px bằng grid một cột/min-width an toàn; làm topic pills gọn hơn trên mobile. Sửa facet tính nhầm title/description của stage chưa có Content khả dụng; không quảng bá trial Content unavailable. DevOps 0 vẫn bị ẩn, dữ liệu gốc giữ nguyên. |
+| `/creators` + loading | Giữ layout/card mới, search/filter/sort và URL state. Loading cùng discovery shell và grid 3 cột để tránh đổi trục lúc tải. Avatar demo đã được resolver xử lý, không ghi lại dữ liệu nguồn. |
+| `/creators/do-khanh-linh`, `/creators/ngo-minh-tam` | Opt-in shell; nút quay lại luôn có đích an toàn và giữ `returnTo`; dùng resolver avatar; thu nhỏ illustration; dùng card grid hiện có thay compact cards quá hẹp. Giữ số Path public từ API, thông tin credential và disclaimer dữ liệu demo. |
+| `/creator-paths/python-nen-tang-qua-12-video-va-bai-tap-thuc-hanh-dba5a42a` | Hero bỏ illustration dư thừa, title/description dài wrap và giữ nguồn/giấy phép. Hiển thị ghi danh miễn phí/giá trọn lộ trình đúng fixed-price contract; loại copy khấu trừ Content và “mở khóa phần còn lại”. Bật footer để tới Support/Contribute/legal; thêm padding Footer mobile để thanh CTA không che dòng cuối. Không đổi action/checkout/access. |
+| `/roadmaps/backend`, `/roadmaps/sql` | Cùng shell; icon/title xếp dọc trên màn hình hẹp, tiêu đề dài không bị ép vào một cột nhỏ. Giữ graph/sections, scope notices, deep links và nội dung gốc. Graph có vùng cuộn ngang riêng ở màn hình 320px; đây là canvas có chủ đích, không phải page overflow. |
+| `/roadmaps/backend/items/programming-foundations`, `/roadmaps/sql/items/sql` | Sửa grid/min-width gây clip nội dung; sidebar và heading nằm trọn viewport 320/390/768/1440. Kiểm chứng reader, resources, question bank và đường quay lại Skill bằng regression thực. |
+| `/about`, `/support`, `/careers`, `/privacy`, `/terms` | Dùng shell chung; giữ measure đọc hẹp cho nội dung. FAQ đầu của Support nay hướng dẫn ghi danh Path và phân biệt học thử với full-Path, phù hợp flow hiện hữu. Không tự viết điều khoản/chính sách hay bịa thông tin tuyển dụng. |
+| `/contribute`, shell `/contribute/status` | Form public và các state của trang trạng thái dùng cùng discovery shell. Review Guest của form; không submit hồ sơ, không đổi eligibility/role/auth flow. Các state đã đăng nhập của status chỉ được source review trong lượt này. |
+| Legacy Course URLs | Source + 4 route regression cases giữ redirect `/courses/[slug]` và `/resources/[versionId]` sang flow hiện hành/validated return intent. Không khôi phục trang bán Content độc lập hoặc đổi learner workspace. |
+
+**Responsive evidence:** khảo sát 14 trang ở 390px; matrix 8 trang chính/detail ở 320/768/1024/1440 phát hiện Hero 320px và phân biệt canvas Roadmap có vùng cuộn riêng. Sau sửa, đo lại Hero/search 246px nằm trong viewport 320px; Item reader aside 358px trong viewport 390px (trước sửa 435px). Desktop profile/Path, mobile Roadmap và nội dung dài đã được xem bằng screenshot thực tế. Không dùng `document.scrollWidth` làm bằng chứng duy nhất vì shell có clip.
+
+Ảnh Development chọn lọc (local evidence đang được repository ignore, không phải ảnh Production đã deploy): [Item trước](../evidence/product-completion/group-01/review-item-before.png), [Item sau](../evidence/product-completion/group-01/review-item-mobile-after.png), [Creator Content 320px](../evidence/product-completion/group-01/review-content-320-after.png), [Profile desktop](../evidence/product-completion/group-01/review-profile-desktop-after.png), [Path desktop](../evidence/product-completion/group-01/review-path-desktop-after.png), [Roadmap mobile](../evidence/product-completion/group-01/review-roadmap-mobile-after.png).
+
+### 10.2 Review và kiểm thử thực chạy
+
+- Hai coding subagent thực hiện review độc lập: một rà Group 01/data projections/shared shell, một rà các trang public detail/liên quan. Parent kiểm diff và kiểm browser; final source review không còn finding cụ thể cần sửa trong phạm vi đã giao. Không coi source review là browser hay business-flow PASS.
+- TDD cho ba defect ở facet/trial hint/suggestion URL: RED 3 fail/9 pass, GREEN **12/12** trên 2 test files. Copy fixed-price/free-Path: RED 2 fail/6 pass, GREEN **8/8**. Default footer scope: RED 1 fail/2 pass, GREEN **3/3**. Những lần RED là expected regression evidence, không phải lỗi còn tồn tại.
+- Regression tổng hợp: `pnpm --filter web-client exec vitest run` với 13 test files: `home-learning-cta`, `roadmap-discovery-tabs`, `shared-navbar`, `roadmap-discovery`, `roadmap-explore`, `creator-path-discovery`, `creator-path-asset-url`, `DiscoveryLayout`, `creator-learning-path-public-detail`, hai public Roadmap/Item route tests và hai legacy Course/resource route tests; `--maxWorkers=2`: **13 files, 48 tests PASS, exit 0**.
+- `pnpm --filter web-client exec tsc --noEmit -p tsconfig.json`: **exit 0**. `pnpm --filter web-client lint`: **exit 0, 0 errors / 314 warnings**; không coi là warning-free và không mở refactor Admin/AI/auth ngoài scope để dọn cảnh báo hiện hữu.
+- `pnpm --filter web-client build`: **exit 0**, compile + TypeScript + 87/87 static pages. Đây là build local, không start production server hoặc deployment.
+- Browser E2E dùng config hiện hữu `tests/e2e/playwright.config.ts`, `E2E_SKIP_SEED=true`, `E2E_DISABLE_ARTIFACTS=true`, một worker và stack Development sẵn có; global setup chạy target guard read-only. Không seed/reset, đăng nhập, checkout, enrollment hoặc write dữ liệu trong các case đã chọn.
+- Batch 1: `pnpm exec playwright test --config=tests/e2e/playwright.config.ts tests/e2e/creator/creator-public-discovery-acceptance.spec.ts tests/e2e/roadmap/roadmap-experience.spec.ts --grep 'Creator directory and path search|published Creator profile|public navigation links|public Item reader fits|R2 guest graph' --workers=1`: **5/5 PASS, exit 0**. Bao gồm URL/history/reload, dữ liệu profile thật, keyboard/default disclosure/mobile menu, Item bounds và graph/drawer/history.
+- Batch 2: cùng config/flags, files `creator-public-discovery-acceptance.spec.ts` + `roadmap-centric.spec.ts`, `--grep 'Group 01 public lists|Guest reads direct skill'`: **2/2 PASS, exit 0**. Case axe kiểm **15 trang** ở 390px, không serious/critical violations và không page overflow; case Skill đọc core/resources/question bank, đổi chế độ 5/10 câu và history thực. Không tuyên bố full WCAG certification từ ngưỡng axe này.
+- Quick view keyboard regression trong `roadmap-experience.spec.ts`, cùng config/flags, `--grep 'Roadmap quick view opens'`: **RED thiếu dialog semantics, GREEN 1/1 PASS, exit 0** sau sửa consumer. Browser parent kiểm thêm popup rộng 352px tại x=8 trong viewport 390px, close focus và Escape restore focus đều đúng. Tổng **8 E2E case đã chạy qua** trong ba batch, không bao gồm private-actor case. Sau correction này, `tsc` và targeted ESLint của `roadmap-catalog-card.tsx` đều exit 0.
+- Parent thao tác Select Roadmap thực ở 390px và reload: Role DESC `[44,26,24,23,19,18]`, Skill DESC `[9,9,9,9,9,8]`; Role ASC `[6,6,7,7,8,8]`, Skill ASC `[2,3,3,3,3,3]` trên trang đầu từng nhóm. Đây là quan sát card thật; tính đúng trên toàn dataset/tie/pagination được bảo vệ bởi unit tests, không suy toàn catalog chỉ từ sáu card.
+- Check cuối trang Path ở 390×844: trước correction dòng Footer cuối chạm y=796, CTA bắt đầu y=779 (bị che); sau thêm padding riêng tại consumer, Footer kết thúc y=732, CTA vẫn y=779. Hit-test còn phát hiện Footer cùng stacking level che thanh CTA; tăng z-index **chỉ main của Path V2**, không đổi shared shell/AI, rồi xác minh tâm button nhận đúng pointer target. Đã assert không overlap, chụp [Footer mobile sau sửa](../evidence/product-completion/group-01/review-path-footer-mobile-after.png). Các chỉnh CSS không đổi điều kiện xuất hiện/CTA action.
+- Regression `creator-public-discovery-acceptance.spec.ts --grep 'Path mobile footer stays'`, cùng config/flags: **1/1 PASS, exit 0**. Kiểm Footer bounds và `click({ trial: true })` của Playwright để xác minh CTA nhận tương tác mà **không thực hiện ghi danh/checkout**. Tổng cuối lượt **9 E2E case PASS** qua bốn batch; không có private-actor E2E được tính vào số này.
+- Các lần E2E đầu lộ selector cũ sau đổi compact → grid và menu → direct public links; đã cập nhật selectors để giữ assertions về đúng đích/số card và kiểm cả public links lẫn default Creator disclosure. Batch 5/5 ở trên là kết quả sau sửa; không che các lần fail ban đầu.
+
+### 10.3 Giới hạn và backlog cần PO xem xét
+
+| ID / mức độ | Nguyên nhân và ảnh hưởng | Đề xuất / trạng thái |
+|---|---|---|
+| PUBLIC-01 / cao, nội dung sản phẩm | `/terms` và `/privacy` hiện công bố rõ chưa có tài liệu chính thức; UI refinement không thể xác lập quyền/nghĩa vụ, retention hay privacy commitments. | PO/chủ sở hữu cung cấp nội dung được duyệt rồi cập nhật ở nhóm nội dung/pháp lý riêng. Không tự soạn cam kết hoặc suy diễn pháp luật trong task UI. |
+| PUBLIC-02 / trung bình, data contract | Roadmap thiếu public popularity aggregate đáng tin cậy; `Course.enrollmentCount` không đại diện Roadmap. | Giữ OMIT. Chỉ thiết kế metric/projection liên owner nếu PO yêu cầu; không mock popularity. |
+| PUBLIC-03 / trung bình, scalability | Creator Content hiện dùng public full DTO cap 100; facet/count chỉ đúng snapshot query đã tải (Development có 48 Path), chưa là backend facet toàn bộ catalog khi vượt cap. | Nếu tăng catalog, PO quyết định server pagination/facets ở nhóm data/performance. Không fetch vô hạn hoặc đổi contract trong refinement. |
+| PUBLIC-04 / trung bình, editorial/data | Một số mô tả dài chứa nguồn/giấy phép và scope notices/tags tiếng Anh; demo Creator có disclaimer rõ, không phải social proof thật. | Giữ attribution, scope và disclaimer. PO có thể cung cấp nội dung biên tập tốt hơn; không cắt provenance hoặc thay dữ liệu để làm đẹp screenshot. |
+| PUBLIC-05 / thấp, public runtime | Guest Roadmap/Item có GET progress trả 401 và UI xử lý về Guest; không gây chặn reader. Browser crawl nhanh từng gặp trạng thái tạm chưa tải Path, lần mở lại tải thành công; chưa đủ bằng chứng kết luận lỗi nghiệp vụ hay thay rate limiting. | Ghi nhận cho nhóm functional/performance nếu tái hiện dưới lưu lượng bình thường. Không bypass auth/guard hoặc sửa business rules để làm sạch console. |
+| PUBLIC-06 / thấp, thông tin vận hành | Careers chưa có vị trí/kênh nhận hồ sơ được công bố; Support có thông tin trạng thái email hiện hữu. | PO xác nhận nội dung vận hành khi có thay đổi; không thêm form tuyển dụng hay bật email ngoài scope. |
+
+**Chưa kiểm chứng trong lượt này:** private E2E hai actor/login/logout/late response, toàn bộ free/trial/paid/revoked/sequence states trên dữ liệu thật, submit Support/Creator, thanh toán và private application status. Các helper/unit và source review bảo vệ projection/account-generation/access boundaries, nhưng không thay thế bằng chứng integration đó. Không dispatch AI/provider, không mở hoặc kiểm tra lại AI workspace runtime. Các mục acceptance yêu cầu những actor/flow này tiếp tục **chưa nghiệm thu**, không tự đánh dấu toàn bộ Phase 0–5 hoàn tất. Giữ backend/auth/payment/AI source và contract nguyên trạng.
+
+**Git/bàn giao:** tiếp tục trên `binhdevk4`, HEAD `99137fcb` bằng `origin/binhdevk4`; local `deploy` vẫn `0bfc0c99`. Working tree có 40 file tracked modified + 1 sort component untracked, gồm cả source Group 01 có sẵn; `git diff --check` exit 0. Không thay source `services/`, `packages/`, AI components hoặc API routes, không dependency/config/schema mới. Không commit/push/merge/redeploy. Production chỉ được mở read-only để so sánh profile hiện trạng; không xem Production là kết quả Development vừa sửa. PO có thể review source/UI Development, còn visual/product acceptance và quyết định backlog thuộc PO.

@@ -216,12 +216,28 @@ export function getCleanAudience(roadmap: Roadmap): string {
   return audience;
 }
 
+export type RoadmapSort = 'recommended' | 'topics_desc' | 'topics_asc';
+
+export const ROADMAP_SORT_OPTIONS: ReadonlyArray<{ value: RoadmapSort; label: string }> = [
+  { value: 'recommended', label: 'Gợi ý phù hợp' },
+  { value: 'topics_desc', label: 'Nhiều chủ đề nhất' },
+  { value: 'topics_asc', label: 'Ít chủ đề nhất' },
+];
+
+export function parseRoadmapSort(value?: string): RoadmapSort {
+  if (value === 'topics_desc' || value === 'topics_asc' || value === 'recommended') {
+    return value;
+  }
+  return 'recommended';
+}
+
 /** Search only the owner-filtered public snapshot; stable IDs break ties. */
 export function searchRoadmaps(
   dataset: RoadmapDataset,
   query: string,
   kind?: RoadmapKind,
-  domainId?: string
+  domainId?: string,
+  sort: RoadmapSort = 'recommended',
 ) {
   const terms = normalizeSearch(query).split(' ').filter(Boolean);
   const activeDomain = ROADMAP_DOMAINS.find((d) => d.id === domainId);
@@ -277,8 +293,19 @@ export function searchRoadmaps(
     return scoreRoadmap(r, terms, itemIds) > 0;
   });
 
-  // Sort roadmaps: highest relevance score first, then SUPPORTED status, then Vietnamese title
+  // Sort roadmaps: explicit topic count or default relevance -> SUPPORTED -> Vietnamese title -> ID
   const sortedRoadmaps = [...filteredRoadmaps].sort((a, b) => {
+    if (sort === 'topics_desc') {
+      const diff = b.placements.length - a.placements.length;
+      if (diff !== 0) return diff;
+      return normalizeSearch(a.title).localeCompare(normalizeSearch(b.title), 'vi') || a.id.localeCompare(b.id);
+    }
+    if (sort === 'topics_asc') {
+      const diff = a.placements.length - b.placements.length;
+      if (diff !== 0) return diff;
+      return normalizeSearch(a.title).localeCompare(normalizeSearch(b.title), 'vi') || a.id.localeCompare(b.id);
+    }
+
     if (terms.length > 0) {
       const scoreA = scoreRoadmap(a, terms, itemIds);
       const scoreB = scoreRoadmap(b, terms, itemIds);

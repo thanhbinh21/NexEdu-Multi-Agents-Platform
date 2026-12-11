@@ -2,7 +2,6 @@
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
-import Image from 'next/image';
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, ExternalLink, List, LockKeyhole, Network, RefreshCw, Route } from 'lucide-react';
@@ -615,19 +614,19 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   }, [path, searchParams]);
 
   return (
-    <PublicPageShell withFooter={path?.schemaVersion !== 2} mainClassName={cn('max-w-6xl py-8', path?.schemaVersion === 2 && 'pb-28 md:pb-8')}>
+    <PublicPageShell publicPresentation="discovery" className={path?.schemaVersion === 2 ? '[&_footer]:pb-28 md:[&_footer]:pb-12' : undefined} mainClassName={cn('py-6 md:py-8', path?.schemaVersion === 2 && 'z-20 pb-28 md:pb-8')}>
       <div className="space-y-6">
         {!path ? (
           <div role="alert" className="space-y-3 rounded-xl border border-destructive/30 bg-white/65 p-6"><Button asChild variant="ghost" size="sm"><Link href="/creator-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình Creator</Link></Button><h1 className="text-xl font-semibold">Chưa tải được lộ trình</h1><p className="text-sm text-muted-foreground">{pathError || 'Lộ trình này không còn công khai.'}</p><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={refreshing} onClick={refreshPage}><RefreshCw className="mr-2 size-4" aria-hidden="true" />{refreshing ? 'Đang tải lại…' : 'Thử lại'}</Button><Button asChild variant="ghost"><Link href="/creator-paths">Quay lại Lộ trình Creator</Link></Button></div></div>
         ) : <>
-          <header className="relative isolate grid overflow-hidden rounded-3xl border border-primary/10 bg-gradient-to-br from-primary/[0.06] via-white to-sky-50/80 shadow-sm md:grid-cols-[minmax(0,1.15fr)_minmax(16rem,0.85fr)]">
+          <header className="relative isolate overflow-hidden rounded-2xl border border-primary/10 bg-white/80 shadow-sm">
             <div className="relative z-10 min-w-0 p-5 sm:p-7 lg:p-8">
               <Button asChild variant="ghost" size="sm"><Link href="/creator-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình Creator</Link></Button>
               <PublicPageHeader
-                eyebrow={path.schemaVersion === 2 ? 'Lộ trình Content Creator' : 'Lộ trình Creator lịch sử'}
+                eyebrow={path.schemaVersion === 2 ? undefined : 'Lộ trình Creator lịch sử'}
                 title={<span className="break-words">{path.title}</span>}
                 description={path.description}
-                className="py-2"
+                className="max-w-4xl py-3 [overflow-wrap:anywhere] [&_h1]:text-3xl sm:[&_h1]:text-4xl [&_p]:font-normal"
               />
               <div className="flex min-w-0 items-center gap-3">
                 <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-white bg-white shadow-sm" aria-hidden="true">
@@ -658,17 +657,6 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 </li>
               </ul>
             </div>
-            <div className="pointer-events-none relative hidden min-h-64 items-center justify-center p-5 md:flex lg:p-7">
-              <Image
-                src="/illustrations/creator-workflow.png"
-                alt=""
-                width={1536}
-                height={1024}
-                sizes="(max-width: 1024px) 38vw, 520px"
-                preload
-                className="h-auto w-full max-w-[32rem] object-contain"
-              />
-            </div>
           </header>
           {path.schemaVersion === 2 && <section aria-labelledby="path-purchase-title" className="rounded-2xl border border-primary/20 bg-white/80 p-5 shadow-sm sm:p-6">
               {accessChecking ? (
@@ -681,19 +669,19 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                   </div>
                   <Button variant="outline" onClick={refreshPage}>Thử lại</Button>
                 </div>
-              ) : <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              ) : <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:items-center">
                 <div className="min-w-0">
-                  <h2 id="path-purchase-title" className="text-lg font-semibold">{hasFullPathAccess ? 'Bạn đã có quyền học lộ trình' : learningHref ? 'Bạn đã có Content được mở khóa' : 'Mua lộ trình'}</h2>
-                  <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{hasFullPathAccess ? 'Tiếp tục từ Content đầu tiên đã được mở khóa trong lộ trình.' : learningHref ? 'Bạn có thể tiếp tục học Content đã sở hữu hoặc xem báo giá cho phần còn lại.' : 'Thanh toán một lần để mở khóa Content trong phiên bản lộ trình này. Content đã sở hữu sẽ được trừ khỏi báo giá cuối cùng.'}</p>
+                  <h2 id="path-purchase-title" className="text-lg font-semibold">{hasFullPathAccess ? 'Bạn đã có quyền học lộ trình' : learningHref ? 'Bạn đã có Content được mở khóa' : listedPrice === 0 ? 'Ghi danh lộ trình miễn phí' : 'Đăng ký lộ trình'}</h2>
+                  <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">{hasFullPathAccess ? 'Tiếp tục từ Content đầu tiên đã được mở khóa trong lộ trình.' : listedPrice === 0 ? 'Ghi danh miễn phí để học các Content trong lộ trình và lưu tiến độ của bạn.' : 'Thanh toán một lần theo giá cố định để học trọn lộ trình. Content đã sở hữu không làm giảm giá trọn lộ trình hoặc thay đổi tiến độ học hiện có.'}</p>
                 </div>
                 <div className="shrink-0 sm:text-right">
-                  <p className="text-xs font-medium text-muted-foreground">{hasFullPathAccess ? 'Trạng thái' : 'Tổng giá niêm yết'}</p>
+                  <p className="text-xs font-medium text-muted-foreground">{hasFullPathAccess ? 'Trạng thái' : 'Giá trọn lộ trình'}</p>
                   <p className="text-2xl font-bold">{hasFullPathAccess ? 'Đã mở khóa' : listedPrice === null ? 'Đang cập nhật' : listedPrice === 0 ? 'Miễn phí' : `${listedPrice.toLocaleString('vi-VN')}đ`}</p>
                   {listedPrice === null && <p className="mt-1 text-xs text-muted-foreground">Giá thanh toán sẽ được máy chủ kiểm tra trước khi tạo đơn.</p>}
                 </div>
                 <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row">
                   {learningHref && <Button asChild className="w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button>}
-                  {!hasFullPathAccess && <Button loading={checkoutLoading} aria-busy={checkoutLoading} variant={learningHref ? 'outline' : 'default'} className="w-full sm:w-auto" onClick={requestPathCheckout}>{learningHref ? 'Mở khóa phần còn lại' : purchaseLabel}</Button>}
+                  {!hasFullPathAccess && <Button loading={checkoutLoading} aria-busy={checkoutLoading} variant={learningHref ? 'outline' : 'default'} className="w-full sm:w-auto" onClick={requestPathCheckout}>{learningHref ? 'Ghi danh trọn lộ trình' : purchaseLabel}</Button>}
                 </div>
               </div>}
           {canPurchase && freeContent?.href && <Button
