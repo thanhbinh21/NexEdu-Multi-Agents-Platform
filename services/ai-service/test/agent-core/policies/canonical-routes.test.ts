@@ -11,6 +11,46 @@ import { validateProviderConfiguration } from '../../../src/agent-core/policies/
 import { aiInferenceIntentV1Schema, buildAiProviderRouteSetConsent, isCurrentAiProviderRouteSetConsent } from '../../../src/agent-core/policies/canonical-routes.js';
 
 describe('canonical CPM route configuration', () => {
+  it('preserves the approved DeepSeek 600-second execution ceiling and 32K Analyst capacity', () => {
+    const approved = JSON.parse(readFileSync(new URL('../../../config/approved-processing-profiles.v1.json', import.meta.url), 'utf8'));
+    const p = approved.profiles.find((p: any) => p.id === 'deepseek-v4-flash-dev' && p.version === 'v2-personalization');
+    const env: NodeJS.ProcessEnv = { NODE_ENV: 'production', CACHE_REDIS_URL: 'redis://fixture',
+      AI_PROVIDER_DISPATCH_ENABLED: 'true', DEEPSEEK_API_KEY: 'only-a-test',
+      NEXEDU_AI_ROUTING_POLICY_JSON: JSON.stringify({ version: 1, defaultOrder: ['PRIMARY'] }),
+      NEXEDU_AI_SECONDARY_ENABLED: 'false' };
+    for (const [field, value] of Object.entries({ ENABLED: 'true', PROFILE_ID: p.id, PROFILE_VERSION: p.version,
+      BASE_URL: p.baseUrl, MODEL: p.model, PROTOCOL: p.protocol, API_KEY_ENV: p.apiKeyEnv, ACCOUNT_POOL_ID: p.accountPoolId,
+      CAPABILITIES_JSON: JSON.stringify(p.capabilities), OPTIONS_JSON: JSON.stringify(p.options),
+      LIMITS_JSON: JSON.stringify({ ...p.limits, timeoutMs: 600_000 }) })) env['NEXEDU_AI_PRIMARY_' + field] = value as string;
+    const routes = loadAiPolicy(env, true, approved).canonicalRoutes;
+    expect(routes?.status).toBe('READY');
+    if (routes?.status !== 'READY') throw new Error('expected READY canonical routes');
+    for (const task of ['GROUNDED_CHAT', 'KNOWLEDGE_SYNTHESIS', 'STUDY_TURN'] as const) {
+      expect(routes.candidates(task)[0]).toMatchObject({ timeoutMs: 600_000, maxOutputTokens: 32_000, reasoningEffort: 'high' });
+    }
+    const profile = routes.candidates('KNOWLEDGE_SYNTHESIS')[0]!;
+    const routeSet = buildAiProviderRouteSetConsent([profile.canonicalRoute!]);
+    for (const [purpose, taskClass, outputSchemaRef, maxOutputTokens] of [
+      ['MAIN', 'GROUNDED_CHAT', 'ai.main.decision.v2', 12_000],
+      ['ANALYSIS', 'KNOWLEDGE_SYNTHESIS', 'ai.analysis.result.v3', 32_000],
+      ['STUDY', 'STUDY_TURN', 'ai.study.batch.v1', 12_000],
+    ] as const) {
+      const intent = { schemaVersion: 1, requestId: '00000000-0000-4000-8000-000000000001',
+        runId: '00000000-0000-4000-8000-000000000002', logicalStepId: 'test', ownerId: 'learner-1',
+        conversationId: '00000000-0000-4000-8000-000000000003', runRevision: 1, workflowEpoch: 1,
+        purpose, taskClass, contextHash: 'a'.repeat(64), messages: [{ role: 'user', content: 'Compare PostgreSQL 17 and 18' }],
+        outputSchemaRef, maxOutputTokens, deadlineAt: new Date(Date.now() + 600_000).toISOString(),
+        consent: { accepted: true, profileVersion: routeSet.routeSetVersion, termsVersion: p.termsVersion, routeSet } };
+      const prepared = new OpenAiCompatibleProviderAdapter().prepareUnifiedForAdmission({
+        resource: { kind: 'UNIFIED_RUN', id: intent.runId, revision: 1 }, inputSchema: outputSchemaRef,
+        dataPolicy: 'GENERAL', input: intent, options: { maxOutputTokens }, consent: intent.consent,
+        deadlineAt: intent.deadlineAt,
+      } as never, profile);
+      expect(prepared.maxOutputTokens).toBe(maxOutputTokens);
+    }
+    env.NEXEDU_AI_PRIMARY_LIMITS_JSON = JSON.stringify({ ...p.limits, timeoutMs: 600_001 });
+    expect(loadAiPolicy(env, true, approved).canonicalRoutes?.status).toBe('INVALID');
+  });
   it('serves approved unified routes in production only with explicit dispatch, cache and active authority', () => {
     const env = { ...configured(), NODE_ENV: 'production', CACHE_REDIS_URL: 'redis://fixture', AI_PROVIDER_DISPATCH_ENABLED: 'true' };
     const candidates = (input: NodeJS.ProcessEnv, active = true) => {

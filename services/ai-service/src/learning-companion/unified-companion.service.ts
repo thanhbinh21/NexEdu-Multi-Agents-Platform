@@ -29,6 +29,7 @@ import type { CompanionLease } from './companion.service.js';
 import { APPROVED_PUBLISHERS, APPROVED_PUBLISHER_SCOPE_V2, matchApprovedPublisherUrl } from '../learning-research/publisher-manifest.js';
 import { buildAiContextPacket, buildNextWorkingState, buildSelectedSourceProjections, compactWorkingState, inferQueryPurpose, isExplicitTopicChange, isSelectedOverviewQuery, parseWorkingState, projectLearnerPreferenceConstraints, projectLearnerPreferenceRefs, projectPersistedWorkingTurns, projectSelectedPublicItemIds, publicRoadmapSnapshotFingerprint, resolveOrdinalReference } from './unified-context.js';
 import { acquireApprovedExternalEvidence, extractExternalUrls, inferApprovedPublisherKeys, rebuildPacketWithPassages } from './unified-external-acquisition.js';
+import { excerptWithinUtf16Limit } from '../learning-research/research-quality.js';
 
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 const duration = (days: number) => days * 86_400_000;
@@ -338,13 +339,26 @@ export function projectUnifiedDecision(raw: unknown, packet: AiContextPacketV1,
     }
     const externalUrls = [...new Set(citedPassages
       .map(p => p.sourceRef.sourceOwner === 'EXTERNAL' ? p.sourceRef.normalizedUrl : undefined)
-      .filter((url): url is string => typeof url === 'string' && !decision.text.includes(url)))];
-    const text = externalUrls.length
-      ? `${decision.text}\n\nNguồn tài liệu chính thức đã đối chiếu:\n${externalUrls.map(url => `- ${url}`).join('\n')}`
-      : decision.text;
+      .filter((url): url is string => typeof url === 'string'))];
+    const attributions = [...new Set(citedPassages.flatMap(p => {
+      const ref = p.sourceRef;
+      if (ref.sourceOwner !== 'EXTERNAL') return [];
+      const publisher = APPROVED_PUBLISHERS.find(item => item.publisherKey === ref.publisherKey);
+      return publisher?.attribution && publisher.licenseUrl ? [`${publisher.attribution} — ${publisher.licenseUrl}`] : [];
+    }))];
+    const suffix = [externalUrls.length ? `Nguồn tài liệu chính thức đã đối chiếu:\n${externalUrls.map(url => `- ${url}`).join('\n')}` : '',
+      ...attributions].filter(Boolean).map(part => `\n\n${part}`).join('');
+    if (suffix.length >= COMPANION_BOUNDS.answerChars) return companionDraftAnswerSchema.parse({
+      groundingStatus: 'GENERAL', blocks: [{ evidence: 'GENERAL', citationRefs: [],
+        text: 'Chưa thể cung cấp câu trả lời kèm đầy đủ nguồn tham khảo. Bạn có thể hỏi riêng từng phần cần đối chiếu để tiếp tục.' }],
+    });
+    const bodyLimit = Math.max(0, COMPANION_BOUNDS.answerChars - suffix.length);
+    const body = decision.text.length > bodyLimit
+      ? `${excerptWithinUtf16Limit(decision.text, Math.max(0, bodyLimit - 1)).trimEnd()}…` : decision.text;
+    const attributedText = `${body}${suffix}`;
     const evidence = catalogRefs.length ? 'GROUNDED' : 'GENERAL';
     return companionDraftAnswerSchema.parse({ groundingStatus: evidence,
-      blocks: [{ text, evidence, citationRefs: catalogRefs }] });
+      blocks: [{ text: attributedText, evidence, citationRefs: catalogRefs }] });
   }
   if (decision.kind === 'CLARIFY') return companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL',
     blocks: [{ text: decision.question, evidence: 'GENERAL', citationRefs: [] }] });
@@ -1497,6 +1511,7 @@ export class UnifiedCompanionService {
           'When context.sourceMode is SELECTED, prioritize context.selectedSources and context.selectedRefIds first; read actual passage explanations and examples rather than only titles. If the learner asks an unrelated question not covered by the selected source(s), explicitly state that the selected source does not cover this topic before offering any clearly labeled general explanation with sourceRefIds: [].',
           'Clearly distinguish three knowledge origins in your prose when relevant: (1) verified NexEdu Catalog passages (cited via sourceRefIds), (2) approved external/Internet documentation passages (sourceOwner EXTERNAL, explicitly noted as external web documentation with their URL), and (3) general model knowledge (explicitly framed as general foundational knowledge without fake citations).',
           'Use ANSWER for a useful direct explanation, CLARIFY only for missing essential information, READ for public Catalog/external knowledge or authorized metadata.',
+          'A request to research and compare explicit alternatives against multiple mandatory criteria requires KNOWLEDGE_ANALYST delegation and a criterionAssessment matrix, even when you already know the likely answer or no alternative appears feasible. The learner need not name the specialist. READ gathers evidence for that delegation; it does not turn this research request into a direct ANSWER. Ordinary comparisons or explanations without that research/decision requirement can still be answered directly.',
           'When the learner requires official documentation or version-specific evidence, use READ to acquire the relevant concrete documentation before delegating unless existing passages already cover the requested requirements. A publisher match or a document title alone is not evidence coverage. Prefer the documentation for the named product or feature over adjacent tools or protocol setup pages, and use a follow-up READ when the operative explanation is missing. Keep this research within two READ rounds, then pass explicit remaining evidence gaps to the Analyst.',
           'When working.workflowMode is ROADMAP, the learner has already selected Create/Edit My Roadmap mode: do NOT answer with a generic Q&A explanation or ask whether they want a roadmap. Keep working.roadmapWorkflow.activeGoal as the primary roadmap goal when processing clarification replies; emit CLARIFY with at most one concise bundled question only when essential info is missing; otherwise immediately READ relevant Catalog roadmaps/items (search_public_roadmaps + read_public_roadmap) and emit PREPARE (ROADMAP_COMPOSITION, ROADMAP_STRUCTURE_EDIT, or ROADMAP_ITEM_ACTION) with reasonable defaults so the Preview generates automatically.',
           'When a learner asks to create a customized or multi-stage roadmap combining skills/items across Catalog roadmaps, first READ via search_public_roadmaps and read_public_roadmap (max 2 read rounds) to inspect exact itemId, sourceRoadmapId, and sourcePlacementId values, then emit PREPARE with ROADMAP_COMPOSITION containing non-empty custom stages (groups partitioning items) and only observed Catalog refs; never fabricate IDs or prerequisites. If Catalog lacks coverage, state explicit gaps cleanly.',
@@ -1732,6 +1747,7 @@ export class UnifiedCompanionService {
         if (!this.delegation) throw operatorError('UNAVAILABLE', 503);
         if (decision.childKind === 'KNOWLEDGE_ANALYST') {
           const preFreezeExtra: Array<AiContextPassageV1 | import('@lms/types').AiContextPassageV2> = [];
+          let externalEvidenceUnavailable = false;
           const catalogQuery = input.text.trim().slice(0, 200) || decision.goal.slice(0, 200);
           const catalogCount = packet.passages.filter(p => p.sourceRef.sourceOwner === 'CATALOG').length;
           if (catalogCount < 2 && typeof this.grounding.retrieveCompanionKnowledgeWithDiagnostics === 'function') {
@@ -1746,8 +1762,8 @@ export class UnifiedCompanionService {
           const criterionQueries = decision.schemaVersion === 2 && decision.criterionAssessment
             ? decision.criterionAssessment.options.map((opt) => {
                 const label = optionLabels?.[opt.id] ?? (opt.id.startsWith('OPT_') ? '' : opt.id);
-                const criteriaFocus = decision.criterionAssessment!.criteria.slice(0, 2).map((c) => c.text).join(' ');
-                return [opt.productId, opt.release, label, criteriaFocus].filter(Boolean).join(' ').slice(0, 180);
+                const criteriaFocus = decision.criterionAssessment!.criteria.map((c) => c.text).join(' ');
+                return [opt.productId, opt.release, label, criteriaFocus].filter(Boolean).join(' ');
               })
             : undefined;
           const conciseUserQuery = input.text.trim().slice(0, 200);
@@ -1789,16 +1805,26 @@ export class UnifiedCompanionService {
                 query: externalQuery,
                 ...(missingExplicitUrls.length ? { urls: missingExplicitUrls } : {}),
                 ...(criterionQueries?.length ? { queries: [conciseUserQuery, ...criterionQueries].filter(Boolean).slice(0, 4), subQuestions: criterionQueries } : {}),
+                ...(decision.schemaVersion === 2 && decision.criterionAssessment ? { coverageNeeds:
+                  decision.criterionAssessment.options.flatMap(opt => decision.criterionAssessment!.criteria.map(criterion => ({
+                    subject: [opt.productId, opt.release, optionLabels?.[opt.id]].filter(Boolean).join(' '),
+                    criterion: criterion.text,
+                  }))) } : {}),
                 ...(existingExternalUrls.size ? { excludeUrls: existingExternalUrls } : {}),
                 signal,
                 runExpiresAt: run.payloadExpiresAt,
               });
               preFreezeExtra.push(...extRes.passages);
+              externalEvidenceUnavailable = Boolean(extRes.reason && !extRes.passages.length);
             } catch (err) {
               if (signal.aborted) throw err;
+              externalEvidenceUnavailable = true;
             }
           }
-          if (preFreezeExtra.length || (decision.schemaVersion === 2 && decision.criterionAssessment && packet.passages.length > 0)) {
+          if (preFreezeExtra.length || externalEvidenceUnavailable || (decision.schemaVersion === 2 && decision.criterionAssessment && packet.passages.length > 0)) {
+            if (externalEvidenceUnavailable && !packet.omissions.some(item => item.reason === 'UNAVAILABLE')) {
+              packet = { ...packet, omissions: [...packet.omissions, { reason: 'UNAVAILABLE' }] };
+            }
             packet = addEvidence(preFreezeExtra, true);
             await this.prisma.aiUnifiedRun.updateMany({ where: { ...failureFence, status: 'RUNNING' },
               data: { contextHash: packet.packetHash, contextPacket: json(packet) } });

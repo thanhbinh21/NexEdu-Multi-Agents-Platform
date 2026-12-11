@@ -18,6 +18,7 @@ export const APPROVED_PUBLISHER_SCOPE_V2: readonly string[] = [
   'floating-ui-docs',
   'duckdb-docs',
   'datafusion-docs',
+  'redis-docs',
 ];
 export const PUBLISHER_INDEX_POLICY_V2_PUBLISHER_KEYS = APPROVED_PUBLISHER_SCOPE_V2;
 
@@ -40,6 +41,19 @@ export type ApprovedPublisher = {
 };
 
 export const APPROVED_PUBLISHERS: readonly ApprovedPublisher[] = [
+  {
+    publisherKey: 'redis-docs', label: 'Redis Official Legacy Documentation', host: 'raw.githubusercontent.com',
+    allowedPathPrefixes: ['/redis/redis-doc/master/docs/', '/redis/redis-doc/master/commands/', '/redis/redis-doc/master/LICENSE'],
+    allowedQueryKeys: [], discoveryKind: 'LLMS_TXT',
+    indexUrls: [
+      'https://raw.githubusercontent.com/redis/redis-doc/master/docs/data-types/sorted-sets.md',
+      'https://raw.githubusercontent.com/redis/redis-doc/master/docs/data-types/hashes.md',
+    ],
+    rightsRef: 'REDIS_DOCS_CC_BY_SA_4_0', allowProviderExport: true, defaultFreshnessTtlMs: 86_400_000,
+    attribution: 'Redis contributors; NexEdu summaries under CC BY-SA 4.0',
+    licenseUrl: 'https://github.com/redis/redis-doc/blob/master/LICENSE',
+    topicHints: ['redis', 'sorted set', 'zset', 'zrange', 'hgetall'],
+  },
   {
     publisherKey: 'postgresql-docs',
     label: 'PostgreSQL Official Documentation',

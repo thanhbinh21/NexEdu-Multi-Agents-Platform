@@ -1,5 +1,19 @@
 # Danh mục hình báo cáo
 
+> **SSRC - CLOSED BY PO (11/12/2026).** Stop SSRC research, development, expansion and pending SSRC qualification/LIVE/demo work under the [PO decision](../../../AGENT-POLICY.md#po-closure-and-branch-direction--2026-12-11). Earlier SSRC continuation or reopening proposals below are historical. Preserve scientific records, evidence/accounting and existing integrated NexEdu behavior. Continue NexEdu development on `binhdevk4`; sync back to `deploy` and deploy Production only when PO requests.
+
+## RPT-039 — Ma trận kiểm chứng native trên Slides, 10/12/2026
+
+[Deck SSRC-II-597, slide17](https://docs.google.com/presentation/d/1W6F_7uaupFxDBAKqSn3JKrMw2BjPORvuRl3aP58eFrU/edit#slide=id.ssrc_final_matrix), page ID `ssrc_final_matrix`: ba bảng chỉnh sửa được `fm_anchors`, `fm_raw`, `fm_eff`; minh họa giả định PG17/18 theo bài báo chính thức MụcIII.A–D và method specification. Hai ma trận verdict cùng2×1; không thêm phép toán ma trận/scoring. Tên tác giả/venue/citation trong deck đối chiếu bibliography13 mục của PDF chính thức. Giữ nguyên ba ảnh kiến trúc05–07 và canonical ARCH-020; không tạo source Draw.io song song cho bảng native mà PO yêu cầu. Bản QA cuối [slide17](../research/ssrc-final/final/slide-17.png), readback revision `aYGVOq0Wp6FA2A`.
+
+## ARCH-020 — SSRC: thiết kế lại ba sơ đồ kiến trúc, 10/12/2026
+
+**Bản trình chiếu hiện hành đã tinh giản theo PO:** revision `5TkAX8_KIs_jcA`, chữ giảm 28,8% / 31,3% / 34,6%. Ba hình tập trung tổng quan hệ thống / tổng quát AI / kiến trúc Knowledge Analyst; giữ bản report detail. Đúng29 slide, template/footer/số trang được bảo toàn; Luna High review và visual QA cuối không có lỗi chặn. Nguồn/ảnh vẫn cùng đường dẫn, ba image IDs giữ nguyên.
+
+Đã cập nhật đúng slide 05–07 của [SSRC-II-597](https://docs.google.com/presentation/d/1W6F_7uaupFxDBAKqSn3JKrMw2BjPORvuRl3aP58eFrU/edit), revision `8SNrFp6hYz6v5w`; giữ 29 slide và mọi thành phần template/footer/số trang. [Source và sáu cặp SVG/PNG](ARCH-020-ssrc-processing-views/README.md) gồm ba bản trình chiếu và ba bản chi tiết. Canonical Draw.io giữ năm trang không liên quan, sửa ba trang tại chỗ và thêm ba trang report detail.
+
+Native image IDs: `ssrc_arch020_system`, `ssrc_arch020_ai`, `ssrc_arch020_analyst`, lần lượt trên slide 05–07. Readback xác nhận 26 slide khác và các đối tượng được bảo toàn không đổi. GPT-6 Luna High review source và visual QA PDF cuối không còn lỗi nghiêm trọng. Không sửa sản phẩm, phương pháp hoặc chạy thực nghiệm. Ảnh tham chiếu chưa có trong phiên; phong cách theo yêu cầu văn bản. Bản report detail chưa nghiệm thu in A4.
+
 ## RPT-037 — Hình báo cáo khởi nghiệp riêng, 08/12/2026
 
 Đích Docs `15AijaR6hkIy2FMQli1kS7tB5-kOnf5iIPhhjePOQsYg`, tab `t.0`; không sửa hình luận văn gốc. Hình4.1 dùng BUS-001-value-ecosystem, native object `kix.cth6xoqm871t`,439pt; giữ nguồn drawio/PNG/SVG hiện có. Hình8.1 dùng [renderer](../research/startup-final-chart.py) và [PNG](../research/startup-finance-final-chart.png), dữ liệu từ startup-finance-model.json; chỉ3 kịch bản Path-only, không gồm Premium. Native object `kix.kcyqrrv0trdc`,439×344,93pt, căn giữa. Đã xem nguồn và PDF toàn trang29 của bản36trang; nhãn/đơn vị/legend không chồng. Hai hình đều có caption,diễn giải và có trong danh mục. Bản biểu đồ6đường cũ không còn được dùng trong Docs.

@@ -175,7 +175,7 @@ function researchTermForms(value: string): Set<string> {
   return forms;
 }
 
-function matchingResearchTerms(text: string, queryTokens: readonly string[]): Set<string> {
+export function matchingResearchTerms(text: string, queryTokens: readonly string[]): Set<string> {
   // Tokenize candidate URLs/titles literally so query-synonym expansions never fabricate false path hits.
   const sourceTerms = tokenizeResearchTermsForScope(text, true, false).flatMap((term) => [...researchTermForms(term)]);
   const source = new Set(sourceTerms);
@@ -549,6 +549,7 @@ function selectRelevantSections(
   }
 
   let ordered: ExtractedSection[];
+  const coverageSections = new Set<ExtractedSection>();
   if (!improvedRanking) {
     ordered = [...scored].sort((a, b) => b.score - a.score);
   } else {
@@ -566,6 +567,7 @@ function selectRelevantSections(
       const next = ranked[0];
       if (!next || next.score <= 0) break;
       ordered.push(next.entry.section);
+      coverageSections.add(next.entry.section);
       remaining.splice(remaining.indexOf(next.entry), 1);
       for (const token of next.entry.headingTerms) uncovered.delete(token);
       for (const token of next.entry.bodyTerms) uncovered.delete(token);
@@ -581,11 +583,14 @@ function selectRelevantSections(
     used += lead.length;
   }
 
+  let coverageRemaining = coverageSections.size;
   for (const sec of ordered) {
     const remaining = maxExcerptChars - used - 2;
     if (remaining < 80) break;
     const heading = sec.heading ? `## ${sec.heading}\n` : '';
-    const bodyBudget = Math.max(40, remaining - heading.length - 1);
+    // Reserve room for sections covering other requirements before filling with background.
+    const sectionBudget = coverageSections.has(sec) ? Math.floor(remaining / coverageRemaining--) : remaining;
+    const bodyBudget = Math.max(40, sectionBudget - heading.length - 1);
     const body = improvedRanking ? selectRelevantBodyWindow(sec.body, queryTokens, bodyBudget) : sec.body;
     const slice = `${heading}${body}`.slice(0, remaining).trim();
     if (!slice) continue;
@@ -718,7 +723,10 @@ function extractInertTextAndTitle(
 
   queryDom('h1,h2,h3,h4,p,li,tr,pre,blockquote').each((_i, el) => {
     const tag = ('tagName' in el ? String(el.tagName) : '').toLowerCase();
-    const clean = $(el).text().replace(/\s+/g, ' ').trim();
+    const block = $(el).clone();
+    // Descendant blocks are visited separately; retain only this block's own inline text.
+    block.find('p,li,tr,pre,blockquote').remove();
+    const clean = block.text().replace(/\s+/g, ' ').trim();
     if (!clean) return;
     if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
       flushSection();
@@ -891,7 +899,10 @@ export async function searchPublisherIndex(
           }
         } else {
           if (new URL(matchedIndex.normalizedUrl).pathname.endsWith('.md')) {
-            refs.push({ url: matchedIndex.normalizedUrl, title: body.match(/^#{1,6}\s+(.+)$/mu)?.[1] ?? publisher.label });
+            const frontmatter = body.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u)?.[1];
+            const title = frontmatter?.match(/^title:\s*["']?([^"'\r\n]+)["']?\s*$/mu)?.[1]
+              ?? body.match(/^#{1,6}\s+(.+)$/mu)?.[1] ?? publisher.label;
+            refs.push({ url: matchedIndex.normalizedUrl, title });
           }
           for (const match of body.matchAll(/\[([^\]\n]{1,300})\]\(([^\s)]+)\)/gu)) refs.push({ title: match[1]!, url: match[2]! });
         }
@@ -1140,7 +1151,7 @@ export async function collectResearchEvidence(
   readPolicy: ResearchReadPolicy,
   signal: AbortSignal,
   deps: ResearchReaderDeps = {},
-): Promise<{ evidence: ResearchEvidenceV1[]; failedUrls: string[]; sourceGets: number }> {
+): Promise<{ evidence: ResearchEvidenceV1[]; failedUrls: string[]; sourceGets: number; attemptedUrls?: string[] }> {
   const maxGets = Math.min(RESEARCH_BOUNDS.maxSourceGets, readPolicy.maxSourceGets ?? RESEARCH_BOUNDS.maxSourceGets);
   const maxConcurrent = RESEARCH_BOUNDS.maxConcurrentReads;
   type QueuedCandidate = ResearchCandidateRef & { depth: number; orderBoost?: number };
@@ -1158,6 +1169,7 @@ export async function collectResearchEvidence(
   const evidence: ResearchEvidenceV1[] = [];
   const seenHashes = new Set<string>();
   const failedUrls: string[] = [];
+  const attemptedUrls: string[] = [];
   let sourceGets = 0;
 
   async function worker(): Promise<void> {
@@ -1165,6 +1177,7 @@ export async function collectResearchEvidence(
       if (sourceGets >= maxGets || pending.length === 0) return;
       const candidate = pending.shift()!;
       sourceGets++;
+      attemptedUrls.push(candidate.normalizedUrl);
       try {
         const { evidence: ev, childCandidates } = await readResearchSourceInternal(candidate, readPolicy, signal, deps);
         if (!seenHashes.has(ev.contentHash)) {
@@ -1198,5 +1211,5 @@ export async function collectResearchEvidence(
   }
 
   await Promise.all(Array.from({ length: maxConcurrent }, () => worker()));
-  return { evidence, failedUrls, sourceGets };
+  return { evidence, failedUrls, sourceGets, attemptedUrls };
 }

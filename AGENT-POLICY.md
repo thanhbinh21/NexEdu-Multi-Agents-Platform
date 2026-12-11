@@ -6,6 +6,12 @@
 
 Giữ instruction hierarchy của runtime: system/developer và yêu cầu task cụ thể vẫn ràng buộc. Trong repository, policy này tập trung quyền Development; scoped instructions/skills bổ sung domain contracts và required gates. Không dùng rule cũ để bắt xin lại quyền thường lệ, cũng không dùng policy này để bỏ security/owner approval, mở phase, tăng budget hoặc vượt giới hạn task. Nếu conflict ảnh hưởng an toàn/contract chưa giải quyết được, nêu chính xác conflict trước bước phụ thuộc và tiếp tục phần độc lập. Master Product Plan quyết định product direction; source/config/runtime quyết định behavior hiện tại; ADR/standards và latest scoped PO amendment quyết định contract/authorization. Historical status không phủ nhận amendment mới hơn.
 
+## PO closure and branch direction — 2026-12-11
+
+**SSRC: CLOSED BY PO.** Theo quyết định trực tiếp của PO, dừng nghiên cứu, phát triển và mở rộng SSRC; không mở lại, chạy lại thực nghiệm/qualification hoặc tiếp tục backlog SSRC. Quyết định này supersede mọi đề xuất tiếp tục/xem xét lại và quyền SSRC lịch sử trong các plan/checkpoint. Giữ nguyên manuscript, phương pháp, dữ liệu, kết quả, evidence, provider accounting/UNKNOWN và lịch sử; đóng workstream không thu hồi các chức năng NexEdu/Knowledge Analyst đã tích hợp và triển khai thành công.
+
+PO authorize review và commit các thay đổi hiện tại trên `deploy`, đồng bộ về `binhdevk4`, xử lý conflicts nếu có, chạy regression và để working branch tại `binhdevk4`. Phát triển tiếp theo tập trung sửa lỗi, khôi phục, nâng cấp và hoàn thiện chức năng NexEdu còn lại trên `binhdevk4` theo từng task; lượt đóng/đồng bộ này không triển khai thêm tính năng. Giữ baseline Production hiện hữu. Chỉ đồng bộ ngược về `deploy` và triển khai Production khi PO yêu cầu; không suy quyền push/redeploy từ các authorization deployment lịch sử.
+
 ## Standing Development Permissions
 
 Trong task Development đã giao, Agent tự thực hiện các bước cần thiết sau, không hỏi PO lại sau mỗi thao tác hoặc mỗi lỗi:

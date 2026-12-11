@@ -1,5 +1,31 @@
 # Sổ yêu cầu báo cáo NexEdu
 
+## Quyết định PO — SSRC CLOSED BY PO, 11/12/2026
+
+SSRC chính thức **CLOSED BY PO**. Dừng nghiên cứu, phát triển, mở rộng và backlog SSRC, gồm các đề xuất case LIVE/demo còn chờ ở RPT-038/039; không tự mở lại hoặc bổ sung slide/ảnh/thực nghiệm để lấp hạn chế cũ. Giữ nguyên bài báo, deck, phương pháp, số liệu, kết quả bất lợi và evidence lịch sử. Các checkpoint bên dưới ghi công việc đã diễn ra, không cấp quyền tiếp tục. Chưa chỉnh tài liệu Google Docs/Slides trong lượt đóng này; quyết định quản lý được ghi tại repository.
+
+PO yêu cầu review/commit `deploy`, đồng bộ baseline đã triển khai về `binhdevk4`, regression và tiếp tục phát triển NexEdu trên `binhdevk4` theo từng task. Chỉ đồng bộ ngược `deploy` và triển khai Production khi PO yêu cầu. [Policy hiện hành](../../AGENT-POLICY.md#po-closure-and-branch-direction--2026-12-11).
+
+## RPT-039 — SSRC-II-2026: final scientific refinement, 10/12/2026
+
+PO yêu cầu EXECUTE NOW trên deck SSRC-II-597 hiện hành: bảo toàn flow năm phần, template/background/font/trang trí và kiến trúc; bỏ lịch sử nội bộ trên slide/notes; bổ sung related work đã kiểm nguồn, giá trị/đóng góp, ma trận neo×sáu điều kiện và V_raw/V_eff ngay sau slide16, bốn nhóm kết luận, hạn chế trước tham khảo, đủ13 nguồn theo số của PDF chính thức. Không sửa manuscript/source, chạy lại thực nghiệm hoặc chốt LIVE cases trước khi PO kiểm production hotfix. Ưu tiên native tables/text, speaker notes cho giải thích dài; footer Nhóm | ID: 597, phân trang31–32. Phương pháp/số liệu/đối chứng/hiệu chỉnh hậu nghiệm/kết quả bất lợi được giữ.
+
+Kế hoạch thực thi: đối chiếu PDF chính thức MụcIII.A–D và bibliography13 mục (không lấy mọi entry chưa được dẫn trong .bib); giữ slide16/Φ, native matrix giả định PG17/18, giữ hai nhóm hội tụ trên slide12 và thêm tầng giá trị; hai trang tham khảo để đọc được. Ghi theo revision guard; readback toàn bộ notes/citation/số liệu, so protected template/architecture, kiểm từng slide từ PDF render. Tài sản QA ở research/ssrc-final; deck native vẫn là bản đích duy nhất.
+
+Đã hoàn tất phạm vi chỉnh sửa, revision `aYGVOq0Wp6FA2A`: 32 slide/32 notes, ba bảng native ở17, hạn chế29, 13 nguồn30–31. Self-check giữ86 ảnh/template và nguyên nội dung Φ/guard/reducer/thiết kế/số liệu; không còn lịch sử nội bộ hoặc URL dài trên canvas. Đã xem toàn bộ32 trang render và các slide thay đổi ở kích thước lớn. Review khoa học độc lập xác nhận không có lỗi đáng kể; hai caveat ma trận hiển thị và notes đã bỏ lời dặn biên tập/hotfix. Minor giữ nguyên theo phạm vi: ô ảnh artifact NexEdu trang26 còn trống; chưa có ảnh/LIVE mới được kiểm chứng. Chờ PO kiểm production hotfix để chốt case LIVE; không gọi provider, chạy lại thực nghiệm hoặc sửa manuscript/source.
+
+## RPT-038 — SSRC ID 597: sơ đồ kiến trúc slide 05–07, 10/12/2026
+
+**Hiệu chỉnh của PO sau bản dựng:** ba sơ đồ còn quá rối; giảm khoảng 30% chữ và giữ mỗi hình một nhiệm vụ: tổng quan kiến trúc hệ thống, tổng quát AI, kiến trúc Knowledge Analyst. Chuyển chi tiết xử lý/implementation sang bản report detail; tiếp tục giữ template và đúng 29 slide.
+
+Đã thực hiện hiệu chỉnh tại revision `5TkAX8_KIs_jcA`: lượng chữ giảm 28,8% / 31,3% / 34,6% trên ba hình. Giữ nguyên các bản report detail; readback 29 slide và các thành phần được bảo toàn khớp bản trước. Tiêu đề 06/07 đổi theo nhiệm vụ mới. Luna High kiểm lại ngữ nghĩa và PDF cuối, không có lỗi chặn.
+
+PO giao thực thi ngay ba sơ đồ theo source hiện hành trên `binhdevk4`: tổng thể NexEdu; AI Agent chi tiết; Knowledge Analyst processing. Phong cách Excalidraw kỹ thuật, nền trắng, pastel, nét tay nhẹ, logo chuẩn và connector vuông góc. Ảnh tham chiếu không đính kèm trong phiên; áp dụng yêu cầu phong cách bằng văn bản. Không sửa source sản phẩm, phương pháp khoa học hoặc chạy lại thực nghiệm.
+
+Đích: [SSRC-II-597](https://docs.google.com/presentation/d/1W6F_7uaupFxDBAKqSn3JKrMw2BjPORvuRl3aP58eFrU/edit), giữ 29 slide. Chỉ thay sơ đồ 05–07; bảo toàn background, template, trang trí, logo, footer Nhóm | ID: 597, số trang và các slide khác. Nguồn canonical 11 trang Draw.io và sáu cặp SVG/PNG 3840 px ở `figures/ARCH-020-ssrc-processing-views/`. Ba bản chi tiết bổ sung phục vụ báo cáo, không thêm slide. Sơ đồ trên Slides là ảnh; nguồn kỹ thuật chỉnh sửa bằng Draw.io.
+
+Đã đồng bộ revision `8SNrFp6hYz6v5w`; readback xác nhận 26 slide còn lại và các đối tượng được bảo toàn trên 05–07 khớp baseline, đúng 29 trang/thứ tự. GPT-6 Luna High review source và visual QA ba slide cuối không còn lỗi nghiêm trọng. Sơ đồ phân biệt LLM/code, progress sớm/artifact join, quyền Catalog/Learning/AI và nhánh verifier có điều kiện. README, SOURCE-REVIEW và manifest lưu bằng chứng. Bản chi tiết chưa nghiệm thu in A4.
+
 ## RPT-037 — Báo cáo khởi nghiệp độc lập, 08/12/2026
 
 PO tiếp tục giao hoàn thiện trực tiếp đến trạng thái sẵn sàng nộp: dùng toàn bộ nội dung đã chuẩn bị, xử lý mọi placeholder, review độc lập Luna High, chuẩn hóa A4/TNR/bảng native/header/footer/số trang/mục lục, xuất PDF và kiểm toàn bộ từng trang. Không hỏi lại hoặc lập master plan mới; tuyệt đối giữ khóa luận gốc, Phụ lục 4 và source NexEdu. Chỉ xác nhận SUBMIT-READY sau kiểm chứng; nếu plugin thiếu khả năng native thì ghi đúng blocker và thao tác thủ công tối thiểu.
