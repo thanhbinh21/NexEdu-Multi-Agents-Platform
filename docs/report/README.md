@@ -1,5 +1,7 @@
 # Kho báo cáo NexEdu
 
+> **SSRC - CLOSED BY PO (11/12/2026).** Stop SSRC research, development, expansion and pending SSRC qualification/LIVE/demo work under the [PO decision](../../AGENT-POLICY.md#po-closure-and-branch-direction--2026-12-11). Earlier SSRC continuation or reopening proposals below are historical. Preserve scientific records, evidence/accounting and existing integrated NexEdu behavior. Continue NexEdu development on `binhdevk4`; sync back to `deploy` and deploy Production only when PO requests.
+
 ## Hiện hành — RPT-033, 07/12/2026
 
 Báo cáo chính đã được biên tập học thuật và tinh giản dữ liệu qua Google Docs Plugin:28 bảng cốt lõi, phần công nghệ/kỹ thuật, ba nghiệp vụAI, triển khai/giám sát,Chương5 và phụ lụcAF. 82captionhình/67captionbảng khớp danh mục,33từviếttắt,29nguồn được dẫn. Thiết kếAWS được phân biệt với bằng chứng thực nghiệm; không production deployment. [Điểm tiếp tục/giới hạn](documents/INDEX.md), [manifest](research/rpt033-final-verification.json). NativeTOC/sốtrang/captionđộng và bảninERD chữ nhỏ còn thao tác thủ công. Các phạm vi bên dưới là lịch sử khi mâu thuẫn RPT033.

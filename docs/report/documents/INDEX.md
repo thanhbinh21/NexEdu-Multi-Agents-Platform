@@ -1,5 +1,15 @@
 # Danh mục tài liệu báo cáo
 
+> **SSRC - CLOSED BY PO (11/12/2026).** Stop SSRC research, development, expansion and pending SSRC qualification/LIVE/demo work under the [PO decision](../../../AGENT-POLICY.md#po-closure-and-branch-direction--2026-12-11). Earlier SSRC continuation or reopening proposals below are historical. Preserve scientific records, evidence/accounting and existing integrated NexEdu behavior. Continue NexEdu development on `binhdevk4`; sync back to `deploy` and deploy Production only when PO requests.
+
+## RPT-039 — SSRC-II-2026: hoàn thiện khoa học slide, 10/12/2026
+
+Đích native hiện hành: [SSRC-II-597](https://docs.google.com/presentation/d/1W6F_7uaupFxDBAKqSn3JKrMw2BjPORvuRl3aP58eFrU/edit), 32 slide, revision `aYGVOq0Wp6FA2A`. Ma trận neo/Φ và V_raw/V_eff native ở trang17; hạn chế trang29; 13 nguồn đúng số bài báo ở30–31. Related work/đóng góp/kết luận đã mở rộng; 32 notes bỏ lịch sử nội bộ/lời dặn biên tập. Bảo toàn86 thành phần ảnh/template, nội dung Φ/sáu guard/reducer/thiết kế và toàn bộ số liệu kết quả. Footer/số trang01–32 đồng bộ.
+
+Readback/self-check ở [verification.json](../research/ssrc-final/verification.json); PDF32 trang và PNG QA trong `research/ssrc-final/final.pdf` / `final/`. Đã kiểm toàn bộ montage và mở riêng các trang thay đổi; không thấy tràn chữ/cắt công thức. Hai cảnh báo issue checker là mũi tên kết quả chủ ý trên slide ví dụ phiên bản đã duyệt. Deck native là bản đích duy nhất; các file local chỉ phục vụ QA. Không sửa manuscript/source hoặc chạy lại thực nghiệm. Case LIVE vẫn là đề xuất, chờ PO kiểm thử production hotfix trước khi chốt; không nghiệm thu runtime trong task này.
+
+Review khoa học độc lập trên final readback/render không phát hiện lỗi đáng kể; xác nhận cả hai caveat ma trận và notes đã làm sạch. Minor còn lại được bảo toàn theo scope: ô ảnh artifact NexEdu ở slide26 còn trống, không chèn ảnh/kết quả LIVE chưa kiểm chứng.
+
 ## RPT-037 — Báo cáo khởi nghiệp riêng, 08/12/2026
 
 Đã ghi trực tiếp Google Docs `15AijaR6hkIy2FMQli1kS7tB5-kOnf5iIPhhjePOQsYg`, tab `t.0`, bằng Google Drive Plugin có revision guard/readback. Hoàn tất Chương 8, bốn bảng tài chính, Bảng9.1/10.1/10.2; tổng17 bảng native,2 hình nội dung,10 chương,14 nguồn. Không còn placeholder. Bìa/hai tác giả giữ nguyên. Mô hình tài chính được chạy selfcheck và Luna High review độc lập; sửa CAC Path, ranh giới chi trước T1, tăng trưởng/marketing độc lập và Premium chỉ là độ nhạy phản thực chưa chọn. Biểu đồ cuối chỉ phương án Creator Path, chữ lớn cho A4.

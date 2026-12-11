@@ -1,5 +1,7 @@
 # NexEdu AI Learning Assistant — Unified Hybrid Multi-Agent Master Implementation Plan
 
+> **SSRC - CLOSED BY PO (11/12/2026).** Stop SSRC research, development, expansion and pending SSRC qualification/LIVE/demo work under the [PO decision](../../AGENT-POLICY.md#po-closure-and-branch-direction--2026-12-11). Earlier SSRC continuation or reopening proposals below are historical. Preserve scientific records, evidence/accounting and existing integrated NexEdu behavior. Continue NexEdu development on `binhdevk4`; sync back to `deploy` and deploy Production only when PO requests.
+
 > **Current handoff — 05/12/2026 ICT:** PO-authorized final optimization is implemented under [Implementation Plan §§1–3](../superpowers/plans/2026-12-04-nexedu-ai-final-optimization-implementation-plan.md). The audit-only/Goal Mode wording below records earlier phases; it is superseded for this continuation. Final Development build is serving for PO Demo with documented model/recommendation limits. See the final continuation at the end of §18.9 and the execution ledger. No new architecture, provider, schema migration, SQL campaign, native Apply, commit/push or production release.
 
 > **For agentic workers:** lượt hiện tại chỉ AUDIT → ROOT CAUSE → RESEARCH → FINAL PLAN. Khi PO bắt đầu Goal Mode implementation kế tiếp, dùng trình tự hoàn thiện tại §18 và các contracts F1–F7 ở §17.6; không chạy lại foundations WP0–WP8 đã có. Đọc root policy trước mỗi work package. Checkbox chỉ được đóng bằng evidence đúng boundary, không bằng source inspection hoặc mock-only results.
