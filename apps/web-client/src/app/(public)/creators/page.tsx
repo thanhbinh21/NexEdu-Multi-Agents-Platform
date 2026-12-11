@@ -7,6 +7,7 @@ import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
 import { InstructorDirectoryToolbar, InstructorFilters } from '@/components/creator-directory/instructor-filters';
 import { CreatorDirectoryError } from '@/components/creator-directory/creator-directory-error';
+import { resolveCreatorPathAssetUrl } from '@/lib/creator/creator-path-asset-url';
 import { withNestedReturnIntent, normalizeReturnIntent } from '@/lib/return-intent';
 import { Pagination } from '@/components/ui/pagination';
 import { cn } from '@/lib/utils';
@@ -72,8 +73,8 @@ export default async function InstructorsPage({ searchParams }: { searchParams: 
   const clearHref = origin ? `/creators?${new URLSearchParams({ returnTo: origin })}` : '/creators';
 
   return (
-    <PublicPageShell mainClassName="py-6 md:py-8">
-      <div className="grid min-w-0 gap-x-5 gap-y-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
+    <PublicPageShell publicPresentation="discovery" mainClassName="py-6 md:py-10">
+      <div className="grid min-w-0 gap-x-6 gap-y-6 lg:grid-cols-[224px_minmax(0,1fr)]">
         <InstructorFilters
           key={`${q}:${expertise}:${verified}:${hasPaths}`}
           initialQ={q}
@@ -84,7 +85,11 @@ export default async function InstructorsPage({ searchParams }: { searchParams: 
         />
 
         <section className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-start-2" aria-label="Kết quả Creator">
-          {q ? <p className="text-sm text-muted-foreground">Kết quả tìm kiếm cho <span className="font-semibold text-foreground">“{q}”</span></p> : null}
+          {q ? (
+            <p className="text-sm text-muted-foreground">
+              Kết quả tìm kiếm cho <span className="font-semibold text-foreground">“{q}”</span>
+            </p>
+          ) : null}
           <InstructorDirectoryToolbar first={first} last={last} total={total} sortBy={sortBy} view={view} />
           {!result.success ? <CreatorDirectoryError /> : null}
 
@@ -106,7 +111,7 @@ export default async function InstructorsPage({ searchParams }: { searchParams: 
           ) : null}
 
           {result.success && items.length > 0 ? (
-            <div className={cn('grid min-w-0 gap-3.5', view === 'grid' ? 'sm:grid-cols-2 xl:grid-cols-4' : 'grid-cols-1')}>
+            <div className={cn('grid min-w-0 gap-4', view === 'grid' ? 'sm:grid-cols-2 xl:grid-cols-3' : 'grid-cols-1')}>
               {items.map((instructor) => {
                 const isDemo = /demo phát triển/i.test(`${instructor.bio ?? ''} ${instructor.headline ?? ''}`);
                 const verifiedCreator = instructor.creatorCredibility?.status === 'REVIEWED' || instructor.creatorCredibility?.status === 'APPROVED';
@@ -115,33 +120,81 @@ export default async function InstructorsPage({ searchParams }: { searchParams: 
                   instructor.creatorCredibility?.specialization,
                 ].map((tag) => tag?.trim()).filter((tag): tag is string => Boolean(tag))));
                 return (
-                  <Link key={instructor.id} href={withNestedReturnIntent(`/creators/${instructor.slug}`, origin)} className="group min-w-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
-                    <article className={cn('glass-panel glass-card-hover !bg-white/75 flex h-full min-w-0 flex-col rounded-2xl border-white/75 p-3 shadow-xs transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass', view === 'list' && 'sm:flex-row sm:items-center sm:gap-5')}>
-                      <div className="flex min-w-0 items-start gap-2.5">
+                  <Link
+                    key={instructor.id}
+                    href={withNestedReturnIntent(`/creators/${instructor.slug}`, origin)}
+                    className="group min-w-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                  >
+                    <article
+                      className={cn(
+                        'glass-panel glass-card-hover !bg-white/85 flex h-full min-w-0 flex-col rounded-2xl border-white/80 p-4 shadow-xs transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass',
+                        view === 'list' && 'sm:flex-row sm:items-center sm:gap-6',
+                      )}
+                    >
+                      <div className="flex min-w-0 items-start gap-3">
                         <span className="relative size-12 shrink-0">
-                          <InstructorAvatar src={instructor.avatar} alt={instructor.displayName} className="size-12 rounded-full border-2 border-white object-cover shadow-xs" />
-                          {verifiedCreator ? <span title="Creator đã xác minh" aria-label="Creator đã xác minh" className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full border border-white bg-emerald-600 text-white"><ShieldCheck className="size-3" aria-hidden="true" /></span> : null}
+                          <InstructorAvatar
+                            src={resolveCreatorPathAssetUrl(instructor.avatar)}
+                            alt={instructor.displayName}
+                            className="size-12 rounded-full border-2 border-white object-cover shadow-xs"
+                          />
+                          {verifiedCreator ? (
+                            <span
+                              title="Creator đã xác minh"
+                              className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full border border-white bg-emerald-600 text-white"
+                            >
+                              <ShieldCheck className="size-3" aria-hidden="true" />
+                              <span className="sr-only">Creator đã xác minh</span>
+                            </span>
+                          ) : null}
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <h2 className="line-clamp-1 text-sm font-bold text-foreground transition-colors group-hover:text-primary">{instructor.displayName}</h2>
-                            {isDemo ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-semibold text-slate-600">Hồ sơ demo</span> : null}
+                            <h2 className="line-clamp-1 text-base font-bold text-foreground transition-colors group-hover:text-primary">
+                              {instructor.displayName}
+                            </h2>
+                            {isDemo ? (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                                Hồ sơ demo
+                              </span>
+                            ) : null}
                           </div>
-                          <p className="mt-1 line-clamp-1 text-[10px] font-bold uppercase tracking-wide text-primary">{instructor.headline || 'Creator NexEdu'}</p>
-                          <p className="mt-1.5 line-clamp-2 min-h-10 text-xs leading-relaxed text-muted-foreground">
+                          <p className="mt-0.5 line-clamp-1 text-xs font-semibold text-primary">
+                            {instructor.headline || 'Creator NexEdu'}
+                          </p>
+                          <p className="mt-1.5 line-clamp-2 min-h-10 text-xs leading-5 text-muted-foreground">
                             {instructor.bio || 'Chưa có thông tin giới thiệu chi tiết.'}
                           </p>
                         </div>
                       </div>
-                      <div className={cn('mt-2 flex min-w-0 flex-1 flex-col', view === 'list' && 'sm:mt-0')}>
-                        <div className="flex min-h-5 flex-wrap gap-1.5">
-                          {tags.slice(0, 3).map((tag) => <span key={tag} title={tag} className="max-w-full truncate rounded-full border border-primary/10 bg-primary/[0.05] px-2 py-1 text-[9px] font-semibold text-primary">{tag}</span>)}
+
+                      <div className={cn('mt-3 flex min-w-0 flex-1 flex-col gap-2.5', view === 'list' && 'sm:mt-0')}>
+                        {tags.length > 0 ? (
+                          <div className="flex min-h-6 flex-wrap gap-1.5">
+                            {tags.slice(0, 3).map((tag) => (
+                              <span
+                                key={tag}
+                                title={tag}
+                                className="max-w-full truncate rounded-full border border-primary/15 bg-primary/[0.06] px-2.5 py-0.5 text-xs font-semibold text-primary"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/60 pt-2.5 text-xs font-medium text-muted-foreground">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Route className="size-3.5 text-primary" aria-hidden="true" />
+                            <strong className="text-foreground tabular-nums">{instructor.pathCount.toLocaleString('vi-VN')}</strong> lộ trình
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <BookOpen className="size-3.5 text-primary" aria-hidden="true" />
+                            <strong className="text-foreground tabular-nums">{instructor.courseCount.toLocaleString('vi-VN')}</strong> khóa học
+                          </span>
                         </div>
-                        <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/70 pt-2 text-[10px] font-medium text-muted-foreground">
-                          <span className="inline-flex items-center gap-1"><Route className="size-3.5 text-primary" aria-hidden="true" /><strong className="text-foreground">{instructor.pathCount.toLocaleString('vi-VN')}</strong> lộ trình</span>
-                          <span className="inline-flex items-center gap-1"><BookOpen className="size-3.5 text-primary" aria-hidden="true" /><strong className="text-foreground">{instructor.courseCount.toLocaleString('vi-VN')}</strong> khóa học</span>
-                        </div>
-                        <span className="mt-2.5 flex min-h-8 items-center justify-center gap-1.5 rounded-xl border border-primary/10 bg-primary/[0.06] px-3 text-xs font-bold text-primary transition-colors group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground">
+
+                        <span className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-primary/15 bg-primary/[0.07] px-3 text-xs font-bold text-primary transition-colors group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground">
                           Xem hồ sơ <ArrowRight className="size-3.5" aria-hidden="true" />
                         </span>
                       </div>
@@ -154,7 +207,9 @@ export default async function InstructorsPage({ searchParams }: { searchParams: 
 
           {result.success && total > PAGE_SIZE ? (
             <div className="flex flex-col items-center gap-2 border-t border-border/70 pt-4 sm:flex-row sm:justify-between">
-              <p className="text-xs text-muted-foreground">Trang <span className="font-semibold text-foreground">{page}</span> / {totalPages}</p>
+              <p className="text-xs text-muted-foreground">
+                Trang <span className="font-semibold text-foreground">{page}</span> / {totalPages}
+              </p>
               <Pagination page={page} totalPages={totalPages} className="pt-0" />
             </div>
           ) : null}

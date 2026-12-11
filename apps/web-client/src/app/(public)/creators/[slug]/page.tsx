@@ -2,7 +2,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
-import { ArrowRight, BookOpen, ExternalLink, Facebook, Globe, GraduationCap, Linkedin, Route, ShieldCheck, Twitter, UserCircle, Youtube } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, ExternalLink, Facebook, Globe, GraduationCap, Linkedin, Route, ShieldCheck, Twitter, UserCircle, Youtube } from 'lucide-react';
 import { getInstructorBySlugAction } from '@/app/actions/instructor';
 import { listPublicCreatorLearningPathCardsAction } from '@/app/actions/creator-learning-path';
 import { getPublicCommunityUserAction } from '@/app/actions/community';
@@ -12,6 +12,7 @@ import { UserAvatar } from '@/components/ui/user-avatar';
 import { Button } from '@/components/ui/button';
 import { normalizeReturnIntent } from '@/lib/return-intent';
 import { formatDateVi } from '@/lib/format';
+import { resolveCreatorPathAssetUrl } from '@/lib/creator/creator-path-asset-url';
 
 export default async function InstructorProfilePublicPage({
   params,
@@ -28,7 +29,7 @@ export default async function InstructorProfilePublicPage({
   if (!result.success || !result.data) {
     if (result.code === 404) notFound();
     return (
-      <PublicPageShell>
+      <PublicPageShell publicPresentation="discovery">
         <PublicState
           variant="error"
           title="Không tải được hồ sơ Creator"
@@ -92,13 +93,16 @@ export default async function InstructorProfilePublicPage({
   const hasPublicLinks = safeSocialLinks.length > 0 || safeProofOfWork.length > 0;
 
   return (
-    <PublicPageShell mainClassName="max-w-7xl space-y-8 py-8 md:py-10">
-      {returnTo && <Link href={returnTo} className="inline-flex text-sm font-semibold text-primary hover:underline">Quay lại nội dung trước</Link>}
+    <PublicPageShell publicPresentation="discovery" mainClassName="space-y-8 py-8 md:py-10">
+      <Link href={returnTo ?? '/creators'} className="inline-flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-primary transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+        <ArrowLeft className="size-4" aria-hidden="true" />
+        {returnTo ? 'Quay lại nội dung trước' : 'Danh sách Creator'}
+      </Link>
       <section aria-labelledby="creator-profile-title" className="relative isolate overflow-hidden rounded-3xl border border-primary/10 bg-gradient-to-br from-primary/[0.06] via-white to-sky-50/80 p-5 shadow-sm sm:p-7 lg:p-8">
-        <div className="relative grid items-center gap-6 md:grid-cols-[9rem_minmax(0,1fr)] xl:grid-cols-[9rem_minmax(0,1fr)_minmax(16rem,0.75fr)]">
+        <div className="relative grid items-center gap-6 md:grid-cols-[9rem_minmax(0,1fr)] xl:grid-cols-[9rem_minmax(0,1fr)_minmax(12rem,0.55fr)]">
           <div className="mx-auto flex shrink-0 flex-col items-center gap-3 md:mx-0">
             <div className="relative size-32 overflow-hidden rounded-full border-4 border-white bg-white shadow-sm md:size-36">
-              <UserAvatar src={profile.avatar} alt={profile.displayName} className="size-full border-0" />
+              <UserAvatar src={resolveCreatorPathAssetUrl(profile.avatar)} alt={profile.displayName} className="size-full border-0" />
             </div>
           </div>
 
@@ -138,9 +142,9 @@ export default async function InstructorProfilePublicPage({
               alt=""
               width={1536}
               height={1024}
-              sizes="(max-width: 1280px) 40vw, 400px"
+              sizes="(max-width: 1280px) 30vw, 320px"
               preload
-              className="h-auto w-full max-w-[25rem] object-contain"
+              className="h-auto w-full max-w-[20rem] object-contain"
             />
           </div>
         </div>
@@ -216,8 +220,8 @@ export default async function InstructorProfilePublicPage({
         </div>
 
         {publicPathPage ? publicPathPage.items.length > 0 ? (
-          <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <CreatorLearningPathCards paths={publicPathPage.items} headingLevel={3} viewMode="compact" />
+          <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <CreatorLearningPathCards paths={publicPathPage.items} headingLevel={3} viewMode="grid" />
           </div>
         ) : (
           <div className="rounded-xl border border-dashed border-border/70 bg-background/70 px-5 py-4">

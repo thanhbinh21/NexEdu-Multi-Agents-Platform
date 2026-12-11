@@ -7,6 +7,43 @@ import type { Page } from '@playwright/test';
 import type { PersonalRoadmapView, RoadmapDataset } from '@lms/types';
 const expect = baseExpect.configure({ timeout: 30000 });
 
+test('Roadmap quick view opens with the keyboard and restores focus on Escape', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/roadmaps?sort=topics_desc');
+  const trigger = page.getByRole('button', { name: /^Xem nhanh / }).first();
+  const label = await trigger.getAttribute('aria-label');
+  await trigger.focus();
+  await trigger.press('Enter');
+  const preview = page.getByRole('dialog', { name: label! });
+  await expect(preview).toBeVisible();
+  await expect(preview.getByRole('button', { name: 'Đóng xem nhanh', exact: true })).toBeFocused();
+  const bounds = await preview.boundingBox();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test('public Item reader fits narrow viewports without clipping its sidebar or heading', async ({ page }) => {
+  await page.goto('/roadmaps/backend/items/programming-foundations');
+  await expect(page.getByRole('heading', { name: 'Nguyên lý lập trình', exact: true })).toBeVisible();
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await page.locator('main').evaluate((main) =>
+      [...main.querySelectorAll('aside, h1')].map((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right };
+      }),
+    );
+    expect(bounds.length).toBeGreaterThan(0);
+    for (const rect of bounds) {
+      expect(rect.left).toBeGreaterThanOrEqual(0);
+      expect(rect.right).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
 test('R2 guest graph, drawer and browser history preserve exploration', async ({ page }) => {
   test.setTimeout(90000);
   await page.goto('/roadmaps/backend');

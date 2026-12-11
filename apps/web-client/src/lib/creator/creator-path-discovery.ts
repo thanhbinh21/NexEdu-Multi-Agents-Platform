@@ -1,4 +1,4 @@
-import type { CreatorLearningPathPublicDto } from '@lms/types';
+import type { CreatorLearningPathPublicCardDto, CreatorLearningPathPublicDto } from '@lms/types';
 import { getCreatorPathListedPrice } from './creator-path-pricing';
 
 export const CREATOR_PATH_TOPICS = [
@@ -32,6 +32,28 @@ export const DEFAULT_CREATOR_PATH_DISCOVERY_FILTERS: CreatorPathDiscoveryFilters
   sort: 'NEWEST',
 };
 
+export type CreatorPathEnrollmentTone = 'enrolled' | 'partial' | 'free' | 'locked' | 'neutral';
+
+export interface CreatorPathEnrollmentStatus {
+  tone: CreatorPathEnrollmentTone;
+  label: string;
+  hint?: string;
+  enrolledCount: number;
+  totalCount: number;
+  hasUnavailableOrVersionMismatch?: boolean;
+}
+
+export interface LearnerContentEnrollmentRecord {
+  id: string;
+  accessStatus?: 'ACTIVE' | 'REVOKED' | 'UNAVAILABLE';
+  courseVersionId?: string | null;
+}
+
+export type LearnerEnrollmentLookupState =
+  | { status: 'guest' | 'loading' }
+  | { status: 'error' }
+  | { status: 'ready'; enrollmentsByContentId: ReadonlyMap<string, LearnerContentEnrollmentRecord> };
+
 const TOPIC_KEYWORDS: Record<Exclude<CreatorPathTopic, 'ALL'>, readonly string[]> = {
   WEB: ['web', 'website', 'trang web', 'fullstack', 'full stack', 'html', 'css', 'react', 'next js', 'vue', 'angular'],
   BACKEND: ['backend', 'back end', 'server', 'api', 'rest', 'graphql', 'node js', 'express', 'nestjs', 'spring', 'django', 'flask', 'fastapi', 'microservice', 'jwt', 'xác thực'],
@@ -51,18 +73,43 @@ function normalizeSearchText(value: string): string {
     .trim();
 }
 
+function isAvailableContentEntry(entry: CreatorLearningPathPublicDto['stages'][number]['entries'][number]): boolean {
+  return (
+    entry.kind === 'CONTENT'
+    && entry.availability === 'AVAILABLE'
+    && typeof entry.href === 'string'
+    && entry.href.trim().length > 0
+    && typeof entry.contentId === 'string'
+    && entry.contentId.trim().length > 0
+  );
+}
+
+function hasAvailableContent(path: CreatorLearningPathPublicDto): boolean {
+  if (path.schemaVersion !== 2) return false;
+  return path.stages.some((stage) => stage.entries.some((entry) => isAvailableContentEntry(entry)));
+}
+
 function getPathSearchText(path: CreatorLearningPathPublicDto): string {
   const values = [path.title, path.description, path.goal];
   for (const stage of path.stages) {
-    values.push(stage.title);
-    if (stage.description) values.push(stage.description);
-    for (const entry of stage.entries) values.push(entry.title);
+    if (stage.entries.some((entry) => isAvailableContentEntry(entry))) {
+      values.push(stage.title);
+      if (stage.description) values.push(stage.description);
+    }
+    for (const entry of stage.entries) {
+      if (entry.kind === 'CONTENT') {
+        if (isAvailableContentEntry(entry)) values.push(entry.title);
+      } else if (entry.availability === 'AVAILABLE' && entry.href?.trim()) {
+        values.push(entry.title);
+      }
+    }
   }
   return ' ' + normalizeSearchText(values.join(' ')) + ' ';
 }
 
 function matchesTopic(path: CreatorLearningPathPublicDto, topic: CreatorPathTopic): boolean {
   if (topic === 'ALL') return true;
+  if (!hasAvailableContent(path)) return false;
 
   const searchText = getPathSearchText(path);
   return TOPIC_KEYWORDS[topic].some((keyword) => {
@@ -128,6 +175,162 @@ export function getCreatorPathTopicCounts(
     }
   }
   return counts;
+}
+
+export function getVisibleCreatorPathTopics(
+  topicCounts: Record<CreatorPathTopic, number>,
+  selectedTopic: CreatorPathTopic = 'ALL',
+) {
+  return CREATOR_PATH_TOPICS.filter(
+    (topic) => topic.id === 'ALL' || topicCounts[topic.id] > 0 || topic.id === selectedTopic,
+  );
+}
+
+export function resolveLearnerEnrollmentLookupState(params: {
+  hydrated: boolean;
+  authLoading: boolean;
+  isAuthenticated: boolean;
+  userId: string | null;
+  authGeneration: number;
+  cache: {
+    userId: string;
+    authGeneration: number;
+    state: LearnerEnrollmentLookupState;
+  } | null;
+}): LearnerEnrollmentLookupState {
+  if (!params.hydrated || params.authLoading) return { status: 'loading' };
+  if (!params.isAuthenticated || !params.userId) return { status: 'guest' };
+  if (
+    params.cache
+    && params.cache.userId === params.userId
+    && params.cache.authGeneration === params.authGeneration
+  ) {
+    return params.cache.state;
+  }
+  return { status: 'loading' };
+}
+
+export function getCreatorPathEnrollmentStatus(
+  path: CreatorLearningPathPublicDto | CreatorLearningPathPublicCardDto,
+  learnerState: LearnerEnrollmentLookupState,
+): CreatorPathEnrollmentStatus | undefined {
+  if (path.schemaVersion !== 2 || !('stages' in path)) return undefined;
+  if (learnerState.status === 'guest' || learnerState.status === 'loading') return undefined;
+
+  const uniqueContentIds = new Set<string>();
+  const expectedVersionsByContentId = new Map<string, string>();
+  let hasUnavailableEntry = false;
+
+  for (const stage of path.stages) {
+    for (const entry of stage.entries) {
+      if (entry.kind !== 'CONTENT') continue;
+      const contentId = entry.contentId?.trim();
+      if (contentId) {
+        uniqueContentIds.add(contentId);
+        if (entry.courseVersionId?.trim() && !expectedVersionsByContentId.has(contentId)) {
+          expectedVersionsByContentId.set(contentId, entry.courseVersionId.trim());
+        }
+      }
+      if (entry.availability !== 'AVAILABLE' || !entry.href?.trim()) {
+        hasUnavailableEntry = true;
+      }
+    }
+  }
+
+  const totalCount = uniqueContentIds.size;
+
+  if (learnerState.status !== 'ready') {
+    return {
+      tone: 'neutral',
+      label: 'Xem chi tiết để kiểm tra quyền học',
+      enrolledCount: 0,
+      totalCount,
+    };
+  }
+
+  if (totalCount === 0) {
+    return {
+      tone: 'neutral',
+      label: 'Xem chi tiết để kiểm tra quyền học',
+      enrolledCount: 0,
+      totalCount: 0,
+    };
+  }
+
+  let enrolledCount = 0;
+  let hasVersionMismatch = false;
+
+  for (const contentId of uniqueContentIds) {
+    const enrollment = learnerState.enrollmentsByContentId.get(contentId);
+    if (enrollment?.accessStatus === 'ACTIVE') {
+      enrolledCount += 1;
+      const publicVersion = expectedVersionsByContentId.get(contentId);
+      const enrolledVersion = enrollment.courseVersionId?.trim();
+      if (publicVersion && enrolledVersion && publicVersion !== enrolledVersion) {
+        hasVersionMismatch = true;
+      }
+    }
+  }
+
+  const hasUnavailableOrVersionMismatch = hasUnavailableEntry || hasVersionMismatch;
+
+  if (enrolledCount === totalCount) {
+    return {
+      tone: 'enrolled',
+      label: `Đã ghi danh ${enrolledCount}/${totalCount} nội dung`,
+      ...(hasUnavailableOrVersionMismatch
+        ? { hint: 'Mở chi tiết để kiểm tra phiên bản và quyền học.' }
+        : {}),
+      enrolledCount,
+      totalCount,
+      hasUnavailableOrVersionMismatch,
+    };
+  }
+
+  if (enrolledCount > 0) {
+    return {
+      tone: 'partial',
+      label: `Đã ghi danh ${enrolledCount}/${totalCount} nội dung`,
+      ...(hasUnavailableOrVersionMismatch
+        ? { hint: 'Mở chi tiết để kiểm tra phiên bản và quyền học.' }
+        : {}),
+      enrolledCount,
+      totalCount,
+      hasUnavailableOrVersionMismatch,
+    };
+  }
+
+  const listedPrice = getCreatorPathListedPrice(path);
+  if (listedPrice === null) {
+    return {
+      tone: 'neutral',
+      label: 'Xem chi tiết để kiểm tra quyền học',
+      enrolledCount: 0,
+      totalCount,
+    };
+  }
+
+  if (listedPrice === 0) {
+    return {
+      tone: 'free',
+      label: 'Miễn phí · chưa ghi danh',
+      enrolledCount: 0,
+      totalCount,
+    };
+  }
+
+  const trialId = path.trialContentId?.trim();
+  const hasValidTrial = Boolean(trialId && path.stages.some((stage) => stage.entries.some((entry) => (
+    isAvailableContentEntry(entry) && entry.contentId?.trim() === trialId
+  ))));
+
+  return {
+    tone: 'locked',
+    label: 'Chưa ghi danh',
+    ...(hasValidTrial ? { hint: 'Có nội dung học thử' } : {}),
+    enrolledCount: 0,
+    totalCount,
+  };
 }
 
 export function filterCreatorPaths(

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
@@ -24,20 +24,29 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { CreatorLearningPathPublicDto } from '@lms/types';
+import { getMyCoursesAction } from '@/app/actions/learning';
 import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { PublicState, RetryButton } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
+import { useHydrated } from '@/hooks/use-hydrated';
+import { useAppSelector } from '@/lib/redux/hooks';
 import {
-  CREATOR_PATH_TOPICS,
   DEFAULT_CREATOR_PATH_DISCOVERY_FILTERS,
   filterCreatorPaths,
+  getCreatorPathEnrollmentStatus,
   getCreatorPathTopicCounts,
+  getVisibleCreatorPathTopics,
   paginateCreatorPaths,
+  resolveLearnerEnrollmentLookupState,
   type CreatorPathDiscoveryFilters,
   type CreatorPathDurationFilter,
+  type CreatorPathEnrollmentStatus,
   type CreatorPathPriceFilter,
   type CreatorPathSort,
   type CreatorPathTopic,
+  type LearnerContentEnrollmentRecord,
+  type LearnerEnrollmentLookupState,
 } from '@/lib/creator/creator-path-discovery';
 import { SearchBar } from './SearchBar';
 
@@ -273,11 +282,96 @@ export function DiscoveryLayout({ paths, creatorScoped = false }: { paths: Creat
   const page = paginationState.routeQuery === routeQuery && paginationState.paths === paths ? paginationState.page : 1;
   const setPage = (nextPage: number) => setPaginationState({ page: nextPage, routeQuery, paths });
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const hydrated = useHydrated();
+  const isAuthenticated = useAppSelector((state) => Boolean(state.auth?.isAuthenticated));
+  const authLoading = useAppSelector((state) => Boolean(state.auth?.isLoading));
+  const userId = useAppSelector((state) => state.auth?.user?.id ?? null);
+  const authGeneration = useAppSelector((state) => state.auth?.authGeneration ?? 0);
+  const [enrollmentCache, setEnrollmentCache] = useState<{
+    userId: string;
+    authGeneration: number;
+    state: LearnerEnrollmentLookupState;
+  } | null>(null);
   const availablePaths = paths ?? EMPTY_PATHS;
 
+  useEffect(() => {
+    if (!hydrated || authLoading || !isAuthenticated || !userId || paths === null) return;
+
+    let cancelled = false;
+    const expectedUserId = userId;
+    const expectedGeneration = authGeneration;
+
+    void getMyCoursesAction(expectedUserId)
+      .then((response) => {
+        if (cancelled) return;
+        if (!response.success || !Array.isArray(response.data)) {
+          setEnrollmentCache({
+            userId: expectedUserId,
+            authGeneration: expectedGeneration,
+            state: { status: 'error' },
+          });
+          return;
+        }
+        const byContentId = new Map<string, LearnerContentEnrollmentRecord>();
+        for (const item of response.data) {
+          if (!item || typeof item.id !== 'string' || !item.id.trim()) continue;
+          const existing = byContentId.get(item.id);
+          if (!existing || item.accessStatus === 'ACTIVE') {
+            byContentId.set(item.id, {
+              id: item.id,
+              accessStatus: item.accessStatus,
+              courseVersionId: item.courseVersionId,
+            });
+          }
+        }
+        setEnrollmentCache({
+          userId: expectedUserId,
+          authGeneration: expectedGeneration,
+          state: { status: 'ready', enrollmentsByContentId: byContentId },
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setEnrollmentCache({
+          userId: expectedUserId,
+          authGeneration: expectedGeneration,
+          state: { status: 'error' },
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authGeneration, authLoading, hydrated, isAuthenticated, paths, userId]);
+
+  const learnerState: LearnerEnrollmentLookupState = useMemo(
+    () => resolveLearnerEnrollmentLookupState({
+      hydrated,
+      authLoading,
+      isAuthenticated,
+      userId,
+      authGeneration,
+      cache: enrollmentCache,
+    }),
+    [authGeneration, authLoading, enrollmentCache, hydrated, isAuthenticated, userId],
+  );
+
   const topicCounts = useMemo(() => getCreatorPathTopicCounts(availablePaths), [availablePaths]);
+  const visibleTopics = useMemo(
+    () => getVisibleCreatorPathTopics(topicCounts, filters.topic),
+    [filters.topic, topicCounts],
+  );
   const filteredPaths = useMemo(() => filterCreatorPaths(availablePaths, filters), [availablePaths, filters]);
   const pagination = useMemo(() => paginateCreatorPaths(filteredPaths, page), [filteredPaths, page]);
+  const enrollmentStatuses = useMemo(() => {
+    const map = new Map<string, CreatorPathEnrollmentStatus>();
+    if (learnerState.status === 'guest' || learnerState.status === 'loading') return map;
+    for (const item of pagination.items) {
+      const status = getCreatorPathEnrollmentStatus(item, learnerState);
+      if (status) map.set(item.id, status);
+    }
+    return map;
+  }, [learnerState, pagination.items]);
   const priceFacetPaths = useMemo(
     () => filterCreatorPaths(availablePaths, { ...filters, price: 'ALL' }),
     [availablePaths, filters],
@@ -343,14 +437,12 @@ export function DiscoveryLayout({ paths, creatorScoped = false }: { paths: Creat
   };
 
   return (
-    <div className="space-y-6">
-      <section className="relative isolate grid items-center gap-x-5 gap-y-3 overflow-hidden rounded-3xl border border-white/80 bg-gradient-to-br from-white/85 via-blue-50/75 to-sky-100/55 p-5 shadow-sm shadow-primary/5 sm:p-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(15rem,0.85fr)] xl:grid-cols-[minmax(0,1.1fr)_minmax(14rem,0.75fr)_minmax(16rem,0.9fr)]">
-        <div className="relative z-10 space-y-4 lg:row-span-2 xl:row-span-1">
+    <div className="space-y-6 md:space-y-8">
+      <section className="relative isolate grid grid-cols-1 items-center gap-x-6 gap-y-4 overflow-hidden rounded-3xl border border-white/80 bg-gradient-to-br from-white/85 via-blue-50/75 to-sky-100/55 p-5 shadow-sm shadow-primary/5 sm:p-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(15rem,0.85fr)] xl:grid-cols-[minmax(0,1.15fr)_minmax(14rem,0.75fr)_minmax(16rem,0.85fr)]">
+        <div className="relative z-10 min-w-0 space-y-4 lg:row-span-2 xl:row-span-1">
           <div className="space-y-2">
-            <p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Khám phá lộ trình Creator</p>
-            <h1 className="text-4xl font-bold leading-[1.08] tracking-tight text-foreground sm:text-5xl">
-              <span className="block">Chọn mục tiêu.</span>
-              <span className="block text-primary">Học cùng Creator.</span>
+            <h1 className="text-3xl font-extrabold leading-[1.12] tracking-tight text-foreground sm:text-4xl lg:text-[2.75rem]">
+              Chọn mục tiêu. <span className="text-primary">Học cùng Creator.</span>
             </h1>
             <p className="max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
               Khám phá lộ trình do Creator biên soạn, xem từng chặng, nội dung và giá trước khi bắt đầu.
@@ -359,11 +451,13 @@ export function DiscoveryLayout({ paths, creatorScoped = false }: { paths: Creat
           <SearchBar />
         </div>
 
-        <DiscoveryIllustration />
+        <div className="hidden lg:block">
+          <DiscoveryIllustration />
+        </div>
 
-        <div className="grid gap-2.5 lg:col-span-2 lg:grid-cols-3 xl:col-span-1 xl:grid-cols-1">
+        <div className="hidden gap-2.5 md:grid md:grid-cols-3 lg:col-span-2 xl:col-span-1 xl:grid-cols-1">
           {featureRows.map(({ title, description, Icon }) => (
-            <div key={title} className="flex items-center gap-3 rounded-xl border border-white/90 bg-white/75 px-3.5 py-3 shadow-sm shadow-slate-900/[0.025]">
+            <div key={title} className="flex items-center gap-3 rounded-xl border border-white/90 bg-white/80 px-3.5 py-3 shadow-sm shadow-slate-900/[0.025]">
               <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                 <Icon className="size-4.5" aria-hidden="true" />
               </span>
@@ -378,8 +472,8 @@ export function DiscoveryLayout({ paths, creatorScoped = false }: { paths: Creat
 
       <section aria-labelledby="creator-path-topics-title" className="space-y-3">
         <h2 id="creator-path-topics-title" className="text-lg font-bold tracking-tight sm:text-xl">Khám phá theo chủ đề</h2>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7">
-          {CREATOR_PATH_TOPICS.map((topic) => {
+        <div className="flex flex-wrap gap-2">
+          {visibleTopics.map((topic) => {
             const Icon = topicIcons[topic.id];
             const count = topicCounts[topic.id];
             const selected = filters.topic === topic.id;
@@ -388,14 +482,13 @@ export function DiscoveryLayout({ paths, creatorScoped = false }: { paths: Creat
                 key={topic.id}
                 type="button"
                 aria-pressed={selected}
-                disabled={topic.id !== 'ALL' && count === 0 && !selected}
                 onClick={() => updateFilters({ topic: topic.id })}
-                className={'flex min-h-[4.75rem] items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ' + (selected ? 'border-primary/60 bg-primary/10 text-primary shadow-sm' : 'border-white/90 bg-white/70 text-foreground hover:border-primary/30 hover:bg-white')}
+                className={'inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-2 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:gap-2.5 sm:px-3.5 ' + (selected ? 'border-primary/60 bg-primary/10 text-primary shadow-sm' : 'border-white/90 bg-white/80 text-foreground hover:border-primary/30 hover:bg-white')}
               >
-                <Icon className="size-5 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">{topic.label}</span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">{count} lộ trình</span>
+                <Icon className="size-4.5 shrink-0" aria-hidden="true" />
+                <span className="text-sm font-semibold whitespace-nowrap">{topic.label}</span>
+                <span className={'rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ' + (selected ? 'bg-primary/15 text-blue-800' : 'bg-slate-100 text-slate-700')}>
+                  {count}
                 </span>
               </button>
             );
@@ -405,8 +498,8 @@ export function DiscoveryLayout({ paths, creatorScoped = false }: { paths: Creat
 
       <section id="creator-path-catalog" aria-labelledby="creator-path-catalog-title" className="scroll-mt-24 space-y-4">
         {paths !== null && paths.length > 0 && (
-          <details className="rounded-2xl border border-white/80 bg-white/65 p-3 shadow-sm lg:hidden">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-2 py-1 font-semibold [&::-webkit-details-marker]:hidden">
+          <details className="rounded-2xl border border-white/80 bg-white/75 p-3 shadow-sm lg:hidden">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-2 py-1 font-semibold [&::-webkit-details-marker]:hidden">
               <span className="inline-flex items-center gap-2"><SlidersHorizontal className="size-4 text-primary" aria-hidden="true" />Bộ lọc</span>
               <span className="text-xs font-medium text-muted-foreground">Giá, thời lượng{creatorScoped ? '' : ' và Creator'}</span>
             </summary>
@@ -416,7 +509,7 @@ export function DiscoveryLayout({ paths, creatorScoped = false }: { paths: Creat
           </details>
         )}
 
-        <div className={paths !== null && paths.length > 0 ? 'grid items-start gap-5 lg:grid-cols-[220px_minmax(0,1fr)]' : 'grid items-start gap-5'}>
+        <div className={paths !== null && paths.length > 0 ? 'grid items-start gap-6 lg:grid-cols-[224px_minmax(0,1fr)]' : 'grid items-start gap-6'}>
           {paths !== null && paths.length > 0 && (
             <aside className="sticky top-24 hidden lg:block" aria-label="Bộ lọc lộ trình">
               <DiscoveryFilterPanel instance="desktop" {...clearPanelProps} />
@@ -436,19 +529,23 @@ export function DiscoveryLayout({ paths, creatorScoped = false }: { paths: Creat
 
               {paths !== null && paths.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="sr-only" htmlFor="creator-path-sort">Sắp xếp lộ trình</label>
-                  <select
-                    id="creator-path-sort"
-                    value={filters.sort}
-                    onChange={(event) => updateFilters({ sort: event.currentTarget.value as CreatorPathSort })}
-                    className="h-10 max-w-full rounded-lg border border-white/80 bg-white/75 px-3 text-sm font-medium text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                  >
-                    <option value="NEWEST">Mới nhất</option>
-                    <option value="OLDEST">Cũ nhất</option>
-                    <option value="PRICE_ASC">Giá thấp đến cao</option>
-                    <option value="PRICE_DESC">Giá cao đến thấp</option>
-                  </select>
-                  <div role="group" aria-label="Kiểu hiển thị lộ trình" className="inline-flex rounded-lg border border-white/80 bg-white/75 p-1 shadow-sm">
+                  <label htmlFor="creator-path-sort" className="text-xs font-semibold text-muted-foreground">Sắp xếp</label>
+                  <div className="w-44 shrink-0">
+                    <Select
+                      id="creator-path-sort"
+                      aria-label="Sắp xếp lộ trình"
+                      value={filters.sort}
+                      onChange={(event) => updateFilters({ sort: event.target.value as CreatorPathSort })}
+                      options={[
+                        { value: 'NEWEST', label: 'Mới nhất' },
+                        { value: 'OLDEST', label: 'Cũ nhất' },
+                        { value: 'PRICE_ASC', label: 'Giá thấp đến cao' },
+                        { value: 'PRICE_DESC', label: 'Giá cao đến thấp' },
+                      ]}
+                      className="h-10 rounded-xl border-white/80 bg-white/85"
+                    />
+                  </div>
+                  <div role="group" aria-label="Kiểu hiển thị lộ trình" className="inline-flex h-10 items-center rounded-xl border border-white/80 bg-white/85 p-1 shadow-xs">
                     <Button
                       type="button"
                       variant={viewMode === 'grid' ? 'default' : 'ghost'}
@@ -497,7 +594,12 @@ export function DiscoveryLayout({ paths, creatorScoped = false }: { paths: Creat
             ) : (
               <>
                 <div className={viewMode === 'grid' ? 'grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3' : 'flex min-w-0 flex-col gap-3'}>
-                  <CreatorLearningPathCards paths={pagination.items} headingLevel={3} viewMode={viewMode} />
+                  <CreatorLearningPathCards
+                    paths={pagination.items}
+                    headingLevel={3}
+                    viewMode={viewMode}
+                    enrollmentStatuses={enrollmentStatuses}
+                  />
                 </div>
                 {pagination.totalPages > 1 && (
                   <nav aria-label="Phân trang lộ trình" className="flex flex-wrap items-center justify-center gap-1.5 pt-2">

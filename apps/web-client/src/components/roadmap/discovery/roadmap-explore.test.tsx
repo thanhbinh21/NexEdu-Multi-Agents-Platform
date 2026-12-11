@@ -1,16 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ROADMAP_DATASET } from '../../../../../../data/canonical/dataset';
 import { RoadmapExplore } from './roadmap-explore';
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
 describe('roadmap discovery filters', () => {
-  it('clears only the search query while keeping the selected kind and domain', () => {
+  it('clears only the search query while keeping the selected kind, domain, and sort', () => {
     const html = renderToStaticMarkup(
-      <RoadmapExplore dataset={ROADMAP_DATASET} query="redis" kind="SKILL_BASED" domain="backend" />,
+      <RoadmapExplore dataset={ROADMAP_DATASET} query="redis" kind="SKILL_BASED" domain="backend" sort="topics_desc" />,
     );
     const clearLink = html.match(/<a\b[^>]*aria-label="Xóa từ khóa tìm kiếm"[^>]*>/)?.[0];
 
-    expect(clearLink).toContain('href="/roadmaps?kind=SKILL_BASED&amp;domain=backend"');
+    expect(clearLink).toContain('href="/roadmaps?kind=SKILL_BASED&amp;domain=backend&amp;sort=topics_desc"');
     expect(clearLink).not.toContain('q=redis');
   });
 
@@ -23,5 +27,32 @@ describe('roadmap discovery filters', () => {
     expect(html).toContain('roleAll=1');
     expect(html).toContain('skillAll=1');
     expect(html).toContain('Xem nhanh');
+    expect(html).toContain('Nhiều chủ đề nhất');
+    expect(html).toContain('Ít chủ đề nhất');
+  });
+
+  it('hides editorial starter section and preserves sort across pagination when topic sorting is active', () => {
+    const html = renderToStaticMarkup(
+      <RoadmapExplore dataset={ROADMAP_DATASET} sort="topics_desc" rolePage={2} />,
+    );
+
+    expect(html).not.toContain('Lộ trình gợi ý bắt đầu');
+    expect(html).toContain('sort=topics_desc');
+    expect(html).toContain('name="sort" value="topics_desc"');
+  });
+
+  it('preserves kind, domain, and sort when a no-results suggestion changes the query', () => {
+    const html = renderToStaticMarkup(
+      <RoadmapExplore
+        dataset={ROADMAP_DATASET}
+        query="no-roadmap-matches-this-query"
+        kind="ROLE_BASED"
+        domain="backend"
+        sort="topics_desc"
+      />,
+    );
+    const backendSuggestion = html.match(/<a\b[^>]*href="([^"]+)"[^>]*>Backend<\/a>/)?.[1];
+
+    expect(backendSuggestion).toBe('/roadmaps?q=Backend&amp;kind=ROLE_BASED&amp;domain=backend&amp;sort=topics_desc');
   });
 });
