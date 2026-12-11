@@ -21,8 +21,8 @@ import { normalizeSupportSourceRoute } from '@/lib/support/support-context';
 const faqs = [
   {
     icon: BookOpen,
-    question: 'Làm sao để đăng ký khóa học?',
-    answer: 'Đăng nhập, mở trang chi tiết khóa học và chọn đăng ký hoặc thanh toán. Khóa miễn phí có thể bắt đầu học ngay.',
+    question: 'Làm sao để ghi danh lộ trình Creator?',
+    answer: 'Đăng nhập, mở trang chi tiết lộ trình Creator và chọn ghi danh miễn phí hoặc mua trọn lộ trình theo giá được công bố. Học thử chỉ mở Content được chọn, không cấp quyền học toàn bộ lộ trình.',
   },
   {
     icon: MessageSquare,
@@ -115,7 +115,7 @@ export default function SupportPage() {
   };
 
   return (
-    <PublicPageShell mainClassName="max-w-5xl space-y-10 py-10">
+    <PublicPageShell publicPresentation="discovery" mainClassName="max-w-5xl space-y-10 py-10">
       <PublicPageHeader
         centered
         title="Trung tâm trợ giúp NEXEDU"

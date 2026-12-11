@@ -4,7 +4,7 @@ import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-pa
 
 export default function CreatorApplicationPage() {
   return (
-    <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
+    <PublicPageShell publicPresentation="discovery" mainClassName="space-y-6 py-8 md:py-10">
       <div className="mx-auto w-full max-w-5xl space-y-5">
         <nav aria-label="Điều hướng trang" className="text-xs font-semibold text-muted-foreground"><Link href="/" className="hover:text-primary">Trang chủ</Link><span aria-hidden="true"> / </span><span aria-current="page">Trở thành Creator</span></nav>
         <PublicPageHeader

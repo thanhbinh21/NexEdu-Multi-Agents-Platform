@@ -25,5 +25,5 @@ test('legacy Courses URL redirects to the Creator Paths catalog with its query s
   const url = new URL(page.url());
   expect(url.search).toBe(`?${query.toString()}`);
   await expect(page.getByRole('heading', { name: 'Lộ trình của Creator này', exact: true })).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Lọc lộ trình theo giá' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Tìm kiếm lộ trình Creator' })).toHaveValue('SQL');
 });

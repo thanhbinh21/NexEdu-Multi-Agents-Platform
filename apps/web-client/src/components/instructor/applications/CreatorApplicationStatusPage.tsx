@@ -136,12 +136,12 @@ export default function CreatorApplicationStatusPage() {
   };
 
   if (!isHydrated || isAuthLoading) {
-    return <PublicPageShell mainClassName="py-8 md:py-10"><div role="status" aria-live="polite"><LoadingState title="Đang kiểm tra tài khoản Creator..." /></div></PublicPageShell>;
+    return <PublicPageShell publicPresentation="discovery" mainClassName="py-8 md:py-10"><div role="status" aria-live="polite"><LoadingState title="Đang kiểm tra tài khoản Creator..." /></div></PublicPageShell>;
   }
 
   if (!isAuthenticated || !user) {
     return (
-      <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
+      <PublicPageShell publicPresentation="discovery" mainClassName="space-y-6 py-8 md:py-10">
         <div className="mx-auto w-full max-w-3xl space-y-5">
           <PublicPageHeader title="Trạng thái hồ sơ Creator" description="Đăng nhập bằng tài khoản đã gửi hồ sơ để theo dõi kết quả. Learner có thể dùng tài khoản hiện tại và email Creator khác để nộp hồ sơ." />
           <Card className="glass-panel border-white/60">
@@ -158,7 +158,7 @@ export default function CreatorApplicationStatusPage() {
 
   if (!canViewApplicationStatus) {
     return (
-      <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
+      <PublicPageShell publicPresentation="discovery" mainClassName="space-y-6 py-8 md:py-10">
         <div className="mx-auto w-full max-w-3xl space-y-5">
           <PublicPageHeader title="Dùng tài khoản Creator riêng" description="Tài khoản Learner hiện tại và lịch sử học của bạn được giữ nguyên." />
           <Card className="glass-panel border-white/60">
@@ -172,12 +172,12 @@ export default function CreatorApplicationStatusPage() {
 
   const statusLoading = lookup.userId !== user.id || lookup.status === 'loading';
   if (statusLoading && !hasCurrentSnapshot) {
-    return <PublicPageShell mainClassName="py-8 md:py-10"><div className="mx-auto w-full max-w-3xl" role="status" aria-live="polite"><LoadingState title="Đang tải trạng thái hồ sơ..." description="Trang này chỉ tải khi bạn mở hoặc chủ động kiểm tra lại." /></div></PublicPageShell>;
+    return <PublicPageShell publicPresentation="discovery" mainClassName="py-8 md:py-10"><div className="mx-auto w-full max-w-3xl" role="status" aria-live="polite"><LoadingState title="Đang tải trạng thái hồ sơ..." description="Trang này chỉ tải khi bạn mở hoặc chủ động kiểm tra lại." /></div></PublicPageShell>;
   }
 
   if (!hasCurrentSnapshot) {
     return (
-      <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
+      <PublicPageShell publicPresentation="discovery" mainClassName="space-y-6 py-8 md:py-10">
         <div className="mx-auto w-full max-w-3xl space-y-5">
           <PublicPageHeader title="Trạng thái hồ sơ Creator" description="Không thể xác nhận trạng thái hiện tại của hồ sơ và quyền Creator." />
           <div role="alert"><ErrorState title="Chưa tải được trạng thái" description={lookup.message || 'Lỗi kết nối không đồng nghĩa với việc bạn chưa gửi hồ sơ.'} onRetry={() => setAttempt((value) => value + 1)} retryLabel="Thử tải lại" /></div>
@@ -190,7 +190,7 @@ export default function CreatorApplicationStatusPage() {
   const credentialReason = eligibility?.credential?.reason;
 
   return (
-    <PublicPageShell mainClassName="space-y-6 py-8 md:py-10">
+    <PublicPageShell publicPresentation="discovery" mainClassName="space-y-6 py-8 md:py-10">
       <div className="mx-auto w-full max-w-3xl space-y-5">
         <PublicPageHeader
           eyebrow={isLearnerAccount ? 'Ứng viên Creator' : 'Tài khoản Creator'}

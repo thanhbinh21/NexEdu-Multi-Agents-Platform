@@ -29,10 +29,19 @@ test('Creator directory and path search preserve URL state and recover through b
   await page.setViewportSize({ width: 390, height: 844 });
   await samplePublicPage(page, '/creators', await page.goto('/creators'));
   await expect(page.getByRole('heading', { name: /Creator/ }).first()).toBeVisible();
-  const directorySearch = page.getByRole('searchbox', { name: 'Tìm Creator' });
+  const brokenDirectoryAvatars = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('section[aria-label="Kết quả Creator"] img'))
+      .filter((img) => {
+        const el = img as HTMLImageElement;
+        return !el.complete || el.naturalWidth === 0 || (el.getAttribute('src') ?? '').startsWith('http://localhost:3000/demo/clean-content/');
+      })
+      .map((img) => img.getAttribute('src')),
+  );
+  expect(brokenDirectoryAvatars).toEqual([]);
+  const directorySearch = page.getByRole('searchbox', { name: 'Tìm tên, chuyên môn hoặc lĩnh vực' });
   await directorySearch.fill(uniqueQuery());
-  await page.getByRole('button', { name: 'Áp dụng' }).click();
-  await expect(page).toHaveURL(/\/creators\?q=public-discovery-\d+&sortBy=newest&page=1$/);
+  await page.getByRole('button', { name: 'Tìm kiếm' }).click();
+  await expect(page).toHaveURL(/\/creators\?q=public-discovery-\d+$/);
   await expectNoHorizontalOverflow(page);
   await page.reload();
   await expect(directorySearch).toHaveValue(/public-discovery-\d+/);
@@ -43,12 +52,13 @@ test('Creator directory and path search preserve URL state and recover through b
 
   await samplePublicPage(page, '/creator-paths', await page.goto('/creator-paths'));
   await expect(page.getByRole('heading', { name: 'Lộ trình dành cho mục tiêu của bạn', exact: true })).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Lọc lộ trình theo giá' })).toBeVisible();
-  const catalogResponse = await page.request.get(`${process.env.GATEWAY_URL || 'http://localhost:8000'}/course/api/creator-learning-paths/paginated?view=cards&page=1&limit=12`);
+  await page.locator('#creator-path-catalog summary').click();
+  await expect(page.getByRole('group', { name: 'Mức giá' })).toBeVisible();
+  const catalogResponse = await page.request.get(`${process.env.GATEWAY_URL || 'http://localhost:8000'}/course/api/creator-learning-paths/paginated?view=cards&page=1&limit=6`);
   expect(catalogResponse.status()).toBe(200);
   const catalog = (await catalogResponse.json()).data;
   expect(catalog.items.length, 'The existing Development catalog must exercise populated cards as well as empty search').toBeGreaterThan(0);
-  for (const item of catalog.items) {
+  for (const item of catalog.items.slice(0, 6)) {
     await expect(page.locator('#creator-path-catalog').getByRole('heading', { name: item.title, exact: true })).toBeVisible();
   }
   const pathSearch = page.getByRole('textbox', { name: 'Tìm kiếm lộ trình Creator' });
@@ -106,7 +116,7 @@ test('published Creator profile shows its public path total and only its latest 
   expect(await stats.textContent()).not.toMatch(/bài học|học viên/i);
 
   const featuredPaths = page.locator('#creator-featured-paths');
-  const cardLinks = featuredPaths.locator('a[aria-label^="Mở lộ trình "]');
+  const cardLinks = featuredPaths.locator('a[aria-label="Xem chi tiết & giá"], a[aria-label="Xem lộ trình"]');
   const expectedItems = publicPaths!.items!.slice(0, 3);
   await expect(cardLinks).toHaveCount(expectedItems.length);
   await expect(featuredPaths.getByRole('heading', { level: 3 })).toHaveCount(expectedItems.length);
@@ -131,9 +141,17 @@ test('published Creator profile shows its public path total and only its latest 
   expect(errors).toEqual([]);
 });
 
-test('Creator navigation disclosure opens by click and stays keyboard accessible', async ({ page }) => {
+test('public navigation links and default Creator disclosure stay keyboard accessible', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/creators/ngo-minh-tam');
+  const publicNavigation = page.getByRole('navigation', { name: 'Điều hướng chính', exact: true });
+  const contentLink = publicNavigation.getByRole('link', { name: 'Nội dung Creator', exact: true });
+  await contentLink.focus();
+  await expect(contentLink).toBeFocused();
+  await contentLink.press('Enter');
+  await expect(page).toHaveURL(/\/creator-paths(?:\?|$)/);
+
+  await page.goto('/community');
   const trigger = page.getByRole('button', { name: 'Creator', exact: true });
   const menu = page.getByRole('navigation', { name: 'Khám phá Creator' });
 
@@ -169,4 +187,86 @@ test('Creator navigation disclosure opens by click and stays keyboard accessible
   await mobileNavigation.getByRole('link', { name: 'Nội dung Creator' }).click();
   await expect(page).toHaveURL(/\/creator-paths(?:\?|$)/);
   await expect(mobileNavigation).toBeHidden();
+});
+
+test('Group 01 public lists and linked details pass serious and critical accessibility checks', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const route of [
+    '/', '/roadmaps', '/creator-paths', '/creators', '/creators/ngo-minh-tam',
+    '/creator-paths/python-nen-tang-qua-12-video-va-bai-tap-thuc-hanh-dba5a42a',
+    '/roadmaps/backend', '/roadmaps/sql', '/roadmaps/backend/items/programming-foundations',
+    '/about', '/support', '/contribute', '/privacy', '/terms', '/careers',
+  ]) {
+    await page.goto(route);
+    await expect(page.locator('h1').first(), route).toBeVisible();
+    const axe = await new AxeBuilder({ page }).analyze();
+    expect(axe.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical'), route).toEqual([]);
+    await expectNoHorizontalOverflow(page);
+  }
+});
+
+test('Path mobile footer stays readable and the purchase action remains reachable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/creator-paths/python-nen-tang-qua-12-video-va-bai-tap-thuc-hanh-dba5a42a');
+  await expect(page.getByRole('heading', { name: 'Python nền tảng qua 12 video và bài tập thực hành', exact: true })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const purchaseBar = page.locator('main div.fixed').filter({ hasText: 'Trọn lộ trình' });
+  const action = purchaseBar.getByRole('button', { name: 'Ghi danh miễn phí', exact: true });
+  await action.click({ trial: true });
+  const footerText = await page.locator('footer').getByText('Tri thức cốt lõi mở · Lộ trình minh bạch', { exact: true }).boundingBox();
+  const barBounds = await purchaseBar.boundingBox();
+  expect(footerText!.y + footerText!.height).toBeLessThanOrEqual(barBounds!.y);
+});
+
+test('Creator Content isolates learner enrollment status across accounts and logout', async ({ page }) => {
+  test.setTimeout(120_000);
+  const studentEmail = process.env.E2E_STUDENT_FREE_EMAIL;
+  const creatorEmail = process.env.E2E_INSTRUCTOR_EMAIL;
+  const password = process.env.E2E_PASSWORD;
+  expect(studentEmail && creatorEmail && password, 'Development E2E identities must be configured').toBeTruthy();
+
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  // Sign in as Learner 1 and verify real owner enrollment status on /creator-paths
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(studentEmail!);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(password!);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await page.waitForURL(/\/dashboard(?:\/|$)/);
+
+  await page.goto('/creator-paths');
+  await expect(page.getByRole('heading', { name: 'Lộ trình dành cho mục tiêu của bạn', exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const text = await page.locator('#creator-path-catalog').innerText();
+    return /Đã ghi danh \d+\/\d+ nội dung|Miễn phí · chưa ghi danh|Chưa ghi danh|Xem chi tiết để kiểm tra quyền học/.test(text);
+  }).toBe(true);
+  await expect(page.locator('#creator-path-catalog')).not.toContainText('Đã mua lộ trình');
+  await expect(page.locator('#creator-path-catalog')).not.toContainText('0/0');
+
+  // Verify clicking detail link opens the detail page normally without bypassing access control
+  await page.locator('#creator-path-catalog a[href^="/creator-paths/"]').first().click();
+  await expect(page).toHaveURL(/\/creator-paths\/.+/);
+
+  // Logout and verify /creator-paths does not retain learner enrollment badges
+  await page.getByRole('button', { name: 'Mở menu tài khoản' }).click();
+  await page.getByRole('button', { name: 'Đăng xuất' }).click();
+  await page.waitForURL(/\/login/);
+
+  await page.goto('/creator-paths');
+  await expect(page.locator('#creator-path-catalog')).not.toContainText('Đã ghi danh');
+  await expect(page.locator('#creator-path-catalog')).not.toContainText('Chưa ghi danh');
+
+  // Sign in as second actor (Creator) and verify role navigation + fresh enrollment lookup
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(creatorEmail!);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(password!);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await page.waitForURL(/\/creator\/studio(?:\/|$)/);
+
+  await page.goto('/creator-paths');
+  await expect(page.getByRole('link', { name: 'Creator Studio' })).toBeVisible();
+  await expect.poll(async () => {
+    const text = await page.locator('#creator-path-catalog').innerText();
+    return /Đã ghi danh \d+\/\d+ nội dung|Miễn phí · chưa ghi danh|Chưa ghi danh|Xem chi tiết để kiểm tra quyền học/.test(text);
+  }).toBe(true);
 });

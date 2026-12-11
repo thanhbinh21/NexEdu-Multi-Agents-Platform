@@ -23,7 +23,7 @@ export default async function RoadmapItemPage({
 
   if (!roadmap.success || !roadmap.data) {
     return (
-      <PublicPageShell>
+      <PublicPageShell publicPresentation="discovery">
         <PublicState
           variant={roadmap.code === 404 ? 'empty' : 'error'}
           title={roadmap.code === 404 ? 'Không tìm thấy lộ trình' : 'Chưa tải được roadmap'}
@@ -46,7 +46,7 @@ export default async function RoadmapItemPage({
 
   if (!result.success || !result.data) {
     return (
-      <PublicPageShell>
+      <PublicPageShell publicPresentation="discovery">
         <PublicState
           variant={result.code === 404 ? 'empty' : 'error'}
           title={result.code === 404 ? 'Không tìm thấy chủ đề' : 'Chưa tải được Item'}
@@ -107,9 +107,9 @@ export default async function RoadmapItemPage({
   const returnHref = `/roadmaps/${slug}${queryString}#roadmap-item-${itemId}`;
 
   return (
-    <PublicPageShell mainClassName="mx-auto max-w-7xl py-4 md:py-8">
-      <div className="grid gap-8 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">
-        <aside className="space-y-4 lg:sticky lg:top-24" aria-label="Điều hướng chủ đề">
+    <PublicPageShell publicPresentation="discovery" mainClassName="py-4 md:py-8">
+      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start lg:gap-8">
+        <aside className="min-w-0 space-y-4 lg:sticky lg:top-24" aria-label="Điều hướng chủ đề">
           <div className="glass-panel space-y-4 rounded-2xl border-white/75 p-4 shadow-xs">
             <Link
               prefetch={false}
