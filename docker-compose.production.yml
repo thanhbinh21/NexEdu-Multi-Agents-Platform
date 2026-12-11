@@ -297,7 +297,7 @@ services:
 
   ai-service:
     <<: *service-defaults
-    mem_limit: 384m
+    mem_limit: 512m
     image: ${AI_IMAGE:-nexedu/ai-service:local}
     build:
       context: .
@@ -368,7 +368,7 @@ services:
 
   ai-worker:
     <<: *service-defaults
-    mem_limit: 384m
+    mem_limit: 512m
     image: ${AI_IMAGE:-nexedu/ai-service:local}
     build:
       context: .

@@ -99,6 +99,44 @@ function makeRun(packet: AiContextPacketV1) {
 }
 
 describe('Knowledge Analyst criterion-evidence verification', () => {
+  it('matches whole technical terms and retains the scope preceding a selected statement', () => {
+    const scope = 'Only the server edition exposes this capability.';
+    const statement = 'Java support is unavailable in the embedded edition.';
+    const text = `JavaScript libraries run in a browser. ${'Background reference material. '.repeat(70)} ${scope} ${statement}`;
+    const packet = { ...makePacket([makeExternalPassage(randomUUID(), pg17Url, text)]), goal: 'Java' };
+    const frozen = freezeCriterionAssessmentForAnalyst({ packet, asOf: now, request: {
+      options: [{ id: 'p16', productId: 'postgresql', release: '16' }, { id: 'p17', productId: 'postgresql', release: '17' }],
+      criteria: [{ id: 'java', text: 'Java' }],
+    } });
+    expect(frozen.evidence[0]!.excerpt).toContain(statement);
+    expect(frozen.evidence[0]!.excerpt).toContain(scope);
+  });
+  it('preserves complete evidence for separate mandatory criteria instead of cutting the later restriction', () => {
+    const support = 'PostgreSQL 18 supports virtual generated columns.';
+    const restriction = 'A virtual generated column must not reference user-defined functions or types.';
+    const text = `${support} ${'A generated column uses an expression evaluated for each row. '.repeat(35)} ${restriction} This restriction does not exist for stored generated columns.`;
+    const packet = { ...makePacket([makeExternalPassage(randomUUID(), 'https://www.postgresql.org/docs/18/ddl-generated-columns.html', text)]),
+      goal: 'Compare virtual generated columns and immutable user-defined functions.' };
+    const frozen = freezeCriterionAssessmentForAnalyst({ packet, asOf: now, request: {
+      options: [{ id: 'p17', productId: 'postgresql', release: '17' }, { id: 'p18', productId: 'postgresql', release: '18' }],
+      criteria: [{ id: 'virtual', text: 'Supports virtual generated columns' },
+        { id: 'udf', text: 'Virtual generated columns permit immutable user-defined functions' }],
+    } });
+    expect(frozen.evidence[0]!.excerpt).toContain(support);
+    expect(frozen.evidence[0]!.excerpt).toContain(restriction);
+    expect(frozen.evidence[0]!.excerpt.length).toBeLessThanOrEqual(1_600);
+  });
+  it('uses remaining excerpt space for nearby scope beyond the immediately adjacent sentence', () => {
+    const restriction = 'This release implements only the persisted kind.';
+    const text = `Computed attributes can be persisted or virtual. The first kind occupies disk space. The second is evaluated when read. ${restriction} ${'Background reference material. '.repeat(75)}`;
+    const packet = { ...makePacket([makeExternalPassage(randomUUID(), pg17Url, text)]), goal: 'Computed attributes' };
+    const frozen = freezeCriterionAssessmentForAnalyst({ packet, asOf: now, request: {
+      options: [{ id: 'p16', productId: 'postgresql', release: '16' }, { id: 'p17', productId: 'postgresql', release: '17' }],
+      criteria: [{ id: 'virtual', text: 'Virtual computed attributes' }],
+    } });
+    expect(frozen.evidence[0]!.excerpt).toContain(restriction);
+    expect(frozen.evidence[0]!.excerpt.length).toBeLessThanOrEqual(1_600);
+  });
   it('freezes URL-pinned source metadata without fabrication and verifies RECOMMEND KEEP cleanly', () => {
     const ev17Quote = 'PostgreSQL 17 adds JSON_TABLE for relational projection.';
     const ev16Quote = 'PostgreSQL 16 lacks SQL/JSON JSON_TABLE support.';

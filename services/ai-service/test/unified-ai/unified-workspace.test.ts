@@ -7,6 +7,15 @@ import { mapDisplayLimitations } from '../../src/learning-research/knowledge-ana
 import { operatorError } from '../../src/learning-operator/operator-task.service.js';
 
 describe('Unified workspace read boundaries', () => {
+  it('shows the official legacy source attribution and license with the analysis citation', () => {
+    const href = 'https://raw.githubusercontent.com/redis/redis-doc/master/docs/data-types/hashes.md';
+    const projection = formatCatalogDisplaySources([{ refId: 'redis-ref', sourceOwner: 'EXTERNAL',
+      publisherKey: 'redis-docs', entityId: 'redis-docs', normalizedUrl: href, contentFingerprint: 'a'.repeat(64) }]);
+    expect(projection.sources[0]?.label).toContain('Legacy');
+    expect(projection.sources[0]?.label).toContain('CC BY-SA 4.0');
+    expect(projection.sources[0]?.sectionLabel).toBe('https://github.com/redis/redis-doc/blob/master/LICENSE');
+    expect(projection.sources[0]?.href).toBe(href);
+  });
   it('uses generic display labels for unresolved catalog refs and marks the projection unavailable', () => {
     const entityId = 'private-entity-id-0001';
     const projection = formatCatalogDisplaySources([{

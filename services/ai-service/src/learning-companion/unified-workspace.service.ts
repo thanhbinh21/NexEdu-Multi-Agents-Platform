@@ -84,7 +84,7 @@ export function formatCatalogDisplaySources(
   if (!Array.isArray(sourceRefs)) return { sources: [], unavailable: false };
   const itemById = new Map((dataset?.items ?? []).map(item => [item.id, item]));
   const roadmapById = new Map((dataset?.roadmaps ?? []).map(r => [r.id, r]));
-  const publisherLabelByKey = new Map(APPROVED_PUBLISHERS.map(p => [p.publisherKey, p.label]));
+  const publisherByKey = new Map(APPROVED_PUBLISHERS.map(p => [p.publisherKey, p]));
   const out: AiDisplaySourceV1[] = [];
   const groupedByIdentity = new Map<string, { index: number; sections: string[]; aliasRefIds: string[] }>();
   let unavailable = false;
@@ -124,12 +124,13 @@ export function formatCatalogDisplaySources(
     if (ref.sourceOwner === 'EXTERNAL') {
       const url = typeof ref.normalizedUrl === 'string' ? ref.normalizedUrl : undefined;
       const pubKey = typeof ref.publisherKey === 'string' ? ref.publisherKey : '';
-      const pubLabel = (pubKey ? publisherLabelByKey.get(pubKey) : undefined) ?? (pubKey || 'Tài liệu tham khảo');
+      const publisher = publisherByKey.get(pubKey);
+      const pubLabel = publisher ? [publisher.label, publisher.attribution].filter(Boolean).join(' · ') : (pubKey || 'Tài liệu tham khảo');
       const identityKey = `EXTERNAL:${url ?? (typeof ref.entityId === 'string' ? ref.entityId : ref.refId)}:${fingerprint}`;
       pushOrGroup(identityKey, {
         refId: ref.refId,
         label: truncateText(pubLabel, 200),
-        sectionLabel: truncateText(url ?? (typeof ref.sectionLocator === 'string' ? ref.sectionLocator : 'Tài liệu ngoài'), 200),
+        sectionLabel: truncateText(publisher?.licenseUrl ?? url ?? (typeof ref.sectionLocator === 'string' ? ref.sectionLocator : 'Tài liệu ngoài'), 200),
         ...(url ? { href: url.slice(0, 1_000) } : {}),
         kind: 'EXTERNAL_DOC',
       });
