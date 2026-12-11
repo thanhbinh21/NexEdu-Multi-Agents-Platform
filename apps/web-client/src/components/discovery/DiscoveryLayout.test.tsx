@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { CreatorLearningPathPublicDto } from '@lms/types';
+import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { DiscoveryLayout } from './DiscoveryLayout';
 
 vi.mock('next/navigation', () => ({
@@ -60,5 +61,58 @@ describe('Creator Path discovery', () => {
     expect(html).toContain('Chưa tải được lộ trình Creator');
     expect(html).toContain('Thử tải lại');
     expect(html).not.toContain('Khóa học và Skill');
+  });
+
+  it('hides empty topics like DevOps when no available Content path matches them', () => {
+    const reactPath: CreatorLearningPathPublicDto = {
+      ...path,
+      schemaVersion: 2,
+      title: 'React cho Frontend',
+      stages: [{
+        id: 'stage',
+        title: 'Nền tảng',
+        entries: [{
+          id: 'e1', kind: 'CONTENT', contentId: 'c1', title: 'React 19', context: '',
+          href: '/courses/react-19', availability: 'AVAILABLE', access: 'FREE', price: 0, reason: null,
+        }],
+      }],
+    };
+    const html = renderToStaticMarkup(<DiscoveryLayout paths={[reactPath]} />);
+
+    expect(html).toContain('Lập trình Web');
+    expect(html).toContain('Frontend');
+    expect(html).not.toContain('DevOps');
+  });
+
+  it('renders optional enrollment badge on CreatorLearningPathCards while keeping default public cards unchanged', () => {
+    const v2Path: CreatorLearningPathPublicDto = {
+      ...path,
+      schemaVersion: 2,
+      pricingModel: 'PATH_FIXED',
+      priceVnd: 199_000,
+      trialContentId: 'c1',
+      stages: [{
+        id: 's1',
+        title: 'Chặng 1',
+        entries: [
+          { id: 'e1', kind: 'CONTENT', contentId: 'c1', title: 'Bài 1', context: '', href: '/courses/c1', availability: 'AVAILABLE', access: 'PAID', price: 100_000, reason: null },
+        ],
+      }],
+    };
+
+    const publicHtml = renderToStaticMarkup(<CreatorLearningPathCards paths={[v2Path]} />);
+    expect(publicHtml).not.toContain('Đã ghi danh');
+    expect(publicHtml).not.toContain('Chưa ghi danh');
+
+    const learnerHtml = renderToStaticMarkup(
+      <CreatorLearningPathCards
+        paths={[v2Path]}
+        enrollmentStatuses={new Map([
+          [v2Path.id, { tone: 'partial', label: 'Đã ghi danh 1/2 nội dung', enrolledCount: 1, totalCount: 2 }],
+        ])}
+      />,
+    );
+    expect(learnerHtml).toContain('Đã ghi danh 1/2 nội dung');
+    expect(learnerHtml).toContain('href="/creator-paths/foundation-path"');
   });
 });

@@ -4,8 +4,9 @@ import type { RoadmapDataset, RoadmapKind } from '@lms/types';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { getCleanAudience, ROADMAP_DOMAINS, searchRoadmaps } from './roadmap-discovery';
+import { getCleanAudience, ROADMAP_DOMAINS, searchRoadmaps, type RoadmapSort } from './roadmap-discovery';
 import { RoadmapCatalogCard } from './roadmap-catalog-card';
+import { RoadmapSortSelect } from './roadmap-sort-select';
 
 const SECTION_PAGE_SIZE = 6;
 
@@ -14,6 +15,7 @@ export function RoadmapExplore({
   query = '',
   kind,
   domain,
+  sort = 'recommended',
   rolePage = 1,
   roleAll = false,
   skillPage = 1,
@@ -24,18 +26,20 @@ export function RoadmapExplore({
   query?: string;
   kind?: RoadmapKind;
   domain?: string;
+  sort?: RoadmapSort;
   rolePage?: number;
   roleAll?: boolean;
   skillPage?: number;
   skillAll?: boolean;
   action?: string;
 }) {
-  const result = searchRoadmaps(dataset, query, kind, domain);
+  const result = searchRoadmaps(dataset, query, kind, domain, sort);
 
   const buildHref = (overrides: {
     kind?: RoadmapKind;
     domain?: string;
     q?: string;
+    sort?: RoadmapSort;
     rolePage?: number;
     roleAll?: boolean;
     skillPage?: number;
@@ -44,6 +48,7 @@ export function RoadmapExplore({
     const nextKind = 'kind' in overrides ? overrides.kind : kind;
     const nextDomain = 'domain' in overrides ? overrides.domain : domain;
     const nextQuery = 'q' in overrides ? (overrides.q ?? '') : query;
+    const nextSort = 'sort' in overrides ? (overrides.sort ?? 'recommended') : sort;
     const nextRolePage = overrides.rolePage ?? rolePage;
     const nextRoleAll = overrides.roleAll ?? roleAll;
     const nextSkillPage = overrides.skillPage ?? skillPage;
@@ -53,6 +58,7 @@ export function RoadmapExplore({
     if (nextQuery) params.set('q', nextQuery);
     if (nextKind) params.set('kind', nextKind);
     if (nextDomain) params.set('domain', nextDomain);
+    if (nextSort !== 'recommended') params.set('sort', nextSort);
     if (nextRolePage > 1 && !nextRoleAll) params.set('rolePage', String(nextRolePage));
     if (nextRoleAll) params.set('roleAll', '1');
     if (nextSkillPage > 1 && !nextSkillAll) params.set('skillPage', String(nextSkillPage));
@@ -61,72 +67,132 @@ export function RoadmapExplore({
     return `${action}${qs ? `?${qs}` : ''}`;
   };
 
-  const filterHref = (newKind?: RoadmapKind, newDomain?: string, newQuery = query) =>
+  const filterHref = (newKind?: RoadmapKind, newDomain?: string, newQuery = query, newSort = sort) =>
     buildHref({
       kind: newKind,
       domain: newDomain,
       q: newQuery,
+      sort: newSort,
       rolePage: 1,
       roleAll: false,
       skillPage: 1,
       skillAll: false,
     });
 
+  const sortHrefs: Record<RoadmapSort, string> = {
+    recommended: filterHref(kind, domain, query, 'recommended'),
+    topics_desc: filterHref(kind, domain, query, 'topics_desc'),
+    topics_asc: filterHref(kind, domain, query, 'topics_asc'),
+  };
+
   const isFiltered = Boolean(query || kind || domain);
-  const starterRoadmaps = !isFiltered ? result.roadmaps.filter((r) => r.status === 'SUPPORTED').slice(0, 6) : [];
+  const starterRoadmaps = !isFiltered && sort === 'recommended'
+    ? result.roadmaps.filter((r) => r.status === 'SUPPORTED').slice(0, 6)
+    : [];
+
+  const domainButtons = (
+    <>
+      <Button
+        asChild
+        variant={!domain ? 'secondary' : 'ghost'}
+        size="sm"
+        className={`h-8 rounded-full px-3 text-xs font-medium ${
+          !domain ? 'bg-primary/10 font-semibold text-primary' : 'text-muted-foreground hover:text-foreground'
+        }`}
+      >
+        <Link href={filterHref(kind, undefined)}>
+          Tất cả lĩnh vực
+        </Link>
+      </Button>
+      {ROADMAP_DOMAINS.map((dom) => {
+        const isActive = domain === dom.id;
+        const domMeta = result.domains.find((d) => d.id === dom.id);
+        const count = domMeta?.count ?? 0;
+        return (
+          <Button
+            key={dom.id}
+            asChild
+            variant={isActive ? 'secondary' : 'ghost'}
+            size="sm"
+            className={`h-8 rounded-full px-3 text-xs font-medium ${
+              isActive
+                ? 'bg-primary font-semibold text-primary-foreground shadow-2xs'
+                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+            }`}
+          >
+            <Link href={filterHref(kind, isActive ? undefined : dom.id)}>
+              <span>{dom.label}</span>
+              <span
+                className={`ml-1 rounded-full px-1.5 py-0.2 text-[11px] ${
+                  isActive ? 'bg-white/20 text-white' : 'text-muted-foreground/80'
+                }`}
+              >
+                {count}
+              </span>
+            </Link>
+          </Button>
+        );
+      })}
+    </>
+  );
 
   return (
     <div className="flex flex-col gap-8 md:gap-10">
-      {/* Search Bar with Glass Panel elevation */}
-      <div className="rounded-3xl border border-white/80 bg-white/75 p-5 shadow-xs backdrop-blur-xl md:p-7">
-        <form
-          action={action}
-          className="flex flex-col gap-4 sm:flex-row sm:items-end"
-          role="search"
-          aria-label="Tìm Roadmap và chủ đề"
-        >
-          {kind && <input type="hidden" name="kind" value={kind} />}
-          {domain && <input type="hidden" name="domain" value={domain} />}
-          <div className="flex flex-1 flex-col gap-2">
-            <label htmlFor="roadmap-search" className="text-sm font-semibold text-foreground flex items-center gap-2">
-              <Compass className="size-4 text-primary" aria-hidden="true" />
-              Bạn muốn tìm lộ trình nghề nghiệp hay công nghệ nào?
-            </label>
-            <div className="relative">
-              <Input
-                id="roadmap-search"
-                name="q"
-                defaultValue={query}
-                placeholder="Ví dụ: Backend, Java, Docker, Git, Frontend, AI, React..."
-                maxLength={160}
-                className="min-h-12 border-border/80 bg-background/95 pl-11 pr-10 text-base shadow-inner focus-visible:ring-primary"
-              />
-              <Search
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none"
-                aria-hidden="true"
-              />
-              {query && (
-                <Link
-                  href={filterHref(kind, domain, '')}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                  title="Xóa từ khóa tìm kiếm"
-                  aria-label="Xóa từ khóa tìm kiếm"
-                >
-                  <X className="size-3.5" aria-hidden="true" />
-                </Link>
-              )}
+      {/* Search Bar & Sort with Glass Panel elevation */}
+      <div className="rounded-3xl border border-white/80 bg-white/80 p-4 shadow-xs backdrop-blur-xl sm:p-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
+          <form
+            action={action}
+            className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-end"
+            role="search"
+            aria-label="Tìm Roadmap và chủ đề"
+          >
+            {kind && <input type="hidden" name="kind" value={kind} />}
+            {domain && <input type="hidden" name="domain" value={domain} />}
+            {sort !== 'recommended' && <input type="hidden" name="sort" value={sort} />}
+            <div className="flex flex-1 flex-col gap-1.5">
+              <label htmlFor="roadmap-search" className="flex items-center gap-2 text-xs font-semibold text-foreground sm:text-sm">
+                <Compass className="size-4 text-primary" aria-hidden="true" />
+                Bạn muốn tìm lộ trình nghề nghiệp hay công nghệ nào?
+              </label>
+              <div className="relative">
+                <Input
+                  id="roadmap-search"
+                  name="q"
+                  defaultValue={query}
+                  placeholder="Ví dụ: Backend, Java, Docker, Git, React..."
+                  maxLength={160}
+                  className="h-11 rounded-xl border-border/80 bg-background/95 pl-10 pr-10 text-sm shadow-inner focus-visible:ring-primary sm:text-base"
+                />
+                <Search
+                  className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                {query && (
+                  <Link
+                    href={filterHref(kind, domain, '')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    title="Xóa từ khóa tìm kiếm"
+                    aria-label="Xóa từ khóa tìm kiếm"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </Link>
+                )}
+              </div>
             </div>
-          </div>
-          <Button type="submit" size="lg" className="min-h-12 px-7 shadow-sm font-semibold">
-            <Search className="size-4" aria-hidden="true" />
-            Tìm kiếm
-          </Button>
-        </form>
+            <Button type="submit" size="lg" className="h-11 rounded-xl px-6 font-semibold shadow-sm">
+              <Search className="size-4" aria-hidden="true" />
+              Tìm kiếm
+            </Button>
+          </form>
+
+          <RoadmapSortSelect value={sort} hrefs={sortHrefs} />
+        </div>
 
         {/* Tier 1 Filter: Kind Pills (All / Role-based / Skill-based) */}
-        <nav aria-label="Loại lộ trình" className="mt-5 flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-border/60">
+        <nav aria-label="Loại lộ trình" className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-muted-foreground mr-1 flex items-center gap-1.5">
+            <span className="mr-1 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <Filter className="size-3.5" aria-hidden="true" />
               Định dạng:
             </span>
@@ -142,14 +208,14 @@ export function RoadmapExplore({
                 size="sm"
                 className={
                   kind === tab.value
-                    ? 'shadow-xs font-semibold h-8'
-                    : 'bg-background/80 hover:bg-background text-muted-foreground h-8'
+                    ? 'h-9 rounded-xl font-semibold shadow-xs'
+                    : 'h-9 rounded-xl bg-background/85 text-muted-foreground hover:bg-background'
                 }
               >
                 <Link href={filterHref(tab.value, domain)} aria-current={kind === tab.value ? 'page' : undefined}>
                   <span>{tab.label}</span>
                   <span
-                    className={`ml-1.5 rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                    className={`ml-1.5 rounded-full px-1.5 py-0.2 text-[11px] font-bold ${
                       kind === tab.value
                         ? 'bg-white/25 text-white'
                         : 'bg-muted text-muted-foreground'
@@ -162,8 +228,8 @@ export function RoadmapExplore({
             ))}
           </div>
 
-          {isFiltered && (
-            <Button asChild variant="ghost" size="sm" className="h-8 gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
+          {(isFiltered || sort !== 'recommended') && (
+            <Button asChild variant="ghost" size="sm" className="h-9 gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
               <Link href={action}>
                 <X className="size-3.5" aria-hidden="true" />
                 Xóa tất cả bộ lọc
@@ -173,59 +239,32 @@ export function RoadmapExplore({
         </nav>
 
         {/* Tier 2 Filter: Domain Categorization Pills */}
-        <div className="mt-4 pt-3 border-t border-border/50">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-muted-foreground mr-1 flex items-center gap-1.5">
+        <div className="mt-4 border-t border-border/50 pt-3">
+          <details open={Boolean(domain)} className="sm:hidden">
+            <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-muted-foreground [&::-webkit-details-marker]:hidden">
+              <span className="inline-flex items-center gap-1.5">
+                <LayoutGrid className="size-3.5" aria-hidden="true" />
+                Lĩnh vực {result.activeDomain ? `· ${result.activeDomain.label}` : ''}
+              </span>
+              <span className="text-primary">{domain ? 'Đang lọc' : 'Chọn lĩnh vực'}</span>
+            </summary>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              {domainButtons}
+            </div>
+          </details>
+
+          <div className="hidden flex-wrap items-center gap-2 sm:flex">
+            <span className="mr-1 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <LayoutGrid className="size-3.5" aria-hidden="true" />
               Lĩnh vực:
             </span>
-            <Button
-              asChild
-              variant={!domain ? 'secondary' : 'ghost'}
-              size="sm"
-              className={`h-7 px-3 text-xs font-medium rounded-full ${
-                !domain ? 'bg-primary/10 text-primary font-semibold' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Link href={filterHref(kind, undefined)}>
-                Tất cả lĩnh vực
-              </Link>
-            </Button>
-            {ROADMAP_DOMAINS.map((dom) => {
-              const isActive = domain === dom.id;
-              const domMeta = result.domains.find((d) => d.id === dom.id);
-              const count = domMeta?.count ?? 0;
-              return (
-                <Button
-                  key={dom.id}
-                  asChild
-                  variant={isActive ? 'secondary' : 'ghost'}
-                  size="sm"
-                  className={`h-7 px-3 text-xs font-medium rounded-full ${
-                    isActive
-                      ? 'bg-primary text-primary-foreground font-semibold shadow-2xs'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
-                  }`}
-                >
-                  <Link href={filterHref(kind, isActive ? undefined : dom.id)}>
-                    <span>{dom.label}</span>
-                    <span
-                      className={`ml-1 text-[10px] rounded-full px-1.5 py-0.2 ${
-                        isActive ? 'bg-white/20 text-white' : 'text-muted-foreground/80'
-                      }`}
-                    >
-                      {count}
-                    </span>
-                  </Link>
-                </Button>
-              );
-            })}
+            {domainButtons}
           </div>
 
           {/* Dynamic Related Skills Chips for Active Domain */}
           {result.activeDomain && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-primary/[0.04] p-3 text-xs border border-primary/10">
-              <span className="font-semibold text-primary flex items-center gap-1 shrink-0">
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/10 bg-primary/[0.04] p-3 text-xs">
+              <span className="flex shrink-0 items-center gap-1 font-semibold text-primary">
                 <Zap className="size-3.5 text-primary" aria-hidden="true" />
                 Công nghệ & kỹ năng then chốt trong {result.activeDomain.label}:
               </span>
@@ -234,7 +273,7 @@ export function RoadmapExplore({
                   <Link
                     key={skill.slug}
                     href={`/roadmaps/${skill.slug}`}
-                    className="inline-flex items-center rounded-lg border border-border/80 bg-background/90 px-2.5 py-1 text-xs font-medium text-foreground hover:border-primary/50 hover:bg-primary/5 hover:text-primary transition-all shadow-2xs"
+                    className="inline-flex items-center rounded-lg border border-border/80 bg-background/90 px-2.5 py-1 text-xs font-medium text-foreground shadow-2xs transition-all hover:border-primary/50 hover:bg-primary/5 hover:text-primary"
                   >
                     {skill.title}
                   </Link>
@@ -278,7 +317,7 @@ export function RoadmapExplore({
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {['Backend', 'Java', 'Frontend', 'React', 'Docker', 'DevOps', 'Python', 'SQL'].map((suggestion) => (
               <Button key={suggestion} asChild variant="outline" size="sm" className="rounded-lg text-xs bg-white/80">
-                <Link href={`${action}?q=${encodeURIComponent(suggestion)}`}>
+                <Link href={filterHref(kind, domain, suggestion)}>
                   {suggestion}
                 </Link>
               </Button>

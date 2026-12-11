@@ -22,7 +22,7 @@ export default async function CreatorLearningPathCatalogPage({
     : null;
 
   return (
-    <PublicPageShell mainClassName="space-y-6 py-6 md:py-8">
+    <PublicPageShell publicPresentation="discovery" mainClassName="space-y-6 py-6 md:py-10">
       <DiscoveryLayout paths={currentPaths} creatorScoped={Boolean(creatorId)} />
     </PublicPageShell>
   );

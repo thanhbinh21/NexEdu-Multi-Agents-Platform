@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils';
 export interface PublicPageShellProps {
   children: ReactNode;
   withFooter?: boolean;
+  publicPresentation?: 'default' | 'discovery';
+  fullBleed?: boolean;
   className?: string;
   mainClassName?: string;
 }
@@ -16,6 +18,8 @@ export interface PublicPageShellProps {
 export function PublicPageShell({
   children,
   withFooter = true,
+  publicPresentation = 'default',
+  fullBleed = false,
   className,
   mainClassName,
 }: PublicPageShellProps) {
@@ -23,6 +27,8 @@ export function PublicPageShell({
     <AppShell
       variant="public"
       withFooter={withFooter}
+      publicPresentation={publicPresentation}
+      fullBleed={fullBleed}
       className={className}
       mainClassName={mainClassName}
     >

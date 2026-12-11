@@ -2,7 +2,7 @@ import { PublicPageShell } from '@/components/shared/public-page';
 
 export default function CreatorsLoading() {
   return (
-    <PublicPageShell mainClassName="flex flex-col gap-6 py-6 md:py-8">
+    <PublicPageShell publicPresentation="discovery" mainClassName="flex flex-col gap-6 py-6 md:py-8">
       <div role="status" aria-label="Đang tải danh sách Creator" className="flex flex-col gap-6">
         <section aria-hidden="true" className="glass-panel flex min-h-60 animate-pulse flex-col justify-center gap-4 rounded-3xl border-white/75 p-7">
           <div className="h-3 w-20 rounded bg-primary/10" />
@@ -17,7 +17,7 @@ export default function CreatorsLoading() {
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             <div className="h-9 animate-pulse rounded-xl bg-white/60" />
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {Array.from({ length: 12 }, (_, index) => (
                 <div key={index} className="glass-panel flex min-h-64 animate-pulse flex-col gap-3 rounded-2xl border-white/75 p-4">
                   <div className="size-12 rounded-full bg-primary/10" />

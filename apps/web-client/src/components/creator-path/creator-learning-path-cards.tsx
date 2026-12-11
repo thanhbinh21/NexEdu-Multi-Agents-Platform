@@ -1,10 +1,11 @@
 import Link from 'next/link';
-import { ArrowRight, BookOpen, Clock3, Route } from 'lucide-react';
+import { ArrowRight, BookOpen, CheckCircle2, Clock3, Info, Lock, Route } from 'lucide-react';
 import type { CreatorLearningPathPublicCardDto, CreatorLearningPathPublicDto } from '@lms/types';
 import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
+import type { CreatorPathEnrollmentStatus } from '@/lib/creator/creator-path-discovery';
 import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
 import { resolveCreatorPathAssetUrl } from '@/lib/creator/creator-path-asset-url';
 import { CreatorLearningPathCardThumbnail } from './creator-learning-path-card-thumbnail';
@@ -13,9 +14,51 @@ type CreatorLearningPathCardProps = {
   paths: Array<CreatorLearningPathPublicDto | CreatorLearningPathPublicCardDto>;
   headingLevel?: 2 | 3;
   viewMode?: 'grid' | 'list' | 'compact';
+  enrollmentStatuses?: ReadonlyMap<string, CreatorPathEnrollmentStatus>;
 };
 
-export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = 'grid' }: CreatorLearningPathCardProps) {
+const ENROLLMENT_TONE_CLASSES: Record<CreatorPathEnrollmentStatus['tone'], string> = {
+  enrolled: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+  partial: 'border-sky-200 bg-sky-50 text-sky-900',
+  free: 'border-slate-200 bg-slate-50 text-slate-800',
+  locked: 'border-slate-200 bg-slate-100/90 text-slate-700',
+  neutral: 'border-border/80 bg-muted/50 text-muted-foreground',
+};
+
+function EnrollmentStatusBadge({ status }: { status: CreatorPathEnrollmentStatus }) {
+  const Icon =
+    status.tone === 'enrolled' || status.tone === 'partial'
+      ? CheckCircle2
+      : status.tone === 'free'
+        ? BookOpen
+        : status.tone === 'locked'
+          ? Lock
+          : Info;
+
+  return (
+    <div className="space-y-1 pt-0.5">
+      <div
+        className={cn(
+          'inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold',
+          ENROLLMENT_TONE_CLASSES[status.tone],
+        )}
+      >
+        <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">{status.label}</span>
+      </div>
+      {status.hint ? (
+        <p className="text-xs font-medium text-primary/90">{status.hint}</p>
+      ) : null}
+    </div>
+  );
+}
+
+export function CreatorLearningPathCards({
+  paths,
+  headingLevel = 2,
+  viewMode = 'grid',
+  enrollmentStatuses,
+}: CreatorLearningPathCardProps) {
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
   const isCompact = viewMode === 'compact';
 
@@ -47,6 +90,7 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = '
     const detailHref = `/creator-paths/${encodeURIComponent(path.slug)}`;
     const creatorName = path.creatorName || 'Creator NexEdu';
     const isLegacyPath = path.schemaVersion !== 2;
+    const enrollmentStatus = enrollmentStatuses?.get(path.id);
 
     return (
       <Card
@@ -119,10 +163,12 @@ export function CreatorLearningPathCards({ paths, headingLevel = 2, viewMode = '
                   {path.estimatedHours.toLocaleString('vi-VN')} giờ
                 </li>
               )}
-              <li className="text-[10px] text-muted-foreground/80">
+              <li className="text-xs text-slate-600">
                 {path.learningMode === 'SEQUENTIAL' ? 'Học theo thứ tự' : 'Tự chọn bài'}
               </li>
             </ul>
+
+            {!isCompact && enrollmentStatus ? <EnrollmentStatusBadge status={enrollmentStatus} /> : null}
           </div>
 
           <div className={cn(

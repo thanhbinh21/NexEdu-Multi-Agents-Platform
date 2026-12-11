@@ -47,6 +47,12 @@ const creatorNavItems = [
   { label: 'Danh sách Creator', href: '/creators', icon: Users },
 ];
 
+const discoveryNavItems = [
+  { label: 'Lộ trình', href: '/roadmaps' },
+  { label: 'Nội dung Creator', href: '/creator-paths' },
+  { label: 'Creator', href: '/creators' },
+];
+
 const aiNavItems = [
   {
     label: 'NexEdu AI',
@@ -94,7 +100,8 @@ function roleLabel(role?: string) {
   }
 }
 
-export function SharedNavbar() {
+export function SharedNavbar({ presentation = 'default' }: { presentation?: 'default' | 'discovery' } = {}) {
+  const isDiscovery = presentation === 'discovery';
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
@@ -208,82 +215,105 @@ export function SharedNavbar() {
   };
 
   return (
-    <header className="glass-navbar sticky top-0 z-40 shadow-sm">
-      <div className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3 md:px-8">
-        <Link href="/" className="flex items-center gap-2" aria-label="Về trang chủ NEXEDU">
-          <Image src="/nexedu-logo.svg" alt="" width={40} height={40} priority className="h-10 w-10 shrink-0" />
+    <header className={cn('glass-navbar sticky top-0 z-40 shadow-sm', isDiscovery && 'border-b border-white/80 bg-white/80 backdrop-blur-xl')}>
+      <div
+        className={cn(
+          'mx-auto flex w-full items-center justify-between px-4 py-3',
+          isDiscovery ? 'max-w-[1400px] gap-4 sm:px-6 lg:px-10' : 'max-w-7xl md:px-8',
+        )}
+      >
+        <Link href="/" className={cn('flex items-center gap-2', isDiscovery && 'shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40')} aria-label="Về trang chủ NEXEDU">
+          <Image src="/nexedu-logo.svg" alt="" width={40} height={40} priority className={cn('shrink-0', isDiscovery ? 'h-9 w-9 sm:h-10 sm:w-10' : 'h-10 w-10')} />
           <span className="text-xl font-black tracking-tight text-foreground">NEXEDU</span>
         </Link>
 
-        <nav className="hidden items-center gap-2 text-sm font-semibold text-muted-foreground lg:flex" aria-label="Điều hướng chính">
-          {primaryNavItems.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                isActive(pathname, item.href) && 'bg-primary/10 text-primary font-bold shadow-xs',
-              )}
-              aria-current={isActive(pathname, item.href) ? 'page' : undefined}
-            >
-              {item.label}
-            </Link>
-          ))}
-
-          <div
-            ref={creatorMenuRef}
-            className="relative"
-            onBlurCapture={(event) => {
-              const nextTarget = event.relatedTarget;
-              if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) setCreatorMenuOpen(false);
-            }}
-            onKeyDown={handleCreatorMenuKeyDown}
-          >
-            <button
-              ref={creatorMenuTriggerRef}
-              type="button"
-              aria-expanded={creatorMenuOpen}
-              aria-controls="creator-discovery-links"
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                isCreatorRouteActive(pathname) ? 'bg-primary/10 text-primary font-bold shadow-xs' : 'text-primary/90',
-              )}
-              onClick={() => setCreatorMenuOpen((open) => !open)}
-            >
-              <Clapperboard className="size-4 shrink-0 text-primary" aria-hidden="true" />
-              <span>Creator</span>
-              <ChevronDown className={cn('size-3.5 transition-transform', creatorMenuOpen && 'rotate-180')} aria-hidden="true" />
-            </button>
-            {creatorMenuOpen ? (
-              <div className="absolute left-0 top-full z-50 w-56 pt-1">
-                <nav
-                  ref={creatorMenuLinksRef}
-                  id="creator-discovery-links"
-                  aria-label="Khám phá Creator"
-                  className="rounded-2xl border border-white/60 bg-white/95 p-2 shadow-glass backdrop-blur-xl"
+        <nav className={cn('hidden items-center text-sm font-semibold text-muted-foreground lg:flex', isDiscovery ? 'gap-1.5' : 'gap-2')} aria-label="Điều hướng chính">
+          {isDiscovery ? (
+            discoveryNavItems.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                  isActive(pathname, item.href) && 'bg-primary/10 font-bold text-primary',
+                )}
+                aria-current={isActive(pathname, item.href) ? 'page' : undefined}
+              >
+                {item.label}
+              </Link>
+            ))
+          ) : (
+            <>
+              {primaryNavItems.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                    isActive(pathname, item.href) && 'bg-primary/10 text-primary font-bold shadow-xs',
+                  )}
+                  aria-current={isActive(pathname, item.href) ? 'page' : undefined}
                 >
-                  {creatorNavItems.map((item) => {
-                    const active = isActive(pathname, item.href);
-                    return (
-                      <Link
-                        key={item.href}
-                        href={item.href}
-                        onClick={() => setCreatorMenuOpen(false)}
-                        aria-current={active ? 'page' : undefined}
-                        className={cn(
-                          'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                          active ? 'bg-primary/10 text-primary' : 'text-foreground/85 hover:bg-primary/5 hover:text-primary',
-                        )}
-                      >
-                        <item.icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
-                        {item.label}
-                      </Link>
-                    );
-                  })}
-                </nav>
+                  {item.label}
+                </Link>
+              ))}
+
+              <div
+                ref={creatorMenuRef}
+                className="relative"
+                onBlurCapture={(event) => {
+                  const nextTarget = event.relatedTarget;
+                  if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) setCreatorMenuOpen(false);
+                }}
+                onKeyDown={handleCreatorMenuKeyDown}
+              >
+                <button
+                  ref={creatorMenuTriggerRef}
+                  type="button"
+                  aria-expanded={creatorMenuOpen}
+                  aria-controls="creator-discovery-links"
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                    isCreatorRouteActive(pathname) ? 'bg-primary/10 text-primary font-bold shadow-xs' : 'text-primary/90',
+                  )}
+                  onClick={() => setCreatorMenuOpen((open) => !open)}
+                >
+                  <Clapperboard className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                  <span>Creator</span>
+                  <ChevronDown className={cn('size-3.5 transition-transform', creatorMenuOpen && 'rotate-180')} aria-hidden="true" />
+                </button>
+                {creatorMenuOpen ? (
+                  <div className="absolute left-0 top-full z-50 w-56 pt-1">
+                    <nav
+                      ref={creatorMenuLinksRef}
+                      id="creator-discovery-links"
+                      aria-label="Khám phá Creator"
+                      className="rounded-2xl border border-white/60 bg-white/95 p-2 shadow-glass backdrop-blur-xl"
+                    >
+                      {creatorNavItems.map((item) => {
+                        const active = isActive(pathname, item.href);
+                        return (
+                          <Link
+                            key={item.href}
+                            href={item.href}
+                            onClick={() => setCreatorMenuOpen(false)}
+                            aria-current={active ? 'page' : undefined}
+                            className={cn(
+                              'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                              active ? 'bg-primary/10 text-primary' : 'text-foreground/85 hover:bg-primary/5 hover:text-primary',
+                            )}
+                          >
+                            <item.icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
+                            {item.label}
+                          </Link>
+                        );
+                      })}
+                    </nav>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </div>
+            </>
+          )}
 
           <Popover open={aiMenuOpen} onOpenChange={setAiMenuOpen}>
             <PopoverTrigger asChild>
@@ -293,13 +323,14 @@ export function SharedNavbar() {
                 aria-haspopup="true"
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                  isDiscovery && 'whitespace-nowrap',
                   isAiRouteActive(pathname) || aiMenuOpen
                     ? 'border-primary/25 bg-primary/10 font-bold text-primary shadow-2xs'
                     : 'border-transparent text-primary/90 hover:border-primary/15 hover:bg-primary/[0.06] hover:text-primary',
                 )}
               >
                 <Sparkles className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                <span>Trợ lý AI</span>
+                <span>{isDiscovery ? 'NexEdu AI' : 'Trợ lý AI'}</span>
                 <ChevronDown className={cn('size-3.5 transition-transform duration-150', aiMenuOpen && 'rotate-180')} aria-hidden="true" />
               </button>
             </PopoverTrigger>
@@ -380,10 +411,10 @@ export function SharedNavbar() {
           </Popover>
         </nav>
 
-        <div className="hidden items-center gap-3 lg:flex">
+        <div className={cn('hidden items-center lg:flex', isDiscovery ? 'shrink-0 gap-2.5' : 'gap-3')}>
           {showRoleAware ? (
             <>
-              <Button asChild variant="ghost" className="gap-2 rounded-xl font-semibold hover:bg-primary/10">
+              <Button asChild variant="ghost" className={cn('gap-2 rounded-xl font-semibold hover:bg-primary/10', isDiscovery && 'whitespace-nowrap')}>
                 <Link href={primaryHref}>
                   <PrimaryIcon className="size-4" />
                   {primaryLabel}
@@ -392,7 +423,7 @@ export function SharedNavbar() {
               <NotificationBell />
               <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
                 <PopoverTrigger asChild>
-                  <Button variant="ghost" className="h-10 gap-2 rounded-full pl-2 pr-3 hover:bg-white/70" aria-label="Mở menu tài khoản">
+                  <Button variant="ghost" className={cn('h-10 gap-2 rounded-full pl-2 pr-3 hover:bg-white/70', isDiscovery && 'whitespace-nowrap')} aria-label="Mở menu tài khoản">
                     <UserAvatar src={user.avatar} alt={user.name || 'Ảnh đại diện'} size="sm" />
                     <span className="max-w-36 truncate text-sm font-semibold">{user.name}</span>
                   </Button>
@@ -439,10 +470,10 @@ export function SharedNavbar() {
             </>
           ) : (
             <>
-              <Button asChild variant="ghost" className="font-semibold">
+              <Button asChild variant="ghost" className={cn('font-semibold', isDiscovery && 'whitespace-nowrap')}>
                 <Link href={loginHref}>Đăng nhập</Link>
               </Button>
-              <Button asChild className="font-semibold shadow-md shadow-primary/20">
+              <Button asChild className={cn('font-semibold shadow-md shadow-primary/20', isDiscovery && 'whitespace-nowrap')}>
                 <Link href={registerHref}>Đăng ký</Link>
               </Button>
             </>
@@ -476,6 +507,7 @@ export function SharedNavbar() {
                 onClick={closeMobileMenu}
                 className={cn(
                   'inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground',
+                  isDiscovery && 'min-h-11',
                   isActive(pathname, item.href) && 'bg-primary/10 text-primary',
                 )}
               >
@@ -495,6 +527,7 @@ export function SharedNavbar() {
                   aria-current={isActive(pathname, item.href) ? 'page' : undefined}
                   className={cn(
                     'inline-flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-semibold text-foreground/85',
+                    isDiscovery && 'min-h-11',
                     isActive(pathname, item.href) && 'bg-primary/10 text-primary',
                   )}
                 >

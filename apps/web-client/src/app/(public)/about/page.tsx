@@ -5,7 +5,7 @@ import { PublicPageHeader, PublicPageShell } from '@/components/shared/public-pa
 
 export default function AboutPage() {
   return (
-    <PublicPageShell mainClassName="space-y-8 py-8 md:py-10">
+    <PublicPageShell publicPresentation="discovery" mainClassName="space-y-8 py-8 md:py-10">
       <nav aria-label="Điều hướng trang" className="text-xs font-semibold text-muted-foreground"><Link href="/" className="hover:text-primary">Trang chủ</Link><span aria-hidden="true"> / </span><span aria-current="page">Giới thiệu</span></nav>
       <PublicPageHeader
         eyebrow="Về NexEdu"

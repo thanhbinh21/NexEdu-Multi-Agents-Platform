@@ -22,6 +22,8 @@ export function RoadmapCatalogCard({
   const [pinned, setPinned] = useState(false);
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const cardRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const clearTimers = () => {
     if (openTimerRef.current !== null) {
@@ -35,11 +37,15 @@ export function RoadmapCatalogCard({
   };
 
   useEffect(() => () => clearTimers(), []);
+  useEffect(() => {
+    if (open && pinned) closeButtonRef.current?.focus();
+  }, [open, pinned]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     clearTimers();
     setOpen(nextOpen);
     if (!nextOpen) {
+      if (pinned) cardRef.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.focus();
       setPinned(false);
     }
   };
@@ -87,6 +93,7 @@ export function RoadmapCatalogCard({
 
   return (
     <article
+      ref={cardRef}
       className={`group relative flex h-full w-full flex-col overflow-hidden rounded-3xl border ${theme.borderClass} bg-white/92 shadow-xs backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:shadow-lg focus-within:ring-2 focus-within:ring-primary/40 motion-reduce:transform-none`}
     >
       {/* Uniform Visual Banner */}
@@ -159,6 +166,8 @@ export function RoadmapCatalogCard({
             </Button>
           </PopoverTrigger>
           <PopoverContent
+            role="dialog"
+            aria-label={`Xem nhanh ${roadmap.title}`}
             align="end"
             side="top"
             sideOffset={8}
@@ -177,6 +186,7 @@ export function RoadmapCatalogCard({
                   </h4>
                 </div>
                 <Button
+                  ref={closeButtonRef}
                   type="button"
                   variant="ghost"
                   size="icon-sm"

@@ -22,7 +22,7 @@ export default async function RoadmapPage({ params }: { params: Promise<{ slug: 
   const ThemeIcon = theme?.icon;
 
   return (
-    <PublicPageShell mainClassName="flex flex-col gap-8 py-4 md:py-8">
+    <PublicPageShell publicPresentation="discovery" mainClassName="flex flex-col gap-6 py-4 md:gap-8 md:py-8">
       <Link
         className="inline-flex items-center gap-2 self-start rounded-lg text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         href="/roadmaps"
@@ -36,7 +36,7 @@ export default async function RoadmapPage({ params }: { params: Promise<{ slug: 
           {/* Unified Clean Header */}
           <header className="flex flex-col gap-6 rounded-3xl border border-white/80 bg-white/75 p-6 shadow-xs backdrop-blur-xl md:p-8">
             <div className="flex flex-col gap-6 md:flex-row md:items-start md:justify-between">
-              <div className="flex items-start gap-4">
+              <div className="flex min-w-0 flex-col items-start gap-4 sm:flex-row">
                 <div
                   className={`flex size-14 shrink-0 items-center justify-center rounded-2xl border shadow-xs ${theme.badgeClass}`}
                 >

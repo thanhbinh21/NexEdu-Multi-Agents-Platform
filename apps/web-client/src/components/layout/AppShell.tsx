@@ -7,7 +7,9 @@ import { SharedFooter } from '@/components/shared/shared-footer';
 
 export interface AppShellProps {
   variant?: 'public' | 'workspace';
-  children: React.ReactNode;
+  publicPresentation?: 'default' | 'discovery';
+  fullBleed?: boolean;
+  children?: React.ReactNode;
   sidebar?: React.ReactNode;
   header?: React.ReactNode;
   topHeader?: React.ReactNode;
@@ -22,6 +24,8 @@ export interface AppShellProps {
 
 export function AppShell({
   variant = 'public',
+  publicPresentation = 'default',
+  fullBleed = false,
   children,
   sidebar,
   header,
@@ -56,6 +60,8 @@ export function AppShell({
     );
   }
 
+  const effectivePresentation = !constrainedViewport && publicPresentation === 'discovery' ? 'discovery' : 'default';
+
   return (
     <div
       className={cn(
@@ -64,13 +70,17 @@ export function AppShell({
         className,
       )}
     >
-      <SharedNavbar />
+      <SharedNavbar presentation={effectivePresentation} />
       <main
         className={cn(
           'relative z-10 mx-auto w-full flex-1',
           constrainedViewport
             ? 'flex min-h-0 max-w-full flex-col overflow-hidden px-2 py-2 sm:px-3 sm:py-3'
-            : 'max-w-7xl px-4 py-8 md:px-8',
+            : effectivePresentation === 'discovery'
+              ? fullBleed
+                ? 'max-w-none'
+                : 'max-w-[1400px] px-4 py-6 sm:px-6 md:py-10 lg:px-10'
+              : 'max-w-7xl px-4 py-8 md:px-8',
           mainClassName,
         )}
       >
@@ -79,7 +89,7 @@ export function AppShell({
         {children}
         {bottomActions && !constrainedViewport && <div className="mt-8 border-t border-white/50 pt-4">{bottomActions}</div>}
       </main>
-      {withFooter && !constrainedViewport ? <SharedFooter /> : null}
+      {withFooter && !constrainedViewport ? <SharedFooter presentation={effectivePresentation} /> : null}
     </div>
   );
 }
