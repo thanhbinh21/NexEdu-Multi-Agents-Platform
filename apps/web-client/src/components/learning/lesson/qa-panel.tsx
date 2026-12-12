@@ -14,6 +14,7 @@ import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { scheduleTask } from '@/lib/schedule-task';
+import { getLearnerQaComposerCopy, getLearnerQaContext, learnerQaStates } from '@/lib/learning/learner-qa-presentation';
 
 type QaScope = 'LESSON' | 'COURSE';
 type QaTab = 'all' | 'mine';
@@ -29,8 +30,8 @@ const STATUS_OPTIONS: Array<{ value: QaListStatus; label: string }> = [
   { value: 'closed', label: 'Đã đóng' },
 ];
 const STATE_LABELS: Record<QaQuestion['state'], string> = {
-  PENDING: 'Chờ phản hồi', ANSWERED: 'Đã phản hồi', FOLLOW_UP: 'Hỏi tiếp',
-  RESOLVED: 'Đã giải quyết', CLOSED: 'Đã đóng',
+  PENDING: learnerQaStates.PENDING.label, ANSWERED: learnerQaStates.ANSWERED.label, FOLLOW_UP: learnerQaStates.FOLLOW_UP.label,
+  RESOLVED: learnerQaStates.RESOLVED.label, CLOSED: learnerQaStates.CLOSED.label,
 };
 const STATE_STYLES: Record<QaQuestion['state'], string> = {
   PENDING: 'border-amber-200 bg-amber-50 text-amber-800',
@@ -79,7 +80,7 @@ export function getQaReplyCopy({
   contentMode: boolean;
 }) {
   if (permissions.canFollowUp) {
-    return { label: 'Hỏi tiếp', placeholder: 'Bạn còn điểm nào chưa rõ?', submitLabel: 'Gửi câu hỏi tiếp' };
+    return getLearnerQaComposerCopy(true);
   }
   if (permissions.canCreateOfficialAnswer) {
     return {
@@ -88,11 +89,7 @@ export function getQaReplyCopy({
       submitLabel: 'Gửi phản hồi chính thức',
     };
   }
-  return {
-    label: 'Phản hồi giữa học viên',
-    placeholder: 'Chia sẻ cách hiểu hoặc kinh nghiệm của bạn với người đặt câu hỏi...',
-    submitLabel: 'Gửi phản hồi',
-  };
+  return getLearnerQaComposerCopy(false);
 }
 
 export function getQaAnswerBadgeLabel(
@@ -102,7 +99,7 @@ export function getQaAnswerBadgeLabel(
   if (answer.isOfficialAnswer) {
     return getQaOfficialRoleLabel(context.creatorPathId, context.contentMode) + ' · Phản hồi chính thức';
   }
-  return answer.isQuestionAuthor ? 'Hỏi tiếp' : 'Chia sẻ từ học viên';
+  return answer.isQuestionAuthor ? 'Hỏi tiếp' : 'Phản hồi';
 }
 
 export function QaPanel({
@@ -165,7 +162,7 @@ function QaPanelContent({
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [scope, setScope] = useState<QaScope>('LESSON');
-  const [tab, setTab] = useState<QaTab>('all');
+  const [tab, setTab] = useState<QaTab>('mine');
   const [status, setStatus] = useState<QaListStatus>('all');
   const [reportReasons, setReportReasons] = useState<Record<string, string>>({});
   const [showQuestionForm, setShowQuestionForm] = useState(false);
@@ -203,9 +200,9 @@ function QaPanelContent({
     }
   }, [creatorPathId, creatorPathRevision, courseId]);
 
-  const loadQuestions = useCallback(async (requestedPage = 1, append = false) => {
+  const loadQuestions = useCallback(async (requestedPage = 1, append = false, background = false) => {
     const requestId = ++listVersion.current;
-    if (!append) {
+    if (!append && !background) {
       setListLoading(true);
       setListError('');
       selectedIdRef.current = '';
@@ -242,13 +239,13 @@ function QaPanelContent({
     }
   }, [courseId, courseVersionId, creatorPathId, creatorPathRevision, lessonId, ownerId, scope, search, status, tab]);
 
-  const loadQuestionDetail = useCallback(async (questionId: string, requestedPage = 1, append = false) => {
+  const loadQuestionDetail = useCallback(async (questionId: string, requestedPage = 1, append = false, background = false) => {
     const requestId = ++detailVersion.current;
-    if (!append) {
+    if (!append && !background) {
       setDetailLoading(true);
       setDetailError('');
       setSelectedQuestion(null);
-    } else setReplyPageLoading(true);
+    } else if (append) setReplyPageLoading(true);
     try {
       const response = await getQuestionAction(questionId, ownerId, { page: requestedPage, limit: PAGE_SIZE });
       if (requestId !== detailVersion.current || selectedIdRef.current !== questionId) return;
@@ -300,6 +297,18 @@ function QaPanelContent({
   useEffect(() => {
     if (initialQuestionId && initialTimestampSeconds !== undefined) onSeekVideo?.(initialTimestampSeconds);
   }, [initialQuestionId, initialTimestampSeconds, onSeekVideo]);
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || busyAction) return;
+      if (selectedIdRef.current) void loadQuestionDetail(selectedIdRef.current, 1, false, true);
+      else void loadQuestions(1, false, true);
+    };
+    const timer = window.setInterval(refresh, 15_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+  }, [loadQuestionDetail, loadQuestions, busyAction]);
 
   const permissionsFresh = Boolean(questionList) && !listLoading && !listError;
   const { availability, effectiveQaEnabled, canAsk } = getQaQuestionListState(questionList, supportEnabled, permissionsFresh);
@@ -460,7 +469,7 @@ function QaPanelContent({
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="course-learning-support-title" className="flex items-center gap-2 text-base font-bold text-slate-800"><MessageCircle className="size-5 text-primary" />{contentMode ? 'Hỏi đáp và FAQ' : 'Hỏi đáp bài học'}</h2>
-          <p className="mt-1 text-xs text-muted-foreground">Trao đổi với Creator, học viên khác và xem câu hỏi thường gặp.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Trao đổi riêng với Creator về bài học của bạn và xem câu hỏi thường gặp.</p>
         </div>
         {canAskWithCurrentContext ? <Button type="button" onClick={toggleQuestionForm} disabled={!permissionsFresh || busyAction === 'create'} aria-expanded={showQuestionForm}>{showQuestionForm ? 'Hủy' : 'Đặt câu hỏi'}</Button> : null}
       </header>
@@ -505,8 +514,7 @@ function QaPanelContent({
       <div className={'grid gap-3 ' + (questions.length > 0 || selectedQuestionId ? '@min-[52rem]/qa:grid-cols-[minmax(20rem,0.85fr)_minmax(0,1.15fr)]' : '')}>
         <div className={(selectedQuestionId ? 'hidden @min-[52rem]/qa:block ' : 'block ') + 'min-w-0 rounded-lg border border-slate-200 bg-white'}>
           <div className="border-b border-slate-200 p-3">
-            <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="Phạm vi câu hỏi">
-              <button type="button" role="tab" aria-selected={tab === 'all'} onClick={() => setTab('all')} className={'min-h-10 break-words whitespace-normal rounded-lg px-2 py-2 text-center text-sm font-semibold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ' + (tab === 'all' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-slate-50')}>Tất cả câu hỏi</button>
+            <div className="flex flex-col gap-2" role="tablist" aria-label="Phạm vi câu hỏi">
               <button type="button" role="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')} className={'min-h-10 break-words whitespace-normal rounded-lg px-2 py-2 text-center text-sm font-semibold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ' + (tab === 'mine' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-slate-50')}>Câu hỏi của tôi</button>
             </div>
             <form className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2" onSubmit={(event) => { event.preventDefault(); setSearch(searchInput.trim()); }}>
@@ -561,7 +569,7 @@ function QaPanelContent({
                   {detailLoading ? <LoadingState title="Đang tải hội thoại..." /> : detailError ? <ErrorState title="Không thể tải hội thoại" description={detailError} onRetry={() => void loadQuestionDetail(selectedQuestionId)} /> : selectedQuestion ? (
                     <>
                       <div className="flex flex-wrap items-center gap-2"><h3 className="min-w-0 flex-1 break-words text-base font-bold text-foreground">{selectedQuestion.title || 'Câu hỏi trong bài học'}</h3><span className={'rounded-full border px-2.5 py-1 text-xs font-semibold ' + STATE_STYLES[selectedQuestion.state]}>{STATE_LABELS[selectedQuestion.state]}</span></div>
-                      <p className="mt-1 text-xs text-muted-foreground">{selectedQuestion.courseTitle || 'Khóa học'}{selectedQuestion.lessonTitle ? ' · ' + selectedQuestion.lessonTitle : ''}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">{getLearnerQaContext(selectedQuestion.creatorPathTitle, selectedQuestion.courseTitle, selectedQuestion.lessonTitle) || 'Bài học'}</p>
                       <p className="mt-2 text-xs text-muted-foreground">{selectedQuestion.userName || 'Học viên'} · {new Date(selectedQuestion.createdAt).toLocaleString('vi-VN')}</p>
                     </>
                   ) : null}
@@ -579,7 +587,7 @@ function QaPanelContent({
                         {answer.videoTimestampSeconds != null ? <Button type="button" variant="ghost" size="sm" className="mt-2 px-2" onClick={() => onSeekVideo?.(answer.videoTimestampSeconds!)} disabled={!onSeekVideo}><Video className="mr-2 size-4" />Xem {formatTimestamp(answer.videoTimestampSeconds)}</Button> : null}
                       </article>
                     ))}
-                    {selectedQuestion.answerCount === 0 ? <p className="rounded-lg border border-dashed border-slate-300 px-4 py-5 text-center text-sm text-muted-foreground">Chưa có phản hồi. Creator và các học viên có thể cùng trao đổi tại đây.</p> : null}
+                    {selectedQuestion.answerCount === 0 ? <p className="rounded-lg border border-dashed border-slate-300 px-4 py-5 text-center text-sm text-muted-foreground">Chưa có phản hồi. Bạn và Creator có thể trao đổi riêng tại đây.</p> : null}
                     {canLoadMoreAnswers ? <Button type="button" variant="outline" className="w-full" disabled={replyPageLoading} onClick={() => void loadQuestionDetail(selectedQuestion.id, (selectedQuestion.answersPagination?.page ?? 1) + 1, true)}>{replyPageLoading ? 'Đang tải phản hồi...' : 'Xem thêm phản hồi'}</Button> : null}
                   </div>
                   {(selectedQuestion.permissions.canResolve && selectedQuestion.state !== 'RESOLVED' && selectedQuestion.state !== 'CLOSED') || (selectedQuestion.permissions.canReopen && (selectedQuestion.state === 'RESOLVED' || selectedQuestion.state === 'CLOSED')) ? (

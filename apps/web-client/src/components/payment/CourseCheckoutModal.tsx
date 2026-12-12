@@ -114,7 +114,7 @@ export function CourseCheckoutModal({
   const handleEnrollmentActivated = useCallback(() => {
     if (redirectTriggered.current) return;
     redirectTriggered.current = true;
-    toast('success', 'Thanh toán thành công', 'Quyền học đã được kích hoạt. Đang chuyển vào khóa học...');
+    toast('success', 'Thanh toán thành công', 'Quyền học đã được kích hoạt. Đang chuyển vào khóa học…');
     onOpenChange(false);
     router.push(learnHref);
   }, [learnHref, onOpenChange, router]);
@@ -124,10 +124,8 @@ export function CourseCheckoutModal({
     pollInFlight.current = true;
     if (clearError) setErrorMsg('');
     try {
-      const [orderRes, accessRes] = await Promise.all([
-        getOrderAction(activeOrder.orderId),
-        getEnrollmentStatusAction(courseId),
-      ]);
+      const accessRequest = getEnrollmentStatusAction(courseId).catch(() => null);
+      const orderRes = await getOrderAction(activeOrder.orderId);
 
       let nextStatus = activeOrder.status;
       let nextExpiresAt = activeOrder.expiresAt;
@@ -135,6 +133,7 @@ export function CourseCheckoutModal({
 
       if (orderRes.success && orderRes.data) {
         nextStatus = orderRes.data.status;
+        if (nextStatus === 'COMPLETED') onOpenChange(false);
         nextExpiresAt = orderRes.data.expiresAt;
         nextCheckoutEnabled = orderRes.data.checkoutEnabled !== false;
         onOrderUpdated({
@@ -145,10 +144,11 @@ export function CourseCheckoutModal({
           paymentInfo: nextCheckoutEnabled === false ? null : activeOrder.paymentInfo,
         });
       } else {
-        setErrorMsg(orderRes.message || 'Chưa kiểm tra được trạng thái đơn hàng.');
+        setErrorMsg(safeCreatorActionError(orderRes.code, 'Chưa kiểm tra được trạng thái đơn hàng.'));
       }
 
-      if (accessRes.success && accessRes.data) {
+      const accessRes = await accessRequest;
+      if (accessRes?.success && accessRes.data) {
         setEnrollment(accessRes.data.status);
         if (accessRes.data.status === 'ACTIVE') {
           handleEnrollmentActivated();
@@ -164,7 +164,7 @@ export function CourseCheckoutModal({
     } finally {
       pollInFlight.current = false;
     }
-  }, [activeOrder, courseId, handleEnrollmentActivated, onOrderUpdated]);
+  }, [activeOrder, courseId, handleEnrollmentActivated, onOpenChange, onOrderUpdated]);
 
   const resumeOrderPayment = useCallback(async (orderId: string) => {
     if (isSubmitting) return;
@@ -211,10 +211,10 @@ export function CourseCheckoutModal({
     }
   }, [activeOrder, open, refreshStatus, resumeOrderPayment]);
 
-  // Auto-poll payment & entitlement while waiting
+  // Continue checking access after confirmed payment closes the dialog.
   useEffect(() => {
-    if (!open || !activeOrder?.orderId) return;
-    if (enrollment === 'ACTIVE' || enrollment === 'REVOKED' || enrollment === 'ERROR') return;
+    if ((!open && status !== 'COMPLETED') || !activeOrder?.orderId) return;
+    if (enrollment === 'ACTIVE' || enrollment === 'REVOKED' || (enrollment === 'ERROR' && status !== 'COMPLETED')) return;
     const shouldPoll =
       (checkoutEnabled && status === 'PENDING') ||
       status === 'COMPLETED';
@@ -312,7 +312,9 @@ export function CourseCheckoutModal({
             : { status: 'PENDING', label: 'Chờ thanh toán' };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} aria-labelledby={titleId} aria-describedby={descId}>
+    <>
+    {!open && status === 'COMPLETED' && errorMsg && <p role="alert" className="text-sm text-destructive">{errorMsg}</p>}
+    <Dialog open={open && status !== 'COMPLETED'} onOpenChange={onOpenChange} aria-labelledby={titleId} aria-describedby={descId}>
       <DialogContent onClose={() => onOpenChange(false)} className="max-w-lg max-h-[95dvh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <DialogHeader>
           <DialogTitle id={titleId}>
@@ -511,5 +513,6 @@ export function CourseCheckoutModal({
         )}
       </DialogContent>
     </Dialog>
+    </>
   );
 }

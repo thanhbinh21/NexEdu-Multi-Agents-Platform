@@ -62,7 +62,10 @@ export async function saveCreatorLearningPathAction(pathId: string, input: { com
   const result = await callApi<CreatorLearningPathOwnerDto & { replayed?: boolean }>(`${OWNER}/${encodeURIComponent(pathId)}/draft-save`, {
     method: 'POST', body: JSON.stringify(input), cache: 'no-store',
   }, true);
-  if (result.success) revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
+  if (result.success) {
+    revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
+    revalidatePath('/creator/studio/learning-paths');
+  }
   return result;
 }
 
@@ -92,6 +95,7 @@ export async function publishCreatorLearningPathAction(pathId: string, input: Cr
     method: 'POST', body: JSON.stringify(input), cache: 'no-store',
   }, true);
   if (result.success) {
+    revalidatePath('/creator/studio/learning-paths');
     revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
     revalidatePath('/creator-paths');
     revalidateTag('creator-learning-paths', 'max');

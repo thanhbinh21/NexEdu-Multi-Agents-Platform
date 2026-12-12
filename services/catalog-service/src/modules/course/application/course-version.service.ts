@@ -196,6 +196,23 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
   const importedArticleLessonKeys = new Set((creatorComposition?.imports ?? [])
     .filter((entry) => entry.sourceKind === 'CONTENT' && entry.sourceContentDocument?.lesson.format === 'ARTICLE')
     .flatMap((entry) => entry.targetLessonKeys));
+  const rawAuthoringDraft =
+    course.authoringDraft && typeof course.authoringDraft === 'object' && !Array.isArray(course.authoringDraft)
+      ? (course.authoringDraft as Record<string, unknown>)
+      : null;
+  const effective = computeEffectiveCourseMetadata(
+    {
+      title: course.title,
+      description: course.description,
+      thumbnail: course.thumbnail,
+      level: course.level,
+      categoryId: (course as { categoryId?: string | null }).categoryId ?? null,
+      price: Number(course.price ?? 0),
+      draftPrice: course.draftPrice !== null && course.draftPrice !== undefined ? Number(course.draftPrice) : null,
+      authoringDraft: rawAuthoringDraft,
+    },
+    (course as { status?: string }).status === 'PUBLISHED',
+  );
   let creatorContentDocument = courseCreatorContentDocument(course);
   const contentOnly = input.completionMode === 'CONTENT_ONLY';
   if (contentOnly && Number(course.draftPrice ?? course.price) !== 0 && !creatorContent && !isCreatorContent) throw new UnprocessableEntityException('Content-first completion is only available for free courses');
@@ -240,16 +257,16 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
           : { kind: 'MEDIA' as const, mediaAssetId: sourceLesson.mediaAssetId ?? sourceLesson.videoUrl };
         if (source.kind === 'MEDIA' && !isUuid(source.mediaAssetId)) throw new UnprocessableEntityException('Video Content requires an uploaded or supported YouTube video');
         creatorContentDocument = parseCreatorContentDocument({
-          title: course.title,
-          description: course.description?.trim() || `Bài học ${course.title}`,
+          title: effective.title,
+          description: effective.description?.trim() || `Bài học ${effective.title}`,
           priceVnd: Number(course.draftPrice ?? course.price),
           lesson: { stableLessonKey: `lesson:${sourceLesson.id}`, title: sourceLesson.title, format: 'VIDEO', source },
           practice: [],
         });
       } else if (hasUsableLessonContent(sourceLesson.content)) {
         creatorContentDocument = parseCreatorContentDocument({
-          title: course.title,
-          description: course.description?.trim() || `Bài đọc ${course.title}`,
+          title: effective.title,
+          description: effective.description?.trim() || `Bài đọc ${effective.title}`,
           priceVnd: Number(course.draftPrice ?? course.price),
           lesson: { stableLessonKey: `lesson:${sourceLesson.id}`, title: sourceLesson.title, format: 'ARTICLE', source: { kind: 'TEXT', body: sourceLesson.content } },
           practice: [],
@@ -260,8 +277,8 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     }
     const refreshedDocument = parseCreatorContentDocument({
       ...creatorContentDocument,
-      title: course.title,
-      description: course.description?.trim() || creatorContentDocument.description,
+      title: effective.title,
+      description: effective.description?.trim() || creatorContentDocument.description,
       priceVnd: Number(course.draftPrice ?? course.price),
       lesson: { ...creatorContentDocument.lesson, stableLessonKey: `lesson:${sourceLesson.id}`, title: sourceLesson.title },
     });
@@ -383,25 +400,6 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     optionalPracticeMinutes,
     optionalPracticeSource: optionalPracticeMinutes === null ? 'UNKNOWN' as const : 'CREATOR_ESTIMATE' as const,
   };
-
-  const rawAuthoringDraft =
-    course.authoringDraft && typeof course.authoringDraft === 'object' && !Array.isArray(course.authoringDraft)
-      ? (course.authoringDraft as Record<string, unknown>)
-      : null;
-
-  const effective = computeEffectiveCourseMetadata(
-    {
-      title: course.title,
-      description: course.description,
-      thumbnail: course.thumbnail,
-      level: course.level,
-      categoryId: (course as { categoryId?: string | null }).categoryId ?? null,
-      price: Number(course.price ?? 0),
-      draftPrice: course.draftPrice !== null && course.draftPrice !== undefined ? Number(course.draftPrice) : null,
-      authoringDraft: rawAuthoringDraft,
-    },
-    (course as { status?: string }).status === 'PUBLISHED',
-  );
 
   const definition = {
     courseId: course.id,

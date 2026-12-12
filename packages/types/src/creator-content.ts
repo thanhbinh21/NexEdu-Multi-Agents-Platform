@@ -69,6 +69,9 @@ const practiceSchema = z.object({
   order: z.number().int().min(0).max(49),
 }).strict();
 
+/** Shared Creator practice validation for authoring forms and API contracts. */
+export const CreatorContentPracticeSchema = practiceSchema;
+
 const creatorContentSchema = z.object({
   title: safeText(3, 150),
   description: safeMultilineText(10, 4_000),
@@ -76,7 +79,7 @@ const creatorContentSchema = z.object({
   priceVnd: z.number().int().min(0).max(1_000_000_000).optional(),
   lesson: lessonSchema,
   attachments: z.array(attachmentSchema).max(10).default([]),
-  practice: z.array(practiceSchema).max(50).default([]),
+  practice: z.array(CreatorContentPracticeSchema).max(50).default([]),
 }).strict().superRefine((document, context) => {
   const keys = new Set<string>();
   const orders = new Set<number>();
@@ -197,6 +200,8 @@ export interface CreatorContentLearningAnalyticsDto {
 }
 
 export interface CreatorQaInboxQuestionDto {
+  creatorPathTitle?: string | null;
+  lastOfficialAnswerAt?: string | null;
   id: string;
   courseId: string;
   courseVersionId: string | null;

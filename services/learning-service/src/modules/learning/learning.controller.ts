@@ -3925,7 +3925,7 @@ export class LearningController {
       try { await this.resolveQaRequestedContext(actorId, actorRole, question.courseId, question.courseVersionId, question.creatorPathId, question.creatorPathRevision); }
       catch (error) { if (error instanceof QaContextConflictError) activeEnrollment = false; else throw error; }
     }
-    const canAccess = isAdmin || policy.canManage || activeEnrollment;
+    const canAccess = isAdmin || policy.canManage || (isQuestionAuthor && activeEnrollment);
     const permissions = getQaPermissions(this.qaLifecycleQuestion(question), {
       isQuestionAuthor,
       canManage: policy.canManage,
@@ -4056,6 +4056,8 @@ export class LearningController {
     }
 
     const status = typeof req.query.status === 'string' ? req.query.status.toLowerCase() : 'all';
+    const bucket = req.query.bucket;
+    const learner = typeof req.query.learner === 'string' ? req.query.learner.trim() : '';
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const sort = typeof req.query.sort === 'string' ? req.query.sort.toLowerCase() : 'activity';
     const moderation = typeof req.query.moderation === 'string' ? req.query.moderation.toLowerCase() : 'all';
@@ -4078,7 +4080,9 @@ export class LearningController {
       : typeof req.query.creatorPathRevision === 'string' ? Number(req.query.creatorPathRevision) : NaN;
     const questionId = typeof req.query.questionId === 'string' ? req.query.questionId.trim() : '';
     if (!['all', 'unanswered', 'answered', 'pending', 'follow_up', 'resolved', 'closed'].includes(status)
-      || !['activity', 'newest', 'oldest'].includes(sort)
+      || !['activity', 'newest', 'oldest', 'last_reply'].includes(sort)
+      || (bucket !== undefined && bucket !== 'needs_reply' && bucket !== 'replied')
+      || (req.query.learner !== undefined && (typeof req.query.learner !== 'string' || learner.length > 120))
       || !['all', 'locked', 'hidden'].includes(moderation)
       || (req.query.unread !== undefined && unread === undefined)
       || !Number.isSafeInteger(page) || page < 1
@@ -4127,21 +4131,26 @@ export class LearningController {
       if (dateRange) contextWhere.createdAt = { gte: dateRange.from, lt: dateRange.to };
       const matchingUserIds: string[] = [];
       const matchingLessonIds: string[] = [];
-      if (q) {
+      const learnerIds: string[] = [];
+      if (q || learner) {
         const [participants, versionGroups] = await Promise.all([
           this.prisma.question.groupBy({by:['userId'],where:contextWhere as any}),
           this.prisma.question.groupBy({by:['courseVersionId'],where:contextWhere as any}),
         ]);
         for (let offset=0;offset<participants.length;offset+=100) {
           const users = await getUsersBatch(participants.slice(offset,offset+100).map(item=>item.userId));
-          for(const [id,user] of Object.entries(users))if(user.name.toLocaleLowerCase().includes(q.toLocaleLowerCase()))matchingUserIds.push(id);
+          for (const [id, user] of Object.entries(users)) {
+            if (q && user.name.toLocaleLowerCase().includes(q.toLocaleLowerCase())) matchingUserIds.push(id);
+            if (learner && user.name.toLocaleLowerCase().includes(learner.toLocaleLowerCase())) learnerIds.push(id);
+          }
         }
-        for(const group of versionGroups) {
+        for(const group of q ? versionGroups : []) {
           if(!group.courseVersionId)continue;
           const version = await getCourseVersionById(group.courseVersionId,{throwOnUnavailable:true});
           for(const lesson of version?.sections.flatMap(section=>section.lessons)??[])if(lesson.title.toLocaleLowerCase().includes(q.toLocaleLowerCase()))matchingLessonIds.push(lesson.id,lesson.stableLessonKey,lesson.stableLessonKey.replace(/^lesson:/,''));
         }
       }
+      if (learner) contextWhere.userId = { in: learnerIds };
       if (q) {
         contextWhere.AND = [{
           OR: [
@@ -4157,6 +4166,12 @@ export class LearningController {
       const needsReply = await this.getNeedsReplyContextFilter(visibleWhere, userId, userRole);
       const statusWhere: Record<string, unknown> = { ...visibleWhere };
       const statusConditions: Record<string, unknown>[] = [];
+      const pendingCondition = { AND: [{ state: { in: ['PENDING', 'FOLLOW_UP'] } }, { lockedAt: null }, needsReply.where] };
+      if (bucket === 'needs_reply') statusConditions.push(pendingCondition);
+      if (bucket === 'replied') statusConditions.push({
+        answers: { some: { isOfficialAnswer: true, isHidden: false, deletedAt: null } },
+        NOT: pendingCondition,
+      });
       if (status === 'unanswered') {
         statusConditions.push({ state: { in: ['PENDING', 'FOLLOW_UP'] } }, { lockedAt: null }, needsReply.where);
       } else if (status === 'pending') {
@@ -4183,6 +4198,33 @@ export class LearningController {
         : sort === 'newest'
           ? [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
           : [{ lastActivityAt: 'desc' as const }, { id: 'desc' as const }];
+      const questionInclude = {
+        _count: { select: { answers: { where: { isHidden: false, deletedAt: null } } } },
+        creatorReads: { where: { creatorId: userId }, select: { isUnread: true } },
+      } as const;
+      // Aggregate official replies before pagination; learner activity and lifecycle changes do not affect this order.
+      const loadQuestions = async () => {
+        if (sort !== 'last_reply') return this.prisma.question.findMany({
+          where: statusWhere as Prisma.QuestionWhereInput, include: questionInclude, orderBy,
+          skip: (page - 1) * limit, take: limit,
+        });
+        const replies = await this.prisma.answer.groupBy({
+          by: ['questionId'],
+          where: { isOfficialAnswer: true, isHidden: false, deletedAt: null, question: statusWhere as Prisma.QuestionWhereInput },
+          _max: { createdAt: true },
+          orderBy: [{ _max: { createdAt: 'desc' } }, { questionId: 'desc' }],
+          skip: (page - 1) * limit, take: limit,
+        });
+        const rows = await this.prisma.question.findMany({
+          where: { AND: [statusWhere as Prisma.QuestionWhereInput, { id: { in: replies.map(reply => reply.questionId) } }] },
+          include: questionInclude,
+        });
+        const byId = new Map(rows.map(row => [row.id, row]));
+        return replies.flatMap(reply => {
+          const row = byId.get(reply.questionId);
+          return row ? [{ ...row, lastOfficialAnswerAt: reply._max.createdAt?.toISOString() ?? null }] : [];
+        });
+      };
       const [allCount, answeredCount, resolvedCount, closedCount, moderationCount, unreadCount, questions, pinnedRow] = await Promise.all([
         this.prisma.question.count({ where: visibleWhere as any }),
         this.prisma.question.count({ where: { ...visibleWhere, state: 'ANSWERED' } as any }),
@@ -4193,16 +4235,7 @@ export class LearningController {
           { creatorReads: { none: { creatorId: userId } } },
           { creatorReads: { some: { creatorId: userId, isUnread: true } } },
         ] } as any }),
-        this.prisma.question.findMany({
-          where: statusWhere as any,
-          include: {
-            _count: { select: { answers: { where: { isHidden: false, deletedAt: null } } } },
-            creatorReads: { where: { creatorId: userId }, select: { isUnread: true } },
-          },
-          orderBy,
-          skip: (page - 1) * limit,
-          take: limit,
-        }),
+        loadQuestions(),
         questionId
           ? this.prisma.question.findFirst({
             where: { id: questionId, ...contextWhere } as any,
@@ -4232,6 +4265,7 @@ export class LearningController {
           AND (${pathRevision ?? null}::integer IS NULL OR question.creator_path_revision = ${pathRevision ?? null})
           AND (${dateRange?.from ?? null}::timestamp IS NULL OR question.created_at >= ${dateRange?.from ?? null})
           AND (${dateRange?.to ?? null}::timestamp IS NULL OR question.created_at < ${dateRange?.to ?? null})
+          AND (${learner || null}::text IS NULL OR question.user_id = ANY(${learnerIds}::text[]))
           AND (${q || null}::text IS NULL OR question.title ILIKE '%' || ${q || null} || '%'
             OR question.content ILIKE '%' || ${q || null} || '%'
             OR question.user_id = ANY(${matchingUserIds}::text[])
@@ -4242,6 +4276,9 @@ export class LearningController {
         this.enrichQaQuestionRows(questions),
         pinnedRow ? this.enrichQaQuestionRows([pinnedRow]) : Promise.resolve([]),
       ]);
+      const pathMetadata = await getCreatorPathsMetadataBatch(Array.from(new Set(
+        [...enrichedQuestions, ...enrichedPinned].flatMap(question => typeof question.creatorPathId === 'string' ? [question.creatorPathId] : []),
+      )));
       const policyCache = new Map<string, ReturnType<typeof this.resolveQaPolicy>>();
       const addPermissions = async (question: any) => {
         const key = [question.courseId, question.courseVersionId, question.creatorPathId, question.creatorPathRevision].join(':');
@@ -4267,6 +4304,7 @@ export class LearningController {
         });
         return {
           ...question,
+          creatorPathTitle: pathMetadata[question.creatorPathId]?.title ?? null,
           effectiveQaEnabled: policy.effectiveQaEnabled,
           permissions,
           isUnread: question.creatorReads?.length ? question.creatorReads.some((read: { isUnread: boolean }) => read.isUnread) : true,
@@ -4500,7 +4538,7 @@ export class LearningController {
       const access = await this.getQuestionQaAccess(question, actorId, actorRole);
       if(!access.canAccess || !access.permissions.canView)
         return this.qaReply(req, 403, null, 'Bạn không có quyền xem hội thoại này.');
-      const where = { questionId: question.id, isHidden: false, deletedAt: null };
+      const where = { questionId: question.id, isHidden: false, deletedAt: null, OR: [{ userId: question.userId }, { isOfficialAnswer: true }] };
       const [answers, total] = await Promise.all([
         this.prisma.answer.findMany({ where, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], skip: (page - 1) * limit, take: limit }),
         this.prisma.answer.count({ where }),
@@ -4566,7 +4604,7 @@ export class LearningController {
       const lessonId = typeof req.query.lessonId === 'string' ? req.query.lessonId : undefined;
       if(lessonId && (!policy.version || !versionContainsLesson(policy.version, lessonId)))
         return this.qaReply(req, 400, null, 'Bài học không thuộc phiên bản đã chọn.');
-      const where: any = { courseId, courseVersionId: versionId, creatorPathId: pathId, visibility: 'COURSE', deletedAt: null, isHidden: false, ...(ownOnly ? { userId: actorId } : {}) };
+      const where: any = { courseId, courseVersionId: versionId, creatorPathId: pathId, visibility: 'COURSE', deletedAt: null, isHidden: false, ...(ownOnly || (!policy.canManage && actorRole !== 'ADMIN') ? { userId: actorId } : {}) };
       if(pathId)
         where.creatorPathRevision = context.creatorPathRevision;
       if(lessonId)

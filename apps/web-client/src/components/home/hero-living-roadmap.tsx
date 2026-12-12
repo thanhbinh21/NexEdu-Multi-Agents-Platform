@@ -7,7 +7,6 @@ import {
   Code2,
   Container,
   Database,
-  GitBranch,
   Server,
   Sparkles,
 } from 'lucide-react';
@@ -335,7 +334,7 @@ export function HeroLivingRoadmap() {
   const [selectedTrackIndex, setSelectedTrackIndex] = useState(0);
   const [activeMilestoneIndex, setActiveMilestoneIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
-  const [focusedNode, setFocusedNode] = useState<number | null>(null);
+  const [hoveredNode, setHoveredNode] = useState<number | null>(null);
 
   const currentTrack = LIVING_TRACKS[selectedTrackIndex] ?? LIVING_TRACKS[0];
   const activeMilestone = currentTrack.milestones[activeMilestoneIndex] ?? currentTrack.milestones[0];
@@ -375,17 +374,14 @@ export function HeroLivingRoadmap() {
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => {
         setIsPaused(false);
-        setFocusedNode(null);
+        setHoveredNode(null);
       }}
       onFocus={() => setIsPaused(true)}
-      onBlur={() => {
-        setIsPaused(false);
-        setFocusedNode(null);
-      }}
-      className="relative flex flex-col gap-2.5 rounded-2xl border border-white/90 bg-white/80 p-3.5 shadow-lg shadow-blue-900/10 backdrop-blur-xl transition-all sm:p-4"
-      aria-label="Xem trước cấu trúc lộ trình tương tác"
+      onBlur={() => setIsPaused(false)}
+      className="relative flex flex-col gap-3 rounded-3xl border border-white/90 bg-white/70 p-4 shadow-2xl shadow-blue-900/10 backdrop-blur-2xl transition-all sm:p-5"
+      aria-label="Sơ đồ Living Roadmap tương tác"
     >
-      {/* Top Track Selector Pills */}
+      {/* Top Floating Track Selector Pills */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           role="tablist"
@@ -404,10 +400,10 @@ export function HeroLivingRoadmap() {
                 aria-selected={isSelected}
                 aria-controls={`hero-panel-${track.id}`}
                 onClick={() => handleTrackChange(idx)}
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                   isSelected
-                    ? 'bg-primary text-white shadow-sm shadow-primary/25 font-bold'
-                    : 'border border-border/70 bg-white/85 text-muted-foreground hover:bg-white hover:text-foreground'
+                    ? 'bg-primary text-white shadow-md shadow-primary/25 font-bold'
+                    : 'border border-border/70 bg-white/80 text-muted-foreground hover:bg-white hover:text-foreground'
                 }`}
               >
                 <RoleIcon className="size-3.5 shrink-0" aria-hidden="true" />
@@ -417,21 +413,30 @@ export function HeroLivingRoadmap() {
           })}
         </div>
 
-        <span className="hidden text-[11px] font-medium text-muted-foreground sm:inline">
-          Xem trước lộ trình
-        </span>
+        {/* Live motion status badge */}
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/80 bg-emerald-50/80 px-2.5 py-0.5 text-[10.5px] font-semibold text-emerald-800">
+            <span
+              className={`inline-block size-1.5 rounded-full bg-emerald-500 ${
+                !isPaused ? 'motion-safe:animate-pulse' : ''
+              }`}
+              aria-hidden="true"
+            />
+            {isPaused ? 'Tạm dừng xem' : 'Living Flow'}
+          </span>
+        </div>
       </div>
 
-      {/* Roadmap Preview Canvas */}
+      {/* Living Roadmap Expansive Vector Canvas */}
       <div
         id={`hero-panel-${currentTrack.id}`}
         role="tabpanel"
         aria-labelledby={`hero-tab-${currentTrack.id}`}
-        className="relative overflow-hidden rounded-xl border border-primary/15 bg-gradient-to-b from-white/95 via-blue-50/25 to-white/90 p-1.5 shadow-inner"
+        className="relative overflow-hidden rounded-2xl border border-primary/20 bg-gradient-to-b from-white/95 via-blue-50/20 to-white/90 p-2 shadow-inner"
       >
         <svg
-          viewBox="0 0 580 280"
-          className="h-auto max-h-[168px] w-full select-none sm:max-h-none"
+          viewBox="0 0 580 300"
+          className="h-auto w-full select-none"
           aria-label={`Sơ đồ phân nhánh kỹ năng cho ${currentTrack.title}`}
         >
           <defs>
@@ -568,7 +573,8 @@ export function HeroLivingRoadmap() {
           {/* 4 Interactive Milestone Nodes */}
           {m.map((milestone, idx) => {
             const isActive = idx === activeMilestoneIndex;
-            const isHighlighted = focusedNode === idx;
+            const isCompleted = idx < activeMilestoneIndex;
+            const isHovered = hoveredNode === idx;
             const x = milestone.node.x;
             const y = milestone.node.y;
 
@@ -585,21 +591,21 @@ export function HeroLivingRoadmap() {
                     handleStepClick(idx);
                   }
                 }}
-                onFocus={() => setFocusedNode(idx)}
-                onMouseEnter={() => setFocusedNode(idx)}
-                onMouseLeave={() => setFocusedNode(null)}
+                onMouseEnter={() => setHoveredNode(idx)}
+                onMouseLeave={() => setHoveredNode(null)}
                 className="cursor-pointer transition-transform focus:outline-none"
               >
-                {/* Focus / Active Ring */}
-                {(isActive || isHighlighted) && (
+                {/* Outer Breathing Pulse Halo */}
+                {isActive && (
                   <circle
                     cx={x}
                     cy={y}
-                    r="29"
+                    r="30"
                     fill="none"
                     stroke="#2563eb"
-                    strokeWidth={isHighlighted ? '2.5' : '1.5'}
-                    strokeOpacity={isHighlighted ? '0.85' : '0.35'}
+                    strokeWidth="2"
+                    strokeOpacity="0.4"
+                    className="motion-safe:animate-pulse-ring"
                   />
                 )}
 
@@ -607,10 +613,16 @@ export function HeroLivingRoadmap() {
                 <circle
                   cx={x}
                   cy={y}
-                  r={isActive || isHighlighted ? 23 : 20}
+                  r={isActive || isHovered ? 24 : 21}
                   fill="#ffffff"
-                  stroke={isActive ? '#2563eb' : 'rgba(148, 163, 184, 0.75)'}
-                  strokeWidth={isActive ? 3 : 2}
+                  stroke={
+                    isActive
+                      ? '#2563eb'
+                      : isCompleted
+                        ? '#059669'
+                        : 'rgba(148, 163, 184, 0.7)'
+                  }
+                  strokeWidth={isActive ? 3.5 : 2}
                   filter="url(#living-node-shadow)"
                   className="transition-all duration-300"
                 />
@@ -619,30 +631,49 @@ export function HeroLivingRoadmap() {
                 <circle
                   cx={x}
                   cy={y}
-                  r={isActive ? 15 : 13}
-                  fill={isActive ? '#2563eb' : '#f8fafc'}
+                  r={isActive ? 16 : 14}
+                  fill={
+                    isActive
+                      ? '#2563eb'
+                      : isCompleted
+                        ? '#ecfdf5'
+                        : '#f8fafc'
+                  }
                   className="transition-colors duration-300"
                 />
 
-                {/* Node Center Step Number */}
-                <text
-                  x={x}
-                  y={y + 4.5}
-                  textAnchor="middle"
-                  fill={isActive ? '#ffffff' : '#475569'}
-                  fontSize="12"
-                  fontFamily="monospace"
-                  fontWeight="800"
-                >
-                  {milestone.step}
-                </text>
+                {/* Node Center Label (Checkmark or Number) */}
+                {isCompleted ? (
+                  <text
+                    x={x}
+                    y={y + 4.5}
+                    textAnchor="middle"
+                    fill="#059669"
+                    fontSize="13"
+                    fontWeight="900"
+                  >
+                    ✓
+                  </text>
+                ) : (
+                  <text
+                    x={x}
+                    y={y + 4.5}
+                    textAnchor="middle"
+                    fill={isActive ? '#ffffff' : '#64748b'}
+                    fontSize="12"
+                    fontFamily="monospace"
+                    fontWeight="800"
+                  >
+                    {milestone.step}
+                  </text>
+                )}
 
                 {/* Milestone Node Phase Pill */}
-                <g transform={`translate(${x}, ${y + (idx % 2 === 0 ? 35 : -35)})`}>
+                <g transform={`translate(${x}, ${y + (idx % 2 === 0 ? 36 : -36)})`}>
                   <rect
-                    x="-54"
+                    x="-55"
                     y="-12"
-                    width="108"
+                    width="110"
                     height="24"
                     rx="12"
                     fill={isActive ? '#1e3a8a' : '#ffffff'}
@@ -667,33 +698,33 @@ export function HeroLivingRoadmap() {
         </svg>
 
         {/* Legend strip overlay on canvas bottom */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-blue-100/70 bg-white/80 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-blue-100/70 bg-white/75 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur-sm">
           <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5 font-medium text-foreground/80">
+            <span className="flex items-center gap-1 font-medium text-foreground/80">
               <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
-              Tuyến chính
+              Tuyến chính (Trunk)
             </span>
-            <span className="flex items-center gap-1.5 font-medium text-foreground/80">
+            <span className="flex items-center gap-1 font-medium text-foreground/80">
               <span className="size-2 rounded-full bg-amber-500" aria-hidden="true" />
-              Nhánh mở rộng
+              Nhánh mở rộng (Branch)
             </span>
           </div>
-          <span className="hidden text-[11px] text-muted-foreground sm:inline">Chọn mốc để xem chi tiết</span>
+          <span className="text-[10.5px] text-muted-foreground">Nhấp vào node để xem nội dung</span>
         </div>
       </div>
 
       {/* Integrated Milestone Insight Bar */}
-      <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-primary/15 bg-gradient-to-r from-blue-50/80 via-white/95 to-indigo-50/50 p-3 sm:flex-row sm:items-center">
-        <div className="min-w-0 space-y-1">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-primary/20 bg-gradient-to-r from-blue-50/80 via-white/95 to-indigo-50/60 p-3.5 shadow-sm">
+        <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className="flex size-5.5 shrink-0 items-center justify-center rounded-md bg-primary font-mono text-[11px] font-bold text-white">
+            <span className="flex size-5.5 items-center justify-center rounded-lg bg-primary font-mono text-[10.5px] font-bold text-white shadow-xs">
               {activeMilestone.step}
             </span>
-            <span className="truncate text-xs font-bold text-foreground sm:text-sm">
+            <span className="text-xs font-bold text-foreground truncate">
               {activeMilestone.title}
             </span>
             <span
-              className={`inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
+              className={`inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0 ${
                 activeMilestone.importance === 'Required'
                   ? 'border border-blue-300 bg-blue-100/90 text-blue-900'
                   : activeMilestone.importance === 'Recommended'
@@ -705,7 +736,7 @@ export function HeroLivingRoadmap() {
             </span>
           </div>
 
-          <p className="line-clamp-1 text-xs text-muted-foreground">
+          <p className="text-[11.5px] text-muted-foreground leading-normal line-clamp-1">
             {activeMilestone.focus}
           </p>
 
@@ -713,7 +744,7 @@ export function HeroLivingRoadmap() {
             {activeMilestone.topics.map((topic) => (
               <span
                 key={topic.name}
-                className="inline-flex items-center gap-1 rounded-md border border-primary/15 bg-white/90 px-2 py-0.5 text-[11px] font-medium text-primary"
+                className="inline-flex items-center gap-1 rounded-md border border-primary/20 bg-white/90 px-1.5 py-0.5 text-[10.5px] font-medium text-primary shadow-2xs"
               >
                 {renderTechMiniBadge(topic.tech)}
                 <span>{topic.name}</span>
@@ -724,9 +755,9 @@ export function HeroLivingRoadmap() {
 
         <Link
           href={`/roadmaps/${currentTrack.slug}`}
-          className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-sm shadow-primary/20 transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-md shadow-primary/25 hover:bg-primary/90 hover:shadow-primary/35 transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          Xem {currentTrack.shortName}
+          Khám phá {currentTrack.shortName}
           <ArrowRight className="size-3.5" aria-hidden="true" />
         </Link>
       </div>

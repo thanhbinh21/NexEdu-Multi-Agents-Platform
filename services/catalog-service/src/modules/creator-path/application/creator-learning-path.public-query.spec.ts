@@ -30,23 +30,27 @@ describe('listPublicCardsPaginated', () => {
 
 describe('Creator Path reader links', () => {
   it('opens historical owned learning through the reader rather than a retired Course product page', async () => {
+    const learningOutcomes = ['Thiết kế luồng API an toàn'];
     const service = new CreatorLearningPathService({
       course: { findMany: vi.fn().mockResolvedValue([{
         id: 'historical-course', slug: 'old-course', title: 'Historical learning', price: 0,
         status: 'PUBLISHED', discoveryStatus: 'VISIBLE', servingStatus: 'AVAILABLE', saleStatus: 'OPEN', versions: [],
       }]) },
     } as never, {} as never);
+    const document = {
+      title: 'Preserved path', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      learningOutcomes,
+      stages: [{ id: 'stage-1', title: 'Stage', entries: [{ id: 'entry-1', kind: 'COURSE', courseId: 'historical-course', context: '' }] }],
+    };
     const result = await service['toPublicView']({
       id: 'path-1', slug: 'preserved-path', creatorId: 'creator-1', publicRevision: 1,
       publishedAt: new Date('2026-01-01T00:00:00Z'), publicFingerprint: 'unchanged',
-    } as never, {
-      title: 'Preserved path', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
-      stages: [{ id: 'stage-1', title: 'Stage', entries: [{ id: 'entry-1', kind: 'COURSE', courseId: 'historical-course', context: '' }] }],
-    });
+    } as never, document as never);
     const entry = result.stages[0].entries[0];
     expect(entry.href).toBe('/learn/historical-course?returnTo=%2Fcreator-paths%2Fpreserved-path');
     expect(entry.availability).toBe('AVAILABLE');
     expect(result.id).toBe('path-1');
     expect(result.fingerprint).toBe('unchanged');
+    expect((result as unknown as { learningOutcomes?: string[] }).learningOutcomes).toEqual(learningOutcomes);
   });
 });

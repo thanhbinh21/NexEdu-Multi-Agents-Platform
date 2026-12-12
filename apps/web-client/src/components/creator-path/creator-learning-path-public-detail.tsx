@@ -2,9 +2,10 @@
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
+import Image from 'next/image';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, useTransition } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, BookOpen, Clock3, ExternalLink, List, LockKeyhole, Network, RefreshCw, Route } from 'lucide-react';
+import { ArrowLeft, BookOpen, Clock3, ExternalLink, List, Loader2, LockKeyhole, Network, RefreshCw, Route } from 'lucide-react';
 import type { CreatorLearningPathPublicDto, CreatorLearningPathPublicEntryView } from '@lms/types';
 import {
   createCreatorPathOrderAction,
@@ -25,6 +26,12 @@ import { getCreatorPathListedPrice } from '@/lib/creator/creator-path-pricing';
 import { resolveCreatorPathAssetUrl } from '@/lib/creator/creator-path-asset-url';
 import { withNestedReturnIntent, withReturnIntent } from '@/lib/return-intent';
 import { cn } from '@/lib/utils';
+import { extractCreatorPathDescriptionPoints } from '@/lib/creator/creator-path-description';
+
+const subscribeToHydration = () => () => {};
+const clientHydrationSnapshot = () => true;
+const serverHydrationSnapshot = () => false;
+const DEFAULT_PATH_COVER = '/illustrations/creator-workflow.png';
 import { useAppSelector } from '@/lib/redux/hooks';
 
 export function scheduleTransferExpiry(expiresAt: string, onExpire: () => void): () => void {
@@ -35,7 +42,7 @@ export function scheduleTransferExpiry(expiresAt: string, onExpire: () => void):
 }
 
 export function shouldCloseCreatorPathCheckout(status: OrderStatus): boolean {
-  return status === 'EXPIRED';
+  return status === 'EXPIRED' || status === 'COMPLETED';
 }
 
 export function shouldIgnoreCreatorPathOrderPoll(status: OrderStatus, locallyExpired: boolean): boolean {
@@ -143,8 +150,13 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   const returnPath = `${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
   const loginHref = withReturnIntent('/login', returnPath);
   const clientLearnerId = useAppSelector((state) => state.auth.user?.id);
-  const restoringSession = useAppSelector((state) => state.auth.isLoading);
-  const learnerId = clientLearnerId ?? (restoringSession ? initialAccess.learnerId : null);
+  const authLoading = useAppSelector((state) => state.auth.isLoading);
+  const hydrated = useSyncExternalStore(subscribeToHydration, clientHydrationSnapshot, serverHydrationSnapshot);
+  const restoringSession = hydrated ? authLoading : initialAccess.status === 'waiting';
+  const learnerId = hydrated ? clientLearnerId ?? (restoringSession ? initialAccess.learnerId : null) : initialAccess.learnerId;
+  const coverSource = resolveCreatorPathAssetUrl(path?.thumbnailUrl) || DEFAULT_PATH_COVER;
+  const [failedCoverSource, setFailedCoverSource] = useState<string | null>(null);
+  const coverImage = failedCoverSource === coverSource ? DEFAULT_PATH_COVER : coverSource;
   const [sectionsView, setSectionsView] = useState(false);
   const [refreshing, startRefresh] = useTransition();
   const [quote, setQuote] = useState<CreatorPathPurchaseQuoteDto | null>(null);
@@ -176,14 +188,18 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   const access = accessUpdate && accessUpdate.learnerId === learnerId
     ? accessUpdate
     : initialAccess.learnerId === learnerId ? initialAccess : null;
-  const accessChecking = refreshing || ((access?.status === 'waiting' || !access) && Boolean(learnerId || restoringSession));
+  const paidAccessPending = orderStatus === 'COMPLETED' && !checkoutAccessReady;
+  const accessChecking = restoringSession || paidAccessPending || refreshing || ((access?.status === 'waiting' || !access) && Boolean(learnerId || restoringSession));
   const accessUnavailable = !accessChecking && access?.status === 'failed';
   const canPurchase = !accessChecking && !accessUnavailable;
   const enrolledContentVersions = readManifestContentVersions(access?.manifest);
   const enrollmentProgress = readLearnerPathProgress(access?.manifest);
   const enrolledContentIds = Object.keys(enrolledContentVersions);
   const listedPrice = path ? getCreatorPathListedPrice(path) : null;
+  const learningOutcomes = path?.learningOutcomes?.filter((outcome) => outcome.trim().length > 0) ?? [];
   const isPaidPath = listedPrice !== null && listedPrice > 0;
+  const descriptionPoints = path ? extractCreatorPathDescriptionPoints(path.description) : [];
+  const hasLearningDetails = Boolean(learningOutcomes.length || path?.goal.trim());
   const freeContent = path?.schemaVersion === 2
     ? path.stages.flatMap((stage) => stage.entries)
       .find((entry) => entry.kind === 'CONTENT' && entry.availability === 'AVAILABLE' && entry.contentId === path.trialContentId && entry.href)
@@ -524,6 +540,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
         setActiveOrder(null);
         setQuote(null);
       }
+      setCheckoutOpen(false);
       toast('success', 'Thanh toán thành công');
     } finally {
       if (completingOrderIdRef.current === orderId) completingOrderIdRef.current = null;
@@ -564,7 +581,8 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
           setOrderStatusUnavailable(true);
           return;
         }
-        if (shouldCloseCreatorPathCheckout(order.data.status)) {
+        if (shouldCloseCreatorPathCheckout(order.data.status)) setCheckoutOpen(false);
+        if (order.data.status === 'EXPIRED') {
           locallyExpiredOrderIdRef.current = activeOrder.orderId;
           setOrderStatus(order.data.status);
           setCheckoutOpen(false);
@@ -619,48 +637,44 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
         {!path ? (
           <div role="alert" className="space-y-3 rounded-xl border border-destructive/30 bg-white/65 p-6"><Button asChild variant="ghost" size="sm"><Link href="/creator-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình Creator</Link></Button><h1 className="text-xl font-semibold">Chưa tải được lộ trình</h1><p className="text-sm text-muted-foreground">{pathError || 'Lộ trình này không còn công khai.'}</p><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={refreshing} onClick={refreshPage}><RefreshCw className="mr-2 size-4" aria-hidden="true" />{refreshing ? 'Đang tải lại…' : 'Thử lại'}</Button><Button asChild variant="ghost"><Link href="/creator-paths">Quay lại Lộ trình Creator</Link></Button></div></div>
         ) : <>
-          <header className="relative isolate overflow-hidden rounded-2xl border border-primary/10 bg-white/80 shadow-sm">
-            <div className="relative z-10 min-w-0 p-5 sm:p-7 lg:p-8">
-              <Button asChild variant="ghost" size="sm"><Link href="/creator-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình Creator</Link></Button>
-              <PublicPageHeader
-                eyebrow={path.schemaVersion === 2 ? undefined : 'Lộ trình Creator lịch sử'}
-                title={<span className="break-words">{path.title}</span>}
-                description={path.description}
-                className="max-w-4xl py-3 [overflow-wrap:anywhere] [&_h1]:text-3xl sm:[&_h1]:text-4xl [&_p]:font-normal"
-              />
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-white bg-white shadow-sm" aria-hidden="true">
-                  <InstructorAvatar src={resolveCreatorPathAssetUrl(path.creatorAvatar)} alt="" fallback={path.creatorName?.trim().charAt(0).toLocaleUpperCase() || 'C'} />
-                </span>
-                <p className="min-w-0 text-sm leading-6 text-muted-foreground">
-                  {path.creatorProfileSlug ? (
-                    <>Tác giả: <Link className="rounded-sm font-semibold text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" href={withNestedReturnIntent(`/creators/${encodeURIComponent(path.creatorProfileSlug)}`, `/creator-paths/${encodeURIComponent(path.slug)}`)}>{path.creatorName || 'Xem hồ sơ Creator'}</Link></>
-                  ) : path.creatorName ? `Tác giả: ${path.creatorName}` : 'Tác giả Creator'}
-                  {path.targetAudience ? ` · Dành cho ${path.targetAudience}` : ''}
-                </p>
+          <section aria-label="Giới thiệu và đăng ký lộ trình" className="overflow-hidden rounded-2xl border border-primary/10 bg-white/90 shadow-sm">
+            <div className="relative isolate min-h-72 overflow-hidden p-5 sm:p-8">
+              <div className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-full sm:w-1/2" aria-hidden="true">
+                <Image
+                  src={coverImage}
+                  alt=""
+                  fill
+                  unoptimized
+                  sizes="(min-width: 640px) 50vw, 100vw"
+                  fetchPriority="high"
+                  loading="eager"
+                  onError={() => setFailedCoverSource(coverSource)}
+                  className={cn("opacity-15 sm:opacity-80", coverImage === DEFAULT_PATH_COVER ? "object-contain object-right" : "object-cover object-center")}
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-white via-white/80 to-white/20 sm:via-white/30 sm:to-white/10" />
               </div>
-              <ul aria-label="Thông tin lộ trình" className="mt-5 flex flex-wrap gap-2">
-                <li className="inline-flex min-h-9 items-center gap-2 rounded-full border border-primary/10 bg-white/85 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm">
-                  <Route className="size-4 text-primary" aria-hidden="true" />{path.stages.length} chặng
-                </li>
-                <li className="inline-flex min-h-9 items-center gap-2 rounded-full border border-primary/10 bg-white/85 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm">
-                  <BookOpen className="size-4 text-primary" aria-hidden="true" />{publicContentCount} {path.schemaVersion === 2 ? 'Content' : 'nội dung'}
-                </li>
-                {typeof path.estimatedHours === 'number' && Number.isFinite(path.estimatedHours) ? (
-                  <li className="inline-flex min-h-9 items-center gap-2 rounded-full border border-primary/10 bg-white/85 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm">
-                    <Clock3 className="size-4 text-primary" aria-hidden="true" />Ước lượng {path.estimatedHours.toLocaleString('vi-VN')} giờ
-                  </li>
-                ) : null}
-                <li className="inline-flex min-h-9 items-center gap-2 rounded-full border border-primary/10 bg-white/85 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm">
-                  {path.learningMode === 'SEQUENTIAL' ? <List className="size-4 text-primary" aria-hidden="true" /> : <Network className="size-4 text-primary" aria-hidden="true" />}
-                  {path.learningMode === 'SEQUENTIAL' ? 'Học theo thứ tự' : 'Tự chọn bài'}
-                </li>
-              </ul>
+              <Button asChild variant="ghost" size="sm" className="-ml-3"><Link href="/creator-paths"><ArrowLeft className="mr-2 size-4" aria-hidden="true" />Lộ trình Creator</Link></Button>
+              <div className="min-w-0 sm:max-w-[70%] lg:max-w-[64%]">
+                <PublicPageHeader
+                  eyebrow={path.schemaVersion === 2 ? undefined : 'Lộ trình Creator lịch sử'}
+                  title={<span className="break-words">{path.title}</span>}
+                  className="pb-4 pt-5 [overflow-wrap:anywhere] [&_h1]:text-3xl [&_h1]:font-semibold sm:[&_h1]:text-4xl [&_p]:font-normal"
+                />
+                {path.description.trim() && <div aria-labelledby="path-overview-heading" className="pb-3">
+                  <h2 id="path-overview-heading" className="mb-3 text-base font-semibold">Tổng quan lộ trình</h2>
+                  <ul className="list-disc space-y-2 pl-5 text-sm leading-7 text-muted-foreground">
+                    {descriptionPoints.map((point, index) => <li key={index} className="break-words">{point}</li>)}
+                  </ul>
+                  {descriptionPoints.join(' ').trim() !== path.description.trim() && <div className="mt-5 border-t border-border/60 pt-4">
+                    <h3 className="text-sm font-medium">Mô tả đầy đủ</h3>
+                    <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-muted-foreground">{path.description}</p>
+                  </div>}
+                </div>}
+              </div>
             </div>
-          </header>
-          {path.schemaVersion === 2 && <section aria-labelledby="path-purchase-title" className="rounded-2xl border border-primary/20 bg-white/80 p-5 shadow-sm sm:p-6">
+          {path.schemaVersion === 2 && <div aria-labelledby="path-purchase-title" className="relative border-t border-border/70 bg-white/90 p-5 sm:px-8 sm:py-6">
               {accessChecking ? (
-                <h2 id="path-purchase-title" role="status" className="font-medium text-muted-foreground">Đang kiểm tra quyền học…</h2>
+                <h2 id="path-purchase-title" role="status" className="flex items-center gap-2 font-medium text-muted-foreground"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />{paidAccessPending ? 'Đã thanh toán. Đang mở quyền học…' : 'Đang kiểm tra quyền học…'}</h2>
               ) : accessUnavailable ? (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -671,31 +685,86 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 </div>
               ) : <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:items-center">
                 <div className="min-w-0">
-                  <h2 id="path-purchase-title" className="text-lg font-semibold">{hasFullPathAccess ? 'Bạn đã có quyền học lộ trình' : learningHref ? 'Bạn đã có Content được mở khóa' : listedPrice === 0 ? 'Ghi danh lộ trình miễn phí' : 'Đăng ký lộ trình'}</h2>
-                  <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">{hasFullPathAccess ? 'Tiếp tục từ Content đầu tiên đã được mở khóa trong lộ trình.' : listedPrice === 0 ? 'Ghi danh miễn phí để học các Content trong lộ trình và lưu tiến độ của bạn.' : 'Thanh toán một lần theo giá cố định để học trọn lộ trình. Content đã sở hữu không làm giảm giá trọn lộ trình hoặc thay đổi tiến độ học hiện có.'}</p>
+                  <h2 id="path-purchase-title" className="text-lg font-semibold">{hasFullPathAccess ? 'Bạn đã có quyền học lộ trình' : learningHref ? 'Bạn đã có Content được mở khóa' : 'Cam kết khi tham gia lộ trình'}</h2>
+                  <ul aria-label="Cam kết học tập" className="mt-3 max-w-2xl list-disc space-y-2 pl-5 text-sm leading-6 text-muted-foreground">
+                    <li>Truy cập đầy đủ các nội dung trong lộ trình đã đăng ký.</li>
+                    <li>Lưu tiến độ để tiếp tục học khi quay lại.</li>
+                    <li>Nhận các cập nhật nội dung được Creator xuất bản cho lộ trình.</li>
+                  </ul>
                 </div>
                 <div className="shrink-0 sm:text-right">
                   <p className="text-xs font-medium text-muted-foreground">{hasFullPathAccess ? 'Trạng thái' : 'Giá trọn lộ trình'}</p>
-                  <p className="text-2xl font-bold">{hasFullPathAccess ? 'Đã mở khóa' : listedPrice === null ? 'Đang cập nhật' : listedPrice === 0 ? 'Miễn phí' : `${listedPrice.toLocaleString('vi-VN')}đ`}</p>
+                  <p className="text-3xl font-semibold tabular-nums">{hasFullPathAccess ? 'Đã mở khóa' : listedPrice === null ? 'Đang cập nhật' : listedPrice === 0 ? 'Miễn phí' : `${listedPrice.toLocaleString('vi-VN')}đ`}</p>
                   {listedPrice === null && <p className="mt-1 text-xs text-muted-foreground">Giá thanh toán sẽ được máy chủ kiểm tra trước khi tạo đơn.</p>}
                 </div>
-                <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row">
-                  {learningHref && <Button asChild className="w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />Vào học</Link></Button>}
-                  {!hasFullPathAccess && <Button loading={checkoutLoading} aria-busy={checkoutLoading} variant={learningHref ? 'outline' : 'default'} className="w-full sm:w-auto" onClick={requestPathCheckout}>{learningHref ? 'Ghi danh trọn lộ trình' : purchaseLabel}</Button>}
-                </div>
-              </div>}
-          {canPurchase && freeContent?.href && <Button
+                <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto">
+                  {learningHref && <Button asChild className="min-h-11 w-full sm:w-auto"><Link href={learningHref} target="_blank" rel="noreferrer"><BookOpen className="mr-2 size-4" aria-hidden="true" />{completedContentIds.size > 0 ? 'Tiếp tục học' : 'Vào học'}</Link></Button>}
+                  {!hasFullPathAccess && <Button loading={checkoutLoading} disabled={!hydrated || !canPurchase} aria-busy={checkoutLoading} variant={learningHref ? 'outline' : 'default'} className="min-h-11 w-full sm:w-auto" onClick={requestPathCheckout}>{learningHref ? 'Ghi danh trọn lộ trình' : purchaseLabel}</Button>}
+          {canPurchase && !registered && !access?.manifest && !hasFullPathAccess && freeContent?.href && !enrolledContentIds.includes(freeContent.contentId ?? '') && <Button
                 type="button"
-                variant="link"
-                disabled={openingContentId === freeContent.id}
-                className="mt-4 h-auto p-0 text-sm"
+                variant="outline"
+                disabled={!hydrated || openingContentId === freeContent.id}
+                className="min-h-11 w-full sm:w-auto"
                 onClick={() => { requestFreeContentInReader(freeContent); }}
               >
                 {openingContentId === freeContent.id ? 'Đang mở bài học…' : 'Học thử miễn phí'} <ExternalLink className="size-4" aria-hidden="true" />
               </Button>}
-            </section>}
-          {freeContentError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{freeContentError}</p>}
-          <section aria-labelledby="path-goal" className="grid gap-4 sm:grid-cols-2"><div className="rounded-xl border border-white/70 bg-white/60 p-5"><h2 id="path-goal" className="font-semibold">Mục tiêu</h2><p className="mt-2 text-sm text-muted-foreground">{path.goal || 'Tác giả chưa thêm mục tiêu mô tả.'}</p></div><div className="rounded-xl border border-white/70 bg-white/60 p-5"><h2 className="font-semibold">Đầu vào và thời lượng</h2><p className="mt-2 text-sm text-muted-foreground">{path.prerequisites.length ? path.prerequisites.join(' · ') : 'Không yêu cầu kiến thức đầu vào cụ thể.'}</p><p className="mt-2 inline-flex items-center gap-1 text-sm text-muted-foreground"><Clock3 className="size-4" aria-hidden="true" />{path.estimatedHours === null ? 'Thời lượng chưa ước lượng' : `Ước lượng ${path.estimatedHours} giờ`}</p></div></section>
+
+                </div>
+              </div>}
+            </div>}
+            {freeContentError && <p role="alert" className="border-t border-destructive/20 bg-destructive/5 px-5 py-3 text-sm text-destructive sm:px-8">{freeContentError}</p>}
+          </section>
+          <section aria-labelledby="path-details-title" className="rounded-2xl border border-primary/10 bg-white/85 p-5 shadow-sm sm:p-8">
+            <h2 id="path-details-title" className="text-xl font-semibold">Thông tin lộ trình</h2>
+            <div className={cn("mt-6 grid gap-6 lg:gap-8", hasLearningDetails && "lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]")}>
+              {hasLearningDetails && <div className="min-w-0 space-y-6">
+                {learningOutcomes.length > 0 && <div aria-labelledby="path-learning-outcomes">
+                  <h3 id="path-learning-outcomes" className="font-semibold">Bạn sẽ nhận được gì từ lộ trình này?</h3>
+                  <ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-7 text-muted-foreground">
+                    {learningOutcomes.map((outcome, index) => <li key={`${index}-${outcome}`} className="break-words">{outcome.trim()}</li>)}
+                  </ul>
+                </div>}
+                {path.goal.trim() && <div>
+                  <h3 className="font-semibold">Mục tiêu</h3>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-muted-foreground">{path.goal}</p>
+                </div>}
+              </div>}
+              <div className={cn("min-w-0", hasLearningDetails && "border-t border-border/60 pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0")}>
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-white bg-white shadow-sm" aria-hidden="true">
+                  <InstructorAvatar src={resolveCreatorPathAssetUrl(path.creatorAvatar)} alt="" fallback={path.creatorName?.trim().charAt(0).toLocaleUpperCase() || 'C'} />
+                </span>
+                <p className="min-w-0 text-sm leading-6 text-muted-foreground">
+                  {path.creatorProfileSlug ? (
+                    <>Tác giả: <Link className="rounded-sm font-semibold text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" href={withNestedReturnIntent(`/creators/${encodeURIComponent(path.creatorProfileSlug)}`, `/creator-paths/${encodeURIComponent(path.slug)}`)}>{path.creatorName || 'Xem hồ sơ Creator'}</Link></>
+                  ) : path.creatorName ? `Tác giả: ${path.creatorName}` : 'Tác giả Creator'}
+                </p>
+              </div>
+                {path.targetAudience.trim() && <div className="mt-5">
+                  <h3 className="text-sm font-semibold">Đối tượng phù hợp</h3>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-muted-foreground">{path.targetAudience}</p>
+                </div>}
+              <ul aria-label="Thông tin lộ trình" className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-border/60 pt-5 text-sm">
+                <li className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Route className="size-4 shrink-0" aria-hidden="true" />{path.stages.length} chặng
+                </li>
+                <li className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <BookOpen className="size-4 shrink-0" aria-hidden="true" />{publicContentCount} {path.schemaVersion === 2 ? 'Content' : 'nội dung'}
+                </li>
+                {typeof path.estimatedHours === 'number' && Number.isFinite(path.estimatedHours) ? (
+                  <li className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Clock3 className="size-4 shrink-0" aria-hidden="true" />Ước lượng {path.estimatedHours.toLocaleString('vi-VN')} giờ
+                  </li>
+                ) : null}
+                <li className="flex items-center gap-2 text-sm text-muted-foreground">
+                  {path.learningMode === 'SEQUENTIAL' ? <List className="size-4 shrink-0" aria-hidden="true" /> : <Network className="size-4 shrink-0" aria-hidden="true" />}
+                  {path.learningMode === 'SEQUENTIAL' ? 'Học theo thứ tự' : 'Tự chọn bài'}
+                </li>
+              </ul>
+              </div>
+            </div>
+          </section>
           <section aria-labelledby="path-stages" className="space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
@@ -751,7 +820,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                                 <div className="mb-1.5 flex flex-wrap items-center gap-2">
                                   <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-primary">Content {String(entryIndex + 1).padStart(2, '0')}</span>
                                   <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold', entry.access === 'FREE' ? 'bg-emerald-50 text-emerald-700' : 'bg-primary/8 text-primary')}>
-                                    {formatPrice(entry.price, entry.access)}
+                                    {entry.contentId && enrolledContentIds.includes(entry.contentId) ? 'Đã mở khóa' : formatPrice(entry.price, entry.access)}
                                   </span>
                                 </div>
                                 <p className="text-[15px] font-semibold leading-snug tracking-tight text-foreground">{entry.title}</p>
@@ -770,7 +839,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
             ) : path.stages.map((stage, index) => <section key={stage.id} aria-labelledby={`stage-${stage.id}`} className="rounded-2xl border border-white/70 bg-white/55 p-4 shadow-sm sm:p-6"><div className="flex items-start gap-3"><span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 font-bold text-primary" aria-hidden="true">{index + 1}</span><div><h3 id={`stage-${stage.id}`} className="text-lg font-semibold">{stage.title}</h3>{stage.description && <p className="mt-1 text-sm text-muted-foreground">{stage.description}</p>}</div></div>
               <ul className="mt-4 space-y-3">{stage.entries.map((entry, entryIndex) => <li key={entry.id} className={path.schemaVersion === 2 ? `relative flex items-start gap-3 ${sectionsView ? 'rounded-xl border border-border/70 bg-white/70 p-3' : ''}` : 'flex flex-col gap-3 rounded-lg border bg-white/75 p-4 sm:flex-row sm:items-center sm:justify-between'}>
                   {path.schemaVersion === 2 && <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-xs font-bold text-muted-foreground" aria-label={`Content ${entryIndex + 1}`}>{entryIndex + 1}</span>}
-                  <div className={path.schemaVersion === 2 ? `flex min-w-0 flex-1 flex-col gap-3 rounded-xl border border-white/80 bg-white/85 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between ${sectionsView ? 'border-transparent bg-transparent p-0 shadow-none' : ''}` : 'contents'}><div className="min-w-0"><p className="font-semibold">{entry.title}</p><p className="mt-1 text-sm text-muted-foreground">{entry.context}</p><p className="mt-2 text-xs text-muted-foreground">{formatPrice(entry.price, entry.access)}</p>{entry.reason && <p className="mt-1 text-xs text-amber-800">{entry.reason}</p>}</div>
+                  <div className={path.schemaVersion === 2 ? `flex min-w-0 flex-1 flex-col gap-3 rounded-xl border border-white/80 bg-white/85 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between ${sectionsView ? 'border-transparent bg-transparent p-0 shadow-none' : ''}` : 'contents'}><div className="min-w-0"><p className="font-semibold">{entry.title}</p><p className="mt-1 text-sm text-muted-foreground">{entry.context}</p><p className="mt-2 text-xs text-muted-foreground">{entry.contentId && enrolledContentIds.includes(entry.contentId) ? 'Đã mở khóa' : formatPrice(entry.price, entry.access)}</p>{entry.reason && <p className="mt-1 text-xs text-amber-800">{entry.reason}</p>}</div>
                     {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex shrink-0 items-center justify-center rounded-md border bg-background px-3 py-2 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'FREE' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={!canPurchase || openingContentId === entry.id} className="shrink-0" onClick={() => { requestFreeContentInReader(entry); }}>{openingContentId === entry.id ? 'Đang mở…' : 'Học miễn phí'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Button> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'PAID' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={checkoutLoading || !canPurchase} className="shrink-0" onClick={() => { void prepareCheckout(); }}>Mở khóa qua lộ trình</Button> : <Button asChild variant="outline" className="shrink-0"><Link id={`creator-path-entry-${entry.id}`} href={path.schemaVersion === 2 ? hrefForEntry(entry, sectionsView ? 'sections' : 'graph') : entry.href} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
                   </div>
                 </li>)}</ul>
@@ -788,7 +857,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 {listedPrice === null ? 'Kiểm tra giá' : listedPrice === 0 ? 'Miễn phí' : listedPrice.toLocaleString('vi-VN') + 'đ'}
               </p>
             </div>
-            <Button loading={checkoutLoading} aria-busy={checkoutLoading} className="shrink-0" onClick={requestPathCheckout}>{purchaseLabel}</Button>
+            <Button loading={checkoutLoading} disabled={!hydrated || !canPurchase} aria-busy={checkoutLoading} className="shrink-0" onClick={requestPathCheckout}>{purchaseLabel}</Button>
           </div>
         </div>
       )}

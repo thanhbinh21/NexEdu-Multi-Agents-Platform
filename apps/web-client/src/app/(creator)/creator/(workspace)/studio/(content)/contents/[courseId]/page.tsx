@@ -1,5 +1,6 @@
-import { CreatorResourceEditor } from '@/components/instructor/course-authoring/creator-resource-editor';
+import { CreatorContentEditor } from '@/components/instructor/course-authoring/creator-content-editor';
 
-export default function CreatorContentEditorPage() {
-  return <CreatorResourceEditor resourceKind="CONTENT" />;
+export default async function CreatorContentEditorPage({ params }: { params: Promise<{ courseId: string }> }) {
+  const { courseId } = await params;
+  return <CreatorContentEditor key={courseId} courseId={courseId} />;
 }

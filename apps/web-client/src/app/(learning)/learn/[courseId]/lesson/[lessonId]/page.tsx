@@ -571,6 +571,7 @@ export default function LessonPage() {
     : null;
   const hasTextContent = Boolean((lesson.contentType === 'TEXT' || primaryDocumentLesson?.format === 'ARTICLE') && articleBody);
   const isVideoLesson = lesson.contentType === 'VIDEO' || lesson.contentType === 'YOUTUBE' || !!lesson.videoUrl || !!lesson.mediaAssetId;
+  const isCreatorWorkspace = isNewCreatorContent;
   const isCreatorVideoWorkspace = isNewCreatorContent
     && isVideoLesson
     && lesson.contentType !== 'TEXT'
@@ -591,12 +592,12 @@ export default function LessonPage() {
     ...(hasTextContent ? [{ id: 'creator-path-reading', label: 'Nội dung bài học' }] : []),
     ...(pdfMediaAssetId && data.course.courseVersionId ? [{ id: 'creator-path-pdf', label: 'Tài liệu PDF' }] : []),
     ...(contentPractices.length > 0 && lesson.lessonVersionId && data.course.courseVersionId ? [{ id: 'creator-path-practice', label: 'Bài tập tự luyện' }] : []),
-    ...(!isCreatorVideoWorkspace && data.enrolled && hasDedicatedCreatorQa ? [{ id: 'creator-path-qa', label: 'Hỏi đáp' }] : []),
-    ...(!isCreatorVideoWorkspace && contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? [{ id: 'creator-path-attachments', label: 'PDF đính kèm' }] : []),
+    ...(!isCreatorWorkspace && data.enrolled && hasDedicatedCreatorQa ? [{ id: 'creator-path-qa', label: 'Hỏi đáp' }] : []),
+    ...(!isCreatorWorkspace && contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId ? [{ id: 'creator-path-attachments', label: 'PDF đính kèm' }] : []),
   ];
 
   const lessonMainContent = (
-      <div key={lesson.id} className={isCreatorVideoWorkspace
+      <div key={lesson.id} className={isCreatorWorkspace
         ? 'w-full min-w-0 space-y-4 animate-in fade-in duration-200 motion-reduce:animate-none'
         : `mx-auto w-full max-w-5xl space-y-4 px-4 pt-4 animate-in fade-in duration-200 motion-reduce:animate-none ${isNewCreatorContent ? 'flex-1' : ''}`}>
         {/* Meta Bar */}
@@ -714,9 +715,9 @@ export default function LessonPage() {
 
         {/* Text Content */}
         {hasTextContent && (
-          <div id={isCreatorPathReader ? 'creator-path-reading' : undefined} className={`rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-sm ${isCreatorPathReader ? 'scroll-mt-24' : ''}`}>
-            <h2 className="mb-4 text-base font-bold text-slate-800">Nội dung bài học</h2>
-            <LessonReading content={articleBody!} />
+          <div id={isCreatorPathReader ? 'creator-path-reading' : undefined} className={`min-w-0 rounded-2xl border border-border/60 bg-white p-5 sm:p-8 ${isCreatorPathReader ? 'scroll-mt-24' : ''}`}>
+            <div className="mx-auto max-w-[72ch]"><h2 className="mb-6 text-lg font-semibold text-foreground">Nội dung bài học</h2>
+            <LessonReading content={articleBody!} /></div>
           </div>
         )}
 
@@ -806,7 +807,7 @@ export default function LessonPage() {
           </div>
         )}
 
-        {data.enrolled && !isCreatorVideoWorkspace ? (
+        {data.enrolled && !isCreatorWorkspace ? (
           <div id={isCreatorPathReader ? 'creator-path-qa' : undefined} className={isCreatorPathReader ? 'scroll-mt-24' : undefined}>
             <QaPanel courseId={courseId} lessonId={lesson.id} supportEnabled={hasDedicatedCreatorQa} contentMode={isNewCreatorContent}
               courseVersionId={courseVersionId} creatorPathId={learnerPathId} creatorPathRevision={learnerPathRevision}
@@ -816,7 +817,7 @@ export default function LessonPage() {
           </div>
         ) : null}
 
-        {contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId && !isCreatorVideoWorkspace ? (
+        {contentDocument && contentDocument.attachments.length > 0 && data.course.courseVersionId && !isCreatorWorkspace ? (
           <section id={isCreatorPathReader ? 'creator-path-attachments' : undefined} className={`space-y-4 ${isCreatorPathReader ? 'scroll-mt-24' : ''}`} aria-labelledby="creator-content-attachments-title">
             <div>
               <h2 id="creator-content-attachments-title" className="text-base font-bold text-slate-800">PDF đính kèm</h2>
@@ -913,7 +914,7 @@ export default function LessonPage() {
   const lessonNavigationContent = (
     <div className={cn(
       'mx-auto grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4',
-      isCreatorVideoWorkspace ? 'max-w-none' : 'max-w-5xl'
+      isCreatorWorkspace ? 'max-w-none' : 'max-w-5xl'
     )}>
       {previousNavigation && !previousContentIsLocked ? (
         <Button asChild variant="ghost" className="h-auto min-w-0 w-full max-w-[22rem] justify-self-start justify-start gap-2 rounded-xl px-2 py-2.5 text-left text-xs font-semibold sm:px-3">
@@ -943,7 +944,7 @@ export default function LessonPage() {
             onClick={handleToggleComplete}
             disabled={togglingComplete}
             className={cn(
-              'flex flex-col items-center gap-0.5 rounded-xl border px-3 py-2.5 text-[10px] font-semibold transition-all',
+              'flex flex-col items-center gap-0.5 rounded-xl border px-3 py-2.5 text-[10px] font-semibold transition-colors',
               isCompleted
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                 : 'border-slate-200 bg-white text-emerald-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800',
@@ -994,7 +995,7 @@ export default function LessonPage() {
         <header className="glass-navbar sticky top-0 z-30 border-b border-white/70">
           <div className={cn(
             'relative mx-auto flex w-full items-center justify-between gap-3 px-4',
-            isCreatorVideoWorkspace ? 'max-w-[1920px] py-4' : 'max-w-5xl py-3',
+            isCreatorWorkspace ? 'max-w-[1920px] py-4' : 'max-w-5xl py-3',
           )}>
             <Button type="button" variant="outline" size="sm" onClick={closeContentReader} className="shrink-0 gap-1.5 rounded-xl bg-white/80 font-semibold">
               <ArrowLeft className="size-4" aria-hidden="true" />
@@ -1002,7 +1003,7 @@ export default function LessonPage() {
             </Button>
             <p className={cn(
               'truncate font-bold text-foreground/85',
-              isCreatorVideoWorkspace
+              isCreatorWorkspace
                 ? 'pointer-events-none absolute left-1/2 max-w-[calc(100%-13rem)] -translate-x-1/2 text-center text-base lg:max-w-[calc(100%-14rem)] lg:text-lg'
                 : 'min-w-0 flex-1 text-center text-xs sm:text-sm',
             )}>
@@ -1014,7 +1015,7 @@ export default function LessonPage() {
       )}
       <CreatorPathLessonWorkspace
         enabled={isCreatorPathReader}
-        wide={isCreatorVideoWorkspace}
+        wide={isCreatorWorkspace}
         pathTitle={creatorPathContext?.data?.title || 'Lộ trình Creator'}
         returnHref={readerReturnHref}
         currentTitle={lesson.title}
@@ -1024,7 +1025,7 @@ export default function LessonPage() {
         nextLocked={nextContentIsLocked}
         sections={creatorPathReaderSections}
       >
-        {isCreatorVideoWorkspace ? (
+        {isCreatorWorkspace ? (
           <div className="mx-auto grid w-full max-w-[1920px] min-h-0 flex-1 grid-cols-1 items-start gap-5 pt-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,min(38vw,520px))] xl:items-stretch xl:gap-6">
             <div className="flex min-h-0 min-w-0 flex-col gap-4 xl:min-h-[calc(100dvh-81px)]">
               {lessonMainContent}
@@ -1035,7 +1036,8 @@ export default function LessonPage() {
             <aside className="min-w-0 xl:sticky xl:top-20 xl:self-start" aria-label="Bảng học tập">
               <LessonStudySidebar
                 key={lesson.id}
-                initialTab={searchParams.has('questionId') ? 'qa' : 'transcript'}
+                showTranscript={isCreatorVideoWorkspace}
+                initialTab={searchParams.has('questionId') ? 'qa' : isCreatorVideoWorkspace ? 'transcript' : 'overview'}
                 overview={lessonOverview}
                 transcript={lessonTranscript}
                 qa={lessonQa}

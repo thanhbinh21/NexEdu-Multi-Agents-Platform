@@ -197,6 +197,44 @@ describe('Course Authoring Workflow & Concurrency (WP02)', () => {
   });
 
   describe('saveInstructorCourseDraft', () => {
+    it('rejects a Creator Content document with an incomplete practice before locking or writing', async () => {
+      const { response, state } = responseRecorder();
+      await courseController.saveInstructorCourseDraft(
+        {
+          headers: { 'x-trace-id': 'trace-invalid-content-practice' },
+          params: { id: 'course-1' },
+          user: { userId: 'creator-1', userRole: 'instructor' },
+          body: {
+            commandId: '88888888-8888-4888-8888-888888888888',
+            expectedRevision: 2,
+            authoringDraft: {
+              creatorContentDocument: {
+                title: 'HTTP trong thực tế',
+                description: 'Tạo một API HTTP có thể kiểm tra được.',
+                lesson: {
+                  stableLessonKey: 'lesson:11111111-1111-4111-8111-111111111111',
+                  title: 'Gửi request và đọc response',
+                  format: 'ARTICLE',
+                  source: { kind: 'TEXT', body: 'HTTP truyền dữ liệu giữa client và server.' },
+                },
+                attachments: [],
+                practice: [{
+                  key: 'inspect-response', title: '  ', prompt: 'Gửi một request GET và ghi lại status code.',
+                  successCriteria: ['Ghi đúng status code'], order: 0,
+                }],
+              },
+            },
+          },
+        } as any,
+        response,
+      );
+
+      expect(state.status).toBe(400);
+      expect(state.body).toMatchObject({ success: false, code: 400 });
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      expect(prisma.course.update).not.toHaveBeenCalled();
+    });
+
     it('executes draft save atomically and returns effective metadata', async () => {
       const mockCourseRow = {
         id: 'course-1',

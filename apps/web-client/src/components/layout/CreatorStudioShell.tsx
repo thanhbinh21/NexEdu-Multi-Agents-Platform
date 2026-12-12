@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { NotificationBell } from '@/components/shared/notification-bell';
 import { isCreatorStudioNavItemActive, resolveCreatorBreadcrumb } from '@/lib/creator/studio-navigation';
+import { CreatorWorkBadge, CreatorWorkProvider } from '@/components/creator-content/creator-work-provider';
 import { scheduleTask } from '@/lib/schedule-task';
 import { withReturnIntent } from '@/lib/return-intent';
 
@@ -52,7 +53,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Tổng quan',
     links: [
-      { label: 'Bảng điều khiển', description: 'Việc cần làm hôm nay', href: '/creator/studio', icon: LayoutDashboard },
+      { label: 'Bảng điều khiển', description: 'Tổng quan Creator Studio', href: '/creator/studio', icon: LayoutDashboard },
+      { label: 'Việc cần xử lý', description: 'Công việc đang chờ bạn xử lý', href: '/creator/studio/work', icon: ClipboardCheck },
     ],
   },
   {
@@ -127,6 +129,7 @@ function CreatorNav({
                   >
                     <Icon className="size-4 shrink-0" aria-hidden="true" />
                     {!collapsed && <span className="truncate">{item.label}</span>}
+                    {item.href === '/creator/studio/work' && !collapsed && <CreatorWorkBadge />}
                   </Link>
                 </li>
               );
@@ -166,7 +169,7 @@ function CreatorBreadcrumbs({ pathname }: { pathname: string }) {
   );
 }
 
-export function CreatorStudioShell({ user, children }: { user: CreatorStudioUser; children: React.ReactNode }) {
+function CreatorStudioShellContent({ user, children }: { user: CreatorStudioUser; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
@@ -379,4 +382,8 @@ export function CreatorStudioShell({ user, children }: { user: CreatorStudioUser
       </div>
     </div>
   );
+}
+
+export function CreatorStudioShell(props: { user: CreatorStudioUser; children: React.ReactNode }) {
+  return <CreatorWorkProvider><CreatorStudioShellContent {...props} /></CreatorWorkProvider>;
 }
