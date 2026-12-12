@@ -1,5 +1,7 @@
 # NexEdu — Final Product Direction & Master Plan
 
+**Homepage UI refinement — 12/12/2026:** PO chọn Homepage Production làm baseline và giới hạn thay đổi ở UI trang chủ trên `binhdevk4`, bảo toàn Group 01/02. [Product Completion Master Plan §12.4](NEXEDU-PRODUCT-COMPLETION-MASTER-PLAN.md#124-homepage-ui-refinement--production-baseline--12122026) ghi thay đổi, kiểm chứng và ảnh full-page để PO đánh giá. Không đổi business logic, commit/push hoặc Production.
+
 **Product Completion — 11/12/2026, Group 01 post-implementation review:** PO authorize review → fix → verify UI public và các trang liên quan trên `binhdevk4`. [NexEdu Product Completion Master Plan §10](NEXEDU-PRODUCT-COMPLETION-MASTER-PLAN.md#10-post-implementation-review-và-public-detail-continuity--po-11122026) ghi source, kết quả kiểm thử và backlog cần PO quyết định; không mở SSRC, sửa AI Assistant hoặc cấp quyền commit/push/deployment.
 
 > **SSRC - CLOSED BY PO (11/12/2026).** Stop SSRC research, development, expansion and pending SSRC qualification/LIVE/demo work under the [PO decision](../../AGENT-POLICY.md#po-closure-and-branch-direction--2026-12-11). Earlier SSRC continuation or reopening proposals below are historical. Preserve scientific records, evidence/accounting and existing integrated NexEdu behavior. Continue NexEdu development on `binhdevk4`; sync back to `deploy` and deploy Production only when PO requests.

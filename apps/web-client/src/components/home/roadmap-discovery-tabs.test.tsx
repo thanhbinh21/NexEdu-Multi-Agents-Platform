@@ -4,6 +4,13 @@ import { ROADMAP_DATASET } from '../../../../../data/canonical/dataset';
 import { RoadmapDiscoveryTabs } from './roadmap-discovery-tabs';
 
 describe('homepage roadmap discovery', () => {
+  it('provides a recovery action when the selected catalog has no roadmaps', () => {
+    const html = renderToStaticMarkup(<RoadmapDiscoveryTabs roleRoadmaps={[]} skillRoadmaps={[]} totalRoadmapsCount={0} />);
+    expect(html).toContain('Chưa có lộ trình trong nhóm này');
+    expect(html).toContain('href="/roadmaps"');
+    expect(html).not.toContain('Xem toàn bộ 0');
+  });
+
   it('hides PREVIEW status text while retaining SUPPORTED status text', () => {
     const preview = ROADMAP_DATASET.roadmaps.find(roadmap => roadmap.status === 'PREVIEW');
     const supported = ROADMAP_DATASET.roadmaps.find(roadmap => roadmap.status === 'SUPPORTED');

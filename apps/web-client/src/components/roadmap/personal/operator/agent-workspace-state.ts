@@ -14,6 +14,72 @@ import { isOperatorTaskId } from './learning-operator-state';
 const unifiedFocusKinds = ['session', 'artifact', 'job', 'workflow'] as const;
 
 export type UnifiedWorkspaceFocus = { kind: (typeof unifiedFocusKinds)[number]; id: string };
+export function selectUnifiedWorkspaceArchiveItems<T extends { kind: string }>(items: readonly T[]): T[] {
+  return items.filter((item) => item.kind !== 'CONVERSATION');
+}
+
+export function workspaceProjectionRefreshInterval(input: { active: boolean; error: boolean }): number {
+  return input.active || input.error ? 3_000 : 20_000;
+}
+
+export type WorkspaceProjectionOwner = { actorId: string | null; generation: number };
+export type WorkspaceProjectionState<T> = {
+  owner: WorkspaceProjectionOwner;
+  items: T[];
+  nextCursor: string | null;
+  loading: boolean;
+  error: boolean;
+};
+
+export function isWorkspaceProjectionOwnerCurrent(
+  owner: WorkspaceProjectionOwner,
+  current: WorkspaceProjectionOwner,
+): boolean {
+  return owner.actorId === current.actorId && owner.generation === current.generation;
+}
+
+export function projectWorkspaceProjectionState<T>(
+  state: WorkspaceProjectionState<T>,
+  current: WorkspaceProjectionOwner,
+): WorkspaceProjectionState<T> {
+  if (isWorkspaceProjectionOwnerCurrent(state.owner, current)) return state;
+  return { owner: current, items: [], nextCursor: null, loading: Boolean(current.actorId), error: false };
+}
+
+export function commitWorkspaceProjectionState<T>(
+  state: WorkspaceProjectionState<T>,
+  requestOwner: WorkspaceProjectionOwner,
+  currentOwner: WorkspaceProjectionOwner,
+  update: (current: WorkspaceProjectionState<T>) => Pick<WorkspaceProjectionState<T>, 'items' | 'nextCursor' | 'loading' | 'error'>,
+): WorkspaceProjectionState<T> {
+  if (!isWorkspaceProjectionOwnerCurrent(requestOwner, currentOwner)) return state;
+  return { ...update(projectWorkspaceProjectionState(state, currentOwner)), owner: currentOwner };
+}
+
+export function mergeWorkspaceProjectionItems<T extends { kind: string; id: string }>(
+  pageItems: readonly T[],
+  trackedItems: readonly T[],
+  scopedItems: readonly T[],
+  failedConversationIds: ReadonlySet<string>,
+): T[] {
+  const items = new Map(pageItems.map((item) => [`${item.kind}:${item.id}`, item]));
+  for (const item of scopedItems) items.set(`${item.kind}:${item.id}`, item);
+  for (const item of trackedItems) {
+    const key = `${item.kind}:${item.id}`;
+    if (item.kind === 'CONVERSATION' && failedConversationIds.has(item.id) && !items.has(key)) items.set(key, item);
+  }
+  return [...items.values()];
+}
+
+export function clampWorkspaceSplitRatio(ratio: number, width: number): number | null {
+  const dividerWidth = 12;
+  const usableWidth = width - dividerWidth;
+  if (usableWidth < 320 + 360) return null;
+  const minChatRatio = 320 / usableWidth;
+  const maxChatRatio = 1 - 360 / usableWidth;
+  return Math.max(minChatRatio, Math.min(maxChatRatio, Number.isFinite(ratio) ? ratio : 0.5));
+}
+
 export type UnifiedWorkspaceFocusSourceKind = 'session' | 'artifact';
 export type UnifiedWorkspaceFocusSource = { id: string; label: string };
 export type UnifiedWorkspaceFocusSources = {

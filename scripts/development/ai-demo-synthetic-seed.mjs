@@ -275,6 +275,7 @@ async function main(args = process.argv.slice(2)) {
       await client.query(`DELETE FROM ai_child_tasks WHERE id LIKE $1`, [`${DEMO_PREFIX}%`]);
       await client.query(`DELETE FROM ai_run_step_reservations WHERE id LIKE $1`, [`${DEMO_PREFIX}%`]);
       await client.query(`DELETE FROM ai_unified_runs WHERE id LIKE $1`, [`${DEMO_PREFIX}%`]);
+      await client.query(`DELETE FROM ai_learner_memories WHERE source_session_id LIKE $1`, [`${DEMO_PREFIX}%`]);
       await client.query(`DELETE FROM ai_study_sessions WHERE id LIKE $1`, [`${DEMO_PREFIX}%`]);
 
       for (const s of runtime.sessions) {

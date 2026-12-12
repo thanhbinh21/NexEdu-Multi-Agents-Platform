@@ -27,6 +27,60 @@ function fixture() {
 const intent = { requestId: 'request-1', runId: 'run-1', logicalStepId: 'main.1', ownerId: 'learner-1', runRevision: 1, workflowEpoch: 1 };
 
 describe('Unified aggregate inference reservations', () => {
+  it.each([false, true])('closes a fenced resumed wait without releasing uncertain provider work (provider exists=%s)', async providerExists => {
+    const run = { id: 'run', turnId: 'turn', ownerId: 'owner', conversationId: 'conversation', purpose: 'MAIN',
+      status: 'RUNNING', revision: 2, workflowEpoch: 3, writerGeneration: 4 };
+    const step = { status: 'RESERVED', providerRequestId: 'request', providerAttemptId: null };
+    const tx: any = { $queryRaw: vi.fn(), aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: vi.fn(async () => ({ count: 1 })) },
+      aiRunStepReservation: { findMany: vi.fn(async () => [step]) },
+      aiProviderRequest: { findUnique: vi.fn(async () => providerExists ? { id: 'provider' } : null) },
+      aiAgentJobOutbox: { findUnique: vi.fn(async () => ({ deliveryState: 'CLAIMED', deliveryRevision: 2,
+        boundLeaseToken: 5, boundWriterGeneration: 4, lastErrorCode: 'CAPACITY_WAIT',
+        job: { kind: 'RUN_COMPANION', targetId: 'turn', targetRevision: 1, writerGeneration: 4 } })) } };
+    const ledger = new UnifiedRunLedger({} as any);
+    const settle = vi.spyOn(ledger, 'settleInferenceIn').mockResolvedValue(undefined);
+    const input = { runId: 'run', turnId: 'turn', ownerId: 'owner', conversationId: 'conversation',
+      expectedRunStatus: 'RUNNING' as const, terminalStatus: 'FAILED' as const,
+      runFence: { revision: 2, workflowEpoch: 3, writerGeneration: 4 },
+      capacityWaitProof: { jobId: 'job', targetRevision: 1, deliveryRevision: 2, leaseToken: 5, writerGeneration: 4 } };
+    expect(await ledger.cancelQueuedRunIn(tx, { ...input, runFence: { ...input.runFence, revision: 1 } })).toBeUndefined();
+    expect(await ledger.cancelQueuedRunIn(tx, input)).toEqual(providerExists
+      ? { status: 'UNKNOWN', dispatchState: 'UNKNOWN' } : { status: 'FAILED', dispatchState: 'NOT_SENT' });
+    expect(settle).toHaveBeenCalledTimes(providerExists ? 0 : 1);
+  });
+  it.each(['SENT', 'UNKNOWN'] as const)('preserves a %s allocation when cancelling its queued run', async (stepStatus) => {
+    const run = { id: 'run-1', turnId: 'turn-1', ownerId: 'learner-1', conversationId: 'conversation-1', sessionId: null,
+      purpose: 'MAIN', status: 'QUEUED', revision: 1, workflowEpoch: 1 };
+    const step = { id: 'step-1', runId: run.id, status: stepStatus, providerRequestId: 'request-1', generateCount: 1 };
+    const tx = { $queryRaw: vi.fn(), aiUnifiedRun: { findUnique: vi.fn(async () => run),
+      updateMany: vi.fn(async () => ({ count: 1 })) },
+    aiRunStepReservation: { findMany: vi.fn(async () => [step]), updateMany: vi.fn() },
+    aiProviderRequest: { findUnique: vi.fn() } };
+    const ledger = new UnifiedRunLedger({} as any);
+
+    await expect(ledger.cancelQueuedRunIn(tx as any, { runId: run.id, turnId: run.turnId, ownerId: run.ownerId,
+      conversationId: run.conversationId })).resolves.toEqual({ status: 'UNKNOWN', dispatchState: 'UNKNOWN' });
+    expect(step.status).toBe(stepStatus);
+    expect(tx.aiProviderRequest.findUnique).not.toHaveBeenCalled();
+    expect(tx.aiRunStepReservation.updateMany).not.toHaveBeenCalled();
+    expect(tx.aiUnifiedRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'UNKNOWN' }) }));
+  });
+  it('keeps a RESERVED allocation uncertain when its provider request already exists', async () => {
+    const run = { id: 'run-1', turnId: 'turn-1', ownerId: 'learner-1', conversationId: 'conversation-1', sessionId: null,
+      purpose: 'MAIN', status: 'QUEUED', revision: 1, workflowEpoch: 1 };
+    const step = { id: 'step-1', runId: run.id, status: 'RESERVED', providerRequestId: 'request-1', providerAttemptId: null, generateCount: 1 };
+    const tx = { $queryRaw: vi.fn(), aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: vi.fn(async () => ({ count: 1 })) },
+      aiRunStepReservation: { findMany: vi.fn(async () => [step]), updateMany: vi.fn() },
+      aiProviderRequest: { findUnique: vi.fn(async () => ({ id: 'provider-request-1' })) } };
+    const ledger = new UnifiedRunLedger({} as any);
+
+    await expect(ledger.cancelQueuedRunIn(tx as any, { runId: run.id, turnId: run.turnId, ownerId: run.ownerId,
+      conversationId: run.conversationId })).resolves.toEqual({ status: 'UNKNOWN', dispatchState: 'UNKNOWN' });
+    expect(tx.aiProviderRequest.findUnique).toHaveBeenCalledOnce();
+    expect(tx.aiRunStepReservation.updateMany).not.toHaveBeenCalled();
+    expect(step.status).toBe('RESERVED');
+  });
+
   it('reconciles an owned failed Coach request from original settled CPM usage once without resuming the session', async () => {
     const { ledger, run, steps, db } = fixture();
     Object.assign(run, { conversationId: 'conversation-1', turnId: 'turn-1', purpose: 'STUDY', sessionId: null });
@@ -125,6 +179,7 @@ describe('Unified aggregate inference reservations', () => {
       purpose: 'MAIN',
       taskClass: 'GROUNDED_CHAT',
       outputSchemaRef: 'ai.main.decision.v1',
+      maxOutputTokens: 20,
       contextHash: 'a'.repeat(64),
       messages: [{ role: 'user', content: 'Explain SQL JOIN' }],
     });
@@ -132,6 +187,7 @@ describe('Unified aggregate inference reservations', () => {
       purpose: 'MAIN',
       taskClass: 'GROUNDED_CHAT',
       outputSchemaRef: 'ai.main.decision.v1',
+      maxOutputTokens: 20,
       contextHash: 'a'.repeat(64),
       messages: [{ role: 'user', content: 'Explain SQL JOIN' }],
     });

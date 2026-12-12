@@ -318,6 +318,8 @@ it('validates and proxies unified history, tasks, sessions, artifacts, and prefe
   vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'OK', data: { schemaVersion: 1, items: [], nextCursor: null }, trace_id: '' });
   expect((await companionUnifiedList(new NextRequest(`${origin}/api/learning-companion/history?limit=15&kind=CONVERSATION`, { headers: { 'x-expected-user-id': 'student' } }), 'history')).status).toBe(200);
   expect(callApi).toHaveBeenLastCalledWith('/learning/api/learning-companion/history?limit=15&kind=CONVERSATION', { method: 'GET' }, true, undefined, 'student');
+  expect((await companionUnifiedList(new NextRequest(`${origin}/api/learning-companion/history?kind=CONVERSATION&includeActivity=true`, { headers: { 'x-expected-user-id': 'student' } }), 'history')).status).toBe(200);
+  expect(callApi).toHaveBeenLastCalledWith('/learning/api/learning-companion/history?kind=CONVERSATION&includeActivity=true', { method: 'GET' }, true, undefined, 'student');
   expect((await companionUnifiedList(new NextRequest(`${origin}/api/learning-companion/history?ownerId=other`), 'history')).status).toBe(400);
   expect((await companionUnifiedList(new NextRequest(`${origin}/api/learning-companion/tasks?limit=abc`), 'tasks')).status).toBe(400);
 

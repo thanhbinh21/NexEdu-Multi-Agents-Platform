@@ -821,7 +821,8 @@ export class AgentOwnerService {
     const request = ownerResolveContextRequestSchema.parse(raw);
     const actor = await this.verifyOwner({ userId: request.actorId, userRole: 'learner', traceId: serviceActor.traceId });
     if (!this.companionContexts) throw operatorError('UNAVAILABLE', 503);
-    const resolution = await this.companionContexts.resolveCompanionContexts(actor, request.refs, AbortSignal.timeout(COMPANION_BOUNDS.retrievalTimeoutMs));
+    const resolution = await this.companionContexts.resolveCompanionContexts(actor, request.refs, AbortSignal.timeout(COMPANION_BOUNDS.retrievalTimeoutMs),
+      request.includeLearningEvidence ? { includeLearningEvidence: true } : undefined);
     if (resolution.rejected.length || resolution.contexts.length !== request.refs.length) throw operatorError('CONTEXT_UNAVAILABLE');
     return ownerResolveContextResultSchema.parse({ contexts: resolution.contexts });
   }

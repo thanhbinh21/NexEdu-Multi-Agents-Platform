@@ -436,6 +436,7 @@ export function rebuildPacketWithPassages(
     goal: base.goal,
     constraints: base.constraints,
     preferenceRefs: base.preferenceRefs,
+    personalization: base.personalization,
     sourceMode: base.sourceMode,
     sourceProjection: base.sourceProjection,
     queryPurpose: base.queryPurpose,

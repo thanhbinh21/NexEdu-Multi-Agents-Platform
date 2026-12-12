@@ -1,11 +1,238 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import type { ResearchViewV1 } from '@lms/types';
 import { COMPANION_BOUNDS, COMPANION_SHARED_CONSENT_SCOPE } from '../../../packages/types/src/learning-companion';
+import { buildAiContextPacket } from '../../../services/ai-service/src/learning-companion/unified-context';
+import { PrismaService } from '../../../services/ai-service/src/infrastructure/prisma/prisma.service';
 
 const origin = process.env.E2E_BASE_URL || 'http://localhost:3000';
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
+
+for (const kind of ['ANALYSIS', 'REVIEW'] as const) {
+  test(`Group 02 closure LIVE Main follow-up after completed ${kind}`, async ({ page }) => {
+    test.skip(process.env.E2E_G2_CLOSURE_LIVE !== 'true', 'Explicit Group02 closure Development LIVE authorization only.');
+    test.setTimeout(240_000);
+    await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+    await expect.poll(async () => (await aiRequest(page, '/api/learning-companion/capabilities')).status(),
+      { timeout: 30_000, intervals: [1_000, 2_000] }).toBe(200);
+    const conversationId = kind === 'ANALYSIS' ? 'e9e1f3a2-246b-4feb-a117-53376d332f3b' : '86771ca1-5c6a-4740-90ae-941d59d803eb';
+    const view = async () => (await (await aiRequest(page, `/api/learning-companion/conversations/${conversationId}`)).json()).data;
+    if (kind === 'ANALYSIS') {
+      const tasks = (await (await aiRequest(page, `/api/learning-companion/tasks?conversationId=${conversationId}&limit=25`)).json()).data.items;
+      expect(tasks).toContainEqual(expect.objectContaining({ kind: 'KNOWLEDGE_ANALYST', status: 'COMPLETED' }));
+    } else {
+      const sessionPath = `/api/learning-companion/conversations/${conversationId}/sessions/14d2d93c-21d4-4a56-973b-9931b90dff86`;
+      const response = await aiRequest(page, sessionPath);
+      expect(response.status()).toBe(200);
+      const session = (await response.json()).data;
+      if (session.status === 'ACTIVE') {
+        const finished = await aiRequest(page, `${sessionPath}/finish`, 'POST', {
+          schemaVersion: 2, requestId: randomUUID(), expectedRevision: session.revision,
+          ...(session.openQuestionId ? { questionId: session.openQuestionId } : {}),
+        });
+        expect(finished.status()).toBe(202);
+      }
+      await expect.poll(async () => (await (await aiRequest(page, sessionPath)).json()).data.status,
+        { timeout: 120_000, intervals: [1_000, 2_000, 3_000] }).toBe('COMPLETED');
+    }
+    const current = await view();
+    const response = await aiRequest(page, `/api/learning-companion/conversations/${conversationId}/turns`, 'POST', {
+      requestId: randomUUID(), expectedRevision: current.revision,
+      text: kind === 'ANALYSIS'
+        ? 'Sau phần phân tích vừa rồi, giải thích ngắn vai trò của transaction PostgreSQL trong quản lý mượn sách và cho một ví dụ đơn giản. Dùng kiến thức Catalog nếu có, không mở phân tích mới.'
+        : 'Sau phần ôn tập vừa rồi, giải thích ngắn sự khác nhau giữa INNER JOIN và LEFT JOIN với một ví dụ quản lý thư viện. Không mở phiên ôn tập mới.',
+    });
+    expect(response.status()).toBe(202);
+    const { turnId } = (await response.json()).data;
+    let turn: any;
+    await expect.poll(async () => {
+      turn = (await view()).turns.find((t: any) => t.turnId === turnId);
+      return turn?.status;
+    }, { timeout: 180_000, intervals: [1_000, 2_000, 3_000] }).toMatch(/COMPLETED|FAILED|UNKNOWN|CANCELLED/);
+    console.log(JSON.stringify({ evidence: 'G2_CLOSURE_FOLLOWUP', kind, conversationId, turnId, status: turn.status, reason: turn.reason }));
+    expect(turn.status).toBe('COMPLETED');
+    await page.goto(`${origin}/ai?conversation=${conversationId}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#workspace-composer')).toBeEditable({ timeout: 30_000 });
+    expect((await view()).turns.find((t: any) => t.turnId === turnId)?.status).toBe('COMPLETED');
+    const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(
+      pathToFileURL(resolve('scripts/lib/development-targets.mjs')).href);
+    const [target] = await resolveAndVerifyDevelopmentTargets(['ai']);
+    process.env.DATABASE_URL_AI = target.connectionString;
+    const db = new PrismaService();
+    try {
+      const run = await db.aiUnifiedRun.findUniqueOrThrow({ where: { turnId } });
+      expect(run.status).toBe('COMPLETED');
+      const steps = await db.aiRunStepReservation.findMany({ where: { runId: run.id } });
+      expect(steps.length).toBeGreaterThan(0);
+      expect(steps.every(step => step.status === 'SETTLED')).toBe(true);
+      const requests = await db.aiProviderRequest.findMany({ where: { requestId: { in: steps.flatMap(step => step.providerRequestId ? [step.providerRequestId] : []) } },
+        include: { attempts: true } });
+      expect(requests.every(request => request.status === 'SETTLED' && request.attempts.length > 0)).toBe(true);
+      console.log(JSON.stringify({ evidence: 'G2_CLOSURE_ACCOUNTING', kind, turnId, runId: run.id,
+        requests: requests.map(request => ({ requestId: request.requestId, status: request.status, provider: request.provider, model: request.model,
+          attempts: request.attempts.map(attempt => ({ id: attempt.attemptId, state: attempt.dispatchState,
+            input: attempt.observedInputTokens, output: attempt.observedOutputTokens, usdMicros: attempt.observedUsdMicros })) })) }));
+    } finally { await db.$disconnect(); }
+  });
+}
+
+test('Group 02 opens the completed LIVE Analysis result and expands its workspace', async ({ page }) => {
+  test.skip(process.env.E2E_G2_ANALYSIS_READBACK !== 'true', 'Exact completed Group02 task only.');
+  test.setTimeout(120_000);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  const conversationId = 'e9e1f3a2-246b-4feb-a117-53376d332f3b';
+  const response = await aiRequest(page, `/api/learning-companion/tasks?conversationId=${conversationId}&limit=25`);
+  const task = (await response.json()).data.items.find((item: any) => item.id === '8917591c-1e7d-4486-8675-4eab2b11ad81');
+  expect(task.status).toBe('COMPLETED');
+  expect(task.artifactId).toBeTruthy();
+  const artifactResponse = await aiRequest(page, `/api/learning-companion/conversations/${conversationId}/artifacts/${task.artifactId}`);
+  const artifact = (await artifactResponse.json()).data;
+  expect(artifact.status).toBe('AVAILABLE');
+  expect(artifact.body.length).toBeGreaterThan(200);
+  await page.goto(`${origin}/ai?conversation=${conversationId}&artifact=${task.artifactId}`, { waitUntil: 'domcontentloaded' });
+  const panel = page.locator('[aria-labelledby="unified-workspace-focus-title"]');
+  await expect(panel).toBeVisible({ timeout: 30_000 });
+  await page.screenshot({ path: '.tmp/product-completion/group02/live-analysis-result.png', fullPage: true });
+  await page.getByRole('button', { name: 'Mở rộng Workspace', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Thu về chia đôi', exact: true })).toBeVisible();
+  await page.screenshot({ path: '.tmp/product-completion/group02/live-analysis-expanded.png', fullPage: true });
+  console.log(JSON.stringify({ evidence: 'G2_LIVE_ANALYSIS_READBACK', conversationId, taskId: task.id,
+    artifactId: task.artifactId, status: artifact.status, bodyChars: artifact.body.length }));
+});
+
+test('Group 02 recalls corrected memory after runtime restart without a provider request', async ({ page }) => {
+  test.skip(process.env.E2E_G2_RESTART_RECALL !== 'true', 'Run after the approved runtime restart.');
+  test.setTimeout(120_000);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  const cap = (await (await aiRequest(page, '/api/learning-companion/capabilities')).json()).data.unifiedConsentProfile;
+  const created = await aiRequest(page, '/api/learning-companion/conversations', 'POST', { requestId: randomUUID(),
+    engineVersion: 'UNIFIED_V1', workflowMode: 'CHAT', consent: { accepted: true, termsVersion: cap.termsVersion, profileVersion: cap.profileVersion } });
+  expect(created.status()).toBe(201);
+  const conversation = (await created.json()).data;
+  const sent = await aiRequest(page, `/api/learning-companion/conversations/${conversation.conversationId}/turns`, 'POST', {
+    requestId: randomUUID(), expectedRevision: conversation.revision, text: 'Bạn nhớ gì về tôi?',
+  });
+  expect(sent.status()).toBe(202);
+  const turnId = (await sent.json()).data.turnId;
+  let turn: any;
+  await expect.poll(async () => {
+    const view = (await (await aiRequest(page, `/api/learning-companion/conversations/${conversation.conversationId}`)).json()).data;
+    turn = view.turns.find((t: any) => t.turnId === turnId);
+    return turn?.status;
+  }, { timeout: 60_000, intervals: [1_000, 2_000] }).toBe('COMPLETED');
+  expect(turn.answerOrigin).toBe('LOCAL');
+  expect(JSON.stringify(turn.result)).toMatch(/platform engineering/iu);
+  expect(JSON.stringify(turn.result)).not.toContain('Mục tiêu của mình là trở thành lập trình viên frontend.');
+  console.log(JSON.stringify({ evidence: 'G2_LIVE_RESTART_RECALL', conversationId: conversation.conversationId, turnId, result: turn.result }));
+});
+
+test('Group 02 forgets exact verification source conversations through owner deletion', async ({ page }) => {
+  const ids = process.env.E2E_G2_FORGET_CONVERSATIONS?.split(',').filter(Boolean);
+  test.skip(!ids?.length, 'Exact owned verification IDs required.');
+  test.setTimeout(120_000);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  for (const id of ids!) {
+    expect(id).toMatch(/^[a-f0-9-]{36}$/);
+    const response = await aiRequest(page, `/api/learning-companion/conversations/${id}`, 'DELETE');
+    expect(response.status()).toBe(200);
+    console.log(JSON.stringify({ evidence: 'G2_LIVE_SOURCE_FORGOTTEN', conversationId: id }));
+  }
+});
+
+test('Group 02 cancels its undispatched verification turn through the owner route', async ({ page }) => {
+  const conversationId = process.env.E2E_G2_CANCEL_CONVERSATION;
+  test.skip(!conversationId, 'Exact Group 02 verification conversation only.');
+  test.setTimeout(120_000);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  const view = (await (await aiRequest(page, `/api/learning-companion/conversations/${conversationId}`)).json()).data;
+  const turn = view.turns.find((item: any) => item.status === 'QUEUED');
+  expect(turn).toBeTruthy();
+  const response = await aiRequest(page, `/api/learning-companion/conversations/${conversationId}/turns/${turn.turnId}/cancel`, 'POST', {
+    requestId: randomUUID(), expectedRevision: view.revision,
+  });
+  expect(response.status()).toBe(200);
+  const result = (await response.json()).data;
+  expect(result.status).toBe('CANCELLED');
+  console.log(JSON.stringify({ evidence: 'G2_OWNER_CANCEL_UNDISPATCHED', conversationId, turnId: turn.turnId, status: result.status }));
+});
+
+test('Group 02 LIVE durable conversation memory and selective personalization', async ({ page }) => {
+  test.skip(process.env.E2E_G2_LIVE !== 'true', 'Explicit Group 02 Development LIVE authorization only.');
+  test.setTimeout(480_000);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  const cap = (await (await aiRequest(page, '/api/learning-companion/capabilities')).json()).data;
+  const profile = cap.unifiedConsentProfile;
+  expect(profile).toBeTruthy();
+  const conversations: string[] = [];
+  const create = async () => {
+    const response = await aiRequest(page, '/api/learning-companion/conversations', 'POST', {
+      requestId: randomUUID(), engineVersion: 'UNIFIED_V1', workflowMode: 'CHAT',
+      consent: { accepted: true, termsVersion: profile.termsVersion, profileVersion: profile.profileVersion },
+    });
+    expect(response.status()).toBe(201);
+    const data = (await response.json()).data;
+    conversations.push(data.conversationId);
+    return data.conversationId as string;
+  };
+  const send = async (conversationId: string, text: string) => {
+    const current = (await (await aiRequest(page, `/api/learning-companion/conversations/${conversationId}`)).json()).data;
+    const response = await aiRequest(page, `/api/learning-companion/conversations/${conversationId}/turns`, 'POST', {
+      requestId: randomUUID(), expectedRevision: current.revision, text,
+    });
+    expect(response.status()).toBe(202);
+    const accepted = (await response.json()).data;
+    let turn: any;
+    await expect.poll(async () => {
+      const view = (await (await aiRequest(page, `/api/learning-companion/conversations/${conversationId}`)).json()).data;
+      turn = view.turns?.find((item: any) => item.turnId === accepted.turnId);
+      return turn?.status;
+    }, { timeout: 100_000, intervals: [1_000, 2_000, 3_000] }).toMatch(/COMPLETED|FAILED|UNKNOWN|CANCELLED/);
+    console.log(JSON.stringify({ evidence: 'G2_LIVE_TURN', conversationId, turnId: accepted.turnId,
+      status: turn.status, reason: turn.reason, answer: turn.answer ?? turn.result }));
+    expect(turn.status).toBe('COMPLETED');
+    return turn;
+  };
+  const first = await create();
+  await send(first, 'Mình muốn học TypeScript để xây dựng giao diện thư viện. Mục tiêu của mình là trở thành lập trình viên frontend. Hãy gợi ý ngắn một bước đầu tiên.');
+  const second = await create();
+  const recall = await send(second, 'Bạn nhớ gì về tôi?');
+  expect(JSON.stringify(recall)).toMatch(/TypeScript|frontend|thư viện/iu);
+  await send(second, 'Dựa trên mục tiêu của tôi, tôi nên học gì tiếp về TypeScript? Trả lời ngắn và phân biệt điều tôi tự khai với năng lực đã xác minh.');
+  await send(second, 'Mình đổi mục tiêu từ frontend sang platform engineering. Mình muốn học Kubernetes để quản lý hạ tầng. Hãy gợi ý ngắn một bước tiếp theo.');
+  const third = await create();
+  const updated = await send(third, 'Bạn nhớ gì về tôi?');
+  expect(JSON.stringify(updated)).toMatch(/platform engineering|Kubernetes/iu);
+  expect(JSON.stringify(updated)).not.toContain('Mục tiêu của mình là trở thành lập trình viên frontend.');
+  await send(third, 'Giải thích LEFT JOIN trong SQL bằng một câu.');
+  await page.goto(`${origin}/ai?conversation=${third}`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#workspace-composer')).toBeVisible();
+  await page.screenshot({ path: '.tmp/product-completion/group02/live-memory-desktop.png', fullPage: true });
+  const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(
+    pathToFileURL(resolve('scripts/lib/development-targets.mjs')).href);
+  const [target] = await resolveAndVerifyDevelopmentTargets(['ai']);
+  process.env.DATABASE_URL_AI = target.connectionString;
+  const db = new PrismaService();
+  try {
+    const runs = await db.aiUnifiedRun.findMany({ where: { conversationId: { in: conversations } } });
+    const packets = runs.map(run => run.contextPacket as any).filter(Boolean);
+    const generic = packets.find(packet => packet.goal === 'Giải thích LEFT JOIN trong SQL bằng một câu.');
+    expect(generic).toBeTruthy();
+    expect(generic.personalization).toBeUndefined();
+    expect(generic.constraints).toEqual([]);
+    expect(packets.some(packet => packet.goal?.includes('Dựa trên mục tiêu') && packet.personalization?.memoryRefs?.length > 0)).toBe(true);
+    const firstConversation = await db.learningCompanionConversation.findUniqueOrThrow({ where: { id: first } });
+    const notes = await db.aiLearnerMemory.findMany({ where: { ownerId: firstConversation.ownerId,
+      conversationId: { in: conversations } }, select: { id: true, kind: true, topic: true, observation: true, revision: true,
+      sourceTurnId: true, sourceRevision: true, tombstonedAt: true } });
+    expect(notes.some(note => note.tombstonedAt && note.observation === null)).toBe(true);
+    console.log(JSON.stringify({ evidence: 'G2_LIVE_MEMORY_DB', conversations, notes,
+      selections: packets.map(packet => ({ goal: packet.goal, personalization: packet.personalization })) }));
+  } finally { await db.$disconnect(); }
+  console.log(JSON.stringify({ evidence: 'G2_LIVE_MEMORY_CONVERSATIONS', conversations }));
+});
 
 async function login(page: Page, email: string, returnTo = '/my-roadmaps/operator') {
   await page.goto(`${origin}/login?returnTo=${encodeURIComponent(returnTo)}`, { waitUntil: 'domcontentloaded' });
@@ -16,6 +243,126 @@ async function login(page: Page, email: string, returnTo = '/my-roadmaps/operato
   await page.waitForURL((url) => url.pathname === targetPath, { waitUntil: 'domcontentloaded', timeout: 60_000 });
 }
 
+test('Group 02 LIVE Analysis and Review allow another conversation while background work runs', async ({ page }) => {
+  test.skip(process.env.E2E_G2_CONCURRENT_LIVE !== 'true', 'Explicit Group 02 LIVE verification only.');
+  test.setTimeout(600_000);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  const cap = (await (await aiRequest(page, '/api/learning-companion/capabilities')).json()).data.unifiedConsentProfile;
+  const create = async () => {
+    const response = await aiRequest(page, '/api/learning-companion/conversations', 'POST', { requestId: randomUUID(),
+      engineVersion: 'UNIFIED_V1', workflowMode: 'CHAT', consent: { accepted: true, termsVersion: cap.termsVersion, profileVersion: cap.profileVersion } });
+    expect(response.status()).toBe(201);
+    return (await response.json()).data;
+  };
+  const view = async (id: string) => (await (await aiRequest(page, `/api/learning-companion/conversations/${id}`)).json()).data;
+  const send = async (id: string, text: string) => {
+    const current = await view(id);
+    const response = await aiRequest(page, `/api/learning-companion/conversations/${id}/turns`, 'POST', {
+      requestId: randomUUID(), expectedRevision: current.revision, text,
+    });
+    expect(response.status()).toBe(202);
+    return (await response.json()).data.turnId as string;
+  };
+  const finished = async (id: string, turnId: string) => {
+    let turn: any;
+    await expect.poll(async () => { turn = (await view(id)).turns.find((t: any) => t.turnId === turnId); return turn?.status; },
+      { timeout: 180_000, intervals: [1_000, 2_000, 3_000] }).toMatch(/COMPLETED|FAILED|UNKNOWN|CANCELLED/);
+    console.log(JSON.stringify({ evidence: 'G2_CONCURRENT_TURN', conversationId: id, turnId, status: turn.status, reason: turn.reason }));
+    expect(turn.status).toBe('COMPLETED');
+  };
+  for (const kind of ['ANALYSIS', 'REVIEW'] as const) {
+    if (process.env.E2E_G2_CONCURRENCY_KIND && process.env.E2E_G2_CONCURRENCY_KIND !== kind) continue;
+    const existingAnalysisId = kind === 'ANALYSIS' ? process.env.E2E_G2_EXISTING_ANALYSIS_CONVERSATION : undefined;
+    const a = existingAnalysisId ? await view(existingAnalysisId) : await create();
+    const b = await create();
+    await page.goto(`${origin}/ai?conversation=${b.conversationId}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#workspace-composer')).toBeEditable({ timeout: 25_000 });
+    await view(b.conversationId);
+    const startedAt = new Date().toISOString();
+    let aTurn: string | undefined, sessionId: string | undefined;
+    if (kind === 'ANALYSIS') {
+      aTurn = await send(a.conversationId, 'Hãy nhờ Knowledge Analyst phân tích chuyên sâu và so sánh PostgreSQL với MongoDB cho hệ thống thư viện, bắt buộc đánh giá transaction, toàn vẹn dữ liệu và độ phức tạp vận hành. Cần nguồn chính thức và kết luận theo từng tiêu chí.');
+      await expect.poll(async () => {
+        const response = await aiRequest(page, `/api/learning-companion/tasks?conversationId=${a.conversationId}&limit=25`);
+        const tasks = (await response.json()).data?.items ?? [];
+        return tasks.some((t: any) => t.kind === 'KNOWLEDGE_ANALYST' && ['QUEUED', 'RUNNING'].includes(t.status));
+      }, { timeout: 120_000, intervals: [1_000, 2_000] }).toBe(true);
+    } else {
+      const response = await aiRequest(page, `/api/learning-companion/conversations/${a.conversationId}/sessions`, 'POST', {
+        schemaVersion: 2, requestId: randomUUID(), expectedRevision: a.revision,
+        goal: 'Ôn tập PostgreSQL JOIN ở mức cơ bản', depth: 'SIMPLE',
+      });
+      expect(response.status()).toBe(202);
+      sessionId = (await response.json()).data.id;
+    }
+    const bSentAt = new Date().toISOString();
+    await expect(page.locator('#workspace-composer')).toBeEditable({ timeout: 20_000 });
+    await page.locator('#workspace-composer').fill('HTTP 404 có nghĩa là gì? Trả lời một câu ngắn.');
+    const [bResponse] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === `/api/learning-companion/conversations/${b.conversationId}/turns`),
+      page.getByRole('button', { name: 'Gửi', exact: true }).click(),
+    ]);
+    expect(bResponse.status()).toBe(202);
+    const bTurn = (await bResponse.json()).data.turnId as string;
+    await expect(page.locator(`a[href*="conversation=${a.conversationId}"]`).first()).toBeVisible({ timeout: 20_000 });
+    const activityResponse = await aiRequest(page, `/api/learning-companion/history?kind=CONVERSATION&includeActivity=true&conversationId=${a.conversationId}`);
+    const activity = (await activityResponse.json()).data.items[0].activity.state;
+    await expect(page.locator(`a[href*="conversation=${a.conversationId}"]`).first().locator('..'))
+      .toHaveAttribute('data-activity-state', activity, { timeout: 10_000 });
+    await page.screenshot({ path: `.tmp/product-completion/group02/live-${kind.toLowerCase()}-background.png`, fullPage: true });
+    await finished(b.conversationId, bTurn);
+    if (aTurn) await finished(a.conversationId, aTurn);
+    if (kind === 'ANALYSIS') {
+      let task: any;
+      await expect.poll(async () => {
+        const response = await aiRequest(page, `/api/learning-companion/tasks?conversationId=${a.conversationId}&limit=25`);
+        task = (await response.json()).data?.items?.find((item: any) => item.kind === 'KNOWLEDGE_ANALYST');
+        return task?.status;
+      }, { timeout: 180_000, intervals: [2_000, 3_000] }).toBe('COMPLETED');
+      await page.goto(`${origin}/ai?conversation=${a.conversationId}&job=${task.id}`, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('[aria-labelledby="unified-workspace-focus-title"]')).toBeVisible();
+      await page.screenshot({ path: '.tmp/product-completion/group02/live-analysis-result.png', fullPage: true });
+      await page.getByRole('button', { name: 'Mở rộng Workspace', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Thu về chia đôi', exact: true })).toBeVisible();
+      await page.screenshot({ path: '.tmp/product-completion/group02/live-analysis-expanded.png', fullPage: true });
+      await page.getByRole('button', { name: 'Thu về chia đôi', exact: true }).click();
+    }
+    if (sessionId) {
+      let session: any;
+      await expect.poll(async () => { session = (await (await aiRequest(page,
+        `/api/learning-companion/conversations/${a.conversationId}/sessions/${sessionId}`)).json()).data;
+        return session.pendingTurnId ? 'PENDING' : session.stage;
+      }, { timeout: 180_000, intervals: [2_000, 3_000] }).toBe('QUESTION');
+      await page.goto(`${origin}/ai?conversation=${a.conversationId}&session=${sessionId}`, { waitUntil: 'domcontentloaded' });
+      await page.screenshot({ path: '.tmp/product-completion/group02/live-review-ready.png', fullPage: true });
+    }
+    console.log(JSON.stringify({ evidence: 'G2_CONCURRENT_TIMELINE', kind, a: a.conversationId, b: b.conversationId,
+      aTurn, bTurn, sessionId, startedAt, bSentAt, bCompletedAt: new Date().toISOString() }));
+    const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(
+      pathToFileURL(resolve('scripts/lib/development-targets.mjs')).href);
+    const [target] = await resolveAndVerifyDevelopmentTargets(['ai']);
+    process.env.DATABASE_URL_AI = target.connectionString;
+    const db = new PrismaService();
+    try {
+      const runs = await db.aiUnifiedRun.findMany({ where: { conversationId: { in: [a.conversationId, b.conversationId] } } });
+      const steps = await db.aiRunStepReservation.findMany({ where: { runId: { in: runs.map(r => r.id) } } });
+      const requests = await db.aiProviderRequest.findMany({ where: { requestId: { in: steps.flatMap(s => s.providerRequestId ? [s.providerRequestId] : []) } } });
+      const requestsFor = (id: string) => requests.filter(q => steps.some(s => s.providerRequestId === q.requestId
+        && runs.some(r => r.id === s.runId && r.conversationId === id)));
+      const overlap = requestsFor(a.conversationId).some(qa => requestsFor(b.conversationId).some(qb =>
+        qa.createdAt < qb.updatedAt && qb.createdAt < qa.updatedAt));
+      console.log(JSON.stringify({ evidence: 'G2_PROVIDER_OVERLAP', kind, overlap,
+        requests: requests.map(q => ({ requestId: q.requestId, status: q.status, start: q.createdAt, end: q.updatedAt })) }));
+      if (kind === 'REVIEW') expect(overlap).toBe(true);
+      else {
+        const child = await db.aiChildTask.findFirstOrThrow({ where: { conversationId: a.conversationId, kind: 'KNOWLEDGE_ANALYST' } });
+        expect(requestsFor(b.conversationId).some(q => q.createdAt >= child.createdAt && q.updatedAt < child.updatedAt)).toBe(true);
+      }
+    } finally { await db.$disconnect(); }
+  }
+});
+
 async function aiRequest(page: Page, path: string, method = 'GET', data?: unknown) {
   try {
     return await page.request.fetch(path, { method, data, headers: { Origin: origin }, timeout: 55_000 });
@@ -23,6 +370,207 @@ async function aiRequest(page: Page, path: string, method = 'GET', data?: unknow
     throw new Error(`${method} ${path} did not receive a response`);
   }
 }
+
+async function createGroup02ReaderFixture(page: Page, review: boolean) {
+  const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(
+    pathToFileURL(resolve('scripts/lib/development-targets.mjs')).href);
+  const [target] = await resolveAndVerifyDevelopmentTargets(['ai']);
+  process.env.DATABASE_URL_AI = target.connectionString;
+  const db = new PrismaService();
+  const capabilities = (await (await aiRequest(page, '/api/learning-companion/capabilities')).json()).data;
+  const profile = capabilities.unifiedConsentProfile ?? capabilities;
+  const response = await aiRequest(page, '/api/learning-companion/conversations', 'POST', {
+    requestId: randomUUID(), engineVersion: 'UNIFIED_V1', workflowMode: 'CHAT',
+    consent: { accepted: true, termsVersion: profile.termsVersion, profileVersion: profile.profileVersion },
+  });
+  expect(response.status()).toBe(201);
+  const conversationId = (await response.json()).data.conversationId as string;
+  const conversation = await db.learningCompanionConversation.findUniqueOrThrow({ where: { id: conversationId } });
+  const sessionId = randomUUID(), runId = randomUUID(), artifactId = randomUUID(), activityTurnId = randomUUID();
+  const cleanup = async () => {
+    try {
+      await db.$transaction(async tx => {
+        await tx.aiUnifiedArtifact.deleteMany({ where: { id: artifactId, conversationId, ownerId: conversation.ownerId } });
+        await tx.aiUnifiedRun.deleteMany({ where: { id: runId, conversationId, ownerId: conversation.ownerId } });
+        await tx.aiStudySession.deleteMany({ where: { id: sessionId, conversationId, ownerId: conversation.ownerId } });
+        await tx.learningCompanionConversation.deleteMany({ where: { id: conversationId, ownerId: conversation.ownerId } });
+      });
+      console.log(JSON.stringify({ evidence: 'G2_SYNTHETIC_READER_CLEANED', conversationId, sessionId, runId, artifactId, activityTurnId }));
+    } finally { await db.$disconnect(); }
+  };
+  try {
+    const packet = buildAiContextPacket({ ownerId: conversation.ownerId, conversationId, turnId: randomUUID(), runId,
+      purpose: 'STUDY', goal: 'Ôn tập SQL — fixture kỹ thuật Group 02', policyVersion: 'g2-ui-fixture-v1',
+      termsVersion: conversation.termsVersion, profileVersion: conversation.profileVersion, consentRevision: conversation.revision,
+      createdAt: new Date().toISOString(), expiresAt: conversation.payloadExpiresAt.toISOString(), passages: [] });
+    const summary = 'Dữ liệu kiểm thử tổng hợp cho reader; không phải kết quả provider hoặc bằng chứng năng lực.';
+    await db.$transaction(async tx => {
+      await tx.aiStudySession.create({ data: { id: sessionId, ownerId: conversation.ownerId, conversationId,
+        requestId: randomUUID(), requestHash: packet.packetHash, goalHash: packet.goalHash, sourcePacketHash: packet.packetHash,
+        goal: packet.goal, sourceRefs: [], stage: review ? 'QUESTION' : 'SUMMARY', status: review ? 'ACTIVE' : 'COMPLETED', summary,
+        ...(review ? { sessionVersion: 2, question: { id: randomUUID(), prompt: 'Fixture kỹ thuật: giải thích LEFT JOIN bằng lời của bạn.' },
+          studyState: { schemaVersion: 2, depth: 'STANDARD', evidenceMode: 'GENERAL', questionTarget: 1,
+            currentQuestionIndex: 1, completedQuestionIds: [], currentQuestionAttemptCount: 0,
+            agenda: [{ index: 1, topic: 'SQL JOIN', evidenceMode: 'GENERAL' }], selectedSources: [] } } : {}),
+        profileVersion: conversation.profileVersion, termsVersion: conversation.termsVersion, policyVersion: packet.policyVersion,
+        consentRevision: conversation.revision, payloadExpiresAt: conversation.payloadExpiresAt, metadataExpiresAt: conversation.metadataExpiresAt } });
+      await tx.aiUnifiedRun.create({ data: { id: runId, ownerId: conversation.ownerId, conversationId, turnId: packet.turnId,
+        requestId: randomUUID(), requestHash: packet.packetHash, purpose: 'STUDY', phase: 'STUDY_SUMMARY_V1', status: 'COMPLETED', sessionId,
+        sessionRevision: 1, sessionStage: 'SUMMARY', sourcePacketHash: packet.packetHash,
+        goalHash: packet.goalHash, contextHash: packet.packetHash, contextPacket: packet,
+        profileVersion: conversation.profileVersion, termsVersion: conversation.termsVersion, policyVersion: packet.policyVersion,
+        consentRevision: conversation.revision, deadlineAt: new Date(Date.now() + 60_000),
+        payloadExpiresAt: conversation.payloadExpiresAt, metadataExpiresAt: conversation.metadataExpiresAt } });
+      await tx.aiUnifiedArtifact.create({ data: { id: artifactId, ownerId: conversation.ownerId, conversationId, parentRunId: runId,
+        sessionId, kind: 'STUDY_SUMMARY', resultRevision: 1, resultHash: packet.packetHash, goalHash: packet.goalHash,
+        contextHash: packet.packetHash, sourceRefs: [], payload: { title: 'Group 02 · Tổng kết ôn tập SQL', summary,
+          body: `${summary}\n\n## Nội dung đã luyện\n\nPhân biệt INNER JOIN và LEFT JOIN; giữ điều kiện ON và WHERE rõ ràng.\n\n| Chủ đề | Ghi chú |\n|---|---|\n| INNER JOIN | Giữ các hàng khớp |\n| LEFT JOIN | Giữ mọi hàng bên trái |\n\n\`\`\`sql\nSELECT customer_id, COUNT(*) FROM orders GROUP BY customer_id ORDER BY customer_id;\n\`\`\``, limitations: [] },
+        payloadExpiresAt: conversation.payloadExpiresAt, metadataExpiresAt: conversation.metadataExpiresAt } });
+    });
+    return { result: { status: review ? 'ACTIVE' : 'AVAILABLE', conversationId,
+      openTarget: review ? { kind: 'SESSION', conversationId, sessionId } : { kind: 'ARTIFACT', conversationId, artifactId } }, cleanup,
+      setProcessing: async (processing: boolean) => {
+        if (processing) await db.learningCompanionTurn.create({ data: { id: activityTurnId, ownerId: conversation.ownerId, conversationId,
+          requestId: randomUUID(), requestHash: 'g2-no-dispatch-activity-fixture', sequence: 1, conversationRevision: conversation.revision,
+          status: 'QUEUED', input: { text: 'Fixture trạng thái UI, không có outbox hoặc provider dispatch.' },
+          payloadExpiresAt: conversation.payloadExpiresAt, metadataExpiresAt: conversation.metadataExpiresAt } });
+        else await db.learningCompanionTurn.updateMany({ where: { id: activityTurnId, conversationId, ownerId: conversation.ownerId },
+          data: { status: 'CANCELLED', revision: { increment: 1 } } });
+      } };
+  } catch (error) { await cleanup(); throw error; }
+}
+
+test('Group 02 workspace responsive evidence uses persisted history without provider dispatch', async ({ page }) => {
+  test.setTimeout(180_000);
+  const phase = process.env.E2E_G2_SCREENSHOT_PHASE;
+  test.skip(!phase || !['before', 'after'].includes(phase), 'Explicit Group 02 evidence run only.');
+  const mutations: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && /\/(turns|respond|start|confirm|research)$/u.test(path)) mutations.push(path);
+  });
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  await expect(page.locator('#workspace-composer')).toBeVisible({ timeout: 30_000 });
+  const reviewEvidence = process.env.E2E_G2_SCREENSHOT_KIND === 'review';
+  const response = await aiRequest(page, `/api/learning-companion/history?limit=50&kind=${reviewEvidence ? 'STUDY_SESSION' : 'ARTIFACT'}`);
+  expect(response.status()).toBe(200);
+  const body = await response.json();
+  const items = body.data.items as Array<{ status: string; conversationId?: string; openTarget: { kind: string; conversationId?: string; sessionId?: string; artifactId?: string } }>;
+  if (phase === 'after') {
+    const activity = await aiRequest(page, '/api/learning-companion/history?kind=CONVERSATION&includeActivity=true&limit=50');
+    expect(activity.status()).toBe(200);
+    const projected = (await activity.json()).data.items as Array<{ kind: string; activity?: { state: string } }>;
+    expect(projected.length).toBeGreaterThan(0);
+    expect(projected.every(item => item.kind === 'CONVERSATION' && ['IDLE', 'QUEUED', 'RUNNING', 'UNKNOWN'].includes(item.activity?.state ?? ''))).toBe(true);
+  }
+  const candidates = items.filter(item => reviewEvidence ? item.openTarget.kind === 'SESSION' && ['ACTIVE', 'COMPLETED'].includes(item.status)
+    : item.openTarget.kind === 'ARTIFACT' && item.status === 'AVAILABLE');
+  let result: typeof items[number] | undefined;
+  for (const candidate of candidates.slice(0, 10)) {
+    const target = candidate.openTarget;
+    const detail = await aiRequest(page, `/api/learning-companion/conversations/${target.conversationId}/${target.sessionId ? 'sessions' : 'artifacts'}/${target.sessionId ?? target.artifactId}`);
+    expect(detail.status()).toBe(200);
+    const detailData = (await detail.json()).data;
+    if (target.sessionId ? ['ACTIVE', 'COMPLETED'].includes(detailData.status) : detailData.status === 'AVAILABLE') {
+      result = candidate;
+      break;
+    }
+  }
+  const fixture = !result || reviewEvidence ? await createGroup02ReaderFixture(page, reviewEvidence) : undefined;
+  if (fixture) result = fixture.result;
+  expect(result, 'Persisted Group 02 result must be reachable').toBeDefined();
+  try {
+  if (result?.openTarget.conversationId) {
+    const target = result.openTarget;
+    const query = new URLSearchParams({ conversation: target.conversationId! });
+    if (target.sessionId) query.set('session', target.sessionId);
+    if (target.artifactId) query.set('artifact', target.artifactId);
+    await page.goto(`${origin}/ai?${query}`);
+    await expect(page.getByRole('heading', { name: target.sessionId ? 'Phiên ôn tập' : 'Kết quả phân tích', exact: true })).toBeVisible({ timeout: 30_000 });
+  }
+  await expect(page.getByText('Đang tải nội dung…', { exact: true })).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByText('Đang tải lịch sử…', { exact: true })).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByText('Đang đồng bộ hội thoại và bản nháp, vui lòng chờ trong giây lát.', { exact: true })).toHaveCount(0, { timeout: 30_000 });
+  if (phase === 'after') {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: 'Mở danh sách tác vụ AI', exact: true }).click({ timeout: 15_000 });
+    const archive = page.getByRole('region', { name: reviewEvidence ? 'Phiên ôn tập trước đây' : 'Kết quả phân tích trước đây', exact: true });
+    await expect(archive).toBeVisible();
+    const archivedLink = archive.locator(`a[href*="${result?.openTarget.sessionId ?? result?.openTarget.artifactId}"]`);
+    await expect(archivedLink).toBeVisible({ timeout: 15_000 });
+    await archivedLink.click();
+    await expect(page.getByRole('heading', { name: reviewEvidence ? 'Phiên ôn tập' : 'Kết quả phân tích', exact: true })).toBeVisible();
+    const separator = page.getByRole('separator', { name: 'Điều chỉnh kích thước khung chat' });
+    await expect(separator).toBeVisible();
+    await separator.focus();
+    await separator.press('Home');
+    expect(await separator.getAttribute('aria-valuenow')).toBe(await separator.getAttribute('aria-valuemin'));
+    await separator.press('End');
+    expect(await separator.getAttribute('aria-valuenow')).toBe(await separator.getAttribute('aria-valuemax'));
+    await separator.press('ArrowLeft');
+    const bounds = (await separator.boundingBox())!;
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x - 70, bounds.y + bounds.height / 2, { steps: 5 });
+    const draggedValue = await separator.getAttribute('aria-valuenow');
+    await separator.dispatchEvent('pointercancel', { pointerId: 1 });
+    await page.mouse.move(bounds.x - 140, bounds.y + bounds.height / 2);
+    await page.mouse.up();
+    expect(await separator.getAttribute('aria-valuenow')).toBe(draggedValue);
+    const heading = page.getByRole('heading', { name: result?.openTarget.sessionId ? 'Phiên ôn tập' : 'Kết quả phân tích', exact: true });
+    const originalHeading = await heading.elementHandle();
+    const originalUrl = page.url();
+    const draft = await page.locator('#workspace-composer').inputValue();
+    const reviewDraft = page.locator('#study-session-response');
+    if (reviewEvidence) {
+      await expect(reviewDraft).toBeVisible();
+      await reviewDraft.fill('Bản nháp ôn tập Group 02 chưa gửi.');
+    }
+    const answerBefore = reviewEvidence ? await reviewDraft.inputValue() : undefined;
+    await page.getByRole('button', { name: 'Mở rộng Workspace', exact: true }).click();
+    await expect(page.locator('[data-workspace-layout="expanded"]')).toBeVisible();
+    expect(await heading.evaluate((node, original) => node === original, originalHeading)).toBe(true);
+    await expect(page.locator('#workspace-composer')).toHaveValue(draft);
+    expect(page.url()).toBe(originalUrl);
+    if (answerBefore !== undefined) await expect(reviewDraft).toHaveValue(answerBefore);
+    await page.screenshot({ path: `.tmp/product-completion/group02/after-${result?.openTarget.sessionId ? 'review-' : ''}expanded-1440.png`, fullPage: true });
+    await page.getByRole('button', { name: 'Thu về chia đôi', exact: true }).click();
+    await expect(separator).toBeVisible();
+    expect(await heading.evaluate((node, original) => node === original, originalHeading)).toBe(true);
+    if (answerBefore !== undefined) await expect(reviewDraft).toHaveValue(answerBefore);
+  }
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 320, height: 740 }]) {
+    await page.setViewportSize(viewport);
+    await expect(page.getByRole('heading', { name: 'NexEdu AI', exact: true })).toBeVisible({ timeout: 30_000 });
+    if (phase === 'after' && viewport.width < 768) await expect(page.locator('#agent-workspace-sidebar')).toHaveCSS('display', 'none');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    await page.screenshot({ path: `.tmp/product-completion/group02/${phase}-${result?.openTarget.sessionId ? 'review-' : ''}${viewport.width}.png`, fullPage: true });
+  }
+  expect(mutations).toEqual([]);
+  } finally { await fixture?.cleanup(); }
+});
+
+test('Group 02 sidebar follows durable A activity while B is open without provider dispatch', async ({ page }) => {
+  test.skip(process.env.E2E_G2_SCREENSHOT_PHASE !== 'after', 'Explicit Group 02 evidence run only.');
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  const a = await createGroup02ReaderFixture(page, false);
+  let b: Awaited<ReturnType<typeof createGroup02ReaderFixture>> | undefined;
+  try {
+    await a.setProcessing(true);
+    b = await createGroup02ReaderFixture(page, false);
+    await page.goto(`${origin}/ai?conversation=${b.result.conversationId}`);
+    const aRow = page.locator('#agent-workspace-sidebar li').filter({ has: page.locator(`a[href*="conversation=${a.result.conversationId}"]`) });
+    await expect(aRow).toHaveAttribute('data-activity-state', 'QUEUED', { timeout: 15_000 });
+    await expect(aRow.getByText('Đang chờ xử lý', { exact: true })).toBeVisible();
+    await page.screenshot({ path: '.tmp/product-completion/group02/after-sidebar-background-1440.png', fullPage: true });
+    await a.setProcessing(false);
+    await expect(aRow).toHaveAttribute('data-activity-state', 'IDLE', { timeout: 8_000 });
+    await page.reload();
+    await expect(aRow).toHaveAttribute('data-activity-state', 'IDLE', { timeout: 15_000 });
+  } finally { await b?.cleanup(); await a.cleanup(); }
+});
 
 test('Unified AI Workspace guest smoke renders single workspace without dual mode tabs and preserves viewport across viewports', async ({ page }) => {
   test.setTimeout(90_000);

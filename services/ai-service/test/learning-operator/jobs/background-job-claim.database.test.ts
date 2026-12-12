@@ -5,6 +5,8 @@ import { serviceBodyHash } from '@lms/nestjs-common';
 import { assertDevelopmentTargetUrl } from '../../../../../scripts/lib/development-targets.mjs';
 import { PrismaService } from '../../../src/infrastructure/prisma/prisma.service.js';
 import { CompanionService } from '../../../src/learning-companion/companion.service.js';
+import { persistUnifiedInvocation } from '../../../src/learning-companion/unified-companion.service.js';
+import { UnifiedRunLedger } from '../../../src/agent-core/unified-run.js';
 import { enqueueBackgroundJob } from '../../../src/learning-operator/jobs/background-job-outbox.js';
 import { BackgroundJobWorkerService } from '../../../src/learning-operator/jobs/background-job-worker.service.js';
 import { OperatorTaskService, type TaskPolicy } from '../../../src/learning-operator/operator-task.service.js';
@@ -76,6 +78,26 @@ async function createTurn(tx: Prisma.TransactionClient, ownerId: string, generat
   const row = await tx.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: locator.jobId } });
   return { id, conversationId: conversation.id, conversationRequestId, requestId, ownerId, expiresAt,
     job: aiBackgroundJobSchema.parse(row.job) };
+}
+
+async function createUnifiedTurn(tx: Prisma.TransactionClient, ownerId: string, generation: number, profileVersion: string,
+  purpose: 'MAIN' | 'STUDY', status: 'QUEUED' | 'RUNNING', workerSlot?: number) {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 3_600_000);
+  const conversation = await tx.learningCompanionConversation.create({ data: { ownerId, requestId: randomUUID(), requestHash: 'claim-fixture',
+    status: 'ACTIVE', engineVersion: 'UNIFIED_V1', consentScope: 'CHAT_ONLY', termsVersion: profileVersion, profileVersion,
+    acceptedAt: now, payloadExpiresAt: expiresAt, metadataExpiresAt: expiresAt } });
+  const id = randomUUID();
+  const requestId = randomUUID();
+  const input = { text: 'Explain a concept', traceId: 'claim-fixture', unified: { schemaVersion: 1, runId: randomUUID(), purpose } };
+  await tx.learningCompanionTurn.create({ data: { id, conversationId: conversation.id, ownerId, requestId,
+    requestHash: 'claim-fixture', sequence: 1, conversationRevision: 1, backgroundRevision: 1, writerGeneration: generation,
+    status, dispatchState: 'NOT_SENT', input, acceptedAt: now, payloadExpiresAt: expiresAt, metadataExpiresAt: expiresAt,
+    ...(workerSlot ? { workerSlot, leaseToken: 1, heartbeatAt: now, leaseUntil: new Date(now.getTime() + 60_000) } : {}) } });
+  const locator = await enqueueBackgroundJob(tx, { kind: 'RUN_COMPANION', targetId: id, targetRevision: 1, writerGeneration: generation,
+    profileVersion, expiresAt: expiresAt.toISOString(), traceId: 'claim-fixture' });
+  const row = await tx.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: locator.jobId } });
+  return { id, conversationId: conversation.id, requestId, ownerId, expiresAt, job: aiBackgroundJobSchema.parse(row.job) };
 }
 
 async function generationOrSkip(prisma: PrismaService, skip: (reason?: string) => never): Promise<number> {
@@ -196,6 +218,141 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         });
         throw rollback;
       }, { timeout: 20_000 })).rejects.toBe(rollback);
+    } finally { await prisma.$disconnect(); }
+  }, 30_000);
+
+  it('claims a second read-only Unified conversation for the same learner when another interactive slot is free', async ({ skip }) => {
+    const prisma = new PrismaService();
+    try {
+      const generation = await generationOrSkip(prisma, skip);
+      await expect(prisma.$transaction(async tx => {
+        await setBackgroundLane(tx, 'KAFKA');
+        const proxied = transactionClient(prisma, tx);
+        const ownerId = randomUUID();
+        await createUnifiedTurn(tx, ownerId, generation, 'claim-fixture', 'STUDY', 'RUNNING', 1);
+        const queued = await createUnifiedTurn(tx, ownerId, generation, 'claim-fixture', 'MAIN', 'QUEUED');
+        const { companion } = services(proxied, [ownerId]);
+        Object.defineProperty(companion, 'unified', { value: { consentProfile: async () => ({
+          profileVersion: 'claim-fixture', termsVersion: 'claim-fixture',
+        }) } });
+
+        const lease = await companion.claim(queued.id, queued.job);
+        expect(lease).toMatchObject({ turnId: queued.id, ownerId, writerGeneration: generation, workerSlot: 2, leaseToken: 1 });
+        expect(await tx.learningCompanionTurn.findUniqueOrThrow({ where: { id: queued.id } }))
+          .toMatchObject({ status: 'RUNNING', workerSlot: 2, leaseToken: 1 });
+        throw rollback;
+      }, { timeout: 30_000 })).rejects.toBe(rollback);
+    } finally { await prisma.$disconnect(); }
+  }, 30_000);
+
+  it('requeues a preflight capacity wait with the same turn, run, reservation, request ID, and attempt budget', async ({ skip }) => {
+    const prisma = new PrismaService();
+    try {
+      const generation = await generationOrSkip(prisma, skip);
+      await expect(prisma.$transaction(async tx => {
+        await setBackgroundLane(tx, 'KAFKA');
+        const proxied = transactionClient(prisma, tx);
+        const ownerId = randomUUID();
+        const expiresAt = new Date(Date.now() + 3_600_000);
+        const conversation = await tx.learningCompanionConversation.create({ data: { ownerId, requestId: randomUUID(),
+          requestHash: 'capacity-wait-fixture', status: 'ACTIVE', engineVersion: 'UNIFIED_V1', consentScope: 'CHAT_ONLY',
+          termsVersion: 'claim-fixture', profileVersion: 'claim-fixture', acceptedAt: new Date(),
+          payloadExpiresAt: expiresAt, metadataExpiresAt: expiresAt } });
+        const admitted = await persistUnifiedInvocation(tx, { userId: ownerId, userRole: 'learner', traceId: 'capacity-wait-fixture' },
+          conversation, { requestId: randomUUID(), requestHash: 'capacity-wait-fixture', text: 'Explain capacity waiting', purpose: 'MAIN' }, generation);
+        const { companion } = services(proxied, [ownerId]);
+        Object.defineProperty(companion, 'unified', { value: { consentProfile: async () => ({
+          profileVersion: 'claim-fixture', termsVersion: 'claim-fixture',
+        }) } });
+        await tx.aiUnifiedRun.update({ where: { id: admitted.runId }, data: { status: 'RUNNING' } });
+        const outbox = (await tx.aiAgentJobOutbox.findMany({ where: { schemaVersion: 2 } }))
+          .find(row => (row.job as { targetId?: string }).targetId === admitted.turnId)!;
+        const job = aiBackgroundJobSchema.parse(outbox.job);
+        const lease = await companion.claim(admitted.turnId, job);
+        expect(lease).toBeTruthy();
+        await expect(companion.startBackgroundExecution(lease!, job)).resolves.toMatchObject({ started: true });
+        const run = await tx.aiUnifiedRun.findUniqueOrThrow({ where: { id: admitted.runId } });
+        const requestId = randomUUID();
+        await new UnifiedRunLedger(proxied).reserveInference({ schemaVersion: 1, requestId, runId: run.id, logicalStepId: 'main.1',
+          ownerId, conversationId: conversation.id, runRevision: run.revision, workflowEpoch: run.workflowEpoch,
+          purpose: 'MAIN', taskClass: 'GROUNDED_CHAT', outputSchemaRef: 'ai.main.decision.v2', maxOutputTokens: 20,
+          contextHash: 'a'.repeat(64), messages: [{ role: 'user', content: 'Explain capacity waiting' }],
+          consent: { accepted: true, termsVersion: run.termsVersion, profileVersion: run.profileVersion, routeSet: {
+            version: 1, routeSetVersion: 'capacity-fixture', approvedRoutes: [],
+          } }, deadlineAt: run.deadlineAt.toISOString(), dataClass: 'GENERAL' } as any);
+
+        await expect(companion.deferBackgroundClaim(lease!, job, 'CAPACITY_WAIT')).resolves.toBe(true);
+        const [queuedTurn, queuedRun, reservedStep, retriedOutbox] = await Promise.all([
+          tx.learningCompanionTurn.findUniqueOrThrow({ where: { id: admitted.turnId } }),
+          tx.aiUnifiedRun.findUniqueOrThrow({ where: { id: admitted.runId } }),
+          tx.aiRunStepReservation.findUniqueOrThrow({ where: { providerRequestId: requestId } }),
+          tx.aiAgentJobOutbox.findUniqueOrThrow({ where: { id: outbox.id } }),
+        ]);
+        expect(queuedTurn).toMatchObject({ status: 'QUEUED', workerSlot: null, leaseToken: 2 });
+        expect(queuedRun.status).toBe('QUEUED');
+        expect(reservedStep).toMatchObject({ status: 'RESERVED', providerRequestId: requestId });
+        expect(retriedOutbox).toMatchObject({ id: outbox.id, deliveryState: 'RETRY_WAIT', executionAttempts: 0,
+          boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'CAPACITY_WAIT' });
+        expect(retriedOutbox.job).toMatchObject({ targetId: admitted.turnId, targetRevision: 1 });
+        throw rollback;
+      }, { timeout: 30_000 })).rejects.toBe(rollback);
+    } finally { await prisma.$disconnect(); }
+  }, 30_000);
+
+  it('cancels a deferred capacity-wait turn and releases its proven-not-sent reservation once', async ({ skip }) => {
+    const prisma = new PrismaService();
+    try {
+      const generation = await generationOrSkip(prisma, skip);
+      await expect(prisma.$transaction(async tx => {
+        await setBackgroundLane(tx, 'KAFKA');
+        const proxied = transactionClient(prisma, tx);
+        const ownerId = randomUUID();
+        const expiresAt = new Date(Date.now() + 3_600_000);
+        const conversation = await tx.learningCompanionConversation.create({ data: { ownerId, requestId: randomUUID(),
+          requestHash: 'capacity-cancel-fixture', status: 'ACTIVE', engineVersion: 'UNIFIED_V1', consentScope: 'CHAT_ONLY',
+          termsVersion: 'claim-fixture', profileVersion: 'claim-fixture', acceptedAt: new Date(),
+          payloadExpiresAt: expiresAt, metadataExpiresAt: expiresAt } });
+        const admitted = await persistUnifiedInvocation(tx, { userId: ownerId, userRole: 'learner', traceId: 'capacity-cancel-fixture' },
+          conversation, { requestId: randomUUID(), requestHash: 'capacity-cancel-fixture', text: 'Explain cancellation', purpose: 'MAIN' }, generation);
+        const { companion } = services(proxied, [ownerId]);
+        Object.defineProperty(companion, 'unified', { value: { ledger: new UnifiedRunLedger(proxied), consentProfile: async () => ({
+          profileVersion: 'claim-fixture', termsVersion: 'claim-fixture',
+        }) } });
+        await tx.aiUnifiedRun.update({ where: { id: admitted.runId }, data: { status: 'RUNNING' } });
+        const outbox = (await tx.aiAgentJobOutbox.findMany({ where: { schemaVersion: 2 } }))
+          .find(row => (row.job as { targetId?: string }).targetId === admitted.turnId)!;
+        const job = aiBackgroundJobSchema.parse(outbox.job);
+        const lease = await companion.claim(admitted.turnId, job);
+        expect(lease).toBeTruthy();
+        await expect(companion.startBackgroundExecution(lease!, job)).resolves.toMatchObject({ started: true });
+        const run = await tx.aiUnifiedRun.findUniqueOrThrow({ where: { id: admitted.runId } });
+        const requestId = randomUUID();
+        await new UnifiedRunLedger(proxied).reserveInference({ schemaVersion: 1, requestId, runId: run.id, logicalStepId: 'main.1',
+          ownerId, conversationId: conversation.id, runRevision: run.revision, workflowEpoch: run.workflowEpoch,
+          purpose: 'MAIN', taskClass: 'GROUNDED_CHAT', outputSchemaRef: 'ai.main.decision.v2', maxOutputTokens: 20,
+          contextHash: 'a'.repeat(64), messages: [{ role: 'user', content: 'Explain cancellation' }],
+          consent: { accepted: true, termsVersion: run.termsVersion, profileVersion: run.profileVersion, routeSet: {
+            version: 1, routeSetVersion: 'capacity-cancel-fixture', approvedRoutes: [],
+          } }, deadlineAt: run.deadlineAt.toISOString(), dataClass: 'GENERAL' } as any);
+        await expect(companion.deferBackgroundClaim(lease!, job, 'CAPACITY_WAIT')).resolves.toBe(true);
+
+        const cancelRequest = { requestId: randomUUID(), expectedRevision: conversation.revision + 1 };
+        await companion.cancelTurn({ userId: ownerId, userRole: 'learner', traceId: 'capacity-cancel-fixture' },
+          conversation.id, admitted.turnId, cancelRequest);
+        await companion.cancelTurn({ userId: ownerId, userRole: 'learner', traceId: 'capacity-cancel-fixture' },
+          conversation.id, admitted.turnId, cancelRequest);
+
+        const [cancelledTurn, cancelledRun, notSentStep] = await Promise.all([
+          tx.learningCompanionTurn.findUniqueOrThrow({ where: { id: admitted.turnId } }),
+          tx.aiUnifiedRun.findUniqueOrThrow({ where: { id: admitted.runId } }),
+          tx.aiRunStepReservation.findUniqueOrThrow({ where: { providerRequestId: requestId } }),
+        ]);
+        expect(cancelledTurn).toMatchObject({ status: 'CANCELLED', dispatchState: 'NOT_SENT' });
+        expect(cancelledRun).toMatchObject({ status: 'CANCELLED', reservedGenerates: 0, usedGenerates: 0 });
+        expect(notSentStep).toMatchObject({ status: 'NOT_SENT', providerRequestId: requestId });
+        expect(await tx.aiProviderRequest.findUnique({ where: { callerService_requestId: { callerService: 'ai-service', requestId } } })).toBeNull();
+        throw rollback;
+      }, { timeout: 30_000 })).rejects.toBe(rollback);
     } finally { await prisma.$disconnect(); }
   }, 30_000);
 
@@ -490,7 +647,9 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
   it('keeps exact Task and Companion claims inside their target while foreign expiry and lease recovery remain untouched', async ({ skip }) => {
     const prisma = new PrismaService();
     try {
-      expect(assertDevelopmentTargetUrl('ai', process.env.DATABASE_URL_AI!).endpointId).toBe('ep-red-resonance-a1s78pyx');
+      expect(assertDevelopmentTargetUrl('ai', process.env.DATABASE_URL_AI!)).toMatchObject({
+        kind: 'local', host: '127.0.0.1', port: '5433', database: 'nexedu_ai', schema: 'public',
+      });
       const [identity] = await prisma.$queryRaw<Array<{ database: string; schema: string }>>`
         SELECT current_database()::text AS database, current_schema()::text AS schema`;
       expect(identity).toMatchObject({ database: 'nexedu_ai', schema: 'public' });
@@ -580,7 +739,9 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
   it('terminalizes a qualification run aborted immediately after its exact claim without dispatch or foreign mutations', async ({ skip }) => {
     const prisma = new PrismaService();
     try {
-      expect(assertDevelopmentTargetUrl('ai', process.env.DATABASE_URL_AI!).endpointId).toBe('ep-red-resonance-a1s78pyx');
+      expect(assertDevelopmentTargetUrl('ai', process.env.DATABASE_URL_AI!)).toMatchObject({
+        kind: 'local', host: '127.0.0.1', port: '5433', database: 'nexedu_ai', schema: 'public',
+      });
       const [identity] = await prisma.$queryRaw<Array<{ database: string; schema: string }>>`
         SELECT current_database()::text AS database, current_schema()::text AS schema`;
       expect(identity).toMatchObject({ database: 'nexedu_ai', schema: 'public' });
@@ -714,6 +875,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         const proxied = transactionClient(prisma, tx);
         const researchTasks = new ResearchTaskService(proxied);
         const ownerId = `research-db-fixture-${randomUUID()}`;
+        const currentConsent = (await researchTasks.getCapabilities(ownerId)).primary;
         const expiredId = randomUUID();
         await tx.researchTask.create({
           data: {
@@ -747,7 +909,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
             goal: 'Compare PostgreSQL 16 and 18 indexing for clinic booking',
             seeds: [],
             language: 'vi',
-            consent: { termsVersion: 'v1', profileVersion: 'research-gemini-free-v1', accepted: true },
+            consent: { termsVersion: currentConsent.termsVersion, profileVersion: currentConsent.profileVersion, accepted: true },
           },
           { traceId: 'wp1-db-fixture' },
         );
@@ -757,20 +919,19 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
           handoffStatus: 'REJECTED',
         });
 
-        // Second active admission for same owner must fail with BUSY (429)
-        await expect(
-          researchTasks.startResearch(
+        // Outstanding jobs may queue together; actor execution is serialized when claimed.
+        const queuedSecond = await researchTasks.startResearch(
             ownerId,
             {
               requestId: randomUUID(),
               goal: 'Second overlapping task',
               seeds: [],
               language: 'vi',
-              consent: { termsVersion: 'v1', profileVersion: 'research-gemini-free-v1', accepted: true },
+              consent: { termsVersion: currentConsent.termsVersion, profileVersion: currentConsent.profileVersion, accepted: true },
             },
             { traceId: 'wp1-db-busy' },
-          ),
-        ).rejects.toMatchObject({ code: 'BUSY', statusCode: 429 });
+          );
+        expect(queuedSecond.status).toBe('QUEUED');
 
         const outbox = await tx.aiAgentJobOutbox.findFirstOrThrow({
           where: { schemaVersion: 3, dedupeKey: { startsWith: `v3:RUN_RESEARCH:${view.id}:` } },
@@ -798,6 +959,9 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         expect(await tx.researchTask.findUniqueOrThrow({ where: { id: view.id } })).toMatchObject({
           status: 'PLANNING',
           leaseToken: 1,
+        });
+        expect(await tx.researchTask.findUniqueOrThrow({ where: { id: queuedSecond.id } })).toMatchObject({
+          status: 'QUEUED', leaseToken: 0, workerSlot: null,
         });
 
         throw rollback;
