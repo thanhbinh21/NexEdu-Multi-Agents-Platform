@@ -39,7 +39,7 @@ describe('homepage roadmap discovery', () => {
             description: 'Xây dựng API và hệ thống máy chủ.',
             status: 'SUPPORTED',
             audience: 'Người học Backend',
-            inScopePreview: ['HTTP & REST', 'CSDL SQL', 'Caching Redis', 'Docker'],
+            inScopePreview: ['Lộ trình Backend', 'HTTP & REST', 'CSDL SQL', 'Caching Redis', 'Docker'],
             placementCount: 24,
             branchCount: 3,
             isFeatured: true,
@@ -50,7 +50,7 @@ describe('homepage roadmap discovery', () => {
       />,
     );
 
-    expect(html).toContain('Lộ trình Backend');
+    expect(html.match(/Lộ trình Backend/g)).toHaveLength(1);
     expect(html).toContain('24');
     expect(html).toContain('3');
     expect(html).toContain('HTTP &amp; REST');

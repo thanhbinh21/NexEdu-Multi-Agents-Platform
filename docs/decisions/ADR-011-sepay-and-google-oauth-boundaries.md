@@ -1,4 +1,8 @@
 # ADR-011: Ranh giới tin cậy SePay và Google OAuth
+## Product owner amendment — voluntary Refund removal — 2026-12-12
+
+The voluntary Refund administration workflow is removed from Development. SePay remains an inbound purchase-confirmation integration through its verified webhook; no outbound refund API, provider reversal, or real-money operation is authorized by this amendment. Preserve historical refund records/events and their contracts, along with reconciliation and reversal/chargeback safety consumers. A historical `REFUNDED` record/event is not proof of provider settlement or reversal. Existing queued refund events are not replayed, mutated, or cleaned up; pre-existing `PATH_FIXED` refund events may retain the known completion/refund race. Legal owner confirmation is pending for any future customer-facing refund terms; the current Terms page remains unpublished.
+
 
 ## Status
 

@@ -274,35 +274,6 @@ export async function enqueuePaymentCompletedOutbox(
   return { id: outbox.id, created: true };
 }
 
-export async function enqueuePaymentRefundedOutbox(
-  tx: PaymentOutboxTx,
-  data: PaymentOrderRefundedEvent,
-  traceId?: string,
-): Promise<{ id: string; created: boolean }> {
-  const validation = validatePaymentOutboxPayload(TOPICS.PAYMENT_ORDER_REFUNDED, data);
-  if (!validation.success) throw new Error(`Invalid payment.order.refunded payload: ${validation.reason}`);
-  const dedupeKey = `payment.order.refunded:${data.order_id}`;
-  const existing = await tx.outboxEvent.findUnique({
-    where: { dedupeKey },
-    select: { id: true },
-  });
-  if (existing) return { id: existing.id, created: false };
-
-  const outbox = await tx.outboxEvent.upsert({
-    where: { dedupeKey },
-    create: {
-      topic: TOPICS.PAYMENT_ORDER_REFUNDED,
-      eventKey: data.order_id,
-      dedupeKey,
-      payload: data as unknown as Prisma.InputJsonValue,
-      traceId,
-    },
-    update: {},
-    select: { id: true },
-  });
-  return { id: outbox.id, created: true };
-}
-
 export async function enqueueCreatorPathOrderCompletedOutbox(
   tx: PaymentOutboxTx,
   data: CreatorPathOrderCompletedEvent,
@@ -317,31 +288,6 @@ export async function enqueueCreatorPathOrderCompletedOutbox(
     where: { dedupeKey },
     create: {
       topic: TOPICS.CREATOR_PATH_ORDER_COMPLETED,
-      eventKey: data.order_id,
-      dedupeKey,
-      payload: data as unknown as Prisma.InputJsonValue,
-      traceId,
-    },
-    update: {},
-    select: { id: true },
-  });
-  return { id: outbox.id, created: true };
-}
-
-export async function enqueueCreatorPathOrderRefundedOutbox(
-  tx: PaymentOutboxTx,
-  data: CreatorPathOrderRefundedEvent,
-  traceId?: string,
-): Promise<{ id: string; created: boolean }> {
-  const validation = validatePaymentOutboxPayload(TOPICS.CREATOR_PATH_ORDER_REFUNDED, data);
-  if (!validation.success) throw new Error(`Invalid Creator Path refund payload: ${validation.reason}`);
-  const dedupeKey = `${TOPICS.CREATOR_PATH_ORDER_REFUNDED}:${data.order_id}`;
-  const existing = await tx.outboxEvent.findUnique({ where: { dedupeKey }, select: { id: true } });
-  if (existing) return { id: existing.id, created: false };
-  const outbox = await tx.outboxEvent.upsert({
-    where: { dedupeKey },
-    create: {
-      topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED,
       eventKey: data.order_id,
       dedupeKey,
       payload: data as unknown as Prisma.InputJsonValue,
@@ -418,9 +364,11 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
 
     for (const event of events) {
       if (stopping) break;
+      // Keep successive claims distinct even within the same clock millisecond.
+      const claimTime = new Date(Math.max(Date.now(), event.updatedAt.getTime() + 1));
       const claimed = await prisma.outboxEvent.updateMany({
         where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
-        data: { status: 'PROCESSING' },
+        data: { status: 'PROCESSING', updatedAt: claimTime },
       });
 
       if (claimed.count !== 1) continue;
@@ -433,8 +381,9 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
         && (event.eventKey !== expectedEventKey || event.dedupeKey !== expectedDedupeKey);
       if (!validation.success || !isUuid(event.id) || invalidIdentity) {
         await prisma.outboxEvent.update({
-          where: { id: event.id },
+          where: { id: event.id, status: 'PROCESSING', updatedAt: claimTime },
           data: {
+            updatedAt: claimTime,
             status: 'FAILED',
             retryCount: MAX_ATTEMPTS,
             nextAttemptAt: TERMINAL_RETRY_AT,
@@ -497,15 +446,17 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
 
         publishSucceeded = publishAttempted;
         await prisma.outboxEvent.update({
-          where: { id: event.id },
+          where: { id: event.id, status: 'PROCESSING', updatedAt: claimTime },
           data: {
+            updatedAt: claimTime,
             status: 'PUBLISHED',
             publishedAt: new Date(),
             lastError: null,
           },
         });
         logger.info({ event: 'outbox.published', outboxId: event.id, topic: event.topic }, 'Payment outbox event published');
-      } catch {
+      } catch (error) {
+        if ((error as { code?: string })?.code === 'P2025') continue;
         if (publishAttempted && !publishSucceeded) recordOwnerOutboxPublishFailure();
         if (publishAttempted) {
           resetProducerAfterPublishFailure();
@@ -513,8 +464,9 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
         const nextRetryCount = event.retryCount + 1;
         const retryLimitReached = nextRetryCount >= MAX_ATTEMPTS;
         await prisma.outboxEvent.update({
-          where: { id: event.id },
+          where: { id: event.id, status: 'PROCESSING', updatedAt: claimTime },
           data: {
+            updatedAt: claimTime,
             status: retryLimitReached ? 'FAILED' : 'PENDING',
             retryCount: nextRetryCount,
             nextAttemptAt: getNextAttemptAt(nextRetryCount),

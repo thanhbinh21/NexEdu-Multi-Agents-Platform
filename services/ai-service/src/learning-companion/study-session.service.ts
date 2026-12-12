@@ -4,7 +4,7 @@ import {
   AI_STUDY_DEPTH_PRESETS, AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiStudySessionCancelV1Schema,
   aiStudySessionFinishV2Schema, aiStudySessionHintV1Schema, aiStudySessionNextV2Schema, aiStudySessionResponseV1Schema,
   aiStudySessionRevealV1Schema, aiStudySessionStageV1Schema, aiStudySessionStartRequestSchema, aiStudySessionStartV1Schema,
-  aiStudyStateV2Schema, childTaskBindingV1Schema, companionContextRefsSchema, orderedRoadmapGroups,
+  aiStudyStateV2Schema, aiBackgroundJobV4Schema, childTaskBindingV1Schema, companionContextRefsSchema, orderedRoadmapGroups,
   type AiContextPacketV1, type AiRunDecisionV1, type AiRunDecisionV2, type AiStudyDepthV1, type AiStudyEvidenceModeV1, type AiStudySessionCancelV1,
   type AiStudySessionFinishV2, type AiStudySessionHintV1, type AiStudySessionNextV2, type AiStudySessionResponseV1,
   type AiStudySessionRevealV1, type AiStudySessionStartRequest, type AiStudySessionViewV1, type AiStudyStateV2,
@@ -355,10 +355,23 @@ export class StudySessionService {
     };
   }
 
+  private async assertSessionSources(actor: TaskActor, session: AiStudySession) {
+    if (session.sessionVersion === 2) {
+      const state = parseStudyStateV2(session);
+      if (!session.goal || !state) throw unavailable();
+      if (state.selectedSources?.length) {
+        const check = await this.sourcesV2(actor, session.goal, state.depth, state.selectedSources, AbortSignal.timeout(10_000));
+        if (check.hash !== session.sourcePacketHash) throw unavailable();
+      }
+    } else {
+      if (!session.goal || (await this.sources(actor, session.goal, publicItems(session.sourceRefs), AbortSignal.timeout(10_000))).hash !== session.sourcePacketHash)
+        throw unavailable();
+    }
+  }
+
   async get(actor: TaskActor, conversationId: string, id: string): Promise<AiStudySessionViewV1> {
     await this.runtime.options.assertActive(actor);
     const session = await this.findSession(this.db, actor.userId, conversationId, id);
-    const isV2 = (session as { sessionVersion?: unknown }).sessionVersion === 2;
     try {
       await this.runtime.assertConversation(actor, conversationId);
       if (session.status === 'COMPLETED' && !session.tombstonedAt) {
@@ -366,17 +379,7 @@ export class StudySessionService {
       }
       if (['CANCELLED', 'REVOKED', 'EXPIRED'].includes(session.status) || session.tombstonedAt || session.payloadExpiresAt <= new Date())
         return projectStudySession(session);
-      if (isV2) {
-        const state = parseStudyStateV2(session as { sessionVersion?: unknown; studyState?: unknown });
-        if (!session.goal || !state) throw unavailable();
-        if (state.selectedSources?.length) {
-          const check = await this.sourcesV2(actor, session.goal, state.depth, state.selectedSources, AbortSignal.timeout(10_000));
-          if (check.hash !== session.sourcePacketHash) throw unavailable();
-        }
-      } else {
-        if (!session.goal || (await this.sources(actor, session.goal, publicItems(session.sourceRefs), AbortSignal.timeout(10_000))).hash !== session.sourcePacketHash)
-          throw unavailable();
-      }
+      await this.assertSessionSources(actor, session);
     } catch (error) {
       if (code(error) === 'EXPIRED') return projectStudySession(session, 'EXPIRED');
       if (['CONSENT_STALE','SOURCE_UNAVAILABLE','NOT_FOUND','FORBIDDEN'].includes(code(error))) return projectStudySession(session, 'REVOKED');
@@ -429,7 +432,14 @@ export class StudySessionService {
     const selectedV2 = isStartV2 && 'goal' in request
       ? await this.sourcesV2(actor, request.goal, request.depth, request.sourceRefs, AbortSignal.timeout(10_000))
       : undefined;
-    if (id && kind !== 'CANCEL') {
+    let validatedHash: string | undefined;
+    if (id && kind === 'RESPOND') {
+      const current = await this.findSession(this.db, actor.userId, conversationId, id);
+      if (current.status !== 'ACTIVE' || current.revision !== request.expectedRevision || current.tombstonedAt
+        || current.payloadExpiresAt <= new Date()) throw operatorError('STALE_TASK');
+      await this.assertSessionSources(actor, current);
+      validatedHash = current.sourcePacketHash;
+    } else if (id && kind !== 'CANCEL') {
       const current = await this.get(actor, conversationId, id);
       if (current.status !== 'ACTIVE' || current.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
     }
@@ -441,11 +451,12 @@ export class StudySessionService {
       if (current.status !== 'ACTIVE' || current.payloadExpiresAt <= new Date() || current.profileVersion !== conversation.profileVersion
         || current.termsVersion !== conversation.termsVersion) throw operatorError('CONSENT_STALE');
       const prior = await tx.aiStudySessionCommand.findUnique({ where: key });
-      if (prior) { checkReplay(prior); return prior; }
+      if (prior) { checkReplay(prior); return { command: prior }; }
       if (await tx.learningCompanionTurn.findUnique({ where: key, select: { id: true } })) throw operatorError('REQUEST_MISMATCH');
       if (id) await tx.$queryRaw`SELECT id FROM ai_study_sessions WHERE id = ${id} FOR UPDATE`;
       let session = id ? await this.findSession(tx, actor.userId, conversationId, id) : undefined;
       if ((session?.revision ?? current.revision) !== request.expectedRevision || session && (session.status !== 'ACTIVE' || session.tombstonedAt
+        || (validatedHash !== undefined && session.sourcePacketHash !== validatedHash)
         || session.payloadExpiresAt <= new Date() || session.profileVersion !== current.profileVersion || session.termsVersion !== current.termsVersion))
         throw operatorError('STALE_TASK');
       let turnId: string | undefined, runId: string | undefined;
@@ -667,10 +678,13 @@ export class StudySessionService {
           await persistStudyMemory(tx, session);
         }
       }
-      return tx.aiStudySessionCommand.create({ data: { ownerId: actor.userId, conversationId, sessionId: session.id,
+      const command = await tx.aiStudySessionCommand.create({ data: { ownerId: actor.userId, conversationId, sessionId: session.id,
         kind, requestId: request.requestId, requestHash, expectedRevision: request.expectedRevision, resultRevision: session.revision, turnId, runId } });
+      // Only a fresh deterministic answer has its final, validated state in this transaction.
+      return kind === 'RESPOND' && !turnId ? { command, graded: session } : { command };
     }, { timeout: 15_000 });
-    return this.replay(actor, conversationId, saved);
+    if ('graded' in saved && saved.graded) return projectStudySession(saved.graded);
+    return this.replay(actor, conversationId, saved.command);
   }
 
   private async replay(actor: TaskActor, conversationId: string, saved: {sessionId: string; resultRevision: number; turnId: string | null}) {
@@ -790,6 +804,13 @@ export class StudySessionService {
     });
 
     const admitted = await this.db.$transaction(async tx => {
+      if (isBackgroundHandoff) {
+        const claim = handoffContext?.handoffClaim;
+        if (!claim) throw operatorError('STALE_TASK');
+        await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR SHARE`;
+        const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { state: true, generation: true } });
+        if (authority?.state !== 'ACTIVE' || authority.generation !== claim.writerGeneration) throw operatorError('STALE_TASK');
+      }
       await operatorAdmissionLock(tx);
       await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${parent.conversationId} FOR UPDATE`;
       const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: parent.conversationId } });
@@ -811,6 +832,22 @@ export class StudySessionService {
       if (!current || current.status !== 'RUNNING' || current.revision !== parent.revision || current.workflowEpoch !== parent.workflowEpoch
         || current.writerGeneration !== parent.writerGeneration || current.tombstonedAt || (!isBackgroundHandoff && current.deadlineAt <= new Date())
         || current.contextHash !== packet.packetHash || current.goalHash !== packet.goalHash) throw operatorError('STALE_TASK');
+      if (isBackgroundHandoff) {
+        const claim = handoffContext!.handoffClaim;
+        await tx.$queryRaw`SELECT id FROM ai_agent_job_outbox WHERE id = ${claim.jobId} FOR UPDATE`;
+        const row = await tx.aiAgentJobOutbox.findUnique({ where: { id: claim.jobId } });
+        const job = aiBackgroundJobV4Schema.safeParse(row?.job);
+        const now = new Date();
+        if (!row || row.schemaVersion !== 4 || row.status !== 'V4' || row.deliveryRevision !== claim.deliveryRevision
+          || row.deliveryState !== 'CLAIMED' || row.claimToken !== claim.claimToken || !row.lockedUntil || row.lockedUntil <= now
+          || row.boundWriterGeneration !== claim.writerGeneration || !job.success || job.data.jobId !== row.id
+          || job.data.kind !== 'JOIN_CHILD' || job.data.targetId !== handoffContext!.fromTaskId
+          || job.data.targetRevision !== claim.targetRevision || job.data.workflowEpoch !== claim.workflowEpoch
+          || current.workflowEpoch !== claim.parentEpoch
+          || job.data.writerGeneration !== current.writerGeneration || job.data.profileVersion !== current.profileVersion) {
+          throw operatorError('STALE_TASK');
+        }
+      }
       const prior = await tx.aiChildTask.findFirst({ where: { parentRunId: parent.id, kind: 'STUDY_COACH' } });
       if (prior) {
         if (prior.inputHash !== inputHash || prior.sessionId !== current.sessionId || !prior.sessionId)

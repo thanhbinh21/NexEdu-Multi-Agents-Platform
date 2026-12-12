@@ -5,7 +5,9 @@ import { canonicalRole, readRuntimeSystemConfig } from '@lms/nestjs-common';
 import { withRetry } from '@lms/db-prisma';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getUserData, getUserStatus } from '../lib/user.js';
-import { EmailDeliveryError, type AdminEmailDeliveryReceipt } from './resend.adapter.js';
+import { EmailDeliveryError, isAdminEmailDeliveryReceipt, isResendMessageId, type AdminEmailDeliveryReceipt } from './resend.adapter.js';
+
+type DirectOutcome = 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'DEV_SINK' | 'SENT' | 'DELIVERY_FAILED' | 'PENDING' | 'UNCERTAIN';
 
 const ALLOWED_INTERNAL_TYPES = new Set([
   'PAYMENT_SUCCESS',
@@ -518,7 +520,7 @@ export class NotificationService {
     traceId: string,
     sendMailFn: (to: string, subject: string, html: string, idempotencyKey?: string) => Promise<AdminEmailDeliveryReceipt | void>,
   ): Promise<
-    | { ok: true; notification: unknown; emailOutcome: 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'DEV_SINK' | 'SENT' | 'DELIVERY_FAILED' }
+    | { ok: true; notification: unknown; emailOutcome: DirectOutcome }
     | { ok: false; code: 404 | 409 | 503; message: string }
   > {
     const recipient = await getUserData(input.recipientUserId, traceId);
@@ -532,86 +534,60 @@ export class NotificationService {
 
     const inAppEventId = `admin-direct:${input.commandId}`;
     const emailEventId = `admin-direct:${input.commandId}:email`;
-    const [existingInApp, existingEmail] = await Promise.all([
-      this.prisma.notification.findUnique({ where: { eventId: inAppEventId } }),
-      this.prisma.notification.findUnique({ where: { eventId: emailEventId } }),
-    ]);
+    const baseMetadata = { adminId, reason: input.reason ?? null, directMessage: true };
+    const intent = await withRetry(() => this.prisma.$transaction(async (tx) => {
+      // EMAIL-only and IN_APP-only have disjoint unique keys for the same command.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${inAppEventId}, 0))`;
+      const inApp = await tx.notification.findUnique({ where: { eventId: inAppEventId } });
+      const email = await tx.notification.findUnique({ where: { eventId: emailEventId } });
+      if (inApp || email) return { inApp, email, created: false };
 
-    const matchesCommand = (row: { userId: string; title: string; body: string } | null) =>
-      !row || (row.userId === input.recipientUserId && row.title === input.title && row.body === input.body);
+      const data = {
+        userId: input.recipientUserId, type: 'SYSTEM' as const,
+        title: input.title, body: input.body, metadata: baseMetadata, traceId,
+        sourceService: 'notification-service', sourceResourceType: 'ADMIN_DIRECT',
+        sourceResourceId: input.recipientUserId,
+      };
+      return {
+        inApp: wantsInApp ? await tx.notification.create({
+          data: { ...data, eventId: inAppEventId, channel: 'IN_APP', status: 'SENT', sentAt: new Date() },
+        }) : null,
+        email: wantsEmail ? await tx.notification.create({
+          data: { ...data, eventId: emailEventId, channel: 'EMAIL', status: 'PENDING' },
+        }) : null,
+        created: true,
+      };
+    }));
 
-    if (existingInApp || existingEmail) {
-      if (
-        !matchesCommand(existingInApp)
-        || !matchesCommand(existingEmail)
-        || Boolean(existingInApp) !== wantsInApp
-        || Boolean(existingEmail) !== wantsEmail
-      ) {
+    const { inApp, email: emailRow } = intent;
+    if (!intent.created) {
+      const matches = (row: typeof inApp, channel: string) => !row || (
+        row.channel === channel && row.sourceResourceType === 'ADMIN_DIRECT'
+        && row.userId === input.recipientUserId && row.title === input.title && row.body === input.body
+        && isRecord(row.metadata) && row.metadata.adminId === adminId && row.metadata.reason === baseMetadata.reason
+      );
+      if (!matches(inApp, 'IN_APP') || !matches(emailRow, 'EMAIL')
+        || Boolean(inApp) !== wantsInApp || Boolean(emailRow) !== wantsEmail) {
         return { ok: false, code: 409, message: 'Mã lệnh đã được dùng cho thông báo khác.' };
       }
-      const replayOutcome: 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'DEV_SINK' | 'SENT' | 'DELIVERY_FAILED' = !existingEmail
-        ? 'NOT_REQUESTED'
-        : existingEmail.status === 'MOCKED'
-          ? 'DEV_SINK'
-          : existingEmail.status === 'SENT'
-            ? 'SENT'
-            : existingEmail.lastError === 'EMAIL_DISABLED_BY_CONFIG'
-              ? 'DISABLED_BY_CONFIG'
-              : 'DELIVERY_FAILED';
-      return { ok: true, notification: existingInApp ?? existingEmail, emailOutcome: replayOutcome };
-    }
-
-    const baseMetadata = { adminId, reason: input.reason ?? null, directMessage: true };
-    let inAppNotification: unknown = null;
-    if (wantsInApp) {
-      inAppNotification = await withRetry(() =>
-        this.prisma.notification.upsert({
-          where: { eventId: inAppEventId },
-          create: {
-            userId: input.recipientUserId,
-            type: 'SYSTEM',
-            channel: 'IN_APP',
-            status: 'SENT',
-            title: input.title,
-            body: input.body,
-            metadata: baseMetadata,
-            eventId: inAppEventId,
-            traceId,
-            sourceService: 'notification-service',
-            sourceResourceType: 'ADMIN_DIRECT',
-            sourceResourceId: input.recipientUserId,
-            sentAt: new Date(),
-          },
-          update: {},
-        }),
-      );
+      let emailOutcome: DirectOutcome = 'NOT_REQUESTED';
+      if (emailRow) {
+        if (emailRow.status === 'MOCKED') emailOutcome = 'DEV_SINK';
+        else if (emailRow.status === 'SENT') {
+          const proof = emailRow.metadata;
+          emailOutcome = isRecord(proof) && proof.deliveryMode === 'RESEND'
+            && isResendMessageId(proof.messageId) ? 'SENT' : 'UNCERTAIN';
+        } else if (emailRow.lastError === 'EMAIL_DELIVERY_UNCERTAIN') emailOutcome = 'UNCERTAIN';
+        else if (emailRow.status === 'PENDING') emailOutcome = 'PENDING';
+        else if (emailRow.lastError === 'EMAIL_DISABLED_BY_CONFIG') emailOutcome = 'DISABLED_BY_CONFIG';
+        else emailOutcome = 'DELIVERY_FAILED';
+      }
+      return { ok: true, notification: inApp ?? emailRow, emailOutcome };
     }
 
     let emailNotification: unknown = null;
-    let emailOutcome: 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'DEV_SINK' | 'SENT' | 'DELIVERY_FAILED' = 'NOT_REQUESTED';
-
-    if (wantsEmail) {
-      const emailRow = await withRetry(() =>
-        this.prisma.notification.upsert({
-          where: { eventId: emailEventId },
-          create: {
-            userId: input.recipientUserId,
-            type: 'SYSTEM',
-            channel: 'EMAIL',
-            status: 'PENDING',
-            title: input.title,
-            body: input.body,
-            metadata: baseMetadata,
-            eventId: emailEventId,
-            traceId,
-            sourceService: 'notification-service',
-            sourceResourceType: 'ADMIN_DIRECT',
-            sourceResourceId: input.recipientUserId,
-          },
-          update: {},
-        }),
-      );
-
+    let emailOutcome: DirectOutcome = 'NOT_REQUESTED';
+    if (emailRow) {
       const emailFlag = await readRuntimeSystemConfig({
         caller: 'platform-notification',
         key: 'email_notifications_enabled',
@@ -624,7 +600,7 @@ export class NotificationService {
         emailOutcome = 'DISABLED_BY_CONFIG';
         emailNotification = await withRetry(() =>
           this.prisma.notification.update({
-            where: { id: emailRow.id },
+            where: { id: emailRow.id, status: 'PENDING' },
             data: {
               status: 'FAILED',
               lastError: 'EMAIL_DISABLED_BY_CONFIG',
@@ -636,7 +612,7 @@ export class NotificationService {
         emailOutcome = 'DELIVERY_FAILED';
         emailNotification = await withRetry(() =>
           this.prisma.notification.update({
-            where: { id: emailRow.id },
+            where: { id: emailRow.id, status: 'PENDING' },
             data: {
               status: 'FAILED',
               lastError: 'EMAIL_RECIPIENT_MISSING',
@@ -644,64 +620,45 @@ export class NotificationService {
           }),
         );
       } else {
+        const safeTitle = input.title.replace(/[<>&"]/g, '');
+        const safeBody = input.body.replace(/[<>&"]/g, '').replace(/\n/g, '<br/>');
+        let receipt: AdminEmailDeliveryReceipt | void;
         try {
-          const safeTitle = input.title.replace(/[<>&"]/g, '');
-          const safeBody = input.body.replace(/[<>&"]/g, '').replace(/\n/g, '<br/>');
-          const receipt = await sendMailFn(recipient.email, `[NexEdu] ${safeTitle}`, `<p>${safeBody}</p>`, emailEventId);
-          const isDevSink = receipt && typeof receipt === 'object' && receipt.deliveryMode === 'DEV_SINK';
-          if (isDevSink) {
-            emailOutcome = 'DEV_SINK';
-            emailNotification = await withRetry(() =>
-              this.prisma.notification.update({
-                where: { id: emailRow.id },
-                data: {
-                  status: 'MOCKED',
-                  sentAt: null,
-                  lastError: null,
-                  attemptCount: 1,
-                  metadata: { ...baseMetadata, deliveryMode: 'DEV_SINK', sinkRecordedAt: receipt.sinkRecordedAt },
-                },
-              }),
-            );
-          } else {
-            emailOutcome = 'SENT';
-            emailNotification = await withRetry(() =>
-              this.prisma.notification.update({
-                where: { id: emailRow.id },
-                data: {
-                  status: 'SENT',
-                  sentAt: new Date(),
-                  lastError: null,
-                  attemptCount: 1,
-                  metadata: {
-                    ...baseMetadata,
-                    deliveryMode: 'RESEND',
-                    ...(receipt && typeof receipt === 'object' && 'messageId' in receipt && receipt.messageId
-                      ? { messageId: receipt.messageId }
-                      : {}),
-                  },
-                },
-              }),
-            );
-          }
+          receipt = await sendMailFn(recipient.email, `[NexEdu] ${safeTitle}`, `<p>${safeBody}</p>`, emailEventId);
         } catch (error) {
-          emailOutcome = 'DELIVERY_FAILED';
-          const errorCode = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNAVAILABLE';
-          emailNotification = await withRetry(() =>
-            this.prisma.notification.update({
-              where: { id: emailRow.id },
-              data: {
-                status: 'FAILED',
-                lastError: errorCode,
-                attemptCount: 1,
+          const lastError = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNCERTAIN';
+          const failed = await withRetry(() => this.prisma.notification.update({
+            where: { id: emailRow.id, status: 'PENDING' }, data: { status: 'FAILED', lastError, attemptCount: 1 },
+          }));
+          return { ok: true, notification: inApp ?? failed,
+            emailOutcome: lastError === 'EMAIL_DELIVERY_UNCERTAIN' ? 'UNCERTAIN' : 'DELIVERY_FAILED' };
+        }
+
+        try {
+          if (!isAdminEmailDeliveryReceipt(receipt)) throw new EmailDeliveryError();
+          const sink = receipt.deliveryMode === 'DEV_SINK';
+          emailOutcome = sink ? 'DEV_SINK' : 'SENT';
+          emailNotification = await withRetry(() => this.prisma.notification.update({
+            where: { id: emailRow.id, status: 'PENDING' },
+            data: {
+              status: sink ? 'MOCKED' : 'SENT', sentAt: sink ? null : new Date(), attemptCount: 1,
+              metadata: {
+                ...baseMetadata, deliveryMode: receipt.deliveryMode,
+                ...(receipt.deliveryMode === 'DEV_SINK' ? { sinkRecordedAt: receipt.sinkRecordedAt } : { messageId: receipt.messageId }),
               },
-            }),
-          );
+            },
+          }));
+        } catch {
+          // A lost database ACK may already have committed the receipt.
+          emailOutcome = 'UNCERTAIN';
+          emailNotification = await this.prisma.notification.update({
+            where: { id: emailRow.id, status: 'PENDING' },
+            data: { status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNCERTAIN', attemptCount: 1 },
+          });
         }
       }
     }
-
-    return { ok: true, notification: inAppNotification ?? emailNotification, emailOutcome };
+    return { ok: true, notification: inApp ?? emailNotification, emailOutcome };
   }
 
   async cleanupAuthSecurityNotifications(): Promise<number> {

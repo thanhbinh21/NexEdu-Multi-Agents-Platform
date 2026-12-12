@@ -302,9 +302,11 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
 
   for (const event of events) {
     if (stopping) break;
+    // Keep successive claims distinct even within the same clock millisecond.
+    const claimTime = new Date(Math.max(Date.now(), event.updatedAt.getTime() + 1));
     const claimed = await prisma.outboxEvent.updateMany({
       where: { id: event.id, status: event.status, updatedAt: event.updatedAt },
-      data: { status: 'PROCESSING' },
+      data: { status: 'PROCESSING', updatedAt: claimTime },
     });
 
     if (claimed.count !== 1) continue;
@@ -313,8 +315,9 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
     const invalidIdentity = validation.success && !identityMatches(event, validation.data);
     if (!validation.success || !isUuid(event.id) || invalidIdentity) {
       await prisma.outboxEvent.update({
-        where: { id: event.id },
+        where: { id: event.id, status: 'PROCESSING', updatedAt: claimTime },
         data: {
+          updatedAt: claimTime,
           status: 'FAILED',
           retryCount: MAX_ATTEMPTS,
           nextAttemptAt: TERMINAL_RETRY_AT,
@@ -365,22 +368,25 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
 
       publishSucceeded = publishAttempted;
       await prisma.outboxEvent.update({
-        where: { id: event.id },
+        where: { id: event.id, status: 'PROCESSING', updatedAt: claimTime },
         data: {
+          updatedAt: claimTime,
           status: 'PUBLISHED',
           publishedAt: new Date(),
           lastError: null,
         },
       });
       logger.info({ event: 'outbox.published', outboxId: event.id, topic: event.topic }, 'Learning outbox event published');
-    } catch {
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'P2025') continue;
       if (publishAttempted && !publishSucceeded) recordOwnerOutboxPublishFailure();
       if (publishAttempted) await resetProducerAfterPublishFailure();
       const nextRetryCount = event.retryCount + 1;
       const retryLimitReached = nextRetryCount >= MAX_ATTEMPTS;
       await prisma.outboxEvent.update({
-        where: { id: event.id },
+        where: { id: event.id, status: 'PROCESSING', updatedAt: claimTime },
         data: {
+          updatedAt: claimTime,
           status: retryLimitReached ? 'FAILED' : 'PENDING',
           retryCount: nextRetryCount,
           nextAttemptAt: getNextAttemptAt(nextRetryCount),

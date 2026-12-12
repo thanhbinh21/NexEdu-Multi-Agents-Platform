@@ -5,9 +5,6 @@ vi.mock('../../src/lib/order-aggregate.js', () => ({
   lockOrderForEventAppend: vi.fn(),
   ORDER_EVENT_TYPES: {},
 }));
-vi.mock('../../src/lib/outbox.js', () => ({
-  enqueuePaymentRefundedOutbox: vi.fn(),
-}));
 vi.mock('../../src/lib/course-client.js', () => ({ fetchCourseById: vi.fn(), fetchCourseByIdWithStatus: vi.fn() }));
 vi.mock('../../src/lib/auth-client.js', () => ({
   checkCreatorMutationEligibility: vi.fn(),

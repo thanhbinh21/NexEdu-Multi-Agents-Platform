@@ -114,7 +114,7 @@ async function findExistingEnrollment(prisma: PrismaService, orderId: string, us
 async function upsertLegacyOrderSource(tx: Prisma.TransactionClient, input: {
   enrollmentId: string; orderId: string; courseId: string; courseVersionId: string; grantedAt: Date;
 }) {
-  await tx.enrollmentEntitlementSource.upsert({
+  const source = await tx.enrollmentEntitlementSource.upsert({
     where: { sourceType_sourceId_sourceLineId: { sourceType: 'LEGACY_ORDER', sourceId: input.orderId, sourceLineId: input.courseId } },
     create: {
       enrollmentId: input.enrollmentId, sourceType: 'LEGACY_ORDER', sourceId: input.orderId,
@@ -122,6 +122,99 @@ async function upsertLegacyOrderSource(tx: Prisma.TransactionClient, input: {
     },
     update: {},
   });
+  if (source.enrollmentId !== input.enrollmentId) throw new InvalidPaymentOrderCompletedEventError();
+  if (source.courseVersionId !== input.courseVersionId) throw new CourseVersionUnavailableError(input.courseId);
+}
+
+function isEnrollmentUniqueConflict(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') return false;
+  const target = error.meta?.target;
+  const columns = (Array.isArray(target) ? target : [target])
+    .filter((value): value is string => typeof value === 'string')
+    .join(' ')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+  return columns.includes('orderid') || (columns.includes('userid') && columns.includes('courseid'));
+}
+
+async function handleExistingPaymentOrderCompletedEnrollment(
+  prisma: PrismaService,
+  event: Pick<KafkaEventEnvelope<PaymentOrderCompletedEvent>, 'event_id' | 'trace_id'>,
+  data: ReturnType<typeof PaymentOrderCompletedSchema.parse>,
+  existing: NonNullable<Awaited<ReturnType<typeof findExistingEnrollment>>>,
+): Promise<PaymentOrderCompletedHandlingResult> {
+  const { order_id, user_id, course_id, course_version_id, paid_at } = data;
+  if (existing.userId !== user_id || existing.courseId !== course_id) {
+    throw new InvalidPaymentOrderCompletedEventError();
+  }
+  if (existing.orderId !== order_id && existing.revokedAt) {
+    const priorSource = await prisma.enrollmentEntitlementSource.findUnique({
+      where: { sourceType_sourceId_sourceLineId: { sourceType: 'LEGACY_ORDER', sourceId: order_id, sourceLineId: course_id } },
+      select: { enrollmentId: true, revokedAt: true },
+    });
+    if (priorSource) {
+      if (priorSource.enrollmentId !== existing.id || !priorSource.revokedAt) throw new InvalidPaymentOrderCompletedEventError();
+      logger.info(
+        { enrollmentId: existing.id, orderId: order_id, userId: user_id, courseId: course_id },
+        'Ignoring a duplicate completion for a revoked order source',
+      );
+      return 'ENROLLMENT_ALREADY_EXISTS';
+    }
+    const { enrollment, outbox } = await prisma.$transaction(async (tx) => {
+      const reactivated = await tx.enrollment.update({
+        where: { id: existing.id },
+        data: {
+          orderId: order_id,
+          courseVersionId: course_version_id,
+          enrolledAt: paid_at ? new Date(paid_at) : new Date(),
+          revokedAt: null,
+          revocationReason: null,
+        },
+      });
+      await upsertLegacyOrderSource(tx, {
+        enrollmentId: reactivated.id, orderId: order_id, courseId: course_id, courseVersionId: course_version_id,
+        grantedAt: paid_at ? new Date(paid_at) : new Date(),
+      });
+      const outbox = await enqueueEnrollmentCreatedOutbox(
+        tx,
+        {
+          user_id,
+          course_id,
+          course_version_id,
+          order_id,
+          enrolled_at: reactivated.enrolledAt.toISOString(),
+        },
+        event.trace_id,
+        event.event_id,
+      );
+      return { enrollment: reactivated, outbox };
+    });
+    logger.info(
+      { enrollmentId: enrollment.id, orderId: order_id, userId: user_id, courseId: course_id, outboxId: outbox.id },
+      'Enrollment reactivated after a new paid order',
+    );
+    await new CompletionService(prisma).reconcileEnrollment(enrollment.id, event.trace_id);
+    return 'ENROLLMENT_REACTIVATED';
+  }
+  if (existing.orderId === order_id && !existing.revokedAt) {
+    if (existing.courseVersionId !== course_version_id) throw new CourseVersionUnavailableError(course_id);
+    await prisma.$transaction((tx) => upsertLegacyOrderSource(tx, {
+      enrollmentId: existing.id, orderId: order_id, courseId: course_id, courseVersionId: course_version_id,
+      grantedAt: paid_at ? new Date(paid_at) : new Date(),
+    }));
+    // A retry may follow committed reactivation even when the first reconciliation failed.
+    await new CompletionService(prisma).reconcileEnrollment(existing.id, event.trace_id);
+  } else if (!existing.revokedAt) {
+    await prisma.$transaction((tx) => upsertLegacyOrderSource(tx, {
+      enrollmentId: existing.id, orderId: order_id, courseId: course_id, courseVersionId: course_version_id,
+      grantedAt: paid_at ? new Date(paid_at) : new Date(),
+    }));
+  }
+  logger.info(
+    { enrollmentId: existing.id, orderId: order_id, userId: user_id, courseId: course_id },
+    'Enrollment already exists',
+  );
+  return 'ENROLLMENT_ALREADY_EXISTS';
 }
 
 export async function handlePaymentOrderCompletedEvent(
@@ -143,67 +236,7 @@ export async function handlePaymentOrderCompletedEvent(
   );
 
   const existing = await findExistingEnrollment(prisma, order_id, user_id, course_id);
-  if (existing) {
-    if (existing.userId !== user_id || existing.courseId !== course_id) {
-      throw new InvalidPaymentOrderCompletedEventError();
-    }
-    if (existing.orderId !== order_id && existing.revokedAt && existing.userId === user_id && existing.courseId === course_id) {
-      const { enrollment, outbox } = await prisma.$transaction(async (tx) => {
-        const reactivated = await tx.enrollment.update({
-          where: { id: existing.id },
-          data: {
-            orderId: order_id,
-            courseVersionId: course_version_id,
-            enrolledAt: paid_at ? new Date(paid_at) : new Date(),
-            revokedAt: null,
-            revocationReason: null,
-          },
-        });
-        await upsertLegacyOrderSource(tx, {
-          enrollmentId: reactivated.id, orderId: order_id, courseId: course_id, courseVersionId: course_version_id,
-          grantedAt: paid_at ? new Date(paid_at) : new Date(),
-        });
-        const outbox = await enqueueEnrollmentCreatedOutbox(
-          tx,
-          {
-            user_id,
-            course_id,
-            course_version_id,
-            order_id,
-            enrolled_at: reactivated.enrolledAt.toISOString(),
-          },
-          event.trace_id,
-          event.event_id,
-        );
-        return { enrollment: reactivated, outbox };
-      });
-      logger.info(
-        { enrollmentId: enrollment.id, orderId: order_id, userId: user_id, courseId: course_id, outboxId: outbox.id },
-        'Enrollment reactivated after a new paid order',
-      );
-      await new CompletionService(prisma).reconcileEnrollment(enrollment.id, event.trace_id);
-      return 'ENROLLMENT_REACTIVATED';
-    }
-    if (existing.orderId === order_id && !existing.revokedAt) {
-      if (existing.courseVersionId !== course_version_id) throw new CourseVersionUnavailableError(course_id);
-      await prisma.$transaction((tx) => upsertLegacyOrderSource(tx, {
-        enrollmentId: existing.id, orderId: order_id, courseId: course_id, courseVersionId: course_version_id,
-        grantedAt: paid_at ? new Date(paid_at) : new Date(),
-      }));
-      // A retry may follow committed reactivation even when the first reconciliation failed.
-      await new CompletionService(prisma).reconcileEnrollment(existing.id, event.trace_id);
-    } else if (!existing.revokedAt) {
-      await prisma.$transaction((tx) => upsertLegacyOrderSource(tx, {
-        enrollmentId: existing.id, orderId: order_id, courseId: course_id, courseVersionId: course_version_id,
-        grantedAt: paid_at ? new Date(paid_at) : new Date(),
-      }));
-    }
-    logger.info(
-      { enrollmentId: existing.id, orderId: order_id, userId: user_id, courseId: course_id },
-      'Enrollment already exists',
-    );
-    return 'ENROLLMENT_ALREADY_EXISTS';
-  }
+  if (existing) return handleExistingPaymentOrderCompletedEnrollment(prisma, event, validated, existing);
 
   // Payment owns the purchase-time snapshot. Never repin to the current active
   // version when the asynchronous event arrives later.
@@ -255,15 +288,9 @@ export async function handlePaymentOrderCompletedEvent(
     return 'ENROLLMENT_CREATED';
   } catch (err) {
     // Consumer co the nhan cung event song song; unique constraint la lop idempotency cuoi.
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+    if (isEnrollmentUniqueConflict(err)) {
       const existingAfterRace = await findExistingEnrollment(prisma, order_id, user_id, course_id);
-      if (existingAfterRace) {
-        logger.info(
-          { enrollmentId: existingAfterRace.id, orderId: order_id, userId: user_id, courseId: course_id },
-          'Enrollment already exists',
-        );
-        return 'ENROLLMENT_ALREADY_EXISTS';
-      }
+      if (existingAfterRace) return handleExistingPaymentOrderCompletedEnrollment(prisma, event, validated, existingAfterRace);
     }
     throw err;
   }

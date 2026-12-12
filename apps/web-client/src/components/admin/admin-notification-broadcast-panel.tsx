@@ -1,5 +1,6 @@
 'use client';
 
+import { sendDirectNotification } from '@/lib/notifications/direct-notification';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, BellRing, ChevronLeft, ChevronRight, Loader2, RefreshCw, Send } from 'lucide-react';
 import type { NotificationAudience, NotificationBroadcastChannel, NotificationBroadcastDto } from '@lms/types';
@@ -8,7 +9,6 @@ import {
   getAdminNotificationAudienceCountAction,
   getNotificationBroadcastsAction,
   retryNotificationBroadcastAction,
-  sendDirectAdminNotificationAction,
 } from '@/app/actions/admin';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -301,48 +301,15 @@ export function AdminNotificationBroadcastPanel({ onDelivered }: { onDelivered?:
                 onClick={async () => {
                   setDirectSending(true);
                   setDirectMsg(null);
-                  const res = await sendDirectAdminNotificationAction({
+                  const result = await sendDirectNotification({
                     recipientUserId: directUserId.trim(),
                     title: directTitle.trim(),
                     body: directBody.trim(),
                     channel: directChannel,
                   });
                   setDirectSending(false);
-                  if (!res.success) {
-                    setDirectMsg({ kind: 'error', text: res.message || 'Không gửi được thông báo trực tiếp.' });
-                  } else {
-                    const outcome = res.data?.emailOutcome;
-                    if (outcome === 'DELIVERY_FAILED') {
-                      setDirectMsg({
-                        kind: 'error',
-                        text: directChannel === 'EMAIL'
-                          ? 'Gửi email thất bại; bản ghi lỗi đã được lưu để thử lại.'
-                          : 'Đã ghi nhận thông báo In-app, nhưng gửi email thất bại.',
-                      });
-                    } else if (outcome === 'DISABLED_BY_CONFIG') {
-                      setDirectMsg({
-                        kind: 'error',
-                        text: directChannel === 'EMAIL'
-                          ? 'Gửi email đang tắt theo cấu hình hệ thống; bản ghi đã lưu trạng thái chờ/lỗi.'
-                          : 'Đã ghi nhận In-app (gửi email đang tắt theo cấu hình hệ thống).',
-                      });
-                    } else if (outcome === 'DEV_SINK') {
-                      setDirectMsg({
-                        kind: 'success',
-                        text: directChannel === 'EMAIL'
-                          ? 'Đã ghi nhận bản ghi Email qua Dev Sink (Mock, không gửi mail thật).'
-                          : 'Đã ghi nhận In-app và chuyển bản ghi Email qua Dev Sink (Mock).',
-                      });
-                    } else if (outcome === 'SENT') {
-                      setDirectMsg({
-                        kind: 'success',
-                        text: directChannel === 'EMAIL'
-                          ? 'Đã gửi email cho người dùng.'
-                          : 'Đã gửi thành công (In-app và Email).',
-                      });
-                    } else {
-                      setDirectMsg({ kind: 'success', text: 'Đã ghi nhận thông báo In-app thành công.' });
-                    }
+                  setDirectMsg(result);
+                  if (result.done) {
                     setDirectTitle('');
                     setDirectBody('');
                     onDelivered?.();

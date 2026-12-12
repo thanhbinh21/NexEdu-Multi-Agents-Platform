@@ -63,7 +63,21 @@ describe('Phase 10 objective evidence producer', () => {
         findFirst: vi.fn().mockResolvedValue({ id: 'decision-1' }),
         create: vi.fn().mockResolvedValue(decision),
       },
-      assessmentAttempt: { update: vi.fn() },
+      assessmentAttempt: {
+        findUnique: vi.fn()
+          .mockResolvedValueOnce({ enrollmentId: 'enrollment-1' })
+          .mockResolvedValueOnce({
+            id: 'attempt-1', enrollmentId: 'enrollment-1', status: 'GRADED', submittedAt: new Date(),
+            enrollment: { userId: 'user-1' },
+            assessmentVersion: {
+              id: 'version-1', assessmentId: 'assessment-1', versionNumber: 2, purpose: 'KNOWLEDGE_CHECK',
+              conceptKeys: ['retry-semantics'], skillKeys: ['backend-reasoning'], definitionVersion: 'pack-v1',
+              sourceReferences: [{ title: 'RFC', uri: 'https://example.com/rfc', version: '1' }], passScore: 80,
+              items: [{ itemKey: 'Q1', points: 10, correctKey: 'A', rationale: 'Correct' }],
+            },
+          }),
+        update: vi.fn(),
+      },
       objectiveAssessmentEvidence: {
         findFirst: vi.fn().mockResolvedValue({ id: 'evidence-1' }),
         update: vi.fn(),
@@ -71,17 +85,6 @@ describe('Phase 10 objective evidence producer', () => {
       },
     };
     const prisma: any = {
-      assessmentAttempt: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: 'attempt-1', enrollmentId: 'enrollment-1', status: 'GRADED', submittedAt: new Date(), enrollment: { userId: 'user-1' },
-          assessmentVersion: {
-            id: 'version-1', assessmentId: 'assessment-1', versionNumber: 2, purpose: 'KNOWLEDGE_CHECK',
-            conceptKeys: ['retry-semantics'], skillKeys: ['backend-reasoning'], definitionVersion: 'pack-v1',
-            sourceReferences: [{ title: 'RFC', uri: 'https://example.com/rfc', version: '1' }], passScore: 80,
-            items: [{ itemKey: 'Q1', points: 10, correctKey: 'A', rationale: 'Correct' }],
-          },
-        }),
-      },
       $transaction: vi.fn(async (callback: (value: any) => unknown) => callback(tx)),
     };
     const service = new DeterministicGradingService(prisma);

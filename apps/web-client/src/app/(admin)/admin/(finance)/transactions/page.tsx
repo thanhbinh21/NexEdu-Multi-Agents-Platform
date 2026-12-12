@@ -9,7 +9,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Info,
-  RotateCcw,
   Scale,
   Wallet,
 } from 'lucide-react';
@@ -30,7 +29,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { DEFAULT_ADMIN_TIME_ZONE } from '@/lib/admin-time';
 import { scheduleTask } from '@/lib/schedule-task';
 
-const TAB_STATUS_OPTIONS: Record<AdminTransactionsTab, Array<{ value: string; label: string }>> = {
+type VisibleTransactionsTab = Exclude<AdminTransactionsTab, 'refund'>;
+const TAB_STATUS_OPTIONS: Record<VisibleTransactionsTab, Array<{ value: string; label: string }>> = {
   inflow: [
     { value: 'COMPLETED', label: 'Hoàn tất (COMPLETED)' },
     { value: 'ALL', label: 'Tất cả trạng thái đơn' },
@@ -38,13 +38,6 @@ const TAB_STATUS_OPTIONS: Record<AdminTransactionsTab, Array<{ value: string; la
     { value: 'FAILED', label: 'Thất bại (FAILED)' },
     { value: 'EXPIRED', label: 'Hết hạn (EXPIRED)' },
     { value: 'REFUNDED', label: 'Đã hoàn tiền (REFUNDED)' },
-  ],
-  refund: [
-    { value: 'ALL', label: 'Tất cả trạng thái hoàn tiền' },
-    { value: 'REQUESTED', label: 'Đã yêu cầu (REQUESTED)' },
-    { value: 'EXECUTION_PENDING', label: 'Chờ xác nhận (EXECUTION_PENDING)' },
-    { value: 'CONFIRMED', label: 'Đã xác nhận (CONFIRMED)' },
-    { value: 'FAILED', label: 'Thất bại (FAILED)' },
   ],
   payout: [
     { value: 'ALL', label: 'Tất cả trạng thái chi trả' },
@@ -92,8 +85,8 @@ function AdminTransactionsContent({ initialSearch }: { initialSearch: string }) 
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawTab = searchParams.get('tab');
-  const activeTab: AdminTransactionsTab =
-    rawTab === 'refund' || rawTab === 'payout' || rawTab === 'earning' ? rawTab : 'inflow';
+  const activeTab: VisibleTransactionsTab =
+    rawTab === 'payout' || rawTab === 'earning' ? rawTab : 'inflow';
 
   const [data, setData] = useState<AdminTransactionsResultDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -127,7 +120,7 @@ function AdminTransactionsContent({ initialSearch }: { initialSearch: string }) 
     return scheduleTask(() => void loadData());
   }, [loadData]);
 
-  function switchTab(nextTab: AdminTransactionsTab) {
+  function switchTab(nextTab: VisibleTransactionsTab) {
     setPage(1);
     setSearch('');
     setStatusFilter(nextTab === 'inflow' ? 'COMPLETED' : 'ALL');
@@ -185,7 +178,6 @@ function AdminTransactionsContent({ initialSearch }: { initialSearch: string }) 
       >
         {[
           { id: 'inflow' as const, label: 'Tiền vào', icon: ArrowDownLeft },
-          { id: 'refund' as const, label: 'Hoàn tiền', icon: RotateCcw },
           { id: 'payout' as const, label: 'Chi trả Creator', icon: ArrowUpRight },
           { id: 'earning' as const, label: 'Nghĩa vụ doanh thu', icon: Wallet },
         ].map((tab) => {
@@ -344,53 +336,6 @@ function AdminTransactionsContent({ initialSearch }: { initialSearch: string }) 
                 </Table>
               )}
 
-              {activeTab === 'refund' && (
-                <Table className="min-w-[840px]" aria-label="Sổ hoàn tiền">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="text-xs">Mã hoàn tiền / Đơn</TableHead>
-                      <TableHead className="text-xs">Số tiền</TableHead>
-                      <TableHead className="text-xs">Trạng thái</TableHead>
-                      <TableHead className="text-xs">Lý do</TableHead>
-                      <TableHead className="text-xs">Ngày yêu cầu</TableHead>
-                      <TableHead className="text-right text-xs">Chi tiết</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {data.items.map((item) => (
-                      <TableRow key={asStr(item.id)}>
-                        <TableCell className="text-xs">
-                          <p className="font-mono">{asStr(item.id).slice(0, 8)}…</p>
-                          <Link
-                            href={`/admin/orders/${encodeURIComponent(asStr(item.orderId))}`}
-                            className="font-mono text-[11px] text-primary hover:underline"
-                          >
-                            Đơn: {asStr(item.orderId).slice(0, 10)}…
-                          </Link>
-                        </TableCell>
-                        <TableCell className="text-xs font-bold tabular-nums">
-                          {formatCurrencyAmount(item, 'amount')}
-                        </TableCell>
-                        <TableCell>
-                          <StatusBadge status={asStr(item.status)} size="sm" />
-                        </TableCell>
-                        <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
-                          {asStr(item.reason) || '—'}
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                          {item.requestedAt ? ICT_DATE_TIME.format(new Date(asStr(item.requestedAt))) : '—'}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button type="button" size="sm" variant="outline" onClick={() => setSelectedItem(item)}>
-                            Xem chi tiết
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-
               {activeTab === 'payout' && (
                 <Table className="min-w-[840px]" aria-label="Sổ chi trả Creator">
                   <TableHeader>
@@ -530,15 +475,7 @@ function AdminTransactionsContent({ initialSearch }: { initialSearch: string }) 
         onOpenChange={(open) => {
           if (!open) setSelectedItem(null);
         }}
-        title={
-          activeTab === 'inflow'
-            ? 'Chi tiết giao dịch tiền vào'
-            : activeTab === 'refund'
-              ? 'Chi tiết giao dịch hoàn tiền'
-              : activeTab === 'payout'
-                ? 'Chi tiết yêu cầu chi trả'
-                : 'Chi tiết nghĩa vụ doanh thu'
-        }
+        title="Chi tiết giao dịch tài chính"
         entityId={selectedItem ? asStr(selectedItem.id) : undefined}
       >
         {selectedItem && (

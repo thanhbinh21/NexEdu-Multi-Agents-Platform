@@ -81,6 +81,7 @@ export function formatContextScope(kind: string, scope: string): string {
 
 export function contextProviderDisclosure(context: Pick<ResolvedCompanionContext, 'providerDisposition' | 'learnerFacts' | 'ref' | 'scope'>): string {
   if (context.providerDisposition === 'LOCAL_ONLY') {
+    if (context.ref.kind === 'MY_ROADMAP') return 'AI chỉ dùng phần lộ trình mà bạn và NexEdu cho phép.';
     return context.learnerFacts
       ? 'Nội dung riêng được giữ trong NexEdu; dữ liệu học chỉ được gửi nếu hồ sơ quyền AI của bạn cho phép.'
       : 'Chỉ dùng trong NexEdu; chưa gửi tới AI.';

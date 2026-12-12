@@ -14,7 +14,7 @@ import { CreatorContentSnapshotSchema } from '../../curriculum/domain/course-ver
 import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../../creator-path/application/creator-workflow-command.js';
 import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
 import { fetchInternalMediaReadiness } from '../../../infrastructure/clients/media-client.js';
-import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
+import { invalidateCourseDiscoveryCaches } from './course-cache.js';
 
 async function lockCourseRow(tx: Prisma.TransactionClient, courseId: string) {
   const rows = await tx.$queryRaw<Array<{
@@ -32,10 +32,7 @@ async function lockCourseRow(tx: Prisma.TransactionClient, courseId: string) {
 }
 
 async function invalidateCourseCachesForPublish(): Promise<void> {
-  await Promise.all([
-    cacheInvalidatePattern('cache:courses:list:*'),
-    cacheInvalidate('cache:courses:price-range', 'cache:categories:all'),
-  ]);
+  await invalidateCourseDiscoveryCaches({ includePriceRange: true, includeCategories: true });
 }
 
 type ReviewedMediaReference = {

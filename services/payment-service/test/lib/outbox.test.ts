@@ -26,7 +26,6 @@ import { logger } from '@lms/logger';
 import {
   enqueueFinanceNotificationOutbox,
   enqueuePaymentCompletedOutbox,
-  enqueuePaymentRefundedOutbox,
   prunePublishedPaymentOutboxPayloads,
   requeuePaymentOutbox,
   startPaymentOutboxWorker,
@@ -112,28 +111,6 @@ describe('payment completed outbox dedupe', () => {
     expect(tx.outboxEvent.upsert).not.toHaveBeenCalled();
   });
 
-  it('creates a deduplicated refund outbox event', async () => {
-    tx.outboxEvent.findUnique.mockResolvedValue(null);
-    tx.outboxEvent.upsert.mockResolvedValue({ id: 'outbox-refund' });
-
-    await expect(enqueuePaymentRefundedOutbox(tx as never, {
-      order_id: event.order_id,
-      user_id: 'user-1',
-      course_id: event.course_id,
-      course_version_id: event.course_version_id,
-      refund_reason: 'Customer requested a refund',
-      refunded_at: '2026-08-29T00:00:00.000Z',
-    }, 'trace-refund')).resolves.toEqual({ id: 'outbox-refund', created: true });
-    expect(tx.outboxEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { dedupeKey: `payment.order.refunded:${event.order_id}` },
-      create: expect.objectContaining({
-        topic: 'payment.order.refunded.v1',
-        eventKey: event.order_id,
-        dedupeKey: `payment.order.refunded:${event.order_id}`,
-      }),
-    }));
-  });
-
   it('writes only allowlisted payout notification data to the transactional outbox', async () => {
     tx.outboxEvent.findUnique.mockResolvedValue(null);
     tx.outboxEvent.upsert.mockResolvedValue({ id: 'outbox-payout' });
@@ -159,6 +136,44 @@ describe('payment completed outbox dedupe', () => {
       ...payload,
       bank_account: '1234567890',
     } as never)).rejects.toThrow('INVALID_EVENT_PAYLOAD');
+  });
+
+  it('binds final publication to the exact processing claim', async () => {
+    const updatedAt = new Date(Date.now() - 1000);
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+    database.outboxEvent.findMany.mockResolvedValueOnce([{
+      id: '44444444-4444-4444-8444-444444444444', topic: 'payment.order.completed',
+      eventKey: event.order_id, dedupeKey: 'payment.order.completed:' + event.order_id,
+      payload: event, status: 'PENDING', retryCount: 0, updatedAt,
+    }]);
+    vi.mocked(createProducer).mockResolvedValue({ disconnect: vi.fn() } as never);
+    vi.mocked(publishEvent).mockResolvedValue(undefined as never);
+    database.outboxEvent.update.mockResolvedValue({});
+    await startPaymentOutboxWorker(database as never);
+    await stopPaymentOutboxWorker();
+    const claim = database.outboxEvent.updateMany.mock.calls.find(([request]) => request.where.id)?.[0];
+    expect(claim.data.updatedAt.getTime()).toBeGreaterThan(updatedAt.getTime());
+    expect(database.outboxEvent.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: '44444444-4444-4444-8444-444444444444', status: 'PROCESSING', updatedAt: claim.data.updatedAt },
+    }));
+  });
+
+  it('does not schedule a retry when publication completes after its claim was replaced', async () => {
+    const row = {
+      id: '44444444-4444-4444-8444-444444444444', topic: 'payment.order.completed',
+      eventKey: event.order_id, dedupeKey: 'payment.order.completed:' + event.order_id,
+      payload: event, status: 'PENDING', retryCount: 0, updatedAt: new Date(Date.now() - 1000),
+    };
+    database.outboxEvent.findMany.mockResolvedValueOnce([row]);
+    database.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+    database.outboxEvent.update.mockRejectedValue({ code: 'P2025' });
+    vi.mocked(createProducer).mockResolvedValue({ disconnect: vi.fn() } as never);
+    vi.mocked(publishEvent).mockResolvedValue(undefined as never);
+    await startPaymentOutboxWorker(database as never);
+    await stopPaymentOutboxWorker();
+    expect(database.outboxEvent.update).toHaveBeenCalledOnce();
+    expect(database.outboxEvent.update.mock.calls[0][0].data.status).toBe('PUBLISHED');
+    expect(database.recordPublishFailure).not.toHaveBeenCalled();
   });
 
   it('retries a failed Kafka publish and marks the same outbox event published once delivery succeeds', async () => {
@@ -198,7 +213,7 @@ describe('payment completed outbox dedupe', () => {
     expect(database.refreshOutboxMetrics).toHaveBeenCalledOnce();
 
     expect(database.outboxEvent.update).toHaveBeenNthCalledWith(1, {
-      where: { id: eventId },
+      where: { id: eventId, status: 'PROCESSING', updatedAt: expect.any(Date) },
       data: expect.objectContaining({
         status: 'PENDING',
         retryCount: 1,
@@ -215,7 +230,7 @@ describe('payment completed outbox dedupe', () => {
 
     expect(publishEvent).toHaveBeenCalledTimes(2);
     expect(database.outboxEvent.update).toHaveBeenNthCalledWith(2, {
-      where: { id: eventId },
+      where: { id: eventId, status: 'PROCESSING', updatedAt: expect.any(Date) },
       data: expect.objectContaining({ status: 'PUBLISHED', lastError: null, publishedAt: expect.any(Date) }),
     });
     expect(database.outboxEvent.update).toHaveBeenCalledTimes(2);
@@ -318,8 +333,9 @@ describe('payment completed outbox dedupe', () => {
     expect(createProducer).not.toHaveBeenCalled();
     expect(publishEvent).not.toHaveBeenCalled();
     expect(database.outboxEvent.update).toHaveBeenCalledWith({
-      where: { id: eventId },
+      where: { id: eventId, status: 'PROCESSING', updatedAt: expect.any(Date) },
       data: {
+        updatedAt: expect.any(Date),
         status: 'FAILED',
         retryCount: 3,
         nextAttemptAt: new Date('9999-12-31T00:00:00.000Z'),
@@ -368,7 +384,7 @@ describe('payment completed outbox dedupe', () => {
     await expect(stopPaymentOutboxWorker()).resolves.toBeUndefined();
 
     expect(database.outboxEvent.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: pending.id },
+      where: { id: pending.id, status: 'PROCESSING', updatedAt: expect.any(Date) },
       data: expect.objectContaining({ status: 'PUBLISHED' }),
     }));
     expect(producer.disconnect).toHaveBeenCalledTimes(2);

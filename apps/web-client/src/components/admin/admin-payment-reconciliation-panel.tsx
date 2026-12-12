@@ -137,7 +137,7 @@ export function AdminPaymentReconciliationPanel() {
       }
       setLastScan(result.data.summary);
       setStatusMessage(
-        `Đã kiểm tra ${result.data.summary.checkedOrders} đơn và ${result.data.summary.checkedCreatorEarnings} khoản doanh thu; còn ${result.data.summary.activeFindings} mục đang mở.`,
+        `Lần quét này ghi nhận ${result.data.summary.activeFindings} mục đang mở trong ${result.data.summary.checkedOrders} đơn và ${result.data.summary.checkedCreatorEarnings} khoản doanh thu.`,
       );
       await loadFindings(statusFilter);
     } catch {
@@ -159,11 +159,11 @@ export function AdminPaymentReconciliationPanel() {
         setError(result.message || 'Chưa khôi phục được dữ liệu tại owner. Hãy tải lại danh sách để kiểm tra trạng thái.');
         return;
       }
-      if (result.data.verification.verified) {
+      if (result.data.verification?.verified === true) {
         setStatusMessage('Đã thực thi khôi phục tại owner và xác nhận lại trạng thái đối soát.');
         setReasons((current) => ({ ...current, [finding.id]: '' }));
       } else {
-        setStatusMessage('Yêu cầu khôi phục đã chạy nhưng dữ liệu vẫn chờ đồng bộ. Hãy quét lại để xác nhận.');
+        setStatusMessage('Đã gửi yêu cầu khôi phục. Lần quét này chưa xác nhận được kết quả cho mục đã chọn.');
       }
       await loadFindings(statusFilter);
     } catch {
@@ -206,15 +206,15 @@ export function AdminPaymentReconciliationPanel() {
         setError(result.message || 'Chưa kiểm tra lại được mục đối soát.');
         return;
       }
-      const nextStatus = result.data.current?.status;
-      setStatusMessage(
-        nextStatus === 'VERIFIED'
-          ? 'Đã xác minh lại mục đối soát: dữ liệu hiện khớp hoàn toàn (VERIFIED).'
-          : nextStatus === 'OPEN'
-            ? 'Mục đối soát vẫn còn sai lệch (OPEN) sau khi quét lại.'
-            : `Đã quét lại đối soát (trạng thái: ${nextStatus ?? 'đã cập nhật'}).`,
-      );
+      setLastScan(result.data.scan);
       await loadFindings(statusFilter);
+      if (result.data.verification?.verified === true && result.data.current?.status === 'VERIFIED') {
+        setStatusMessage('Đã xác minh mục đối soát này trong lần quét vừa rồi.');
+      } else {
+        setError(result.data.verification?.reason === 'OUTSIDE_SCAN'
+          ? 'Mục này chưa được xác minh trong phạm vi quét vừa rồi.'
+          : 'Chưa xác minh được mục này. Hãy kiểm tra lại dữ liệu và trạng thái mới nhất.');
+      }
     } catch {
       setError('Chưa kiểm tra lại được mục đối soát.');
     } finally {
@@ -258,6 +258,7 @@ export function AdminPaymentReconciliationPanel() {
         {lastScan && (
           <p className="text-xs text-muted-foreground" role="status">
             Lần quét gần nhất: {new Date(lastScan.checkedAt).toLocaleString('vi-VN')} · {lastScan.checkedOrders} đơn · {lastScan.checkedCreatorEarnings} khoản doanh thu.
+            {lastScan.truncated && <strong> Chỉ quét tối đa {lastScan.effectiveLimit} đơn. Vẫn còn đơn chưa kiểm tra.</strong>}
           </p>
         )}
         {statusMessage && <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800" role="status">{statusMessage}</p>}
@@ -415,7 +416,7 @@ export function AdminPaymentReconciliationPanel() {
                         ) : (
                           <span className="text-xs text-muted-foreground">
                             {finding.status === 'VERIFIED'
-                              ? 'Đã xác minh khớp dữ liệu.'
+                              ? 'Đã xác minh ở lần kiểm tra trước.'
                               : 'Sau khi xử lý tại owner, dùng “Quét đối soát” để xác nhận.'}
                           </span>
                         )}

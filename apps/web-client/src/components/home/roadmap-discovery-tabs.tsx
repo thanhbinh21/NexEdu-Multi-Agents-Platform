@@ -69,22 +69,24 @@ export function RoadmapDiscoveryTabs({ roleRoadmaps, skillRoadmaps, totalRoadmap
           const isRole = roadmap.kind === 'ROLE_BASED';
           const theme = getRoadmapKindTheme(roadmap.slug, roadmap.kind);
           const ThemeIcon = theme.icon;
-          const topics = roadmapInScope(roadmap);
+          const topics = roadmapInScope(roadmap).filter(topic => topic !== roadmap.title);
           return (
             <article key={roadmap.id} className={cn('home-discovery-entry', isRole ? 'is-role' : 'is-skill')}>
               <Link href={`/roadmaps/${roadmap.slug}`}
                 className="home-discovery-link group">
                 <div className="home-discovery-meta">
-                  <span className="home-discovery-icon"><ThemeIcon className="size-7" aria-hidden="true" /></span>
-                  <span>{isRole ? 'Nghề nghiệp' : 'Kỹ năng'}</span>
+                  <span className="home-discovery-icon"><ThemeIcon className="size-12" aria-hidden="true" /></span>
+                  <div>
+                    <span>{isRole ? 'Nghề nghiệp' : 'Kỹ năng'}</span>
+                    <h3>{roadmap.title}</h3>
+                  </div>
                 </div>
                 <div className="home-discovery-copy">
-                  <h3>{roadmap.title}</h3>
                   <p>{roadmap.description}</p>
-                  <div className="home-discovery-scope">
+                  {topics.length > 0 && <div className="home-discovery-scope">
                     {topics.slice(0, 3).map(topic => <span key={topic}>{topic}</span>)}
                     {topics.length > 3 && <span>+{topics.length - 3}</span>}
-                  </div>
+                  </div>}
                 </div>
                 <div className="home-discovery-footer">
                   <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">

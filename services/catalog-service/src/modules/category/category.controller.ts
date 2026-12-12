@@ -1,3 +1,4 @@
+import { invalidateCourseDiscoveryCaches } from '../course/application/course-cache.js';
 import crypto from 'node:crypto';
 import { Controller, Delete, Get, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
@@ -5,7 +6,7 @@ import type { ApiResponse } from '@lms/types';
 import type { Response, Request } from '../../common/http.js';
 import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
-import { cacheGet, cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
+import { cacheGet } from '@lms/cache';
 import { writeAuditLog } from '../../lib/audit.js';
 import { AuthGuard, RoleGuard, Roles } from '@lms/nestjs-common';
 import { ActiveAccountGuard } from '../../auth/active-account.guard.js';
@@ -35,10 +36,7 @@ function normalizeSlug(input: string): string {
 }
 
 async function invalidateCategoryRelatedCaches(): Promise<void> {
-  await Promise.all([
-    cacheInvalidate('cache:categories:all'),
-    cacheInvalidatePattern('cache:courses:list:*'),
-  ]);
+  await invalidateCourseDiscoveryCaches({ includeCategories: true });
 }
 
 @Controller()

@@ -1,4 +1,5 @@
 import { Injectable, OnApplicationShutdown, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import type { Prisma } from '../generated/prisma/index.js';
 import { logger } from '@lms/logger';
 import { validatePlatformNotificationEnv } from '@lms/env-validator';
 import { withRetry } from '@lms/db-prisma';
@@ -35,7 +36,14 @@ import {
   type TopicConsumerRoute,
 } from '@lms/kafka-client';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { EmailDeliveryError, getEnrollmentCreatedTemplate, getPaymentSuccessTemplate } from './resend.adapter.js';
+import {
+  EmailDeliveryError,
+  getEnrollmentCreatedTemplate,
+  getPaymentSuccessTemplate,
+  isAdminEmailDeliveryReceipt,
+  SAFE_EMAIL_FAILURES,
+  isResendMessageId,
+} from './resend.adapter.js';
 import { EmailDeliveryService } from './email-delivery.service.js';
 import { getAdminIds, getUserData } from '../lib/user.js';
 
@@ -189,6 +197,7 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
     to: string;
     subject: string;
     html: string;
+    metadata?: unknown;
   }): Promise<void> {
     const claimed = await withRetry(() => this.prisma.notification.updateMany({
       where: {
@@ -203,20 +212,45 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
     if (claimed.count !== 1) return;
 
     const configuredFailures = Number(process.env.DEMO_NOTIFICATION_FAIL_ATTEMPTS || 0);
-    const attempt = (this.demoEmailAttempts.get(params.eventId) || 0) + 1;
-    this.demoEmailAttempts.set(params.eventId, attempt);
+    const attempt = configuredFailures > 0 ? (this.demoEmailAttempts.get(params.eventId) || 0) + 1 : 0;
+    if (configuredFailures > 0) this.demoEmailAttempts.set(params.eventId, attempt);
 
     try {
-      if (attempt <= configuredFailures) {
+      if (configuredFailures > 0 && attempt <= configuredFailures) {
         logger.warn({ attempt }, 'Demo transient email failure');
         throw new EmailDeliveryError();
       }
-      await this.emailDelivery.sendNotificationEmail(params.to, params.subject, params.html, params.eventId);
+      const delivery = await this.emailDelivery.sendNotificationEmail(params.to, params.subject, params.html, params.eventId);
+      if (delivery.skippedByConfig === true) {
+        if (delivery.reason !== 'EMAIL_DISABLED_BY_CONFIG' && delivery.reason !== 'MOCKED') throw new EmailDeliveryError();
+      } else if (delivery.skippedByConfig !== false || !isResendMessageId(delivery.messageId)) {
+        throw new EmailDeliveryError();
+      }
+      const isSkipped = delivery.skippedByConfig;
+      const deliveryMetadata = params.metadata && typeof params.metadata === 'object' && !Array.isArray(params.metadata)
+        ? params.metadata as Prisma.InputJsonObject
+        : {};
       const sent = await withRetry(() => this.prisma.notification.updateMany({
         where: { id: params.notificationId, status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNCERTAIN' },
-        data: { status: 'SENT', sentAt: new Date(), lastError: null },
+        data: {
+          status: isSkipped ? delivery.reason === 'MOCKED' ? 'MOCKED' : 'FAILED' : 'SENT',
+          sentAt: isSkipped ? null : new Date(),
+          lastError: isSkipped && delivery.reason === 'EMAIL_DISABLED_BY_CONFIG' ? 'EMAIL_DISABLED_BY_CONFIG' : null,
+          metadata: {
+            ...deliveryMetadata,
+            ...(isSkipped
+              ? { deliveryMode: delivery.reason === 'MOCKED' ? 'MOCKED' : 'DISABLED_BY_CONFIG' }
+              : { deliveryMode: 'RESEND', messageId: delivery.messageId }),
+          },
+        },
       }));
       if (!sent.count) throw new EmailDeliveryError();
+      if (isSkipped) {
+        logger.info(
+          { channel: 'EMAIL', deliveryMode: delivery.reason === 'MOCKED' ? 'MOCKED' : 'DISABLED_BY_CONFIG' },
+          'Notification email was not sent.',
+        );
+      }
     } catch (error) {
       // Retry known pre-delivery failures; keep unconfirmed provider outcomes terminal to prevent duplicate sends.
       const code = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNCERTAIN';
@@ -256,6 +290,10 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       throw new Error('NOTIFICATION_DELIVERY_UNCERTAIN');
     }
 
+    if ((isAdminDirect || isAdminBroadcast) && !SAFE_EMAIL_FAILURES.includes(notification.lastError ?? '')) {
+      throw new Error('NOTIFICATION_NOT_RETRYABLE');
+    }
+
     const userData = await getUserData(notification.userId, notification.traceId || '');
     if (!userData || !userData.email) throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');
 
@@ -275,9 +313,10 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
           `<p>${safeBody}</p>`,
           notification.eventId || notification.id,
         );
+        if (!isAdminEmailDeliveryReceipt(receipt)) throw new EmailDeliveryError('EMAIL_DELIVERY_UNCERTAIN');
         const isDevSink = receipt.deliveryMode === 'DEV_SINK';
         const nextStatus = isDevSink ? 'MOCKED' : 'SENT';
-        await withRetry(() => this.prisma.notification.updateMany({
+        const stored = await withRetry(() => this.prisma.notification.updateMany({
           where: { id: notification.id, status: 'PENDING' },
           data: {
             status: nextStatus,
@@ -290,9 +329,10 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
             },
           },
         }));
+        if (stored.count !== 1) throw new EmailDeliveryError('EMAIL_DELIVERY_UNCERTAIN');
         return { id: notification.id, status: nextStatus };
       } catch (error) {
-        const code = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNAVAILABLE';
+        const code = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNCERTAIN';
         await withRetry(() => this.prisma.notification.updateMany({
           where: { id: notification.id, status: 'PENDING' },
           data: { status: 'FAILED', lastError: code },
@@ -316,9 +356,17 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       data: { status: 'PENDING', lastError: null },
     }));
     if (retryClaim.count !== 1) throw new Error('NOTIFICATION_NOT_RETRYABLE');
-    await this.deliverEmail({ notificationId: notification.id, eventId: notification.eventId || notification.id, to: userData.email, subject, html });
+    await this.deliverEmail({
+      notificationId: notification.id,
+      eventId: notification.eventId || notification.id,
+      to: userData.email,
+      subject,
+      html,
+      metadata: notification.metadata,
+    });
     const updated = await this.prisma.notification.findUnique({ where: { id: notification.id }, select: { id: true, status: true } });
-    return updated || { id: notification.id, status: 'SENT' };
+    if (!updated) throw new EmailDeliveryError('EMAIL_DELIVERY_UNCERTAIN');
+    return updated;
   }
 
   async replayDeadLetter(topic: string, payload: unknown): Promise<void> {
@@ -342,11 +390,31 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       throw new NotificationReplayError('UNSUPPORTED_TOPIC');
     }
     const payoutFanout = topic === TOPICS.PAYOUT_REQUESTED;
+    const emailTopics: KafkaTopic[] = [
+      TOPICS.PAYMENT_ORDER_COMPLETED, TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_5S,
+      TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S, TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_30S_2,
+      TOPICS.PAYMENT_ORDER_COMPLETED_RETRY_1M, TOPICS.CREATOR_PATH_ORDER_COMPLETED,
+      TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_5S, TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S,
+      TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2, TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_1M,
+      TOPICS.ENROLLMENT_CREATED, TOPICS.ENROLLMENT_CREATED_RETRY_5S,
+      TOPICS.ENROLLMENT_CREATED_RETRY_30S, TOPICS.ENROLLMENT_CREATED_RETRY_30S_2,
+      TOPICS.ENROLLMENT_CREATED_RETRY_1M,
+    ];
+    const requiresEmailReceipt = emailTopics.includes(topic as KafkaTopic);
+    const eventIdWhere = payoutFanout ? { startsWith: `${eventId}:admin:` } : eventId;
+    if (requiresEmailReceipt) {
+      const notifications = await withRetry(() => this.prisma.notification.findMany({
+        where: { eventId: eventIdWhere },
+        select: { status: true, channel: true, metadata: true },
+      }));
+      const confirmed = notifications.filter((notification) => notification.status === 'SENT'
+        && notification.channel === 'EMAIL'
+        && notification.metadata !== null && typeof notification.metadata === 'object' && !Array.isArray(notification.metadata)
+        && notification.metadata.deliveryMode === 'RESEND' && isResendMessageId(notification.metadata.messageId));
+      return { verified: confirmed.length > 0, notificationCount: confirmed.length };
+    }
     const notificationCount = await withRetry(() => this.prisma.notification.count({
-      where: {
-        eventId: payoutFanout ? { startsWith: `${eventId}:admin:` } : eventId,
-        status: 'SENT',
-      },
+      where: { eventId: eventIdWhere, status: 'SENT' },
     }));
     return { verified: notificationCount > 0, notificationCount };
   }
@@ -392,8 +460,8 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
         to: userData.email,
         subject: 'Đã ghi nhận thanh toán trên NexEdu',
         html,
+        metadata: notification.metadata,
       });
-      logger.info({ channel: 'EMAIL' }, 'Payment notification email sent.');
     };
 
     const paymentTopics: KafkaTopic[] = [
@@ -439,6 +507,7 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
         to: userData.email,
         subject: 'Đã ghi nhận thanh toán trên NexEdu',
         html: getPaymentSuccessTemplate(userData.name, data.amount, data.currency, data.order_id),
+        metadata: notification.metadata,
       });
     };
     const creatorPathPaymentTopics: KafkaTopic[] = [
@@ -631,8 +700,8 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
         to: userData.email,
         subject: 'Nội dung đã sẵn sàng để học | NexEdu',
         html,
+        metadata: notification.metadata,
       });
-      logger.info({ channel: 'EMAIL' }, 'Enrollment notification email sent.');
     };
 
     const enrollmentTopics: KafkaTopic[] = [

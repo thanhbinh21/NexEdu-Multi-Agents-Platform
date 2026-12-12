@@ -1,4 +1,10 @@
 # ADR-004: Payment Model Reframing and Reconciliation Strategy
+## Product owner amendment — voluntary Refund removal — 2026-12-12
+
+The voluntary Refund request/approval/execution/management workflow and dedicated dashboard are removed from Development. Preserve the `Refund`, `REFUNDED` order/earning state, append-only order events, audit history, reconciliation checks, and existing event contracts and consumers for historical records. Historical refund records remain read-only in order history. A `REFUNDED` state or event does not prove a provider refund or reversal settled. Existing provider reversal/chargeback safety and reconciliation behavior remains unchanged; this amendment does not assert that reversal consistency is achieved.
+
+No new voluntary-refund event producer remains. Do not replay, mutate, or clean up historical outbox/broker records under this decision. Pre-existing queued `payment.creator-path.order.refunded.v1` events for `PATH_FIXED` may still publish, and the known completion/refund race for already queued events remains unresolved. No historical replay or queue disposition was authorized. Customer-facing refund terms require legal owner confirmation before publication; the current Terms page remains unpublished. SePay purchase confirmation, completion events, earnings, and payouts remain unchanged; no outbound provider refund or real-money operation is authorized.
+
 
 ## Status
 Accepted

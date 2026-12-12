@@ -61,7 +61,7 @@ export class AssessmentAttemptController {
       throw new HttpException(createErrorResponse(parsed.error.issues[0]?.message || 'Invalid start body', 400, traceId), 400);
     }
     return createSuccessResponse(
-      await this.attemptService.startAttempt(userId, parsed.data.assessmentVersionId),
+      await this.attemptService.startAttempt(userId, parsed.data.assessmentVersionId, parsed.data.retry),
       'Assessment attempt started',
       traceId,
       201,

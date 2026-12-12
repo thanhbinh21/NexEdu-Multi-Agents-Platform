@@ -9,6 +9,7 @@ import {
   sendEmail,
   type AdminEmailDeliveryReceipt,
   type AuthEmailContent,
+  type NotificationEmailDeliveryResult,
 } from './resend.adapter.js';
 
 const CRITICAL_EMAIL_CONCURRENCY = 2;
@@ -21,7 +22,7 @@ export class EmailDeliveryService {
 
   constructor(private readonly drain: DrainTracker) {}
 
-  sendNotificationEmail(to: string, subject: string, html: string, idempotencyKey?: string): Promise<void> {
+  sendNotificationEmail(to: string, subject: string, html: string, idempotencyKey?: string): Promise<NotificationEmailDeliveryResult> {
     return this.drain.track(this.runWithSlot(this.bulkDelivery, () => sendEmail(to, subject, html, idempotencyKey),
       () => new EmailDeliveryError('EMAIL_DELIVERY_RETRYABLE')));
   }

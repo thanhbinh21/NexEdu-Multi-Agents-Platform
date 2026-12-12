@@ -113,8 +113,8 @@ function workerFixture() {
   const expiresAt = new Date(now + 86_400_000);
   const parent = { id: binding.parentRunId, ownerId: binding.ownerId, conversationId: binding.conversationId,
     status: 'RUNNING', goalHash: binding.goalHash, contextHash: binding.contextHash, writerGeneration: 3, revision: 1,
-    deadlineAt, workflowEpoch: 2, profileVersion: binding.profileVersion, termsVersion: 'terms', payloadExpiresAt: expiresAt };
-  const packet = { packetHash: binding.contextHash, goal: 'Compare two items.', selectedRefIds: [], passages: [],
+    deadlineAt, workflowEpoch: 2, profileVersion: binding.profileVersion, termsVersion: 'terms', payloadExpiresAt: expiresAt, sessionId: null };
+  const packet = { packetHash: binding.contextHash, goalHash: binding.goalHash, goal: 'Compare two items.', selectedRefIds: [], passages: [],
     omissions: [], constraints: [], ownerId: binding.ownerId };
   const requestId = randomUUID();
   const intent = analysisIntent(parent as never, packet as never, requestId, routeSet);
@@ -138,11 +138,20 @@ function workerFixture() {
     $queryRaw: vi.fn(async () => []), aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 3, state: 'ACTIVE', backgroundTransportLane: 'KAFKA' })) },
     aiAgentJobOutbox: { findUnique: vi.fn(async ({ where }) => rows.find(row => row.id === where.id || row.dedupeKey === where.dedupeKey)),
       update: vi.fn(async ({ where, data }) => applyUpdate(rows.find(r => r.id === where.id)!, data)),
-      updateMany: vi.fn(async ({ where, data }) => applyUpdate(rows.find(r => r.id === where.id)!, data)),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const row = rows.find(r => r.id === where.id);
+        if (!row || Object.entries(where).some(([key, value]) => key !== 'id' && row[key] !== value)) return { count: 0 };
+        applyUpdate(row, data);
+        return { count: 1 };
+      }),
       createMany: vi.fn(async ({ data }) => rows.push({ ...data, deliveryRevision: 1 })) },
     aiChildTask: { findUnique: vi.fn(async () => child), update: vi.fn(async ({ data }) => applyUpdate(child,data)) },
     aiProviderRequest: { findUnique: vi.fn(async () => allocation.providerAttemptId ? { id: 'request-row' } : null) },
-    aiUnifiedRun: { updateMany: vi.fn(async ({ data }) => Object.assign(child.parentRun, data)) },
+    aiUnifiedRun: { updateMany: vi.fn(async ({ where, data }) => {
+      if (Object.entries(where).some(([key, value]) => child.parentRun[key] !== value)) return { count: 0 };
+      Object.assign(child.parentRun, data);
+      return { count: 1 };
+    }) },
   };
   const runtime = { prisma: { ...tx, $transaction: (work: (db: typeof tx) => unknown) => work(tx) }, assertPacketCurrent: vi.fn(async () => packet),
     routeConsentFor: vi.fn(async () => routeSet),
@@ -259,6 +268,21 @@ it('completes JOIN_CHILD cleanly without throwing when conversation payloads wer
   expect(f.runtime.assertPacketCurrent).not.toHaveBeenCalled();
   expect(f.tx.aiChildTask.update).not.toHaveBeenCalled();
   expect(f.rows.at(-1)).toMatchObject({ id: joinJob.jobId, deliveryState: 'COMPLETE' });
+});
+
+it('joins a standalone Analyst without requiring a Coach follow-up', async () => {
+  const f = workerFixture();
+  const bound = bindAnalysisResult(binding, { ...result, sourceRefIds: [] });
+  Object.assign(f.child, { status: 'COMPLETED', joinedAt: null, backgroundRevision: 2,
+    result: bound, resultHash: serviceBodyHash(bound), resultRevision: 1 });
+  const create = vi.fn(async () => ({ id: randomUUID() }));
+  Object.assign(f.tx, { aiUnifiedArtifact: { create } });
+  Object.assign(f.tx.aiUnifiedRun, { update: vi.fn() });
+  const job = { ...f.job, kind: 'JOIN_CHILD' as const, jobId: randomUUID(), targetRevision: 2 };
+  f.rows.push({ id: job.jobId, job, schemaVersion: 4, status: 'V4', deliveryRevision: 1,
+    deliveryState: 'DELIVERED', dedupeKey: 'join-standalone' } as never);
+  await f.service.handle(job, f.permits as never);
+  expect(create).toHaveBeenCalledOnce();
 });
 
 it('hands off Knowledge Analyst artifact to Study Coach on JOIN_CHILD when followUpChildKind is STUDY_COACH', async () => {
@@ -386,6 +410,136 @@ it('hands off Knowledge Analyst artifact to Study Coach on JOIN_CHILD when follo
   expect(detachedTask).toBeTypeOf('function');
   await detachedTask!(new AbortController().signal);
   expect(detachedHandoff).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a committed Study Coach handoff recoverable when its detached callback never starts', async () => {
+  const f = workerFixture();
+  const artifactId = randomUUID();
+  const artifacts: Array<{ id: string; payload: unknown }> = [];
+  const bound = bindAnalysisResult(binding, { ...result, sourceRefIds: [] });
+  Object.assign(f.child, {
+    status: 'COMPLETED',
+    joinedAt: null,
+    backgroundRevision: 2,
+    result: bound,
+    resultHash: serviceBodyHash(bound),
+    resultRevision: 1,
+    binding: { ...f.child.binding, followUpChildKind: 'STUDY_COACH', followUpGoal: 'Ôn tập nội dung' },
+  });
+  Object.assign(f.child.parentRun, { profileVersion: binding.profileVersion, termsVersion: 'terms' });
+  Object.assign(f.tx, {
+    learningCompanionConversation: { findUnique: vi.fn(async () => ({
+      id: binding.conversationId, ownerId: binding.ownerId, status: 'ACTIVE', engineVersion: 'UNIFIED_V1',
+      payloadExpiresAt: new Date(Date.now() + 60_000), profileVersion: binding.profileVersion, termsVersion: 'terms',
+    })) },
+    aiUnifiedArtifact: {
+      create: vi.fn(async ({ data }: any) => { const artifact = { id: artifactId, payload: data.payload }; artifacts.push(artifact); return artifact; }),
+      findFirst: vi.fn(async () => artifacts[0] ?? null),
+    },
+  });
+  Object.assign(f.tx.aiChildTask, { findFirst: vi.fn(async () => null) });
+  const handoff = vi.fn(async () => { f.child.parentRun.status = 'COMPLETED'; return { sessionId: randomUUID(), text: 'Mở ôn tập' }; });
+  Object.assign(f.runtime, { delegationHandler: { handoffToStudyCoach: handoff } });
+  const job = { ...f.job, kind: 'JOIN_CHILD' as const, jobId: randomUUID(), targetRevision: 2 };
+  const outbox = { id: job.jobId, job, schemaVersion: 4, status: 'V4', deliveryRevision: 1, deliveryState: 'DELIVERED',
+    claimToken: null, lockedUntil: null, boundWriterGeneration: null, nextAttemptAt: new Date(0), dedupeKey: 'join-handoff-crash' };
+  f.rows.push(outbox as never);
+  let detachedTask: ((signal: AbortSignal) => Promise<void>) | undefined;
+
+  await f.service.handle(job, f.permits as never, undefined, execute => { detachedTask = execute; });
+
+  expect(detachedTask).toBeTypeOf('function');
+  expect(handoff).not.toHaveBeenCalled();
+  expect(outbox).toMatchObject({ deliveryState: 'CLAIMED', claimToken: expect.any(String), lockedUntil: expect.any(Date) });
+
+  outbox.lockedUntil = new Date(0);
+  outbox.nextAttemptAt = new Date(0);
+  await f.service.handle(job, f.permits as never);
+  await f.service.handle(job, f.permits as never);
+
+  expect(artifacts).toHaveLength(1);
+  expect(handoff).toHaveBeenCalledTimes(1);
+  expect(f.runtime.cpm.submitUnifiedInference).not.toHaveBeenCalled();
+  expect(outbox.deliveryState).toBe('COMPLETE');
+});
+
+it.each([
+  { code: 'HANDOFF_FAILED', expected: 'FAILED' },
+  { code: 'UNKNOWN_OUTCOME', expected: 'UNKNOWN' },
+])('terminalizes the parent using its own epoch after a Study Coach $code outcome', async ({ code, expected }) => {
+  const f = workerFixture();
+  const bound = bindAnalysisResult(binding, { ...result, sourceRefIds: [] });
+  Object.assign(f.child, {
+    status: 'COMPLETED', joinedAt: null, backgroundRevision: 2, result: bound,
+    resultHash: serviceBodyHash(bound), resultRevision: 1,
+    binding: { ...f.child.binding, followUpChildKind: 'STUDY_COACH', followUpGoal: 'Review this analysis' },
+  });
+  Object.assign(f.child.parentRun, { profileVersion: binding.profileVersion, termsVersion: 'terms' });
+  Object.assign(f.tx, {
+    learningCompanionConversation: { findUnique: vi.fn(async () => ({
+      id: binding.conversationId, ownerId: binding.ownerId, status: 'ACTIVE', engineVersion: 'UNIFIED_V1',
+      payloadExpiresAt: new Date(Date.now() + 60_000), profileVersion: binding.profileVersion, termsVersion: 'terms',
+    })) },
+    aiUnifiedArtifact: { create: vi.fn(async () => ({ id: randomUUID() })) },
+  });
+  Object.assign(f.tx.aiChildTask, { findFirst: vi.fn(async () => null) });
+  Object.assign(f.runtime, { delegationHandler: { handoffToStudyCoach: vi.fn(async () => {
+    throw Object.assign(new Error('handoff result unavailable'), { code });
+  }) } });
+  const job = { ...f.job, kind: 'JOIN_CHILD' as const, jobId: randomUUID(), targetRevision: 2 };
+  f.rows.push({ id: job.jobId, job, schemaVersion: 4, status: 'V4', deliveryRevision: 1,
+    deliveryState: 'DELIVERED', claimToken: null, lockedUntil: null, boundWriterGeneration: null,
+    nextAttemptAt: new Date(0), dedupeKey: `join-outcome-${code}` } as never);
+
+  await f.service.handle(job, f.permits as never);
+
+  expect(f.child.workflowEpoch).toBe(1);
+  expect(f.child.parentEpoch).toBe(2);
+  expect(f.child.parentRun.workflowEpoch).toBe(2);
+  expect(f.child.parentRun.status).toBe(expected);
+  expect(f.tx.aiUnifiedRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ id: f.child.parentRun.id, workflowEpoch: 2, writerGeneration: 3 }),
+    data: { status: expected },
+  }));
+});
+
+it('waits for an existing Study Coach lease and ends an interrupted reserved handoff without replay', async () => {
+  const f = workerFixture();
+  const bound = bindAnalysisResult(binding, { ...result, sourceRefIds: [] });
+  Object.assign(f.child, {
+    status: 'COMPLETED', joinedAt: new Date(), backgroundRevision: 2, result: bound,
+    resultHash: serviceBodyHash(bound), resultRevision: 1,
+    binding: { ...f.child.binding, followUpChildKind: 'STUDY_COACH', followUpGoal: 'Ôn tập nội dung' },
+  });
+  Object.assign(f.child.parentRun, { profileVersion: binding.profileVersion, termsVersion: 'terms', sessionId: randomUUID() });
+  Object.assign(f.tx, {
+    learningCompanionConversation: { findUnique: vi.fn(async () => ({
+      id: binding.conversationId, ownerId: binding.ownerId, status: 'ACTIVE', engineVersion: 'UNIFIED_V1',
+      payloadExpiresAt: new Date(Date.now() + 60_000), profileVersion: binding.profileVersion, termsVersion: 'terms',
+    })) },
+  });
+  const coach = { id: randomUUID(), status: 'RUNNING', joinedAt: null, leaseUntil: new Date(Date.now() + 30_000),
+    allocation: { status: 'RESERVED' } };
+  Object.assign(f.tx.aiChildTask, { findFirst: vi.fn(async () => coach) });
+  const handoff = vi.fn();
+  Object.assign(f.runtime, { delegationHandler: { handoffToStudyCoach: handoff } });
+  const job = { ...f.job, kind: 'JOIN_CHILD' as const, jobId: randomUUID(), targetRevision: 2 };
+  const outbox = { id: job.jobId, job, schemaVersion: 4, status: 'V4', deliveryRevision: 1, deliveryState: 'CLAIMED',
+    claimToken: randomUUID(), lockedUntil: new Date(0), boundWriterGeneration: 3, nextAttemptAt: new Date(0), dedupeKey: 'join-handoff-existing' };
+  f.rows.push(outbox as never);
+
+  await f.service.handle(job, f.permits as never);
+  expect(f.child.parentRun.status).toBe('RUNNING');
+  expect(outbox.deliveryState).toBe('CLAIMED');
+
+  coach.leaseUntil = new Date(0);
+  await f.service.handle(job, f.permits as never);
+
+  expect(f.child.parentRun.status).toBe('UNKNOWN');
+  expect(f.allocation.status).toBe('RESERVED');
+  expect(f.runtime.cpm.submitUnifiedInference).not.toHaveBeenCalled();
+  expect(handoff).not.toHaveBeenCalled();
+  expect(outbox.deliveryState).toBe('COMPLETE');
 });
 
 it('assertArtifactCurrent allows completed Analyst artifacts while follow-up Study Coach is running/failed, and blocks CANCELLED or non-handoff RUNNING', async () => {

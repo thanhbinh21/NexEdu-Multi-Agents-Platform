@@ -1106,7 +1106,9 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                     {turn.contextSummary?.length ? (
                       <p className="mb-3 text-xs text-muted-foreground">
                         {turn.contextSummary.map(context =>
-                          `${context.title} (${context.providerDisposition === 'LOCAL_ONLY' ? 'Chỉ dùng trong NexEdu' : 'Có thể dùng với AI'})`,
+                          `${context.title} (${context.providerDisposition === 'LOCAL_ONLY'
+                            ? (context.ref.kind === 'MY_ROADMAP' ? 'Theo quyền truy cập' : 'Chỉ dùng trong NexEdu')
+                            : 'Có thể dùng với AI'})`,
                         ).join(' · ')}
                       </p>
                     ) : null}

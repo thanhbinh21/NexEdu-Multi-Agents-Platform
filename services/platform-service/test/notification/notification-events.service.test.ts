@@ -10,16 +10,13 @@ vi.mock('@lms/db-prisma', () => ({
   withRetry: (operation: () => unknown) => operation(),
 }));
 vi.mock('../../src/lib/user.js', () => ({ getUserData: vi.fn(), getAdminIds: vi.fn() }));
-vi.mock('../../src/notification/resend.adapter.js', () => ({
-  EmailDeliveryError: class EmailDeliveryError extends Error {
-    readonly code: string;
-    constructor(code = 'EMAIL_DELIVERY_UNCERTAIN') { super(code); this.code = code; }
-  },
+vi.mock('../../src/notification/resend.adapter.js', async original => ({
+  ...await original<typeof import('../../src/notification/resend.adapter.js')>(),
   getEnrollmentCreatedTemplate: vi.fn().mockReturnValue('<p>Enrollment</p>'),
   getPaymentSuccessTemplate: vi.fn().mockReturnValue('<p>Payment</p>'),
   closeMailTransports: vi.fn(),
   sendAuthEmail: vi.fn(),
-  sendEmail: vi.fn().mockResolvedValue(undefined),
+  sendEmail: vi.fn().mockResolvedValue({ skippedByConfig: false, messageId: 'message-1' }),
   sendAdminNotificationEmail: vi.fn().mockResolvedValue({
     deliveryMode: 'DEV_SINK',
     sinkRecordedAt: '2026-12-05T10:00:00.000Z',
@@ -43,6 +40,7 @@ describe('NotificationEventsService registered event handlers', () => {
       update: ReturnType<typeof vi.fn>;
       updateMany: ReturnType<typeof vi.fn>;
       findUnique: ReturnType<typeof vi.fn>;
+      findMany: ReturnType<typeof vi.fn>;
       count: ReturnType<typeof vi.fn>;
     };
   };
@@ -55,6 +53,7 @@ describe('NotificationEventsService registered event handlers', () => {
         update: vi.fn().mockResolvedValue({}),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         findUnique: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
         count: vi.fn().mockResolvedValue(1),
       },
     };
@@ -236,6 +235,63 @@ describe('NotificationEventsService registered event handlers', () => {
       await service.replayDeadLetter(TOPICS.CREATOR_PATH_ORDER_COMPLETED, event);
     }
     expect(mailerLib.sendEmail).toHaveBeenCalledOnce();
+  });
+
+  it('records a config-disabled transactional email as unsent and does not verify the DLQ event', async () => {
+    vi.mocked(userLib.getUserData).mockResolvedValue({ name: 'Learner', email: 'learner@example.test' } as never);
+    vi.mocked(mailerLib.sendEmail).mockResolvedValueOnce({ skippedByConfig: true, reason: 'EMAIL_DISABLED_BY_CONFIG' } as never);
+    const event = envelope('payment-email-disabled', TOPICS.PAYMENT_ORDER_COMPLETED, {
+      order_id: courseId, user_id: 'learner-1', course_id: courseVersionId, course_version_id: courseVersionId,
+      instructor_id: 'creator-1', amount: 500_000, currency: 'VND', payment_method: 'sepay',
+      payment_reference: 'dev-payment-reference', provider_transaction_id: 'dev-transaction', paid_at: timestamp,
+    });
+
+    await service.replayDeadLetter(TOPICS.PAYMENT_ORDER_COMPLETED, event);
+
+    expect(prisma.notification.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'FAILED', lastError: 'EMAIL_DISABLED_BY_CONFIG', sentAt: null }),
+    }));
+    prisma.notification.findMany.mockResolvedValueOnce([{
+      status: 'SENT', channel: 'EMAIL', metadata: { deliveryMode: 'DISABLED_BY_CONFIG' },
+    }]);
+    await expect(service.verifyDeadLetter(TOPICS.PAYMENT_ORDER_COMPLETED, event.event_id)).resolves.toEqual({
+      verified: false, notificationCount: 0,
+    });
+    expect(mailerLib.sendEmail).toHaveBeenCalledOnce();
+  });
+
+  it('does not allocate demo attempt keys or fail when demo failures are disabled', async () => {
+    vi.stubEnv('DEMO_NOTIFICATION_FAIL_ATTEMPTS', '0');
+
+    for (let index = 0; index < 3; index += 1) {
+      await expect((service as any).deliverEmail({
+        notificationId: `notification-${index}`, eventId: `event-${index}`, to: 'learner@example.test',
+        subject: 'Subject', html: '<p>Body</p>', metadata: {},
+      })).resolves.toBeUndefined();
+    }
+
+    expect(mailerLib.sendEmail).toHaveBeenCalledTimes(3);
+    expect((service as any).demoEmailAttempts.size).toBe(0);
+  });
+
+  it('still simulates only the configured number of failures per event', async () => {
+    vi.stubEnv('DEMO_NOTIFICATION_FAIL_ATTEMPTS', '1');
+    const send = () => (service as any).deliverEmail({
+      notificationId: 'notification-demo', eventId: 'event-demo', to: 'learner@example.test',
+      subject: 'Subject', html: '<p>Body</p>',
+    });
+    await expect(send()).rejects.toThrow('EMAIL_DELIVERY_UNCERTAIN');
+    expect(mailerLib.sendEmail).not.toHaveBeenCalled();
+    await send();
+    expect(mailerLib.sendEmail).toHaveBeenCalledOnce();
+  });
+
+  it('rejects manual broadcast retry when the reason is unknown', async () => {
+    prisma.notification.findUnique.mockResolvedValue({
+      id: 'email', type: 'ADMIN_BROADCAST', channel: 'EMAIL', status: 'FAILED', lastError: null,
+    });
+    await expect(service.retryNotification('email')).rejects.toThrow('NOTIFICATION_NOT_RETRYABLE');
+    expect(userLib.getUserData).not.toHaveBeenCalled();
   });
 
   it('announces learning access only after the enrollment event', async () => {
@@ -478,6 +534,13 @@ describe('NotificationEventsService registered event handlers', () => {
     expect(prisma.notification.count).toHaveBeenLastCalledWith({
       where: { eventId: 'earning-held-event-2', status: 'SENT' },
     });
+
+    prisma.notification.findMany.mockResolvedValueOnce([{
+      status: 'SENT', channel: 'EMAIL', metadata: { deliveryMode: 'RESEND' },
+    }]);
+    await expect(service.verifyDeadLetter(TOPICS.PAYMENT_ORDER_COMPLETED, 'legacy-sent-without-proof')).resolves.toEqual({
+      verified: false, notificationCount: 0,
+    });
   });
 
   it('records completion and certificate events through their registered in-app handlers', async () => {
@@ -622,5 +685,49 @@ describe('NotificationEventsService registered event handlers', () => {
       'admin-direct:cmd-1:email',
     );
     expect(result).toMatchObject({ id: 'direct-email-1', status: 'MOCKED' });
+  });
+
+  it.each(['malformed receipt', 'receipt write failure'])('does not allow an admin email retry after %s', async (failure) => {
+    vi.mocked(userLib.getUserData).mockResolvedValue({ name: 'Learner', email: 'learner@example.test' } as never);
+    let currentStatus = 'FAILED';
+    let currentLastError: string | null = 'EMAIL_DELIVERY_UNAVAILABLE';
+    prisma.notification.findUnique.mockImplementation(async () => ({
+      id: 'direct-email-uncertain', userId: 'learner-1', type: 'SYSTEM', channel: 'EMAIL', status: currentStatus,
+      title: 'Thông báo trực tiếp', body: 'Nội dung', eventId: 'admin-direct:cmd-2:email',
+      sourceService: 'notification-service', sourceResourceType: 'ADMIN_DIRECT', lastError: currentLastError,
+      metadata: { directMessage: true },
+    }));
+    prisma.notification.updateMany.mockImplementation(async ({ data }: any) => {
+      if (failure === 'receipt write failure' && data.status === 'SENT') throw new Error('database acknowledgement lost');
+      currentStatus = data.status;
+      currentLastError = data.lastError ?? null;
+      return { count: 1 };
+    });
+    vi.mocked(mailerLib.sendAdminNotificationEmail).mockResolvedValueOnce(
+      failure === 'malformed receipt'
+        ? { deliveryMode: 'RESEND', messageId: '', simulated: false } as never
+        : { deliveryMode: 'RESEND', messageId: 'message-42', simulated: false },
+    );
+
+    await expect(service.retryNotification('direct-email-uncertain')).rejects.toMatchObject({ code: 'EMAIL_DELIVERY_UNCERTAIN' });
+    expect(currentStatus).toBe('FAILED');
+    expect(currentLastError).toBe('EMAIL_DELIVERY_UNCERTAIN');
+    await expect(service.retryNotification('direct-email-uncertain')).rejects.toThrow('NOTIFICATION_DELIVERY_UNCERTAIN');
+    expect(mailerLib.sendAdminNotificationEmail).toHaveBeenCalledOnce();
+  });
+
+  it('does not report transactional email as SENT when its readback is missing', async () => {
+    vi.mocked(userLib.getUserData).mockResolvedValue({ name: 'Learner', email: 'learner@example.test' } as never);
+    prisma.notification.findUnique
+      .mockResolvedValueOnce({
+        id: 'payment-email-1', userId: 'learner-1', type: 'PAYMENT_SUCCESS', channel: 'EMAIL', status: 'FAILED',
+        lastError: 'EMAIL_DELIVERY_UNAVAILABLE', eventId: 'payment-event-1', metadata: { amount: 500000, currency: 'VND', orderId: 'order-1' },
+      } as never)
+      .mockResolvedValueOnce(null);
+
+    await expect(service.retryNotification('payment-email-1')).rejects.toMatchObject({
+      code: 'EMAIL_DELIVERY_UNCERTAIN',
+    });
+    expect(mailerLib.sendEmail).toHaveBeenCalledOnce();
   });
 });

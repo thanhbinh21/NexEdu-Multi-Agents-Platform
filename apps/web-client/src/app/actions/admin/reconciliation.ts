@@ -46,6 +46,8 @@ export interface AdminReconciliationFindingDto {
 export interface AdminReconciliationScanDto {
   summary: {
     checkedOrders: number;
+    effectiveLimit: number;
+    truncated: boolean;
     checkedCreatorEarnings: number;
     activeFindings: number;
     documentedExpected?: number;
@@ -115,6 +117,7 @@ export async function verifyAdminReconciliationFindingAction(id: string) {
   const res = await callApi<{
     current: AdminReconciliationFindingDto | null;
     scan: AdminReconciliationScanDto['summary'];
+    verification: { verified: boolean; status: string; reason?: string };
   }>(
     `/payment/api/admin/reconciliation/${encodeURIComponent(id)}/verify`,
     { method: 'POST', body: JSON.stringify({}) },

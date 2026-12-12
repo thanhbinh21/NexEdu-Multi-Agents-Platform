@@ -89,7 +89,7 @@ export const companionTurnReasons: Record<string, string> = {
   UNAVAILABLE: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.',
   PROVIDER_RESPONSE_INVALID: 'Câu trả lời chưa thể hiển thị đầy đủ. Hãy thử lại sau hoặc mở nguồn học NexEdu.',
   CONSENT_STALE: 'Điều khoản đã thay đổi. Hãy đồng ý lại trước khi tiếp tục.',
-  SOURCE_UNAVAILABLE: 'Nguồn NexEdu đang tạm thời không khả dụng.',
+  SOURCE_UNAVAILABLE: 'Chưa đọc được nguồn học. Bạn hãy kiểm tra quyền truy cập hoặc chọn lại nguồn.',
   LOCAL_QUOTA_DENIED: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.',
   STALE_TASK: 'Hội thoại vừa được cập nhật kết quả mới. Hệ thống đã đồng bộ lại; bạn có thể gửi tiếp ngay.',
   INPUT_TOO_LARGE: 'Câu hỏi và ngữ cảnh vượt giới hạn xử lý. Hãy rút gọn hoặc bắt đầu hội thoại mới.',

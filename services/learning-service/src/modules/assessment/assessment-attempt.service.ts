@@ -10,6 +10,7 @@ import { getCourseById, getCourseVersionById } from '../../infrastructure/client
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CompletionService } from '../learning/completion.service.js';
 import { DeterministicGradingService } from './deterministic-grading.service.js';
+import { lockAssessmentAttempt } from './assessment-attempt-lock.js';
 import type { CreateAssessmentDto, SaveAssessmentAnswerDto, UpdateAssessmentDraftDto } from './assessment.dto.js';
 import { recordLearningJourneyEvent } from '../measurement/learning-journey.js';
 
@@ -269,7 +270,7 @@ export class AssessmentAttemptService {
     }));
   }
 
-  async startAttempt(userId: string, assessmentVersionId: string) {
+  async startAttempt(userId: string, assessmentVersionId: string, retryFailedAttempt = false) {
     const version = await this.prisma.assessmentVersion.findUnique({
       where: { id: assessmentVersionId },
       include: { assessment: true, items: { orderBy: { order: 'asc' } } },
@@ -292,33 +293,52 @@ export class AssessmentAttemptService {
       }
     }
 
-    const previousAttempts = await this.prisma.assessmentAttempt.count({
-      where: { enrollmentId: enrollment.id, assessmentVersionId },
-    });
-    const latest = await this.prisma.assessmentAttempt.findFirst({
-      where: { enrollmentId: enrollment.id, assessmentVersionId },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (latest && ['CREATED', 'IN_PROGRESS'].includes(latest.status)) {
-      return this.getAttempt(userId, latest.id);
-    }
-    if (previousAttempts >= version.attemptLimit) throw new ConflictException('Attempt limit reached');
-    if (latest && version.retryDelaySec > 0) {
-      const retryAt = new Date(latest.createdAt.getTime() + version.retryDelaySec * 1000);
-      if (retryAt > new Date()) throw new ConflictException(`Retry is available at ${retryAt.toISOString()}`);
-    }
+    const start = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollment.id} FOR UPDATE`;
+      const currentEnrollment = await tx.enrollment.findUnique({ where: { id: enrollment.id } });
+      if (!currentEnrollment || currentEnrollment.userId !== userId) throw new ForbiddenException('Enrollment is required');
+      if (currentEnrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
+      if (currentEnrollment.courseVersionId !== enrollment.courseVersionId) {
+        throw new ConflictException('Enrollment course version changed while opening the assessment');
+      }
 
-    const startedAt = new Date();
-    const attempt = await this.prisma.assessmentAttempt.create({
-      data: {
-        enrollmentId: enrollment.id,
-        assessmentVersionId,
-        attemptNumber: previousAttempts + 1,
-        status: 'IN_PROGRESS',
-        startedAt,
-        expiresAt: version.timeLimitSec ? new Date(startedAt.getTime() + version.timeLimitSec * 1000) : null,
-      },
+      const where = { enrollmentId: currentEnrollment.id, assessmentVersionId };
+      const [previousAttempts, latest] = await Promise.all([
+        tx.assessmentAttempt.count({ where }),
+        tx.assessmentAttempt.findFirst({ where, orderBy: { createdAt: 'desc' } }),
+      ]);
+      if (latest && ['CREATED', 'IN_PROGRESS'].includes(latest.status)) return { kind: 'existing' as const, attemptId: latest.id };
+      if (latest?.status === 'SUBMITTED') return { kind: 'submitted' as const, attemptId: latest.id };
+      if (latest?.status === 'GRADED' && !retryFailedAttempt) return { kind: 'graded' as const, attemptId: latest.id };
+      if (retryFailedAttempt && (!latest || latest.status !== 'GRADED')) {
+        throw new ConflictException('Only a graded attempt can be retried');
+      }
+      if (previousAttempts >= version.attemptLimit) throw new ConflictException('Attempt limit reached');
+      if (latest && version.retryDelaySec > 0) {
+        const retryAt = new Date(latest.createdAt.getTime() + version.retryDelaySec * 1000);
+        if (retryAt > new Date()) throw new ConflictException('Retry is not available yet');
+      }
+
+      const startedAt = new Date();
+      const attempt = await tx.assessmentAttempt.create({
+        data: {
+          enrollmentId: currentEnrollment.id,
+          assessmentVersionId,
+          attemptNumber: previousAttempts + 1,
+          status: 'IN_PROGRESS',
+          startedAt,
+          expiresAt: version.timeLimitSec ? new Date(startedAt.getTime() + version.timeLimitSec * 1000) : null,
+        },
+      });
+      return { kind: 'created' as const, attempt, startedAt, currentEnrollment };
     });
+
+    if (start.kind === 'submitted' || start.kind === 'graded') {
+      return this.submitAttempt(userId, start.attemptId, '');
+    }
+    if (start.kind === 'existing') return this.getAttempt(userId, start.attemptId);
+
+    const { attempt, startedAt, currentEnrollment } = start;
     if ((this.prisma as any).learningJourneyEvent) {
       await recordLearningJourneyEvent(this.prisma, {
         userId,
@@ -327,7 +347,7 @@ export class AssessmentAttemptService {
         entityId: attempt.id,
         dedupeKey: `${attempt.id}:PRACTICE_STARTED`,
         occurredAt: startedAt,
-        metadata: { enrollmentId: enrollment.id, courseId: enrollment.courseId, requiresAssessment: true },
+        metadata: { enrollmentId: currentEnrollment.id, courseId: currentEnrollment.courseId, requiresAssessment: true },
       });
     }
     return {
@@ -348,58 +368,103 @@ export class AssessmentAttemptService {
   }
 
   async saveAnswer(userId: string, attemptId: string, input: SaveAssessmentAnswerDto) {
-    const attempt = await this.prisma.assessmentAttempt.findUnique({
-      where: { id: attemptId },
-      include: { enrollment: true, assessmentVersion: { include: { items: true } } },
-    });
-    if (!attempt) throw new NotFoundException('Attempt not found');
-    if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
-    if (attempt.enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
-    if (!['CREATED', 'IN_PROGRESS'].includes(attempt.status)) throw new ConflictException('Attempt is no longer editable');
-    if (attempt.expiresAt && attempt.expiresAt <= new Date()) {
-      await this.prisma.assessmentAttempt.update({ where: { id: attemptId }, data: { status: 'EXPIRED' } });
-      throw new GoneException('Attempt has expired');
-    }
-    const item = attempt.assessmentVersion.items.find((candidate) => candidate.itemKey === input.itemKey);
-    if (!item) throw new NotFoundException('Assessment item not found');
-    const choices = item.choices as Array<{ key: string }>;
-    if (!choices.some((choice) => choice.key === input.selectedKey)) throw new ConflictException('Selected choice is invalid');
+    const result = await this.prisma.$transaction(async (tx) => {
+      const reference = await lockAssessmentAttempt(tx, attemptId);
+      if (!reference) throw new NotFoundException('Attempt not found');
+      const attempt = await tx.assessmentAttempt.findUnique({
+        where: { id: attemptId },
+        include: { enrollment: true, assessmentVersion: { include: { items: true } } },
+      });
+      if (!attempt) throw new NotFoundException('Attempt not found');
+      if (attempt.enrollmentId !== reference.enrollmentId) throw new ConflictException('Attempt enrollment changed');
+      if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+      if (attempt.enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
+      if (!['CREATED', 'IN_PROGRESS'].includes(attempt.status)) throw new ConflictException('Attempt is no longer editable');
+      const now = new Date();
+      if (attempt.expiresAt && attempt.expiresAt <= now) {
+        await tx.assessmentAttempt.updateMany({
+          where: { id: attemptId, status: { in: ['CREATED', 'IN_PROGRESS'] }, expiresAt: { lte: now } },
+          data: { status: 'EXPIRED' },
+        });
+        return { expired: true as const };
+      }
+      const item = attempt.assessmentVersion.items.find((candidate) => candidate.itemKey === input.itemKey);
+      if (!item) throw new NotFoundException('Assessment item not found');
+      const choices = item.choices as Array<{ key: string }>;
+      if (!choices.some((choice) => choice.key === input.selectedKey)) throw new ConflictException('Selected choice is invalid');
 
-    const existing = await this.prisma.attemptAnswer.findUnique({
-      where: { attemptId_itemKey: { attemptId, itemKey: input.itemKey } },
+      const existing = await tx.attemptAnswer.findUnique({
+        where: { attemptId_itemKey: { attemptId, itemKey: input.itemKey } },
+      });
+      if (existing && existing.revision !== input.revision) throw new ConflictException('Answer revision conflict');
+      if (!existing && input.revision !== 0) throw new ConflictException('New answer revision must be 0');
+      const answer = existing
+        ? await tx.attemptAnswer.update({
+          where: { attemptId_itemKey: { attemptId, itemKey: input.itemKey } },
+          data: { selectedKey: input.selectedKey, revision: { increment: 1 }, savedAt: now },
+        })
+        : await tx.attemptAnswer.create({
+          data: { attemptId, itemKey: input.itemKey, selectedKey: input.selectedKey, revision: 1 },
+        });
+      return { expired: false as const, answer };
     });
-    if (existing && existing.revision !== input.revision) throw new ConflictException('Answer revision conflict');
-    if (!existing && input.revision !== 0) throw new ConflictException('New answer revision must be 0');
-    return this.prisma.attemptAnswer.upsert({
-      where: { attemptId_itemKey: { attemptId, itemKey: input.itemKey } },
-      create: { attemptId, itemKey: input.itemKey, selectedKey: input.selectedKey, revision: 1 },
-      update: { selectedKey: input.selectedKey, revision: { increment: 1 }, savedAt: new Date() },
-    });
+    if (result.expired) throw new GoneException('Attempt has expired');
+    return result.answer;
   }
 
   async submitAttempt(userId: string, attemptId: string, traceId: string) {
-    const attempt = await this.prisma.assessmentAttempt.findUnique({
-      where: { id: attemptId },
-      include: { enrollment: true, assessmentVersion: { include: { items: true } }, answers: true, gradingDecisions: { orderBy: { gradedAt: 'desc' }, take: 1 } },
+    const result = await this.prisma.$transaction(async (tx) => {
+      const reference = await lockAssessmentAttempt(tx, attemptId);
+      if (!reference) throw new NotFoundException('Attempt not found');
+      const attempt = await tx.assessmentAttempt.findUnique({
+        where: { id: attemptId },
+        include: {
+          enrollment: true,
+          assessmentVersion: { include: { items: true } },
+          answers: true,
+          gradingDecisions: { orderBy: { gradedAt: 'desc' }, take: 1 },
+        },
+      });
+      if (!attempt) throw new NotFoundException('Attempt not found');
+      if (attempt.enrollmentId !== reference.enrollmentId) throw new ConflictException('Attempt enrollment changed');
+      if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
+      if (attempt.enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
+      if (attempt.status === 'GRADED') {
+        if (!attempt.gradingDecisions[0]) throw new ConflictException('The assessment result is unavailable');
+        return { expired: false as const, attempt, shouldGrade: false as const };
+      }
+      if (attempt.status === 'SUBMITTED') {
+        if (!attempt.submittedAt) throw new ConflictException('Submitted attempt has no verified submission timestamp');
+        return { expired: false as const, attempt, shouldGrade: true as const };
+      }
+      if (!['CREATED', 'IN_PROGRESS'].includes(attempt.status)) throw new ConflictException('Attempt cannot be submitted');
+      const now = new Date();
+      if (attempt.expiresAt && attempt.expiresAt <= now) {
+        await tx.assessmentAttempt.updateMany({
+          where: { id: attemptId, status: { in: ['CREATED', 'IN_PROGRESS'] }, expiresAt: { lte: now } },
+          data: { status: 'EXPIRED' },
+        });
+        return { expired: true as const };
+      }
+      if (attempt.answers.length !== attempt.assessmentVersion.items.length) {
+        throw new ConflictException('All assessment items must be answered before submission');
+      }
+      const submittedAt = new Date();
+      const transition = await tx.assessmentAttempt.updateMany({
+        where: { id: attemptId, status: { in: ['CREATED', 'IN_PROGRESS'] } },
+        data: { status: 'SUBMITTED', submittedAt },
+      });
+      if (transition.count !== 1) throw new ConflictException('Attempt was submitted concurrently');
+      attempt.status = 'SUBMITTED';
+      attempt.submittedAt = submittedAt;
+      return { expired: false as const, attempt, shouldGrade: true as const };
     });
-    if (!attempt) throw new NotFoundException('Attempt not found');
-    if (attempt.enrollment.userId !== userId) throw new ForbiddenException('Attempt does not belong to the current user');
-    if (attempt.enrollment.revokedAt) throw new ForbiddenException('Enrollment access has been revoked');
-    if (attempt.status === 'GRADED' && attempt.gradingDecisions[0]) return this.getAttempt(userId, attemptId);
-    if (!['CREATED', 'IN_PROGRESS'].includes(attempt.status)) throw new ConflictException('Attempt cannot be submitted');
-    if (attempt.expiresAt && attempt.expiresAt <= new Date()) {
-      await this.prisma.assessmentAttempt.update({ where: { id: attemptId }, data: { status: 'EXPIRED' } });
-      throw new GoneException('Attempt has expired');
+    if (result.expired) throw new GoneException('Attempt has expired');
+
+    const { attempt, shouldGrade } = result;
+    if (shouldGrade) {
+      await this.grader.gradeAttempt(attemptId, attempt.answers.map((answer) => ({ itemKey: answer.itemKey, selectedKey: answer.selectedKey })));
     }
-    if (attempt.answers.length !== attempt.assessmentVersion.items.length) {
-      throw new ConflictException('All assessment items must be answered before submission');
-    }
-    const transition = await this.prisma.assessmentAttempt.updateMany({
-      where: { id: attemptId, status: { in: ['CREATED', 'IN_PROGRESS'] } },
-      data: { status: 'SUBMITTED', submittedAt: new Date() },
-    });
-    if (transition.count !== 1) throw new ConflictException('Attempt was submitted concurrently');
-    await this.grader.gradeAttempt(attemptId, attempt.answers.map((answer) => ({ itemKey: answer.itemKey, selectedKey: answer.selectedKey })));
     if ((this.prisma as any).learningJourneyEvent) {
       await recordLearningJourneyEvent(this.prisma, {
         userId,
@@ -407,7 +472,7 @@ export class AssessmentAttemptService {
         entityType: 'ASSESSMENT_ATTEMPT',
         entityId: attempt.id,
         dedupeKey: `${attempt.id}:PRACTICE_SUBMITTED`,
-        occurredAt: attempt.submittedAt || new Date(),
+        occurredAt: attempt.submittedAt ?? new Date(),
         metadata: { enrollmentId: attempt.enrollmentId, courseId: attempt.enrollment.courseId },
       });
     }

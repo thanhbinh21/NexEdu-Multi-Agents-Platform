@@ -20,6 +20,7 @@ describe('AssessmentAttemptService', () => {
     getCourseById.mockReset();
     getCourseVersionById.mockClear();
     prisma = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       enrollment: { findUnique: vi.fn() },
       assessment: { findUnique: vi.fn(), findMany: vi.fn() },
       assessmentVersion: { findUnique: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
@@ -121,7 +122,10 @@ describe('AssessmentAttemptService', () => {
       answers: [{ itemKey: 'Q1', selectedKey: 'A' }], gradingDecisions: [],
     };
     const graded = { ...initial, status: 'GRADED', percentage: 100, isPassed: true, submittedAt: new Date(), gradingDecisions: [{ itemResults: [{ itemKey: 'Q1', selectedKey: 'A', isCorrect: true, pointsEarned: 1, rationale: 'Server rationale' }] }] };
-    prisma.assessmentAttempt.findUnique.mockResolvedValueOnce(initial).mockResolvedValueOnce(graded);
+    prisma.assessmentAttempt.findUnique
+      .mockResolvedValueOnce({ enrollmentId: initial.enrollmentId })
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(graded);
     prisma.assessmentAttempt.updateMany.mockResolvedValue({ count: 1 });
     grader.gradeAttempt.mockResolvedValue({ id: 'decision-1', percentage: 100, isPassed: true });
 
@@ -133,12 +137,15 @@ describe('AssessmentAttemptService', () => {
 
   it('rejects a concurrent submit after the compare-and-set loses the race', async () => {
     const item = { itemKey: 'Q1', prompt: 'What is idempotency?', choices: [{ key: 'A', text: 'Same effect on retry' }], correctKey: 'A', rationale: 'Server rationale', points: 1, order: 0 };
-    prisma.assessmentAttempt.findUnique.mockResolvedValue({
-      id: 'attempt-race-1', status: 'IN_PROGRESS', assessmentVersionId: 'knowledge-version-1',
+    const attempt = {
+      id: 'attempt-race-1', enrollmentId: 'enrollment-1', status: 'IN_PROGRESS', assessmentVersionId: 'knowledge-version-1',
       enrollment: { userId: 'user-1', courseId: 'course-1', revokedAt: null },
       assessmentVersion: { purpose: 'KNOWLEDGE_CHECK', items: [item], feedbackPolicy: 'ON_SUBMIT' },
       answers: [{ itemKey: 'Q1', selectedKey: 'A' }], gradingDecisions: [],
-    });
+    };
+    prisma.assessmentAttempt.findUnique.mockImplementation(async ({ select }: any) => (
+      select?.enrollmentId ? { enrollmentId: attempt.enrollmentId } : attempt
+    ));
     prisma.assessmentAttempt.updateMany.mockResolvedValue({ count: 0 });
 
     await expect(service.submitAttempt('user-1', 'attempt-race-1', 'trace-race')).rejects.toMatchObject({ status: 409 });
