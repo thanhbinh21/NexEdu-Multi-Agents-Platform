@@ -1,5 +1,33 @@
 ﻿# Sync binhdevk4 to deploy and redeploy
 
+## Production đã triển khai ngày 13/12/2026 ICT
+
+Kết quả này thay thế trạng thái dừng bên dưới. PO đã duyệt TLS, CA riêng cho PostgreSQL NexEdu, ACL, ba migration AI và redeploy theo [kế hoạch](2026-12-13-postgresql-tls-research.md).
+
+**Bản đang chạy** `53be5ac02ffaeb2269bb9266dd7de71fdd67d1b7` trên deploy. [Backend architecture](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49004837859) và [Production image release](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49004837748) thành công. Regression ACL tái hiện lỗi trước sửa. Sau sửa, 37/37 test đạt. 52 file artifact khớp Git. SHA-256 manifest `7fc9cd539da98bca0fbeb4bf67fd0dc46a0ae374c3f4041aea130ac771c24124`.
+
+**Backup và restore trước khi ghi Production.** Dump mới, role không chứa mật khẩu, ACL và cấu hình lưu trong thư mục cục bộ giới hạn quyền secrets/release-20261213-tls. SHA-256 AI `3282a9e86e2d06f771871f8e80743fb47bad6f811b39b52b53af46914170af57`, Catalog `24e7eb7b65a0ebd23b417dff7a97768b85b3f6b344aadd3ace473f5234a41e06`. Restore PostgreSQL 16 không mạng trên tmpfs. Số dòng và hash khớp 29 bảng AI và 33 bảng Catalog, 50 FK hợp lệ. ACL thô khác sau restore nhưng owner và quyền runtime từng bảng khớp. Diễn tập migration và ACL với artifact CI, rollback giao dịch thử và dọn container. Cấu hình và danh sách image cũ trên VPS tại /opt/nexedu/backups/pre-53be5ac0.
+
+**TLS và schema.** Bật ssl bằng reload, không restart PostgreSQL. Khóa CA được bảo vệ bằng DPAPI CurrentUser ngoài VPS. Chỉ runner tin cậy CA, client cũ vẫn có thể kết nối không TLS. Gia hạn chứng thư server trước 12/12/2027 17:38 UTC, kiểm tra SAN nếu IP riêng 172.19.0.3 thay đổi. Prisma strict và psql verify-full kết nối thành công và từ chối sai CA hoặc sai IP. Runner migrate-production.mjs chạy qua TLS bằng migrator riêng. Ledger khớp 14/14 trước và 17/17 sau, không còn pending. Chỉ áp dụng 20261211190000_ai_learner_memory, 20261211200000_ai_learner_memory_runtime_grant và 20261211210000_ai_conversation_learner_memory. Tám index và các constraint hợp lệ. Runtime đọc được cả hai bảng, có đúng CRUD trên ai_learner_memories và research_delegations, không có CREATE schema hoặc quyền đọc ledger. Giữ nguyên 9 run và 3 child UNKNOWN.
+
+**Image.** Compose chỉ đổi image của 11 container. Đã xác minh revision và đủ bảy digest GHCR khi chạy.
+
+~~~
+AI_IMAGE=ghcr.io/thanhbinh21/nexedu-multi-agents-platform/nexedu-ai-service@sha256:c81175a0794c00427ce7c0d5aa3dc9a4a0e3dfb0643aa000b4b8aecf6b8136e6
+AUTH_IMAGE=ghcr.io/thanhbinh21/nexedu-multi-agents-platform/nexedu-auth-service@sha256:ee6bebc360bd85fbadca0aa4e6433e0b75cbfc61539115ee381335340f542dee
+CATALOG_IMAGE=ghcr.io/thanhbinh21/nexedu-multi-agents-platform/nexedu-catalog-service@sha256:5a4e20e135ca498bb76e6387c73875e870f1672772c1213f343298b73b75fad9
+LEARNING_IMAGE=ghcr.io/thanhbinh21/nexedu-multi-agents-platform/nexedu-learning-service@sha256:d5efbec9d7af5f8727ac52ae164fcbde5d4a0428502b725164713ddbd202f6aa
+PAYMENT_IMAGE=ghcr.io/thanhbinh21/nexedu-multi-agents-platform/nexedu-payment-service@sha256:a124d6871f7a5c72cc55676b5b39c60a146d170d4604f2798bfc8da76a96a186
+PLATFORM_IMAGE=ghcr.io/thanhbinh21/nexedu-multi-agents-platform/nexedu-platform-service@sha256:95f4bf6fddc438207b753faa36ff97f35b8a87178c611d076b10d02ef87985e0
+WEB_IMAGE=ghcr.io/thanhbinh21/nexedu-multi-agents-platform/nexedu-web-client@sha256:0ef8145ffa201732ca8bc901cdadd34ab6ccffd2af73a59cf692e1620ce67613
+~~~
+
+**Gián đoạn.** Chuyển từng nhóm khoảng 00:51–01:01 ICT. Từ mẫu HTTPS lỗi đầu tới mẫu 200 tiếp theo, Auth 27,7 giây, Catalog 29,5 giây, Platform 30,8 giây, Learning 32,5 giây, Payment 9,1 giây. Catalog còn một timeout riêng. AI lỗi từ 00:56:09 đến lần 200 xác nhận qua Kong lúc 00:58:38, khoảng 149 giây, có khoảng trống đo khi Compose dừng chờ. AI tự phục hồi trước khi chuyển Web. Web cũ unhealthy 105 giây lúc chuẩn bị và 69 giây lúc AI khởi động, có 404 công khai. Khi thay Web, /login lỗi khoảng 78,6 giây. Các khoảng này có chồng lấn. Không rollback Production. CPU steal có lúc vượt 80%, Web mới còn một healthcheck timeout sau khi healthy, sau đó hai lần liên tiếp đạt. Theo dõi CPU và độ trễ trang chủ.
+
+**Xác minh cuối.** 14 container chạy, 10 healthcheck healthy, 4 worker/dispatcher không có Docker healthcheck. Restart 0 và OOMKilled false. HTTPS 200 cho Web, login, roadmaps, Kong, sáu API, danh mục khóa học và roadmap. Playwright hiển thị Khám phá Roadmap và Lộ trình từ CV / JD. Payout API không đăng nhập trả 401. Không thay cờ tài chính, tất toán vẫn bị khóa. Không thực hiện giao dịch, Owner Apply, replay UNKNOWN hay gọi provider LIVE. Financial E2E chưa nghiệm thu đủ, AI LIVE còn fallback.
+
+## Lịch sử trước khi gỡ blocker
+
 Goal: release the completed Engineering, CV/JD and Payment changes through existing GHCR and VPS Compose deployment.
 Architecture: preserve branch history; fast-forward deploy after verifying the complete binhdevk4 tree, including its dirty changes. Reuse immutable image workflow and existing production configuration.
 Spec: PO release request in this session.
