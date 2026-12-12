@@ -48,6 +48,7 @@ describe('OrderController SePay checkout contract', () => {
     };
   };
   let transactionOrderCreateMock: ReturnType<typeof vi.fn>;
+  let transactionExecuteRawMock: ReturnType<typeof vi.fn>;
   let transactionOrderFindFirstMock: ReturnType<typeof vi.fn>;
   let transactionOrderLineFindFirstMock: ReturnType<typeof vi.fn>;
   let transactionOrderFindUniqueMock: ReturnType<typeof vi.fn>;
@@ -90,8 +91,9 @@ describe('OrderController SePay checkout contract', () => {
       id: 'policy-v1', version: 'creator-share.v1', revenueSharePct: 0.7, platformFeePct: 0.3,
       currency: 'VND', effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
     });
+    transactionExecuteRawMock = vi.fn();
     const tx = {
-      $executeRaw: vi.fn(),
+      $executeRaw: transactionExecuteRawMock,
       orderLine: { findFirst: transactionOrderLineFindFirstMock },
       commercialPolicy: { findFirst: transactionPolicyFindFirstMock, create: vi.fn() },
       order: {
@@ -275,6 +277,7 @@ describe('OrderController SePay checkout contract', () => {
       expect.anything(),
       { orderCode: paymentCode, amount: 250_000 },
     );
+    expect(transactionExecuteRawMock.mock.calls.map(([, key]) => key)).toContain('gateway-user-1:course-1');
     expect(orderEventsMock.appendOrderEvents).toHaveBeenCalledWith(
       expect.anything(),
       expect.any(String),
@@ -409,6 +412,7 @@ describe('OrderController SePay checkout contract', () => {
       success: false, code: 409, message: 'Trạng thái vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại rồi thử lại.',
     }));
     expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
   });
 
   it('rejects payment continuation when Course stopped sales but keeps active learning access', async () => {
@@ -657,6 +661,18 @@ describe('OrderController SePay checkout contract', () => {
     expect(prismaMock.order.findMany).toHaveBeenCalledOnce();
   });
 
+  it('does not expose expired transfer instructions in learner order history', async () => {
+    const expiredOrder = { ...(await prismaMock.order.findUnique({ where: { id: 'order-1' } })), status: 'EXPIRED' };
+    prismaMock.order.findMany.mockResolvedValue([expiredOrder]);
+    const res = response();
+
+    await new OrderController(prismaMock as never).getMyOrders({ headers: { 'x-trace-id': 'trace-expired-history-no-qr' } } as never, res as never);
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({ status: 'EXPIRED', paymentCode: 'ORDER-1', paymentQrUrl: null })],
+    }));
+  });
+
   it('settles overdue orders before returning learner order history', async () => {
     const expiresAt = new Date(Date.now() - 60_000);
     const pending = {
@@ -701,6 +717,18 @@ describe('OrderController SePay checkout contract', () => {
         paymentQrUrl: null,
         checkoutEnabled: false,
       }),
+    }));
+  });
+
+  it('does not expose expired transfer instructions in direct learner order reads', async () => {
+    const expiredOrder = { ...(await prismaMock.order.findUnique({ where: { id: 'order-1' } })), status: 'EXPIRED' };
+    prismaMock.order.findUnique.mockResolvedValue(expiredOrder);
+    const res = response();
+
+    await new OrderController(prismaMock as never).getOrder({ headers: { 'x-trace-id': 'trace-expired-read-no-qr' } } as never, res as never, 'order-1');
+
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'EXPIRED', paymentCode: 'ORDER-1', paymentQrUrl: null }),
     }));
   });
 
@@ -918,6 +946,23 @@ describe('OrderController SePay checkout contract', () => {
       data: expect.objectContaining({ action: 'PAY', orderId: 'order-1', paymentInfo: expect.any(Object) }),
     }));
     expect(sepayMock.buildSePayPaymentInfo).toHaveBeenCalled();
+  });
+
+  it('blocks a replacement QR when another order for the same Course is already paid', async () => {
+    process.env.PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED = 'true';
+    transactionOrderFindFirstMock.mockResolvedValue({ id: 'paid-order', status: 'COMPLETED' });
+    const res = response();
+
+    await new OrderController(prismaMock as never).continuePayment(
+      { body: {}, headers: { 'x-trace-id': 'trace-continue-after-sibling-paid' } } as never,
+      res as never,
+      'order-1',
+    );
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: false, code: 409 }));
+    expect(transactionOrderCreateMock).not.toHaveBeenCalled();
+    expect(sepayMock.buildSePayPaymentInfo).not.toHaveBeenCalled();
   });
 
   it('includes persisted nullable expiry in the learner order DTO', async () => {

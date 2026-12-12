@@ -9,7 +9,7 @@ import { logger } from '@lms/logger';
 import { buildSePayPaymentInfo, loadSePayConfig, type SePayConfig } from '../lib/sepay.js';
 import { fetchCourseByIdWithStatus, fetchCreatorPathPurchaseCatalog, type CourseLite } from '../lib/course-client.js';
 import { checkEnrollmentStatus } from '../lib/learning-client.js';
-import { appendOrderEvents, lockUserCreatorContentCheckout, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
+import { appendOrderEvents, lockUserCourseCheckout, lockUserCreatorContentCheckout, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 import { expirePendingOrder, expirePendingOrdersById } from '../lib/order-expiry.js';
 import { ensureActiveCommercialPolicy, validateCommercialPolicyRatios } from '../lib/commercial-policy.js';
 import {
@@ -152,7 +152,7 @@ type PaymentOrderRecord = {
 function toDto(order: PaymentOrderRecord, exposePendingTransferInstructions = true): OrderDto {
   const amount =
     typeof order.amount === 'number' ? order.amount : order.amount.toNumber();
-  const redactPendingInstructions = !exposePendingTransferInstructions && order.status === 'PENDING';
+  const redactPendingInstructions = order.status === 'EXPIRED' || (order.status === 'PENDING' && !exposePendingTransferInstructions);
   return {
     id: order.id,
     userId: order.userId,
@@ -200,10 +200,6 @@ function toNumberAmount(amount: { toNumber: () => number } | number): number {
 function isPaymentInfoStillUsable(order: Pick<PaymentOrderRecord, 'status' | 'paymentQrUrl' | 'expiresAt'>, now: Date): boolean {
   if (order.status !== 'PENDING' || !order.expiresAt) return false;
   return order.expiresAt.getTime() > now.getTime();
-}
-
-async function lockUserCourse(tx: Prisma.TransactionClient, userId: string, courseId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${userId}:${courseId}`})::bigint)`;
 }
 
 async function expireStalePendingOrders(
@@ -844,7 +840,7 @@ export class OrderController {
       }
       const now = new Date();
       const order = await this.prisma.$transaction(async (tx) => {
-        await lockUserCourse(tx, userId, courseId);
+        await lockUserCourseCheckout(tx, userId, courseId);
 
         const enrollmentReason = await checkEnrollmentStatus(userId, courseId, traceId);
         if (enrollmentReason === 'UNAVAILABLE') return { kind: 'OWNER_UNAVAILABLE' as const };
@@ -994,7 +990,7 @@ export class OrderController {
 
       const now = new Date();
       const outcome = await this.prisma.$transaction(async (tx) => {
-        await lockUserCourse(tx, userId, targetCourseId);
+        await lockUserCourseCheckout(tx, userId, targetCourseId);
 
         const currentTarget = await tx.order.findUnique({ where: { id } });
         if (!currentTarget || currentTarget.userId !== userId) return { kind: 'NOT_FOUND' as const };

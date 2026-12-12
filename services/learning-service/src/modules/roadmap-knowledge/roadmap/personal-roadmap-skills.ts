@@ -205,6 +205,11 @@ export async function prepareCareerDraft(catalog: RoadmapCatalogSnapshot, actor:
       const prior = canonical.get(itemId);
       if (prior) {
         prior.sourceSkillIds.push(skill.id);
+        if (!context && prior.intent === 'REVIEW') {
+          prior.intent = 'LEARN';
+          const shared = document.placements.find(({ ref }) => ref.kind === 'CANONICAL' && ref.itemId === itemId);
+          if (shared) shared.context = '';
+        }
         const priorGroup = [...stageGroups.values()].find(({ id }) => id === prior.groupId);
         if (priorGroup && CAREER_PRIORITY_ORDER[skill.priority] < CAREER_PRIORITY_ORDER[priorGroup.priority]) priorGroup.priority = skill.priority;
         if (CAREER_IMPORTANCE_ORDER[importance] < CAREER_IMPORTANCE_ORDER[prior.importance]) {
@@ -217,7 +222,7 @@ export async function prepareCareerDraft(catalog: RoadmapCatalogSnapshot, actor:
       const sourceGroup = roadmap.groups.find(({ id }) => id === placement.groupId);
       const stageGroup = ensureStageGroup(stageTitle, skill.priority);
       stageGroup.itemIds.add(itemId);
-      canonical.set(itemId, { itemId, groupId: stageGroup.id, importance, intent: 'LEARN', sourceSkillIds: [skill.id], sourceRoadmapIds });
+      canonical.set(itemId, { itemId, groupId: stageGroup.id, importance, intent: context ? 'REVIEW' : 'LEARN', sourceSkillIds: [skill.id], sourceRoadmapIds });
       const ref = { kind: 'CANONICAL' as const, itemId };
       const origin = personalOrigin(roadmap, placement.id);
       document.placements.push({

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   careerCatalogFingerprint,
+  careerScopeForSpan,
   careerSkillIdentity,
   groupCareerSkills,
   extractCareerMentions,
@@ -872,5 +873,33 @@ describe('career intelligence contracts', () => {
     expect(mentions.map(({ label, scope }) => [label, scope])).toEqual([
       ['SQL', 'dữ liệu và giao dịch nâng cao'],
     ]);
+  });
+
+  it('does not treat current CV study as demonstrated experience', () => {
+    const mentions = extractCareerMentions([{ kind: 'CV', text:
+      'Currently learning Kafka. Want to learn SQL next. Wants to learn Terraform. Đang học Docker. Built React in a lab. Operated Redis in production.' }], undefined, 2);
+
+    expect(mentions.map(({ label, evidenceState, exposure, intent }) => [label, evidenceState, exposure, intent])).toEqual([
+      ['Kafka', 'UNKNOWN', undefined, 'UNDECIDED'],
+      ['SQL', 'UNKNOWN', undefined, 'UNDECIDED'],
+      ['Terraform', 'UNKNOWN', undefined, 'UNDECIDED'],
+      ['Docker', 'UNKNOWN', undefined, 'UNDECIDED'],
+      ['React', 'ASSERTED', 'PRACTICE', 'UNDECIDED'],
+      ['Redis', 'ASSERTED', 'WORK', 'UNDECIDED'],
+    ]);
+  });
+
+  it('preserves V1 unsupported scope behavior', async () => {
+    const requirements = [{ ...requirement('sql-unknown-scope', 'SQL'), scope: 'federated quantum locks' }];
+    const legacy = await matchCareerRoadmaps(dataset(), { requirements });
+
+    expect(legacy.mappings[0]).toMatchObject({ status: 'UNSUPPORTED', itemIds: [] });
+  });
+
+  it('uses the same V2 scope rules for direct spans as for extracted mentions', () => {
+    const text = 'SQL (EXPLAIN) required.';
+    const mention = extractCareerMentions([{ kind: 'JD', text }], undefined, 2)[0]!;
+
+    expect(careerScopeForSpan(text, mention.start, mention.end, undefined, 2)).toBe(mention.scope);
   });
 });

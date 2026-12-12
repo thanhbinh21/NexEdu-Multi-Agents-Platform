@@ -129,6 +129,28 @@ describe('CareerIntelligenceService', () => {
     expect(ai.generateCapability).not.toHaveBeenCalled();
   });
 
+  it('preserves a learner review intent on the selected catalog item', async () => {
+    const result = await prepareCareerDraft({ dataset } as never, 'learner-1', 'Review SQL',
+      [{ id: 'skill.sql', label: 'SQL', priority: 'MUST', catalogRef: { kind: 'ITEM', id: 'sql' } }],
+      { version: 2, sourceKinds: ['CV'], reviewSkillIds: ['skill.sql'] });
+
+    expect(result.skillComposition.canonicalItems[0]).toMatchObject({ itemId: 'sql', intent: 'REVIEW' });
+    expect(result.document.placements.find(({ ref }) => ref.kind === 'CANONICAL' && ref.itemId === 'sql')?.context).toContain('Ôn tập');
+  });
+
+  it('keeps one shared placement for learning when another selection only requests review', async () => {
+    const catalog = { ...dataset, items: [{ ...dataset.items[0]!, aliases: ['Data queries'] }] };
+    const skills = [{ id: 'skill.sql', label: 'SQL', priority: 'MUST' as const },
+      { id: 'skill.query', label: 'Data queries', priority: 'NICE' as const }];
+    for (const order of [skills, [...skills].reverse()]) {
+      const result = await prepareCareerDraft({ dataset: catalog } as never, 'learner-1', 'Shared SQL', order,
+        { version: 2, sourceKinds: ['CV'], reviewSkillIds: ['skill.sql'] });
+      expect(result.document.placements).toHaveLength(1);
+      expect(result.document.placements[0]).toMatchObject({ context: '', importance: 'REQUIRED' });
+      expect(result.skillComposition.canonicalItems[0]?.intent).toBe('LEARN');
+    }
+  });
+
   it('returns V2 source-bound skills and keeps private CV out of provider requests', async () => {
     const ai = configureAi();
     vi.stubEnv('CAREER_V2_AI_PUBLIC_EXPORT_ENABLED', 'true');
@@ -169,6 +191,155 @@ describe('CareerIntelligenceService', () => {
     expect(privateJd.provider.used).toBe(false);
     expect(privateJd.requirements.map(({ label }) => label)).toEqual(['SQL']);
     expect(ai.generateCapability).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns only evidence-linked contextual suggestions and a safe topic for unsupported catalog evidence', async () => {
+    const ai = configureAi();
+    vi.stubEnv('CAREER_V2_AI_PUBLIC_EXPORT_ENABLED', 'true');
+    const text = 'Backend Engineer with production responsibility for Pulumi infrastructure.';
+    const start = text.indexOf('Pulumi');
+    ai.generateCapability.mockImplementationOnce(async request => providerResponse({
+      mentions: [{ sourceIndex: 0, start, end: start + 6, label: 'Pulumi', priority: 'UNSPECIFIED', negated: false,
+        alternativeGroup: '', scope: '', ambiguityReason: '' }],
+      learningOrder: [], documentAssessment: { valid: true, status: 'VALID', reason: 'CV công nghệ hợp lệ.' },
+      inferredRole: { title: 'Backend Engineer', company: '' }, stageSuggestions: [],
+      evidenceAnalysis: [{ sourceIndex: 0, start, end: start + 6, context: 'OPERATED', recommendation: 'CONFIRM',
+        suggestedTopic: 'Tìm hiểu Pulumi nâng cao' }],
+    }, request.requestId));
+
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      version: 2, sourceRevision: 14, sources: [{ kind: 'CV', text }], useAi: true, requestId,
+      consent: careerConsent({ sourceRevision: 14 }),
+    });
+
+    expect(result.provider).toMatchObject({ used: true, status: 'USED' });
+    expect(result.evidenceAnalysis).toEqual([{ requirementId: result.requirements.find(({ label }) => label === 'Pulumi')?.id,
+      sourceIndex: 0, start, end: start + 6, context: 'OPERATED', recommendation: 'CONFIRM',
+      suggestedTopic: 'Tìm hiểu Pulumi nâng cao' }]);
+    const providerInput = ai.generateCapability.mock.calls[0]![0].input as {
+      prompt: string; schema: { properties: { evidenceAnalysis?: unknown } };
+    };
+    expect(providerInput.prompt).toContain('evidenceAnalysis');
+    expect(providerInput.schema.properties.evidenceAnalysis).toBeDefined();
+  });
+
+  it('keeps JD demand separate from CV experience and hides suggestions for a supported skill', async () => {
+    const ai = configureAi();
+    const text = 'Backend developer. Required SQL. Docker preferred.';
+    const mentions = ['SQL', 'Docker'].map(label => ({ sourceIndex: 0, start: text.indexOf(label), end: text.indexOf(label) + label.length,
+      label, priority: 'UNSPECIFIED', negated: false, alternativeGroup: '', scope: '', ambiguityReason: '' }));
+    ai.generateCapability.mockImplementationOnce(async request => providerResponse({
+      mentions, evidenceAnalysis: mentions.map(({ sourceIndex, start, end, label }) => ({
+        sourceIndex, start, end, context: label === 'SQL' ? 'PRIMARY_DUTY' : 'OPERATED',
+        recommendation: 'LEARN_FIRST', suggestedTopic: `Tìm hiểu ${label} nâng cao`,
+      })),
+    }, request.requestId));
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      version: 2, sourceRevision: 3, sources: [{ kind: 'JD', text }], useAi: true, requestId,
+      consent: careerConsent({ sourceRevision: 3 }),
+    });
+    expect(result.evidenceAnalysis).toHaveLength(1);
+    expect(result.evidenceAnalysis?.[0]?.context).toBe('PRIMARY_DUTY');
+    expect(ai.generateCapability.mock.calls[0]![0].input.schema).toMatchObject({
+      properties: { evidenceAnalysis: { items: { properties: { context: { enum: ['PRIMARY_DUTY', 'MUST', 'NICE', 'ALTERNATIVE', 'UNCLEAR'] } } } } },
+    });
+    expect(result.evidenceAnalysis?.[0]?.suggestedTopic).toBeUndefined();
+    expect(result.requirements.every(entry => !entry.confirmed)).toBe(true);
+  });
+
+  it('keeps the original analysis request when enrichment would exceed the native byte limit', async () => {
+    const ai = configureAi();
+    const text = 'Backend Engineer. Skills: SQL. ' + 'x'.repeat(18_100);
+    await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      version: 2, sourceRevision: 3, sources: [{ kind: 'CV', text }], useAi: true, requestId,
+      consent: careerConsent({ sourceRevision: 3 }),
+    });
+    expect(ai.generateCapability).toHaveBeenCalledTimes(1);
+    const input = ai.generateCapability.mock.calls[0]![0].input;
+    expect(JSON.parse(String(input.prompt))).not.toHaveProperty('evidencePolicy');
+    expect(input.schema).not.toHaveProperty('properties.evidenceAnalysis');
+  });
+
+  it('drops unsafe topics and contextual rows that do not resolve to verified evidence', async () => {
+    const ai = configureAi();
+    const text = 'Backend Engineer with production responsibility for Pulumi infrastructure.';
+    const start = text.indexOf('Pulumi');
+    ai.generateCapability.mockImplementationOnce(async request => providerResponse({
+      mentions: [{ sourceIndex: 0, start, end: start + 6, label: 'Pulumi', priority: 'UNSPECIFIED', negated: false,
+        alternativeGroup: '', scope: '', ambiguityReason: '' }],
+      learningOrder: [], documentAssessment: { valid: true, status: 'VALID', reason: 'CV công nghệ hợp lệ.' },
+      inferredRole: { title: 'Backend Engineer', company: '' }, stageSuggestions: [],
+      evidenceAnalysis: [
+        { sourceIndex: 0, start, end: start + 6, context: 'OPERATED', recommendation: 'CONFIRM',
+          suggestedTopic: 'Tìm hiểu Pulumi cùng Nguyễn Văn A user@example.com https://example.com\u0001' },
+        { sourceIndex: 0, start: start + 1, end: start + 7, context: 'OPERATED', recommendation: 'CONFIRM' },
+      ],
+    }, request.requestId));
+
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      version: 2, sourceRevision: 15, sources: [{ kind: 'CV', text }], useAi: true, requestId,
+      consent: careerConsent({ sourceRevision: 15 }),
+    });
+
+    expect(result.provider).toMatchObject({ used: true, status: 'USED' });
+    expect(result.evidenceAnalysis).toEqual([{ requirementId: result.requirements.find(({ label }) => label === 'Pulumi')?.id,
+      sourceIndex: 0, start, end: start + 6, context: 'OPERATED', recommendation: 'CONFIRM' }]);
+  });
+
+  it.each([
+    ['CV', 'Đang học Redis.', 'WANTS_TO_LEARN', 'LEARN_FIRST', undefined],
+    ['CV', 'Muốn học Redis.', 'WANTS_TO_LEARN', 'LEARN_FIRST', 'LEARN_FIRST'],
+    ['CV', 'Skills: Redis.', 'LISTED', 'REVIEW_IF_WANTED', 'ASK_LEARNER'],
+    ['JD', 'Ưu tiên Redis.', 'NICE', 'REVIEW_IF_WANTED', 'ASK_LEARNER'],
+  ] as const)('grounds learning intent in %s %s', async (kind, statement, context, recommendation, expected) => {
+    const text = 'Backend developer. ' + statement;
+    const ai = configureAi();
+    const start = text.indexOf('Redis');
+    const span = { sourceIndex: 0, start, end: start + 5 };
+    ai.generateCapability.mockImplementationOnce(async request => providerResponse({
+      mentions: [{ ...span, label: 'Redis', priority: 'UNSPECIFIED', negated: false, alternativeGroup: '', scope: '', ambiguityReason: '' }],
+      evidenceAnalysis: [{ ...span, context, recommendation, suggestedTopic: '' }],
+    }, request.requestId));
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      version: 2, sourceRevision: 3, sources: [{ kind, text }], useAi: true, requestId,
+      consent: careerConsent({ sourceRevision: 3 }),
+    });
+    expect(result.provider.used).toBe(true);
+    expect(result.evidenceAnalysis?.[0]?.recommendation).toBe(expected);
+  });
+
+  it('accepts the added CV contexts without turning self-report into mastery', async () => {
+    const ai = configureAi();
+    const text = 'Backend Engineer with limited exposure to Docker and no experience with Rust.';
+    const dockerStart = text.indexOf('Docker');
+    const rustStart = text.indexOf('Rust');
+    ai.generateCapability.mockImplementationOnce(async request => providerResponse({
+      mentions: [
+        { sourceIndex: 0, start: dockerStart, end: dockerStart + 6, label: 'Docker', priority: 'UNSPECIFIED', negated: false,
+          alternativeGroup: '', scope: '', ambiguityReason: '' },
+        { sourceIndex: 0, start: rustStart, end: rustStart + 4, label: 'Rust', priority: 'UNSPECIFIED', negated: false,
+          alternativeGroup: '', scope: '', ambiguityReason: '' },
+      ],
+      learningOrder: [], documentAssessment: { valid: true, status: 'VALID', reason: 'CV công nghệ hợp lệ.' },
+      inferredRole: { title: 'Backend Engineer', company: '' }, stageSuggestions: [],
+      evidenceAnalysis: [
+        { sourceIndex: 0, start: dockerStart, end: dockerStart + 6, context: 'LIMITED', recommendation: 'ASK_LEARNER' },
+        { sourceIndex: 0, start: rustStart, end: rustStart + 4, context: 'NO_EXPERIENCE', recommendation: 'ABSTAIN' },
+      ],
+    }, request.requestId));
+
+    const result = await new CareerIntelligenceService(ai as never).analyzeCareerSources('learner-1', {
+      version: 2, sourceRevision: 16, sources: [{ kind: 'CV', text }], useAi: true, requestId,
+      consent: careerConsent({ sourceRevision: 16 }),
+    });
+
+    expect(result.evidenceAnalysis?.map(({ requirementId, context, recommendation }) => ({
+      requirementId, context, recommendation,
+    }))).toEqual([
+      { requirementId: result.requirements.find(({ label }) => label === 'Docker')?.id, context: 'LIMITED', recommendation: 'ASK_LEARNER' },
+      { requirementId: result.requirements.find(({ label }) => label === 'Rust')?.id, context: 'NO_EXPERIENCE', recommendation: 'ABSTAIN' },
+    ]);
+    expect(result.requirements.every(({ confirmed }) => !confirmed)).toBe(true);
   });
 
   it('does not accept V2 scopes that the reviewed source does not support', async () => {

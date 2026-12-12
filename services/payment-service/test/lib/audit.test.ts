@@ -39,18 +39,23 @@ describe('Payment writeAuditLog (F10)', () => {
   });
 
   it('delivers audit log once on 2xx without retrying or warning', async () => {
-    httpMock.fetchWithTimeout.mockResolvedValueOnce(new Response(null, { status: 201 }));
+    httpMock.fetchWithTimeout.mockResolvedValueOnce(Response.json({ success: true, code: 201 }, { status: 201 }));
 
-    await expect(writeAuditLog(sampleInput)).resolves.toBeUndefined();
+    await expect(writeAuditLog(sampleInput)).resolves.toBe(true);
 
     expect(httpMock.fetchWithTimeout).toHaveBeenCalledTimes(1);
     expect(loggerMock.warn).not.toHaveBeenCalled();
   });
 
+  it('does not authorize a bank reveal on an unsuccessful audit envelope with HTTP 200', async () => {
+    httpMock.fetchWithTimeout.mockResolvedValueOnce(Response.json({ success: false, code: 500 }));
+    await expect(writeAuditLog({ ...sampleInput, action: 'PAYOUT_BANK_REVEALED' })).resolves.toBe(false);
+  });
+
   it('does not retry a failed POST without an idempotency contract and logs without PII/secrets', async () => {
     httpMock.fetchWithTimeout.mockResolvedValueOnce(new Response(null, { status: 503 }));
 
-    await expect(writeAuditLog(sampleInput)).resolves.toBeUndefined();
+    await expect(writeAuditLog(sampleInput)).resolves.toBe(false);
 
     expect(httpMock.fetchWithTimeout).toHaveBeenCalledTimes(1);
     expect(loggerMock.warn).toHaveBeenCalledTimes(1);
@@ -72,7 +77,7 @@ describe('Payment writeAuditLog (F10)', () => {
   it('does not retry an uncertain network outcome and logs with no status', async () => {
     httpMock.fetchWithTimeout.mockRejectedValueOnce(new Error('ETIMEDOUT'));
 
-    await expect(writeAuditLog(sampleInput)).resolves.toBeUndefined();
+    await expect(writeAuditLog(sampleInput)).resolves.toBe(false);
 
     expect(httpMock.fetchWithTimeout).toHaveBeenCalledTimes(1);
     expect(loggerMock.warn).toHaveBeenCalledTimes(1);
@@ -88,7 +93,7 @@ describe('Payment writeAuditLog (F10)', () => {
   it('does not retry on 4xx client rejection and logs structured warning', async () => {
     httpMock.fetchWithTimeout.mockResolvedValueOnce(new Response(null, { status: 400 }));
 
-    await expect(writeAuditLog(sampleInput)).resolves.toBeUndefined();
+    await expect(writeAuditLog(sampleInput)).resolves.toBe(false);
 
     expect(httpMock.fetchWithTimeout).toHaveBeenCalledTimes(1);
     expect(loggerMock.warn).toHaveBeenCalledTimes(1);

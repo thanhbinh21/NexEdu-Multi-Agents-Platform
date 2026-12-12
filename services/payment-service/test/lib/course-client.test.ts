@@ -118,6 +118,8 @@ describe('Payment Course client', () => {
     ['null', null],
     ['empty', ''],
     ['boolean', false],
+    ['fractional VND', 10.5],
+    ['unsafe integer', Number.MAX_SAFE_INTEGER + 1],
   ])('fails closed on a %s Course price', async (_label, price) => {
     const course: Record<string, unknown> = {
       id: 'course-1', title: 'Course', slug: 'course', creatorResourceKind: 'COURSE', status: 'PUBLISHED', instructorId: 'creator-1', saleStatus: 'OPEN', servingStatus: 'AVAILABLE',

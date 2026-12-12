@@ -1,7 +1,15 @@
 'use server';
 
+import { createHash } from 'node:crypto';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import type { AdminPayoutDto, PaginationDto } from './types';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const SETTLEMENT_INPUT_ERROR = 'Thông tin xác nhận chi trả chưa hợp lệ. Hãy kiểm tra lại rồi thử tiếp.';
+
+function invalidSettlementInput<T>(): ApiResponse<T> {
+  return { success: false, code: 400, message: SETTLEMENT_INPUT_ERROR, data: null, trace_id: '' };
+}
 
 export type AdminPayoutStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
 
@@ -71,6 +79,7 @@ export interface AdminPayoutAttemptDto {
   providerReference?: string | null;
   failureReason?: string | null;
   actorId?: string | null;
+  startedByMe: boolean;
   amountVnd: number;
   destinationFingerprint: string | null;
   reconciliationOutcome: 'VERIFIED_SENT' | 'FAILED' | null;
@@ -125,12 +134,15 @@ export async function revealAdminPayoutBankAction(
   );
 }
 
-export async function startAdminPayoutTransferAction(payoutId: string) {
+export async function startAdminPayoutTransferAction(payoutId: string, attemptNumber: number) {
+  if (!UUID_PATTERN.test(payoutId) || !Number.isInteger(attemptNumber) || attemptNumber < 1) {
+    return invalidSettlementInput<{ attemptId: string; status: string; attemptNumber: number }>();
+  }
   return callApi<{ attemptId: string; status: string; attemptNumber: number }>(
     `/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/transfer/start`,
     {
       method: 'POST',
-      headers: { 'Idempotency-Key': `payout-start:${payoutId}:${Date.now()}` },
+      headers: { 'Idempotency-Key': `payout-start:${payoutId}:${attemptNumber}` },
       body: JSON.stringify({}),
     },
     true,
@@ -173,18 +185,33 @@ export async function reconcileAdminPayoutTransferAction(payoutId: string, comma
 
 export async function approveManualAdminPayoutAction(
   payoutId: string,
-  input?: { reauthToken?: string; bankReference?: string; note?: string },
+  input: { attemptId: string; debitConfirmed: true; reauthToken: string; bankReference: string; note?: string },
 ) {
+  const candidate = input as unknown as Record<string, unknown> | null;
+  if (!candidate || typeof candidate !== 'object') return invalidSettlementInput<AdminPayoutDto>();
+  const attemptId = typeof candidate.attemptId === 'string' ? candidate.attemptId : '';
+  const reauthToken = typeof candidate.reauthToken === 'string' ? candidate.reauthToken : '';
+  const bankReference = typeof candidate.bankReference === 'string' ? candidate.bankReference.trim() : '';
+  const noteValue = candidate.note;
+  const note = typeof noteValue === 'string' ? noteValue.trim() : undefined;
+  if (!UUID_PATTERN.test(payoutId) || !UUID_PATTERN.test(attemptId) || candidate.debitConfirmed !== true
+    || !reauthToken.trim() || reauthToken.length > 256 || bankReference.length < 3 || bankReference.length > 200
+    || (noteValue !== undefined && typeof noteValue !== 'string') || (note !== undefined && note.length > 500)) {
+    return invalidSettlementInput<AdminPayoutDto>();
+  }
+  const referenceDigest = createHash('sha256').update(bankReference).digest('hex');
   return callApi<AdminPayoutDto>(
     `/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/settle`,
     {
       method: 'POST',
-      headers: { 'Idempotency-Key': `manual-approval:${payoutId}` },
+      headers: { 'Idempotency-Key': `manual-settle:${payoutId}:${attemptId}:${referenceDigest}` },
       body: JSON.stringify({
         manualTransferConfirmed: true,
-        ...(input?.reauthToken ? { reauthToken: input.reauthToken } : {}),
-        ...(input?.bankReference ? { bankReference: input.bankReference } : {}),
-        ...(input?.note ? { note: input.note } : {}),
+        attemptId,
+        debitConfirmed: true,
+        reauthToken,
+        bankReference,
+        ...(note ? { note } : {}),
       }),
     },
     true,

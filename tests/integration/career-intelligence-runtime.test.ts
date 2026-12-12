@@ -139,6 +139,31 @@ describe.runIf(process.env.CAREER_RUNTIME_TEST === 'true')('career intelligence 
       || Date.parse(entries[index - 1].createdAt) >= Date.parse(entry.createdAt))).toBe(true);
   }, 60_000);
 
+  it.each([['CV'], ['JD'], ['CV', 'JD']].map(kinds => ({ kinds })))('keeps reviewed SQL depth and intent through Vietnamese $kinds save', async ({ kinds }) => {
+    const sources = kinds.map(kind => ({ kind, text: kind === 'CV'
+      ? 'Lập trình viên backend. Dự án thực tế sử dụng SQL. Đang học Redis.'
+      : 'Vị trí lập trình viên backend. Bắt buộc SQL. Không yêu cầu Docker.' }));
+    const analysis = await call('/api/roadmap-intelligence/analyze', 'POST', { version: 2, sourceRevision: 0, useAi: false, sources });
+    expect(analysis.status).toBe(200);
+    expect(analysis.data.requirements).toContainEqual(expect.objectContaining({ label: 'SQL', evidenceState: 'ASSERTED' }));
+    if (kinds.includes('CV')) expect(analysis.data.requirements).toContainEqual(expect.objectContaining({ label: 'Redis', evidenceState: 'UNKNOWN' }));
+    if (kinds.includes('JD')) expect(analysis.data.requirements).toContainEqual(expect.objectContaining({ label: 'Docker', evidenceState: 'NOT_REQUIRED' }));
+    const id = 'skill.sql';
+    const items = ['sql', 'sql-safe-queries'];
+    const recipe = { mode: 'SKILLS', title: `SQL ${randomUUID()}`, skills: [{ id, label: 'SQL', priority: 'MUST' }],
+      careerDraft: { version: 2, sourceKinds: kinds, reviewSkillIds: [id], itemPreferences: { [id]: items } } };
+    const preview = await call('/api/my-roadmaps/preview', 'POST', recipe);
+    expect(preview.status).toBe(200);
+    expect(preview.data.skillComposition.canonicalItems.map((item: { intent: string }) => item.intent)).toEqual(['REVIEW', 'REVIEW']);
+    const saved = await call('/api/my-roadmaps', 'POST', { ...recipe, commandId: randomUUID(),
+      sourceFingerprint: preview.data.sourceFingerprint, draftFingerprint: preview.data.draftFingerprint });
+    expect(saved.status).toBe(201);
+    plans.add(saved.data.planId);
+    const reopened = await call(`/api/my-roadmaps/${saved.data.planId}`);
+    expect(reopened.data.document).toEqual(preview.data.document);
+    expect(reopened.data.document.skillSources[0].itemIds).toEqual(items);
+  }, 60_000);
+
   it('requires authentication and validates public URL/body boundaries', async () => {
     expect((await call('/api/roadmap-intelligence/analyze', 'POST', { sources: [{ kind: 'GOAL', text: 'Learn Java and SQL' }] }, 'guest')).status).toBe(401);
     expect((await call('/api/roadmap-intelligence/import-jd-url', 'POST', { url: 'https://169.254.169.254/latest/meta-data/' })).status).toBe(400);

@@ -13,9 +13,10 @@ import {
   type SePayWebhookTransaction,
 } from '../lib/sepay.js';
 import { enqueueCreatorPathOrderCompletedOutbox, enqueuePaymentCompletedOutbox } from '../lib/outbox.js';
-import { appendOrderEvents, lockOrderForEventAppend, lockUserCreatorContentCheckout, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
+import { appendOrderEvents, lockOrderForEventAppend, lockUserCourseCheckout, lockUserCreatorContentCheckout, ORDER_EVENT_TYPES } from '../lib/order-aggregate.js';
 import { recordPaymentReconciliationItem } from '../lib/payment-reconciliation.js';
 import { createInstructorEarningForCompletedOrder } from '../lib/earnings-service.js';
+import { expirePendingOrder } from '../lib/order-expiry.js';
 
 type CompletionOutcome =
   | { status: 'SIGNATURE_INVALID' }
@@ -23,6 +24,7 @@ type CompletionOutcome =
   | { status: 'ACCOUNT_INVALID' }
   | { status: 'AMOUNT_INVALID' }
   | { status: 'ALREADY_CONFIRMED' }
+  | { status: 'RECONCILIATION_REQUIRED' }
   | { status: 'IGNORED_STATUS'; orderStatus: string }
   | { status: 'CONFIRM_SUCCESS'; outboxId: string; outboxCreated: boolean };
 
@@ -121,6 +123,9 @@ export class SePayController {
     const { order, webhook, traceId } = params;
     return this.prisma.$transaction(async (tx): Promise<CompletionOutcome> => {
       await lockUserCreatorContentCheckout(tx, order.userId);
+      if (order.productType === 'COURSE' && order.courseId) {
+        await lockUserCourseCheckout(tx, order.userId, order.courseId);
+      }
       await lockOrderForEventAppend(tx, order.id);
       const current = await tx.order.findUnique({ where: { id: order.id } });
       if (!current) return { status: 'NOT_FOUND' };
@@ -255,6 +260,33 @@ export class SePayController {
         return { status: 'ALREADY_CONFIRMED' };
       }
 
+      if (current.productType === 'COURSE' && current.courseId) {
+        const completedOrder = await tx.order.findFirst({
+          where: {
+            id: { not: current.id },
+            userId: current.userId,
+            productType: 'COURSE',
+            courseId: current.courseId,
+            status: 'COMPLETED',
+          },
+          select: { id: true },
+        });
+        if (completedOrder) {
+          await audit('COMPLETED_ORDER_CONFLICT');
+          await recordPaymentReconciliationItem(tx, {
+            provider: 'sepay',
+            providerTransactionId: webhook.transactionId,
+            orderId: current.id,
+            paymentCode: current.paymentCode,
+            amount: webhook.amount,
+            currency: current.currency,
+            reason: 'MANUAL_REVIEW',
+            payload: webhook.raw as Prisma.InputJsonObject,
+          });
+          return { status: 'RECONCILIATION_REQUIRED' };
+        }
+      }
+
       const paidAt = paidWithinOrderWindow && transferredAt ? transferredAt : new Date();
       await appendOrderEvents(tx, current.id, [
         {
@@ -300,6 +332,21 @@ export class SePayController {
           failureReason: null,
         },
       });
+      if (current.productType === 'COURSE' && current.courseId) {
+        const pendingOrders = await tx.order.findMany({
+          where: {
+            id: { not: current.id },
+            userId: current.userId,
+            productType: 'COURSE',
+            courseId: current.courseId,
+            status: 'PENDING',
+          },
+          select: { id: true, status: true },
+        });
+        for (const pendingOrder of pendingOrders) {
+          await expirePendingOrder(tx, pendingOrder, traceId, receivedAt, { reason: 'another_order_completed' });
+        }
+      }
       await createInstructorEarningForCompletedOrder(tx, updated, paidAt, traceId);
       await audit('COMPLETED');
       const outbox = updated.productType === 'CREATOR_PATH'

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { getPayoutAvailabilityHint, isIncludedInNetEarnings } from './creator-earnings';
+import {
+  getCreatorEarningPayoutBreakdown,
+  getCreatorEarningStatusLabel,
+  getCreatorPayoutHistoryDescription,
+  getCreatorPayoutStatusLabel,
+  getPayoutAvailabilityHint,
+  isIncludedInNetEarnings,
+} from './creator-earnings';
 
 describe('Creator earnings presentation', () => {
   it('excludes refunded earning rows from retained net projections', () => {
@@ -18,5 +25,41 @@ describe('Creator earnings presentation', () => {
   it('describes enabled payout with the available balance state', () => {
     expect(getPayoutAvailabilityHint('ENABLED', 0)).toContain('Cần số dư khả dụng');
     expect(getPayoutAvailabilityHint('ENABLED', 500_000)).toContain('admin xử lý');
+  });
+
+  it('shows the original net split across currently available, reserved, and withdrawn amounts', () => {
+    expect(getCreatorEarningPayoutBreakdown({
+      status: 'AVAILABLE', orderStatus: 'COMPLETED', netAmount: 140_000, reservedAmount: 50_000, withdrawnAmount: 20_000,
+    })).toEqual({ netAmount: 140_000, availableAmount: 70_000, reservedAmount: 50_000, withdrawnAmount: 20_000 });
+    expect(getCreatorEarningPayoutBreakdown({
+      status: 'AVAILABLE', orderStatus: 'COMPLETED', netAmount: 140_000, reservedAmount: 140_000, withdrawnAmount: 0,
+    }).availableAmount).toBe(0);
+    expect(getCreatorEarningPayoutBreakdown({
+      status: 'HELD', orderStatus: 'COMPLETED', netAmount: 140_000, reservedAmount: 0, withdrawnAmount: 0,
+    }).availableAmount).toBe(0);
+  });
+
+  it('keeps the established analytics label for a payout in progress', () => {
+    expect(getCreatorEarningStatusLabel({
+      status: 'AVAILABLE', payoutStatus: 'PENDING', netAmount: 100_000, reservedAmount: 100_000, withdrawnAmount: 0,
+    })).toBe('Payout đang xử lý');
+    expect(getCreatorEarningStatusLabel({
+      status: 'WITHDRAWN', orderStatus: 'REFUNDED', netAmount: 100_000, reservedAmount: 0, withdrawnAmount: 100_000,
+    })).toBe('Đơn đã hoàn sau payout');
+  });
+
+  it('describes transfer uncertainty and only labels PAID as money already disbursed', () => {
+    expect(getCreatorPayoutStatusLabel('APPROVED', 'UNKNOWN')).toBe('Chờ đối soát');
+    expect(getCreatorPayoutStatusLabel('APPROVED', 'IN_PROGRESS')).toBe('Đang xử lý chuyển khoản');
+    expect(getCreatorPayoutStatusLabel('APPROVED', 'VERIFIED_SENT')).toBe('Đã xác minh chuyển khoản, chờ tất toán');
+    expect(getCreatorPayoutStatusLabel('APPROVED', undefined)).toBe('Đã duyệt, chờ chuyển khoản');
+    expect(getCreatorPayoutStatusLabel('PAID', 'SETTLED')).toBe('Đã chi');
+    expect(getCreatorPayoutStatusLabel('PENDING', undefined)).toBe('Chờ duyệt');
+    expect(getCreatorPayoutStatusLabel('REJECTED', undefined)).toContain('liên hệ hỗ trợ');
+  });
+
+  it('labels the capped payout history and separates its key dates', () => {
+    expect(getCreatorPayoutHistoryDescription(49)).toContain('ngày tạo và ngày chi');
+    expect(getCreatorPayoutHistoryDescription(50)).toContain('50 yêu cầu gần nhất');
   });
 });

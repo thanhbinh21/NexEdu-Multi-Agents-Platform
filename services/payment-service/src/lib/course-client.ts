@@ -62,7 +62,7 @@ export async function fetchCourseByIdWithStatus(courseId: string, traceId?: stri
       || !['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(String(status))
       || !['OPEN', 'STOPPED'].includes(String(saleStatus))
       || !['AVAILABLE', 'UNAVAILABLE'].includes(String(servingStatus))
-      || !hasPrice || !Number.isFinite(price) || price < 0) {
+      || !hasPrice || !Number.isSafeInteger(price) || price < 0) {
       return { kind: 'UNAVAILABLE' };
     }
     return {

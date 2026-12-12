@@ -72,7 +72,9 @@ const webhook = {
 describe('SePayController payment completion contract', () => {
   let tx: {
     $executeRaw: ReturnType<typeof vi.fn>;
-    order: { findUnique: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+    $queryRaw: ReturnType<typeof vi.fn>;
+    order: { findUnique: ReturnType<typeof vi.fn>; findFirst: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+    orderEvent: { findFirst: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn> };
     orderEvent: { findFirst: ReturnType<typeof vi.fn> };
     paymentWebhookAudit: { create: ReturnType<typeof vi.fn> };
     paymentProviderTransaction: { createMany: ReturnType<typeof vi.fn>; findUnique: ReturnType<typeof vi.fn> };
@@ -87,11 +89,14 @@ describe('SePayController payment completion contract', () => {
     }));
     tx = {
       $executeRaw: vi.fn(),
+      $queryRaw: vi.fn().mockResolvedValue([]),
       order: {
         findUnique: vi.fn().mockResolvedValue(order()),
+        findFirst: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
         update: vi.fn().mockResolvedValue({ ...order('COMPLETED'), paidAt: new Date('2026-08-20T12:00:00.000Z') }),
       },
-      orderEvent: { findFirst: vi.fn().mockResolvedValue(null) },
+      orderEvent: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue(undefined) },
       paymentWebhookAudit: { create: vi.fn().mockResolvedValue({ id: 'webhook-audit-1' }) },
       paymentProviderTransaction: { createMany: vi.fn().mockResolvedValue({ count: 1 }), findUnique: vi.fn().mockResolvedValue(null) },
       paymentReconciliationItem: { upsert: vi.fn().mockResolvedValue({ id: 'reconciliation-1' }) },
@@ -294,6 +299,40 @@ describe('SePayController payment completion contract', () => {
     });
   });
 
+  it('keeps a second paid Course order in manual review without creating another earning', async () => {
+    const createdAt = new Date('2026-08-20T04:50:00.000Z');
+    const expiresAt = new Date('2026-08-20T05:15:00.000Z');
+    const expiredOrder = { ...order('EXPIRED', expiresAt), createdAt };
+    tx.order.findUnique.mockResolvedValue(expiredOrder);
+    tx.order.findFirst.mockResolvedValue({ id: 'order-2' });
+
+    const outcome = await new SePayController(prismaMock as never).completePaidOrderFromSePay({
+      order: expiredOrder as never,
+      webhook,
+      traceId: 'trace-sepay-second-course-purchase',
+    });
+
+    expect(outcome).toEqual({ status: 'RECONCILIATION_REQUIRED' });
+    expect(tx.$executeRaw.mock.calls.map(([, key]) => key)).toContain('user-1:course-1');
+    expect(tx.order.findFirst).toHaveBeenCalledWith({
+      where: { id: { not: 'order-1' }, userId: 'user-1', productType: 'COURSE', courseId: 'course-1', status: 'COMPLETED' },
+      select: { id: true },
+    });
+    expect(tx.paymentProviderTransaction.createMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({ orderId: 'order-1', providerTransactionId: webhook.transactionId })],
+      skipDuplicates: true,
+    }));
+    expect(tx.paymentWebhookAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ outcome: 'COMPLETED_ORDER_CONFLICT' }),
+    }));
+    expect(tx.paymentReconciliationItem.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ orderId: 'order-1', reason: 'MANUAL_REVIEW' }),
+    }));
+    expect(tx.order.update).not.toHaveBeenCalled();
+    expect(earningMock.createInstructorEarningForCompletedOrder).not.toHaveBeenCalled();
+    expect(outboxMock.enqueuePaymentCompletedOutbox).not.toHaveBeenCalled();
+  });
+
   it('does not complete another pending order when the durable provider transaction receipt already exists', async () => {
     tx.paymentProviderTransaction.createMany.mockResolvedValue({ count: 0 });
     const controller = new SePayController(prismaMock as never);
@@ -343,5 +382,33 @@ describe('SePayController payment completion contract', () => {
     }));
     expect(tx.paymentWebhookAudit.create).toHaveBeenCalled();
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('expires sibling pending Course orders when one purchase completes', async () => {
+    const sibling = { id: 'order-2', status: 'PENDING' };
+    tx.order.findMany.mockResolvedValue([sibling]);
+    tx.order.findUnique
+      .mockResolvedValueOnce(order())
+      .mockResolvedValueOnce({ status: 'PENDING', expiresAt: new Date(Date.now() + 60_000) });
+
+    const outcome = await new SePayController(prismaMock as never).completePaidOrderFromSePay({
+      order: order() as never,
+      webhook,
+      traceId: 'trace-sepay-expire-sibling',
+    });
+
+    expect(outcome.status).toBe('CONFIRM_SUCCESS');
+    expect(tx.order.findMany).toHaveBeenCalledWith({
+      where: { id: { not: 'order-1' }, userId: 'user-1', productType: 'COURSE', courseId: 'course-1', status: 'PENDING' },
+      select: { id: true, status: true },
+    });
+    expect(orderEventsMock.appendOrderEvents).toHaveBeenCalledWith(tx, 'order-2', [expect.objectContaining({
+      eventType: 'ORDER_EXPIRED', payload: expect.objectContaining({ reason: 'another_order_completed' }),
+    })]);
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: 'order-2' },
+      data: { status: 'EXPIRED', failureReason: 'Another order for this course has completed' },
+    });
+    expect(tx.paymentProviderTransaction.createMany).toHaveBeenCalledOnce();
   });
 });

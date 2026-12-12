@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const callApiMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/server/api-client', () => ({ callApi: callApiMock }));
 
-import { getCreatorSalesAction, getInstructorEarningsSummaryAction } from './earnings';
+import {
+  createInstructorPayoutAction,
+  getCreatorSalesAction,
+  getInstructorEarningsSummaryAction,
+} from './earnings';
 
 describe('Creator earnings summary action', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -63,6 +67,23 @@ describe('Creator earnings summary action', () => {
     expect(callApiMock).toHaveBeenCalledWith(
       '/payment/api/instructor/orders?page=1&limit=20&days=30',
       { method: 'GET' },
+      true,
+    );
+  });
+
+  it('pins a payout request to the opaque profile version that was confirmed', async () => {
+    const response = { success: true, code: 201, message: 'ok', data: { id: 'payout-1' } };
+    callApiMock.mockResolvedValueOnce(response);
+
+    await expect(createInstructorPayoutAction(50_000, 'creator-payout:key-1', 'opaque/version-1'))
+      .resolves.toEqual(response);
+    expect(callApiMock).toHaveBeenCalledWith(
+      '/payment/api/instructor/payouts',
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': 'creator-payout:key-1' },
+        body: JSON.stringify({ amount: 50_000, profileVersion: 'opaque/version-1' }),
+      },
       true,
     );
   });

@@ -1,3 +1,4 @@
+import { payoutProfileVersion } from '../lib/payout-profile.js';
 import { Controller, Get, Put, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { ApiResponse } from '@lms/types';
@@ -65,6 +66,11 @@ function maskBankAccount(value: string): string {
   if (value.length <= 4) return '*'.repeat(value.length);
   const suffix = value.slice(-4);
   return `${'*'.repeat(Math.max(0, value.length - 4))}${suffix}`;
+}
+
+function publicProfile(instructorId: string, profile: Parameters<typeof payoutProfileVersion>[1] & { bankAccountMasked: string }) {
+  const { bankName, bankAccountMasked, accountHolder, updatedAt } = profile;
+  return { bankName, bankAccountMasked, accountHolder, updatedAt, profileVersion: payoutProfileVersion(instructorId, profile) };
 }
 
 @Controller('api/instructor')
@@ -230,22 +236,18 @@ export class EarningsController {
         where: { instructorId },
         select: {
           bankName: true,
+          bankAccount: true,
           bankAccountMasked: true,
           accountHolder: true,
           updatedAt: true,
         },
       });
 
-      const response: ApiResponse<{
-        bankName: string;
-        bankAccountMasked: string;
-        accountHolder: string;
-        updatedAt: Date;
-      } | null> = {
+      const response: ApiResponse<ReturnType<typeof publicProfile> | null> = {
         success: true,
         code: 200,
         message: 'Đã tải thông tin nhận thanh toán.',
-        data: profile,
+        data: profile ? publicProfile(instructorId, profile) : null,
         trace_id: traceId,
       };
       return res.status(200).json(response);
@@ -295,17 +297,18 @@ export class EarningsController {
         },
         select: {
           bankName: true,
+          bankAccount: true,
           bankAccountMasked: true,
           accountHolder: true,
           updatedAt: true,
         },
       });
 
-      const response: ApiResponse<typeof profile> = {
+      const response: ApiResponse<ReturnType<typeof publicProfile>> = {
         success: true,
         code: 200,
         message: 'Đã lưu thông tin nhận thanh toán.',
-        data: profile,
+        data: publicProfile(instructorId, profile),
         trace_id: traceId,
       };
       return res.status(200).json(response);
