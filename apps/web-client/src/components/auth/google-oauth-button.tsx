@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { getGoogleOAuthCapabilitiesAction } from '@/app/actions/auth';
 import { normalizeReturnIntent } from '@/lib/return-intent';
@@ -16,6 +16,8 @@ type GoogleOAuthButtonProps = {
   rememberMe?: boolean;
   getRegisterDraft?: () => GoogleSignupDraft;
   disabled?: boolean;
+  starting: boolean;
+  onStartingChange: (starting: boolean) => void;
   className?: string;
 };
 
@@ -44,52 +46,37 @@ function GoogleLogoSvg({ className }: { className?: string }) {
   );
 }
 
-export function GoogleOAuthButton({ mode, returnTo, rememberMe = false, getRegisterDraft, disabled: externallyDisabled = false, className }: GoogleOAuthButtonProps) {
-  const [availability, setAvailability] = useState<'checking' | 'available' | 'unavailable'>('checking');
-  const [starting, setStarting] = useState(false);
+export function GoogleOAuthButton({ mode, returnTo, rememberMe = false, getRegisterDraft, disabled = false, starting, onStartingChange, className }: GoogleOAuthButtonProps) {
   const [error, setError] = useState('');
-
-  const checkAvailability = useCallback(async () => {
-    setAvailability('checking');
-    setError('');
-    try {
-      const result = await getGoogleOAuthCapabilitiesAction();
-      setAvailability(result.available ? 'available' : 'unavailable');
-    } catch { setAvailability('unavailable'); }
-  }, []);
+  const inFlight = useRef(false);
 
   useEffect(() => {
-    let active = true;
-    void getGoogleOAuthCapabilitiesAction().then((result) => {
-      if (active) setAvailability(result.available ? 'available' : 'unavailable');
-    }).catch(() => { if (active) setAvailability('unavailable'); });
-    return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
-    if (availability !== 'unavailable') return;
-    let active = true;
-    let attempts = 0;
-    const retry = async () => {
-      try {
-        const result = await getGoogleOAuthCapabilitiesAction();
-        if (active && result.available) setAvailability('available');
-      } catch { /* Keep email and manual retry available. */ }
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        inFlight.current = false;
+        onStartingChange(false);
+      }
     };
-    const timer = window.setInterval(() => {
-      if (++attempts >= 4) window.clearInterval(timer);
-      void retry();
-    }, 15_000);
-    window.addEventListener('focus', retry);
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', retry); };
-  }, [availability]);
+    window.addEventListener('pageshow', restore);
+    return () => {
+      inFlight.current = false;
+      window.removeEventListener('pageshow', restore);
+    };
+  }, [onStartingChange]);
 
   const handleStart = async () => {
-    if (availability !== 'available' || starting) return;
+    if (disabled || starting || inFlight.current) return;
+    inFlight.current = true;
     setError('');
-    setStarting(true);
-
+    onStartingChange(true);
+    let navigating = false;
     try {
+      const { available } = await getGoogleOAuthCapabilitiesAction();
+      if (!inFlight.current) return;
+      if (!available) {
+        setError(capabilityUnavailableMessage);
+        return;
+      }
       const safeReturnTo = normalizeReturnIntent(returnTo);
       if (mode === 'register') {
         let draftSaved = false;
@@ -106,15 +93,18 @@ export function GoogleOAuthButton({ mode, returnTo, rememberMe = false, getRegis
 
       const gateway = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8000';
       window.location.assign(buildGoogleOAuthAuthorizationUrl(gateway, mode, safeReturnTo, rememberMe));
+      navigating = true;
     } catch {
       setError('Chưa thể bắt đầu đăng nhập Google. Hãy thử lại hoặc dùng email.');
     } finally {
-      setStarting(false);
+      if (!navigating) {
+        inFlight.current = false;
+        onStartingChange(false);
+      }
     }
   };
 
   const label = 'Tiếp tục với Google';
-  const disabled = externallyDisabled || availability !== 'available' || starting;
 
   return (
     <div className="w-full space-y-1.5">
@@ -125,28 +115,23 @@ export function GoogleOAuthButton({ mode, returnTo, rememberMe = false, getRegis
           'h-11 w-full rounded-xl border border-slate-200/90 bg-white/90 font-medium text-slate-700 shadow-xs transition-all hover:bg-slate-50 hover:text-slate-900 active:scale-[0.99] flex items-center justify-center gap-2.5',
           className,
         )}
-        disabled={disabled}
+        disabled={disabled || starting}
         onClick={handleStart}
-        aria-describedby={`google-oauth-${mode}-status`}
+        aria-describedby={error ? `google-oauth-${mode}-status` : undefined}
       >
-        {availability === 'checking' || starting ? (
+        {starting ? (
           <Loader2 className="size-4 animate-spin text-blue-600" aria-hidden="true" />
         ) : (
           <GoogleLogoSvg className="size-4" />
         )}
         <span>
-          {availability === 'checking' ? 'Đang kiểm tra Google…' : starting ? 'Đang chuyển đến Google…' : label}
+          {starting ? 'Đang chuyển đến Google…' : label}
         </span>
       </Button>
-      {Boolean(availability === 'unavailable' || error) && (
+      {error && (
         <p id={`google-oauth-${mode}-status`} role="status" aria-live="polite" className="text-xs text-muted-foreground">
-          {availability === 'unavailable' ? capabilityUnavailableMessage : error}
+          {error}
         </p>
-      )}
-      {availability === 'unavailable' && (
-        <button type="button" onClick={() => void checkAvailability()} className="text-xs font-semibold text-primary underline underline-offset-2">
-          Kiểm tra lại
-        </button>
       )}
     </div>
   );
