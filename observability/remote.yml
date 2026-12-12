@@ -1,0 +1,22 @@
+# Local override only. Keep the four existing services, isolate their traffic.
+services:
+  otel-collector:
+    networks: !override [observability, observability-host]
+    ports: !override ["127.0.0.1:14318:4318"]
+    command: !override ["--config=/etc/otelcol-contrib/config.yaml", "--config=/etc/otelcol-contrib/production.yaml"]
+    volumes:
+      - ./observability/production.yaml:/etc/otelcol-contrib/production.yaml:ro
+  prometheus:
+    networks: !override [observability, observability-host]
+    ports: !override ["127.0.0.1:19090:9090"]
+    volumes:
+      - production-metrics:/prometheus
+  grafana:
+    networks: !override [observability, observability-host]
+    ports: !override ["127.0.0.1:13031:3000"]
+  jaeger:
+    ports: !override ["127.0.0.1:16687:16686"]
+    environment:
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=production
+volumes:
+  production-metrics:

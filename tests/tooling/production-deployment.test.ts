@@ -32,6 +32,14 @@ describe('production deployment authorization', () => {
     expect(() => createDeploymentPlan(['--monitoring', 'typo'], images)).toThrow('off or full');
   });
 
+  it('starts remote telemetry without deploying monitoring containers or migrations', () => {
+    const plan = createDeploymentPlan(['--start'], { ...images, MONITORING_MODE: 'remote', P3_CUTOVER_APPROVED: 'true' });
+    expect(plan.env.OTEL_SDK_DISABLED).toBe('false');
+    expect(plan.commands.flat()).not.toContain('--profile');
+    expect(plan.commands.flat()).toContain('docker-compose.remote.yml');
+    expect(plan.commands.flat()).not.toContain('grafana');
+  });
+
   it('refuses floating or missing image refs before any Docker operation', () => {
     expect(() => createDeploymentPlan([], {})).toThrow('AUTH_IMAGE');
     expect(() => createDeploymentPlan([], { ...images, AUTH_IMAGE: 'ghcr.io/nexedu/auth:latest' })).toThrow('AUTH_IMAGE');

@@ -669,3 +669,23 @@ Committed the 12 reviewed tracked documents on `deploy` as `0bfc0c99` (`docs: cl
 Fresh checks on the merged `binhdevk4` tree: all ten AI regression files from §13.1 in one Vitest command **267/267 PASS**; `pnpm test:architecture` **251/251 PASS**, 24 files; AI `tsc --noEmit` exit 0; `git diff --check` and exact `deploy` tree comparison exit 0. Together these are 518 distinct regression tests, with no skipped tests in these runs. The initial process-fixture failure and existing functional/load limitations remain recorded above.
 
 This completion record is committed on `binhdevk4` only; `deploy` remains at `0bfc0c99`. The resulting branch difference is this handoff record, with no application/test/config difference. Working branch remains `binhdevk4`; no branch is pushed and no reverse sync or Production deployment occurs. The 25 ignored local closure annotations remain outside Git.
+
+
+## On-demand Remote Observability
+
+Trên máy demo đã cấu hình Docker Desktop, OpenSSH, PEM hiện hữu và known_hosts đã xác minh, chạy từ root:
+
+```sh
+pnpm obs:start
+pnpm obs:stop
+```
+
+Lệnh đầu dùng lại bốn service local của project nexedu. Chờ Grafana khởi động và SSH báo online. Mở /admin/system bằng tài khoản Admin. Trang đang hiển thị kiểm tra mỗi 16 giây, cache tối đa 15 giây. Sau 2–3 chu kỳ gửi và scrape 10 giây sẽ có số tiến trình. Chỉ số tốc độ cần ít nhất hai mẫu. Thiếu kết nối, collector lỗi hoặc heartbeat quá 45 giây sẽ hiện Unavailable và ẩn số cũ. Mất SSH sẽ tự kết nối lại sau khi keepalive phát hiện lỗi. Lệnh cuối dừng tunnel và bốn service, giữ volumes.
+
+Chế độ demo thay thế OBS Development trên máy này. Dừng demo trước khi dùng lại Compose Development. Prometheus dùng volume production-metrics riêng, Collector lọc theo deployment_environment và các cổng chỉ bind 127.0.0.1 (Grafana 13031, Jaeger 16687, Prometheus 19090, OTLP 14318). Không chuyển tiếp công khai hoặc chia sẻ dữ liệu. Dùng NEXEDU_OBS_HOST và NEXEDU_OBS_PEM nếu đường dẫn hoặc đích SSH đã duyệt khác mặc định. Không tắt kiểm tra host key.
+
+### Kích hoạt một lần và rollback
+
+- Theo §9.4, lưu Compose, script, env quyền 600, digest và ID trước khi đổi. Chỉ dùng image CI đã kiểm tra revision. Trên VPS tạo /opt/nexedu/obs/{ingest,read} thuộc user SSH cùng UID 1000 với node, quyền 0700. Không đổi sshd. SSH tạo socket 0600. Backend chỉ mount ingest read-only, Web chỉ mount read read-only.
+- Đặt MONITORING_MODE=remote và OTEL_SDK_DISABLED=false trong env Production. Dùng deploy-production.mjs cập nhật hoặc nối thêm `-f docker-compose.remote.yml` sau hai file Compose chuẩn ở mọi lệnh dc của §9.4. Kiểm tra config không có profile monitoring. Recreate từng service bị ảnh hưởng với --no-deps, chờ health từng bước. Không chạy migration. Bốn worker và sáu API dùng cùng preload với queue 512 span, một lần export metrics đồng thời và timeout 1 giây. Không bật poller bổ sung truy vấn DB hoặc Kafka. Không backfill khoảng offline.
+- Dừng khẩn cấp đường truyền bằng obs:stop. Để rollback deployment, đối chiếu thay đổi kể từ snapshot, khôi phục riêng digest, mode, cờ SDK và script trước đó, bỏ override remote khi chạy dc. Recreate đúng service đã đổi, xác minh health, Web và Kong theo §9.4. Giữ nguyên DB, hàng đợi và volumes.

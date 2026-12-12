@@ -22,7 +22,7 @@ export function createDeploymentPlan(args, currentEnv) {
   const values = options(args);
   if (values.prepare && values.start) throw new Error('Choose --prepare or --start');
   const mode = values.monitoring ?? currentEnv.MONITORING_MODE ?? 'off';
-  if (!['off', 'full'].includes(mode)) throw new Error('Monitoring must be off or full');
+  if (!['off', 'full', 'remote'].includes(mode)) throw new Error('Monitoring must be off or full or remote');
   if (values.start && currentEnv.P3_CUTOVER_APPROVED !== 'true') {
     throw new Error('Starting writers requires P3_CUTOVER_APPROVED=true after PO cutover confirmation');
   }
@@ -33,7 +33,9 @@ export function createDeploymentPlan(args, currentEnv) {
   }
   const env = { ...currentEnv, NODE_ENV: 'production', MONITORING_MODE: mode, OTEL_SDK_DISABLED: mode === 'off' ? 'true' : 'false' };
   const compose = ['docker', 'compose', '-p', 'nexedu', '--env-file', values['env-file'],
-    '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml', ...(mode === 'full' ? ['--profile', 'monitoring'] : [])];
+    '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml',
+    ...(mode === 'remote' ? ['-f', 'docker-compose.remote.yml'] : []),
+    ...(mode === 'full' ? ['--profile', 'monitoring'] : [])];
   const selected = [...business, ...(mode === 'full' ? monitoring : [])];
   const commands = [
     [process.execPath, 'scripts/operations/render-kong-config.mjs', 'production'],
@@ -53,7 +55,7 @@ export function executeDeploymentPlan(plan, run) {
     return result.stdout || '';
   }
   for (const [command, ...args] of plan.commands) {
-    if (args.includes('up') && plan.env.MONITORING_MODE === 'off') {
+    if (args.includes('up') && plan.env.MONITORING_MODE !== 'full') {
       // Stop by exact Compose ownership labels without loading an inactive Grafana env file.
       const ids = new Set();
       for (const service of monitoring) {
