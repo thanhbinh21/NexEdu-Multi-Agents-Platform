@@ -11,6 +11,59 @@ type InferenceReservationIntent = {
 export class UnifiedRunLedger {
   constructor(private readonly prisma: PrismaService) {}
 
+  async cancelQueuedRunIn(tx: Prisma.TransactionClient, input: { runId: string; turnId: string; ownerId: string;
+    conversationId: string; sessionId?: string; terminalStatus?: 'CANCELLED' | 'FAILED' | 'EXPIRED';
+    expectedRunStatus?: 'QUEUED' | 'RUNNING';
+    runFence?: { revision: number; workflowEpoch: number; writerGeneration: number };
+    capacityWaitProof?: { jobId: string; targetRevision: number; deliveryRevision?: number; leaseToken: number; writerGeneration: number } }) {
+    const expectedRunStatus = input.expectedRunStatus ?? 'QUEUED';
+    await tx.$queryRaw`SELECT id FROM ai_unified_runs WHERE id = ${input.runId} FOR UPDATE`;
+    const run = await tx.aiUnifiedRun.findUnique({ where: { id: input.runId } });
+    if (!run || run.id !== input.runId || run.turnId !== input.turnId || run.ownerId !== input.ownerId
+      || run.conversationId !== input.conversationId || run.status !== expectedRunStatus
+      || expectedRunStatus === 'RUNNING' && (!input.runFence || run.revision !== input.runFence.revision
+        || run.workflowEpoch !== input.runFence.workflowEpoch || run.writerGeneration !== input.runFence.writerGeneration)
+      || !['MAIN', 'STUDY'].includes(run.purpose)
+      || input.sessionId !== undefined && run.sessionId !== input.sessionId) return undefined;
+    if (input.capacityWaitProof) {
+      const outbox = await tx.aiAgentJobOutbox.findUnique({ where: { id: input.capacityWaitProof.jobId },
+        select: { deliveryState: true, deliveryRevision: true, boundLeaseToken: true, boundWriterGeneration: true, lastErrorCode: true, job: true } });
+      const job = outbox?.job && typeof outbox.job === 'object' && !Array.isArray(outbox.job)
+        ? outbox.job as Record<string, unknown> : undefined;
+      if (outbox?.deliveryState !== 'CLAIMED' || outbox.boundLeaseToken !== input.capacityWaitProof.leaseToken
+        || outbox.boundWriterGeneration !== input.capacityWaitProof.writerGeneration || outbox.lastErrorCode !== 'CAPACITY_WAIT'
+        || input.capacityWaitProof.deliveryRevision !== undefined && outbox.deliveryRevision !== input.capacityWaitProof.deliveryRevision
+        || job?.kind !== 'RUN_COMPANION' || job.targetId !== input.turnId
+        || job.targetRevision !== input.capacityWaitProof.targetRevision
+        || job.writerGeneration !== input.capacityWaitProof.writerGeneration) return undefined;
+    }
+
+    const steps = await tx.aiRunStepReservation.findMany({ where: { runId: run.id } });
+    const reserved = steps.filter(step => step.status === 'RESERVED');
+    let dispatchState: 'NOT_SENT' | 'SENT' | 'UNKNOWN' = steps.some(step => step.status === 'SETTLED') ? 'SENT' : 'NOT_SENT';
+    if (reserved.length > 1 || steps.some(step => !['RESERVED', 'SETTLED', 'NOT_SENT'].includes(step.status))) {
+      dispatchState = 'UNKNOWN';
+    }
+    for (const step of reserved) {
+      if (!step.providerRequestId || step.providerAttemptId !== null || await tx.aiProviderRequest.findUnique({ where: { callerService_requestId: {
+        callerService: 'ai-service', requestId: step.providerRequestId,
+      } }, select: { id: true } })) {
+        dispatchState = 'UNKNOWN';
+        break;
+      }
+    }
+    if (dispatchState !== 'UNKNOWN') {
+      for (const step of reserved) await this.settleInferenceIn(tx, step.providerRequestId!, 'NOT_SENT');
+    }
+    const status = dispatchState === 'UNKNOWN' ? 'UNKNOWN' : input.terminalStatus ?? 'CANCELLED';
+    const changed = await tx.aiUnifiedRun.updateMany({ where: { id: run.id, ownerId: input.ownerId,
+      conversationId: input.conversationId, turnId: input.turnId, status: expectedRunStatus, revision: run.revision,
+      workflowEpoch: run.workflowEpoch, writerGeneration: run.writerGeneration },
+      data: { status, revision: { increment: 1 }, workflowEpoch: { increment: 1 } } });
+    if (changed.count !== 1) throw operatorError('STALE_TASK');
+    return { status, dispatchState } as const;
+  }
+
   async reconcileKnownStudyFailure(ownerId: string, conversationId: string, turnId: string): Promise<boolean> {
     return this.prisma.$transaction(async tx => {
       const snapshot = await tx.aiUnifiedRun.findUnique({ where: { turnId } });
@@ -90,6 +143,7 @@ export class UnifiedRunLedger {
         purpose?: unknown;
         taskClass?: unknown;
         outputSchemaRef?: unknown;
+        maxOutputTokens?: unknown;
         contextHash?: unknown;
         messages?: unknown;
       };
@@ -97,6 +151,8 @@ export class UnifiedRunLedger {
         purpose: snapshotSource.purpose ?? null,
         taskClass: snapshotSource.taskClass ?? null,
         outputSchemaRef: snapshotSource.outputSchemaRef ?? null,
+        ...(Number.isSafeInteger(snapshotSource.maxOutputTokens) && Number(snapshotSource.maxOutputTokens) > 0
+          ? { maxOutputTokens: snapshotSource.maxOutputTokens } : {}),
         contextHash: snapshotSource.contextHash ?? null,
         messages: snapshotSource.messages,
       } as Prisma.InputJsonValue) : undefined;

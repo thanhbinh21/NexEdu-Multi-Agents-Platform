@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
+import { aiBackgroundJobSchema } from '@lms/types';
 import { StudySessionService } from '../../src/learning-companion/study-session.service.js';
+import { AiCapabilityError } from '../../src/capabilities/ai-capability.service.js';
 vi.mock('../../src/learning-companion/course-roadmap.source.js', () => ({
   getPublicRoadmapCatalog: vi.fn(async () => ({ dataset: { items: [], roadmaps: [] } })),
 }));
@@ -20,19 +22,27 @@ const session = { id: s, ownerId: actor.userId, conversationId: c, status: 'ACTI
 
 function setup() {
   let row = { ...session };
+  let pendingTurn: any;
   let saved: any;
   const tx = { $queryRaw: async () => [], $executeRaw: async () => 0,
     learningCompanionConversation: { findUnique: async () => conversation, findFirst: async () => conversation },
-    learningCompanionTurn: { findUnique: async () => null },
+    learningCompanionTurn: { findUnique: async ({ where }: any) => where.id === pendingTurn?.id ? pendingTurn : null,
+      updateMany: async ({ data }: any) => {
+      pendingTurn = { ...pendingTurn, ...data };
+      return { count: 1 };
+    } },
     aiStudySessionCommand: { findUnique: async () => saved, create: async ({data}: any) => { saved = data; return saved; } },
     aiStudySession: {
       findFirst: async ({where}: any) => where.ownerId === row.ownerId && where.conversationId === row.conversationId && where.id === row.id ? row : null,
       update: async ({data}: any) => { row = {...row, ...data, revision: data.revision?.increment ? row.revision + data.revision.increment : data.revision ?? row.revision }; return row; },
     },
   };
+  const ledger = { cancelQueuedRunIn: vi.fn(async (..._args: any[]) => ({ status: 'CANCELLED' as const, dispatchState: 'NOT_SENT' as const })) };
   const runtime = { prisma: { ...tx, $transaction: async (fn:any) => fn(tx) }, options: { assertActive: vi.fn() },
-    assertConversation: async () => conversation };
-  return { service: new StudySessionService(runtime as any), save: (value: any) => { saved = value; }, setRow: (value:any) => { row = value; } };
+    assertConversation: async () => conversation, ledger };
+  return { service: new StudySessionService(runtime as any), tx, ledger,
+    save: (value: any) => { saved = value; }, setRow: (value:any) => { row = value; }, setPendingTurn: (value: any) => { pendingTurn = value; },
+    getPendingTurn: () => pendingTurn };
 }
 
 describe('Study session command journal', () => {
@@ -133,6 +143,24 @@ describe('Study session command journal', () => {
     expect(await service.cancel(actor, c, s, request)).toEqual(original);
     await expect(service.cancel(actor, c, s, { ...request, expectedRevision:4 })).rejects.toMatchObject({ code:'REQUEST_MISMATCH' });
   });
+  it.each([['CANCELLED', 'CANCELLED'], ['UNKNOWN', 'UNKNOWN']] as const)(
+    'cancels a pending Coach turn with its queued run and preserves %s accounting certainty', async (certainty, turnStatus) => {
+      const fixture = setup();
+      const turnId = randomUUID(), runId = randomUUID();
+      fixture.setRow({ ...session, pendingTurnId: turnId });
+      fixture.setPendingTurn({ id: turnId, ownerId: actor.userId, conversationId: c, status: 'QUEUED',
+        input: { unified: { runId, purpose: 'STUDY' } } });
+      fixture.ledger.cancelQueuedRunIn.mockResolvedValue({ status: certainty,
+        dispatchState: certainty === 'UNKNOWN' ? 'UNKNOWN' : 'NOT_SENT' });
+
+      await fixture.service.cancel(actor, c, s, request);
+
+      expect(fixture.ledger.cancelQueuedRunIn).toHaveBeenCalledWith(fixture.tx, {
+        ownerId: actor.userId, conversationId: c, turnId, runId, sessionId: s,
+      });
+      expect(fixture.getPendingTurn()).toMatchObject({ status: turnStatus });
+    },
+  );
   it('refuses stale commands before enqueue and hides existence across conversation and actor', async () => {
     const {service} = setup();
     await expect(service.cancel(actor, c, s, { ...request, expectedRevision:2 })).rejects.toMatchObject({ code:'STALE_TASK' });
@@ -146,7 +174,7 @@ describe('Study session command journal', () => {
     expect(view.status).toBe('EXPIRED');
     expect(view).not.toHaveProperty('question');
   });
-  it('preserves an unresolved dispatch on worker recovery without generating again', async () => {
+  it.each(['UNKNOWN', 'RESERVED'] as const)('preserves an unresolved %s dispatch on worker recovery without generating again', async stepStatus => {
     const turnId = randomUUID(), runId = randomUUID();
     const run = { id:runId, turnId, conversationId:c, ownerId:actor.userId, sessionId:s, sessionRevision:3, purpose:'STUDY',
       phase:'STUDY_INVOKE_V1', sessionStage:'QUESTION', status:'RUNNING', writerGeneration:1, revision:1, workflowEpoch:1,
@@ -157,13 +185,69 @@ describe('Study session command journal', () => {
       aiUnifiedRun:{ findUnique:async()=>run, updateMany:async()=>({count:1}) },
       aiStudySession:{ findFirst:async()=>({...session, pendingTurnId:turnId, sourcePacketHash:'source'}),updateMany:async()=>({count:1}) },
       aiStudySessionCommand:{findFirst:async()=>({kind:'START'})},
-      aiRunStepReservation:{findUnique:async()=>({status:'UNKNOWN',providerRequestId:randomUUID()})} };
+      aiRunStepReservation:{findUnique:async()=>({status:stepStatus,providerRequestId:randomUUID()})} };
     const runtime = {prisma:{...tx,$transaction:async(fn:any)=>fn(tx)},assertConversation:async()=>conversation,
-      invoke:vi.fn(async()=>{throw Error('must not dispatch');})};
+      ledger:{settleInference:vi.fn(async()=>undefined)}, invoke:vi.fn(async()=>{throw Error('must not dispatch');})};
     const result = await new StudySessionService(runtime as any).runTurn({turnId,ownerId:actor.userId, conversationId:c,workerSlot:1,
       leaseToken:1,writerGeneration:1},row as any,new AbortController().signal);
     expect(result).toMatchObject({status:'UNKNOWN',dispatchState:'UNKNOWN'});
     expect(runtime.invoke).not.toHaveBeenCalled();
+  });
+
+  it.each(['CAPACITY_WAIT', 'SOURCE_UNAVAILABLE'] as const)('resumes a Study reservation with accurate terminal certainty for %s', async failureCode => {
+    const turnId = randomUUID(), runId = randomUUID(), deadlineAt = new Date(Date.now() + 60_000);
+    const expiresAt = new Date(Date.now() + 120_000);
+    const createdAt = new Date(Date.now() - 1000).toISOString();
+    const sourceFingerprint = 'a'.repeat(64);
+    const packet = buildAiContextPacket({ ownerId: actor.userId, conversationId: c, turnId, runId, purpose: 'STUDY', goal: 'Goal',
+      policyVersion: 'policy', termsVersion: conversation.termsVersion, profileVersion: conversation.profileVersion, consentRevision: 1,
+      createdAt, expiresAt: expiresAt.toISOString(), passages: [{ sourceRef: { schemaVersion: 1, refId: 'study.source', sourceOwner: 'CATALOG',
+        entityId: 'sql-join', sectionLocator: 'item.summary', contentFingerprint: sourceFingerprint },
+        rights: { schemaVersion: 1, accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'CONTENT',
+          fetchedAt: createdAt, expiresAt: expiresAt.toISOString() }, text: 'SQL JOIN combines rows from related tables.' }],
+      allowedCapabilities: ['ANSWER', 'STUDY_COACH'] });
+    const sourcePacketHash = serviceBodyHash([['sql-join', sourceFingerprint]]);
+    const run: any = { id: runId, turnId, ownerId: actor.userId, conversationId: c, sessionId: s, sessionRevision: 3,
+      sessionStage: 'QUESTION', purpose: 'STUDY', phase: 'STUDY_INVOKE_V1', status: 'QUEUED', writerGeneration: 1,
+      revision: 1, workflowEpoch: 1, deadlineAt, sourcePacketHash, goalHash: packet.goalHash, contextHash: packet.packetHash,
+      contextPacket: packet, profileVersion: conversation.profileVersion, termsVersion: conversation.termsVersion,
+      policyVersion: 'policy', consentRevision: 1, tombstonedAt: null };
+    const turn: any = { id: turnId, ownerId: actor.userId, conversationId: c, status: 'RUNNING', backgroundRevision: 1,
+      writerGeneration: 1, workerSlot: 1, leaseToken: 7, leaseUntil: deadlineAt, input: { text: 'my answer' } };
+    const studySession: any = { ...session, id: s, conversationId: c, stage: 'QUESTION', revision: 3,
+      sourceRefs: [{ kind: 'ITEM', id: 'sql-join' }], sourcePacketHash, goalHash: packet.goalHash, pendingTurnId: turnId, status: 'ACTIVE', tombstonedAt: null,
+      payloadExpiresAt: expiresAt, usedGenerates: 0, reservedGenerates: 1, maxGenerates: 24 };
+    const job = aiBackgroundJobSchema.parse({ schemaVersion: 2, jobId: randomUUID(), kind: 'RUN_COMPANION', targetId: turnId,
+      targetRevision: 1, deliveryRevision: 1, writerGeneration: 1, profileVersion: conversation.profileVersion,
+      expiresAt: expiresAt.toISOString() });
+    const outbox = { id: job.jobId, schemaVersion: 2, status: 'V2', deliveryRevision: 1, deliveryState: 'CLAIMED',
+      boundLeaseToken: 7, boundWriterGeneration: 1, lastErrorCode: 'CAPACITY_WAIT', job };
+    const runUpdate = vi.fn(async ({ data }: any) => { Object.assign(run, data); return { count: 1 }; });
+    const sessionUpdate = vi.fn(async () => ({ count: 1 }));
+    const tx: any = { $queryRaw: vi.fn(async () => []), learningCompanionTurn: { findFirst: vi.fn(async () => turn) },
+      aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: runUpdate },
+      aiStudySession: { findFirst: vi.fn(async () => studySession), updateMany: sessionUpdate },
+      aiStudySessionCommand: { findFirst: vi.fn(async () => ({ kind: 'RESPOND' })) },
+      aiRunStepReservation: { findUnique: vi.fn(async () => ({ status: 'RESERVED', providerRequestId: randomUUID() })) },
+      aiAgentJobOutbox: { findUnique: vi.fn(async () => outbox) },
+      aiProviderRequest: { findUnique: vi.fn(async () => null) } };
+    const invoke = vi.fn(async () => { throw failureCode === 'CAPACITY_WAIT' ? new AiCapabilityError('CAPACITY_WAIT') : Object.assign(new Error(failureCode), { code: failureCode }); });
+    const runtime: any = { prisma: { ...tx, $transaction: async (fn: any) => fn(tx) }, assertConversation: async () => conversation,
+      assertPacketCurrent: async () => packet, routeConsentFor: async () => ({ routeSet: {} }), invoke,
+      ledger: { cancelQueuedRunIn: vi.fn(async () => ({ status: 'FAILED', dispatchState: 'NOT_SENT' })) } };
+    const lease = { turnId, ownerId: actor.userId, conversationId: c, leaseToken: 7, workerSlot: 1, writerGeneration: 1 };
+    const studyService = new StudySessionService(runtime);
+
+    expect(await (studyService as any).isDurableCapacityWaitRetry(lease, turn, job, randomUUID())).toBe(true);
+    if (failureCode === 'CAPACITY_WAIT') {
+      await expect(studyService.runTurn(lease, turn, new AbortController().signal, undefined, job)).rejects.toMatchObject({ code: 'CAPACITY_WAIT' });
+    } else {
+      await expect(studyService.runTurn(lease, turn, new AbortController().signal, undefined, job)).resolves.toMatchObject({ status: 'FAILED', reason: 'SOURCE_UNAVAILABLE', dispatchState: 'NOT_SENT' });
+      expect(runtime.ledger.cancelQueuedRunIn).toHaveBeenCalledWith(tx, expect.objectContaining({ expectedRunStatus: 'RUNNING', runFence: { revision: 1, workflowEpoch: 1, writerGeneration: 1 } }));
+    }
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(runUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'RUNNING' }) }));
+    if (failureCode === 'CAPACITY_WAIT') expect(sessionUpdate).not.toHaveBeenCalled();
   });
 
   it('cancels a Coach session after a known pre-send failure instead of publishing a completed summary', async () => {
@@ -299,6 +383,11 @@ describe('Study session command journal', () => {
           Object.assign(storedSession, data, { revision: data.revision?.increment ? storedSession.revision + 1 : storedSession.revision });
           return { count: 1 };
         }),
+      },
+      aiLearnerMemory: {
+        findMany: vi.fn(async () => []),
+        create: vi.fn(async ({ data }: any) => data),
+        updateMany: vi.fn(async () => ({ count: 0 })),
       },
     };
     const runtime: any = {

@@ -20,7 +20,7 @@ import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
 import type { UnifiedCompanionService } from './unified-companion.service.js';
 import type { ChildTaskService } from '../agent-core/child-task.service.js';
 
-type Query = { cursor?: string; limit?: number; conversationId?: string; kind?: string; status?: string };
+type Query = { cursor?: string; limit?: number; conversationId?: string; kind?: string; status?: string; includeActivity?: boolean };
 type Position = { ownerHash: string; scopeHash: string; time: string; id: string; kind: string };
 const safeStatus = (value: string): AiUnifiedHistoryRefV1['status'] => {
   if (['ACTIVE', 'QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN', 'STALE', 'EXPIRED', 'AVAILABLE', 'REVOKED', 'DELETED'].includes(value)) return value as AiUnifiedHistoryRefV1['status'];
@@ -194,7 +194,7 @@ export class UnifiedWorkspaceService {
     const limit = query.limit ?? 25;
     const now = new Date();
     const ownerHash = serviceBodyHash(actor.userId);
-    const scopeHash = serviceBodyHash({ conversationId: query.conversationId, kind: query.kind, status: query.status });
+    const scopeHash = serviceBodyHash({ conversationId: query.conversationId, kind: query.kind, status: query.status, includeActivity: query.includeActivity });
     let position: Position | undefined;
     if (query.cursor) {
       try {
@@ -214,7 +214,10 @@ export class UnifiedWorkspaceService {
       orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }], take: limit + 1 };
     const [conversations, research, operators, sessionsRaw, artifactsRaw, childrenRaw, deletedConversations] = await Promise.all([
       !query.kind || query.kind === 'CONVERSATION' ? db.learningCompanionConversation.findMany({ ...options,
+        ...(query.kind === 'CONVERSATION' ? { orderBy: [{ updatedAt: 'desc' as const }, { id: 'desc' as const }] } : {}),
         where: { ...where, ...(query.conversationId ? { id: query.conversationId } : {}),
+          ...(query.kind === 'CONVERSATION' && position ? { OR: [{ updatedAt: { lt: new Date(position.time) } },
+            { updatedAt: new Date(position.time), id: { lte: position.id } }] } : {}),
           status: query.status ? query.status : { not: 'DELETED' }, metadataExpiresAt: { gt: now } },
         select: {
           id: true, revision: true, status: true, acceptedAt: true, updatedAt: true, payloadExpiresAt: true, workingState: true,
@@ -251,6 +254,64 @@ export class UnifiedWorkspaceService {
     const artifacts = (artifactsRaw as Array<any>).filter(row => !deletedConvIds.has(row.conversationId));
     const children = (childrenRaw as Array<any>).filter(row => !deletedConvIds.has(row.conversationId));
     const convTitleById = new Map<string, string>();
+    const activityByConversation = new Map<string, { schemaVersion: 1; state: 'IDLE' | 'QUEUED' | 'RUNNING' | 'UNKNOWN'; activeCount: number; observedAt: string }>();
+    if (query.kind === 'CONVERSATION' && query.includeActivity) {
+      const conversationIds = conversations.map((row: any) => row.id).filter((id: string) => !deletedConvIds.has(id));
+      for (const id of conversationIds) activityByConversation.set(id, {
+        schemaVersion: 1, state: 'IDLE', activeCount: 0, observedAt: now.toISOString(),
+      });
+      if (conversationIds.length) {
+        const activityWhere = { ownerId: actor.userId, conversationId: { in: conversationIds }, status: { in: ['QUEUED', 'RUNNING'] } };
+        const [turnsRaw, activityChildrenRaw, pendingSessionsRaw] = await Promise.all([
+          db.learningCompanionTurn.findMany({
+            where: { ...activityWhere, metadataExpiresAt: { gt: now } },
+            select: { id: true, conversationId: true, status: true, leaseUntil: true, payloadExpiresAt: true },
+          }),
+          db.aiChildTask.findMany({
+            where: { ...activityWhere, metadataExpiresAt: { gt: now }, tombstonedAt: null },
+            select: { id: true, conversationId: true, status: true, leaseUntil: true, deadlineAt: true, payloadExpiresAt: true },
+          }),
+          db.aiStudySession.findMany({
+            where: { ownerId: actor.userId, conversationId: { in: conversationIds }, status: 'ACTIVE', pendingTurnId: { not: null },
+              metadataExpiresAt: { gt: now }, tombstonedAt: null },
+            select: { conversationId: true, pendingTurnId: true },
+          }),
+        ]);
+        const activity = new Map<string, { ids: Set<string>; running: boolean; queued: boolean; unknown: boolean }>();
+        const addActivity = (conversationId: string, id: string, status: 'QUEUED' | 'RUNNING' | null, unknown = false) => {
+          const summary = activity.get(conversationId) ?? { ids: new Set<string>(), running: false, queued: false, unknown: false };
+          summary.ids.add(id);
+          summary.running ||= status === 'RUNNING';
+          summary.queued ||= status === 'QUEUED';
+          summary.unknown ||= unknown || status === null;
+          activity.set(conversationId, summary);
+        };
+        const activeTurns = new Map<string, { conversationId: string; status: 'QUEUED' | 'RUNNING' }>();
+        for (const row of turnsRaw as Array<any>) {
+          const status = row.status as 'QUEUED' | 'RUNNING';
+          const stale = row.payloadExpiresAt <= now || Boolean(status === 'RUNNING' && row.leaseUntil && row.leaseUntil <= now);
+          activeTurns.set(row.id, { conversationId: row.conversationId, status });
+          addActivity(row.conversationId, `turn:${row.id}`, stale ? null : status, stale);
+        }
+        for (const row of pendingSessionsRaw as Array<any>) {
+          if (!activeTurns.has(row.pendingTurnId)) addActivity(row.conversationId, `turn:${row.pendingTurnId}`, null);
+        }
+        for (const row of activityChildrenRaw as Array<any>) {
+          const status = row.status as 'QUEUED' | 'RUNNING';
+          const stale = row.payloadExpiresAt <= now || row.deadlineAt <= now
+            || Boolean(status === 'RUNNING' && row.leaseUntil && row.leaseUntil <= now);
+          addActivity(row.conversationId, `child:${row.id}`, stale ? null : status, stale);
+        }
+        for (const [conversationId, summary] of activity) {
+          activityByConversation.set(conversationId, {
+            schemaVersion: 1,
+            state: summary.running ? 'RUNNING' : summary.queued ? 'QUEUED' : summary.unknown ? 'UNKNOWN' : 'IDLE',
+            activeCount: summary.ids.size,
+            observedAt: now.toISOString(),
+          });
+        }
+      }
+    }
     const conversationItems: AiUnifiedHistoryRefV1[] = conversations.map((row: any) => {
       const title = deriveConversationTitle(row, now);
       convTitleById.set(row.id, title);
@@ -270,6 +331,7 @@ export class UnifiedWorkspaceService {
         conversationTitle: title,
         allowedActions: ['OPEN'],
         openTarget: { kind: 'CONVERSATION', conversationId: row.id },
+        ...(activityByConversation.has(row.id) ? { activity: activityByConversation.get(row.id) } : {}),
       };
     });
     const items: AiUnifiedHistoryRefV1[] = [

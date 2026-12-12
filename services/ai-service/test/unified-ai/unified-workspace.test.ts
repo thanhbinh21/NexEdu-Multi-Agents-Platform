@@ -160,6 +160,73 @@ describe('Unified workspace read boundaries', () => {
     expect(legacyPage.items[0].openTarget).toEqual({ kind: 'LEGACY_RESEARCH_ARCHIVE', taskId: r });
     await expect(service.history({ userId: 'learner-2', userRole: 'learner', traceId: '' }, { cursor: page.nextCursor ?? 'bad' })).rejects.toThrow();
   });
+  it('projects opt-in conversation activity from durable turns, pending Coach turns, and child tasks', async () => {
+    const activeConversationId = '00000000-0000-4000-8000-000000000011';
+    const idleConversationId = '00000000-0000-4000-8000-000000000012';
+    const uncertainConversationId = '00000000-0000-4000-8000-000000000014';
+    const coachTurnId = '00000000-0000-4000-8000-000000000013';
+    const now = new Date();
+    const future = new Date(now.getTime() + 60_000);
+    const conversations = vi.fn(async () => [
+      { id: activeConversationId, revision: 1, status: 'ACTIVE', acceptedAt: now, updatedAt: now, turns: [] },
+      { id: idleConversationId, revision: 1, status: 'ACTIVE', acceptedAt: new Date(now.getTime() - 1000), updatedAt: now, turns: [] },
+      { id: uncertainConversationId, revision: 1, status: 'ACTIVE', acceptedAt: new Date(now.getTime() - 2000), updatedAt: now, turns: [] },
+    ]);
+    const turns = vi.fn(async () => [
+      { id: 'turn-main', conversationId: activeConversationId, status: 'RUNNING', leaseUntil: future, payloadExpiresAt: future },
+      { id: coachTurnId, conversationId: activeConversationId, status: 'QUEUED', leaseUntil: null, payloadExpiresAt: future },
+    ]);
+    const sessions = vi.fn(async () => [
+      { id: 'session-coach', conversationId: activeConversationId, status: 'ACTIVE', pendingTurnId: coachTurnId },
+      { id: 'session-stale', conversationId: uncertainConversationId, status: 'ACTIVE', pendingTurnId: 'missing-turn' },
+    ]);
+    const children = vi.fn(async () => [
+      { id: 'child-analyst', conversationId: activeConversationId, status: 'RUNNING', leaseUntil: future, deadlineAt: future },
+    ]);
+    const prisma = {
+      learningCompanionConversation: { findMany: conversations },
+      learningCompanionTurn: { findMany: turns },
+      researchTask: { findMany: vi.fn(async () => []) },
+      learningOperatorTask: { findMany: vi.fn(async () => []) },
+      aiStudySession: { findMany: sessions },
+      aiUnifiedArtifact: { findMany: vi.fn(async () => []) },
+      aiChildTask: { findMany: children },
+    };
+    const service = new UnifiedWorkspaceService({ prisma, options: { assertActive: vi.fn(async () => {}) } } as any);
+
+    const page = await service.history(
+      { userId: 'learner-1', userRole: 'learner', traceId: '' },
+      { kind: 'CONVERSATION', includeActivity: true },
+    );
+
+    expect(page.items.find((item) => item.id === activeConversationId)?.activity).toMatchObject({
+      schemaVersion: 1, state: 'RUNNING', activeCount: 3,
+    });
+    expect(page.items.find((item) => item.id === idleConversationId)?.activity).toMatchObject({
+      schemaVersion: 1, state: 'IDLE', activeCount: 0,
+    });
+    expect(page.items.find((item) => item.id === uncertainConversationId)?.activity).toMatchObject({
+      schemaVersion: 1, state: 'UNKNOWN', activeCount: 1,
+    });
+    expect(turns.mock.calls[0]?.[0].where).toMatchObject({ ownerId: 'learner-1', conversationId: { in: [activeConversationId, idleConversationId, uncertainConversationId] } });
+    expect(sessions.mock.calls[0]?.[0].where).toMatchObject({ ownerId: 'learner-1', status: 'ACTIVE', pendingTurnId: { not: null } });
+    expect(children.mock.calls[0]?.[0].where).toMatchObject({ ownerId: 'learner-1', conversationId: { in: [activeConversationId, idleConversationId, uncertainConversationId] } });
+  });
+  it('uses last activity for both conversation page ordering and its cursor boundary', async () => {
+    const now = new Date();
+    const ids = ['00000000-0000-4000-8000-000000000021', '00000000-0000-4000-8000-000000000020'];
+    const findMany = vi.fn(async () => ids.map((id, i) => ({ id, revision: 1, status: 'ACTIVE',
+      acceptedAt: new Date(0), updatedAt: new Date(now.getTime() - i * 1000), turns: [] })));
+    const runtime = { options: { assertActive: async () => {} }, prisma: { learningCompanionConversation: { findMany } } };
+    const service = new UnifiedWorkspaceService(runtime as any);
+    const actor = { userId: 'learner-1', userRole: 'learner', traceId: '' };
+    const page = await service.history(actor, { kind: 'CONVERSATION', limit: 1 });
+    expect(findMany.mock.calls[0][0].orderBy).toEqual([{ updatedAt: 'desc' }, { id: 'desc' }]);
+    await service.history(actor, { kind: 'CONVERSATION', limit: 1, cursor: page.nextCursor! });
+    expect(findMany.mock.calls[2][0].where.OR).toEqual([
+      { updatedAt: { lt: now } }, { updatedAt: now, id: { lte: ids[0] } },
+    ]);
+  });
   it('withholds artifact payload after rights revalidation fails', async () => {
     const c = '00000000-0000-4000-8000-000000000001';
     const a = '00000000-0000-4000-8000-000000000002';

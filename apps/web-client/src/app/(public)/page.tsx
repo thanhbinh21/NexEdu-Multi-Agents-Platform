@@ -1,683 +1,201 @@
 import { Agent1Avatar, Agent2Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { Suspense } from 'react';
 import Link from 'next/link';
-import {
-  ArrowRight,
-  BookOpen,
-  Check,
-  CheckCircle2,
-  Compass,
-  FileCode2,
-  Layers,
-  Network,
-  Route,
-  ShieldCheck,
-  Sparkles,
-  Zap,
-} from 'lucide-react';
-import { getRoadmapSummaries } from '@/app/actions/roadmap';
+import { ArrowRight, BookOpen, Check, CheckCircle2, FileSearch, MessagesSquare, Route, NotebookPen, Network, ShieldCheck } from 'lucide-react';
+import { getRoadmap, getRoadmapSummaries } from '@/app/actions/roadmap';
 import { listPublicCreatorLearningPathCardsAction } from '@/app/actions/creator-learning-path';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeFinalSecondaryCta, HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
 import { HeroLivingRoadmap } from '@/components/home/hero-living-roadmap';
+import { toHeroRoadmapPreview } from '@/components/home/hero-roadmap-preview';
 import { RoadmapDiscoveryTabs } from '@/components/home/roadmap-discovery-tabs';
 import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
+import './home-page.css';
+
+const LEARNING_STEPS = [
+  { icon: Route, title: 'Chọn mục tiêu nghề nghiệp', description: 'Bắt đầu từ vai trò Backend, Frontend, DevOps hoặc một kỹ năng công nghệ cụ thể.', href: '/roadmaps', action: 'Tìm lộ trình phù hợp' },
+  { icon: Network, title: 'Khám phá cây tri thức', description: 'Xem toàn cảnh lộ trình, phân biệt kiến thức cốt lõi và các nhánh chuyên sâu.', href: '#kham-pha-lo-trinh', action: 'Khám phá danh mục' },
+  { icon: NotebookPen, title: 'Học sâu & tự luyện', description: 'Đọc tóm lược, đối chiếu tài liệu gốc, ghi chú và tự theo dõi tiến độ học.', href: '/my-roadmaps', action: 'Khám phá lộ trình cá nhân' },
+  { icon: BookOpen, title: 'Thực hành cùng Creator', description: 'Học nội dung chuyên sâu và luyện tập theo lộ trình do Creator biên soạn.', href: '/creator-paths', action: 'Xem lộ trình Creator' },
+];
+const TRANSPARENCY_POINTS = [
+  { title: 'Tri thức cốt lõi mở', description: 'Xem lộ trình chuẩn và tóm lược kiến thức mà không cần mua nội dung Creator.' },
+  { title: 'Rõ nội dung, rõ chi phí', description: 'Kiểm tra giá, phạm vi hỗ trợ và điều kiện truy cập trước khi đăng ký.' },
+  { title: 'Tiến độ có ngữ cảnh', description: 'Tự đánh dấu tiến độ không được xem là bằng chứng đã thành thạo.' },
+  { title: 'Luôn có nguồn để đối chiếu', description: 'Tóm lược kiến thức đi cùng liên kết tham khảo đến tài liệu chuyên môn.' },
+];
+
+async function HeroPreview() {
+  const results = await Promise.all(['backend', 'frontend', 'devops', 'ai-ml-engineer'].map(slug => getRoadmap(slug)));
+  const tracks = results.flatMap(result => result.success && result.data ? [toHeroRoadmapPreview(result.data)] : [])
+    .filter(track => track.topics.length > 0);
+  return <HeroLivingRoadmap tracks={tracks} />;
+}
 
 async function FeaturedRoadmapsSection() {
   const result = await getRoadmapSummaries({ limit: 100 });
-  if (!result.success || !result.data) {
-    return (
-      <section className="space-y-6" aria-labelledby="featured-roadmaps-title">
-        <div className="space-y-2">
-          <h2 id="featured-roadmaps-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-            Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng chuyên sâu
-          </h2>
-        </div>
-        <ErrorState
-          compact
-          title="Chưa tải được danh mục lộ trình"
-          description="Bạn có thể thử tải lại để khám phá các lộ trình chuẩn hóa."
-          action={<HomeRetryButton />}
-        />
-      </section>
-    );
-  }
-
-  const roadmaps = result.data.items;
-  const roleRoadmaps = roadmaps.filter((r) => r.kind === 'ROLE_BASED');
-  const skillRoadmaps = roadmaps.filter((r) => r.kind === 'SKILL_BASED');
-
   return (
-    <section className="space-y-8" aria-labelledby="featured-roadmaps-title">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
-            <Route className="size-3.5" aria-hidden="true" />
-            Khám phá danh mục lộ trình
-          </div>
-          <h2 id="featured-roadmaps-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-            Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng chuyên sâu
-          </h2>
-          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Mỗi lộ trình được phân cấp minh bạch thành các tầng tri thức: Cốt lõi (Required), Khuyến nghị (Recommended) và Mở rộng (Optional) giúp bạn học có định hướng vững vàng.
-          </p>
-        </div>
+    <section id="kham-pha-lo-trinh" className="home-container home-section" aria-labelledby="featured-roadmaps-title">
+      <div className="home-section-intro">
+        <h2 id="featured-roadmaps-title" className="home-section-title">Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng chuyên sâu</h2>
+        <p className="home-section-description">Mỗi lộ trình phân biệt rõ kiến thức cốt lõi (Required), khuyến nghị (Recommended) và mở rộng (Optional), giúp bạn chọn phần cần học.</p>
       </div>
-
-      <RoadmapDiscoveryTabs
-        roleRoadmaps={roleRoadmaps}
-        skillRoadmaps={skillRoadmaps}
-        totalRoadmapsCount={result.data.counts.total}
-      />
+      {!result.success || !result.data ? (
+        <ErrorState compact title="Chưa tải được danh mục lộ trình" description="Bạn có thể thử tải lại để khám phá các lộ trình chuẩn hóa." action={<HomeRetryButton />} />
+      ) : (
+        <RoadmapDiscoveryTabs roleRoadmaps={result.data.items.filter(roadmap => roadmap.kind === 'ROLE_BASED')}
+          skillRoadmaps={result.data.items.filter(roadmap => roadmap.kind === 'SKILL_BASED')} totalRoadmapsCount={result.data.counts.total} />
+      )}
     </section>
   );
 }
 
 async function CreatorSection() {
   const result = await listPublicCreatorLearningPathCardsAction({ page: 1, limit: 6, sortBy: 'newest' });
-  const paths = result.success && result.data
-    ? result.data.items.filter((path) => path.schemaVersion === 2)
-    : null;
-
+  const paths = result.success && result.data ? result.data.items.filter(path => path.schemaVersion === 2).slice(0, 6) : null;
   return (
-    <section className="space-y-5" aria-labelledby="creator-discovery-title">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-2">
-          <h2 id="creator-discovery-title" className="text-2xl font-bold text-foreground">Học cùng các Creator</h2>
-          <p className="text-sm text-muted-foreground">Khám phá lộ trình được biên soạn và xuất bản bởi các Creator trên NexEdu.</p>
+    <section className="home-container home-section" aria-labelledby="creator-discovery-title">
+        <div className="home-creator-intro">
+          <div className="home-section-intro">
+            <h2 id="creator-discovery-title" className="home-section-title">Học cùng các Creator</h2>
+            <p className="home-section-description">Khám phá lộ trình được biên soạn và xuất bản bởi các Creator trên NexEdu.</p>
+          </div>
+          <div className="home-section-actions">
+            <Button asChild variant="outline"><Link href="/creator-paths">Xem tất cả lộ trình<ArrowRight aria-hidden="true" /></Link></Button>
+            <Button asChild variant="ghost"><Link href="/creators">Danh sách Creator</Link></Button>
+            <Button asChild variant="ghost"><Link href="/contribute">Trở thành Creator</Link></Button>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline"><Link href="/creator-paths">Xem tất cả lộ trình</Link></Button>
-          <Button asChild variant="outline"><Link href="/creators">Danh sách Creator</Link></Button>
-          <Button asChild variant="outline"><Link href="/contribute">Trở thành Creator</Link></Button>
-        </div>
-      </div>
-
-      {paths === null ? (
-        <ErrorState
-          compact
-          title="Chưa tải được lộ trình Creator"
-          description="Bạn có thể thử tải lại để xem các lộ trình đã xuất bản."
-          action={<HomeRetryButton />}
-        />
-      ) : paths.length === 0 ? (
-        <EmptyState
-          compact
-          title="Chưa có lộ trình Creator để giới thiệu"
-          description="Hãy xem danh sách Creator hoặc quay lại sau để khám phá các lộ trình mới."
-          action={<Button asChild variant="outline"><Link href="/creators">Danh sách Creator</Link></Button>}
-        />
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <CreatorLearningPathCards paths={paths} headingLevel={3} />
-        </div>
-      )}
+        {paths === null ? (
+          <ErrorState compact title="Chưa tải được lộ trình Creator" description="Bạn có thể thử tải lại để xem các lộ trình đã xuất bản." action={<HomeRetryButton />} />
+        ) : paths.length === 0 ? (
+          <EmptyState compact title="Chưa có lộ trình Creator để giới thiệu" description="Hãy xem danh sách Creator hoặc quay lại sau để khám phá các lộ trình mới."
+            action={<Button asChild variant="outline"><Link href="/creators">Danh sách Creator</Link></Button>} />
+        ) : (
+          <div className="home-creator-grid"><CreatorLearningPathCards paths={paths} headingLevel={3} /></div>
+        )}
     </section>
   );
 }
 
 export default function Home() {
   return (
-    <PublicPageShell mainClassName="space-y-16 py-8 md:space-y-24 md:py-12">
-      <Suspense fallback={null}>
-        <InstructorRequestFlash />
-      </Suspense>
-
-      {/* SECTION 1: HERO - THE LIVING ANIMATED ROADMAP */}
-      <section className="relative overflow-hidden rounded-3xl border border-white/90 bg-white/60 p-6 shadow-2xl shadow-blue-900/10 backdrop-blur-2xl md:p-8 lg:p-10 xl:p-12">
-        {/* Ambient Radial Glow Layers */}
-        <div
-          className="pointer-events-none absolute -right-20 -top-20 size-80 rounded-full bg-primary/15 blur-3xl"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute -bottom-20 -left-20 size-72 rounded-full bg-blue-300/20 blur-3xl"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(37,99,235,0.02)_1px,transparent_1px),linear-gradient(to_bottom,rgba(37,99,235,0.02)_1px,transparent_1px)] bg-[size:32px_32px]"
-          aria-hidden="true"
-        />
-
-        <div className="relative z-10 grid gap-8 lg:grid-cols-[1fr_1.1fr] lg:items-center xl:gap-12">
-          {/* Left Column: Headline, Copy, Dual CTA, Trust Indicators */}
-          <div className="space-y-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary shadow-2xs backdrop-blur-md">
-              <Compass className="size-3.5 animate-spin-slow" aria-hidden="true" />
-              Nền tảng học công nghệ theo lộ trình chuẩn hóa
+    <PublicPageShell className="home-page" mainClassName="home-main">
+      <Suspense fallback={null}><InstructorRequestFlash /></Suspense>
+      <section className="home-container home-hero" aria-labelledby="home-title">
+        <div className="home-hero-composition">
+          <div className="home-hero-copy">
+            <h1 id="home-title" className="home-title">Làm chủ sự nghiệp công nghệ qua <span>lộ trình chuẩn hóa</span></h1>
+            <p>Bản đồ kỹ năng phân cấp rõ ràng, tri thức bản chất mở và nội dung thực hành từ các Creator.</p>
+            <div className="home-hero-actions">
+              <Button asChild size="lg"><Link href="/roadmaps">Khám phá lộ trình<ArrowRight aria-hidden="true" /></Link></Button>
+              <Button asChild variant="outline" size="lg"><Link href="/creator-paths"><BookOpen aria-hidden="true" />Nội dung từ Creator</Link></Button>
             </div>
-
-            <h1 className="text-3xl sm:text-4xl lg:text-[2.65rem] xl:text-[2.85rem] font-black tracking-tight text-foreground leading-[1.15] text-balance">
-              Làm chủ sự nghiệp công nghệ qua{' '}
-              <span className="bg-gradient-to-r from-primary via-blue-600 to-indigo-600 bg-clip-text text-transparent">
-                lộ trình chuẩn hóa
-              </span>
-            </h1>
-
-            <p className="max-w-xl text-base md:text-lg font-medium leading-relaxed text-muted-foreground text-pretty">
-              Bản đồ kỹ năng phân cấp rõ ràng, tri thức bản chất mở và chuyên môn thực chiến từ các chuyên gia.
-            </p>
-
-            {/* Dual CTA: Primary & Secondary */}
-            <div className="flex flex-wrap items-center gap-3.5 pt-1">
-              <HomeLearningCta />
-              <Button
-                asChild
-                variant="outline"
-                size="lg"
-                className="rounded-xl border-border/80 bg-white/80 font-bold shadow-xs hover:bg-white"
-              >
-                <Link href="/creator-paths">
-                  <BookOpen className="size-4 mr-2" aria-hidden="true" />
-                  Nội dung từ Creator
-                </Link>
-              </Button>
-            </div>
-
-            {/* Trust Indicators Strip */}
-            <div className="grid grid-cols-2 gap-2.5 border-t border-border/50 pt-4 text-xs text-muted-foreground sm:flex sm:flex-wrap sm:items-center sm:gap-x-4">
-              <div className="flex items-center gap-1.5 font-medium">
-                <span className="flex size-4.5 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-700">
-                  <Check className="size-3" aria-hidden="true" />
-                </span>
-                <span>100% Tri thức cốt lõi mở</span>
-              </div>
-              <div className="flex items-center gap-1.5 font-medium">
-                <span className="flex size-4.5 items-center justify-center rounded-full bg-primary/15 text-primary">
-                  <Route className="size-3" aria-hidden="true" />
-                </span>
-                <span>Nguồn tài liệu gốc</span>
-              </div>
-              <div className="flex items-center gap-1.5 font-medium">
-                <span className="flex size-4.5 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-700">
-                  <ShieldCheck className="size-3" aria-hidden="true" />
-                </span>
-                <span>Minh bạch cam kết</span>
-              </div>
-              <div className="flex items-center gap-1.5 font-medium">
-                <span className="flex size-4.5 items-center justify-center rounded-full bg-sky-500/15 text-sky-700">
-                  <CheckCircle2 className="size-3" aria-hidden="true" />
-                </span>
-                <span>Học tự do theo nhịp riêng</span>
-              </div>
-            </div>
+            <ul className="home-hero-assurances" aria-label="Cam kết của NexEdu">
+              <li><CheckCircle2 aria-hidden="true" />Tri thức cốt lõi mở</li>
+              <li><BookOpen aria-hidden="true" />Nguồn tài liệu gốc</li>
+              <li><ShieldCheck aria-hidden="true" />Minh bạch cam kết</li>
+              <li><CheckCircle2 aria-hidden="true" />Học theo nhịp riêng</li>
+            </ul>
           </div>
-
-          {/* Right Column: Living Animated Roadmap Centerpiece */}
-          <HeroLivingRoadmap />
+          <Suspense fallback={<div className="home-preview-loading"><LoadingState compact title="Đang mở lộ trình mẫu…" /></div>}><HeroPreview /></Suspense>
         </div>
       </section>
 
-      {/* SECTION 2: WHY NEXEDU - PRODUCT BENTO GRID WITH RICH VISUAL DIVERSITY */}
-      <section className="space-y-10" aria-labelledby="core-values-title">
-        <div className="text-center max-w-3xl mx-auto space-y-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
-            <Sparkles className="size-3.5" aria-hidden="true" />
-            Triết lý đào tạo vững chắc
-          </div>
-          <h2 id="core-values-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-            Cấu trúc tri thức rõ ràng, không học lan man
-          </h2>
-          <p className="text-sm md:text-base leading-relaxed text-muted-foreground">
-            NexEdu định vị từng khái niệm trên sơ đồ phát triển năng lực dài hạn, giúp bạn biết chính xác mình đang ở đâu và cần học gì tiếp theo.
-          </p>
+      <section className="home-container home-section" aria-labelledby="home-knowledge-title">
+        <div className="home-section-intro home-centered-intro">
+          <h2 id="home-knowledge-title" className="home-section-title">Cấu trúc tri thức rõ ràng, không học lan man</h2>
+          <p className="home-section-description">NexEdu đặt từng chủ đề trong bức tranh kiến thức chung, giúp bạn biết mình đang ở đâu và chọn bước học tiếp theo.</p>
         </div>
-
-        {/* Asymmetric Bento Grid (Rich visual contrast to eliminate Card Fatigue) */}
-        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {/* Bento Card 1: 3-Tier Visual Tree on Light Blue-Glass Blueprint Surface (Col-span 2 on lg) */}
-          <div className="lg:col-span-2 relative flex flex-col justify-between overflow-hidden rounded-3xl border border-primary/25 bg-gradient-to-br from-blue-50/95 via-white/95 to-indigo-50/85 p-6 md:p-8 shadow-lg shadow-blue-900/5 backdrop-blur-xl text-foreground">
-            {/* Subtle background blueprint grid */}
-            <div
-              className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(37,99,235,0.12)_1px,transparent_1px)] bg-[size:24px_24px] opacity-60"
-              aria-hidden="true"
-            />
-
-            <div className="relative z-10 space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="flex size-10 items-center justify-center rounded-2xl bg-primary/10 text-primary border border-primary/20">
-                  <Network className="size-5" aria-hidden="true" />
-                </span>
-                <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
-                  Phân cấp 3 tầng chuẩn hóa
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xl md:text-2xl font-bold tracking-tight text-foreground">
-                  Bản đồ tri thức hình cây phân cấp 3 tầng rõ ràng
-                </h3>
-                <p className="text-sm leading-relaxed text-muted-foreground max-w-xl">
-                  Không còn cảm giác ngụp lặn giữa hàng trăm video ngẫu nhiên. Mọi chủ đề được phân định mức độ ưu tiên khoa học:
-                </p>
-              </div>
-            </div>
-
-            {/* Visual 3-Tier Architecture Display */}
-            <div className="relative z-10 mt-6 pt-5 border-t border-primary/15 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-2xl border border-blue-200 bg-blue-50/85 p-4 shadow-2xs">
-                <span className="inline-block rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
-                  01. Required
-                </span>
-                <h4 className="text-xs font-bold text-blue-950">Kiến thức Cốt lõi</h4>
-                <p className="text-[11px] text-blue-900/80 mt-1">HTTP, REST, Git CLI, Cấu trúc dữ liệu & Linux</p>
-              </div>
-
-              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/85 p-4 shadow-2xs">
-                <span className="inline-block rounded-md bg-indigo-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
-                  02. Recommended
-                </span>
-                <h4 className="text-xs font-bold text-indigo-950">Chuyên môn Khuyến nghị</h4>
-                <p className="text-[11px] text-indigo-900/80 mt-1">Java / Spring Boot, React 19, SQL & CSDL Quan hệ</p>
-              </div>
-
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/85 p-4 shadow-2xs">
-                <span className="inline-block rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
-                  03. Optional
-                </span>
-                <h4 className="text-xs font-bold text-emerald-950">Thực chiến & Mở rộng</h4>
-                <p className="text-[11px] text-emerald-900/80 mt-1">Docker Container, CI/CD Pipeline, Cloud AWS</p>
-              </div>
+        <div className="home-knowledge-features">
+          <div className="home-feature home-feature-hierarchy">
+            <Network className="home-feature-icon" aria-hidden="true" />
+            <h3>Bản đồ tri thức phân cấp 3 tầng</h3>
+            <p>Phân biệt phần nền tảng cần nắm, chuyên môn nên học và những hướng mở rộng phù hợp với mục tiêu.</p>
+            <div className="home-knowledge-levels">
+              <div><span>Cốt lõi · Required</span><strong>Kiến thức nền tảng</strong><p>HTTP, REST, Git, cấu trúc dữ liệu</p></div>
+              <div><span>Khuyến nghị · Recommended</span><strong>Chuyên môn theo hướng đi</strong><p>Java, Spring Boot, React, SQL</p></div>
+              <div><span>Mở rộng · Optional</span><strong>Thực hành chuyên sâu</strong><p>Docker, CI/CD, Cloud</p></div>
             </div>
           </div>
-
-          {/* Bento Card 2: Tri thức bản chất tiếng Việt & Nguồn uy tín (Crisp White Card) */}
-          <div className="flex flex-col justify-between rounded-3xl border border-white/90 bg-white/85 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="flex size-10 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
-                  <FileCode2 className="size-5" aria-hidden="true" />
-                </span>
-                <Badge variant="outline" className="border-indigo-300 bg-indigo-50 text-xs font-bold text-indigo-900">
-                  Bản chất cơ chế
-                </Badge>
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xl font-bold text-foreground">
-                  Tri thức bản chất tiếng Việt
-                </h3>
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  Mỗi node kiến thức được tóm lược ngắn gọn, trực diện, giải thích bản chất cơ chế vận hành thay vì lý thuyết suông.
-                </p>
-              </div>
-            </div>
-
-            {/* Reputable Global Documentation Tags */}
-            <div className="mt-6 border-t border-border/50 pt-4 space-y-2">
-              <span className="text-[11px] font-medium text-muted-foreground block">
-                Đối chiếu trực tiếp nguồn chuẩn mực:
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {['MDN Web Docs', 'RFC Protocols', 'Oracle Java', 'Docker Docs', 'Linux Foundation'].map((org) => (
-                  <span
-                    key={org}
-                    className="rounded-lg border border-border/60 bg-white/95 px-2 py-1 text-[11px] font-semibold text-foreground/85 shadow-2xs"
-                  >
-                    {org}
-                  </span>
-                ))}
-              </div>
-            </div>
+          <div className="home-feature">
+            <BookOpen className="home-feature-icon" aria-hidden="true" />
+            <h3>Tri thức bản chất tiếng Việt</h3>
+            <p>Tóm lược ngắn gọn, giải thích cơ chế vận hành và có nguồn tham khảo để bạn đọc sâu hơn.</p>
+            <p className="home-source-note">Đối chiếu tài liệu gốc như MDN Web Docs, RFC, Oracle và Docker Docs.</p>
           </div>
-
-          {/* Bento Card 3: Theo dõi tiến độ học thực chất (Integrated Bottom Tile) */}
-          <div className="lg:col-span-3 flex flex-col md:flex-row md:items-center justify-between gap-6 rounded-3xl border border-white/85 bg-white/80 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
-            <div className="space-y-2 max-w-2xl">
-              <div className="flex items-center gap-2">
-                <span className="flex size-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-                  <CheckCircle2 className="size-4.5" aria-hidden="true" />
-                </span>
-                <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-900">
-                  Theo dõi tiến độ
-                </Badge>
-              </div>
-              <h3 className="text-xl font-bold text-foreground">
-                Tự theo dõi tiến độ & ghi chú từng chủ đề
-              </h3>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                Đánh dấu trạng thái học, lưu ghi chú cá nhân và luyện tập củng cố trên từng chủ đề để biết rõ mình đang ở đâu trên toàn bộ lộ trình.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="rounded-2xl border border-emerald-300/80 bg-emerald-50/80 px-4 py-2.5 text-xs font-bold text-emerald-900 flex items-center gap-2 shadow-2xs">
-                <Check className="size-4 text-emerald-600" aria-hidden="true" />
-                <span>Không học vẹt lý thuyết</span>
-              </div>
-              <div className="rounded-2xl border border-blue-300/80 bg-blue-50/80 px-4 py-2.5 text-xs font-bold text-blue-900 flex items-center gap-2 shadow-2xs">
-                <Zap className="size-4 text-blue-600" aria-hidden="true" />
-                <span>Phản hồi kết quả tức thì</span>
-              </div>
-            </div>
+          <div className="home-feature home-feature-progress">
+            <div><NotebookPen className="home-feature-icon" aria-hidden="true" /><h3>Tự theo dõi tiến độ & ghi chú từng chủ đề</h3><p>Đánh dấu trạng thái học, lưu ghi chú cá nhân và luyện tập củng cố trên từng chủ đề.</p></div>
+            <span><Check aria-hidden="true" />Học tự do theo nhịp riêng</span>
           </div>
         </div>
       </section>
 
-      {/* SECTION 3: ROADMAP DISCOVERY - ROLE & SKILL ROADMAPS */}
-      <Suspense fallback={<LoadingState compact title="Đang tải danh mục lộ trình..." />}>
-        <FeaturedRoadmapsSection />
-      </Suspense>
+      <Suspense fallback={<div className="home-container home-section"><LoadingState compact title="Đang tải danh mục lộ trình…" /></div>}><FeaturedRoadmapsSection /></Suspense>
+      <Suspense fallback={<div className="home-container home-section"><LoadingState compact title="Đang tải nội dung Creator…" /></div>}><CreatorSection /></Suspense>
 
-      {/* SECTION 3B: PUBLISHED CREATOR PATHS */}
-      <Suspense fallback={<LoadingState compact title="Đang tải lộ trình Creator..." />}>
-        <CreatorSection />
-      </Suspense>
-
-      {/* SECTION 4: HOW NEXEDU WORKS - CONNECTED 4-STEP VISUAL PIPELINE */}
-      <section className="space-y-10" aria-labelledby="how-it-works-title">
-        <div className="text-center max-w-3xl mx-auto space-y-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
-            <Layers className="size-3.5" aria-hidden="true" />
-            Quy trình học tập 4 bước
-          </div>
-          <h2 id="how-it-works-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-            Hành trình chuẩn hóa giúp bạn tự chủ năng lực công nghệ
-          </h2>
-          <p className="text-sm md:text-base leading-relaxed text-muted-foreground">
-            Mỗi chặng đều có mục tiêu đo lường rõ ràng, dẫn dắt bạn từ người mới bắt đầu đến khi làm chủ kỹ năng chuyên môn.
-          </p>
+      <section className="home-container home-section" aria-labelledby="how-nexedu-works-title">
+        <div className="home-section-intro home-centered-intro">
+          <h2 id="how-nexedu-works-title" className="home-section-title">Hành trình học tập theo nhịp của bạn</h2>
+          <p className="home-section-description">Bốn bước từ lựa chọn mục tiêu đến học sâu và thực hành. Bạn tự quyết định thứ tự và tốc độ phù hợp.</p>
         </div>
+        <ol className="home-learning-journey">
+          {LEARNING_STEPS.map(({ icon: Icon, ...step }, index) => (
+            <li key={step.title}>
+              <div className="home-journey-node"><Icon aria-hidden="true" /><span>{index + 1}</span></div>
+              <h3>{step.title}</h3><p>{step.description}</p>
+              <Link href={step.href} className="home-text-link">{step.action}<ArrowRight className="size-4" aria-hidden="true" /></Link>
+            </li>
+          ))}
+        </ol>
+      </section>
 
-        {/* Connected Journey Rail with Visual Pipeline Track */}
-        <div className="relative">
-          {/* Background Connecting Rail Line (Desktop) */}
-          <div
-            className="hidden lg:block absolute top-12 left-12 right-12 h-0.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-500 opacity-30 z-0"
-            aria-hidden="true"
-          />
-
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4 relative z-10">
-            {[
-              {
-                step: '01',
-                actionTag: 'Định hình vai trò',
-                title: 'Chọn mục tiêu nghề nghiệp',
-                desc: 'Chọn lộ trình theo nghề nghiệp (Backend, Frontend, DevOps, AI) hoặc kỹ năng công nghệ cụ thể.',
-                highlight: 'Xác định vị trí bắt đầu',
-                badgeColor: 'bg-blue-600 text-white',
-              },
-              {
-                step: '02',
-                actionTag: 'Sơ đồ phân cấp',
-                title: 'Khám phá cây tri thức',
-                desc: 'Theo dõi toàn cảnh sơ đồ, nắm rõ các điều kiện tiên quyết và các nhánh công nghệ cần trang bị.',
-                highlight: 'Bức tranh toàn cảnh',
-                badgeColor: 'bg-indigo-600 text-white',
-              },
-              {
-                step: '03',
-                actionTag: 'Tri thức bản chất',
-                title: 'Học sâu & Tự luyện',
-                desc: 'Nghiên cứu tài liệu gốc chuẩn mực, đọc tóm lược tiếng Việt súc tích và tự đánh dấu tiến độ cùng ghi chú cá nhân.',
-                highlight: 'Hiểu sâu, nhớ lâu',
-                badgeColor: 'bg-teal-600 text-white',
-              },
-              {
-                step: '04',
-                actionTag: 'Tự chủ tiến độ',
-                title: 'Thực hành & Bứt phá',
-                desc: 'Lưu lộ trình cá nhân, học chuyên sâu các bài giảng cùng Creator và nhận chứng chỉ khi hoàn thành lộ trình Creator đủ điều kiện.',
-                highlight: 'Đạt chuẩn năng lực',
-                badgeColor: 'bg-emerald-600 text-white',
-              },
-            ].map((item) => (
-              <div
-                key={item.step}
-                className="group relative flex flex-col justify-between rounded-3xl border border-white/85 bg-white/80 p-6 shadow-md shadow-blue-900/5 backdrop-blur-md transition-all duration-300 hover:-translate-y-1.5 hover:bg-white/95 hover:shadow-xl hover:shadow-blue-900/10"
-              >
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className={`flex size-10 items-center justify-center rounded-2xl ${item.badgeColor} font-mono text-base font-black shadow-sm`}>
-                      {item.step}
-                    </span>
-                    <span className="rounded-full bg-muted/70 px-2.5 py-0.5 text-[11px] font-bold text-muted-foreground">
-                      {item.actionTag}
-                    </span>
-                  </div>
-
-                  <div className="space-y-2">
-                    <h3 className="text-lg font-bold text-foreground transition-colors group-hover:text-primary">
-                      {item.title}
-                    </h3>
-                    <p className="text-xs md:text-sm leading-relaxed text-muted-foreground">
-                      {item.desc}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-5 border-t border-border/50 pt-3">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-primary">
-                    <Check className="size-3.5" aria-hidden="true" />
-                    {item.highlight}
-                  </span>
-                </div>
-              </div>
-            ))}
+      <section className="home-container home-section home-panel" aria-labelledby="nexedu-ai-title">
+        <div className="home-section-intro">
+          <h2 id="nexedu-ai-title" className="home-section-title">Một trợ lý AI, đồng hành xuyên suốt hành trình học</h2>
+          <p className="home-section-description">Từ giải đáp theo chủ đề đang học, ôn tập và phân tích kiến thức đến đối chiếu lộ trình với CV hoặc mô tả công việc.</p>
+        </div>
+        <div className="home-ai-cards">
+          <div className="home-ai-card">
+            <MessagesSquare className="home-feature-icon" aria-hidden="true" />
+            <h3>NexEdu AI</h3>
+            <p>Làm rõ khái niệm theo ngữ cảnh đang học, ôn tập chủ động và tiếp tục hỏi đáp trong cùng hội thoại.</p>
+            <Button asChild><Link href="/ai">Mở NexEdu AI<ArrowRight aria-hidden="true" /></Link></Button>
+          </div>
+          <div className="home-ai-card">
+            <FileSearch className="home-feature-icon" aria-hidden="true" />
+            <h3>Phân tích & nghiên cứu</h3>
+            <p>Đối chiếu tài liệu, tổng hợp vấn đề kỹ thuật có nguồn tham khảo và lưu kết quả trong cuộc trò chuyện.</p>
+            <Button asChild variant="outline"><Link href="/ai">Phân tích cùng AI<ArrowRight aria-hidden="true" /></Link></Button>
+          </div>
+          <div className="home-ai-card">
+            <Route className="home-feature-icon" aria-hidden="true" />
+            <h3>Lộ trình từ CV / JD</h3>
+            <p>Kết nối kỹ năng trong hồ sơ hoặc mô tả công việc với Catalog NexEdu để tìm hướng học phù hợp.</p>
+            <Button asChild variant="outline"><Link href="/my-roadmaps/intelligence">Đối chiếu CV / JD<ArrowRight aria-hidden="true" /></Link></Button>
           </div>
         </div>
       </section>
 
-      {/* SECTION 5A: UNIFIED AI ASSISTANTS ECOSYSTEM */}
-      <section
-        className="relative overflow-hidden rounded-3xl border border-border/75 bg-card/85 p-6 shadow-lg shadow-primary/5 backdrop-blur-xl md:p-10"
-        aria-labelledby="nexedu-ai-ecosystem-title"
-      >
-        <div
-          className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-primary/10 blur-3xl"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute -bottom-24 -left-24 size-72 rounded-full bg-info/10 blur-3xl"
-          aria-hidden="true"
-        />
-
-        <div className="relative z-10 space-y-8">
-          <div className="max-w-2xl space-y-3">
-            <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-semibold text-primary">
-              <Sparkles className="size-3.5" aria-hidden="true" />
-              Trợ lý AI NexEdu
-            </div>
-            <h2
-              id="nexedu-ai-ecosystem-title"
-              className="text-2xl font-black tracking-tight text-foreground sm:text-3xl"
-            >
-              Ba trợ lý AI đồng hành xuyên suốt hành trình học
-            </h2>
-            <p className="text-sm leading-relaxed text-muted-foreground md:text-base">
-              Từ giải đáp theo đúng mục đang học, nghiên cứu công nghệ chuyên sâu đến xây lộ trình cá nhân hóa từ CV hoặc mô tả công việc.
-            </p>
-          </div>
-
-          <div className="grid gap-5 md:grid-cols-3">
-            {[
-              {
-                id: 'agent1',
-                href: '/ai',
-                tag: 'Trợ lý hợp nhất',
-                title: 'NexEdu AI',
-                description: 'Giải thích bản chất kiến thức theo ngữ cảnh chủ đề đang học, ôn tập chủ động và đề xuất lộ trình cá nhân qua hội thoại.',
-                highlights: [
-                  'Giải đáp đúng ngữ cảnh node & học liệu',
-                  'Đề xuất & tạo My Roadmap linh hoạt',
-                ],
-                cta: 'Mở NexEdu AI',
-                tone: 'primary' as const,
-                avatar: <Agent1Avatar className="size-6" />,
-              },
-              {
-                id: 'agent2',
-                href: '/ai',
-                tag: 'Phân tích đa nguồn',
-                title: 'Phân tích & nghiên cứu',
-                description: 'Tổng hợp và so sánh chủ đề kỹ thuật chuyên sâu có dẫn chứng rõ ràng, theo dõi tiến trình và lưu kết quả trong cuộc trò chuyện.',
-                highlights: [
-                  'Phân tích có nguồn tham khảo minh bạch',
-                  'Tổng hợp cấu trúc rõ ràng & tái sử dụng',
-                ],
-                cta: 'Bắt đầu phân tích trên AI',
-                tone: 'info' as const,
-                avatar: <Agent2Avatar className="size-6" />,
-              },
-              {
-                id: 'career',
-                href: '/my-roadmaps/intelligence',
-                tag: 'Cá nhân hóa từ hồ sơ',
-                title: 'Lộ trình từ CV / JD',
-                description: 'Trích xuất kỹ năng từ CV hoặc mô tả công việc (văn bản, PDF), đối chiếu catalog NexEdu để dựng lộ trình phù hợp.',
-                highlights: [
-                  'Đọc PDF trên thiết bị, giữ quyền kiểm soát',
-                  'Đối chiếu học liệu chuẩn & tạo My Roadmap',
-                ],
-                cta: 'Tạo lộ trình từ CV / JD',
-                tone: 'primary' as const,
-                avatar: <CareerRoadmapAvatar className="size-6" />,
-              },
-            ].map((tool) => (
-              <div
-                key={tool.id}
-                className="group flex flex-col justify-between gap-5 rounded-2xl border border-border/70 bg-background/85 p-5 shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/35 hover:bg-card hover:shadow-md"
-              >
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={
-                        tool.tone === 'info'
-                          ? 'flex size-11 shrink-0 items-center justify-center rounded-2xl border border-info/25 bg-info/10'
-                          : 'flex size-11 shrink-0 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10'
-                      }
-                    >
-                      {tool.avatar}
-                    </span>
-                    <span
-                      className={
-                        tool.tone === 'info'
-                          ? 'rounded-full border border-info/25 bg-info/10 px-2.5 py-0.5 text-[11px] font-semibold text-info'
-                          : 'rounded-full border border-primary/20 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary'
-                      }
-                    >
-                      {tool.tag}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <h3 className="text-lg font-bold tracking-tight text-foreground">{tool.title}</h3>
-                    <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
-                      {tool.description}
-                    </p>
-                  </div>
-
-                  <ul className="space-y-1.5 border-t border-border/50 pt-3 text-xs text-muted-foreground">
-                    {tool.highlights.map((point) => (
-                      <li key={point} className="flex items-start gap-2">
-                        <Check className="mt-0.5 size-3.5 shrink-0 text-success" aria-hidden="true" />
-                        <span>{point}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <Button
-                  asChild
-                  variant={tool.id === 'agent1' ? 'default' : 'outline'}
-                  className="w-full justify-between rounded-xl font-semibold"
-                >
-                  <Link href={tool.href}>
-                    <span>{tool.cta}</span>
-                    <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-                  </Link>
-                </Button>
-              </div>
-            ))}
-          </div>
+      <section className="home-container home-section home-panel home-trust-section" aria-labelledby="transparency-title">
+        <div className="home-section-intro">
+          <h2 id="transparency-title" className="home-section-title">Học tập thực chất, tôn trọng người học</h2>
+          <p className="home-section-description">Kiến thức có nguồn, nội dung có phạm vi và lựa chọn có thông tin rõ ràng.</p>
+        </div>
+        <div className="home-trust-points">
+          {TRANSPARENCY_POINTS.map(point => (
+            <div key={point.title}><Check aria-hidden="true" /><h3>{point.title}</h3><p>{point.description}</p></div>
+          ))}
         </div>
       </section>
-
-      {/* SECTION 5C: 4 PILLARS OF TRANSPARENCY */}
-      <section className="rounded-3xl border border-white/90 bg-white/80 p-8 shadow-lg shadow-blue-900/5 backdrop-blur-xl md:p-12">
-        <div className="grid gap-8 lg:grid-cols-[1fr_1.5fr] lg:items-center">
-          <div className="space-y-3.5">
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-600/30 bg-emerald-50 px-3.5 py-1 text-xs font-bold text-emerald-900">
-              <ShieldCheck className="size-3.5" aria-hidden="true" />
-              Cam kết minh bạch của NexEdu
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-              Học tập thực chất, tôn trọng người học
-            </h2>
-            <p className="text-sm md:text-base leading-relaxed text-muted-foreground">
-              Chúng tôi xây dựng NexEdu với nguyên tắc minh bạch tối đa: không quảng cáo giật gân, không cam kết đầu ra phi thực tế và không giấu kiến thức cơ bản sau tường phí.
-            </p>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            {[
-              {
-                title: '100% Tri thức cốt lõi mở',
-                desc: 'Mọi lộ trình chuẩn hóa và tóm lược kiến thức nền tảng đều mở tự do cho mọi người học.',
-              },
-              {
-                title: 'Rõ ràng điều kiện hỗ trợ',
-                desc: 'Khóa học từ Creator ghi rõ phạm vi hỗ trợ: có giải đáp trực tiếp hay chỉ cung cấp tài liệu tự học.',
-              },
-              {
-                title: 'Theo dõi tiến độ trung thực',
-                desc: 'Trạng thái hoàn thành được tách bạch giữa tự đánh dấu trên Roadmap cá nhân và hoàn thành lộ trình Creator, không thổi phồng thành tích.',
-              },
-              {
-                title: 'Nguồn tài liệu chuẩn mực',
-                desc: 'Mọi khái niệm đều được đối chiếu với tài liệu gốc chính thống (MDN, RFC, Oracle, Linux Foundation).',
-              },
-            ].map((item) => (
-              <div
-                key={item.title}
-                className="flex flex-col gap-2 rounded-2xl border border-border/60 bg-white/70 p-4 shadow-2xs backdrop-blur-sm"
-              >
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="size-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                  <h3 className="font-bold text-sm text-foreground">{item.title}</h3>
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground pl-6">{item.desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 6: HIGH-IMPACT FINAL CONVERSION BANNER */}
-      <section className="relative overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-primary/15 via-blue-500/10 to-white/85 p-8 text-center shadow-xl shadow-blue-900/10 backdrop-blur-xl md:p-14">
-        {/* Ambient Radial Lights */}
-        <div
-          className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 size-96 rounded-full bg-primary/20 blur-3xl"
-          aria-hidden="true"
-        />
-
-        <div className="relative z-10 max-w-2xl mx-auto space-y-6">
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-4 py-1 text-xs font-bold text-primary">
-            <Sparkles className="size-3.5" aria-hidden="true" />
-            Khởi đầu hành trình ngay hôm nay
-          </div>
-
-          <h2 className="text-3xl sm:text-4xl lg:text-[2.6rem] font-black tracking-tight text-foreground text-balance leading-tight">
-            Sẵn sàng làm chủ con đường công nghệ của bạn?
-          </h2>
-
-          <p className="text-sm md:text-base leading-relaxed text-muted-foreground text-pretty max-w-xl mx-auto">
-            Khám phá lộ trình theo vai trò nghề nghiệp hoặc kỹ năng mục tiêu. Toàn bộ kiến thức nền tảng hoàn toàn mở và miễn phí.
-          </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-3.5 pt-2">
-            <HomeLearningCta className="rounded-xl font-bold shadow-lg shadow-primary/25 hover:shadow-primary/35" />
-            <HomeFinalSecondaryCta />
-          </div>
-
-          <p className="text-xs text-muted-foreground font-medium pt-2">
-            Không cần thẻ tín dụng · Truy cập tức thì toàn bộ sơ đồ tri thức mở
-          </p>
+      <section className="home-container home-final-section" aria-labelledby="home-final-title">
+        <div className="home-final-composition"><div><h2 id="home-final-title">Sẵn sàng làm chủ con đường công nghệ của bạn?</h2><p>Khám phá lộ trình theo vai trò nghề nghiệp hoặc kỹ năng mục tiêu. Kiến thức nền tảng mở để bạn bắt đầu.</p></div>
+          <div className="home-final-actions"><HomeLearningCta className="font-medium" /><HomeFinalSecondaryCta /></div>
         </div>
       </section>
     </PublicPageShell>

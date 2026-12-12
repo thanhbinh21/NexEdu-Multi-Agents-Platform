@@ -25,9 +25,10 @@ import { parseWorkingState } from './unified-context.js';
 import type { RemoteCompanionContextResolver } from './remote-companion-context.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapPage, getPublicRoadmapDetailPage } from './course-roadmap.source.js';
 import { randomUUID } from 'node:crypto';
+import { persistConversationMemory } from './conversation-memory.js';
 import type { Readable } from 'node:stream';
 import { CompanionAttachmentClient } from '../integrations/media/companion-attachment.client.js';
-import { allocateExecutionSlot, bindBackgroundJob, lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
+import { allocateExecutionSlot, bindBackgroundJob, isReadOnlyUnifiedCompanionTurn, lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
 import { loadAuthorityCapacityPolicy } from '../learning-research/research-scheduling.js';
 import { allowsBackgroundClaim, readBackgroundTransportLane } from '../learning-operator/jobs/background-job-lane.js';
 import { enqueueBackgroundJob } from '../learning-operator/jobs/background-job-outbox.js';
@@ -3018,8 +3019,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   }
 
   abort(turnId: string) { this.aborts.get(turnId)?.abort(); }
-  runClaimed(lease: CompanionLease, signal: AbortSignal, activeDeadlineAt: Date): Promise<void> {
-    return this.run(lease, signal, activeDeadlineAt.toISOString());
+  runClaimed(lease: CompanionLease, signal: AbortSignal, activeDeadlineAt: Date, backgroundJob?: AiBackgroundJob): Promise<'DEFERRED' | void> {
+    return this.run(lease, signal, activeDeadlineAt.toISOString(), backgroundJob);
   }
 
   private async refreshRuntimeConfig(actor?: TaskActor) {
@@ -3102,7 +3103,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       termsVersion: enabled ? this.config.termsVersion : null,
       profileVersion: enabled ? this.config.profileVersion : null,
       ...(backupConsentProfile ? { backupConsentProfile } : {}),
-      features: { history: true, actions: actionsEnabled, context: enabled && !!this.contexts, practice: false, images: imagesEnabled, memory: false },
+      features: { history: true, actions: actionsEnabled, context: enabled && !!this.contexts, practice: false, images: imagesEnabled, memory: Boolean(unifiedConsentProfile) },
       ...(enabled ? {
         imagePolicy: {
           enabled: imagesEnabled,
@@ -5534,17 +5535,27 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         return { row: turn, abort: false };
       }
       if (turn.status === 'UNKNOWN') return { row: turn, abort: false };
+      if (turn.status === 'RUNNING' && !reconciliation) throw operatorError('STALE_TASK');
       if (turn.status !== 'COMPLETED' && turn.status !== 'FAILED' && turn.status !== 'CANCELLED' && turn.status !== 'UNKNOWN') {
         if (!reconciliation && conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
         const reconciled = this.reconciledTurnDispatch(turn, reconciliation);
-        const uncertain = turn.status === 'RUNNING' && reconciled.dispatchState !== 'NOT_SENT';
+        const unified = record(turn.input) && record(turn.input.unified) ? turn.input.unified : undefined;
+        const runId = typeof unified?.runId === 'string' ? unified.runId : undefined;
+        const queuedRunCancellation = turn.status === 'QUEUED' && runId
+          ? await this.unified?.ledger.cancelQueuedRunIn(tx, { runId, turnId: turn.id, ownerId: turn.ownerId,
+            conversationId: turn.conversationId, ...(typeof unified?.sessionId === 'string' ? { sessionId: unified.sessionId } : {}) })
+          : undefined;
+        const queuedUnified = turn.status === 'QUEUED' && runId !== undefined;
+        const uncertain = queuedUnified ? queuedRunCancellation?.status !== 'CANCELLED'
+          : turn.status === 'RUNNING' && reconciled.dispatchState !== 'NOT_SENT';
         const status = uncertain ? 'UNKNOWN' : 'CANCELLED';
+        const dispatchState = uncertain ? 'UNKNOWN' : queuedRunCancellation?.dispatchState ?? reconciled.dispatchState;
         const journal = reconciled.journal;
         const nextJournal = journal;
         const parentRef = await this.settleCancelledFollowupComposition(tx, actor.userId, conversationId, turn, status);
         const updated = await tx.learningCompanionTurn.update({ where: { id: turn.id }, data: {
           status, revision: { increment: 1 }, reason: uncertain ? 'UNKNOWN_OUTCOME' : 'CANCELLED',
-          dispatchState: uncertain ? 'UNKNOWN' : reconciled.dispatchState,
+          dispatchState,
           ...(nextJournal ? { usageJournal: operatorJson(nextJournal) } : {}),
           ...(uncertain ? { input: Prisma.DbNull, result: Prisma.DbNull, cancelReceipt: Prisma.DbNull }
             : { cancelReceipt: operatorJson({ requestId: request.requestId, hash }) }),
@@ -5837,6 +5848,12 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         },
       });
     }
+    if (typeof tx.aiLearnerMemory?.updateMany === 'function') {
+      await tx.aiLearnerMemory.updateMany({
+        where: { conversationId, ownerId, tombstonedAt: null },
+        data: { observation: null, topic: '', tombstonedAt: now, revision: { increment: 1 } },
+      });
+    }
     if (typeof tx.aiChildTask?.updateMany === 'function') {
       if (cancelActive) {
         await tx.aiChildTask.updateMany({
@@ -5986,7 +6003,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (typeof tx.aiStudySession?.updateMany === 'function') {
         await tx.aiStudySession.updateMany({
           where: { payloadExpiresAt: { lte: now }, tombstonedAt: null },
-          data: { status: 'EXPIRED', tombstonedAt: now, goal: null, sourceRefs: Prisma.DbNull, question: Prisma.DbNull, openQuestionId: null, feedback: null, hint: null, explanation: null, summary: null, pendingTurnId: null },
+          data: { status: 'EXPIRED', tombstonedAt: now, goal: null, sourceRefs: Prisma.DbNull, studyState: Prisma.DbNull, question: Prisma.DbNull, openQuestionId: null, feedback: null, hint: null, explanation: null, summary: null, pendingTurnId: null },
+        });
+      }
+      if (typeof tx.aiLearnerMemory?.updateMany === 'function') {
+        await tx.aiLearnerMemory.updateMany({
+          where: { expiresAt: { lte: now }, tombstonedAt: null },
+          data: { observation: null, topic: '', tombstonedAt: now, revision: { increment: 1 } },
         });
       }
       if (typeof tx.aiChildTask?.updateMany === 'function') {
@@ -6189,11 +6212,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const busyTasks = await tx.learningOperatorTask.findMany({ where: { writerGeneration, workerSlot: { not: null } },
         select: { workerSlot: true, ownerId: true } });
       const busyTurns = await tx.learningCompanionTurn.findMany({ where: { writerGeneration, workerSlot: { not: null } },
-        select: { workerSlot: true, ownerId: true } });
+        select: { workerSlot: true, ownerId: true, input: true, conversationId: true,
+          conversation: { select: { engineVersion: true } } } });
       const preliminarySlot = Array.from({ length: interactiveSlots }, (_, index) => index + 1)
         .find((slot) => !busyTasks.some((row) => row.workerSlot === slot) && !busyTurns.some((row) => row.workerSlot === slot));
       if (!preliminarySlot) return null;
-      const busyOwnerIds = [...new Set([...busyTasks.map((row) => row.ownerId), ...busyTurns.map((row) => row.ownerId)])];
+      const busyOwnerIds = [...new Set([...busyTasks.map((row) => row.ownerId), ...busyTurns
+        .filter(row => !isReadOnlyUnifiedCompanionTurn(row)).map((row) => row.ownerId)])];
 
       const conversationFilter = legacyEnabled && unifiedProfile
         ? {
@@ -6210,14 +6235,17 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         ...(scopedQualification ? { id: turnId } : {}),
         ...(busyOwnerIds.length ? { ownerId: { notIn: busyOwnerIds } } : {}),
         conversation: conversationFilter },
-        orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }], select: { id: true, ownerId: true, acceptedAt: true, leaseToken: true,
-          backgroundRevision: true, writerGeneration: true, conversation: { select: { profileVersion: true } } } });
+        orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }], select: { id: true, ownerId: true, acceptedAt: true, leaseToken: true, input: true,
+          backgroundRevision: true, writerGeneration: true, conversationId: true,
+          conversation: { select: { profileVersion: true, engineVersion: true } } } });
       if (!turn) return null;
       const allocatedSlot = authorityCap
         ? await allocateExecutionSlot(tx, {
             lane: 'INTERACTIVE',
             ownerId: turn.ownerId,
             targetId: turn.id,
+            targetConversationId: turn.conversationId,
+            target: turn,
             policy: { ...capacityPolicy, interactiveReservedSlots: interactiveSlots },
             now,
           })
@@ -6268,21 +6296,42 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         || turn.backgroundRevision !== job.targetRevision || turn.payloadExpiresAt <= now
         || Date.parse(job.expiresAt) <= now.getTime() || turn.status !== 'RUNNING') return false;
       const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: turn.conversationId },
-        select: { status: true, profileVersion: true, payloadExpiresAt: true } });
+        select: { status: true, engineVersion: true, profileVersion: true, termsVersion: true, payloadExpiresAt: true } });
       if (!conversation || conversation.status !== 'ACTIVE' || conversation.profileVersion !== job.profileVersion
         || conversation.payloadExpiresAt <= now) return false;
       const outbox = await lockBackgroundJob(tx, job);
       if (!outbox || outbox.deliveryState !== 'CLAIMED' || outbox.boundLeaseToken !== lease.leaseToken
-        || outbox.boundWriterGeneration !== generation) return false;
+        || outbox.boundWriterGeneration !== generation || outbox.executionAttempts < 1) return false;
+      const run = await tx.aiUnifiedRun.findUnique({ where: { turnId: turn.id },
+        select: { id: true, ownerId: true, conversationId: true, purpose: true, status: true, revision: true, workflowEpoch: true,
+          writerGeneration: true, termsVersion: true } });
+      const unifiedInput = record(turn.input) && record(turn.input.unified) ? turn.input.unified : undefined;
+      if (!run || run.ownerId !== turn.ownerId || run.conversationId !== turn.conversationId
+        || !['MAIN', 'STUDY'].includes(run.purpose) || run.status !== 'RUNNING' || run.writerGeneration !== generation
+        || run.termsVersion !== conversation.termsVersion || !isReadOnlyUnifiedCompanionTurn({ input: turn.input, conversation })
+        || unifiedInput?.runId !== run.id || unifiedInput?.purpose !== run.purpose) return false;
+      const steps = await tx.aiRunStepReservation.findMany({ where: { runId: run.id },
+        select: { status: true, providerRequestId: true } });
+      const reserved = steps.filter(step => step.status === 'RESERVED');
+      if (reserved.length !== 1 || steps.some(step => ['UNKNOWN', 'SENT'].includes(step.status))
+        || typeof reserved[0]?.providerRequestId !== 'string') return false;
+      const providerRequest = await tx.aiProviderRequest.findUnique({ where: { callerService_requestId: {
+        callerService: 'ai-service', requestId: reserved[0]!.providerRequestId,
+      } }, select: { id: true } });
+      if (providerRequest) return false;
+      const requeuedRun = await tx.aiUnifiedRun.updateMany({ where: { id: run.id, ownerId: turn.ownerId,
+        conversationId: turn.conversationId, status: 'RUNNING', revision: run.revision, workflowEpoch: run.workflowEpoch,
+        writerGeneration: generation }, data: { status: 'QUEUED' } });
+      if (!requeuedRun.count) throw operatorError('STALE_TASK');
       const released = await tx.learningCompanionTurn.updateMany({ where: { id: turn.id, writerGeneration: generation,
         leaseToken: lease.leaseToken, workerSlot: lease.workerSlot, status: 'RUNNING', backgroundRevision: job.targetRevision,
         payloadExpiresAt: { gt: now } }, data: {
         status: 'QUEUED', revision: { increment: 1 }, workerSlot: null, leaseToken: { increment: 1 },
         heartbeatAt: null, leaseUntil: null,
       } });
-      if (!released.count) return false;
+      if (!released.count) throw operatorError('STALE_TASK');
       await tx.aiAgentJobOutbox.update({ where: { id: outbox.id }, data: {
-        deliveryState: 'RETRY_WAIT', nextAttemptAt: new Date(Date.now() + 30_000), boundLeaseToken: null,
+        deliveryState: 'RETRY_WAIT', executionAttempts: { decrement: 1 }, nextAttemptAt: new Date(Date.now() + 30_000), boundLeaseToken: null,
         boundWriterGeneration: null, lastErrorCode: reason,
       } });
       return true;
@@ -6366,7 +6415,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       while (!this.stopping && active.size < Math.min(this.config.maxSlots, 2)) {
         const lease = await this.claim();
         if (!lease) break;
-        const running = this.run(lease).finally(() => active.delete(running));
+        const running = this.run(lease).then(() => undefined).finally(() => active.delete(running));
         active.add(running);
       }
       if (!active.size) break;
@@ -6375,7 +6424,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     await Promise.all(active);
   }
 
-  private async run(lease: CompanionLease, parentSignal?: AbortSignal, activeDeadlineAt?: string) {
+  private async run(lease: CompanionLease, parentSignal?: AbortSignal, activeDeadlineAt?: string,
+    backgroundJob?: AiBackgroundJob): Promise<'DEFERRED' | void> {
     const controller = new AbortController();
     const abortFromParent = () => controller.abort(parentSignal?.reason ?? new Error('Aborted'));
     if (parentSignal?.aborted) abortFromParent();
@@ -6401,7 +6451,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       const correlationId = safeCompanionTraceId(record(preloadedRow?.input) ? preloadedRow.input.traceId : undefined, lease.turnId);
       console.info('[CompanionService] Turn dequeued', { code: 'TURN_DEQUEUED', turnId: lease.turnId,
         traceId: correlationId, workerSlot: lease.workerSlot });
-      await this.processTurn(lease, controller.signal, deadlineAt, preloadedRow);
+      await this.processTurn(lease, controller.signal, deadlineAt, preloadedRow, backgroundJob);
     } catch (error) {
       const queuedTurn = preloadedRow ?? await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { input: true } }).catch(() => null);
       const correlationId = safeCompanionTraceId(record(queuedTurn?.input) ? queuedTurn.input.traceId : undefined, lease.turnId);
@@ -6418,6 +6468,41 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           ? { zodPaths: (error as { issues: Array<{ path?: unknown[]; code?: string }> }).issues.slice(0, 4).map(i => `${i.code}:${(i.path ?? []).join('.')}`) }
           : {}),
       });
+      if (error instanceof AiCapabilityError && error.code === 'CAPACITY_WAIT' && backgroundJob
+        && preloadedRow?.conversation.engineVersion === 'UNIFIED_V1'
+        && await this.deferBackgroundClaim(lease, backgroundJob, 'CAPACITY_WAIT')) {
+        console.info('[CompanionService] Turn deferred for capacity', { code: 'CAPACITY_WAIT', turnId: lease.turnId });
+        return 'DEFERRED';
+      }
+      const failureCode = record(error) && typeof error.code === 'string' ? error.code : undefined;
+      if (backgroundJob && preloadedRow?.conversation.engineVersion === 'UNIFIED_V1' && this.unified?.ledger) {
+        const terminal = await this.prisma.$transaction(async tx => {
+          await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+          await operatorAdmissionLock(tx);
+          const current = await lockCompanionTurn(tx, lease.turnId);
+          const now = new Date();
+          if (current.ownerId !== lease.ownerId || current.conversationId !== lease.conversationId
+            || current.status !== 'RUNNING' || current.leaseToken !== lease.leaseToken || current.workerSlot !== lease.workerSlot
+            || current.writerGeneration !== lease.writerGeneration || current.backgroundRevision !== backgroundJob.targetRevision
+            || !current.leaseUntil || current.leaseUntil <= now) return undefined;
+          const candidate = await tx.aiUnifiedRun.findUnique({ where: { turnId: lease.turnId }, select: { id: true } });
+          if (!candidate) return undefined;
+          return this.unified!.ledger.cancelQueuedRunIn(tx, { runId: candidate.id, turnId: lease.turnId,
+            ownerId: lease.ownerId, conversationId: lease.conversationId,
+            terminalStatus: failureCode === 'EXPIRED' ? 'EXPIRED' : 'FAILED',
+            capacityWaitProof: { jobId: backgroundJob.jobId, targetRevision: backgroundJob.targetRevision,
+              deliveryRevision: backgroundJob.deliveryRevision, leaseToken: lease.leaseToken,
+              writerGeneration: lease.writerGeneration } });
+        }, { timeout: 15_000 });
+        if (terminal) {
+          const status = terminal.dispatchState === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED';
+          const reason = status === 'UNKNOWN' ? 'UNKNOWN_OUTCOME'
+            : failureCode && ['SOURCE_UNAVAILABLE','CONSENT_STALE','EXPIRED','STALE_TASK','INVALID_INPUT','QUOTA_EXCEEDED'].includes(failureCode)
+              ? failureCode : 'UNAVAILABLE';
+          await this.finish(lease, status, reason, terminal.dispatchState);
+          return;
+        }
+      }
       const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId } }).catch(() => null);
       if (preloadedRow?.conversation?.engineVersion === 'UNIFIED_V1' && typeof this.prisma.aiUnifiedRun?.findUnique === 'function') {
         let lookupFailed = false;
@@ -6495,7 +6580,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
   private async processTurn(lease: CompanionLease, signal: AbortSignal,
     deadlineAt = new Date(Date.now() + this.config.turnTimeoutMs).toISOString(),
-    preloadedRow?: Awaited<ReturnType<CompanionService['loadRunningTurn']>>) {
+    preloadedRow?: Awaited<ReturnType<CompanionService['loadRunningTurn']>>, backgroundJob?: AiBackgroundJob) {
     await this.refreshRuntimeConfig({ userId: lease.ownerId, userRole: 'learner', traceId: '' });
     const row = preloadedRow !== undefined ? preloadedRow : await this.loadRunningTurn(lease);
     if (!row || row.status !== 'RUNNING' || row.conversation.status !== 'ACTIVE' || row.conversation.payloadExpiresAt <= new Date()) throw operatorError('STALE_TASK');
@@ -6503,13 +6588,14 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (!this.unified) throw operatorError('UNAVAILABLE', 503);
       const stored = row.input as { unified?: { purpose?: string } } | null;
       const outcome = stored?.unified?.purpose === 'STUDY'
-        ? await this.study?.runTurn(lease, row, signal, Date.parse(deadlineAt))
-        : await this.unified.runTurn(lease, row, signal);
+        ? await this.study?.runTurn(lease, row, signal, Date.parse(deadlineAt), backgroundJob)
+        : await this.unified.runTurn(lease, row, signal, backgroundJob);
       if (!outcome) throw operatorError('UNAVAILABLE', 503);
       await this.finish(lease, outcome.status, outcome.reason, outcome.dispatchState, outcome.answer, undefined, outcome.bundle,
         false, undefined, undefined, 'answerPurpose' in outcome && outcome.answerPurpose === 'PERSONAL_ROADMAP_READ'
           ? 'PERSONAL_ROADMAP_READ' : undefined, undefined, undefined,
-        'answerOrigin' in outcome && typeof outcome.answerOrigin === 'string' ? outcome.answerOrigin : undefined);
+        'answerOrigin' in outcome && typeof outcome.answerOrigin === 'string' ? outcome.answerOrigin : undefined,
+        undefined, undefined, 'memoryCandidates' in outcome && Array.isArray(outcome.memoryCandidates) ? outcome.memoryCandidates : undefined);
       return;
     }
     if (!this.config.enabled || this.config.mode === 'OFF' || row.conversation.profileVersion !== this.config.profileVersion || row.conversation.termsVersion !== this.config.termsVersion) {
@@ -8043,7 +8129,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       decision: DelegationDecisionV1;
       packet: ResearchContextPacketV1;
       disclosure: string;
-    }) {
+    }, memoryCandidates?: readonly unknown[]) {
     const current = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { usageJournal: true, result: true } });
     let journal = parseBudgetJournal(current?.usageJournal);
     let projection: Awaited<ReturnType<NonNullable<CompanionAnswerGenerator['getUsageProjection']>>> | undefined;
@@ -8247,6 +8333,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
       } });
       if (!updated.count) throw operatorError('STALE_TASK');
+      if (actualStatus === 'COMPLETED' && memoryCandidates?.length && typeof input.text === 'string') {
+        const sourceConversation = await tx.learningCompanionConversation.findFirst({
+          where: { id: turn.conversationId, ownerId: turn.ownerId, status: 'ACTIVE', payloadExpiresAt: { gt: new Date() } },
+          select: { id: true } });
+        if (sourceConversation) await persistConversationMemory(tx, { ...turn, status: 'COMPLETED',
+          revision: turn.revision + 1, inputText: input.text }, memoryCandidates);
+      }
       settledEvent = { traceId: correlationId, status: actualStatus, dispatchState: aggregateDispatchState,
         ...(actualStatus === 'UNKNOWN' ? { reason: 'UNKNOWN_OUTCOME' } : reason ? { reason } : {}) };
     }, { timeout: 15_000 });

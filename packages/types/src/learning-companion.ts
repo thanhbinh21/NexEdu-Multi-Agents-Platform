@@ -477,6 +477,21 @@ export const companionLearnerFactsV1Schema = z.object({
   total: z.number().int().min(0).max(2_000), completed: z.number().int().min(0).max(2_000), inProgress: z.number().int().min(0).max(2_000),
   cursorItemId: boundedNonblank(120).optional(), nextItemIds: z.array(boundedNonblank(120)).max(3),
 }).strict().refine(value => value.completed + value.inProgress <= value.total);
+export const companionLearningEvidenceV1Schema = z.object({
+  origin: z.literal('LEARNING_EVIDENCE'),
+  kind: z.enum(['VERIFIED_MASTERY', 'DETERMINISTIC_REVIEW']),
+  sourceId: boundedNonblank(160), topicKey: boundedNonblank(120),
+  observedAt: z.string().datetime(), policyVersion: boundedNonblank(160),
+  claimLevel: z.number().int().min(0).max(100).optional(),
+  evidenceLevel: z.number().int().min(0).max(100).optional(),
+  score: z.number().int().min(0).max(100).optional(), isCorrect: z.boolean().optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.kind === 'DETERMINISTIC_REVIEW' && (value.isCorrect === undefined || value.claimLevel !== undefined || value.evidenceLevel !== undefined || value.score !== undefined)) {
+    ctx.addIssue({ code: 'custom', message: 'Review observations cannot assert mastery' });
+  }
+  if (value.kind === 'VERIFIED_MASTERY' && value.isCorrect !== undefined) ctx.addIssue({ code: 'custom', message: 'Mastery is not a single review outcome' });
+});
+export type CompanionLearningEvidenceV1 = z.infer<typeof companionLearningEvidenceV1Schema>;
 export const resolvedCompanionContextSchema = z.object({
   ref: companionContextRefSchema,
   title: boundedNonblank(200),
@@ -485,6 +500,7 @@ export const resolvedCompanionContextSchema = z.object({
   readable: z.literal(true),
   providerDisposition: companionProviderDispositionSchema,
   learnerFacts: companionLearnerFactsV1Schema.optional(),
+  learningEvidence: z.array(companionLearningEvidenceV1Schema).max(20).optional(),
   omittedFields: z.array(boundedNonblank(80)).max(32),
   sourceSummary: z.array(z.object({ id: boundedNonblank(140), kind: z.enum(['ROADMAP', 'SKILL', 'ITEM', 'LESSON']), locator: boundedNonblank(160) }).strict()).max(6),
 }).strict();

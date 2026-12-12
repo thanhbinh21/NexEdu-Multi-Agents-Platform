@@ -55,6 +55,15 @@ const contextDataClass = z.enum(['GENERAL', 'OWNER_SCOPED_READ']);
 const snapshotOwner = z.enum(['CATALOG', 'LEARNING', 'PLATFORM']);
 const question = z.object({ prompt: text(2_000), choices: z.array(text(500)).min(2).max(8).optional() }).strict();
 const taskStatus = z.enum(['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', 'UNKNOWN', 'STALE', 'EXPIRED']);
+export const aiLearningMemoryCandidateV1Schema = z.object({
+  kind: z.enum(['SELF_REPORTED_GOAL', 'SELF_REPORTED_INTEREST', 'SELF_ASSESSED_LEVEL', 'SELF_REPORTED_STRENGTH',
+    'SELF_REPORTED_GAP', 'SELF_REPORTED_LEARNED_TOPIC', 'LEARNING_PREFERENCE', 'LEARNING_JOURNEY']),
+  topic: text(120),
+  sourceQuote: text(240),
+  supersedesTopic: text(120).optional(),
+}).strict();
+export type AiLearningMemoryCandidateV1 = z.infer<typeof aiLearningMemoryCandidateV1Schema>;
+const memoryCandidateField = { memoryCandidates: z.array(aiLearningMemoryCandidateV1Schema).max(3).optional() };
 const catalogContentLocator = /^(?:item\.(?:summary|scope)|(?:public_roadmap|skill_roadmap)\.(?:summary|relations|overview)|coreIdea:[a-zA-Z0-9][a-zA-Z0-9._:-]*|example:(?:0|[1-9]\d*))$/;
 const questionLocator = /^reviewQuestions\.(?:0|[1-9]\d*)$/;
 const releasedReviewLocator = /^reviewQuestions\.(?:0|[1-9]\d*)\.(?:answer|explanation)$/;
@@ -182,6 +191,15 @@ export const aiContextPacketV1Schema = z.object({
   selectionHash: hash.optional(), selectedRefIds: refIds, candidateOrder: refIds, passages: z.array(aiAnyContextPassageSchema).max(24),
   ownerState: z.array(z.object({ owner: snapshotOwner, entityId: identifier, revision: revision.optional(), contentHash: hash.optional() }).strict()).max(16),
   preferenceRefs: z.array(aiProfilePreferenceRefV2Schema).max(10).optional(),
+  personalization: z.object({
+    schemaVersion: z.literal(1),
+    intent: z.enum(['LEVEL_OR_GAPS', 'NEXT_LEARNING', 'PERSONALIZED_ANALYSIS', 'PERSONALIZED_REVIEW']),
+    profileKeys: z.array(aiProfileFieldKeyV2Schema).max(10),
+    memoryRefs: z.array(z.object({
+      id: uuid, revision, sourceSessionId: uuid.optional(), sourceTurnId: uuid.optional(), sourceRevision: revision, sourceHash: hash,
+      topicKey: text(200), origin: z.literal('AI_DERIVED'), expiresAt: timestamp,
+    }).strict().refine(ref => Boolean(ref.sourceSessionId) !== Boolean(ref.sourceTurnId))).max(10),
+  }).strict().optional(),
   sourceMode: z.enum(['AUTO', 'SELECTED']).optional(),
   sourceProjection: z.enum(['OVERVIEW', 'FOCUSED']).optional(),
   queryPurpose: aiQueryPurposeV1Schema.optional(),
@@ -193,6 +211,9 @@ export const aiContextPacketV1Schema = z.object({
   policyVersion: identifier, termsVersion: identifier, profileVersion: identifier, consentRevision: revision,
   createdAt: timestamp, expiresAt: timestamp,
 }).strict().superRefine((packet, ctx) => {
+  if ((packet.preferenceRefs?.length || packet.personalization) && packet.dataClass !== 'OWNER_SCOPED_READ') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['dataClass'], message: 'Personalization requires owner-scoped read consent' });
+  }
   const sourceIds = new Set(packet.passages.map((passage) => passage.sourceRef.refId));
   if (sourceIds.size !== packet.passages.length) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passages'], message: 'Passage references must be unique' });
@@ -547,12 +568,13 @@ const suggestedIntentV2 = z.discriminatedUnion('kind', [
 
 const v2 = { schemaVersion: z.literal(2) };
 export const aiRunDecisionV2Schema = z.discriminatedUnion('kind', [
-  z.object({ ...v2, kind: z.literal('ANSWER'), text: answerText, sourceRefIds: refIds, queryPurpose: aiQueryPurposeV1Schema.optional() }).strict(),
-  z.object({ ...v2, kind: z.literal('CLARIFY'), question: text(2_000) }).strict(),
-  z.object({ ...v2, kind: z.literal('READ'), calls: unifiedReadCallsV1Schema, queryPurpose: aiQueryPurposeV1Schema.optional() }).strict(),
-  z.object({ ...v2, kind: z.literal('PREPARE'), intent: suggestedIntentV2 }).strict(),
+  z.object({ ...v2, ...memoryCandidateField, kind: z.literal('ANSWER'), text: answerText, sourceRefIds: refIds, queryPurpose: aiQueryPurposeV1Schema.optional() }).strict(),
+  z.object({ ...v2, ...memoryCandidateField, kind: z.literal('CLARIFY'), question: text(2_000) }).strict(),
+  z.object({ ...v2, ...memoryCandidateField, kind: z.literal('READ'), calls: unifiedReadCallsV1Schema, queryPurpose: aiQueryPurposeV1Schema.optional() }).strict(),
+  z.object({ ...v2, ...memoryCandidateField, kind: z.literal('PREPARE'), intent: suggestedIntentV2 }).strict(),
   z.object({
     ...v2,
+    ...memoryCandidateField,
     kind: z.literal('DELEGATE'),
     childKind: aiUnifiedChildKindV1Schema,
     goal: learnerText,
@@ -837,13 +859,16 @@ const historyStatus = z.enum([
 export const aiUnifiedHistoryRefV1Schema = z.object({
   ...scopedRef, conversationId: uuid.optional(), kind: historyKind, status: historyStatus,
   ...displayProjectionFields,
-  artifactId: uuid.optional(),
+  artifactId: uuid.optional(), activity: z.object({
+    schemaVersion: z.literal(1), state: z.enum(['IDLE', 'QUEUED', 'RUNNING', 'UNKNOWN']),
+    activeCount: z.number().int().nonnegative(), observedAt: timestamp,
+  }).strict().optional(),
 }).strict();
 export type AiUnifiedHistoryRefV1 = z.infer<typeof aiUnifiedHistoryRefV1Schema>;
 
 export const aiUnifiedListQueryV1Schema = z.object({
   ...v1, cursor: text(512).optional(), limit: z.number().int().min(1).max(50).optional(),
-  conversationId: uuid.optional(), kind: historyKind.optional(), status: historyStatus.optional(),
+  conversationId: uuid.optional(), kind: historyKind.optional(), status: historyStatus.optional(), includeActivity: z.boolean().optional(),
 }).strict();
 export type AiUnifiedListQueryV1 = z.infer<typeof aiUnifiedListQueryV1Schema>;
 

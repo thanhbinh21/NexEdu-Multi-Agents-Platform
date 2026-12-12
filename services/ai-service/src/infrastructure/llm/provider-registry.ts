@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import {
+  aiLearningMemoryCandidateV1Schema,
   AI_ANALYSIS_BODY_MAX_CHARS, AI_REQUEST_MAX_BYTES, COMPANION_BOUNDS, RESEARCH_BOUNDS, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, aiCapabilitySchema, aiRunDecisionV1Schema, aiRunDecisionV2Schema, companionGenerationInputSchema,
   companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, projectConstraintsV1Schema,
   researchEvidenceV1Schema, researchModeSchema, researchObservationV1Schema, researchOutputProfileSchema,
@@ -141,6 +142,12 @@ export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
     ...(rawObj.schemaVersion === '2' ? { schemaVersion: 2 } : {}),
     ...(typeof rawObj.kind === 'string' ? { kind: rawObj.kind.trim().toUpperCase() } : {}),
   };
+  if (value.schemaVersion !== 2 || value.memoryCandidates == null) delete value.memoryCandidates;
+  else value.memoryCandidates = Array.isArray(value.memoryCandidates)
+    ? value.memoryCandidates.slice(0, 3).flatMap(candidate => {
+      const parsed = aiLearningMemoryCandidateV1Schema.safeParse(candidate);
+      return parsed.success ? [parsed.data] : [];
+    }) : [];
   const stripNullish = (obj: Record<string, unknown>, keys: Set<string>, dropBlankString = false) =>
     Object.fromEntries(
       Object.entries(obj).filter(([key, field]) => {
@@ -153,7 +160,7 @@ export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
 
   if (value.kind === 'ANSWER') {
     const cleanedAnswer = stripNullish(
-      pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'text', 'sourceRefIds', 'queryPurpose'])),
+      pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'text', 'sourceRefIds', 'queryPurpose', 'memoryCandidates'])),
       new Set(['queryPurpose']),
       true,
     );
@@ -162,19 +169,19 @@ export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
     return cleanedAnswer;
   }
   if (value.kind === 'CLARIFY') {
-    const cleanedClarify = pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'question']));
+    const cleanedClarify = pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'question', 'memoryCandidates']));
     if (typeof cleanedClarify.question === 'string') cleanedClarify.question = clampUnicodeText(cleanedClarify.question, 2_000);
     return cleanedClarify;
   }
   if (value.kind === 'READ') {
     return stripNullish(
-      pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'calls', 'queryPurpose'])),
+      pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'calls', 'queryPurpose', 'memoryCandidates'])),
       new Set(['queryPurpose']),
       true,
     );
   }
   if (value.kind === 'PREPARE') {
-    return pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'intent']));
+    return pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'intent', 'memoryCandidates']));
   }
   if (value.kind === 'STOP') {
     const cleanedStop = pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'reason']));
@@ -183,7 +190,7 @@ export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
   }
   if (value.kind !== 'DELEGATE') return value;
 
-  const delegateAllowed = new Set(['schemaVersion', 'kind', 'childKind', 'goal', 'optionLabels', 'analysisBrief', 'followUpChildKind', 'followUpGoal', 'criterionAssessment']);
+  const delegateAllowed = new Set(['schemaVersion', 'kind', 'childKind', 'goal', 'optionLabels', 'analysisBrief', 'followUpChildKind', 'followUpGoal', 'criterionAssessment', 'memoryCandidates']);
   const optionalDelegateFields = new Set(['optionLabels', 'analysisBrief', 'followUpChildKind', 'followUpGoal', 'criterionAssessment']);
   const cleaned = stripNullish(pickAllowedKeys(value, delegateAllowed), optionalDelegateFields, true);
   if (typeof cleaned.childKind === 'string') cleaned.childKind = cleaned.childKind.trim().toUpperCase();

@@ -87,6 +87,7 @@ BEGIN
         ('ai_background_job_replays', 'SELECT, INSERT, UPDATE'),
         ('ai_job_quarantines', 'SELECT, INSERT, UPDATE'),
         ('ai_child_tasks', 'SELECT, INSERT, UPDATE, DELETE'),
+        ('ai_learner_memories', 'SELECT, INSERT, UPDATE, DELETE'),
         ('ai_learner_preference_commands', 'SELECT, INSERT, DELETE'),
         ('ai_learner_preferences', 'SELECT, INSERT, UPDATE, DELETE'),
         ('ai_provider_attempts', 'SELECT, INSERT, UPDATE, DELETE'),

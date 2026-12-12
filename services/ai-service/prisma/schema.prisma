@@ -203,9 +203,11 @@ model LearningCompanionTurn {
   payloadExpiresAt  DateTime
   metadataExpiresAt DateTime
   conversation      LearningCompanionConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  learnerMemories   AiLearnerMemory[]
 
   @@unique([ownerId, requestId])
   @@unique([conversationId, sequence])
+  @@unique([id, ownerId, conversationId])
   @@index([status, acceptedAt])
   @@index([ownerId, status, acceptedAt])
   @@index([leaseUntil])
@@ -672,6 +674,7 @@ model AiStudySession {
   commands          AiStudySessionCommand[]
   children          AiChildTask[]
   artifacts         AiUnifiedArtifact[]
+  memories          AiLearnerMemory[]
 
   @@unique([ownerId, requestId])
   @@unique([id, ownerId, conversationId])
@@ -679,6 +682,40 @@ model AiStudySession {
   @@index([status, payloadExpiresAt])
   @@index([metadataExpiresAt])
   @@map("ai_study_sessions")
+}
+
+model AiLearnerMemory {
+  id                String    @id @default(uuid())
+  ownerId           String    @map("owner_id")
+  conversationId    String    @map("conversation_id")
+  sourceSessionId   String?   @map("source_session_id")
+  sourceTurnId      String?   @map("source_turn_id")
+  memoryKey         String?   @map("memory_key")
+  supersedesMemoryKey String? @map("supersedes_memory_key")
+  kind              String
+  origin            String
+  topicKey          String    @map("topic_key")
+  topic             String
+  observation       String?
+  sourceRevision    Int       @map("source_revision")
+  sourceHash        String    @map("source_hash")
+  revision          Int       @default(1)
+  observedAt        DateTime  @map("observed_at")
+  expiresAt         DateTime  @map("expires_at")
+  tombstonedAt      DateTime? @map("tombstoned_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  sourceSession     AiStudySession? @relation(fields: [sourceSessionId, ownerId, conversationId], references: [id, ownerId, conversationId], onDelete: Restrict, onUpdate: Restrict)
+  sourceTurn        LearningCompanionTurn? @relation(fields: [sourceTurnId, ownerId, conversationId], references: [id, ownerId, conversationId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([ownerId, sourceSessionId, topicKey])
+  @@unique([ownerId, memoryKey])
+  @@unique([ownerId, sourceTurnId, topicKey])
+  @@index([ownerId, kind, expiresAt])
+  @@index([sourceSessionId])
+  @@index([sourceTurnId])
+  @@index([supersedesMemoryKey])
+  @@map("ai_learner_memories")
 }
 
 model AiStudySessionCommand {

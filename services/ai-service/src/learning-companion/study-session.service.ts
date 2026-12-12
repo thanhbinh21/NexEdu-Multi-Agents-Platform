@@ -8,7 +8,7 @@ import {
   type AiContextPacketV1, type AiRunDecisionV1, type AiRunDecisionV2, type AiStudyDepthV1, type AiStudyEvidenceModeV1, type AiStudySessionCancelV1,
   type AiStudySessionFinishV2, type AiStudySessionHintV1, type AiStudySessionNextV2, type AiStudySessionResponseV1,
   type AiStudySessionRevealV1, type AiStudySessionStartRequest, type AiStudySessionViewV1, type AiStudyStateV2,
-  type CompanionContextRef, type CompanionDraftAnswer, type CompanionKnowledgeBundle,
+  type AiBackgroundJob, type CompanionContextRef, type CompanionDraftAnswer, type CompanionKnowledgeBundle,
 } from '@lms/types';
 import { Prisma, type AiStudySession, type LearningCompanionTurn, type AiUnifiedRun } from '../generated/prisma/index.js';
 import type { AiInferenceIntentV1 } from '../agent-core/policies/canonical-routes.js';
@@ -18,13 +18,17 @@ import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
 import { extractQueryConceptTokens } from './companion-grounding.js';
 import type { CompanionLease } from './companion.service.js';
 import { UnifiedCompanionService, persistUnifiedInvocation, type StudyHandoffContext } from './unified-companion.service.js';
-import { projectLearnerPreferenceConstraints, publicRoadmapSnapshotFingerprint } from './unified-context.js';
+import { publicRoadmapSnapshotFingerprint } from './unified-context.js';
+import { persistStudyMemory } from './study-memory.js';
+import { backgroundJobMatches } from '../learning-operator/jobs/background-job-claim.js';
+import { AiCapabilityError } from '../capabilities/ai-capability.service.js';
 import {
   applyBatchQuizOutput,
   applyCoachOutput,
   buildDeterministicBatchSummary,
   coachBatchMessages,
   coachMessages,
+  projectPacketPersonalization,
   nextStudyStage,
   parseStudyStateV2,
   projectStudySession,
@@ -351,22 +355,6 @@ export class StudySessionService {
     };
   }
 
-  private async loadLearnerProfileConstraints(actor: TaskActor): Promise<string[]> {
-    if (typeof this.db.aiLearnerPreference?.findMany !== 'function') return [];
-    const now = new Date();
-    const prefs = await this.db.aiLearnerPreference.findMany({
-      where: {
-        ownerId: actor.userId,
-        kind: { in: ['GOAL', 'BACKGROUND', 'SELF_ASSESSED_LEVEL', 'EXPLANATION_STYLE', 'STUDY_DEPTH'] },
-        tombstonedAt: null,
-        expiresAt: { gt: now },
-      },
-      orderBy: { confirmedAt: 'desc' },
-      take: 10,
-    }).catch(() => []);
-    return projectLearnerPreferenceConstraints(prefs, now);
-  }
-
   async get(actor: TaskActor, conversationId: string, id: string): Promise<AiStudySessionViewV1> {
     await this.runtime.options.assertActive(actor);
     const session = await this.findSession(this.db, actor.userId, conversationId, id);
@@ -462,6 +450,27 @@ export class StudySessionService {
         throw operatorError('STALE_TASK');
       let turnId: string | undefined, runId: string | undefined;
       if (kind === 'CANCEL' && session) {
+        if (session.pendingTurnId) {
+          await tx.$queryRaw`SELECT id FROM learning_companion_turns WHERE id = ${session.pendingTurnId} FOR UPDATE`;
+          const pendingTurn = await tx.learningCompanionTurn.findUnique({ where: { id: session.pendingTurnId } });
+          const turnInput = pendingTurn && pendingTurn.input && typeof pendingTurn.input === 'object' && !Array.isArray(pendingTurn.input)
+            ? pendingTurn.input as Record<string, unknown> : undefined;
+          const unified = turnInput?.unified && typeof turnInput.unified === 'object' && !Array.isArray(turnInput.unified)
+            ? turnInput.unified as Record<string, unknown> : undefined;
+          if (pendingTurn?.ownerId === actor.userId && pendingTurn.conversationId === conversationId
+            && pendingTurn.status === 'QUEUED' && typeof unified?.runId === 'string') {
+            const cancellation = await this.runtime.ledger.cancelQueuedRunIn(tx, { runId: unified.runId,
+              turnId: pendingTurn.id, ownerId: actor.userId, conversationId, sessionId: session.id });
+            if (cancellation) {
+              const uncertain = cancellation.status === 'UNKNOWN';
+              const changed = await tx.learningCompanionTurn.updateMany({ where: { id: pendingTurn.id, ownerId: actor.userId,
+                conversationId, status: 'QUEUED' }, data: { status: cancellation.status, reason: uncertain ? 'UNKNOWN_OUTCOME' : 'CANCELLED',
+                dispatchState: cancellation.dispatchState, revision: { increment: 1 }, workerSlot: null, leaseUntil: null,
+                heartbeatAt: null, leaseToken: { increment: 1 }, ...(uncertain ? { input: Prisma.DbNull, result: Prisma.DbNull } : {}) } });
+              if (changed.count !== 1) throw operatorError('STALE_TASK');
+            }
+          }
+        }
         session = await tx.aiStudySession.update({ where: { id: session.id }, data: { ...noPayload,
           status: 'CANCELLED', revision: { increment: 1 }, tombstonedAt: new Date() } });
       } else {
@@ -654,6 +663,9 @@ export class StudySessionService {
           ({turnId, runId} = admitted);
           session = await tx.aiStudySession.update({ where: { id: session.id }, data: { pendingTurnId: turnId } });
         }
+        if (session.sessionVersion === 2 && session.status === 'COMPLETED') {
+          await persistStudyMemory(tx, session);
+        }
       }
       return tx.aiStudySessionCommand.create({ data: { ownerId: actor.userId, conversationId, sessionId: session.id,
         kind, requestId: request.requestId, requestHash, expectedRevision: request.expectedRevision, resultRevision: session.revision, turnId, runId } });
@@ -766,7 +778,7 @@ export class StudySessionService {
         && p.rights.accessScope === 'PUBLIC' && p.rights.exportScope === 'APPROVED'
         && p.rights.releaseStage === 'CONTENT')
       .map(p => p.sourceRef.refId);
-    const learnerProfile = await this.loadLearnerProfileConstraints(actor);
+    const learnerProfile = projectPacketPersonalization(packet);
     const routeSet = await this.runtime.routeConsentFor(parent, 'STUDY_TURN');
     const inputHash = serviceBodyHash({
       parent: parent.id,
@@ -938,14 +950,15 @@ export class StudySessionService {
     }
   }
 
-  async runTurn(lease: CompanionLease, row: LearningCompanionTurn, signal: AbortSignal, deadlineAt?: number): Promise<StudyOutcome> {
+  async runTurn(lease: CompanionLease, row: LearningCompanionTurn, signal: AbortSignal, deadlineAt?: number,
+    backgroundJob?: AiBackgroundJob): Promise<StudyOutcome> {
     let run = await this.db.aiUnifiedRun.findUnique({where:{turnId:lease.turnId}});
     if (!run || run.ownerId !== lease.ownerId || run.conversationId !== lease.conversationId || row.id !== lease.turnId
       || run.purpose !== 'STUDY' || run.phase !== 'STUDY_INVOKE_V1' || !run.sessionId || run.writerGeneration !== lease.writerGeneration)
       throw operatorError('STALE_TASK');
     const session = await this.findSession(this.db, lease.ownerId, lease.conversationId, run.sessionId);
     if (run.status === 'COMPLETED') return completed(session,'SENT');
-    if (run.status === 'FAILED' || run.status === 'UNKNOWN') {
+    if (run.status === 'FAILED' || run.status === 'EXPIRED' || run.status === 'UNKNOWN') {
       const allocation = await this.db.aiRunStepReservation.findUnique({ where: {
         runId_logicalStepId: { runId: run.id, logicalStepId: 'study-turn' } } });
       const uncertain = run.status === 'UNKNOWN' || allocation && ['UNKNOWN', 'RESERVED', 'SENT'].includes(allocation.status);
@@ -956,11 +969,16 @@ export class StudySessionService {
     const logicalStepId = 'study-turn';
     const stepKey = { runId_logicalStepId:{runId:run.id,logicalStepId} };
     let outcome: StudyOutcome = { status:'FAILED', reason:'UNAVAILABLE', dispatchState:'NOT_SENT' };
+    let deferredCapacityWait = false;
+    let preDispatchFailure: string | undefined;
     let update: ReturnType<typeof applyCoachOutput> | undefined;
     let batchResult: ReturnType<typeof applyBatchQuizOutput> | undefined;
     try {
       const existing = await this.db.aiRunStepReservation.findUnique({where:stepKey});
-      if (existing && ['UNKNOWN','SENT','RESERVED'].includes(existing.status)) {
+      const capacityWaitRetry = existing?.status === 'RESERVED'
+        && await this.isDurableCapacityWaitRetry(lease, row, backgroundJob, existing.providerRequestId);
+      deferredCapacityWait = capacityWaitRetry;
+      if (existing && (['UNKNOWN','SENT'].includes(existing.status) || existing.status === 'RESERVED' && !capacityWaitRetry)) {
         outcome = {status:'UNKNOWN', reason:'UNKNOWN_OUTCOME', dispatchState:'UNKNOWN'};
         if (existing.providerRequestId && existing.status !== 'UNKNOWN') await this.runtime.ledger.settleInference(existing.providerRequestId,'UNKNOWN');
         throw operatorError('UNKNOWN_OUTCOME');
@@ -1003,7 +1021,7 @@ export class StudySessionService {
       const input = row.input && typeof row.input === 'object' && !Array.isArray(row.input) ? row.input : {};
       if (kind === 'RESPOND' && typeof input.text !== 'string') throw operatorError('INVALID_INPUT');
       const isBatchStart = isV2 && kind === 'START';
-      const batchProfile = isBatchStart ? await this.loadLearnerProfileConstraints(actor) : undefined;
+      const batchProfile = isBatchStart ? projectPacketPersonalization(packet) : undefined;
       const priorResponses = isV2 && stage === 'SUMMARY' ? await this.priorResponses(actor, session) : [];
       const specification = isBatchStart
         ? {
@@ -1060,11 +1078,13 @@ export class StudySessionService {
       boundedSignal.throwIfAborted();
       outcome = completed(session,'SENT');
     } catch (error) {
+      if (error instanceof AiCapabilityError && error.code === 'CAPACITY_WAIT') throw error;
       update = undefined;
       batchResult = undefined;
       const step = await this.db.aiRunStepReservation.findUnique({where:stepKey});
       const dispatchState = step?.status === 'SETTLED' ? 'SENT' : step && ['UNKNOWN','RESERVED','SENT'].includes(step.status) ? 'UNKNOWN' : outcome.dispatchState;
       const failure = code(error);
+      preDispatchFailure = failure;
       const reason = dispatchState === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : ['SOURCE_UNAVAILABLE','CONSENT_STALE','PROVIDER_RESPONSE_INVALID',
         'EXPIRED','STALE_TASK','QUOTA_EXCEEDED','INVALID_INPUT'].includes(failure) ? failure : 'UNAVAILABLE';
       outcome = { status:dispatchState === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED', dispatchState, reason };
@@ -1081,10 +1101,28 @@ export class StudySessionService {
         update = undefined;
         if (outcome.status === 'COMPLETED') outcome = {status:'FAILED',reason:'STALE_TASK',dispatchState:outcome.dispatchState};
       }
-      const changed = await tx.aiUnifiedRun.updateMany({where:{id:boundRun.id, status:{in:['QUEUED','RUNNING']},
-        revision:boundRun.revision, workflowEpoch:boundRun.workflowEpoch, writerGeneration:lease.writerGeneration},
-        data:{ status:outcome.status, revision:{increment:1} }});
-      if (changed.count !== 1) throw operatorError('STALE_TASK');
+      let runTerminalized = false;
+      if (deferredCapacityWait && preDispatchFailure && ['QUEUED','RUNNING'].includes(boundRun.status) && backgroundJob) {
+        const terminal = await this.runtime.ledger.cancelQueuedRunIn(tx, { runId: boundRun.id, turnId: row.id,
+          ownerId: lease.ownerId, conversationId: lease.conversationId, terminalStatus: preDispatchFailure === 'EXPIRED' ? 'EXPIRED' : 'FAILED',
+          expectedRunStatus: boundRun.status as 'QUEUED' | 'RUNNING',
+          ...(boundRun.status === 'RUNNING' ? { runFence: { revision: boundRun.revision,
+            workflowEpoch: boundRun.workflowEpoch, writerGeneration: lease.writerGeneration } } : {}),
+          capacityWaitProof: { jobId: backgroundJob.jobId, targetRevision: backgroundJob.targetRevision,
+            deliveryRevision: backgroundJob.deliveryRevision, leaseToken: lease.leaseToken, writerGeneration: lease.writerGeneration } });
+        if (terminal) {
+          runTerminalized = true;
+          outcome = terminal.dispatchState === 'UNKNOWN'
+            ? { status:'UNKNOWN', reason:'UNKNOWN_OUTCOME', dispatchState:'UNKNOWN' }
+            : { status:'FAILED', reason:preDispatchFailure, dispatchState:terminal.dispatchState };
+        }
+      }
+      if (!runTerminalized) {
+        const changed = await tx.aiUnifiedRun.updateMany({where:{id:boundRun.id, status:{in:['QUEUED','RUNNING']},
+          revision:boundRun.revision, workflowEpoch:boundRun.workflowEpoch, writerGeneration:lease.writerGeneration},
+          data:{ status:outcome.status, revision:{increment:1} }});
+        if (changed.count !== 1) throw operatorError('STALE_TASK');
+      }
       const currentIsV2 = (current as { sessionVersion?: unknown }).sessionVersion === 2;
       const currentState = currentIsV2 ? parseStudyStateV2(current as { sessionVersion?: unknown; studyState?: unknown }) : undefined;
       const command = currentIsV2 && typeof tx.aiStudySessionCommand?.findFirst === 'function'
@@ -1159,5 +1197,21 @@ export class StudySessionService {
         data:{...data, revision:{increment:1}}});
       return outcome;
     });
+  }
+
+  private async isDurableCapacityWaitRetry(lease: CompanionLease, turn: LearningCompanionTurn,
+    job: AiBackgroundJob | undefined, providerRequestId: string | null): Promise<boolean> {
+    if (!job || job.kind !== 'RUN_COMPANION' || job.targetId !== turn.id || !providerRequestId
+      || typeof this.db.aiAgentJobOutbox?.findUnique !== 'function' || typeof this.db.aiProviderRequest?.findUnique !== 'function') return false;
+    const outbox = await this.db.aiAgentJobOutbox.findUnique({ where: { id: job.jobId },
+      select: { id: true, schemaVersion: true, status: true, deliveryRevision: true, deliveryState: true,
+        boundLeaseToken: true, boundWriterGeneration: true, lastErrorCode: true, job: true } });
+    if (!outbox || !backgroundJobMatches(outbox, job) || outbox.deliveryState !== 'CLAIMED'
+      || outbox.boundLeaseToken !== lease.leaseToken || outbox.boundWriterGeneration !== lease.writerGeneration
+      || outbox.lastErrorCode !== 'CAPACITY_WAIT' || turn.backgroundRevision !== job.targetRevision) return false;
+    const providerRequest = await this.db.aiProviderRequest.findUnique({ where: { callerService_requestId: {
+      callerService: 'ai-service', requestId: providerRequestId,
+    } }, select: { id: true } });
+    return !providerRequest;
   }
 }

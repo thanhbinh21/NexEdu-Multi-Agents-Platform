@@ -6,6 +6,8 @@ Tìm root bằng `git rev-parse --show-toplevel`; đọc instruction files kế 
 
 Product direction/status dùng [Master Product Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md); Agent work đọc thêm checkpoint mới nhất của [Unified MVP Plan](docs/ai-agent/AGENT-1-UNIFIED-MVP-STABILIZATION-PLAN.md) và [Agent Architecture Standards](docs/ai-agent/NEXEDU-AGENT-ARCHITECTURE-STANDARDS.md). Plan không tự cấp quyền implementation/LIVE/Owner Apply. Giữ Superpowers, Ponytail và các skill phù hợp; sửa nhỏ nhất đủ hoàn thành task, không bỏ safety/testing/review gates.
 
+UI/design: áp dụng skill `unslop` đã cài tại `C:/Users/iambi/.codex/skills/unslop/SKILL.md` khi thiết kế lại hoặc polish giao diện, cùng các skill UI hiện hữu. Giữ nhận diện xanh–trắng/trắng–xanh NexEdu, logo, tokens và component contracts; guideline upstream không tự thay design system của dự án.
+
 Các mục dưới giữ anchor tương thích cho tài liệu/skill hiện có; nội dung chuẩn chỉ duy trì trong `AGENT-POLICY.md`.
 
 ## Báo cáo và sơ đồ
