@@ -18,15 +18,18 @@ export function LessonStudySidebar({
   qa,
   resources,
   initialTab = 'transcript',
+  showTranscript = true,
 }: {
   overview: ReactNode;
   transcript: ReactNode;
   qa: ReactNode;
   resources: ReactNode;
   initialTab?: StudyTab;
+  showTranscript?: boolean;
 }) {
   const id = useId();
-  const [activeTab, setActiveTab] = useState<StudyTab>(initialTab);
+  const tabs = showTranscript ? STUDY_TABS : STUDY_TABS.filter(tab => tab.id !== 'transcript');
+  const [activeTab, setActiveTab] = useState<StudyTab>(!showTranscript && initialTab === 'transcript' ? 'overview' : initialTab);
   const tabRefs = useRef<Partial<Record<StudyTab, HTMLButtonElement>>>({});
   const panels: Record<StudyTab, ReactNode> = {
     overview,
@@ -36,27 +39,27 @@ export function LessonStudySidebar({
   };
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentTab: StudyTab) => {
-    const currentIndex = STUDY_TABS.findIndex((tab) => tab.id === currentTab);
+    const currentIndex = tabs.findIndex((tab) => tab.id === currentTab);
     let nextIndex = currentIndex;
     switch (event.key) {
       case 'ArrowRight':
-        nextIndex = (currentIndex + 1) % STUDY_TABS.length;
+        nextIndex = (currentIndex + 1) % tabs.length;
         break;
       case 'ArrowLeft':
-        nextIndex = (currentIndex - 1 + STUDY_TABS.length) % STUDY_TABS.length;
+        nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
         break;
       case 'Home':
         nextIndex = 0;
         break;
       case 'End':
-        nextIndex = STUDY_TABS.length - 1;
+        nextIndex = tabs.length - 1;
         break;
       default:
         return;
     }
 
     event.preventDefault();
-    const nextTab = STUDY_TABS[nextIndex].id;
+    const nextTab = tabs[nextIndex].id;
     setActiveTab(nextTab);
     tabRefs.current[nextTab]?.focus();
   };
@@ -67,9 +70,9 @@ export function LessonStudySidebar({
         role="tablist"
         aria-label="Nội dung học tập"
         aria-orientation="horizontal"
-        className="grid grid-cols-4 border-b border-slate-100 px-2 pt-1"
+        className={`grid ${showTranscript ? 'grid-cols-4' : 'grid-cols-3'} border-b border-slate-100 px-2 pt-1`}
       >
-        {STUDY_TABS.map(({ id: tabId, label, Icon }) => {
+        {tabs.map(({ id: tabId, label, Icon }) => {
           const selected = activeTab === tabId;
 
           return (
@@ -97,7 +100,7 @@ export function LessonStudySidebar({
         })}
       </div>
 
-      {STUDY_TABS.map(({ id: tabId }) => (
+      {tabs.map(({ id: tabId }) => (
         <div
           key={tabId}
           id={`${id}-panel-${tabId}`}

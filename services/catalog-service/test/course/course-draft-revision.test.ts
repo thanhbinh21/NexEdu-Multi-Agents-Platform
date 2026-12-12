@@ -159,6 +159,42 @@ describe('CourseController draft revision', () => {
     expect(prisma.course.update).not.toHaveBeenCalled();
   });
 
+  it('rejects a Creator Content document whose lesson format conflicts with the selected format', async () => {
+    const { response, state } = responseRecorder();
+
+    await controller.updateCourse({
+      headers: { 'x-trace-id': 'trace-content-format-mismatch' }, params: { id: 'course-1' }, query: {}, method: 'PUT', url: '',
+      user: { userId: 'instructor-1', userRole: 'CREATOR' },
+      body: {
+        expectedRevision: 2,
+        authoringDraft: {
+          creatorContentFormat: 'VIDEO',
+          creatorContentDocument: {
+            title: 'HTTP trong thực tế',
+            description: 'Tạo một API HTTP có thể kiểm tra được.',
+            lesson: {
+              stableLessonKey: 'lesson:11111111-1111-4111-8111-111111111111',
+              title: 'Đọc một response HTTP',
+              format: 'ARTICLE',
+              source: { kind: 'TEXT', body: 'HTTP truyền dữ liệu giữa client và server.' },
+            },
+            attachments: [], practice: [],
+          },
+          promise: {
+            outcomes: [], targetLearners: [], prerequisites: [], workload: 'Một bài học',
+            guidedLearningMinutes: null, optionalPracticeMinutes: null, language: 'vi', completionSummary: '',
+          },
+          completionPolicy: { requiredAssessmentKeys: [], outcomeMappings: [] },
+        },
+      },
+    }, response);
+
+    expect(state.status).toBe(400);
+    expect(state.body).toMatchObject({ success: false, code: 400 });
+    expect(prisma.course.findUnique).not.toHaveBeenCalled();
+    expect(prisma.course.update).not.toHaveBeenCalled();
+  });
+
   it('returns the saved authoring draft only from the owner course projection', async () => {
     const authoringDraft = {
       promise: { outcomes: ['Explain safe retries'], targetLearners: [], prerequisites: [], workload: '', language: 'en', completionSummary: '' },

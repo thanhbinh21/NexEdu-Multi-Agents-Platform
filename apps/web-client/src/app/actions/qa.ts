@@ -85,7 +85,7 @@ export type QaReplyTemplate = CreatorQaReplyTemplateDto;
 export type QaReplyTemplateInput = Pick<QaReplyTemplate, 'title' | 'content'>;
 
 export type CreatorInboxStatus = 'all' | 'unanswered' | 'pending' | 'follow_up' | 'answered' | 'resolved' | 'closed' | 'moderation';
-export type CreatorInboxSort = 'newest' | 'oldest' | 'activity' | 'needs_reply' | 'unread';
+export type CreatorInboxSort = 'newest' | 'oldest' | 'activity' | 'needs_reply' | 'unread' | 'last_reply';
 export type CreatorModerationFilter = 'all' | 'locked' | 'hidden' | 'deleted';
 
 type QaActionResponse<T> = ApiResponse<T>;
@@ -160,6 +160,8 @@ export async function listQuestionsAction(
 }
 
 export async function getCreatorQaInboxAction(filters: {
+  bucket?: 'needs_reply' | 'replied';
+  learner?: string;
   courseId?: string;
   courseVersionId?: string;
   creatorPathId?: string;
@@ -178,6 +180,8 @@ export async function getCreatorQaInboxAction(filters: {
 } = {}): Promise<ApiResponse<CreatorQaInboxDto>> {
   const params = new URLSearchParams();
   appendDefined(params, {
+    bucket: filters.bucket,
+    learner: filters.learner?.trim() || undefined,
     courseId: filters.courseId,
     courseVersionId: filters.courseVersionId,
     creatorPathId: filters.creatorPathId,

@@ -1,5 +1,8 @@
 'use client';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { RefObject } from 'react';
+import dynamic from 'next/dynamic';
+import type { MuxPlayerRefAttributes } from '@mux/mux-player-react';
 import type { CreatorTranscriptList, CreatorTranscriptSegment, CreatorTranscriptionCapability } from '@lms/types';
 import { createManualTranscriptAction } from '@/app/actions/instructor/transcript';
 import { createTranscriptionJob, getTranscriptionCapability, listCreatorTranscripts, mutateCreatorTranscript } from '@/app/actions/instructor/transcription';
@@ -10,6 +13,30 @@ import { SoftSelect } from '@/components/ui/soft-select';
 import { Textarea } from '@/components/ui/textarea';
 import { scheduleTask } from '@/lib/schedule-task';
 import { formatDateTimeVi } from '@/lib/format';
+import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
+import { getMediaDeliveryAction } from '@/app/actions/learning';
+import { resolveLessonVideoSource, type MuxSignedPlayback } from '@/lib/learning/lesson-media-delivery';
+
+const TranscriptPlayback = dynamic(() => import('@/components/learning/lesson/mux-signed-playback-player').then(module => module.MuxSignedPlaybackPlayer), { ssr: false });
+
+function TranscriptVideoPreview({ mediaAssetId, playerRef }: { mediaAssetId: string; playerRef: RefObject<MuxPlayerRefAttributes | null> }) {
+  const [playback, setPlayback] = useState<MuxSignedPlayback | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void getMediaDeliveryAction(mediaAssetId).then(result => {
+      if (!active) return;
+      const source = result.success && result.data ? resolveLessonVideoSource({ mediaAssetId, delivery: result.data }) : null;
+      setPlayback(source?.signedPlayback ?? null);
+      setFailed(!source?.signedPlayback);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [mediaAssetId, retry]);
+  if (failed) return <div role="status" className="flex aspect-video flex-col items-center justify-center gap-3 rounded-lg bg-muted p-4 text-center text-sm"><p>Chưa phát được video để rà transcript. Bạn vẫn có thể lưu nội dung đang biên tập.</p><Button type="button" variant="outline" size="sm" onClick={() => { setFailed(false); setRetry(value => value + 1); }}>Thử phát lại</Button></div>;
+  if (!playback) return <div role="status" className="flex aspect-video items-center justify-center rounded-lg bg-muted p-4 text-sm">Đang xác nhận quyền phát video…</div>;
+  return <div className="relative aspect-video overflow-hidden rounded-lg" aria-label="Video kiểm tra transcript"><TranscriptPlayback ref={playerRef} playback={playback} title="Video kiểm tra transcript" onError={() => setFailed(true)} /></div>;
+}
 
 const phases: Record<string, string> = { QUEUED: 'Đang chờ xử lý', READING_MEDIA: 'Đang đọc video', EXTRACTING_AUDIO: 'Đang tách audio', TRANSCRIBING: 'Đang chép lời', COMPLETED: 'Đã tạo bản nháp', FAILED: 'Xử lý thất bại', STALE: 'Video nguồn đã thay đổi' };
 const errors: Record<string, string> = { VIDEO_TOO_LONG: 'Video dài hơn 30 phút. Bạn vẫn có thể nhập transcript thủ công.', NO_AUDIO_TRACK: 'Video không có audio.',
@@ -31,10 +58,10 @@ const errors: Record<string, string> = { VIDEO_TOO_LONG: 'Video dài hơn 30 ph�
 const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 type GenerateCommand = { commandId: string; expectedRevision: number; language: 'auto' | 'vi' | 'en'; targetLanguage?: 'vi' | 'en'; providerConsent: true };
 
-export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftRevision, onRevisionChange, privateContent = false }: {
-  courseId: string; lessonId: string; mediaAssetId?: string | null; draftRevision: number; onRevisionChange: (revision: number) => void; privateContent?: boolean;
+export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftRevision, onRevisionChange, privateContent = false, onDirtyChange }: {
+  courseId: string; lessonId: string; mediaAssetId?: string | null; draftRevision: number; onRevisionChange: (revision: number) => void; privateContent?: boolean; onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const uid = useId(), video = useRef<HTMLVideoElement>(null), pendingCommand = useRef<GenerateCommand | null>(null);
+  const uid = useId(), video = useRef<MuxPlayerRefAttributes>(null), pendingCommand = useRef<GenerateCommand | null>(null);
   const [capability, setCapability] = useState<CreatorTranscriptionCapability | null>(null);
   const [data, setData] = useState<CreatorTranscriptList | null>(null);
   const [artifactId, setArtifactId] = useState(''), [segments, setSegments] = useState<CreatorTranscriptSegment[]>([]);
@@ -42,6 +69,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
   const [language, setLanguage] = useState<'vi' | 'en'>('vi');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loadError, setLoadError] = useState('');
   const [pollGeneration, setPollGeneration] = useState(0);
+  useEffect(() => { onDirtyChange?.(dirty || Boolean(manual.trim()) || busy); }, [dirty, manual, busy, onDirtyChange]);
   const canTranslate = capability?.provider === 'gemini' || capability?.mode === 'mock';
   const artifact = data?.transcripts.find(row => row.id === artifactId)
     || data?.transcripts.find(row => row.id === data.job?.transcriptId)
@@ -59,7 +87,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
         }
         return result.data;
       }
-      setLoadError(result.message || 'Không tải được transcript.');
+      setLoadError(safeCreatorActionError(result.code, 'Không tải được transcript. Hãy thử tải lại.'));
     } catch { setLoadError('Mất kết nối khi tải transcript.'); }
     return null;
   }, [courseId, lessonId, dirty]);
@@ -73,7 +101,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
           setData(list.data);
           const initial = list.data.transcripts.find(row => row.selected) || list.data.transcripts[0];
           if (initial) { setArtifactId(initial.id); setSegments(initial.segments); }
-        } else setLoadError(list.message || 'Không tải được transcript.');
+        } else setLoadError(safeCreatorActionError(list.code, 'Không tải được transcript. Hãy thử tải lại.'));
       }).catch(() => { if (!cancelled) setLoadError('Không tải được transcript.'); });
     });
     return () => { cancelled = true; cancel(); };
@@ -107,7 +135,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
     try {
       const result = await mutateCreatorTranscript(courseId, lessonId, artifact.id, operation, { commandId: crypto.randomUUID(), expectedRevision: draftRevision,
         ...(operation === 'save' ? { segments } : {}), ...(decision ? { decision } : {}) });
-      if (!result.success || !result.data) { setMessage(result.message); return; }
+      if (!result.success || !result.data) { setMessage(safeCreatorActionError(result.code, 'Chưa lưu được thay đổi transcript. Nội dung đang nhập vẫn được giữ.')); return; }
       onRevisionChange(result.data.revision);
       const next = await refresh();
       if (operation === 'save') {
@@ -135,7 +163,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
           ? 'Bản nháp đã sẵn sàng. Hãy rà soát các đoạn và duyệt khi nội dung đúng.'
           : 'Đã tiếp nhận yêu cầu. Bạn có thể tiếp tục soạn bài và quay lại sau.');
       }
-      else { if (result.code < 500) pendingCommand.current = null; setMessage(result.message); }
+      else { if (result.code < 500) pendingCommand.current = null; setMessage(safeCreatorActionError(result.code, 'Chưa tạo được transcript. Hãy kiểm tra video và thử lại.')); }
     } catch { setMessage('Chưa rõ kết quả tạo job. Bấm lại để kiểm tra cùng yêu cầu, không tạo job trùng.'); }
     finally { setBusy(false); }
   };
@@ -143,7 +171,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
     setBusy(true);
     try {
       const result = await createManualTranscriptAction(lessonId, manual.trim(), { commandId: crypto.randomUUID(), expectedRevision: draftRevision });
-      setMessage(result.message);
+      setMessage(result.success ? 'Đã lưu transcript thủ công. Hãy kiểm tra và duyệt trước khi sử dụng cho học viên.' : safeCreatorActionError(result.code, 'Chưa lưu được transcript thủ công. Nội dung đang nhập vẫn được giữ.'));
       if (result.success) {
         const next = await refresh(); if (next) onRevisionChange(next.revision);
         const row = next?.transcripts.find(item => item.id === result.data?.id); if (row) { setArtifactId(row.id); setSegments(row.segments); }
@@ -159,7 +187,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
     <div><p className="text-sm font-semibold">Transcript / caption (tùy chọn)</p><p className="text-xs text-muted-foreground">Không bắt buộc khi xuất bản. Chỉ bản đã chọn và duyệt mới hiển thị cho học viên theo phiên bản.</p></div>
     {loadError && <div role="alert" className="text-sm text-destructive">{loadError} <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>Tải lại</Button></div>}
     <div className="flex flex-col gap-3">
-      {(!capability?.enabled || capability.mode === 'mock') && <p className="text-xs text-muted-foreground">{capability?.message || 'Đang kiểm tra AI transcript…'}</p>}
+      {(!capability?.enabled || capability.mode === 'mock') && <p className="text-xs text-muted-foreground">{capability ? 'Tạo transcript tự động chưa sẵn sàng. Bạn vẫn có thể nhập thủ công.' : 'Đang kiểm tra tính năng transcript…'}</p>}
       {capability?.enabled && <>
         <p className="text-xs text-muted-foreground">Tối đa 30 phút/video · {capability.actorDailySeconds / 60} phút/Creator/ngày · {capability.projectDailySeconds / 60} phút/project/ngày UTC. Lượt gửi provider bị lỗi vẫn tính quota.</p>
         <label className="flex flex-col gap-1 text-sm" htmlFor={`${uid}-language`}>{canTranslate ? 'Ngôn ngữ transcript' : 'Ngôn ngữ audio'}
@@ -200,7 +228,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
         {dirty && <p className="text-xs text-muted-foreground">Có chỉnh sửa chưa lưu</p>}
         {artifact.sourceType === 'AUTO_STT' && !artifact.segments.length && <p className="text-xs text-muted-foreground">Transcript thuần, không có caption đồng bộ theo thời gian.</p>}
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-          {mediaAssetId && <video ref={video} controls preload="metadata" className="aspect-video w-full rounded-lg bg-muted" src={`/api/media/${encodeURIComponent(mediaAssetId)}/content`} aria-label="Video kiểm tra transcript" />}
+          {mediaAssetId && <TranscriptVideoPreview key={mediaAssetId} mediaAssetId={mediaAssetId} playerRef={video} />}
           <div className="flex max-h-[28rem] min-w-0 flex-col gap-3 overflow-y-auto">
             {visibleSegments.length ? visibleSegments.map((segment, index) => <fieldset key={index} className="flex min-w-0 flex-col gap-2 rounded-lg border border-border p-3" disabled={busy || artifact.stale}>
               <legend className="px-1 text-xs">Đoạn {index + 1}</legend>

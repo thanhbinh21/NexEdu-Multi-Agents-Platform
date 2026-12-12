@@ -180,12 +180,13 @@ function PathStateBadges({ path }: { path: CreatorLearningPathAdminListItemDto }
   );
 }
 
-function SnapshotPanel({ path, snapshot }: { path: CreatorLearningPathAdminListItemDto; snapshot: CreatorLearningPathDocument | null }) {
+export function CreatorPathSnapshotPanel({ path, snapshot }: { path: CreatorLearningPathAdminListItemDto; snapshot: CreatorLearningPathDocument | null }) {
   if (!snapshot) {
     return <EmptyState title="Chưa có bản xuất bản khả dụng" description="Lịch sử này chưa có snapshot để xem." compact />;
   }
 
   const entryCount = snapshot.stages.reduce((count, stage) => count + stage.entries.length, 0);
+  const learningOutcomes = snapshot.learningOutcomes?.filter((outcome) => outcome.trim().length > 0) ?? [];
   return (
     <div className="flex flex-col gap-4">
       <Card className="rounded-2xl border-border/70 bg-card/80">
@@ -206,6 +207,16 @@ function SnapshotPanel({ path, snapshot }: { path: CreatorLearningPathAdminListI
               <h3 className="text-sm font-semibold text-foreground">Điều kiện đầu vào</h3>
               <ul className="mt-2 list-inside list-disc space-y-1 text-sm leading-6 text-muted-foreground">
                 {snapshot.prerequisites.map((prerequisite, index) => <li key={`${index}-${prerequisite}`} className="break-words">{prerequisite}</li>)}
+              </ul>
+            </div>
+          )}
+          {learningOutcomes.length > 0 && (
+            <div className="border-t border-border/60 pt-4">
+              <h3 className="text-sm font-semibold text-foreground">Người học sẽ nhận được gì?</h3>
+              <ul className="mt-2 list-inside list-disc space-y-1 text-sm leading-6 text-muted-foreground">
+                {learningOutcomes.map((outcome, index) => (
+                  <li key={`${index}-${outcome}`} className="break-words">{outcome.trim()}</li>
+                ))}
               </ul>
             </div>
           )}
@@ -588,7 +599,7 @@ export function CreatorPathDetail() {
         hidden={activeTab !== 'content'}
         className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <SnapshotPanel path={path} snapshot={path.publicSnapshot} />
+        <CreatorPathSnapshotPanel path={path} snapshot={path.publicSnapshot} />
       </section>
       <section
         role="tabpanel"

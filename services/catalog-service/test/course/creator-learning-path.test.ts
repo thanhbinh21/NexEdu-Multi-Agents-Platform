@@ -125,6 +125,26 @@ describe('Creator learning path owner API service', () => {
     expect(tx.creatorLearningPath.update).not.toHaveBeenCalled();
   });
 
+  it('saves and reads a multiline Path description without changing its whitespace', async () => {
+    const { service, prisma, tx, path } = setup();
+    const description = '\t  Bạn sẽ nhận được gì?\r\n- Viết API an toàn\n- Giữ nguyên dữ liệu  \t';
+    const document = { ...emptyDocument, description };
+    prisma.creatorLearningPath.findFirst.mockResolvedValue(path);
+    tx.creatorLearningPath.findFirst.mockResolvedValue(path);
+    tx.creatorLearningPath.update.mockImplementation(async ({ data }: any) => ({
+      ...path, draftDocument: data.draftDocument, draftRevision: path.draftRevision + 1, status: 'DRAFT',
+    }));
+
+    const result = await service.save(actor, path.id, {
+      commandId: '33333333-3333-4333-8333-333333333333', expectedRevision: 0, document,
+    });
+
+    expect(result.document.description).toBe(description);
+    expect(tx.creatorLearningPath.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ draftDocument: expect.objectContaining({ description }) }),
+    }));
+  });
+
   it('only accepts currently published Courses owned by the authenticated Creator', async () => {
     const { service, prisma } = setup();
     const document = {
@@ -142,16 +162,18 @@ describe('Creator learning path owner API service', () => {
   it('composes a new Path with only the authenticated Creator Content', async () => {
     const { service, prisma } = setup();
     const contentId = '11111111-1111-4111-8111-111111111111';
+    const learningOutcomes = ['Thiết kế luồng API an toàn', 'Đánh giá retry và idempotency'];
     prisma.course.findMany.mockResolvedValue([{ id: contentId }]);
     const document = {
       schemaVersion: 2,
       title: 'Lộ trình Content', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      learningOutcomes,
       stages: [{ id: 'stage-content', title: 'Cơ bản', entries: [{ id: 'entry-content', kind: 'CONTENT', contentId, context: 'Học bài nền tảng.' }] }],
     };
 
     const result = await service.create(actor, { ...createInput, document });
 
-    expect(result.document).toMatchObject({ schemaVersion: 2 });
+    expect(result.document).toMatchObject({ schemaVersion: 2, learningOutcomes });
     expect(prisma.course.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: { in: [contentId] }, creatorResourceKind: 'CONTENT', instructorId: actor.id }),
     }));
@@ -290,6 +312,7 @@ describe('Creator learning path owner API service', () => {
     });
 
     expect(result).toMatchObject({ status: 'PUBLISHED', publicRevision: 4, moderationStatus: 'HIDDEN', replayed: false });
+    expect(result.document).not.toHaveProperty('learningOutcomes');
     expect(tx.creatorLearningPathPublication.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ pathId: path.id, revision: 4, draftRevision: 4, fingerprint: expect.any(String), snapshot: document }),
     }));
@@ -300,9 +323,12 @@ describe('Creator learning path owner API service', () => {
   it('publishes an updated owned Content draft when republishing an existing Path revision', async () => {
     const { service, prisma, tx, path } = setup();
     const contentId = '11111111-1111-4111-8111-111111111111';
+    const description = '\t  Bạn sẽ nhận được gì?\r\n- Viết API an toàn\n- Giữ nguyên dữ liệu  \t';
+    const learningOutcomes = ['Thiết kế luồng API an toàn', 'Đánh giá retry và idempotency'];
     const document = {
       schemaVersion: 2 as const, pricingModel: 'PATH_FIXED' as const, priceVnd: 50_000, learningMode: 'FREE' as const,
-      title: 'Lộ trình đã đăng', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      title: 'Lộ trình đã đăng', description, goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      learningOutcomes,
       stages: [{ id: 'stage-content', title: 'Nền tảng', entries: [{ id: 'entry-content', kind: 'CONTENT' as const, contentId, context: 'Bắt đầu tại đây.' }] }],
     };
     const current = { ...path, status: 'PUBLISHED', draftRevision: 4, draftDocument: document };
@@ -337,6 +363,11 @@ describe('Creator learning path owner API service', () => {
     });
 
     expect(result).toMatchObject({ status: 'PUBLISHED', publicRevision: 4, replayed: false });
+    expect(result.document.description).toBe(description);
+    expect(result.document.learningOutcomes).toEqual(learningOutcomes);
+    expect(tx.creatorLearningPathPublication.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ snapshot: expect.objectContaining({ description, learningOutcomes }) }),
+    }));
     expect(versions.preflight).toHaveBeenCalledTimes(1);
     expect(versions.preflight).toHaveBeenCalledWith(contentId, expect.objectContaining({ completionMode: 'CONTENT_ONLY' }));
     expect(versions.publish).toHaveBeenCalledWith(contentId, expect.objectContaining({
@@ -352,11 +383,12 @@ describe('Creator learning path owner API service', () => {
     prisma.instructorProfile.findUnique.mockResolvedValue({ slug: 'creator-public' });
     const contentId = '11111111-1111-4111-8111-111111111111';
     const courseVersionId = '22222222-2222-4222-8222-222222222222';
+    const description = '\t  Bạn sẽ nhận được gì?\r\n- Viết API an toàn\n- Giữ nguyên dữ liệu  \t';
     prisma.creatorLearningPath.findFirst.mockResolvedValue({
       ...path, slug: 'creator-path', status: 'PUBLISHED', publicRevision: 3,
       publishedAt: new Date('2026-10-20T00:00:00.000Z'),
       publicSnapshot: {
-        schemaVersion: 2, title: 'Lá»™ trÃ¬nh Content', description: '', goal: '', targetAudience: '',
+        schemaVersion: 2, title: 'Lá»™ trÃ¬nh Content', description, goal: '', targetAudience: '',
         prerequisites: [], estimatedHours: null,
         stages: [{ id: 'stage-content', title: 'CÆ¡ báº£n', entries: [{ id: 'entry-content', kind: 'CONTENT', contentId, context: 'Học nền tảng.' }] }],
       },
@@ -375,6 +407,7 @@ describe('Creator learning path owner API service', () => {
 
     expect(result?.creatorAvatar).toBe(avatar);
     expect(result?.creatorProfileSlug).toBe('creator-public');
+    expect(result?.description).toBe(description);
     expect(prisma.instructorProfile.findUnique).toHaveBeenCalledExactlyOnceWith({ where: { instructorId: path.creatorId }, select: { slug: true } });
     expect(result?.stages[0].entries[0]).toMatchObject({
       kind: 'CONTENT', contentId, courseVersionId, lessonKey: 'lesson:http-basics',
@@ -386,14 +419,18 @@ describe('Creator learning path owner API service', () => {
   it('invalidates approval when the Creator changes the draft after review', async () => {
     const { service, prisma, tx, path } = setup();
     const approved = { ...path, status: 'APPROVED', draftRevision: 2 };
+    const document = { ...emptyDocument, learningOutcomes: ['Thiết kế luồng API an toàn'] };
     prisma.creatorLearningPath.findFirst.mockResolvedValue(approved);
     tx.creatorLearningPath.findFirst.mockResolvedValue(approved);
     tx.creatorLearningPath.update.mockResolvedValue({ ...approved, status: 'DRAFT', draftRevision: 3 });
 
     await service.save(actor, 'path-1', {
-      commandId: '33333333-3333-4333-8333-333333333333', expectedRevision: 2, document: emptyDocument,
+      commandId: '33333333-3333-4333-8333-333333333333', expectedRevision: 2, document,
     });
 
+    expect(tx.creatorLearningPath.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ draftDocument: expect.objectContaining({ learningOutcomes: document.learningOutcomes }) }),
+    }));
     expect(tx.creatorLearningPathSubmission.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { pathId: 'path-1', status: { in: ['SUBMITTED', 'APPROVED'] } },
       data: expect.objectContaining({ status: 'WITHDRAWN' }),
@@ -419,6 +456,26 @@ describe('Creator learning path owner API service', () => {
     expect(prisma.creatorLearningPath.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: { in: ['path-1'] } },
     }));
+  });
+
+  it('includes learning outcomes in public discovery cards', async () => {
+    const { service, prisma, path } = setup();
+    const learningOutcomes = ['Thiết kế luồng API an toàn'];
+    prisma.$queryRaw
+      .mockResolvedValueOnce([{ all: 1n, free: 1n, paid: 0n }])
+      .mockResolvedValueOnce([{ id: path.id }]);
+    prisma.creatorLearningPath.findMany.mockResolvedValue([{
+      ...path, status: 'PUBLISHED', publicRevision: 1, publicFingerprint: 'public-fingerprint',
+      publishedAt: new Date('2026-12-12T00:00:00.000Z'),
+      publicSnapshot: {
+        schemaVersion: 2, pricingModel: 'PATH_FIXED', priceVnd: 0,
+        ...emptyDocument, learningOutcomes,
+      },
+    }]);
+
+    const result = await service.listPublicCardsPaginated({}, 'trace-1');
+
+    expect(result.items[0]).toMatchObject({ learningOutcomes });
   });
 
   it('resolves public Creator avatars in batches and keeps a removed avatar cleared', async () => {

@@ -42,6 +42,9 @@ export interface CreatorLearningPathStage {
   entries: CreatorLearningPathEntry[];
 }
 
+export const CREATOR_PATH_MAX_LEARNING_OUTCOMES = 20;
+export const CREATOR_PATH_MAX_LEARNING_OUTCOME_LENGTH = 300;
+
 /** A versioned, reference-only Creator path document owned by Course service. */
 export interface CreatorLearningPathDocument {
   /** Omitted documents are legacy; schemaVersion 2 paths contain Creator Content only. */
@@ -57,6 +60,8 @@ export interface CreatorLearningPathDocument {
   description: string;
   goal: string;
   targetAudience: string;
+  /** Optional, added after legacy paths used prerequisites for input requirements. */
+  learningOutcomes?: string[];
   prerequisites: string[];
   estimatedHours: number | null;
   thumbnailMediaId?: string;
@@ -351,6 +356,8 @@ export interface CreatorLearningPathPublicDto {
   description: string;
   goal: string;
   targetAudience: string;
+  /** What learners can expect to gain; absent on historical public snapshots. */
+  learningOutcomes?: string[];
   prerequisites: string[];
   estimatedHours: number | null;
   thumbnailUrl?: string | null;
@@ -409,6 +416,7 @@ type RecordValue = Record<string, unknown>;
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,160}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
+const DESCRIPTION_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const CREATOR_PATH_MAX_PRICE_VND = 1_000_000_000;
 
 function isRecord(value: unknown): value is RecordValue {
@@ -420,10 +428,11 @@ function assertKeys(value: RecordValue, keys: string[], path: string): void {
   if (unknown) throw new CreatorLearningPathContractError('UNKNOWN_FIELDS', `${path}.${unknown} is not supported`);
 }
 
-function boundedText(value: unknown, field: string, min: number, max: number, allowEmpty = false): string {
+function boundedText(value: unknown, field: string, min: number, max: number, allowEmpty = false, allowNewlinesAndTabs = false): string {
   if (typeof value !== 'string') throw new CreatorLearningPathContractError('INVALID_TEXT', `${field} must be text`);
   const trimmed = value.trim();
-  if ((!allowEmpty && trimmed.length < min) || trimmed.length > max || CONTROL_PATTERN.test(value)) {
+  const hasUnsafeControls = (allowNewlinesAndTabs ? DESCRIPTION_CONTROL_PATTERN : CONTROL_PATTERN).test(value);
+  if ((!allowEmpty && trimmed.length < min) || trimmed.length > max || hasUnsafeControls) {
     throw new CreatorLearningPathContractError('INVALID_TEXT', `${field} must contain ${min} to ${max} safe characters`);
   }
   return value;
@@ -504,7 +513,7 @@ function parseEntry(value: unknown, path: string): CreatorLearningPathEntry {
 
 export function parseCreatorLearningPathDocument(value: unknown): CreatorLearningPathDocument {
   if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_DOCUMENT', 'document must be an object');
-  assertKeys(value, ['schemaVersion', 'pricingModel', 'priceVnd', 'trialContentId', 'learningMode', 'title', 'description', 'goal', 'targetAudience', 'prerequisites', 'estimatedHours', 'thumbnailMediaId', 'thumbnailUrl', 'stages'], 'document');
+  assertKeys(value, ['schemaVersion', 'pricingModel', 'priceVnd', 'trialContentId', 'learningMode', 'title', 'description', 'goal', 'targetAudience', 'learningOutcomes', 'prerequisites', 'estimatedHours', 'thumbnailMediaId', 'thumbnailUrl', 'stages'], 'document');
   if (value.schemaVersion !== undefined && value.schemaVersion !== 2) {
     throw new CreatorLearningPathContractError('INVALID_SCHEMA_VERSION', 'Only Creator path schema version 2 is supported for new documents');
   }
@@ -532,6 +541,14 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
   const learningMode = value.learningMode === undefined ? 'FREE' : value.learningMode;
   if (learningMode !== 'FREE' && learningMode !== 'SEQUENTIAL') {
     throw new CreatorLearningPathContractError('INVALID_LEARNING_MODE', 'learningMode must be FREE or SEQUENTIAL');
+  }
+  let learningOutcomes: string[] | undefined;
+  if (value.learningOutcomes !== undefined) {
+    if (!Array.isArray(value.learningOutcomes) || value.learningOutcomes.length > CREATOR_PATH_MAX_LEARNING_OUTCOMES) {
+      throw new CreatorLearningPathContractError('INVALID_LEARNING_OUTCOMES', `learningOutcomes must contain at most ${CREATOR_PATH_MAX_LEARNING_OUTCOMES} entries`);
+    }
+    learningOutcomes = value.learningOutcomes.map((entry, index) =>
+      boundedText(entry, `learningOutcomes[${index}]`, 1, CREATOR_PATH_MAX_LEARNING_OUTCOME_LENGTH));
   }
   if (!Array.isArray(value.prerequisites) || value.prerequisites.length > 20) {
     throw new CreatorLearningPathContractError('INVALID_PREREQUISITES', 'prerequisites must contain at most 20 entries');
@@ -584,9 +601,10 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
     ...(trialContentId ? { trialContentId } : {}),
     learningMode,
     title: boundedText(value.title, 'title', 3, 150),
-    description: boundedText(value.description, 'description', 0, 2_000, true),
+    description: boundedText(value.description, 'description', 0, 2_000, true, true),
     goal: boundedText(value.goal, 'goal', 0, 1_000, true),
     targetAudience: boundedText(value.targetAudience, 'targetAudience', 0, 1_000, true),
+    ...(learningOutcomes === undefined ? {} : { learningOutcomes }),
     prerequisites,
     estimatedHours,
     ...(thumbnailMediaId ? { thumbnailMediaId } : {}),
