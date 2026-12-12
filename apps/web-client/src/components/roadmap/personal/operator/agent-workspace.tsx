@@ -950,6 +950,7 @@ function AgentWorkspaceForActor({
     workflowUnknown,
     operatorProposalEdited: operatorWorkflow.proposalEdited,
     companionCapabilitiesLoaded: Boolean(companion.capabilities),
+    companionCapabilitiesLoading: companion.loading,
     companionCapabilitiesEnabled: Boolean(companion.capabilities?.enabled),
     operatorCapabilitiesLoaded: Boolean(operatorWorkflow.capabilities),
     operatorCapabilitiesEnabled: Boolean(operatorWorkflow.capabilities?.enabled),

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { readCompanionCapabilities } from './companion-workspace-helpers';
 import type { PersonalRoadmapView } from '@lms/types';
 import {
   canRecoverRoadmapAction,
@@ -374,6 +375,24 @@ describe('agent-workspace-state', () => {
     });
   });
 
+  it.each([400, 503])('recovers a transient capability GET %i without reloading', async code => {
+    const read = vi.fn().mockResolvedValueOnce({ success: false, code }).mockResolvedValue({ success: true, code: 200 });
+    expect(await readCompanionCapabilities(read, () => true)).toMatchObject({ success: true });
+    expect(read.mock.calls.map(([path]) => path)).toEqual(['/capabilities', '/capabilities']);
+  });
+
+  it.each([401, 403, 409, 429, 503])('bounds capability recovery for %i', async code => {
+    const read = vi.fn().mockResolvedValue({ success: false, code });
+    expect(await readCompanionCapabilities(read, () => true)).toMatchObject({ success: false });
+    expect(read).toHaveBeenCalledTimes(code === 503 ? 2 : 1);
+  });
+
+  it('does not retry a stale actor read', async () => {
+    const read = vi.fn().mockResolvedValue({ success: false, code: 503 });
+    await readCompanionCapabilities(read, () => false);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('allows Unified Roadmap submit without operator capabilities and explains valid blocked states', () => {
     const base = {
       actorId: 'user-1',
@@ -385,6 +404,7 @@ describe('agent-workspace-state', () => {
       workflowUnknown: false,
       operatorProposalEdited: false,
       companionCapabilitiesLoaded: true,
+      companionCapabilitiesLoading: false,
       companionCapabilitiesEnabled: true,
       operatorCapabilitiesLoaded: true,
       operatorCapabilitiesEnabled: false,
@@ -393,6 +413,9 @@ describe('agent-workspace-state', () => {
     };
 
     expect(resolveComposerSubmitState(base)).toEqual({ canSubmit: true, blockedReason: null });
+    expect(resolveComposerSubmitState({ ...base, companionCapabilitiesLoaded: false })).toEqual({
+      canSubmit: false, blockedReason: 'Không tải được trạng thái trợ lý. Vui lòng thử lại.',
+    });
     expect(resolveComposerSubmitState({ ...base, usesUnifiedEngine: false })).toEqual({
       canSubmit: false,
       blockedReason: 'Tính năng lập lộ trình đang tạm thời chưa sẵn sàng. Vui lòng thử lại sau ít giây.',

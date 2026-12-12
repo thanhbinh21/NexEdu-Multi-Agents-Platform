@@ -17,6 +17,20 @@ import { isTaintedCompanionTurn } from './companion-turn-privacy';
 
 export const companionApiBase = '/api/learning-companion';
 
+export async function readCompanionCapabilities(
+  api: (path: string, init: RequestInit) => Promise<{ success: boolean; code: number; data: unknown }>,
+  isCurrent: () => boolean,
+) {
+  const read = () => api('/capabilities', { method: 'GET', signal: AbortSignal.timeout(15_000) });
+  const result = await read();
+  // This parameterless read also returned a transient 400 in production.
+  if (!result.success && (result.code === 400 || result.code === 408 || result.code >= 500) && isCurrent()) {
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    if (isCurrent()) return read();
+  }
+  return result;
+}
+
 export function sameRef(a: CompanionContextRef, b: CompanionContextRef): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }

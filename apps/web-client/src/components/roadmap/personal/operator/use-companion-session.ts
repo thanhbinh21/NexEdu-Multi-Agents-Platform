@@ -85,6 +85,7 @@ import { inspectPendingRoadmapAction, isSafeRoadmapPrepareCommand, pendingSubmit
 import {
   cloneDecisionTurnIds,
   companionApiBase,
+  readCompanionCapabilities,
   companionCloneCopy,
   companionComposedActionSelectionRequest,
   companionComposedCloneCandidates,
@@ -623,7 +624,7 @@ export function useCompanionSession(params: {
       if (loadingCapabilities) return;
       loadingCapabilities = true;
       try {
-        const result = await api<unknown>('/capabilities', { signal: AbortSignal.timeout(15_000) });
+        const result = await readCompanionCapabilities(api, () => current && alive.current);
         if (!current || !alive.current) return;
         const parsed = companionCapabilitiesSchema.safeParse(result.data);
         if (result.success && parsed.success) {
