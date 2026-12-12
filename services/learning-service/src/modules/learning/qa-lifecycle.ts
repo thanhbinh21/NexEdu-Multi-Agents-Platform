@@ -74,10 +74,12 @@ export function canTransitionQaState(
 }
 
 export function getQaPermissions(question: QaLifecycleQuestion, actor: QaLifecycleActor): QaPermissions {
-  const canView = question.deletedAt === null && (!question.isHidden || actor.canManage || actor.isAdmin);
+  const canView = question.deletedAt === null
+    && (actor.canManage || actor.isAdmin || (actor.isQuestionAuthor && actor.canParticipate))
+    && (!question.isHidden || actor.canManage || actor.isAdmin);
   const writesAllowed = canView && publicWritesAllowed(question, actor);
   const canManageLifecycle = actor.canManage || actor.isAdmin;
-  const canReply = writesAllowed && (actor.canManage || actor.canParticipate);
+  const canReply = writesAllowed && (actor.canManage || (actor.isQuestionAuthor && actor.canParticipate));
   const canFollowUp = canReply && actor.isQuestionAuthor
     && (question.state === 'ANSWERED' || question.state === 'RESOLVED');
   const canResolve = writesAllowed && actor.canManage

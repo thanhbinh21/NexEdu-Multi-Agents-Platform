@@ -26,6 +26,8 @@ describe('Q&A server actions', () => {
   it('sends Creator inbox filters using the established API parameter names', async () => {
     await getCreatorQaInboxAction({
       q: 'api design',
+      bucket: 'replied',
+      learner: 'Nguyễn',
       status: 'unanswered',
       sort: 'activity',
       unread: true,
@@ -45,6 +47,8 @@ describe('Q&A server actions', () => {
     expect(url).toContain('/learning/api/creator/qa-inbox?');
     expect(Object.fromEntries(query)).toEqual({
       q: 'api design',
+      bucket: 'replied',
+      learner: 'Nguyễn',
       status: 'unanswered',
       sort: 'activity',
       unread: 'true',

@@ -314,6 +314,11 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   const resourcePaths = getCreatorResourcePaths(isContent ? 'CONTENT' : isSkill ? 'SKILL' : 'COURSE', courseId);
   const resourceListPath = resourcePaths.listPath;
 
+  // Old Course/Skill bookmarks for Content continue into the single-page editor.
+  useEffect(() => {
+    if (course?.creatorResourceKind === 'CONTENT') router.replace(resourcePaths.editorPath);
+  }, [course?.creatorResourceKind, resourcePaths.editorPath, router]);
+
   useEffect(() => scheduleTask(() => {
     let restoredProgress: ContentWizardStep = 1;
     if (isContent && contentProgressKey) {
@@ -1962,14 +1967,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
   }
 
   if (isContent) {
-    const highestAllowedStep = getHighestAccessibleContentStep(
-      highestUnlockedContentStep,
-      course.status === 'PUBLISHED',
-      stepCompletion,
-    );
-    if ((!contentProgressLoaded && course.status !== 'PUBLISHED') || currentStep > highestAllowedStep) {
-      return <div className="p-8 text-center text-muted-foreground"><Loader2 className="mx-auto size-8 animate-spin" /></div>;
-    }
+    return <div role="status" className="p-8 text-center text-muted-foreground">Đang mở trình biên tập Content…</div>;
   }
 
   return (

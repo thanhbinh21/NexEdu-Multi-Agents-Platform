@@ -1,5 +1,5 @@
-import { CreateCreatorResourceForm } from '@/components/instructor/course-authoring/create-creator-resource-form';
+import { CreatorContentEditor } from '@/components/instructor/course-authoring/creator-content-editor';
 
 export default function CreatePage() {
-  return <CreateCreatorResourceForm kind="CONTENT" />;
+  return <CreatorContentEditor />;
 }

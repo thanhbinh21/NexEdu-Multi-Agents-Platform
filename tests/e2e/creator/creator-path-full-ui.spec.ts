@@ -44,7 +44,7 @@ async function publishArticleContent(s: Awaited<ReturnType<typeof creatorScenari
   if (!publish) return s.readCourse(content.id);
   const input = { thumbnail, promise, completionMode: 'CONTENT_ONLY', requiredAssessmentKeys: [], outcomeMappings: [] };
   const preflight = await s.ok(s.creator.token, `/course/api/instructor/courses/${content.id}/publish-preflight`, 'POST', input);
-  expect(preflight.ready, 'Content must pass real owner readiness').toBe(true);
+  expect(preflight.ready, `Content must pass real owner readiness: ${JSON.stringify(preflight.blockers)}`).toBe(true);
   expect(preflight.blockers).toEqual([]);
   await s.ok(s.creator.token, `/course/api/courses/${content.id}/publish`, 'POST', { ...input, expectedSourceFingerprint: preflight.sourceFingerprint });
   const published = await s.readCourse(content.id);
@@ -127,6 +127,7 @@ test('Creator combines four distinct Contents into one self-published path witho
     await s.signIn(page, s.creator.email, '/creator/studio/learning-paths');
     await page.getByRole('button', { name: 'Tạo lộ trình', exact: true }).click();
     await page.waitForURL(/\/creator\/studio\/learning-paths\/[^/?]+$/);
+    const editorUrl = page.url();
     const pathId = new URL(page.url()).pathname.split('/').at(-1)!;
     s.paths.push(pathId);
     const read = async () => await s.ok(s.creator.token, `/course/api/creator/learning-paths/${pathId}`) as CreatorLearningPathOwnerDto;
@@ -149,7 +150,8 @@ test('Creator combines four distinct Contents into one self-published path witho
       await page.getByLabel(/^Vì sao nội dung này hữu ích\?/).nth(index).fill(`Apply Content ${index + 1} in the combined project.`);
     }
     await page.getByRole('button', { name: 'Lưu bản nháp', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Đã lưu bản nháp.' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Đã lưu bản nháp lộ trình. Bạn có thể xuất bản khi sẵn sàng.' })).toBeVisible();
+    await page.goto(editorUrl);
     await page.reload();
     await expect(page.getByRole('textbox', { name: 'Tên lộ trình', exact: true })).toHaveValue(title);
     expect(contentIds(await read())).toEqual(contents.map(content => content.id));
@@ -158,7 +160,8 @@ test('Creator combines four distinct Contents into one self-published path witho
     await page.getByRole('button', { name: 'Chuyển mục 1 xuống trong chặng 1', exact: true }).click();
     await page.getByRole('button', { name: 'Chuyển chặng 1 xuống', exact: true }).click();
     await page.getByRole('button', { name: 'Lưu bản nháp', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Đã lưu bản nháp.' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Đã lưu bản nháp lộ trình. Bạn có thể xuất bản khi sẵn sàng.' })).toBeVisible();
+    await page.goto(editorUrl);
     const expected = [contents[2], contents[3], contents[1], contents[0]];
     expect(contentIds(await read())).toEqual(expected.map(content => content.id));
     await page.getByRole('button', { name: 'Xuất bản lộ trình', exact: true }).click();
@@ -175,6 +178,7 @@ test('Creator combines four distinct Contents into one self-published path witho
     await expect(pathResults.getByRole('heading', { name: title, exact: true })).toBeVisible();
     await pathResults.getByRole('link', { name: 'Xem chi tiết & giá', exact: true }).click();
     await expect(guest.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(guest.getByRole('heading', { name: 'Bạn sẽ nhận được gì từ lộ trình này?', exact: true })).toHaveCount(0);
     const contentActions = guest.locator('[id^="creator-path-entry-"]');
     await expect(contentActions).toHaveCount(4);
     const publishedEntries = published.document.stages.flatMap(stage => stage.entries);
@@ -219,23 +223,28 @@ test('Creator builds a complete Content path, recovers edits and public availabi
   const guestContext = await browser.newContext();
   let pathId = '';
   try {
-    // These published article resources are setup through owners. All path authoring below uses UI.
-    const contents = [await publishArticleContent(s, 'HTTP foundation'), await publishArticleContent(s, 'Safe retry practice')];
+    // Private library articles receive serving snapshots through the Path publish command.
+    const contents = [await publishArticleContent(s, 'HTTP foundation', false), await publishArticleContent(s, 'Safe retry practice', false)];
     await s.courseBudget(65);
     await s.signIn(page, s.creator.email, '/creator/studio/learning-paths');
     await page.getByRole('button', { name: 'Tạo lộ trình', exact: true }).click();
     await page.waitForURL(/\/creator\/studio\/learning-paths\/[^/?]+$/);
+    const editorUrl = page.url();
     pathId = new URL(page.url()).pathname.split('/').at(-1)!;
     s.paths.push(pathId);
     const endpoint = `/course/api/creator/learning-paths/${pathId}`;
     const read = async () => await s.ok(s.creator.token, endpoint) as CreatorLearningPathOwnerDto;
     const title = `${s.marker} complete HTTP path`;
     await page.getByLabel('Tên lộ trình', { exact: true }).fill(title);
-    await page.getByLabel('Mô tả', { exact: true }).fill('A complete development path combining two published article Contents into learning stages.');
+    await page.getByLabel('Mô tả', { exact: true }).fill('A complete development path.\n- Combine two article Contents into learning stages.');
     await page.getByLabel(/^Mục tiêu/).fill('Design a safe HTTP retry strategy and apply it in a small backend project.');
-    await page.getByLabel('Đối tượng phù hợp').fill('Beginning backend developers');
+    await page.getByRole('combobox', { name: 'Đối tượng phù hợp', exact: true }).click();
+    await page.getByRole('option', { name: 'Người đi làm muốn nâng cao kỹ năng', exact: true }).click();
     await page.getByLabel('Ước lượng thời gian (giờ)').fill('2');
-    await page.getByLabel('Kiến thức đầu vào').fill('Basic JavaScript, HTTP requests');
+    await page.getByRole('button', { name: 'Thêm ý', exact: true }).click();
+    await page.getByLabel('Kết quả nhận được 1', { exact: true }).fill('Design safe HTTP retry boundaries.');
+    await page.getByRole('button', { name: 'Thêm ý', exact: true }).click();
+    await page.getByLabel('Kết quả nhận được 2', { exact: true }).fill('Apply the policy in a backend project.');
     await page.getByRole('combobox', { name: 'Cách học lộ trình', exact: true }).click();
     await page.getByRole('option', { name: 'Tuần tự — hoàn thành Content trước để mở Content tiếp theo', exact: true }).click();
     for (let stage = 0; stage < 2; stage++) {
@@ -250,13 +259,21 @@ test('Creator builds a complete Content path, recovers edits and public availabi
       await page.getByRole('option').filter({ hasText: contents[entry].title }).click();
       await page.getByLabel(/^Vì sao nội dung này hữu ích\?/).nth(entry).fill(`Development learning step ${entry + 1}: connect the referenced Content to safe HTTP retries.`);
     }
+    const beforeSave = await read();
+    await page.getByRole('button', { name: 'Xuất bản lộ trình', exact: true }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Hãy lưu bản nháp trước khi xuất bản.' })).toBeVisible();
+    expect((await read()).draftRevision).toBe(beforeSave.draftRevision);
+    expect((await read()).publicRevision).toBe(beforeSave.publicRevision);
+    await expect(page).toHaveURL(editorUrl);
     await page.getByRole('button', { name: 'Lưu bản nháp', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Đã lưu bản nháp.' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Đã lưu bản nháp lộ trình. Bạn có thể xuất bản khi sẵn sàng.' })).toBeVisible();
+    await expect(page).toHaveURL(editorUrl);
     await page.reload();
     await expect(page.getByLabel('Tên lộ trình', { exact: true })).toHaveValue(title);
     const saved = await read();
     expect(saved.document.stages).toHaveLength(2);
-    expect(saved.document).toMatchObject({ schemaVersion: 2, learningMode: 'SEQUENTIAL', targetAudience: 'Beginning backend developers', estimatedHours: 2 });
+    expect(saved.document).toMatchObject({ schemaVersion: 2, learningMode: 'SEQUENTIAL', targetAudience: 'Người đi làm muốn nâng cao kỹ năng', estimatedHours: 2 });
+    expect(saved.document.learningOutcomes).toEqual(['Design safe HTTP retry boundaries.', 'Apply the policy in a backend project.']);
     expect(saved.document.stages.flatMap(stage => stage.entries).map(entry => entry.kind === 'CONTENT' ? entry.contentId : entry.kind)).toEqual(contents.map(content => content.id));
 
     await test.step('network failure preserves input and retries the same save', async () => {
@@ -270,9 +287,12 @@ test('Creator builds a complete Content path, recovers edits and public availabi
       await page.unroute(actionUrl);
       await page.getByRole('button', { name: 'Thử lưu lại', exact: true }).click();
       await expect.poll(async () => (await read()).document.goal).toBe('Local goal retained during a network failure.');
+      await expect(page.getByRole('status').filter({ hasText: 'Đã lưu bản nháp lộ trình. Bạn có thể xuất bản khi sẵn sàng.' })).toBeVisible();
+      await page.goto(editorUrl);
     });
 
     await test.step('CAS conflict keeps local input until the server revision is explicitly loaded', async () => {
+      await expect(page.getByLabel('Tên lộ trình', { exact: true })).toHaveValue(title);
       const current = await read();
       await s.ok(s.creator.token, `${endpoint}/draft-save`, 'POST', {
         commandId: randomUUID(), expectedRevision: current.draftRevision,
@@ -298,7 +318,15 @@ test('Creator builds a complete Content path, recovers edits and public availabi
     await page.unroute(publishActionUrl);
     await page.getByRole('button', { name: 'Xuất bản lộ trình', exact: true }).click();
     await expect.poll(async () => (await read()).status).toBe('PUBLISHED');
+    await page.waitForURL(url => url.pathname === '/creator/studio/learning-paths');
+    await page.goto(editorUrl);
     const published = await read();
+    const contentVersions = new Map<string, string>();
+    for (const content of contents) {
+      const snapshot = await s.readCourse(content.id);
+      expect(snapshot.activeVersionId).toBeTruthy();
+      contentVersions.set(content.id, snapshot.activeVersionId);
+    }
     const guest = await guestContext.newPage();
     await guest.goto('/creator-paths');
     await guest.getByLabel('Tìm kiếm lộ trình Creator', { exact: true }).fill(title);
@@ -318,11 +346,16 @@ test('Creator builds a complete Content path, recovers edits and public availabi
     });
     await guest.getByRole('button', { name: 'Thử lại', exact: true }).click();
     await expect(guest.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(guest.getByRole('heading', { name: 'Bạn sẽ nhận được gì từ lộ trình này?', exact: true })).toBeVisible();
+    await expect(guest.getByText('Design safe HTTP retry boundaries.', { exact: true })).toBeVisible();
+    await expect(guest.getByText('Apply the policy in a backend project.', { exact: true })).toBeVisible();
+    const publicPath = await s.ok(undefined, `/course/api/creator-learning-paths/${published.slug}`);
+    expect(publicPath.learningOutcomes).toEqual(['Design safe HTTP retry boundaries.', 'Apply the policy in a backend project.']);
     for (const content of contents) await expect(guest.getByText(content.title, { exact: true })).toBeVisible();
     await expect(guest.getByRole('button', { name: 'Học miễn phí', exact: true })).toHaveCount(2);
     await guest.setViewportSize({ width: 390, height: 844 });
     expect(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    for (const content of contents) expect((await s.readCourse(content.id)).activeVersionId).toBe(content.activeVersionId);
+    for (const content of contents) expect((await s.readCourse(content.id)).activeVersionId).toBe(contentVersions.get(content.id));
     await page.reload();
     await expect(page.getByRole('button', { name: 'Lưu trữ lộ trình', exact: true })).toBeVisible();
     await page.route(publishActionUrl, route => route.request().method() === 'POST' ? route.abort('failed') : route.continue());
@@ -336,8 +369,8 @@ test('Creator builds a complete Content path, recovers edits and public availabi
     await expect.poll(async () => (await read()).status).toBe('ARCHIVED');
     expect((await s.call(undefined, `/course/api/creator-learning-paths/${published.slug}`)).response.status()).toBe(404);
     await guest.goto(`/courses?q=${encodeURIComponent(title)}`);
-    await expect(guest.getByRole('heading', { name: 'Lộ trình mới đang được chuẩn bị', exact: true })).toBeVisible();
-    for (const content of contents) expect((await s.readCourse(content.id)).activeVersionId).toBe(content.activeVersionId);
+    await expect(guest.getByRole('heading', { name: 'Không tìm thấy lộ trình', exact: true })).toBeVisible();
+    for (const content of contents) expect((await s.readCourse(content.id)).activeVersionId).toBe(contentVersions.get(content.id));
   } finally {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await guestContext.close();

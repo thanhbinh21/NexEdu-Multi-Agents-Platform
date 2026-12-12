@@ -1,7 +1,130 @@
 import { expect, request, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { creatorScenario } from '../helpers/creator-scenario';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+
+test('Creator Q&A tables move replies and Learner follow-ups without reload', async ({ page, browser }) => {
+  test.setTimeout(300_000);
+  const s = await creatorScenario();
+  const learner = await s.actor('LEARNER');
+  const peer = await s.actor('LEARNER');
+  const learnerContext = await browser.newContext({ baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000' });
+  try {
+    const content = await s.article('CONTENT', false, 'Q&A tables');
+    const path = await s.ok(s.creator.token, '/course/api/creator/learning-paths', 'POST', {
+      commandId: randomUUID(), expectedRevision: 0,
+      document: { schemaVersion: 2, pricingModel: 'PATH_FIXED', priceVnd: 0, title: `${s.marker} Q&A path`, description: 'Development Q&A table regression.', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+        stages: [{ id: randomUUID(), title: 'Ask about APIs', entries: [{ id: randomUUID(), kind: 'CONTENT', contentId: content.id, context: 'Ask about retries.' }] }] },
+    }, 201);
+    s.paths.push(path.id);
+    await s.ok(s.creator.token, `/course/api/creator/learning-paths/${path.id}/qa-configuration`, 'PATCH', { commandId: randomUUID(), expectedQaConfigurationRevision: 0, enabled: true });
+    await s.ok(s.creator.token, `/course/api/creator/learning-paths/${path.id}/publish`, 'POST', { commandId: randomUUID(), expectedRevision: path.draftRevision, expectedFingerprint: path.draftFingerprint });
+    const manifest = await s.ok(learner.token, `/learning/api/creator-paths/${path.id}/register`, 'POST', { requestKey: randomUUID() }, 201);
+    const learn = await s.ok(learner.token, `/learning/api/learn/${content.id}?creatorPathId=${path.id}&creatorPathRevision=${manifest.pathRevision}`);
+    const create = (title: string) => s.ok(learner.token, `/learning/api/courses/${content.id}/qa`, 'POST', {
+      title, content: 'Please explain how to retain the request key after a timeout.', lessonId: learn.chapters[0].lessons[0].id,
+      courseVersionId: learn.course.courseVersionId, creatorPathId: path.id, creatorPathRevision: manifest.pathRevision, idempotencyKey: randomUUID(),
+    }, 201);
+    await s.ok(peer.token, `/learning/api/creator-paths/${path.id}/register`, 'POST', { requestKey: randomUUID() }, 201);
+    const first = await create(`${s.marker} First waiting`);
+    const second = await create(`${s.marker} Second waiting`);
+    const scopeQuery = `courseVersionId=${learn.course.courseVersionId}&creatorPathId=${path.id}&creatorPathRevision=${manifest.pathRevision}`;
+    const peerList = await s.ok(peer.token, `/learning/api/courses/${content.id}/qa?${scopeQuery}`);
+    expect(peerList.items).toEqual([]);
+    expect(peerList.pagination.total).toBe(0);
+    const deniedRead = await s.call(peer.token, `/learning/api/qa/${first.id}`);
+    expect(deniedRead.response.status()).toBe(403);
+    expect(deniedRead.body.data).toBeNull();
+    expect((await s.call(peer.token, `/learning/api/courses/${content.id}/qa/${first.id}/answers`, 'POST', { content: 'Must not join a private thread.', idempotencyKey: randomUUID() })).response.status()).toBe(403);
+    for (let i = 0; i < 11; i++) {
+      const question = await create(`${s.marker} History ${i}`);
+      await s.ok(s.creator.token, `/learning/api/courses/${content.id}/qa/${question.id}/answers`, 'POST', { content: `Official historical response ${i}.`, idempotencyKey: randomUUID() }, 201);
+    }
+    const initialQueue = await s.ok(s.creator.token, '/learning/api/creator/qa-inbox?bucket=needs_reply&sort=oldest');
+    expect(initialQueue.questions.map((q: { id: string }) => q.id)).toEqual([first.id, second.id]);
+    const initialHistory = await s.ok(s.creator.token, '/learning/api/creator/qa-inbox?bucket=replied&sort=last_reply');
+    expect(initialHistory.pagination.total).toBe(11);
+    const publishedPath = await s.ok(s.creator.token, `/course/api/creator/learning-paths/${path.id}`);
+    const feedback = await s.ok(s.admin, `/course/api/admin/creator-learning-paths/${path.id}/feedback-threads`, 'POST', {
+      commandId: randomUUID(), expectedPublicRevision: publishedPath.publicRevision, subject: 'Clarify the introduction', message: 'Please clarify the intended learning result.',
+    }, 201);
+    await s.signIn(page, s.creator.email, '/creator/studio/work');
+    const work = page.getByRole('table', { name: 'Danh sách việc cần xử lý', exact: true });
+    await expect(work).toContainText(first.title, { timeout: 30_000 });
+    await expect(work).toContainText('Clarify the introduction');
+    await expect(page.locator('nav[aria-label="Điều hướng Creator Studio"] a[href="/creator/studio/work"]')).toContainText('3');
+    await s.ok(s.creator.token, `/course/api/creator/learning-paths/${path.id}/feedback-threads/${feedback.id}/messages`, 'POST', { commandId: randomUUID(), message: 'The introduction is now clarified.' });
+    await page.getByRole('button', { name: 'Tải lại hàng đợi', exact: true }).click();
+    await expect(work).not.toContainText('Clarify the introduction', { timeout: 30_000 });
+    await work.getByRole('row').filter({ hasText: first.title }).getByRole('link', { name: 'Xử lý', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Hội thoại hỏi đáp', exact: true })).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Đóng', exact: true }).click();
+    const pending = page.getByRole('table', { name: 'Câu hỏi cần giải quyết', exact: true });
+    const historySection = page.locator('section[aria-labelledby="qa-answered-heading"]');
+    const history = page.getByRole('table', { name: 'Câu hỏi đã trả lời', exact: true });
+    await expect(pending).toBeVisible({ timeout: 30_000 });
+    await expect(pending.getByRole('row').nth(1)).toContainText(first.title);
+    await expect(pending.getByRole('row').nth(2)).toContainText(second.title);
+    await expect(pending).toContainText(path.document.title);
+    await historySection.getByRole('button', { name: 'Trang 2', exact: true }).click();
+    await expect(history.getByRole('row').nth(1)).toContainText(`${s.marker} History 0`);
+    await page.getByLabel('Tìm câu hỏi', { exact: true }).fill('History 10');
+    await expect(history.getByRole('row')).toHaveCount(2);
+    await expect(pending.getByRole('row')).toHaveCount(3);
+    await page.getByRole('button', { name: 'Xóa bộ lọc', exact: true }).click();
+    const learnerPage = await learnerContext.newPage();
+    await s.openLearnerPage(learnerPage, learner, `/qa/${first.id}`);
+    await expect(learnerPage.getByRole('heading', { name: first.title, exact: true })).toBeVisible();
+    await expect(learnerPage.getByText('Chờ Creator phản hồi', { exact: true })).toBeVisible();
+    await expect(learnerPage.getByLabel('Trả lời', { exact: true })).toHaveCount(0);
+    await learnerPage.getByLabel('Bổ sung thông tin', { exact: true }).fill('I kept the original key and need help interpreting the timeout.');
+    await learnerPage.getByRole('button', { name: 'Gửi bổ sung', exact: true }).click();
+    await expect(learnerPage.getByLabel('Bổ sung thông tin', { exact: true })).toHaveValue('');
+    await expect(learnerPage.getByRole('article').filter({ hasText: 'I kept the original key and need help interpreting the timeout.' })).toBeVisible();
+    const supplemented = await s.ok(learner.token, `/learning/api/qa/${first.id}`);
+    expect(supplemented.state).toBe('PENDING');
+    expect(supplemented.answers).toEqual(expect.arrayContaining([expect.objectContaining({ isOfficialAnswer: false })]));
+    await learnerPage.getByLabel('Bổ sung thông tin', { exact: true }).fill('Draft preserved while Creator responds.');
+    await pending.getByRole('row').filter({ hasText: first.title }).getByRole('button', { name: 'Trả lời', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Hội thoại hỏi đáp', exact: true });
+    const response = 'Keep the original request identifier and check its outcome before retrying.';
+    await dialog.getByLabel('Phản hồi cho học viên', { exact: true }).fill(response);
+    await page.route('**/creator/studio/qa*', route => route.request().method() === 'POST' && route.request().postData()?.includes(response) ? route.abort('failed') : route.continue());
+    await dialog.getByRole('button', { name: 'Gửi phản hồi', exact: true }).click();
+    await expect(dialog.getByLabel('Phản hồi cho học viên', { exact: true })).toHaveValue(response);
+    await expect(page.getByRole('status', { name: 'Thông báo', exact: true }).filter({ hasText: 'Chưa gửi được phản hồi.' })).toBeVisible();
+    await page.unroute('**/creator/studio/qa*');
+    await dialog.getByRole('button', { name: 'Gửi phản hồi', exact: true }).click();
+    await expect(dialog.getByLabel('Phản hồi cho học viên', { exact: true })).toHaveValue('');
+    await dialog.getByRole('button', { name: 'Đóng', exact: true }).click();
+    await expect(pending).not.toContainText(first.title, { timeout: 30_000 });
+    await expect(history.getByRole('row').nth(1)).toContainText(first.title, { timeout: 30_000 });
+    await learnerPage.bringToFront();
+    await expect(learnerPage.getByText(response, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(learnerPage.getByLabel('Hỏi thêm', { exact: true })).toHaveValue('Draft preserved while Creator responds.');
+    await learnerPage.getByLabel('Hỏi thêm', { exact: true }).fill('Can you explain what happens when the lookup also times out?');
+    await learnerPage.getByRole('button', { name: 'Gửi câu hỏi tiếp', exact: true }).click();
+    await page.bringToFront();
+    await expect(pending).toContainText(first.title, { timeout: 30_000 });
+    await expect(history).not.toContainText(first.title);
+    const pendingApi = await s.ok(s.creator.token, '/learning/api/creator/qa-inbox?bucket=needs_reply&sort=oldest');
+    const historyApi = await s.ok(s.creator.token, '/learning/api/creator/qa-inbox?bucket=replied&sort=last_reply&limit=50');
+    expect(pendingApi.questions.map((q: { id: string }) => q.id)).toContain(first.id);
+    expect(historyApi.questions.map((q: { id: string }) => q.id)).not.toContain(first.id);
+    await pending.getByRole('row').filter({ hasText: first.title }).getByRole('button', { name: 'Trả lời', exact: true }).click();
+    await expect(dialog.getByText(response, { exact: true })).toBeVisible();
+    await expect(dialog.getByText('Can you explain what happens when the lookup also times out?', { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await dialog.getByRole('button', { name: 'Đóng', exact: true }).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.goto('/creator/studio/work');
+    await expect(page.getByRole('heading', { name: 'Việc cần xử lý', exact: true })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Danh sách việc cần xử lý', exact: true })).toContainText(first.title, { timeout: 30_000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally { await learnerContext.close(); await s.cleanup(); }
+});
 
 test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it for that pin', async ({ page, browser }) => {
   test.setTimeout(360_000);
