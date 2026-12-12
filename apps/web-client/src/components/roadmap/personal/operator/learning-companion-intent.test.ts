@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { CompanionTurnView } from '@lms/types';
-import { companionItemEditDecisionForTurn, companionRoadmapDecisionForTurn, latestAcceptedContextRefForRestore } from './companion-workspace-helpers';
+import type { CompanionContextRef, CompanionContextResolution, CompanionTurnView } from '@lms/types';
+import { companionItemEditDecisionForTurn, companionRoadmapDecisionForTurn, contextResolutionMatchesRefs, latestAcceptedContextRefForRestore } from './companion-workspace-helpers';
 
 const turn = (overrides: Record<string, unknown> = {}) => ({
   turnId: '108f448a-ea65-4952-8904-5fc21b29393c', status: 'COMPLETED', revision: 1, createdAt: '2026-10-31T00:00:00Z',
@@ -65,11 +65,27 @@ describe('companion roadmap action handoff', () => {
 });
 
 describe('companion context recovery', () => {
+  it('accepts only an ordered resolver response that matches every requested source', () => {
+    const refs: CompanionContextRef[] = [
+      { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' },
+      { kind: 'ITEM', id: 'item.sql' },
+    ];
+    const resolution = (resolvedRefs: CompanionContextRef[], rejected: unknown[] = []) => ({
+      contexts: resolvedRefs.map((ref) => ({ ref })), rejected,
+    } as unknown as CompanionContextResolution);
+
+    expect(contextResolutionMatchesRefs(resolution(refs), refs)).toBe(true);
+    expect(contextResolutionMatchesRefs(resolution([refs[0]!, { kind: 'ITEM', id: 'item.other' }]), refs)).toBe(false);
+    expect(contextResolutionMatchesRefs(resolution([...refs].reverse()), refs)).toBe(false);
+    expect(contextResolutionMatchesRefs(resolution(refs, [{}]), refs)).toBe(false);
+  });
+
   it('restores every accepted context reference from history', () => {
     const backend = { kind: 'PUBLIC_ROADMAP', id: 'roadmap.backend' } as const;
     const summary = { ref: backend, title: 'Backend', providerDisposition: 'ELIGIBLE' } as const;
     const prior = turn({ contextSummary: [summary] });
     expect(latestAcceptedContextRefForRestore([prior])).toEqual([backend]);
+    expect(latestAcceptedContextRefForRestore([prior, turn({ contextSummary: [] })])).toEqual([]);
     expect(latestAcceptedContextRefForRestore([prior, turn({ turnId: '208f448a-ea65-4952-8904-5fc21b29393c', contextSummary: undefined })])).toEqual([backend]);
     expect(latestAcceptedContextRefForRestore([turn({ status: 'RUNNING', contextSummary: [summary] })])).toBeNull();
     expect(latestAcceptedContextRefForRestore([turn({ contextSummary: [summary, summary] })])).toBeNull();

@@ -92,6 +92,7 @@ import {
   companionRoadmapDecisionForTurn,
   companionTurnReasons,
   clearSubmittedDraft,
+  contextResolutionMatchesRefs,
   latestAcceptedContextRefForRestore,
   mayReplayPendingTurnAfterLookup,
   parseCompanionClonePreview,
@@ -477,7 +478,7 @@ export function useCompanionSession(params: {
     void api<CompanionContextResolution>('/contexts/resolve', { method: 'POST', body: JSON.stringify({ refs }) }).then(result => {
       if (!alive.current || contextSelectionVersion.current !== selectionVersion) return;
       const parsed = result.success ? companionContextResolutionSchema.safeParse(result.data) : null;
-      if (parsed?.success && parsed.data.contexts.length === refs.length && !parsed.data.rejected.length) {
+      if (parsed?.success && contextResolutionMatchesRefs(parsed.data, refs)) {
         setSelectedContexts(parsed.data.contexts);
       } else {
         setError('Ngữ cảnh đã lưu không còn khả dụng. Hãy chọn lại nguồn công khai nếu cần.');
@@ -500,19 +501,23 @@ export function useCompanionSession(params: {
     if (!actorId || preselect) return;
     const latest = view.turns[view.turns.length - 1];
     const refs = latestAcceptedContextRefForRestore(view.turns);
-    if (!latest || !refs?.length) return;
+    if (!latest || !refs) return;
     try {
       if (sessionStorage.getItem(`${storageKey}:context-cleared:${view.conversationId}`) === '1') return;
     } catch { /* Non-fatal storage check. */ }
     const key = `${view.conversationId}:${latest.turnId}`;
     if (contextRestoreAttempts.current.has(key)) return;
     contextRestoreAttempts.current.add(key);
+    if (!refs.length) {
+      setSelectedContexts([]);
+      return;
+    }
     const selectionVersion = contextSelectionVersion.current;
     try {
       const result = await api<CompanionContextResolution>('/contexts/resolve', { method: 'POST', body: JSON.stringify({ refs }) });
       if (!alive.current || currentConversationId.current !== view.conversationId || contextSelectionVersion.current !== selectionVersion) return;
       const parsed = result.success ? companionContextResolutionSchema.safeParse(result.data) : null;
-      if (!parsed?.success || parsed.data.contexts.length !== refs.length || parsed.data.rejected.length) {
+      if (!parsed?.success || !contextResolutionMatchesRefs(parsed.data, refs)) {
         setError('Ngữ cảnh trước chưa được xác minh. Hãy chọn lại nguồn nếu muốn tiếp tục.');
         return;
       }
@@ -2316,7 +2321,7 @@ export function useCompanionSession(params: {
     void api<CompanionContextResolution>('/contexts/resolve', { method: 'POST', body: JSON.stringify({ refs: [preselect] }) }).then(result => {
       if (!active || !alive.current || contextSelectionVersion.current !== selectionVersion) return;
       const parsed = result.success ? companionContextResolutionSchema.safeParse(result.data) : null;
-      if (parsed?.success && parsed.data.contexts.length === 1 && !parsed.data.rejected.length) {
+      if (parsed?.success && contextResolutionMatchesRefs(parsed.data, [preselect])) {
         setSelectedContexts(parsed.data.contexts);
       } else setError('Ngữ cảnh từ trang trước không còn khả dụng hoặc bạn không có quyền xem.');
     }).catch(() => {

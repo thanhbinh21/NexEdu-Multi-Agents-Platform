@@ -109,4 +109,15 @@ describe('public roadmap graph statuses', () => {
     expect(html).not.toContain('hoàn thành trước');
     expect(html).not.toContain('mở khóa');
   });
+
+  it('does not render an unsupported availability label for informational topics', () => {
+    const placements = [{ id: 'p-info', itemId: 'item-info', groupId: 'stage', order: 0, importance: 'OPTIONAL' as const, context: '' }];
+    const roadmap = { id: 'roadmap.info', slug: 'info', title: 'Info', kind: 'SKILL_BASED', status: 'PREVIEW',
+      groups: [{ id: 'stage', title: 'Stage', order: 0 }], branches: [], placements, relations: [] } as unknown as Roadmap;
+    const html = renderToStaticMarkup(<RoadmapGraph roadmap={roadmap} items={[{ id: 'item-info', title: 'Info topic' } as RoadmapItem]}
+      activeItem={null} choices={{}} onOpen={() => {}} informationalItemIds={new Set(['item-info'])} />);
+
+    expect(html).toContain('Info topic');
+    expect(html).not.toContain('Chưa được hỗ trợ');
+  });
 });

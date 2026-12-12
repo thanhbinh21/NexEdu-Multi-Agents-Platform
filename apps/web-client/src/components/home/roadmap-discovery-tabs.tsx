@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { ArrowRight, Layers, Route } from 'lucide-react';
 import type { Roadmap } from '@lms/types';
 import type { RoadmapSummaryItem } from '@/app/actions/roadmap';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { getRoadmapKindTheme } from '@/components/roadmap/reader/roadmap-tech-theme';
@@ -78,7 +77,6 @@ export function RoadmapDiscoveryTabs({ roleRoadmaps, skillRoadmaps, totalRoadmap
                 <div className="home-discovery-meta">
                   <span className="home-discovery-icon"><ThemeIcon className="size-7" aria-hidden="true" /></span>
                   <span>{isRole ? 'Nghề nghiệp' : 'Kỹ năng'}</span>
-                  {roadmap.status === 'SUPPORTED' && <Badge variant="outline" className="home-supported text-xs font-normal">Đã hỗ trợ</Badge>}
                 </div>
                 <div className="home-discovery-copy">
                   <h3>{roadmap.title}</h3>

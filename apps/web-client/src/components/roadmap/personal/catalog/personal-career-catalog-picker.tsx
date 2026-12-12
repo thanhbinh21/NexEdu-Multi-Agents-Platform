@@ -32,7 +32,7 @@ export function PersonalCareerCatalogPicker({
       <div className="mb-3">
         <h3 id="career-catalog-title" className="text-sm font-semibold text-foreground">Thêm kỹ năng từ catalog NexEdu</h3>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
-          Tìm và chọn một lộ trình kỹ năng hoặc chủ đề đã có. NexEdu sẽ xác định phạm vi được hỗ trợ ở bước xem trước.
+          Tìm và chọn một lộ trình kỹ năng hoặc chủ đề đã có. Phạm vi nội dung sẽ được đối chiếu ở bước xem trước.
         </p>
       </div>
       <label htmlFor="career-catalog-search" className="sr-only">Tìm trong catalog NexEdu</label>

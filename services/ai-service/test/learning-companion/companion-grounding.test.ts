@@ -34,6 +34,15 @@ function bundle() {
 }
 
 describe('Companion context grounding projection', () => {
+  it('withholds an unverified citation without asserting that the source changed', async () => {
+    const result = await projectCompanionAnswer({ groundingStatus: 'GROUNDED', blocks: [
+      { text: 'A source-based answer', evidence: 'GROUNDED', citationRefs: [refId] },
+    ] }, bundle(), new AbortController().signal, []);
+    expect(result.groundingStatus).toBe('SOURCE_UNAVAILABLE');
+    expect(result.blocks[0]?.text).not.toContain('đã thay đổi');
+    expect(result.supportingSources).toEqual([]);
+  });
+
   it('ranks a matching passage above unrelated passages from a highly ranked selected Item', async () => {
     vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
     const item = { id: 'sql', title: 'SQL', summary: 'Relational queries', content: { sourceIds: ['source.sql'],
@@ -399,6 +408,72 @@ describe('Approved knowledge export manifest and 8+4 retrieval regressions', () 
     const unavailable = await retrieveCompanionKnowledgeWithDiagnostics('SQL JOIN', new AbortController().signal);
     expect(unavailable.bundle.passages).toEqual([]);
     expect(unavailable.bundle.retrievalReason).toBe('SOURCE_UNAVAILABLE');
+  });
+
+  it('reserves evidence for all five selected Roadmaps before filling extra Item matches', async () => {
+    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
+    const items = Array.from({ length: 5 }, (_, index) => {
+      const id = `java-${index + 1}`;
+      const sourceId = `source.${id}`;
+      return { id, title: 'Java concurrency', summary: `Java concurrency for selected roadmap ${index + 1}`, aliases: [], tags: [],
+        content: { sourceIds: [sourceId], scope: 'Java concurrency', inScope: [], outOfScope: [], outcomes: [], examples: [],
+          coreIdeas: [{ id: `idea-${index + 1}`, title: 'Java concurrency', explanation: `Java concurrency evidence ${index + 1}.`, sourceIds: [sourceId] }] } };
+    });
+    const roadmaps = items.map((item, index) => ({ id: `roadmap.java-${index + 1}`, kind: 'SKILL_BASED' as const,
+      slug: `java-${index + 1}`, title: `Java roadmap ${index + 1}`, description: '', status: 'SUPPORTED',
+      scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
+      placements: [{ id: `placement-${index + 1}`, itemId: item.id }] }));
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items, roadmaps } } as any);
+    vi.mocked(getPublicRoadmapItem).mockImplementation(async (itemId: string) => {
+      const item = items.find(candidate => candidate.id === itemId)!;
+      return { item, sources: [{ id: item.content.sourceIds[0], useBasis: 'APPROVED' }], resources: [], resourceMappings: [] } as any;
+    });
+
+    const result = await retrieveCompanionKnowledgeWithDiagnostics('Java concurrency', new AbortController().signal,
+      { selectedRoadmapIds: roadmaps.map(roadmap => roadmap.id) });
+    const reversed = await retrieveCompanionKnowledgeWithDiagnostics('Java concurrency', new AbortController().signal,
+      { selectedRoadmapIds: roadmaps.map(roadmap => roadmap.id).reverse() });
+
+    for (const bundle of [result.bundle, reversed.bundle]) {
+      expect([...new Set(bundle.passages.map(passage => passage.target.kind === 'ITEM' ? passage.target.itemId : ''))].sort())
+        .toEqual(items.map(item => item.id).sort());
+      expect(bundle.passages.length).toBeGreaterThanOrEqual(5);
+      expect(bundle.passages.length).toBeLessThanOrEqual(12);
+    }
+    items[4]!.title = 'Rust ownership';
+    items[4]!.summary = 'Rust ownership and borrowing';
+    items[4]!.content.scope = 'Rust ownership';
+    items[4]!.content.coreIdeas = [{ id: 'rust-idea', title: 'Borrowing', explanation: 'Borrowing controls aliasing.', sourceIds: items[4]!.content.sourceIds }];
+    const overview = await retrieveCompanionKnowledgeWithDiagnostics('Compare selected roadmaps Java: shared and unique content', new AbortController().signal,
+      { selectedRoadmapIds: roadmaps.map(roadmap => roadmap.id) });
+    expect(overview.bundle.passages.some(p => p.target.kind === 'ITEM' && p.target.itemId === items[4]!.id)).toBe(true);
+  });
+
+  it('leaves a selected Roadmap ungrounded when its only match is unauthorized or absent', async () => {
+    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
+    const makeItem = (id: string, title: string, sourceId: string) => ({ id, title, summary: title, aliases: [], tags: [],
+      content: { sourceIds: [sourceId], scope: title, inScope: [], outOfScope: [], outcomes: [], examples: [],
+        coreIdeas: [{ id: `${id}-idea`, title, explanation: `${title} details.`, sourceIds: [sourceId] }] } });
+    const items = [makeItem('java-a', 'Java concurrency', 'source.a'), makeItem('java-b', 'Java concurrency', 'source.b')];
+    const roadmaps = items.map((item, index) => ({ id: `roadmap-${index ? 'b' : 'a'}`, kind: 'SKILL_BASED' as const,
+      slug: `java-${index ? 'b' : 'a'}`, title: 'Java concurrency', description: '', status: 'SUPPORTED',
+      scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
+      placements: [{ id: `placement-${index ? 'b' : 'a'}`, itemId: item.id }] }));
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items, roadmaps } } as any);
+    vi.mocked(getPublicRoadmapItem).mockImplementation(async (itemId: string) => {
+      const item = items.find(candidate => candidate.id === itemId)!;
+      return { item, sources: [{ id: item.content.sourceIds[0], useBasis: item.id === 'java-b' ? 'OWNER_ONLY' : 'APPROVED' }],
+        resources: [], resourceMappings: [] } as any;
+    });
+
+    const options = { selectedRoadmapIds: roadmaps.map(roadmap => roadmap.id) };
+    const denied = await retrieveCompanionKnowledgeWithDiagnostics('Java concurrency', new AbortController().signal, options);
+    expect([...new Set(denied.bundle.passages.map(passage => passage.target.kind === 'ITEM' ? passage.target.itemId : ''))]).toEqual(['java-a']);
+    expect(denied.diagnostics.omissions).toContainEqual({ itemId: 'java-b', locator: expect.any(String), reason: 'RIGHTS_REQUIRED' });
+
+    items[1] = makeItem('java-b', 'Rust ownership', 'source.b');
+    const unmatched = await retrieveCompanionKnowledgeWithDiagnostics('Java concurrency', new AbortController().signal, options);
+    expect([...new Set(unmatched.bundle.passages.map(passage => passage.target.kind === 'ITEM' ? passage.target.itemId : ''))]).toEqual(['java-a']);
   });
 
   it('WP3/B06: abstains when candidate passages have zero direct concept overlap and prefers ROLE_BASED for role queries', async () => {

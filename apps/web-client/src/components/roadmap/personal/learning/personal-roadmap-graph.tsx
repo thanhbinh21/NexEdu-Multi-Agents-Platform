@@ -307,11 +307,6 @@ export function PersonalRoadmapGraph({
                                       <LockKeyhole className="size-3" aria-hidden="true" />Cá nhân
                                     </span>
                                   )}
-                                  {unsupportedSkill && (
-                                    <span className="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">
-                                      {preview ? 'Chưa có nội dung' : 'Chưa được hỗ trợ'}
-                                    </span>
-                                  )}
                                   {isCursor && <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-medium text-primary">Vị trí tiếp tục</span>}
                                   {status && <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-medium text-primary">{learningStatusLabels[status]}</span>}
                                 </div>
@@ -320,7 +315,7 @@ export function PersonalRoadmapGraph({
                               {((!saved && !preview) || unsupportedSkill || (resolution && resolution.state !== 'AVAILABLE') || (placement.context && placement.context !== label) || choice || relationRows.length > 0) && (
                                 <div className="mt-2.5 space-y-1.5 border-t border-border/50 pt-2 text-xs">
                                   {!saved && !preview && <p id={unsavedDescriptionId} className="text-muted-foreground">Lưu thay đổi để mở mục này.</p>}
-                                  {unsupportedSkill && <p id={unsupportedDescriptionId} className="text-muted-foreground">Placeholder chưa có bài học; có thể ghi chú hoặc yêu cầu bổ sung.</p>}
+                                  {unsupportedSkill && <p id={unsupportedDescriptionId} className="text-muted-foreground">Placeholder chưa có nội dung học; bạn có thể ghi chú hoặc yêu cầu bổ sung.</p>}
                                   {resolution && resolution.state !== 'AVAILABLE' && (
                                     <p className="text-amber-800">{resolution.state === 'UNAVAILABLE' ? 'Mục chuẩn hiện không khả dụng.' : 'Chưa xác minh được mục chuẩn.'}</p>
                                   )}

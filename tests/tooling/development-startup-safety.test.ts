@@ -541,8 +541,8 @@ describe('development startup process ownership', () => {
     expect(connected).toBeGreaterThan(infrastructure);
   });
 
-  it('enables OpenTelemetry by default for backend services while keeping web isolated from backend telemetry env', async () => {
-    const { spawnChild, handlers } = await loadLauncherLifecycle();
+  it('enables OpenTelemetry through dev:all while keeping web isolated from backend telemetry env', async () => {
+    const { spawnChild, handlers } = await loadLauncherLifecycle(undefined, (packageManifest.scripts['dev:all'] ?? '').split(' ').slice(2));
     try {
       const webCall = spawnChild.mock.calls.find(([, args]) => args.includes('web-client'));
       const catalogCall = spawnChild.mock.calls.find(([, args]) => args.includes('@lms/catalog-service'));
@@ -635,7 +635,7 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
   it('supports operational agent profile overrides without dropping non-agent services from the unified stack', async () => {
     const { spawnChild, handlers } = await loadLauncherLifecycle('SAFE_OFF');
     try {
-      expect(packageManifest.scripts.dev).toBe('node scripts/development/dev-services.mjs');
+      expect(packageManifest.scripts.dev).toBe('node scripts/development/dev-services.mjs --without-monitoring');
       const spawnedTargets = spawnChild.mock.calls.map(([, args]) => args.join(' '));
       expect(spawnedTargets.some(target => target.includes('@lms/payment-service'))).toBe(true);
       expect(spawnedTargets.some(target => target.includes('@lms/platform-service'))).toBe(true);
@@ -845,17 +845,18 @@ describe('Agent Development Always-Ready profile (--agent-profile)', () => {
   });
 });
 
-describe('Lightweight development startup (--without-monitoring / dev:ssrc)', () => {
-  it('defines dev:ssrc calling dev-services.mjs --without-monitoring and keeps default dev/stop scripts unchanged', () => {
-    expect(packageManifest.scripts['dev:ssrc']).toBe('node scripts/development/dev-services.mjs --without-monitoring');
-    expect(packageManifest.scripts.dev).toBe('node scripts/development/dev-services.mjs');
+describe('Development startup modes (dev / dev:all)', () => {
+  it('defaults dev to no monitoring and exposes the full stack through dev:all', () => {
+    expect(packageManifest.scripts.dev).toBe('node scripts/development/dev-services.mjs --without-monitoring');
+    expect(packageManifest.scripts['dev:all']).toBe('node scripts/development/dev-services.mjs');
+    expect(packageManifest.scripts['dev:ssrc']).toBeUndefined();
     expect(packageManifest.scripts.stop).toBe('node scripts/development/stop-dev.mjs');
   });
 
-  it('starts only core Compose services and disables child OTEL exporter under --without-monitoring while spawning full app stack', async () => {
+  it('starts only core Compose services and disables child OTEL exporter through dev while spawning full app stack', async () => {
     const prevOtel = process.env.OTEL_SDK_DISABLED;
     delete process.env.OTEL_SDK_DISABLED;
-    const { spawnChild, handlers } = await loadLauncherLifecycle(undefined, ['--without-monitoring']);
+    const { spawnChild, handlers } = await loadLauncherLifecycle(undefined, packageManifest.scripts.dev.split(' ').slice(2));
     try {
       const dockerCall = spawnSyncMock.mock.calls.find(([, args]) => Array.isArray(args) && args[0] === 'docker:up');
       expect(dockerCall?.[1]).toEqual(['docker:up', 'catalog-postgres', 'kafka', 'kong']);

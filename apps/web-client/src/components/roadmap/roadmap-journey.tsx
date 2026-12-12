@@ -164,6 +164,12 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" className="font-semibold shadow-2xs">
+            <Link href={`/ai?contextKind=${view.roadmap.kind === 'ROLE_BASED' ? 'PUBLIC_ROADMAP' : 'SKILL_ROADMAP'}&id=${encodeURIComponent(view.roadmap.id)}&returnTo=${encodeURIComponent(`/roadmaps/${view.roadmap.slug}`)}`}>
+              <BookOpen className="size-4" aria-hidden="true" />
+              Hỏi AI về lộ trình
+            </Link>
+          </Button>
           {hasUnavailableRequiredChoice ? (
             <div className="flex flex-col gap-1">
               <Button type="button" variant="outline" disabled aria-describedby="roadmap-follow-disabled-reason" className="font-semibold shadow-2xs">

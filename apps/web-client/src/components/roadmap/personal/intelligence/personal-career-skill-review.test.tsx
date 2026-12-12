@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { CareerRequirement, CareerReviewedSkill } from '@lms/types';
+import type { CareerRequirement, CareerReviewedSkill, RoadmapDataset } from '@lms/types';
 import * as reviewModule from './personal-career-skill-review';
 import { PersonalCareerSkillReview } from './personal-career-skill-review';
 
@@ -13,8 +13,8 @@ const skill = (skillKey: string, evidenceEntries: CareerRequirement[]): CareerRe
   skillKey, label: skillKey, category: 'OTHER', confidence: 'VERIFIED_ALIAS', gap: 'MISSING', evidence: evidenceEntries,
 });
 
-const reviewProps = (skills: CareerReviewedSkill[]) => ({
-  skills, dataset: null, busy: false,
+const reviewProps = (skills: CareerReviewedSkill[], dataset: RoadmapDataset | null = null) => ({
+  skills, dataset, busy: false,
   onSelect: () => {}, onBulkSelect: () => {}, onRename: () => {}, onRemove: () => {}, evidenceText: (entry: CareerRequirement) => entry.sourceText,
 });
 
@@ -46,5 +46,15 @@ describe('career visible-skill bulk selection', () => {
     expect(html).toContain('aria-checked="mixed"');
     expect(html).toContain('>1</span>');
     expect(html).toContain('/ 2 kỹ năng được chọn');
+  });
+
+  it('describes a missing catalog match without an unsupported availability label', () => {
+    const dataset = { items: [], roadmaps: [] } as unknown as RoadmapDataset;
+    const html = renderToStaticMarkup(<PersonalCareerSkillReview {...reviewProps([
+      skill('Kubernetes', [evidence('kubernetes')]),
+    ], dataset)} />);
+
+    expect(html).toContain('Không tìm thấy chủ đề phù hợp');
+    expect(html).not.toContain('Chưa có nội dung');
   });
 });

@@ -1,5 +1,9 @@
 # Sổ yêu cầu báo cáo NexEdu
 
+## Use Case tổng quát — 12/12/2026
+
+Cập nhật trực tiếp [nguồn draw.io](figures/USECASE_ALL/nexedu-usecase.drawio) trên một trang với 30–40 mục tiêu nghiệp vụ đã triển khai. Đối chiếu quyền, nhà cung cấp và quan hệ UML với mã nguồn và ADR. Kiểm tra bản render trước khi bàn giao. Phạm vi chỉ gồm sơ đồ cục bộ, chưa chèn vào Google Docs.
+
 ## Quyết định PO — SSRC CLOSED BY PO, 11/12/2026
 
 SSRC chính thức **CLOSED BY PO**. Dừng nghiên cứu, phát triển, mở rộng và backlog SSRC, gồm các đề xuất case LIVE/demo còn chờ ở RPT-038/039; không tự mở lại hoặc bổ sung slide/ảnh/thực nghiệm để lấp hạn chế cũ. Giữ nguyên bài báo, deck, phương pháp, số liệu, kết quả bất lợi và evidence lịch sử. Các checkpoint bên dưới ghi công việc đã diễn ra, không cấp quyền tiếp tục. Chưa chỉnh tài liệu Google Docs/Slides trong lượt đóng này; quyết định quản lý được ghi tại repository.

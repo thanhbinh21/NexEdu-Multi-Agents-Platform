@@ -68,7 +68,7 @@ export function PersonalStageProgress({ view }: { view: PersonalRoadmapView }) {
         <ChevronDown className="size-4 text-muted-foreground transition-transform duration-200 group-open:rotate-180" aria-hidden="true" />
       </summary>
       <div className="mt-3.5 border-t border-border/60 pt-3">
-        <p className="text-xs text-muted-foreground">Tiến độ tự báo cáo trên tuyến đã chọn. Bỏ qua và ôn tập không tự tính hoàn thành; kỹ năng chưa hỗ trợ không tính vào tổng.</p>
+        <p className="text-xs text-muted-foreground">Tiến độ tự báo cáo trên tuyến đã chọn. Bỏ qua và ôn tập không tự tính hoàn thành; mục chưa có nội dung học không tính vào tổng.</p>
         <ul className="mt-3.5 grid gap-2.5 sm:grid-cols-2">
           {orderedRoadmapGroups(view.document.groups).map((group, groupIdx) => {
             const placements = selected.filter(p => p.groupId === group.id);

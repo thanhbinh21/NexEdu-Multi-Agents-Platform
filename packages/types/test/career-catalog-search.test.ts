@@ -23,6 +23,16 @@ describe('shared career catalog search', () => {
     expect(searchCareerCatalog(dataset, 'K8s').some(result => result.kind === 'ITEM')).toBe(true);
   });
 
+  it('keeps topic matches alongside strong roadmap matches when requested', () => {
+    expect(searchCareerCatalog(dataset, 'sql', 8, { roadmapKinds: ['ROLE_BASED', 'SKILL_BASED'], includeItems: true })
+      .map(({ kind, id }) => [kind, id])).toEqual([
+      ['ROADMAP', 'roadmap.sql'],
+      ['ITEM', 'item.sql'],
+      ['ROADMAP', 'roadmap.sql-role'],
+      ['ITEM', 'item.sql-other'],
+    ]);
+  });
+
   it('defaults roadmap search to Skill and labels explicitly requested Role results', () => {
     expect(searchCareerCatalog(dataset, 'sql', 8, { includeItems: false }).map(({ id }) => id)).toEqual(['roadmap.sql']);
     expect(searchCareerCatalog(dataset, 'sql', 8, { roadmapKinds: ['ROLE_BASED'], includeItems: false })).toEqual([

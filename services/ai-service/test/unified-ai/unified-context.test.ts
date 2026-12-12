@@ -77,6 +77,22 @@ describe('Unified authorized context assembly', () => {
   });
 });
 
+describe('catalog discovery purpose', () => {
+  it.each([
+    ['Tìm lộ trình Java trên NexEdu', 'SKILL_ROADMAP_DISCOVERY'],
+    ['Tim lo trinh Java tren NexEdu', 'SKILL_ROADMAP_DISCOVERY'],
+    ['tim lo trinh Java', 'SKILL_ROADMAP_DISCOVERY'],
+    ['Find Java Skills in NexEdu', 'SKILL_ROADMAP_DISCOVERY'],
+    ['NexEdu có lộ trình Java nào? Cho mình đường dẫn và phần nên bắt đầu. Không tạo lộ trình mới.', 'SKILL_ROADMAP_DISCOVERY'],
+    ['Java developer career roadmap', 'ROLE_ROADMAP_DISCOVERY'],
+    ['Tìm bài học Java trên NexEdu', 'ITEM_DISCOVERY'],
+    ['Java là gì?', 'GENERAL_EXPLANATION'],
+    ['Explain Java concurrency', 'GENERAL_EXPLANATION'],
+  ] as const)('classifies %s as %s', (text, expected) => {
+    expect(inferQueryPurpose(text, [])).toBe(expected);
+  });
+});
+
 describe('selective personalization intent', () => {
   it('filters conversation notes by intent and topic rather than injecting unrelated personal facts', () => {
     const now = new Date();
@@ -210,6 +226,12 @@ describe('Working state, ordinals and learner preferences', () => {
     expect(afterTopicChange.activeOwnerTarget).toBeUndefined();
     expect(resolveOrdinalReference('Sửa tiếp lộ trình vừa tạo', afterTopicChange)).toEqual({ kind: 'AMBIGUOUS' });
     expect(resolveOrdinalReference('Giải thích cái thứ hai', afterTopicChange)).toEqual({ kind: 'AMBIGUOUS' });
+    const afterSelectionChange = buildNextWorkingState({
+      previous: state, topicChanged: false, selectionChanged: true, currentGoal: 'Compare different sources',
+      explicitConstraints: [], observedRefs: [], sourceTurnIds: [], preferenceRefs: [],
+    });
+    expect(afterSelectionChange.activeOwnerTarget).toBeUndefined();
+    expect(resolveOrdinalReference('Sửa tiếp lộ trình vừa tạo', afterSelectionChange)).toEqual({ kind: 'AMBIGUOUS' });
   });
 
   it('projects only confirmed unexpired non-tombstoned preferences', () => {
@@ -368,6 +390,28 @@ describe('Working state, ordinals and learner preferences', () => {
     expect(projections[0]!.groups?.map(g => g.title)).toEqual(['Phase 1', 'Phase 2']);
   });
 
+  it('keeps raw summary and outcome content out of selected-source metadata projections', () => {
+    const item = {
+      id: 'item.public',
+      title: 'Public Item Title',
+      summary: 'Source summary must be retrieved through approved passages.',
+      content: { scope: 'private scope text', inScope: [], outOfScope: [],
+        outcomes: [{ description: 'Outcome text must not bypass source rights.' }], coreIdeas: [], sourceIds: ['source.private'] },
+    };
+    const dataset = {
+      items: [item],
+      roadmaps: [{ id: 'roadmap.public', kind: 'ROLE_BASED', status: 'SUPPORTED', groups: [{ id: 'phase-1', title: 'Phase 1', order: 1 }],
+        placements: [{ id: 'placement-1', itemId: item.id, groupId: 'phase-1', order: 1 }] }],
+    } as any;
+    const projections = buildSelectedSourceProjections([
+      { ref: { kind: 'ITEM', id: item.id }, providerDisposition: 'ELIGIBLE', freshness: { contentHash: 'a'.repeat(64) } },
+      { ref: { kind: 'PUBLIC_ROADMAP', id: 'roadmap.public' }, providerDisposition: 'ELIGIBLE', freshness: { contentHash: 'a'.repeat(64) } },
+    ] as any, dataset, 'OVERVIEW');
+
+    expect(projections[0]!.includedItems).toEqual([{ id: item.id, title: item.title }]);
+    expect(projections[1]!.includedItems).toEqual([{ id: item.id, title: item.title, groupTitle: 'Phase 1' }]);
+  });
+
   it('keeps five selected-source slots and truthful item coverage when overview metadata nears the packet cap', () => {
     const items = Array.from({ length: 60 }, (_, idx) => ({
       id: `item-${idx + 1}`,
@@ -395,6 +439,62 @@ describe('Working state, ordinals and learner preferences', () => {
       expect(source.omittedItemCount).toBe(source.totalItemCount - source.includedItemCount);
       if (source.coverage === 'COMPLETE') expect(source.includedItemCount).toBe(source.totalItemCount);
     }
+  });
+
+  it('allocates overview items across five selected Roadmaps before filling remaining slots', () => {
+    const counts = [100, 10, 10, 10, 10];
+    let nextItem = 1;
+    const items = counts.flatMap((count, source) => Array.from({ length: count }, () => ({
+      id: `item-${nextItem++}`, title: `Roadmap ${source + 1} item ${nextItem}`, summary: 'Summary',
+    })));
+    let offset = 0;
+    const roadmaps = counts.map((count, source) => {
+      const placements = items.slice(offset, offset + count).map((item, index) => ({ id: `placement-${source}-${index}`, itemId: item.id, order: index }));
+      offset += count;
+      return { id: `roadmap-${source + 1}`, kind: 'ROLE_BASED', status: 'SUPPORTED', groups: [], placements };
+    });
+    const contexts = roadmaps.map(roadmap => ({ ref: { kind: 'PUBLIC_ROADMAP' as const, id: roadmap.id },
+      providerDisposition: 'ELIGIBLE' as const, freshness: { contentHash: 'a'.repeat(64) } }));
+
+    const projections = buildSelectedSourceProjections(contexts as any, { roadmaps, items } as any, 'OVERVIEW');
+
+    expect(projections.map(source => source.includedItemCount)).toEqual([20, 10, 10, 10, 10]);
+  });
+
+  it('allocates the shared group-summary budget across five selected Roadmaps', () => {
+    const items = Array.from({ length: 5 }, (_, index) => ({ id: `item-${index + 1}`, title: `Item ${index + 1}` }));
+    const roadmaps = items.map((item, source) => ({ id: `roadmap-${source + 1}`, kind: 'ROLE_BASED', status: 'SUPPORTED',
+      groups: Array.from({ length: 5 }, (_, index) => ({ id: `group-${source}-${index}`, title: `Phase ${index + 1}`, order: index })),
+      placements: [{ id: `placement-${source}`, itemId: item.id, groupId: `group-${source}-0`, order: 0 }] }));
+    const contexts = roadmaps.map(roadmap => ({ ref: { kind: 'PUBLIC_ROADMAP' as const, id: roadmap.id },
+      providerDisposition: 'ELIGIBLE' as const, freshness: { contentHash: 'a'.repeat(64) } }));
+    const selectedSources = buildSelectedSourceProjections(contexts as any, { roadmaps, items } as any, 'OVERVIEW');
+
+    const packet = buildAiContextPacket({ ...input(), passages: [], selectedRefIds: [], candidateOrder: [],
+      sourceMode: 'SELECTED', sourceProjection: 'OVERVIEW', selectedSources });
+
+    expect(packet.selectedSources?.map(source => source.groups?.length)).toEqual([4, 4, 4, 4, 4]);
+    expect(packet.selectedSources?.every(source => source.coverage === 'PARTIAL')).toBe(true);
+  });
+
+  it('compacts oversized selected-source projections fairly and records omitted Items', () => {
+    const items = Array.from({ length: 60 }, (_, index) => ({
+      id: `item-${index + 1}`, title: `Backend Item ${index + 1}`, summary: 'Long source summary. '.repeat(25),
+    }));
+    const roadmaps = Array.from({ length: 5 }, (_, source) => ({
+      id: `roadmap-${source + 1}`, kind: 'ROLE_BASED', status: 'SUPPORTED', groups: [],
+      placements: items.slice(source * 12, source * 12 + 12).map((item, index) => ({ id: `placement-${source}-${index}`, itemId: item.id, order: index })),
+    }));
+    const contexts = roadmaps.map(roadmap => ({ ref: { kind: 'PUBLIC_ROADMAP' as const, id: roadmap.id },
+      providerDisposition: 'ELIGIBLE' as const, freshness: { contentHash: 'a'.repeat(64) } }));
+    const selectedSources = buildSelectedSourceProjections(contexts as any, { roadmaps, items } as any, 'OVERVIEW');
+
+    const packet = buildAiContextPacket({ ...input(), passages: [], selectedRefIds: [], candidateOrder: [], selectionRevision: undefined,
+      sourceMode: 'SELECTED', sourceProjection: 'OVERVIEW', selectedSources, maxPacketBytes: 4_000 });
+
+    expect(packet.selectedSources?.every(source => source.includedItemCount > 0)).toBe(true);
+    expect(packet.selectedSources?.every(source => source.omittedItemCount === source.totalItemCount - source.includedItemCount)).toBe(true);
+    expect(packet.selectedSources?.every(source => source.coverage === 'PARTIAL')).toBe(true);
   });
 
   it('changes the public roadmap snapshot fingerprint when a returned Item changes', () => {
