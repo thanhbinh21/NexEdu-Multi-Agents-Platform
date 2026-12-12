@@ -1,0 +1,15 @@
+processors:
+  filter/production:
+    error_mode: propagate
+    traces:
+      span:
+        - 'resource.attributes["deployment_environment"] != "production"'
+    metrics:
+      metric:
+        - 'resource.attributes["deployment_environment"] != "production"'
+service:
+  pipelines:
+    traces:
+      processors: [memory_limiter, filter/production, transform/allowlist, batch]
+    metrics:
+      processors: [memory_limiter, filter/production, transform/allowlist, batch]
