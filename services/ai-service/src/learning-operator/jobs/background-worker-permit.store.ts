@@ -146,6 +146,7 @@ return 1
 type PermitClient = { eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown> };
 export type BackgroundWorkerPermit = {
   ownerId: string;
+  conversationId?: string;
   targetId: string;
   leaseToken: number;
   writerGeneration: number;
@@ -172,7 +173,8 @@ export function policyPermitKeys(
   lane: BackgroundWorkerPermitLane,
 ): string[] {
   const ns = `${POLICY_KEY_PREFIX}:{gen:${permit.writerGeneration}:cap:${policy.revision}}`;
-  const owner = createHash('sha256').update(permit.ownerId).digest('hex');
+  const owner = createHash('sha256').update(permit.ownerId)
+    .update(lane === 'INTERACTIVE' && permit.conversationId ? `\0${permit.conversationId}` : '').digest('hex');
   const laneTag = lane === 'RESEARCH' ? 'research' : 'interactive';
   return [
     `${ns}:total`,
@@ -181,9 +183,10 @@ export function policyPermitKeys(
   ];
 }
 
-export function permitMember(permit: BackgroundWorkerPermit, capacityRevision?: number): string {
+export function permitMember(permit: BackgroundWorkerPermit, capacityRevision?: number, lane?: BackgroundWorkerPermitLane): string {
   const base = `${permit.ownerId}\0${permit.targetId}\0${permit.leaseToken}\0${permit.writerGeneration}`;
-  const full = capacityRevision !== undefined ? `${base}\0${capacityRevision}` : base;
+  const scope = lane === 'INTERACTIVE' && permit.conversationId ? `\0${permit.conversationId}` : '';
+  const full = `${base}${scope}${capacityRevision !== undefined ? `\0${capacityRevision}` : ''}`;
   return createHash('sha256').update(full).digest('hex');
 }
 
@@ -191,6 +194,7 @@ function valid(permit: BackgroundWorkerPermit, ttlMs?: number, maxSlots?: number
   return typeof permit.ownerId === 'string' && permit.ownerId.length > 0 && permit.ownerId.length <= 255
     && permit.ownerId.trim() === permit.ownerId && !/[\u0000-\u001f\u007f-\u009f]/u.test(permit.ownerId)
     && /^[0-9a-f-]{36}$/iu.test(permit.targetId)
+    && (permit.conversationId === undefined || /^[0-9a-f-]{36}$/iu.test(permit.conversationId))
     && Number.isSafeInteger(permit.leaseToken) && permit.leaseToken > 0
     && Number.isSafeInteger(permit.writerGeneration) && permit.writerGeneration > 0
     && (ttlMs === undefined || Number.isSafeInteger(ttlMs) && ttlMs > 0 && ttlMs <= 120_000)
@@ -255,7 +259,7 @@ export class RedisBackgroundWorkerPermitStore {
       const raw = await client.eval(reservePolicyScript, {
         keys: policyPermitKeys(permit, policy, lane),
         arguments: [
-          permitMember(permit, policy.revision),
+          permitMember(permit, policy.revision, lane),
           String(totalCap),
           String(laneCap),
           String(ownerCap),
@@ -292,7 +296,7 @@ export class RedisBackgroundWorkerPermitStore {
     try {
       const raw = await client.eval(renewPolicyScript, {
         keys: policyPermitKeys(permit, policy, lane),
-        arguments: [permitMember(permit, policy.revision), String(ttlMs)],
+        arguments: [permitMember(permit, policy.revision, lane), String(ttlMs)],
       });
       if (!Array.isArray(raw) || raw.length < 2) throw new BackgroundWorkerPermitUnavailableError();
       const status = Number(raw[0]);
@@ -322,7 +326,7 @@ export class RedisBackgroundWorkerPermitStore {
     try {
       const result = Number(await client.eval(releasePolicyScript, {
         keys: policyPermitKeys(permit, policy, lane),
-        arguments: [permitMember(permit, policy.revision)],
+        arguments: [permitMember(permit, policy.revision, lane)],
       }));
       if (result !== 1) throw new BackgroundWorkerPermitUnavailableError();
     } catch {

@@ -6,11 +6,13 @@ import {
   companionContextRefSchema,
   companionContextResolutionSchema,
   companionLearnerFactsV1Schema,
+  companionLearningEvidenceV1Schema,
   personalRoadmapNextPlacement,
   COMPANION_BOUNDS,
 } from '@lms/types';
 import type {
   CompanionContextRef,
+  CompanionLearningEvidenceV1,
   CompanionContextResolution,
   CompanionContextSnapshot,
   CompanionKnowledgePassage,
@@ -23,6 +25,7 @@ import type {
 } from '@lms/types';
 import type { LearnerLessonContext } from '../../learning/lesson-context-access.js';
 import type { PersonalRoadmapService } from '../../roadmap-knowledge/roadmap/personal-roadmap.service.js';
+import type { PrismaService } from '../../../prisma/prisma.service.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from '../../roadmap-knowledge/clients/course-roadmap-client.js';
 
 type Roadmaps = Pick<PersonalRoadmapService, 'get'>;
@@ -47,7 +50,40 @@ export type CompanionContextDependencies = {
   catalog: (signal?: AbortSignal) => Promise<RoadmapCatalogSnapshot>;
   publicItem: (id: string, signal?: AbortSignal) => Promise<RoadmapItemView | null>;
   resolveLesson?: (actor: TaskActor, ref: LessonRef, signal: AbortSignal) => Promise<LearnerLessonContext | null>;
+  readLearningEvidence?: (actor: TaskActor, skillKeys: string[], signal: AbortSignal) => Promise<CompanionLearningEvidenceV1[]>;
 };
+
+export async function readCompanionLearningEvidence(prisma: Pick<PrismaService, 'masteryEvidence' | 'spacedReviewAttempt'>,
+  actor: TaskActor, skillKeys: string[], signal: AbortSignal): Promise<CompanionLearningEvidenceV1[]> {
+  const topicKeys = [...new Set(skillKeys)].slice(0, 2_000);
+  if (!topicKeys.length) return [];
+  const [mastery, reviews] = await waitForAbort(() => Promise.all([
+    prisma.masteryEvidence.findMany({ where: { userId: actor.userId, skillKey: { in: topicKeys }, status: 'ACTIVE', verifiedAt: { not: null } },
+      orderBy: [{ verifiedAt: 'desc' }, { id: 'asc' }], take: 20,
+      select: { id: true, skillKey: true, verifiedAt: true, policyVersion: true, claimLevel: true, evidenceLevel: true, score: true } }),
+    prisma.spacedReviewAttempt.findMany({ where: { userId: actor.userId, serverGraded: true,
+      item: { userId: actor.userId, skillKey: { in: topicKeys } } },
+      orderBy: [{ reviewedAt: 'desc' }, { id: 'asc' }], take: 20,
+      select: { id: true, itemVersion: true, graderVersion: true, isCorrect: true, reviewedAt: true,
+        item: { select: { skillKey: true, itemVersion: true } } } }),
+  ]), signal);
+  const result: CompanionLearningEvidenceV1[] = [];
+  for (const row of mastery) {
+    if (!row.verifiedAt || !row.policyVersion) continue;
+    const parsed = companionLearningEvidenceV1Schema.safeParse({ origin: 'LEARNING_EVIDENCE', kind: 'VERIFIED_MASTERY',
+      sourceId: row.id, topicKey: row.skillKey, observedAt: row.verifiedAt.toISOString(), policyVersion: row.policyVersion,
+      ...(row.claimLevel != null ? { claimLevel: row.claimLevel } : {}),
+      ...(row.evidenceLevel != null ? { evidenceLevel: row.evidenceLevel } : {}), ...(row.score != null ? { score: row.score } : {}) });
+    if (parsed.success) result.push(parsed.data);
+  }
+  for (const row of reviews) {
+    if (row.itemVersion !== row.item.itemVersion || !row.graderVersion.startsWith('deterministic-')) continue;
+    const parsed = companionLearningEvidenceV1Schema.safeParse({ origin: 'LEARNING_EVIDENCE', kind: 'DETERMINISTIC_REVIEW',
+      sourceId: row.id, topicKey: row.item.skillKey, observedAt: row.reviewedAt.toISOString(), policyVersion: row.graderVersion, isCorrect: row.isCorrect });
+    if (parsed.success) result.push(parsed.data);
+  }
+  return result.slice(0, 20);
+}
 
 export class CompanionContextError extends Error {
   constructor(readonly code: 'INVALID_INPUT' | 'CONTEXT_STALE' | 'PROVIDER_POLICY_REQUIRED' | 'CONTEXT_UNAVAILABLE', readonly status: number) {
@@ -58,6 +94,7 @@ export class CompanionContextError extends Error {
 
 const PUBLIC_STATUSES = new Set(['PREVIEW', 'SUPPORTED']);
 const LOCAL_OMISSIONS = ['notes', 'URLs', 'progress', 'private placements'];
+const LEARNING_EVIDENCE_MAPPING_OMISSION = 'learning evidence: roadmap item-to-skill mapping unavailable';
 
 function hash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -153,7 +190,8 @@ function formatPublicRoadmapPassage(roadmap: Roadmap, items: RoadmapItem[]): str
 export class CompanionContextResolver {
   constructor(private readonly dependencies: CompanionContextDependencies) {}
 
-  async resolveCompanionContexts(actor: TaskActor, rawRefs: CompanionContextRef[], signal: AbortSignal): Promise<CompanionContextResolution> {
+  async resolveCompanionContexts(actor: TaskActor, rawRefs: CompanionContextRef[], signal: AbortSignal,
+    options?: { includeLearningEvidence?: boolean }): Promise<CompanionContextResolution> {
     if (!Array.isArray(rawRefs) || rawRefs.length < 1 || rawRefs.length > COMPANION_BOUNDS.contextRefs) throw new CompanionContextError('INVALID_INPUT', 400);
     const refs = rawRefs.map((ref) => companionContextRefSchema.safeParse(ref));
     if (refs.some((result) => !result.success)) throw new CompanionContextError('INVALID_INPUT', 400);
@@ -165,7 +203,7 @@ export class CompanionContextResolver {
     for (const [index, ref] of normalized.entries()) {
       if (signal.aborted) throw signal.reason ?? new Error('Aborted');
       try {
-        const context = await this.resolveOne(actor, ref, signal);
+        const context = await this.resolveOne(actor, ref, signal, options);
         if (context) contexts.push(context);
         else rejected.push({ index, reason: 'NOT_FOUND_OR_UNAVAILABLE' });
       } catch (error) {
@@ -258,8 +296,9 @@ export class CompanionContextResolver {
     });
   }
 
-  private async resolveOne(actor: TaskActor, ref: CompanionContextRef, signal: AbortSignal): Promise<ResolvedCompanionContext | null> {
-    if (ref.kind === 'MY_ROADMAP') return this.resolveRoadmap(actor, ref, signal);
+  private async resolveOne(actor: TaskActor, ref: CompanionContextRef, signal: AbortSignal,
+    options?: { includeLearningEvidence?: boolean }): Promise<ResolvedCompanionContext | null> {
+    if (ref.kind === 'MY_ROADMAP') return this.resolveRoadmap(actor, ref, signal, options);
     if (ref.kind === 'LESSON') return this.resolveLesson(actor, ref, signal);
     const ownedRoadmap = ref.kind === 'ITEM' && ref.roadmapId
       ? await waitForAbort(() => this.dependencies.roadmaps.get(actor.userId, ref.roadmapId!), signal)
@@ -300,7 +339,8 @@ export class CompanionContextResolver {
       source(ref.id, 'ITEM', published ? 'published Item metadata' : 'owned Roadmap item metadata'), ['private placements', 'external URLs']);
   }
 
-  private async resolveRoadmap(actor: TaskActor, ref: Extract<CompanionContextRef, { kind: 'MY_ROADMAP' }>, signal: AbortSignal) {
+  private async resolveRoadmap(actor: TaskActor, ref: Extract<CompanionContextRef, { kind: 'MY_ROADMAP' }>, signal: AbortSignal,
+    options?: { includeLearningEvidence?: boolean }) {
     const view = await waitForAbort(() => this.dependencies.roadmaps.get(actor.userId, ref.id), signal);
     if (!isRecord(view) || view.id !== ref.id || view.status !== 'ACTIVE' || !isRecord(view.document)
       || !Array.isArray(view.document.placements)) return null;
@@ -321,9 +361,14 @@ export class CompanionContextResolver {
         inProgress: placements.filter(placement => statuses[placement.id] === 'LEARNING' || statuses[placement.id] === 'REVIEWED').length,
         ...(cursor ? { cursorItemId: cursor.itemId } : {}), nextItemIds: next ? [next.itemId] : [],
       }) : undefined;
-    const visible = { id: view.id, revision: view.revision, canonicalItemIds, ...(learnerFacts ? { learnerFacts } : {}) };
+    // Roadmap canonical item IDs have no authoritative mapping to owner skill keys.
+    // Do not pass them to the evidence reader or infer a mapping from names or titles.
+    const learningEvidenceUnavailable = options?.includeLearningEvidence === true;
+    const visible = { id: view.id, revision: view.revision, canonicalItemIds, ...(learnerFacts ? { learnerFacts } : {}),
+      ...(learningEvidenceUnavailable ? { learningEvidenceUnavailable: true } : {}) };
     const result = localOnly(ref, String(view.title), `Personal roadmap with ${canonicalItemIds.length} canonical placements; private content is omitted.`,
-      hash(visible), source(ref.id, 'ROADMAP', 'owner roadmap structure'), LOCAL_OMISSIONS);
+      hash(visible), source(ref.id, 'ROADMAP', 'owner roadmap structure'),
+      learningEvidenceUnavailable ? [...LOCAL_OMISSIONS, LEARNING_EVIDENCE_MAPPING_OMISSION] : LOCAL_OMISSIONS);
     result.freshness.roadmapRevision = Number(view.revision);
     if (learnerFacts) result.learnerFacts = learnerFacts;
     return result;

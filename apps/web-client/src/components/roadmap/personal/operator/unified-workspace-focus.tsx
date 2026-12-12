@@ -2,6 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
+  Maximize2,
+  Minimize2,
+} from 'lucide-react';
+import {
   aiStudySessionViewV1Schema,
   aiUnifiedArtifactViewV1Schema,
   aiUnifiedTaskRefV1Schema,
@@ -352,7 +356,7 @@ export function CriterionVerificationSection({
 
 export function UnifiedWorkspaceFocusPanel({
   actorId, conversationId, kind, id, onClose, onSelectArtifact, onUseStudySummary,
-  onPrepareRoadmapFromArtifact, onArtifactDeleted,
+  onPrepareRoadmapFromArtifact, onArtifactDeleted, expanded, canExpand, onToggleExpanded,
 }: {
   actorId: string;
   conversationId: string;
@@ -363,6 +367,9 @@ export function UnifiedWorkspaceFocusPanel({
   onUseStudySummary?: (summary: string, sessionId: string, label: string) => void;
   onPrepareRoadmapFromArtifact?: (summary: string, artifactId: string, label: string) => void;
   onArtifactDeleted?: () => void;
+  expanded: boolean;
+  canExpand: boolean;
+  onToggleExpanded: () => void;
 }) {
   const focusKey = `${kind}:${id}`;
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -507,7 +514,14 @@ export function UnifiedWorkspaceFocusPanel({
       <div className="mx-auto flex max-w-4xl flex-col gap-4 break-words">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="unified-workspace-focus-title" ref={headingRef} tabIndex={-1} className="text-h2">{focusHeading[kind]}</h2>
-          <Button type="button" size="sm" variant="outline" onClick={onClose}>Quay lại hội thoại</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canExpand && <Button type="button" size="sm" variant="outline" aria-pressed={expanded}
+              aria-label={expanded ? 'Thu về chia đôi' : 'Mở rộng Workspace'} onClick={onToggleExpanded}>
+              {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+              {expanded ? 'Thu về chia đôi' : 'Mở rộng Workspace'}
+            </Button>}
+            <Button type="button" size="sm" variant="outline" onClick={onClose}>Quay lại hội thoại</Button>
+          </div>
         </div>
         {errorMsg && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{errorMsg}</p>}
         {view === undefined && <p role="status" className="text-sm text-muted-foreground">Đang tải nội dung…</p>}

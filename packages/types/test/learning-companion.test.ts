@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createCompanionConversationRequestSchema as engineConversationRequest } from '../src/learning-companion.js';
+import { companionLearningEvidenceV1Schema } from '../src/learning-companion.js';
+
+it('keeps deterministic review observations from claiming verified mastery or leaking answers', () => {
+  const review = { origin: 'LEARNING_EVIDENCE', kind: 'DETERMINISTIC_REVIEW', sourceId: 'attempt', topicKey: 'sql',
+    observedAt: '2026-12-11T00:00:00.000Z', policyVersion: 'deterministic-v1', isCorrect: false };
+  expect(companionLearningEvidenceV1Schema.safeParse(review).success).toBe(true);
+  expect(companionLearningEvidenceV1Schema.safeParse({ ...review, claimLevel: 2 }).success).toBe(false);
+  expect(companionLearningEvidenceV1Schema.safeParse({ ...review, answer: 'private' }).success).toBe(false);
+});
 
 describe('Versioned unified conversation admission', () => {
   const request = { requestId: '00000000-0000-4000-8000-000000000001', consent: { accepted: true, termsVersion: 'terms-v1', profileVersion: 'profile-v1' } };

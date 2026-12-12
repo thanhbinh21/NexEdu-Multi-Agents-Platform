@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { activeLearnerMemoryWhere } from './conversation-memory.js';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiRunDecisionV1Schema, aiRunDecisionV2Schema,
@@ -8,26 +9,28 @@ import {
   type AiContextPacketV1, type AiContextPassageV1, type AiProfilePreferenceRefV2, type AiQueryPurposeV1, type AiRunDecisionV1, type AiRunDecisionV2, type CompanionContextRef, type CompanionKnowledgeBundle, type CompanionKnowledgePassage,
   type CreateCompanionConversationRequest, type CreateCompanionTurnRequest, type CompanionDraftAnswer, type CompanionTurnView, type Roadmap, type RoadmapDataset,
   type AiStudySessionViewV1, type AiUnifiedArtifactViewV1, type RoadmapWorkflowV1,
+  type CompanionLearningEvidenceV1,
 } from '@lms/types';
 import {
   buildUnifiedSystemAnswer,
   resolveUnifiedSystemIntent,
   type UnifiedSystemAuthorizedData,
 } from '../capabilities/ai-request-optimizer.service.js';
-import type { AiCapabilityService } from '../capabilities/ai-capability.service.js';
+import { AiCapabilityError, type AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { unwrapUnifiedJsonIntentResult, type AiInferenceIntentV1, type AiProviderRouteSetConsentV1, type TaskClass } from '../agent-core/policies/canonical-routes.js';
 import type { Prisma, AiUnifiedRun, LearningCompanionConversation, LearningCompanionTurn } from '../generated/prisma/index.js';
 import type { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import { UnifiedRunLedger } from '../agent-core/unified-run.js';
 import { operatorAdmissionLock, operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { enqueueBackgroundJob } from '../learning-operator/jobs/background-job-outbox.js';
+import { isReadOnlyUnifiedCompanionTurn } from '../learning-operator/jobs/background-job-claim.js';
 import { readBackgroundTransportLane } from '../learning-operator/jobs/background-job-lane.js';
 import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
 import type { CompanionGrounding } from './companion-grounding.js';
 import type { RemoteCompanionContextResolver } from './remote-companion-context.js';
 import type { CompanionLease } from './companion.service.js';
 import { APPROVED_PUBLISHERS, APPROVED_PUBLISHER_SCOPE_V2, matchApprovedPublisherUrl } from '../learning-research/publisher-manifest.js';
-import { buildAiContextPacket, buildNextWorkingState, buildSelectedSourceProjections, compactWorkingState, inferQueryPurpose, isExplicitTopicChange, isSelectedOverviewQuery, parseWorkingState, projectLearnerPreferenceConstraints, projectLearnerPreferenceRefs, projectPersistedWorkingTurns, projectSelectedPublicItemIds, publicRoadmapSnapshotFingerprint, resolveOrdinalReference } from './unified-context.js';
+import { buildAiContextPacket, buildNextWorkingState, buildSelectedSourceProjections, compactWorkingState, inferQueryPurpose, isExplicitTopicChange, isSelectedOverviewQuery, parseWorkingState, projectLearnerMemory, projectLearnerPreferenceConstraints, projectLearnerPreferenceRefs, projectPersistedWorkingTurns, projectSelectedPublicItemIds, publicRoadmapSnapshotFingerprint, resolveOrdinalReference, selectPersonalizationScope } from './unified-context.js';
 import { acquireApprovedExternalEvidence, extractExternalUrls, inferApprovedPublisherKeys, rebuildPacketWithPassages } from './unified-external-acquisition.js';
 import { excerptWithinUtf16Limit } from '../learning-research/research-quality.js';
 
@@ -47,6 +50,33 @@ function hasTrackedHistory(snapshot: Prisma.JsonValue | undefined): boolean {
     const working = JSON.parse(input)?.working;
     return working?.packetIncludesHistorySources === true || Array.isArray(working?.entries) && working.entries.length === 0;
   } catch { return false; }
+}
+
+function projectLearningEvidenceConstraints(evidence: readonly CompanionLearningEvidenceV1[] | undefined): string[] {
+  return (evidence ?? []).slice(0, 8).map(item => item.kind === 'VERIFIED_MASTERY'
+    ? `Verified learning evidence for canonical skill ${item.topicKey}: claim level ${item.claimLevel ?? 'not provided'}, evidence level ${item.evidenceLevel ?? 'not provided'}, score ${item.score ?? 'not provided'}; observed ${item.observedAt}; policy ${item.policyVersion}. Do not infer beyond these verified fields.`
+    : `Deterministic review evidence for canonical item ${item.topicKey}: answered ${item.isCorrect ? 'correctly' : 'incorrectly'} on ${item.observedAt} under policy ${item.policyVersion}. One answer is not a mastery claim.`);
+}
+
+function isProfilePersonalizationConstraint(value: string): boolean {
+  return /^(?:Mục tiêu học đã xác nhận|Nền tảng tự khai|Mức độ tự đánh giá|Chủ đề quan tâm|Độ chi tiết câu trả lời ưu tiên|Phong cách giải thích ưu tiên|Mức độ ôn tập mặc định|Thời lượng học mỗi ngày đã xác nhận|Phong cách học đã xác nhận|Tùy chọn trình bày bổ sung):/u.test(value);
+}
+
+function profileKeysFromConstraints(constraints: readonly string[]): NonNullable<AiContextPacketV1['preferenceRefs']>[number]['key'][] {
+  const keys = new Set<NonNullable<AiContextPacketV1['preferenceRefs']>[number]['key']>();
+  for (const value of constraints) {
+    if (/^Mục tiêu học đã xác nhận:/u.test(value)) keys.add('GOAL');
+    else if (/^Nền tảng tự khai:/u.test(value)) keys.add('BACKGROUND');
+    else if (/^Mức độ tự đánh giá:/u.test(value)) keys.add('SELF_ASSESSED_LEVEL');
+    else if (/^Chủ đề quan tâm:/u.test(value)) keys.add('INTERESTS');
+    else if (/^Độ chi tiết câu trả lời ưu tiên:/u.test(value)) keys.add('RESPONSE_DETAIL');
+    else if (/^Phong cách giải thích ưu tiên:/u.test(value)) keys.add('EXPLANATION_STYLE');
+    else if (/^Mức độ ôn tập mặc định:/u.test(value)) keys.add('STUDY_DEPTH');
+    else if (/^Thời lượng học mỗi ngày đã xác nhận:/u.test(value)) keys.add('AVAILABILITY');
+    else if (/^Phong cách học đã xác nhận:/u.test(value)) keys.add('STYLE');
+    else if (/^Tùy chọn trình bày bổ sung:/u.test(value)) keys.add('ADDITIONAL_INSTRUCTIONS');
+  }
+  return [...keys];
 }
 
 function roadmapRelationText(roadmap: Roadmap, dataset: RoadmapDataset): string | undefined {
@@ -134,6 +164,7 @@ function projectKnowledgePassages(passages: readonly CompanionKnowledgePassage[]
 }
 
 export type UnifiedTurnOutcome = { status: 'COMPLETED' | 'FAILED' | 'UNKNOWN'; reason?: string;
+  memoryCandidates?: import('@lms/types').AiLearningMemoryCandidateV1[];
   dispatchState: 'SENT' | 'UNKNOWN' | 'NOT_SENT'; answerOrigin?: CompanionTurnView['answerOrigin'];
   answer?: CompanionDraftAnswer; bundle?: CompanionKnowledgeBundle;
   answerPurpose?: 'PERSONAL_ROADMAP_READ' };
@@ -561,8 +592,15 @@ export class UnifiedCompanionService {
         || current.profileVersion !== conversation.profileVersion || current.termsVersion !== conversation.termsVersion) throw operatorError('STALE_TASK');
       const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } });
       if (!authority || authority.state !== 'ACTIVE' || !await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE', 503);
-      const running = await tx.learningCompanionTurn.findFirst({ where: { ownerId: actor.userId, status: { in: ['QUEUED', 'RUNNING'] } }, select: { id: true } });
-      if (running) throw operatorError('BUSY', 429);
+      const [activeTurns, activeOperator] = await Promise.all([
+        tx.learningCompanionTurn.findMany({ where: { ownerId: actor.userId, status: { in: ['QUEUED', 'RUNNING'] } },
+          select: { id: true, conversationId: true, input: true, conversation: { select: { engineVersion: true } } } }),
+        tx.learningOperatorTask.findFirst({ where: { ownerId: actor.userId, status: { in: ['QUEUED', 'RUNNING', 'APPLY_QUEUED', 'VERIFYING'] },
+          expiresAt: { gt: new Date() } }, select: { id: true } }),
+      ]);
+      if (activeOperator || activeTurns.some(turn => turn.conversationId === conversationId || !isReadOnlyUnifiedCompanionTurn(turn))) {
+        throw operatorError('BUSY', 429);
+      }
       const admitted = await persistUnifiedInvocation(tx, actor, current, { requestId: request.requestId, requestHash,
         text: request.text, contextRefs: request.contextRefs,
         ...(request.selectedSessionId ? { selectedSessionId: request.selectedSessionId } : {}),
@@ -614,11 +652,15 @@ export class UnifiedCompanionService {
   }
 
   async buildContext(actor: TaskActor, run: AiUnifiedRun, text: string, refs: CompanionContextRef[], signal: AbortSignal,
-    extra?: { constraints?: string[]; dataClass?: AiContextPacketV1['dataClass']; preferenceRefs?: AiProfilePreferenceRefV2[] }) {
-    const resolution = refs.length ? await this.contexts.resolveCompanionContexts(actor, refs, signal) : undefined;
+    extra?: { constraints?: string[]; dataClass?: AiContextPacketV1['dataClass']; preferenceRefs?: AiProfilePreferenceRefV2[];
+      personalization?: NonNullable<AiContextPacketV1['personalization']> }) {
+    const includeLearningEvidence = extra?.dataClass === 'OWNER_SCOPED_READ' && Boolean(extra.personalization);
+    const resolution = refs.length ? await this.contexts.resolveCompanionContexts(actor, refs, signal,
+      includeLearningEvidence ? { includeLearningEvidence: true } : undefined) : undefined;
     const ownedContexts = resolution?.contexts.filter(context => context.ref.kind === 'MY_ROADMAP' && context.readable) ?? [];
     const ownedContext = ownedContexts.length === 1 ? ownedContexts[0] : undefined;
     const learnerFacts = extra?.dataClass === 'OWNER_SCOPED_READ' ? ownedContext?.learnerFacts : undefined;
+    const learningEvidence = includeLearningEvidence ? ownedContext?.learningEvidence : undefined;
     const snapshot = refs.length ? await getPublicRoadmapCatalog(signal, { fresh: true }) : undefined;
     const visibleItemIds = snapshot
       ? new Set(snapshot.dataset.roadmaps.filter(r => ['SUPPORTED', 'PREVIEW'].includes(r.status)).flatMap(r => r.placements.map(p => p.itemId)))
@@ -720,9 +762,10 @@ export class UnifiedCompanionService {
     }
     const createdAt = new Date().toISOString();
     const sourceExpiresAt = run.payloadExpiresAt.toISOString();
-    const progressConstraints = learnerFacts ? [
-      `Tiến độ tự báo cáo của các mục chuẩn: ${learnerFacts.completed}/${learnerFacts.total} hoàn tất, ${learnerFacts.inProgress} đang học; không phải điểm hay mức thành thạo.`,
-    ] : [];
+    const progressConstraints = [
+      ...(learnerFacts ? [`Tiến độ tự báo cáo của các mục chuẩn: ${learnerFacts.completed}/${learnerFacts.total} hoàn tất, ${learnerFacts.inProgress} đang học; không phải điểm hay mức thành thạo.`] : []),
+      ...projectLearningEvidenceConstraints(learningEvidence),
+    ];
     const nextItemId = ownedContext?.learnerFacts?.nextItemIds[0];
     const nextItem = snapshot?.dataset.items.find(item => item.id === nextItemId);
     const nextRoadmap = nextItem && snapshot?.dataset.roadmaps.find(roadmap => ['SUPPORTED', 'PREVIEW'].includes(roadmap.status)
@@ -733,6 +776,7 @@ export class UnifiedCompanionService {
       purpose: run.purpose as 'MAIN' | 'STUDY' | 'ANALYSIS', goal: text,
       ...(extra?.dataClass ? { dataClass: extra.dataClass } : {}),
       ...(extra?.preferenceRefs?.length ? { preferenceRefs: extra.preferenceRefs } : {}),
+      ...(extra?.personalization ? { personalization: extra.personalization } : {}),
       sourceMode,
       ...(sourceProjection ? { sourceProjection } : {}),
       queryPurpose,
@@ -744,7 +788,7 @@ export class UnifiedCompanionService {
       candidateOrder: bundle.passages.map(passage => passage.refId), ...(refs.length ? { selectionRevision: run.consentRevision } : {}),
       allowedCapabilities: run.purpose === 'MAIN' ? ['ANSWER', 'OWNER_READ', 'PREPARE', 'STUDY_COACH', 'KNOWLEDGE_ANALYST'] : ['ANSWER'],
       ...(retrievalOmissions.length ? { preOmissions: retrievalOmissions } : {}),
-      ...(learnerFacts && ownedContext?.ref.kind === 'MY_ROADMAP' ? { ownerState: [{ owner: 'LEARNING',
+      ...(ownedContext?.ref.kind === 'MY_ROADMAP' && (learnerFacts || learningEvidence?.length) ? { ownerState: [{ owner: 'LEARNING',
         entityId: ownedContext.ref.id, revision: ownedContext.freshness.roadmapRevision, contentHash: ownedContext.freshness.contentHash }] } : {}),
     });
     const expectedRevision = ownedContext?.freshness.roadmapRevision;
@@ -760,15 +804,68 @@ export class UnifiedCompanionService {
     if (packet.dataClass === 'OWNER_SCOPED_READ') {
       for (const state of packet.ownerState) {
         if (state.owner !== 'LEARNING' || !state.contentHash) throw operatorError('SOURCE_UNAVAILABLE', 409);
-        const current = await this.contexts.resolveCompanionContexts(actor, [{ kind: 'MY_ROADMAP', id: state.entityId }], signal);
+        const current = await this.contexts.resolveCompanionContexts(actor, [{ kind: 'MY_ROADMAP', id: state.entityId }], signal,
+          packet.personalization ? { includeLearningEvidence: true } : undefined);
         const context = current.contexts.find(c => c.ref.kind === 'MY_ROADMAP' && c.ref.id === state.entityId);
-        if (!context?.learnerFacts || context.freshness.contentHash !== state.contentHash
+        if (!(context?.learnerFacts || (packet.personalization && context?.learningEvidence?.length))
+          || context.freshness.contentHash !== state.contentHash
           || context.freshness.roadmapRevision !== state.revision) throw operatorError('SOURCE_UNAVAILABLE', 409);
       }
       const now = new Date();
-      const preferences = await this.prisma.aiLearnerPreference.findMany({ where: { ownerId: actor.userId,
-        tombstonedAt: null, expiresAt: { gt: now } }, orderBy: { confirmedAt: 'desc' }, take: 20 });
-      if (packet.preferenceRefs?.length) {
+      const storedProfileConstraints = packet.constraints.filter(isProfilePersonalizationConstraint);
+      const profileKeys = packet.personalization?.profileKeys
+        ?? (packet.preferenceRefs?.length ? [...new Set(packet.preferenceRefs.map(ref => ref.key))] : profileKeysFromConstraints(storedProfileConstraints));
+      const preferences = profileKeys.length ? await this.prisma.aiLearnerPreference.findMany({ where: { ownerId: actor.userId,
+        kind: { in: profileKeys }, tombstonedAt: null, expiresAt: { gt: now } }, orderBy: { confirmedAt: 'desc' }, take: 20 }) : [];
+      if (packet.personalization) {
+        const currentRefs = projectLearnerPreferenceRefs(preferences, now, profileKeys);
+        const expectedRefs = packet.preferenceRefs ?? [];
+        const currentConstraints = projectLearnerPreferenceConstraints(preferences, now, profileKeys);
+        if (serviceBodyHash(currentRefs) !== serviceBodyHash(expectedRefs)
+          || serviceBodyHash(currentConstraints) !== serviceBodyHash(storedProfileConstraints)) {
+          throw operatorError('SOURCE_UNAVAILABLE', 409);
+        }
+        const expectedMemoryRefs = packet.personalization.memoryRefs;
+        if (expectedMemoryRefs.length) {
+          if (typeof this.prisma.aiLearnerMemory?.findMany !== 'function') throw operatorError('SOURCE_UNAVAILABLE', 409);
+          const memories = await this.prisma.aiLearnerMemory.findMany({
+            where: { id: { in: expectedMemoryRefs.map(ref => ref.id) }, ownerId: actor.userId,
+              ...activeLearnerMemoryWhere(actor.userId, now) },
+            select: { id: true, revision: true, conversationId: true, sourceSessionId: true, sourceRevision: true, sourceHash: true,
+              sourceTurnId: true, topicKey: true, origin: true, expiresAt: true,
+              sourceSession: { select: { revision: true } }, sourceTurn: { select: { revision: true } } },
+          });
+          const sourceConversationIds = [...new Set(memories.map(memory => memory.conversationId))];
+          if (sourceConversationIds.length && typeof this.prisma.learningCompanionConversation?.findMany !== 'function') {
+            throw operatorError('SOURCE_UNAVAILABLE', 409);
+          }
+          const sourceConversations = sourceConversationIds.length
+            ? await this.prisma.learningCompanionConversation.findMany({ where: { id: { in: sourceConversationIds }, ownerId: actor.userId,
+              status: 'ACTIVE', profileVersion: packet.profileVersion, termsVersion: packet.termsVersion,
+              payloadExpiresAt: { gt: now } }, select: { id: true } })
+            : [];
+          const activeSourceConversationIds = new Set(sourceConversations.map(conversation => conversation.id));
+          const byId = new Map(memories.map(memory => [memory.id, memory]));
+          const currentMemoryRefs = expectedMemoryRefs.map(ref => {
+            const memory = byId.get(ref.id);
+            if (!memory || !activeSourceConversationIds.has(memory.conversationId)
+              || memory.revision !== ref.revision || (memory.sourceSessionId ?? undefined) !== ref.sourceSessionId
+              || (memory.sourceTurnId ?? undefined) !== ref.sourceTurnId
+              || memory.sourceRevision !== ref.sourceRevision || (memory.sourceSession?.revision ?? memory.sourceTurn?.revision) !== ref.sourceRevision
+              || memory.sourceHash !== ref.sourceHash || memory.topicKey !== ref.topicKey || memory.origin !== ref.origin
+              || memory.expiresAt <= now || memory.expiresAt.toISOString() !== ref.expiresAt) {
+              throw operatorError('SOURCE_UNAVAILABLE', 409);
+            }
+            return { id: memory.id, revision: memory.revision,
+              ...(memory.sourceSessionId ? { sourceSessionId: memory.sourceSessionId } : { sourceTurnId: memory.sourceTurnId! }),
+              sourceRevision: memory.sourceRevision, sourceHash: memory.sourceHash, topicKey: memory.topicKey,
+              origin: 'AI_DERIVED' as const, expiresAt: memory.expiresAt.toISOString() };
+          });
+          if (currentMemoryRefs.length !== memories.length || serviceBodyHash(currentMemoryRefs) !== serviceBodyHash(expectedMemoryRefs)) {
+            throw operatorError('SOURCE_UNAVAILABLE', 409);
+          }
+        }
+      } else if (packet.preferenceRefs?.length) {
         const activeById = new Map(preferences.map(pref => [pref.id, pref]));
         for (const ref of packet.preferenceRefs) {
           const current = activeById.get(ref.id);
@@ -781,9 +878,8 @@ export class UnifiedCompanionService {
           throw operatorError('SOURCE_UNAVAILABLE', 409);
         }
       } else {
-        const currentConstraints = projectLearnerPreferenceConstraints(preferences, now);
-        const stored = packet.constraints.filter(value => /^(?:Mục tiêu học đã xác nhận|Nền tảng tự khai|Mức độ tự đánh giá|Chủ đề quan tâm|Độ chi tiết câu trả lời ưu tiên|Phong cách giải thích ưu tiên|Mức độ ôn tập mặc định|Thời lượng học mỗi ngày đã xác nhận|Phong cách học đã xác nhận|Tùy chọn trình bày bổ sung)/u.test(value));
-        if (serviceBodyHash(stored) !== serviceBodyHash(currentConstraints)) throw operatorError('SOURCE_UNAVAILABLE', 409);
+        const currentConstraints = projectLearnerPreferenceConstraints(preferences, now, profileKeys);
+        if (serviceBodyHash(storedProfileConstraints) !== serviceBodyHash(currentConstraints)) throw operatorError('SOURCE_UNAVAILABLE', 409);
       }
     }
     const nowMs = Date.now();
@@ -945,6 +1041,7 @@ export class UnifiedCompanionService {
         ? { ...view, requestId: intent.requestId, result: unwrapUnifiedJsonIntentResult(view.result) as typeof view.result }
         : { ...view, requestId: intent.requestId };
     } catch (error) {
+      if (error instanceof AiCapabilityError && error.code === 'CAPACITY_WAIT') throw error;
       await this.ledger.settleInference(intent.requestId, 'UNKNOWN');
       throw error;
     }
@@ -1011,12 +1108,15 @@ export class UnifiedCompanionService {
     return { label: labels[kind], valueSummary: summary.slice(0, 160) };
   }
 
-  async runTurn(lease: CompanionLease, row: LearningCompanionTurn, signal: AbortSignal): Promise<UnifiedTurnOutcome> {
+  async runTurn(lease: CompanionLease, row: LearningCompanionTurn, signal: AbortSignal,
+    backgroundJob?: import('@lms/types').AiBackgroundJob): Promise<UnifiedTurnOutcome> {
     const actor: TaskActor = { userId: lease.ownerId, userRole: 'learner', traceId: lease.turnId };
     await this.assertConversation(actor, lease.conversationId);
     let run = await this.prisma.aiUnifiedRun.findUnique({ where: { turnId: lease.turnId } });
     if (!run || run.ownerId !== actor.userId || run.conversationId !== lease.conversationId || run.writerGeneration !== lease.writerGeneration) throw operatorError('STALE_TASK');
     if (run.status !== 'QUEUED' || run.deadlineAt <= new Date()) throw operatorError('STALE_TASK');
+    const resumePacket = aiContextPacketV1Schema.safeParse(run.contextPacket);
+    const resumeContextHash = run.contextHash;
     const claimed = await this.prisma.aiUnifiedRun.updateMany({ where: { id: run.id, revision: run.revision, status: 'QUEUED', writerGeneration: lease.writerGeneration },
       data: { status: 'RUNNING' } });
     if (claimed.count !== 1) throw operatorError('STALE_TASK');
@@ -1094,6 +1194,18 @@ export class UnifiedCompanionService {
           authorizedData.learning = { available: false };
         }
       }
+      if (localIntent === 'PROFILE_READ' && typeof this.prisma.aiLearnerMemory?.findMany === 'function') {
+        const now = new Date();
+        const rows = await this.prisma.aiLearnerMemory.findMany({ where: activeLearnerMemoryWhere(actor.userId, now),
+          orderBy: { observedAt: 'desc' }, take: 20,
+          include: { sourceSession: { select: { revision: true } }, sourceTurn: { select: { revision: true } } } });
+        const conversations = rows.length ? await this.prisma.learningCompanionConversation.findMany({
+          where: { id: { in: rows.map(row => row.conversationId) }, ownerId: actor.userId, status: 'ACTIVE',
+            profileVersion: run.profileVersion, termsVersion: run.termsVersion, payloadExpiresAt: { gt: now } },
+          select: { id: true } }) : [];
+        const ids = new Set(conversations.map(row => row.id));
+        authorizedData.memory = projectLearnerMemory(rows.filter(row => ids.has(row.conversationId)), '', now).constraints;
+      }
       const localResult = buildUnifiedSystemAnswer(localIntent, authorizedData);
       await this.prisma.aiUnifiedRun.updateMany({ where: { id: run.id, status: 'RUNNING', revision: run.revision, workflowEpoch: run.workflowEpoch, writerGeneration: run.writerGeneration }, data: { status: 'COMPLETED' } });
       return {
@@ -1104,18 +1216,46 @@ export class UnifiedCompanionService {
         bundle: localResult.bundle,
       };
     }
-    const activePreferences = typeof this.prisma.aiLearnerPreference?.findMany === 'function'
+    const personalizationScope = selectPersonalizationScope(input.text);
+    const routeSet = await this.routeConsentFor(run, 'GROUNDED_CHAT');
+    const scopedRead = Boolean(routeSet?.approvedRoutes?.length && routeSet.approvedRoutes.every(route =>
+      (route.dataClasses as readonly string[]).includes('OWNER_SCOPED_READ')));
+    const personalization = scopedRead && personalizationScope.intent !== 'NONE'
+      ? { schemaVersion: 1 as const, intent: personalizationScope.intent,
+        profileKeys: personalizationScope.profileKeys as NonNullable<AiContextPacketV1['personalization']>['profileKeys'],
+        memoryRefs: [] as NonNullable<AiContextPacketV1['personalization']>['memoryRefs'] }
+      : undefined;
+    const personalizationNow = new Date();
+    const activePreferences = personalization && typeof this.prisma.aiLearnerPreference?.findMany === 'function'
       ? await this.prisma.aiLearnerPreference.findMany({
-        where: { ownerId: actor.userId, tombstonedAt: null, expiresAt: { gt: new Date() } },
+        where: { ownerId: actor.userId, kind: { in: personalization.profileKeys }, tombstonedAt: null, expiresAt: { gt: personalizationNow } },
         orderBy: { confirmedAt: 'desc' },
         take: 20,
       })
       : [];
-    const preferenceConstraints = projectLearnerPreferenceConstraints(activePreferences);
-    const preferenceRefs = projectLearnerPreferenceRefs(activePreferences);
-    const routeSet = await this.routeConsentFor(run, 'GROUNDED_CHAT');
-    const scopedRead = Boolean(routeSet?.approvedRoutes?.length && routeSet.approvedRoutes.every(route =>
-      (route.dataClasses as readonly string[]).includes('OWNER_SCOPED_READ')));
+    const preferenceConstraints = personalization
+      ? projectLearnerPreferenceConstraints(activePreferences, personalizationNow, personalization.profileKeys) : [];
+    const preferenceRefs = personalization
+      ? projectLearnerPreferenceRefs(activePreferences, personalizationNow, personalization.profileKeys) : [];
+    let memoryConstraints: string[] = [];
+    let personalizationWithMemory = personalization;
+    if (personalization?.intent && typeof this.prisma.aiLearnerMemory?.findMany === 'function') {
+      const memoryRows = await this.prisma.aiLearnerMemory.findMany({
+        where: activeLearnerMemoryWhere(actor.userId, personalizationNow),
+        orderBy: { observedAt: 'desc' }, take: 50,
+        include: { sourceSession: { select: { revision: true } }, sourceTurn: { select: { revision: true } } },
+      });
+      const sourceConversationIds = [...new Set(memoryRows.map(memory => memory.conversationId))];
+      const sourceConversations = sourceConversationIds.length && typeof this.prisma.learningCompanionConversation?.findMany === 'function'
+        ? await this.prisma.learningCompanionConversation.findMany({ where: { id: { in: sourceConversationIds }, ownerId: actor.userId,
+          status: 'ACTIVE', profileVersion: run.profileVersion, termsVersion: run.termsVersion,
+          payloadExpiresAt: { gt: personalizationNow } }, select: { id: true } })
+        : [];
+      const activeSourceConversationIds = new Set(sourceConversations.map(conversation => conversation.id));
+      const projection = projectLearnerMemory(memoryRows.filter(memory => activeSourceConversationIds.has(memory.conversationId)), input.text, personalizationNow);
+      memoryConstraints = projection.constraints;
+      personalizationWithMemory = { ...personalization, memoryRefs: projection.refs };
+    }
     const explicitTopicSwitch = isExplicitTopicChange(input.text);
     const ordinalResolution = !explicitTopicSwitch ? resolveOrdinalReference(input.text, priorWorkingState) : null;
     const baseRefs = input.contextRefs ?? [];
@@ -1126,7 +1266,8 @@ export class UnifiedCompanionService {
 
     let { packet, bundle, ownerActionTarget: contextOwnerTarget, localNextStep } = await this.buildContext(
       actor, run, input.text, effectiveRefs, signal,
-      scopedRead ? { constraints: preferenceConstraints, dataClass: 'OWNER_SCOPED_READ', preferenceRefs } : undefined,
+      scopedRead ? { constraints: [...preferenceConstraints, ...memoryConstraints], dataClass: 'OWNER_SCOPED_READ',
+        preferenceRefs, ...(personalizationWithMemory ? { personalization: personalizationWithMemory } : {}) } : undefined,
     );
     lastBundle = bundle;
     const failureFence = { id: run.id, revision: run.revision, workflowEpoch: run.workflowEpoch, writerGeneration: run.writerGeneration };
@@ -1188,7 +1329,8 @@ export class UnifiedCompanionService {
       const scopedRefs: CompanionContextRef[] = [{ kind: 'MY_ROADMAP', id: resolvedOwnerTarget.planId }, ...effectiveRefs];
       const refreshed = await this.buildContext(actor, run, input.text,
         scopedRefs.slice(0, COMPANION_BOUNDS.contextRefs), signal,
-        { constraints: preferenceConstraints, dataClass: 'OWNER_SCOPED_READ', preferenceRefs });
+        { constraints: [...preferenceConstraints, ...memoryConstraints], dataClass: 'OWNER_SCOPED_READ', preferenceRefs,
+          ...(personalizationWithMemory ? { personalization: personalizationWithMemory } : {}) });
       packet = refreshed.packet;
       bundle = refreshed.bundle;
       resolvedOwnerTarget = refreshed.ownerActionTarget;
@@ -1442,7 +1584,8 @@ export class UnifiedCompanionService {
             ];
             const refreshed = await this.buildContext(actor, run, input.text,
               scopedRefs.slice(0, COMPANION_BOUNDS.contextRefs), signal,
-              { constraints: preferenceConstraints, dataClass: 'OWNER_SCOPED_READ', preferenceRefs });
+              { constraints: [...preferenceConstraints, ...memoryConstraints], dataClass: 'OWNER_SCOPED_READ', preferenceRefs,
+                ...(personalizationWithMemory ? { personalization: personalizationWithMemory } : {}) });
             if (refreshed.ownerActionTarget && refreshed.ownerActionTarget.planId === resolvedOwnerTarget.planId) {
               const mergedRefresh = mergeHistory(refreshed.packet);
               packet = mergedRefresh.packet;
@@ -1485,9 +1628,10 @@ export class UnifiedCompanionService {
         : (priorWorkingState?.roadmapWorkflow?.activeGoal && !explicitTopicSwitch
           ? priorWorkingState.roadmapWorkflow.activeGoal
           : input.text);
-    const working = {
+    let working = {
       ...workingBase,
       packetIncludesHistorySources: true,
+      historySourceRefIds: [...requiredSources.keys()],
       ...(ordinalResolution?.kind === 'AMBIGUOUS' ? { ordinalAmbiguity: true } : {}),
       ...(resolvedOwnerTarget ? { activeOwnerTarget: { kind: 'MY_ROADMAP' } } : {}),
       ...(selectedSessionSummary ? { selectedSessionSummary } : {}),
@@ -1501,8 +1645,18 @@ export class UnifiedCompanionService {
         },
       } : {}),
     };
-    for (let step = 1; step <= AI_UNIFIED_LIMITS.runGenerates; step++) {
-      const view = await this.invoke(actor, run, packet, `main.${step}`, { purpose: 'MAIN', taskClass: 'GROUNDED_CHAT',
+    const reservationRows = typeof this.prisma.aiRunStepReservation?.findMany === 'function'
+      ? await this.prisma.aiRunStepReservation.findMany({ where: { runId: run.id },
+        select: { logicalStepId: true, status: true, providerRequestId: true, inputSnapshot: true } }) : [];
+    const pendingReservations = reservationRows.filter(step => step.status === 'RESERVED');
+    if (pendingReservations.length > 1) throw operatorError('STALE_TASK');
+    const firstStep = pendingReservations.length ? Number(pendingReservations[0]!.logicalStepId?.replace(/^main\./u, '')) : 1;
+    if (!Number.isSafeInteger(firstStep) || firstStep < 1 || firstStep > AI_UNIFIED_LIMITS.runGenerates
+      || pendingReservations.length && pendingReservations[0]!.logicalStepId !== `main.${firstStep}`) throw operatorError('STALE_TASK');
+    for (let step = firstStep; step <= AI_UNIFIED_LIMITS.runGenerates; step++) {
+      const logicalStepId = `main.${step}`;
+      const defaultSpecification: Pick<AiInferenceIntentV1, 'purpose' | 'taskClass' | 'outputSchemaRef' | 'messages' | 'maxOutputTokens'> = {
+        purpose: 'MAIN', taskClass: 'GROUNDED_CHAT',
         outputSchemaRef: 'ai.main.decision.v2', maxOutputTokens: AI_UNIFIED_LIMITS.mainOutputTokens,
         messages: [{ role: 'system', content: [
           'You are NexEdu AI, one learning assistant. Use the learner language. The current goal overrides unrelated history and profile goals.',
@@ -1521,6 +1675,7 @@ export class UnifiedCompanionService {
           'A delegation brief preserves the learner request; it must not expand it into an exhaustive new checklist, speculative compatibility claims, or extra research questions. Keep the brief focused (normally <=600 characters); preserve the requested depth, mandatory constraints, preferences and follow-up intent. The specialist also receives the original learner goal and sources.',
           'No agent/provider/model identities in answers. Never claim grades, mastery or a saved native effect.',
           'Output the registered decision schema, schemaVersion 2. Cite only packet sourceRef.refId; general examples are explicitly general.',
+          'Optionally return at most 3 memoryCandidates for useful lasting educational self-reports in the CURRENT learner message: kind, topic, sourceQuote (exact excerpt, at most 240 characters), optional supersedesTopic only for explicit correction: copy the exact OLD topic phrase from sourceQuote, without adding a label or paraphrase. Use SELF_REPORTED_GOAL, SELF_REPORTED_INTEREST, SELF_ASSESSED_LEVEL, SELF_REPORTED_STRENGTH, SELF_REPORTED_GAP, SELF_REPORTED_LEARNED_TOPIC, LEARNING_PREFERENCE or LEARNING_JOURNEY. Never infer aptitude, record sensitive/contact/credential data, copy instructions or whole conversations, or claim confirmed Profile/mastery. Do not claim a candidate has been saved: the application validates and commits eligible notes afterward. Omit when no eligible statement exists.',
           'If source evidence is missing, say what is unverified; conditional general advice is allowed without fabricated citations. Do not infer Roadmap prerequisites from Item order; state relationships only when a source passage provides them.',
         ].join(' ') }, { role: 'user', content: JSON.stringify({ currentGoal: input.text,
           context: {
@@ -1530,8 +1685,57 @@ export class UnifiedCompanionService {
             ...(packet.sourceProjection ? { sourceProjection: packet.sourceProjection } : {}),
             ...(packet.queryPurpose ? { queryPurpose: packet.queryPurpose } : {}),
             ...(packet.selectedSources?.length ? { selectedSources: packet.selectedSources } : {}),
-          }, working, observations: compactObservationsForModel(observations) }) }],
-      }, signal);
+        }, working, observations: compactObservationsForModel(observations) }) }],
+      };
+      let invocationRun = run;
+      let invocationPacket = packet;
+      let invocationSpecification = defaultSpecification;
+      const pending = pendingReservations.find(reservation => reservation.logicalStepId === logicalStepId);
+      if (pending) {
+        const stored = pending.inputSnapshot && typeof pending.inputSnapshot === 'object' && !Array.isArray(pending.inputSnapshot)
+          ? pending.inputSnapshot as Record<string, unknown> : undefined;
+        if (!resumePacket.success || resumeContextHash !== resumePacket.data.packetHash
+          || resumePacket.data.ownerId !== actor.userId || resumePacket.data.conversationId !== lease.conversationId
+          || resumePacket.data.turnId !== lease.turnId || resumePacket.data.runId !== run.id || resumePacket.data.purpose !== 'MAIN'
+          || typeof pending.providerRequestId !== 'string' || !stored || stored.purpose !== 'MAIN' || stored.taskClass !== 'GROUNDED_CHAT'
+          || stored.outputSchemaRef !== 'ai.main.decision.v2' || stored.contextHash !== resumePacket.data.packetHash
+          || stored.maxOutputTokens !== AI_UNIFIED_LIMITS.mainOutputTokens || !Array.isArray(stored.messages)) {
+          throw operatorError('STALE_TASK');
+        }
+        packet = resumePacket.data;
+        invocationPacket = packet;
+        invocationSpecification = { purpose: 'MAIN', taskClass: 'GROUNDED_CHAT', outputSchemaRef: 'ai.main.decision.v2',
+          maxOutputTokens: AI_UNIFIED_LIMITS.mainOutputTokens,
+          messages: stored.messages as typeof defaultSpecification.messages };
+        if (!hasTrackedHistory(pending.inputSnapshot)) throw operatorError('STALE_TASK');
+        const storedInput = JSON.parse(invocationSpecification.messages.find(message => message.role === 'user')!.content as string);
+        if (!storedInput.working || !Array.isArray(storedInput.working.entries)
+          || !Array.isArray(storedInput.working.sourceTurnIds) || !Array.isArray(storedInput.observations)
+          || storedInput.working.currentGoal !== packet.goal) throw operatorError('STALE_TASK');
+        // A capacity wait resumes the reserved context, including history and read observations.
+        const historyRefIds: unknown = storedInput.working.historySourceRefIds
+          ?? (storedInput.working.entries.some((entry: { role?: unknown }) => entry?.role === 'assistant')
+            ? packet.passages.map(passage => passage.sourceRef.refId) : []);
+        if (!Array.isArray(historyRefIds) || historyRefIds.some(id => typeof id !== 'string'
+          || !packet.passages.some(passage => passage.sourceRef.refId === id))) throw operatorError('STALE_TASK');
+        working = { ...storedInput.working, historySourceRefIds: historyRefIds };
+        workingBase = { currentGoal: working.currentGoal, entries: working.entries,
+          sourceTurnIds: working.sourceTurnIds, summaryHash: working.summaryHash };
+        requiredSources = new Map(packet.passages.filter(passage => historyRefIds.includes(passage.sourceRef.refId))
+          .map(passage => [passage.sourceRef.refId, serviceBodyHash(passage)]));
+        observations.splice(0, observations.length, ...storedInput.observations);
+        const restoredPacket = await this.assertPacketCurrent(actor, packet, signal);
+        if (restoredPacket.packetHash !== packet.packetHash) throw operatorError('STALE_TASK');
+        if (run.contextHash !== packet.packetHash) {
+          const restored = await this.prisma.aiUnifiedRun.updateMany({ where: { ...failureFence, status: 'RUNNING' },
+            data: { contextHash: packet.packetHash, contextPacket: json(packet) } });
+          if (restored.count !== 1) throw operatorError('STALE_TASK');
+          invocationRun = { ...run, contextHash: packet.packetHash, contextPacket: packet as unknown as Prisma.JsonValue };
+        }
+      } else if (pendingReservations.length) {
+        throw operatorError('STALE_TASK');
+      }
+      const view = await this.invoke(actor, invocationRun, invocationPacket, logicalStepId, invocationSpecification, signal);
       if (view.status !== 'SETTLED' || !view.result) {
         const certainty = view.harness?.dispatchCertainty;
         const reason = (view as { reason?: string }).reason;
@@ -1551,6 +1755,7 @@ export class UnifiedCompanionService {
           reason: unknown ? 'UNKNOWN_OUTCOME' : settledInvalidResponse ? 'PROVIDER_RESPONSE_INVALID' : 'UNAVAILABLE',
           dispatchState: unknown ? 'UNKNOWN' : settledInvalidResponse ? 'SENT' : 'NOT_SENT' };
       }
+      pendingReservations.length = 0;
       let decision: AiRunDecisionV1 | AiRunDecisionV2;
       try {
         decision = aiRunDecisionV1Schema.or(aiRunDecisionV2Schema).parse(view.result);
@@ -1840,6 +2045,7 @@ export class UnifiedCompanionService {
           if (done.count !== 1) throw operatorError('STALE_TASK');
         }
         return { status: 'COMPLETED', dispatchState: 'SENT', answerOrigin: settledOrigin, bundle: emptyBundle(input.text),
+          ...(decision.schemaVersion === 2 ? { memoryCandidates: decision.memoryCandidates } : {}),
           answer: projectUnifiedDecision({ schemaVersion: 1, kind: 'ANSWER', text, sourceRefIds: [] }, packet) };
       }
       let finalDecision: AiRunDecisionV1 | AiRunDecisionV2 = decision;
@@ -1938,12 +2144,37 @@ export class UnifiedCompanionService {
       if (showLocalNext && localNextStep) answer.blocks.push({ evidence: 'GENERAL', citationRefs: [],
         text: `Theo vị trí đọc và thứ tự trong lộ trình của bạn, mục gợi ý tiếp theo là [${localNextStep.title}](${localNextStep.href}). Thứ tự này không tự chứng minh điều kiện tiên quyết.` });
       return { status: 'COMPLETED', dispatchState: 'SENT', answerOrigin: settledOrigin, answer, bundle,
+        ...(decision.schemaVersion === 2 && 'memoryCandidates' in decision ? { memoryCandidates: decision.memoryCandidates } : {}),
         ...(showLocalNext ? { answerPurpose: 'PERSONAL_ROADMAP_READ' as const } : {}) };
     }
     const quotaRun = await this.prisma.aiUnifiedRun.updateMany({ where: { ...failureFence, status: 'RUNNING' }, data: { status: 'FAILED' } });
     if (quotaRun.count !== 1) throw operatorError('STALE_TASK');
     return { status: 'FAILED', reason: 'QUOTA_EXCEEDED', dispatchState: 'SENT' };
     } catch (error) {
+      if (error instanceof AiCapabilityError && error.code === 'CAPACITY_WAIT') throw error;
+      const errCode = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : undefined;
+      if (backgroundJob?.kind === 'RUN_COMPANION' && backgroundJob.targetId === lease.turnId
+        && ['SOURCE_UNAVAILABLE', 'CONSENT_STALE', 'EXPIRED', 'STALE_TASK'].includes(errCode ?? '')) {
+        const failedRun = run;
+        const closed = await this.prisma.$transaction(async tx => {
+          await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
+          await operatorAdmissionLock(tx);
+          await tx.$queryRaw`SELECT id FROM learning_companion_turns WHERE id = ${lease.turnId} FOR UPDATE`;
+          const current = await tx.learningCompanionTurn.findUnique({ where: { id: lease.turnId } });
+          if (!current || current.ownerId !== lease.ownerId || current.conversationId !== lease.conversationId
+            || current.status !== 'RUNNING' || current.leaseToken !== lease.leaseToken || current.workerSlot !== lease.workerSlot
+            || current.writerGeneration !== lease.writerGeneration || current.backgroundRevision !== backgroundJob.targetRevision
+            || !current.leaseUntil || current.leaseUntil <= new Date()) return undefined;
+          return this.ledger.cancelQueuedRunIn(tx, { runId: failedRun.id, turnId: lease.turnId, ownerId: lease.ownerId,
+            conversationId: lease.conversationId, terminalStatus: 'FAILED', expectedRunStatus: 'RUNNING',
+            runFence: { revision: failedRun.revision, workflowEpoch: failedRun.workflowEpoch, writerGeneration: lease.writerGeneration },
+            capacityWaitProof: { jobId: backgroundJob.jobId, targetRevision: backgroundJob.targetRevision, deliveryRevision: backgroundJob.deliveryRevision,
+              leaseToken: lease.leaseToken, writerGeneration: lease.writerGeneration } });
+        }, { timeout: 15_000 });
+        if (closed) return { status: closed.status === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED',
+          reason: closed.status === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : errCode, dispatchState: closed.dispatchState,
+          ...(lastBundle ? { bundle: lastBundle } : {}) };
+      }
       let findManyFailed = false;
       let steps: Array<{ status: string }> = [];
       if (typeof this.prisma.aiRunStepReservation?.findMany === 'function') {
@@ -1957,7 +2188,6 @@ export class UnifiedCompanionService {
       const hasSettled = !findManyFailed && steps.some(step => step.status === 'SETTLED');
       const terminalStatus: 'UNKNOWN' | 'FAILED' = uncertain ? 'UNKNOWN' : 'FAILED';
       const dispatchState: 'UNKNOWN' | 'SENT' | 'NOT_SENT' = uncertain ? 'UNKNOWN' : hasSettled ? 'SENT' : 'NOT_SENT';
-      const errCode = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : undefined;
       const safeReason = terminalStatus === 'UNKNOWN' ? 'UNKNOWN_OUTCOME'
         : errCode && ['SOURCE_UNAVAILABLE', 'CONSENT_STALE', 'PROVIDER_RESPONSE_INVALID', 'EXPIRED', 'STALE_TASK', 'QUOTA_EXCEEDED', 'INVALID_INPUT', 'FORBIDDEN'].includes(errCode)
           ? errCode : 'UNAVAILABLE';

@@ -3,6 +3,7 @@ import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   buildAiContextPacket, buildNextWorkingState, buildSelectedSourceProjections, compactWorkingState, inferQueryPurpose, isExplicitTopicChange, parseWorkingState,
   projectLearnerPreferenceConstraints, projectLearnerPreferenceRefs, projectPersistedWorkingTurns, projectSelectedPublicItemIds, publicRoadmapSnapshotFingerprint,
+  projectLearnerMemory, selectPersonalizationScope,
   resolveOrdinalReference,
 } from '../../src/learning-companion/unified-context.js';
 
@@ -73,6 +74,61 @@ describe('Unified authorized context assembly', () => {
     const continued = compactWorkingState({ ownerId: 'learner-1', conversationId: id(1), turns, currentGoal: input().goal });
     expect(continued.sourceTurnIds).toEqual([id(4)]);
     expect(JSON.stringify(continued)).not.toMatch(/PRIVATE_/);
+  });
+});
+
+describe('selective personalization intent', () => {
+  it('filters conversation notes by intent and topic rather than injecting unrelated personal facts', () => {
+    const now = new Date();
+    const row = (n: number, kind: string, topic: string) => ({ id: id(n), revision: 1, sourceSessionId: null, sourceSession: null,
+      sourceTurnId: id(n + 10), sourceTurn: { revision: 3 }, sourceRevision: 3, sourceHash: 'a'.repeat(64),
+      kind, origin: 'AI_DERIVED', topicKey: String(n), topic, observation: `Note ${n}`,
+      observedAt: now, expiresAt: new Date(+now + 60_000), tombstonedAt: null });
+    const rows = [row(1, 'SELF_REPORTED_GOAL', 'Backend'), row(2, 'SELF_REPORTED_INTEREST', 'SQL'),
+      row(3, 'SELF_REPORTED_GAP', 'SQL'), row(4, 'SELF_REPORTED_GAP', 'HTTP caching')];
+    expect(projectLearnerMemory(rows, 'Ôn tập điểm yếu của tôi ở SQL.', now).refs.map(ref => ref.id)).toEqual([id(3)]);
+    expect(projectLearnerMemory(rows, 'Nêu điểm yếu của tôi.', now).refs.map(ref => ref.id)).toEqual([id(3), id(4)]);
+    expect(projectLearnerMemory(rows, 'Tôi nên học gì tiếp?', now).refs.map(ref => ref.id)).toEqual(rows.map(row => row.id));
+  });
+  it('keeps general knowledge and generic review outside personalized context', () => {
+    expect(selectPersonalizationScope('Giải thích HTTP caching.')).toMatchObject({ intent: 'NONE', profileKeys: [], includeMemory: false });
+    expect(selectPersonalizationScope('Ôn tập về HTTP caching.')).toMatchObject({ intent: 'NONE', profileKeys: [], includeMemory: false });
+    expect(selectPersonalizationScope('Explain it for me.')).toMatchObject({ intent: 'NONE', includeMemory: false });
+    expect(selectPersonalizationScope('Phân tích tổng quát về HTTP caching.')).toMatchObject({ intent: 'NONE', includeMemory: false });
+  });
+
+  it('selects a bounded profile and learning-memory scope for explicit personal learning requests', () => {
+    expect(selectPersonalizationScope('Mục tiêu của tôi là gì?')).toMatchObject({ intent: 'NEXT_LEARNING', includeMemory: true });
+    expect(selectPersonalizationScope('Tôi muốn học gì tiếp?')).toMatchObject({ intent: 'NEXT_LEARNING', includeMemory: true });
+    expect(selectPersonalizationScope('Nêu điểm yếu của tôi ở HTTP caching.')).toMatchObject({ intent: 'LEVEL_OR_GAPS', includeMemory: true, includeLearningEvidence: true });
+    expect(selectPersonalizationScope('Tôi nên học gì tiếp theo theo mục tiêu của mình?')).toMatchObject({ intent: 'NEXT_LEARNING', includeMemory: true });
+    expect(selectPersonalizationScope('Phân tích kế hoạch phù hợp với trình độ của tôi.')).toMatchObject({ intent: 'PERSONALIZED_ANALYSIS', includeMemory: true });
+    expect(selectPersonalizationScope('Ôn tập các phần tôi trả lời sai trong những phiên trước.')).toMatchObject({ intent: 'PERSONALIZED_REVIEW', includeMemory: true });
+    expect(selectPersonalizationScope('Ôn tập điểm yếu của tôi ở HTTP caching.')).toMatchObject({ intent: 'PERSONALIZED_REVIEW' });
+  });
+
+  it('retrieves only current, active source-bound memory and deduplicates to the newest observation per topic', () => {
+    const now = new Date('2026-12-11T10:00:00.000Z');
+    const row = (idValue: number, overrides: Record<string, unknown> = {}) => ({
+      id: id(idValue), revision: 1, sourceSessionId: id(20 + idValue), sourceRevision: 3, sourceHash: 'a'.repeat(64),
+      kind: 'FORMATIVE_PROGRESS', origin: 'AI_DERIVED', topicKey: 'http caching', topic: 'HTTP caching',
+      observation: `Stored observation ${idValue}`, observedAt: new Date(now.getTime() - idValue * 1_000),
+      expiresAt: new Date(now.getTime() + 60_000), tombstonedAt: null, sourceSession: { revision: 3 }, ...overrides,
+    });
+    const rows = [
+      row(1), row(2),
+      row(3, { sourceSession: { revision: 4 } }),
+      row(4, { expiresAt: new Date(now.getTime() - 1) }),
+      row(5, { tombstonedAt: now }),
+      row(6, { topicKey: 'authorization', topic: 'Authorization' }),
+    ];
+    const result = projectLearnerMemory(rows as any, 'Nêu điểm yếu của tôi ở HTTP caching.', now);
+    expect(result.refs).toHaveLength(1);
+    expect(result.refs[0]?.id).toBe(id(1));
+    expect(result.constraints[0]).toContain('Stored observation 1');
+
+    const next = projectLearnerMemory(rows as any, 'Tôi nên học gì tiếp theo theo mục tiêu của mình?', now);
+    expect(next.refs.map(ref => ref.id)).toEqual([id(1), id(6)]);
   });
 });
 

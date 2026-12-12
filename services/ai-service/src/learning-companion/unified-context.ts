@@ -14,6 +14,7 @@ type PacketInput = Pick<AiContextPacketV1, 'ownerId' | 'conversationId' | 'turnI
   selectionRevision?: number;
   ownerState?: AiContextPacketV1['ownerState'];
   preferenceRefs?: AiProfilePreferenceRefV2[];
+  personalization?: NonNullable<AiContextPacketV1['personalization']>;
   sourceMode?: 'AUTO' | 'SELECTED';
   sourceProjection?: 'OVERVIEW' | 'FOCUSED';
   queryPurpose?: AiQueryPurposeV1;
@@ -41,6 +42,11 @@ export function buildAiContextPacket(input: PacketInput): AiContextPacketV1 {
     goal: input.goal, goalHash: serviceBodyHash(input.goal),
     constraints: input.constraints ?? [], selectedRefIds: [], candidateOrder: [], passages: [], ownerState: input.ownerState ?? [],
     ...(input.preferenceRefs?.length ? { preferenceRefs: input.preferenceRefs.slice(0, 10) } : {}),
+    ...(input.personalization ? { personalization: {
+      ...input.personalization,
+      profileKeys: [...new Set(input.personalization.profileKeys)].slice(0, 10),
+      memoryRefs: input.personalization.memoryRefs.slice(0, 10).map(ref => ({ ...ref })),
+    } } : {}),
     ...(input.sourceMode ? { sourceMode: input.sourceMode } : {}),
     ...(input.sourceProjection ? { sourceProjection: input.sourceProjection } : {}),
     ...(input.queryPurpose ? { queryPurpose: input.queryPurpose } : {}),
@@ -441,12 +447,15 @@ export function resolveOrdinalReference(text: string, state: AiConversationWorki
 export function projectLearnerPreferenceRefs(
   preferences: ReadonlyArray<{ id: string; kind: string; revision: number; expiresAt: Date; tombstonedAt: Date | null }>,
   now = new Date(),
+  selectedKeys?: readonly string[],
 ): AiProfilePreferenceRefV2[] {
   const validKinds = new Set([
     'GOAL', 'BACKGROUND', 'SELF_ASSESSED_LEVEL', 'INTERESTS', 'RESPONSE_DETAIL',
     'EXPLANATION_STYLE', 'STUDY_DEPTH', 'AVAILABILITY', 'ADDITIONAL_INSTRUCTIONS', 'STYLE',
   ]);
-  const active = preferences.filter(p => !p.tombstonedAt && p.expiresAt > now && validKinds.has(p.kind));
+  const selected = selectedKeys ? new Set(selectedKeys) : undefined;
+  const active = preferences.filter(p => !p.tombstonedAt && p.expiresAt > now && validKinds.has(p.kind)
+    && (!selected || selected.has(p.kind)));
   const hasV2Style = active.some(p => p.kind === 'RESPONSE_DETAIL' || p.kind === 'EXPLANATION_STYLE');
   return active
     .filter(p => !(hasV2Style && p.kind === 'STYLE'))
@@ -460,11 +469,89 @@ export function projectLearnerPreferenceRefs(
     }));
 }
 
+export type AiPersonalizationIntent = NonNullable<AiContextPacketV1['personalization']>['intent'];
+export type AiPersonalizationScope = {
+  intent: AiPersonalizationIntent | 'NONE';
+  profileKeys: string[];
+  includeMemory: boolean;
+  includeLearningEvidence: boolean;
+};
+
+export function selectPersonalizationScope(text: string): AiPersonalizationScope {
+  const query = text.normalize('NFKC').toLocaleLowerCase('vi');
+  const personal = /\b(?:my|mine|i|me)\b|(?:^|\s)(?:tôi|mình|em)(?:\s|$)/iu.test(query);
+  const levelOrGaps = /(?:trình\s+độ|điểm\s+yếu|điểm\s+mạnh|khoảng\s+trống|lỗ\s+hổng|weakness|strength|knowledge\s+gap|my\s+level)/iu.test(query);
+  const nextLearning = /(?:học\s+(?:gì\s+)?(?:tiếp|tiếp\s+theo)|hướng\s+học\s+tiếp|bước\s+tiếp\s+theo|what\s+should\s+i\s+learn\s+next|what\s+to\s+learn\s+next|next\s+(?:learning\s+)?step)/iu.test(query);
+  const review = /(?:ôn\s+tập|luyện\s+tập|kiểm\s+tra\s+kiến\s+thức|review|practice|quiz)/iu.test(query);
+  const analysis = /(?:phân\s+tích|đánh\s+giá|analysis|analyze|compare|so\s+sánh)/iu.test(query);
+  const personalized = /(?:dựa\s+trên|theo\s+(?:trình\s+độ|năng\s+lực|mục\s+tiêu|những\s+gì)|phù\s+hợp\s+với|based\s+on|according\s+to|fit\s+my|personalized)/iu.test(query);
+  let intent: AiPersonalizationIntent | 'NONE' = 'NONE';
+  if (analysis && personal && personalized) intent = 'PERSONALIZED_ANALYSIS';
+  else if (review && personal && (levelOrGaps || personalized || /(?:những\s+phiên\s+trước|previous\s+sessions|what\s+i\s+learned)/iu.test(query))) intent = 'PERSONALIZED_REVIEW';
+  else if (levelOrGaps && personal) intent = 'LEVEL_OR_GAPS';
+  else if (nextLearning && personal) intent = 'NEXT_LEARNING';
+  else if (personal && /mục\s+tiêu|\bgoals?\b/iu.test(query)) intent = 'NEXT_LEARNING';
+  if (intent === 'NONE') return { intent, profileKeys: [], includeMemory: false, includeLearningEvidence: false };
+
+  const profileKeys = intent === 'LEVEL_OR_GAPS' ? ['SELF_ASSESSED_LEVEL', 'BACKGROUND', 'GOAL']
+    : intent === 'NEXT_LEARNING' ? ['GOAL', 'SELF_ASSESSED_LEVEL', 'INTERESTS']
+      : intent === 'PERSONALIZED_REVIEW' ? ['GOAL', 'SELF_ASSESSED_LEVEL', 'STUDY_DEPTH', 'EXPLANATION_STYLE']
+        : ['GOAL', 'BACKGROUND', 'SELF_ASSESSED_LEVEL', 'INTERESTS'];
+  return { intent, profileKeys, includeMemory: true, includeLearningEvidence: true };
+}
+
+type LearnerMemoryRow = {
+  id: string; revision: number; sourceSessionId: string | null; sourceTurnId?: string | null; sourceRevision: number; sourceHash: string;
+  kind: string; origin: string; topicKey: string; topic: string; observation: string | null;
+  observedAt: Date; expiresAt: Date; tombstonedAt: Date | null; sourceSession: { revision: number } | null;
+  sourceTurn?: { revision: number } | null;
+};
+
+export function projectLearnerMemory(
+  rows: readonly LearnerMemoryRow[], text: string, now = new Date(),
+): { constraints: string[]; refs: NonNullable<AiContextPacketV1['personalization']>['memoryRefs'] } {
+  const query = text.normalize('NFKC').toLocaleLowerCase('vi');
+  const intent = selectPersonalizationScope(text).intent;
+  const kinds = intent === 'LEVEL_OR_GAPS'
+    ? ['FORMATIVE_PROGRESS', 'SELF_ASSESSED_LEVEL', 'SELF_REPORTED_STRENGTH', 'SELF_REPORTED_GAP', 'SELF_REPORTED_LEARNED_TOPIC']
+    : intent === 'PERSONALIZED_REVIEW'
+      ? ['FORMATIVE_PROGRESS', 'SELF_ASSESSED_LEVEL', 'SELF_REPORTED_GAP', 'SELF_REPORTED_LEARNED_TOPIC', 'LEARNING_PREFERENCE']
+      : intent === 'PERSONALIZED_ANALYSIS'
+        ? ['FORMATIVE_PROGRESS', 'SELF_REPORTED_GOAL', 'SELF_ASSESSED_LEVEL', 'SELF_REPORTED_STRENGTH', 'SELF_REPORTED_GAP', 'SELF_REPORTED_LEARNED_TOPIC']
+        : undefined;
+  const topicTerms = [...query.matchAll(/[\p{L}\p{N}]{3,}/gu)].map(([term]) => term)
+    .filter(term => !/^(?:the|and|for|you|your|my|mine|me|what|which|should|learn|next|review|practice|from|previous|sessions|level|skills?|gaps?|weakness(?:es)?|strengths?|goals?|của|tôi|mình|em|những|điểm|yếu|mạnh|nào|hãy|giúp|phân|tích|theo|dựa|trên|phù|hợp|với|trình|độ|năng|lực|ôn|tập|kiểm|tra|kiến|thức|tiếp|nên|học|gì|mục|tiêu|các|phần|trả|lời|sai|phiên|trước|bản|thân|nêu|cho|đánh|giá|nhận|xét|khoảng|trống|lỗ|hổng|nhân|hoạch)$/iu.test(term));
+  const active = rows.filter(row => (row.kind === 'FORMATIVE_PROGRESS' || row.sourceTurnId)
+      && row.origin === 'AI_DERIVED' && !row.tombstonedAt && row.expiresAt > now && row.observation
+      && (!kinds || kinds.includes(row.kind))
+      && row.sourceRevision === (row.sourceSession?.revision ?? row.sourceTurn?.revision))
+    .sort((a, b) => b.observedAt.getTime() - a.observedAt.getTime());
+  const latestByTopic = [...active.reduce((selected, row) => {
+    if (!selected.has(row.topicKey)) selected.set(row.topicKey, row);
+    return selected;
+  }, new Map<string, (typeof active)[number]>()).values()];
+  const relevant = topicTerms.length
+    ? latestByTopic.filter(row => row.kind === 'LEARNING_PREFERENCE'
+      || topicTerms.some(term => row.topic.toLocaleLowerCase('vi').includes(term)))
+    : latestByTopic;
+  const selected = relevant.slice(0, 5);
+  return {
+    constraints: selected.map(row => `${row.sourceTurnId ? 'Ghi nhận AI từ lời tự khai (chưa xác minh năng lực)' : 'Tín hiệu ôn tập formative đã lưu'} (${row.observedAt.toISOString().slice(0, 10)}): ${row.observation}`),
+    refs: selected.map(row => ({ id: row.id, revision: row.revision,
+      ...(row.sourceSessionId ? { sourceSessionId: row.sourceSessionId } : { sourceTurnId: row.sourceTurnId! }),
+      sourceRevision: row.sourceRevision, sourceHash: row.sourceHash, topicKey: row.topicKey,
+      origin: 'AI_DERIVED' as const, expiresAt: row.expiresAt.toISOString() })),
+  };
+}
+
 export function projectLearnerPreferenceConstraints(
   preferences: ReadonlyArray<{ kind: string; value: unknown; expiresAt: Date; tombstonedAt: Date | null }>,
   now = new Date(),
+  selectedKeys?: readonly string[],
 ): string[] {
-  const active = preferences.filter(p => !p.tombstonedAt && p.expiresAt > now && p.value !== null && p.value !== undefined);
+  const selected = selectedKeys ? new Set(selectedKeys) : undefined;
+  const active = preferences.filter(p => !p.tombstonedAt && p.expiresAt > now && p.value !== null && p.value !== undefined
+    && (!selected || selected.has(p.kind)));
   const hasV2Style = active.some(p => p.kind === 'RESPONSE_DETAIL' || p.kind === 'EXPLANATION_STYLE');
   const constraints: string[] = [];
   for (const pref of active) {

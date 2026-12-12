@@ -133,6 +133,7 @@ const listQuerySchema = z.object({
   conversationId: uuidSchema.optional(),
   kind: z.string().optional(),
   status: z.string().optional(),
+  includeActivity: z.union([z.literal('true'), z.literal('false')]).transform((value) => value === 'true').optional(),
 }).strict();
 
 function parseUnifiedListQuery(raw: Record<string, unknown> | undefined) {

@@ -1,734 +1,82 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
-import {
-  ArrowRight,
-  Code2,
-  Container,
-  Database,
-  GitBranch,
-  Server,
-  Sparkles,
-} from 'lucide-react';
-import { useReducedMotion } from '@/hooks/use-reduced-motion';
-import { TechIcon } from '@/components/ui/tech-icon';
+import { ArrowRight, BookOpen, Code2, Layers, Server, Terminal } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { useHydrated } from '@/hooks/use-hydrated';
+import type { HeroRoadmapPreview } from './hero-roadmap-preview';
 
-interface RoadmapTech {
-  name: string;
-  tech?: string;
-}
+const TRACK_LABELS: Record<string, { label: string; icon: typeof Server }> = {
+  backend: { label: 'Backend', icon: Server },
+  frontend: { label: 'Frontend', icon: Code2 },
+  devops: { label: 'DevOps', icon: Terminal },
+  'ai-ml-engineer': { label: 'AI / ML', icon: Layers },
+};
 
-interface RoadmapMilestone {
-  step: string;
-  phaseLabel: string;
-  importance: 'Khởi đầu' | 'Required' | 'Recommended' | 'Thực chiến' | 'Optional';
-  title: string;
-  focus: string;
-  topics: RoadmapTech[];
-  node: { x: number; y: number };
-}
+export function HeroLivingRoadmap({ tracks }: { tracks: HeroRoadmapPreview[] }) {
+  const hydrated = useHydrated();
+  const [trackIndex, setTrackIndex] = useState(0);
+  const [topicIndex, setTopicIndex] = useState(0);
+  const track = tracks[trackIndex] ?? tracks[0];
+  const topic = track?.topics[topicIndex] ?? track?.topics[0];
 
-interface RoadmapBranch {
-  title: string;
-  tag: string;
-  focus: string;
-  topics: RoadmapTech[];
-  node: { x: number; y: number };
-}
-
-interface LivingTrack {
-  id: string;
-  slug: string;
-  title: string;
-  shortName: string;
-  roleIcon: typeof Server;
-  accentColor: string;
-  milestones: RoadmapMilestone[];
-  branch: RoadmapBranch;
-}
-
-const LIVING_TRACKS: LivingTrack[] = [
-  {
-    id: 'backend',
-    slug: 'backend',
-    title: 'Lập trình viên Backend',
-    shortName: 'Backend',
-    roleIcon: Server,
-    accentColor: '#2563eb',
-    milestones: [
-      {
-        step: '01',
-        phaseLabel: 'Mục tiêu',
-        importance: 'Khởi đầu',
-        title: 'Mạng & Giao thức REST',
-        focus: 'Hiểu vòng đời HTTP Request, HTTP/2 và kiến trúc Client-Server',
-        topics: [{ name: 'Client-Server' }, { name: 'HTTP & REST' }],
-        node: { x: 60, y: 80 },
-      },
-      {
-        step: '02',
-        phaseLabel: 'Cốt lõi',
-        importance: 'Required',
-        title: 'Hệ điều hành & Mã nguồn',
-        focus: 'Làm chủ Git branching, Linux shell và cấu trúc dữ liệu cơ bản',
-        topics: [
-          { name: 'Git', tech: 'git' },
-          { name: 'Linux', tech: 'linux' },
-          { name: 'Data Struct' },
-        ],
-        node: { x: 210, y: 145 },
-      },
-      {
-        step: '03',
-        phaseLabel: 'Chuyên môn',
-        importance: 'Recommended',
-        title: 'Java, Spring Boot & SQL',
-        focus: 'Xây dựng REST API doanh nghiệp, tối ưu SQL và Transaction',
-        topics: [
-          { name: 'Java', tech: 'java' },
-          { name: 'Spring Boot', tech: 'spring-boot' },
-          { name: 'PostgreSQL', tech: 'postgresql' },
-        ],
-        node: { x: 370, y: 85 },
-      },
-      {
-        step: '04',
-        phaseLabel: 'Đạt chuẩn',
-        importance: 'Thực chiến',
-        title: 'Docker & Thực hành hệ thống',
-        focus: 'Đóng gói container, kiểm thử tự động và luyện tập củng cố',
-        topics: [
-          { name: 'Docker', tech: 'docker' },
-          { name: 'CI/CD' },
-          { name: 'Tự luyện' },
-        ],
-        node: { x: 510, y: 175 },
-      },
-    ],
-    branch: {
-      title: 'Cache & Message Queue',
-      tag: 'Optional',
-      focus: 'Xử lý tải cao với Redis và phân tán message qua Apache Kafka',
-      topics: [
-        { name: 'Redis', tech: 'redis' },
-        { name: 'Apache Kafka' },
-      ],
-      node: { x: 350, y: 235 },
-    },
-  },
-  {
-    id: 'frontend',
-    slug: 'frontend',
-    title: 'Lập trình viên Frontend',
-    shortName: 'Frontend',
-    roleIcon: Code2,
-    accentColor: '#7c3aed',
-    milestones: [
-      {
-        step: '01',
-        phaseLabel: 'Mục tiêu',
-        importance: 'Khởi đầu',
-        title: 'Nguyên lý Render & Web Semantics',
-        focus: 'Cơ chế DOM/CSSOM của trình duyệt và chuẩn Web Accessibility',
-        topics: [{ name: 'DOM & CSSOM' }, { name: 'HTML5 Semantic' }],
-        node: { x: 60, y: 80 },
-      },
-      {
-        step: '02',
-        phaseLabel: 'Cốt lõi',
-        importance: 'Required',
-        title: 'JavaScript ES6+, Modern CSS & Git',
-        focus: 'Lập trình bất đồng bộ, Flexbox, CSS Grid và quản lý mã nguồn',
-        topics: [
-          { name: 'JavaScript' },
-          { name: 'CSS Grid' },
-          { name: 'Git', tech: 'git' },
-        ],
-        node: { x: 210, y: 145 },
-      },
-      {
-        step: '03',
-        phaseLabel: 'Chuyên môn',
-        importance: 'Recommended',
-        title: 'React 19, TypeScript & Quản lý State',
-        focus: 'Phát triển Component tái sử dụng, static typing và Server Actions',
-        topics: [
-          { name: 'React 19', tech: 'react' },
-          { name: 'TypeScript' },
-          { name: 'Tailwind CSS' },
-        ],
-        node: { x: 370, y: 85 },
-      },
-      {
-        step: '04',
-        phaseLabel: 'Đạt chuẩn',
-        importance: 'Thực chiến',
-        title: 'Kiểm thử, Web Vitals & Đóng gói',
-        focus: 'Tối ưu hiệu năng LCP/CLS, viết E2E test và rà soát chất lượng',
-        topics: [
-          { name: 'Playwright' },
-          { name: 'Web Vitals' },
-          { name: 'Tự luyện' },
-        ],
-        node: { x: 510, y: 175 },
-      },
-    ],
-    branch: {
-      title: 'Next.js & Server Components',
-      tag: 'Optional',
-      focus: 'Xây dựng ứng dụng kết hợp SSR, Streaming và API route tối ưu',
-      topics: [
-        { name: 'Next.js' },
-        { name: 'Docker', tech: 'docker' },
-      ],
-      node: { x: 350, y: 235 },
-    },
-  },
-  {
-    id: 'devops',
-    slug: 'devops',
-    title: 'Kỹ sư DevOps & Cloud',
-    shortName: 'DevOps',
-    roleIcon: Container,
-    accentColor: '#0284c7',
-    milestones: [
-      {
-        step: '01',
-        phaseLabel: 'Mục tiêu',
-        importance: 'Khởi đầu',
-        title: 'Văn hóa DevOps & Vòng đời CI/CD',
-        focus: 'Hệ thống tin cậy, quy chuẩn SLA/SLO và luồng phát hành tự động',
-        topics: [{ name: 'DevOps Culture' }, { name: 'CI/CD' }],
-        node: { x: 60, y: 80 },
-      },
-      {
-        step: '02',
-        phaseLabel: 'Cốt lõi',
-        importance: 'Required',
-        title: 'Linux SysAdmin & Tự động hóa Bash',
-        focus: 'Quản trị hệ điều hành Linux, mạng TCP/IP và script tự động hóa',
-        topics: [
-          { name: 'Linux', tech: 'linux' },
-          { name: 'Networking' },
-          { name: 'Bash Script' },
-        ],
-        node: { x: 210, y: 145 },
-      },
-      {
-        step: '03',
-        phaseLabel: 'Chuyên môn',
-        importance: 'Recommended',
-        title: 'Docker, Kubernetes & Infrastructure as Code',
-        focus: 'Đóng gói multi-stage, điều phối cụm K8s và cấu hình Terraform',
-        topics: [
-          { name: 'Docker', tech: 'docker' },
-          { name: 'Kubernetes' },
-          { name: 'Terraform' },
-        ],
-        node: { x: 370, y: 85 },
-      },
-      {
-        step: '04',
-        phaseLabel: 'Đạt chuẩn',
-        importance: 'Thực chiến',
-        title: 'Giám sát Prometheus & Tự luyện',
-        focus: 'Thu thập Metrics/Logs, phản ứng sự cố và luyện tập tình huống',
-        topics: [
-          { name: 'Prometheus' },
-          { name: 'Grafana' },
-          { name: 'Tự luyện' },
-        ],
-        node: { x: 510, y: 175 },
-      },
-    ],
-    branch: {
-      title: 'DevSecOps & Cloud',
-      tag: 'Optional',
-      focus: 'Quản lý secret bằng HashiCorp Vault và bảo mật hạ tầng đám mây',
-      topics: [
-        { name: 'Vault' },
-        { name: 'AWS Cloud' },
-      ],
-      node: { x: 350, y: 235 },
-    },
-  },
-  {
-    id: 'ai-ml-engineer',
-    slug: 'ai-ml-engineer',
-    title: 'Kỹ sư AI & Machine Learning',
-    shortName: 'AI / ML',
-    roleIcon: Sparkles,
-    accentColor: '#d97706',
-    milestones: [
-      {
-        step: '01',
-        phaseLabel: 'Mục tiêu',
-        importance: 'Khởi đầu',
-        title: 'Toán học nền tảng & Bài toán AI',
-        focus: 'Xác suất thống kê, đại số tuyến tính và phân loại bài toán học máy',
-        topics: [{ name: 'Xác suất' }, { name: 'Đại số' }],
-        node: { x: 60, y: 80 },
-      },
-      {
-        step: '02',
-        phaseLabel: 'Cốt lõi',
-        importance: 'Required',
-        title: 'Python, Xử lý dữ liệu & SQL',
-        focus: 'Lập trình Python chuyên sâu, thư viện NumPy/Pandas và truy vấn CSDL',
-        topics: [
-          { name: 'Python', tech: 'python' },
-          { name: 'SQL', tech: 'sql' },
-          { name: 'Pandas' },
-        ],
-        node: { x: 210, y: 145 },
-      },
-      {
-        step: '03',
-        phaseLabel: 'Chuyên môn',
-        importance: 'Recommended',
-        title: 'Machine Learning & Deep Learning',
-        focus: 'Huấn luyện mạng nơ-ron, đánh giá sai số và tối ưu mô hình',
-        topics: [
-          { name: 'PyTorch' },
-          { name: 'Deep Learning' },
-        ],
-        node: { x: 370, y: 85 },
-      },
-      {
-        step: '04',
-        phaseLabel: 'Đạt chuẩn',
-        importance: 'Thực chiến',
-        title: 'Ứng dụng LLM, RAG & Đóng gói Docker',
-        focus: 'Xây dựng hệ thống RAG thông minh, đóng gói service và kiểm thử',
-        topics: [
-          { name: 'LLM & RAG' },
-          { name: 'Docker', tech: 'docker' },
-          { name: 'Tự luyện' },
-        ],
-        node: { x: 510, y: 175 },
-      },
-    ],
-    branch: {
-      title: 'MLOps & Vector Search',
-      tag: 'Optional',
-      focus: 'Tự động hóa huấn luyện mô hình và lập chỉ mục tìm kiếm ngữ nghĩa',
-      topics: [
-        { name: 'Vector DB' },
-        { name: 'MLOps' },
-      ],
-      node: { x: 350, y: 235 },
-    },
-  },
-];
-
-function renderTechMiniBadge(tech?: string) {
-  if (!tech) return null;
-  if (tech === 'sql') {
-    return <Database className="size-3.5 shrink-0 text-indigo-600" aria-hidden="true" />;
+  if (!track || !topic) {
+    return (
+      <div className="flex min-h-80 flex-col items-start justify-center gap-5 rounded-2xl bg-muted/60 p-8">
+        <BookOpen className="size-8 text-primary" aria-hidden="true" />
+        <p className="max-w-sm text-xl font-medium">Mỗi hướng đi bắt đầu từ những kiến thức nền tảng</p>
+        <Button asChild variant="outline"><Link href="/roadmaps">Khám phá danh mục lộ trình<ArrowRight aria-hidden="true" /></Link></Button>
+      </div>
+    );
   }
-  return <TechIcon technology={tech} size={14} className="shrink-0" />;
-}
-
-export function HeroLivingRoadmap() {
-  const shouldReduceMotion = useReducedMotion();
-  const [selectedTrackIndex, setSelectedTrackIndex] = useState(0);
-  const [activeMilestoneIndex, setActiveMilestoneIndex] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
-  const [focusedNode, setFocusedNode] = useState<number | null>(null);
-
-  const currentTrack = LIVING_TRACKS[selectedTrackIndex] ?? LIVING_TRACKS[0];
-  const activeMilestone = currentTrack.milestones[activeMilestoneIndex] ?? currentTrack.milestones[0];
-
-  // Auto-cycle through milestones: 0 -> 1 -> 2 -> 3 -> 0 every 4s
-  useEffect(() => {
-    if (isPaused || shouldReduceMotion) return;
-
-    const timer = setInterval(() => {
-      setActiveMilestoneIndex((prev) => (prev + 1) % currentTrack.milestones.length);
-    }, 4000);
-
-    return () => clearInterval(timer);
-  }, [currentTrack.milestones.length, isPaused, shouldReduceMotion]);
-
-  const handleTrackChange = useCallback((index: number) => {
-    setSelectedTrackIndex(index);
-    setActiveMilestoneIndex(0);
-  }, []);
-
-  const handleStepClick = useCallback((index: number) => {
-    setActiveMilestoneIndex(index);
-  }, []);
-
-  const m = currentTrack.milestones;
-  const branch = currentTrack.branch;
-
-  // SVG curved paths connecting roadmap nodes
-  const path1to2 = `M ${m[0].node.x} ${m[0].node.y} C 120 80, 150 145, ${m[1].node.x} ${m[1].node.y}`;
-  const path2to3 = `M ${m[1].node.x} ${m[1].node.y} C 270 145, 310 85, ${m[2].node.x} ${m[2].node.y}`;
-  const path3to4 = `M ${m[2].node.x} ${m[2].node.y} C 430 85, 450 175, ${m[3].node.x} ${m[3].node.y}`;
-  const path2toBranch = `M ${m[1].node.x} ${m[1].node.y} C 260 145, 290 235, ${branch.node.x} ${branch.node.y}`;
-  const pathBranchTo4 = `M ${branch.node.x} ${branch.node.y} C 410 235, 450 175, ${m[3].node.x} ${m[3].node.y}`;
 
   return (
-    <div
-      onMouseEnter={() => setIsPaused(true)}
-      onMouseLeave={() => {
-        setIsPaused(false);
-        setFocusedNode(null);
-      }}
-      onFocus={() => setIsPaused(true)}
-      onBlur={() => {
-        setIsPaused(false);
-        setFocusedNode(null);
-      }}
-      className="relative flex flex-col gap-2.5 rounded-2xl border border-white/90 bg-white/80 p-3.5 shadow-lg shadow-blue-900/10 backdrop-blur-xl transition-all sm:p-4"
-      aria-label="Xem trước cấu trúc lộ trình tương tác"
-    >
-      {/* Top Track Selector Pills */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          role="tablist"
-          aria-label="Chọn định hướng công nghệ"
-          className="flex flex-wrap gap-1.5"
-        >
-          {LIVING_TRACKS.map((track, idx) => {
-            const isSelected = idx === selectedTrackIndex;
-            const RoleIcon = track.roleIcon;
-            return (
-              <button
-                key={track.id}
-                role="tab"
-                type="button"
-                id={`hero-tab-${track.id}`}
-                aria-selected={isSelected}
-                aria-controls={`hero-panel-${track.id}`}
-                onClick={() => handleTrackChange(idx)}
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                  isSelected
-                    ? 'bg-primary text-white shadow-sm shadow-primary/25 font-bold'
-                    : 'border border-border/70 bg-white/85 text-muted-foreground hover:bg-white hover:text-foreground'
-                }`}
-              >
-                <RoleIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>{track.shortName}</span>
+    <div className="home-roadmap-preview" aria-label="Đọc thử lộ trình từ Catalog NexEdu">
+      <div className="home-preview-tracks" role="group" aria-label="Chọn định hướng công nghệ">
+        {tracks.map((entry, index) => {
+          const { label, icon: Icon } = TRACK_LABELS[entry.id] ?? { label: entry.title, icon: BookOpen };
+          return (
+            <button type="button" key={entry.id} disabled={!hydrated} aria-pressed={index === trackIndex}
+              onClick={() => { setTrackIndex(index); setTopicIndex(0); }}
+              className={cn('home-track-button', index === trackIndex && 'is-selected')}>
+              <Icon className="size-4" aria-hidden="true" />{label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="home-preview-body">
+        <div className="home-preview-heading">
+          <p>{track.title}</p>
+          <span>{track.topicCount} chủ đề</span>
+        </div>
+        <div className="home-knowledge-map" role="group" aria-label="Chọn chủ đề đọc thử">
+            {track.topics.map((entry, index) => (
+              <button type="button" key={entry.id} disabled={!hydrated} aria-pressed={entry.id === topic.id}
+                onClick={() => setTopicIndex(index)}
+                className={cn('home-map-topic', entry.id === topic.id && 'is-selected')}>
+                <span className="home-map-node" aria-hidden="true">{index + 1}</span>
+                <span className="home-map-topic-title">{entry.title}</span>
               </button>
-            );
-          })}
-        </div>
-
-        <span className="hidden text-[11px] font-medium text-muted-foreground sm:inline">
-          Xem trước lộ trình
-        </span>
-      </div>
-
-      {/* Roadmap Preview Canvas */}
-      <div
-        id={`hero-panel-${currentTrack.id}`}
-        role="tabpanel"
-        aria-labelledby={`hero-tab-${currentTrack.id}`}
-        className="relative overflow-hidden rounded-xl border border-primary/15 bg-gradient-to-b from-white/95 via-blue-50/25 to-white/90 p-1.5 shadow-inner"
-      >
-        <svg
-          viewBox="0 0 580 280"
-          className="h-auto max-h-[168px] w-full select-none sm:max-h-none"
-          aria-label={`Sơ đồ phân nhánh kỹ năng cho ${currentTrack.title}`}
-        >
-          <defs>
-            {/* Luminous Glowing Active Gradient */}
-            <linearGradient id="living-active-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#2563eb" />
-              <stop offset="50%" stopColor="#6366f1" />
-              <stop offset="100%" stopColor="#059669" />
-            </linearGradient>
-
-            {/* Subtle Drop Shadow for Nodes */}
-            <filter id="living-node-shadow" x="-30%" y="-30%" width="160%" height="160%">
-              <feDropShadow dx="0" dy="3" stdDeviation="4" floodOpacity="0.16" floodColor="#1e3a8a" />
-            </filter>
-
-            {/* Glowing Aura for Active Node */}
-            <filter id="living-glow" x="-50%" y="-50%" width="200%" height="200%">
-              <feGaussianBlur stdDeviation="6" result="blur" />
-              <feComposite in="SourceGraphic" in2="blur" operator="over" />
-            </filter>
-          </defs>
-
-          {/* Blueprint Coordinate Grid */}
-          <g opacity="0.12" stroke="#2563eb" strokeWidth="0.5" strokeDasharray="4 4">
-            <line x1="0" y1="80" x2="580" y2="80" />
-            <line x1="0" y1="145" x2="580" y2="145" />
-            <line x1="0" y1="235" x2="580" y2="235" />
-            <line x1="140" y1="0" x2="140" y2="300" />
-            <line x1="290" y1="0" x2="290" y2="300" />
-            <line x1="440" y1="0" x2="440" y2="300" />
-          </g>
-
-          {/* Base Inactive Tracks */}
-          <g fill="none" stroke="rgba(37, 99, 235, 0.15)" strokeWidth="3.5" strokeLinecap="round">
-            <path d={path1to2} />
-            <path d={path2to3} />
-            <path d={path3to4} />
-            <path d={path2toBranch} strokeDasharray="5 5" />
-            <path d={pathBranchTo4} strokeDasharray="5 5" />
-          </g>
-
-          {/* Active Flowing Gradient Splines */}
-          <g fill="none" strokeLinecap="round">
-            {/* Step 1 to 2 */}
-            <path
-              d={path1to2}
-              stroke="url(#living-active-grad)"
-              strokeWidth={activeMilestoneIndex >= 1 ? 4 : 2.5}
-              strokeOpacity={activeMilestoneIndex >= 1 ? 0.95 : 0.35}
-            />
-            {/* Energy Pulse 1 -> 2 */}
-            <path
-              d={path1to2}
-              stroke="#60a5fa"
-              strokeWidth="4"
-              strokeDasharray="8 16"
-              className={activeMilestoneIndex >= 0 ? 'motion-safe:animate-pipeline-flow' : 'opacity-0'}
-            />
-
-            {/* Step 2 to 3 */}
-            <path
-              d={path2to3}
-              stroke="url(#living-active-grad)"
-              strokeWidth={activeMilestoneIndex >= 2 ? 4 : 2.5}
-              strokeOpacity={activeMilestoneIndex >= 2 ? 0.95 : 0.35}
-            />
-            {/* Energy Pulse 2 -> 3 */}
-            <path
-              d={path2to3}
-              stroke="#818cf8"
-              strokeWidth="4"
-              strokeDasharray="8 16"
-              className={activeMilestoneIndex >= 1 ? 'motion-safe:animate-pipeline-flow' : 'opacity-0'}
-            />
-
-            {/* Step 3 to 4 */}
-            <path
-              d={path3to4}
-              stroke="url(#living-active-grad)"
-              strokeWidth={activeMilestoneIndex >= 3 ? 4 : 2.5}
-              strokeOpacity={activeMilestoneIndex >= 3 ? 0.95 : 0.35}
-            />
-            {/* Energy Pulse 3 -> 4 */}
-            <path
-              d={path3to4}
-              stroke="#34d399"
-              strokeWidth="4"
-              strokeDasharray="8 16"
-              className={activeMilestoneIndex >= 2 ? 'motion-safe:animate-pipeline-flow' : 'opacity-0'}
-            />
-
-            {/* Optional Branch Splines */}
-            <path
-              d={path2toBranch}
-              stroke="#d97706"
-              strokeWidth="2.5"
-              strokeDasharray="4 4"
-              strokeOpacity="0.6"
-            />
-            <path
-              d={pathBranchTo4}
-              stroke="#d97706"
-              strokeWidth="2.5"
-              strokeDasharray="4 4"
-              strokeOpacity="0.6"
-            />
-          </g>
-
-          {/* Branch Node Tag (Optional Skill Branch) */}
-          <g transform={`translate(${branch.node.x}, ${branch.node.y})`}>
-            <rect
-              x="-106"
-              y="-18"
-              width="212"
-              height="36"
-              rx="18"
-              fill="#ffffff"
-              stroke="#f59e0b"
-              strokeWidth="1.5"
-              filter="url(#living-node-shadow)"
-            />
-            <circle cx="-90" cy="0" r="5" fill="#f59e0b" />
-            <text
-              x="-78"
-              y="4"
-              fontSize="10.5"
-              fontWeight="700"
-              fill="#92400e"
-            >
-              Nhánh: {branch.title}
-            </text>
-          </g>
-
-          {/* 4 Interactive Milestone Nodes */}
-          {m.map((milestone, idx) => {
-            const isActive = idx === activeMilestoneIndex;
-            const isHighlighted = focusedNode === idx;
-            const x = milestone.node.x;
-            const y = milestone.node.y;
-
-            return (
-              <g
-                key={milestone.step}
-                tabIndex={0}
-                role="button"
-                aria-label={`Mốc ${milestone.step}: ${milestone.title}`}
-                onClick={() => handleStepClick(idx)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    handleStepClick(idx);
-                  }
-                }}
-                onFocus={() => setFocusedNode(idx)}
-                onMouseEnter={() => setFocusedNode(idx)}
-                onMouseLeave={() => setFocusedNode(null)}
-                className="cursor-pointer transition-transform focus:outline-none"
-              >
-                {/* Focus / Active Ring */}
-                {(isActive || isHighlighted) && (
-                  <circle
-                    cx={x}
-                    cy={y}
-                    r="29"
-                    fill="none"
-                    stroke="#2563eb"
-                    strokeWidth={isHighlighted ? '2.5' : '1.5'}
-                    strokeOpacity={isHighlighted ? '0.85' : '0.35'}
-                  />
-                )}
-
-                {/* Node Outer Ring */}
-                <circle
-                  cx={x}
-                  cy={y}
-                  r={isActive || isHighlighted ? 23 : 20}
-                  fill="#ffffff"
-                  stroke={isActive ? '#2563eb' : 'rgba(148, 163, 184, 0.75)'}
-                  strokeWidth={isActive ? 3 : 2}
-                  filter="url(#living-node-shadow)"
-                  className="transition-all duration-300"
-                />
-
-                {/* Inner Core Circle */}
-                <circle
-                  cx={x}
-                  cy={y}
-                  r={isActive ? 15 : 13}
-                  fill={isActive ? '#2563eb' : '#f8fafc'}
-                  className="transition-colors duration-300"
-                />
-
-                {/* Node Center Step Number */}
-                <text
-                  x={x}
-                  y={y + 4.5}
-                  textAnchor="middle"
-                  fill={isActive ? '#ffffff' : '#475569'}
-                  fontSize="12"
-                  fontFamily="monospace"
-                  fontWeight="800"
-                >
-                  {milestone.step}
-                </text>
-
-                {/* Milestone Node Phase Pill */}
-                <g transform={`translate(${x}, ${y + (idx % 2 === 0 ? 35 : -35)})`}>
-                  <rect
-                    x="-54"
-                    y="-12"
-                    width="108"
-                    height="24"
-                    rx="12"
-                    fill={isActive ? '#1e3a8a' : '#ffffff'}
-                    stroke={isActive ? '#2563eb' : 'rgba(203, 213, 225, 0.9)'}
-                    strokeWidth="1.2"
-                    filter="url(#living-node-shadow)"
-                  />
-                  <text
-                    x="0"
-                    y="4"
-                    textAnchor="middle"
-                    fill={isActive ? '#ffffff' : '#1e293b'}
-                    fontSize="10.5"
-                    fontWeight="700"
-                  >
-                    {milestone.step}. {milestone.phaseLabel}
-                  </text>
-                </g>
-              </g>
-            );
-          })}
-        </svg>
-
-        {/* Legend strip overlay on canvas bottom */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-blue-100/70 bg-white/80 px-3 py-1.5 text-[11px] text-muted-foreground">
-          <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5 font-medium text-foreground/80">
-              <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
-              Tuyến chính
-            </span>
-            <span className="flex items-center gap-1.5 font-medium text-foreground/80">
-              <span className="size-2 rounded-full bg-amber-500" aria-hidden="true" />
-              Nhánh mở rộng
-            </span>
-          </div>
-          <span className="hidden text-[11px] text-muted-foreground sm:inline">Chọn mốc để xem chi tiết</span>
-        </div>
-      </div>
-
-      {/* Integrated Milestone Insight Bar */}
-      <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-primary/15 bg-gradient-to-r from-blue-50/80 via-white/95 to-indigo-50/50 p-3 sm:flex-row sm:items-center">
-        <div className="min-w-0 space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="flex size-5.5 shrink-0 items-center justify-center rounded-md bg-primary font-mono text-[11px] font-bold text-white">
-              {activeMilestone.step}
-            </span>
-            <span className="truncate text-xs font-bold text-foreground sm:text-sm">
-              {activeMilestone.title}
-            </span>
-            <span
-              className={`inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
-                activeMilestone.importance === 'Required'
-                  ? 'border border-blue-300 bg-blue-100/90 text-blue-900'
-                  : activeMilestone.importance === 'Recommended'
-                    ? 'border border-indigo-300 bg-indigo-100/90 text-indigo-900'
-                    : 'border border-emerald-300 bg-emerald-100/90 text-emerald-900'
-              }`}
-            >
-              {activeMilestone.importance}
-            </span>
-          </div>
-
-          <p className="line-clamp-1 text-xs text-muted-foreground">
-            {activeMilestone.focus}
-          </p>
-
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            {activeMilestone.topics.map((topic) => (
-              <span
-                key={topic.name}
-                className="inline-flex items-center gap-1 rounded-md border border-primary/15 bg-white/90 px-2 py-0.5 text-[11px] font-medium text-primary"
-              >
-                {renderTechMiniBadge(topic.tech)}
-                <span>{topic.name}</span>
-              </span>
             ))}
           </div>
+          <div className="home-topic-detail" aria-live="polite" aria-atomic="true">
+            <div><span className="home-topic-group">{topic.group}</span>
+            <h2>{topic.title}</h2>
+            <p>{topic.summary}</p></div>
+            <Link href={`/roadmaps/${encodeURIComponent(track.id)}/items/${encodeURIComponent(topic.id)}`}
+              className="home-text-link">
+              Đọc chủ đề này<ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          </div>
+        <div className="home-preview-footer">
+          <span>Chọn chủ đề để đọc thử</span>
+          <Link href={`/roadmaps/${encodeURIComponent(track.id)}`} className="home-text-link">
+            Mở lộ trình<ArrowRight className="size-4" aria-hidden="true" />
+          </Link>
         </div>
-
-        <Link
-          href={`/roadmaps/${currentTrack.slug}`}
-          className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-sm shadow-primary/20 transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Xem {currentTrack.shortName}
-          <ArrowRight className="size-3.5" aria-hidden="true" />
-        </Link>
       </div>
     </div>
   );

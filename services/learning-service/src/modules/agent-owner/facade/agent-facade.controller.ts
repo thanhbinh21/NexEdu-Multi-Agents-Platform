@@ -524,9 +524,10 @@ const unifiedListQuerySchema = z.object({
   conversationId: z.string().uuid().optional(),
   kind: z.string().optional(),
   status: z.string().optional(),
+  includeActivity: z.union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')]).optional(),
 }).strict();
 
-function buildUnifiedQueryString(rawQuery: Record<string, unknown> | undefined): string {
+export function buildUnifiedQueryString(rawQuery: Record<string, unknown> | undefined): string {
   const parsed = aiUnifiedListQueryV1Schema.parse({
     schemaVersion: 1,
     ...unifiedListQuerySchema.parse(rawQuery ?? {}),
@@ -537,6 +538,7 @@ function buildUnifiedQueryString(rawQuery: Record<string, unknown> | undefined):
   if (parsed.conversationId) params.set('conversationId', parsed.conversationId);
   if (parsed.kind) params.set('kind', parsed.kind);
   if (parsed.status) params.set('status', parsed.status);
+  if (parsed.includeActivity !== undefined) params.set('includeActivity', String(parsed.includeActivity));
   return params.toString() ? `?${params.toString()}` : '';
 }
 

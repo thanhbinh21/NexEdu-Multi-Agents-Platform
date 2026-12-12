@@ -152,6 +152,69 @@ describe.skipIf(!enabled)('AI background worker permits against Development Redi
     }
   });
 
+  it('allows two validated same-actor conversation permits while keeping same-conversation, lane, total, and native actor caps', async () => {
+    const policy = {
+      revision: Number.parseInt(randomUUID().slice(0, 8), 16) + 1,
+      researchSlots: 2,
+      interactiveReservedSlots: 2,
+      maxOutstandingResearch: 20,
+      maxOutstandingResearchPerActor: 8,
+      researchExecutionsPerActor: 1,
+      leaseMs: 5_000,
+    };
+    const generation = Number.parseInt(randomUUID().slice(0, 8), 16) + 1;
+    const ownerId = randomUUID();
+    const conversationA = randomUUID();
+    const conversationB = randomUUID();
+    const a: BackgroundWorkerPermit & { conversationId: string } = {
+      ownerId, conversationId: conversationA, targetId: randomUUID(), leaseToken: 1, writerGeneration: generation,
+    };
+    const b: BackgroundWorkerPermit & { conversationId: string } = {
+      ownerId, conversationId: conversationB, targetId: randomUUID(), leaseToken: 1, writerGeneration: generation,
+    };
+    const sameConversation: BackgroundWorkerPermit & { conversationId: string } = {
+      ownerId, conversationId: conversationA, targetId: randomUUID(), leaseToken: 1, writerGeneration: generation,
+    };
+    const research = Array.from({ length: 2 }, () => ({ ownerId: randomUUID(), targetId: randomUUID(), leaseToken: 1, writerGeneration: generation }));
+    const held: Array<{ permit: BackgroundWorkerPermit; lane: 'RESEARCH' | 'INTERACTIVE' }> = [];
+    const reserve = async (permit: BackgroundWorkerPermit, lane: 'RESEARCH' | 'INTERACTIVE') => {
+      const result = await store.reserveWithPolicy(permit, policy, lane);
+      if (result.acquired) held.push({ permit, lane });
+      return result.acquired;
+    };
+
+    try {
+      expect(await reserve(research[0]!, 'RESEARCH')).toBe(true);
+      expect(await reserve(research[1]!, 'RESEARCH')).toBe(true);
+      expect(await reserve(a, 'INTERACTIVE')).toBe(true);
+      expect(await reserve(b, 'INTERACTIVE')).toBe(true);
+      const wrongConversation = { ...a, conversationId: randomUUID() };
+      expect((await store.renewWithPolicy(wrongConversation, policy, 'INTERACTIVE')).renewed).toBe(false);
+      await store.releaseWithPolicy(wrongConversation, policy, 'INTERACTIVE');
+      expect((await store.renewWithPolicy(a, policy, 'INTERACTIVE')).renewed).toBe(true);
+      expect(await reserve(sameConversation, 'INTERACTIVE')).toBe(false);
+
+      const client = getCacheClient();
+      if (!client) throw new Error('REDIS_DEVELOPMENT_CLIENT_UNAVAILABLE');
+      const totalKey = `nexedu:ai:background-worker-permits:v2:{gen:${generation}:cap:${policy.revision}}:total`;
+      expect(await client.zCard(totalKey)).toBe(4);
+      expect(await reserve({ ownerId: randomUUID(), targetId: randomUUID(), leaseToken: 1, writerGeneration: generation }, 'INTERACTIVE')).toBe(false);
+    } finally {
+      await Promise.all(held.map(({ permit, lane }) => store.releaseWithPolicy(permit, policy, lane).catch(() => undefined)));
+    }
+
+    const nativePolicy = { ...policy, revision: policy.revision + 1 };
+    const nativeOwner = randomUUID();
+    const nativeA: BackgroundWorkerPermit = { ownerId: nativeOwner, targetId: randomUUID(), leaseToken: 1, writerGeneration: generation };
+    const nativeB: BackgroundWorkerPermit = { ownerId: nativeOwner, targetId: randomUUID(), leaseToken: 1, writerGeneration: generation };
+    try {
+      expect((await store.reserveWithPolicy(nativeA, nativePolicy, 'INTERACTIVE')).acquired).toBe(true);
+      expect((await store.reserveWithPolicy(nativeB, nativePolicy, 'INTERACTIVE')).acquired).toBe(false);
+    } finally {
+      await store.releaseWithPolicy(nativeA, nativePolicy, 'INTERACTIVE').catch(() => undefined);
+    }
+  });
+
   it('renews the same policy permit after the Redis client reconnects', async () => {
     const policy = { revision: Date.now(), researchSlots: 2, interactiveReservedSlots: 2,
       maxOutstandingResearch: 20, maxOutstandingResearchPerActor: 8, researchExecutionsPerActor: 1, leaseMs: 5_000 };

@@ -10,6 +10,22 @@ import { DEFAULT_CAPACITY_POLICY } from '../../learning-research/research-schedu
 
 export type ExecutionSlotLane = 'INTERACTIVE' | 'RESEARCH';
 
+type UnifiedTurnIdentity = { input?: unknown; conversation?: { engineVersion?: unknown } };
+
+export function isReadOnlyUnifiedCompanionTurn(turn: UnifiedTurnIdentity): boolean {
+  const input = turn.input;
+  if (turn.conversation?.engineVersion !== 'UNIFIED_V1' || !input || typeof input !== 'object' || Array.isArray(input)) return false;
+  const value = input as Record<string, unknown>;
+  const unified = value.unified;
+  if (!unified || typeof unified !== 'object' || Array.isArray(unified)) return false;
+  const identity = unified as Record<string, unknown>;
+  return identity.schemaVersion === 1 && typeof identity.runId === 'string'
+    && (identity.purpose === 'MAIN' || identity.purpose === 'STUDY')
+    && !Object.hasOwn(value, 'kind') && !Object.hasOwn(value, 'actionBinding')
+    && !Object.hasOwn(value, 'imageRefs') && !Object.hasOwn(value, 'backupConsent')
+    && value.mode !== 'PRACTICE';
+}
+
 const ACTIVE_INTERACTIVE_TURN_STATUSES = ['RUNNING'];
 const ACTIVE_INTERACTIVE_OPERATOR_STATUSES = ['RUNNING', 'APPLY_QUEUED', 'VERIFYING'];
 const ACTIVE_RESEARCH_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING', 'SYNTHESIZING'];
@@ -20,7 +36,8 @@ const ACTIVE_RESEARCH_STATUSES = ['QUEUED', 'PLANNING', 'COLLECTING', 'VERIFYING
  * (and researchAdmissionLock for RESEARCH) before invoking.
  *
  * - Lane INTERACTIVE: scans both learning_companion_turns and learning_operator_tasks
- *   for unexpired leases (slots 1..interactiveReservedSlots), enforcing per-actor serialization.
+ *   for unexpired leases (slots 1..interactiveReservedSlots), serializing actors except read-only
+ *   Unified Main/Study turns in distinct conversations. Owner operations remain actor-exclusive.
  * - Lane RESEARCH: scans research_tasks for unexpired leases (slots 0..researchSlots-1),
  *   enforcing per-actor researchExecutionsPerActor cap.
  */
@@ -30,6 +47,8 @@ export async function allocateExecutionSlot(
     lane: ExecutionSlotLane;
     ownerId: string;
     targetId: string;
+    targetConversationId?: string;
+    target?: UnifiedTurnIdentity;
     policy?: ResearchCapacityPolicyV1;
     now?: Date;
   },
@@ -45,7 +64,8 @@ export async function allocateExecutionSlot(
           workerSlot: { not: null },
           leaseUntil: { gt: now },
         },
-        select: { id: true, ownerId: true, workerSlot: true },
+        select: { id: true, ownerId: true, workerSlot: true, conversationId: true, input: true,
+          conversation: { select: { engineVersion: true } } },
       }),
       tx.learningOperatorTask.findMany({
         where: {
@@ -60,7 +80,13 @@ export async function allocateExecutionSlot(
     const usedSlots = new Set<number>();
     for (const turn of activeTurns) {
       if (turn.id === params.targetId) continue;
-      if (turn.ownerId === params.ownerId) return null;
+      if (turn.ownerId === params.ownerId) {
+        const canShareActor = params.targetConversationId !== undefined
+          && turn.conversationId !== params.targetConversationId
+          && isReadOnlyUnifiedCompanionTurn(turn)
+          && params.target !== undefined && isReadOnlyUnifiedCompanionTurn(params.target);
+        if (!canShareActor) return null;
+      }
       if (typeof turn.workerSlot === 'number') usedSlots.add(turn.workerSlot);
     }
     for (const task of activeOperators) {

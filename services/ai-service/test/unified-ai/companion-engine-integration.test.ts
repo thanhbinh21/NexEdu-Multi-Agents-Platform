@@ -28,14 +28,17 @@ describe('Companion unified engine integration', () => {
   });
   it('finishes a unified invocation through the existing lease and turn projection', async () => {
     const { service, runtime } = fixture();
+    const memoryCandidates = [{ kind: 'SELF_REPORTED_GOAL', topic: 'Backend', sourceQuote: 'Mình muốn học backend.' }];
+    runtime.runTurn.mockResolvedValueOnce({ status: 'COMPLETED', dispatchState: 'SENT', answer: { blocks: [] }, bundle: {}, memoryCandidates } as any);
     vi.spyOn(service as any, 'refreshRuntimeConfig').mockResolvedValue(undefined);
     const finish = vi.spyOn(service as any, 'finish').mockResolvedValue(undefined);
     const lease = { ownerId: actor.userId, conversationId: id, turnId: id };
     const signal = new AbortController().signal;
     const row = { status: 'RUNNING', conversation: { status: 'ACTIVE', engineVersion: 'UNIFIED_V1', payloadExpiresAt: new Date(Date.now() + 60_000) }, input: { text: 'Explain authentication' } };
     await (service as any).processTurn(lease, signal, undefined, row);
-    expect(runtime.runTurn).toHaveBeenCalledWith(lease, row, signal);
-    expect(finish).toHaveBeenCalledWith(lease, 'COMPLETED', undefined, 'SENT', { blocks: [] }, undefined, {}, false, undefined, undefined, undefined, undefined, undefined, undefined);
+    expect(runtime.runTurn).toHaveBeenCalledWith(lease, row, signal, undefined);
+    expect(finish).toHaveBeenCalledWith(lease, 'COMPLETED', undefined, 'SENT', { blocks: [] }, undefined, {}, false,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, memoryCandidates);
   });
 
   it('claims queued UNIFIED_V1 turns using unified consent profile versions without requiring legacy profile match', async () => {

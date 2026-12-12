@@ -5,8 +5,10 @@ import type { TaskActor } from '../learning-operator/operator-task.service.js';
 export class RemoteCompanionContextResolver {
   constructor(readonly owner: RemoteOwnerClient) {}
 
-  async resolveCompanionContexts(actor: TaskActor, refs: CompanionContextRef[], signal: AbortSignal): Promise<CompanionContextResolution> {
-    const response = await this.owner.resolveContext({ actorId: actor.userId, refs }, { traceId: actor.traceId }, signal);
+  async resolveCompanionContexts(actor: TaskActor, refs: CompanionContextRef[], signal: AbortSignal,
+    options?: { includeLearningEvidence?: boolean }): Promise<CompanionContextResolution> {
+    const response = await this.owner.resolveContext({ actorId: actor.userId, refs,
+      ...(options?.includeLearningEvidence ? { includeLearningEvidence: true } : {}) }, { traceId: actor.traceId }, signal);
     return companionContextResolutionSchema.parse({ contexts: response.contexts, rejected: [] });
   }
 
