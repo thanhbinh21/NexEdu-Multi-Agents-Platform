@@ -2,18 +2,18 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Loader2, MessageCircle, Send } from 'lucide-react';
+import { ArrowLeft, MessageCircle } from 'lucide-react';
 import { useParams } from 'next/navigation';
-import { answerQuestionAction, changeQaQuestionStateAction, getQuestionAction, type QaQuestion } from '@/app/actions/qa';
+import { answerQuestionAction, getQuestionAction, type QaQuestion } from '@/app/actions/qa';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { withReturnIntent } from '@/lib/return-intent';
 import { LearnerWorkspaceShell } from '@/components/dashboard/learner-workspace-shell';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
-import { Textarea } from '@/components/ui/textarea';
+import { LearnerQaConversation } from '@/components/learning/lesson/learner-qa-conversation';
+import { getLearnerQaContext } from '@/lib/learning/learner-qa-presentation';
 import { scheduleTask } from '@/lib/schedule-task';
 
 export default function QuestionThreadPage() {
@@ -49,6 +49,9 @@ function QuestionThreadForOwner({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
+  const [syncError, setSyncError] = useState('');
+  const [permissionsFresh, setPermissionsFresh] = useState(false);
+  const loadedPages = useRef(1);
   const currentOwnerId = useRef(ownerId);
   const requestVersion = useRef(0);
   const submittingRef = useRef(false);
@@ -58,10 +61,9 @@ function QuestionThreadForOwner({
     currentOwnerId.current = ownerId;
   }, [ownerId]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
     const requestId = ++requestVersion.current;
-    setLoading(true);
-    setErrorMessage('');
+    if (!background) { setLoading(true); setErrorMessage(''); }
     if (!authenticated || !ownerId) {
       setQuestion(null);
       setQuestionOwnerId(null);
@@ -70,17 +72,30 @@ function QuestionThreadForOwner({
     }
 
     try {
-      const result = await getQuestionAction(questionId, ownerId);
+      const pages = await Promise.all(Array.from({ length: loadedPages.current }, (_, index) => getQuestionAction(questionId, ownerId, { page: index + 1, limit: 20 })));
+      const result = pages.find(page => !page.success || !page.data) ?? pages[0];
       if (requestId !== requestVersion.current || currentOwnerId.current !== ownerId) return;
       if (result.success && result.data) {
-        setQuestion(result.data);
+        setErrorMessage('');
+        setSyncError('');
+        setPermissionsFresh(true);
+        const last = pages[pages.length - 1].data!;
+        const answers = [...new Map(pages.flatMap(page => page.data?.answers ?? []).map(item => [item.id, item])).values()];
+        setQuestion({ ...result.data, answers, answersPagination: last.answersPagination });
         setQuestionOwnerId(ownerId);
       } else {
-        setErrorMessage(result.message || 'Không thể tải thread Hỏi đáp.');
+        setPermissionsFresh(false);
+        if (!background || result.code === 403 || result.code === 404) {
+          setQuestion(null);
+          setQuestionOwnerId(null);
+          setErrorMessage(result.message || 'Không thể tải hội thoại.');
+        } else setSyncError('Chưa cập nhật được hội thoại. Nội dung đã tải vẫn được giữ; hãy thử lại trước khi gửi.');
       }
     } catch {
       if (requestId === requestVersion.current && currentOwnerId.current === ownerId) {
-        setErrorMessage('Không kết nối được dịch vụ Hỏi đáp. Kiểm tra kết nối rồi thử tải lại.');
+        setPermissionsFresh(false);
+        if (!background) setErrorMessage('Chưa tải được hội thoại. Hãy kiểm tra kết nối rồi thử lại.');
+        else setSyncError('Chưa cập nhật được hội thoại. Hãy thử tải lại trước khi gửi.');
       }
     } finally {
       if (requestId === requestVersion.current && currentOwnerId.current === ownerId) setLoading(false);
@@ -96,8 +111,17 @@ function QuestionThreadForOwner({
     };
   }, [authLoading, load]);
 
+  useEffect(() => {
+    if (authLoading || !authenticated || !ownerId) return;
+    const refresh = () => { if (document.visibilityState === 'visible' && !submittingRef.current) void load(true); };
+    const timer = window.setInterval(refresh, 15_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+  }, [authLoading, authenticated, ownerId, load]);
+
   const submitAnswer = async () => {
-    if (!question || !question.permissions.canReply || questionOwnerId !== ownerId || !ownerId || !answer.trim() || submittingRef.current) return;
+    if (!permissionsFresh || !question || !question.permissions.canReply || questionOwnerId !== ownerId || !ownerId || !answer.trim() || submittingRef.current) return;
     const requestOwnerId = ownerId;
     const content = answer.trim();
     const fingerprint = JSON.stringify([question.courseId, question.id, requestOwnerId, content]);
@@ -113,21 +137,21 @@ function QuestionThreadForOwner({
       if (result.success) {
         answerRequestKeys.current.delete(fingerprint);
         setAnswer('');
-        setMessage({ type: 'success', text: 'Đã gửi trả lời.' });
-        await load();
+        setMessage({ type: 'success', text: question.permissions.canFollowUp ? 'Đã gửi câu hỏi tiếp cho Creator.' : 'Đã gửi thông tin bổ sung cho Creator.' });
+        await load(true);
       } else {
         setMessage({
           type: 'error',
           text: result.code >= 500
-            ? 'Chưa xác minh được kết quả gửi trả lời. Bản nháp vẫn được giữ; tải lại thread để kiểm tra trước khi gửi lại.'
-            : result.message || 'Không thể gửi trả lời. Bản nháp vẫn được giữ.',
+            ? 'Chưa xác minh được kết quả gửi nội dung. Bản nháp vẫn được giữ; tải lại hội thoại để kiểm tra trước khi gửi lại.'
+            : result.message || 'Chưa gửi được nội dung. Bản nháp vẫn được giữ.',
         });
-        if (result.code >= 500) await load();
+        if (result.code >= 500 || result.code === 403 || result.code === 409) await load(true);
       }
     } catch {
       if (currentOwnerId.current === requestOwnerId) {
-        setMessage({ type: 'error', text: 'Chưa xác minh được kết quả gửi trả lời. Bản nháp vẫn được giữ; tải lại thread để kiểm tra trước khi gửi lại.' });
-        await load();
+        setMessage({ type: 'error', text: 'Chưa xác minh được kết quả gửi nội dung. Bản nháp vẫn được giữ; tải lại hội thoại để kiểm tra trước khi gửi lại.' });
+        await load(true);
       }
     } finally {
       if (currentOwnerId.current === requestOwnerId) {
@@ -142,7 +166,7 @@ function QuestionThreadForOwner({
     const pagination = currentQuestion?.answersPagination;
     if (!pagination || busy || submittingRef.current || pagination.page >= pagination.totalPages) return;
     const requestOwnerId = ownerId;
-    const requestId = requestVersion.current;
+    const requestId = ++requestVersion.current;
     submittingRef.current = true;
     setBusy(true);
     try {
@@ -153,6 +177,7 @@ function QuestionThreadForOwner({
         return;
       }
       const next = result.data;
+      loadedPages.current = next.answersPagination?.page ?? loadedPages.current;
       setQuestion((current) => current ? { ...next, answers: [...new Map([...(current.answers ?? []), ...(next.answers ?? [])].map((item) => [item.id, item])).values()] } : next);
     } catch {
       if (currentOwnerId.current === requestOwnerId) setMessage({ type: 'error', text: 'Chưa tải được phản hồi. Vui lòng thử lại.' });
@@ -160,26 +185,14 @@ function QuestionThreadForOwner({
       if (currentOwnerId.current === requestOwnerId) { submittingRef.current = false; setBusy(false); }
     }
   }
-  const labels = { PENDING: 'Cần xử lý', FOLLOW_UP: 'Hỏi tiếp', ANSWERED: 'Đã phản hồi', RESOLVED: 'Đã giải quyết', CLOSED: 'Đã đóng' };
-  async function transition(state: 'RESOLVED' | 'FOLLOW_UP') {
-    if (busy || submittingRef.current) return;
-    submittingRef.current = true;
-    setBusy(true);
-    try {
-      const result = await changeQaQuestionStateAction(questionId, state);
-      if (!result.success) { setMessage({type:'error',text:result.message}); return; }
-      await load();
-    } catch { setMessage({type:'error',text:'Chưa cập nhật được trạng thái. Vui lòng thử lại.'}); }
-    finally { submittingRef.current=false; setBusy(false); }
-  }
   const backHref = '/dashboard/qa';
 
   return (
     <LearnerWorkspaceShell>
-      <div className="max-w-4xl space-y-5">
+      <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5">
       <PageHeader
         title={currentQuestion?.title || 'Chi tiết hỏi đáp bài học'}
-        description={currentQuestion ? [currentQuestion.courseTitle, currentQuestion.lessonTitle].filter(Boolean).join(' · ') : 'Trao đổi với Creator trong ngữ cảnh bài giảng.'}
+        description={currentQuestion ? getLearnerQaContext(currentQuestion.creatorPathTitle, currentQuestion.courseTitle, currentQuestion.lessonTitle) : 'Trao đổi riêng với Creator về câu hỏi của bạn.'}
         variant="workspace"
         breadcrumb={(
           <Link href={backHref} className="inline-flex min-h-9 items-center gap-2 rounded-md text-sm font-semibold text-muted-foreground underline-offset-4 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
@@ -191,12 +204,12 @@ function QuestionThreadForOwner({
       {message ? <StatusMessage type={message.type} message={message.text} /> : null}
 
       {authLoading || loading ? (
-        <LoadingState title="Đang tải thread..." />
+        <LoadingState title="Đang tải hội thoại…" />
       ) : !authenticated || !ownerId ? (
         <EmptyState
           icon={MessageCircle}
-          title="Đăng nhập để xem thread"
-          description="Câu hỏi và trả lời chỉ hiển thị cho tài khoản có quyền truy cập khóa học này."
+          title="Đăng nhập để xem hội thoại"
+          description="Câu hỏi chỉ hiển thị cho học viên gửi câu hỏi và Creator phụ trách."
           action={(
             <Button asChild>
               <Link href={withReturnIntent('/login', backHref)}>Đăng nhập</Link>
@@ -205,58 +218,17 @@ function QuestionThreadForOwner({
         />
       ) : errorMessage ? (
         <ErrorState
-          title="Không thể tải thread"
+          title="Không thể tải hội thoại"
           description={errorMessage}
           onRetry={() => void load()}
         />
       ) : currentQuestion ? (
-        <Card className="glass-panel rounded-2xl border-white/70">
-          <CardHeader>
-            <CardDescription>{currentQuestion.courseTitle || 'Khóa học'}{currentQuestion.lessonTitle ? ` · ${currentQuestion.lessonTitle}` : ''}</CardDescription>
-            <p className="whitespace-pre-wrap text-sm leading-6 text-foreground">{currentQuestion.content}</p>
-            <p className="text-xs text-muted-foreground">{currentQuestion.userName || 'Bạn'} · {new Date(currentQuestion.createdAt).toLocaleString('vi-VN')}</p>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-sm font-semibold">{labels[currentQuestion.state]}</p>
-            {currentQuestion.lockedAt ? <p role="status">Câu hỏi này đã được khóa và không thể tiếp tục trao đổi.</p> : !currentQuestion.effectiveQaEnabled ? <p role="status">Hỏi đáp đang tắt. Bạn vẫn có thể xem lịch sử trao đổi.</p> : null}
-            <div className="flex gap-2">{currentQuestion.permissions.canResolve ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void transition('RESOLVED')}>Đánh dấu đã giải quyết</Button> : null}{currentQuestion.permissions.canReopen && currentQuestion.state === 'RESOLVED' ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void transition('FOLLOW_UP')}>Mở lại câu hỏi</Button> : null}</div>
-            {(currentQuestion.answers ?? []).length === 0 ? (
-              <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">Chưa có trả lời. Thread sẽ giữ nguyên để bạn quay lại sau.</p>
-            ) : (
-              <section className="space-y-3" aria-label="Các câu trả lời">
-                {(currentQuestion.answers ?? []).map((item) => {
-                  const isCreator = item.isOfficialAnswer;
-                  return (
-                    <article key={item.id} className={`rounded-xl p-4 text-sm ${isCreator ? 'border border-primary/20 bg-primary/5' : 'bg-slate-50'}`}>
-                      <p className="font-bold">{isCreator ? 'Creator · Phản hồi chính thức' : item.userName || 'Học viên'}</p>
-                      <p className="mt-1 whitespace-pre-wrap leading-6 text-foreground">{item.content}</p>
-                      <p className="mt-2 text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString('vi-VN')}</p>
-                    </article>
-                  );
-                })}
-              </section>
-            )}
-            {currentQuestion.answersPagination && currentQuestion.answersPagination.page < currentQuestion.answersPagination.totalPages ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void loadMoreReplies()}>Xem thêm phản hồi</Button> : null}
-            {currentQuestion.permissions.canReply ? <form className="space-y-3 border-t border-border/60 pt-4" onSubmit={(event) => { event.preventDefault(); void submitAnswer(); }}>
-              <label htmlFor="qa-answer" className="text-sm font-semibold">Trả lời</label>
-              <Textarea
-                id="qa-answer"
-                className="min-h-24"
-                value={answer}
-                onChange={(event) => setAnswer(event.target.value)}
-                maxLength={5000}
-                disabled={busy}
-                placeholder="Viết câu trả lời..."
-              />
-              <Button type="submit" disabled={busy || !answer.trim()}>
-                {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-                {busy ? 'Đang gửi...' : 'Gửi trả lời'}
-              </Button>
-            </form> : null}
-          </CardContent>
-        </Card>
+        <>
+          {syncError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm"><p>{syncError}</p><Button variant="outline" size="sm" disabled={busy} onClick={() => void load(true)}>Tải lại hội thoại</Button></div>}
+          <LearnerQaConversation question={currentQuestion} draft={answer} busy={busy} permissionsFresh={permissionsFresh} onDraftChange={setAnswer} onSubmit={() => void submitAnswer()} onLoadMore={() => void loadMoreReplies()} />
+        </>
       ) : (
-        <ErrorState title="Không tìm thấy thread" description="Thread có thể đã bị ẩn hoặc tài khoản hiện tại không có quyền xem." />
+        <ErrorState title="Không tìm thấy hội thoại" description="Hội thoại không còn khả dụng hoặc bạn không có quyền truy cập." />
       )}
       </div>
     </LearnerWorkspaceShell>

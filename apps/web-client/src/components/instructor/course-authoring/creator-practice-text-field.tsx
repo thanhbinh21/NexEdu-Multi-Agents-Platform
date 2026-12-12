@@ -10,6 +10,8 @@ interface CreatorPracticeTextFieldProps {
   description?: string;
   maxLength: number;
   rows?: number;
+  required?: boolean;
+  error?: string;
 }
 
 export function CreatorPracticeTextField({
@@ -20,6 +22,8 @@ export function CreatorPracticeTextField({
   description,
   maxLength,
   rows = 4,
+  required = false,
+  error,
 }: CreatorPracticeTextFieldProps) {
   const fieldId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -54,6 +58,7 @@ export function CreatorPracticeTextField({
   }, [resizeTextarea]);
 
   const descriptionId = `${fieldId}-description`;
+  const errorId = `${fieldId}-error`;
   const markdownHelp = 'Hỗ trợ Markdown: tiêu đề, đậm/nghiêng, danh sách, liên kết và khối mã.';
 
   return (
@@ -64,7 +69,10 @@ export function CreatorPracticeTextField({
         id={fieldId}
         rows={rows}
         maxLength={maxLength}
-        aria-describedby={descriptionId}
+        required={required}
+        aria-required={required || undefined}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={[descriptionId, ...(error ? [errorId] : [])].join(' ')}
         className="block min-h-20 w-full min-w-0 resize-none overflow-hidden rounded-xl border border-input bg-background/80 p-3 text-sm leading-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -73,6 +81,7 @@ export function CreatorPracticeTextField({
       <p id={descriptionId} className="text-xs leading-5 text-muted-foreground">
         {description ? `${description} ` : ''}{markdownHelp}
       </p>
+      {error && <p id={errorId} className="text-sm text-destructive" role="alert">{error}</p>}
     </div>
   );
 }

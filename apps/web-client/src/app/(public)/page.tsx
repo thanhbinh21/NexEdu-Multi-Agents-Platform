@@ -1,3 +1,4 @@
+import { Agent1Avatar, Agent2Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { ArrowRight, BookOpen, Check, CheckCircle2, FileSearch, MessagesSquare, Route, NotebookPen, Network, ShieldCheck } from 'lucide-react';
@@ -12,6 +13,7 @@ import { RoadmapDiscoveryTabs } from '@/components/home/roadmap-discovery-tabs';
 import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import './home-page.css';
 

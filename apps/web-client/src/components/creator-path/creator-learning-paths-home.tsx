@@ -17,6 +17,7 @@ import { Select } from '@/components/ui/select';
 
 const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
   schemaVersion: 2,
+  pricingModel: 'PATH_FIXED', priceVnd: 0,
   learningMode: 'FREE',
   title: 'Lộ trình mới', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null, stages: [],
 };

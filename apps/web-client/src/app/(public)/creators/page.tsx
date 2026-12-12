@@ -1,11 +1,11 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { ArrowRight, BookOpen, GraduationCap, Route, ShieldCheck } from 'lucide-react';
-import { listInstructorsAction, type InstructorDirectoryFilters } from '@/app/actions/instructor';
+import { listInstructorsAction } from '@/app/actions/instructor';
 import { Button } from '@/components/ui/button';
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { InstructorAvatar } from '@/components/creator-directory/instructor-avatar';
-import { InstructorDirectoryToolbar, InstructorFilters } from '@/components/creator-directory/instructor-filters';
+import { InstructorDirectoryToolbar, CreatorDirectorySearch } from '@/components/creator-directory/instructor-filters';
 import { CreatorDirectoryError } from '@/components/creator-directory/creator-directory-error';
 import { resolveCreatorPathAssetUrl } from '@/lib/creator/creator-path-asset-url';
 import { withNestedReturnIntent, normalizeReturnIntent } from '@/lib/return-intent';
@@ -24,18 +24,12 @@ function firstParam(params: SearchParams, key: string) {
 function buildPageHref(page: number, values: {
   q: string;
   sortBy: string;
-  expertise: string;
-  verified: boolean;
-  hasPaths: boolean;
   view: 'grid' | 'list';
   returnTo: string;
 }) {
   const params = new URLSearchParams();
   if (values.q) params.set('q', values.q);
   if (values.sortBy !== 'newest') params.set('sortBy', values.sortBy);
-  if (values.expertise) params.set('expertise', values.expertise);
-  if (values.verified) params.set('verified', 'true');
-  if (values.hasPaths) params.set('hasPaths', 'true');
   if (values.view === 'list') params.set('view', 'list');
   if (values.returnTo) params.set('returnTo', values.returnTo);
   params.set('page', String(page));
@@ -49,42 +43,25 @@ export default async function InstructorsPage({ searchParams }: { searchParams: 
   const q = firstParam(params, 'q').trim().slice(0, 120);
   const requestedSort = firstParam(params, 'sortBy');
   const sortBy = SORTS.has(requestedSort) ? requestedSort : 'newest';
-  const expertise = firstParam(params, 'expertise').trim().slice(0, 3000);
-  const verified = firstParam(params, 'verified') === 'true';
-  const hasPaths = firstParam(params, 'hasPaths') === 'true';
   const view = firstParam(params, 'view') === 'list' ? 'list' : 'grid';
   const origin = normalizeReturnIntent(firstParam(params, 'returnTo'));
-  const filters: InstructorDirectoryFilters = {
-    ...(expertise ? { expertise } : {}),
-    ...(verified ? { verified: 'true' as const } : {}),
-    ...(hasPaths ? { hasPaths: 'true' as const } : {}),
-  };
-
-  const result = await listInstructorsAction(page, PAGE_SIZE, q || undefined, sortBy, filters);
+  const result = await listInstructorsAction(page, PAGE_SIZE, q || undefined, sortBy);
   const items = result.success && result.data ? result.data.items : [];
   const total = result.success && result.data ? result.data.total : 0;
   const totalPages = result.success && result.data ? Math.max(1, Math.ceil(total / result.data.limit)) : 1;
   if (result.success && result.data && page > totalPages) {
-    redirect(buildPageHref(totalPages, { q, sortBy, expertise, verified, hasPaths, view, returnTo: origin ?? '' }));
+    redirect(buildPageHref(totalPages, { q, sortBy, view, returnTo: origin ?? '' }));
   }
-  const facets = result.success && result.data?.facets ? result.data.facets : { expertise: [], verified: 0, hasPaths: 0 };
   const first = total > 0 ? (page - 1) * PAGE_SIZE + 1 : 0;
   const last = Math.min(page * PAGE_SIZE, total);
   const clearHref = origin ? `/creators?${new URLSearchParams({ returnTo: origin })}` : '/creators';
 
   return (
     <PublicPageShell publicPresentation="discovery" mainClassName="py-6 md:py-10">
-      <div className="grid min-w-0 gap-x-6 gap-y-6 lg:grid-cols-[224px_minmax(0,1fr)]">
-        <InstructorFilters
-          key={`${q}:${expertise}:${verified}:${hasPaths}`}
-          initialQ={q}
-          selectedExpertise={expertise}
-          isVerified={verified}
-          hasPaths={hasPaths}
-          facets={facets}
-        />
+      <div className="flex min-w-0 flex-col gap-6">
+        <CreatorDirectorySearch initialQ={q} />
 
-        <section className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-start-2" aria-label="Kết quả Creator">
+        <section className="flex min-w-0 flex-col gap-4" aria-label="Kết quả Creator">
           {q ? (
             <p className="text-sm text-muted-foreground">
               Kết quả tìm kiếm cho <span className="font-semibold text-foreground">“{q}”</span>
@@ -96,12 +73,12 @@ export default async function InstructorsPage({ searchParams }: { searchParams: 
           {result.success && items.length === 0 ? (
             <PublicState
               icon={BookOpen}
-              title={q || expertise || verified || hasPaths ? 'Không tìm thấy Creator phù hợp' : 'Chưa có Creator công khai'}
-              description={q || expertise || verified || hasPaths
-                ? 'Thử thay đổi từ khóa hoặc bộ lọc để xem thêm hồ sơ.'
+              title={q ? 'Không tìm thấy Creator phù hợp' : 'Chưa có Creator công khai'}
+              description={q
+                ? 'Thử thay đổi từ khóa để xem thêm hồ sơ.'
                 : 'Hồ sơ Creator công khai sẽ xuất hiện tại đây. Bạn có thể gửi hồ sơ để xin quyền đóng góp nội dung.'}
-              action={q || expertise || verified || hasPaths ? (
-                <Button asChild variant="outline"><Link href={clearHref}>Xóa bộ lọc</Link></Button>
+              action={q ? (
+                <Button asChild variant="outline"><Link href={clearHref}>Xóa tìm kiếm</Link></Button>
               ) : (
                 <Button asChild className="rounded-xl font-semibold shadow-xs">
                   <Link href="/contribute"><GraduationCap data-icon="inline-start" />Trở thành Creator</Link>
@@ -127,7 +104,7 @@ export default async function InstructorsPage({ searchParams }: { searchParams: 
                   >
                     <article
                       className={cn(
-                        'glass-panel glass-card-hover !bg-white/85 flex h-full min-w-0 flex-col rounded-2xl border-white/80 p-4 shadow-xs transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass',
+                        'glass-panel glass-card-hover !bg-white/85 flex h-full min-w-0 flex-col rounded-2xl border-white/80 p-4 shadow-xs transition-colors hover:border-primary/30',
                         view === 'list' && 'sm:flex-row sm:items-center sm:gap-6',
                       )}
                     >
@@ -150,7 +127,7 @@ export default async function InstructorsPage({ searchParams }: { searchParams: 
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <h2 className="line-clamp-1 text-base font-bold text-foreground transition-colors group-hover:text-primary">
+                            <h2 className="line-clamp-1 text-base font-semibold text-foreground transition-colors group-hover:text-primary">
                               {instructor.displayName}
                             </h2>
                             {isDemo ? (

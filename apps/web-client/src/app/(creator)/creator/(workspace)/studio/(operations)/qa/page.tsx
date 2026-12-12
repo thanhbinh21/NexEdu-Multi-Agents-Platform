@@ -3,11 +3,10 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { BookOpen, CheckCircle2, Clock3, Filter, MessageCircle, RefreshCw, Search } from 'lucide-react';
+import { BookOpen, MessageCircle, RefreshCw, Search } from 'lucide-react';
 import type { CreatorQaInboxDto, CreatorQaInboxQuestionDto } from '@lms/types';
-import { getCreatorQaInboxAction, type CreatorInboxStatus, type CreatorInboxSort, type CreatorModerationFilter } from '@/app/actions/qa';
+import { getCreatorQaInboxAction, type CreatorInboxStatus } from '@/app/actions/qa';
 import { QaConversationDetail } from '@/components/creator-content/qa-conversation-detail';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { QaContextFilters } from '@/components/creator-content/qa-context-filters';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -16,144 +15,145 @@ import { SoftSelect } from '@/components/ui/soft-select';
 import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/empty-state';
 import { Pagination } from '@/components/ui/pagination';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { UserAvatar } from '@/components/ui/user-avatar';
 import { scheduleTask } from '@/lib/schedule-task';
-import { cn } from '@/lib/utils';
-import { formatQaResponseTime } from '@/lib/creator/qa-inbox-state';
+import { formatDateTimeVi } from '@/lib/format';
 
-const stateLabels = { PENDING: 'Cần xử lý', FOLLOW_UP: 'Hỏi tiếp', ANSWERED: 'Đã phản hồi', RESOLVED: 'Đã giải quyết', CLOSED: 'Đã đóng' };
-const statuses: CreatorInboxStatus[] = ['all', 'unanswered', 'pending', 'follow_up', 'answered', 'resolved', 'closed'];
-const sorts: CreatorInboxSort[] = ['activity', 'newest', 'oldest'];
-const moderations: CreatorModerationFilter[] = ['all', 'locked', 'hidden'];
-function filterValue<T extends string>(value: string | null, values: T[], fallback: T): T { return values.find((item) => item === value) ?? fallback; }
+const stateLabels = { PENDING: 'Chờ phản hồi', FOLLOW_UP: 'Học viên hỏi tiếp', ANSWERED: 'Đã trả lời', RESOLVED: 'Đã giải quyết', CLOSED: 'Đã đóng' };
+const statuses: CreatorInboxStatus[] = ['all', 'answered', 'resolved', 'closed', 'follow_up', 'pending'];
+const emptyContext = { creatorPathId: '', courseVersionId: '', lessonId: '' };
 
 export default function CreatorQaInboxPage() {
   return <Suspense fallback={<QaInboxSkeleton />}><CreatorQaInbox /></Suspense>;
 }
 
 function QaInboxSkeleton() {
-  return <div className="flex flex-col gap-5" role="status" aria-label="Đang tải hộp thư hỏi đáp"><Skeleton className="h-16" /><div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[0, 1, 2, 3].map((key) => <Skeleton key={key} className="h-24" />)}</div><Skeleton className="h-[60dvh]" /></div>;
+  return <div className="flex flex-col gap-6" role="status" aria-label="Đang tải hỏi đáp"><Skeleton className="h-16" /><Skeleton className="h-64" /><Skeleton className="h-64" /></div>;
 }
 
 function CreatorQaInbox() {
   const params = useSearchParams();
   const [courseId, setCourseId] = useState(() => params.get('courseId') || '');
-  const [status, setStatus] = useState<CreatorInboxStatus>(() => filterValue(params.get('status'), statuses, 'all'));
+  const [context, setContext] = useState(() => ({ creatorPathId: params.get('creatorPathId') || '', courseVersionId: params.get('courseVersionId') || '', lessonId: params.get('lessonId') || '' }));
+  const [status, setStatus] = useState<CreatorInboxStatus>(() => statuses.find(value => value === params.get('status')) ?? 'all');
   const [query, setQuery] = useState(() => params.get('q') || '');
-  const [search, setSearch] = useState(query);
+  const [learner, setLearner] = useState(() => params.get('learner') || '');
+  const [search, setSearch] = useState({ q: query, learner });
   const [date, setDate] = useState(() => params.get('date') || '');
   const [dateKind, setDateKind] = useState<'day' | 'month' | 'year'>(() => params.get('date')?.length === 4 ? 'year' : params.get('date')?.length === 7 ? 'month' : 'day');
-  const [sort, setSort] = useState<CreatorInboxSort>(() => filterValue(params.get('sort'), sorts, 'activity'));
-  const [unread, setUnread] = useState(() => params.get('unread') === 'true');
-  const [moderation, setModeration] = useState<CreatorModerationFilter>(() => filterValue(params.get('moderation'), moderations, 'all'));
-  const [context, setContext] = useState(() => ({ creatorPathId: params.get('creatorPathId') || '', courseVersionId: params.get('courseVersionId') || '', lessonId: params.get('lessonId') || '' }));
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [page, setPage] = useState(1);
+  const [pendingPage, setPendingPage] = useState(1);
+  const [answeredPage, setAnsweredPage] = useState(1);
   const [selectedId, setSelectedId] = useState(() => params.get('questionId') || '');
-  const [showMobileDetail, setShowMobileDetail] = useState(Boolean(selectedId));
-  const [data, setData] = useState<CreatorQaInboxDto | null>(null);
+  const [data, setData] = useState<{ pending: CreatorQaInboxDto; answered: CreatorQaInboxDto } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [revision, setRevision] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const requestSequence = useRef(0);
-  const selectedIdRef = useRef(selectedId);
-  useEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
-
+  const sequence = useRef(0);
+  const selectedRef = useRef(selectedId);
+  const invalidateRequests = useCallback(() => { sequence.current++; }, []);
+  useEffect(() => { selectedRef.current = selectedId; }, [selectedId]);
   useEffect(() => {
-    const timer = setTimeout(() => { setSearch(query.trim()); setPage(1); }, 300);
-    return () => clearTimeout(timer);
-  }, [query]);
+    const timer = window.setTimeout(() => {
+      const next = { q: query.trim(), learner: learner.trim() };
+      setSearch(current => current.q === next.q && current.learner === next.learner ? current : next);
+      setAnsweredPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [query, learner]);
 
-  const loadInbox = useCallback(async () => {
-    const sequence = ++requestSequence.current;
-    setLoading(true);
-    setError(false);
+  const load = useCallback(async (background = false) => {
+    const request = ++sequence.current;
+    if (!background) setLoading(true);
     try {
-      const response = await getCreatorQaInboxAction({ ...context, courseId: courseId || undefined, status, q: search || undefined, date: date || undefined, sort, unread: unread || undefined, moderation, page, questionId: selectedIdRef.current || undefined });
-      if (sequence !== requestSequence.current) return;
-      if (!response.success || !response.data) { setError(true); return; }
-      setData(response.data);
-      if (!selectedIdRef.current && response.data.questions.length && window.matchMedia('(min-width: 768px)').matches) setSelectedId(response.data.questions[0].id);
-    } catch { if (sequence === requestSequence.current) setError(true); }
-    finally { if (sequence === requestSequence.current) setLoading(false); }
-  }, [context, courseId, status, search, date, sort, unread, moderation, page]);
+      const [pending, answered] = await Promise.all([
+        getCreatorQaInboxAction({ bucket: 'needs_reply', sort: 'oldest', page: pendingPage, limit: 10, questionId: selectedRef.current || undefined }),
+        getCreatorQaInboxAction({ ...context, courseId: courseId || undefined, bucket: 'replied', sort: 'last_reply', status, q: search.q || undefined, learner: search.learner || undefined, date: date || undefined, page: answeredPage, limit: 10, questionId: selectedRef.current || undefined }),
+      ]);
+      if (request !== sequence.current) return;
+      if (!pending.success || !pending.data || !answered.success || !answered.data) { setError(true); return; }
+      setData({ pending: pending.data, answered: answered.data });
+      setError(false);
+      const pendingLast = Math.max(1, pending.data.pagination.totalPages);
+      const answeredLast = Math.max(1, answered.data.pagination.totalPages);
+      if (pendingPage > pendingLast) setPendingPage(pendingLast);
+      if (answeredPage > answeredLast) setAnsweredPage(answeredLast);
+    } catch { if (request === sequence.current) setError(true); }
+    finally { if (request === sequence.current) setLoading(false); }
+  }, [context, courseId, status, search, date, pendingPage, answeredPage]);
 
-  useEffect(() => scheduleTask(() => void loadInbox()), [loadInbox, revision]);
   useEffect(() => {
-    const next = new URLSearchParams();
-    Object.entries({ ...context, courseId, status: status === 'all' ? '' : status, q: search, date, sort: sort === 'activity' ? '' : sort, unread: unread ? 'true' : '', moderation: moderation === 'all' ? '' : moderation, questionId: selectedId }).forEach(([key, value]) => { if (value) next.set(key, value); });
-    window.history.replaceState(null, '', `${window.location.pathname}${next.size ? `?${next}` : ''}`);
-  }, [context, courseId, status, search, date, sort, unread, moderation, selectedId]);
+    const cancel = scheduleTask(() => void load());
+    return () => { cancel(); invalidateRequests(); };
+  }, [load, invalidateRequests]);
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') void load(true); };
+    const timer = window.setInterval(refresh, 15_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+  }, [load]);
+  useEffect(() => {
+    const query = new URLSearchParams();
+    Object.entries({ ...context, courseId, status: status === 'all' ? '' : status, q: search.q, learner: search.learner, date, questionId: selectedId }).forEach(([key, value]) => { if (value) query.set(key, value); });
+    window.history.replaceState(null, '', `${window.location.pathname}${query.size ? `?${query}` : ''}`);
+  }, [context, courseId, status, search, date, selectedId]);
 
-  function chooseStatus(value: string) { setStatus(filterValue(value, statuses, 'all')); setPage(1); }
-  function clearFilters() { setContext({ creatorPathId: '', courseVersionId: '', lessonId: '' }); setCourseId(''); setQuery(''); setSearch(''); setDate(''); setUnread(false); setModeration('all'); setSort('activity'); chooseStatus('all'); }
-  const filtered = Boolean(context.creatorPathId || context.courseVersionId || context.lessonId || courseId || search || date || unread || moderation !== 'all' || status !== 'all');
-  const selectedSummary = data?.questions.find((question) => question.id === selectedId) ?? (data?.pinnedQuestion?.id === selectedId ? data.pinnedQuestion : null);
-  const statistics = data?.statistics;
-  const metrics = [
-    { label: 'Tổng câu hỏi', value: statistics?.total, Icon: MessageCircle, status: 'all' },
-    { label: 'Cần phản hồi', value: statistics?.needsReply, Icon: Clock3, status: 'unanswered' },
-    { label: 'Đã giải quyết', value: statistics?.resolved, Icon: CheckCircle2, status: 'resolved' },
-    { label: 'Phản hồi trung bình', value: statistics ? formatQaResponseTime(statistics.averageResponseSeconds) : undefined, Icon: Clock3, status: undefined },
-  ];
+  const pendingIds = new Set(data?.pending.questions.map(question => question.id));
+  const answeredQuestions = data?.answered.questions.filter(question => !pendingIds.has(question.id)) ?? [];
+  const summary = [...(data?.pending.questions ?? []), ...(data?.answered.questions ?? []), data?.pending.pinnedQuestion, data?.answered.pinnedQuestion].find(question => question?.id === selectedId) ?? null;
+  const filtered = Boolean(context.creatorPathId || context.courseVersionId || context.lessonId || courseId || query || learner || date || status !== 'all');
+  function clearFilters() { setContext(emptyContext); setCourseId(''); setQuery(''); setLearner(''); setSearch({ q: '', learner: '' }); setDate(''); setStatus('all'); setAnsweredPage(1); }
 
-  return (
-    <div className="flex min-w-0 flex-col gap-3 md:h-[calc(100dvh-6rem)] md:min-h-0">
-      <PageHeader className="py-0 md:py-0" title="Hỏi & Đáp" eyebrow="Creator Studio" description="Quản lý câu hỏi và hỗ trợ học viên trong các khóa học." variant="workspace" actions={<Button asChild variant="outline" className="gap-2"><Link href="/creator/studio/qa/faqs"><BookOpen className="size-4" />Kho FAQ</Link></Button>} />
-      <div className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Thống kê hỏi đáp">
-        {metrics.map(({ label, value, Icon, status: metricStatus }) => {
-          const content = <><span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="size-5" aria-hidden="true" /></span><span className="min-w-0 text-left"><span className="block text-xs text-muted-foreground">{label}</span><span className="mt-1 block text-xl font-bold tabular-nums text-foreground sm:text-2xl">{value === undefined ? '—' : value}</span></span></>;
-          const classes = 'glass-panel flex min-w-0 items-center gap-3 rounded-2xl border border-white/80 p-3 sm:p-4';
-          return metricStatus ? <button key={label} type="button" className={cn(classes, 'transition-colors hover:bg-background/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary')} onClick={() => chooseStatus(metricStatus)}>{content}</button>
-            : <div key={label} className={classes} title="Thời gian từ khi đặt câu hỏi đến phản hồi chính thức đầu tiên còn hợp lệ.">{content}</div>;
-        })}
+  return <div className="flex min-w-0 flex-col gap-8">
+    <PageHeader title="Hỏi & Đáp" description="Ưu tiên câu hỏi đang chờ phản hồi và theo dõi lịch sử hỗ trợ học viên." variant="workspace" actions={<div className="flex flex-wrap gap-2"><Button type="button" variant="outline" loading={loading} onClick={() => void load()}><RefreshCw className="size-4" aria-hidden="true" />Làm mới</Button><Button asChild variant="outline"><Link href="/creator/studio/qa/faqs"><BookOpen className="size-4" aria-hidden="true" />Kho FAQ</Link></Button></div>} />
+    {error && <div role="alert"><ErrorState compact title="Chưa cập nhật được danh sách câu hỏi" description="Danh sách đang hiển thị có thể chưa có phản hồi mới nhất. Hãy thử lại." onRetry={() => void load()} /></div>}
+    <section aria-labelledby="qa-pending-heading" className="min-w-0 overflow-hidden rounded-2xl border border-border/60 bg-white/80">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 p-5 sm:p-6"><div><h2 id="qa-pending-heading" className="text-lg font-semibold">Câu hỏi cần giải quyết <span className="ml-2 text-primary tabular-nums">{data?.pending.pagination.total ?? '—'}</span></h2><p className="mt-1 text-sm text-muted-foreground">Câu hỏi chờ lâu nhất được hiển thị trước. Học viên hỏi tiếp sẽ quay lại danh sách này.</p></div></header>
+      <QuestionsTable label="Câu hỏi cần giải quyết" questions={data?.pending.questions ?? []} loading={loading} ready={Boolean(data)} pending onSelect={setSelectedId} />
+      {data && <div className="border-t border-border/60 px-5 pb-5"><Pagination page={pendingPage} totalPages={Math.max(1, data.pending.pagination.totalPages)} onPageChange={setPendingPage} /></div>}
+    </section>
+    <section aria-labelledby="qa-answered-heading" className="min-w-0 overflow-hidden rounded-2xl border border-border/60 bg-white/80">
+      <header className="border-b border-border/60 p-5 sm:p-6"><h2 id="qa-answered-heading" className="text-lg font-semibold">Câu hỏi đã trả lời <span className="ml-2 tabular-nums text-muted-foreground">{data?.answered.pagination.total ?? '—'}</span></h2><p className="mt-1 text-sm text-muted-foreground">Sắp xếp theo phản hồi chính thức gần nhất. Mở hội thoại để xem toàn bộ trao đổi.</p></header>
+      <div className="flex flex-col gap-4 border-b border-border/60 p-5 sm:p-6" role="search" aria-label="Tìm và lọc câu hỏi đã trả lời">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">Tìm câu hỏi<div className="relative"><Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" aria-hidden="true" /><Input value={query} maxLength={120} onChange={event => setQuery(event.target.value)} placeholder="Nội dung hoặc tiêu đề câu hỏi" className="pl-9" /></div></label>
+          <label className="flex min-w-0 flex-col gap-2 text-sm font-medium">Learner<Input value={learner} maxLength={120} onChange={event => setLearner(event.target.value)} placeholder="Tên học viên" /></label>
+          <div className="flex min-w-0 flex-col gap-2"><span className="text-sm font-medium">Thời gian gửi</span><div className="flex min-w-0 gap-2"><div className="w-28 shrink-0"><SoftSelect aria-label="Loại bộ lọc thời gian" value={dateKind} options={[{ value: 'day', label: 'Theo ngày' }, { value: 'month', label: 'Theo tháng' }, { value: 'year', label: 'Theo năm' }]} onValueChange={value => { setDateKind(value as 'day' | 'month' | 'year'); setDate(''); setAnsweredPage(1); }} /></div><Input aria-label="Thời gian gửi" type={dateKind === 'year' ? 'number' : dateKind === 'month' ? 'month' : 'date'} min={dateKind === 'year' ? 1000 : undefined} max={dateKind === 'year' ? 9999 : undefined} value={date} onChange={event => { setDate(event.target.value); setAnsweredPage(1); }} /></div></div>
+          <div className="flex min-w-0 flex-col gap-2"><span className="text-sm font-medium">Content</span><SoftSelect aria-label="Lọc Content" value={courseId} options={[{ value: '', label: 'Tất cả Content' }, ...(data?.answered.courses ?? []).map(course => ({ value: course.id, label: course.title }))]} onValueChange={value => { setCourseId(value); setContext(current => ({ ...current, courseVersionId: '', lessonId: '' })); setAnsweredPage(1); }} /></div>
+          <div className="flex min-w-0 flex-col gap-2"><span className="text-sm font-medium">Trạng thái</span><SoftSelect aria-label="Trạng thái câu hỏi đã trả lời" value={status} options={statuses.map(value => ({ value, label: value === 'all' ? 'Tất cả trạng thái' : stateLabels[value.toUpperCase() as keyof typeof stateLabels] }))} onValueChange={value => { setStatus(value as CreatorInboxStatus); setAnsweredPage(1); }} /></div>
+        </div>
+        <details className="rounded-xl border border-border/60 p-4"><summary className="cursor-pointer text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Lộ trình, phiên bản và bài học</summary><div className="mt-4"><QaContextFilters enabled courseId={courseId} {...context} onChange={value => { setContext(value); setAnsweredPage(1); }} /></div></details>
+        {filtered && <Button type="button" variant="ghost" className="self-end" onClick={clearFilters}>Xóa bộ lọc</Button>}
       </div>
-      <section className="glass-panel flex min-h-0 min-w-0 flex-col overflow-hidden md:flex-1 rounded-2xl border border-white/80" aria-label="Hộp thư hỏi đáp">
-        <div className="flex flex-wrap items-center gap-3 border-b border-border/50 p-4">
-          <div className="mr-auto"><h2 className="text-base font-bold">Hộp thư hỏi đáp</h2><p className="text-xs text-muted-foreground">Quản lý hội thoại theo khóa học.</p></div>
-          <div className="relative min-w-0 flex-1 basis-44 sm:max-w-72"><Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" /><Input aria-label="Tìm câu hỏi, học viên" placeholder="Tìm câu hỏi, học viên..." value={query} onChange={(event) => setQuery(event.target.value)} className="h-10 pl-9" maxLength={200} /></div>
-          <SoftSelect aria-label="Lọc khóa học" className="w-full sm:w-48" size="sm" value={courseId} options={[{ value: '', label: 'Tất cả khóa học' }, ...(data?.courses ?? []).map((course) => ({ value: course.id, label: course.title }))]} onValueChange={(value) => { setCourseId(value); setSelectedId(''); setContext((current) => ({ ...current, courseVersionId: '', lessonId: '' })); setPage(1); }} />
-          <Popover open={filtersOpen} onOpenChange={setFiltersOpen}><PopoverTrigger asChild><Button type="button" variant="outline" className="gap-1.5"><Filter className="size-4" />Lọc</Button></PopoverTrigger>
-            <PopoverContent fitToAnchor align="end" aria-label="Bộ lọc hỏi đáp" onMouseDown={(event) => event.stopPropagation()} className="flex max-h-[65dvh] w-[min(20rem,calc(100vw-2rem))] flex-col gap-3 overflow-auto p-4">
-              <QaContextFilters enabled={filtersOpen} courseId={courseId} {...context} onChange={(next) => { setContext(next); setPage(1); }} />
-              <SoftSelect aria-label="Loại bộ lọc thời gian" size="sm" value={dateKind} onValueChange={(value) => { setDateKind(value === 'year' ? 'year' : value === 'month' ? 'month' : 'day'); setDate(''); setPage(1); }} options={[{ value: 'day', label: 'Theo ngày' }, { value: 'month', label: 'Theo tháng' }, { value: 'year', label: 'Theo năm' }]} />
-              <label className="flex flex-col gap-1 text-xs font-semibold">Thời gian đặt câu hỏi<Input type={dateKind === 'year' ? 'number' : dateKind === 'month' ? 'month' : 'date'} min={dateKind === 'year' ? 1000 : undefined} max={dateKind === 'year' ? 9999 : undefined} value={date} onChange={(event) => { setDate(event.target.value); setPage(1); }} /></label>
-              <SoftSelect aria-label="Sắp xếp câu hỏi" size="sm" value={sort} onValueChange={(value) => { setSort(filterValue(value, sorts, 'activity')); setPage(1); }} options={[{ value: 'activity', label: 'Hoạt động gần nhất' }, { value: 'newest', label: 'Mới nhất' }, { value: 'oldest', label: 'Cũ nhất' }]} />
-              <SoftSelect aria-label="Trạng thái kiểm duyệt" size="sm" value={moderation} onValueChange={(value) => { setModeration(filterValue(value, moderations, 'all')); setPage(1); }} options={[{ value: 'all', label: 'Mọi trạng thái kiểm duyệt' }, { value: 'locked', label: 'Đã khóa' }, { value: 'hidden', label: 'Đã ẩn' }]} />
-              <label className="flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" checked={unread} onChange={(event) => { setUnread(event.target.checked); setPage(1); }} className="size-4 accent-primary" />Chỉ câu hỏi chưa đọc</label>
-              <Button type="button" variant="outline" size="sm" onClick={clearFilters}>Xóa bộ lọc</Button>
-            </PopoverContent>
-          </Popover>
-          <Button type="button" variant="ghost" size="icon" aria-label="Làm mới hộp thư" title="Làm mới hộp thư" onClick={() => setRevision((value) => value + 1)} disabled={loading}><RefreshCw className={cn('size-4', loading && 'animate-spin')} /></Button>
-        </div>
-        {error ? <div role="alert" className="p-3"><ErrorState compact title="Chưa tải được hộp thư" description="Vui lòng thử tải lại để xem dữ liệu mới nhất." onRetry={() => void loadInbox()} /></div> : null}
-        <div className="grid min-h-[32rem] min-w-0 flex-1 md:min-h-0 md:grid-cols-[minmax(15rem,32%)_minmax(0,1fr)]">
-          <div className={cn('flex min-h-0 min-w-0 flex-col border-border/50 md:border-r', showMobileDetail && 'hidden md:flex')}>
-            <div className="flex flex-wrap items-center gap-1 border-b border-border/50 p-2" role="group" aria-label="Trạng thái câu hỏi">
-              {[{ value: 'all', label: 'Tất cả', count: data?.counts.all }, { value: 'unanswered', label: 'Cần xử lý', count: data?.counts.unanswered }, { value: 'answered', label: 'Đã phản hồi', count: data?.counts.answered }].map((tab) => <Button key={tab.value} type="button" size="sm" variant={status === tab.value ? 'default' : 'ghost'} aria-pressed={status === tab.value} className="h-9 px-2 text-xs" onClick={() => chooseStatus(tab.value)}>{tab.label}{tab.count !== undefined ? ` (${tab.count})` : ''}</Button>)}
-              <div className="min-w-28 flex-1"><SoftSelect aria-label="Trạng thái khác" size="sm" value={['all', 'unanswered', 'answered'].includes(status) ? 'all' : status} onValueChange={chooseStatus} options={[{ value: 'all', label: 'Tất cả' }, { value: 'pending', label: 'Chờ phản hồi' }, { value: 'follow_up', label: 'Học viên hỏi tiếp' }, { value: 'resolved', label: 'Đã giải quyết' }, { value: 'closed', label: 'Đã đóng' }]} /></div>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2" aria-busy={loading}>
-              {loading && !data ? [0, 1, 2, 3].map((key) => <Skeleton key={key} className="h-28 shrink-0" />) : null}
-              {data?.questions.map((question) => <QuestionItem key={question.id} question={question} selected={question.id === selectedId} onSelect={() => { setSelectedId(question.id); setShowMobileDetail(true); }} />)}
-              {!loading && !error && data?.questions.length === 0 ? <EmptyState compact icon={MessageCircle} title={filtered ? 'Không tìm thấy câu hỏi phù hợp với bộ lọc.' : 'Chưa có câu hỏi'} description={filtered ? undefined : 'Khi học viên đặt câu hỏi, các câu hỏi sẽ xuất hiện tại đây.'} action={filtered ? <Button size="sm" variant="outline" onClick={clearFilters}>Xóa bộ lọc</Button> : undefined} /> : null}
-            </div>
-            <div className="shrink-0 px-2 pb-3"><Pagination className="flex-wrap pt-1" page={data?.pagination.page ?? page} totalPages={data?.pagination.totalPages ?? 1} onPageChange={setPage} /></div>
-          </div>
-          <div className={cn('flex min-h-0 min-w-0 flex-col', !showMobileDetail && 'hidden md:flex')}>
-            {selectedId ? <QaConversationDetail key={selectedId} questionId={selectedId} summary={selectedSummary} draft={drafts[selectedId] ?? ''} onDraftChange={(value) => setDrafts((current) => ({ ...current, [selectedId]: value }))} onBack={() => setShowMobileDetail(false)} onChanged={() => setRevision((value) => value + 1)} /> : <div className="m-auto p-8 text-center text-sm text-muted-foreground"><MessageCircle className="mx-auto mb-3 size-8" />Chọn một câu hỏi để xem chi tiết hội thoại.</div>}
-          </div>
-        </div>
-      </section>
-    </div>
-  );
+      <QuestionsTable label="Câu hỏi đã trả lời" questions={answeredQuestions} loading={loading} ready={Boolean(data)} pending={false} onSelect={setSelectedId} />
+      {data && <div className="border-t border-border/60 px-5 pb-5"><Pagination page={answeredPage} totalPages={Math.max(1, data.answered.pagination.totalPages)} onPageChange={setAnsweredPage} /></div>}
+    </section>
+    <Dialog open={Boolean(selectedId)} onOpenChange={open => { if (!open) setSelectedId(''); }} aria-labelledby="qa-conversation-dialog-title">
+      <DialogContent onClose={() => setSelectedId('')} className="flex h-[min(88dvh,960px)] min-w-0 max-w-5xl flex-col overflow-hidden p-0">
+        <DialogTitle id="qa-conversation-dialog-title" className="sr-only">Hội thoại hỏi đáp</DialogTitle>
+        {selectedId && <QaConversationDetail key={selectedId} questionId={selectedId} summary={summary} draft={drafts[selectedId] ?? ''} onDraftChange={value => setDrafts(current => ({ ...current, [selectedId]: value }))} onBack={() => setSelectedId('')} onChanged={() => void load(true)} />}
+      </DialogContent>
+    </Dialog>
+  </div>;
 }
 
-function QuestionItem({ question, selected, onSelect }: { question: CreatorQaInboxQuestionDto; selected: boolean; onSelect: () => void }) {
-  return <button type="button" aria-current={selected ? 'true' : undefined} className={cn('flex shrink-0 flex-col gap-1 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary', selected ? 'border-primary/40 bg-primary/10' : 'border-transparent bg-background/65 hover:border-border hover:bg-background')} onClick={onSelect}>
-    <div className="flex items-center justify-between gap-2"><Badge variant={question.state === 'PENDING' || question.state === 'FOLLOW_UP' ? 'warning' : question.state === 'RESOLVED' ? 'success' : 'secondary'} className="text-[10px]">{stateLabels[question.state]}</Badge>{question.isUnread ? <span className="size-2 rounded-full bg-primary" aria-label="Chưa đọc" /> : null}{question.lockedAt ? <span className="text-[10px] text-muted-foreground">Đã khóa</span> : null}</div>
-    <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{question.title}</h3>
-    <p className="line-clamp-1 text-[11px] text-muted-foreground">{question.courseTitle}{question.lessonTitle ? ` · ${question.lessonTitle}` : ''}</p>
-    <p className="flex w-full min-w-0 justify-between gap-2 text-[11px] text-muted-foreground"><span className="truncate">{question.userName || 'Học viên'}</span><span className="shrink-0">{question.answerCount} phản hồi</span></p>
-  </button>;
+function QuestionsTable({ label, questions, loading, ready, pending, onSelect }: {
+  label: string; questions: CreatorQaInboxQuestionDto[]; loading: boolean; ready: boolean; pending: boolean; onSelect: (id: string) => void;
+}) {
+  if (!ready && !loading) return <p className="p-6 text-sm text-muted-foreground">Chưa tải được danh sách. Hãy thử lại.</p>;
+  if (!ready) return <div role="status" aria-label={`Đang tải ${label.toLowerCase()}`} className="flex flex-col gap-3 p-6">{[0, 1, 2].map(key => <Skeleton key={key} className="h-16" />)}</div>;
+  if (!questions.length) return <div className="p-6"><EmptyState compact icon={MessageCircle} title={pending ? 'Không có câu hỏi đang chờ phản hồi' : 'Chưa có câu hỏi đã trả lời phù hợp'} description={pending ? 'Các câu hỏi mới hoặc học viên hỏi tiếp sẽ xuất hiện tại đây.' : 'Câu hỏi sẽ được chuyển đến đây sau khi bạn gửi phản hồi chính thức.'} /></div>;
+  return <div className="max-w-full overflow-x-auto" aria-busy={loading}>
+    <table aria-label={label} className="w-full min-w-[760px] text-left text-sm">
+      <thead className="border-b border-border/60 bg-muted/30 text-xs text-muted-foreground"><tr><th scope="col" className="p-4 font-medium">Learner</th><th scope="col" className="p-4 font-medium">Câu hỏi</th><th scope="col" className="p-4 font-medium">Lộ trình · bài học</th><th scope="col" className="p-4 font-medium">{pending ? 'Thời gian gửi' : 'Phản hồi gần nhất'}</th><th scope="col" className="p-4 text-right font-medium">Thao tác</th></tr></thead>
+      <tbody className="divide-y divide-border/60">{questions.map(question => <tr key={question.id} className="align-top transition-colors hover:bg-muted/20">
+        <td className="max-w-44 p-4"><div className="flex items-center gap-2"><UserAvatar alt={question.userName || 'Học viên'} size="xs" /><span className="break-words font-medium">{question.userName || 'Học viên'}</span></div></td>
+        <td className="w-[34%] min-w-52 p-4"><p className="line-clamp-2 break-words font-medium">{question.title}</p><p className="mt-1 line-clamp-2 break-words text-xs leading-5 text-muted-foreground">{question.content}</p><Badge variant={pending ? 'warning' : question.state === 'RESOLVED' ? 'success' : 'secondary'} className="mt-2">{stateLabels[question.state]}</Badge></td>
+        <td className="max-w-60 p-4"><p className="line-clamp-2 break-words">{question.creatorPathTitle || (question.creatorPathId ? 'Lộ trình đã liên kết' : 'Ngoài lộ trình')}</p><p className="mt-1 line-clamp-2 break-words text-xs leading-5 text-muted-foreground">{question.courseTitle}{question.lessonTitle ? ` · ${question.lessonTitle}` : ''}</p></td>
+        <td className="whitespace-nowrap p-4 text-xs text-muted-foreground"><time dateTime={pending ? question.createdAt : question.lastOfficialAnswerAt ?? question.lastActivityAt}>{formatDateTimeVi(pending ? question.createdAt : question.lastOfficialAnswerAt ?? question.lastActivityAt)}</time></td>
+        <td className="p-4 text-right"><Button type="button" variant={pending ? 'default' : 'outline'} size="sm" onClick={() => onSelect(question.id)}>{pending ? 'Trả lời' : 'Xem hội thoại'}</Button></td>
+      </tr>)}</tbody>
+    </table>
+  </div>;
 }
