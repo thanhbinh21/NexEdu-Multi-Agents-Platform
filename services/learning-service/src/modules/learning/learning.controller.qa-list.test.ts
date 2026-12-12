@@ -4,6 +4,8 @@ const courseClient = vi.hoisted(() => ({
   getCourseById: vi.fn(),
   getCourseVersionById: vi.fn(),
   getCreatorPathQaContext: vi.fn(),
+  getCreatorCourseCatalog: vi.fn(),
+  getCreatorPathsMetadataBatch: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('../../infrastructure/clients/course-client.js', () => ({
@@ -13,7 +15,14 @@ vi.mock('../../infrastructure/clients/course-client.js', () => ({
   getLessonById: vi.fn(),
   getCreatorPathPurchaseManifest: vi.fn(),
   getCreatorContentCatalog: vi.fn(),
-  getCreatorCourseCatalog: vi.fn(),
+  getCreatorCourseCatalog: courseClient.getCreatorCourseCatalog,
+  getCreatorPathsMetadataBatch: courseClient.getCreatorPathsMetadataBatch,
+}));
+
+vi.mock('../../infrastructure/clients/auth-client.js', () => ({
+  getUsersBatch: vi.fn().mockResolvedValue({ 'student-1': { name: 'Learner One', role: 'STUDENT' } }),
+  checkCreatorMutationEligibility: vi.fn().mockResolvedValue({ allowed: true }),
+  getUserDisplayName: vi.fn(),
 }));
 
 import { LearningController } from './learning.controller.js';
@@ -120,6 +129,14 @@ describe('LearningController scoped /qa/my listing', () => {
         lessonId: 'lesson-1',
       }),
     }));
+  });
+
+  it('scopes the general course Q&A endpoint to the signed-in learner too', async () => {
+    const { controller, prisma } = createController();
+    const req = { ...createRequest({ courseVersionId }), params: { courseId } };
+    const response = await controller.listQuestions(req);
+    expect(response).toMatchObject({ success: true });
+    expect(prisma.question.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: actorId }) }));
   });
 
   it('rejects scoped listing when the course enrollment has been revoked', async () => {
@@ -305,5 +322,51 @@ describe('LearningController scoped /qa/my listing', () => {
       where: expect.objectContaining({ userId: actorId, OR: [{ courseId, courseVersionId }] }),
     }));
     expect(prisma.enrollment.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('Creator Q&A inbox queue and reply history', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    courseClient.getCreatorCourseCatalog.mockResolvedValue([{ id: courseId, title: 'API Content' }]);
+    courseClient.getCourseById.mockResolvedValue({ id: courseId, instructorId: 'creator-1', creatorResourceKind: 'COURSE', qaEnabled: true });
+    courseClient.getCourseVersionById.mockResolvedValue({ id: courseVersionId, courseId, sections: [] });
+    courseClient.getCreatorPathsMetadataBatch.mockResolvedValue({});
+  });
+  function inbox(query: Record<string, unknown>) {
+    const prisma = {
+      question: { groupBy: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null) },
+      answer: { groupBy: vi.fn().mockResolvedValue([]) },
+      $queryRaw: vi.fn().mockResolvedValue([{ averageResponseSeconds: null }]),
+    };
+    const controller = new LearningController(prisma as never, {} as never);
+    const req = { ...createRequest(query), user: { userId: 'creator-1', userRole: 'CREATOR' } };
+    return { prisma, controller, req };
+  }
+  it.each([{ bucket: 'invalid' }, { sort: 'invalid' }, { learner: 'x'.repeat(121) }])('rejects invalid inbox filters before querying (%j)', async query => {
+    const { controller, prisma, req } = inbox(query);
+    const result = await controller.listCreatorQaInbox(req);
+    expect(result).toMatchObject({ success: false, code: 400 });
+    expect(prisma.question.findMany).not.toHaveBeenCalled();
+  });
+  it('keeps actionable pending questions oldest first', async () => {
+    const { controller, prisma, req } = inbox({ bucket: 'needs_reply', sort: 'oldest' });
+    expect(await controller.listCreatorQaInbox(req)).toMatchObject({ success: true });
+    const query = prisma.question.findMany.mock.calls[0][0];
+    expect(query.orderBy).toEqual([{ createdAt: 'asc' }, { id: 'asc' }]);
+    expect(query.where.AND).toContainEqual({ AND: [{ state: { in: ['PENDING', 'FOLLOW_UP'] } }, { lockedAt: null }, { id: { in: [] } }] });
+  });
+  it('paginates by latest visible official reply and excludes the pending queue', async () => {
+    const { controller, prisma, req } = inbox({ bucket: 'replied', sort: 'last_reply', page: '2', limit: '10' });
+    const result = await controller.listCreatorQaInbox(req);
+    expect(result).toMatchObject({ success: true, data: { pagination: { page: 2, limit: 10 } } });
+    expect(prisma.answer.groupBy).toHaveBeenCalledWith(expect.objectContaining({
+      by: ['questionId'], _max: { createdAt: true }, skip: 10, take: 10,
+      orderBy: [{ _max: { createdAt: 'desc' } }, { questionId: 'desc' }],
+      where: expect.objectContaining({ isOfficialAnswer: true, isHidden: false, deletedAt: null, question: expect.objectContaining({ courseId: { in: [courseId] }, visibility: 'COURSE', deletedAt: null }) }),
+    }));
+    const scope = prisma.answer.groupBy.mock.calls[0][0].where.question;
+    expect(scope.AND).toContainEqual({ answers: { some: { isOfficialAnswer: true, isHidden: false, deletedAt: null } }, NOT: { AND: [{ state: { in: ['PENDING', 'FOLLOW_UP'] } }, { lockedAt: null }, { id: { in: [] } }] } });
   });
 });

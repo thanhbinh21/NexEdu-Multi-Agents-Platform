@@ -77,6 +77,13 @@ export function QaConversationDetail({ questionId, summary, draft, onDraftChange
     return () => { cancel(); invalidateRequests(); };
   }, [questionId, reload, invalidateRequests]);
 
+  const remoteActivity = summary?.lastActivityAt;
+  const loadedActivity = question?.lastActivityAt;
+  useEffect(() => {
+    if (!remoteActivity || !loadedActivity || remoteActivity === loadedActivity) return;
+    return scheduleTask(() => { setHistory(null); void reload(); });
+  }, [remoteActivity, loadedActivity, reload]);
+
   const loadNote = useCallback(async () => {
     setNoteError(false);
     try { const response = await getQaQuestionNoteAction(questionId); if (!response.success || !response.data) { setNoteError(true); return; } setNote(response.data.note ?? ''); setNoteUpdatedAt(response.data.updatedAt ?? null); setNoteLoaded(true); }
@@ -104,6 +111,7 @@ export function QaConversationDetail({ questionId, summary, draft, onDraftChange
       setHistory(null);
       await reload();
       onChanged();
+      window.dispatchEvent(new Event('creator:work-updated'));
       requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }));
       toast('success', 'Đã gửi phản hồi.');
     } catch { toast('error', 'Chưa gửi được phản hồi. Nội dung đang soạn vẫn được giữ.'); }
@@ -113,7 +121,7 @@ export function QaConversationDetail({ questionId, summary, draft, onDraftChange
   async function transition(state: string) {
     if (busy || state === question?.state) return;
     setBusy(true);
-    try { const response = await changeQaQuestionStateAction(questionId, state as QaBusinessState); if (!response.success) { toast('error', 'Chưa thay đổi được trạng thái. Vui lòng thử lại.'); return; } setHistory(null); await reload(); onChanged(); }
+    try { const response = await changeQaQuestionStateAction(questionId, state as QaBusinessState); if (!response.success) { toast('error', 'Chưa thay đổi được trạng thái. Vui lòng thử lại.'); return; } setHistory(null); await reload(); onChanged(); window.dispatchEvent(new Event('creator:work-updated')); }
     catch { toast('error', 'Chưa thay đổi được trạng thái. Vui lòng thử lại.'); }
     finally { setBusy(false); }
   }

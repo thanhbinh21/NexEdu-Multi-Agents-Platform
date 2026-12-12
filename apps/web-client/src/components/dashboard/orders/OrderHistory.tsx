@@ -123,7 +123,7 @@ export async function OrderHistory() {
 
       <div className="space-y-4">
         {orders.map((order) => (
-          <Card key={order.id} className="glass-panel rounded-2xl border-white/70 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass">
+          <Card key={order.id} className="glass-panel rounded-2xl border-white/70">
             <CardHeader className="flex flex-col gap-3 pb-3 md:flex-row md:items-start md:justify-between border-b border-white/50">
               <div className="min-w-0">
                 <CardTitle className="break-all text-base font-bold text-foreground">Đơn #{order.paymentCode}</CardTitle>
@@ -136,22 +136,22 @@ export async function OrderHistory() {
             <CardContent className="space-y-4 pt-4 text-sm">
               <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  <p className="text-xs font-medium text-muted-foreground">
                     {order.productType === 'CREATOR_PATH' ? 'Lộ trình Creator' : 'Khóa học'}
                   </p>
                   <p className="mt-1 font-semibold text-foreground">{courseLabel(order)}</p>
                 </div>
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Tổng tiền</p>
-                  <p className="mt-1 font-extrabold text-primary">{formatCurrency(order.amount, order.currency)}</p>
+                  <p className="text-xs font-medium text-muted-foreground">Tổng tiền</p>
+                  <p className="mt-1 font-semibold tabular-nums text-foreground">{formatCurrency(order.amount, order.currency)}</p>
                 </div>
               </div>
-              <div className="flex min-w-0 flex-col items-start gap-3 border-t border-white/50 pt-4">
+              <div className="flex min-w-0 flex-col items-stretch gap-3 border-t border-border/60 pt-4 sm:items-end">
                 {order.checkoutEnabled === false && <p className="text-xs text-muted-foreground">Chức năng thanh toán trực tuyến hiện tạm đóng. Lịch sử đơn hàng và quyền học của bạn vẫn được giữ nguyên.</p>}
                 {order.productType === 'CREATOR_PATH' && order.creatorPathSlug ? (
-                  <Button asChild variant="outline">
+                  <Button asChild variant={order.status === 'COMPLETED' || order.status === 'PENDING' ? 'default' : 'outline'} className="h-10 gap-2 sm:w-auto">
                     <Link href={`/creator-paths/${encodeURIComponent(order.creatorPathSlug)}`}>
-                      {order.status === 'PENDING' ? 'Tiếp tục lộ trình' : 'Mở lộ trình'}
+                      <ArrowRight className="size-4" aria-hidden="true" />{order.status === 'PENDING' ? 'Tiếp tục thanh toán' : order.status === 'COMPLETED' ? 'Vào lộ trình' : 'Xem lộ trình'}
                     </Link>
                   </Button>
                 ) : order.courseId ? (

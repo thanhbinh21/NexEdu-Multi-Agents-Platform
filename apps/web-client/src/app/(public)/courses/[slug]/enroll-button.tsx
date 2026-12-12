@@ -240,6 +240,7 @@ export function EnrollButton({
     );
   }
 
+  const waitingForAccess = activeOrder?.status === 'COMPLETED';
   const paidButtonLabel = activeOrder?.status === 'COMPLETED'
     ? 'Kiểm tra quyền học'
     : activeOrder?.status === 'PENDING'
@@ -248,10 +249,10 @@ export function EnrollButton({
 
   return (
     <div className="flex w-full flex-col items-stretch gap-2">
-      <Button onClick={handleClick} disabled={isLoading} className="w-full whitespace-normal px-3 text-center font-bold shadow-md">
-        {isLoading && <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />}
-        {!isLoading && !isFree && <ShoppingCart className="mr-2 size-4" aria-hidden="true" />}
-        {isFree ? `Đăng ký ${resourceLabel} miễn phí` : paidButtonLabel}
+      <Button onClick={handleClick} disabled={isLoading || waitingForAccess} aria-busy={isLoading || waitingForAccess} className="w-full whitespace-normal px-3 text-center font-bold shadow-md">
+        {(isLoading || waitingForAccess) && <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />}
+        {!isLoading && !waitingForAccess && !isFree && <ShoppingCart className="mr-2 size-4" aria-hidden="true" />}
+        {waitingForAccess ? 'Đã thanh toán. Đang mở quyền học…' : isFree ? `Đăng ký ${resourceLabel} miễn phí` : paidButtonLabel}
       </Button>
       {errorStr && <p className="text-xs font-semibold text-red-500">{errorStr}</p>}
 

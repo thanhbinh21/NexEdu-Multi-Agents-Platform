@@ -143,6 +143,13 @@ export interface CourseDto {
   promise?: CourseCurriculumDto['promise'] | null;
   completionPolicy?: { completionMode?: 'CONTENT_ONLY' | 'ASSESSED'; requiredAssessmentKeys?: string[]; outcomeMappings?: import('@lms/types').CourseOutcomeMapping[] } | null;
   authoringDraft?: {
+    metadata?: {
+      title?: string;
+      description?: string;
+      level?: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+      thumbnail?: string;
+      categoryId?: string | null;
+    };
     creatorContentFormat?: 'VIDEO' | 'ARTICLE';
     creatorContentDocument?: import('@lms/types').CreatorContentDocument;
     creatorContent?: import('@lms/types').CreatorContentSnapshot | null;

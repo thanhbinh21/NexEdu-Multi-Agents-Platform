@@ -46,9 +46,9 @@ describe('QaPanel', () => {
 
   it('uses official-answer permission and Q&A context for composer copy while preserving follow-up wording', () => {
     expect(getQaReplyCopy({ permissions: { canFollowUp: false, canCreateOfficialAnswer: false }, contentMode: false })).toEqual({
-      label: 'Phản hồi giữa học viên',
-      placeholder: 'Chia sẻ cách hiểu hoặc kinh nghiệm của bạn với người đặt câu hỏi...',
-      submitLabel: 'Gửi phản hồi',
+      label: 'Bổ sung thông tin',
+      placeholder: 'Bổ sung điều bạn đã thử, ví dụ hoặc phần chưa rõ để Creator giải đáp.',
+      submitLabel: 'Gửi bổ sung',
     });
     expect(getQaReplyCopy({ permissions: { canFollowUp: false, canCreateOfficialAnswer: true }, creatorPathId: 'path-1', contentMode: false })).toEqual({
       label: 'Phản hồi chính thức · Chủ lộ trình',
@@ -57,17 +57,17 @@ describe('QaPanel', () => {
     });
     expect(getQaReplyCopy({ permissions: { canFollowUp: false, canCreateOfficialAnswer: true }, contentMode: true }).label).toContain('Chủ nội dung');
     expect(getQaReplyCopy({ permissions: { canFollowUp: true, canCreateOfficialAnswer: false }, contentMode: false })).toEqual({
-      label: 'Hỏi tiếp',
-      placeholder: 'Bạn còn điểm nào chưa rõ?',
+      label: 'Hỏi thêm',
+      placeholder: 'Bạn còn điểm nào chưa rõ trong phản hồi của Creator?',
       submitLabel: 'Gửi câu hỏi tiếp',
     });
   });
 
-  it('distinguishes official owner answers, learner follow-ups, and peer contributions', () => {
+  it('distinguishes official owner answers, learner follow-ups, and private learner replies', () => {
     expect(getQaAnswerBadgeLabel({ isOfficialAnswer: true }, { creatorPathId: 'path-1', contentMode: false })).toBe('Chủ lộ trình · Phản hồi chính thức');
     expect(getQaAnswerBadgeLabel({ isOfficialAnswer: true }, { contentMode: true })).toBe('Chủ nội dung · Phản hồi chính thức');
     expect(getQaAnswerBadgeLabel({ isOfficialAnswer: false, isQuestionAuthor: true }, { contentMode: false })).toBe('Hỏi tiếp');
-    expect(getQaAnswerBadgeLabel({ isOfficialAnswer: false, isQuestionAuthor: false }, { contentMode: false })).toBe('Chia sẻ từ học viên');
+    expect(getQaAnswerBadgeLabel({ isOfficialAnswer: false, isQuestionAuthor: false }, { contentMode: false })).toBe('Phản hồi');
   });
 
   it('does not claim Q&A is disabled before the server confirms availability', () => {
@@ -86,7 +86,8 @@ describe('QaPanel', () => {
     );
 
     expect(markup).toContain('Hỏi đáp bài học');
-    expect(markup).toContain('Trao đổi với Creator, học viên khác và xem câu hỏi thường gặp.');
+    expect(markup).toContain('Trao đổi riêng với Creator về bài học của bạn và xem câu hỏi thường gặp.');
+    expect(markup).not.toContain('học viên khác');
     expect(markup).not.toContain('Đặt câu hỏi');
     expect(markup).not.toContain('Phiên bản khóa học này chưa bao gồm Q&amp;A cùng Creator.');
   });

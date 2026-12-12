@@ -30,7 +30,7 @@ interface FailedQueueRequest {
   append: boolean;
 }
 
-export function CreatorPracticeReviewQueue() {
+export function CreatorPracticeReviewQueue({ initialSubmissionId }: { initialSubmissionId?: string } = {}) {
   const [queue, dispatch] = useReducer(creatorPracticeQueueReducer, initialCreatorPracticeQueueState);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -59,7 +59,19 @@ export function CreatorPracticeReviewQueue() {
     setLoading(!append);
     setLoadingMore(append);
     try {
-      const result = await getCreatorPracticeSubmissionQueueAction({ status, cursor, limit: 25 });
+      let result = await getCreatorPracticeSubmissionQueueAction({ status, cursor, limit: 25 });
+      if (initialSubmissionId && !cursor && result.success) {
+        const loaded = [...result.data.items];
+        const seen = new Set<string>();
+        while (result.success && result.data.nextCursor && !loaded.some(item => item.id === initialSubmissionId)) {
+          const nextCursor = result.data.nextCursor;
+          if (seen.has(nextCursor)) break;
+          seen.add(nextCursor);
+          result = await getCreatorPracticeSubmissionQueueAction({ status, cursor: nextCursor, limit: 25 });
+          if (result.success) loaded.push(...result.data.items);
+        }
+        if (result.success) result = { ...result, data: { ...result.data, items: loaded } };
+      }
       if (requestId !== queueRequestRef.current) return false;
       if (!result.success) {
         dispatch({ type: 'loadFailed' });
@@ -67,6 +79,7 @@ export function CreatorPracticeReviewQueue() {
         return false;
       }
       dispatch({ type: 'loaded', status, items: result.data.items, append });
+      if (initialSubmissionId && result.data.items.some(item => item.id === initialSubmissionId)) dispatch({ type: 'selected', submissionId: initialSubmissionId });
       setNextCursor(result.data.nextCursor);
       setReviewFeedback(null);
       return true;
@@ -81,7 +94,7 @@ export function CreatorPracticeReviewQueue() {
         setLoadingMore(false);
       }
     }
-  }, []);
+  }, [initialSubmissionId]);
 
   useEffect(() => {
     const timer = setTimeout(() => void loadQueue('SUBMITTED', null, false), 0);
@@ -152,6 +165,7 @@ export function CreatorPracticeReviewQueue() {
       setFailedRequest(null);
       const updatedItem: CreatorPracticeSubmissionQueueItemDto = { ...selected, ...result.data };
       dispatch({ type: 'reviewed', item: updatedItem });
+      window.dispatchEvent(new Event('creator:work-updated'));
       setReviewFeedback({ submissionId: selected.id, kind: 'success', message: `Đã lưu phản hồi: ${creatorPracticeReviewStatusLabel(status)}.` });
     } catch {
       setReviewFeedback({ submissionId: selected.id, kind: 'error', message: 'Chưa lưu được phản hồi. Ghi chú đang soạn vẫn được giữ; hãy thử lại.' });

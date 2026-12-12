@@ -1,9 +1,68 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { Prisma } from '../../../generated/prisma/index.js';
+import type { CreatorContentDocument } from '@lms/types';
 import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
 import { PrismaService } from '../../../infrastructure/database/prisma.service.js';
 import { withCourseDraftLock } from '../../curriculum/application/course-authoring-command.js';
 import { checkCreatorMutationEligibility } from '../../../infrastructure/clients/auth-client.js';
+
+function primaryLessonData(document: CreatorContentDocument): Prisma.LessonUncheckedUpdateInput {
+  const lesson = document.lesson;
+  if (lesson.format === 'VIDEO') {
+    return lesson.source.kind === 'YOUTUBE'
+      ? { title: lesson.title, sourceType: 'YOUTUBE', videoUrl: lesson.source.url, mediaAssetId: null, content: null }
+      : { title: lesson.title, sourceType: 'UPLOAD', videoUrl: null, mediaAssetId: lesson.source.mediaAssetId, content: null };
+  }
+  return {
+    title: lesson.title,
+    sourceType: 'UPLOAD',
+    videoUrl: null,
+    mediaAssetId: null,
+    content: lesson.source.kind === 'TEXT' ? lesson.source.body : null,
+  };
+}
+
+export async function syncCreatorContentPrimaryLesson(
+  tx: Prisma.TransactionClient,
+  courseId: string,
+  document: CreatorContentDocument,
+): Promise<CreatorContentDocument> {
+  const primaryLessons = await tx.lesson.findMany({
+    where: { draftRemovedAt: null, chapter: { courseId, draftRemovedAt: null } },
+    select: { id: true, title: true, sourceType: true, videoUrl: true, mediaAssetId: true, content: true },
+  });
+  if (primaryLessons.length !== 1) {
+    throw new BadRequestException('Creator Content must contain exactly one primary lesson.');
+  }
+  const currentLesson = primaryLessons[0]!;
+  const normalizedDocument: CreatorContentDocument = {
+    ...document,
+    lesson: { ...document.lesson, stableLessonKey: `lesson:${currentLesson.id}` },
+  };
+  const lessonData = primaryLessonData(normalizedDocument);
+  const mediaSourceChanged = currentLesson.sourceType !== lessonData.sourceType
+    || currentLesson.videoUrl !== (lessonData.videoUrl ?? null)
+    || currentLesson.mediaAssetId !== (lessonData.mediaAssetId ?? null);
+  const lessonContentChanged = currentLesson.title !== lessonData.title
+    || currentLesson.sourceType !== lessonData.sourceType
+    || currentLesson.videoUrl !== (lessonData.videoUrl ?? null)
+    || currentLesson.mediaAssetId !== (lessonData.mediaAssetId ?? null)
+    || currentLesson.content !== (lessonData.content ?? null);
+  if (lessonContentChanged) {
+    await tx.lesson.update({ where: { id: currentLesson.id }, data: lessonData });
+  }
+  if (mediaSourceChanged) {
+    await tx.lessonTranscript.updateMany({
+      where: { lessonId: currentLesson.id, lessonVersionId: null },
+      data: { status: 'STALE' },
+    });
+    await tx.transcriptJob.updateMany({
+      where: { lessonId: currentLesson.id, status: { in: ['QUEUED', 'PROCESSING'] } },
+      data: { status: 'STALE', phase: 'STALE', lastError: 'STALE_MEDIA', completedAt: new Date() },
+    });
+  }
+  return normalizedDocument;
+}
 
 @Injectable()
 export class CourseManagementService {
@@ -195,6 +254,12 @@ export class CourseManagementService {
       })) ?? 0) > 0;
       let nextAuthoringDraft = current.authoringDraft ? { ...current.authoringDraft } : {};
       if (validated.authoringDraft) nextAuthoringDraft = { ...nextAuthoringDraft, ...validated.authoringDraft };
+      const creatorContentDocument = current.creatorResourceKind === 'CONTENT'
+        ? validated.authoringDraft?.creatorContentDocument as CreatorContentDocument | undefined
+        : undefined;
+      if (creatorContentDocument) {
+        nextAuthoringDraft.creatorContentDocument = await syncCreatorContentPrimaryLesson(tx, courseId, creatorContentDocument);
+      }
       const { price: requestedPrice, ...nonPriceChanges } = validatedChanges;
       if (isPreviouslyPublished) {
         const prevMetadata = nextAuthoringDraft.metadata && typeof nextAuthoringDraft.metadata === 'object'

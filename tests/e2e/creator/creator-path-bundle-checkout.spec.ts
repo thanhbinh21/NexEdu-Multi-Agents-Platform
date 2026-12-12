@@ -35,6 +35,230 @@ function readPaymentDevelopmentConfig() {
 
 const paymentConfig = readPaymentDevelopmentConfig();
 
+test('two paid Learners keep Q&A private across every Learner surface @finance', async ({ page, browser }) => {
+  test.setTimeout(300_000);
+  expect(paymentConfig, 'Requires the established Development signed synthetic-payment configuration.').toBeTruthy();
+  const s = await creatorScenario();
+  const learners = [await s.actor('LEARNER'), await s.actor('LEARNER')];
+  const contexts: BrowserContext[] = [];
+  try {
+    const content = await s.article('CONTENT', false, 'paid private Q&A');
+    const path = await s.ok(s.creator.token, '/course/api/creator/learning-paths', 'POST', {
+      commandId: randomUUID(), expectedRevision: 0,
+      document: { schemaVersion: 2, pricingModel: 'PATH_FIXED', priceVnd: 75000,
+        title: `${s.marker} private Q&A`, description: 'Two paid learners exchange privately with their Creator.', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+        stages: [{ id: randomUUID(), title: 'Private questions', entries: [{ id: randomUUID(), kind: 'CONTENT', contentId: content.id, context: 'Ask about safe retries.' }] }] },
+    }, 201);
+    s.paths.push(path.id);
+    await s.ok(s.creator.token, `/course/api/creator/learning-paths/${path.id}/qa-configuration`, 'PATCH', { commandId: randomUUID(), expectedQaConfigurationRevision: 0, enabled: true });
+    await s.ok(s.creator.token, `/course/api/creator/learning-paths/${path.id}/publish`, 'POST', { commandId: randomUUID(), expectedRevision: path.draftRevision, expectedFingerprint: path.draftFingerprint });
+    const questions: Array<{ id: string; title: string; content: string }> = [];
+    const learnerPages: Page[] = [];
+    const scopes: string[] = [];
+    const lessonIds: string[] = [];
+    const replies = ['Private Creator answer for Learner A: retain request key A.', 'Private Creator answer for Learner B: retain request key B.'];
+    for (const [index, learner] of learners.entries()) {
+      const quote = await s.ok(learner.token, `/payment/api/creator-paths/${path.id}/quote`);
+      expect(quote.amount).toBe(75000);
+      const order = await s.ok(learner.token, `/payment/api/creator-paths/${path.id}/orders`, 'POST', { quoteId: quote.quoteId }, 201);
+      const payload = JSON.stringify({ id: `DEV-${randomUUID()}`, accountNumber: paymentConfig!.accountNumber, code: order.paymentInfo.paymentCode,
+        transferType: 'in', transferAmount: 75000, referenceCode: `synthetic-private-qa-${index}` });
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = `sha256=${createHmac('sha256', paymentConfig!.webhookSecret).update(`${timestamp}.${payload}`).digest('hex')}`;
+      const callback = await page.request.post(`${process.env.GATEWAY_URL || 'http://localhost:8000'}/payment/api/sepay/webhook`, {
+        data: payload, headers: { 'content-type': 'application/json', 'x-sepay-timestamp': timestamp, 'x-sepay-signature': signature },
+      });
+      expect(callback.status()).toBe(200);
+      await expect.poll(async () => (await s.call(learner.token, `/learning/api/creator-paths/${path.id}/manifest`)).body.data?.sourceOrderId, { timeout: 45_000 }).toBe(order.orderId);
+      const manifest = await s.ok(learner.token, `/learning/api/creator-paths/${path.id}/manifest`);
+      const learn = await s.ok(learner.token, `/learning/api/learn/${content.id}?creatorPathId=${path.id}&creatorPathRevision=${manifest.pathRevision}`);
+      const lessonId = learn.chapters[0].lessons[0].id;
+      lessonIds.push(lessonId);
+      scopes.push(`courseVersionId=${learn.course.courseVersionId}&creatorPathId=${path.id}&creatorPathRevision=${manifest.pathRevision}`);
+      const context = await browser.newContext({ baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000' });
+      contexts.push(context);
+      const learnerPage = await context.newPage();
+      learnerPages.push(learnerPage);
+      await s.openLearnerPage(learnerPage, learner, `/learn/${content.id}/lesson/${lessonId}?creatorPathId=${path.id}&creatorPathRevision=${manifest.pathRevision}`);
+      await learnerPage.getByRole('tab', { name: 'Q&A', exact: true }).click();
+      await learnerPage.getByRole('button', { name: 'Đặt câu hỏi', exact: true }).click();
+      const title = `${s.marker} Learner ${index === 0 ? 'A' : 'B'} private question`;
+      const body = `Private question body ${index}: how should I handle my retry?`;
+      await learnerPage.getByLabel('Tiêu đề câu hỏi', { exact: true }).fill(title);
+      await learnerPage.getByLabel('Nội dung câu hỏi', { exact: true }).fill(body);
+      await learnerPage.getByRole('button', { name: 'Gửi câu hỏi', exact: true }).click();
+      await expect(learnerPage.getByText(title, { exact: true }).filter({ visible: true }).first()).toBeVisible();
+      const list = await s.ok(learner.token, `/learning/api/courses/${content.id}/qa?${scopes[index]}`);
+      expect(list.pagination.total).toBe(1);
+      expect(list.items).toHaveLength(1);
+      expect(list.items[0].userId).toBe(learner.id);
+      questions.push({ id: list.items[0].id, title, content: body });
+    }
+    console.info('[private-qa] two separate paid orders fulfilled; both Learners posted through lesson UI');
+
+    // The Creator must see both owners and answer each distinct conversation through the UI.
+    await s.signIn(page, s.creator.email, '/creator/studio/qa');
+    const pending = page.getByRole('table', { name: 'Câu hỏi cần giải quyết', exact: true });
+    for (const [index, question] of questions.entries()) {
+      const row = pending.getByRole('row').filter({ hasText: question.title });
+      await expect(row).toBeVisible();
+      const inbox = await s.ok(s.creator.token, '/learning/api/creator/qa-inbox?bucket=needs_reply&sort=oldest');
+      expect(inbox.questions.find((item: { id: string }) => item.id === question.id)?.userId).toBe(learners[index].id);
+      await row.getByRole('button', { name: 'Trả lời', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Hội thoại hỏi đáp', exact: true });
+      await expect(dialog.getByText(question.content, { exact: true })).toBeVisible();
+      await expect(dialog.getByText(questions[1 - index].content, { exact: true })).toHaveCount(0);
+      await dialog.getByLabel('Phản hồi cho học viên', { exact: true }).fill(replies[index]);
+      await dialog.getByRole('button', { name: 'Gửi phản hồi', exact: true }).click();
+      await expect(dialog.getByText(replies[index], { exact: true })).toBeVisible();
+      await dialog.getByRole('button', { name: 'Đóng', exact: true }).click();
+      await expect(pending.getByRole('row').filter({ hasText: question.title })).toHaveCount(0, { timeout: 30_000 });
+      await expect(page.getByRole('table', { name: 'Câu hỏi đã trả lời', exact: true })).toContainText(question.title);
+    }
+    for (const [index, learner] of learners.entries()) {
+      const own = questions[index], other = questions[1 - index];
+      // Broad/scoped lists, filters and paging must all enforce ownership server-side.
+      for (const endpoint of [
+        `/learning/api/qa/my`,
+        `/learning/api/qa/my?courseId=${content.id}&${scopes[index]}`,
+        `/learning/api/courses/${content.id}/qa?${scopes[index]}`,
+        `/learning/api/courses/${content.id}/qa?${scopes[index]}&lessonId=${lessonIds[index]}&status=answered&limit=1`,
+      ]) {
+        const list = await s.ok(learner.token, endpoint);
+        expect(list.pagination.total).toBe(1);
+        expect(list.items.map((item: { id: string }) => item.id)).toEqual([own.id]);
+      }
+      const search = await s.ok(learner.token, `/learning/api/courses/${content.id}/qa?${scopes[index]}&q=${encodeURIComponent(other.title)}`);
+      expect(search.items).toEqual([]);
+      expect(search.pagination.total).toBe(0);
+      const detail = await s.ok(learner.token, `/learning/api/qa/${own.id}`);
+      expect(detail.answers.map((answer: { content: string }) => answer.content)).toEqual([replies[index]]);
+      expect(detail.answers[0]).toMatchObject({ userId: s.creator.id, isOfficialAnswer: true });
+      await expect.poll(async () => {
+        const notifications = await s.ok(learner.token, '/notification/api/my?limit=50');
+        return notifications.items.some((item: { type: string; metadata?: { questionId?: string } }) => item.type === 'QA_ANSWER_CREATED' && item.metadata?.questionId === own.id);
+      }, { timeout: 30_000 }).toBe(true);
+      const notifications = await s.ok(learner.token, '/notification/api/my?limit=50');
+      expect(notifications.items.some((item: { metadata?: { questionId?: string } }) => item.metadata?.questionId === other.id)).toBe(false);
+      for (const endpoint of [`/learning/api/qa/${other.id}`, `/learning/api/qa/${other.id}?page=1&limit=1`]) {
+        const denied = await s.call(learner.token, endpoint);
+        expect(denied.response.status()).toBe(403);
+        expect(denied.body.data).toBeNull();
+        expect(JSON.stringify(denied.body)).not.toContain(other.content);
+      }
+      expect((await s.call(learner.token, `/learning/api/courses/${content.id}/qa/${other.id}/answers`, 'POST', { content: 'Forbidden peer reply', idempotencyKey: randomUUID() })).response.status()).toBe(403);
+      expect((await s.call(learner.token, `/learning/api/qa/${other.id}/state`, 'PATCH', { state: 'RESOLVED' })).response.status()).toBe(403);
+      for (const endpoint of ['/learning/api/creator/qa-inbox', `/learning/api/creator/questions/${other.id}/history`, `/learning/api/creator/questions/${other.id}/note`, `/learning/api/creator/qa/${other.id}/lesson-preview`]) {
+        expect((await s.call(learner.token, endpoint)).response.status()).toBe(403);
+      }
+      const learnerPage = learnerPages[index];
+      await learnerPage.bringToFront();
+      await learnerPage.reload();
+      await learnerPage.getByRole('tab', { name: 'Q&A', exact: true }).click();
+      await expect(learnerPage.getByText(own.title, { exact: true }).filter({ visible: true }).first()).toBeVisible();
+      await expect(learnerPage.getByText(other.title, { exact: true })).toHaveCount(0);
+      await learnerPage.getByRole('button').filter({ hasText: own.title }).click();
+      await expect(learnerPage.getByText(replies[index], { exact: true })).toBeVisible({ timeout: 20_000 });
+      await expect(learnerPage.getByText(replies[1 - index], { exact: true })).toHaveCount(0);
+      await learnerPage.goto('/dashboard/qa');
+      await expect(learnerPage.getByText(own.title, { exact: true })).toBeVisible();
+      await expect(learnerPage.getByText(other.title, { exact: true })).toHaveCount(0);
+      await learnerPage.getByRole('link').filter({ hasText: own.title }).click();
+      await expect(learnerPage.getByText(replies[index], { exact: true })).toBeVisible();
+      await expect(learnerPage.getByText(replies[1 - index], { exact: true })).toHaveCount(0);
+      await learnerPage.goto(`/qa/${other.id}`);
+      await expect(learnerPage.getByText('Bạn không có quyền thực hiện thao tác này hoặc hội thoại đang ở chế độ chỉ xem.', { exact: true })).toBeVisible();
+      await expect(learnerPage.getByText(other.title, { exact: true })).toHaveCount(0);
+      await expect(learnerPage.getByText(other.content, { exact: true })).toHaveCount(0);
+      await expect(learnerPage.getByText(replies[1 - index], { exact: true })).toHaveCount(0);
+    }
+    // Replacing a real authenticated session in the same browser must not reuse another owner's data.
+    await s.openLearnerPage(learnerPages[0], learners[1], '/dashboard/qa');
+    await expect(learnerPages[0].getByText(questions[1].title, { exact: true })).toBeVisible();
+    await expect(learnerPages[0].getByText(questions[0].title, { exact: true })).toHaveCount(0);
+    console.info('[private-qa] lesson, dashboard, direct thread, filtered APIs, cross-owner mutations and account switch isolated for both buyers');
+  } finally {
+    for (const context of contexts) await context.close();
+    await s.cleanup();
+  }
+});
+
+test('Learner checkout closes automatically and article reader shares the learning workspace @finance', async ({ page, context }) => {
+  test.skip(!paymentConfig, 'Requires the established Development synthetic-payment configuration.');
+  test.setTimeout(180_000);
+  const s = await creatorScenario();
+  const learner = await s.actor('LEARNER');
+  try {
+    const contents = [await s.article('CONTENT', false, 'reader first'), await s.article('CONTENT', false, 'reader next')];
+    const created = await s.ok(s.creator.token, '/course/api/creator/learning-paths', 'POST', {
+      commandId: randomUUID(), expectedRevision: 0,
+      document: { schemaVersion: 2, pricingModel: 'PATH_FIXED', priceVnd: 75000, trialContentId: contents[1].id,
+        title: `${s.marker} learner UX`, description: 'Read and apply safe HTTP retries.', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+        stages: [{ id: randomUUID(), title: 'Read and practice', entries: contents.map(content => ({ id: randomUUID(), kind: 'CONTENT', contentId: content.id, context: 'Apply safe retries.' })) }] },
+    }, 201);
+    s.paths.push(created.id);
+    await s.ok(s.creator.token, `/course/api/creator/learning-paths/${created.id}/publish`, 'POST', {
+      commandId: randomUUID(), expectedRevision: created.draftRevision, expectedFingerprint: created.draftFingerprint,
+    });
+    await s.signIn(page, learner.email, `/creator-paths/${created.slug}`);
+    await expect(page.getByRole('button', { name: 'Học thử miễn phí', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Mua lộ trình', exact: true }).first().click();
+    await expect(page.getByRole('dialog').getByText('Đang chờ xác nhận thanh toán.', { exact: true })).toBeVisible({ timeout: 30_000 });
+    const orders = await s.ok(learner.token, '/payment/api/orders/my');
+    const order = orders.find((item: { creatorPathId: string }) => item.creatorPathId === created.id);
+    expect(order).toBeTruthy();
+    const payload = JSON.stringify({ id: `DEV-${randomUUID()}`, accountNumber: paymentConfig!.accountNumber,
+      code: order.paymentCode, transferType: 'in', transferAmount: 75000, referenceCode: 'synthetic-learner-ux-event' });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = `sha256=${createHmac('sha256', paymentConfig!.webhookSecret).update(`${timestamp}.${payload}`).digest('hex')}`;
+    const callback = await page.request.post(`${process.env.GATEWAY_URL || 'http://localhost:8000'}/payment/api/sepay/webhook`, {
+      data: payload, headers: { 'content-type': 'application/json', 'x-sepay-timestamp': timestamp, 'x-sepay-signature': signature },
+    });
+    expect(callback.status()).toBe(200);
+    await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByRole('link', { name: 'Vào học', exact: true })).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByRole('button', { name: 'Học thử miễn phí', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Mua lộ trình', exact: true })).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole('region', { name: 'Giới thiệu và đăng ký lộ trình', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const popup = context.waitForEvent('page');
+    await page.getByRole('link', { name: 'Vào học', exact: true }).click();
+    const reader = await popup;
+    await expect(reader.getByRole('heading', { name: 'Nội dung bài học', exact: true })).toBeVisible();
+    await expect(reader.getByRole('complementary', { name: 'Bảng học tập', exact: true })).toBeVisible();
+    await expect(reader.getByRole('tab', { name: 'Tổng quan', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(reader.getByRole('tab', { name: 'Transcript', exact: true })).toHaveCount(0);
+    await reader.getByRole('tab', { name: 'Tổng quan', exact: true }).focus();
+    await reader.keyboard.press('ArrowRight');
+    await expect(reader.getByRole('tab', { name: 'Q&A', exact: true })).toBeFocused();
+    await reader.getByRole('tab', { name: 'Tổng quan', exact: true }).click();
+    await expect(reader.getByRole('navigation', { name: 'Nội dung trong lộ trình', exact: true }).first()).toBeVisible();
+    await reader.getByRole('button', { name: 'Xong', exact: true }).click();
+    await expect(reader.getByRole('button', { name: 'Đã xong', exact: true })).toBeVisible({ timeout: 20_000 });
+    await reader.locator('a[data-nav="next"]').click();
+    await expect(reader).toHaveURL(new RegExp(`/learn/${contents[1].id}/lesson/`));
+    await reader.setViewportSize({ width: 390, height: 844 });
+    await expect(reader.getByRole('heading', { name: 'Nội dung bài học', exact: true })).toBeVisible();
+    expect(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await reader.close();
+    await page.reload();
+    await expect(page.getByRole('link', { name: 'Tiếp tục học', exact: true })).toBeVisible();
+    await page.goto('/dashboard/orders');
+    const action = page.getByRole('link', { name: 'Vào lộ trình', exact: true });
+    await expect(action).toBeVisible();
+    const alignment = await action.evaluate(element => ({ right: element.getBoundingClientRect().right, parentRight: element.parentElement!.getBoundingClientRect().right }));
+    expect(Math.abs(alignment.right - alignment.parentRight)).toBeLessThan(2);
+    await page.goto('/creators');
+    await expect(page.getByLabel('Tìm tên, chuyên môn hoặc lĩnh vực', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Lĩnh vực chuyên môn', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('checkbox')).toHaveCount(0);
+    await expect(page.getByRole('complementary', { name: 'Bộ lọc Creator' })).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally { await s.cleanup(); }
+});
+
 test('fixed Path purchase includes selected trial, future Content and published FAQ/practice updates @finance', async ({ page }) => {
   test.skip(!paymentConfig, 'Requires the established Development synthetic-payment configuration.');
   test.setTimeout(240_000);
@@ -108,13 +332,16 @@ test('fixed Path purchase includes selected trial, future Content and published 
     expect(await page.locator('#creator-path-price').count()).toBe(0);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await s.openLearnerPage(page, s.creator, `/creator/studio/learning-paths/${path.id}`);
+    const pathEditorUrl = `/creator/studio/learning-paths/${path.id}`;
+    await s.openLearnerPage(page, s.creator, pathEditorUrl);
     await expect(page.getByLabel('Giá lộ trình (VND)', { exact: true })).toHaveValue('75000');
     await expect(page.getByRole('combobox', { name: 'Bài học thử', exact: true })).toHaveText(second.title);
     await page.getByLabel('Giá lộ trình (VND)', { exact: true }).fill('86000');
     await page.getByRole('combobox', { name: 'Bài học thử', exact: true }).click();
     await page.getByRole('option', { name: first.title, exact: true }).click();
     await page.getByRole('button', { name: 'Lưu bản nháp', exact: true }).first().click();
+    await expect(page.getByRole('status').filter({ hasText: 'Đã lưu bản nháp lộ trình. Bạn có thể xuất bản khi sẵn sàng.' })).toBeVisible();
+    await page.goto(pathEditorUrl);
     await expect.poll(async () => (await readPath()).document.priceVnd).toBe(86000);
     await page.reload();
     await expect(page.getByLabel('Giá lộ trình (VND)', { exact: true })).toHaveValue('86000');

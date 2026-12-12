@@ -10,6 +10,7 @@ const ROOT_BREADCRUMB: CreatorBreadcrumbSegment = {
 };
 
 const SIMPLE_ROUTES: Record<string, { group: string; page: string; href: string }> = {
+  work: { group: 'Tổng quan', page: 'Việc cần xử lý', href: `${STUDIO_ROOT}/work` },
   courses: { group: 'Nội dung Creator', page: 'Khóa học', href: `${STUDIO_ROOT}/courses` },
   contents: { group: 'Nội dung Creator', page: 'Nội dung của tôi', href: `${STUDIO_ROOT}/contents` },
   qa: { group: 'Học viên & hỗ trợ', page: 'Hỏi & Đáp (Q&A)', href: `${STUDIO_ROOT}/qa` },

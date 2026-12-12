@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CreatorContentContractError,
+  CreatorContentPracticeSchema,
   parseCreatorContentDocument,
 } from '../src/creator-content.js';
 
@@ -30,6 +31,16 @@ const validDocument = {
 describe('Creator Content contract', () => {
   it('accepts one article lesson with ordered self-check practice', () => {
     expect(parseCreatorContentDocument(validDocument)).toEqual(validDocument);
+  });
+
+  it('exports shared practice validation and keeps historical starter materials optional', () => {
+    const practice = validDocument.practice[0]!;
+    const { starterMaterials: _legacyMaterials, ...legacyPractice } = practice;
+
+    expect(CreatorContentPracticeSchema.parse(legacyPractice).starterMaterials).toEqual([]);
+    expect(() => CreatorContentPracticeSchema.parse({ ...practice, title: '  ' })).toThrow();
+    expect(() => CreatorContentPracticeSchema.parse({ ...practice, prompt: 'less' })).toThrow();
+    expect(() => CreatorContentPracticeSchema.parse({ ...practice, successCriteria: ['  '] })).toThrow();
   });
 
   it('accepts new Content documents without an individual price while preserving historical price data', () => {

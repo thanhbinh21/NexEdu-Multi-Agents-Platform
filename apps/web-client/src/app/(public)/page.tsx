@@ -1,12 +1,20 @@
+import { Agent1Avatar, Agent2Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { Suspense } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
   BookOpen,
+  Check,
   CheckCircle2,
+  Compass,
+  FileCode2,
+  Layers,
+  Network,
+  Route,
+  ShieldCheck,
   Sparkles,
+  Zap,
 } from 'lucide-react';
-import { Agent1Avatar, Agent2Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
 import { getRoadmapSummaries } from '@/app/actions/roadmap';
 import { listPublicCreatorLearningPathCardsAction } from '@/app/actions/creator-learning-path';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
@@ -17,80 +25,17 @@ import { RoadmapDiscoveryTabs } from '@/components/home/roadmap-discovery-tabs';
 import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
-
-const LEARNING_STEPS = [
-  {
-    step: '01',
-    title: 'Chọn lộ trình mục tiêu',
-    description: 'Xác định vị trí nghề nghiệp hoặc kỹ năng cần học với cấu trúc rõ từ cốt lõi (Required) đến mở rộng (Optional).',
-  },
-  {
-    step: '02',
-    title: 'Học từ nguồn chuẩn & ghi chú',
-    description: 'Đọc tóm lược tiếng Việt đối chiếu tài liệu gốc (MDN, RFC, Linux Foundation), tự đánh dấu tiến độ và lưu ghi chú.',
-  },
-  {
-    step: '03',
-    title: 'Đào sâu cùng Creator & AI',
-    description: 'Đăng ký lộ trình chuyên sâu của Creator hoặc dùng NexEdu AI giải đáp, phân tích và xây lộ trình cá nhân.',
-  },
-];
-
-const AI_CAPABILITIES = [
-  {
-    id: 'qa',
-    href: '/ai',
-    title: 'Hỏi đáp & My Roadmap',
-    description: 'Giải thích kiến thức theo đúng chủ đề đang học, ôn tập chủ động và gợi ý lộ trình cá nhân.',
-    cta: 'Mở NexEdu AI',
-    avatar: <Agent1Avatar className="size-6" />,
-  },
-  {
-    id: 'research',
-    href: '/ai',
-    title: 'Phân tích đa nguồn',
-    description: 'Tổng hợp và so sánh chủ đề kỹ thuật chuyên sâu có dẫn chứng rõ ràng trong cùng cuộc trò chuyện.',
-    cta: 'Bắt đầu phân tích',
-    avatar: <Agent2Avatar className="size-6" />,
-  },
-  {
-    id: 'cvjd',
-    href: '/my-roadmaps/intelligence',
-    title: 'Lộ trình từ CV / JD',
-    description: 'Trích xuất kỹ năng từ CV hoặc mô tả công việc, đối chiếu catalog NexEdu để dựng lộ trình phù hợp.',
-    cta: 'Tạo từ CV / JD',
-    avatar: <CareerRoadmapAvatar className="size-6" />,
-  },
-];
-
-const TRANSPARENCY_POINTS = [
-  {
-    title: 'Tri thức cốt lõi mở 100%',
-    description: 'Mọi lộ trình chuẩn hóa và tóm lược kiến thức nền tảng đều mở tự do cho người học.',
-  },
-  {
-    title: 'Minh bạch điều kiện học Creator',
-    description: 'Lộ trình Creator hiển thị rõ giá trọn gói, phạm vi hỗ trợ và quyền truy cập trước khi đăng ký.',
-  },
-  {
-    title: 'Tiến độ trung thực theo nguồn',
-    description: 'Tách bạch giữa tự đánh dấu trên lộ trình cá nhân và kết quả hoàn thành nội dung Creator.',
-  },
-  {
-    title: 'Đối chiếu tài liệu gốc chuẩn mực',
-    description: 'Khái niệm được liên kết trực tiếp với tài liệu chính thống như MDN, RFC, Oracle và Linux Foundation.',
-  },
-];
 
 async function FeaturedRoadmapsSection() {
   const result = await getRoadmapSummaries({ limit: 100 });
   if (!result.success || !result.data) {
     return (
-      <section className="mx-auto w-full max-w-[1400px] space-y-5 px-4 sm:px-6 lg:px-10" aria-labelledby="featured-roadmaps-title">
-        <div className="space-y-1.5">
-          <h2 id="featured-roadmaps-title" className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-            Lộ trình chuẩn theo nghề nghiệp & kỹ năng
+      <section className="space-y-6" aria-labelledby="featured-roadmaps-title">
+        <div className="space-y-2">
+          <h2 id="featured-roadmaps-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+            Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng chuyên sâu
           </h2>
         </div>
         <ErrorState
@@ -108,23 +53,20 @@ async function FeaturedRoadmapsSection() {
   const skillRoadmaps = roadmaps.filter((r) => r.kind === 'SKILL_BASED');
 
   return (
-    <section className="mx-auto w-full max-w-[1400px] space-y-6 px-4 sm:px-6 lg:px-10" aria-labelledby="featured-roadmaps-title">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1.5">
-          <h2 id="featured-roadmaps-title" className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-            Lộ trình chuẩn theo nghề nghiệp & kỹ năng
+    <section className="space-y-8" aria-labelledby="featured-roadmaps-title">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
+            <Route className="size-3.5" aria-hidden="true" />
+            Khám phá danh mục lộ trình
+          </div>
+          <h2 id="featured-roadmaps-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+            Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng chuyên sâu
           </h2>
-          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-            Phân cấp rõ kiến thức cốt lõi (Required), khuyến nghị (Recommended) và mở rộng (Optional) để tự học có định hướng.
+          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
+            Mỗi lộ trình được phân cấp minh bạch thành các tầng tri thức: Cốt lõi (Required), Khuyến nghị (Recommended) và Mở rộng (Optional) giúp bạn học có định hướng vững vàng.
           </p>
         </div>
-        <Link
-          href="/roadmaps"
-          className="inline-flex shrink-0 items-center gap-1.5 text-sm font-bold text-primary hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-sm"
-        >
-          Mở danh mục lộ trình
-          <ArrowRight className="size-4" aria-hidden="true" />
-        </Link>
       </div>
 
       <RoadmapDiscoveryTabs
@@ -139,31 +81,20 @@ async function FeaturedRoadmapsSection() {
 async function CreatorSection() {
   const result = await listPublicCreatorLearningPathCardsAction({ page: 1, limit: 6, sortBy: 'newest' });
   const paths = result.success && result.data
-    ? result.data.items.filter((path) => path.schemaVersion === 2).slice(0, 3)
+    ? result.data.items.filter((path) => path.schemaVersion === 2)
     : null;
 
   return (
-    <section className="mx-auto w-full max-w-[1400px] space-y-6 px-4 sm:px-6 lg:px-10" aria-labelledby="creator-discovery-title">
-      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-        <div className="space-y-1.5">
-          <h2 id="creator-discovery-title" className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-            Học cùng Creator
-          </h2>
-          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-            Lộ trình bài bản theo từng chặng, kết hợp nội dung thực chiến do các Creator biên soạn.
-          </p>
+    <section className="space-y-5" aria-labelledby="creator-discovery-title">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <h2 id="creator-discovery-title" className="text-2xl font-bold text-foreground">Học cùng các Creator</h2>
+          <p className="text-sm text-muted-foreground">Khám phá lộ trình được biên soạn và xuất bản bởi các Creator trên NexEdu.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm font-semibold">
-          <Link href="/creator-paths" className="inline-flex items-center gap-1 text-primary hover:underline underline-offset-4">
-            Xem tất cả nội dung
-            <ArrowRight className="size-3.5" aria-hidden="true" />
-          </Link>
-          <Link href="/creators" className="text-muted-foreground transition-colors hover:text-primary">
-            Danh sách Creator
-          </Link>
-          <Link href="/contribute" className="text-muted-foreground transition-colors hover:text-primary">
-            Trở thành Creator
-          </Link>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline"><Link href="/creator-paths">Xem tất cả lộ trình</Link></Button>
+          <Button asChild variant="outline"><Link href="/creators">Danh sách Creator</Link></Button>
+          <Button asChild variant="outline"><Link href="/contribute">Trở thành Creator</Link></Button>
         </div>
       </div>
 
@@ -182,7 +113,7 @@ async function CreatorSection() {
           action={<Button asChild variant="outline"><Link href="/creators">Danh sách Creator</Link></Button>}
         />
       ) : (
-        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <CreatorLearningPathCards paths={paths} headingLevel={3} />
         </div>
       )}
@@ -192,192 +123,561 @@ async function CreatorSection() {
 
 export default function Home() {
   return (
-    <PublicPageShell publicPresentation="discovery" fullBleed mainClassName="space-y-12 pb-12 md:space-y-16 md:pb-16">
+    <PublicPageShell mainClassName="space-y-16 py-8 md:space-y-24 md:py-12">
       <Suspense fallback={null}>
         <InstructorRequestFlash />
       </Suspense>
 
-      {/* SECTION 1: FULL-BLEED HERO */}
-      <section className="relative overflow-hidden border-b border-white/75 bg-gradient-to-b from-white/80 via-blue-50/50 to-transparent">
+      {/* SECTION 1: HERO - THE LIVING ANIMATED ROADMAP */}
+      <section className="relative overflow-hidden rounded-3xl border border-white/90 bg-white/60 p-6 shadow-2xl shadow-blue-900/10 backdrop-blur-2xl md:p-8 lg:p-10 xl:p-12">
+        {/* Ambient Radial Glow Layers */}
         <div
-          className="pointer-events-none absolute -right-24 -top-24 size-96 rounded-full bg-primary/12 blur-3xl"
+          className="pointer-events-none absolute -right-20 -top-20 size-80 rounded-full bg-primary/15 blur-3xl"
           aria-hidden="true"
         />
         <div
-          className="pointer-events-none absolute -bottom-24 left-12 size-72 rounded-full bg-sky-300/15 blur-3xl"
+          className="pointer-events-none absolute -bottom-20 -left-20 size-72 rounded-full bg-blue-300/20 blur-3xl"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(37,99,235,0.02)_1px,transparent_1px),linear-gradient(to_bottom,rgba(37,99,235,0.02)_1px,transparent_1px)] bg-[size:32px_32px]"
           aria-hidden="true"
         />
 
-        <div className="relative z-10 mx-auto grid w-full max-w-[1400px] items-center gap-6 px-4 py-6 sm:px-6 md:py-10 lg:grid-cols-[1.02fr_0.98fr] lg:gap-12 lg:px-10 lg:py-14">
-          <div className="space-y-4 md:space-y-5">
-            <h1 className="text-balance text-3xl font-extrabold leading-[1.12] tracking-tight text-foreground sm:text-5xl lg:text-[3.25rem]">
-              Biết học gì. Có lộ trình để bắt đầu.
+        <div className="relative z-10 grid gap-8 lg:grid-cols-[1fr_1.1fr] lg:items-center xl:gap-12">
+          {/* Left Column: Headline, Copy, Dual CTA, Trust Indicators */}
+          <div className="space-y-6">
+            <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary shadow-2xs backdrop-blur-md">
+              <Compass className="size-3.5 animate-spin-slow" aria-hidden="true" />
+              Nền tảng học công nghệ theo lộ trình chuẩn hóa
+            </div>
+
+            <h1 className="text-3xl sm:text-4xl lg:text-[2.65rem] xl:text-[2.85rem] font-black tracking-tight text-foreground leading-[1.15] text-balance">
+              Làm chủ sự nghiệp công nghệ qua{' '}
+              <span className="bg-gradient-to-r from-primary via-blue-600 to-indigo-600 bg-clip-text text-transparent">
+                lộ trình chuẩn hóa
+              </span>
             </h1>
 
-            <p className="max-w-[52ch] text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base md:text-lg">
-              Khám phá tri thức công nghệ mở, xây lộ trình cá nhân và học chuyên sâu cùng Creator.
+            <p className="max-w-xl text-base md:text-lg font-medium leading-relaxed text-muted-foreground text-pretty">
+              Bản đồ kỹ năng phân cấp rõ ràng, tri thức bản chất mở và chuyên môn thực chiến từ các chuyên gia.
             </p>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <HomeLearningCta className="min-h-11 rounded-xl font-bold shadow-md shadow-primary/20 hover:shadow-primary/30" />
+            {/* Dual CTA: Primary & Secondary */}
+            <div className="flex flex-wrap items-center gap-3.5 pt-1">
+              <HomeLearningCta />
               <Button
                 asChild
                 variant="outline"
                 size="lg"
-                className="min-h-11 rounded-xl border-border/80 bg-white/90 font-bold shadow-xs hover:bg-white"
+                className="rounded-xl border-border/80 bg-white/80 font-bold shadow-xs hover:bg-white"
               >
                 <Link href="/creator-paths">
-                  <BookOpen className="mr-2 size-4" aria-hidden="true" />
-                  Nội dung Creator
+                  <BookOpen className="size-4 mr-2" aria-hidden="true" />
+                  Nội dung từ Creator
                 </Link>
               </Button>
             </div>
+
+            {/* Trust Indicators Strip */}
+            <div className="grid grid-cols-2 gap-2.5 border-t border-border/50 pt-4 text-xs text-muted-foreground sm:flex sm:flex-wrap sm:items-center sm:gap-x-4">
+              <div className="flex items-center gap-1.5 font-medium">
+                <span className="flex size-4.5 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-700">
+                  <Check className="size-3" aria-hidden="true" />
+                </span>
+                <span>100% Tri thức cốt lõi mở</span>
+              </div>
+              <div className="flex items-center gap-1.5 font-medium">
+                <span className="flex size-4.5 items-center justify-center rounded-full bg-primary/15 text-primary">
+                  <Route className="size-3" aria-hidden="true" />
+                </span>
+                <span>Nguồn tài liệu gốc</span>
+              </div>
+              <div className="flex items-center gap-1.5 font-medium">
+                <span className="flex size-4.5 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-700">
+                  <ShieldCheck className="size-3" aria-hidden="true" />
+                </span>
+                <span>Minh bạch cam kết</span>
+              </div>
+              <div className="flex items-center gap-1.5 font-medium">
+                <span className="flex size-4.5 items-center justify-center rounded-full bg-sky-500/15 text-sky-700">
+                  <CheckCircle2 className="size-3" aria-hidden="true" />
+                </span>
+                <span>Học tự do theo nhịp riêng</span>
+              </div>
+            </div>
           </div>
 
+          {/* Right Column: Living Animated Roadmap Centerpiece */}
           <HeroLivingRoadmap />
         </div>
       </section>
 
-      {/* SECTION 2: STANDARD ROADMAP CATALOG */}
-      <Suspense
-        fallback={(
-          <div className="mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-10">
-            <LoadingState compact title="Đang tải danh mục lộ trình..." />
+      {/* SECTION 2: WHY NEXEDU - PRODUCT BENTO GRID WITH RICH VISUAL DIVERSITY */}
+      <section className="space-y-10" aria-labelledby="core-values-title">
+        <div className="text-center max-w-3xl mx-auto space-y-3">
+          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
+            <Sparkles className="size-3.5" aria-hidden="true" />
+            Triết lý đào tạo vững chắc
           </div>
-        )}
-      >
-        <FeaturedRoadmapsSection />
-      </Suspense>
+          <h2 id="core-values-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+            Cấu trúc tri thức rõ ràng, không học lan man
+          </h2>
+          <p className="text-sm md:text-base leading-relaxed text-muted-foreground">
+            NexEdu định vị từng khái niệm trên sơ đồ phát triển năng lực dài hạn, giúp bạn biết chính xác mình đang ở đâu và cần học gì tiếp theo.
+          </p>
+        </div>
 
-      {/* SECTION 3: CREATOR LEARNING PATHS (3 FEATURED) */}
-      <Suspense
-        fallback={(
-          <div className="mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-10">
-            <LoadingState compact title="Đang tải lộ trình Creator..." />
+        {/* Asymmetric Bento Grid (Rich visual contrast to eliminate Card Fatigue) */}
+        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+          {/* Bento Card 1: 3-Tier Visual Tree on Light Blue-Glass Blueprint Surface (Col-span 2 on lg) */}
+          <div className="lg:col-span-2 relative flex flex-col justify-between overflow-hidden rounded-3xl border border-primary/25 bg-gradient-to-br from-blue-50/95 via-white/95 to-indigo-50/85 p-6 md:p-8 shadow-lg shadow-blue-900/5 backdrop-blur-xl text-foreground">
+            {/* Subtle background blueprint grid */}
+            <div
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(rgba(37,99,235,0.12)_1px,transparent_1px)] bg-[size:24px_24px] opacity-60"
+              aria-hidden="true"
+            />
+
+            <div className="relative z-10 space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="flex size-10 items-center justify-center rounded-2xl bg-primary/10 text-primary border border-primary/20">
+                  <Network className="size-5" aria-hidden="true" />
+                </span>
+                <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
+                  Phân cấp 3 tầng chuẩn hóa
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-xl md:text-2xl font-bold tracking-tight text-foreground">
+                  Bản đồ tri thức hình cây phân cấp 3 tầng rõ ràng
+                </h3>
+                <p className="text-sm leading-relaxed text-muted-foreground max-w-xl">
+                  Không còn cảm giác ngụp lặn giữa hàng trăm video ngẫu nhiên. Mọi chủ đề được phân định mức độ ưu tiên khoa học:
+                </p>
+              </div>
+            </div>
+
+            {/* Visual 3-Tier Architecture Display */}
+            <div className="relative z-10 mt-6 pt-5 border-t border-primary/15 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-2xl border border-blue-200 bg-blue-50/85 p-4 shadow-2xs">
+                <span className="inline-block rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
+                  01. Required
+                </span>
+                <h4 className="text-xs font-bold text-blue-950">Kiến thức Cốt lõi</h4>
+                <p className="text-[11px] text-blue-900/80 mt-1">HTTP, REST, Git CLI, Cấu trúc dữ liệu & Linux</p>
+              </div>
+
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/85 p-4 shadow-2xs">
+                <span className="inline-block rounded-md bg-indigo-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
+                  02. Recommended
+                </span>
+                <h4 className="text-xs font-bold text-indigo-950">Chuyên môn Khuyến nghị</h4>
+                <p className="text-[11px] text-indigo-900/80 mt-1">Java / Spring Boot, React 19, SQL & CSDL Quan hệ</p>
+              </div>
+
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/85 p-4 shadow-2xs">
+                <span className="inline-block rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-black text-white uppercase tracking-wider mb-2">
+                  03. Optional
+                </span>
+                <h4 className="text-xs font-bold text-emerald-950">Thực chiến & Mở rộng</h4>
+                <p className="text-[11px] text-emerald-900/80 mt-1">Docker Container, CI/CD Pipeline, Cloud AWS</p>
+              </div>
+            </div>
           </div>
-        )}
-      >
-        <CreatorSection />
-      </Suspense>
 
-      {/* SECTION 4: LEARNING PROCESS + UNIFIED NEXEDU AI */}
-      <section className="border-y border-white/75 bg-white/55 py-10 backdrop-blur-md md:py-14" aria-labelledby="how-nexedu-works-title">
-        <div className="mx-auto w-full max-w-[1400px] space-y-10 px-4 sm:px-6 lg:px-10 md:space-y-12">
-          <div className="space-y-6">
-            <div className="max-w-2xl space-y-1.5">
-              <h2 id="how-nexedu-works-title" className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-                Học trên NexEdu trong 3 bước
-              </h2>
-              <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
-                Từ định vị kiến thức nền tảng đến theo học chuyên sâu theo nhịp riêng của bạn.
+          {/* Bento Card 2: Tri thức bản chất tiếng Việt & Nguồn uy tín (Crisp White Card) */}
+          <div className="flex flex-col justify-between rounded-3xl border border-white/90 bg-white/85 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="flex size-10 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+                  <FileCode2 className="size-5" aria-hidden="true" />
+                </span>
+                <Badge variant="outline" className="border-indigo-300 bg-indigo-50 text-xs font-bold text-indigo-900">
+                  Bản chất cơ chế
+                </Badge>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-xl font-bold text-foreground">
+                  Tri thức bản chất tiếng Việt
+                </h3>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  Mỗi node kiến thức được tóm lược ngắn gọn, trực diện, giải thích bản chất cơ chế vận hành thay vì lý thuyết suông.
+                </p>
+              </div>
+            </div>
+
+            {/* Reputable Global Documentation Tags */}
+            <div className="mt-6 border-t border-border/50 pt-4 space-y-2">
+              <span className="text-[11px] font-medium text-muted-foreground block">
+                Đối chiếu trực tiếp nguồn chuẩn mực:
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {['MDN Web Docs', 'RFC Protocols', 'Oracle Java', 'Docker Docs', 'Linux Foundation'].map((org) => (
+                  <span
+                    key={org}
+                    className="rounded-lg border border-border/60 bg-white/95 px-2 py-1 text-[11px] font-semibold text-foreground/85 shadow-2xs"
+                  >
+                    {org}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Bento Card 3: Theo dõi tiến độ học thực chất (Integrated Bottom Tile) */}
+          <div className="lg:col-span-3 flex flex-col md:flex-row md:items-center justify-between gap-6 rounded-3xl border border-white/85 bg-white/80 p-6 md:p-8 shadow-md shadow-blue-900/5 backdrop-blur-md">
+            <div className="space-y-2 max-w-2xl">
+              <div className="flex items-center gap-2">
+                <span className="flex size-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                  <CheckCircle2 className="size-4.5" aria-hidden="true" />
+                </span>
+                <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-900">
+                  Theo dõi tiến độ
+                </Badge>
+              </div>
+              <h3 className="text-xl font-bold text-foreground">
+                Tự theo dõi tiến độ & ghi chú từng chủ đề
+              </h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Đánh dấu trạng thái học, lưu ghi chú cá nhân và luyện tập củng cố trên từng chủ đề để biết rõ mình đang ở đâu trên toàn bộ lộ trình.
               </p>
             </div>
 
-            <div className="grid gap-6 border-t border-border/70 pt-6 md:grid-cols-3 md:gap-8">
-              {LEARNING_STEPS.map((item) => (
-                <div key={item.step} className="space-y-2">
-                  <span className="inline-flex h-7 items-center rounded-lg bg-primary/10 px-2.5 font-mono text-xs font-bold text-primary">
-                    Bước {item.step}
-                  </span>
-                  <h3 className="text-lg font-bold text-foreground">{item.title}</h3>
-                  <p className="text-sm leading-relaxed text-muted-foreground">{item.description}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div
-            className="relative overflow-hidden rounded-3xl border border-primary/20 bg-gradient-to-br from-blue-50/90 via-white/95 to-sky-50/80 p-6 shadow-sm md:p-9"
-            aria-labelledby="nexedu-ai-title"
-          >
-            <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
-              <div className="max-w-xl space-y-2">
-                <div className="inline-flex items-center gap-2 text-xs font-bold text-primary">
-                  <Sparkles className="size-4" aria-hidden="true" />
-                  <span>NexEdu AI</span>
-                </div>
-                <h2 id="nexedu-ai-title" className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-                  Một NexEdu AI đồng hành trong suốt quá trình học
-                </h2>
-                <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
-                  Kết hợp hỏi đáp theo ngữ cảnh bài học, phân tích tài liệu đa nguồn và gợi ý lộ trình từ hồ sơ cá nhân.
-                </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="rounded-2xl border border-emerald-300/80 bg-emerald-50/80 px-4 py-2.5 text-xs font-bold text-emerald-900 flex items-center gap-2 shadow-2xs">
+                <Check className="size-4 text-emerald-600" aria-hidden="true" />
+                <span>Không học vẹt lý thuyết</span>
               </div>
-              <Button asChild className="min-h-11 shrink-0 rounded-xl font-bold shadow-sm shadow-primary/20">
-                <Link href="/ai">
-                  Trải nghiệm NexEdu AI
-                  <ArrowRight className="ml-2 size-4" aria-hidden="true" />
-                </Link>
-              </Button>
-            </div>
-
-            <div className="mt-6 grid gap-4 border-t border-primary/10 pt-6 md:grid-cols-3">
-              {AI_CAPABILITIES.map((cap) => (
-                <Link
-                  key={cap.id}
-                  href={cap.href}
-                  className="group flex flex-col justify-between gap-3 rounded-2xl border border-border/70 bg-white/90 p-4 transition-all hover:border-primary/40 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10">
-                        {cap.avatar}
-                      </span>
-                      <h3 className="text-base font-bold text-foreground transition-colors group-hover:text-primary">
-                        {cap.title}
-                      </h3>
-                    </div>
-                    <p className="text-sm leading-relaxed text-muted-foreground">{cap.description}</p>
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-primary">
-                    {cap.cta}
-                    <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-                  </span>
-                </Link>
-              ))}
+              <div className="rounded-2xl border border-blue-300/80 bg-blue-50/80 px-4 py-2.5 text-xs font-bold text-blue-900 flex items-center gap-2 shadow-2xs">
+                <Zap className="size-4 text-blue-600" aria-hidden="true" />
+                <span>Phản hồi kết quả tức thì</span>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* SECTION 5: TRANSPARENCY & FINAL CTA */}
-      <section className="mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-10" aria-labelledby="transparency-title">
-        <div className="grid gap-8 rounded-3xl border border-white/90 bg-white/80 p-6 shadow-sm backdrop-blur-xl md:p-10 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
-          <div className="space-y-5">
-            <div className="space-y-1.5">
-              <h2 id="transparency-title" className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-                Minh bạch tri thức và điều kiện học tập
-              </h2>
-              <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-                Không giấu kiến thức nền tảng sau tường phí và không phóng đại cam kết đầu ra.
-              </p>
-            </div>
+      {/* SECTION 3: ROADMAP DISCOVERY - ROLE & SKILL ROADMAPS */}
+      <Suspense fallback={<LoadingState compact title="Đang tải danh mục lộ trình..." />}>
+        <FeaturedRoadmapsSection />
+      </Suspense>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              {TRANSPARENCY_POINTS.map((item) => (
-                <div key={item.title} className="flex items-start gap-2.5">
-                  <CheckCircle2 className="mt-0.5 size-4.5 shrink-0 text-emerald-600" aria-hidden="true" />
-                  <div className="space-y-0.5">
-                    <h3 className="text-sm font-bold text-foreground">{item.title}</h3>
-                    <p className="text-xs leading-relaxed text-muted-foreground">{item.description}</p>
+      {/* SECTION 3B: PUBLISHED CREATOR PATHS */}
+      <Suspense fallback={<LoadingState compact title="Đang tải lộ trình Creator..." />}>
+        <CreatorSection />
+      </Suspense>
+
+      {/* SECTION 4: HOW NEXEDU WORKS - CONNECTED 4-STEP VISUAL PIPELINE */}
+      <section className="space-y-10" aria-labelledby="how-it-works-title">
+        <div className="text-center max-w-3xl mx-auto space-y-3">
+          <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-bold text-primary">
+            <Layers className="size-3.5" aria-hidden="true" />
+            Quy trình học tập 4 bước
+          </div>
+          <h2 id="how-it-works-title" className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+            Hành trình chuẩn hóa giúp bạn tự chủ năng lực công nghệ
+          </h2>
+          <p className="text-sm md:text-base leading-relaxed text-muted-foreground">
+            Mỗi chặng đều có mục tiêu đo lường rõ ràng, dẫn dắt bạn từ người mới bắt đầu đến khi làm chủ kỹ năng chuyên môn.
+          </p>
+        </div>
+
+        {/* Connected Journey Rail with Visual Pipeline Track */}
+        <div className="relative">
+          {/* Background Connecting Rail Line (Desktop) */}
+          <div
+            className="hidden lg:block absolute top-12 left-12 right-12 h-0.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-500 opacity-30 z-0"
+            aria-hidden="true"
+          />
+
+          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4 relative z-10">
+            {[
+              {
+                step: '01',
+                actionTag: 'Định hình vai trò',
+                title: 'Chọn mục tiêu nghề nghiệp',
+                desc: 'Chọn lộ trình theo nghề nghiệp (Backend, Frontend, DevOps, AI) hoặc kỹ năng công nghệ cụ thể.',
+                highlight: 'Xác định vị trí bắt đầu',
+                badgeColor: 'bg-blue-600 text-white',
+              },
+              {
+                step: '02',
+                actionTag: 'Sơ đồ phân cấp',
+                title: 'Khám phá cây tri thức',
+                desc: 'Theo dõi toàn cảnh sơ đồ, nắm rõ các điều kiện tiên quyết và các nhánh công nghệ cần trang bị.',
+                highlight: 'Bức tranh toàn cảnh',
+                badgeColor: 'bg-indigo-600 text-white',
+              },
+              {
+                step: '03',
+                actionTag: 'Tri thức bản chất',
+                title: 'Học sâu & Tự luyện',
+                desc: 'Nghiên cứu tài liệu gốc chuẩn mực, đọc tóm lược tiếng Việt súc tích và tự đánh dấu tiến độ cùng ghi chú cá nhân.',
+                highlight: 'Hiểu sâu, nhớ lâu',
+                badgeColor: 'bg-teal-600 text-white',
+              },
+              {
+                step: '04',
+                actionTag: 'Tự chủ tiến độ',
+                title: 'Thực hành & Bứt phá',
+                desc: 'Lưu lộ trình cá nhân, học chuyên sâu các bài giảng cùng Creator và nhận chứng chỉ khi hoàn thành lộ trình Creator đủ điều kiện.',
+                highlight: 'Đạt chuẩn năng lực',
+                badgeColor: 'bg-emerald-600 text-white',
+              },
+            ].map((item) => (
+              <div
+                key={item.step}
+                className="group relative flex flex-col justify-between rounded-3xl border border-white/85 bg-white/80 p-6 shadow-md shadow-blue-900/5 backdrop-blur-md transition-all duration-300 hover:-translate-y-1.5 hover:bg-white/95 hover:shadow-xl hover:shadow-blue-900/10"
+              >
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className={`flex size-10 items-center justify-center rounded-2xl ${item.badgeColor} font-mono text-base font-black shadow-sm`}>
+                      {item.step}
+                    </span>
+                    <span className="rounded-full bg-muted/70 px-2.5 py-0.5 text-[11px] font-bold text-muted-foreground">
+                      {item.actionTag}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="text-lg font-bold text-foreground transition-colors group-hover:text-primary">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs md:text-sm leading-relaxed text-muted-foreground">
+                      {item.desc}
+                    </p>
                   </div>
                 </div>
-              ))}
+
+                <div className="mt-5 border-t border-border/50 pt-3">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-primary">
+                    <Check className="size-3.5" aria-hidden="true" />
+                    {item.highlight}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 5A: UNIFIED AI ASSISTANTS ECOSYSTEM */}
+      <section
+        className="relative overflow-hidden rounded-3xl border border-border/75 bg-card/85 p-6 shadow-lg shadow-primary/5 backdrop-blur-xl md:p-10"
+        aria-labelledby="nexedu-ai-ecosystem-title"
+      >
+        <div
+          className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-primary/10 blur-3xl"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute -bottom-24 -left-24 size-72 rounded-full bg-info/10 blur-3xl"
+          aria-hidden="true"
+        />
+
+        <div className="relative z-10 space-y-8">
+          <div className="max-w-2xl space-y-3">
+            <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-semibold text-primary">
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              Trợ lý AI NexEdu
             </div>
+            <h2
+              id="nexedu-ai-ecosystem-title"
+              className="text-2xl font-black tracking-tight text-foreground sm:text-3xl"
+            >
+              Ba trợ lý AI đồng hành xuyên suốt hành trình học
+            </h2>
+            <p className="text-sm leading-relaxed text-muted-foreground md:text-base">
+              Từ giải đáp theo đúng mục đang học, nghiên cứu công nghệ chuyên sâu đến xây lộ trình cá nhân hóa từ CV hoặc mô tả công việc.
+            </p>
           </div>
 
-          <div className="space-y-4 rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/10 via-blue-50/75 to-white p-6 md:p-7">
-            <h3 className="text-xl font-extrabold tracking-tight text-foreground sm:text-2xl">
-              Sẵn sàng bắt đầu lộ trình của bạn?
-            </h3>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              Truy cập ngay toàn bộ sơ đồ tri thức mở theo vai trò nghề nghiệp hoặc kỹ năng công nghệ.
-            </p>
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <HomeLearningCta className="min-h-11 rounded-xl font-bold shadow-md shadow-primary/20 hover:shadow-primary/30" />
-              <HomeFinalSecondaryCta />
-            </div>
+          <div className="grid gap-5 md:grid-cols-3">
+            {[
+              {
+                id: 'agent1',
+                href: '/ai',
+                tag: 'Trợ lý hợp nhất',
+                title: 'NexEdu AI',
+                description: 'Giải thích bản chất kiến thức theo ngữ cảnh chủ đề đang học, ôn tập chủ động và đề xuất lộ trình cá nhân qua hội thoại.',
+                highlights: [
+                  'Giải đáp đúng ngữ cảnh node & học liệu',
+                  'Đề xuất & tạo My Roadmap linh hoạt',
+                ],
+                cta: 'Mở NexEdu AI',
+                tone: 'primary' as const,
+                avatar: <Agent1Avatar className="size-6" />,
+              },
+              {
+                id: 'agent2',
+                href: '/ai',
+                tag: 'Phân tích đa nguồn',
+                title: 'Phân tích & nghiên cứu',
+                description: 'Tổng hợp và so sánh chủ đề kỹ thuật chuyên sâu có dẫn chứng rõ ràng, theo dõi tiến trình và lưu kết quả trong cuộc trò chuyện.',
+                highlights: [
+                  'Phân tích có nguồn tham khảo minh bạch',
+                  'Tổng hợp cấu trúc rõ ràng & tái sử dụng',
+                ],
+                cta: 'Bắt đầu phân tích trên AI',
+                tone: 'info' as const,
+                avatar: <Agent2Avatar className="size-6" />,
+              },
+              {
+                id: 'career',
+                href: '/my-roadmaps/intelligence',
+                tag: 'Cá nhân hóa từ hồ sơ',
+                title: 'Lộ trình từ CV / JD',
+                description: 'Trích xuất kỹ năng từ CV hoặc mô tả công việc (văn bản, PDF), đối chiếu catalog NexEdu để dựng lộ trình phù hợp.',
+                highlights: [
+                  'Đọc PDF trên thiết bị, giữ quyền kiểm soát',
+                  'Đối chiếu học liệu chuẩn & tạo My Roadmap',
+                ],
+                cta: 'Tạo lộ trình từ CV / JD',
+                tone: 'primary' as const,
+                avatar: <CareerRoadmapAvatar className="size-6" />,
+              },
+            ].map((tool) => (
+              <div
+                key={tool.id}
+                className="group flex flex-col justify-between gap-5 rounded-2xl border border-border/70 bg-background/85 p-5 shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/35 hover:bg-card hover:shadow-md"
+              >
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={
+                        tool.tone === 'info'
+                          ? 'flex size-11 shrink-0 items-center justify-center rounded-2xl border border-info/25 bg-info/10'
+                          : 'flex size-11 shrink-0 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10'
+                      }
+                    >
+                      {tool.avatar}
+                    </span>
+                    <span
+                      className={
+                        tool.tone === 'info'
+                          ? 'rounded-full border border-info/25 bg-info/10 px-2.5 py-0.5 text-[11px] font-semibold text-info'
+                          : 'rounded-full border border-primary/20 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary'
+                      }
+                    >
+                      {tool.tag}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h3 className="text-lg font-bold tracking-tight text-foreground">{tool.title}</h3>
+                    <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                      {tool.description}
+                    </p>
+                  </div>
+
+                  <ul className="space-y-1.5 border-t border-border/50 pt-3 text-xs text-muted-foreground">
+                    {tool.highlights.map((point) => (
+                      <li key={point} className="flex items-start gap-2">
+                        <Check className="mt-0.5 size-3.5 shrink-0 text-success" aria-hidden="true" />
+                        <span>{point}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <Button
+                  asChild
+                  variant={tool.id === 'agent1' ? 'default' : 'outline'}
+                  className="w-full justify-between rounded-xl font-semibold"
+                >
+                  <Link href={tool.href}>
+                    <span>{tool.cta}</span>
+                    <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                  </Link>
+                </Button>
+              </div>
+            ))}
           </div>
+        </div>
+      </section>
+
+      {/* SECTION 5C: 4 PILLARS OF TRANSPARENCY */}
+      <section className="rounded-3xl border border-white/90 bg-white/80 p-8 shadow-lg shadow-blue-900/5 backdrop-blur-xl md:p-12">
+        <div className="grid gap-8 lg:grid-cols-[1fr_1.5fr] lg:items-center">
+          <div className="space-y-3.5">
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-600/30 bg-emerald-50 px-3.5 py-1 text-xs font-bold text-emerald-900">
+              <ShieldCheck className="size-3.5" aria-hidden="true" />
+              Cam kết minh bạch của NexEdu
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+              Học tập thực chất, tôn trọng người học
+            </h2>
+            <p className="text-sm md:text-base leading-relaxed text-muted-foreground">
+              Chúng tôi xây dựng NexEdu với nguyên tắc minh bạch tối đa: không quảng cáo giật gân, không cam kết đầu ra phi thực tế và không giấu kiến thức cơ bản sau tường phí.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            {[
+              {
+                title: '100% Tri thức cốt lõi mở',
+                desc: 'Mọi lộ trình chuẩn hóa và tóm lược kiến thức nền tảng đều mở tự do cho mọi người học.',
+              },
+              {
+                title: 'Rõ ràng điều kiện hỗ trợ',
+                desc: 'Khóa học từ Creator ghi rõ phạm vi hỗ trợ: có giải đáp trực tiếp hay chỉ cung cấp tài liệu tự học.',
+              },
+              {
+                title: 'Theo dõi tiến độ trung thực',
+                desc: 'Trạng thái hoàn thành được tách bạch giữa tự đánh dấu trên Roadmap cá nhân và hoàn thành lộ trình Creator, không thổi phồng thành tích.',
+              },
+              {
+                title: 'Nguồn tài liệu chuẩn mực',
+                desc: 'Mọi khái niệm đều được đối chiếu với tài liệu gốc chính thống (MDN, RFC, Oracle, Linux Foundation).',
+              },
+            ].map((item) => (
+              <div
+                key={item.title}
+                className="flex flex-col gap-2 rounded-2xl border border-border/60 bg-white/70 p-4 shadow-2xs backdrop-blur-sm"
+              >
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="size-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                  <h3 className="font-bold text-sm text-foreground">{item.title}</h3>
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground pl-6">{item.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 6: HIGH-IMPACT FINAL CONVERSION BANNER */}
+      <section className="relative overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-primary/15 via-blue-500/10 to-white/85 p-8 text-center shadow-xl shadow-blue-900/10 backdrop-blur-xl md:p-14">
+        {/* Ambient Radial Lights */}
+        <div
+          className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 size-96 rounded-full bg-primary/20 blur-3xl"
+          aria-hidden="true"
+        />
+
+        <div className="relative z-10 max-w-2xl mx-auto space-y-6">
+          <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-4 py-1 text-xs font-bold text-primary">
+            <Sparkles className="size-3.5" aria-hidden="true" />
+            Khởi đầu hành trình ngay hôm nay
+          </div>
+
+          <h2 className="text-3xl sm:text-4xl lg:text-[2.6rem] font-black tracking-tight text-foreground text-balance leading-tight">
+            Sẵn sàng làm chủ con đường công nghệ của bạn?
+          </h2>
+
+          <p className="text-sm md:text-base leading-relaxed text-muted-foreground text-pretty max-w-xl mx-auto">
+            Khám phá lộ trình theo vai trò nghề nghiệp hoặc kỹ năng mục tiêu. Toàn bộ kiến thức nền tảng hoàn toàn mở và miễn phí.
+          </p>
+
+          <div className="flex flex-wrap items-center justify-center gap-3.5 pt-2">
+            <HomeLearningCta className="rounded-xl font-bold shadow-lg shadow-primary/25 hover:shadow-primary/35" />
+            <HomeFinalSecondaryCta />
+          </div>
+
+          <p className="text-xs text-muted-foreground font-medium pt-2">
+            Không cần thẻ tín dụng · Truy cập tức thì toàn bộ sơ đồ tri thức mở
+          </p>
         </div>
       </section>
     </PublicPageShell>
