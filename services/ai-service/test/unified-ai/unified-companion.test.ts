@@ -33,7 +33,169 @@ function fixture(enabled = true) {
   return { service, rows, cpm };
 }
 
+function runTurnFixture(options: {
+  text?: string; contextRefs?: any[]; contextSnapshot?: any[]; priorTurns?: unknown[]; workingState?: unknown;
+  target?: { planId: string; expectedRevision: number }; ownerPages?: unknown[]; contextSummary?: any[];
+  realBuildContext?: boolean; realPacketCurrent?: boolean; resolveContexts?: (actor: unknown, refs: any[]) => Promise<any>;
+} = {}) {
+  const { service } = fixture();
+  const turnId = '00000000-0000-4000-8000-0000000000d1';
+  const conversationId = '00000000-0000-4000-8000-0000000000d2';
+  const run = { id: '00000000-0000-4000-8000-0000000000d3', turnId, conversationId, ownerId: actor.userId,
+    status: 'QUEUED', revision: 1, workflowEpoch: 1, writerGeneration: 1,
+    deadlineAt: new Date(Date.now() + 60_000), payloadExpiresAt: new Date(Date.now() + 60_000),
+    purpose: 'MAIN', policyVersion: 'p1', termsVersion: 't1', profileVersion: 'pr1', consentRevision: 1 };
+  const conversation = { id: conversationId, ownerId: actor.userId, workingState: options.workingState ?? null };
+  const contextRead = vi.fn(async (_actor: unknown, _planId: string, _signal: AbortSignal, query: { cursor?: string }) => {
+    const pageIndex = query.cursor ? Number(query.cursor) : 0;
+    return options.ownerPages?.[pageIndex] ?? options.ownerPages?.at(-1);
+  });
+  const runUpdate = vi.fn(async ({ data }: any) => { Object.assign(run, data); return { count: 1 }; });
+  const conversationUpdate = vi.fn(async ({ data }: any) => { Object.assign(conversation, data); return { count: 1 }; });
+  Object.assign(service.prisma, {
+    learningCompanionConversation: { findUnique: vi.fn(async () => conversation), updateMany: conversationUpdate },
+    learningCompanionTurn: { findMany: vi.fn(async () => options.priorTurns ?? []) },
+    aiLearnerPreference: { findMany: vi.fn(async () => []) },
+    aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: runUpdate },
+    aiRunStepReservation: { findMany: vi.fn(async () => []) },
+  });
+  Object.assign(service, { contexts: { getUserRoadmapDetail: contextRead,
+    resolveCompanionContexts: options.resolveContexts ?? vi.fn(async (_actor: unknown, refs: any[]) => ({ contexts: [], rejected: refs })) } });
+  vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+  vi.mocked(service.routeConsentFor).mockResolvedValue({ approvedRoutes: [{ dataClasses: ['GENERAL', 'OWNER_SCOPED_READ'] }] } as any);
+  const packet = buildAiContextPacket({ ownerId: actor.userId, conversationId, turnId, runId: run.id,
+    purpose: 'MAIN', goal: options.text ?? 'Summarize My Roadmap', constraints: [], passages: [], dataClass: 'OWNER_SCOPED_READ',
+    policyVersion: 'p1', termsVersion: 't1', profileVersion: 'pr1', consentRevision: 1,
+    createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() });
+  if (options.realBuildContext) {
+    Object.assign(service, { grounding: { retrieveCompanionKnowledgeWithDiagnostics: vi.fn(async (query: string) => ({
+      bundle: { query, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' }, diagnostics: { omissions: [] },
+    })) } });
+  }
+  const buildContext = options.realBuildContext ? undefined : vi.spyOn(service, 'buildContext').mockResolvedValue({ packet,
+    bundle: { query: options.text ?? 'Summarize My Roadmap', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+    ownerActionTarget: options.target, contextSummary: options.contextSummary ?? [],
+  } as any);
+  if (!options.realPacketCurrent) vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
+  const invoke = vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'SETTLED',
+    result: { schemaVersion: 1, kind: 'ANSWER', text: 'Answer', sourceRefIds: [] } } as any);
+  const execute = (text = options.text ?? 'Summarize My Roadmap') => service.runTurn(
+    { turnId, conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
+    { id: turnId, sequence: options.priorTurns?.length ? options.priorTurns.length + 1 : 1,
+      input: { text, ...(options.contextRefs ? { contextRefs: options.contextRefs } : {}),
+        ...(options.contextSnapshot ? { contextSnapshot: options.contextSnapshot } : {}) } } as any,
+    new AbortController().signal,
+  );
+  return { service, run, conversation, packet, contextRead, runUpdate, buildContext, invoke, execute };
+}
+
 describe('Unified conversation engine admission', () => {
+  it('bounds AUTO item observations without presenting a partial read as complete composition evidence', async () => {
+    const items = Array.from({ length: 32 }, (_, index) => ({ id: `java-topic-${index}`, title: `Java Topic ${index}`, summary: '',
+      aliases: [], tags: [], content: { sourceIds: [], outcomes: [] } }));
+    const roadmap = { id: 'roadmap.java', slug: 'java', title: 'Java', description: 'Java roadmap', kind: 'SKILL_BASED', status: 'SUPPORTED',
+      scope: { audience: 'Learners', inScope: [], outOfScope: [], outcomes: [], entryAssumptions: [] },
+      groups: [{ id: 'java-group', title: 'Java Core', order: 0 }],
+      placements: items.map((item, index) => ({ id: `p-${index}`, itemId: item.id, groupId: 'java-group', order: index })), relations: [] };
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { roadmaps: [roadmap], items } } as any);
+    const test = runTurnFixture({ text: 'NexEdu có lộ trình Java nào?', resolveContexts: async (_actor, refs) => ({
+      contexts: refs.map(ref => ({ ref, title: 'Java', scope: 'Public Java roadmap', readable: true, providerDisposition: 'ELIGIBLE',
+        freshness: { contentHash: 'a'.repeat(64) }, omittedFields: [], sourceSummary: [] })), rejected: [],
+    }) });
+    test.packet.queryPurpose = 'SKILL_ROADMAP_DISCOVERY';
+    test.packet.sourceMode = 'AUTO';
+    await test.execute();
+    const payload = JSON.parse(test.invoke.mock.calls[0]![4].messages[1]!.content as string);
+    const read = payload.observations.find((entry: any) => entry.capability === 'read_public_roadmap');
+    expect(read.status).toBe('INCOMPLETE');
+    expect(read.data.items).toHaveLength(3);
+    expect(read.data).toMatchObject({ totalItemCount: 32, includedItemCount: 3, omittedItemCount: 29, coverage: 'PARTIAL' });
+    expect(payload.context.passages.some((p: any) => p.text.includes('Java Topic 31'))).toBe(true);
+    const projection = projectUnifiedDecision({ schemaVersion: 2, kind: 'PREPARE', intent: { kind: 'ROADMAP_COMPOSITION',
+      title: 'Java', planNote: 'Compose Java', sourceFingerprint: 'a'.repeat(64),
+      groups: [{ key: 'java', title: 'Java', itemIds: [items[0]!.id] }],
+      items: [{ itemId: items[0]!.id, sourceRoadmapId: roadmap.id, sourcePlacementId: 'p-0', importance: 'REQUIRED' }],
+    } }, test.run.contextPacket as any, undefined, payload.observations);
+    expect(projection.actionDecision?.kind).toBe('CLARIFY');
+  });
+
+  it('revalidates owned structure without progress facts and rejects a changed revision', async () => {
+    const test = runTurnFixture({ realPacketCurrent: true });
+    const planId = '00000000-0000-4000-8000-000000000099';
+    const packet = buildAiContextPacket({ ...test.packet, passages: [], dataClass: 'OWNER_SCOPED_READ',
+      ownerState: [{ owner: 'LEARNING', entityId: planId, revision: 1, contentHash: 'a'.repeat(64) }] });
+    const context = { ref: { kind: 'MY_ROADMAP', id: planId }, readable: true,
+      freshness: { roadmapRevision: 1, contentHash: 'a'.repeat(64) } };
+    Object.assign(test.service.contexts, { resolveCompanionContexts: vi.fn(async () => ({ contexts: [context], rejected: [] })) });
+    await expect(test.service.assertPacketCurrent(actor, packet, new AbortController().signal)).resolves.toEqual(packet);
+    context.freshness.roadmapRevision = 2;
+    await expect(test.service.assertPacketCurrent(actor, packet, new AbortController().signal)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+  });
+
+  it('reads all 32 owned placements across pages and rejects an incomplete final page', async () => {
+    const planId = '00000000-0000-4000-8000-000000000099';
+    const rows = Array.from({ length: 32 }, (_, i) => ({ placementId: `p-${i}`, group: { id: 'g-1', title: 'Stage', order: 0 },
+      itemRef: { kind: 'ITEM', id: `item-${i}` }, itemTitle: `Topic ${i}`, itemSummary: 'Do not export this summary',
+      order: i, importance: 'REQUIRED', relations: [] }));
+    const page = (data: unknown[], complete: boolean) => ({ version: 1, status: 'OK', complete, data,
+      ...(!complete ? { nextCursor: '1' } : {}), omissions: [], provenance: { owner: 'LEARNING',
+        entityRefs: [{ kind: 'MY_ROADMAP', id: planId }], revisionOrFingerprint: 'a'.repeat(64), roadmapRevision: 1,
+        fetchedAt: new Date().toISOString(), exportDisposition: 'OWNER_SCOPED_READ' } });
+    const test = runTurnFixture({ contextRefs: [{ kind: 'MY_ROADMAP', id: planId }], target: { planId, expectedRevision: 1 },
+      ownerPages: [page(rows.slice(0, 20), false), page(rows.slice(20), true)] });
+    test.packet.queryPurpose = 'OWNED_ROADMAP_READ';
+    await test.execute();
+    expect(test.contextRead).toHaveBeenCalledTimes(2);
+    const payload = JSON.parse(test.invoke.mock.calls[0]![4].messages[1]!.content as string);
+    const read = payload.observations.find((x: any) => x.capability === 'read_owned_roadmap');
+    expect(read.status).toBe('OK');
+    expect(read.data.placements).toHaveLength(32);
+    expect(read.data.totalPlacementCount).toBe(32);
+    expect(read.data.populatedGroupCount).toBe(1);
+    expect(read.data.totalGroupCount).toBeUndefined();
+    expect(read.data.groups[0].itemCount).toBe(32);
+    expect(test.invoke.mock.calls[0]![4].messages[0]!.content).toContain('Do not state exact counts for thematic clusters you infer');
+    expect(read.data.placements[31].itemTitle).toBe('Topic 31');
+    expect(JSON.stringify(read)).not.toContain('Do not export this summary');
+    const broken = page(rows.slice(20), true);
+    broken.omissions = [{ reason: 'UNRESOLVED_RELATION', count: 1 }] as any;
+    const incomplete = runTurnFixture({ target: { planId, expectedRevision: 1 },
+      ownerPages: [page(rows.slice(0, 20), false), broken] });
+    incomplete.packet.queryPurpose = 'OWNED_ROADMAP_READ';
+    await incomplete.execute();
+    const limited = JSON.parse(incomplete.invoke.mock.calls[0]![4].messages[1]!.content as string);
+    expect(limited.observations).toContainEqual(expect.objectContaining({ capability: 'read_owned_roadmap', status: 'INCOMPLETE' }));
+  });
+
+  it('does not broaden a selected-source READ when no selected public content is eligible', async () => {
+    const test = runTurnFixture({ contextRefs: [{ kind: 'ITEM', id: 'unavailable-item' }] });
+    test.packet.sourceMode = 'SELECTED';
+    const retrieve = vi.fn();
+    Object.assign(test.service.grounding, { retrieveCompanionKnowledgeWithDiagnostics: retrieve });
+    test.invoke.mockResolvedValueOnce({ status: 'SETTLED', result: { schemaVersion: 1, kind: 'READ',
+      calls: [{ name: 'search_public_knowledge', args: { query: 'SQL', limit: 2 } }] } } as any);
+    await test.execute();
+    expect(retrieve).not.toHaveBeenCalled();
+    const next = JSON.parse(test.invoke.mock.calls[1]![4].messages[1]!.content as string);
+    expect(next.observations).toContainEqual({ capability: 'search_public_knowledge', status: 'NO_MATCH' });
+  });
+
+  it('keeps a public knowledge READ scoped to the selected Roadmap and Topic', async () => {
+    const refs = [{ kind: 'SKILL_ROADMAP', id: 'roadmap.java' }, { kind: 'ITEM', id: 'java-generics' }];
+    const test = runTurnFixture({ contextRefs: refs, text: 'Explain PECS from these sources' });
+    test.packet.sourceMode = 'SELECTED';
+    test.packet.selectedSources = refs.map(ref => ({ ref })) as any;
+    const retrieve = vi.fn(async () => ({ bundle: { query: 'PECS', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+      diagnostics: { omissions: [] } }));
+    Object.assign(test.service.grounding, { retrieveCompanionKnowledgeWithDiagnostics: retrieve });
+    test.invoke.mockResolvedValueOnce({ status: 'SETTLED', result: { schemaVersion: 1, kind: 'READ',
+      calls: [{ name: 'search_public_knowledge', args: { query: 'PECS', limit: 2 } }] } } as any);
+    await test.execute();
+    expect(retrieve).toHaveBeenCalledWith('PECS', expect.any(AbortSignal), {
+      purpose: 'MAIN', selectedRoadmapIds: ['roadmap.java'], selectedItemIds: ['java-generics'],
+    });
+  });
+
   it('pins the new engine and replays exact creation without duplicating history', async () => {
     const { service, rows } = fixture();
     const first = await service.createConversation(actor, request);
@@ -99,6 +261,17 @@ describe('Unified concurrent conversation admission', () => {
     const accepted = await service.createTurn(actor, conversationId, { requestId, expectedRevision: 1, text: 'Explain SQL joins' });
     expect(accepted).toMatchObject({ conversationId, revision: 2 });
     expect(tx.learningCompanionTurn.create).toHaveBeenCalledOnce();
+  });
+
+  it('persists the exact selected context snapshot with the admitted turn', async () => {
+    const { service, tx } = admissionFixture([]);
+    const ref = { kind: 'MY_ROADMAP' as const, id: '00000000-0000-4000-8000-0000000000c1' };
+    const contextSnapshot = [{ ref, contentHash: 'a'.repeat(64), roadmapRevision: 4 }];
+    await service.createTurn(actor, conversationId, { requestId, expectedRevision: 1, text: 'Summarize my roadmap',
+      contextRefs: [ref], contextSnapshot });
+    expect(tx.learningCompanionTurn.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      input: expect.objectContaining({ contextRefs: [ref], contextSnapshot }),
+    }) }));
   });
 
   it.each([
@@ -313,6 +486,22 @@ describe('Unified Main persisted invocation', () => {
     expect(resolve).toHaveBeenCalledWith(actor, [{ kind: 'MY_ROADMAP', id: roadmapId }], expect.any(AbortSignal), undefined);
   });
 
+  it('rejects a selected context snapshot that no longer matches the resolved owner revision', async () => {
+    const { service } = fixture();
+    const roadmapId = '00000000-0000-4000-8000-0000000000c1';
+    const ref = { kind: 'MY_ROADMAP' as const, id: roadmapId };
+    Object.assign(service, { contexts: { resolveCompanionContexts: vi.fn(async () => ({ contexts: [{ ref, title: 'My roadmap', readable: true,
+      freshness: { contentHash: 'c'.repeat(64), roadmapRevision: 6 }, providerDisposition: 'LOCAL_ONLY', omittedFields: [], sourceSummary: [] }], rejected: [] })) } });
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { roadmaps: [], items: [] } } as any);
+    const run = { id: '00000000-0000-4000-8000-0000000000c2', conversationId: '00000000-0000-4000-8000-0000000000c3',
+      turnId: '00000000-0000-4000-8000-0000000000c4', purpose: 'MAIN', policyVersion: 'policy-v1',
+      termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentRevision: 1, payloadExpiresAt: new Date(Date.now() + 60_000) };
+
+    await expect(service.buildContext(actor, run as any, 'Summarize this roadmap', [ref], new AbortController().signal, {
+      contextSnapshot: [{ ref, contentHash: 'b'.repeat(64), roadmapRevision: 5 }],
+    })).rejects.toMatchObject({ code: 'STALE_TASK' });
+  });
+
   it('rechecks forgotten preferences and current owner progress before sending a scoped packet', async () => {
     const { service } = fixture();
     const now = Date.now();
@@ -325,9 +514,9 @@ describe('Unified Main persisted invocation', () => {
       createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 60_000).toISOString() });
     expect(rebuildPacketWithPassages(packet, []).dataClass).toBe('OWNER_SCOPED_READ');
     vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
-    const context = { ref: { kind: 'MY_ROADMAP', id: packet.ownerState[0]!.entityId }, learnerFacts: { total: 1 },
+    const context = { ref: { kind: 'MY_ROADMAP', id: packet.ownerState[0]!.entityId }, readable: true, learnerFacts: { total: 1 },
       freshness: { roadmapRevision: 5, contentHash: 'a'.repeat(64) } };
-    Object.assign(service.contexts, { resolveCompanionContexts: vi.fn(async () => ({ contexts: [context] })) });
+    Object.assign(service.contexts, { resolveCompanionContexts: vi.fn(async () => ({ contexts: [context], rejected: [] })) });
     const findMany = vi.fn(async () => [{ kind: 'AVAILABILITY', value: 20, expiresAt: new Date(now + 60_000), tombstonedAt: null }]);
     Object.assign(service.prisma, { aiLearnerPreference: { findMany } });
     await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).resolves.toEqual(packet);
@@ -446,6 +635,8 @@ describe('Unified Main persisted invocation', () => {
     const vietnamese = await service.buildContext(testActor, run as any, 'Trước khi học React Native, mình cần biết gì?', [], signal);
     expect(getPublicRoadmapCatalog).toHaveBeenCalledOnce();
     expect(vietnamese.bundle.passages[0]?.text).toContain('React → React Native');
+    const natural = await service.buildContext(testActor, run as any, 'Phân biệt quan hệ bắt buộc học trước với khuyến nghị.', [], signal);
+    expect(natural.bundle.passages[0]?.text).toContain('React → React Native');
     vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
     await expect(service.assertPacketCurrent(testActor, packet, signal)).resolves.toEqual(packet);
     const relation = dataset.roadmaps[0]!.relations[0]!;
@@ -1325,13 +1516,17 @@ describe('Unified Main persisted invocation', () => {
         data: {
           revision: 5,
           complete: true,
+          totalPlacementCount: 2,
+          populatedGroupCount: 2,
           groups: [
-            { id: 'stage-one', title: 'Stage 1', order: 0 },
-            { id: 'stage-two', title: 'Stage 2', order: 1 },
+            { id: 'stage-one', title: 'Stage 1', order: 0, itemCount: 1 },
+            { id: 'stage-two', title: 'Stage 2', order: 1, itemCount: 1 },
           ],
           placements: [
-            { placementId: 'placement-one', itemId: 'sql', itemTitle: 'SQL', groupId: 'stage-one', order: 0 },
-            { placementId: 'placement-two', itemId: 'postgresql', itemTitle: 'PostgreSQL', groupId: 'stage-two', order: 1 },
+            { placementId: 'placement-one', itemId: 'sql', itemTitle: 'SQL', groupId: 'stage-one', groupTitle: 'Stage 1',
+              group: { id: 'stage-one', title: 'Stage 1', order: 0 }, order: 0, importance: 'REQUIRED', relations: [] },
+            { placementId: 'placement-two', itemId: 'postgresql', itemTitle: 'PostgreSQL', groupId: 'stage-two', groupTitle: 'Stage 2',
+              group: { id: 'stage-two', title: 'Stage 2', order: 1 }, order: 1, importance: 'RECOMMENDED', relations: [] },
           ],
         },
       });

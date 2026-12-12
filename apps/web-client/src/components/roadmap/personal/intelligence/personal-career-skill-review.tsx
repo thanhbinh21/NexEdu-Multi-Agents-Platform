@@ -24,7 +24,7 @@ const gapLabels: Record<CareerReviewedSkill['gap'], string> = {
 const mappingLabels = {
   EXACT: 'Có nội dung học',
   PARTIAL: 'Có nội dung học',
-  UNSUPPORTED: 'Chưa có nội dung',
+  UNSUPPORTED: 'Không tìm thấy chủ đề phù hợp',
   AMBIGUOUS: 'Cần xác nhận nội dung',
   NEGATED: 'Ngoài yêu cầu',
   PENDING: 'Chưa kiểm tra Catalog',
@@ -84,7 +84,7 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
         <label htmlFor="career-review-filter" className="text-xs font-medium text-muted-foreground">Lọc kỹ năng</label>
         <Select id="career-review-filter" value={filter} className="mt-1 h-9 w-full rounded-lg bg-card text-sm" onChange={(event) => setFilter(event.target.value)}>
           <option value="all">Tất cả</option><option value="cv">Từ CV</option><option value="jd">Từ JD</option>
-          <option value="gap">Thiếu hoặc chưa rõ bằng chứng</option><option value="review">Cần xác nhận</option><option value="unsupported">Chưa có nội dung</option>
+          <option value="gap">Thiếu hoặc chưa rõ bằng chứng</option><option value="review">Cần xác nhận</option><option value="unsupported">Không tìm thấy chủ đề phù hợp</option>
         </Select>
       </div>
       <Button type="button" variant="outline" size="sm" className="h-9 rounded-lg" onClick={() => setEdit({ key: null, label: '' })} disabled={busy}>Thêm kỹ năng</Button>

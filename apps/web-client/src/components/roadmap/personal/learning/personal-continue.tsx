@@ -127,7 +127,7 @@ export function PersonalContinue({ view, onCustomize }: { view: PersonalRoadmapV
           ) : (
             <div className="text-right text-xs text-muted-foreground max-w-[200px]">
               {onlyUnsupported
-                ? 'Lộ trình gồm kỹ năng chưa hỗ trợ; chưa có bài học để bắt đầu.'
+                ? 'Lộ trình chưa có nội dung học để bắt đầu.'
                 : view.summary.unresolvedRequiredChoices.length
                 ? 'Chọn tuyến học ở sơ đồ bên dưới.'
                 : 'Chọn mục bất kỳ trong sơ đồ để đọc hoặc ôn tập.'}

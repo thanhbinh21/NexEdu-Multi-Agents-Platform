@@ -91,14 +91,14 @@ Startup validates AI ENV and rejects retired/unknown Operator/Companion settings
 
 ## Local development
 
-On Windows, run `start-dev.bat` (or cross-platform `pnpm dev`) to start the complete NexEdu system: Docker infrastructure (Catalog PostgreSQL, Kafka KRaft, Kong Gateway, OTel Collector, Prometheus, Jaeger, Grafana) + External Upstash Redis (`REDIS_URL`, `CACHE_REDIS_URL`), all six owner services with workers/AI, and `apps/web-client`. For lightweight AI/research development without launching the four monitoring containers (Grafana, Prometheus, Jaeger, OTel Collector) while keeping application logs, audit and CPM accounting active, use `pnpm dev:ssrc`. Open [NexEdu](http://localhost:3000) after Web is ready (`localhost`, not `127.0.0.1`, for Next.js HMR). Use `pnpm stop` (or `stop-dev.bat`) to stop local processes and containers cleanly without removing data volumes.
+On Windows, run `start-dev.bat` (or cross-platform `pnpm dev`) to start NexEdu without observability: core Docker infrastructure (Catalog PostgreSQL, Kafka KRaft, Kong Gateway) + External Upstash Redis (`REDIS_URL`, `CACHE_REDIS_URL`), all six owner services with workers/AI, and `apps/web-client`. Application logs, audit and CPM accounting remain active. Use `pnpm dev:all` to also start OTel Collector, Prometheus, Jaeger, and Grafana. The former `pnpm dev:ssrc` command is now `pnpm dev`. Open [NexEdu](http://localhost:3000) after Web is ready (`localhost`, not `127.0.0.1`, for Next.js HMR). Use `pnpm stop` (or `stop-dev.bat`) to stop local processes and containers cleanly without removing data volumes.
 
 ```bash
-# Daily full-system startup (infra + observability + 6 services + web)
+# Daily startup (core infra + 6 services + web, without observability)
 pnpm dev
 
-# Lightweight startup (core Postgres/Kafka/Kong + 6 services + web, without monitoring stack)
-pnpm dev:ssrc
+# Full startup, including observability
+pnpm dev:all
 
 # First-time setup or after schema/dependency changes (warmup + migrate + prisma generate + shared build + start)
 pnpm dev:bootstrap
@@ -107,9 +107,10 @@ pnpm dev:bootstrap
 pnpm dev:only -- web
 pnpm dev:only -- auth
 
-# Operations, logs, and readiness
-pnpm health
+# Operations, logs, and readiness (pnpm dev)
 pnpm health -- --without-monitoring
+# Include monitoring checks after pnpm dev:all
+pnpm health
 pnpm logs
 pnpm stop
 
@@ -123,7 +124,7 @@ pnpm test:unit
 pnpm test:architecture
 ```
 
-`pnpm dev` chạy ở chế độ thống nhất (toàn hệ thống mặc định, bật OpenTelemetry và Admin System Monitoring ngay từ đầu). Auth vẫn được giám sát riêng qua `/livez` với backoff 1/2/4/8/16 giây và isolation bảo vệ các service khác khi một process dừng. Dùng `pnpm dev:only -- <target>` (thêm `--built` để chạy bản build `dist/main.js`) khi cần debug riêng từng thành phần. Sau khi khôi phục, dùng `pnpm health` để kiểm tra container và `/readyz` trên cả 6 owners.
+`pnpm dev` mặc định chạy toàn bộ ứng dụng với hạ tầng cốt lõi, không khởi động observability và tắt OpenTelemetry exporter. Dùng `pnpm dev:all` khi cần thêm OpenTelemetry và Admin System Monitoring. Auth vẫn được giám sát riêng qua `/livez` với backoff 1/2/4/8/16 giây và isolation bảo vệ các service khác khi một process dừng. Dùng `pnpm dev:only -- <target>` (thêm `--built` để chạy bản build `dist/main.js`) khi cần debug riêng từng thành phần. Sau khi khôi phục, dùng `pnpm health -- --without-monitoring` cho chế độ mặc định hoặc `pnpm health` cho `pnpm dev:all` để kiểm tra container và `/readyz` trên cả 6 owners.
 
 Nghiệm thu Agent giữ nguyên [Real-Execution Parity & Usability Policy](AGENT-POLICY.md#real-execution-parity--usability-policy) và toàn bộ cơ chế an toàn (Always-Enabled Provider Policy, CPM/quota, consent, owner fences, no-replay). Lượt finite LIVE chỉ chạy khi được PO cấp phép riêng.
 

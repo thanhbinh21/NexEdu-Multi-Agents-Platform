@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createElement } from 'react';
 import type { PersonalRoadmapDocument } from '@lms/types';
-import { personalTrackClassName, projectPersonalRoadmapGraph } from './personal-roadmap-graph';
+import { PersonalRoadmapGraph, personalTrackClassName, projectPersonalRoadmapGraph } from './personal-roadmap-graph';
 
 function documentWithPlacements(count: number): PersonalRoadmapDocument {
   const placements = Array.from({ length: count }, (_, index) => {
@@ -72,5 +74,24 @@ describe('personalTrackClassName', () => {
   it('uses a clean responsive grid layout regardless of reorder mode', () => {
     expect(personalTrackClassName('sections', true)).toBe('grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3');
     expect(personalTrackClassName('sections', false)).toBe('grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3');
+  });
+});
+
+describe('personal informational placements', () => {
+  it('describes missing study content without an unsupported availability label', () => {
+    const document: PersonalRoadmapDocument = {
+      planNote: '',
+      groups: [{ id: 'group', title: 'Group', order: 0 }],
+      placements: [{ id: 'placement.info', ref: { kind: 'PRIVATE', privateItemId: 'private.info' }, groupId: 'group', order: 0,
+        importance: 'OPTIONAL', context: '' }],
+      relations: [], branches: [], choiceSets: [],
+      privateItems: [{ id: 'private.info', title: 'Ansible', purpose: 'UNSUPPORTED_SKILL', description: '' }],
+    };
+    const html = renderToStaticMarkup(createElement(PersonalRoadmapGraph, { document, labels: { 'placement.info': 'Ansible' },
+      savedPlacementIds: new Set(['placement.info']), onOpen: () => {} }));
+
+    expect(html).not.toContain('Chưa được hỗ trợ');
+    expect(html).not.toContain('>Chưa có nội dung học</span>');
+    expect(html).toContain('Placeholder chưa có nội dung học');
   });
 });

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { ResolvedCompanionContext } from '@lms/types';
-import { contextProviderDisclosure } from './companion-context-picker';
+import type { ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
+import { contextProviderDisclosure, searchPublicContextOptions } from './companion-context-picker';
+
+const publicCatalog = {
+  dataset: {
+    items: [{ id: 'topic.sql', title: 'SQL joins', aliases: [], tags: [], summary: '', content: { scope: '', inScope: [], outOfScope: [], outcomes: [] } }],
+    roadmaps: [{ id: 'roadmap.sql', slug: 'sql', title: 'SQL', description: '', kind: 'SKILL_BASED', status: 'SUPPORTED',
+      scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] }, groups: [], branches: [], choiceSets: [], relations: [], placements: [] }],
+  },
+} as unknown as RoadmapCatalogSnapshot;
 
 const context = {
   ref: { kind: 'MY_ROADMAP', id: 'roadmap.private' },
@@ -29,5 +37,14 @@ describe('selected context provider disclosure', () => {
 
     expect(contextProviderDisclosure(selected)).toBe('Nội dung riêng được giữ trong NexEdu; dữ liệu học chỉ được gửi nếu hồ sơ quyền AI của bạn cho phép.');
     expect(contextProviderDisclosure(localOnly)).toBe('Chỉ dùng trong NexEdu; chưa gửi tới AI.');
+  });
+});
+
+describe('public context search', () => {
+  it('offers matching public topics alongside roadmap results as selectable references', () => {
+    const options = searchPublicContextOptions(publicCatalog, 'sql');
+
+    expect(options.map(({ ref, label }) => [ref, label])).toContainEqual([{ kind: 'ITEM', id: 'topic.sql' }, 'ITEM']);
+    expect(options.map(({ ref, label }) => [ref, label])).toContainEqual([{ kind: 'SKILL_ROADMAP', id: 'roadmap.sql' }, 'SKILL_BASED']);
   });
 });

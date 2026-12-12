@@ -37,4 +37,17 @@ describe('roadmap sections', () => {
     for (const ordinal of ['#01', '#02', '#03', '#04', '#05']) expect(html).toContain(ordinal);
     expect(html).not.toContain('#11');
   });
+
+  it('keeps informational topics readable without an unsupported availability label', () => {
+    const roadmap = {
+      id: 'roadmap.info-test', slug: 'info-test', title: 'Info test', kind: 'SKILL_BASED', status: 'PREVIEW',
+      groups: [{ id: 'group', title: 'Group', order: 0 }], branches: [], relations: [],
+      placements: [{ id: 'p-info', itemId: 'item.info', groupId: 'group', order: 0, importance: 'OPTIONAL', context: 'Reference topic' }],
+    } as unknown as Roadmap;
+    const html = renderToStaticMarkup(<RoadmapSections roadmap={roadmap} items={[{ id: 'item.info', title: 'Info topic' } as RoadmapItem]}
+      itemHref={id => id} onOpen={() => {}} informationalItemIds={new Set(['item.info'])} />);
+
+    expect(html).toContain('Info topic');
+    expect(html).not.toContain('Chưa được NexEdu hỗ trợ');
+  });
 });

@@ -1,6 +1,7 @@
 import type {
   AiHarnessProjection,
   CompanionActionDecision,
+  CompanionContextResolution,
   CompanionContextRef,
   CompanionConversationView,
   CompanionRoadmapReadSummaryV1,
@@ -15,6 +16,18 @@ import { cloneFlowFromPendingAction, type CompanionCloneFlow } from './companion
 import { isTaintedCompanionTurn } from './companion-turn-privacy';
 
 export const companionApiBase = '/api/learning-companion';
+
+export function sameRef(a: CompanionContextRef, b: CompanionContextRef): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function contextResolutionMatchesRefs(
+  resolution: CompanionContextResolution,
+  refs: readonly CompanionContextRef[],
+): boolean {
+  return resolution.rejected.length === 0 && resolution.contexts.length === refs.length
+    && resolution.contexts.every((context, index) => sameRef(context.ref, refs[index]!));
+}
 
 export function mayReplayPendingTurnAfterLookup(result: { success: boolean; code: number }): boolean {
   return !result.success && result.code === 404;
@@ -315,7 +328,7 @@ export function parseCompanionClonePreview(value: unknown, sourceRoadmapId: stri
 export function latestAcceptedContextRefForRestore(turns: readonly CompanionTurnView[]): CompanionContextRef[] | null {
   for (let index = turns.length - 1; index >= 0; index -= 1) {
     const turn = turns[index]!;
-    if (turn.status !== 'COMPLETED' || !turn.contextSummary?.length) continue;
+    if (turn.status !== 'COMPLETED' || !turn.contextSummary) continue;
     const refs = turn.contextSummary.map(({ ref }) => ref);
     return new Set(refs.map((ref) => JSON.stringify(ref))).size === refs.length ? refs : null;
   }

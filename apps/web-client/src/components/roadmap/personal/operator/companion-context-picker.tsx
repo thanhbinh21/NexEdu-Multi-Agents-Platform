@@ -15,17 +15,35 @@ import { getRoadmapCatalog } from '@/app/actions/roadmap';
 import { Button } from '@/components/ui/button';
 import { personalApi } from '../personal-client';
 import { isOperatorAuthContextChanged } from './learning-operator-state';
+import { contextResolutionMatchesRefs, sameRef } from './companion-workspace-helpers';
 
-type PublicRoadmapRef = Extract<CompanionContextRef, { kind: 'PUBLIC_ROADMAP' | 'SKILL_ROADMAP' }>;
-type PublicRoadmapOption = {
-  ref: PublicRoadmapRef;
+type PublicContextOption = {
+  ref: CompanionContextRef;
   title: string;
-  kind: 'ROLE_BASED' | 'SKILL_BASED';
-  status: 'PREVIEW' | 'SUPPORTED';
+  label: 'ROLE_BASED' | 'SKILL_BASED' | 'ITEM';
 };
 
-function sameRef(a: CompanionContextRef, b: CompanionContextRef): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+export function searchPublicContextOptions(catalog: RoadmapCatalogSnapshot, search: string): PublicContextOption[] {
+  const roadmapsById = new globalThis.Map(catalog.dataset.roadmaps.map((roadmap) => [roadmap.id, roadmap]));
+  const itemsById = new globalThis.Map(catalog.dataset.items.map((item) => [item.id, item]));
+  return searchCareerCatalog(catalog.dataset, search, 8, {
+    roadmapKinds: ['ROLE_BASED', 'SKILL_BASED'],
+    includeItems: true,
+  }).flatMap((result): PublicContextOption[] => {
+    if (result.kind === 'ITEM') {
+      const item = itemsById.get(result.id);
+      return item ? [{ ref: { kind: 'ITEM', id: item.id }, title: item.title, label: 'ITEM' }] : [];
+    }
+    const roadmap = roadmapsById.get(result.id);
+    if (!roadmap || (roadmap.status !== 'PREVIEW' && roadmap.status !== 'SUPPORTED')) return [];
+    return [{
+      ref: roadmap.kind === 'ROLE_BASED'
+        ? { kind: 'PUBLIC_ROADMAP', id: roadmap.id }
+        : { kind: 'SKILL_ROADMAP', id: roadmap.id },
+      title: roadmap.title,
+      label: roadmap.kind,
+    }];
+  });
 }
 
 function privateRoadmaps(result: PersonalRoadmapListResult | null) {
@@ -110,22 +128,7 @@ export function CompanionContextPicker({
 
   const options = useMemo(() => {
     if (!catalog || search.trim().length < 2) return [];
-    const roadmapsById = new globalThis.Map(catalog.dataset.roadmaps.map((roadmap) => [roadmap.id, roadmap]));
-    return searchCareerCatalog(catalog.dataset, search, 8, {
-      roadmapKinds: ['ROLE_BASED', 'SKILL_BASED'],
-      includeItems: false,
-    }).flatMap((result): PublicRoadmapOption[] => {
-      const roadmap = roadmapsById.get(result.id);
-      if (!roadmap || (roadmap.status !== 'PREVIEW' && roadmap.status !== 'SUPPORTED')) return [];
-      return [{
-        ref: roadmap.kind === 'ROLE_BASED'
-          ? { kind: 'PUBLIC_ROADMAP', id: roadmap.id }
-          : { kind: 'SKILL_ROADMAP', id: roadmap.id },
-        title: roadmap.title,
-        kind: roadmap.kind,
-        status: roadmap.status,
-      }];
-    });
+    return searchPublicContextOptions(catalog, search);
   }, [catalog, search]);
   const filteredOwned = useMemo(() => {
     const query = ownedSearch.trim().toLocaleLowerCase();
@@ -248,7 +251,7 @@ export function CompanionContextPicker({
         return;
       }
       const parsed = companionContextResolutionSchema.safeParse(response.data);
-      if (!parsed.success || parsed.data.contexts.length !== 1 || parsed.data.rejected.length) {
+      if (!parsed.success || !contextResolutionMatchesRefs(parsed.data, [ref])) {
         setError(parsed.success ? rejectedMessage(parsed.data) : 'Phản hồi ngữ cảnh không hợp lệ. Hãy thử lại.');
         return;
       }
@@ -311,7 +314,7 @@ export function CompanionContextPicker({
           </div>
 
           {tab === 'PUBLIC' ? <div className="space-y-1">
-            <label htmlFor="companion-context-search" className="text-xs font-medium text-foreground">Tìm Roadmap hoặc Skill</label>
+            <label htmlFor="companion-context-search" className="text-xs font-medium text-foreground">Tìm Roadmap, Skill hoặc chủ đề</label>
             <input
               id="companion-context-search"
               type="search"
@@ -323,7 +326,7 @@ export function CompanionContextPicker({
                 setPreview(null);
                 setError('');
               }}
-              placeholder="Ví dụ: Backend, React, SQL"
+              placeholder="Ví dụ: Backend, React, SQL joins"
               autoComplete="off"
               className="min-h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
@@ -337,10 +340,10 @@ export function CompanionContextPicker({
           {tab === 'PUBLIC' && loadingCatalog ? <p role="status" aria-live="polite" className="text-xs text-muted-foreground">Đang tải danh mục Roadmap…</p> : null}
           {tab === 'PUBLIC' && !loadingCatalog && search.trim().length < 2 ? <p className="text-xs text-muted-foreground">Nhập ít nhất 2 ký tự để tìm trong danh mục công khai.</p> : null}
           {tab === 'PUBLIC' && search.trim().length >= 2 && options.length === 0 && !loadingCatalog ? (
-            <p role="status" className="text-xs text-muted-foreground">Không tìm thấy Roadmap hoặc Skill phù hợp.</p>
+            <p role="status" className="text-xs text-muted-foreground">Không tìm thấy nội dung công khai phù hợp.</p>
           ) : null}
           {tab === 'PUBLIC' && options.length > 0 ? (
-            <ul className="max-h-56 space-y-1 overflow-y-auto" aria-label="Kết quả Roadmap và Skill công khai">
+            <ul className="max-h-56 space-y-1 overflow-y-auto" aria-label="Kết quả Roadmap, Skill và chủ đề công khai">
               {options.map((option) => {
                 const isSelected = selectedContexts.some((context) => sameRef(context.ref, option.ref));
                 return (
@@ -355,7 +358,7 @@ export function CompanionContextPicker({
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-foreground">{option.title}</span>
                         <span className="block text-xs text-muted-foreground">
-                          {option.kind === 'ROLE_BASED' ? 'Roadmap' : 'Skill'}{option.status === 'SUPPORTED' ? ' · Được hỗ trợ' : ''} · Công khai
+                          {option.label === 'ROLE_BASED' ? 'Roadmap' : option.label === 'SKILL_BASED' ? 'Skill' : 'Chủ đề'} · Công khai
                         </span>
                       </span>
                       {isSelected ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}

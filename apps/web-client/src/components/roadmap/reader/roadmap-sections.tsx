@@ -77,9 +77,7 @@ export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, it
 
                           <p className="text-sm leading-relaxed text-muted-foreground">{placement.context}</p>
 
-                          {informationalItemIds?.has(placement.itemId) ? (
-                            <p className="text-xs text-muted-foreground">Chưa được NexEdu hỗ trợ · chỉ thông tin</p>
-                          ) : progress && progress.statuses[placement.itemId] && progress.statuses[placement.itemId] !== 'NOT_STARTED' ? (
+                          {informationalItemIds?.has(placement.itemId) ? null : progress && progress.statuses[placement.itemId] && progress.statuses[placement.itemId] !== 'NOT_STARTED' ? (
                             <p className="text-xs text-primary font-medium mt-1">
                               {statusLabels[progress.statuses[placement.itemId]]}
                             </p>

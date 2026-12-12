@@ -8,8 +8,8 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "node scripts/development/dev-services.mjs",
-    "dev:ssrc": "node scripts/development/dev-services.mjs --without-monitoring",
+    "dev": "node scripts/development/dev-services.mjs --without-monitoring",
+    "dev:all": "node scripts/development/dev-services.mjs",
     "dev:bootstrap": "node scripts/development/dev-services.mjs --bootstrap",
     "dev:only": "node scripts/development/dev-services.mjs --only",
     "dev:agent:profile": "node scripts/development/agent-dev-profile-cli.mjs",
