@@ -93,6 +93,13 @@ describe('schema-only release artifact', () => {
     }
     expect(declared.has('ai-service/20261210121000_align_unified_child_deadline')).toBe(true);
     expect(declared.size).toBe(33);
+    const verified = new Set([...packageJson.scripts['schema:release:verify'].matchAll(/--allow-forward=([^ ]+)/g)].map((match: RegExpMatchArray) => match[1]));
+    expect(verified).toEqual(declared);
+    expect([...declared].filter(name => name.startsWith('ai-service/20261211')).sort()).toEqual([
+      'ai-service/20261211190000_ai_learner_memory',
+      'ai-service/20261211200000_ai_learner_memory_runtime_grant',
+      'ai-service/20261211210000_ai_conversation_learner_memory',
+    ]);
   });
 
   it('includes a checksummed secret-free runtime ACL recipe that excludes the Prisma ledger', () => {
@@ -112,12 +119,13 @@ describe('schema-only release artifact', () => {
     expect(aiBranch?.[1]).toContain('ai_agent_job_outbox');
     expect(aiBranch?.[1]).toContain('ai_transcription_requests');
     for (const table of ['ai_unified_runs', 'ai_run_step_reservations', 'ai_study_sessions', 'ai_child_tasks',
-      'ai_unified_artifacts', 'ai_learner_preferences']) {
+      'ai_unified_artifacts', 'ai_learner_preferences', 'ai_learner_memories', 'research_delegations']) {
       expect(aiBranch?.[1]).toContain(`('${table}', 'SELECT, INSERT, UPDATE, DELETE')`);
     }
     for (const table of ['ai_study_session_commands', 'ai_learner_preference_commands']) {
       expect(aiBranch?.[1]).toContain(`('${table}', 'SELECT, INSERT, DELETE')`);
     }
+    expect(aiBranch?.[1]).not.toContain('_prisma_migrations');
     expect(aiBranch?.[1]).not.toMatch(/ALTER DEFAULT PRIVILEGES.*GRANT/i);
     expect(sql).toMatch(/ELSE[\s\S]*ALTER DEFAULT PRIVILEGES FOR ROLE[\s\S]*GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES/);
     expect(sql).not.toMatch(/postgres(?:ql)?:\/\/|(?:password|secret|token)\s*=/i);
