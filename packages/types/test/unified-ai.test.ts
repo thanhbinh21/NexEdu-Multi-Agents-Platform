@@ -42,6 +42,21 @@ const command = { ...v1, requestId: id, expectedRevision: 1 };
 const configuredBudget = { maxGenerates: 6, maxCorrectiveRounds: 2, maxChildDepth: 1, maxActiveChildren: 1, deadlineMs: 180_000 };
 
 describe('unified AI versioned contracts', () => {
+  it('accepts only bounded source-quoted educational memory candidates on v2 decisions', () => {
+    const memoryCandidates = [{ kind: 'SELF_REPORTED_GOAL', topic: 'Backend development', sourceQuote: 'I want to become a backend developer.' }];
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2, kind: 'ANSWER', text: 'Understood.', sourceRefIds: [], memoryCandidates,
+    }).success).toBe(true);
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2, kind: 'ANSWER', text: 'Understood.', sourceRefIds: [],
+      memoryCandidates: Array.from({ length: 4 }, () => memoryCandidates[0]),
+    }).success).toBe(false);
+    expect(contracts.aiRunDecisionV2Schema.safeParse({
+      schemaVersion: 2, kind: 'ANSWER', text: 'Understood.', sourceRefIds: [],
+      memoryCandidates: [{ kind: 'ABILITY_INFERENCE', topic: 'Backend', sourceQuote: 'I want to become a backend developer.' }],
+    }).success).toBe(false);
+  });
+
   it('accepts only a catalog Skill identity for a prepared append suggestion', () => {
     expect(contracts.aiRunDecisionV1Schema.safeParse({ ...v1, kind: 'PREPARE', intent: {
       kind: 'APPEND_SKILL', skillRoadmapId: 'skill.postgresql', summary: 'Add PostgreSQL',
@@ -468,6 +483,24 @@ describe('unified AI versioned contracts', () => {
     expect(contracts.aiUnifiedArtifactViewV1Schema.safeParse({
       ...v1, id, conversationId: id, revision: 1, kind: 'KNOWLEDGE_ANALYSIS', status: 'UNAVAILABLE',
       createdAt: at, expiresAt, recommendation, optionLabels,
+    }).success).toBe(false);
+  });
+});
+
+describe('unified workspace conversation activity', () => {
+  it('accepts opt-in activity projections while keeping existing history refs valid', () => {
+    expect(contracts.aiUnifiedListQueryV1Schema.safeParse({ ...v1, kind: 'CONVERSATION', includeActivity: true }).success).toBe(true);
+    const conversation = {
+      ...v1, id, conversationId: id, revision: 1, kind: 'CONVERSATION', status: 'ACTIVE',
+      createdAt: at, activityAt: at, title: 'Hội thoại', allowedActions: ['OPEN'],
+      openTarget: { kind: 'CONVERSATION', conversationId: id },
+    };
+    expect(contracts.aiUnifiedHistoryRefV1Schema.safeParse(conversation).success).toBe(true);
+    expect(contracts.aiUnifiedHistoryRefV1Schema.safeParse({
+      ...conversation, activity: { schemaVersion: 1, state: 'RUNNING', activeCount: 2, observedAt: at },
+    }).success).toBe(true);
+    expect(contracts.aiUnifiedHistoryRefV1Schema.safeParse({
+      ...conversation, activity: { schemaVersion: 1, state: 'RUNNING', activeCount: -1, observedAt: at },
     }).success).toBe(false);
   });
 });

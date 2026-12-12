@@ -1299,6 +1299,17 @@ describe('Groq provider adapter', () => {
   });
 
   it('normalizes nullish, blank, and extra optional fields on ai.main.decision.v2 ANSWER and DELEGATE payloads', () => {
+    const optionalMemory = aiRunDecisionV2Schema.safeParse(normalizeNullishMainDecisionFields({ schemaVersion: 2,
+      kind: 'ANSWER', text: 'Valid response.', sourceRefIds: [], memoryCandidates: [
+        { kind: 'SELF_REPORTED_GOAL', topic: 'x'.repeat(121), sourceQuote: 'Mình muốn học SQL.' },
+      ] }));
+    expect(optionalMemory.success).toBe(true);
+    if (optionalMemory.success) expect(optionalMemory.data).toMatchObject({ memoryCandidates: [] });
+    const memoryCandidates = [{ kind: 'SELF_REPORTED_GOAL', topic: 'Backend', sourceQuote: 'Mình muốn học backend.' }];
+    const withMemory = aiRunDecisionV2Schema.parse(normalizeNullishMainDecisionFields({
+      schemaVersion: 2, kind: 'ANSWER', text: 'Saved educational goal.', sourceRefIds: [], memoryCandidates,
+    }));
+    expect(withMemory).toMatchObject({ memoryCandidates });
     const normalizedDelegate = normalizeNullishMainDecisionFields({
       schemaVersion: 2,
       kind: 'DELEGATE',

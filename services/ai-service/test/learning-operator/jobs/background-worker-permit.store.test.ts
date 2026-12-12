@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BackgroundWorkerReadiness } from '../../../src/learning-operator/jobs/background-worker-readiness.js';
-import { RedisBackgroundWorkerPermitStore } from '../../../src/learning-operator/jobs/background-worker-permit.store.js';
+import { permitMember, policyPermitKeys, RedisBackgroundWorkerPermitStore } from '../../../src/learning-operator/jobs/background-worker-permit.store.js';
 
 const identity = { ownerId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', targetId: '11111111-1111-4111-8111-111111111111', leaseToken: 8, writerGeneration: 3 };
 
@@ -74,6 +74,29 @@ describe('AI background worker permits', () => {
     expect(renewed.permitValidUntil?.getTime()).toBe(expiresMs + 10_000);
 
     await expect(store.releaseWithPolicy(identity, policy, 'RESEARCH')).resolves.toBeUndefined();
+  });
+
+  it('scopes only eligible interactive owner keys to a conversation and keeps research/native owner keys actor-wide', () => {
+    const policy = { revision: 2, researchSlots: 2, interactiveReservedSlots: 2,
+      maxOutstandingResearch: 20, maxOutstandingResearchPerActor: 8, researchExecutionsPerActor: 1, leaseMs: 30_000 };
+    const scoped = { ...identity, conversationId: '44444444-4444-4444-8444-444444444444' };
+
+    expect(policyPermitKeys(scoped, policy, 'INTERACTIVE')[2]).not.toBe(policyPermitKeys(identity, policy, 'INTERACTIVE')[2]);
+    expect(policyPermitKeys(scoped, policy, 'INTERACTIVE')[2]).not.toContain(scoped.conversationId);
+    expect(policyPermitKeys(scoped, policy, 'RESEARCH')[2]).toBe(policyPermitKeys(identity, policy, 'RESEARCH')[2]);
+    expect(policyPermitKeys(identity, policy, 'INTERACTIVE')[2]).toBe(policyPermitKeys({ ...identity, targetId: '55555555-5555-4555-8555-555555555555' }, policy, 'INTERACTIVE')[2]);
+    expect(permitMember(scoped, policy.revision, 'INTERACTIVE')).not.toBe(permitMember({ ...scoped, conversationId: '77777777-7777-4777-8777-777777777777' }, policy.revision, 'INTERACTIVE'));
+    expect(permitMember(scoped, policy.revision, 'RESEARCH')).toBe(permitMember(identity, policy.revision, 'RESEARCH'));
+  });
+
+  it('rejects a malformed conversation scope before calling Redis', async () => {
+    const evaluate = vi.fn();
+    const store = new RedisBackgroundWorkerPermitStore(() => ({ eval: evaluate }));
+    await expect(store.reserveWithPolicy({ ...identity, conversationId: 'owner-controlled' }, {
+      revision: 2, researchSlots: 2, interactiveReservedSlots: 2, maxOutstandingResearch: 20,
+      maxOutstandingResearchPerActor: 8, researchExecutionsPerActor: 1, leaseMs: 30_000,
+    }, 'INTERACTIVE')).rejects.toMatchObject({ code: 'BACKGROUND_PERMIT_UNAVAILABLE' });
+    expect(evaluate).not.toHaveBeenCalled();
   });
 });
 

@@ -348,6 +348,7 @@ const unifiedListQuerySchema = z.object({
   conversationId: uuid.optional(),
   kind: z.string().optional(),
   status: z.string().optional(),
+  includeActivity: z.union([z.literal('true'), z.literal('false')]).transform((value) => value === 'true').optional(),
 }).strict();
 
 export async function companionUnifiedList(request: NextRequest, target: 'history' | 'tasks') {
@@ -363,6 +364,7 @@ export async function companionUnifiedList(request: NextRequest, target: 'histor
   if (parsed.data.conversationId) params.set('conversationId', parsed.data.conversationId);
   if (parsed.data.kind) params.set('kind', parsed.data.kind);
   if (parsed.data.status) params.set('status', parsed.data.status);
+  if (parsed.data.includeActivity) params.set('includeActivity', 'true');
   const query = params.toString() ? `?${params.toString()}` : '';
   return proxy(request, `${prefix}/${target}${query}`, 'GET');
 }

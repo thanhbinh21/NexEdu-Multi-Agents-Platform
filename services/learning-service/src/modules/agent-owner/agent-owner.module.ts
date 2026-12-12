@@ -6,7 +6,7 @@ import { PersonalRoadmapService } from '../roadmap-knowledge/roadmap/personal-ro
 import { RoadmapProgressModule } from '../roadmap-knowledge/roadmap/roadmap-progress.module.js';
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from '../roadmap-knowledge/clients/course-roadmap-client.js';
 import { resolveLearnerLessonContext } from '../learning/lesson-context-access.js';
-import { CompanionContextResolver } from './companion/companion-context.js';
+import { CompanionContextResolver, readCompanionLearningEvidence } from './companion/companion-context.js';
 import { resolveAgentOwnerActor } from '../../common/auth/active-account.guard.js';
 import { AgentOwnerController } from './agent-owner.controller.js';
 import { AgentOwnerService } from './agent-owner.service.js';
@@ -20,6 +20,7 @@ import { loadAgentOwnerPolicy } from './policies/agent-owner.policy.js';
       useFactory: (prisma: PrismaService, owner: PersonalRoadmapService) => new CompanionContextResolver({
         roadmaps: owner, catalog: getPublicRoadmapCatalog, publicItem: getPublicRoadmapItem,
         resolveLesson: (actor, ref, signal) => resolveLearnerLessonContext(prisma, actor, ref, signal),
+        readLearningEvidence: (actor, itemIds, signal) => readCompanionLearningEvidence(prisma, actor, itemIds, signal),
       }) },
     { provide: AgentOwnerService, inject: [PrismaService, PersonalRoadmapService, CompanionContextResolver],
       useFactory: (prisma: PrismaService, owner: PersonalRoadmapService, contexts: CompanionContextResolver) => {

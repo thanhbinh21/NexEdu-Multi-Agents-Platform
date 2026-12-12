@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   devIndicators: false,
   logging: {
+    serverFunctions: false, // Server action arguments can include passwords and private learner data.
     incomingRequests: {
       ignore: [/\/(?:reset-password|verify-email|auth\/google\/callback)(?:[/?]|$)/],
     },

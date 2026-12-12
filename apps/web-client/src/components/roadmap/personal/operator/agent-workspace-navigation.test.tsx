@@ -31,6 +31,12 @@ describe('Agent unified workspace navigation and draft continuity', () => {
     expect(source).not.toContain('navigation.mount');
   });
 
+  it('hides prior-actor projections synchronously and fences late page results', () => {
+    const source = readFileSync(new URL('./unified-workspace-projections.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('projectWorkspaceProjectionState(storedState, projectionOwner.current)');
+    expect(source).toContain('commitWorkspaceProjectionState(previous, owner, projectionOwner.current, update)');
+  });
+
   it('replaces dual Companion/Operator tabs with a unified workspace shell', () => {
     const store = makeStore();
     const markup = renderToStaticMarkup(<Provider store={store}><AgentWorkspace catalog={null} /></Provider>);

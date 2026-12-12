@@ -20,6 +20,14 @@ import {
   unifiedWorkspaceFocusRequestRefs,
   ownedEditMenuOperations,
   resolveItemReorderPreviewLabels,
+  clampWorkspaceSplitRatio,
+  selectUnifiedWorkspaceArchiveItems,
+  workspaceProjectionRefreshInterval,
+  isWorkspaceProjectionOwnerCurrent,
+  projectWorkspaceProjectionState,
+  commitWorkspaceProjectionState,
+  mergeWorkspaceProjectionItems,
+  type WorkspaceProjectionState,
 } from './agent-workspace-state';
 
 const convId = '11111111-1111-4111-8111-111111111111';
@@ -28,6 +36,73 @@ const taskId = '33333333-3333-4333-8333-333333333333';
 const taskOther = '44444444-4444-4444-8444-444444444444';
 
 describe('agent-workspace-state', () => {
+  it('clamps a resizable chat pane to both minimum widths and disables split below the minimum', () => {
+    expect(clampWorkspaceSplitRatio(0, 691)).toBeNull();
+    expect(clampWorkspaceSplitRatio(0, 1000)).toBeCloseTo(320 / 988);
+    expect(clampWorkspaceSplitRatio(0.5, 1000)).toBe(0.5);
+    expect(clampWorkspaceSplitRatio(1, 1000)).toBeCloseTo(1 - 360 / 988);
+  });
+
+  it('uses a bounded low-frequency idle refresh and short active or error refresh', () => {
+    expect(workspaceProjectionRefreshInterval({ active: false, error: false })).toBe(20_000);
+    expect(workspaceProjectionRefreshInterval({ active: true, error: false })).toBe(3_000);
+    expect(workspaceProjectionRefreshInterval({ active: false, error: true })).toBe(3_000);
+  });
+
+  it('hides projection data immediately after an actor switch and rejects late results after switching back', () => {
+    const actorA = { actorId: 'student-a', generation: 0 };
+    const actorB = { actorId: 'student-b', generation: 1 };
+    const actorAReturned = { actorId: 'student-a', generation: 2 };
+    const actorAState: WorkspaceProjectionState<{ kind: string; id: string }> = {
+      owner: actorA,
+      items: [{ kind: 'CONVERSATION', id: 'private-a' }],
+      nextCursor: 'cursor-a', loading: false, error: false,
+    };
+
+    expect(projectWorkspaceProjectionState(actorAState, actorB)).toEqual({
+      owner: actorB, items: [], nextCursor: null, loading: true, error: false,
+    });
+    expect(isWorkspaceProjectionOwnerCurrent(actorA, actorB)).toBe(false);
+    expect(isWorkspaceProjectionOwnerCurrent(actorA, actorAReturned)).toBe(false);
+  });
+
+  it('refuses a late projection write after actor change or return to the original actor', () => {
+    const actorA = { actorId: 'student-a', generation: 0 };
+    const actorB = { actorId: 'student-b', generation: 1 };
+    const actorAReturned = { actorId: 'student-a', generation: 2 };
+    const actorAState: WorkspaceProjectionState<{ kind: string; id: string }> = {
+      owner: actorA,
+      items: [{ kind: 'CONVERSATION', id: 'private-a' }],
+      nextCursor: null, loading: false, error: false,
+    };
+    const writeLatePage = (current: typeof actorAState) => ({ ...current, items: [{ kind: 'CONVERSATION', id: 'late-a' }] });
+
+    expect(commitWorkspaceProjectionState(actorAState, actorA, actorB, writeLatePage)).toBe(actorAState);
+    expect(commitWorkspaceProjectionState(actorAState, actorA, actorAReturned, writeLatePage)).toBe(actorAState);
+  });
+
+  it('keeps a previously active conversation when pagination shifts it out and scoped refresh finds it', () => {
+    const active = { kind: 'CONVERSATION', id: 'active', activity: { state: 'RUNNING' } };
+    const newest = { kind: 'CONVERSATION', id: 'newest', activity: { state: 'IDLE' } };
+    expect(mergeWorkspaceProjectionItems([newest], [active], [active], new Set())).toEqual([newest, active]);
+  });
+
+  it('keeps the last known active conversation visible when its scoped refresh fails', () => {
+    const active = { kind: 'CONVERSATION', id: 'active', activity: { state: 'RUNNING' } };
+    const newest = { kind: 'CONVERSATION', id: 'newest', activity: { state: 'IDLE' } };
+    expect(mergeWorkspaceProjectionItems([newest], [active], [], new Set(['active']))).toEqual([newest, active]);
+  });
+
+  it('keeps prior sessions and results reachable outside the conversation list', () => {
+    const items = [
+      { kind: 'CONVERSATION', id: 'main' },
+      { kind: 'STUDY_SESSION', id: 'study' },
+      { kind: 'ARTIFACT', id: 'result' },
+      { kind: 'LEGACY_RESEARCH', id: 'legacy' },
+    ];
+    expect(selectUnifiedWorkspaceArchiveItems(items)).toEqual(items.slice(1));
+  });
+
   it('offers only supported owner edit operations from the unified workspace', () => {
     expect(ownedEditMenuOperations(true)).toEqual(['RENAME_TITLE', 'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'EDIT_COMPOSED_STRUCTURE']);
     expect(ownedEditMenuOperations(false)).toEqual(['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS']);

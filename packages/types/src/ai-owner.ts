@@ -427,6 +427,7 @@ export type OwnerControlAck = z.infer<typeof ownerControlAckSchema>;
 export const ownerResolveContextRequestSchema = z.object({
   actorId: authUserIdSchema, refs: companionContextRefsSchema
     .refine((refs) => new Set(refs.map((ref) => JSON.stringify(ref))).size === refs.length, 'Context references must be unique'),
+  includeLearningEvidence: z.boolean().optional(),
 }).strict();
 export type OwnerResolveContextRequest = z.infer<typeof ownerResolveContextRequestSchema>;
 export const ownerResolveContextResultSchema = z.object({ contexts: z.array(resolvedCompanionContextSchema).max(5) }).strict();

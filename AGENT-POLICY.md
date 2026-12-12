@@ -30,6 +30,8 @@ Vòng FIX → RETEST dừng ở điều kiện an toàn, thiếu quyền/config 
 
 ### Provider LIVE và Owner Apply
 
+**PO clarification — Group02 final verification, 2026-12-11:** cho phép Development dùng chung Redis endpoint/keyspace đang cấu hình, kể cả URL trùng Production. Không lấy riêng sự trùng endpoint làm blocker hoặc hỏi lại quyền này. Được chạy bounded Redis permit fixtures và existing dispatcher/worker trong phạm vi Group02; giữ foreign keys/permits, accounting, limits và exact fixture cleanup, không FLUSH. Quyền này không mở Production database mutation, deployment, billing hoặc thay provider policy.
+
 Provider LIVE và native Owner Apply chỉ chạy trong **standing budget/allowlist cụ thể đã được PO duyệt và còn hiệu lực**. Khi đã có approval phù hợp, Agent tự thực thi các bước trong envelope, không hỏi lại từng call. Policy này không tự cấp budget/cases hoặc quyền Apply mới.
 
 - Trước dispatch, đối chiếu approval record/task: purpose/cases, development actor, project/model/profile, data-export rights, methods/routes/resources/native effects được phép, time window, số attempts/physical calls, tokens/USD, concurrency, stop conditions và accounting source. Thiếu trường cần thiết cho an toàn hoặc không chứng minh remaining allowance thì fail closed và hỏi đúng phần thiếu; không tự đặt unlimited/default allowance. Effective limit là giới hạn thấp nhất giữa approval và runtime safeguards.
@@ -85,6 +87,10 @@ Trước khi thực hiện task, mọi Coding Agent và Subagent phải đọc t
 - Khi implementation/review bắt buộc kiểm tra toast, alert, validation, loading/empty/error states, notification, fallback và logs. Thêm regression tập trung khi có rủi ro disclosure. Provider thật chỉ PASS từ bằng chứng provider thật.
 
 Luồng mặc định: Audit -> Plan -> Sprint/Implement -> Test -> Review. Bỏ qua bước không tạo giá trị cho task. Plan ngắn, giữ trong phiên; chỉ viết spec chi tiết khi work item cần contract rõ. Không mặc định tạo recap, evidence, architecture hoặc disposable-environment document. Chỉ dùng skill/tool phù hợp; không bắt buộc chuỗi skill.
+
+### Web-first UI priority — PO amendment 2026-12-11
+
+NexEdu chủ yếu là ứng dụng web. Ưu tiên chức năng, bố cục, usability và verification trên desktop web. Responsive mobile là cải thiện bổ sung, không phải điều kiện nghiệm thu bắt buộc mặc định. Có thể nới lỏng hoặc để backlog các phần mobile khó, tránh để chúng kéo dài hoặc chặn hoàn thiện web; ghi đúng phần chưa kiểm chứng, không claim mobile PASS. Chỉ áp dụng mobile gate bắt buộc khi PO yêu cầu riêng sau amendment này. Giữ accessibility, security, data safety và các chức năng desktop đã hoạt động. Quy tắc này cũng áp dụng Group 02 đang triển khai, supersede các yêu cầu matrix mobile bắt buộc trong plan/skill cũ; giữ các sửa mobile đã hoàn tất và hữu ích.
 
 ### Problem-Solving First — Evidence Second
 

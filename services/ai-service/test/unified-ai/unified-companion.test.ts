@@ -8,6 +8,7 @@ import * as externalAcquisition from '../../src/learning-companion/unified-exter
 import { APPROVED_PUBLISHERS } from '../../src/learning-research/publisher-manifest.js';
 import { analystPassages } from '../../src/learning-research/knowledge-analyst.js';
 import { buildAiProviderRouteSetConsent } from '../../src/agent-core/policies/canonical-routes.js';
+import { AiCapabilityError } from '../../src/capabilities/ai-capability.service.js';
 
 vi.mock('../../src/learning-companion/course-roadmap.source.js', () => ({ getPublicRoadmapCatalog: vi.fn() }));
 import { getPublicRoadmapCatalog } from '../../src/learning-companion/course-roadmap.source.js';
@@ -48,6 +49,74 @@ describe('Unified conversation engine admission', () => {
     const active = fixture();
     await expect(active.service.createConversation(actor, { ...request, consent: { ...request.consent, profileVersion: 'old-profile' } })).rejects.toMatchObject({ code: 'CONSENT_STALE' });
     expect(active.rows).toHaveLength(0);
+  });
+});
+
+describe('Unified concurrent conversation admission', () => {
+  const conversationId = '00000000-0000-4000-8000-0000000000a1';
+  const requestId = '00000000-0000-4000-8000-0000000000a2';
+  const activeConversationId = '00000000-0000-4000-8000-0000000000a3';
+  const expiresAt = new Date(Date.now() + 60_000);
+  const safeRunningTurn = { id: 'active-turn', conversationId: activeConversationId, input: { unified: {
+    schemaVersion: 1, runId: 'active-run', purpose: 'STUDY',
+  } }, conversation: { engineVersion: 'UNIFIED_V1' } };
+
+  function admissionFixture(activeTurns: unknown[], activeOperator: unknown = null) {
+    const outboxRows: any[] = [];
+    const conversation = { id: conversationId, ownerId: actor.userId, revision: 1, nextSequence: 1, status: 'ACTIVE',
+      payloadExpiresAt: expiresAt, metadataExpiresAt: expiresAt, profileVersion: 'profile-v1', termsVersion: 'terms-v1' };
+    const tx = {
+      $queryRaw: vi.fn(async () => [{ lane: 'KAFKA' }]),
+      $executeRaw: vi.fn(async () => 0),
+      aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', generation: 1 })) },
+      learningCompanionConversation: {
+        findUnique: vi.fn(async () => conversation),
+        update: vi.fn(async () => conversation),
+      },
+      learningCompanionTurn: {
+        findUnique: vi.fn(async () => undefined),
+        findMany: vi.fn(async () => activeTurns),
+        create: vi.fn(async ({ data }: any) => data),
+      },
+      learningOperatorTask: { findFirst: vi.fn(async () => activeOperator) },
+      aiUnifiedRun: { create: vi.fn(async ({ data }: any) => data) },
+      aiAgentJobOutbox: {
+        createMany: vi.fn(async ({ data }: any) => { outboxRows.push({ ...data, deliveryRevision: 1 }); return { count: 1 }; }),
+        findUnique: vi.fn(async ({ where }: any) => outboxRows.find(row => row.dedupeKey === where.dedupeKey
+          && row.schemaVersion === where.schemaVersion)),
+      },
+    };
+    const service = new UnifiedCompanionService({ $transaction: async (work: any) => work(tx) } as any,
+      { getUnifiedConsentProfile: vi.fn() } as any, {} as any, {} as any,
+      { enabled: () => true, assertActive: async () => {} });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue(conversation as any);
+    vi.spyOn(service, 'routeConsentFor').mockResolvedValue({ version: 1, routeSetVersion: 'test', approvedRoutes: [] } as any);
+    return { service, tx };
+  }
+
+  it('admits a different Unified conversation alongside a read-only Main or Study turn', async () => {
+    const { service, tx } = admissionFixture([safeRunningTurn]);
+    const accepted = await service.createTurn(actor, conversationId, { requestId, expectedRevision: 1, text: 'Explain SQL joins' });
+    expect(accepted).toMatchObject({ conversationId, revision: 2 });
+    expect(tx.learningCompanionTurn.create).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['the same conversation', { ...safeRunningTurn, conversationId }],
+    ['a legacy turn', { ...safeRunningTurn, conversation: { engineVersion: 'LEGACY_V1' } }],
+    ['a native action turn', { ...safeRunningTurn, input: { ...safeRunningTurn.input, actionBinding: {} } }],
+  ])('keeps admission blocked by %s', async (_label, activeTurn) => {
+    const { service, tx } = admissionFixture([activeTurn]);
+    await expect(service.createTurn(actor, conversationId, { requestId, expectedRevision: 1, text: 'Explain SQL joins' }))
+      .rejects.toMatchObject({ code: 'BUSY' });
+    expect(tx.learningCompanionTurn.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps Owner task serialization active across conversations', async () => {
+    const { service, tx } = admissionFixture([safeRunningTurn], { id: 'owner-task' });
+    await expect(service.createTurn(actor, conversationId, { requestId, expectedRevision: 1, text: 'Explain SQL joins' }))
+      .rejects.toMatchObject({ code: 'BUSY' });
+    expect(tx.learningCompanionTurn.create).not.toHaveBeenCalled();
   });
 });
 
@@ -159,6 +228,91 @@ describe('Unified APPEND intent projection', () => {
 });
 
 describe('Unified Main persisted invocation', () => {
+  it.each(['SOURCE_UNAVAILABLE', 'CONSENT_STALE'])('settles a resumed Main wait before dispatch when %s occurs after claiming the run', async code => {
+    const { service } = fixture();
+    const until = new Date(Date.now() + 60_000);
+    const lease = { turnId: 'turn', conversationId: 'conversation', ownerId: actor.userId, writerGeneration: 1, leaseToken: 2, workerSlot: 1 };
+    const run = { id: 'run', turnId: 'turn', ownerId: actor.userId, conversationId: 'conversation', status: 'QUEUED',
+      revision: 1, workflowEpoch: 1, writerGeneration: 1, deadlineAt: until };
+    const currentTurn = { ...lease, id: 'turn', status: 'RUNNING', backgroundRevision: 1, leaseUntil: until };
+    Object.assign(service.prisma, {
+      $queryRaw: vi.fn(), $executeRaw: vi.fn(), $transaction: async (work: any) => work(service.prisma),
+      aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: vi.fn(async ({ data }) => { Object.assign(run, data); return { count: 1 }; }) },
+      learningCompanionTurn: { findUnique: vi.fn(async () => currentTurn), findMany: vi.fn(async () => []) },
+      aiRunStepReservation: { findMany: vi.fn(async () => [{ status: 'RESERVED' }]) },
+    });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    vi.spyOn(service, 'buildContext').mockRejectedValue(Object.assign(new Error(code), { code }));
+    const invoke = vi.spyOn(service, 'invoke');
+    const close = vi.spyOn(service.ledger, 'cancelQueuedRunIn').mockResolvedValue({ status: 'FAILED', dispatchState: 'NOT_SENT' });
+    const job = { kind: 'RUN_COMPANION', jobId: 'job', targetId: 'turn', targetRevision: 1, deliveryRevision: 2, writerGeneration: 1 } as any;
+    const outcome = await service.runTurn(lease, { id: 'turn', sequence: 1, input: { text: 'Explain SQL' } } as any,
+      new AbortController().signal, job);
+    expect(outcome).toMatchObject({ status: 'FAILED', dispatchState: 'NOT_SENT', reason: code });
+    expect(close).toHaveBeenCalledWith(service.prisma, expect.objectContaining({ expectedRunStatus: 'RUNNING', terminalStatus: 'FAILED',
+      runFence: { revision: 1, workflowEpoch: 1, writerGeneration: 1 },
+      capacityWaitProof: { jobId: 'job', targetRevision: 1, deliveryRevision: 2, leaseToken: 2, writerGeneration: 1 } }));
+    expect(invoke).not.toHaveBeenCalled();
+  });
+  it('reads earlier conversation notes locally without an inference call or changing confirmed Profile', async () => {
+    const { service } = fixture();
+    const until = new Date(Date.now() + 60_000);
+    const run = { id: 'run', turnId: 'turn', ownerId: actor.userId, conversationId: 'conversation', status: 'QUEUED',
+      revision: 1, writerGeneration: 1, deadlineAt: until };
+    const findPreferences = vi.fn(async () => []);
+    Object.assign(service.prisma, {
+      aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: vi.fn(async () => ({ count: 1 })) },
+      aiLearnerPreference: { findMany: findPreferences },
+      learningCompanionConversation: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => [{ id: 'previous-conversation' }]) },
+      aiLearnerMemory: { findMany: vi.fn(async () => [{ id: 'memory', conversationId: 'previous-conversation', revision: 1,
+        kind: 'SELF_REPORTED_GOAL', origin: 'AI_DERIVED', sourceSessionId: null, sourceSession: null,
+        sourceTurnId: 'previous-turn', sourceTurn: { revision: 3 }, sourceRevision: 3, sourceHash: 'a'.repeat(64),
+        topicKey: 'b'.repeat(64), topic: 'Backend', observation: 'Mình muốn học backend.', observedAt: new Date(),
+        expiresAt: until, tombstonedAt: null }]) },
+    });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    const invoke = vi.spyOn(service, 'invoke');
+    const outcome = await service.runTurn({ turnId: 'turn', conversationId: 'conversation', ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: 'turn', input: { text: 'Bạn nhớ gì về tôi?' } } as any, new AbortController().signal);
+    expect(outcome).toMatchObject({ status: 'COMPLETED', dispatchState: 'NOT_SENT', answerOrigin: 'LOCAL' });
+    expect(outcome.answer?.blocks[0]?.text).toContain('Mình muốn học backend.');
+    expect(invoke).not.toHaveBeenCalled();
+    expect(findPreferences).toHaveBeenCalledOnce();
+  });
+  it('requests and revalidates verified Learning evidence only for an explicit personalized owner read', async () => {
+    const { service } = fixture();
+    const roadmapId = '00000000-0000-4000-8000-0000000000c1';
+    const evidence = { origin: 'LEARNING_EVIDENCE' as const, kind: 'DETERMINISTIC_REVIEW' as const,
+      sourceId: 'review-1', topicKey: 'skill.sql', observedAt: new Date().toISOString(), policyVersion: 'learning-evidence-v1', isCorrect: false };
+    const context = { ref: { kind: 'MY_ROADMAP', id: roadmapId }, title: 'My SQL roadmap', scope: 'Progress evidence',
+      freshness: { roadmapRevision: 6, contentHash: 'c'.repeat(64) }, readable: true, providerDisposition: 'LOCAL_ONLY',
+      learningEvidence: [evidence], omittedFields: [], sourceSummary: [] };
+    const resolve = vi.fn(async () => ({ contexts: [context], rejected: [] }));
+    Object.assign(service, { contexts: { resolveCompanionContexts: resolve } });
+    Object.assign(service.prisma, { aiLearnerPreference: { findMany: vi.fn(async () => []) } });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { roadmaps: [], items: [] } } as any);
+    Object.assign(service, { grounding: { retrieveCompanionKnowledge: vi.fn(async () => ({ query: 'my weaknesses', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' })) } });
+    const run = { id: '00000000-0000-4000-8000-0000000000c2', conversationId: '00000000-0000-4000-8000-0000000000c3',
+      turnId: '00000000-0000-4000-8000-0000000000c4', purpose: 'MAIN', policyVersion: 'policy-v1', termsVersion: 'terms-v1',
+      profileVersion: 'profile-v1', consentRevision: 1, payloadExpiresAt: new Date(Date.now() + 60_000) };
+    const personalization = { schemaVersion: 1 as const, intent: 'LEVEL_OR_GAPS' as const, profileKeys: ['GOAL' as const], memoryRefs: [] };
+    const { packet } = await service.buildContext(actor, run as any, 'Nêu điểm yếu của tôi ở SQL.',
+      [{ kind: 'MY_ROADMAP', id: roadmapId }], new AbortController().signal,
+      { dataClass: 'OWNER_SCOPED_READ', constraints: [], preferenceRefs: [], personalization });
+
+    expect(resolve).toHaveBeenCalledWith(actor, [{ kind: 'MY_ROADMAP', id: roadmapId }], expect.any(AbortSignal), { includeLearningEvidence: true });
+    expect(packet.ownerState).toEqual([{ owner: 'LEARNING', entityId: roadmapId, revision: 6, contentHash: 'c'.repeat(64) }]);
+    expect(packet.constraints.some(value => value.includes('One answer is not a mastery claim'))).toBe(true);
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).resolves.toEqual(packet);
+    expect(resolve).toHaveBeenLastCalledWith(actor, [{ kind: 'MY_ROADMAP', id: roadmapId }], expect.any(AbortSignal), { includeLearningEvidence: true });
+
+    resolve.mockClear();
+    await service.buildContext(actor, run as any, 'Explain HTTP caching.', [{ kind: 'MY_ROADMAP', id: roadmapId }], new AbortController().signal,
+      { dataClass: 'OWNER_SCOPED_READ', constraints: [], preferenceRefs: [] });
+    expect(resolve).toHaveBeenCalledWith(actor, [{ kind: 'MY_ROADMAP', id: roadmapId }], expect.any(AbortSignal), undefined);
+  });
+
   it('rechecks forgotten preferences and current owner progress before sending a scoped packet', async () => {
     const { service } = fixture();
     const now = Date.now();
@@ -181,6 +335,82 @@ describe('Unified Main persisted invocation', () => {
     await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
     context.freshness.contentHash = 'b'.repeat(64);
     await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+  });
+
+  it('does not make a legacy packet depend on unrelated Profile fields it never selected', async () => {
+    const { service } = fixture();
+    const now = Date.now();
+    const packet = buildAiContextPacket({ ownerId: actor.userId,
+      conversationId: '00000000-0000-4000-8000-000000000081', turnId: '00000000-0000-4000-8000-000000000084',
+      runId: '00000000-0000-4000-8000-000000000085', purpose: 'MAIN', dataClass: 'OWNER_SCOPED_READ', goal: 'Explain SQL joins',
+      constraints: [], passages: [], policyVersion: 'unified-ai-v1', termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentRevision: 1,
+      createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 60_000).toISOString() });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    const findMany = vi.fn(async () => [{ kind: 'GOAL', value: 'Learn Kotlin', revision: 1,
+      expiresAt: new Date(now + 60_000), tombstonedAt: null }]);
+    Object.assign(service.prisma, { aiLearnerPreference: { findMany } });
+
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).resolves.toEqual(packet);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it('revalidates selected long-term memory against its owner and current source-session revision', async () => {
+    const { service } = fixture();
+    const now = new Date();
+    const memoryRef = { id: '00000000-0000-4000-8000-0000000000b1', revision: 2,
+      sourceSessionId: '00000000-0000-4000-8000-0000000000b2', sourceRevision: 5, sourceHash: 'a'.repeat(64),
+      topicKey: 'http caching', origin: 'AI_DERIVED' as const, expiresAt: new Date(+now + 60_000).toISOString() };
+    const sourceConversationId = '00000000-0000-4000-8000-0000000000b3';
+    const packet = buildAiContextPacket({ ownerId: actor.userId,
+      conversationId: '00000000-0000-4000-8000-000000000081', turnId: '00000000-0000-4000-8000-000000000084',
+      runId: '00000000-0000-4000-8000-000000000085', purpose: 'MAIN', dataClass: 'OWNER_SCOPED_READ', goal: 'Review my HTTP caching gaps',
+      constraints: ['Tín hiệu ôn tập formative đã lưu: One formative attempt.'], passages: [],
+      personalization: { schemaVersion: 1, intent: 'LEVEL_OR_GAPS', profileKeys: ['GOAL'], memoryRefs: [memoryRef] },
+      policyVersion: 'unified-ai-v1', termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentRevision: 1,
+      createdAt: now.toISOString(), expiresAt: new Date(+now + 60_000).toISOString() });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    Object.assign(service.prisma, { aiLearnerPreference: { findMany: vi.fn(async () => []) } });
+    const findMany = vi.fn(async () => [{ ...memoryRef, conversationId: sourceConversationId, kind: 'FORMATIVE_PROGRESS', observation: 'One formative attempt.',
+      tombstonedAt: null, expiresAt: new Date(memoryRef.expiresAt), sourceSession: { revision: 5 } }]);
+    Object.assign(service.prisma, { aiLearnerMemory: { findMany },
+      learningCompanionConversation: { findMany: vi.fn(async () => [{ id: sourceConversationId }]) } });
+
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).resolves.toEqual(packet);
+    expect(findMany.mock.calls[0]?.[0].where).toMatchObject({ ownerId: actor.userId,
+      OR: expect.arrayContaining([{ kind: 'FORMATIVE_PROGRESS', sourceSession: { is: { ownerId: actor.userId,
+        sessionVersion: 2, status: 'COMPLETED', tombstonedAt: null, payloadExpiresAt: { gt: expect.any(Date) } } } }]) });
+    findMany.mockResolvedValueOnce([] as any);
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+  });
+
+  it('revalidates conversation-derived notes against the final source turn and source conversation', async () => {
+    const { service } = fixture();
+    const now = new Date();
+    const ref = { id: '00000000-0000-4000-8000-0000000000c1', revision: 1,
+      sourceTurnId: '00000000-0000-4000-8000-0000000000c2', sourceRevision: 3, sourceHash: 'b'.repeat(64),
+      topicKey: 'c'.repeat(64), origin: 'AI_DERIVED' as const, expiresAt: new Date(+now + 60_000).toISOString() };
+    const conversationId = '00000000-0000-4000-8000-0000000000c3';
+    const packet = buildAiContextPacket({ ownerId: actor.userId, conversationId,
+      turnId: '00000000-0000-4000-8000-0000000000c4', runId: '00000000-0000-4000-8000-0000000000c5',
+      purpose: 'MAIN', dataClass: 'OWNER_SCOPED_READ', goal: 'What should I learn next?', constraints: [], passages: [],
+      personalization: { schemaVersion: 1, intent: 'NEXT_LEARNING', profileKeys: [], memoryRefs: [ref] },
+      policyVersion: 'unified-ai-v1', termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentRevision: 1,
+      createdAt: now.toISOString(), expiresAt: ref.expiresAt });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    const memory = { ...ref, sourceSessionId: null, sourceSession: null, sourceTurn: { revision: 3 }, conversationId,
+      expiresAt: new Date(ref.expiresAt) };
+    const findMany = vi.fn(async () => [memory]);
+    const sourceConversations = vi.fn(async () => [{ id: conversationId }]);
+    Object.assign(service.prisma, { aiLearnerPreference: { findMany: vi.fn(async () => []) }, aiLearnerMemory: { findMany },
+      learningCompanionConversation: { findMany: sourceConversations } });
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).resolves.toEqual(packet);
+    findMany.mockResolvedValueOnce([{ ...memory, sourceTurn: { revision: 4 } }]);
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+    sourceConversations.mockResolvedValueOnce([]);
+    await expect(service.assertPacketCurrent(actor, packet, new AbortController().signal)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+    expect(sourceConversations).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      profileVersion: packet.profileVersion, termsVersion: packet.termsVersion,
+    }) }));
   });
 
   it('grounds prerequisite questions in current public Roadmap relations', async () => {
@@ -343,6 +573,56 @@ describe('Unified Main persisted invocation', () => {
     expect(Boolean((view as any).authoritativeSettledInvalidResponse)).toBe(status === 'FAILED');
   });
 
+  it('keeps a preflight capacity wait NOT_SENT instead of marking the reserved step UNKNOWN', async () => {
+    const { service, cpm } = fixture();
+    Object.assign(service.prisma, { aiRunStepReservation: { findUnique: vi.fn(async () => undefined) } });
+    vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue({ packetHash: 'a'.repeat(64) } as any);
+    vi.spyOn(service.ledger, 'reserveInference').mockResolvedValue(undefined as any);
+    const settle = vi.spyOn(service.ledger, 'settleInference').mockResolvedValue(undefined as any);
+    cpm.submitUnifiedInference = vi.fn().mockRejectedValue(new AiCapabilityError('CAPACITY_WAIT'));
+    const run = { id: 'run', ownerId: actor.userId, conversationId: 'conversation', revision: 1, workflowEpoch: 1,
+      profileVersion: 'profile-v1', termsVersion: 'terms-v1', deadlineAt: new Date(Date.now() + 60_000) } as any;
+
+    await expect(service.invoke(actor, run, { packetHash: 'a'.repeat(64) } as any, 'main.1', {
+      purpose: 'MAIN', taskClass: 'GROUNDED_CHAT', outputSchemaRef: 'ai.main.decision.v1', maxOutputTokens: 20,
+      messages: [{ role: 'user', content: 'Explain access control' }],
+    }, new AbortController().signal)).rejects.toMatchObject({ code: 'CAPACITY_WAIT' });
+
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it('reuses the exact reserved request identity and packet after a preflight capacity wait', async () => {
+    const { service, cpm } = fixture();
+    const submit = vi.fn()
+      .mockRejectedValueOnce(new AiCapabilityError('CAPACITY_WAIT'))
+      .mockResolvedValueOnce({ status: 'SETTLED', result: { schemaVersion: 1, kind: 'ANSWER', text: 'Access control', sourceRefIds: [] },
+        harness: { dispatchCertainty: 'SENT' } });
+    const findReservation = vi.fn().mockResolvedValueOnce(undefined).mockImplementationOnce(async () => ({
+      providerRequestId: submit.mock.calls[0]?.[1].requestId,
+    }));
+    Object.assign(service.prisma, { aiRunStepReservation: { findUnique: findReservation } });
+    vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue({ packetHash: 'a'.repeat(64) } as any);
+    vi.spyOn(service.ledger, 'reserveInference').mockResolvedValue(undefined as any);
+    vi.spyOn(service.ledger, 'settleInference').mockResolvedValue(undefined as any);
+    cpm.submitUnifiedInference = submit;
+    const run = { id: 'run', ownerId: actor.userId, conversationId: 'conversation', revision: 1, workflowEpoch: 1,
+      profileVersion: 'profile-v1', termsVersion: 'terms-v1', deadlineAt: new Date(Date.now() + 60_000) } as any;
+    const packet = { packetHash: 'a'.repeat(64) } as any;
+    const specification = { purpose: 'MAIN' as const, taskClass: 'GROUNDED_CHAT' as const,
+      outputSchemaRef: 'ai.main.decision.v2', maxOutputTokens: 20, messages: [{ role: 'user' as const, content: 'Explain access control' }] };
+
+    await expect(service.invoke(actor, run, packet, 'main.1', specification, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'CAPACITY_WAIT' });
+    await service.invoke(actor, run, packet, 'main.1', specification, new AbortController().signal);
+
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit.mock.calls[1]![1]).toEqual(submit.mock.calls[0]![1]);
+    expect(submit.mock.calls[1]![1]).toMatchObject({ requestId: submit.mock.calls[0]![1].requestId, contextHash: packet.packetHash });
+    expect(service.ledger.reserveInference).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      requestId: submit.mock.calls[0]![1].requestId, contextHash: packet.packetHash,
+    }));
+  });
+
   it('stops before reservation or dispatch when the provider route changes after conversation consent', async () => {
     const { service, cpm } = fixture();
     vi.mocked(service.routeConsentFor).mockRestore();
@@ -369,7 +649,7 @@ describe('Unified Main persisted invocation', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it('executes an admitted run through the canonical harness and saves its verified binding', async () => {
+  it.each([1, 2] as const)('executes an admitted V%s run once and carries optional memory to the final commit', async schemaVersion => {
     const { service } = fixture();
     const run = { id: 'run', turnId: 'turn', ownerId: actor.userId, conversationId: 'conversation', status: 'QUEUED', revision: 1,
       writerGeneration: 1, deadlineAt: new Date(Date.now() + 60_000) };
@@ -379,14 +659,92 @@ describe('Unified Main persisted invocation', () => {
     const packet = { packetHash: 'a'.repeat(64), goalHash: 'b'.repeat(64), passages: [], goal: 'Explain authentication' } as any;
     vi.spyOn(service, 'buildContext').mockResolvedValue({ packet, bundle: { query: 'Explain authentication', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } });
     vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue(packet);
-    const infer = vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'SETTLED', result: { schemaVersion: 1, kind: 'ANSWER',
-      text: 'Authentication identifies the actor.', sourceRefIds: [] } } as any);
+    const memoryCandidates = [{ kind: 'SELF_REPORTED_GOAL', topic: 'Backend', sourceQuote: 'Mình muốn học backend.' }];
+    const infer = vi.spyOn(service, 'invoke').mockResolvedValue({ status: 'SETTLED', result: { schemaVersion, kind: 'ANSWER',
+      text: 'Authentication identifies the actor.', sourceRefIds: [], ...(schemaVersion === 2 ? { memoryCandidates } : {}) } } as any);
     const result = await service.runTurn({ turnId: 'turn', conversationId: 'conversation', ownerId: actor.userId, writerGeneration: 1 } as any,
       { id: 'turn', sequence: 1, input: { text: 'Explain authentication' } } as any, new AbortController().signal);
     expect(infer).toHaveBeenCalledTimes(1);
     expect(result.status).toBe('COMPLETED');
     expect(result.answer?.blocks[0].text).toBe('Authentication identifies the actor.');
+    expect(result.memoryCandidates).toEqual(schemaVersion === 2 ? memoryCandidates : undefined);
     expect(run.status).toBe('COMPLETED');
+  });
+
+  it.each([[1, false], [2, false], [1, true]] as const)('resumes reserved main.%s with pinned history=%s when an Analysis completes during capacity wait', async (pendingStep, pinnedHistory) => {
+    const { service } = fixture();
+    const conversationId = '00000000-0000-4000-8000-0000000000b1';
+    const turnId = '00000000-0000-4000-8000-0000000000b2';
+    const runId = '00000000-0000-4000-8000-0000000000b3';
+    const priorTurnId = '00000000-0000-4000-8000-0000000000b4';
+    const now = Date.now();
+    const base = { ownerId: actor.userId, conversationId, turnId, runId, purpose: 'MAIN' as const, goal: 'Explain transactions',
+      passages: [], policyVersion: 'policy-v1', termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentRevision: 1,
+      createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 60_000).toISOString() };
+    const reservedPacket = buildAiContextPacket({ ...base, passages: Array.from({ length: 5 }, (_, index) => ({
+      sourceRef: { schemaVersion: 1, refId: `catalog.${index}`, sourceOwner: 'CATALOG', entityId: `item-${index}`,
+        sectionLocator: 'item.summary', contentFingerprint: 'd'.repeat(64) },
+      rights: { schemaVersion: 1, accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'CONTENT',
+        fetchedAt: base.createdAt, expiresAt: base.expiresAt }, text: 'x'.repeat(7_400),
+    })) });
+    expect(reservedPacket.passages).toHaveLength(5);
+    const historyPacket = buildAiContextPacket({ ...base, turnId: priorTurnId,
+      runId: '00000000-0000-4000-8000-0000000000b5', passages: [{
+        sourceRef: { schemaVersion: 2, refId: 'ext.pg.history', sourceOwner: 'EXTERNAL', entityId: 'postgresql-docs',
+          sectionLocator: 'ext.select', contentFingerprint: 'a'.repeat(64), publisherKey: 'postgresql-docs',
+          rightsRef: 'POSTGRESQL_DOC_LICENSE', normalizedUrl: 'https://www.postgresql.org/docs/current/sql-select.html',
+          fetchedAt: base.createdAt, expiresAt: base.expiresAt },
+        rights: { schemaVersion: 1, accessScope: 'PUBLIC', exportScope: 'APPROVED', releaseStage: 'CONTENT',
+          fetchedAt: base.createdAt, expiresAt: base.expiresAt }, text: 'SELECT retrieves rows.',
+      }] });
+    const run = { ...base, id: runId, status: 'QUEUED', revision: 1, writerGeneration: 1,
+      deadlineAt: new Date(now + 60_000), payloadExpiresAt: new Date(now + 60_000),
+      contextHash: reservedPacket.packetHash, contextPacket: reservedPacket };
+    const working = { currentGoal: base.goal, entries: [], sourceTurnIds: [], summaryHash: 'b'.repeat(64),
+      packetIncludesHistorySources: true, historySourceRefIds: pinnedHistory ? ['catalog.0'] : [] };
+    const originalObservations = [{ capability: 'search_public_knowledge', status: 'NO_MATCH' }];
+    const pending = { logicalStepId: `main.${pendingStep}`, status: 'RESERVED', providerRequestId: 'original-request',
+      inputSnapshot: { purpose: 'MAIN', taskClass: 'GROUNDED_CHAT', outputSchemaRef: 'ai.main.decision.v2',
+        contextHash: reservedPacket.packetHash, maxOutputTokens: 12_000,
+        messages: [{ role: 'user', content: JSON.stringify({ context: {}, working, observations: originalObservations }) }] } };
+    Object.assign(service.prisma, {
+      aiUnifiedRun: { findUnique: vi.fn(async () => run),
+        findMany: vi.fn(async () => [{ ...historyPacket, id: historyPacket.runId, status: 'COMPLETED',
+          contextHash: historyPacket.packetHash, contextPacket: historyPacket, steps: historicalMainStep() }]),
+        updateMany: vi.fn(async ({ data }) => { Object.assign(run, data); return { count: 1 }; }) },
+      learningCompanionTurn: { findMany: vi.fn(async () => [{ id: priorTurnId, ownerId: actor.userId, conversationId, sequence: 1,
+        input: { text: 'Analyze SELECT' }, result: { answer: { groundingStatus: 'GENERAL',
+          blocks: [{ text: 'Newly completed Analysis.', evidence: 'GENERAL', citationRefs: [] }] } } }]) },
+      aiRunStepReservation: { findMany: vi.fn(async () => [pending]) },
+    });
+    vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
+    vi.spyOn(service, 'buildContext').mockResolvedValue({ packet: buildAiContextPacket(base),
+      bundle: { query: base.goal, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } });
+    const fresh = { refId: 'fresh.catalog', target: { kind: 'ITEM', itemId: 'sql-transactions' },
+      locator: 'item.summary', contentHash: 'c'.repeat(64), text: 'Transactions commit atomically.',
+      retrievedAt: base.createdAt, expiresAt: base.expiresAt };
+    Object.assign(service.grounding, { retrieveCompanionKnowledge: vi.fn(async () => ({ passages: [fresh], relatedResources: [] })) });
+    vi.spyOn(service, 'assertPacketCurrent').mockImplementation(async (_actor, packet) => packet as any);
+    const infer = vi.spyOn(service, 'invoke')
+      .mockImplementationOnce(async () => {
+        pending.status = 'SETTLED';
+        return { status: 'SETTLED', result: { schemaVersion: 2, kind: 'READ', queryPurpose: 'GENERAL_EXPLANATION',
+          calls: [{ name: 'search_public_knowledge', args: { query: 'SQL transactions', limit: 1 } }] } } as any;
+      })
+      .mockResolvedValue({ status: 'SETTLED', result: { schemaVersion: 2, kind: 'ANSWER', text: 'A transaction commits atomically.', sourceRefIds: [] } } as any);
+
+    const outcome = await service.runTurn({ turnId, conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
+      { id: turnId, sequence: 2, input: { text: base.goal } } as any, new AbortController().signal);
+
+    expect(outcome.status).toBe('COMPLETED');
+    expect(infer.mock.calls.map(call => call[3])).toEqual([`main.${pendingStep}`, `main.${pendingStep + 1}`]);
+    const next = JSON.parse(infer.mock.calls[1]![4].messages[1]!.content as string);
+    expect(next.working.entries).toEqual([]);
+    expect(next.context.omissions).toContainEqual({ refId: 'catalog.4', reason: 'BUDGET' });
+    expect(next.context.passages).toContainEqual(expect.objectContaining({ sourceRef: expect.objectContaining({ refId: 'catalog.0' }) }));
+    expect(next.working.historySourceRefIds).toEqual(pinnedHistory ? ['catalog.0'] : []);
+    expect(next.observations).toContainEqual(originalObservations[0]);
+    expect(JSON.stringify(next)).not.toContain('Newly completed Analysis.');
   });
 
   it('classifies an authoritatively settled invalid provider response as FAILED with SENT dispatch', async () => {
@@ -951,8 +1309,7 @@ describe('Unified Main persisted invocation', () => {
       new AbortController().signal,
     );
 
-    expect(buildSpy.mock.calls[0]?.[5]?.constraints ?? []).toEqual(artifactStatus === 'SCOPED'
-      ? ['Thời lượng học mỗi ngày đã xác nhận: 20 phút/ngày'] : []);
+    expect(buildSpy.mock.calls[0]?.[5]?.constraints ?? []).toEqual([]);
     expect(buildSpy.mock.calls[0]?.[5]?.dataClass).toBe(artifactStatus === 'SCOPED' ? 'OWNER_SCOPED_READ' : undefined);
     const userPayload = JSON.parse(infer.mock.calls[0]![4].messages[1]!.content);
     expect(userPayload.working.activeOwnerTarget).toEqual({ kind: 'MY_ROADMAP' });
@@ -1219,6 +1576,7 @@ describe('Unified Main persisted invocation', () => {
       purpose: 'MAIN', dataClass: 'OWNER_SCOPED_READ', goal: 'Explain SQL joins',
       constraints: ['Nền tảng tự khai của người học (dữ liệu tham khảo): PostgreSQL'], preferenceRefs,
       sourceMode: 'SELECTED', sourceProjection: 'FOCUSED', queryPurpose: 'ITEM_DISCOVERY', selectedSources,
+      personalization: { schemaVersion: 1, intent: 'NEXT_LEARNING', profileKeys: ['GOAL'], memoryRefs: [] },
       policyVersion: 'p1', termsVersion: 't1', profileVersion: 'pr1', consentRevision: 1,
       createdAt: new Date().toISOString(), expiresAt, passages: [],
     });
@@ -1228,6 +1586,7 @@ describe('Unified Main persisted invocation', () => {
     expect(rebuilt).toMatchObject({
       dataClass: 'OWNER_SCOPED_READ', preferenceRefs, sourceMode: 'SELECTED', sourceProjection: 'FOCUSED',
       queryPurpose: 'ITEM_DISCOVERY', selectedSources,
+      personalization: { schemaVersion: 1, intent: 'NEXT_LEARNING', profileKeys: ['GOAL'], memoryRefs: [] },
     });
   });
 

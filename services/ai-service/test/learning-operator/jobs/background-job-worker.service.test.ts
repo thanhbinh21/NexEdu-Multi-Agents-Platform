@@ -85,7 +85,124 @@ function liveCompanionRuntime() {
   return runtime;
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 describe('AI background job worker', () => {
+  it('acks read-only Unified turns while their provider work is pending so another conversation can run', async () => {
+    const fixture = workerFixture();
+    const worker = fixture.worker as any;
+    const baseJob = { ...job, kind: 'RUN_COMPANION' } as any;
+    const jobs = [
+      { ...baseJob, jobId: '11111111-1111-4111-8111-111111111111', targetId: '22222222-2222-4222-8222-222222222222' },
+      { ...baseJob, jobId: '33333333-3333-4333-8333-333333333333', targetId: '44444444-4444-4444-8444-444444444444' },
+    ];
+    const leases = jobs.map((current, index) => ({ turnId: current.targetId,
+      conversationId: index ? '66666666-6666-4666-8666-666666666666' : '55555555-5555-4555-8555-555555555555',
+      ownerId: lease.ownerId, leaseToken: 9 + index, workerSlot: index + 1, writerGeneration: job.writerGeneration }));
+    const turns = leases.map((current, index) => ({ id: current.turnId, ownerId: current.ownerId,
+      conversationId: current.conversationId, leaseToken: current.leaseToken, writerGeneration: current.writerGeneration,
+      status: 'RUNNING', input: { unified: { schemaVersion: 1, runId: `run-${index}`, purpose: 'MAIN' } },
+      conversation: { engineVersion: 'UNIFIED_V1' } }));
+    const pending = [deferred<void>(), deferred<void>()];
+    const entered = [deferred<void>(), deferred<void>()];
+    const reserveWithPolicy = vi.fn(async () => ({ acquired: true, permitValidUntil: new Date(Date.now() + 30_000) }));
+    Object.assign(fixture.permits, {
+      reserveWithPolicy,
+      renewWithPolicy: vi.fn(async () => ({ renewed: true })),
+      releaseWithPolicy: vi.fn(async () => undefined),
+    });
+    fixture.companion.claim.mockImplementation(async (turnId: string) => leases.find(item => item.turnId === turnId) as never);
+    fixture.companion.startBackgroundExecution.mockResolvedValue({ started: true, activeDeadlineAt: new Date(Date.now() + 60_000) } as never);
+    fixture.companion.runClaimed.mockImplementation(async () => {
+      const callIndex = fixture.companion.runClaimed.mock.calls.length - 1;
+      entered[callIndex]?.resolve();
+      return pending[callIndex]?.promise;
+    });
+    fixture.tx.learningCompanionTurn.findUnique.mockImplementation(async ({ where }: any) => turns.find(item => item.id === where.id) as any);
+    vi.spyOn(worker, 'hasLiveBinding').mockResolvedValue(false);
+    vi.spyOn(worker, 'completeClaim').mockResolvedValue(true);
+    const renewLease = vi.spyOn(worker, 'renewLease').mockReturnValue(async () => {});
+
+    let firstExecution: Promise<unknown> | undefined;
+    let secondExecution: Promise<unknown> | undefined;
+    try {
+      firstExecution = worker.executeCurrentJob(jobs[0], { deliveryRevision: 1, deliveryState: 'DELIVERED', nextAttemptAt: new Date(0) }, undefined, false, undefined, true);
+      const firstAck = vi.fn();
+      void firstExecution.then(firstAck);
+      await entered[0].promise;
+      await vi.waitFor(() => expect(firstAck).toHaveBeenCalledWith('ACK'), { timeout: 1_000, interval: 10 });
+
+      secondExecution = worker.executeCurrentJob(jobs[1], { deliveryRevision: 1, deliveryState: 'DELIVERED', nextAttemptAt: new Date(0) }, undefined, false, undefined, true);
+      const secondAck = vi.fn();
+      void secondExecution.then(secondAck);
+      await entered[1].promise;
+      await vi.waitFor(() => expect(secondAck).toHaveBeenCalledWith('ACK'), { timeout: 1_000, interval: 10 });
+
+      expect(reserveWithPolicy.mock.calls.map(([permit]) => permit.conversationId)).toEqual(leases.map(item => item.conversationId));
+      expect(renewLease.mock.calls.map(([, , , , kafkaHeartbeat]) => kafkaHeartbeat)).toEqual([undefined, undefined]);
+      expect((worker as any).activeCompanionHandles.size).toBe(2);
+    } finally {
+      pending[0].resolve();
+      pending[1].resolve();
+      await Promise.allSettled([firstExecution, secondExecution].filter(Boolean) as Promise<unknown>[]);
+      await worker.onModuleDestroy();
+    }
+  });
+
+  it('keeps native or unverified Companion turns actor-wide and awaited', async () => {
+    const fixture = workerFixture();
+    const worker = fixture.worker as any;
+    const companionJob = { ...job, kind: 'RUN_COMPANION', targetId: '44444444-4444-4444-8444-444444444444' } as any;
+    const companionLease = { turnId: companionJob.targetId, conversationId: '55555555-5555-4555-8555-555555555555',
+      ownerId: lease.ownerId, leaseToken: 9, workerSlot: 1, writerGeneration: job.writerGeneration };
+    const reserveWithPolicy = vi.fn(async () => ({ acquired: true }));
+    Object.assign(fixture.permits, {
+      reserveWithPolicy,
+      renewWithPolicy: vi.fn(async () => ({ renewed: true })),
+      releaseWithPolicy: vi.fn(async () => undefined),
+    });
+    fixture.companion.claim.mockResolvedValue(companionLease as never);
+    fixture.companion.startBackgroundExecution.mockResolvedValue({ started: true, activeDeadlineAt: new Date(Date.now() + 60_000) } as never);
+    fixture.tx.learningCompanionTurn.findUnique.mockResolvedValue({ ownerId: lease.ownerId, conversationId: companionLease.conversationId,
+      leaseToken: companionLease.leaseToken, writerGeneration: companionLease.writerGeneration, status: 'RUNNING',
+      input: { unified: { schemaVersion: 1, runId: 'native-run', purpose: 'MAIN' }, actionBinding: { action: 'CREATE' } },
+      conversation: { engineVersion: 'UNIFIED_V1' } } as never);
+    vi.spyOn(worker, 'hasLiveBinding').mockResolvedValue(false);
+    vi.spyOn(worker, 'completeClaim').mockResolvedValue(true);
+    vi.spyOn(worker, 'renewLease').mockReturnValue(async () => {});
+
+    await expect(worker.executeCurrentJob(companionJob,
+      { deliveryRevision: 1, deliveryState: 'DELIVERED', nextAttemptAt: new Date(0) }, undefined, false, undefined, true)).resolves.toBe('ACK');
+
+    expect(reserveWithPolicy.mock.calls[0]?.[0]).not.toHaveProperty('conversationId');
+    expect(worker.activeCompanionHandles.size).toBe(0);
+  });
+
+  it('acks a precisely deferred Companion capacity wait without completing its retryable outbox claim', async () => {
+    const fixture = workerFixture();
+    const companionJob = { ...job, kind: 'RUN_COMPANION', targetId: '44444444-4444-4444-8444-444444444444' } as any;
+    const companionLease = { turnId: companionJob.targetId, conversationId: '55555555-5555-4555-8555-555555555555',
+      ownerId: lease.ownerId, leaseToken: 9, workerSlot: 1, writerGeneration: job.writerGeneration };
+    fixture.permits.reserve.mockResolvedValue(true);
+    fixture.companion.claim.mockResolvedValue(companionLease as never);
+    fixture.companion.startBackgroundExecution.mockResolvedValue({ started: true, activeDeadlineAt: new Date(Date.now() + 60_000) } as never);
+    fixture.companion.runClaimed.mockResolvedValue('DEFERRED' as never);
+    const complete = vi.spyOn(fixture.worker as any, 'completeClaim').mockResolvedValue(true);
+    vi.spyOn(fixture.worker as any, 'renewLease').mockReturnValue(async () => {});
+
+    await expect((fixture.worker as any).executeCurrentJob(companionJob, {
+      deliveryRevision: 1, deliveryState: 'DELIVERED', nextAttemptAt: new Date(0),
+    })).resolves.toBe('ACK');
+
+    expect(fixture.companion.runClaimed).toHaveBeenCalledWith(companionLease, expect.any(AbortSignal), expect.any(Date), companionJob);
+    expect(complete).not.toHaveBeenCalled();
+    expect(fixture.permits.release).toHaveBeenCalledOnce();
+  });
+
   it('locks runtime authority before task and outbox on Research worker state transitions', async () => {
     const fixture = workerFixture();
     const researchJob = { ...job, schemaVersion: 3, kind: 'RUN_RESEARCH', deliveryRevision: 1 } as any;

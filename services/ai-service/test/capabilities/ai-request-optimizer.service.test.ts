@@ -266,8 +266,12 @@ describe('AiRequestOptimizerService', () => {
       query: 'Bạn nhớ gì về tôi?',
       actor: { authenticated: true, role: 'LEARNER' },
       profile: { available: true, activeFields: [{ label: 'Mục tiêu học tập', valueSummary: 'Học Backend' }] },
+      memory: ['Ghi nhận AI từ lời tự khai: Mình muốn học SQL.'],
     });
     expect(profile.answer.blocks[0]?.text).toContain('Học Backend');
     expect(profile.answer.blocks[0]?.text).toContain('90 ngày');
+    expect(profile.answer.blocks[0]?.text).toContain('Mình muốn học SQL.');
+    expect(profile.answer.blocks[0]?.text).toContain('chưa xác minh năng lực');
+    expect(profile.answer.blocks[0]?.text).toContain('xóa hội thoại nguồn');
   });
 });

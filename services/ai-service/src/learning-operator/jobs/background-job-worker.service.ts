@@ -15,7 +15,7 @@ import { CompanionService, type CompanionLease } from '../../learning-companion/
 import { lockCompanionTurn, lockOperatorTask, maskOperatorGoal, operatorAdmissionLock, OperatorTaskService, type OperatorLease } from '../operator-task.service.js';
 import { OperatorRunnerService } from '../operator-runner.service.js';
 import { RedisBackgroundWorkerPermitStore, type BackgroundWorkerPermit } from './background-worker-permit.store.js';
-import { backgroundJobRefsMatch, lockBackgroundJob } from './background-job-claim.js';
+import { backgroundJobRefsMatch, isReadOnlyUnifiedCompanionTurn, lockBackgroundJob } from './background-job-claim.js';
 import type { BackgroundJobRecoveryService } from './background-job-recovery.service.js';
 import { canConsumeAiJobs, resolveAiProcessRole, type AiProcessRole } from '../../process-role.js';
 import { AI_QUALIFICATION_RUNTIME, qualificationContextMatches, type AiQualificationRuntimeConfig } from '../../qualification/qualification-runtime.js';
@@ -69,6 +69,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
   private consumer?: Awaited<ReturnType<typeof createAiBackgroundConsumer>>;
   private consumerHealthy = false;
   private stopping = false;
+  private readonly activeCompanionHandles = new Map<string, { controller: AbortController; promise: Promise<unknown> }>();
   private readonly activeResearchHandles = new Map<string, { controller: AbortController; promise: Promise<void> }>();
   private readonly activeChildHandles = new Map<string, { controller: AbortController; promise: Promise<void> }>();
   private qualificationRunStarted = false;
@@ -158,6 +159,8 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       await consumer.stop().catch(() => undefined);
       await consumer.disconnect().catch(() => undefined);
     }
+    for (const entry of this.activeCompanionHandles.values()) entry.controller.abort(new Error('WORKER_SHUTDOWN'));
+    await Promise.allSettled([...this.activeCompanionHandles.values()].map(entry => entry.promise));
     for (const entry of this.activeResearchHandles.values()) {
       entry.controller.abort(new Error('WORKER_SHUTDOWN'));
     }
@@ -233,7 +236,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       if (devSession && (target.acceptedAt.getTime() < devSession.startsAt
         || !devSession.allows(target.ownerId, undefined, lane))) return 'ACK';
     }
-    return this.executeCurrentJob(job, row, source.heartbeat);
+    return this.executeCurrentJob(job, row, source.heartbeat, false, undefined, Boolean(source.decoupled));
   }
 
   private async executeResearchJob(
@@ -1662,7 +1665,7 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
 
   private async executeCurrentJob(job: AiBackgroundJob,
     row: { deliveryRevision: number; deliveryState: string | null; nextAttemptAt: Date }, heartbeat?: WorkerSource['heartbeat'],
-    qualification = false, parentSignal?: AbortSignal): Promise<'ACK'> {
+    qualification = false, parentSignal?: AbortSignal, decoupled = false): Promise<'ACK'> {
     if (row.deliveryState === 'CLAIMED' && await this.hasLiveBinding(job)) return 'ACK';
     if (row.deliveryState === 'RETRY_WAIT' && row.nextAttemptAt > new Date()) return 'ACK';
     parentSignal?.throwIfAborted();
@@ -1679,11 +1682,15 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
       if (await this.cancelExactQualificationClaim(job, lease)) throw new Error('QUALIFICATION_ABORTED');
       throw new Error('QUALIFICATION_ABORT_UNCERTAIN');
     }
-    const permit: BackgroundWorkerPermit = { ownerId: lease.ownerId, targetId: job.targetId,
-      leaseToken: lease.leaseToken, writerGeneration: lease.writerGeneration };
     const leaseMs = job.kind === 'RUN_OPERATOR' ? this.tasks.policy.leaseMs : this.companion.config.leaseMs;
     const maxSlots = Math.min(browserLiveSession() ? 1 : 2, this.tasks.policy.maxSlots, this.companion.config.maxSlots);
     const usePolicyPermits = typeof (this.permits as unknown as Record<string, unknown>).reserveWithPolicy === 'function';
+    const conversationId = usePolicyPermits && job.kind === 'RUN_COMPANION'
+      ? await this.readOnlyUnifiedPermitConversation(lease as CompanionLease) : undefined;
+    const permit: BackgroundWorkerPermit = { ownerId: lease.ownerId, targetId: job.targetId,
+      leaseToken: lease.leaseToken, writerGeneration: lease.writerGeneration,
+      ...(conversationId ? { conversationId } : {}) };
+    const detachReadOnlyUnified = decoupled && conversationId !== undefined;
     const authorityCap = usePolicyPermits
       ? await this.prisma.aiRuntimeAuthority?.findUnique?.({
           where: { id: 'ai' },
@@ -1763,41 +1770,69 @@ export class BackgroundJobWorkerService implements OnModuleInit, OnModuleDestroy
     }
 
     const controller = new AbortController();
-    const runSignal = parentSignal ? AbortSignal.any([controller.signal, parentSignal]) : controller.signal;
-    const finishRenewal = this.renewLease(
-      job,
-      lease,
-      permit,
-      leaseMs,
-      heartbeat,
-      controller,
-      usePolicyPermits ? interactivePolicy : undefined,
-    );
-    try {
-      if (job.kind === 'RUN_OPERATOR') await this.operatorRunner.runClaimed(lease as OperatorLease, runSignal);
-      else await this.companion.runClaimed(lease as CompanionLease, runSignal, started.activeDeadlineAt!);
-      if (await this.hasLiveBinding(job)) {
-        if (qualification) throw new Error('QUALIFICATION_RESULT_UNCERTAIN');
+    const run = async (): Promise<'ACK'> => {
+      const runSignal = parentSignal ? AbortSignal.any([controller.signal, parentSignal]) : controller.signal;
+      const finishRenewal = this.renewLease(
+        job,
+        lease,
+        permit,
+        leaseMs,
+        detachReadOnlyUnified ? undefined : heartbeat,
+        controller,
+        usePolicyPermits ? interactivePolicy : undefined,
+      );
+      try {
+        if (job.kind === 'RUN_OPERATOR') await this.operatorRunner.runClaimed(lease as OperatorLease, runSignal);
+        else if (await this.companion.runClaimed(lease as CompanionLease, runSignal, started.activeDeadlineAt!, job) === 'DEFERRED') return 'ACK';
+        if (await this.hasLiveBinding(job)) {
+          if (qualification) throw new Error('QUALIFICATION_RESULT_UNCERTAIN');
+          return 'ACK';
+        }
+        if (qualification && !await this.qualificationResultSettled(job, this.qualificationRuntime!.manifest)) {
+          throw new Error('QUALIFICATION_RESULT_UNCERTAIN');
+        }
+        const recovered = qualification ? undefined : await this.recovery?.afterRun(job, lease);
+        if (recovered === 'HOLD') throw new Error('BACKGROUND_RECOVERY_NOT_DURABLE');
+        if (recovered === 'HANDLED') return 'ACK';
+        if (!await this.completeClaim(job, lease)) throw new Error('BACKGROUND_RESULT_NOT_DURABLE');
         return 'ACK';
+      } catch (error) {
+        if (qualification && parentSignal?.aborted) {
+          if (await this.cancelExactQualificationClaim(job, lease)) throw new Error('QUALIFICATION_ABORTED');
+          throw new Error('QUALIFICATION_ABORT_UNCERTAIN');
+        }
+        if (qualification) await this.cancelExactQualificationClaim(job, lease);
+        throw error;
+      } finally {
+        await finishRenewal();
+        await releaseInteractivePermit();
       }
-      if (qualification && !await this.qualificationResultSettled(job, this.qualificationRuntime!.manifest)) {
-        throw new Error('QUALIFICATION_RESULT_UNCERTAIN');
-      }
-      const recovered = qualification ? undefined : await this.recovery?.afterRun(job, lease);
-      if (recovered === 'HOLD') throw new Error('BACKGROUND_RECOVERY_NOT_DURABLE');
-      if (recovered === 'HANDLED') return 'ACK';
-      if (!await this.completeClaim(job, lease)) throw new Error('BACKGROUND_RESULT_NOT_DURABLE');
+    };
+    if (detachReadOnlyUnified) {
+      const handleId = `${job.targetId}:${lease.leaseToken}:${lease.writerGeneration}`;
+      const promise = run().catch(() => {
+        console.warn(JSON.stringify({ event: 'ai.companion_execution.recovery_required', jobId: job.jobId }));
+      }).finally(() => {
+        if (this.activeCompanionHandles.get(handleId)?.controller === controller) this.activeCompanionHandles.delete(handleId);
+      });
+      this.activeCompanionHandles.set(handleId, { controller, promise });
       return 'ACK';
-    } catch (error) {
-      if (qualification && parentSignal?.aborted) {
-        if (await this.cancelExactQualificationClaim(job, lease)) throw new Error('QUALIFICATION_ABORTED');
-        throw new Error('QUALIFICATION_ABORT_UNCERTAIN');
-      }
-      if (qualification) await this.cancelExactQualificationClaim(job, lease);
-      throw error;
-    } finally {
-      await finishRenewal();
-      await releaseInteractivePermit();
+    }
+    await run();
+    return 'ACK';
+  }
+
+  private async readOnlyUnifiedPermitConversation(lease: CompanionLease): Promise<string | undefined> {
+    try {
+      const turn = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: {
+        ownerId: true, conversationId: true, leaseToken: true, writerGeneration: true, status: true, input: true,
+        conversation: { select: { engineVersion: true } },
+      } });
+      return turn && turn.ownerId === lease.ownerId && turn.conversationId === lease.conversationId
+        && turn.leaseToken === lease.leaseToken && turn.writerGeneration === lease.writerGeneration && turn.status === 'RUNNING'
+        && isReadOnlyUnifiedCompanionTurn(turn) ? turn.conversationId : undefined;
+    } catch {
+      return undefined;
     }
   }
 

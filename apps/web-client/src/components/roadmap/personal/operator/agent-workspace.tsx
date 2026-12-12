@@ -1,11 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Archive, BookOpen, ChevronDown, GraduationCap, Monitor, Moon, MoreHorizontal, PencilLine, Plus, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
 import type { AiLearnerPreferenceValueV1, AiProfileBatchUpdateItemV2, AiProfileFieldKeyV2, AiProfileFieldViewV2, AiProfileViewV2, CompanionContextRef, OwnerRoadmapActionOperation, OwnerStructureEditChangeV3, PersonalRoadmapListResult, PersonalRoadmapView, ResearchViewV1, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
-import { aiProfileViewV2Schema, aiStudySessionViewV1Schema, companionContextRefSchema, companionConversationViewSchema, withReturnIntent } from '@lms/types';
+import { COMPANION_BOUNDS, aiProfileViewV2Schema, aiStudySessionViewV1Schema, companionContextRefSchema, companionConversationViewSchema, withReturnIntent } from '@lms/types';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { AiWorkspaceAuthLoading, AiWorkspaceFrame } from '@/components/ai/ai-workspace-shell';
 import {
@@ -36,6 +36,7 @@ import {
   resolveComposerSubmitState,
   resolveWorkspaceHeaderTitle,
   shouldRenderStandaloneOperatorTask,
+  clampWorkspaceSplitRatio,
   ownedEditMenuOperations,
   verifyWorkflowLinkage,
   workspaceLinkUnavailable,
@@ -377,6 +378,11 @@ function AgentWorkspaceForActor({
   const { preference: themePreference, resolvedTheme, cyclePreference } = useAiWorkspaceTheme();
   const researchActivity = useResearchActivity();
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [workspaceExpanded, setWorkspaceExpanded] = useState(false);
+  const [workspaceSplitRatio, setWorkspaceSplitRatio] = useState(0.5);
+  const [workspaceContainerWidth, setWorkspaceContainerWidth] = useState(0);
+  const workspaceSplitRef = useRef<HTMLDivElement>(null);
+  const splitPointerId = useRef<number | null>(null);
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
   const [intentKind, setIntentKind] = useState<ComposerIntent['kind']>(urlParams.focusRoadmap && !urlParams.taskId ? 'create-roadmap' : 'chat');
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
@@ -697,6 +703,54 @@ function AgentWorkspaceForActor({
   const canUseUnifiedFocusAction = Boolean(
     unified && companion.usesUnifiedEngine && focusConversationId && companion.conversationId === focusConversationId,
   );
+  const showFocusSplit = Boolean(readbackFocus && readbackFocus.kind !== 'workflow' && focusConversationId && actorId);
+
+  useEffect(() => {
+    const container = workspaceSplitRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    const updateWidth = () => setWorkspaceContainerWidth(container.getBoundingClientRect().width);
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(container);
+    updateWidth();
+    return () => observer.disconnect();
+  }, [actorId, focusConversationId, readbackFocus?.id, readbackFocus?.kind, showFocusSplit]);
+
+  const splitMinimum = clampWorkspaceSplitRatio(0, workspaceContainerWidth);
+  const splitMaximum = clampWorkspaceSplitRatio(1, workspaceContainerWidth);
+  const clampedSplitRatio = clampWorkspaceSplitRatio(workspaceSplitRatio, workspaceContainerWidth) ?? workspaceSplitRatio;
+  const canSplitFocus = showFocusSplit && splitMinimum !== null && splitMaximum !== null;
+  useEffect(() => {
+    if (!showFocusSplit) setWorkspaceExpanded(false);
+  }, [showFocusSplit]);
+  const setSplitRatio = (ratio: number) => {
+    const clamped = clampWorkspaceSplitRatio(ratio, workspaceContainerWidth);
+    if (clamped !== null) setWorkspaceSplitRatio(clamped);
+  };
+  const handleSplitPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    splitPointerId.current = event.pointerId;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  };
+  const handleSplitPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (splitPointerId.current !== event.pointerId) return;
+    const rect = workspaceSplitRef.current?.getBoundingClientRect();
+    if (rect) setSplitRatio((event.clientX - rect.left - 6) / (rect.width - 12));
+  };
+  const handleSplitPointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (splitPointerId.current === event.pointerId) splitPointerId.current = null;
+  };
+  const handleSplitKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      setSplitRatio(workspaceSplitRatio + (event.key === 'ArrowRight' ? 0.05 : -0.05));
+    } else if (event.key === 'Home' && splitMinimum !== null) {
+      event.preventDefault();
+      setSplitRatio(splitMinimum);
+    } else if (event.key === 'End' && splitMaximum !== null) {
+      event.preventDefault();
+      setSplitRatio(splitMaximum);
+    }
+  };
 
   const unifiedHistory = useUnifiedWorkspaceHistory(unified ? actorId : null,
     `${companion.historyList[0]?.id ?? ''}:${companion.historyList.length}`);
@@ -1690,10 +1744,14 @@ function AgentWorkspaceForActor({
       }
     >
       {(() => {
-        const showFocusSplit = Boolean(readbackFocus && readbackFocus.kind !== 'workflow' && focusConversationId && actorId);
         return (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
-            <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', showFocusSplit && 'hidden lg:flex')}>
+          <div ref={workspaceSplitRef} data-workspace-layout={workspaceExpanded ? 'expanded' : 'split'} className={cn('flex min-h-0 min-w-0 flex-1', showFocusSplit ? 'flex-row' : 'flex-col')}>
+            <div
+              className={cn('flex min-h-0 min-w-0 flex-col', !showFocusSplit && 'flex-1', showFocusSplit && canSplitFocus && !workspaceExpanded && 'flex-none', showFocusSplit && (!canSplitFocus || workspaceExpanded) && 'hidden')}
+              style={showFocusSplit && canSplitFocus && !workspaceExpanded
+                ? { flex: `0 0 calc(${clampedSplitRatio * 100}% - ${12 * clampedSplitRatio}px)`, minWidth: 320 }
+                : undefined}
+            >
               {workflowFocusId && unified ? (
                 <section aria-label="Yêu cầu lộ trình" className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
                   <div className="mx-auto flex max-w-4xl flex-col gap-4">
@@ -2028,14 +2086,40 @@ function AgentWorkspaceForActor({
             }}
           />}
             </div>
+            {showFocusSplit && canSplitFocus && !workspaceExpanded && (
+              <div
+                role="separator"
+                aria-label="Điều chỉnh kích thước khung chat"
+                aria-orientation="vertical"
+                aria-valuemin={Math.round(splitMinimum! * 100)}
+                aria-valuemax={Math.round(splitMaximum! * 100)}
+                aria-valuenow={Math.round(clampedSplitRatio * 100)}
+                tabIndex={0}
+                className="relative flex w-3 shrink-0 cursor-col-resize touch-none items-center justify-center outline-none before:absolute before:inset-y-0 before:left-1/2 before:w-px before:bg-border focus-visible:before:bg-primary focus-visible:after:absolute focus-visible:after:inset-y-1/3 focus-visible:after:left-1/2 focus-visible:after:w-1 focus-visible:after:-translate-x-1/2 focus-visible:after:rounded-full focus-visible:after:bg-ring/30"
+                onKeyDown={handleSplitKeyDown}
+                onPointerDown={handleSplitPointerDown}
+                onPointerMove={handleSplitPointerMove}
+                onPointerUp={handleSplitPointerEnd}
+                onPointerCancel={handleSplitPointerEnd}
+                onLostPointerCapture={handleSplitPointerEnd}
+              />
+            )}
             {showFocusSplit && readbackFocus && readbackFocus.kind !== 'workflow' && focusConversationId && actorId && (
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:max-w-[52%] lg:border-l lg:border-border/60">
+              <div
+                className={cn('flex min-h-0 min-w-0 flex-col', canSplitFocus && !workspaceExpanded && 'flex-none', canSplitFocus && !workspaceExpanded && 'border-l border-border/60')}
+                style={canSplitFocus && !workspaceExpanded
+                  ? { flex: `0 0 calc(${(1 - clampedSplitRatio) * 100}% - ${12 * (1 - clampedSplitRatio)}px)`, minWidth: 360 }
+                  : { flex: '1 1 0%', minWidth: 0 }}
+              >
                 <UnifiedWorkspaceFocusPanel
                   key={JSON.stringify([actorId, focusConversationId, readbackFocus.kind, readbackFocus.id])}
                   actorId={actorId}
                   conversationId={focusConversationId}
                   kind={readbackFocus.kind}
                   id={readbackFocus.id}
+                  expanded={workspaceExpanded}
+                  canExpand={canSplitFocus}
+                  onToggleExpanded={() => setWorkspaceExpanded((expanded) => !expanded)}
                   onClose={() => {
                     focusReturnRequested.current = true;
                     selectFocus();
@@ -2240,7 +2324,9 @@ function AgentWorkspaceForActor({
           <DialogTitle id="privacy-info-title">Quyền riêng tư &amp; dữ liệu</DialogTitle>
           <div className="my-2 space-y-2.5 text-xs leading-relaxed text-muted-foreground">
             <p>• Nội dung câu hỏi được dùng để trả lời và tra cứu Skill công khai trong catalog NexEdu.</p>
-            <p>• Hội thoại được lưu tối đa 7 ngày (metadata 30 ngày); bạn có thể xóa bất kỳ lúc nào.</p>
+            <p>• Hội thoại được lưu tối đa {COMPANION_BOUNDS.payloadRetentionDays} ngày; bạn có thể xóa bất kỳ lúc nào.</p>
+            <p>• Những thông tin học tập hữu ích được chọn lọc có thể được ghi nhớ để hỗ trợ bạn ở các hội thoại sau. Đây có thể là thông tin tự khai hoặc nhận xét ôn tập, không phải kết luận về năng lực.</p>
+            <p>• Xóa hội thoại sẽ ngừng sử dụng và xóa nội dung ghi nhớ có nguồn từ hội thoại đó. Bạn có thể sửa hoặc quên thông tin đã xác nhận trong Hồ sơ AI.</p>
             <p>• Tài liệu cá nhân của bạn chỉ dùng theo quyền truy cập đã xác minh; ảnh gửi lên lưu tối đa 24 giờ.</p>
             <p>• Không nhập mật khẩu, khóa bảo mật hoặc thông tin cá nhân nhạy cảm vào khung chat.</p>
             <button

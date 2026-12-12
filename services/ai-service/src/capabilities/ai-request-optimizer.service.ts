@@ -37,6 +37,7 @@ export interface UnifiedSystemAuthorizedData {
     setupComplete?: boolean;
     activeFields?: Array<{ label: string; valueSummary: string; expiresAt?: string }>;
   };
+  memory?: string[];
   learning?: {
     available: boolean;
     roadmaps?: Array<{ title: string; progressSummary?: string }>;
@@ -439,14 +440,17 @@ export function buildUnifiedSystemAnswer(
         : 'Hiện chưa thể đọc Hồ sơ AI từ máy chủ. Bạn hãy mở mục **Hồ sơ AI** hoặc thử lại sau nhé.';
     } else if (!data.profile.activeFields?.length) {
       replyText = language === 'en'
-        ? 'I currently have no confirmed AI Profile facts saved for your account. NexEdu AI only remembers fields you explicitly confirm in **AI Profile** (retained up to 90 days unless forgotten earlier).'
-        : 'Hiện chưa có thông tin nào được lưu trong **Hồ sơ AI** của bạn. NexEdu AI chỉ ghi nhớ những trường bạn tự xác nhận trong Hồ sơ AI (lưu tối đa 90 ngày và có thể xóa từng trường bất cứ lúc nào).';
+        ? 'I currently have no confirmed AI Profile fields saved for your account (retained up to 90 days unless forgotten earlier).'
+        : 'Hiện chưa có trường nào được xác nhận trong **Hồ sơ AI** của bạn (lưu tối đa 90 ngày và có thể xóa từng trường bất cứ lúc nào).';
     } else {
       const lines = data.profile.activeFields.map(f => `- **${f.label}:** ${f.valueSummary}`);
       replyText = language === 'en'
         ? `Here are the confirmed facts currently active in your **AI Profile** (retained up to 90 days, editable or forgettable per field):\n${lines.join('\n')}`
         : `Dưới đây là các thông tin bạn đã xác nhận và đang còn hiệu lực trong **Hồ sơ AI** (hiệu lực 90 ngày, có thể sửa hoặc quên từng mục):\n${lines.join('\n')}`;
     }
+    if (data.memory?.length) replyText += language === 'en'
+      ? `\n\nSelected educational notes from earlier conversations and reviews (AI-derived, not confirmed mastery; retained with their source, up to 365 days; delete the source conversation to forget):\n${data.memory.slice(0, 5).join('\n')}`
+      : `\n\nGhi nhận học tập chọn lọc từ hội thoại và ôn tập trước đây (do AI tổng hợp, chưa xác minh năng lực; lưu theo nguồn tối đa 365 ngày, xóa hội thoại nguồn để quên):\n${data.memory.slice(0, 5).join('\n')}`;
   } else if (intent === 'LEARNING_DATA_READ') {
     if (!data.learning?.available) {
       replyText = language === 'en'
