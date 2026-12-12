@@ -431,6 +431,7 @@ export interface InstructorPayoutProfileDto {
   bankAccountMasked: string;
   accountHolder: string;
   updatedAt: string;
+  profileVersion: string;
 }
 
 export interface InstructorPayoutCapabilityDto {
@@ -481,11 +482,11 @@ export interface InstructorPayoutDto {
   amount: number;
   bankAccountMasked: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
-  adminNote?: string | null;
   processedAt?: string | null;
   settledAt?: string | null;
   transferStartedAt?: string | null;
   attemptCount?: number;
+  attempts?: Array<{ id: string; status: string; attemptNumber: number }>;
   createdAt: string;
   updatedAt?: string;
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
@@ -195,10 +195,16 @@ export async function extractPdfText(
           const content = await page.getTextContent();
           if (pageNumber > 1) total = appendBoundedCareerSourceText(chunks, '\n\n', total);
           let hasText = false;
+          let lineBreak = false;
           for (const item of content.items) {
-            if (!('str' in item) || !item.str) continue;
-            if (hasText) total = appendBoundedCareerSourceText(chunks, ' ', total);
+            if (!('str' in item)) continue;
+            if (!item.str) {
+              lineBreak ||= item.hasEOL;
+              continue;
+            }
+            if (hasText) total = appendBoundedCareerSourceText(chunks, lineBreak ? '\n' : ' ', total);
             total = appendBoundedCareerSourceText(chunks, item.str, total);
+            lineBreak = item.hasEOL;
             hasText = true;
           }
         }
@@ -329,12 +335,15 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
   const authLoading = useAppSelector((state) => state.auth.isLoading);
   const [sources, setSources] = useState<Source[]>([]);
   const [requirements, setRequirements] = useState<CareerRequirement[]>([]);
+  const [analysis, setAnalysis] = useState<CareerAnalysis['evidenceAnalysis']>();
   const [sourceRevision, setSourceRevision] = useState(0);
   const [catalogAvailable, setCatalogAvailable] = useState(true);
   const [roleHints, setRoleHints] = useState<CareerRoleHint[]>([]);
   const [inferredRole, setInferredRole] = useState<CareerRoleHint | undefined>(undefined);
   const [providerStatus, setProviderStatus] = useState<'OFF' | 'USED' | 'FALLBACK' | null>(null);
   const [priorityOverrides, setPriorityOverrides] = useState<Record<string, CareerPriority>>({});
+  const [preferences, setPreferences] = useState<Record<string, string[]>>({});
+  const [experience, setExperience] = useState<Record<string, string>>({});
   const [learningOrder, setLearningOrder] = useState<string[]>([]);
   const [stageSuggestions, setStageSuggestions] = useState<CareerStageSuggestion[]>([]);
   const [acceptLearningOrder, setAcceptLearningOrder] = useState(false);
@@ -360,6 +369,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
   const useAi = generationMode === 'AI' && aiConsentAvailable && approvedAiProfile === aiConsentBinding;
   const [step, setStep] = useState<'inputs' | 'skills' | 'preview'>('inputs');
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   const [preview, setPreview] = useState<PersonalRoadmapPreview | null>(null);
   const [recommendations, setRecommendations] = useState<CareerMatchResult['recommendations']>([]);
   const [rankingFailed, setRankingFailed] = useState(false);
@@ -482,10 +492,15 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     setSources(next);
     const manual = retained.filter((requirement) => requirement.origin === 'USER_ADDED');
     setRequirements(manual);
+    setAnalysis(undefined);
     setCatalogRefs(Object.fromEntries(manual.flatMap((requirement) => refs[requirement.id] ? [[requirement.id, refs[requirement.id]]] : [])));
     setPreview(null);
     if (!titleCustomized) setTitle('');
     setRoleHints([]);
+    setPreferences({});
+    setExperience({});
+    setStageSuggestions([]);
+    setInferredRole(undefined);
     setPriorityOverrides((prior) => Object.fromEntries(Object.entries(prior).filter(([key]) => retained.some((entry) => careerSkillIdentity(entry.label).skillKey === key))));
     setLearningOrder([]);
     setAcceptLearningOrder(false);
@@ -651,6 +666,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
         if (ref) nextRefs[requirement.id] = ref;
       }
       setRequirements(next);
+      setAnalysis(response.data.evidenceAnalysis);
       setCatalogRefs(nextRefs);
       reviewMemoryRef.current = { requirements: next, refs: nextRefs };
       setCatalogAvailable(response.data.catalogAvailable !== false);
@@ -692,10 +708,13 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
   function renameSkill(skillKey: string | null, label: string) {
     if (!validCareerSkillLabel(label)) return;
     const canonical = careerSkillIdentity(label);
-    const existing = requirements.filter((entry) => careerSkillIdentity(entry.label).skillKey === (skillKey ?? canonical.skillKey));
+    if (skillKey && skillKey !== canonical.skillKey) clearSkillSettings(skillKey);
+    const existing = requirements.filter(entry => careerSkillIdentity(entry.label).skillKey === (skillKey ?? canonical.skillKey)
+      && (skillKey !== null || canSelectEvidence(entry)));
     cancelInputWork();
     setPreview(null);
     const ids = new Set(existing.map(({ id }) => id));
+    setAnalysis(current => current?.filter(row => !ids.has(row.requirementId)));
     setCatalogRefs((refs) => Object.fromEntries(Object.entries(refs).filter(([id]) => !ids.has(id))));
     setRequirements((current) => existing.length
       ? current.map((entry) => ids.has(entry.id) ? { ...entry, label: canonical.label } : entry)
@@ -705,7 +724,13 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     setMessage('');
   }
 
+  function clearSkillSettings(skillKey: string) {
+    setPreferences(prior => Object.fromEntries(Object.entries(prior).filter(([key]) => key !== skillKey)));
+    setPriorityOverrides(prior => Object.fromEntries(Object.entries(prior).filter(([key]) => key !== skillKey)));
+  }
+
   function removeSkill(skillKey: string) {
+    clearSkillSettings(skillKey);
     cancelInputWork();
     setPreview(null);
     setRequirements((current) => current.filter((entry) => careerSkillIdentity(entry.label).skillKey !== skillKey));
@@ -754,14 +779,16 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     const selected = reviewedSkills.flatMap((skill) => {
       const chosen = skill.evidence.filter((entry) => entry.confirmed && canSelectEvidence(entry));
       if (!chosen.length) return [];
-      const priority = priorityOverrides[skill.skillKey] ?? (chosen.some((entry) => entry.sourceKind === 'JD' && entry.priority === 'MUST') ? 'MUST' as const
+      const priority = Object.hasOwn(priorityOverrides, skill.skillKey) ? priorityOverrides[skill.skillKey] : (chosen.some((entry) => entry.sourceKind === 'JD' && entry.priority === 'MUST') ? 'MUST' as const
         : chosen.some((entry) => entry.sourceKind === 'JD' && entry.priority === 'NICE') ? 'NICE' as const : 'UNSPECIFIED' as const);
       const entry = chosen.find(({ id }) => catalogRefs[id]) ?? chosen[0]!;
       const catalogRef = catalogRefs[entry.id];
       const review = chosen.some((evidence) => evidence.intent === 'REVIEW');
       const scopeReferences = catalogRef ? [] : chosen.flatMap((evidence) => evidence.scope && evidence.sourceKind === 'JD'
         ? [dataset ? careerScopeReference(dataset, skill.label, evidence.scope) : { terms: [], unmapped: true }] : []).slice(0, 8);
-      return [{ selection: { id: entry.id, label: skill.label, priority, ...(catalogRef ? { catalogRef } : {}) }, scopeReferences, review }];
+      const items = !catalogRef && !skill.evidence.some(e => e.sourceKind === 'JD' && e.scope) && Object.hasOwn(preferences, skill.skillKey)
+        ? preferences[skill.skillKey] : undefined;
+      return [{ selection: { id: entry.id, label: skill.label, priority, ...(catalogRef ? { catalogRef } : {}) }, scopeReferences, review, items }];
     });
     const order = new Map(learningOrder.map((key, index) => [key, index]));
     const priorities = { MUST: 0, UNSPECIFIED: 1, NICE: 2 } as const;
@@ -798,6 +825,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     try {
       const sourceKinds = sources.flatMap(({ kind }) => kind === 'GOAL' ? [] : [kind]);
       const editedIds = new Set(editedDocument?.placements.map(({ id }) => id));
+      const itemPreferences = Object.fromEntries(selected.flatMap(({ selection, items }) => items ? [[selection.id, items]] : []));
       let careerDraft: CareerNativeDraft = refresh && previewRecipe && editedDocument && previewBase ? {
         ...previewRecipe.careerDraft,
         sectionOrder: orderedRoadmapGroups(editedDocument.groups).map(({ id }) => id),
@@ -805,6 +833,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
         removedPlacements: previewBase.placements.filter(({ id }) => !editedIds.has(id)).map(({ id }) => id),
         placeholderNotes: Object.fromEntries(Object.entries(placeholderNotes).filter(([id]) => editedIds.has(id))),
       } : { version: 2, sourceKinds, reviewSkillIds: selected.filter(({ review }) => review).map(({ selection }) => selection.id),
+        ...(Object.keys(itemPreferences).length ? { itemPreferences } : {}),
         scopeReferences: Object.fromEntries(selected.flatMap(({ selection, scopeReferences }) => scopeReferences.length ? [[selection.id, scopeReferences]] : [])),
         ...(stageSuggestions.length ? { stageSuggestions } : {}) };
       const proposedTitle = refresh || titleCustomized ? title.trim()
@@ -822,9 +851,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
             sourceRevision,
             roleHints,
             ...(inferredRole ? { inferredRole } : {}),
-            requirements: careerReviewedDemand(requirements, sources.map(({ kind }) => kind)).map((entry) => ({
-              ...entry, priority: priorityOverrides[careerSkillIdentity(entry.label).skillKey] ?? entry.priority,
-            })),
+            requirements: careerReviewedDemand(requirements, sources.map(({ kind }) => kind)),
           }) }, actor)
           .then((ranked) => {
             if (!activeRef.current || actorRef.current !== actor || requestVersion.current !== version) return;
@@ -1082,6 +1109,8 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
   const selectedPlacement = editedDocument?.placements.find(({ id }) => id === openPlacement);
   const openedPrivateId = selectedPlacement?.ref.kind === 'PRIVATE' ? selectedPlacement.ref.privateItemId : null;
   const activePlaceholder = editedDocument?.privateItems.find(({ id }) => id === openedPrivateId);
+  const topic = activePlaceholder && analysis?.find(row => row.suggestedTopic && requirements.some(entry =>
+    entry.confirmed && entry.id === row.requirementId && careerSkillIdentity(entry.label).label === activePlaceholder.title))?.suggestedTopic;
 
   function requirementContext(requirement: CareerRequirement) {
     const text = requirement.evidenceContext?.trim()
@@ -1324,7 +1353,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
     <AiWorkspaceFrame
       sidebarOpen={sidebarOpen}
       onOpenSidebar={() => setSidebarOpen(true)}
-      onCloseSidebar={() => setSidebarOpen(false)}
+      onCloseSidebar={closeSidebar}
       sidebarId="career-ai-sidebar"
       sidebarLabel="Tiến độ và điều hướng Lộ trình từ CV / JD"
       sidebarContent={sidebarContent}
@@ -1669,6 +1698,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
               <div className="flex flex-col gap-5 rounded-2xl border border-border/70 bg-card/90 p-4 shadow-2xs sm:p-5">
                 <PersonalCareerSkillReview
                   skills={reviewedSkills}
+                  analysis={analysis}
                   dataset={catalogAvailable ? dataset : null}
                   busy={!!busy}
                   priorities={priorityOverrides}
@@ -1676,7 +1706,24 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                   onSelect={setIncluded}
                   onBulkSelect={setAllIncluded}
                   onIntent={updateSkillIntent}
-                  onPriority={(skill, priority) => setPriorityOverrides((prior) => ({ ...prior, [skill.skillKey]: priority }))}
+                  preferences={preferences}
+                  experience={experience}
+                  onExperience={(skill, value) => {
+                    setExperience(prior => ({ ...prior, ...Object.fromEntries(skill.evidence.map(entry => [entry.id, value])) }));
+                    if (value) updateSkillIntent(skill, value === 'USED' ? 'REVIEW' : 'LEARN');
+                  }}
+                  catalogRefs={catalogRefs}
+                  onItems={(key, ids) => {
+                    setPreview(null);
+                    setPreferences(prior => ids ? { ...prior, [key]: ids }
+                      : Object.fromEntries(Object.entries(prior).filter(([id]) => id !== key)));
+                  }}
+                  onPriority={(skill, priority) => {
+                    setPreview(null);
+                    setPriorityOverrides(prior => priority === 'AUTO'
+                      ? Object.fromEntries(Object.entries(prior).filter(([key]) => key !== skill.skillKey))
+                      : { ...prior, [skill.skillKey]: priority });
+                  }}
                   onRename={renameSkill}
                   onRemove={removeSkill}
                 />
@@ -1871,7 +1918,9 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                         {outcomes.map((outcome) => (
                           <li key={outcome.skillId} data-testid={'career-skill-outcome-' + outcome.skillId} className="flex flex-wrap items-start justify-between gap-2 py-2 text-sm">
                             <div>
-                              <strong>{outcome.label}</strong> <span className="text-muted-foreground">· {outcome.reason}</span>
+                              <strong>{outcome.label}</strong> <span className="text-muted-foreground">· {outcome.itemIds.length
+                                ? `${outcome.itemIds.filter(id => editedDocument.placements.some(p => p.ref.kind === 'CANONICAL' && p.ref.itemId === id)).length}/${outcome.itemIds.length} mục đang giữ · ${previewRecipe?.careerDraft.itemPreferences?.[outcome.skillId] ? 'Theo chủ đề bạn chọn' : outcome.reason}`
+                                : outcome.reason}</span>
                               {outcome.itemIds.length > 0 && (
                                 <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
                                   {outcome.itemIds.flatMap((itemId) => {
@@ -1941,6 +1990,13 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                     {activePlaceholder && selectedPlacement && (
                       <section aria-labelledby="career-placeholder-heading" className="rounded-xl border border-border/70 bg-background/85 p-4">
                         <h3 id="career-placeholder-heading" className="text-sm font-semibold">{activePlaceholder.title} · Chưa có nội dung</h3>
+                        {topic && <div className="mt-2 text-sm">
+                          <p>AI đề xuất ngoài danh mục (chưa kiểm duyệt) · {topic}</p>
+                          <Button type="button" variant="outline" size="sm" disabled={!!busy || !!pendingCareerCreate || !!placeholderNotes[selectedPlacement.id]}
+                            onClick={() => setPlaceholderNotes(current => ({ ...current, [selectedPlacement.id]: `AI đề xuất (chưa kiểm duyệt) · ${topic}` }))}>
+                            Dùng làm ghi chú riêng
+                          </Button>
+                        </div>}
                         <label htmlFor="career-placeholder-note" className="mt-2 block text-xs font-medium text-muted-foreground">Ghi chú riêng</label>
                         <Textarea
                           id="career-placeholder-note"

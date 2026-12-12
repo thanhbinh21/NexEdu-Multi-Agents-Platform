@@ -69,7 +69,8 @@ test('Development priced checkout and payout stay safe-off without rewriting pen
     });
     expect(refundConfirm.status()).toBe(503);
     expect((await request.post(`${gateway}/payment/api/admin/payouts/${randomUUID()}/settle`, {
-      headers: { Authorization: `Bearer ${admin.accessToken}` }, data: { settlementReference: 'DEVELOPMENT_UNVERIFIED_REFERENCE_NEVER_SETTLEMENT' },
+      headers: { Authorization: `Bearer ${admin.accessToken}`, 'Idempotency-Key': randomUUID() },
+      data: { attemptId: randomUUID(), debitConfirmed: true, settlementReference: 'DEVELOPMENT_UNVERIFIED_REFERENCE_NEVER_SETTLEMENT' },
     })).status()).toBe(503);
     await page.goto('/login');
     await page.getByLabel('Email').fill(process.env.E2E_INSTRUCTOR_EMAIL!);

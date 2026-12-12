@@ -34,7 +34,20 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
+import { useAppSelector } from '@/lib/redux/hooks';
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
+import {
+  getCreatorEarningPayoutBreakdown,
+  getCreatorEarningStatusLabel,
+  getCreatorPayoutHistoryDescription,
+  getCreatorPayoutStatusLabel,
+} from '@/lib/creator/creator-earnings';
+import {
+  creatorPayoutIntentStorageKey,
+  parseCreatorPayoutIntent,
+  serializeCreatorPayoutIntent,
+  type CreatorPayoutIntent,
+} from '@/lib/creator/creator-payout-intent';
 import { formatDateVi, formatVnd } from '@/lib/format';
 import {
   createInstructorPayoutAction,
@@ -51,6 +64,33 @@ import {
 
 function formatVND(value: number) {
   return formatVnd(value);
+}
+
+function readStoredPayoutIntent(ownerId: string): CreatorPayoutIntent | null {
+  try {
+    const key = creatorPayoutIntentStorageKey(ownerId);
+    return key ? parseCreatorPayoutIntent(window.sessionStorage.getItem(key)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function storePayoutIntent(ownerId: string, intent: CreatorPayoutIntent): void {
+  try {
+    const key = creatorPayoutIntentStorageKey(ownerId);
+    if (key) window.sessionStorage.setItem(key, serializeCreatorPayoutIntent(intent));
+  } catch {
+    // Readback and the server idempotency key still protect this session if storage is unavailable.
+  }
+}
+
+function clearStoredPayoutIntent(ownerId: string) {
+  try {
+    const key = creatorPayoutIntentStorageKey(ownerId);
+    if (key) window.sessionStorage.removeItem(key);
+  } catch {
+    // Storage can be unavailable in restricted browser contexts.
+  }
 }
 
 function validateBankProfile(params: { bankAccount: string; bankName: string; accountHolder: string }) {
@@ -90,36 +130,67 @@ function PanelHeader({
 }
 
 export default function InstructorChannelSettingsPage() {
+  const ownerId = useAppSelector((state) => state.auth.user?.id ?? '');
   const [summary, setSummary] = useState<InstructorEarningsSummary | null>(null);
   const [earnings, setEarnings] = useState<InstructorEarningDto[] | null>(null);
   const [payouts, setPayouts] = useState<InstructorPayoutDto[] | null>(null);
   const [payoutCapability, setPayoutCapability] = useState<{ enabled: boolean; minimumAmount: number; maximumAmount: number } | null>(null);
   const [payoutProfileLoaded, setPayoutProfileLoaded] = useState(false);
+  const [profileVersion, setProfileVersion] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [requestingPayout, setRequestingPayout] = useState(false);
+  const [payoutIntent, setPayoutIntent] = useState<CreatorPayoutIntent | null>(null);
+  const [payoutIntentVerified, setPayoutIntentVerified] = useState(false);
+  const payoutIntentRef = useRef<CreatorPayoutIntent | null>(null);
+  const [profileFormDirty, setProfileFormDirty] = useState(false);
+  const profileFormDirtyRef = useRef(profileFormDirty);
+  profileFormDirtyRef.current = profileFormDirty;
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmationSnapshot, setConfirmationSnapshot] = useState<{ amount: number; profileVersion: string; bankAccountMasked: string } | null>(null);
+  const loadGenerationRef = useRef(0);
+  const activeOwnerIdRef = useRef(ownerId);
+  activeOwnerIdRef.current = ownerId;
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const payoutIdempotencyKey = useRef<string | null>(null);
-
   const [bankAccount, setBankAccount] = useState('');
   const [bankName, setBankName] = useState('');
   const [accountHolder, setAccountHolder] = useState('');
   const [bankAccountMasked, setBankAccountMasked] = useState('');
   const [payoutAmount, setPayoutAmount] = useState('');
 
-  async function loadData() {
+  function updatePayoutIntent(intent: CreatorPayoutIntent | null, verified: boolean) {
+    payoutIntentRef.current = intent;
+    setPayoutIntent(intent);
+    setPayoutIntentVerified(verified);
+    if (intent) storePayoutIntent(ownerId, intent);
+    else clearStoredPayoutIntent(ownerId);
+  }
+
+  function markProfileFormDirty() {
+    profileFormDirtyRef.current = true;
+    setProfileFormDirty(true);
+    setConfirmOpen(false);
+    setConfirmationSnapshot(null);
+  }
+
+  async function loadData(): Promise<{ payouts: InstructorPayoutDto[] | null; summary: InstructorEarningsSummary | null; ready: boolean }> {
+    const requestOwnerId = ownerId;
+    const generation = ++loadGenerationRef.current;
+    if (!requestOwnerId) {
+      setLoading(false);
+      return { payouts: null, summary: null, ready: false };
+    }
     setLoading(true);
     setLoadError('');
+    setConfirmOpen(false);
+    setConfirmationSnapshot(null);
     setSummary(null);
     setEarnings(null);
     setPayouts(null);
     setPayoutCapability(null);
     setPayoutProfileLoaded(false);
-    setBankName('');
-    setAccountHolder('');
-    setBankAccountMasked('');
+    setProfileVersion(null);
     try {
       const [summaryRes, earningsRes, profileRes, payoutsRes, capabilityRes] = await Promise.all([
         getInstructorEarningsSummaryAction(),
@@ -128,11 +199,18 @@ export default function InstructorChannelSettingsPage() {
         getMyInstructorPayoutsAction(),
         getInstructorPayoutCapabilityAction(),
       ]);
+      if (generation !== loadGenerationRef.current || activeOwnerIdRef.current !== requestOwnerId) {
+        return { payouts: null, summary: null, ready: false };
+      }
       const failures: string[] = [];
 
       if (summaryRes.success && summaryRes.data) {
-        setSummary(summaryRes.data);
-        setPayoutAmount(summaryRes.data.availableBalance > 0 ? String(Math.floor(summaryRes.data.availableBalance)) : '');
+        const summaryData = summaryRes.data;
+        setSummary(summaryData);
+        setPayoutAmount(current => {
+          const intent = readStoredPayoutIntent(requestOwnerId) ?? payoutIntentRef.current;
+          return intent ? String(intent.amount) : current || (summaryData.availableBalance > 0 ? String(Math.floor(summaryData.availableBalance)) : '');
+        });
       } else {
         failures.push('Không thể tải tổng thu nhập.');
       }
@@ -144,30 +222,101 @@ export default function InstructorChannelSettingsPage() {
       else failures.push('Không thể xác minh khả năng rút tiền.');
       if (profileRes.success) {
         setPayoutProfileLoaded(true);
+        setProfileVersion(profileRes.data?.profileVersion ?? null);
         if (profileRes.data) {
-          setBankName(profileRes.data.bankName);
-          setAccountHolder(profileRes.data.accountHolder);
+          if (!profileFormDirtyRef.current) {
+            setBankName(profileRes.data.bankName);
+            setAccountHolder(profileRes.data.accountHolder);
+          }
           setBankAccountMasked(profileRes.data.bankAccountMasked);
         }
       } else {
         failures.push('Không thể tải hồ sơ ngân hàng.');
       }
       setLoadError(failures.join(' '));
+      const payoutReadback = payoutsRes.success && payoutsRes.data ? payoutsRes.data : null;
+      const summaryReadback = summaryRes.success && summaryRes.data ? summaryRes.data : null;
+      const readbackReady = payoutReadback !== null && summaryReadback !== null && profileRes.success;
+      const intent = readStoredPayoutIntent(requestOwnerId) ?? payoutIntentRef.current;
+      if (intent) {
+        if (readbackReady && payoutReadback && summaryReadback && profileRes.success) {
+          const createdPayout = intent.payoutId
+            ? payoutReadback.find((item) => item.id === intent.payoutId && item.amount === intent.amount)
+            : null;
+          if (createdPayout) {
+            updatePayoutIntent(null, false);
+            setPayoutAmount(summaryReadback.availableBalance > 0 ? String(Math.floor(summaryReadback.availableBalance)) : '');
+            setStatusMessage({ type: 'success', message: 'Đã xác minh yêu cầu rút tiền trong lịch sử.' });
+          } else if (payoutReadback.some((item) => ['PENDING', 'APPROVED'].includes(item.status))) {
+            updatePayoutIntent(null, false);
+            setStatusMessage({ type: 'error', message: 'Đã có yêu cầu đang xử lý. Hãy kiểm tra lịch sử trước khi gửi lại.' });
+          } else if (!profileRes.data || intent.profileVersion !== profileRes.data.profileVersion) {
+            updatePayoutIntent(null, false);
+            setStatusMessage({ type: 'error', message: 'Thông tin nhận tiền đã thay đổi. Hãy kiểm tra tài khoản mới rồi xác nhận lại yêu cầu.' });
+          } else {
+            updatePayoutIntent(intent, true);
+          }
+        } else {
+          updatePayoutIntent(intent, false);
+        }
+      }
+      return { payouts: payoutReadback, summary: summaryReadback, ready: readbackReady };
     } catch {
+      if (generation !== loadGenerationRef.current || activeOwnerIdRef.current !== requestOwnerId) {
+        return { payouts: null, summary: null, ready: false };
+      }
       setSummary(null);
       setEarnings(null);
       setPayouts(null);
       setPayoutCapability(null);
       setPayoutProfileLoaded(false);
+      setProfileVersion(null);
       setLoadError('Không tải được dữ liệu thanh toán. Hãy kiểm tra kết nối rồi làm mới trang.');
+      return { payouts: null, summary: null, ready: false };
     } finally {
-      setLoading(false);
+      if (generation === loadGenerationRef.current && activeOwnerIdRef.current === requestOwnerId) setLoading(false);
     }
   }
 
   useEffect(() => {
-    return scheduleTask(() => void loadData());
-  }, []);
+    loadGenerationRef.current += 1;
+    setConfirmOpen(false);
+    setConfirmationSnapshot(null);
+    setProfileFormDirty(false);
+    profileFormDirtyRef.current = false;
+    setBankAccount('');
+    setBankName('');
+    setAccountHolder('');
+    setBankAccountMasked('');
+    setProfileVersion(null);
+    setPayoutAmount('');
+    setSummary(null);
+    setEarnings(null);
+    setPayouts(null);
+    const intent = readStoredPayoutIntent(ownerId);
+    payoutIntentRef.current = intent;
+    setPayoutIntent(intent);
+    setPayoutIntentVerified(false);
+    if (intent) setPayoutAmount(String(intent.amount));
+    if (!ownerId) {
+      setLoading(false);
+      return;
+    }
+    let lastFocusRefreshAt = Date.now();
+    const refreshOnReturn = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastFocusRefreshAt < 1000) return;
+      lastFocusRefreshAt = Date.now();
+      void loadData();
+    };
+    const cancelScheduledLoad = scheduleTask(() => void loadData());
+    window.addEventListener('focus', refreshOnReturn);
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    return () => {
+      cancelScheduledLoad();
+      window.removeEventListener('focus', refreshOnReturn);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
+    };
+  }, [ownerId]);
 
   const hasPendingPayout = useMemo(() => (payouts ?? []).some((item) => ['PENDING', 'APPROVED'].includes(item.status)), [payouts]);
   const parsedPayoutAmount = Number(payoutAmount || 0);
@@ -177,19 +326,29 @@ export default function InstructorChannelSettingsPage() {
     if (!payoutCapability.enabled) return 'Tính năng rút tiền hiện chưa khả dụng.';
     if (!summary || summary.availableBalance <= 0) return 'Chưa có số dư khả dụng để rút.';
     if (!payoutProfileLoaded) return 'Không thể xác minh hồ sơ ngân hàng. Tải lại trước khi gửi yêu cầu.';
+    if (!profileVersion) return 'Không xác minh được phiên bản hồ sơ ngân hàng. Tải lại trước khi gửi yêu cầu.';
     if (!bankAccountMasked) return 'Vui lòng lưu thông tin ngân hàng trước khi rút tiền.';
+    if (profileFormDirty) return 'Hãy lưu thông tin ngân hàng đã thay đổi trước khi gửi yêu cầu rút tiền.';
     if (payouts === null) return 'Không thể xác minh yêu cầu rút tiền đang chờ. Tải lại trước khi gửi yêu cầu mới.';
     if (hasPendingPayout) return 'Bạn đang có một yêu cầu rút tiền chờ xử lý.';
+    if (payoutIntent && (!payoutIntentVerified || payoutIntent.amount !== parsedPayoutAmount || payoutIntent.profileVersion !== profileVersion)) {
+      return 'Đang xác minh yêu cầu rút tiền đã gửi. Hãy tải lại dữ liệu trước khi thử lại.';
+    }
+    if (saving) return 'Đang lưu hồ sơ ngân hàng. Hãy chờ lưu xong trước khi gửi yêu cầu.';
     if (!Number.isFinite(parsedPayoutAmount) || !Number.isInteger(parsedPayoutAmount)) return 'Số tiền rút phải là số VND nguyên.';
     if (parsedPayoutAmount < (payoutCapability?.minimumAmount ?? 50_000)) return `Số tiền rút tối thiểu là ${formatVnd(payoutCapability?.minimumAmount ?? 50_000)}.`;
     if (parsedPayoutAmount > (payoutCapability?.maximumAmount ?? 10_000_000)) return `Số tiền rút tối đa là ${formatVnd(payoutCapability?.maximumAmount ?? 10_000_000)}.`;
     if (parsedPayoutAmount > summary.availableBalance) return 'Số tiền rút không được vượt quá số dư khả dụng.';
     return '';
-  }, [bankAccountMasked, hasPendingPayout, parsedPayoutAmount, payoutCapability, payoutProfileLoaded, payouts, summary]);
+  }, [bankAccountMasked, hasPendingPayout, parsedPayoutAmount, payoutCapability, payoutIntent, payoutIntentVerified, payoutProfileLoaded, payouts, profileFormDirty, profileVersion, saving, summary]);
   const canRequestPayout = payoutCapability?.enabled === true && !payoutBlockReason && !requestingPayout;
 
   async function savePayoutProfile() {
     setStatusMessage(null);
+    if (payoutIntentRef.current) {
+      setStatusMessage({ type: 'error', message: 'Đang xác minh yêu cầu rút tiền. Hãy làm mới dữ liệu trước khi thay đổi hồ sơ ngân hàng.' });
+      return;
+    }
     if (!payoutProfileLoaded) {
       setStatusMessage({ type: 'error', message: 'Chưa xác minh được hồ sơ ngân hàng. Làm mới dữ liệu trước khi lưu.' });
       return;
@@ -213,6 +372,13 @@ export default function InstructorChannelSettingsPage() {
         toast('success', 'Đã lưu thông tin nhận thanh toán');
         setBankAccount('');
         setBankAccountMasked(result.data.bankAccountMasked);
+        setProfileVersion(result.data.profileVersion);
+        setBankName(result.data.bankName);
+        setAccountHolder(result.data.accountHolder);
+        setProfileFormDirty(false);
+        profileFormDirtyRef.current = false;
+        setConfirmOpen(false);
+        setConfirmationSnapshot(null);
       } else {
         const message = result.code === 400
           ? 'Thông tin nhận thanh toán chưa hợp lệ. Hãy kiểm tra lại số tài khoản, tên ngân hàng và tên chủ tài khoản.'
@@ -230,28 +396,47 @@ export default function InstructorChannelSettingsPage() {
   }
 
   async function requestPayout() {
+    const confirmed = confirmationSnapshot;
+    if (!confirmed || confirmed.amount !== parsedPayoutAmount || confirmed.profileVersion !== profileVersion || confirmed.bankAccountMasked !== bankAccountMasked) {
+      setConfirmOpen(false);
+      setConfirmationSnapshot(null);
+      setStatusMessage({ type: 'error', message: 'Thông tin rút tiền đã thay đổi. Hãy kiểm tra lại rồi xác nhận lần nữa.' });
+      return false;
+    }
     if (!canRequestPayout) return false;
     setStatusMessage(null);
     setRequestingPayout(true);
+    const intent = payoutIntentRef.current ?? {
+      idempotencyKey: `creator-payout:${crypto.randomUUID()}`,
+      amount: confirmed.amount,
+      profileVersion: confirmed.profileVersion,
+    };
+    updatePayoutIntent(intent, false);
     try {
-      payoutIdempotencyKey.current ??= crypto.randomUUID();
-      const result = await createInstructorPayoutAction(parsedPayoutAmount, payoutIdempotencyKey.current);
-      if (result.success) {
-        payoutIdempotencyKey.current = null;
-        setStatusMessage({ type: 'success', message: 'Đã tạo yêu cầu rút tiền. Admin sẽ xử lý và cập nhật trạng thái tại đây.' });
-        toast('success', 'Đã tạo yêu cầu rút tiền');
+      const result = await createInstructorPayoutAction(intent.amount, intent.idempotencyKey, intent.profileVersion);
+      if (activeOwnerIdRef.current !== ownerId) return false;
+      if (result.success && result.data) {
+        updatePayoutIntent({ ...intent, payoutId: result.data.id }, false);
         await loadData();
         return true;
       } else {
-        const message = 'Không thể tạo yêu cầu rút tiền. Kiểm tra số dư và trạng thái rồi thử lại.';
+        const message = result.code === 400
+          ? 'Thông tin yêu cầu chưa hợp lệ. Đang xác minh trạng thái trước khi cho phép chỉnh sửa.'
+          : 'Chưa xác minh được kết quả. Đang đối chiếu yêu cầu trước khi cho phép thử lại.';
         setStatusMessage({ type: 'error', message });
-        toast('error', 'Tạo yêu cầu rút tiền thất bại', message);
+        const readback = await loadData();
+        if (result.code === 400 && readback.ready && readback.payouts
+          && !readback.payouts.some((item) => ['PENDING', 'APPROVED'].includes(item.status))) {
+          updatePayoutIntent(null, false);
+          setStatusMessage({ type: 'error', message: 'Thông tin yêu cầu chưa hợp lệ. Hãy kiểm tra số tiền rồi thử lại.' });
+        }
         return false;
       }
     } catch {
-      const message = 'Không thể tạo yêu cầu rút tiền. Kiểm tra số dư và trạng thái rồi thử lại.';
+      if (activeOwnerIdRef.current !== ownerId) return false;
+      const message = 'Chưa xác minh được kết quả. Đang đối chiếu yêu cầu trước khi cho phép thử lại.';
       setStatusMessage({ type: 'error', message });
-      toast('error', 'Tạo yêu cầu rút tiền thất bại', message);
+      await loadData();
       return false;
     } finally {
       setRequestingPayout(false);
@@ -420,14 +605,14 @@ export default function InstructorChannelSettingsPage() {
                     inputMode="numeric"
                     placeholder="VD: 1234567890"
                     value={bankAccount}
-                    onChange={(event) => setBankAccount(event.target.value.replace(/\D/g, ''))}
+                    onChange={(event) => { markProfileFormDirty(); setBankAccount(event.target.value.replace(/\D/g, '')); }}
                     className="h-10 rounded-xl bg-white/75 text-sm"
                   />
                   <p className="text-xs leading-relaxed text-muted-foreground">8-20 chữ số, không nhập dấu cách.</p>
                 </div>
                 <div className="space-y-1.5">
                   <label htmlFor="bank-name" className="text-xs font-semibold text-foreground">Tên ngân hàng</label>
-                  <Input id="bank-name" placeholder="VD: Vietcombank" value={bankName} onChange={(event) => setBankName(event.target.value)} className="h-10 rounded-xl bg-white/75 text-sm" />
+                  <Input id="bank-name" placeholder="VD: Vietcombank" value={bankName} onChange={(event) => { markProfileFormDirty(); setBankName(event.target.value); }} className="h-10 rounded-xl bg-white/75 text-sm" />
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
                   <label htmlFor="account-holder" className="text-xs font-semibold text-foreground">Tên chủ tài khoản</label>
@@ -435,7 +620,7 @@ export default function InstructorChannelSettingsPage() {
                     id="account-holder"
                     placeholder="VD: NGUYEN VAN A"
                     value={accountHolder}
-                    onChange={(event) => setAccountHolder(event.target.value)}
+                    onChange={(event) => { markProfileFormDirty(); setAccountHolder(event.target.value); }}
                     className="h-10 rounded-xl bg-white/75 text-sm"
                   />
                 </div>
@@ -444,7 +629,7 @@ export default function InstructorChannelSettingsPage() {
                 type="button"
                 className="h-10 rounded-xl px-4 text-sm font-bold shadow-xs"
                 onClick={savePayoutProfile}
-                disabled={saving || !payoutProfileLoaded || !bankAccount || !bankName.trim() || !accountHolder.trim()}
+                disabled={saving || Boolean(payoutIntent) || !payoutProfileLoaded || !bankAccount || !bankName.trim() || !accountHolder.trim()}
               >
                 {saving ? <Loader2 className="mr-2 size-4 animate-spin" /> : <CheckCircle2 className="mr-2 size-4" />}
                 Lưu thông tin ngân hàng
@@ -494,7 +679,7 @@ export default function InstructorChannelSettingsPage() {
                       inputMode="numeric"
                       max={summary?.availableBalance ?? 0}
                       value={payoutAmount}
-                      onChange={(event) => setPayoutAmount(event.target.value)}
+                      onChange={(event) => { setConfirmOpen(false); setConfirmationSnapshot(null); setPayoutAmount(event.target.value); }}
                       placeholder="Nhập số tiền"
                       className="h-10 rounded-xl bg-white/75 text-sm"
                     />
@@ -504,7 +689,16 @@ export default function InstructorChannelSettingsPage() {
                       {payoutBlockReason}
                     </div>
                   )}
-                  <Button type="button" className="h-10 w-full rounded-xl text-sm font-bold shadow-xs" disabled={!canRequestPayout} onClick={() => setConfirmOpen(true)}>
+                  <Button
+                    type="button"
+                    className="h-10 w-full rounded-xl text-sm font-bold shadow-xs"
+                    disabled={!canRequestPayout}
+                    onClick={() => {
+                      if (!profileVersion || !bankAccountMasked) return;
+                      setConfirmationSnapshot({ amount: parsedPayoutAmount, profileVersion, bankAccountMasked });
+                      setConfirmOpen(true);
+                    }}
+                  >
                     {requestingPayout ? <Loader2 className="mr-2 size-4 animate-spin" /> : <ArrowDownToLine className="mr-2 size-4" />}
                     Gửi yêu cầu rút tiền
                   </Button>
@@ -519,7 +713,7 @@ export default function InstructorChannelSettingsPage() {
             <PanelHeader
               icon={Wallet}
               title="Lịch sử rút tiền"
-              description="Nếu yêu cầu bị từ chối, ghi chú của quản trị viên sẽ hiển thị dưới giao dịch."
+              description={getCreatorPayoutHistoryDescription(payouts?.length ?? null)}
             />
             <CardContent className="px-4 pb-4 pt-3">
               {loading ? (
@@ -535,12 +729,13 @@ export default function InstructorChannelSettingsPage() {
                 />
               ) : (
                 <div className="max-w-full overflow-x-auto rounded-xl border border-white/75 bg-white/20">
-                  <Table className="min-w-[420px]">
+                  <Table className="min-w-[520px]">
                     <TableHeader>
                       <TableRow className="border-b border-white/60 hover:bg-transparent">
                         <TableHead className="h-9 px-3 text-xs font-bold text-muted-foreground">Số tiền</TableHead>
-                        <TableHead className="h-9 px-3 text-xs font-bold text-muted-foreground">Ngày gửi</TableHead>
+                        <TableHead className="h-9 px-3 text-xs font-bold text-muted-foreground">Ngày tạo</TableHead>
                         <TableHead className="h-9 px-3 text-xs font-bold text-muted-foreground">Trạng thái</TableHead>
+                        <TableHead className="h-9 px-3 text-xs font-bold text-muted-foreground">Mốc xử lý</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -549,11 +744,19 @@ export default function InstructorChannelSettingsPage() {
                           <TableCell className="px-3 py-2.5 align-top">
                             <p className="text-sm font-bold text-foreground">{formatVND(item.amount)}</p>
                             <p className="text-xs text-muted-foreground">{item.bankAccountMasked}</p>
-                            {item.adminNote && <p className="mt-1 text-xs font-medium leading-relaxed text-rose-600">Lý do/Ghi chú: {item.adminNote}</p>}
                           </TableCell>
                           <TableCell className="px-3 py-2.5 align-top text-xs text-muted-foreground">{formatDateVi(item.createdAt)}</TableCell>
                           <TableCell className="px-3 py-2.5 align-top">
                             <StatusBadge status={item.status} size="sm" />
+                            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                              {getCreatorPayoutStatusLabel(item.status, item.attempts?.[0]?.status)}
+                            </p>
+                          </TableCell>
+                          <TableCell className="px-3 py-2.5 align-top text-xs leading-relaxed text-muted-foreground">
+                            {item.transferStartedAt && <p>Bắt đầu chuyển: {formatDateVi(item.transferStartedAt)}</p>}
+                            {item.settledAt && <p>Ngày chi: {formatDateVi(item.settledAt)}</p>}
+                            {!item.transferStartedAt && !item.settledAt && item.processedAt && <p>Ngày xử lý: {formatDateVi(item.processedAt)}</p>}
+                            {!item.transferStartedAt && !item.settledAt && !item.processedAt && 'Đang chờ cập nhật'}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -633,7 +836,9 @@ export default function InstructorChannelSettingsPage() {
         onClose={() => setConfirmOpen(false)}
         onConfirm={requestPayout}
         title="Gửi yêu cầu rút tiền?"
-        message={`Bạn sẽ gửi yêu cầu rút ${formatVND(parsedPayoutAmount)} về tài khoản ${bankAccountMasked}. Trong thời gian chờ xử lý, bạn không thể tạo thêm yêu cầu rút tiền mới.`}
+        message={confirmationSnapshot
+          ? `Bạn sẽ gửi yêu cầu rút ${formatVND(confirmationSnapshot.amount)} về tài khoản ${confirmationSnapshot.bankAccountMasked}. Trong thời gian chờ xử lý, bạn không thể tạo thêm yêu cầu rút tiền mới.`
+          : 'Hãy kiểm tra lại số tiền và tài khoản nhận tiền trước khi xác nhận.'}
         confirmLabel="Gửi yêu cầu"
         loadingLabel="Đang gửi..."
         loading={requestingPayout}

@@ -26,7 +26,10 @@ export async function writeAuditLog(input: {
       },
       body,
     });
-    if (response.ok) return;
+    if (response.ok) {
+      const result = await response.json();
+      if (result && typeof result === 'object' && 'success' in result && result.success === true) return true;
+    }
     lastStatus = response.status;
   } catch {
     lastStatus = null;
@@ -42,4 +45,5 @@ export async function writeAuditLog(input: {
     },
     'Payment audit log delivery failed',
   );
+  return false;
 }

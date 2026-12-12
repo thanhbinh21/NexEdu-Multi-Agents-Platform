@@ -228,6 +228,10 @@ export async function lockUserCreatorContentCheckout(tx: Prisma.TransactionClien
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${userId}:creator-content-checkout`})::bigint)`;
 }
 
+export async function lockUserCourseCheckout(tx: Prisma.TransactionClient, userId: string, courseId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${userId}:${courseId}`})::bigint)`;
+}
+
 export async function appendOrderEvents(
   tx: Prisma.TransactionClient,
   orderId: string,

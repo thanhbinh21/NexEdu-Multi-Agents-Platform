@@ -159,6 +159,20 @@ export interface CareerAnalysisResult {
   documentAssessment?: CareerDocumentAssessment;
   stageSuggestions?: CareerStageSuggestion[];
   learningOrder?: string[];
+  evidenceAnalysis?: CareerEvidenceAnalysis[];
+}
+
+export type CareerEvidenceContext = 'LISTED' | 'LEARNING' | 'IMPLEMENTED' | 'OPERATED' | 'NO_EXPERIENCE' | 'LIMITED' | 'WANTS_TO_LEARN'
+  | 'PRIMARY_DUTY' | 'MUST' | 'NICE' | 'ALTERNATIVE' | 'UNCLEAR';
+export type CareerEvidenceRecommendation = 'CONFIRM' | 'ASK_LEARNER' | 'LEARN_FIRST' | 'REVIEW_IF_WANTED' | 'LOWER_PRIORITY' | 'ABSTAIN';
+export interface CareerEvidenceAnalysis {
+  requirementId: string;
+  sourceIndex: number;
+  start: number;
+  end: number;
+  context: CareerEvidenceContext;
+  recommendation: CareerEvidenceRecommendation;
+  suggestedTopic?: string;
 }
 
 export type CareerSkillCategory = 'LANGUAGE' | 'FRAMEWORK_RUNTIME' | 'DATABASE' | 'CLOUD_DEVOPS' | 'TOOLS' | 'AI_DATA' | 'KNOWLEDGE' | 'OTHER';
@@ -374,7 +388,7 @@ function evidenceForSpan(sourceKind: CareerSourceKind, text: string, start: numb
   if (directUnused) {
     return { evidenceState: 'EXCLUDED', negated: true, evidenceContext: context };
   }
-  const planned = version === 2 && /(?:\b(?:plan(?:ning)?|intend|hope|want) to (?:learn|study|try|use)|\b(?:will|looking to) (?:learn|study|try)|\b(?:du dinh|du kien|muon|se) (?:hoc|tim hieu|thu))\s*$/u.test(before);
+  const planned = version === 2 && /(?:\b(?:plan(?:ning)?|intend(?:s)?|hope(?:s)?|want(?:s)?|would like) to (?:learn|study|try|use)|\b(?:will|looking to) (?:learn|study|try)|\b(?:currently\s+|actively\s+)?(?:learning|studying)(?:\s+to\s+(?:learn|use))?|\btaking a (?:course|class)(?:\s+(?:on|in))?|\b(?:dang|hien dang) (?:hoc|tim hieu)|\b(?:du dinh|du kien|muon|se) (?:hoc|tim hieu|thu))\s*$/u.test(before);
   if (sourceKind === 'CV' && (knowledgeGap || planned)) {
     return { evidenceState: 'UNKNOWN', negated: false, evidenceContext: context };
   }
@@ -398,8 +412,8 @@ export function careerEvidenceForSpan(sourceKind: CareerSourceKind, text: string
   return evidenceForSpan(sourceKind, text, start, end, version);
 }
 
-export function careerScopeForSpan(text: string, start: number, end: number, nextSkillStart?: number): string | undefined {
-  return explicitScope(text, start, end, nextSkillStart);
+export function careerScopeForSpan(text: string, start: number, end: number, nextSkillStart?: number, version?: 2): string | undefined {
+  return explicitScope(text, start, end, nextSkillStart, version);
 }
 
 function explicitScope(text: string, start: number, end: number, nextSkillStart: number | undefined, version?: 2): string | undefined {

@@ -1,8 +1,63 @@
 export type PayoutCapabilityState = 'CHECKING' | 'UNAVAILABLE' | 'ENABLED' | 'DISABLED';
 
+type CreatorEarningPayoutFields = {
+  status: string;
+  orderStatus?: string | null;
+  payoutStatus?: string | null;
+  netAmount: number;
+  reservedAmount: number;
+  withdrawnAmount: number;
+};
+
 export function isIncludedInNetEarnings(earning: { status: string; orderStatus?: string | null }): boolean {
   return earning.status.trim().toUpperCase() !== 'REFUNDED'
     && earning.orderStatus?.trim().toUpperCase() !== 'REFUNDED';
+}
+
+export function getCreatorEarningPayoutBreakdown(earning: CreatorEarningPayoutFields) {
+  const { netAmount, reservedAmount, withdrawnAmount } = earning;
+  const availableAmount = earning.status === 'AVAILABLE' && earning.orderStatus !== 'REFUNDED'
+    ? Math.max(0, netAmount - reservedAmount - withdrawnAmount)
+    : 0;
+  return { netAmount, availableAmount, reservedAmount, withdrawnAmount };
+}
+
+export function getCreatorEarningStatusLabel(earning: CreatorEarningPayoutFields): string {
+  const payout = getCreatorEarningPayoutBreakdown(earning);
+  if (earning.orderStatus === 'REFUNDED' || earning.status === 'REFUNDED') {
+    return earning.status === 'WITHDRAWN' || payout.withdrawnAmount > 0
+      ? 'Đơn đã hoàn sau payout'
+      : 'Đơn đã hoàn';
+  }
+  if (earning.payoutStatus === 'PENDING') return 'Payout đang xử lý';
+  if (earning.status === 'WITHDRAWN' || (payout.netAmount > 0 && payout.withdrawnAmount >= payout.netAmount)) return 'Đã chi';
+  if (payout.withdrawnAmount > 0) return 'Đã chi một phần';
+  if (payout.reservedAmount > 0) {
+    return earning.payoutStatus === 'APPROVED' ? 'Đã duyệt, đang giữ tiền' : 'Đang chờ xử lý, tiền đang giữ';
+  }
+  if (earning.payoutStatus === 'REJECTED') return 'Yêu cầu bị từ chối, số dư đã trả về';
+  if (earning.status === 'AVAILABLE') return 'Thu nhập khả dụng';
+  if (earning.status === 'HELD') return 'Thu nhập đang được giữ';
+  if (earning.status === 'PENDING') return 'Đang chờ ghi nhận';
+  return 'Đang cập nhật';
+}
+
+export function getCreatorPayoutStatusLabel(status: string, attemptStatus?: string): string {
+  if (status === 'PAID') return 'Đã chi';
+  if (status === 'PENDING') return 'Chờ duyệt';
+  if (status === 'REJECTED') return 'Đã từ chối. Hãy kiểm tra thông tin nhận tiền và liên hệ hỗ trợ trước khi gửi lại.';
+  if (status !== 'APPROVED') return 'Đang cập nhật';
+  if (attemptStatus === 'IN_PROGRESS') return 'Đang xử lý chuyển khoản';
+  if (attemptStatus === 'UNKNOWN') return 'Chờ đối soát';
+  if (attemptStatus === 'VERIFIED_SENT') return 'Đã xác minh chuyển khoản, chờ tất toán';
+  if (attemptStatus === 'FAILED') return 'Lần chuyển trước chưa được gửi, tiền vẫn đang giữ';
+  if (attemptStatus === 'SETTLED') return 'Lần chuyển đã tất toán';
+  return 'Đã duyệt, chờ chuyển khoản';
+}
+
+export function getCreatorPayoutHistoryDescription(count: number | null): string {
+  if (count !== null && count >= 50) return '50 yêu cầu gần nhất. Ngày tạo và ngày chi được hiển thị riêng.';
+  return 'Theo dõi trạng thái xử lý, ngày tạo và ngày chi của yêu cầu.';
 }
 
 export function getPayoutAvailabilityHint(

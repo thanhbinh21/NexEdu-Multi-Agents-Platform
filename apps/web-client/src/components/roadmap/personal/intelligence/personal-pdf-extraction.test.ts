@@ -9,6 +9,12 @@ const file = () => new File(['%PDF-1.4 synthetic development content'], 'synthet
 afterEach(() => vi.resetAllMocks());
 
 describe('local PDF recovery', () => {
+  it('preserves PDF line boundaries between requirement sections including empty line markers', async () => {
+    const items = [{ str: 'Required:', hasEOL: true }, { str: 'SQL' }, { str: '', hasEOL: true }, { str: 'Preferred:' }, { str: 'Redis' }];
+    const getPage = async () => ({ getTextContent: async () => ({ items }) });
+    getDocument.mockReturnValue({ promise: Promise.resolve({ numPages: 1, getPage }), destroy: vi.fn(async () => undefined) });
+    await expect(extractPdfText(file(), new AbortController().signal)).resolves.toBe('Required:\nSQL\nPreferred: Redis');
+  });
   it('explains password protection and releases the PDF task', async () => {
     const destroy = vi.fn(async () => undefined);
     getDocument.mockReturnValue({ promise: Promise.reject(new Error('PasswordException: No password given')), destroy });

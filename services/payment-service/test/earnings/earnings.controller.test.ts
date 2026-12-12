@@ -160,6 +160,22 @@ describe('Creator sales order page', () => {
 });
 
 describe('Creator earnings summary', () => {
+  it.each([
+    ['PENDING', 'RESERVED', 90000, 50000, 0],
+    ['APPROVED', 'RESERVED', 90000, 50000, 0],
+    ['REJECTED', 'RELEASED', 140000, 0, 0],
+    ['PAID', 'SETTLED', 90000, 0, 50000],
+  ] as const)('preserves the 140,000 net on a partial withdrawal at %s', async (status, allocation, availableBalance, allocatedBalance, withdrawnBalance) => {
+    const row = earning({
+      status: 'AVAILABLE', grossAmount: decimal(200000), platformFee: decimal(60000), netAmount: decimal(140000),
+      payoutAllocations: [{ amount: decimal(50000), status: allocation, payout: { status } }],
+    });
+    const prisma = makePrisma([row], [{ id: row.orderId, status: 'COMPLETED', amount: row.grossAmount }]);
+    const res = response();
+    await new EarningsController(prisma as any).getInstructorEarningsSummary({ headers: {} } as any, res as any);
+    expect(res.json.mock.calls[0][0].data).toMatchObject({ totalEarned: 140000, availableBalance, allocatedBalance, withdrawnBalance });
+  });
+
   it('reports gross, fee, net, refund, reserved payout and withdrawn amounts from owner snapshots', async () => {
     const earnings = [
       earning({ id: 'available', orderId: 'order-available', grossAmount: decimal(1_000), platformFee: decimal(200), netAmount: decimal(800) }),
@@ -292,7 +308,8 @@ describe('Creator payout profile eligibility', () => {
 
   it('saves payout profile for a currently eligible Creator', async () => {
     eligibilityMock.checkCreatorMutationEligibility.mockResolvedValue({ allowed: true });
-    const profileUpsert = vi.fn().mockResolvedValue({ bankName: 'Bank', bankAccountMasked: '****5678', accountHolder: 'Creator' });
+    vi.stubEnv('INTERNAL_SERVICE_SECRET', 'unit-key');
+    const profileUpsert = vi.fn().mockResolvedValue({ bankAccount: '12345678', updatedAt: new Date(0), bankName: 'Bank', bankAccountMasked: '****5678', accountHolder: 'Creator' });
     const controller = new EarningsController({ instructorPayoutProfile: { upsert: profileUpsert } } as any);
     const res = response('creator-1', 'CREATOR');
 
@@ -305,6 +322,9 @@ describe('Creator payout profile eligibility', () => {
       where: { instructorId: 'creator-1' },
       create: expect.objectContaining({ instructorId: 'creator-1', bankAccount: '12345678' }),
     }));
+    vi.unstubAllEnvs();
+    expect(res.json.mock.calls[0][0].data.profileVersion).toMatch(/^[a-f0-9]{64}$/);
+    expect(res.json.mock.calls[0][0].data).not.toHaveProperty('bankAccount');
     expect(res.status).toHaveBeenCalledWith(200);
   });
 });

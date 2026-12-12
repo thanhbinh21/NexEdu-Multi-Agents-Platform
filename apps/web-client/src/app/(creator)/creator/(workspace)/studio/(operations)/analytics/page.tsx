@@ -34,6 +34,8 @@ import {
   type InstructorEarningsSummary,
 } from '@/app/actions/instructor';
 import {
+  getCreatorEarningPayoutBreakdown,
+  getCreatorEarningStatusLabel,
   getPayoutAvailabilityHint,
   isIncludedInNetEarnings,
   type PayoutCapabilityState,
@@ -64,28 +66,12 @@ function formatFeeRate(value: number) {
 }
 
 function earningStatusLabel(earning: InstructorEarningDto): string {
-  if (earning.orderStatus === 'REFUNDED' || earning.status === 'REFUNDED') {
-    return earning.status === 'WITHDRAWN' ? 'Đơn đã hoàn sau khoản rút' : 'Đơn đã hoàn';
-  }
-  if (earning.payoutStatus === 'PAID' || earning.status === 'WITHDRAWN') return 'Đã chuyển tiền';
-  if (earning.payoutStatus === 'APPROVED') return 'Đã duyệt rút tiền';
-  if (earning.payoutStatus === 'PENDING') return 'Đang xử lý yêu cầu rút';
-  if (earning.status === 'AVAILABLE') return 'Thu nhập khả dụng';
-  if (earning.status === 'PENDING') return 'Đang chờ ghi nhận';
-  return 'Đang cập nhật';
+  return getCreatorEarningStatusLabel(earning);
 }
 
 function payoutAllocationLabel(earning: InstructorEarningDto): string {
-  const allocations = [];
-  if (earning.reservedAmount > 0) allocations.push(`Đang giữ ${formatVND(earning.reservedAmount)}`);
-  if (earning.withdrawnAmount > 0) allocations.push(`Đã chi ${formatVND(earning.withdrawnAmount)}`);
-  if (allocations.length > 0) return allocations.join(' · ');
-  if (earning.payoutStatus === 'PENDING' || earning.payoutStatus === 'APPROVED') {
-    return `${earning.payoutStatus === 'PENDING' ? 'Đang giữ' : 'Đã duyệt'} ${formatVND(earning.payoutAllocationAmount ?? earning.netAmount)}`;
-  }
-  if (earning.payoutStatus === 'PAID' || earning.status === 'WITHDRAWN') return 'Đã chi';
-  if (earning.payoutStatus === 'REJECTED') return 'Đã trả về số dư';
-  return 'Chưa phân bổ';
+  const amounts = getCreatorEarningPayoutBreakdown(earning);
+  return `Khả dụng ${formatVND(amounts.availableAmount)} · Đang giữ ${formatVND(amounts.reservedAmount)} · Đã chi ${formatVND(amounts.withdrawnAmount)}`;
 }
 
 const panelClass = 'glass-panel min-w-0 rounded-2xl border-white/80 bg-white/65 shadow-sm';
@@ -193,7 +179,11 @@ export default function InstructorAnalyticsPage() {
   const [chartMetric, setChartMetric] = useState<'net' | 'gross'>('net');
 
   useEffect(() => {
+    let active = true;
+    let requestVersion = 0;
+    let lastFocusRefreshAt = Date.now();
     async function loadData() {
+      const currentRequest = ++requestVersion;
       setLoading(true);
       setSummary(null);
       setEarnings(null);
@@ -207,6 +197,7 @@ export default function InstructorAnalyticsPage() {
           getInstructorCoursesAction(),
           getInstructorPayoutCapabilityAction(),
         ]);
+        if (!active || currentRequest !== requestVersion) return;
         const failures: string[] = [];
         if (summaryRes.success && summaryRes.data) setSummary(summaryRes.data);
         else failures.push('Không thể tải tổng quan thu nhập.');
@@ -222,16 +213,29 @@ export default function InstructorAnalyticsPage() {
         }
         setErrorMessage(failures.join(' '));
       } catch {
+        if (!active || currentRequest !== requestVersion) return;
         setSummary(null);
         setEarnings(null);
         setCourses(null);
         setPayoutCapability('UNAVAILABLE');
         setErrorMessage('Không tải được dữ liệu doanh thu. Hãy tải lại trang để thử lại.');
       } finally {
-        setLoading(false);
+        if (active && currentRequest === requestVersion) setLoading(false);
       }
     }
+    const refreshOnReturn = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastFocusRefreshAt < 1000) return;
+      lastFocusRefreshAt = Date.now();
+      void loadData();
+    };
     void loadData();
+    window.addEventListener('focus', refreshOnReturn);
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refreshOnReturn);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
+    };
   }, [reloadVersion]);
 
   const netEarnings = useMemo(() => (earnings ?? []).filter(isIncludedInNetEarnings), [earnings]);
@@ -512,7 +516,7 @@ export default function InstructorAnalyticsPage() {
       <div className="grid gap-4 lg:grid-cols-[1.65fr_1fr]">
         <AnalyticsPanel
           title="Xu hướng thu nhập"
-          description="Thống kê theo tháng; đã loại các đơn hoàn tiền."
+          description="Thống kê theo tháng dựa trên ngày ghi nhận thu nhập; đã loại các đơn hoàn tiền."
           actions={
             <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
               <div className="relative w-44">
