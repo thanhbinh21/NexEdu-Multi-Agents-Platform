@@ -108,25 +108,53 @@ export class ReconciliationService {
   }
 
   async verifyFinding(id: string, actorId: string, traceId: string) {
-    const result = await this.scan(traceId);
-    const finding = await this.prisma.reconciliationFinding.findUnique({ where: { id } });
-    if (!finding) {
+    const before = await this.prisma.reconciliationFinding.findUnique({ where: { id } });
+    if (!before) {
       throw new ReconciliationCommandError(404, 'Không tìm thấy mục đối soát.');
     }
-    const current = finding.status === 'CLEARED' || finding.status === 'RESOLVED'
-      ? await this.prisma.reconciliationFinding.update({
-          where: { id: finding.id },
-          data: {
-            status: 'VERIFIED',
-            resolvedAt: finding.resolvedAt ?? new Date(),
-            resolvedBy: actorId || finding.resolvedBy || 'admin:reconciliation',
-          },
-        })
-      : finding;
-    return { current, scan: result.summary };
+    const { result, reconciledFindingKeys } = await this.scanWithScope(traceId);
+    const finding = await this.prisma.reconciliationFinding.findUnique({ where: { id } });
+    if (!finding) throw new ReconciliationCommandError(404, 'Không tìm thấy mục đối soát.');
+    const scan = result.summary;
+    if (!reconciledFindingKeys.has(finding.invariantKey)) {
+      return { current: finding, scan, verification: { verified: false, status: finding.status, reason: 'OUTSIDE_SCAN' } };
+    }
+    if (before.invariantKey !== finding.invariantKey || before.evidenceHash !== finding.evidenceHash
+      || (before.status !== finding.status && !(finding.status === 'CLEARED' && finding.lastSeenAt.toISOString() === scan.checkedAt))
+      || !['CLEARED', 'RESOLVED', 'VERIFIED'].includes(finding.status)) {
+      return { current: finding, scan, verification: { verified: false, status: finding.status, reason: 'STATE_CHANGED' } };
+    }
+
+    if (finding.status === 'VERIFIED') {
+      return { current: finding, scan, verification: { verified: true, status: finding.status } };
+    }
+    const updated = await this.prisma.reconciliationFinding.updateMany({
+      where: {
+        id: finding.id,
+        invariantKey: finding.invariantKey,
+        status: finding.status,
+        evidenceHash: finding.evidenceHash,
+      },
+      data: {
+        status: 'VERIFIED',
+        resolvedAt: finding.resolvedAt ?? new Date(),
+        resolvedBy: actorId || finding.resolvedBy || 'admin:reconciliation',
+      },
+    });
+    const current = await this.prisma.reconciliationFinding.findUnique({ where: { id } });
+    const verified = updated.count === 1 && current?.status === 'VERIFIED' && current.evidenceHash === finding.evidenceHash;
+    return {
+      current,
+      scan,
+      verification: { verified, status: current?.status ?? finding.status, reason: verified ? undefined : 'STATE_CHANGED' },
+    };
   }
 
   async scan(traceId: string, limit = 1000) {
+    return (await this.scanWithScope(traceId, limit)).result;
+  }
+
+  private async scanWithScope(traceId: string, limit = 1000) {
     const effectiveLimit = Math.min(Math.max(limit, 1), 5_000);
     const orders = await this.prisma.order.findMany({
       where: { productType: { in: ['COURSE', 'CREATOR_PATH'] }, status: { in: ['COMPLETED', 'REFUNDED'] } },
@@ -520,10 +548,6 @@ export class ReconciliationService {
       const earningKeyId = earning.id || earning.orderId;
       const orphanKey = `creator-earning:${earningKeyId}:orphan`;
       if (!candidates.has(orphanKey)) resolvedFindingKeys.get('CREATOR_EARNING')!.add(orphanKey);
-      if (!scannedOrderIdSet.has(earning.orderId)) {
-        const orderEarningKey = `payment-order:${earning.orderId}:creator-earning`;
-        if (!candidates.has(orderEarningKey)) resolvedFindingKeys.get('CREATOR_EARNING')!.add(orderEarningKey);
-      }
     }
     for (const order of courseOrders) {
       const enrollment = enrollmentByOrderId.get(order.id);
@@ -597,19 +621,20 @@ export class ReconciliationService {
     const resolvedFindingTypes = [...resolvedFindingKeys.entries()]
       .filter(([, keys]) => keys.size > 0)
       .map(([invariantType, keys]) => ({ invariantType, invariantKey: { in: [...keys] } }));
+    const reconciledFindingKeys = new Set([...resolvedFindingKeys.values()].flatMap((keys) => [...keys]));
     const stale = resolvedFindingTypes.length > 0 ? await this.prisma.reconciliationFinding.findMany({
       where: {
         OR: resolvedFindingTypes,
         status: { in: ['OPEN', 'DOCUMENTED'] },
       },
-      select: { id: true },
+      select: { id: true, status: true, evidenceHash: true },
     }) : [];
     const staleFulfillmentFindings = await this.prisma.reconciliationFinding.findMany({
       where: {
         invariantType: { in: ['ORDER_ENROLLMENT', 'ENROLLMENT_SIGNAL', 'PATH_ENTITLEMENT'] },
         status: 'OPEN',
       },
-      select: { id: true, snapshot: true },
+      select: { id: true, status: true, evidenceHash: true, snapshot: true },
     });
     const staleSourceOrderIds = [...new Set(staleFulfillmentFindings
       .map((finding) => stringValue(asRecord(asRecord(finding.snapshot).payment).id))
@@ -618,28 +643,31 @@ export class ReconciliationService {
       ? await this.prisma.order.findMany({ where: { id: { in: staleSourceOrderIds } }, select: { id: true } })
       : [];
     const existingSourceOrderIds = new Set(existingSourceOrders.map((order) => order.id));
-    const staleFulfillmentIds = staleFulfillmentFindings
+    const staleFulfillment = staleFulfillmentFindings
       .filter((finding) => {
         const orderId = stringValue(asRecord(asRecord(finding.snapshot).payment).id);
         return Boolean(orderId) && !existingSourceOrderIds.has(orderId);
-      })
-      .map((finding) => finding.id);
-    const staleIds = [...new Set([...stale.map((row) => row.id), ...staleFulfillmentIds])];
-    if (staleIds.length > 0) {
-      await this.prisma.reconciliationFinding.updateMany({
-        where: { id: { in: staleIds } },
+      });
+    const clearStaleFindings = async (rows: typeof stale, resolution: string) => {
+      if (rows.length === 0) return 0;
+      const updated = await this.prisma.reconciliationFinding.updateMany({
+        where: { OR: rows.map(({ id, status, evidenceHash }) => ({ id, status, evidenceHash })) },
         data: {
           status: 'CLEARED',
           resolvedAt: now,
           resolvedBy: 'system:reconciliation',
-          resolution: staleFulfillmentIds.length > 0
-            ? 'Payment source order no longer exists; fulfillment mismatch is no longer actionable.'
-            : 'Post-condition verified by current owner snapshots',
+          resolution,
           lastSeenAt: now,
         },
       });
-    }
-
+      return updated.count;
+    };
+    const stalePostcondition = await clearStaleFindings(stale, 'Post-condition verified by current owner snapshots');
+    const staleDeletedSource = await clearStaleFindings(
+      staleFulfillment.filter((row) => !stale.some((item) => item.id === row.id)),
+      'Payment source order no longer exists; fulfillment mismatch is no longer actionable.',
+    );
+    const clearedFindings = stalePostcondition + staleDeletedSource;
     const summary = {
       checkedOrders: scannedOrders.length,
       effectiveLimit,
@@ -650,11 +678,11 @@ export class ReconciliationService {
       checkedCreatorEarnings: Math.max(completedOrders.length, allEarningsByOrderId.size),
       activeFindings: persisted.filter((row) => row.status === 'OPEN').length,
       documentedExpected: persisted.filter((row) => row.status === 'DOCUMENTED' || row.status === 'RESOLVED').length,
-      clearedFindings: staleIds.length,
+      clearedFindings,
       checkedAt: now.toISOString(),
     };
     logger.info({ event: 'reconciliation.scan.completed', traceId, summary }, 'Payment reconciliation scan completed');
-    return { summary, findings: persisted };
+    return { result: { summary, findings: persisted }, reconciledFindingKeys };
   }
 
   async resolveFinding(input: { id: string; action: 'DOCUMENT_EXPECTED' | 'REPAIR_OWNER'; reason: string; actorId: string; traceId: string }) {
@@ -689,15 +717,21 @@ export class ReconciliationService {
       throw new ReconciliationCommandError(409, 'Sai lệch này cần được kiểm tra thủ công; chưa thể khôi phục an toàn.');
     }
 
-    await this.scan(input.traceId);
+    const { reconciledFindingKeys } = await this.scanWithScope(input.traceId);
     const verified = await this.prisma.reconciliationFinding.findUnique({ where: { id: finding.id } });
-    const verifiedState = verified?.status === 'CLEARED' || verified?.status === 'RESOLVED' || verified?.status === 'DOCUMENTED';
+    const verifiedState = Boolean(
+      verified
+      && reconciledFindingKeys.has(finding.invariantKey)
+      && (verified.status === 'CLEARED' || verified.status === 'RESOLVED')
+      && verified.evidenceHash === finding.evidenceHash,
+    );
     return {
       finding: verified,
       verification: {
         verified: verifiedState,
-        status: verified?.status || 'CLEARED',
-        message: verifiedState ? 'Đã xác nhận trạng thái sau xử lý.' : 'Đã gửi yêu cầu xử lý; dữ liệu liên quan vẫn đang chờ cập nhật.',
+        status: verified?.status || 'UNKNOWN',
+        reason: verifiedState ? undefined : reconciledFindingKeys.has(finding.invariantKey) ? 'STATE_CHANGED' : 'OUTSIDE_SCAN',
+        message: verifiedState ? 'Đã xác nhận trạng thái sau xử lý.' : 'Dữ liệu chưa được xác minh trong phạm vi quét hiện tại; trạng thái được giữ nguyên.',
       },
     };
   }
@@ -804,7 +838,7 @@ export class ReconciliationService {
       const response = await fetchWithTimeout(url, { headers: { ...internalHeaders('payment-service', traceId) } });
       if (!response.ok) throw new ReconciliationCommandError(503, 'Không thể tải dữ liệu đối soát từ bộ phận sở hữu.');
       const payload = await response.json() as OwnerSnapshotResponse<T>;
-      if (!payload.success || !Array.isArray(payload.data?.items)) {
+      if (payload.success !== true || !Array.isArray(payload.data?.items)) {
         throw new ReconciliationCommandError(503, 'Không thể tải dữ liệu đối soát từ bộ phận sở hữu.');
       }
       result.push(...payload.data.items);

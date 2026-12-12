@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpException } from '@nestjs/common';
 import { logger, safeLogTraceId } from '@lms/logger';
@@ -39,6 +40,23 @@ describe('HTTP exception headers and proof privacy', () => {
     new ApiExceptionFilter().catch(new HttpException(body, 429), host);
     expect(response.setHeader).toHaveBeenCalledWith('Retry-After', '42');
     expect(response.json).toHaveBeenCalledWith(body);
+  });
+
+  it('keeps development liveness out of INFO while forwarding the probe', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const info = vi.spyOn(logger, 'info');
+    const debug = vi.spyOn(logger, 'debug');
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const next = vi.fn();
+    try {
+      const res = Object.assign(new EventEmitter(), { statusCode: 503 });
+      new LoggingMiddleware().use({ headers: {}, method: 'GET', originalUrl: '/livez', path: '/' } as any, res as any, next);
+      expect(next).toHaveBeenCalledOnce();
+      expect(info).not.toHaveBeenCalled();
+      expect(debug).not.toHaveBeenCalled();
+      res.emit('finish');
+      expect(warn).toHaveBeenCalledWith({ event: 'http.liveness.failed', status: 503, aborted: false }, 'Liveness probe failed');
+    } finally { info.mockRestore(); debug.mockRestore(); warn.mockRestore(); vi.unstubAllEnvs(); }
   });
 
   it('omits query proofs from unhandled-error request logs', () => {

@@ -213,24 +213,24 @@ async function deliverBatch(prisma: PrismaService, startAfter?: Date): Promise<v
           5_000,
         );
         const responseBody = await response.json().catch(() => null) as { message?: string; success?: boolean } | null;
-        if (!response.ok || responseBody?.success === false) {
+        if (!response.ok || responseBody?.success !== true) {
           if (isSecurityAlert && response.status === 400) {
             await prisma.notificationOutbox.update({
-              where: { id: event.id },
+              where: { id: event.id, status: 'PROCESSING', attemptCount: event.attemptCount + 1 },
               data: { status: 'REJECTED', lastError: 'AUTH_SECURITY_NOTIFICATION_REJECTED' },
             });
             continue;
           }
           if (isSecurityAlert && response.status === 409) {
             await prisma.notificationOutbox.update({
-              where: { id: event.id },
+              where: { id: event.id, status: 'PROCESSING', attemptCount: event.attemptCount + 1 },
               data: { status: 'CONFLICT', lastError: 'AUTH_SECURITY_NOTIFICATION_CONFLICT' },
             });
             continue;
           }
           if (isSecurityAlert && response.status === 410) {
             await prisma.notificationOutbox.update({
-              where: { id: event.id },
+              where: { id: event.id, status: 'PROCESSING', attemptCount: event.attemptCount + 1 },
               data: { status: 'EXPIRED', lastError: 'AUTH_SECURITY_NOTIFICATION_EXPIRED' },
             });
             continue;
@@ -238,12 +238,13 @@ async function deliverBatch(prisma: PrismaService, startAfter?: Date): Promise<v
           throw new Error('AUTH_NOTIFICATION_DELIVERY_FAILED');
         }
         await prisma.notificationOutbox.update({
-          where: { id: event.id },
+          where: { id: event.id, status: 'PROCESSING', attemptCount: event.attemptCount + 1 },
           data: { status: 'DELIVERED', deliveredAt: new Date(), lastError: null },
         });
-      } catch {
+      } catch (error) {
+        if ((error as { code?: string })?.code === 'P2025') continue;
         await prisma.notificationOutbox.update({
-          where: { id: event.id },
+          where: { id: event.id, status: 'PROCESSING', attemptCount: event.attemptCount + 1 },
           data: { status: 'FAILED', nextAttemptAt: nextAttemptAt(event.attemptCount + 1), lastError: 'AUTH_NOTIFICATION_DELIVERY_FAILED' },
         });
         logger.warn({ errorCode: 'AUTH_NOTIFICATION_DELIVERY_FAILED', eventId: event.eventId }, 'Auth notification intent delivery failed; will retry');

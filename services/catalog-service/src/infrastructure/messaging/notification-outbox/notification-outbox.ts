@@ -134,13 +134,14 @@ async function deliverBatch(prisma: PrismaClient): Promise<void> {
           for (const adminId of adminIds) await deliverToUser(event, adminId, 'ADMIN');
         }
         await prisma.notificationOutbox.update({
-          where: { id: event.id },
+          where: { id: event.id, status: 'PROCESSING', attemptCount: event.attemptCount + 1 },
           data: { status: 'DELIVERED', deliveredAt: new Date(), lastError: null },
         });
       } catch (error) {
+        if ((error as { code?: string })?.code === 'P2025') continue;
         const errorCode = deliveryErrorCode(error);
         await prisma.notificationOutbox.update({
-          where: { id: event.id },
+          where: { id: event.id, status: 'PROCESSING', attemptCount: event.attemptCount + 1 },
           data: { status: 'FAILED', nextAttemptAt: nextAttemptAt(event.attemptCount + 1), lastError: errorCode },
         });
         logger.warn({ errorCode, httpStatus: error instanceof NotificationDeliveryError ? error.httpStatus : undefined, eventId: event.eventId }, 'Course notification intent delivery failed; will retry');

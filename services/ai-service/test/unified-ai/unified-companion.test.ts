@@ -132,7 +132,7 @@ describe('Unified conversation engine admission', () => {
     await expect(test.service.assertPacketCurrent(actor, packet, new AbortController().signal)).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
   });
 
-  it('reads all 32 owned placements across pages and rejects an incomplete final page', async () => {
+  it('keeps verified owner rows for Q&A but withholds totals when a page has omissions', async () => {
     const planId = '00000000-0000-4000-8000-000000000099';
     const rows = Array.from({ length: 32 }, (_, i) => ({ placementId: `p-${i}`, group: { id: 'g-1', title: 'Stage', order: 0 },
       itemRef: { kind: 'ITEM', id: `item-${i}` }, itemTitle: `Topic ${i}`, itemSummary: 'Do not export this summary',
@@ -164,7 +164,29 @@ describe('Unified conversation engine admission', () => {
     incomplete.packet.queryPurpose = 'OWNED_ROADMAP_READ';
     await incomplete.execute();
     const limited = JSON.parse(incomplete.invoke.mock.calls[0]![4].messages[1]!.content as string);
-    expect(limited.observations).toContainEqual(expect.objectContaining({ capability: 'read_owned_roadmap', status: 'INCOMPLETE' }));
+    const partial = limited.observations.find((x: any) => x.capability === 'read_owned_roadmap');
+    expect(partial).toMatchObject({ status: 'INCOMPLETE', data: { complete: false } });
+    expect(partial.data.placements).toHaveLength(32);
+    expect(partial.data.totalPlacementCount).toBeUndefined();
+    expect(partial.data.groups[0].itemCount).toBeUndefined();
+    expect(JSON.stringify(partial)).not.toContain('Do not export this summary');
+    expect(incomplete.invoke.mock.calls[0]![4].messages[0]!.content).toContain('only if it affects the answer');
+  });
+
+  it.each(['empty', 'wrong revision', 'no export rights'])('does not guess about a sole selected owner source with %s', async scenario => {
+    const planId = '00000000-0000-4000-8000-000000000099';
+    const test = runTurnFixture({ contextRefs: [{ kind: 'MY_ROADMAP', id: planId }], target: { planId, expectedRevision: 1 },
+      ownerPages: [{ version: 1, status: 'OK', complete: true, data: [], omissions: [{ reason: 'PRIVATE_FIELDS', count: 1 }],
+        provenance: { owner: 'LEARNING', entityRefs: [{ kind: 'MY_ROADMAP', id: planId }], revisionOrFingerprint: 'a'.repeat(64),
+          roadmapRevision: scenario === 'wrong revision' ? 2 : 1, fetchedAt: new Date().toISOString(), exportDisposition: 'OWNER_SCOPED_READ' } }] });
+    test.packet.sourceMode = 'SELECTED';
+    test.packet.queryPurpose = 'OWNED_ROADMAP_READ';
+    if (scenario === 'no export rights') {
+      vi.mocked(test.service.routeConsentFor).mockResolvedValue({ approvedRoutes: [{ dataClasses: ['GENERAL'] }] } as any);
+    }
+    await expect(test.execute()).resolves.toMatchObject({ status: 'FAILED', reason: 'SOURCE_UNAVAILABLE', dispatchState: 'NOT_SENT' });
+    expect(test.invoke).not.toHaveBeenCalled();
+    if (scenario === 'no export rights') expect(test.contextRead).not.toHaveBeenCalled();
   });
 
   it('does not broaden a selected-source READ when no selected public content is eligible', async () => {
@@ -364,6 +386,8 @@ describe('Unified Main result projection', () => {
     const decision = { schemaVersion: 1, kind: 'PREPARE', intent: { kind: 'ROADMAP_ITEM_ACTION',
       operation: 'ITEM_REMOVE', summary: 'Remove the completed placement' } };
     const target = { planId: '00000000-0000-4000-8000-000000000051', expectedRevision: 7 };
+    const partial = [{ capability: 'read_owned_roadmap', status: 'INCOMPLETE', data: { complete: false, revision: 7 } }];
+    expect(projectUnifiedDecision(decision, packet, target, partial).actionDecision?.kind).toBe('CLARIFY');
     const answer = projectUnifiedDecision(decision, packet, target);
     expect(answer.actionDecision).toEqual({ kind: 'PREPARE_ITEM_EDIT', operation: 'ITEM_REMOVE',
       summary: 'Remove the completed placement', target: { kind: 'MY_ROADMAP', ...target } });
@@ -383,6 +407,8 @@ describe('Unified APPEND intent projection', () => {
   ] }];
 
   it('projects only the exact Skill observed in a successful public Catalog read and current owner target', () => {
+    expect(projectUnifiedDecision(decision, packet, target, [...observedSkill,
+      { capability: 'read_owned_roadmap', status: 'INCOMPLETE' }]).actionDecision?.kind).toBe('CLARIFY');
     expect(projectUnifiedDecision(decision, packet, target, observedSkill).actionDecision).toEqual({
       kind: 'PREPARE_APPEND', roadmapId: target.planId, expectedRevision: target.expectedRevision, skillRoadmapId: 'skill.postgresql',
     });

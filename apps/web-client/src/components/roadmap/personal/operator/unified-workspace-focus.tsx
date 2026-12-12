@@ -376,6 +376,8 @@ export function UnifiedWorkspaceFocusPanel({
   const [request, setRequest] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; result: FocusReadback | null }>();
   const [busy, setBusy] = useState(false);
+  const [sessionAction, setSessionAction] = useState<string>();
+  const submitting = useRef(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [responseText, setResponseText] = useState('');
   const [selectedChoice, setSelectedChoice] = useState('');
@@ -409,11 +411,16 @@ export function UnifiedWorkspaceFocusPanel({
 
   useEffect(() => {
     const controller = new AbortController();
-    void readUnifiedWorkspaceFocus(actorId, conversationId, { kind, id }, controller.signal).then((result) => {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+    void readUnifiedWorkspaceFocus(actorId, conversationId, { kind, id }, signal).then((result) => {
       if (!controller.signal.aborted) {
         setLoaded((prev) => {
           if (result === null && prev?.key === focusKey && prev.result !== null) {
-            return prev;
+            return { ...prev };
+          }
+          if (result?.kind === 'session' && prev?.key === focusKey && prev.result?.kind === 'session'
+            && result.data.revision < prev.result.data.revision) {
+            return { ...prev };
           }
           return { key: focusKey, result };
         });
@@ -426,44 +433,52 @@ export function UnifiedWorkspaceFocusPanel({
     if (!shouldPollSession && !shouldPollJob) return;
     const timer = setTimeout(() => setRequest((value) => value + 1), shouldPollSession ? 1800 : 3000);
     return () => clearTimeout(timer);
-  }, [request, shouldPollJob, shouldPollSession]);
+  }, [loaded, shouldPollJob, shouldPollSession]);
 
   const runSessionAction = async (
     action: 'responses' | 'hints' | 'reveal' | 'next' | 'finish' | 'cancel',
     expectedRevision: number,
     payload?: Record<string, unknown>,
   ) => {
-    if (busy) return;
+    if (busy || submitting.current) return;
+    submitting.current = true;
     setBusy(true);
+    setSessionAction(action);
     setErrorMsg('');
-    const schemaVersion = action === 'next' || action === 'finish' ? 2 : 1;
-    const result = await personalApi<unknown>(
-      `/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/sessions/${encodeURIComponent(id)}/${action}`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ schemaVersion, requestId: newPersonalCommandId(), expectedRevision, ...payload }),
-      },
-      actorId,
-    );
-    setBusy(false);
-    if (!result.success) {
-      setErrorMsg(safeFocusErrorMessage(result));
-      return;
-    }
-    const parsedSession = aiStudySessionViewV1Schema.safeParse(result.data);
-    if (parsedSession.success && parsedSession.data.id === id && parsedSession.data.conversationId === conversationId) {
+    try {
+      const schemaVersion = action === 'next' || action === 'finish' ? 2 : 1;
+      const result = await personalApi<unknown>(
+        `/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/sessions/${encodeURIComponent(id)}/${action}`,
+        {
+          method: 'POST', signal: AbortSignal.timeout(30_000),
+          body: JSON.stringify({ schemaVersion, requestId: newPersonalCommandId(), expectedRevision, ...payload }),
+        },
+        actorId,
+      );
+      if (!result.success) {
+        setErrorMsg(safeFocusErrorMessage(result));
+        setRequest(value => value + 1);
+        return;
+      }
+      const parsedSession = aiStudySessionViewV1Schema.safeParse(result.data);
+      if (!parsedSession.success || parsedSession.data.id !== id || parsedSession.data.conversationId !== conversationId) {
+        setErrorMsg('Chưa xác minh được kết quả. Vui lòng kiểm tra lại phiên ôn tập.');
+        setRequest(value => value + 1);
+        return;
+      }
       setLoaded({ key: focusKey, result: { kind: 'session', data: parsedSession.data } });
-    }
-    if (action === 'responses') {
-      setResponseText('');
-      setSelectedChoice('');
-    }
-    if (action === 'next' || action === 'finish') {
-      setSelfExplanationText('');
-      setSelectedChoice('');
-    }
-    if (!parsedSession.success || parsedSession.data.pendingTurnId) {
-      setRequest((value) => value + 1);
+      if (action === 'responses') {
+        setResponseText('');
+        setSelectedChoice('');
+      }
+      if (action === 'next' || action === 'finish') {
+        setSelfExplanationText('');
+        setSelectedChoice('');
+      }
+    } finally {
+      submitting.current = false;
+      setSessionAction(undefined);
+      setBusy(false);
     }
   };
 
@@ -545,6 +560,7 @@ export function UnifiedWorkspaceFocusPanel({
           const s = view.data;
           const isV2 = s.sessionVersion === 2;
           const isBatchQuiz = s.quizMode === 'BATCH_MCQ_V1';
+          const analyzing = sessionAction === 'reveal' || Boolean(s.pendingTurnId);
           const attemptCount = s.currentQuestionAttemptCount ?? 0;
           const canRevealAtLimit = !isBatchQuiz && canRevealCoachExplanation(s);
           const canAdvanceNext = !isBatchQuiz && isV2 && s.status === 'ACTIVE' && !s.pendingTurnId
@@ -664,6 +680,9 @@ export function UnifiedWorkspaceFocusPanel({
                 })()}
               </div>
             )}
+            {isBatchQuiz && sessionAction === 'responses' && (
+              <p role="status" className="text-sm text-muted-foreground">Đang kiểm tra đáp án…</p>
+            )}
             {s.feedback && (
               <div className={cn(
                 'space-y-1.5 rounded-xl border p-4',
@@ -744,12 +763,12 @@ export function UnifiedWorkspaceFocusPanel({
                 </Button>
               </div>
             )}
-            {isBatchQuiz && s.status === 'ACTIVE' && s.stage === 'REVEALED' && s.question && !s.pendingTurnId && (
+            {isBatchQuiz && s.status === 'ACTIVE' && s.stage === 'REVEALED' && s.question && (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/80 bg-card/60 p-3">
                 <Button
                   type="button"
                   size="sm"
-                  disabled={busy}
+                  disabled={busy || analyzing}
                   onClick={() => void runSessionAction('next', s.revision, { questionId: s.question!.id })}
                 >
                   {(s.currentQuestionIndex ?? 1) >= (s.questionTarget ?? 1) ? 'Xem tổng kết' : 'Câu tiếp theo'}
@@ -760,16 +779,18 @@ export function UnifiedWorkspaceFocusPanel({
                     size="sm"
                     variant="outline"
                     disabled={busy}
+                    loading={analyzing}
+                    aria-busy={analyzing}
                     onClick={() => void runSessionAction('reveal', s.revision)}
                   >
-                    Phân tích thêm bằng AI
+                    {analyzing ? 'Đang phân tích…' : 'Phân tích thêm bằng AI'}
                   </Button>
                 )}
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={busy}
+                  disabled={busy || analyzing}
                   onClick={() => void runSessionAction('finish', s.revision, { questionId: s.question!.id })}
                 >
                   Kết thúc &amp; Tổng kết

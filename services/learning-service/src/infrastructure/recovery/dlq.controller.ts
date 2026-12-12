@@ -443,10 +443,11 @@ export class DlqController {
 
       const attemptNumber = event.retryCount + 1;
       const idempotencyKey = `dlq:${id}:attempt:${attemptNumber}`;
+      const claimedAt = new Date();
       const claimed = await this.prisma.$transaction(async (tx) => {
         const changed = await tx.failedEvent.updateMany({
-          where: { id, status: { in: ['PENDING', 'FAILED_AGAIN'] } },
-          data: { status: 'CLAIMED', claimedAt: new Date(), claimedBy: actorId, lastFailureReason: null },
+          where: { id, status: { in: ['PENDING', 'FAILED_AGAIN'] }, retryCount: event.retryCount },
+          data: { status: 'CLAIMED', claimedAt, claimedBy: actorId, lastFailureReason: null },
         });
         if (changed.count !== 1) return false;
         await tx.supportActionAudit.create({
@@ -464,6 +465,7 @@ export class DlqController {
         });
         return true;
       });
+      const claimWhere = { id, status: 'CLAIMED' as const, retryCount: event.retryCount, claimedBy: actorId, claimedAt };
       if (!claimed) {
         const response: ApiResponse<null> = {
           success: false, code: 409, message: 'Sự kiện đã được cập nhật ở nơi khác. Hãy tải lại danh sách.',
@@ -495,25 +497,28 @@ export class DlqController {
           result = await handlePaymentOrderRefundedEvent(this.prisma, envelope);
         }
       } catch (error) {
-        const failureReason = error instanceof ConsumerOwnerReplayError && error.statusCode === 503
-          ? 'OWNER_REPLAY_UNAVAILABLE'
-          : 'OWNER_REPLAY_FAILED';
+        const uncertain = error instanceof ConsumerOwnerReplayError && error.statusCode >= 500;
+        const failureReason = uncertain ? 'UNKNOWN' : 'OWNER_REPLAY_FAILED';
         await this.prisma.$transaction(async (tx) => {
-          await tx.failedEvent.updateMany({
-            where: { id, status: 'CLAIMED' },
-            data: { status: 'FAILED_AGAIN', retryCount: { increment: 1 }, retriedAt: new Date(), claimedAt: null, lastFailureReason: failureReason },
+          const changed = await tx.failedEvent.updateMany({
+            where: claimWhere,
+            data: {
+              ...(uncertain ? {} : { status: 'FAILED_AGAIN', claimedAt: null }),
+              retryCount: { increment: 1 }, retriedAt: new Date(), lastFailureReason: failureReason,
+            },
           });
+          if (changed.count !== 1) throw new Error('DLQ_REPLAY_CLAIM_LOST');
           await tx.supportActionAudit.create({
             data: {
               actorId,
-              action: 'DLQ_REPLAY_FAILED',
+              action: uncertain ? 'DLQ_REPLAY_UNCERTAIN' : 'DLQ_REPLAY_FAILED',
               resourceType: 'FAILED_EVENT',
               resourceId: id,
               reason,
-              idempotencyKey: `${idempotencyKey}:failed`,
+              idempotencyKey: `${idempotencyKey}:${uncertain ? 'unknown' : 'failed'}`,
               traceId,
               request: { topic: event.topic, consumerId: event.consumerId },
-              result: { attemptNumber, status: 'FAILED_AGAIN', errorCode: failureReason },
+              result: { attemptNumber, status: uncertain ? 'CLAIMED' : 'FAILED_AGAIN', errorCode: failureReason },
             },
           });
         });
@@ -524,10 +529,11 @@ export class DlqController {
       if (!verification.verified) {
         const failureReason = 'REPLAY_POSTCONDITION_FAILED';
         await this.prisma.$transaction(async (tx) => {
-          await tx.failedEvent.updateMany({
-            where: { id, status: 'CLAIMED' },
+          const changed = await tx.failedEvent.updateMany({
+            where: claimWhere,
             data: { status: 'FAILED_AGAIN', retryCount: { increment: 1 }, retriedAt: new Date(), claimedAt: null, lastFailureReason: failureReason },
           });
+          if (changed.count !== 1) throw new Error('DLQ_REPLAY_CLAIM_LOST');
           await tx.supportActionAudit.create({
             data: {
               actorId,
@@ -545,29 +551,27 @@ export class DlqController {
         throw new Error(failureReason);
       }
 
-      const updated = await this.prisma.failedEvent.update({
-        where: { id },
-        data: {
-          status: 'REPLAYED',
-          retryCount: { increment: 1 },
-          retriedAt: new Date(),
-          claimedAt: null,
-          lastFailureReason: null,
-        },
-      });
-
-      await this.prisma.supportActionAudit.create({
-        data: {
-          actorId,
-          action: 'DLQ_REPLAY_VERIFIED',
-          resourceType: 'FAILED_EVENT',
-          resourceId: id,
-          reason,
-          idempotencyKey: `${idempotencyKey}:verified`,
-          traceId,
-          request: { topic: event.topic, consumerId: event.consumerId },
-          result: { attemptNumber, status: 'REPLAYED', verification } as Prisma.InputJsonValue,
-        },
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const changed = await tx.failedEvent.updateMany({
+          where: claimWhere,
+          data: { status: 'REPLAYED', retryCount: { increment: 1 }, retriedAt: new Date(), claimedAt: null, lastFailureReason: null },
+        });
+        if (changed.count !== 1) throw new Error('DLQ_REPLAY_CLAIM_LOST');
+        const replayed = await tx.failedEvent.findUniqueOrThrow({ where: { id } });
+        await tx.supportActionAudit.create({
+          data: {
+            actorId,
+            action: 'DLQ_REPLAY_VERIFIED',
+            resourceType: 'FAILED_EVENT',
+            resourceId: id,
+            reason,
+            idempotencyKey: `${idempotencyKey}:verified`,
+            traceId,
+            request: { topic: event.topic, consumerId: event.consumerId },
+            result: { attemptNumber, status: 'REPLAYED', verification } as Prisma.InputJsonValue,
+          },
+        });
+        return replayed;
       });
 
       logger.info({ eventId: id, topic: event.topic, traceId }, 'Admin failed event replay verified');
@@ -600,8 +604,8 @@ export class DlqController {
         const response: ApiResponse<null> = {
           success: false,
           code: err.statusCode,
-          message: err.statusCode === 503
-            ? 'Service nhận sự kiện chưa phản hồi. Sự kiện vẫn được giữ để xử lý sau.'
+          message: err.statusCode >= 500
+            ? 'Service nhận sự kiện chưa xác nhận kết quả. Sự kiện đang được giữ để đối chiếu; không phát lại tự động.'
             : 'Service nhận sự kiện chưa xác nhận được kết quả. Hãy kiểm tra trạng thái rồi thử lại.',
           data: null,
           trace_id: traceId,
@@ -645,29 +649,32 @@ export class DlqController {
     if (!capability.allowed) return res.status(capability.code).json({ success: false, code: capability.code, message: capability.message, data: null, trace_id: traceId });
 
     try {
-      const changed = await this.prisma.failedEvent.updateMany({
-        where: { id, status: { in: ['PENDING', 'FAILED_AGAIN'] } },
-        data: { status, resolvedBy: actorId, resolutionReason: normalizedReason, claimedAt: null },
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const changed = await tx.failedEvent.updateMany({
+          where: { id, status: { in: ['PENDING', 'FAILED_AGAIN'] } },
+          data: { status, resolvedBy: actorId, resolutionReason: normalizedReason, claimedAt: null },
+        });
+        if (changed.count !== 1) return null;
+        const resolved = await tx.failedEvent.findUniqueOrThrow({ where: { id } });
+        await tx.supportActionAudit.create({
+          data: {
+            actorId,
+            action: `DLQ_${status}`,
+            resourceType: 'FAILED_EVENT',
+            resourceId: id,
+            reason: normalizedReason,
+            idempotencyKey: `dlq:${id}:${status}:${Date.now()}`,
+            traceId,
+            request: { topic: resolved.topic, consumerId: resolved.consumerId, eventId: resolved.eventId },
+            result: { status },
+          },
+        });
+        return resolved;
       });
-      if (changed.count !== 1) {
+      if (!updated) {
         const conflict: ApiResponse<null> = { success: false, code: 409, message: 'Sự kiện đã được cập nhật ở nơi khác. Hãy tải lại danh sách.', data: null, trace_id: traceId };
         return res.status(409).json(conflict);
       }
-      const updated = await this.prisma.failedEvent.findUniqueOrThrow({ where: { id } });
-
-      await this.prisma.supportActionAudit.create({
-        data: {
-          actorId,
-          action: `DLQ_${status}`,
-          resourceType: 'FAILED_EVENT',
-          resourceId: id,
-          reason: normalizedReason,
-          idempotencyKey: `dlq:${id}:${status}:${Date.now()}`,
-          traceId,
-          request: { topic: updated.topic, consumerId: updated.consumerId, eventId: updated.eventId },
-          result: { status },
-        },
-      });
 
       logger.info({ eventId: id, status, traceId }, 'Admin resolved failed event');
 
@@ -750,8 +757,22 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
   }
   const data = envelope.data;
   if (event.consumerId === 'learning-service.enrollment-creator' && event.topic === TOPICS.PAYMENT_ORDER_COMPLETED) {
-    const enrollment = await prisma.enrollment.findUnique({ where: { orderId: String(data.order_id) }, select: { id: true, revokedAt: true } });
-    return enrollment ? { verified: true, checks: { enrollmentId: enrollment.id, revoked: Boolean(enrollment.revokedAt) } } : { verified: false, reason: 'enrollment is still missing' };
+    const source = await prisma.enrollmentEntitlementSource.findUnique({
+      where: { sourceType_sourceId_sourceLineId: { sourceType: 'LEGACY_ORDER', sourceId: String(data.order_id), sourceLineId: String(data.course_id) } },
+      select: {
+        enrollmentId: true,
+        courseVersionId: true,
+        revokedAt: true,
+        enrollment: { select: { userId: true, courseId: true, revokedAt: true } },
+      },
+    });
+    const matches = source
+      && source.courseVersionId === String(data.course_version_id)
+      && source.enrollment.userId === String(data.user_id)
+      && source.enrollment.courseId === String(data.course_id);
+    return matches
+      ? { verified: true, checks: { entitlementSource: true, sourceActive: !source.revokedAt, enrollmentActive: !source.enrollment.revokedAt } }
+      : { verified: false, reason: 'matching legacy order entitlement source is still missing or mismatched' };
   }
   if (event.consumerId === 'learning-service.enrollment-creator' && event.topic === TOPICS.PAYMENT_ORDER_REFUNDED) {
     const enrollment = await prisma.enrollment.findUnique({ where: { orderId: String(data.order_id) }, select: { id: true, revokedAt: true } });
@@ -787,7 +808,7 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
       const courseSignal = body.data?.items?.some((item) => item.orderId === String(data.order_id)
         && item.courseId === String(data.course_id)
         && item.courseVersionId === String(data.course_version_id)) ?? false;
-      return response.ok && body.success && courseSignal
+      return response.ok && body.success === true && courseSignal
         ? { verified: true, checks: { courseSignal: true, courseId: data.course_id } }
         : { verified: false, reason: 'course enrollment signal is still missing' };
     } catch {
@@ -799,7 +820,7 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
     try {
       const response = await fetchWithTimeout(url, { headers: internalHeaders('learning-service', envelope.trace_id), signal: AbortSignal.timeout(8_000) });
       const body = await response.json() as { success?: boolean; data?: unknown };
-      return response.ok && body.success ? { verified: true, checks: { earning: true } } : { verified: false, reason: 'earning projection is still missing' };
+      return response.ok && body.success === true ? { verified: true, checks: { earning: true } } : { verified: false, reason: 'earning projection is still missing' };
     } catch {
       return { verified: false, reason: 'payment owner verification unavailable' };
     }
@@ -827,7 +848,7 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
         signal: AbortSignal.timeout(8_000),
       });
       const body = await response.json() as { success?: boolean; data?: { verified?: boolean; notificationCount?: number } };
-      return response.ok && body.success && body.data?.verified
+      return response.ok && body.success === true && body.data?.verified === true
         ? { verified: true, checks: { notifications: body.data.notificationCount ?? 0 } }
         : { verified: false, reason: 'notification delivery is not confirmed' };
     } catch {

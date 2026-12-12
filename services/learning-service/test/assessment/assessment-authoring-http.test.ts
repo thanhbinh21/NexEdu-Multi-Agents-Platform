@@ -63,7 +63,7 @@ describe('Assessment HTTP response contract', () => {
 
     expect(response.status).toBe(201);
     expect(response.body).toMatchObject({ success: true, code: 201, trace_id: 'trace-attempt-start' });
-    expect(attemptService.startAttempt).toHaveBeenCalledWith('learner-test-id', 'assessment-version-id');
+    expect(attemptService.startAttempt).toHaveBeenCalledWith('learner-test-id', 'assessment-version-id', false);
   });
 
   it('keeps the save-answer HTTP 201 status and ApiResponse code aligned', async () => {

@@ -180,9 +180,9 @@ export async function listPublishedCourseAssessmentsAction(courseId: string): Pr
   return callApi(`/learning/api/assessments?courseId=${encodeURIComponent(courseId)}`, { method: 'GET' }, true);
 }
 
-export async function startAssessmentAttemptAction(assessmentVersionId: string): Promise<ApiResponse<AssessmentAttemptView>> {
+export async function startAssessmentAttemptAction(assessmentVersionId: string, retry = false): Promise<ApiResponse<AssessmentAttemptView>> {
   return callApi('/learning/api/assessment-attempts/start', {
-    method: 'POST', body: JSON.stringify({ assessmentVersionId }),
+    method: 'POST', body: JSON.stringify({ assessmentVersionId, retry }),
   }, true);
 }
 

@@ -25,7 +25,7 @@ import {
   type AdminUserSessionDto,
 } from '@/app/actions/admin/users';
 import { getAdminAuditLogsAction } from '@/app/actions/admin/audit';
-import { sendDirectAdminNotificationAction } from '@/app/actions/admin/ops';
+import { sendDirectNotification } from '@/lib/notifications/direct-notification';
 import type { AdminAuditLogDto, AdminUserDto } from '@/app/actions/admin/types';
 import { AdminDataState, AdminDrawer } from '@/components/admin/admin-primitives';
 import { AdminReauthDialog } from '@/components/admin/AdminReauthDialog';
@@ -56,7 +56,6 @@ const COMMON_CAPABILITIES = [
   'learning.evidence',
   'finance.read',
   'finance.reconcile',
-  'finance.refund',
   'finance.payout.review',
   'finance.payout.settle',
   'finance.payout.reveal_bank',
@@ -266,28 +265,17 @@ export function AdminUserDetailDrawer({
       return;
     }
     setBusy(true);
-    const res = await sendDirectAdminNotificationAction({
+    const result = await sendDirectNotification({
       recipientUserId: user.id,
       title: notifyTitle.trim(),
       body: notifyBody.trim(),
       channel: notifyChannel,
     });
     setBusy(false);
-    if (!res.success) {
-      toast('error', 'Không thể gửi thông báo', res.message || 'Vui lòng thử lại.');
-      return;
-    }
-    setNotifyTitle('');
-    setNotifyBody('');
-    const outcome = res.data?.emailOutcome;
-    if (outcome === 'DELIVERY_FAILED') {
-      toast('error', 'Email chưa gửi được', 'Thông báo trong ứng dụng đã được gửi nhưng gửi email thất bại.');
-    } else if (outcome === 'DISABLED_BY_CONFIG') {
-      toast('success', 'Đã gửi thông báo trong ứng dụng', 'Kênh email hiện đang tắt theo cấu hình hệ thống.');
-    } else if (outcome === 'SENT') {
-      toast('success', 'Đã gửi thông báo qua ứng dụng & email.');
-    } else {
-      toast('success', 'Đã gửi thông báo trực tiếp tới người dùng.');
+    toast(result.kind, result.text);
+    if (result.done) {
+      setNotifyTitle('');
+      setNotifyBody('');
     }
   }
 
@@ -486,10 +474,10 @@ export function AdminUserDetailDrawer({
                           <div>
                             <p className="font-mono font-semibold">{g.capability}</p>
                             <p className="text-muted-foreground">
-                              {g.revokedAt ? 'Đã thu hồi' : `Hiệu lực · cấp bởi ${g.grantedBy}`}
+                              {g.effectiveStatus === 'UNSUPPORTED' ? 'Quyền không còn hiệu lực' : g.revokedAt ? 'Đã thu hồi' : 'Đang hiệu lực'}
                             </p>
                           </div>
-                          {!g.revokedAt && canGrant && (
+                          {!g.revokedAt && g.effectiveStatus !== 'UNSUPPORTED' && canGrant && (
                             <Button
                               type="button"
                               size="sm"

@@ -223,7 +223,7 @@ describe('Creator Path payment reconciliation', () => {
         }),
         findMany: vi.fn(async ({ where }: { where: { OR?: Array<{ invariantType: string; invariantKey: { in: string[] } }> } }) =>
           finding && where.OR?.some((entry) => entry.invariantType === finding!.invariantType && entry.invariantKey.in.includes(String(finding!.invariantKey)))
-            ? [{ id: finding.id }]
+            ? [{ id: finding.id, status: finding.status, evidenceHash: finding.evidenceHash }]
             : []),
         updateMany,
       },
@@ -249,7 +249,7 @@ describe('Creator Path payment reconciliation', () => {
 
     expect(recovered.summary).toMatchObject({ activeFindings: 0, clearedFindings: 1 });
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: { in: ['path-entitlement-finding'] } },
+      where: { OR: [{ id: 'path-entitlement-finding', status: 'OPEN', evidenceHash: expect.any(String) }] },
       data: expect.objectContaining({ status: 'CLEARED', resolvedBy: 'system:reconciliation' }),
     }));
   });

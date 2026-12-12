@@ -67,6 +67,8 @@ describe('Learning DLQ owner replay', () => {
     creatorPathEnrollmentManifest: {
       findUnique: vi.fn(),
     },
+      enrollment: { findUnique: vi.fn() },
+      enrollmentEntitlementSource: { findUnique: vi.fn() },
       supportActionAudit: {
         create: vi.fn().mockResolvedValue({}),
         findMany: vi.fn().mockResolvedValue([]),
@@ -83,9 +85,28 @@ describe('Learning DLQ owner replay', () => {
     kafkaConsumerMock.handleCreatorPathOrderCompletedEvent.mockResolvedValue('PATH_ENTITLEMENT_GRANTED');
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    prisma.$transaction.mockImplementation(async (callback: (tx: any) => unknown) => callback(prisma));
+    prisma.failedEvent.updateMany.mockResolvedValue({ count: 1 });
+    prisma.supportActionAudit.create.mockResolvedValue({});
+  });
 
   it('dispatches replay to the consumer owner and records successful retry', async () => {
+    let inTransaction = false;
+    prisma.$transaction.mockImplementation(async (callback: (tx: any) => unknown) => {
+      inTransaction = true;
+      try { return await callback(prisma); }
+      finally { inTransaction = false; }
+    });
+    prisma.failedEvent.updateMany.mockImplementation(async ({ data }: { data: { status?: string } }) => {
+      if (data.status === 'REPLAYED') expect(inTransaction).toBe(true);
+      return { count: 1 };
+    });
+    prisma.supportActionAudit.create.mockImplementation(async ({ data }: { data: { action: string } }) => {
+      if (data.action === 'DLQ_REPLAY_VERIFIED') expect(inTransaction).toBe(true);
+      return {};
+    });
     const req = { ...request(), body: undefined };
     const result = await controller.retryFailedEvent(req);
     const paymentUrl = (process.env.PAYMENT_SERVICE_URL || 'http://localhost:3003').replace(/\/$/, '');
@@ -98,16 +119,34 @@ describe('Learning DLQ owner replay', () => {
     }));
     expect(Object.fromEntries(new Headers(fetchMock.mock.calls[0][1].headers))).toMatchObject({ 'x-internal-call': 'learning-service', 'x-trace-id': 'trace-owner-replay' });
     expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: event.id, status: { in: ['PENDING', 'FAILED_AGAIN'] } },
+      where: { id: event.id, status: { in: ['PENDING', 'FAILED_AGAIN'] }, retryCount: 0 },
       data: expect.objectContaining({ status: 'CLAIMED' }),
     }));
-    expect(prisma.failedEvent.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: event.id } }));
+    expect(prisma.failedEvent.update).not.toHaveBeenCalled();
+    expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: event.id, status: 'CLAIMED', retryCount: 0 }),
+      data: expect.objectContaining({ status: 'REPLAYED' }),
+    }));
     expect(prisma.supportActionAudit.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ actorId: 'admin-1', action: 'DLQ_REPLAY_VERIFIED', reason: 'Admin yêu cầu xử lý lại sự kiện.' }),
     }));
   });
 
   it('audits a status change when the admin confirms without entering a reason', async () => {
+    let inTransaction = false;
+    prisma.$transaction.mockImplementation(async (callback: (tx: any) => unknown) => {
+      inTransaction = true;
+      try { return await callback(prisma); }
+      finally { inTransaction = false; }
+    });
+    prisma.failedEvent.updateMany.mockImplementation(async () => {
+      expect(inTransaction).toBe(true);
+      return { count: 1 };
+    });
+    prisma.supportActionAudit.create.mockImplementation(async () => {
+      expect(inTransaction).toBe(true);
+      return {};
+    });
     const result = await controller.resolveFailedEvent({ ...request(), method: 'PATCH', body: { status: 'IGNORED' } });
 
     expect(result).toMatchObject({ success: true, code: 200, data: { status: 'IGNORED' } });
@@ -186,18 +225,76 @@ describe('Learning DLQ owner replay', () => {
     }));
   });
 
-  it('restores PENDING when consumer owner is unavailable', async () => {
+  it('verifies a secondary legacy order source without trusting the enrollment primary order', async () => {
+    const learningEvent = {
+      ...event,
+      consumerId: 'learning-service.enrollment-creator',
+      topic: 'payment.order.completed',
+      payload: {
+        event_id: 'event-1',
+        event_type: 'payment.order.completed',
+        timestamp: '2026-09-28T00:00:00.000Z',
+        trace_id: 'trace-owner-replay',
+        data: {
+          order_id: 'order-1', user_id: 'learner-1', course_id: 'course-1',
+          course_version_id: 'purchase-version-1', paid_at: '2026-09-28T00:00:00.000Z',
+        },
+      },
+    };
+    prisma.failedEvent.findUnique.mockResolvedValueOnce(learningEvent);
+    prisma.enrollmentEntitlementSource.findUnique.mockResolvedValueOnce({
+      enrollmentId: 'enrollment-path',
+      courseVersionId: 'purchase-version-1',
+      revokedAt: null,
+      enrollment: { userId: 'learner-1', courseId: 'course-1', revokedAt: null },
+    });
+
+    const result = await controller.retryFailedEvent(request());
+
+    expect(result).toMatchObject({
+      success: true,
+      code: 200,
+      data: { verification: { verified: true, checks: { entitlementSource: true, sourceActive: true, enrollmentActive: true } } },
+    });
+    expect(prisma.enrollmentEntitlementSource.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { sourceType_sourceId_sourceLineId: { sourceType: 'LEGACY_ORDER', sourceId: 'order-1', sourceLineId: 'course-1' } },
+    }));
+    expect(prisma.enrollment.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('does not accept a truthy non-boolean owner verification response', async () => {
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, code: 200, data: { replayed: true } }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: 'true', data: { earning: true } }) });
+
+    const result = await controller.retryFailedEvent(request());
+
+    expect(result).toMatchObject({ success: false, code: 500, data: null });
+    expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: event.id, status: 'CLAIMED', retryCount: 0 }),
+      data: expect.objectContaining({ status: 'FAILED_AGAIN', lastFailureReason: 'REPLAY_POSTCONDITION_FAILED' }),
+    }));
+    expect(prisma.supportActionAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'DLQ_REPLAY_UNVERIFIED' }),
+    }));
+  });
+
+  it('keeps an owner replay claim and marks UNKNOWN when the response is lost', async () => {
     fetchMock.mockRejectedValueOnce(new Error('connection refused'));
     const req = request();
 
     const result = await controller.retryFailedEvent(req);
 
     expect(result).toMatchObject({ success: false, code: 503, data: null, trace_id: 'trace-owner-replay' });
-    expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED_AGAIN' }) }));
+    expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: event.id, status: 'CLAIMED', retryCount: 0 }),
+      data: expect.objectContaining({ retryCount: { increment: 1 }, lastFailureReason: 'UNKNOWN' }),
+    }));
+    expect(prisma.failedEvent.updateMany.mock.calls.some(([input]: [{ data: { status?: string } }]) => input.data.status === 'FAILED_AGAIN')).toBe(false);
     expect(prisma.failedEvent.update).not.toHaveBeenCalled();
   });
 
-  it('restores PENDING when owner returns an error ApiResponse over a successful HTTP status', async () => {
+  it('keeps a claim UNKNOWN when the owner returns an uncertain server error', async () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
       status: 201,
@@ -208,7 +305,11 @@ describe('Learning DLQ owner replay', () => {
     const result = await controller.retryFailedEvent(req);
 
     expect(result).toMatchObject({ success: false, code: 500, data: null, trace_id: 'trace-owner-replay' });
-    expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED_AGAIN' }) }));
+    expect(prisma.failedEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: event.id, status: 'CLAIMED', retryCount: 0 }),
+      data: expect.objectContaining({ retryCount: { increment: 1 }, lastFailureReason: 'UNKNOWN' }),
+    }));
+    expect(prisma.failedEvent.updateMany.mock.calls.some(([input]: [{ data: { status?: string } }]) => input.data.status === 'FAILED_AGAIN')).toBe(false);
     expect(prisma.failedEvent.update).not.toHaveBeenCalled();
   });
 

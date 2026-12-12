@@ -260,6 +260,14 @@ function collectObservedPublicCompositionEvidence(
 export function projectUnifiedDecision(raw: unknown, packet: AiContextPacketV1,
   ownerActionTarget?: { planId: string; expectedRevision: number }, observations: readonly unknown[] = []): CompanionDraftAnswer {
   const decision = aiRunDecisionV1Schema.or(aiRunDecisionV2Schema).parse(raw);
+  if (decision.kind === 'PREPARE' && ['APPEND_SKILL', 'ROADMAP_ITEM_ACTION', 'ROADMAP_STRUCTURE_EDIT'].includes(decision.intent.kind)
+    && observations.some(row => row && typeof row === 'object' && 'capability' in row && row.capability === 'read_owned_roadmap'
+      && (!('status' in row) || row.status !== 'OK'))) {
+    const message = 'Chưa đọc đủ lộ trình để đề xuất thay đổi. Bạn hãy kiểm tra và chọn lại lộ trình.';
+    return companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL',
+      blocks: [{ text: message, evidence: 'GENERAL', citationRefs: [] }],
+      actionDecision: { kind: 'CLARIFY', operation: 'UNKNOWN', unresolvedFields: ['MY_ROADMAP'], message } });
+  }
   if (decision.kind === 'PREPARE' && decision.intent.kind === 'APPEND_SKILL') {
     const skillRoadmapId = decision.intent.skillRoadmapId;
     const observed = observations.some(observation => {
@@ -436,6 +444,15 @@ export type StudyHandoffContext = {
   title: string;
   summary: string;
   body: string;
+  handoffClaim: {
+    jobId: string;
+    deliveryRevision: number;
+    targetRevision: number;
+    workflowEpoch: number;
+    parentEpoch: number;
+    writerGeneration: number;
+    claimToken: string;
+  };
 };
 
 export type UnifiedRuntimeOptions = { enabled: () => boolean; assertActive: (actor: TaskActor) => Promise<void> };
@@ -1713,8 +1730,10 @@ export class UnifiedCompanionService {
     }
     const normalizedOwnerRequest = input.text.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLocaleLowerCase('vi-VN');
     const needsOwnerStructure = packet.queryPurpose === 'OWNED_ROADMAP_READ'
+      || (packet.sourceMode === 'SELECTED' && effectiveRefs.some(ref => ref.kind === 'MY_ROADMAP' && ref.id === resolvedOwnerTarget?.planId))
       || /\b(?:add|rename|move|reorder|remove|delete|create|merge|split)\b/u.test(normalizedOwnerRequest)
       || /(?:them|doi ten|di chuyen|sap xep|xoa|tao|gop|tach)\b/u.test(normalizedOwnerRequest);
+    let hasOwnerRows = false;
     if (scopedRead && needsOwnerStructure && resolvedOwnerTarget && typeof this.contexts.getUserRoadmapDetail === 'function') {
       try {
         const readOwnedSnapshot = async (target: { planId: string; expectedRevision: number }) => {
@@ -1756,15 +1775,15 @@ export class UnifiedCompanionService {
             if (page.complete) {
               const completeOk = omissions.length === 0;
               return { status: completeOk ? 'OK' as const : 'INCOMPLETE' as const, completeOk,
-                targetMatches: completeOk && roadmapRevision === target.expectedRevision, provenance, rows, omissions };
+                targetMatches: roadmapRevision === target.expectedRevision, provenance, rows, omissions };
             }
             if (!page.nextCursor || seenCursors.has(page.nextCursor)) {
-              return { status: 'INCOMPLETE' as const, completeOk: false, targetMatches: false, provenance, rows, omissions };
+              return { status: 'INCOMPLETE' as const, completeOk: false, targetMatches: roadmapRevision === target.expectedRevision, provenance, rows, omissions };
             }
             seenCursors.add(page.nextCursor);
             cursor = page.nextCursor;
           }
-          return { status: 'INCOMPLETE' as const, completeOk: false, targetMatches: false, provenance: undefined, rows, omissions };
+          return { status: 'INCOMPLETE' as const, completeOk: false, targetMatches: roadmapRevision === target.expectedRevision, provenance: undefined, rows, omissions };
         };
         let read = await readOwnedSnapshot(resolvedOwnerTarget);
         if (!read.targetMatches && read.completeOk) {
@@ -1797,10 +1816,12 @@ export class UnifiedCompanionService {
           }
           read = await readOwnedSnapshot(resolvedOwnerTarget);
         }
-        if (read.targetMatches && read.status === 'OK') {
+        if (read.targetMatches && (read.status === 'OK' || read.status === 'INCOMPLETE') && read.rows.length) {
+          hasOwnerRows = true;
+          const complete = read.status === 'OK';
           const groups = [...new Map(read.rows.map(row => [row.group.id, row.group])).values()]
             .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id))
-            .map(group => ({ ...group, itemCount: read.rows.filter(row => row.group.id === group.id).length }));
+            .map(group => complete ? { ...group, itemCount: read.rows.filter(row => row.group.id === group.id).length } : group);
           const placements = read.rows.map(row => ({
             placementId: row.placementId, itemId: row.itemRef.id, itemTitle: row.itemTitle,
             groupId: row.group.id, groupTitle: row.group.title, group: row.group, order: row.order,
@@ -1808,12 +1829,12 @@ export class UnifiedCompanionService {
             ...(row.choiceMembership ? { choiceMembership: row.choiceMembership } : {}), relations: row.relations,
           }))
             .sort((left, right) => left.order - right.order || left.placementId.localeCompare(right.placementId));
-          observations.push({ capability: 'read_owned_roadmap', status: 'OK', data: {
-            revision: resolvedOwnerTarget.expectedRevision, complete: true,
-            totalPlacementCount: placements.length, populatedGroupCount: groups.length, groups, placements,
+          observations.push({ capability: 'read_owned_roadmap', status: read.status, data: {
+            revision: resolvedOwnerTarget.expectedRevision, complete, groups, placements,
+            ...(complete ? { totalPlacementCount: placements.length, populatedGroupCount: groups.length } : {}),
           } });
         } else {
-          const readStatus = !read.targetMatches && read.status === 'OK' ? 'SOURCE_CHANGED' : read.status;
+          const readStatus = read.status === 'OK' ? (read.targetMatches ? 'NO_MATCH' : 'SOURCE_CHANGED') : read.status;
           observations.push({ capability: 'read_owned_roadmap', status: readStatus,
             ...(read.safeReason ? { reason: read.safeReason } : {}),
             ...(read.status === 'INCOMPLETE' ? { data: { complete: false, omissionCount: read.omissions.length } } : {}) });
@@ -1824,6 +1845,11 @@ export class UnifiedCompanionService {
         observations.push({ capability: 'read_owned_roadmap', status: ['SOURCE_UNAVAILABLE', 'SOURCE_CHANGED', 'DENIED', 'NO_MATCH', 'INCOMPLETE'].includes(code)
           ? code : 'UNAVAILABLE' });
       }
+    }
+    if (packet.sourceMode === 'SELECTED' && packet.queryPurpose === 'OWNED_ROADMAP_READ'
+      && effectiveRefs.length === 1 && effectiveRefs[0]?.kind === 'MY_ROADMAP'
+      && !hasOwnerRows && !localNextStep && !selectedSessionSummary && !selectedArtifactSummary && !packet.passages.length) {
+      throw operatorError('SOURCE_UNAVAILABLE', 503);
     }
     const workflowClarificationReply = Boolean(priorWorkingState?.roadmapWorkflow?.pendingQuestion && !explicitTopicSwitch);
     const activeWorkflowGoal = workflowClarificationReply
@@ -1871,8 +1897,9 @@ export class UnifiedCompanionService {
           'Clearly distinguish three knowledge origins in your prose when relevant: (1) verified NexEdu Catalog passages (cited via sourceRefIds), (2) approved external/Internet documentation passages (sourceOwner EXTERNAL, explicitly noted as external web documentation with their URL), and (3) general model knowledge (explicitly framed as general foundational knowledge without fake citations).',
           'Use ANSWER for a useful direct explanation, CLARIFY only for missing essential information, READ for public Catalog/external knowledge or authorized metadata.',
           'For Catalog discovery, use the server-provided search/read observations and overview passages before answering. When giving a roadmap or item recommendation, use its exact server-provided href; never construct or guess a URL. Numbered items and group order are display structure only, not a prerequisite sequence. State prerequisites or recommended-before relationships only when the observed relation records explicitly provide that edge and type.',
+          'Use verified rows and passages from partial public or owned sources for ordinary questions. Mention a gap briefly only if it affects the answer. Never expose coverage flags, internal IDs or technical omission details. If no usable evidence exists for the requested source, say so and ask the learner to check or reselect it. Do not ask for renewed consent or publication to use supplied evidence.',
           'For an owner roadmap, use the already supplied read_owned_roadmap observation when present. Never call search_owned_roadmaps or read_owned_roadmap; owner export is not available through those tools.',
-          'Use totalPlacementCount and each group.itemCount from a complete owner observation for exact counts of readable placements. populatedGroupCount counts only groups represented by these placements; it does not establish the total number of owner groups, since empty groups may be absent. Do not state exact counts for thematic clusters you infer; distinguish your thematic grouping from owner-defined groups. When the read is incomplete or a count is unavailable, state the limitation instead of guessing a total.',
+          'Use totalPlacementCount and each group.itemCount from a complete owner observation for exact counts of readable placements. populatedGroupCount counts only groups represented by these placements; it does not establish the total number of owner groups, since empty groups may be absent. Do not state exact counts for thematic clusters you infer; distinguish your thematic grouping from owner-defined groups. Never infer totals from partial data.',
           'A request to research and compare explicit alternatives against multiple mandatory criteria requires KNOWLEDGE_ANALYST delegation and a criterionAssessment matrix, even when you already know the likely answer or no alternative appears feasible. The learner need not name the specialist. READ gathers evidence for that delegation; it does not turn this research request into a direct ANSWER. Ordinary comparisons or explanations without that research/decision requirement can still be answered directly.',
           'When the learner requires official documentation or version-specific evidence, use READ to acquire the relevant concrete documentation before delegating unless existing passages already cover the requested requirements. A publisher match or a document title alone is not evidence coverage. Prefer the documentation for the named product or feature over adjacent tools or protocol setup pages, and use a follow-up READ when the operative explanation is missing. Keep this research within two READ rounds, then pass explicit remaining evidence gaps to the Analyst.',
           'When working.workflowMode is ROADMAP, the learner has already selected Create/Edit My Roadmap mode: do NOT answer with a generic Q&A explanation or ask whether they want a roadmap. Keep working.roadmapWorkflow.activeGoal as the primary roadmap goal when processing clarification replies; emit CLARIFY with at most one concise bundled question only when essential info is missing; otherwise immediately READ relevant Catalog roadmaps/items (search_public_roadmaps + read_public_roadmap) and emit PREPARE (ROADMAP_COMPOSITION, ROADMAP_STRUCTURE_EDIT, or ROADMAP_ITEM_ACTION) with reasonable defaults so the Preview generates automatically.',

@@ -35,8 +35,9 @@ describe('selected context provider disclosure', () => {
     const selected = { ...context, learnerFacts: facts } as unknown as ResolvedCompanionContext;
     const localOnly = context as unknown as ResolvedCompanionContext;
 
-    expect(contextProviderDisclosure(selected)).toBe('Nội dung riêng được giữ trong NexEdu; dữ liệu học chỉ được gửi nếu hồ sơ quyền AI của bạn cho phép.');
-    expect(contextProviderDisclosure(localOnly)).toBe('Chỉ dùng trong NexEdu; chưa gửi tới AI.');
+    for (const source of [selected, localOnly]) {
+      expect(contextProviderDisclosure(source)).toBe('AI chỉ dùng phần lộ trình mà bạn và NexEdu cho phép.');
+    }
   });
 });
 

@@ -14,7 +14,8 @@ export class LoggingMiddleware implements NestMiddleware {
   use(req: Request, res: Response, next: NextFunction): void {
     const traceId = safeLogTraceId(req.headers['x-trace-id']);
     const method = METHODS.has(req.method) ? req.method : '_OTHER';
-    logger.info(
+    const probe = process.env.NODE_ENV === 'development' && method === 'GET' && req.originalUrl === '/livez';
+    if (!probe) logger.info(
       { event: 'http.request.received', method, ...(traceId ? { traceId } : {}) },
       'Incoming request',
     );
@@ -34,6 +35,9 @@ export class LoggingMiddleware implements NestMiddleware {
       const route = typeof req.route?.path === 'string' && req.route.path.length <= 160 ? req.route.path : 'unmatched';
       const status = res.statusCode;
       const failed = aborted || status >= 500;
+      if (probe && (aborted || status < 200 || status >= 300)) {
+        logger.warn({ event: 'http.liveness.failed', status, aborted, ...(traceId ? { traceId } : {}) }, 'Liveness probe failed');
+      }
       const attributes = { 'http.request.method': method, 'http.route': route, 'http.response.status_code': status };
       span.updateName(`${method} ${route}`);
       span.setAttributes(attributes);

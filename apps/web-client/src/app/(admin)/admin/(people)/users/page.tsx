@@ -42,7 +42,7 @@ const CAPABILITY_MATRIX = [
   { capability: 'creator.review', owner: 'auth-service', guard: 'AdminGuard + CreatorApplication', scope: 'Duyệt / từ chối hồ sơ Creator và quản lý whitelist email' },
   { capability: 'catalog.edit / review / publish', owner: 'catalog-service', guard: 'AdminGuard + CAS revision + dual reviewer', scope: 'Biên tập Roadmap/Item JSON, duyệt mapping và xuất bản' },
   { capability: 'learning.read', owner: 'learning-service', guard: 'AdminGuard + minimized projection', scope: 'Thống kê học tập, ghi danh, chứng chỉ và kiểm duyệt Q&A' },
-  { capability: 'finance.read / payout.approve / payout.settle / bank.reveal', owner: 'payment-service', guard: 'AdminGuard + Dual-Control + Reauth', scope: 'Đối soát, hoàn tiền, lộ trình rút tiền tách người duyệt & chi' },
+  { capability: 'finance.read / payout.approve / payout.settle / bank.reveal', owner: 'payment-service', guard: 'AdminGuard + Dual-Control + Reauth', scope: 'Đối soát và lộ trình rút tiền tách người duyệt & chi' },
   { capability: 'config.manage / config.approve', owner: 'auth & payment', guard: 'AdminGuard + Proposal Dual-Control', scope: 'Feature flags và chính sách thương mại tách người đề xuất / duyệt' },
 ];
 

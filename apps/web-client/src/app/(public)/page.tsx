@@ -1,19 +1,17 @@
-import { Agent1Avatar, Agent2Avatar, CareerRoadmapAvatar } from '@/components/ai/agent-identities';
+import { TechIcon } from '@/components/ui/tech-icon';
 import { Suspense } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, Check, CheckCircle2, FileSearch, MessagesSquare, Route, NotebookPen, Network, ShieldCheck } from 'lucide-react';
-import { getRoadmap, getRoadmapSummaries } from '@/app/actions/roadmap';
+import { ArrowRight, BookOpen, BrainCircuit, Clapperboard, Check, CheckCircle2, FileSearch, MessagesSquare, Route, NotebookPen, Network, ShieldCheck } from 'lucide-react';
+import { getRoadmapSummaries } from '@/app/actions/roadmap';
 import { listPublicCreatorLearningPathCardsAction } from '@/app/actions/creator-learning-path';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
 import { HomeFinalSecondaryCta, HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
-import { HeroLivingRoadmap } from '@/components/home/hero-living-roadmap';
-import { toHeroRoadmapPreview } from '@/components/home/hero-roadmap-preview';
 import { RoadmapDiscoveryTabs } from '@/components/home/roadmap-discovery-tabs';
 import { CreatorLearningPathCards } from '@/components/creator-path/creator-learning-path-cards';
 import { PublicPageShell } from '@/components/shared/public-page';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import './home-page.css';
 
@@ -30,11 +28,43 @@ const TRANSPARENCY_POINTS = [
   { title: 'Luôn có nguồn để đối chiếu', description: 'Tóm lược kiến thức đi cùng liên kết tham khảo đến tài liệu chuyên môn.' },
 ];
 
-async function HeroPreview() {
-  const results = await Promise.all(['backend', 'frontend', 'devops', 'ai-ml-engineer'].map(slug => getRoadmap(slug)));
-  const tracks = results.flatMap(result => result.success && result.data ? [toHeroRoadmapPreview(result.data)] : [])
-    .filter(track => track.topics.length > 0);
-  return <HeroLivingRoadmap tracks={tracks} />;
+function LearningEcosystem() {
+  const connections = [
+    'M112 78 C280 78 190 260 280 260 C390 260 295 390 448 390',
+    'M448 78 C280 78 370 260 280 260 C170 260 265 390 112 390',
+  ];
+  return (
+    <figure className="home-ecosystem" aria-label="Hệ sinh thái học tập NexEdu">
+      <svg viewBox="0 0 560 520" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
+        <path d="M112 78 Q280 -24 448 78 C580 78 580 390 448 390 Q280 500 112 390 C-20 390 -20 78 112 78Z"
+          strokeDasharray="4 7" strokeWidth="1.5" opacity=".35" />
+        <path d={connections.join(' ')} strokeWidth="2" opacity=".48" />
+        {connections.map(path => (
+          <path key={path} className="home-ecosystem-flow" d={path} pathLength="516" strokeWidth="6" strokeLinecap="round" />
+        ))}
+        <circle cx="13" cy="234" r="6" fill="white" strokeWidth="3" />
+        <circle cx="547" cy="234" r="6" fill="white" strokeWidth="3" />
+      </svg>
+      <div className="home-ecosystem-core">
+        <Image src="/nexedu-logo.svg" alt="" width={76} height={76} />
+        NexEdu
+      </div>
+      <ul>
+        {[
+          { icon: Route, title: 'Lộ trình', detail: 'Định hướng' },
+          { icon: BookOpen, title: 'Kiến thức', detail: 'Xây nền tảng' },
+          { icon: Clapperboard, title: 'Creator', detail: 'Thực hành' },
+          { icon: BrainCircuit, title: 'NexEdu AI', detail: 'Cá nhân hóa' },
+        ].map(({ icon: Icon, title, detail }) => (
+          <li key={title}>
+            <Icon aria-hidden="true" />
+            <strong>{title}</strong>
+            <span>{detail}</span>
+          </li>
+        ))}
+      </ul>
+    </figure>
+  );
 }
 
 async function FeaturedRoadmapsSection() {
@@ -43,7 +73,7 @@ async function FeaturedRoadmapsSection() {
     <section id="kham-pha-lo-trinh" className="home-container home-section" aria-labelledby="featured-roadmaps-title">
       <div className="home-section-intro">
         <h2 id="featured-roadmaps-title" className="home-section-title">Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng chuyên sâu</h2>
-        <p className="home-section-description">Mỗi lộ trình phân biệt rõ kiến thức cốt lõi (Required), khuyến nghị (Recommended) và mở rộng (Optional), giúp bạn chọn phần cần học.</p>
+        <p className="home-section-description">Chọn lộ trình để xem các chủ đề cốt lõi và nhánh chuyên sâu.</p>
       </div>
       {!result.success || !result.data ? (
         <ErrorState compact title="Chưa tải được danh mục lộ trình" description="Bạn có thể thử tải lại để khám phá các lộ trình chuẩn hóa." action={<HomeRetryButton />} />
@@ -63,7 +93,7 @@ async function CreatorSection() {
         <div className="home-creator-intro">
           <div className="home-section-intro">
             <h2 id="creator-discovery-title" className="home-section-title">Học cùng các Creator</h2>
-            <p className="home-section-description">Khám phá lộ trình được biên soạn và xuất bản bởi các Creator trên NexEdu.</p>
+            <p className="home-section-description">Khám phá các lộ trình mới nhất từ Creator.</p>
           </div>
           <div className="home-section-actions">
             <Button asChild variant="outline"><Link href="/creator-paths">Xem tất cả lộ trình<ArrowRight aria-hidden="true" /></Link></Button>
@@ -90,6 +120,11 @@ export default function Home() {
       <section className="home-container home-hero" aria-labelledby="home-title">
         <div className="home-hero-composition">
           <div className="home-hero-copy">
+            <div className="home-tech-rail" aria-hidden="true">
+              {['java', 'spring-boot', 'react', 'docker', 'postgresql'].map(technology => (
+                <span key={technology}><TechIcon technology={technology} size={32} fetchPriority="low" /></span>
+              ))}
+            </div>
             <h1 id="home-title" className="home-title">Làm chủ sự nghiệp công nghệ qua <span>lộ trình chuẩn hóa</span></h1>
             <p>Bản đồ kỹ năng phân cấp rõ ràng, tri thức bản chất mở và nội dung thực hành từ các Creator.</p>
             <div className="home-hero-actions">
@@ -103,14 +138,14 @@ export default function Home() {
               <li><CheckCircle2 aria-hidden="true" />Học theo nhịp riêng</li>
             </ul>
           </div>
-          <Suspense fallback={<div className="home-preview-loading"><LoadingState compact title="Đang mở lộ trình mẫu…" /></div>}><HeroPreview /></Suspense>
+          <LearningEcosystem />
         </div>
       </section>
 
       <section className="home-container home-section" aria-labelledby="home-knowledge-title">
         <div className="home-section-intro home-centered-intro">
           <h2 id="home-knowledge-title" className="home-section-title">Cấu trúc tri thức rõ ràng, không học lan man</h2>
-          <p className="home-section-description">NexEdu đặt từng chủ đề trong bức tranh kiến thức chung, giúp bạn biết mình đang ở đâu và chọn bước học tiếp theo.</p>
+          <p className="home-section-description">Xem vị trí của từng chủ đề và chọn bước học tiếp theo.</p>
         </div>
         <div className="home-knowledge-features">
           <div className="home-feature home-feature-hierarchy">
@@ -158,25 +193,24 @@ export default function Home() {
       <section className="home-container home-section home-panel" aria-labelledby="nexedu-ai-title">
         <div className="home-section-intro">
           <h2 id="nexedu-ai-title" className="home-section-title">Một trợ lý AI, đồng hành xuyên suốt hành trình học</h2>
-          <p className="home-section-description">Từ giải đáp theo chủ đề đang học, ôn tập và phân tích kiến thức đến đối chiếu lộ trình với CV hoặc mô tả công việc.</p>
         </div>
         <div className="home-ai-cards">
           <div className="home-ai-card">
             <MessagesSquare className="home-feature-icon" aria-hidden="true" />
             <h3>NexEdu AI</h3>
-            <p>Làm rõ khái niệm theo ngữ cảnh đang học, ôn tập chủ động và tiếp tục hỏi đáp trong cùng hội thoại.</p>
+            <p>Hỏi về chủ đề đang học và ôn lại kiến thức ngay trong hội thoại.</p>
             <Button asChild><Link href="/ai">Mở NexEdu AI<ArrowRight aria-hidden="true" /></Link></Button>
           </div>
           <div className="home-ai-card">
             <FileSearch className="home-feature-icon" aria-hidden="true" />
             <h3>Phân tích & nghiên cứu</h3>
-            <p>Đối chiếu tài liệu, tổng hợp vấn đề kỹ thuật có nguồn tham khảo và lưu kết quả trong cuộc trò chuyện.</p>
+            <p>Đối chiếu tài liệu và tổng hợp vấn đề kỹ thuật kèm nguồn tham khảo.</p>
             <Button asChild variant="outline"><Link href="/ai">Phân tích cùng AI<ArrowRight aria-hidden="true" /></Link></Button>
           </div>
           <div className="home-ai-card">
             <Route className="home-feature-icon" aria-hidden="true" />
             <h3>Lộ trình từ CV / JD</h3>
-            <p>Kết nối kỹ năng trong hồ sơ hoặc mô tả công việc với Catalog NexEdu để tìm hướng học phù hợp.</p>
+            <p>Tìm hướng học dựa trên kỹ năng trong CV hoặc mô tả công việc.</p>
             <Button asChild variant="outline"><Link href="/my-roadmaps/intelligence">Đối chiếu CV / JD<ArrowRight aria-hidden="true" /></Link></Button>
           </div>
         </div>

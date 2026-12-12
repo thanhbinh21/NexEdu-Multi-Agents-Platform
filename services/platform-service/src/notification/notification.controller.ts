@@ -482,13 +482,15 @@ export class NotificationController {
       res.status(result.code).json({ success: false, code: result.code, message: result.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       return;
     }
-    const responseMessage = result.emailOutcome === 'DEV_SINK'
-      ? 'Đã ghi nhận thông báo và chuyển email qua Dev Sink (Mock).'
-      : result.emailOutcome === 'SENT'
-        ? 'Đã gửi thông báo và email cho người dùng.'
-        : result.emailOutcome === 'DELIVERY_FAILED'
-          ? 'Đã lưu thông báo nhưng gửi email chưa thành công.'
-          : 'Đã gửi thông báo trong ứng dụng cho người dùng.';
+    const responseMessage = {
+      DEV_SINK: 'Đã mô phỏng gửi email. Không có email thật được gửi.',
+      SENT: 'Đã gửi email cho người dùng.',
+      DELIVERY_FAILED: 'Gửi email chưa thành công.',
+      DISABLED_BY_CONFIG: 'Kênh email đang tắt.',
+      NOT_REQUESTED: 'Đã gửi thông báo trong ứng dụng cho người dùng.',
+      PENDING: 'Email đang chờ xác nhận. Hãy kiểm tra lịch sử trước khi gửi lại.',
+      UNCERTAIN: 'Chưa xác định được kết quả gửi email. Hãy kiểm tra lịch sử trước khi gửi lại.',
+    }[result.emailOutcome];
     res.status(201).json({
       success: true,
       code: 201,
@@ -506,7 +508,7 @@ export class NotificationController {
     if (!(await this.requireActiveAdmin(adminId, readUserRole(req, res), traceId, res))) return;
     try {
       const data = await this.broadcasts.retry(id);
-      res.status(202).json({ success: true, code: 202, message: 'Đã đưa các thông báo lỗi vào hàng đợi thử lại.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
+      res.status(202).json({ success: true, code: 202, message: 'Đã xử lý yêu cầu thử lại cho các thông báo đủ điều kiện.', data, trace_id: traceId } satisfies ApiResponse<typeof data>);
     } catch (error) {
       const reason = error instanceof Error ? error.message : '';
       const code = reason === 'BROADCAST_NOT_FOUND' ? 404 : reason === 'BROADCAST_NOT_RETRYABLE' ? 409 : 503;
@@ -514,7 +516,7 @@ export class NotificationController {
         : reason === 'BROADCAST_NOT_RETRYABLE' ? 'ADMIN_BROADCAST_NOT_RETRYABLE' : 'ADMIN_BROADCAST_RETRY_FAILED';
       logger.warn({ errorCode, traceId, adminId }, 'Admin broadcast retry failed');
       const message = code === 404 ? 'Không tìm thấy đợt phát thông báo.'
-        : code === 409 ? 'Đợt phát không còn thông báo lỗi để thử lại.'
+        : code === 409 ? 'Không có thông báo đủ điều kiện thử lại. Hãy đối chiếu lịch sử gửi.'
           : 'Chưa thể thử lại đợt phát lúc này. Vui lòng thử lại.';
       res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }

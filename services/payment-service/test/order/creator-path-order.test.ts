@@ -17,10 +17,6 @@ vi.mock('@lms/nestjs-common', async (importOriginal) => ({
   ...await importOriginal<typeof import('@lms/nestjs-common')>(),
   readRuntimeSystemConfig: runtimeSystemConfig.readRuntimeSystemConfig,
 }));
-vi.mock('../../src/lib/outbox.js', () => ({
-  enqueueCreatorPathOrderRefundedOutbox: vi.fn(),
-  enqueuePaymentRefundedOutbox: vi.fn(),
-}));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }));
 
 const { OrderController } = await import('../../src/order/order.controller.js');

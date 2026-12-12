@@ -1,3 +1,4 @@
+import { cacheInvalidate } from '@lms/cache';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminController } from '../../src/modules/admin/admin.controller.js';
 
@@ -85,6 +86,10 @@ describe('Admin course moderation contract', () => {
     } as any, res);
 
     expect(res.statusCode).toBe(200);
+    expect(cacheInvalidate).toHaveBeenCalledWith(
+      'cache:courses:price-range', 'cache:courses:price-range:public-v2',
+      'cache:categories:all', 'cache:categories:public-v2',
+    );
     expect(prisma.$transaction).toHaveBeenCalled();
     expect(prisma.courseModerationAction.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({

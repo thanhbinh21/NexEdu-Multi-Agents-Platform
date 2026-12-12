@@ -1,5 +1,7 @@
 # NexEdu Product Completion — Master Implementation Plan
 
+> **Group 01 · 12/12/2026** — Sau [Visual Enhancement](#125-group-01--homepage-technology-visual-enhancement), [Hero Ecosystem](#126-group-01--nexedu-connected-learning-ecosystem) đã qua kiểm tra kỹ thuật trên Development và đang chờ PO đánh giá thị giác. Giữ nguyên kết quả Group 02 và AI-01.
+
 > **Trạng thái hiện hành — 11/12/2026:** Group 01 đã implementation và review/fix/verify theo §10, được bảo toàn trong commit `db747f81` trên `binhdevk4`. **Group 02 — CLOSED / DEVELOPMENT STABILIZED WITH DOCUMENTED LIMITATIONS**, gồm durable Long-term Memory. Final closure tại §11.11 supersede trạng thái pending/partial của các checkpoint §11.10 trong đúng phạm vi đã kiểm chứng. Main follow-up sau Analysis/Review đã LIVE verify; Learning evidence mapping giữ safe omit, mobile/tablet best effort. Không suy ra human validation hoặc Production acceptance. Không commit/push/deploy.
 >
 > **For agentic workers:** dùng Superpowers `executing-plans` hoặc `subagent-driven-development` theo cách thực thi được giao; TDD cho thay đổi hành vi, review độc lập và verification-before-completion. Đọc lại `AGENT-POLICY.md` trước thực thi. Không coi tài liệu này là quyền commit/push, provider LIVE hoặc deployment.
@@ -861,3 +863,31 @@ Kế hoạch thực thi (writing-plans, inline theo policy repo):
 - Mechanical detector `detect --json --changed`: `[]`,exit0 trước correction thumbnail cuối; không chạy lại detector sau đó. Source/runtime review trực tiếp trong phiên; không có independent reviewer cho lượt refinement này. Visual/product acceptance **PENDING PO REVIEW**, technical tests không thay quyết định của PO.
 
 **Ảnh PO review:** [Production full-page tham chiếu](../../.tmp/homepage-ui-refinement-production-full.png), [Development desktop full-page sau sửa](../../.tmp/homepage-ui-refinement-desktop-full.png), [desktop hero](../../.tmp/homepage-ui-refinement-desktop-hero.png), [mobile hero390](../../.tmp/homepage-ui-refinement-mobile.png). Ảnh Development full-page đã chờ ảnh tải xong; Production chỉ là tham chiếu read-only, không là kết quả triển khai. Không commit/push/Production. Không chạy lại Group 01/02 hoặc provider qualification vì không thay behavior của các phạm vi đó.
+
+### 12.5 Group 01 — Homepage Technology Visual Enhancement
+
+Ngày 12/12/2026, hoàn thiện tiếp UI sau §12.4 trên `binhdevk4` tại `d1bd1ef4` cùng thay đổi cục bộ. Giữ tám section, CTA, dữ liệu Catalog, giá và quyền truy cập Creator. Chỉ sửa giao diện Homepage và test liên quan. Không đổi Login, shared components, nghiệp vụ, dependencies, Group 02 hoặc AI-01.
+
+- Hero giữ hai cột trên desktop và đưa CTA lên trước preview trên mobile. Năm logo dùng TechIcon hiện có, chuyển động một lượt theo đường nối lấy cảm hứng từ Login. Preview dùng icon theo chủ đề, trạng thái chọn và vị trí đọc thử trong mẫu. Không hiển thị tiến độ học giả.
+- Roadmap đặt logo lớn cạnh tiêu đề, lọc nhãn trùng tên và nhấn viền khi hover hoặc focus. Creator giữ đủ sáu ảnh bìa. Phần AI rút gọn nội dung, phân cấp lại ba CTA hiện hữu.
+- Hai reviewer GPT-6 Luna High kiểm tra ảnh và source độc lập. Sau review, logo trang trí dùng lazy loading mặc định với ưu tiên thấp. Khi bấm liên kết nội trang, tiêu đề Roadmap ở y=100 px dưới navbar cao 65 px.
+
+**Kiểm chứng Development** trên Web 3000, Kong 8000 và Catalog thật. Global setup xác minh sáu owner Development, không seed, không thay dữ liệu và không chạy provider.
+
+- Test nhãn trùng thất bại trước sửa và qua sau sửa. `pnpm --filter web-client exec vitest run src/components/home` đạt 7/7, không skip. `pnpm --filter web-client exec tsc --noEmit`, ESLint bốn TSX thay đổi và `pnpm --filter web-client build` đều exit 0.
+- `E2E_SKIP_SEED=true E2E_DISABLE_ARTIFACTS=true pnpm exec playwright test --config tests/e2e/playwright.config.ts tests/e2e/roadmap/homepage-discovery.spec.ts` đạt 3/3, không skip, exit 0. Lượt đầu timeout 5 giây khi Next biên dịch trang đọc. Kiểm tra lại bằng bàn phím mở đúng bài Frontend và chạy lại nguyên bộ không tăng timeout.
+- Playwright MCP kiểm tra 320, 390, 640, 768, 1024, 1199, 1200, 1280 và 1440 px, không tràn ngang. Hover Docker phóng icon 1,1 lần, chế độ giảm chuyển động tắt hiệu ứng này và chuyển động trên đường nối. Một lần tải desktop ghi nhận layout shift 0,0022. Homepage có 0 lỗi và 0 cảnh báo console, 20/20 ảnh trong main đã tải khi chụp toàn trang. Sau điều hướng, trang đọc gọi tiến độ hai lần và nhận 401 ở phiên khách, bài vẫn mở. Phần này ngoài phạm vi Homepage.
+
+**Tư liệu cục bộ cho PO** gồm [Hero desktop](../../.tmp/homepage-tech-hero.png), [Homepage toàn trang](../../.tmp/homepage-tech-full.png), [Hero mobile](../../.tmp/homepage-tech-mobile.png) và [video chuyển động Hero](../../.tmp/homepage-tech-motion.mp4) dựng từ 51 khung hình browser theo timeline CSS. Chưa nghiệm thu thị giác với PO hoặc kiểm tra đa trình duyệt. Không commit, push hoặc triển khai Production.
+
+### 12.6 Group 01 — NexEdu Connected Learning Ecosystem
+
+Ngày 12/12/2026 trên `binhdevk4` tại `d1bd1ef4` cùng thay đổi cục bộ, PO yêu cầu thay riêng Roadmap Preview ở §12.5. Logo NexEdu kết nối bốn nhánh Lộ trình, Kiến thức, Creator và NexEdu AI. Sơ đồ có tên truy cập và danh sách bốn nhánh, không có nút hoặc số liệu minh họa. Giữ nguyên cột trái, CTA, bố cục bên dưới và dữ liệu của các section còn lại.
+
+Bỏ các tab, liên kết đọc thử theo chủ đề và bốn lần gọi chi tiết lộ trình chỉ dùng cho preview. Sơ đồ render trên server, dùng logo và Lucide có sẵn. Tín hiệu chạy trên đường SVG bằng CSS trong 4,8 giây và tắt khi người dùng chọn giảm chuyển động. Không thêm thư viện hoặc sửa shared components, backend, Group 02, AI-01 hay Production.
+
+**Kiểm chứng Development** trên Web 3000, Kong 8000 và Catalog thật, không seed hoặc thay dữ liệu. Test mới thất bại trên Hero cũ vì thiếu sơ đồ. Sau sửa, chạy lại lệnh Playwright ở §12.5 với kiểm tra sáu đích Development, đạt 3/3. Test bao gồm nội dung sơ đồ, CTA, giảm chuyển động, bộ lọc và mở lộ trình Docker bằng Enter. Gỡ ba unit test riêng của preview đã bỏ. Vitest `src/components/home` đạt 4/4. Không skip. TypeScript, ESLint cho `page.tsx` và build Web đều exit 0.
+
+Playwright MCP kiểm tra 320, 360, 390, 430, 640, 768, 1024, 1280 và 1440 px. Không tràn ngang, nhãn không chạm đường nối sau tinh chỉnh. Tương phản chữ phụ trên nền xanh đậm nhất của Hero khoảng 5,6:1. Một lần tải desktop không ghi nhận layout shift, lỗi hay cảnh báo console trên Homepage. Trang Docker mở được nhưng API tiến độ trả 401 cho phiên khách, ngoài phạm vi lần sửa này. Chưa kiểm tra đa trình duyệt hoặc nghiệm thu thị giác với PO.
+
+Ảnh Development sau sửa gồm [Hero desktop 1440 px](../../.tmp/homepage-ecosystem-hero.png) và [toàn bộ Hero mobile ở 390 px](../../.tmp/homepage-ecosystem-mobile.png).

@@ -371,7 +371,59 @@ async function aiRequest(page: Page, path: string, method = 'GET', data?: unknow
   }
 }
 
-async function createGroup02ReaderFixture(page: Page, review: boolean) {
+test('AI-02 grades once and distinguishes explanation loading without provider dispatch', async ({ page }) => {
+  test.setTimeout(120_000);
+  await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+  const fixture = await createGroup02ReaderFixture(page, true, true);
+  try {
+    const { conversationId, sessionId } = fixture.result.openTarget;
+    await page.goto(`${origin}/ai?conversation=${conversationId}&session=${sessionId}`);
+    const choice = page.getByRole('button', { name: /Mọi hàng bên trái/ });
+    await expect(choice).toBeVisible({ timeout: 30_000 });
+    const path = `/sessions/${sessionId}/responses`;
+    const response = page.waitForResponse(r => r.url().endsWith(path));
+    const start = Date.now();
+    await choice.click();
+    await expect(page.getByText('Đang kiểm tra đáp án…')).toBeVisible();
+    const checkingMs = Date.now() - start;
+    const result = await response;
+    expect(result.ok()).toBe(true);
+    await expect(page.getByText('Kết quả chấm nhanh')).toBeVisible();
+    console.log({ checkingMs, clickToFeedbackMs: Date.now() - start, requestMs: result.request().timing().responseEnd });
+    await page.reload();
+    await expect(page.getByText('Kết quả chấm nhanh')).toBeVisible({ timeout: 20_000 });
+    // Exercise a transport failure without admitting any new inference.
+    let attempts = 0;
+    await page.route(`**/sessions/${sessionId}/reveal`, async route => {
+      attempts++;
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await route.abort();
+    });
+    const explain = page.getByRole('button', { name: 'Phân tích thêm bằng AI' });
+    await explain.evaluate(button => {
+      (button as HTMLButtonElement).click();
+      (button as HTMLButtonElement).click();
+    });
+    const pending = page.getByRole('button', { name: 'Đang phân tích…' });
+    await expect(pending).toBeDisabled();
+    await expect(pending.locator('.animate-spin')).toBeVisible();
+    await expect(explain).toBeEnabled();
+    expect(attempts).toBe(1);
+    await fixture.setAnalysisPending(true);
+    await page.reload();
+    await expect(pending).toBeDisabled({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Câu tiếp theo' })).toBeDisabled();
+    await page.route(`**/sessions/${sessionId}`, async route => {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      await route.continue();
+    });
+    await fixture.setAnalysisPending(false);
+    await expect(explain).toBeEnabled({ timeout: 15_000 });
+    await expect(page.getByText('Kết quả chấm nhanh')).toBeVisible();
+  } finally { await fixture.cleanup(); }
+});
+
+async function createGroup02ReaderFixture(page: Page, review: boolean, batch = false) {
   const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(
     pathToFileURL(resolve('scripts/lib/development-targets.mjs')).href);
   const [target] = await resolveAndVerifyDevelopmentTargets(['ai']);
@@ -392,6 +444,7 @@ async function createGroup02ReaderFixture(page: Page, review: boolean) {
       await db.$transaction(async tx => {
         await tx.aiUnifiedArtifact.deleteMany({ where: { id: artifactId, conversationId, ownerId: conversation.ownerId } });
         await tx.aiUnifiedRun.deleteMany({ where: { id: runId, conversationId, ownerId: conversation.ownerId } });
+        if (batch) await tx.aiStudySessionCommand.deleteMany({ where: { sessionId, conversationId, ownerId: conversation.ownerId, kind: 'RESPOND', turnId: null } });
         await tx.aiStudySession.deleteMany({ where: { id: sessionId, conversationId, ownerId: conversation.ownerId } });
         await tx.learningCompanionConversation.deleteMany({ where: { id: conversationId, ownerId: conversation.ownerId } });
       });
@@ -404,13 +457,19 @@ async function createGroup02ReaderFixture(page: Page, review: boolean) {
       termsVersion: conversation.termsVersion, profileVersion: conversation.profileVersion, consentRevision: conversation.revision,
       createdAt: new Date().toISOString(), expiresAt: conversation.payloadExpiresAt.toISOString(), passages: [] });
     const summary = 'Dữ liệu kiểm thử tổng hợp cho reader; không phải kết quả provider hoặc bằng chứng năng lực.';
+    const question = { id: randomUUID(), prompt: 'LEFT JOIN giữ những hàng nào?',
+      choices: ['Mọi hàng bên trái', 'Chỉ hàng khớp', 'Chỉ hàng không khớp', 'Mọi hàng bên phải'] };
     await db.$transaction(async tx => {
       await tx.aiStudySession.create({ data: { id: sessionId, ownerId: conversation.ownerId, conversationId,
         requestId: randomUUID(), requestHash: packet.packetHash, goalHash: packet.goalHash, sourcePacketHash: packet.packetHash,
         goal: packet.goal, sourceRefs: [], stage: review ? 'QUESTION' : 'SUMMARY', status: review ? 'ACTIVE' : 'COMPLETED', summary,
-        ...(review ? { sessionVersion: 2, question: { id: randomUUID(), prompt: 'Fixture kỹ thuật: giải thích LEFT JOIN bằng lời của bạn.' },
+        ...(review ? { sessionVersion: 2, ...(batch ? { question, openQuestionId: question.id } :
+          { question: { id: randomUUID(), prompt: 'Fixture kỹ thuật: giải thích LEFT JOIN bằng lời của bạn.' } }),
           studyState: { schemaVersion: 2, depth: 'STANDARD', evidenceMode: 'GENERAL', questionTarget: 1,
             currentQuestionIndex: 1, completedQuestionIds: [], currentQuestionAttemptCount: 0,
+            ...(batch ? { quizMode: 'BATCH_MCQ_V1', quizAnswers: [], questionTarget: 5,
+              quizItems: Array.from({ length: 5 }, (_, i) => ({ ...question, id: i ? randomUUID() : question.id, index: i + 1,
+                correctIndex: 0, explanation: 'LEFT JOIN giữ cả hàng trái không khớp.', focusConcept: 'SQL JOIN' })) } : {}),
             agenda: [{ index: 1, topic: 'SQL JOIN', evidenceMode: 'GENERAL' }], selectedSources: [] } } : {}),
         profileVersion: conversation.profileVersion, termsVersion: conversation.termsVersion, policyVersion: packet.policyVersion,
         consentRevision: conversation.revision, payloadExpiresAt: conversation.payloadExpiresAt, metadataExpiresAt: conversation.metadataExpiresAt } });
@@ -429,6 +488,10 @@ async function createGroup02ReaderFixture(page: Page, review: boolean) {
     });
     return { result: { status: review ? 'ACTIVE' : 'AVAILABLE', conversationId,
       openTarget: review ? { kind: 'SESSION', conversationId, sessionId } : { kind: 'ARTIFACT', conversationId, artifactId } }, cleanup,
+      setAnalysisPending: async (pending: boolean) => {
+        await db.aiStudySession.update({ where: { id: sessionId, conversationId, ownerId: conversation.ownerId },
+          data: { pendingTurnId: pending ? activityTurnId : null, revision: { increment: 1 } } });
+      },
       setProcessing: async (processing: boolean) => {
         if (processing) await db.learningCompanionTurn.create({ data: { id: activityTurnId, ownerId: conversation.ownerId, conversationId,
           requestId: randomUUID(), requestHash: 'g2-no-dispatch-activity-fixture', sequence: 1, conversationRevision: conversation.revision,

@@ -20,7 +20,6 @@ export const ADMIN_CAPABILITIES = [
   'learning.evidence',
   'finance.read',
   'finance.reconcile',
-  'finance.refund',
   'finance.payout.review',
   'finance.payout.settle',
   'finance.payout.reveal_bank',
@@ -111,7 +110,9 @@ export class AdminGrantsService {
             grantedBy: grant.grantedBy,
             approvalRef: grant.approvalRef,
             reason: grant.reason,
-            effectiveStatus: isRevoked ? 'REVOKED' : isExpired ? 'EXPIRED' : isNotYetValid ? 'SCHEDULED' : 'ACTIVE',
+            effectiveStatus: grant.capability === 'finance.refund'
+              ? 'UNSUPPORTED'
+              : isRevoked ? 'REVOKED' : isExpired ? 'EXPIRED' : isNotYetValid ? 'SCHEDULED' : 'ACTIVE',
             createdAt: grant.createdAt.toISOString(),
           };
         }),
@@ -259,7 +260,7 @@ export class AdminGrantsService {
     const capability = String(params.capability || '').trim();
     const scope = String(params.scope || 'GLOBAL').trim() || 'GLOBAL';
 
-    if (!userId || !capability) {
+    if (!userId || !capability || capability === 'finance.refund') {
       return { success: true, code: 200, message: 'OK', data: { allowed: false, grantId: null }, trace_id: traceId };
     }
 
@@ -409,7 +410,10 @@ export class AdminGrantsService {
       success: true,
       code: 200,
       message: 'OK',
-      data: { capabilities: grants.map((g) => g.capability), grants },
+      data: {
+        capabilities: grants.map((g) => g.capability).filter((capability) => capability !== 'finance.refund'),
+        grants: grants.filter((grant) => grant.capability !== 'finance.refund'),
+      },
       trace_id: traceId,
     };
   }

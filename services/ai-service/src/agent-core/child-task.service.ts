@@ -4,9 +4,9 @@ import {
   aiUnifiedCancelV1Schema, aiUnifiedTaskRefV1Schema, childTaskBindingV1Schema,
   type AiBackgroundJobV4, type AiContextPacketV1, type AiRequestView, type AiRunDecisionV1, type AiRunDecisionV2,
 } from '@lms/types';
-import type { AiChildTask, AiUnifiedArtifact, AiUnifiedRun, Prisma } from '../generated/prisma/index.js';
+import type { AiAgentJobOutbox, AiChildTask, AiUnifiedArtifact, AiUnifiedRun, Prisma } from '../generated/prisma/index.js';
 import { unwrapUnifiedJsonIntentResult } from './policies/canonical-routes.js';
-import type { UnifiedCompanionService } from '../learning-companion/unified-companion.service.js';
+import type { StudyHandoffContext, UnifiedCompanionService } from '../learning-companion/unified-companion.service.js';
 import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
 import { enqueueBackgroundJobV4 } from '../learning-operator/jobs/background-job-outbox.js';
@@ -17,6 +17,8 @@ import { joinChildResult } from './child-result-join.js';
 
 const active = ['QUEUED', 'RUNNING'];
 const readSignal = () => AbortSignal.timeout(10_000);
+const HANDOFF_TIMEOUT_MS = 120_000;
+const HANDOFF_CLAIM_MS = HANDOFF_TIMEOUT_MS + 30_000;
 const asActor = (child: AiChildTask): TaskActor => ({ userId: child.ownerId, userRole: 'learner', traceId: child.id });
 const jobRefs = (child: AiChildTask, kind: AiBackgroundJobV4['kind']) => ({
   kind, targetId: child.id, targetRevision: child.backgroundRevision, writerGeneration: child.writerGeneration,
@@ -26,6 +28,7 @@ const jobRefs = (child: AiChildTask, kind: AiBackgroundJobV4['kind']) => ({
 type ChildTx = Prisma.TransactionClient;
 type ChildWithRun = Prisma.AiChildTaskGetPayload<{ include: { parentRun: true; allocation: true } }>;
 type Certainty = 'SETTLED' | 'UNKNOWN' | 'NOT_SENT';
+type StudyHandoffClaim = StudyHandoffContext['handoffClaim'];
 
 export class ChildTaskService {
   constructor(private readonly runtime: UnifiedCompanionService) {}
@@ -213,6 +216,51 @@ export class ChildTaskService {
       data: { deliveryState: 'COMPLETE', lockedUntil: null, claimToken: null, boundLeaseToken: null, boundWriterGeneration: null } });
   }
 
+  private async claimHandoff(tx: ChildTx, job: AiBackgroundJobV4, row: AiAgentJobOutbox, parentEpoch: number): Promise<StudyHandoffClaim | undefined> {
+    const now = new Date();
+    if (row.deliveryState === 'CLAIMED' && (row.lockedUntil ?? row.nextAttemptAt) > now) return undefined;
+    if (!['PENDING', 'DELIVERED', 'RETRY_WAIT', 'CLAIMED'].includes(row.deliveryState ?? '')) return undefined;
+    const claimToken = randomUUID();
+    const lockedUntil = new Date(now.getTime() + HANDOFF_CLAIM_MS);
+    const claimed = await tx.aiAgentJobOutbox.updateMany({
+      where: { id: row.id, schemaVersion: 4, status: 'V4', deliveryRevision: job.deliveryRevision,
+        deliveryState: row.deliveryState, claimToken: row.claimToken, lockedUntil: row.lockedUntil },
+      data: { deliveryState: 'CLAIMED', claimToken, lockedUntil, nextAttemptAt: lockedUntil,
+        boundLeaseToken: null, boundWriterGeneration: job.writerGeneration, lastErrorCode: null },
+    });
+    return claimed.count === 1 ? { jobId: job.jobId, deliveryRevision: job.deliveryRevision, targetRevision: job.targetRevision,
+      workflowEpoch: job.workflowEpoch, parentEpoch, writerGeneration: job.writerGeneration, claimToken } : undefined;
+  }
+
+  private async finishHandoff(job: AiBackgroundJobV4, claim: StudyHandoffClaim, parent: AiUnifiedRun,
+    outcome?: { status: 'COMPLETED' | 'FAILED' | 'UNKNOWN'; code?: string }) {
+    await this.runtime.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR SHARE`;
+      const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { state: true, generation: true } });
+      if (authority?.state !== 'ACTIVE' || authority.generation !== job.writerGeneration) return;
+      await tx.$queryRaw`SELECT id FROM ai_unified_runs WHERE id = ${parent.id} FOR UPDATE`;
+      const row = await lockBackgroundJob(tx, job);
+      const now = new Date();
+      if (!row || row.deliveryState !== 'CLAIMED' || row.claimToken !== claim.claimToken
+        || row.boundWriterGeneration !== job.writerGeneration || !row.lockedUntil || row.lockedUntil <= now) return;
+      if (outcome && outcome.status !== 'COMPLETED') {
+        await tx.aiUnifiedRun.updateMany({ where: { id: parent.id, status: 'RUNNING', workflowEpoch: claim.parentEpoch,
+          writerGeneration: claim.writerGeneration, goalHash: parent.goalHash, contextHash: parent.contextHash },
+          data: { status: outcome.status } });
+      } else if (outcome?.status === 'COMPLETED') {
+        await tx.aiUnifiedRun.updateMany({ where: { id: parent.id, status: 'RUNNING', workflowEpoch: claim.parentEpoch,
+          writerGeneration: claim.writerGeneration, goalHash: parent.goalHash, contextHash: parent.contextHash },
+          data: { status: 'COMPLETED' } });
+      }
+      await tx.aiAgentJobOutbox.updateMany({
+        where: { id: row.id, schemaVersion: 4, status: 'V4', deliveryRevision: job.deliveryRevision,
+          deliveryState: 'CLAIMED', claimToken: claim.claimToken, boundWriterGeneration: job.writerGeneration },
+        data: { deliveryState: 'COMPLETE', lockedUntil: null, claimToken: null, boundLeaseToken: null,
+          boundWriterGeneration: null, lastErrorCode: outcome?.code ?? null },
+      });
+    });
+  }
+
   async handle(job: AiBackgroundJobV4, permits: RedisBackgroundWorkerPermitStore, heartbeat?: () => Promise<void>,
     startDetached?: (execute: (signal: AbortSignal) => Promise<void>) => void): Promise<void> {
     if (job.kind === 'JOIN_CHILD') return this.join(job, startDetached);
@@ -385,22 +433,20 @@ export class ChildTaskService {
     });
   }
 
-  private async join(
-    job: AiBackgroundJobV4,
-    startDetached?: (execute: (signal: AbortSignal) => Promise<void>) => void,
-  ) {
+  private async join(job: AiBackgroundJobV4, startDetached?: (execute: (signal: AbortSignal) => Promise<void>) => void) {
     const snapshot = await this.runtime.prisma.aiChildTask.findUnique({ where: { id: job.targetId }, include: { parentRun: true } });
+    const binding = childTaskBindingV1Schema.safeParse(snapshot?.binding);
+    const hasFollowUp = binding.success && binding.data.followUpChildKind === 'STUDY_COACH';
     let packet: AiContextPacketV1 | null = null;
-    if (snapshot?.status === 'COMPLETED' && !snapshot.joinedAt && !snapshot.tombstonedAt
-      && !snapshot.parentRun.tombstonedAt && snapshot.parentRun.contextPacket && snapshot.deliveryUntil > new Date()) {
+    if (snapshot?.status === 'COMPLETED' && !snapshot.tombstonedAt && !snapshot.parentRun.tombstonedAt
+      && snapshot.parentRun.contextPacket && snapshot.deliveryUntil > new Date()
+      && (!snapshot.joinedAt || hasFollowUp && snapshot.parentRun.status === 'RUNNING')) {
       try { packet = await this.runtime.assertPacketCurrent(asActor(snapshot), snapshot.parentRun.contextPacket, readSignal()); }
       catch (error) {
         const code = (error as { code?: string })?.code;
         if (!code || !['EXPIRED', 'NOT_FOUND', 'FORBIDDEN', 'CONSENT_STALE', 'SOURCE_UNAVAILABLE'].includes(code)) throw error;
       }
     }
-    const parsedBinding = childTaskBindingV1Schema.safeParse(snapshot?.binding);
-    const hasFollowUpStudyCoach = parsedBinding.success && parsedBinding.data.followUpChildKind === 'STUDY_COACH';
     let handoffPending: {
       actor: TaskActor;
       parentRun: AiUnifiedRun;
@@ -408,10 +454,11 @@ export class ChildTaskService {
       artifact: { id: string; title: string; summary: string; body: string };
       followUpGoal: string;
       fromTaskId: string;
+      claim: StudyHandoffClaim;
     } | undefined;
     await this.runtime.prisma.$transaction(async tx => {
       const authority = await this.authority(tx);
-      const snapshotConvId = parsedBinding.success ? parsedBinding.data.conversationId : undefined;
+      const snapshotConvId = binding.success ? binding.data.conversationId : undefined;
       if (snapshotConvId && typeof tx.$queryRaw === 'function') {
         await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${snapshotConvId} FOR SHARE`;
       } else {
@@ -422,105 +469,126 @@ export class ChildTaskService {
       }
       const child = await this.lock(tx, job.targetId);
       const row = await lockBackgroundJob(tx, job);
-      if (!row || row.deliveryState === 'COMPLETE') return;
-      if (child?.kind === 'KNOWLEDGE_ANALYST' && child.status === 'COMPLETED' && !child.joinedAt && !child.tombstonedAt
+      if (!row || row.deliveryState === 'COMPLETE' || row.deliveryState === 'DEAD_LETTER') return;
+      const now = new Date();
+      if (row.deliveryState === 'CLAIMED' && (row.lockedUntil ?? row.nextAttemptAt) > now) return;
+      const currentBinding = childTaskBindingV1Schema.safeParse(child?.binding);
+      const wantsHandoff = currentBinding.success && currentBinding.data.followUpChildKind === 'STUDY_COACH';
+      const matchesJob = child?.kind === 'KNOWLEDGE_ANALYST' && child.status === 'COMPLETED' && !child.tombstonedAt
         && !child.parentRun.tombstonedAt && child.backgroundRevision === job.targetRevision
-        && child.workflowEpoch === job.workflowEpoch && child.writerGeneration === job.writerGeneration && child.profileVersion === job.profileVersion) {
-        if (!snapshotConvId && typeof tx.$queryRaw === 'function') {
-          await tx.$queryRaw`SELECT id FROM learning_companion_conversations WHERE id = ${child.conversationId} FOR SHARE`;
+        && child.workflowEpoch === job.workflowEpoch && child.writerGeneration === job.writerGeneration
+        && child.profileVersion === job.profileVersion
+        && child.parentRun.workflowEpoch === child.parentEpoch && child.parentRun.writerGeneration === job.writerGeneration
+        && child.parentRun.contextHash === child.contextHash;
+      if (!matchesJob || !child || !currentBinding.success) {
+        if (child?.status === 'COMPLETED' && child.backgroundRevision === job.targetRevision
+          && child.workflowEpoch === job.workflowEpoch && child.writerGeneration === job.writerGeneration
+          && child.parentRun.status === 'RUNNING') await this.endParent(tx, child, 'STALE');
+        await this.completeJob(tx, job);
+        return;
+      }
+      const followUpGoal = currentBinding.data.followUpGoal ?? currentBinding.data.goal;
+      const conversation = wantsHandoff
+        ? await tx.learningCompanionConversation.findUnique({ where: { id: child.conversationId } }) : null;
+      const currentConsent = conversation?.status === 'ACTIVE' && conversation.ownerId === child.ownerId
+        && conversation.engineVersion === 'UNIFIED_V1' && conversation.payloadExpiresAt > now
+        && conversation.profileVersion === child.parentRun.profileVersion && conversation.termsVersion === child.parentRun.termsVersion;
+      const existingCoach = wantsHandoff
+        ? await tx.aiChildTask.findFirst({ where: { parentRunId: child.parentRunId, kind: 'STUDY_COACH' },
+          select: { id: true, status: true, joinedAt: true, leaseUntil: true, allocation: { select: { status: true } } } })
+        : null;
+
+      if (child.joinedAt) {
+        if (!wantsHandoff) { await this.completeJob(tx, job); return; }
+        if (existingCoach) {
+          if (existingCoach.status === 'RUNNING' && existingCoach.leaseUntil && existingCoach.leaseUntil > now) return;
+          const terminal = existingCoach.status === 'COMPLETED' && existingCoach.joinedAt ? 'COMPLETED'
+            : ['FAILED', 'CANCELLED', 'STALE', 'EXPIRED', 'REVOKED'].includes(existingCoach.status) ? 'FAILED' : 'UNKNOWN';
+          await this.endParent(tx, child, terminal);
+          await this.completeJob(tx, job);
+          return;
         }
-        const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: child.conversationId } });
-        const currentConsent = conversation?.status === 'ACTIVE' && conversation.ownerId === child.ownerId
-          && conversation.engineVersion === 'UNIFIED_V1' && conversation.payloadExpiresAt > new Date()
-          && conversation.profileVersion === child.parentRun.profileVersion && conversation.termsVersion === child.parentRun.termsVersion;
-        const existingCoach = hasFollowUpStudyCoach
-          ? await tx.aiChildTask.findFirst({ where: { parentRunId: child.parentRunId, kind: 'STUDY_COACH' }, select: { id: true } })
-          : null;
-        const shouldHandoff = hasFollowUpStudyCoach && !existingCoach && Boolean(currentConsent && packet);
+        if (!child.resultRevision || !child.resultHash || !followUpGoal) {
+          await this.endParent(tx, child, 'STALE');
+          await this.completeJob(tx, job);
+          return;
+        }
+        const savedArtifact = await tx.aiUnifiedArtifact.findFirst({ where: { childTaskId: child.id,
+          parentRunId: child.parentRunId, conversationId: child.conversationId, ownerId: child.ownerId,
+          resultRevision: child.resultRevision, resultHash: child.resultHash, status: 'AVAILABLE', tombstonedAt: null,
+          payloadExpiresAt: { gt: now } }, select: { id: true, payload: true } });
+        const payload = savedArtifact?.payload as { title?: unknown; summary?: unknown; body?: unknown } | null | undefined;
+        const artifact = savedArtifact && typeof payload?.title === 'string' && typeof payload.summary === 'string'
+          && typeof payload.body === 'string' ? { id: savedArtifact.id, title: payload.title, summary: payload.summary, body: payload.body } : undefined;
+        const handoffStillCurrent = child.parentRun.status === 'RUNNING' && child.parentRun.sessionId === null
+          && child.parentRun.payloadExpiresAt > now && child.deliveryUntil > now && child.payloadExpiresAt > now
+          && child.parentRun.workflowEpoch === child.parentEpoch && child.parentRun.writerGeneration === job.writerGeneration
+          && authority.generation === job.writerGeneration && child.contextHash === packet?.packetHash
+          && child.parentRun.goalHash === packet?.goalHash;
+        if (!packet || !currentConsent || !artifact || !handoffStillCurrent) {
+          await this.endParent(tx, child, 'STALE');
+          await this.completeJob(tx, job);
+          return;
+        }
+        const claim = await this.claimHandoff(tx, job, row, child.parentEpoch);
+        if (!claim) return;
+        handoffPending = { actor: asActor(child), parentRun: child.parentRun, packet, artifact,
+          followUpGoal, fromTaskId: child.id, claim };
+        return;
+      }
+
+      if (child.parentRun.status === 'RUNNING' && child.parentRun.payloadExpiresAt > now && child.deliveryUntil > now
+        && child.workflowEpoch === job.workflowEpoch && child.writerGeneration === authority.generation) {
+        const shouldHandoff = wantsHandoff && !existingCoach && Boolean(currentConsent && packet && followUpGoal);
         let createdArtifact: { id: string; title: string; summary: string; body: string } | undefined;
-        const disposition = await joinChildResult(tx, child, child.parentRun, currentConsent ? packet : null, authority.generation, new Date(), {
+        const disposition = await joinChildResult(tx, child, child.parentRun, !wantsHandoff || currentConsent ? packet : null, authority.generation, now, {
           keepParentRunning: shouldHandoff,
-          onArtifactCreated: (artifact) => { createdArtifact = artifact; },
+          onArtifactCreated: artifact => { createdArtifact = artifact; },
         });
         if (disposition === 'STALE') {
           await tx.aiChildTask.update({ where: { id: child.id }, data: { status: 'STALE' } });
           await this.endParent(tx, child, 'STALE');
-        } else if (disposition === 'JOINED' && shouldHandoff && createdArtifact && packet) {
-          handoffPending = {
-            actor: asActor(child),
-            parentRun: child.parentRun,
-            packet,
-            artifact: createdArtifact,
-            followUpGoal: (parsedBinding.success && (parsedBinding.data.followUpGoal ?? parsedBinding.data.goal)) || packet.goal,
-            fromTaskId: child.id,
-          };
+        } else if (disposition === 'JOINED' && shouldHandoff && createdArtifact && packet && followUpGoal) {
+          const claim = await this.claimHandoff(tx, job, row, child.parentEpoch);
+          if (claim) handoffPending = { actor: asActor(child), parentRun: child.parentRun, packet, artifact: createdArtifact,
+            followUpGoal, fromTaskId: child.id, claim };
         }
+      } else if (wantsHandoff) {
+        await this.endParent(tx, child, 'STALE');
       }
-      await this.completeJob(tx, job);
+      if (!handoffPending) await this.completeJob(tx, job);
     });
-    if (handoffPending) {
-      const pending = handoffPending;
-      const runHandoff = async (stopping?: AbortSignal) => {
-        const handoffFn = this.runtime.delegationHandler?.handoffToStudyCoach;
+    if (!handoffPending) return;
+    const pending = handoffPending;
+    const runHandoff = async (stopping?: AbortSignal) => {
+      const handoffFn = this.runtime.delegationHandler?.handoffToStudyCoach;
+      try {
         if (handoffFn) {
-          try {
-            const timeout = AbortSignal.timeout(120_000);
-            const signal = stopping ? AbortSignal.any([stopping, timeout]) : timeout;
-            await handoffFn(
-              pending.actor,
-              pending.parentRun,
-              {
-                schemaVersion: 2,
-                kind: 'DELEGATE',
-                childKind: 'STUDY_COACH',
-                goal: pending.followUpGoal,
-              },
-              pending.packet,
-              {
-                isBackgroundHandoff: true,
-                fromTaskId: pending.fromTaskId,
-                artifactId: pending.artifact.id,
-                title: pending.artifact.title,
-                summary: pending.artifact.summary,
-                body: pending.artifact.body,
-              },
-              signal,
-            );
-          } catch (error) {
-            const errCode = (error as { code?: string })?.code;
-            console.warn('[ChildTaskService] Study Coach handoff failed', {
-              taskId: pending.fromTaskId,
-              parentRunId: pending.parentRun.id,
-              code: errCode ?? 'UNKNOWN',
-            });
-            const nextStatus = errCode === 'UNKNOWN_OUTCOME' ? 'UNKNOWN' : 'FAILED';
-            await this.runtime.prisma.aiUnifiedRun.updateMany({
-              where: {
-                id: pending.parentRun.id,
-                status: 'RUNNING',
-                workflowEpoch: pending.parentRun.workflowEpoch,
-                writerGeneration: pending.parentRun.writerGeneration,
-              },
-              data: { status: nextStatus },
-            });
-          }
+          const timeout = AbortSignal.timeout(HANDOFF_TIMEOUT_MS);
+          const signal = stopping ? AbortSignal.any([stopping, timeout]) : timeout;
+          await handoffFn(pending.actor, pending.parentRun, {
+            schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: pending.followUpGoal,
+          }, pending.packet, {
+            isBackgroundHandoff: true, fromTaskId: pending.fromTaskId, artifactId: pending.artifact.id,
+            title: pending.artifact.title, summary: pending.artifact.summary, body: pending.artifact.body,
+            handoffClaim: pending.claim,
+          }, signal);
+          await this.finishHandoff(job, pending.claim, pending.parentRun);
         } else {
-          await this.runtime.prisma.aiUnifiedRun.updateMany({
-            where: {
-              id: pending.parentRun.id,
-              status: 'RUNNING',
-              workflowEpoch: pending.parentRun.workflowEpoch,
-              writerGeneration: pending.parentRun.writerGeneration,
-            },
-            data: { status: 'COMPLETED' },
-          });
+          await this.finishHandoff(job, pending.claim, pending.parentRun, { status: 'COMPLETED' });
         }
-      };
-      if (startDetached) {
-        startDetached(runHandoff);
-        return;
+      } catch (error) {
+        const errCode = (error as { code?: string })?.code;
+        console.warn('[ChildTaskService] Study Coach handoff failed', {
+          taskId: pending.fromTaskId, parentRunId: pending.parentRun.id, code: errCode ?? 'UNKNOWN',
+        });
+        await this.finishHandoff(job, pending.claim, pending.parentRun, {
+          status: errCode === 'UNKNOWN_OUTCOME' ? 'UNKNOWN' : 'FAILED',
+          code: errCode === 'UNKNOWN_OUTCOME' ? 'UNKNOWN_OUTCOME' : 'HANDOFF_FAILED',
+        });
       }
-      await runHandoff();
-    }
+    };
+    if (startDetached) { startDetached(runHandoff); return; }
+    await runHandoff();
   }
 }

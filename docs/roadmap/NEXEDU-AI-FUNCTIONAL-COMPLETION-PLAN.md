@@ -4,6 +4,7 @@
 
 | Mã | Công việc | Trạng thái | Quyết định tiếp theo |
 |---|---|---|---|
+| AI-02 | Functional Stability & UX Performance | Đã triển khai và kiểm chứng kỹ thuật | PO đánh giá UX. Giữ STOP của AI-01 và giới hạn LIVE |
 | AI-01 | AI Source Grounding & Retrieval Reliability | Final stabilization PASS kỹ thuật; READY FOR PO CLOSURE với limitations; P5 LIVE exception vẫn STOP | Đề xuất PO chấp nhận đóng phạm vi chức năng; giữ nguyên UNKNOWN và gate LIVE, không tuyên bố toàn bộ T0–T7 PASS |
 | UI-01 | Cleanup trạng thái hỗ trợ trên Roadmap UI | PASS kỹ thuật và browser desktop | PO kiểm nội dung/trải nghiệm; giữ nguyên metadata, Admin, publication và quyền |
 
@@ -257,3 +258,60 @@ Review độc lập phát hiện bản đọc theo placement không trả địn
 **Không đổi P5 LIVE exception thành PASS:** bỏ hết nguồn → AUTO có binding đúng và defect payload đã được tái hiện/sửa cục bộ, nhưng câu trả lời cuối vẫn chưa được nghiệm thu provider. UNKNOWN lịch sử là obligation accounting được giữ riêng, không được xóa khi đóng task chức năng. Không chứng nhận 0 chi phí hoặc đã reconcile. Không có quyền LIVE tiếp theo trong đợt này; cần bằng chứng authoritative và authorization phù hợp stop rule trước bất kỳ dispatch mới.
 
 Limitations còn lại: chưa LIVE lại độ chính xác cụm My Roadmap sau prompt mới; chỉ biết số nhóm có placements, không tổng nhóm rỗng; model vẫn có thể cần người học đối chiếu nội dung/citations như checkpoint trước. Các giới hạn này không làm phát sinh quyền truy cập dữ liệu, native effect hoặc thay đổi business rules. **READY FOR PO CLOSURE**, chưa tự ghi CLOSED BY PO hay “mọi biến thể T0–T7 PASS”.
+
+## AI-02 — Functional Stability & UX Performance · 12/12/2026
+
+PO yêu cầu IMPLEMENT trực tiếp trên binhdevk4 (d1bd1ef4). Dùng hợp đồng hiện có, giữ nguyên consent, export, CPM, UNKNOWN và các điều kiện native effects. Không mở SSRC, LIVE mới hay Production.
+
+- [x] Kiểm thử Unified Companion với trang thiếu, sai revision và không có dữ liệu. Giữ phần hợp lệ cho hỏi đáp, chỉ dùng số đếm toàn bộ và đề xuất sửa khi đủ bằng chứng.
+- [x] Đo đường RESPOND, loại kiểm tra trùng trong Study Session, giữ xác minh quyền, điểm, retry, ghi bền và ẩn đáp án.
+- [x] Kiểm tra trạng thái chấm và phân tích tại Unified Workspace Focus, khóa gửi lặp và phục hồi khi lỗi.
+- [x] Đo caller, tần suất và tài nguyên của GET Development. Giữ liveness và telemetry, giảm INFO thường lệ.
+- [x] Chạy regression, browser, build và review độc lập. Tách kết quả kỹ thuật khỏi nghiệm thu provider.
+
+### Kết quả triển khai
+
+**Nguồn học.** Learning chỉ trả các mục chuẩn đã xác minh của chủ lộ trình. Trước đây chỉ cần một quan hệ thiếu hoặc một mục riêng bị loại là Main bỏ hết các hàng đã đọc. Unified Companion nay dùng cùng tập trường cấu trúc đã duyệt cho phần hợp lệ, kể cả khi câu hỏi là học gì tiếp theo. Giữ kiểm tra actor, nguồn đã gắn, revision, fingerprint, consent và lớp OWNER_SCOPED_READ trên mọi route. Không thêm consent, không gửi nội dung riêng, ghi chú, itemSummary hay đáp án ẩn. Giao diện mô tả quyền dùng phần được phép của My Roadmap.
+
+Chỉ dẫn chung cho Public và My Roadmap yêu cầu trả lời từ dữ liệu đã xác minh, chỉ nói ngắn gọn khi phần thiếu ảnh hưởng kết luận. Với bản đọc My Roadmap thiếu, bỏ số tổng và số đếm theo nhóm. Chặn cả đề xuất thêm Skill, sửa mục và đổi cấu trúc khi observation chủ sở hữu thất bại hoặc chưa đủ. Nếu chỉ chọn một My Roadmap để hỏi về cấu trúc mà không có dữ liệu dùng được, trả SOURCE_UNAVAILABLE trước inference và hướng dẫn kiểm tra hoặc chọn lại nguồn. Giữ nguyên giới hạn một đích Owner, quyền xuất, kiểm tra trước hiệu ứng và chính sách nguồn ngoài phạm vi.
+
+**Study Coach.** BATCH_MCQ_V1 vốn đã chấm bằng correctIndex trên server. Chi phí thừa nằm ở hai lần gọi get trước và sau giao dịch, mỗi lần kiểm tra tài khoản trực tiếp và qua assertConversation, có thể còn đọc lại Catalog và Learning. RESPOND mới kiểm hội thoại một lần thay vì ba lần, xác minh nguồn và so hash khi khóa phiên, giữ kiểm tra revision, trạng thái, điều khoản, idempotency, scoring và retry. Chỉ trả projection đã ghi sau commit cho đáp án tất định mới. Replay và lượt cần model vẫn đọc lại theo hợp đồng. Không cache đáp án ở client.
+
+Nút chọn trả lời có trạng thái đang kiểm tra. Nút phân tích dùng spinner và nhãn riêng, khóa gửi lặp, tiếp tục hiện khi reload còn pendingTurnId. Timeout HTTP 30 giây, lỗi giữ kết quả và đọc lại phiên, không tự gửi lại lệnh. Thử trì hoãn GET 2 giây cho thấy chu kỳ 1,8 giây cũ hủy liên tục request đang chạy. Hẹn đọc tiếp sau khi lần trước hoàn thành, giữ dữ liệu khi mất kết nối, bỏ kết quả có revision cũ. Vẫn theo dõi phiên và job đang hoạt động.
+
+**Development.** Dòng Incoming request do LoggingMiddleware của NestJS ghi. Auth supervisor trong scripts/development/auth-supervisor.mjs gọi probeLiveness ở auth-process-runtime.mjs mỗi 1.000 ms sau lần kiểm tra trước. GET http://127.0.0.1:3001/livez trả trạng thái tiến trình, không query DB. Không đổi nhịp, backoff, readiness hoặc recovery. Chỉ bỏ log nhận GET /livez trên Development vì chuyển sang DEBUG vẫn in mỗi giây trong cấu hình máy này. Giữ metrics, span và cảnh báo khi abort hoặc HTTP ngoài 2xx.
+
+| Mẫu Development | Trước | Sau |
+|---|---|---|
+| Auth trong 12 giây nhàn rỗi | 12 dòng INFO, khoảng 1,01 giây/lần | 0 dòng probe, socket loopback của supervisor vẫn kết nối |
+| CPU cả tiến trình Auth | 0,046875 giây | 0,0625 giây |
+| Working set đầu và cuối mẫu | 168.980.480 → 169.197.568 byte | 155.938.816 → 157.569.024 byte |
+| Body /livez | 176 byte | 176 byte |
+
+Hai mẫu khác PID sau restart, không suy ra tiết kiệm CPU hay RAM. Khoảng 176 byte body/giây nội bộ chưa tính header. Playwright MCP tại /ai nhàn rỗi 10 giây không thấy API request hoặc /livez từ tab.
+
+### Kiểm chứng trên binhdevk4
+
+Guard scripts/assert-development-env.mjs --connect xác minh 6 owner Development, AI dùng nexedu_ai tại 127.0.0.1:5433. Runtime pnpm dev -- --built, Web/BFF, Kong và owner thật. Không đụng Production, dữ liệu lịch sử, deploy, Git history, SSRC hay điều chỉnh accounting.
+
+| Lệnh hoặc phạm vi | Kết quả |
+|---|---|
+| pnpm --filter @lms/ai-service test -- unified-companion.test.ts study-session-service.test.ts study-session.test.ts study-memory.test.ts conversation-memory.test.ts companion-engine-integration.test.ts companion-composition.test.ts criterion-analyst.test.ts child-lifecycle.runtime.test.ts background-job-claim.test.ts ai-capability.service.test.ts | 11 file, 398 PASS, 0 skip, exit 0. Kiểm tra serialized observation 32 mục có omission, số đếm, quyền, sai revision, nguồn rỗng, PREPARE, chấm và regression liên quan. |
+| pnpm --filter web-client exec vitest run src/components/roadmap/personal/operator/ src/lib/server/learning-companion-bff.test.ts | 24 file, 232 PASS, 0 skip, exit 0. |
+| pnpm --filter @lms/nestjs-common exec vitest run test/http/headers.test.ts test/http/logging.middleware.test.ts | 2 file, 13 PASS, 0 skip, exit 0. |
+| Build @lms/nestjs-common và @lms/ai-service, web-client exec tsc --noEmit, pnpm health -- --without-monitoring | Exit 0 từng lệnh. Web, Kong và 6 owner HTTP 200 sau warmup. |
+| pnpm exec playwright test -c tests/e2e/playwright.config.ts agent-unified-workspace.spec.ts -g AI-02 --reporter=line | 1 PASS, sau đó 2 PASS với --repeat-each=2, 0 skip, exit 0. Desktop, tài khoản Student Development, E2E_SKIP_SEED=true, E2E_DISABLE_ARTIFACTS=true. |
+
+**Đo Study Coach.** Cùng thao tác trên các phiên BATCH_MCQ_V1 GENERAL riêng, câu hỏi tổng hợp, BFF, Auth và ghi PostgreSQL thật. Thời gian bao gồm thao tác bấm và phát hiện kết quả trên giao diện.
+
+| Thời gian (ms) | Trước | Sau, ba lượt cuối |
+|---|---|---|
+| Hiện trạng thái kiểm tra | Chưa có | 124 / 57 / 89 |
+| POST responses | 3.200 / 1.713 | 883 / 507 / 591 |
+| Bấm → kết quả | 3.410 / 2.027 | 1.114 / 574 / 681 |
+
+Test lần lượt bắt được lỗi thiếu feedback, mất nút khi reload và GET chậm bị hủy liên tục. Một lượt khởi động lạnh sau sửa backend đo 2.147 ms trước khi assertion reload thất bại. Mẫu nhỏ, chưa đo phân vị hay độ trễ phiên gắn Catalog. Kiểm chứng lưu và tải lại điểm qua API thật. Kiểm tra bấm hai lần chỉ gửi một request, spinner và phục hồi khi lỗi bằng cách ngắt POST reveal trước server. Mô phỏng pending trên đúng fixture, trì hoãn GET thật 2 giây rồi xác minh nút mở lại và điểm còn nguyên. Không giả lập phản hồi thành công từ provider. Fixture được dọn theo đúng ID và owner trong finally, sau chạy còn 0 phiên fixture của đợt này.
+
+**Giới hạn.** Không có authorization mới vượt STOP AI-01. Chưa nghiệm thu câu chữ thực tế từ provider cho nguồn thiếu hoặc lượt phân tích sâu thành công, chưa chạy Owner Apply, kiểm thử tải, toàn bộ hệ thống hay mobile. Không replay UNKNOWN hoặc đổi accounting. Giữ các giới hạn đọc phần riêng tư theo Learning Owner. Kết quả kỹ thuật sẵn sàng để PO đánh giá.
+
+**Review độc lập.** GPT-6 Luna High đọc source và diff. Review đầu lưu ý giữ khả năng quan sát probe. Bản cuối giữ metrics, span, cảnh báo lỗi và giám sát Auth. Review cuối không tìm thấy lỗi nghiêm trọng trong phạm vi AI-02. Reviewer không chạy DB, browser hay provider. git diff --check exit 0, chỉ cảnh báo định dạng xuống dòng.
