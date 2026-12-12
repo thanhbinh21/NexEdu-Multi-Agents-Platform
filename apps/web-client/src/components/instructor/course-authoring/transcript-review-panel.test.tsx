@@ -14,6 +14,7 @@ vi.mock('@/app/actions/instructor/transcription', () => ({
   createTranscriptionJob: vi.fn(), getTranscriptionCapability: vi.fn(), listCreatorTranscripts: vi.fn(), mutateCreatorTranscript: vi.fn(),
 }));
 vi.mock('@/app/actions/instructor/transcript', () => ({ createManualTranscriptAction: vi.fn() }));
+vi.mock('@/app/actions/learning', () => ({ getMediaDeliveryAction: vi.fn() }));
 vi.mock('@/components/ui/soft-select', () => ({ SoftSelect: ({ value }: { value: string }) => <input aria-label="Current transcript" value={value} readOnly /> }));
 vi.mock('@/components/ui/button', () => ({ Button: ({ children }: { children: React.ReactNode }) => <button>{children}</button> }));
 
@@ -37,6 +38,11 @@ function render(list: CreatorTranscriptList, id = '', dirty = false) {
 }
 
 describe('Transcript result visibility', () => {
+  it('uses authorized playback instead of the blocked raw video content route', () => {
+    const html = render(data);
+    expect(html).not.toContain('/api/media/video/content');
+    expect(html).toContain('Đang xác nhận quyền phát video');
+  });
   it('opens completed caption output even when the viewer has no selected artifact yet', () => {
     const html = render(data);
     expect(html).toContain('Đoạn 1');

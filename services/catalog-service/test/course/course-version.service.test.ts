@@ -263,6 +263,38 @@ describe('Course publish preflight', () => {
     expect(snapshot.sections[0].lessons[0]).toMatchObject({ type: 'ARTICLE', isFree: false, content: null });
   });
 
+  it('publishes edited Content metadata from the current draft overlay', () => {
+    const contentDocument = {
+      title: 'HTTP nâng cao',
+      description: 'Bản mô tả mới cho bài học HTTP.',
+      lesson: {
+        stableLessonKey: 'lesson:lesson-1', title: 'Đọc response HTTP', format: 'ARTICLE' as const,
+        source: { kind: 'TEXT' as const, body: 'HTTP truyền dữ liệu giữa client và server.' },
+      },
+      attachments: [], practice: [],
+    };
+    const publishedContent = {
+      ...course,
+      status: 'PUBLISHED',
+      creatorResourceKind: 'CONTENT',
+      authoringDraft: {
+        creatorContentFormat: 'ARTICLE',
+        creatorContentDocument: contentDocument,
+        metadata: { title: 'HTTP nâng cao', description: 'Bản mô tả mới cho bài học HTTP.' },
+      },
+    };
+    const contentOnly = { ...input, promise: { ...input.promise, outcomes: [] }, completionMode: 'CONTENT_ONLY' as const, requiredAssessmentKeys: [], outcomeMappings: [] };
+
+    const snapshot = buildPublishedSnapshot(publishedContent as any, contentOnly);
+
+    expect(snapshot.title).toBe(contentDocument.title);
+    expect(snapshot.description).toBe(contentDocument.description);
+    expect(snapshot.creatorContentDocument).toMatchObject({
+      title: contentDocument.title,
+      description: contentDocument.description,
+    });
+  });
+
   it.each(['ARTICLE', 'VIDEO'] as const)('snapshots optional PDF attachments alongside %s Content', (format) => {
     const videoId = '33333333-3333-4333-8333-333333333333';
     const attachment = {

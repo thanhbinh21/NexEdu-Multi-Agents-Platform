@@ -30,7 +30,7 @@ import { runCreatorWorkflowCommand, stableJsonStringify } from '../creator-path/
 import { withCourseDraftLock, computeEffectiveCourseMetadata, getDraftPreview } from '../curriculum/application/course-authoring-command.js';
 import { CreatorSkillImportError, planCreatorContentImport, planCreatorSkillImport } from './domain/creator-skill-composition.js';
 import { CourseQueryService } from './application/course-query.service.js';
-import { CourseManagementService } from './application/course-management.service.js';
+import { CourseManagementService, syncCreatorContentPrimaryLesson } from './application/course-management.service.js';
 
 const draftSaveSchema = z.object({
   commandId: z.string().uuid('Invalid commandId'),
@@ -51,7 +51,19 @@ const draftSaveSchema = z.object({
     content: z.string().max(5000).nullable().optional(),
     isFree: z.boolean().optional(),
   }).optional(),
-}).strict();
+}).strict().superRefine((value, context) => {
+  const document = value.authoringDraft?.creatorContentDocument;
+  if (document === undefined) return;
+  const parsed = CreatorContentDocumentSchema.safeParse(document);
+  if (parsed.success) return;
+  for (const issue of parsed.error.issues) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['authoringDraft', 'creatorContentDocument', ...issue.path],
+      message: issue.message,
+    });
+  }
+});
 
 const draftArchiveSchema = z.object({
   commandId: z.string().uuid('Invalid commandId'),
@@ -133,7 +145,24 @@ const courseAuthoringDraftSchema = z.object({
     }).strict()).max(100),
   }).strict(),
   creatorContent: CreatorContentSnapshotSchema.optional(),
-}).strict();
+}).strict().superRefine((value, context) => {
+  if (!value.creatorContentDocument) return;
+  if (!value.creatorContentFormat) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['creatorContentFormat'],
+      message: 'Creator Content format is required when saving its document.',
+    });
+    return;
+  }
+  if (value.creatorContentDocument.lesson.format !== value.creatorContentFormat) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['creatorContentDocument', 'lesson', 'format'],
+      message: 'Creator Content lesson format must match its selected format.',
+    });
+  }
+});
 
 const updateCourseSchema = z.object({
   title: z.string().min(3).optional(),
@@ -1413,6 +1442,15 @@ export class CourseController {
             ...prevAuthoringDraft,
             ...(validated.authoringDraft ?? {}),
           };
+          const requestedContentDocument = validated.authoringDraft?.creatorContentDocument;
+          if (locked.course.creatorResourceKind === 'CONTENT' && requestedContentDocument !== undefined) {
+            const contentDocument = parseCreatorContentDocument(requestedContentDocument);
+            if (nextAuthoringDraft.creatorContentFormat !== contentDocument.lesson.format) {
+              throw new BadRequestException('Creator Content lesson format must match its selected format.');
+            }
+            nextAuthoringDraft.creatorContentDocument = contentDocument;
+            nextAuthoringDraft.creatorContentDocument = await syncCreatorContentPrimaryLesson(tx, courseId, contentDocument);
+          }
 
           let draftPrice = locked.course.draftPrice;
           let regularPrice = locked.course.price;

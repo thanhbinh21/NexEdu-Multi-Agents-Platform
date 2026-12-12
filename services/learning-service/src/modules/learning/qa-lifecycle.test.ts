@@ -24,6 +24,13 @@ const learnerAuthor: QaLifecycleActor = {
 };
 
 describe('Q&A lifecycle rules', () => {
+  it('keeps another enrolled learner outside the private question', () => {
+    const otherLearner = { ...learnerAuthor, isQuestionAuthor: false };
+    expect(getQaPermissions(baseQuestion, otherLearner)).toMatchObject({ canView: false, canReply: false, canFollowUp: false });
+    expect(getQaPermissions(baseQuestion, learnerAuthor)).toMatchObject({ canView: true, canReply: true });
+    expect(getQaPermissions(baseQuestion, { ...otherLearner, canManage: true })).toMatchObject({ canView: true, canReply: true });
+  });
+
   it('does not treat a learner answer as an official answer', () => {
     expect(stateAfterPublicAnswer('PENDING', { isOfficialAnswer: false, isQuestionAuthor: false }))
       .toBe('PENDING');

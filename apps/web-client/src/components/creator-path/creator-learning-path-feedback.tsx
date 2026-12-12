@@ -142,6 +142,7 @@ export function CreatorLearningPathFeedback({
       });
       setDrafts((current) => ({ ...current, [selectedThread.id]: '' }));
       setReportedUpdates((current) => ({ ...current, [selectedThread.id]: false }));
+      window.dispatchEvent(new Event('creator:work-updated'));
       setNotice('Đã gửi phản hồi. Admin sẽ xem lại tại đây.');
       await loadThreads(false);
     } catch {

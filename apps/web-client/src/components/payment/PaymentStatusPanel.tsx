@@ -228,9 +228,9 @@ export function PaymentStatusPanel({
   };
 
   return (
-    <div className="w-full space-y-3 text-left">
+    <div className="flex w-full flex-col items-stretch gap-3 text-left sm:items-end">
       {!initialPaymentInfo || !isOpen ? (
-        <Button type="button" size="sm" variant="outline" className="gap-2 rounded-xl font-semibold" disabled={isStarting} onClick={handleOpen}>
+        <Button type="button" variant={canStartPayment ? "default" : "outline"} className="h-10 gap-2 font-semibold" disabled={isStarting} onClick={handleOpen}>
           {isStarting ? <Loader2 className="size-4 animate-spin" /> : <ExternalLink className="size-4" />}
           {isStarting
             ? 'Đang kiểm tra đơn...'
@@ -302,18 +302,18 @@ export function PaymentStatusPanel({
           {timedOut ? <p className="mt-3 text-sm text-amber-800">Đã dừng tự kiểm tra sau 2 phút. Nếu đã chuyển khoản, bấm kiểm tra lại để cập nhật thanh toán và quyền học.</p> : null}
           {checkError ? <p role="alert" className="mt-3 text-sm font-medium text-rose-700">{checkError}</p> : null}
 
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button type="button" size="sm" variant="outline" className="gap-2 rounded-xl" disabled={isChecking} onClick={() => { setTimedOut(false); void refreshStatus(true); }}>
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" className="h-10 gap-2" disabled={isChecking} onClick={() => { setTimedOut(false); void refreshStatus(true); }}>
               {isChecking ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
               Kiểm tra lại trạng thái
             </Button>
             {checkoutEnabled && enrollment === 'NOT_ENROLLED' && (qrExpired || qrExpiryUnknown || (canStartPayment && (status !== 'PENDING' || !paymentInfo))) ? (
-              <Button type="button" size="sm" className="rounded-xl" disabled={isStarting} onClick={() => void continuePayment()}>
+              <Button type="button" className="h-10 gap-2" disabled={isStarting} onClick={() => void continuePayment()}>
                 {isStarting ? 'Đang tải thông tin...' : 'Tạo lại mã QR'}
               </Button>
             ) : null}
             {enrollment === 'ACTIVE' ? (
-              <Button asChild size="sm" className="gap-2 rounded-xl">
+              <Button asChild className="h-10 gap-2">
                 <Link href={learnHref || `/learn/${courseId}`} target={learnTarget} rel={learnTarget === '_blank' ? 'noreferrer' : undefined}><CheckCircle2 className="size-4" />Vào học</Link>
               </Button>
             ) : null}

@@ -11,13 +11,14 @@ import { MetricCard } from '@/components/ui/metric-card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { StatusMessage } from '@/components/ui/status-message';
 import { scheduleTask } from '@/lib/schedule-task';
+import { getLearnerQaContext, learnerQaStates } from '@/lib/learning/learner-qa-presentation';
 import { useAppSelector } from '@/lib/redux/hooks';
 
 type QaStatus = QaQuestionList['status'];
 
 const STATUS_OPTIONS: Array<{ value: QaStatus; label: string }> = [
   { value: 'all', label: 'Tất cả' },
-  { value: 'open', label: 'Chưa có trả lời' },
+  { value: 'open', label: 'Chờ Creator phản hồi' },
   { value: 'answered', label: 'Đã có trả lời' },
   { value: 'follow_up', label: 'Hỏi tiếp' },
   { value: 'resolved', label: 'Đã giải quyết' },
@@ -180,13 +181,12 @@ export default function DashboardQaPage() {
                         question.isAnswered ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                       }`}
                     >
-                      {{ PENDING: 'Cần xử lý', ANSWERED: 'Đã phản hồi', FOLLOW_UP: 'Hỏi tiếp', RESOLVED: 'Đã giải quyết', CLOSED: 'Đã đóng' }[question.state]}
+                      {learnerQaStates[question.state].label}
                       {question.lockedAt ? ' · Đã khóa' : !question.effectiveQaEnabled ? ' · Chỉ xem' : ''}
                     </span>
                   </div>
                   <p className="mt-3 text-xs font-semibold text-muted-foreground">
-                    {question.courseTitle || 'Khóa học'}
-                    {question.lessonTitle ? ` · ${question.lessonTitle}` : ''} ·{' '}
+                    {getLearnerQaContext(question.creatorPathTitle, question.courseTitle, question.lessonTitle) || 'Bài học'} ·{' '}
                     {new Date(question.createdAt).toLocaleDateString('vi-VN')}
                   </p>
                 </Link>

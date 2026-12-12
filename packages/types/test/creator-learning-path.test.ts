@@ -32,7 +32,38 @@ const validDocument: CreatorLearningPathDocument = {
 describe('Creator Learning Path contract', () => {
   it('accepts an ordered path with all supported reference kinds', () => {
     expect(parseCreatorLearningPathDocument(validDocument)).toEqual(validDocument);
+    expect(parseCreatorLearningPathDocument(validDocument)).not.toHaveProperty('learningOutcomes');
     expect(() => validateCreatorLearningPathForSubmission(validDocument)).not.toThrow();
+  });
+
+  it('accepts bounded learning outcomes independently from legacy prerequisites', () => {
+    const learningOutcomes = Array.from({ length: 20 }, (_, index) => `${String(index + 1).padStart(2, '0')}${'x'.repeat(298)}`);
+    const document = parseCreatorLearningPathDocument({ ...validDocument, learningOutcomes });
+
+    expect(document.learningOutcomes).toEqual(learningOutcomes);
+    expect(document.prerequisites).toEqual(validDocument.prerequisites);
+    expect(parseCreatorLearningPathDocument({ ...validDocument, learningOutcomes: [] }).learningOutcomes).toEqual([]);
+  });
+
+  it('preserves multiline descriptions exactly while rejecting other control characters', () => {
+    const description = '\t  Bạn sẽ nhận được gì?\r\n- Viết API an toàn\n- Giữ nguyên dữ liệu  \t';
+
+    expect(parseCreatorLearningPathDocument({ ...validDocument, description }).description).toBe(description);
+    expect(() => parseCreatorLearningPathDocument({ ...validDocument, description: 'Mô tả\u0000 sai' }))
+      .toThrow(/INVALID_TEXT/);
+    expect(() => parseCreatorLearningPathDocument({ ...validDocument, goal: 'Mục tiêu\nkhác' }))
+      .toThrow(/INVALID_TEXT/);
+  });
+
+  it.each([
+    ['more than 20 entries', Array.from({ length: 21 }, (_, index) => `Outcome ${index + 1}`), 'INVALID_LEARNING_OUTCOMES'],
+    ['an empty entry', ['   '], 'INVALID_TEXT'],
+    ['an entry longer than 300 characters', ['x'.repeat(301)], 'INVALID_TEXT'],
+    ['control characters', ['Outcome\u0000 detail'], 'INVALID_TEXT'],
+    ['a non-array value', 'Outcome', 'INVALID_LEARNING_OUTCOMES'],
+  ])('rejects invalid learning outcomes (%s)', (_reason, learningOutcomes, errorCode) => {
+    expect(() => parseCreatorLearningPathDocument({ ...validDocument, learningOutcomes }))
+      .toThrow(new RegExp(errorCode));
   });
 
   it('accepts a path thumbnail reference while keeping published URLs optional for drafts', () => {
