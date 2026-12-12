@@ -490,6 +490,7 @@ export function resolveComposerSubmitState(input: {
   workflowUnknown: boolean;
   operatorProposalEdited: boolean;
   companionCapabilitiesLoaded: boolean;
+  companionCapabilitiesLoading: boolean;
   companionCapabilitiesEnabled: boolean;
   operatorCapabilitiesLoaded: boolean;
   operatorCapabilitiesEnabled: boolean;
@@ -542,7 +543,9 @@ export function resolveComposerSubmitState(input: {
   if (!input.companionCapabilitiesLoaded) {
     return {
       canSubmit: false,
-      blockedReason: 'Đang kiểm tra trạng thái trợ lý AI...',
+      blockedReason: input.companionCapabilitiesLoading
+        ? 'Đang kiểm tra trạng thái trợ lý AI...'
+        : 'Không tải được trạng thái trợ lý. Vui lòng thử lại.',
     };
   }
   if (!input.companionCapabilitiesEnabled) {
