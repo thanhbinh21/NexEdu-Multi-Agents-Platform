@@ -25,27 +25,31 @@ export function PageHeader({
   ...props
 }: PageHeaderProps) {
   const isPublic = variant === 'public';
+  const isWorkspace = variant === 'workspace';
 
   return (
     <div
       className={cn(
-        'relative w-full space-y-4 py-4 md:py-6',
+        'relative w-full',
+        isWorkspace
+          ? 'space-y-3 border-b border-slate-200/80 pb-4 pt-1'
+          : 'space-y-4 py-3 md:py-5',
         centered ? 'mx-auto max-w-3xl text-center' : 'w-full',
         className
       )}
       {...props}
     >
-      {breadcrumb && <div className="mb-2 text-xs font-semibold text-muted-foreground">{breadcrumb}</div>}
+      {breadcrumb && <div className="mb-2 text-xs font-medium text-slate-500">{breadcrumb}</div>}
 
       <div
         className={cn(
-          'flex flex-col gap-4',
-          !centered && 'lg:flex-row lg:items-start lg:justify-between'
+          'flex flex-col gap-3',
+          !centered && 'lg:flex-row lg:items-end lg:justify-between'
         )}
       >
-        <div className="min-w-0 space-y-1.5">
+        <div className="min-w-0 space-y-1">
           {eyebrow && (
-            <div className="text-overline text-primary">
+            <div className="text-xs font-semibold text-primary">
               {eyebrow}
             </div>
           )}
@@ -53,8 +57,8 @@ export function PageHeader({
           <div className={cn('flex flex-wrap items-center gap-3', centered && 'justify-center')}>
             <h1
               className={cn(
-                'font-extrabold tracking-tight text-foreground',
-                isPublic ? 'text-3xl md:text-5xl leading-tight' : 'text-2xl md:text-3xl'
+                'font-bold tracking-tight text-slate-900',
+                isPublic ? 'text-3xl md:text-4xl leading-tight' : 'text-2xl md:text-[1.75rem] leading-tight'
               )}
             >
               {title}
@@ -65,7 +69,8 @@ export function PageHeader({
           {description && (
             <p
               className={cn(
-                'text-sm font-medium leading-relaxed text-muted-foreground md:text-base',
+                'text-sm leading-relaxed text-slate-600',
+                isPublic && 'md:text-base',
                 centered ? 'mx-auto max-w-2xl' : 'max-w-3xl'
               )}
             >
@@ -77,7 +82,7 @@ export function PageHeader({
         {actions && (
           <div
             className={cn(
-              'flex shrink-0 flex-wrap items-center gap-2.5 pt-1',
+              'flex shrink-0 flex-wrap items-center gap-2 pt-0.5',
               centered && 'justify-center'
             )}
           >

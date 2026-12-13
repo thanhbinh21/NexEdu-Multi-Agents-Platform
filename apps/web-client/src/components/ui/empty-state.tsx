@@ -31,7 +31,7 @@ export function EmptyState({
   return (
     <Card
       className={cn(
-        'glass-panel border-dashed border-white/80 transition-all',
+        'rounded-2xl border border-dashed border-slate-300/90 bg-white/95 shadow-none',
         className
       )}
       {...props}
@@ -106,7 +106,7 @@ export function ErrorState({
   return (
     <Card
       className={cn(
-        'glass-panel border-dashed border-rose-300/60 bg-rose-50/20',
+        'rounded-2xl border border-rose-200 bg-rose-50/50 shadow-none',
         className
       )}
       {...props}
@@ -169,7 +169,7 @@ export function LoadingState({
   return (
     <Card
       className={cn(
-        'glass-panel border-dashed border-white/80',
+        'rounded-2xl border border-dashed border-slate-300/90 bg-white/95 shadow-none',
         className
       )}
       {...props}
