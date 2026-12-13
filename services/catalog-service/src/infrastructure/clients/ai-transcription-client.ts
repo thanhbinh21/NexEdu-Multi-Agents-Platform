@@ -1,7 +1,11 @@
+import { Agent } from 'undici';
 import { internalHeaders } from '@lms/nestjs-common';
 import { fetchWithTimeout } from '../../lib/http.js';
 import { MAX_AUDIO_BYTES, segmentsSchema } from '../../modules/transcription/transcription-contract.js';
 
+// Long translations can exceed Node fetch's default five-minute wait for response headers.
+const TRANSCRIPTION_TIMEOUT_MS = 600_000;
+const transcriptionAgent = new Agent({ headersTimeout: TRANSCRIPTION_TIMEOUT_MS });
 const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:3007').replace(/\/$/, '');
 
 export type AiTranscriptionProfile = {
@@ -66,7 +70,8 @@ export async function requestAiTranscription(input: {
         'x-transcription-metadata': JSON.stringify({ requestId: input.requestId, duration: input.duration,
           language: input.language, expectedModel: input.expectedModel, targetLanguage: input.targetLanguage }) },
       body: input.audio,
-    }, Math.min(600_000, (input.deadlineAt ?? Date.now() + 600_000) - Date.now()),
+      dispatcher: transcriptionAgent,
+    } as RequestInit, Math.min(TRANSCRIPTION_TIMEOUT_MS, (input.deadlineAt ?? Date.now() + TRANSCRIPTION_TIMEOUT_MS) - Date.now()),
     { dependency: 'ai', capability: 'transcription-generate', operation: 'UNSAFE_WRITE', maxRequestBytes: MAX_AUDIO_BYTES });
   } catch {
     throw new AiTranscriptionClientError();
