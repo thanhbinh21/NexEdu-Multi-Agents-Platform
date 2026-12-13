@@ -612,6 +612,23 @@ describe('NotificationEventsService registered event handlers', () => {
     });
   });
 
+  it('reuses the in-app notification key on path certificate redelivery', async () => {
+    const issued = envelope('path-cert', TOPICS.CERTIFICATE_ISSUED, {
+      certificate_type: 'CREATOR_PATH', certificate_number: 'PATH-123', user_id: 'learner-4',
+      creator_path_id: courseId, creator_path_revision: 2, creator_path_title: 'Python',
+      creator_path_enrollment_manifest_id: courseVersionId, completion_evidence_hash: 'proof', issued_at: timestamp,
+    });
+    for (let i = 0; i < 2; i++) await service.replayDeadLetter(TOPICS.CERTIFICATE_ISSUED, issued);
+    expect(prisma.notification.upsert).toHaveBeenCalledTimes(2);
+    for (const [write] of prisma.notification.upsert.mock.calls) {
+      expect(write).toMatchObject({ where: { eventId: 'path-cert' }, update: {}, create: {
+        type: 'CERTIFICATE_ISSUED', channel: 'IN_APP', userId: 'learner-4', body: expect.stringContaining('Python'),
+        metadata: { route: '/certificates/PATH-123' },
+      } });
+    }
+    expect(mailerLib.sendEmail).not.toHaveBeenCalled();
+  });
+
   it('records completion and certificate events through their registered in-app handlers', async () => {
     const completion = envelope(TOPICS.COMPLETION_DECIDED, TOPICS.COMPLETION_DECIDED, {
       enrollment_id: '123e4567-e89b-12d3-a456-426614174002',

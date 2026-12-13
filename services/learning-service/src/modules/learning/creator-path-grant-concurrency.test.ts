@@ -15,6 +15,21 @@ import { handleCreatorPathOrderCompletedEvent } from '../../infrastructure/messa
 import { LearningController } from './learning.controller.js';
 
 describe('Creator Path grant bounded version reads', () => {
+  it('recovers a completed path on the next manifest request without rewriting a prior certificate', async () => {
+    const pathId = '10000000-0000-4000-8000-000000000001';
+    const findUnique = vi.fn().mockResolvedValue({ status: 'REVOKED' });
+    const controller = new LearningController({ certificate: { findUnique } } as never, {} as never);
+    vi.spyOn(controller as any, 'creatorPathLearningState').mockResolvedValue({
+      registration: { pathId, pathRevision: 2 }, learningMode: 'FREE',
+      contentOrder: ['owned'], completedContentIds: ['owned'], unlockedContentIds: ['owned'], entitledContentIds: ['owned'],
+    });
+    const response = await controller.getLearnerCreatorPathManifest({ headers: {}, user: { userId: 'learner' }, params: { pathId }, query: {}, method: 'GET', url: '' });
+    expect(response.code).toBe(200);
+    expect(findUnique).toHaveBeenCalledWith({ where: { userId_creatorPathId_creatorPathRevision: {
+      userId: 'learner', creatorPathId: pathId, creatorPathRevision: 2,
+    } } });
+  });
+
   it('keeps purchased access available when checking for newer publications fails', async () => {
     const pathId = '10000000-0000-4000-8000-000000000001';
     mocks.syncUpdates.mockRejectedValueOnce(new Error('Catalog unavailable'));
