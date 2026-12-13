@@ -157,7 +157,9 @@ describe('Creator Path order entitlement consumer', () => {
     expect(mocks.transaction).toHaveBeenCalledOnce();
     expect(mocks.enrollmentCreate).toHaveBeenCalledOnce();
     expect(mocks.sourceCreate).toHaveBeenCalledOnce();
-    expect(mocks.outboxUpsert).toHaveBeenCalledOnce();
+    expect(mocks.outboxUpsert.mock.calls.map(([args]) => args.create.topic)).toEqual([
+      'learning.enrollment.created', 'learning.path.enrolled.v1',
+    ]);
     expect(mocks.manifestCreate).toHaveBeenCalledOnce();
   });
 
@@ -262,10 +264,11 @@ describe('Creator Path order entitlement consumer', () => {
     await handleCreatorPathOrderCompletedEvent(prisma, event);
 
     expect(mocks.enrollmentCreate).toHaveBeenCalledTimes(2);
-    expect(mocks.outboxUpsert).toHaveBeenCalledTimes(2);
+    expect(mocks.outboxUpsert).toHaveBeenCalledTimes(3);
     expect(mocks.outboxUpsert.mock.calls.map(([args]) => args.create.dedupeKey)).toEqual([
       `learning.enrollment.created:${orderId}:${contentId}`,
       `learning.enrollment.created:${orderId}:${secondContentId}`,
+      `learning.path.enrolled.v1:${orderId}`,
     ]);
   });
 
@@ -324,7 +327,9 @@ describe('Creator Path order entitlement consumer', () => {
     expect(mocks.getCourseVersionById).toHaveBeenCalledTimes(12);
     expect(mocks.enrollmentCreate).toHaveBeenCalledTimes(12);
     expect(mocks.sourceCreate).toHaveBeenCalledTimes(12);
-    expect(mocks.outboxUpsert).toHaveBeenCalledTimes(12);
+    const topics = mocks.outboxUpsert.mock.calls.map(([args]) => args.create.topic);
+    expect(topics.filter(topic => topic === 'learning.enrollment.created')).toHaveLength(12);
+    expect(topics.filter(topic => topic === 'learning.path.enrolled.v1')).toHaveLength(1);
     expect(mocks.manifestCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
       requestKey: orderId,
       manifest: expect.objectContaining({ entries: expect.arrayContaining(entries.map((entry) => expect.objectContaining({

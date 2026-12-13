@@ -8,6 +8,7 @@ import {
   type AdminNotificationHistoryDto,
   type PaginationDto,
 } from '@/app/actions/admin';
+import { canRetryNotification } from '@/lib/notifications/direct-notification';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import {
   AdminDataState,
@@ -56,18 +57,6 @@ function notificationStatusLabel(item: AdminNotificationHistoryDto): string {
   if (item.status === 'FAILED') return 'Thất bại';
   if (item.status === 'PENDING') return 'Chờ xử lý';
   return item.status;
-}
-
-function canRetryNotification(item: AdminNotificationHistoryDto): boolean {
-  if (item.status !== 'FAILED' || item.channel !== 'EMAIL') return false;
-  if (item.sourceService === 'auth-service' || item.metadata?.securityEventType) return false;
-  if (item.lastError === 'EMAIL_DELIVERY_UNCERTAIN') return false;
-  return (
-    item.type === 'PAYMENT_SUCCESS'
-    || item.type === 'ENROLLMENT_CREATED'
-    || item.type === 'ADMIN_BROADCAST'
-    || (item.type === 'SYSTEM' && (item.sourceResourceType === 'ADMIN_DIRECT' || item.metadata?.directMessage === true))
-  );
 }
 
 export default function AdminNotificationsPage() {

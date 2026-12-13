@@ -1,3 +1,4 @@
+import type { AdminNotificationHistoryDto } from '@/app/actions/admin';
 import { sendDirectAdminNotificationAction } from '@/app/actions/admin/ops';
 
 type Input = Omit<Parameters<typeof sendDirectAdminNotificationAction>[0], 'commandId'>;
@@ -41,4 +42,19 @@ export async function sendDirectNotification(input: Input): Promise<{
   } catch {
     return unknown;
   }
+}
+
+export function canRetryNotification(item: AdminNotificationHistoryDto): boolean {
+  if (item.status !== 'FAILED' || item.channel !== 'EMAIL') return false;
+  if (item.sourceService === 'auth-service' || item.metadata?.securityEventType) return false;
+  if (item.lastError === 'EMAIL_DELIVERY_UNCERTAIN') return false;
+  if (item.sourceResourceType === 'DUAL_NOTIFICATION') {
+    return item.lastError === 'EMAIL_DELIVERY_RETRYABLE' || item.lastError === 'EMAIL_DELIVERY_UNAVAILABLE';
+  }
+  return (
+    item.type === 'PAYMENT_SUCCESS'
+    || item.type === 'ENROLLMENT_CREATED'
+    || item.type === 'ADMIN_BROADCAST'
+    || (item.type === 'SYSTEM' && (item.sourceResourceType === 'ADMIN_DIRECT' || item.metadata?.directMessage === true))
+  );
 }

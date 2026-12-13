@@ -355,15 +355,17 @@ export class NotificationService {
   }
 
   async listMine(userId: string, unreadOnly: boolean, limit: number, cursor?: string) {
+    // Keep legacy email-only notices visible while excluding delivery receipts paired with an in-app row.
+    const feed = { userId, OR: [{ sourceResourceType: null }, { sourceResourceType: { not: 'DUAL_NOTIFICATION' } }] };
     const [notifications, unreadCount] = await withRetry(() =>
       Promise.all([
         this.prisma.notification.findMany({
-          where: { userId, ...(unreadOnly ? { readAt: null } : {}) },
+          where: { ...feed, ...(unreadOnly ? { readAt: null } : {}) },
           orderBy: { createdAt: 'desc' },
           take: limit + 1,
           ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
         }),
-        this.prisma.notification.count({ where: { userId, readAt: null } }),
+        this.prisma.notification.count({ where: { ...feed, readAt: null } }),
       ]),
     );
     const hasMore = notifications.length > limit;

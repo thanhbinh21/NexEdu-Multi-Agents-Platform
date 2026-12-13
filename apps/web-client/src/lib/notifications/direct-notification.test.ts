@@ -51,3 +51,13 @@ it.each(['FAILED', 'PENDING'])('does not report a %s retry as successful', async
   api.mockResolvedValueOnce({ success: true, code: 200, message: '', data: { id: 'id', status }, trace_id: '' });
   expect(await retryAdminNotificationAction('id')).toMatchObject({ success: false, data: null });
 });
+
+it.each(['EARNING_HELD', 'EARNING_AVAILABLE', 'ENROLLMENT_CREATED'])('offers safe retry for %s email only', async type => {
+  const { canRetryNotification } = await import('./direct-notification');
+  const item = { type, channel: 'EMAIL', status: 'FAILED', sourceResourceType: 'DUAL_NOTIFICATION', lastError: 'EMAIL_DELIVERY_RETRYABLE' };
+  expect(canRetryNotification(item as never)).toBe(true);
+  expect(canRetryNotification({ ...item, status: 'SENT' } as never)).toBe(false);
+  expect(canRetryNotification({ ...item, channel: 'IN_APP' } as never)).toBe(false);
+  expect(canRetryNotification({ ...item, lastError: 'EMAIL_DELIVERY_UNCERTAIN' } as never)).toBe(false);
+  expect(canRetryNotification({ ...item, lastError: 'EMAIL_DISABLED_BY_CONFIG' } as never)).toBe(false);
+});

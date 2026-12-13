@@ -45,6 +45,8 @@ export async function createInstructorEarningForCompletedOrder(
     earning_id: created.id,
     order_id: order.id,
     creator_id: order.instructorId,
+    gross_amount_vnd: split.gross,
+    platform_fee_vnd: split.platformFee,
     amount_vnd: created.netAmount.toNumber(),
     available_at: availableAt.toISOString(),
   };
@@ -60,7 +62,7 @@ export async function createInstructorEarningForCompletedOrder(
 export async function releaseMatureInstructorEarnings(prisma: PrismaService, now = new Date(), signal?: AbortSignal): Promise<number> {
   const candidates = await prisma.instructorEarning.findMany({
     where: { status: 'HELD', availableAt: { lte: now } },
-    select: { id: true, orderId: true, instructorId: true, courseId: true, creatorPathId: true, netAmount: true },
+    select: { id: true, orderId: true, instructorId: true, courseId: true, creatorPathId: true, grossAmount: true, platformFee: true, netAmount: true },
     orderBy: { availableAt: 'asc' },
     take: 100,
   });
@@ -91,6 +93,8 @@ export async function releaseMatureInstructorEarnings(prisma: PrismaService, now
           earning_id: earning.id,
           order_id: earning.orderId,
           creator_id: earning.instructorId,
+          gross_amount_vnd: Number(earning.grossAmount),
+          platform_fee_vnd: Number(earning.platformFee),
           amount_vnd: earning.netAmount.toNumber(),
           available_at: now.toISOString(),
         });

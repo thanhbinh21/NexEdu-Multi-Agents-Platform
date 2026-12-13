@@ -233,6 +233,8 @@ describe('NotificationController', () => {
       prismaMock.notification.count.mockResolvedValue(0);
 
       await notificationController.listMyNotifications(req, res);
+      expect(prismaMock.notification.findMany.mock.calls[0][0].where).toMatchObject({ OR: [{ sourceResourceType: null }, { sourceResourceType: { not: 'DUAL_NOTIFICATION' } }] });
+      expect(prismaMock.notification.count.mock.calls[0][0].where).toMatchObject({ OR: [{ sourceResourceType: null }, { sourceResourceType: { not: 'DUAL_NOTIFICATION' } }] });
       expect(res.status).toHaveBeenCalledWith(200);
       expect(jsonMock).toHaveBeenCalledWith(
         expect.objectContaining({

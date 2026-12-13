@@ -50,6 +50,43 @@ it('never verifies a simulated transactional email as sent', async () => {
   }
 }, 15000);
 
+it('deduplicates both path recipients without counting email receipts as unread', async () => {
+  const target = resolveDevelopmentTarget('platform');
+  await verifyDevelopmentTarget(target);
+  expect(process.env.DATABASE_URL === target.connectionString).toBe(true);
+  const db = new PrismaClient();
+  const rollback = new Error('rollback fixture');
+  const topic = TOPICS.PATH_ENROLLED;
+  const event = {
+    event_id: randomUUID(), event_type: topic, trace_id: randomUUID(), timestamp: new Date().toISOString(),
+    data: { user_id: randomUUID(), creator_id: randomUUID(), creator_path_id: randomUUID(), path_title: 'HTTP', path_revision: 1 },
+  };
+  vi.stubEnv('AUTH_EMAIL_MODE', 'mock');
+  vi.stubEnv('DEMO_NOTIFICATION_FAIL_ATTEMPTS', '0');
+  try {
+    await expect(db.$transaction(async tx => {
+      const worker = new NotificationEventsService(tx as never, new EmailDeliveryService(new DrainTracker()));
+      const feed = new NotificationService(tx as never);
+      await worker.replayDeadLetter(topic, event);
+      await worker.replayDeadLetter(topic, event);
+      for (const userId of [event.data.user_id, event.data.creator_id]) {
+        const rows = await tx.notification.findMany({ where: { userId } });
+        expect(rows).toHaveLength(2);
+        expect(rows.find(row => row.channel === 'EMAIL')).toMatchObject({ status: 'MOCKED', sentAt: null, attemptCount: 1 });
+        expect(await feed.listMine(userId, true, 10)).toMatchObject({
+          unreadCount: 1, items: [{ channel: 'IN_APP', status: 'SENT' }],
+        });
+      }
+      expect((await worker.verifyDeadLetter(topic, event.event_id)).verified).toBe(false);
+      throw rollback;
+    }, { timeout: 15000 })).rejects.toBe(rollback);
+    expect(await db.notification.count({ where: { eventId: { startsWith: event.event_id } } })).toBe(0);
+  } finally {
+    vi.unstubAllEnvs();
+    await db.$disconnect();
+  }
+}, 30000);
+
 it('locks both channel keys together and rolls back BOTH before dispatch', async () => {
   const target = resolveDevelopmentTarget('platform');
   await verifyDevelopmentTarget(target);

@@ -18,7 +18,10 @@ const fixture = {
   orderIds: [randomUUID(), randomUUID(), randomUUID()],
   lines: ['purchase-a', 'purchase-b', 'purchase-c'],
 };
-const outboxKeys = fixture.orderIds.map((orderId) => `learning.enrollment.created:${orderId}:${fixture.contentId}`);
+const outboxKeys = fixture.orderIds.flatMap(orderId => [
+  `learning.enrollment.created:${orderId}:${fixture.contentId}`,
+  `learning.path.enrolled.v1:${orderId}`,
+]);
 
 function contentDocument() {
   return {
@@ -136,6 +139,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Creator Path entitle
     expect(enrollment.entitlementSources).toHaveLength(1);
     expect(await prisma.creatorPathEnrollmentManifest.count({ where: { requestKey: fixture.orderIds[0] } })).toBe(1);
     expect(await prisma.outboxEvent.count({ where: { dedupeKey: outboxKeys[0] } })).toBe(1);
+    expect(await prisma.outboxEvent.count({ where: { dedupeKey: outboxKeys[1] } })).toBe(1);
 
     await prisma.enrollmentEntitlementSource.create({ data: {
       enrollmentId: enrollment.id,
@@ -174,6 +178,6 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Creator Path entitle
     expect(enrollment.entitlementSources.filter((source) => !source.revokedAt)).toHaveLength(1);
     expect((await prisma.certificate.findUniqueOrThrow({ where: { id: certificate.id } })).status).toBe('REVOKED');
     expect(await prisma.creatorPathEnrollmentManifest.count({ where: { requestKey: { in: [fixture.orderIds[0], fixture.orderIds[2]] } } })).toBe(2);
-    expect(await prisma.outboxEvent.count({ where: { dedupeKey: { in: outboxKeys } } })).toBe(2);
+    expect(await prisma.outboxEvent.count({ where: { dedupeKey: { in: outboxKeys } } })).toBe(4);
   }, 60_000);
 });

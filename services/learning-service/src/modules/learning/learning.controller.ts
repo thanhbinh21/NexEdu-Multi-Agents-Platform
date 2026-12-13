@@ -27,7 +27,7 @@ import { type Request, createResponseAdapter } from '../../common/http.js';
 import { CompletionService } from './completion.service.js';
 import { generateCertificateNumber } from './completion-evaluator.js';
 import { computeEvidenceHash, validateLessonCompletionEvidence } from './lesson-evidence.js';
-import { enqueueEnrollmentCreatedOutbox, enqueueCertificateIssuedOutbox, enqueueQaAnswerCreatedOutbox, enqueueQaFollowUpCreatedOutbox, enqueueQaQuestionCreatedOutbox } from '../../infrastructure/messaging/outbox.js';
+import { enqueuePathEnrolledOutbox, enqueueEnrollmentCreatedOutbox, enqueueCertificateIssuedOutbox, enqueueQaAnswerCreatedOutbox, enqueueQaFollowUpCreatedOutbox, enqueueQaQuestionCreatedOutbox } from '../../infrastructure/messaging/outbox.js';
 import {
   deriveLearnerReportStatus,
   getLearnerAttention,
@@ -574,6 +574,8 @@ export class LearningController {
   private async applyCreatorPathGrant(
     normalized: CreatorPathGrantRequest,
     entries: CreatorPathGrantEntry[],
+    creatorId?: string,
+    traceId?: string,
   ): Promise<{ status: 200 | 201 | 409; message: string; data: unknown }> {
     const entryContentIds = new Set(entries.map((entry) => entry.contentId));
     if (normalized.contentOrder.length !== entryContentIds.size
@@ -662,6 +664,12 @@ export class LearningController {
             manifest: result as unknown as Prisma.InputJsonValue,
           },
         });
+        if (creatorId && normalized.pathTitle) {
+          await enqueuePathEnrolledOutbox(tx, {
+            user_id: normalized.userId, creator_id: creatorId, creator_path_id: normalized.pathId,
+            path_revision: normalized.pathRevision, path_title: normalized.pathTitle,
+          }, traceId);
+        }
         return result;
       });
       return { status: 201, message: 'Creator Path entitlement manifest recorded', data: manifest };
@@ -2703,7 +2711,7 @@ export class LearningController {
         pathTitle: pathManifest.title, pathSlug: pathManifest.pathSlug, manifest: { entries: [] },
       };
       normalized.requestHash = hashEvidence({ ...normalized, requestHash: undefined, entries });
-      const result = await this.applyCreatorPathGrant(normalized, entries);
+      const result = await this.applyCreatorPathGrant(normalized, entries, pathManifest.creatorId, traceId);
       return res.status(result.status).json({ success: result.status < 400, code: result.status, message: result.message, data: result.data, trace_id: traceId });
     } catch (error) {
       logger.warn({ errorCode: 'CREATOR_PATH_REGISTRATION_FAILED', pathId, userId, traceId }, 'Creator Path free registration failed');
