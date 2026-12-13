@@ -34,10 +34,7 @@ function privateEndpoint(value: string | undefined): URL | undefined {
 let sdk: NodeSDK | undefined;
 let spans: BatchSpanProcessor | undefined;
 let reader: PeriodicExportingMetricReader | undefined;
-// The HTTP agent connects only to the read-only SSH socket mount in remote mode.
-const remote = process.env.NODE_ENV === 'production' && process.env.MONITORING_MODE === 'remote';
-const transport = remote ? { httpAgentOptions: { socketPath: '/run/nexedu-obs/otlp.sock', keepAlive: false } } : {};
-const endpoint = privateEndpoint(remote ? 'http://127.0.0.1:4318' : process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
+const endpoint = privateEndpoint(process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
 const enabled = endpoint && process.env.OTEL_SDK_DISABLED?.toLowerCase() !== 'true';
 if (!enabled) {
   try { process.stderr.write('{"event":"telemetry.disabled","code":"TELEMETRY_DISABLED"}\n'); } catch { /* Logging availability does not gate startup. */ }
@@ -53,18 +50,18 @@ try {
     diag.setLogger(safeDiagnostics, { logLevel: DiagLogLevel.ERROR, suppressOverrideMessage: true });
     if (enabled) {
       const base = endpoint!.href.replace(/\/$/, '');
-      spans = new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ ...transport, url: `${base}/v1/traces`, timeoutMillis: 1000 }),
+      spans = new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: `${base}/v1/traces`, timeoutMillis: 1000 }),
         maxQueueSize: 512, maxExportBatchSize: 128, scheduledDelayMillis: 1000, exportTimeoutMillis: 2000,
       });
       reader = new PeriodicExportingMetricReader({
-        exporter: new OTLPMetricExporter({ ...transport, url: `${base}/v1/metrics`, timeoutMillis: 1000, concurrencyLimit: 1 }),
+        exporter: new OTLPMetricExporter({ url: `${base}/v1/metrics`, timeoutMillis: 1000, concurrencyLimit: 1 }),
         exportIntervalMillis: 10000, exportTimeoutMillis: 2000,
       });
     }
     const service = process.env.OTEL_SERVICE_NAME || '';
     const role = process.env.NEXEDU_PROCESS_ROLE || 'api';
     sdk = new NodeSDK({
-      resource: resourceFromAttributes({ ...(remote ? { deployment_environment: 'production' } : {}), 'service.name': SERVICES.has(service) ? service : 'nexedu', 'service.role': ROLES.has(role) ? role : 'api' }),
+      resource: resourceFromAttributes({ 'service.name': SERVICES.has(service) ? service : 'nexedu', 'service.role': ROLES.has(role) ? role : 'api' }),
       autoDetectResources: false, resourceDetectors: [], instrumentations: [], logRecordProcessors: [],
       textMapPropagator: new W3CTraceContextPropagator(),
       sampler: new ParentBasedSampler({ root: new TraceIdRatioBasedSampler(

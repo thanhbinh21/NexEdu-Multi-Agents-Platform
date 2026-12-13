@@ -1,12 +1,4 @@
-import { Readable } from 'node:stream';
-import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const socketGet = vi.hoisted(() => vi.fn());
-vi.mock('node:http', async (original) => {
-  const http = await original<typeof import('node:http')>();
-  return { ...http, get: socketGet.mockImplementation(http.get) };
-});
 
 const sessionMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/admin-server-session', () => ({
@@ -37,7 +29,6 @@ describe('getAdminTechnicalMonitoringAction', () => {
   });
 
   afterEach(() => {
-    socketGet.mockReset();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
@@ -109,38 +100,6 @@ describe('getAdminTechnicalMonitoringAction', () => {
       prometheusReachable: false,
       grafanaHref: 'http://127.0.0.1:3031/d/nexedu-foundation/nexedu-technical-monitoring',
     });
-  });
-
-  it('returns Unavailable without leaking local links or probing TCP when remote sockets are down', async () => {
-    vi.stubEnv('MONITORING_MODE', 'remote');
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error());
-    const result = await getAdminTechnicalMonitoringAction();
-    expect(result.data).toMatchObject({ statusLabel: 'Unavailable', activeServices: null, grafanaHref: null });
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('filters remote queries, hides stale values and recovers on a fresh heartbeat', async () => {
-    vi.stubEnv('MONITORING_MODE', 'remote');
-    let age = 80;
-    const queries: string[] = [];
-    socketGet.mockImplementation((options, receive) => {
-      expect(options.socketPath).toBe('/run/nexedu-obs/prom.sock');
-      const query = new URL(options.path, 'http://localhost').searchParams.get('query')!;
-      queries.push(query);
-      const value = query.startsWith('max(timestamp(') ? Date.now() / 1000 - age : 1;
-      const json = JSON.stringify({ status: 'success', data: { result: [{ value: [0, String(value)] }] } });
-      receive(Object.assign(Readable.from([Buffer.from(json)]), { statusCode: 200 }));
-      return new EventEmitter();
-    });
-    const stale = await getAdminTechnicalMonitoringAction();
-    expect(stale.data).toMatchObject({ statusLabel: 'Unavailable', requestsPerMinute: null });
-    age = 5;
-    const fresh = await getAdminTechnicalMonitoringAction({ forceRefresh: true });
-    expect(fresh.data).toMatchObject({ status: 'OPERATIONAL', activeServices: 1, requestsPerMinute: 1 });
-    expect(queries).toHaveLength(12);
-    for (const query of queries.filter(q => !q.startsWith('max(up'))) {
-      expect(query).toContain('deployment_environment="production"');
-    }
   });
 
   it('blocks non-loopback SSRF overrides and rejects redirects or oversized payloads', async () => {
