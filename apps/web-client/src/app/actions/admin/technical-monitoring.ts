@@ -1,6 +1,5 @@
 'use server';
 
-import { get } from 'node:http';
 import { getServerAdminSession } from '@/lib/auth/admin-server-session';
 import type { ApiResponse } from '@/lib/server/api-client';
 import type {
@@ -74,35 +73,6 @@ async function readBoundedText(response: Response): Promise<string | null> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-// Fixed destination, no redirects, no browser-provided paths or queries.
-function remoteQuery(path: string, signal: AbortSignal): Promise<{ ok: boolean; json?: unknown }> {
-  return new Promise((resolve) => {
-    const fail = () => resolve({ ok: false });
-    const request = get({ socketPath: '/run/nexedu-obs/prom.sock', path, signal, agent: false }, (res) => {
-      if (res.statusCode !== 200) {
-        res.destroy();
-        return fail();
-      }
-      const chunks: Buffer[] = [];
-      let size = 0;
-      res.on('error', fail);
-      res.on('data', (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > MAX_BODY_BYTES) {
-          res.destroy();
-          return fail();
-        }
-        chunks.push(chunk);
-      });
-      res.on('end', () => {
-        try { resolve({ ok: true, json: JSON.parse(Buffer.concat(chunks).toString('utf8')) }); }
-        catch { fail(); }
-      });
-    });
-    request.on('error', fail);
-  });
-}
-
 async function boundedProbeJson(url: string, overallSignal: AbortSignal): Promise<{ ok: boolean; json?: unknown }> {
   const probeController = new AbortController();
   const timer = setTimeout(() => probeController.abort(), PROBE_TIMEOUT_MS);
@@ -113,10 +83,6 @@ async function boundedProbeJson(url: string, overallSignal: AbortSignal): Promis
   }
   overallSignal.addEventListener('abort', onOverallAbort, { once: true });
   try {
-    if (process.env.MONITORING_MODE === 'remote') {
-      const target = new URL(url);
-      return await remoteQuery(target.pathname + target.search, probeController.signal);
-    }
     const response = await fetch(url, {
       method: 'GET',
       redirect: 'error',
@@ -152,13 +118,6 @@ async function queryPrometheusScalar(
   promql: string,
   overallSignal: AbortSignal,
 ): Promise<{ reachable: boolean; value: number | null }> {
-  if (process.env.MONITORING_MODE === 'remote') {
-    const heartbeat = 'nexedu_service_process_heartbeat{deployment_environment="production"}';
-    if (promql === PROMQL_LATEST_SNAPSHOT) promql = `max(timestamp(${heartbeat}))`;
-    else if (promql === PROMQL_ACTIVE_SERVICES) promql = `count(timestamp(${heartbeat}) > time() - 45)`;
-    else promql = promql.replace(/http_server_request_duration_seconds_(count|bucket)(\{)?/g,
-      (_, metric, open) => `http_server_request_duration_seconds_${metric}{deployment_environment="production"${open ? ',' : '}'}`);
-  }
   const url = `${prometheusBase}/api/v1/query?query=${encodeURIComponent(promql)}`;
   const res = await boundedProbeJson(url, overallSignal);
   if (!res.ok) return { reachable: false, value: null };
@@ -228,7 +187,6 @@ export async function getAdminTechnicalMonitoringAction(options?: {
     };
   }
 
-  const remote = process.env.MONITORING_MODE === 'remote';
   const grafanaBase = resolveMonitoringBase(process.env.NEXEDU_GRAFANA_URL, 'http://127.0.0.1:3031');
   const prometheusBase = resolveMonitoringBase(process.env.NEXEDU_PROMETHEUS_URL, 'http://127.0.0.1:9090');
   const grafanaHref = grafanaBase.startsWith('http://grafana')
@@ -241,7 +199,7 @@ export async function getAdminTechnicalMonitoringAction(options?: {
   try {
     // Two bounded batches of <= 4 concurrent probes inside the 2s overall timeout budget.
     const [grafanaRes, rpsRes, p95Res, errorRes] = await Promise.all([
-      remote ? null : boundedProbeJson(`${grafanaBase}/api/health`, overallController.signal),
+      boundedProbeJson(`${grafanaBase}/api/health`, overallController.signal),
       queryPrometheusScalar(prometheusBase, PROMQL_RPS_PER_MIN, overallController.signal),
       queryPrometheusScalar(prometheusBase, PROMQL_P95_MS, overallController.signal),
       queryPrometheusScalar(prometheusBase, PROMQL_ERROR_PCT, overallController.signal),
@@ -253,7 +211,7 @@ export async function getAdminTechnicalMonitoringAction(options?: {
       queryPrometheusScalar(prometheusBase, PROMQL_LATEST_SNAPSHOT, overallController.signal),
     ]);
 
-    const grafanaReachable = grafanaRes?.ok ?? null;
+    const grafanaReachable = grafanaRes.ok;
     const prometheusReachable = rpsRes.reachable || p95Res.reachable || errorRes.reachable || collectorRes.reachable;
     const collectorUp = collectorRes.value === 1;
 
@@ -265,18 +223,7 @@ export async function getAdminTechnicalMonitoringAction(options?: {
     let statusLabel = 'Gián đoạn';
     let summary = 'Một phần hệ thống giám sát chưa phản hồi hoặc dữ liệu thu thập bị gián đoạn.';
 
-    const unavailable = remote && (!collectorUp || staleSeconds === null || staleSeconds > 45 || !activeRes.value);
-    if (unavailable) {
-      status = 'UNKNOWN';
-      statusLabel = 'Unavailable';
-      summary = 'Chưa có số liệu mới. Trang sẽ tự động kiểm tra lại.';
-    } else if (remote && (!rpsRes.reachable || !p95Res.reachable || !errorRes.reachable)) {
-      summary = 'Một số chỉ số chưa phản hồi. Trang sẽ tự động kiểm tra lại.';
-    } else if (remote) {
-      status = 'OPERATIONAL';
-      statusLabel = 'Hoạt động';
-      summary = 'Đang nhận số liệu giám sát kỹ thuật.';
-    } else if (!prometheusReachable && !grafanaReachable) {
+    if (!prometheusReachable && !grafanaReachable) {
       status = 'UNKNOWN';
       statusLabel = 'Chưa xác định';
       summary = 'Chế độ giám sát đang bật nhưng chưa kết nối được tới lớp thu thập số liệu.';
@@ -299,13 +246,13 @@ export async function getAdminTechnicalMonitoringAction(options?: {
       status,
       statusLabel,
       summary,
-      requestsPerMinute: unavailable ? null : roundMetric(rpsRes.value, 1),
-      p95LatencyMs: unavailable ? null : roundMetric(p95Res.value, 0),
-      errorRatePct: unavailable ? null : roundMetric(errorRes.value, 2),
-      activeServices: unavailable ? null : activeRes.value !== null ? Math.round(activeRes.value) : null,
+      requestsPerMinute: roundMetric(rpsRes.value, 1),
+      p95LatencyMs: roundMetric(p95Res.value, 0),
+      errorRatePct: roundMetric(errorRes.value, 2),
+      activeServices: activeRes.value !== null ? Math.round(activeRes.value) : null,
       freshnessAt,
       staleSeconds,
-      grafanaHref: remote ? null : grafanaHref,
+      grafanaHref,
       grafanaReachable,
       prometheusReachable,
       checkedAt,

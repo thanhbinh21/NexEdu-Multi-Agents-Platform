@@ -25,16 +25,20 @@ x-service-defaults: &service-defaults
 services:
   otel-collector:
     profiles: [monitoring]
+    restart: unless-stopped
     networks: [default, ai-internal, observability, observability-host]
 
   prometheus:
     profiles: [monitoring]
+    restart: unless-stopped
 
   jaeger:
     profiles: [monitoring]
+    restart: unless-stopped
 
   grafana:
     profiles: [monitoring]
+    restart: unless-stopped
     env_file: ${OBSERVABILITY_ENV_FILE:-./observability/.env.production}
     environment: !override
       GF_AUTH_ANONYMOUS_ENABLED: "false"

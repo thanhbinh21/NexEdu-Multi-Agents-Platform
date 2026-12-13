@@ -66,16 +66,6 @@ describe('telemetry preload', () => {
     },
   );
 
-  it('tags remote samples even with no network endpoint configured', async () => {
-    vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('MONITORING_MODE', 'remote');
-    vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', '');
-    vi.stubEnv('OTEL_SDK_DISABLED', 'false');
-    telemetry = await import('../src/telemetry');
-    await telemetry.flushTelemetry();
-    expect(exported.metricData[0]?.resource.attributes.deployment_environment).toBe('production');
-  });
-
   it('exports manually recorded spans and metrics without process/env attributes or raw exporter errors', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', 'http://otel-collector:4318');

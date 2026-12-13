@@ -61,7 +61,7 @@ describe('production deploy runtime contract', () => {
     for (const service of ['otel-collector', 'prometheus', 'jaeger', 'grafana']) {
       const section = base.match(new RegExp(`  ${service}:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nvolumes:|$)`))?.[0] ?? '';
       expect(section).not.toContain('profiles:');
-      expect(production).toMatch(new RegExp(`  ${service}:\\n    profiles: \\[monitoring\\]`));
+      expect(production).toMatch(new RegExp(`  ${service}:\\n    profiles: \\[monitoring\\]\\n    restart: unless-stopped`));
     }
     const collector = production.split('  otel-collector:\n')[1]?.split('\n  prometheus:')[0];
     expect(collector).toContain('networks: [default, ai-internal, observability, observability-host]');

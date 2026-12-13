@@ -8,8 +8,6 @@
     "packages/*"
   ],
   "scripts": {
-    "obs:start": "node scripts/operations/remote-obs.mjs start",
-    "obs:stop": "node scripts/operations/remote-obs.mjs stop",
     "dev": "node scripts/development/dev-services.mjs --without-monitoring",
     "dev:all": "node scripts/development/dev-services.mjs",
     "dev:bootstrap": "node scripts/development/dev-services.mjs --bootstrap",
