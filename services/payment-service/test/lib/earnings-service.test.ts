@@ -95,7 +95,7 @@ describe('createInstructorEarning', () => {
     expect(tx.outboxEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({
         topic: 'payment.earning.held.v1',
-        payload: expect.objectContaining({ available_at: '2026-01-08T00:00:00.000Z', amount_vnd: 60 }),
+        payload: expect.objectContaining({ available_at: '2026-01-08T00:00:00.000Z', amount_vnd: 60, gross_amount_vnd: 100, platform_fee_vnd: 40 }),
       }),
     }));
   });
@@ -131,6 +131,22 @@ describe('createInstructorEarning', () => {
     await expect(createInstructorEarning(database as never, '11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100)).rejects.toThrow(/does not match accepted order/);
 
     expect(tx.instructorEarning.create).not.toHaveBeenCalled();
+  });
+
+  it('publishes the stored split when HELD becomes AVAILABLE', async () => {
+    const tx = setup();
+    const order = await tx.order.findUnique();
+    const earning = await tx.instructorEarning.create({ data: {
+      instructorId: order.instructorId, orderId: order.id, grossAmount: 100, netAmount: 60, platformFee: 40,
+    } });
+    database.instructorEarning.findMany.mockResolvedValue([earning]);
+    database.order.findMany.mockResolvedValue([order]);
+    Object.assign(tx.instructorEarning, { updateMany: vi.fn().mockResolvedValue({ count: 1 }) });
+    expect(await releaseMatureInstructorEarnings(database as never)).toBe(1);
+    expect(tx.outboxEvent.upsert.mock.calls[0][0].create).toMatchObject({
+      topic: 'payment.earning.available.v1',
+      payload: { creator_id: 'instructor-1', gross_amount_vnd: 100, platform_fee_vnd: 40, amount_vnd: 60 },
+    });
   });
 
   it('does not release held earnings if a refund commits before the hold worker gets the order lock', async () => {

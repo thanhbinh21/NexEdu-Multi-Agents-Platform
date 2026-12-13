@@ -57,13 +57,13 @@ const TYPE_META: Record<
     bg: 'bg-emerald-500/10',
   },
   EARNING_AVAILABLE: {
-    label: 'Doanh thu khả dụng',
+    label: 'Thu nhập khả dụng',
     icon: Wallet,
     color: 'text-emerald-600',
     bg: 'bg-emerald-500/10',
   },
   EARNING_HELD: {
-    label: 'Doanh thu đang giữ',
+    label: 'Thu nhập đang giữ',
     icon: Clock3,
     color: 'text-amber-600',
     bg: 'bg-amber-500/10',

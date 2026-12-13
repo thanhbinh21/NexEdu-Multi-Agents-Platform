@@ -4,6 +4,8 @@ import {
   CertificateIssuedSchema,
   CompletionDecidedSchema,
   EnrollmentCreatedSchema,
+  PathEnrolledSchema,
+  type PathEnrolledEvent,
   QaAnswerCreatedSchema,
   QaFollowUpCreatedSchema,
   QaQuestionCreatedSchema,
@@ -32,7 +34,8 @@ const TERMINAL_RETRY_AT = new Date('9999-12-31T00:00:00.000Z');
 type LearningOutboxTx = Pick<PrismaClient, 'outboxEvent'>;
 
 function validateLearningOutboxPayload(topic: string, payload: unknown) {
-  const schema = topic === TOPICS.ENROLLMENT_CREATED
+  const schema = topic === TOPICS.PATH_ENROLLED ? PathEnrolledSchema
+    : topic === TOPICS.ENROLLMENT_CREATED
     ? EnrollmentCreatedSchema
     : topic === TOPICS.COMPLETION_DECIDED
       ? CompletionDecidedSchema
@@ -57,6 +60,10 @@ function isUuid(value: string): boolean {
 }
 
 function expectedOutboxIdentity(topic: string, data: any): { eventKey: string; dedupeKey: string } | null {
+  if (topic === TOPICS.PATH_ENROLLED) {
+    const key = data.order_id ?? JSON.stringify([data.user_id, data.creator_path_id, data.path_revision]);
+    return { eventKey: data.user_id, dedupeKey: `${topic}:${key}` };
+  }
   const identity = topic === TOPICS.ENROLLMENT_CREATED
     ? { eventKey: data.user_id, id: `${data.order_id}:${data.course_id}` }
     : topic === TOPICS.COMPLETION_DECIDED
@@ -199,6 +206,13 @@ async function enqueueDomainOutbox(
     select: { id: true },
   });
   return { id: outbox.id, created: true };
+}
+
+export function enqueuePathEnrolledOutbox(
+  tx: LearningOutboxTx, data: PathEnrolledEvent, traceId?: string, causationId?: string,
+) {
+  const { dedupeKey } = expectedOutboxIdentity(TOPICS.PATH_ENROLLED, data)!;
+  return enqueueDomainOutbox(tx, TOPICS.PATH_ENROLLED, dedupeKey, data.user_id, data, traceId, causationId);
 }
 
 export function enqueueCompletionDecidedOutbox(
@@ -347,6 +361,9 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
       if (event.topic === TOPICS.ENROLLMENT_CREATED) {
         publishAttempted = true;
         await publishEvent(activeProducer, TOPICS.ENROLLMENT_CREATED, validation.data as EnrollmentCreatedEvent, options);
+      } else if (event.topic === TOPICS.PATH_ENROLLED) {
+        publishAttempted = true;
+        await publishEvent(activeProducer, TOPICS.PATH_ENROLLED, validation.data as PathEnrolledEvent, options);
       } else if (event.topic === TOPICS.COMPLETION_DECIDED) {
         publishAttempted = true;
         await publishEvent(activeProducer, TOPICS.COMPLETION_DECIDED, validation.data as CompletionDecidedEvent, options);
@@ -496,7 +513,13 @@ export async function requeueLearningOutbox(
 
   const data = validation.data as Record<string, unknown>;
   let domainExists = false;
-  if (event.topic === TOPICS.ENROLLMENT_CREATED) {
+  if (event.topic === TOPICS.PATH_ENROLLED) {
+    domainExists = Boolean(await prisma.creatorPathEnrollmentManifest.findFirst({
+      where: { userId: String(data.user_id), pathId: String(data.creator_path_id),
+        sourceOrderId: data.order_id ? String(data.order_id) : null, pathRevision: Number(data.path_revision) },
+      select: { id: true },
+    }));
+  } else if (event.topic === TOPICS.ENROLLMENT_CREATED) {
     domainExists = Boolean(await prisma.enrollment.findUnique({ where: { orderId: String(data.order_id) }, select: { id: true } }));
   } else if (event.topic === TOPICS.COMPLETION_DECIDED) {
     domainExists = Boolean(await prisma.enrollment.findUnique({ where: { id: String(data.enrollment_id) }, select: { id: true } }));

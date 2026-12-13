@@ -453,6 +453,10 @@ export const getPaymentSuccessTemplate = (name: string, amount: number, currency
   '</div>',
 ].join('');
 
+export function getNotificationTemplate(name: string, title: string, body: string): string {
+  return `<h2>${escapeHtml(title)}</h2><p>Chào <strong>${escapeHtml(name)}</strong>,</p><p>${escapeHtml(body)}</p>`;
+}
+
 export const getEnrollmentCreatedTemplate = (name: string, courseName: string = 'khóa học mới') => [
   '<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #333;">',
   '  <h2 style="color: #3b82f6;">Nội dung đã sẵn sàng để học</h2>',

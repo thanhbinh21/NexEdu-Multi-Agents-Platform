@@ -216,7 +216,9 @@ export class EnrollmentController {
             course_version_id: courseVersionId,
             order_id: orderId,
             enrolled_at: enrollment.enrolledAt.toISOString(),
-            ...(creatorPathId !== undefined ? { enrollment_kind: isCreatorPathTrial ? 'TRIAL' as const : 'FULL' as const } : {}),
+            ...(creatorPathId !== undefined
+              ? { creator_path_id: creatorPathId, enrollment_kind: isCreatorPathTrial ? 'TRIAL' as const : 'FULL' as const }
+              : { creator_id: course.instructorId }),
           },
           traceId,
         );

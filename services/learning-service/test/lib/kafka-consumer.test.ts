@@ -159,7 +159,7 @@ describe('handlePaymentOrderCompletedEvent', () => {
     }));
     expect(enqueueEnrollmentCreatedOutbox).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ order_id: '11111111-1111-4111-8111-111111111111' }),
+      expect.objectContaining({ order_id: '11111111-1111-4111-8111-111111111111', creator_id: 'instructor-1' }),
       'trace-1',
       'payment-event-1',
     );

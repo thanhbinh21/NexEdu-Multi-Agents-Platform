@@ -9,6 +9,9 @@ import {
   consumeTopicRoutes,
   CREATOR_PATH_ORDER_COMPLETED_RETRY,
   ENROLLMENT_CREATED_RETRY,
+  PATH_ENROLLED_RETRY,
+  PathEnrolledSchema,
+  type PathEnrolledEvent,
   PAYMENT_ORDER_COMPLETED_RETRY,
   PAYMENT_EARNING_HELD_RETRY,
   PAYMENT_EARNING_AVAILABLE_RETRY,
@@ -39,6 +42,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import {
   EmailDeliveryError,
   getEnrollmentCreatedTemplate,
+  getNotificationTemplate,
   getPaymentSuccessTemplate,
   isAdminEmailDeliveryReceipt,
   SAFE_EMAIL_FAILURES,
@@ -55,6 +59,15 @@ function notificationErrorCode(error: unknown): string {
 
 function isRetryableEmailFailure(code: unknown): boolean {
   return code === 'EMAIL_DELIVERY_UNAVAILABLE' || code === 'EMAIL_DELIVERY_RETRYABLE';
+}
+
+// The shared bulk email gate admits one send. Always attempt both recipients before Kafka retry.
+async function deliverToParticipants(learner: () => Promise<void>, creator: () => Promise<void>): Promise<void> {
+  try {
+    await learner();
+  } finally {
+    await creator();
+  }
 }
 
 function formatVnd(amount: number): string {
@@ -191,6 +204,42 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
     return this.startPromise;
   }
 
+  private async notifyBoth(eventId: string, traceId: string, notice: {
+    userId: string;
+    type: 'ENROLLMENT_CREATED' | 'EARNING_HELD' | 'EARNING_AVAILABLE';
+    title: string;
+    body: string;
+    metadata: Prisma.InputJsonObject;
+  }, emailEnabled = true): Promise<void> {
+    await withRetry(() => this.prisma.notification.upsert({
+      where: { eventId },
+      create: { ...notice, eventId, traceId, channel: 'IN_APP', status: 'SENT', sentAt: new Date() },
+      update: {},
+    }));
+    if (!emailEnabled) return;
+    const emailId = eventId + ':email';
+    const row = await withRetry(() => this.prisma.notification.upsert({
+      where: { eventId: emailId },
+      create: { ...notice, eventId: emailId, traceId, channel: 'EMAIL', status: 'PENDING', sourceResourceType: 'DUAL_NOTIFICATION' },
+      update: {},
+    }));
+    if (row.status !== 'PENDING' && !(row.status === 'FAILED' && isRetryableEmailFailure(row.lastError))) return;
+    const recipient = await getUserData(notice.userId, traceId);
+    if (!recipient?.email || recipient.id !== notice.userId) {
+      await withRetry(() => this.prisma.notification.updateMany({
+        where: { id: row.id, status: 'PENDING' },
+        data: { status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNAVAILABLE' },
+      }));
+      throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');
+    }
+    await this.deliverEmail({
+      notificationId: row.id, eventId: emailId, to: recipient.email,
+      subject: notice.title + ' | NexEdu',
+      html: getNotificationTemplate(recipient.name, notice.title, notice.body),
+      metadata: notice.metadata,
+    });
+  }
+
   private async deliverEmail(params: {
     notificationId: string;
     eventId: string;
@@ -278,7 +327,8 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       && !isSecurityReceipt
       && (notification.sourceResourceType === 'ADMIN_DIRECT' || metadata.directMessage === true);
     const isAdminBroadcast = notification.type === 'ADMIN_BROADCAST';
-    const isTransactional = notification.type === 'PAYMENT_SUCCESS' || notification.type === 'ENROLLMENT_CREATED';
+    const dual = notification.sourceResourceType === 'DUAL_NOTIFICATION';
+    const isTransactional = dual || notification.type === 'PAYMENT_SUCCESS' || notification.type === 'ENROLLMENT_CREATED';
 
     if (!isTransactional && !isAdminDirect && !isAdminBroadcast) {
       throw new Error('NOTIFICATION_RETRY_UNSUPPORTED');
@@ -295,7 +345,7 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
     }
 
     const userData = await getUserData(notification.userId, notification.traceId || '');
-    if (!userData || !userData.email) throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');
+    if (!userData || !userData.email || (dual && userData.id !== notification.userId)) throw new Error('NOTIFICATION_RECIPIENT_UNAVAILABLE');
 
     if (isAdminDirect || isAdminBroadcast) {
       const retryClaim = await withRetry(() => this.prisma.notification.updateMany({
@@ -343,7 +393,10 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
 
     let html: string;
     let subject: string;
-    if (notification.type === 'PAYMENT_SUCCESS') {
+    if (dual) {
+      html = getNotificationTemplate(userData.name, notification.title, notification.body);
+      subject = notification.title + ' | NexEdu';
+    } else if (notification.type === 'PAYMENT_SUCCESS') {
       html = getPaymentSuccessTemplate(userData.name, Number(metadata.amount || 0), String(metadata.currency || 'VND'), String(metadata.orderId || ''));
       subject = 'Đã ghi nhận thanh toán trên NexEdu';
     } else {
@@ -400,18 +453,32 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       TOPICS.ENROLLMENT_CREATED_RETRY_30S, TOPICS.ENROLLMENT_CREATED_RETRY_30S_2,
       TOPICS.ENROLLMENT_CREATED_RETRY_1M,
     ];
-    const requiresEmailReceipt = emailTopics.includes(topic as KafkaTopic);
+    const path = topic === TOPICS.PATH_ENROLLED || PATH_ENROLLED_RETRY.retryChain.some(step => step.topic === topic);
+    const earning = [PAYMENT_EARNING_HELD_RETRY, PAYMENT_EARNING_AVAILABLE_RETRY]
+      .some(policy => policy.mainTopic === topic || policy.retryChain.some(step => step.topic === topic));
+    const requiresEmailReceipt = emailTopics.includes(topic as KafkaTopic) || path || earning;
     const eventIdWhere = payoutFanout ? { startsWith: `${eventId}:admin:` } : eventId;
     if (requiresEmailReceipt) {
+      const creatorKey = eventId + ':creator';
       const notifications = await withRetry(() => this.prisma.notification.findMany({
-        where: { eventId: eventIdWhere },
-        select: { status: true, channel: true, metadata: true },
+        where: { eventId: { in: [eventId, eventId + ':email', creatorKey, creatorKey + ':email'] } },
+        select: { eventId: true, status: true, channel: true, metadata: true },
       }));
-      const confirmed = notifications.filter((notification) => notification.status === 'SENT'
-        && notification.channel === 'EMAIL'
-        && notification.metadata !== null && typeof notification.metadata === 'object' && !Array.isArray(notification.metadata)
-        && notification.metadata.deliveryMode === 'RESEND' && isResendMessageId(notification.metadata.messageId));
-      return { verified: confirmed.length > 0, notificationCount: confirmed.length };
+      const confirmed = notifications.filter(row => row.status === 'SENT' && row.channel === 'EMAIL'
+        && row.metadata !== null && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+        && row.metadata.deliveryMode === 'RESEND' && isResendMessageId(row.metadata.messageId));
+      const complete = (key: string) => notifications.some(row => row.eventId === key && row.channel === 'IN_APP' && row.status === 'SENT')
+        && confirmed.some(row => row.eventId === key + ':email');
+      const primary = notifications.find(row => row.eventId === eventId)?.metadata;
+      if (earning && primary && typeof primary === 'object' && !Array.isArray(primary)
+        && typeof primary.earningId === 'string' && primary.emailRequired === undefined) {
+        const recorded = notifications.some(row => row.eventId === eventId && row.channel === 'IN_APP' && row.status === 'SENT');
+        return { verified: recorded, notificationCount: recorded ? 1 : 0 };
+      }
+      const needsCreator = path || (primary && typeof primary === 'object' && !Array.isArray(primary) && primary.notifyCreator === true);
+      const verified = (path || earning ? complete(eventId) : confirmed.some(row => row.eventId === eventId))
+        && (!needsCreator || complete(creatorKey));
+      return { verified, notificationCount: confirmed.length };
     }
     const notificationCount = await withRetry(() => this.prisma.notification.count({
       where: { eventId: eventIdWhere, status: 'SENT' },
@@ -526,25 +593,24 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic }, 'Creator Path payment notification consumer failed'),
     })));
 
-    const earningHeldHandler = async (event: KafkaEventEnvelope<unknown>) => {
+    const earningHandler = async (event: KafkaEventEnvelope<unknown>, held: boolean) => {
       const data = PaymentEarningHeldSchema.parse(event.data);
-      const availableDate = new Date(data.available_at).toLocaleDateString('vi-VN');
-      await withRetry(() => this.prisma.notification.upsert({
-        where: { eventId: event.event_id },
-        create: {
-          userId: data.creator_id,
-          type: 'EARNING_HELD',
-          channel: 'IN_APP',
-          status: 'SENT',
-          title: 'Doanh thu đã được ghi nhận',
-          body: `Khoản doanh thu ${formatVnd(data.amount_vnd)} đang được giữ và dự kiến khả dụng từ ${availableDate}.`,
-          metadata: { earningId: data.earning_id, orderId: data.order_id, availableAt: data.available_at, route: '/creator/studio/settings' },
-          eventId: event.event_id,
-          traceId: event.trace_id,
-          sentAt: new Date(),
+      const availableDate = new Date(data.available_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+      const breakdown = data.gross_amount_vnd !== undefined && data.platform_fee_vnd !== undefined
+        ? `Tổng giá trị đơn hàng: ${formatVnd(data.gross_amount_vnd)}. Phí nền tảng: ${formatVnd(data.platform_fee_vnd)}. `
+        : '';
+      const state = held ? `Khoản này đang được giữ và dự kiến khả dụng từ ${availableDate}.`
+        : 'Khoản này đã khả dụng để yêu cầu rút tiền.';
+      await this.notifyBoth(event.event_id, event.trace_id, {
+        userId: data.creator_id,
+        type: held ? 'EARNING_HELD' : 'EARNING_AVAILABLE',
+        title: held ? 'Thu nhập mới đang được giữ' : 'Thu nhập đã khả dụng',
+        body: breakdown + `Thu nhập thực nhận: ${formatVnd(data.amount_vnd)}. ${state}`,
+        metadata: {
+          earningId: data.earning_id, orderId: data.order_id, availableAt: data.available_at,
+          route: '/creator/studio/settings', ...(breakdown ? { emailRequired: true } : {}),
         },
-        update: {},
-      }));
+      }, Boolean(breakdown)); // Legacy net-only events retain their original in-app scope.
     };
     routes.push(...[
       TOPICS.PAYMENT_EARNING_HELD,
@@ -555,29 +621,10 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       consumerId: 'notification-service.events.v1',
       schema: PaymentEarningHeldSchema,
       retry: PAYMENT_EARNING_HELD_RETRY,
-      handler: earningHeldHandler,
+      handler: (event: KafkaEventEnvelope<unknown>) => earningHandler(event, true),
       onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic }, 'Creator earning notification consumer failed'),
     })));
 
-    const earningAvailableHandler = async (event: KafkaEventEnvelope<unknown>) => {
-      const data = PaymentEarningAvailableSchema.parse(event.data);
-      await withRetry(() => this.prisma.notification.upsert({
-        where: { eventId: event.event_id },
-        create: {
-          userId: data.creator_id,
-          type: 'EARNING_AVAILABLE',
-          channel: 'IN_APP',
-          status: 'SENT',
-          title: 'Doanh thu đã khả dụng',
-          body: `Khoản doanh thu ${formatVnd(data.amount_vnd)} đã hết thời gian giữ và có thể dùng để yêu cầu rút tiền.`,
-          metadata: { earningId: data.earning_id, orderId: data.order_id, availableAt: data.available_at, route: '/creator/studio/settings' },
-          eventId: event.event_id,
-          traceId: event.trace_id,
-          sentAt: new Date(),
-        },
-        update: {},
-      }));
-    };
     routes.push(...[
       TOPICS.PAYMENT_EARNING_AVAILABLE,
       TOPICS.PAYMENT_EARNING_AVAILABLE_RETRY_30S,
@@ -587,7 +634,7 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       consumerId: 'notification-service.events.v1',
       schema: PaymentEarningAvailableSchema,
       retry: PAYMENT_EARNING_AVAILABLE_RETRY,
-      handler: earningAvailableHandler,
+      handler: (event: KafkaEventEnvelope<unknown>) => earningHandler(event, false),
       onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic }, 'Creator earning availability notification consumer failed'),
     })));
 
@@ -663,11 +710,44 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic }, 'Creator payout status notification consumer failed'),
     })));
 
+    const notifyCreator = (eventId: string, traceId: string, creatorId: string, product: string) =>
+      this.notifyBoth(eventId + ':creator', traceId, {
+        userId: creatorId, type: 'ENROLLMENT_CREATED', title: 'Có học viên mới',
+        body: `Một học viên mới đã ghi danh vào ${product} của bạn.`,
+        metadata: { route: '/creator/studio/learners' },
+      });
+
+    routes.push(...[TOPICS.PATH_ENROLLED, TOPICS.PATH_ENROLLED_RETRY_30S, TOPICS.PATH_ENROLLED_RETRY_30S_2].map(topic => ({
+      topic, consumerId: 'notification-service.events.v1', schema: PathEnrolledSchema, retry: PATH_ENROLLED_RETRY,
+      handler: async (event: KafkaEventEnvelope<PathEnrolledEvent>) => {
+        const data = event.data;
+        const product = `lộ trình “${data.path_title}”`;
+        await deliverToParticipants(
+          () => this.notifyBoth(event.event_id, event.trace_id, {
+            userId: data.user_id, type: 'ENROLLMENT_CREATED', title: 'Ghi danh lộ trình thành công',
+            body: `Bạn đã được cấp quyền học toàn bộ ${product}. Mở Thư viện để bắt đầu.`,
+            metadata: { creatorPathId: data.creator_path_id, orderId: data.order_id ?? null, route: '/dashboard/creator-paths' },
+          }),
+          () => notifyCreator(event.event_id, event.trace_id, data.creator_id, product),
+        );
+      },
+      onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic }, 'Path enrollment notification failed'),
+    })));
+
     const enrollmentHandler = async (event: KafkaEventEnvelope<EnrollmentCreatedEvent>) => {
-      const { user_id, course_id, order_id } = event.data;
+      const { order_id } = event.data;
       if (event.data.enrollment_kind === 'TRIAL' || order_id.startsWith('TRIAL-')) return;
-      // Path purchases already produce one payment notification for the whole Path.
       if (event.data.creator_path_id) return;
+      const creatorId = event.data.creator_id;
+      if (!creatorId) return notifyCourseLearner(event);
+      await deliverToParticipants(
+        () => notifyCourseLearner(event),
+        () => notifyCreator(event.event_id, event.trace_id, creatorId, 'khóa học'),
+      );
+    };
+
+    const notifyCourseLearner = async (event: KafkaEventEnvelope<EnrollmentCreatedEvent>) => {
+      const { user_id, course_id, order_id } = event.data;
 
       const notification = await withRetry(() =>
         this.prisma.notification.upsert({
@@ -682,6 +762,7 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
             metadata: {
               courseId: course_id,
               orderId: order_id ?? null,
+              notifyCreator: Boolean(event.data.creator_id),
             },
             eventId: event.event_id,
             traceId: event.trace_id,

@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { parseCreatorContentDocument } from '@lms/types';
 import { logger } from '@lms/logger';
 import type { PrismaService } from '../../prisma/prisma.service.js';
-import { enqueueEnrollmentCreatedOutbox } from './outbox.js';
+import { enqueueEnrollmentCreatedOutbox, enqueuePathEnrolledOutbox } from './outbox.js';
 import { getCourseVersionById } from '../clients/course-client.js';
 import { Prisma } from '../../generated/prisma/index.js';
 import { CompletionService } from '../../modules/learning/completion.service.js';
@@ -182,6 +182,7 @@ async function handleExistingPaymentOrderCompletedEnrollment(
           course_id,
           course_version_id,
           order_id,
+          creator_id: data.instructor_id,
           enrolled_at: reactivated.enrolledAt.toISOString(),
         },
         event.trace_id,
@@ -266,6 +267,7 @@ export async function handlePaymentOrderCompletedEvent(
           course_id,
           course_version_id,
           order_id,
+          creator_id: validated.instructor_id,
           enrolled_at: created.enrolledAt.toISOString(),
         },
         event.trace_id,
@@ -420,6 +422,7 @@ export async function handleCreatorPathOrderCompletedEvent(
         return;
       }
       const manifestEntries: Array<Record<string, unknown>> = [];
+      let allActive = true;
       for (const entry of validated.entries) {
         await tx.$queryRaw`SELECT id FROM "enrollments" WHERE user_id = ${validated.user_id} AND course_id = ${entry.content_id} FOR UPDATE`;
         const current = await tx.enrollment.findUnique({ where: { userId_courseId: { userId: validated.user_id, courseId: entry.content_id } } });
@@ -436,6 +439,7 @@ export async function handleCreatorPathOrderCompletedEvent(
             continue;
           }
           if (validated.pricing_model === 'PATH_FIXED') throw new Error('Purchased Content access is unavailable');
+          if (!current || current.revokedAt) allActive = false;
           manifestEntries.push({
             contentId: entry.content_id,
             requestedCourseVersionId: entry.course_version_id,
@@ -502,6 +506,13 @@ export async function handleCreatorPathOrderCompletedEvent(
           } as Prisma.InputJsonValue,
         },
       });
+      // A legacy quote can include previously owned access that has since been revoked.
+      if (allActive) {
+        await enqueuePathEnrolledOutbox(tx, {
+          user_id: validated.user_id, creator_id: validated.creator_id, creator_path_id: validated.creator_path_id,
+          path_revision: validated.path_revision, path_title: validated.path_title, order_id: validated.order_id,
+        }, event.trace_id, event.event_id);
+      }
     }, { timeout: CREATOR_PATH_GRANT_TRANSACTION_TIMEOUT_MS });
   } catch (error) {
     if (isPrismaUniqueConflict(error)) {

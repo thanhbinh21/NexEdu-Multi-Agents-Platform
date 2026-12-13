@@ -450,6 +450,74 @@ describe('NotificationEventsService registered event handlers', () => {
     expect(mailerLib.sendEmail).not.toHaveBeenCalled();
   });
 
+  it('delivers one summary per participant and retries only the failed recipient', async () => {
+    const topic = 'learning.path.enrolled.v1';
+    const event = envelope('path-access', topic, {
+      user_id: 'learner', creator_id: 'creator', creator_path_id: courseId, path_revision: 1, path_title: 'HTTP <API>', order_id: courseVersionId,
+    });
+    const rows = new Map<string, any>();
+    prisma.notification.upsert.mockImplementation(({ create }) => {
+      if (!rows.has(create.eventId)) rows.set(create.eventId, { ...create, id: create.eventId });
+      return rows.get(create.eventId);
+    });
+    prisma.notification.updateMany.mockImplementation(({ where, data }) => {
+      Object.assign(rows.get(where.id), data);
+      return { count: 1 };
+    });
+    vi.mocked(userLib.getUserData).mockImplementation(async id => ({ id, name: id, email: id + '@example.test' }));
+    vi.mocked(mailerLib.sendEmail).mockRejectedValueOnce(new mailerLib.EmailDeliveryError('EMAIL_DELIVERY_RETRYABLE'));
+    await expect(service.replayDeadLetter(topic, event)).rejects.toThrow();
+    expect([...rows.values()].filter(row => row.channel === 'IN_APP' && row.status === 'SENT')).toHaveLength(2);
+    expect([...rows.values()].filter(row => row.channel === 'EMAIL' && row.status === 'FAILED')).toHaveLength(1);
+    await service.replayDeadLetter(topic, event);
+    await service.replayDeadLetter(topic, event);
+    expect(rows.size).toBe(4);
+    expect(mailerLib.sendEmail).toHaveBeenCalledTimes(3);
+    for (const id of ['learner', 'creator']) {
+      expect(mailerLib.sendEmail).toHaveBeenCalledWith(id + '@example.test', expect.any(String), expect.stringContaining('HTTP &lt;API&gt;'), expect.any(String));
+      expect([...rows.values()]).toContainEqual(expect.objectContaining({ userId: id, channel: 'EMAIL', status: 'SENT' }));
+    }
+    expect(new Set(vi.mocked(mailerLib.sendEmail).mock.calls.map(call => call[3])).size).toBe(2);
+  });
+
+  it('notifies the course owner even when learner delivery is unavailable', async () => {
+    vi.mocked(userLib.getUserData).mockImplementation(async id => id === 'creator' ? { id, name: id, email: 'owner@example.test' } : null);
+    await expect(service.replayDeadLetter(TOPICS.ENROLLMENT_CREATED, envelope('course', TOPICS.ENROLLMENT_CREATED, {
+      user_id: 'learner', creator_id: 'creator', course_id: courseId, course_version_id: courseVersionId,
+      order_id: 'FREE-1', enrolled_at: timestamp,
+    }))).rejects.toThrow();
+    expect(prisma.notification.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ userId: 'creator', channel: 'IN_APP', title: expect.stringContaining('học viên mới') }),
+    }));
+    expect(mailerLib.sendEmail).toHaveBeenCalledWith('owner@example.test', expect.any(String), expect.stringContaining('khóa học'), expect.any(String));
+  });
+
+  it.each([TOPICS.PAYMENT_EARNING_HELD, TOPICS.PAYMENT_EARNING_AVAILABLE])('separates gross, fee and net on both channels for %s', async topic => {
+    vi.mocked(userLib.getUserData).mockResolvedValue({ id: 'creator', name: 'Creator', email: 'owner@example.test' });
+    const event = envelope('earning', topic, { earning_id: courseId, order_id: courseVersionId, creator_id: 'creator',
+      gross_amount_vnd: 100000, platform_fee_vnd: 30000, amount_vnd: 70000, available_at: timestamp });
+    await service.replayDeadLetter(topic, event);
+    const body = prisma.notification.upsert.mock.calls.find(([arg]) => arg.create.channel === 'IN_APP')![0].create.body;
+    expect(body).toMatch(/Tổng giá trị đơn hàng.*100\.000.*Phí nền tảng.*30\.000.*Thu nhập thực nhận.*70\.000/);
+    expect(mailerLib.sendEmail).toHaveBeenCalledWith('owner@example.test', expect.any(String), expect.stringContaining(body), 'earning:email');
+    prisma.notification.findMany.mockResolvedValue([prisma.notification.upsert.mock.calls[0][0].create]);
+    expect((await service.verifyDeadLetter(topic, 'earning')).verified).toBe(false);
+  });
+
+  it('keeps an unresolved recipient retryable without emailing a mismatched Auth identity', async () => {
+    vi.mocked(userLib.getUserData).mockResolvedValue({ id: 'other', name: 'Other', email: 'other@example.test' });
+    const topic = TOPICS.PAYMENT_EARNING_HELD;
+    await expect(service.replayDeadLetter(topic, envelope('unresolved', topic, {
+      earning_id: courseId, order_id: courseVersionId, creator_id: 'creator', gross_amount_vnd: 100,
+      platform_fee_vnd: 30, amount_vnd: 70, available_at: timestamp,
+    }))).rejects.toThrow('NOTIFICATION_RECIPIENT_UNAVAILABLE');
+    expect(mailerLib.sendEmail).not.toHaveBeenCalled();
+    expect(prisma.notification.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'notification-1', status: 'PENDING' },
+      data: { status: 'FAILED', lastError: 'EMAIL_DELIVERY_UNAVAILABLE' },
+    }));
+  });
+
   it('writes a held earning notification idempotently without exposing payment provider data', async () => {
     const event = envelope('earning-held-event-1', TOPICS.PAYMENT_EARNING_HELD, {
       earning_id: '123e4567-e89b-12d3-a456-426614174002',
@@ -472,6 +540,9 @@ describe('NotificationEventsService registered event handlers', () => {
       update: {},
     }));
     expect(JSON.stringify(prisma.notification.upsert.mock.calls)).not.toContain('bankAccount');
+    expect(mailerLib.sendEmail).not.toHaveBeenCalled();
+    prisma.notification.findMany.mockResolvedValue([prisma.notification.upsert.mock.calls[0][0].create]);
+    expect(await service.verifyDeadLetter(event.event_type, event.event_id)).toEqual({ verified: true, notificationCount: 1 });
   });
 
   it('fans out payout requests to active admins with recipient-scoped dedupe keys', async () => {
@@ -531,9 +602,7 @@ describe('NotificationEventsService registered event handlers', () => {
       verified: false,
       notificationCount: 0,
     });
-    expect(prisma.notification.count).toHaveBeenLastCalledWith({
-      where: { eventId: 'earning-held-event-2', status: 'SENT' },
-    });
+    expect(prisma.notification.findMany).toHaveBeenCalledOnce();
 
     prisma.notification.findMany.mockResolvedValueOnce([{
       status: 'SENT', channel: 'EMAIL', metadata: { deliveryMode: 'RESEND' },
