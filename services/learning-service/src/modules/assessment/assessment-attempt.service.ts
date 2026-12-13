@@ -479,7 +479,7 @@ export class AssessmentAttemptService {
     const completion = attempt.assessmentVersion.purpose === 'KNOWLEDGE_CHECK'
       ? null
       : await this.completionService.reconcileEnrollment(attempt.enrollmentId, traceId);
-    if (completion?.decision?.outcome === 'COMPLETED' && (this.prisma as any).learningJourneyEvent) {
+    if (completion?.decision?.outcome === 'COMPLETED' && !completion.isContent && (this.prisma as any).learningJourneyEvent) {
       await recordLearningJourneyEvent(this.prisma, {
         userId,
         eventType: 'COURSE_COMPLETED',

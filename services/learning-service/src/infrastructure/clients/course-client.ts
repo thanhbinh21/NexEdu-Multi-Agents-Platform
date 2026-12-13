@@ -104,6 +104,7 @@ function isStrictCourseBasicInfo(value: unknown, courseId: string): value is Cou
 function isCourseVersionWithSafeCurriculum(value: unknown, versionId: string): value is CourseVersionInfo {
   if (!isRecord(value)
     || value.id !== versionId
+    || (value.creatorResourceKind !== undefined && !['CONTENT', 'SKILL', 'COURSE'].includes(String(value.creatorResourceKind)))
     || !Array.isArray(value.sections)
     || !isRecord(value.completionPolicy)
     || !Array.isArray(value.completionPolicy.requiredLessonKeys)
@@ -145,6 +146,7 @@ export interface ChapterWithLessons {
 }
 
 export interface CourseVersionInfo {
+  creatorResourceKind?: 'CONTENT' | 'SKILL' | 'COURSE';
   id: string;
   courseId: string;
   versionNumber: number;
