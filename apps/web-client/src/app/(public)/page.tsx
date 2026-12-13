@@ -1,10 +1,13 @@
 import { Suspense } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import {
   ArrowRight,
   BookOpen,
+  BrainCircuit,
   Check,
   CheckCircle2,
+  Clapperboard,
   ExternalLink,
   FileSearch,
   MessagesSquare,
@@ -13,10 +16,10 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { TechIcon } from '@/components/ui/tech-icon';
 import { getRoadmapSummaries } from '@/app/actions/roadmap';
 import { listPublicCreatorLearningPathCardsAction } from '@/app/actions/creator-learning-path';
 import { InstructorRequestFlash } from '@/components/home/InstructorRequestFlash';
-import { HeroRoadmapShowcase } from '@/components/home/hero-roadmap-showcase';
 import { HomeFinalSecondaryCta, HomeLearningCta } from '@/components/home/home-learning-cta';
 import { HomeRetryButton } from '@/components/home/home-retry-button';
 import { RoadmapDiscoveryTabs } from '@/components/home/roadmap-discovery-tabs';
@@ -223,60 +226,93 @@ async function CreatorSection() {
   );
 }
 
+function LearningEcosystem() {
+  const connections = [
+    'M112 78 C280 78 190 260 280 260 C390 260 295 390 448 390',
+    'M448 78 C280 78 370 260 280 260 C170 260 265 390 112 390',
+  ];
+  return (
+    <figure className="home-ecosystem" aria-label="Hệ sinh thái học tập NexEdu">
+      <svg viewBox="0 0 560 520" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
+        <path
+          d="M112 78 Q280 -24 448 78 C580 78 580 390 448 390 Q280 500 112 390 C-20 390 -20 78 112 78Z"
+          strokeDasharray="4 7"
+          strokeWidth="1.5"
+          opacity=".35"
+        />
+        <path d={connections.join(' ')} strokeWidth="2" opacity=".48" />
+        {connections.map((path) => (
+          <path key={path} className="home-ecosystem-flow" d={path} pathLength="516" strokeWidth="6" strokeLinecap="round" />
+        ))}
+        <circle cx="13" cy="234" r="6" fill="white" strokeWidth="3" />
+        <circle cx="547" cy="234" r="6" fill="white" strokeWidth="3" />
+      </svg>
+      <div className="home-ecosystem-core">
+        <Image src="/nexedu-logo.svg" alt="" width={76} height={76} />
+        NexEdu
+      </div>
+      <ul>
+        {[
+          { icon: Route, title: 'Lộ trình', detail: 'Định hướng' },
+          { icon: BookOpen, title: 'Kiến thức', detail: 'Xây nền tảng' },
+          { icon: Clapperboard, title: 'Creator', detail: 'Thực hành' },
+          { icon: BrainCircuit, title: 'NexEdu AI', detail: 'Cá nhân hóa' },
+        ].map(({ icon: Icon, title, detail }) => (
+          <li key={title}>
+            <Icon aria-hidden="true" />
+            <strong>{title}</strong>
+            <span>{detail}</span>
+          </li>
+        ))}
+      </ul>
+    </figure>
+  );
+}
+
 export default function Home() {
   return (
     <PublicPageShell publicPresentation="discovery" fullBleed className="home-page" mainClassName="home-main">
       <Suspense fallback={null}><InstructorRequestFlash /></Suspense>
 
-      {/* Band 1: Full-bleed Architectural Split Hero */}
-      <section className="home-blueprint-bg" aria-labelledby="home-title">
-        <div className="home-band-inner pt-8 pb-10 lg:pt-14 lg:pb-14">
-          <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
-            <div className="space-y-6 lg:col-span-5">
-              <h1 id="home-title" className="home-title">
-                Làm chủ sự nghiệp công nghệ{' '}
-                <span className="text-primary sm:whitespace-nowrap">qua lộ trình chuẩn hóa</span>
-              </h1>
-              <p className="max-w-[46ch] text-base leading-relaxed text-slate-600 sm:text-lg">
-                Bản đồ kỹ năng 3 tầng rõ ràng, tri thức bản chất mở có nguồn đối chiếu và lộ trình thực hành từ Creator.
-              </p>
-              <div className="flex flex-wrap items-center gap-3">
-                <Button asChild size="lg" className="rounded-xl px-6">
-                  <Link href="/roadmaps">
-                    Khám phá lộ trình
-                    <ArrowRight aria-hidden="true" />
-                  </Link>
-                </Button>
-                <Button asChild variant="outline" size="lg" className="rounded-xl px-5">
-                  <Link href="/creator-paths">
-                    <BookOpen aria-hidden="true" />
-                    Nội dung từ Creator
-                  </Link>
-                </Button>
+      {/* Band 1: Restored Original NexEdu Ecosystem Hero */}
+      <section className="home-hero-band" aria-labelledby="home-title">
+        <div className="home-band-inner py-8 lg:py-10">
+          <div className="home-hero">
+            <div className="home-hero-composition">
+              <div className="home-hero-copy">
+                <div className="home-tech-rail" aria-hidden="true">
+                  {['java', 'spring-boot', 'react', 'docker', 'postgresql'].map((technology) => (
+                    <span key={technology}><TechIcon technology={technology} size={32} fetchPriority="low" /></span>
+                  ))}
+                </div>
+                <h1 id="home-title" className="home-title">
+                  Làm chủ sự nghiệp công nghệ qua <span>lộ trình chuẩn hóa</span>
+                </h1>
+                <p>Bản đồ kỹ năng phân cấp rõ ràng, tri thức bản chất mở và nội dung thực hành từ các Creator.</p>
+                <div className="home-hero-actions">
+                  <Button asChild size="lg">
+                    <Link href="/roadmaps">
+                      Khám phá lộ trình
+                      <ArrowRight aria-hidden="true" />
+                    </Link>
+                  </Button>
+                  <Button asChild variant="outline" size="lg">
+                    <Link href="/creator-paths">
+                      <BookOpen aria-hidden="true" />
+                      Nội dung từ Creator
+                    </Link>
+                  </Button>
+                </div>
+                <ul className="home-hero-assurances" aria-label="Cam kết của NexEdu">
+                  <li><CheckCircle2 aria-hidden="true" />Tri thức cốt lõi mở</li>
+                  <li><BookOpen aria-hidden="true" />Nguồn tài liệu gốc</li>
+                  <li><ShieldCheck aria-hidden="true" />Minh bạch cam kết</li>
+                  <li><CheckCircle2 aria-hidden="true" />Học theo nhịp riêng</li>
+                </ul>
               </div>
-            </div>
-
-            <div className="lg:col-span-7">
-              <HeroRoadmapShowcase />
+              <LearningEcosystem />
             </div>
           </div>
-
-          <ul
-            className="mt-10 grid grid-cols-2 gap-4 border-t border-slate-200/80 pt-6 text-sm text-slate-600 lg:grid-cols-4"
-            aria-label="Cam kết của NexEdu"
-          >
-            {[
-              { icon: CheckCircle2, label: 'Tri thức cốt lõi mở' },
-              { icon: BookOpen, label: 'Đối chiếu tài liệu gốc' },
-              { icon: ShieldCheck, label: 'Minh bạch phạm vi & chi phí' },
-              { icon: NotebookPen, label: 'Tự chủ nhịp học & ghi chú' },
-            ].map(({ icon: Icon, label }) => (
-              <li key={label} className="flex items-center gap-2.5 font-medium">
-                <Icon className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                <span>{label}</span>
-              </li>
-            ))}
-          </ul>
         </div>
       </section>
 

@@ -34,10 +34,9 @@ Qua kiểm tra mã nguồn và ảnh chụp thực tế trước cải tiến (`
 - **UI Primitives (`page-header.tsx`, `metric-card.tsx`, `empty-state.tsx`, `status-badge.tsx`, `button.tsx`, `table.tsx`)**: Chuẩn hóa bề mặt trắng phẳng sắc nét, font số `tabular-nums`, tiêu đề sentence case, và khoảng thở thống nhất.
 
 ### 2.2. Public Pages
-- **Homepage (`src/app/(public)/page.tsx`, `home-page.css`, `src/components/home/hero-roadmap-showcase.tsx`, `roadmap-discovery-tabs.tsx`)**:
-  - Thiết kế lại theo cấu trúc 6 băng tầng xen kẽ sáng/xanh nhạt (`bg-white` / `bg-[#F5F8FD]`), loại bỏ hiệu ứng trang trí dư thừa.
-  - Bổ sung `HeroRoadmapShowcase` tương tác 4 track (`Backend`, `Frontend`, `DevOps`, `AI / ML`) cho phép bấm từng node để xem tài liệu chuẩn gắn nguồn.
-  - Làm nổi bật luồng học **3 tầng tri thức**, spotlight **NexEdu AI** gắn ngữ cảnh (`@Transactional`), băng **Creator Paths + /contribute**, thanh **4 bước** nằm ngang và **dải minh bạch**.
+- **Homepage (`src/app/(public)/page.tsx`, `home-page.css`, `roadmap-discovery-tabs.tsx`)**:
+  - Giữ nguyên khối Hero hệ sinh thái NexEdu ban đầu (dải tech icons + sơ đồ quỹ đạo `LearningEcosystem` 4 node `Lộ trình / Kiến thức / Creator / NexEdu AI`) theo phản hồi nghiệm thu của PO.
+  - Thiết kế lại các băng tầng phía dưới theo cấu trúc xen kẽ sáng/xanh nhạt (`bg-white` / `bg-[#F5F8FD]`), làm nổi bật luồng **3 tầng tri thức**, spotlight **NexEdu AI** gắn ngữ cảnh (`@Transactional`), băng **Creator Paths + /contribute**, thanh **4 bước** nằm ngang và **dải minh bạch**.
 - **Contribute (`src/app/(creator)/contribute/page.tsx`, `BecomeInstructorForm.tsx`, `CreatorApplicationStatusPage.tsx`)**:
   - Mở rộng lên `max-w-[1360px]` với bố cục 2 cột có rail hướng dẫn/điều kiện bám dính bên trái (`sticky`) và biểu mẫu đánh số `01`–`04` bên phải.
   - Làm rõ vùng tải minh chứng nét đứt và mở rộng trang `/contribute/status` lên `max-w-4xl`.
@@ -58,8 +57,8 @@ Tất cả ảnh chụp lưu tại `docs/reports/ui-redesign-2026-12-13/`:
 
 | Màn hình | Before | After | Ghi chú kiểm tra thực tế (Playwright) |
 | :--- | :--- | :--- | :--- |
-| Homepage (Desktop 1440px) | [before/home.png](before/home.png) | [after/home.png](after/home.png) | Đã chụp đủ bố cục 6 băng tầng + tương tác `HeroRoadmapShowcase`, 0 lỗi hydration. |
-| Homepage (Mobile 375px) | — | [after/home-mobile.png](after/home-mobile.png) | `scrollWidth === 375`, không tràn ngang. |
+| Homepage (Desktop 1440px) | [before/home.png](before/home.png) | [after/home.png](after/home.png) | Khôi phục Hero hệ sinh thái NexEdu gốc kết hợp các băng tầng mới bên dưới, 0 lỗi console/hydration. |
+| Homepage (Mobile 375px) | — | [after/home-mobile.png](after/home-mobile.png) | Chụp toàn trang từ đầu đến footer ở `375×812`, `scrollWidth === 375`, không tràn ngang. |
 | Contribute | [before/contribute.png](before/contribute.png) | [after/contribute.png](after/contribute.png) | Bố cục 2 cột guided form hiển thị đầy đủ, 0 lỗi hydration. |
 | Tổng quan (`/dashboard`) | [before/dashboard.png](before/dashboard.png) | [after/dashboard.png](after/dashboard.png) | Đã đăng nhập tài khoản học viên (`Nguyễn Minh Anh`), card đơn nằm ngang gọn gàng, rail phải cân đối. |
 | Tổng quan (Mobile 375px) | — | [after/dashboard-mobile.png](after/dashboard-mobile.png) | `scrollWidth === 375`, `Menu học tập` mở drawer thành công, không che breadcrumb. |
