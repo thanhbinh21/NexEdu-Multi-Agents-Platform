@@ -95,6 +95,8 @@ describe('production deploy runtime contract', () => {
     expect(worker).toContain('COURSE_ENV_FILE');
     expect(worker).toContain('command: ["node", "/app/dist/infrastructure/jobs/transcription.worker.js"]');
     expect(worker).toContain('NEXEDU_PROCESS_ROLE: transcription-worker');
+    expect(worker).toContain('AI_SERVICE_URL: http://ai-service:3007');
+    expect(worker).toContain('networks: [default, ai-internal]');
     expect(dockerfile).toContain('apk add --no-cache ffmpeg');
     for (const [name, fallback] of Object.entries({
       AUTH_IMAGE: 'auth-service', CATALOG_IMAGE: 'catalog-service', PAYMENT_IMAGE: 'payment-service',
