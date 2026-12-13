@@ -1,12 +1,11 @@
-import { Loader2 } from 'lucide-react';
+import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 
 export default function CertificateDetailLoading() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50">
-      <div className="flex flex-col items-center gap-4">
-        <Loader2 className="size-10 animate-spin text-primary" />
-        <p className="text-sm text-muted-foreground">Đang tải chứng chỉ...</p>
+    <PublicPageShell withFooter={false} mainClassName="py-8 md:py-12">
+      <div className="mx-auto w-full max-w-5xl">
+        <PublicState variant="loading" title="Đang xác minh chứng chỉ..." />
       </div>
-    </div>
+    </PublicPageShell>
   );
 }

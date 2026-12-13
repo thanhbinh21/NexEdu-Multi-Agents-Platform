@@ -178,6 +178,7 @@ export class InternalCourseQueryService {
           id: true,
           slug: true,
           status: true,
+          creatorId: true,
           publicSnapshot: true,
           draftDocument: true,
         },
@@ -223,12 +224,13 @@ export class InternalCourseQueryService {
         const title = pickString(pub.title, draft.title) ?? row.slug;
         const rawDescription = pickString(pub.description, draft.description);
         const description = rawDescription ? safeCreatorResourceSummary(rawDescription) : null;
-        const thumbnailUrl = pickThumbnailUrl(pub.thumbnailUrl, draft.thumbnailUrl);
+        const thumbnailUrl = pickThumbnailUrl(pub.thumbnailUrl, row.status === 'DRAFT' ? draft.thumbnailUrl : null);
         const estimatedHours = pickPositiveNumber(pub.estimatedHours, draft.estimatedHours);
         const learningMode = pickString(pub.learningMode, draft.learningMode) ?? 'FREE';
 
         return {
           id: row.id,
+          creatorId: row.creatorId,
           slug: row.slug,
           title,
           description,

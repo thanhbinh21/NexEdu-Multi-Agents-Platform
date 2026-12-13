@@ -5,6 +5,7 @@ import {
   getMyLearnerCreatorPathManifestsAction,
 } from '@/app/actions/learning';
 import { MyCoursesView } from '@/components/learning/dashboard/my-courses-view';
+import { CourseTabs } from '@/components/learning/dashboard/course-tabs';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 
@@ -43,6 +44,7 @@ export default async function MyCoursesPage(props?: {
           </div>
         )}
       />
+      <CourseTabs active="courses" />
       <MyCoursesView
         initialPathsResult={pathsResult}
         initialCoursesResult={coursesResult}

@@ -20,11 +20,11 @@ export interface UserSummary {
   role: string;
 }
 
-export async function getUserDisplayName(userId: string): Promise<string | null> {
+export async function getUserDisplayName(userId: string, signal?: AbortSignal): Promise<string | null> {
   try {
     const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/users/${encodeURIComponent(userId)}`, {
       headers: internalHeaders('learning-service'),
-      signal: AbortSignal.timeout(8000),
+      signal: signal ?? AbortSignal.timeout(8000),
     });
     if (!response.ok) return null;
     const body = await response.json() as { data?: { name?: string } };
@@ -35,7 +35,7 @@ export async function getUserDisplayName(userId: string): Promise<string | null>
   }
 }
 
-export async function getUsersBatch(userIds: string[]): Promise<Record<string, UserSummary>> {
+export async function getUsersBatch(userIds: string[], signal?: AbortSignal): Promise<Record<string, UserSummary>> {
   if (!userIds.length) return {};
   try {
     const response = await fetchWithTimeout(`${AUTH_SERVICE_URL}/internal/users/batch`, {
@@ -45,7 +45,7 @@ export async function getUsersBatch(userIds: string[]): Promise<Record<string, U
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ userIds }),
-      signal: AbortSignal.timeout(8000),
+      signal: signal ?? AbortSignal.timeout(8000),
     });
     if (!response.ok) return {};
     const body = await response.json() as { data?: { users?: Record<string, UserSummary> } };
