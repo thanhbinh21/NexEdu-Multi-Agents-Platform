@@ -40,18 +40,18 @@ export function AppShell({
 }: AppShellProps) {
   if (variant === 'workspace') {
     return (
-      <div className={cn('glass-page flex min-h-screen flex-col text-foreground', className)}>
+      <div className={cn('workspace-surface flex min-h-screen flex-col text-foreground', className)}>
         {topHeader}
         <div className="flex flex-1">
           {sidebar}
           <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
             {header}
-            <main className={cn('workspace-page flex-1 pb-20 pt-16 md:pt-4', mainClassName)}>
-              <div className="workspace-shell relative z-10 w-full space-y-6">
+            <main className={cn('learner-workspace-main flex-1 pb-16 pt-14 md:pt-6', mainClassName)}>
+              <div className="relative z-10 w-full space-y-5">
                 {breadcrumb && <div className="mb-2">{breadcrumb}</div>}
                 {pageHeader && <div className="mb-4">{pageHeader}</div>}
                 {children}
-                {bottomActions && <div className="mt-8 border-t border-white/50 pt-4">{bottomActions}</div>}
+                {bottomActions && <div className="mt-8 border-t border-slate-200/80 pt-4">{bottomActions}</div>}
               </div>
             </main>
           </div>
@@ -70,7 +70,7 @@ export function AppShell({
         className,
       )}
     >
-      <SharedNavbar />
+      <SharedNavbar presentation={effectivePresentation} />
       <main
         className={cn(
           'relative z-10 mx-auto w-full flex-1',

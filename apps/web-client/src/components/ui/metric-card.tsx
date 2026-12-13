@@ -19,28 +19,28 @@ export interface MetricCardProps extends React.HTMLAttributes<HTMLDivElement> {
 
 const toneStyles = {
   default: {
-    card: 'border-white/70 bg-white/70 hover:border-white/90',
-    icon: 'bg-primary/10 text-primary',
+    card: 'border-slate-200/85 bg-white',
+    icon: 'bg-slate-100 text-slate-700',
   },
   primary: {
-    card: 'border-primary/20 bg-primary/5 hover:border-primary/30',
-    icon: 'bg-primary text-primary-foreground',
+    card: 'border-slate-200/85 bg-white',
+    icon: 'bg-primary/10 text-primary',
   },
   warning: {
-    card: 'border-amber-300/40 bg-amber-50/50 hover:border-amber-400/50',
-    icon: 'bg-amber-100 text-amber-800',
+    card: 'border-slate-200/85 bg-white',
+    icon: 'bg-amber-50 text-amber-700',
   },
   danger: {
-    card: 'border-rose-300/40 bg-rose-50/50 hover:border-rose-400/50',
-    icon: 'bg-rose-100 text-rose-800',
+    card: 'border-slate-200/85 bg-white',
+    icon: 'bg-rose-50 text-rose-700',
   },
   success: {
-    card: 'border-emerald-300/40 bg-emerald-50/50 hover:border-emerald-400/50',
-    icon: 'bg-emerald-100 text-emerald-800',
+    card: 'border-slate-200/85 bg-white',
+    icon: 'bg-emerald-50 text-emerald-700',
   },
   info: {
-    card: 'border-blue-300/40 bg-blue-50/50 hover:border-blue-400/50',
-    icon: 'bg-blue-100 text-blue-800',
+    card: 'border-slate-200/85 bg-white',
+    icon: 'bg-sky-50 text-sky-700',
   },
 };
 
@@ -60,18 +60,18 @@ export function MetricCard({
   return (
     <Card
       className={cn(
-        'glass-panel rounded-2xl p-5 transition-all duration-normal ease-spring hover:-translate-y-0.5 hover:shadow-glass',
+        'rounded-xl border p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors',
         styles.card,
         className
       )}
       {...props}
     >
-      <CardHeader className="flex flex-row items-center justify-between gap-3 p-0 pb-3">
-        <span className="text-overline text-muted-foreground">{label}</span>
+      <CardHeader className="flex flex-row items-center justify-between gap-3 p-0 pb-2.5">
+        <span className="text-xs font-medium text-slate-500">{label}</span>
         {icon && (
           <div
             className={cn(
-              'flex size-10 shrink-0 items-center justify-center rounded-xl shadow-xs transition-transform duration-fast',
+              'flex size-8 shrink-0 items-center justify-center rounded-lg',
               styles.icon
             )}
           >
@@ -82,20 +82,20 @@ export function MetricCard({
       <CardContent className="p-0">
         {loading ? (
           <div className="space-y-2 py-1">
-            <div className="h-8 w-24 rounded-lg bg-slate-200/70 skeleton-shimmer" />
+            <div className="h-7 w-24 rounded-md bg-slate-200/70 skeleton-shimmer" />
             <div className="h-3.5 w-32 rounded-sm bg-slate-200/50 skeleton-shimmer" />
           </div>
         ) : (
           <>
             <div className="flex items-baseline gap-2">
-              <span className="text-h2 font-extrabold tracking-tight text-foreground">{value}</span>
+              <span className="text-2xl font-bold tracking-tight tabular-nums text-slate-900">{value}</span>
               {trend && (
                 <span
                   className={cn(
-                    'inline-flex items-center gap-0.5 text-xs font-bold',
+                    'inline-flex items-center gap-0.5 text-xs font-semibold tabular-nums',
                     trend.direction === 'up' && 'text-emerald-700',
                     trend.direction === 'down' && 'text-rose-700',
-                    trend.direction === 'neutral' && 'text-muted-foreground'
+                    trend.direction === 'neutral' && 'text-slate-500'
                   )}
                 >
                   {trend.direction === 'up' && <TrendingUp className="size-3.5" />}
@@ -106,7 +106,7 @@ export function MetricCard({
               )}
             </div>
             {(hint || trend?.label) && (
-              <p className="mt-1 text-xs font-medium text-muted-foreground">
+              <p className="mt-1 text-xs text-slate-500">
                 {hint || trend?.label}
               </p>
             )}

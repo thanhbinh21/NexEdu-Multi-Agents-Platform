@@ -100,7 +100,13 @@ function roleLabel(role?: string) {
   }
 }
 
-export function SharedNavbar({ presentation = 'default' }: { presentation?: 'default' | 'discovery' } = {}) {
+export function SharedNavbar({
+  presentation = 'default',
+  fullWidth = false,
+}: {
+  presentation?: 'default' | 'discovery';
+  fullWidth?: boolean;
+} = {}) {
   const isDiscovery = presentation === 'discovery';
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -215,27 +221,31 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
   };
 
   return (
-    <header className={cn('glass-navbar sticky top-0 z-40 shadow-sm', isDiscovery && 'border-b border-white/80 bg-white/80 backdrop-blur-xl')}>
+    <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/92 backdrop-blur-md">
       <div
         className={cn(
-          'mx-auto flex w-full items-center justify-between px-4 py-3',
-          isDiscovery ? 'max-w-[1400px] gap-4 sm:px-6 lg:px-10' : 'max-w-7xl md:px-8',
+          'mx-auto flex h-16 w-full items-center justify-between px-4',
+          fullWidth
+            ? 'max-w-none gap-4 md:px-6 lg:px-8'
+            : isDiscovery
+              ? 'max-w-[1400px] gap-4 sm:px-6 lg:px-10'
+              : 'max-w-7xl md:px-8',
         )}
       >
-        <Link href="/" className={cn('flex items-center gap-2', isDiscovery && 'shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40')} aria-label="Về trang chủ NEXEDU">
-          <Image src="/nexedu-logo.svg" alt="" width={40} height={40} priority className={cn('shrink-0', isDiscovery ? 'h-9 w-9 sm:h-10 sm:w-10' : 'h-10 w-10')} />
-          <span className="text-xl font-black tracking-tight text-foreground">NEXEDU</span>
+        <Link href="/" className={cn('flex items-center gap-2', (isDiscovery || fullWidth) && 'shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40')} aria-label="Về trang chủ NEXEDU">
+          <Image src="/nexedu-logo.svg" alt="" width={36} height={36} priority className="h-9 w-9 shrink-0" />
+          <span className="text-lg font-bold tracking-tight text-slate-900">NEXEDU</span>
         </Link>
 
-        <nav className={cn('hidden items-center text-sm font-semibold text-muted-foreground lg:flex', isDiscovery ? 'gap-1.5' : 'gap-2')} aria-label="Điều hướng chính">
+        <nav className={cn('hidden items-center text-sm font-medium text-slate-600 lg:flex', isDiscovery ? 'gap-1.5' : 'gap-1.5')} aria-label="Điều hướng chính">
           {isDiscovery ? (
             discoveryNavItems.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                  isActive(pathname, item.href) && 'bg-primary/10 font-bold text-primary',
+                  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                  isActive(pathname, item.href) && 'bg-primary/[0.08] font-semibold text-primary',
                 )}
                 aria-current={isActive(pathname, item.href) ? 'page' : undefined}
               >
@@ -249,8 +259,8 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                    isActive(pathname, item.href) && 'bg-primary/10 text-primary font-bold shadow-xs',
+                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                    isActive(pathname, item.href) && 'bg-primary/[0.08] font-semibold text-primary',
                   )}
                   aria-current={isActive(pathname, item.href) ? 'page' : undefined}
                 >
@@ -273,8 +283,8 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
                   aria-expanded={creatorMenuOpen}
                   aria-controls="creator-discovery-links"
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all hover:bg-white/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                    isCreatorRouteActive(pathname) ? 'bg-primary/10 text-primary font-bold shadow-xs' : 'text-primary/90',
+                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                    isCreatorRouteActive(pathname) ? 'bg-primary/[0.08] font-semibold text-primary' : 'text-slate-600',
                   )}
                   onClick={() => setCreatorMenuOpen((open) => !open)}
                 >
@@ -283,12 +293,12 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
                   <ChevronDown className={cn('size-3.5 transition-transform', creatorMenuOpen && 'rotate-180')} aria-hidden="true" />
                 </button>
                 {creatorMenuOpen ? (
-                  <div className="absolute left-0 top-full z-50 w-56 pt-1">
+                  <div className="absolute left-0 top-full z-50 w-56 pt-1.5">
                     <nav
                       ref={creatorMenuLinksRef}
                       id="creator-discovery-links"
                       aria-label="Khám phá Creator"
-                      className="rounded-2xl border border-white/60 bg-white/95 p-2 shadow-glass backdrop-blur-xl"
+                      className="rounded-xl border border-slate-200/90 bg-white p-1.5 shadow-lg shadow-slate-900/5"
                     >
                       {creatorNavItems.map((item) => {
                         const active = isActive(pathname, item.href);
@@ -299,11 +309,11 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
                             onClick={() => setCreatorMenuOpen(false)}
                             aria-current={active ? 'page' : undefined}
                             className={cn(
-                              'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                              active ? 'bg-primary/10 text-primary' : 'text-foreground/85 hover:bg-primary/5 hover:text-primary',
+                              'flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                              active ? 'bg-primary/[0.08] font-semibold text-primary' : 'text-slate-700 hover:bg-slate-100/80 hover:text-slate-900',
                             )}
                           >
-                            <item.icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
+                            <item.icon className="size-4 shrink-0 text-primary" aria-hidden="true" />
                             {item.label}
                           </Link>
                         );
@@ -322,11 +332,11 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
                 aria-expanded={aiMenuOpen}
                 aria-haspopup="true"
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
                   isDiscovery && 'whitespace-nowrap',
                   isAiRouteActive(pathname) || aiMenuOpen
-                    ? 'border-primary/25 bg-primary/10 font-bold text-primary shadow-2xs'
-                    : 'border-transparent text-primary/90 hover:border-primary/15 hover:bg-primary/[0.06] hover:text-primary',
+                    ? 'bg-primary/[0.08] font-semibold text-primary'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
                 )}
               >
                 <Sparkles className="size-4 shrink-0 text-primary" aria-hidden="true" />
@@ -334,16 +344,16 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
                 <ChevronDown className={cn('size-3.5 transition-transform duration-150', aiMenuOpen && 'rotate-180')} aria-hidden="true" />
               </button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-80 rounded-2xl border border-border/75 bg-card/95 p-2 shadow-xl shadow-primary/10 backdrop-blur-xl">
+            <PopoverContent align="start" className="w-80 rounded-xl border border-slate-200/90 bg-white p-2 shadow-lg shadow-slate-900/5">
               {(() => {
                 const items = getAiNavItemsForPath(pathname);
                 return (
                   <>
-                    <div className="mb-1.5 flex items-center justify-between border-b border-border/50 px-2.5 pb-2 pt-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <div className="mb-1.5 flex items-center justify-between border-b border-slate-100 px-2.5 pb-2 pt-1">
+                      <span className="text-xs font-semibold text-slate-600">
                         Không gian Trợ lý AI
                       </span>
-                      <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
                         {items.length} công cụ
                       </span>
                     </div>
@@ -358,20 +368,20 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
                             onClick={() => setAiMenuOpen(false)}
                             aria-current={active ? 'page' : undefined}
                             className={cn(
-                              'group flex items-center gap-3 rounded-xl border p-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                              'group flex items-center gap-3 rounded-lg border p-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
                               active
                                 ? isResearch
                                   ? 'border-info/25 bg-info/[0.08] text-info'
-                                  : 'border-primary/25 bg-primary/[0.08] text-primary'
-                                : 'border-transparent text-foreground/90 hover:border-border/60 hover:bg-muted/50',
+                                  : 'border-primary/20 bg-primary/[0.06] text-primary'
+                                : 'border-transparent text-slate-800 hover:bg-slate-50',
                             )}
                           >
                             <span
                               className={cn(
-                                'flex size-9 shrink-0 items-center justify-center rounded-xl border',
+                                'flex size-9 shrink-0 items-center justify-center rounded-lg border',
                                 isResearch
                                   ? 'border-info/25 bg-info/10'
-                                  : 'border-primary/20 bg-primary/10',
+                                  : 'border-primary/15 bg-primary/[0.06]',
                               )}
                             >
                               {item.kind === 'agent1' ? (
@@ -392,12 +402,12 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
                                   />
                                 )}
                               </span>
-                              <span className="mt-0.5 block truncate text-[11px] font-normal leading-snug text-muted-foreground">
+                              <span className="mt-0.5 block truncate text-[11px] font-normal leading-snug text-slate-500">
                                 {item.description}
                               </span>
                             </span>
                             <ArrowUpRight
-                              className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-all group-hover:opacity-100 group-hover:text-foreground"
+                              className="size-3.5 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-hover:text-slate-700"
                               aria-hidden="true"
                             />
                           </Link>
@@ -411,52 +421,52 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
           </Popover>
         </nav>
 
-        <div className={cn('hidden items-center lg:flex', isDiscovery ? 'shrink-0 gap-2.5' : 'gap-3')}>
+        <div className={cn('hidden items-center lg:flex', isDiscovery || fullWidth ? 'shrink-0 gap-2' : 'gap-2.5')}>
           {showRoleAware ? (
             <>
-              <Button asChild variant="ghost" className={cn('gap-2 rounded-xl font-semibold hover:bg-primary/10', isDiscovery && 'whitespace-nowrap')}>
+              <Button asChild variant="ghost" size="sm" className={cn('gap-2 rounded-lg font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900', (isDiscovery || fullWidth) && 'whitespace-nowrap')}>
                 <Link href={primaryHref}>
-                  <PrimaryIcon className="size-4" />
+                  <PrimaryIcon className="size-4 text-primary" />
                   {primaryLabel}
                 </Link>
               </Button>
               <NotificationBell />
               <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
                 <PopoverTrigger asChild>
-                  <Button variant="ghost" className={cn('h-10 gap-2 rounded-full pl-2 pr-3 hover:bg-white/70', isDiscovery && 'whitespace-nowrap')} aria-label="Mở menu tài khoản">
+                  <Button variant="ghost" className={cn('h-9 gap-2 rounded-full pl-1.5 pr-3 hover:bg-slate-100', (isDiscovery || fullWidth) && 'whitespace-nowrap')} aria-label="Mở menu tài khoản">
                     <UserAvatar src={user.avatar} alt={user.name || 'Ảnh đại diện'} size="sm" />
-                    <span className="max-w-36 truncate text-sm font-semibold">{user.name}</span>
+                    <span className="max-w-36 truncate text-sm font-medium text-slate-800">{user.name}</span>
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent align="end" className="w-72 rounded-2xl p-2 border-white/60 shadow-glass backdrop-blur-xl">
-                  <div className="px-3 py-2.5">
-                    <p className="truncate text-sm font-bold text-foreground">{user.name}</p>
-                    <p className="truncate text-xs text-muted-foreground">{user.email}</p>
-                    <p className="mt-1.5 inline-flex rounded-full bg-primary/10 px-2.5 py-0.5 text-[10px] font-bold text-primary">
+                <PopoverContent align="end" className="w-72 rounded-xl border border-slate-200/90 bg-white p-2 shadow-lg shadow-slate-900/5">
+                  <div className="px-3 py-2">
+                    <p className="truncate text-sm font-semibold text-slate-900">{user.name}</p>
+                    <p className="truncate text-xs text-slate-500">{user.email}</p>
+                    <p className="mt-1.5 inline-flex rounded-md bg-primary/[0.08] px-2 py-0.5 text-[11px] font-medium text-primary">
                       {roleLabel(user.role)}
                     </p>
                   </div>
-                  <div className="my-1 h-px bg-border/60" />
-                  <div className="space-y-1">
+                  <div className="my-1 h-px bg-slate-100" />
+                  <div className="space-y-0.5">
                     {accountLinks.map((item) => (
                       <Button
                         key={item.href}
                         asChild
                         variant="ghost"
-                        className="h-9 w-full justify-start gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-foreground/80 hover:bg-primary/10 hover:text-primary transition-colors"
+                        className="h-9 w-full justify-start gap-2.5 rounded-lg px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
                       >
                         <Link href={item.href} onClick={() => setPopoverOpen(false)}>
-                          <item.icon className="size-4 shrink-0 text-muted-foreground" />
+                          <item.icon className="size-4 shrink-0 text-slate-500" />
                           {item.label}
                         </Link>
                       </Button>
                     ))}
                   </div>
-                  <div className="my-1 h-px bg-border/60" />
+                  <div className="my-1 h-px bg-slate-100" />
                   <Button
                     type="button"
                     variant="ghost"
-                    className="h-9 w-full justify-start gap-2.5 rounded-xl px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors"
+                    className="h-9 w-full justify-start gap-2.5 rounded-lg px-2.5 text-xs font-medium text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors"
                     onClick={async () => {
                       setPopoverOpen(false);
                       await handleLogout();
@@ -470,10 +480,10 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
             </>
           ) : (
             <>
-              <Button asChild variant="ghost" className={cn('font-semibold', isDiscovery && 'whitespace-nowrap')}>
+              <Button asChild variant="ghost" size="sm" className={cn('font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900', isDiscovery && 'whitespace-nowrap')}>
                 <Link href={loginHref}>Đăng nhập</Link>
               </Button>
-              <Button asChild className={cn('font-semibold shadow-md shadow-primary/20', isDiscovery && 'whitespace-nowrap')}>
+              <Button asChild size="sm" className={cn('rounded-lg px-4 font-semibold', isDiscovery && 'whitespace-nowrap')}>
                 <Link href={registerHref}>Đăng ký</Link>
               </Button>
             </>
@@ -498,7 +508,7 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
       </div>
 
       {mobileOpen ? (
-        <div className="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-white/80 bg-white/95 px-4 py-5 shadow-2xl backdrop-blur-2xl lg:hidden">
+        <div className="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-slate-200 bg-white px-4 py-4 shadow-lg lg:hidden">
           <nav id="mobile-navigation" aria-label="Điều hướng chính trên thiết bị nhỏ" className="flex flex-col gap-1">
             {primaryNavItems.map((item) => (
               <Link
@@ -506,16 +516,16 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
                 href={item.href}
                 onClick={closeMobileMenu}
                 className={cn(
-                  'inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground',
+                  'inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-600',
                   isDiscovery && 'min-h-11',
-                  isActive(pathname, item.href) && 'bg-primary/10 text-primary',
+                  isActive(pathname, item.href) && 'bg-primary/[0.08] font-semibold text-primary',
                 )}
               >
                 {item.label}
               </Link>
             ))}
-            <div className="mt-1 border-t border-border/40 pt-2">
-              <p className="inline-flex items-center gap-2 px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+            <div className="mt-1 border-t border-slate-100 pt-2">
+              <p className="inline-flex items-center gap-2 px-3 pb-1 text-xs font-semibold text-slate-500">
                 <Clapperboard className="size-4 shrink-0 text-primary" aria-hidden="true" />
                 Creator
               </p>
@@ -526,18 +536,18 @@ export function SharedNavbar({ presentation = 'default' }: { presentation?: 'def
                   onClick={closeMobileMenu}
                   aria-current={isActive(pathname, item.href) ? 'page' : undefined}
                   className={cn(
-                    'inline-flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-semibold text-foreground/85',
+                    'inline-flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700',
                     isDiscovery && 'min-h-11',
-                    isActive(pathname, item.href) && 'bg-primary/10 text-primary',
+                    isActive(pathname, item.href) && 'bg-primary/[0.08] font-semibold text-primary',
                   )}
                 >
-                  <item.icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
+                  <item.icon className="size-4 shrink-0 text-primary" aria-hidden="true" />
                   {item.label}
                 </Link>
               ))}
             </div>
-            <div className="mt-1 border-t border-border/60 pt-2.5">
-              <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Không gian Trợ lý AI</p>
+            <div className="mt-1 border-t border-slate-100 pt-2.5">
+              <p className="px-3 pb-1.5 text-xs font-semibold text-slate-500">Không gian Trợ lý AI</p>
               <div className="space-y-1">
                 {getAiNavItemsForPath(pathname).map((item) => {
                   const active = isActive(pathname, item.href);
