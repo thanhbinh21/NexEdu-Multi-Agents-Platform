@@ -1,6 +1,6 @@
 import { internalHeaders } from '@lms/nestjs-common';
 import { fetchWithTimeout } from '../../lib/http.js';
-import { segmentsSchema } from '../../modules/transcription/transcription-contract.js';
+import { MAX_AUDIO_BYTES, segmentsSchema } from '../../modules/transcription/transcription-contract.js';
 
 const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:3007').replace(/\/$/, '');
 
@@ -48,7 +48,7 @@ export async function getAiTranscriptionProfile(traceId?: string): Promise<AiTra
 
 export async function requestAiTranscription(input: {
   requestId: string;
-  audio: Buffer;
+  audio: Blob;
   duration: number;
   language: 'vi' | 'en' | 'auto';
   targetLanguage?: 'vi' | 'en';
@@ -62,12 +62,12 @@ export async function requestAiTranscription(input: {
     response = await fetchWithTimeout(`${AI_SERVICE_URL}/internal/ai/transcriptions/generate`, {
       method: 'POST',
       signal: input.signal,
-      headers: { ...internalHeaders('course-service', input.traceId), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requestId: input.requestId, audioBase64: input.audio.toString('base64'),
-        duration: input.duration, language: input.language, expectedModel: input.expectedModel,
-        ...(input.targetLanguage ? { targetLanguage: input.targetLanguage } : {}) }),
+      headers: { ...internalHeaders('course-service', input.traceId), 'Content-Type': 'audio/flac',
+        'x-transcription-metadata': JSON.stringify({ requestId: input.requestId, duration: input.duration,
+          language: input.language, expectedModel: input.expectedModel, targetLanguage: input.targetLanguage }) },
+      body: input.audio,
     }, Math.min(600_000, (input.deadlineAt ?? Date.now() + 600_000) - Date.now()),
-    { dependency: 'ai', capability: 'transcription-generate', operation: 'UNSAFE_WRITE', maxRequestBytes: 36 * 1024 * 1024 });
+    { dependency: 'ai', capability: 'transcription-generate', operation: 'UNSAFE_WRITE', maxRequestBytes: MAX_AUDIO_BYTES });
   } catch {
     throw new AiTranscriptionClientError();
   }

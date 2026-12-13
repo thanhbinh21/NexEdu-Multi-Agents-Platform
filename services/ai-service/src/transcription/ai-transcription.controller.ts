@@ -2,9 +2,24 @@ import { Controller, Get, HttpCode, HttpException, HttpStatus, Post, Req, UseGua
 import { InternalGuard, InternalScopes, readTraceId, type InternalScope } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
 import { AiTranscriptionError, AiTranscriptionService } from './ai-transcription.service.js';
-import { TranscriptionProviderError } from './transcription-provider.js';
+import { MAX_TRANSCRIPTION_AUDIO_BYTES, TranscriptionProviderError } from './transcription-provider.js';
 
-type RequestLike = { headers: Record<string, string | string[] | undefined>; body: unknown };
+type RequestLike = { headers: Record<string, string | string[] | undefined>; body: unknown } & Partial<AsyncIterable<Buffer>>;
+
+// Read only after InternalGuard authorizes the worker. Keep the global JSON limit unchanged.
+async function readFlac(request: RequestLike) {
+  const size = Number(request.headers['content-length']);
+  if (!Number.isSafeInteger(size) || size < 1 || size > MAX_TRANSCRIPTION_AUDIO_BYTES
+    || !request[Symbol.asyncIterator]) throw new AiTranscriptionError('INVALID_INPUT', 400);
+  const audio = Buffer.alloc(size);
+  let offset = 0;
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    if (offset + chunk.length > size) throw new AiTranscriptionError('INVALID_INPUT', 400);
+    offset += chunk.copy(audio, offset);
+  }
+  if (offset !== size) throw new AiTranscriptionError('INVALID_INPUT', 400);
+  return audio;
+}
 
 const transcriptionProviderErrorCodes = new Set([
   'PROVIDER_BLOCKED', 'PROVIDER_EMPTY_OUTPUT', 'PROVIDER_OUTPUT_INCOMPLETE', 'INVALID_PROVIDER_TRANSCRIPT',
@@ -35,17 +50,26 @@ export class AiTranscriptionController {
   async generate(@Req() request: RequestLike) {
     const traceId = readTraceId(request.headers);
     try {
-      const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
-        ? request.body as Record<string, unknown> : {};
-      const allowed = ['requestId', 'audioBase64', 'duration', 'language', 'targetLanguage', 'expectedModel'];
+      const binary = request.headers['content-type'] === 'audio/flac';
+      let metadata = request.body;
+      if (binary) {
+        const header = request.headers['x-transcription-metadata'];
+        if (typeof header !== 'string') throw new AiTranscriptionError('INVALID_INPUT', 400);
+        try { metadata = JSON.parse(header); } catch { throw new AiTranscriptionError('INVALID_INPUT', 400); }
+      }
+      const body = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+        ? metadata as Record<string, unknown> : {};
+      const allowed = ['requestId', 'duration', 'language', 'targetLanguage', 'expectedModel'];
+      if (!binary) allowed.push('audioBase64');
       if (Object.keys(body).some((key) => !allowed.includes(key)) || typeof body.requestId !== 'string'
-        || typeof body.audioBase64 !== 'string' || typeof body.duration !== 'number'
+        || (!binary && typeof body.audioBase64 !== 'string') || typeof body.duration !== 'number'
         || (body.targetLanguage !== undefined && !['vi', 'en'].includes(String(body.targetLanguage)))
         || !['vi', 'en', 'auto'].includes(String(body.language)) || typeof body.expectedModel !== 'string') {
         throw new AiTranscriptionError('INVALID_INPUT', 400);
       }
       const data = await this.transcriptions.transcribe({
-        requestId: body.requestId, audioBase64: body.audioBase64, duration: body.duration,
+        requestId: body.requestId, duration: body.duration,
+        ...(binary ? { audio: await readFlac(request) } : { audioBase64: body.audioBase64 as string }),
         language: body.language as 'vi' | 'en' | 'auto', targetLanguage: body.targetLanguage as 'vi' | 'en' | undefined, expectedModel: body.expectedModel,
       });
       return { success: true, code: 200, message: 'Transcription completed', data, trace_id: traceId };

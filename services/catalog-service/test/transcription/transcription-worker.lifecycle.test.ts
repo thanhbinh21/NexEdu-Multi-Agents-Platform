@@ -18,10 +18,10 @@ vi.mock('../../src/infrastructure/clients/ai-transcription-client.js', () => ({
 }));
 vi.mock('../../src/modules/transcription/transcription-audio.js', () => ({ extractTranscriptionAudio: mocks.extractAudio }));
 vi.mock('../../src/modules/curriculum/application/course-authoring-command.js', () => ({ withCourseDraftLock: mocks.withDraftLock }));
+vi.mock('node:fs', () => ({ openAsBlob: mocks.readAudio }));
 vi.mock('node:fs/promises', () => ({
   mkdtemp: vi.fn().mockResolvedValue('worker-test-dir'),
   open: vi.fn().mockResolvedValue({ writeFile: vi.fn(), close: vi.fn() }),
-  readFile: mocks.readAudio,
   rm: vi.fn(),
 }));
 
@@ -63,7 +63,7 @@ describe('transcription worker stop and drain', () => {
       mocks.fetchMedia.mockResolvedValue(new Map([['asset-1', { contentSha256: job().videoHash, uploaderId: 'creator-1',
         courseId: 'course-1', lessonId: 'lesson-1', type: 'VIDEO', status: 'PROCESSED' }]]));
       mocks.withDraftLock.mockResolvedValue({ course: { status: 'PUBLISHED' } });
-      mocks.extractAudio.mockResolvedValue(5); mocks.readAudio.mockResolvedValue(Buffer.from('audio'));
+      mocks.extractAudio.mockResolvedValue(5); mocks.readAudio.mockResolvedValue(new Blob(['audio']));
       const segments = [{ start: 1, end: 2, text: targetLanguage === 'vi' ? 'Xin chào.' : 'Hello.' }];
       mocks.requestTranscript.mockResolvedValue({ model: 'model-1', provider: 'gemini', sourceLanguage,
         fullText: segments[0].text, segments });
@@ -154,7 +154,7 @@ describe('transcription worker stop and drain', () => {
     mocks.readAudio.mockImplementation(async () => {
       readStarted();
       await readGate.promise;
-      return Buffer.from('audio');
+      return new Blob(['audio']);
     });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('x')));
 

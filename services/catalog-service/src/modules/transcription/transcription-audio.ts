@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { stat } from 'node:fs/promises';
-import { MAX_VIDEO_SECONDS } from './transcription-contract.js';
+import { MAX_AUDIO_BYTES, MAX_VIDEO_SECONDS } from './transcription-contract.js';
 const run = promisify(execFile);
 // Uploaded media is decoded locally; it must never open network/playlist inputs.
 const inputRestrictions = ['-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov,matroska,avi,mpeg,mpegts,ogg,flv'];
@@ -27,6 +27,6 @@ export async function extractTranscriptionAudio(source: string, target: string, 
   await run(tool('ffmpeg'), ['-nostdin', '-hide_banner', '-loglevel', 'error', ...inputRestrictions, '-i', source, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'flac', '-y', target], {
     timeout: 180_000, windowsHide: true, maxBuffer: 100_000, signal,
   });
-  if ((await stat(target)).size > 25 * 1024 * 1024) throw new Error('AUDIO_TOO_LARGE');
+  if ((await stat(target)).size > MAX_AUDIO_BYTES) throw new Error('AUDIO_TOO_LARGE');
   return duration;
 }

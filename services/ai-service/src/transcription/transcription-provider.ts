@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const GEMINI_TEXT_TRANSCRIPTION_MODEL = 'gemini-3.5-flash-lite';
-export const MAX_TRANSCRIPTION_AUDIO_BYTES = 25 * 1024 * 1024;
+export const MAX_TRANSCRIPTION_AUDIO_BYTES = 100 * 1024 * 1024;
 export type Segment = { start: number; end: number; text: string };
 const GEMINI_API = 'https://generativelanguage.googleapis.com';
 
@@ -122,7 +122,10 @@ export async function transcribeGeminiCaptions(input: {
 
     const uploaded = await fetch(uploadUrl, { method: 'POST', headers: {
       'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize', 'Content-Type': 'audio/flac',
-    }, body: new Uint8Array(input.audio), signal: input.signal });
+      'Content-Length': String(input.audio.length),
+    }, body: new ReadableStream({
+      start(controller) { controller.enqueue(input.audio); controller.close(); },
+    }), duplex: 'half', signal: input.signal } as RequestInit);
     if (!uploaded.ok) { await uploaded.body?.cancel(); throw new TranscriptionProviderError(`PROVIDER_HTTP_${uploaded.status}`); }
     const payload = await uploaded.json() as { file?: { name?: string; uri?: string } };
     name = payload.file?.name;

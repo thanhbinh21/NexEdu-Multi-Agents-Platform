@@ -90,7 +90,7 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
     return deleted;
   }
 
-  async transcribe(input: { requestId: string; audioBase64: string; duration: number; language: 'vi' | 'en' | 'auto'; targetLanguage?: 'vi' | 'en'; expectedModel: string }): Promise<{
+  async transcribe(input: ({ audio: Buffer } | { audioBase64: string }) & { requestId: string; duration: number; language: 'vi' | 'en' | 'auto'; targetLanguage?: 'vi' | 'en'; expectedModel: string }): Promise<{
     provider: 'gemini' | 'groq'; model: string; fullText: string; segments: Segment[]; sourceLanguage?: 'vi' | 'en';
   }> {
     if (isAiQualificationRuntime()) throw new AiTranscriptionError('UNAVAILABLE', 503);
@@ -102,13 +102,13 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
     if (input.targetLanguage && current.provider !== 'gemini') throw new AiTranscriptionError('TARGET_LANGUAGE_UNSUPPORTED', 400);
     if (!/^[0-9a-f-]{36}$/iu.test(input.requestId) || input.expectedModel !== model
       || !Number.isFinite(input.duration) || input.duration <= 0 || input.duration > 1800
-      || input.audioBase64.length > Math.ceil(MAX_TRANSCRIPTION_AUDIO_BYTES * 4 / 3) + 4
-      || input.audioBase64.length % 4 !== 0) {
+      || ('audioBase64' in input && (input.audioBase64.length > Math.ceil(MAX_TRANSCRIPTION_AUDIO_BYTES / 3) * 4
+        || input.audioBase64.length % 4 !== 0))) {
       throw new AiTranscriptionError('INVALID_INPUT', 400);
     }
-    const audio = Buffer.from(input.audioBase64, 'base64');
+    const audio = 'audio' in input ? input.audio : Buffer.from(input.audioBase64, 'base64');
     // Canonical round-trip rejects invalid characters/padding without a recursive regex on large audio.
-    if (!audio.length || audio.length > MAX_TRANSCRIPTION_AUDIO_BYTES || audio.toString('base64') !== input.audioBase64) {
+    if (!audio.length || audio.length > MAX_TRANSCRIPTION_AUDIO_BYTES || ('audioBase64' in input && audio.toString('base64') !== input.audioBase64)) {
       throw new AiTranscriptionError('INVALID_INPUT', 400);
     }
     const audioHash = createHash('sha256').update(audio).digest('hex');
