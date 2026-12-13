@@ -59,7 +59,9 @@ const practiceSchema = z.object({
   key: z.string().regex(KEY_PATTERN),
   title: safeText(3, 200),
   prompt: safeMultilineText(5, 10_000),
-  successCriteria: z.array(safeText(3, 1_000)).min(1).max(12),
+  successCriteria: z.array(safeMultilineText(0, 12_011)).max(12)
+    .refine(items => items.join('\n').length <= 12_011, 'CRITERIA_TOO_LONG')
+    .transform(items => items.filter(Boolean)),
   starterMaterials: z.array(z.object({
     title: safeText(2, 200),
     mediaAssetId: mediaId,

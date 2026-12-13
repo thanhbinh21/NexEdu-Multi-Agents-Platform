@@ -30,7 +30,7 @@ test('canonical Creator creates, edits, validates, and reorders Content practice
     const card = page.locator('#content-practices article').nth(index);
     await card.getByLabel('Tên bài thực hành *', { exact: true }).fill(name);
     await card.getByLabel('Đề bài *', { exact: true }).fill(`${name}: complete the task and explain the result.`);
-    await card.getByLabel('Tiêu chí hoàn thành *', { exact: true }).fill('The result is correct and supported by a clear explanation.');
+    await card.getByLabel('Tiêu chí hoàn thành (không bắt buộc)', { exact: true }).fill('Code run');
     return card;
   }
 
@@ -101,6 +101,7 @@ test('canonical Creator creates, edits, validates, and reorders Content practice
     await page.getByRole('button', { name: 'Thêm bài thực hành', exact: true }).click();
     const pendingCard = await practiceFields(1, 'Inspect a retried request');
     await expect(pendingCard.getByRole('button', { name: /Bài thực hành 2/ })).toBeVisible();
+    await pendingCard.getByLabel('Tiêu chí hoàn thành (không bắt buộc)', { exact: true }).clear();
     await page.getByRole('button', { name: 'Lưu hoàn tất', exact: true }).first().click();
     await expect(page.locator('#content-practice-error')).toContainText('Bài thực hành 2 chưa lưu.');
     await expect(page).toHaveURL(/\/creator\/studio\/contents\/[0-9a-f-]{36}\?step=4$/i);
@@ -137,6 +138,9 @@ test('canonical Creator creates, edits, validates, and reorders Content practice
     });
     expect(savedEnvelope.data.authoringDraft.creatorContentDocument.practice.map((practice: { title: string }) => practice.title))
       .toEqual(['Reconcile an uncertain write', 'Inspect a retried request']);
+    expect(savedEnvelope.data.authoringDraft.creatorContentDocument.practice).toMatchObject([
+      { successCriteria: ['Code run'] }, { successCriteria: [] },
+    ]);
 
     await row.getByRole('link', { name: 'Mở Studio', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Biên tập Content', exact: true })).toBeVisible();

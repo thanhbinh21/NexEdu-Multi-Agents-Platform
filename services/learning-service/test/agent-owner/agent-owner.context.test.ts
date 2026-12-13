@@ -455,7 +455,7 @@ describe('AgentOwnerService.resolveContext', () => {
 
     await expect(service.resolveContext({ traceId }, { actorId, refs })).resolves.toEqual({ contexts: [context] });
     expect(assertActive).toHaveBeenCalledOnce();
-    expect(resolveCompanionContexts).toHaveBeenCalledWith({ userId: actorId, userRole: 'admin', traceId }, refs, expect.any(AbortSignal));
+    expect(resolveCompanionContexts).toHaveBeenCalledWith({ userId: actorId, userRole: 'admin', traceId }, refs, expect.any(AbortSignal), undefined);
   });
 
   it('blocks Admin context resolution when the assistant grant is missing', async () => {

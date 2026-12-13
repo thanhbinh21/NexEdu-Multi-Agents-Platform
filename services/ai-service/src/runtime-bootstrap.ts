@@ -30,7 +30,7 @@ export function configureAiRuntimeEnvironment() {
         if (referencedSecretKey) delete process.env[referencedSecretKey];
       }
       if (/^NEXEDU_AI_[A-Z0-9_]+_API_KEY$/u.test(key) || /^NEXEDU_AI_SECRET_/u.test(key)
-        || /^AI_TRANSCRIPTION_.*API_KEY$/u.test(key)
+        || /^AI_(?:TRANSCRIPTION|CREATOR_PATH_THUMBNAIL)_.*API_KEY$/u.test(key)
         || /^GEMINI_API_KEY(?:_[1-9][0-9]*)?$/u.test(key) || key === 'NEXEDU_GEMINI_PROJECTS_JSON') {
         delete process.env[key];
       }

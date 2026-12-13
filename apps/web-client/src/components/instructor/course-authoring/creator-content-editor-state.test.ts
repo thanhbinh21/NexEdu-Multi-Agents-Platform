@@ -41,10 +41,10 @@ describe('Content editor document contract', () => {
     expect(result.document).not.toHaveProperty('priceVnd');
   });
 
-  it('preserves historical practice materials and rejects blank success criteria', () => {
+  it('preserves historical practice materials and allows blank success criteria', () => {
     const values = contentEditorValues(course, lesson);
     const practice = { key: 'practice-one', title: 'Practice title', prompt: 'Practice prompt', successCriteria: ['   '], order: 0, starterMaterials: [] };
-    expect(buildContentDocument(values, lesson.id, [practice]).document).toBeNull();
+    expect(buildContentDocument(values, lesson.id, [practice]).document?.practice[0].successCriteria).toEqual([]);
     const valid = { ...practice, successCriteria: ['A clear result'], starterMaterials: [{ title: 'Legacy file', mediaAssetId: lesson.id }] };
     expect(buildContentDocument(values, lesson.id, [valid]).document?.practice[0].starterMaterials).toEqual(valid.starterMaterials);
   });

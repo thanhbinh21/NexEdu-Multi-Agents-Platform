@@ -40,7 +40,13 @@ describe('Creator Content contract', () => {
     expect(CreatorContentPracticeSchema.parse(legacyPractice).starterMaterials).toEqual([]);
     expect(() => CreatorContentPracticeSchema.parse({ ...practice, title: '  ' })).toThrow();
     expect(() => CreatorContentPracticeSchema.parse({ ...practice, prompt: 'less' })).toThrow();
-    expect(() => CreatorContentPracticeSchema.parse({ ...practice, successCriteria: ['  '] })).toThrow();
+    for (const successCriteria of [[], ['  '], ['Code run'], ['X'], ['Code run\n\nOK'], practice.successCriteria]) {
+      expect(CreatorContentPracticeSchema.parse({ ...practice, successCriteria }).successCriteria).toEqual(
+        successCriteria.filter(value => value.trim()),
+      );
+    }
+    expect(() => CreatorContentPracticeSchema.parse({ ...practice, successCriteria: ['x'.repeat(12_012)] })).toThrow();
+    expect(() => CreatorContentPracticeSchema.parse({ ...practice, successCriteria: ['bad\u0000text'] })).toThrow();
   });
 
   it('accepts new Content documents without an individual price while preserving historical price data', () => {
