@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
+import { openAsBlob } from 'node:fs';
+import { mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
@@ -171,7 +172,7 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
       } else {
         if (!job.model) throw new Error('AI_TRANSCRIPTION_MODEL_CHANGED');
         await this.phase(job, 'TRANSCRIBING');
-        const audioBytes = await readFile(audio);
+        const audioBytes = await openAsBlob(audio, { type: 'audio/flac' });
         if (control.signal.aborted || this.stopping || !readTranscriptionConfig().enabled) throw new Error('TRANSCRIPTION_DISABLED');
         const result = await requestAiTranscription({ requestId: job.id, audio: audioBytes, duration,
           language: job.language as 'vi' | 'en' | 'auto', expectedModel: job.model,

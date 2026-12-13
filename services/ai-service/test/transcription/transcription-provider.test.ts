@@ -153,6 +153,9 @@ describe('Gemini transcription provider', () => {
       signal: AbortSignal.timeout(5000), onFileUploaded, onFileCleanup }))
       .resolves.toEqual({ fullText: 'Xin chào.', segments: [{ start: 0.25, end: 1.8, text: 'Xin chào.' }] });
 
+    const upload = fetch.mock.calls[1][1];
+    expect(new Headers(upload?.headers).get('content-length')).toBe('7');
+    expect(await new Response(upload?.body).text()).toBe('fixture');
     expect(fetch.mock.calls[2][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
     const body = JSON.parse(fetch.mock.calls[2][1]?.body as string);
     expect(body.generationConfig.responseMimeType).toBe('application/json');

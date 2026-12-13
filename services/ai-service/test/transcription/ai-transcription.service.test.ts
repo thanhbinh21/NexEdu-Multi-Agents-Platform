@@ -128,6 +128,40 @@ describe('AI transcription request ownership and replay', () => {
     expect(readRow()).toMatchObject({ status: 'COMPLETED' });
   });
 
+  const flacRequest = (size: number, chunks: Buffer[]) => ({
+    headers: { 'content-type': 'audio/flac', 'content-length': String(size),
+      'x-transcription-metadata': JSON.stringify({ requestId: input.requestId, language: 'vi',
+        duration: 1800, expectedModel: 'gemini-3.5-flash-lite' }) },
+    body: undefined,
+    async *[Symbol.asyncIterator]() { yield* chunks; },
+  });
+
+  it('accepts 100 MiB of streamed FLAC at the 30 minute boundary', async () => {
+    configureGemini();
+    const { service } = createHarness();
+    provider.transcribeGeminiCaptions.mockResolvedValue({ fullText: 'A', segments: [{ start: 1799, end: 1800, text: 'A' }] });
+    const chunk = Buffer.alloc(1024 * 1024, 1);
+    await new AiTranscriptionController(service).generate(flacRequest(100 * chunk.length, Array(100).fill(chunk)));
+    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+    expect(provider.transcribeGeminiCaptions.mock.calls[0][0].audio.length).toBe(104857600);
+  });
+
+  it.each(['{', '{}', 'null', '{"audioBase64":"QQ=="}'])('rejects invalid FLAC metadata %s before dispatch', async header => {
+    configureGemini();
+    const request = flacRequest(2, [Buffer.alloc(2)]);
+    request.headers['x-transcription-metadata'] = header;
+    await expect(new AiTranscriptionController(createHarness().service).generate(request)).rejects.toMatchObject({ status: 400 });
+    expect(provider.transcribeGeminiCaptions).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 104857601, 1, 3])('rejects oversized, empty or mismatched FLAC length %i', async size => {
+    configureGemini();
+    const { service } = createHarness();
+    await expect(new AiTranscriptionController(service).generate(flacRequest(size, [Buffer.alloc(2)])))
+      .rejects.toMatchObject({ status: 400 });
+    expect(provider.transcribeGeminiCaptions).not.toHaveBeenCalled();
+  });
+
   it('accepts multi-megabyte audio within the supported limit without overflowing validation', async () => {
     configure();
     const { service } = createHarness();

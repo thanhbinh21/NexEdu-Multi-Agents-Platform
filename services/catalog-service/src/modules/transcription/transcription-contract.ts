@@ -3,6 +3,7 @@ import { pickBestCaptionTranscript, type TranscriptCandidate } from '../../lib/t
 
 export const TRANSCRIPTION_VERSION = 'verbatim-caption-v3';
 export const MAX_VIDEO_SECONDS = 1800;
+export const MAX_AUDIO_BYTES = 100 * 1024 * 1024;
 export const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
 export type Segment = { start: number; end: number; text: string };
 const positiveInt = (value: string | undefined, fallback: number) => value && /^\d+$/.test(value) && Number(value) > 0 ? Number(value) : fallback;
