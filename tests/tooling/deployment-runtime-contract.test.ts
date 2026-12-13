@@ -7,6 +7,17 @@ import { describe, expect, it } from 'vitest';
 const repositoryRoot = path.resolve(import.meta.dirname, '../..');
 
 describe('production deploy runtime contract', () => {
+  it('checks Web liveness and Kong locally without rendering the homepage or running the Kong CLI', async () => {
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
+    expect(compose).toContain('http://127.0.0.1:3000/livez');
+    expect(compose).toContain('/dev/tcp/127.0.0.1/8001');
+    expect(compose).toContain('GET /status HTTP/1.0');
+    const { GET } = await import('../../apps/web-client/src/app/livez/route');
+    const response = GET();
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('OK');
+  });
+
   it('initializes only the Catalog owner database and keeps provider keys out of dispatcher binding', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8').replace(/\r\n/g, '\n');
     const postgres = compose.match(/  catalog-postgres:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:)/)?.[0] ?? '';

@@ -47,9 +47,10 @@ describe('Learning Kafka consumer lifecycle', () => {
     mocks.createConsumer.mockResolvedValue(consumer);
     mocks.createProducer.mockResolvedValue(producer);
     mocks.enqueueEnrollmentCreatedOutbox.mockResolvedValue({ id: 'outbox-1', created: true });
+    let handling: Promise<void> | undefined;
     mocks.consumeTopicRoutes.mockImplementation((_consumer, _producer, options) => {
       const route = options.routes[0] as { handler: (event: unknown) => Promise<void> };
-      void route.handler({
+      handling = route.handler({
         event_id: 'payment-event-1',
         trace_id: 'trace-1',
         data: { order_id: 'order-1', user_id: 'learner-1', course_id: 'course-1', course_version_id: 'version-1' },
@@ -62,7 +63,7 @@ describe('Learning Kafka consumer lifecycle', () => {
         await releaseTransaction.promise;
         return callback({
           enrollment: { create: vi.fn().mockResolvedValue({ id: 'enrollment-1', enrolledAt: new Date() }) },
-          enrollmentEntitlementSource: { upsert: vi.fn() },
+          enrollmentEntitlementSource: { upsert: vi.fn().mockResolvedValue({ enrollmentId: 'enrollment-1', courseVersionId: 'version-1' }) },
         });
       });
 
@@ -80,6 +81,7 @@ describe('Learning Kafka consumer lifecycle', () => {
     expect(disconnectOrder).toEqual(['consumer']);
     expect(producer.disconnect).not.toHaveBeenCalled();
     releaseTransaction.resolve();
+    await expect(handling).resolves.toBeUndefined();
     await stopping;
     expect(disconnectOrder).toEqual(['consumer', 'producer']);
   }, 15_000);

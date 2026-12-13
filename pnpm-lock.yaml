@@ -35,6 +35,11 @@ overrides:
   glob@^13: 14.0.2
   minimatch@^10: 11.0.9
 
+patchedDependencies:
+  kafkajs@2.2.4:
+    hash: 2uxrql2q5d4wudy75nksoaapyq
+    path: patches/kafkajs@2.2.4.patch
+
 importers:
 
   .:
@@ -225,7 +230,7 @@ importers:
         version: 1.10.0
       kafkajs:
         specifier: ^2.2.4
-        version: 2.2.4
+        version: 2.2.4(patch_hash=2uxrql2q5d4wudy75nksoaapyq)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -7913,10 +7918,11 @@ packages:
       safe-buffer: 5.2.1
     dev: false
 
-  /kafkajs@2.2.4:
+  /kafkajs@2.2.4(patch_hash=2uxrql2q5d4wudy75nksoaapyq):
     resolution: {integrity: sha512-j/YeapB1vfPT2iOIUn/vxdyKEuhuY2PxMBvf5JWux6iSaukAccrMtXEY/Lb7OvavDhOWME589bpLrEdnVHjfjA==}
     engines: {node: '>=14.0.0'}
     dev: false
+    patched: true
 
   /keyv@4.5.4:
     resolution: {integrity: sha512-oxVHkHR/EJf2CNXnWxRLW6mg7JyCCUcG0DtEGmL2ctUo1PNTin1PUil+r/+4r5MpVgC/fn1kjsx7mjSujKqIpw==}

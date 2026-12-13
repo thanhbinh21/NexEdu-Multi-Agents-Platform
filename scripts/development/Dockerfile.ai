@@ -4,6 +4,7 @@ WORKDIR /app
 
 # Only AI and shared workspaces participate in this Development image.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.json ./
+COPY patches ./patches
 COPY scripts ./scripts
 COPY packages ./packages
 COPY services/ai-service ./services/ai-service
