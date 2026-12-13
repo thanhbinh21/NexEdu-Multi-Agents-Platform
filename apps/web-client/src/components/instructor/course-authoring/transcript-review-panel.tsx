@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { scheduleTask } from '@/lib/schedule-task';
 import { formatDateTimeVi } from '@/lib/format';
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
-import { CreatorVideoPreview } from './creator-video-preview';
+import { CreatorVideoPreview, type CreatorVideoPreviewStatus } from './creator-video-preview';
 
 const phases: Record<string, string> = { QUEUED: 'Đang chờ xử lý', READING_MEDIA: 'Đang đọc video', EXTRACTING_AUDIO: 'Đang tách audio', TRANSCRIBING: 'Đang chép lời', COMPLETED: 'Đã tạo bản nháp', FAILED: 'Xử lý thất bại', STALE: 'Video nguồn đã thay đổi' };
 const errors: Record<string, string> = { VIDEO_TOO_LONG: 'Video dài hơn 30 phút. Bạn vẫn có thể nhập transcript thủ công.', NO_AUDIO_TRACK: 'Video không có audio.',
@@ -34,10 +34,66 @@ const errors: Record<string, string> = { VIDEO_TOO_LONG: 'Video dài hơn 30 ph�
 const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 type GenerateCommand = { commandId: string; expectedRevision: number; language: 'auto' | 'vi' | 'en'; targetLanguage?: 'vi' | 'en'; providerConsent: true };
 
+export type SegmentPlaybackResult =
+  | { ok: true }
+  | { ok: false; reason: 'NOT_READY' | 'PLAYBACK_FAILED' };
+
+function waitForMetadata(player: MuxPlayerRefAttributes, timeoutMs = 3_000): Promise<void> {
+  if (typeof player.readyState === 'number' && player.readyState >= 1) return Promise.resolve();
+  if (typeof player.addEventListener !== 'function') return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      player.removeEventListener?.('loadedmetadata', done);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    player.addEventListener('loadedmetadata', done, { once: true });
+  });
+}
+
+export async function seekAndPlayTranscriptSegment(
+  player: MuxPlayerRefAttributes | null | undefined,
+  startSeconds: number,
+): Promise<SegmentPlaybackResult> {
+  if (!player || typeof player.play !== 'function') {
+    return { ok: false, reason: 'NOT_READY' };
+  }
+
+  const rawTarget = Number.isFinite(startSeconds) && startSeconds > 0 ? startSeconds : 0;
+  const duration = typeof player.duration === 'number' && Number.isFinite(player.duration) && player.duration > 0
+    ? player.duration
+    : null;
+  const target = duration !== null ? Math.min(rawTarget, Math.max(0, duration - 0.05)) : rawTarget;
+
+  try {
+    player.currentTime = target;
+    if (typeof player.readyState === 'number' && player.readyState < 1) {
+      await waitForMetadata(player);
+      player.currentTime = target;
+    }
+    const playResult = player.play();
+    if (playResult && typeof (playResult as Promise<unknown>).then === 'function') {
+      await playResult;
+    }
+    return { ok: true };
+  } catch (error) {
+    if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') {
+      return { ok: true };
+    }
+    return { ok: false, reason: 'PLAYBACK_FAILED' };
+  }
+}
+
 export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftRevision, onRevisionChange, privateContent = false, onDirtyChange }: {
   courseId: string; lessonId: string; mediaAssetId?: string | null; draftRevision: number; onRevisionChange: (revision: number) => void; privateContent?: boolean; onDirtyChange?: (dirty: boolean) => void;
 }) {
   const uid = useId(), video = useRef<MuxPlayerRefAttributes>(null), pendingCommand = useRef<GenerateCommand | null>(null);
+  const onRevisionChangeRef = useRef(onRevisionChange);
+  useEffect(() => { onRevisionChangeRef.current = onRevisionChange; }, [onRevisionChange]);
   const [capability, setCapability] = useState<CreatorTranscriptionCapability | null>(null);
   const [data, setData] = useState<CreatorTranscriptList | null>(null);
   const [artifactId, setArtifactId] = useState(''), [segments, setSegments] = useState<CreatorTranscriptSegment[]>([]);
@@ -45,6 +101,10 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
   const [language, setLanguage] = useState<'vi' | 'en'>('vi');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loadError, setLoadError] = useState('');
   const [pollGeneration, setPollGeneration] = useState(0);
+  const [previewStatus, setPreviewStatus] = useState<CreatorVideoPreviewStatus>(mediaAssetId ? 'loading' : 'ready');
+  const [activeSegmentIndex, setActiveSegmentIndex] = useState<number | null>(null);
+  const [playbackError, setPlaybackError] = useState('');
+  const [previewNonce, setPreviewNonce] = useState(0);
   useEffect(() => { onDirtyChange?.(dirty || Boolean(manual.trim()) || busy); }, [dirty, manual, busy, onDirtyChange]);
   const canTranslate = capability?.provider === 'gemini' || capability?.mode === 'mock';
   const artifact = data?.transcripts.find(row => row.id === artifactId)
@@ -57,6 +117,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
       const result = await listCreatorTranscripts(courseId, lessonId);
       if (result.success && result.data) {
         setData(result.data); setLoadError(''); setPollGeneration(value => value + 1);
+        if (typeof result.data.revision === 'number') onRevisionChangeRef.current(result.data.revision);
         if (openCompleted && !dirty && result.data.job?.status === 'COMPLETED') {
           const completed = result.data.transcripts.find(row => row.id === result.data?.job?.transcriptId);
           if (completed) { setArtifactId(completed.id); setSegments(completed.segments); }
@@ -75,6 +136,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
         if (cap.success && cap.data) setCapability(cap.data);
         if (list.success && list.data) {
           setData(list.data);
+          if (typeof list.data.revision === 'number') onRevisionChangeRef.current(list.data.revision);
           const initial = list.data.transcripts.find(row => row.selected) || list.data.transcripts[0];
           if (initial) { setArtifactId(initial.id); setSegments(initial.segments); }
         } else setLoadError(safeCreatorActionError(list.code, 'Không tải được transcript. Hãy thử tải lại.'));
@@ -90,6 +152,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
       if (cancelled) return;
       if (result?.success && result.data) {
         setData(result.data); setLoadError('');
+        if (typeof result.data.revision === 'number') onRevisionChangeRef.current(result.data.revision);
         if (!dirty && result.data.job?.status === 'COMPLETED') {
           const completed = result.data.transcripts.find(row => row.id === result.data?.job?.transcriptId);
           if (completed) { setArtifactId(completed.id); setSegments(completed.segments); }
@@ -103,7 +166,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
   }, [active, courseId, lessonId, pollGeneration, dirty]);
   const choose = (id: string) => {
     const row = data?.transcripts.find(item => item.id === id);
-    setArtifactId(id); setSegments(row?.segments || []); setDirty(false);
+    setArtifactId(id); setSegments(row?.segments || []); setDirty(false); setActiveSegmentIndex(null); setPlaybackError('');
   };
   const mutate = async (operation: 'save' | 'select' | 'review', decision?: 'APPROVED' | 'REJECTED') => {
     if (!artifact) return;
@@ -159,8 +222,19 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
   const updateSegment = (index: number, patch: Partial<CreatorTranscriptSegment>) => {
     setSegments(previous => (dirty ? previous : artifact?.segments || []).map((segment, i) => i === index ? { ...segment, ...patch } : segment)); setDirty(true);
   };
+  const playSegment = async (index: number, startSeconds: number) => {
+    setPlaybackError('');
+    setActiveSegmentIndex(index);
+    const result = await seekAndPlayTranscriptSegment(video.current, startSeconds);
+    if (!result.ok) {
+      setActiveSegmentIndex(null);
+      setPlaybackError(result.reason === 'NOT_READY'
+        ? 'Video chưa sẵn sàng để phát đoạn này. Hãy đợi trình phát tải xong hoặc tải lại trình phát.'
+        : 'Không phát được âm thanh video tại mốc này. Hãy kiểm tra trình phát hoặc thử phát lại.');
+    }
+  };
   return <section className="flex flex-col gap-4 rounded-xl border border-border bg-background/80 p-4" aria-label="Transcript review">
-    <div><p className="text-sm font-semibold">Transcript / caption (tùy chọn)</p><p className="text-xs text-muted-foreground">Không bắt buộc khi xuất bản. Chỉ bản đã chọn và duyệt mới hiển thị cho học viên theo phiên bản.</p></div>
+    <div><p className="text-sm font-semibold">Transcript / Script (tùy chọn)</p><p className="text-xs text-muted-foreground">Không bắt buộc khi xuất bản. Chỉ bản đã chọn và duyệt mới hiển thị cho học viên theo phiên bản.</p></div>
     {loadError && <div role="alert" className="text-sm text-destructive">{loadError} <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>Tải lại</Button></div>}
     <div className="flex flex-col gap-3">
       {(!capability?.enabled || capability.mode === 'mock') && <p className="text-xs text-muted-foreground">{capability ? 'Tạo transcript tự động chưa sẵn sàng. Bạn vẫn có thể nhập thủ công.' : 'Đang kiểm tra tính năng transcript…'}</p>}
@@ -204,12 +278,35 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
         {dirty && <p className="text-xs text-muted-foreground">Có chỉnh sửa chưa lưu</p>}
         {artifact.sourceType === 'AUTO_STT' && !artifact.segments.length && <p className="text-xs text-muted-foreground">Transcript thuần, không có caption đồng bộ theo thời gian.</p>}
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-          {mediaAssetId && <CreatorVideoPreview title="Video kiểm tra transcript" key={mediaAssetId} mediaAssetId={mediaAssetId} playerRef={video} />}
+          {mediaAssetId && <div className="flex flex-col gap-2">
+            <CreatorVideoPreview
+              title="Video kiểm tra transcript"
+              key={`${mediaAssetId}:${previewNonce}`}
+              mediaAssetId={mediaAssetId}
+              playerRef={video}
+              onStatusChange={(nextStatus) => {
+                setPreviewStatus(nextStatus);
+                if (nextStatus === 'ready') setPlaybackError('');
+              }}
+            />
+            {playbackError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+              <span>{playbackError}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => { setPlaybackError(''); setPreviewStatus('loading'); setPreviewNonce((value) => value + 1); }}>Tải lại trình phát</Button>
+            </div>}
+          </div>}
           <div className="flex max-h-[28rem] min-w-0 flex-col gap-3 overflow-y-auto">
-            {visibleSegments.length ? visibleSegments.map((segment, index) => <fieldset key={index} className="flex min-w-0 flex-col gap-2 rounded-lg border border-border p-3" disabled={busy || artifact.stale}>
+            {visibleSegments.length ? visibleSegments.map((segment, index) => <fieldset key={index} className={`flex min-w-0 flex-col gap-2 rounded-lg border p-3 ${activeSegmentIndex === index ? 'border-primary bg-primary/5' : 'border-border'}`} disabled={busy || artifact.stale}>
               <legend className="px-1 text-xs">Đoạn {index + 1}</legend>
               <div className="flex flex-wrap items-end gap-2">
-                <Button type="button" variant="ghost" size="sm" onClick={() => { if (video.current) video.current.currentTime = segment.start; }}>Nghe {time(segment.start)}</Button>
+                <Button
+                  type="button"
+                  variant={activeSegmentIndex === index ? 'secondary' : 'ghost'}
+                  size="sm"
+                  disabled={!mediaAssetId || previewStatus !== 'ready'}
+                  onClick={() => void playSegment(index, segment.start)}
+                >
+                  Nghe {time(segment.start)}
+                </Button>
                 <label className="flex w-24 flex-col gap-1 text-xs">Bắt đầu (giây)<Input type="number" min="0" step="0.01" value={segment.start} onChange={e => updateSegment(index, { start: Number(e.target.value) })} /></label>
                 <label className="flex w-24 flex-col gap-1 text-xs">Kết thúc (giây)<Input type="number" min="0" step="0.01" value={segment.end} onChange={e => updateSegment(index, { end: Number(e.target.value) })} /></label>
               </div>
