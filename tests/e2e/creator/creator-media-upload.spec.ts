@@ -57,7 +57,17 @@ test('Creator uploads private video and PDF, saves and reopens the same draft', 
     const preview = await page.request.get(pdfUrl);
     expect(preview.status()).toBe(200);
     expect((await preview.body()).equals(pdf)).toBe(true);
-    await page.goto(path + '/detail');
+    // Keep the signed URL out of failure messages, including when Mux rejects the domain.
+    const playlist = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.hostname === 'stream.mux.com' && url.pathname.endsWith('.m3u8')
+        && response.request().method() === 'GET';
+    }, { timeout: 30_000 }).then(response => ({
+      status: response.status(),
+      signed: Boolean(new URL(response.url()).searchParams.get('token')),
+    }));
+    const [, hls] = await Promise.all([page.goto(path + '/detail'), playlist]);
+    expect(hls).toEqual({ status: 200, signed: true });
     await expect(page.locator('canvas[aria-label^="Trang 1 trên 1"]')).toBeVisible({ timeout: 30_000 });
     const player = page.locator('mux-player');
     await expect(player).toBeVisible({ timeout: 30_000 });
@@ -67,6 +77,7 @@ test('Creator uploads private video and PDF, saves and reopens the same draft', 
       void media.play();
     });
     await expect.poll(() => player.evaluate(element => (element as HTMLMediaElement).currentTime), { timeout: 30_000 }).toBeGreaterThan(0);
+    await expect.poll(() => player.evaluate(element => (element as HTMLMediaElement).ended), { timeout: 30_000 }).toBe(true);
   } finally {
     await scenario.cleanup();
   }
