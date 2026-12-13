@@ -63,6 +63,8 @@ describe('production deploy runtime contract', () => {
       expect(section).not.toContain('profiles:');
       expect(production).toMatch(new RegExp(`  ${service}:\\n    profiles: \\[monitoring\\]`));
     }
+    const collector = production.split('  otel-collector:\n')[1]?.split('\n  prometheus:')[0];
+    expect(collector).toContain('networks: [default, ai-internal, observability, observability-host]');
     expect(production).toContain('env_file: ${OBSERVABILITY_ENV_FILE:-./observability/.env.production}');
     expect(production).toContain('OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}');
     const web = production.match(/  web-client:\n([\s\S]*?)(?=\nvolumes:|$)/)?.[0] ?? '';
