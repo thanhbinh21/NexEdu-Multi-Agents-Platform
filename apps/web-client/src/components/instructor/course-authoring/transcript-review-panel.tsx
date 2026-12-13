@@ -16,7 +16,8 @@ import { CreatorVideoPreview, type CreatorVideoPreviewStatus } from './creator-v
 
 const phases: Record<string, string> = { QUEUED: 'Đang chờ xử lý', READING_MEDIA: 'Đang đọc video', EXTRACTING_AUDIO: 'Đang tách audio', TRANSCRIBING: 'Đang chép lời', COMPLETED: 'Đã tạo bản nháp', FAILED: 'Xử lý thất bại', STALE: 'Video nguồn đã thay đổi' };
 const errors: Record<string, string> = { VIDEO_TOO_LONG: 'Video dài hơn 30 phút. Bạn vẫn có thể nhập transcript thủ công.', NO_AUDIO_TRACK: 'Video không có audio.',
-  DAILY_AUDIO_QUOTA_EXCEEDED: 'Đã hết thời lượng tạo transcript hôm nay. Hãy thử lại sau hoặc nhập transcript thủ công.', STALE_MEDIA: 'Video đã thay đổi. Hãy tạo transcript cho video mới.', AUDIO_TOO_LARGE: 'Audio vượt giới hạn 25 MB.',
+  DAILY_AUDIO_QUOTA_EXCEEDED: 'Đã hết thời lượng tạo transcript hôm nay. Hãy thử lại sau hoặc nhập transcript thủ công.', STALE_MEDIA: 'Video đã thay đổi. Hãy tạo transcript cho video mới.',
+  AUDIO_TOO_LARGE: 'Phần âm thanh tách từ video quá lớn để tạo transcript tự động. Bạn có thể nhập transcript thủ công bên dưới hoặc dùng video ngắn hơn.',
   SOURCE_NOT_READY: 'Video chưa sẵn sàng hoặc chưa có hash nội dung. Hãy kiểm tra upload.', DISPATCH_OUTCOME_UNKNOWN: 'Job bị gián đoạn sau khi gửi provider. Không tự gửi lại.',
   MEDIA_SOURCE_UNAVAILABLE: 'Không đọc được video từ Media. Lượt này chưa gửi audio đến hệ thống AI và chưa tính quota; hãy kiểm tra video rồi thử lại.',
   NO_SPEECH_OR_TIMESTAMPS: 'Lượt này không có transcript hoặc timestamp hợp lệ. Bạn có thể chủ động tạo lượt mới hoặc nhập thủ công.', TRANSCRIPTION_DISABLED: 'AI transcript đã được tắt.',
@@ -236,7 +237,6 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
     <div className="flex flex-col gap-3">
       {(!capability?.enabled || capability.mode === 'mock') && <p className="text-xs text-muted-foreground">{capability ? 'Tạo transcript tự động chưa sẵn sàng. Bạn vẫn có thể nhập thủ công.' : 'Đang kiểm tra tính năng transcript…'}</p>}
       {capability?.enabled && <>
-        <p className="text-xs text-muted-foreground">Tối đa 30 phút/video · {capability.actorDailySeconds / 60} phút/Creator/ngày · {capability.projectDailySeconds / 60} phút/project/ngày UTC. Lượt xử lý bị lỗi vẫn tính vào giới hạn.</p>
         <label className="flex flex-col gap-1 text-sm" htmlFor={`${uid}-language`}>{canTranslate ? 'Ngôn ngữ transcript' : 'Ngôn ngữ audio'}
           <Select id={`${uid}-language`} className="rounded-lg border border-input bg-background p-2" value={language} onChange={e => setLanguage(e.target.value as 'vi' | 'en')} disabled={busy || active}>
             <option value="vi">Tiếng Việt</option><option value="en">Tiếng Anh</option>
@@ -246,7 +246,13 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
       </>}
       <Button type="button" variant="outline" size="sm" loading={busy} disabled={!capability?.enabled || active || dirty} onClick={() => void generate()}>Tạo transcript bằng AI</Button>
       {active && <p className="text-xs text-muted-foreground">Bạn có thể tiếp tục soạn bài và quay lại sau.</p>}
-      {data?.job && <p role="status" className="text-xs text-muted-foreground">{phases[data.job.phase] || data.job.phase}{data.job.errorCode ? ` · ${errors[data.job.errorCode] || 'Chưa thể tạo transcript. Hãy thử lại sau hoặc nhập transcript thủ công.'}` : ''}</p>}
+      {data?.job && (data.job.errorCode || data.job.status === 'FAILED' ? (
+        <p role="alert" className="rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          {errors[data.job.errorCode ?? ''] || 'Chưa thể tạo transcript. Hãy thử lại sau hoặc nhập transcript thủ công.'}
+        </p>
+      ) : (
+        <p role="status" className="text-xs text-muted-foreground">{phases[data.job.phase] || 'Đang xử lý transcript…'}</p>
+      ))}
     </div>
     {data && data.transcripts.length > 0 && <div className="flex flex-col gap-3">
       <label htmlFor={`${uid}-version`} className="flex flex-col gap-1 text-sm">Bản transcript
