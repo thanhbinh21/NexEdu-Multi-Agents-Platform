@@ -68,10 +68,17 @@ export function CreatorPathsDashboardSection({ userId }: { userId: string }) {
   const nextContinueHref = next ? buildContinueHref(next) : null;
 
   return (
-    <Card className="glass-panel rounded-2xl border-white/70">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-white/50 pb-4">
-        <CardTitle className="text-lg font-bold text-foreground">Lộ trình Creator đã mở khóa</CardTitle>
-        <Button asChild size="sm" variant="outline">
+    <Card className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+        <div className="space-y-0.5">
+          <CardTitle className="text-base font-semibold text-slate-900">Lộ trình Creator đã mở khóa</CardTitle>
+          {!loading && !error && paths.length > 0 && (
+            <p className="text-xs text-slate-500 tabular-nums">
+              {paths.length} lộ trình đã mở khóa · {completed}/{total} nội dung hoàn thành
+            </p>
+          )}
+        </div>
+        <Button asChild size="sm" variant="outline" className="rounded-xl">
           <Link href="/dashboard/courses">
             Xem tất cả <ArrowRight className="ml-1 size-4" aria-hidden="true" />
           </Link>
@@ -98,53 +105,47 @@ export function CreatorPathsDashboardSection({ userId }: { userId: string }) {
             actionHref="/creator-paths"
           />
         ) : (
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-x-8 gap-y-3 text-sm">
-              <p><strong className="text-lg text-foreground">{paths.length}</strong> <span className="text-muted-foreground">lộ trình đã mở khóa</span></p>
-              <p><strong className="text-lg text-foreground">{completed}/{total}</strong> <span className="text-muted-foreground">nội dung hoàn thành</span></p>
-            </div>
-            <div className="flex flex-col gap-4 rounded-xl border border-white/70 bg-white/40 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 flex-1 items-center gap-3.5">
-                <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-gradient-to-br from-sky-100 to-indigo-100">
-                  {next.thumbnailUrl ? (
-                    <img src={next.thumbnailUrl} alt={next.pathTitle || 'Lộ trình Creator'} className="h-full w-full object-cover" />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-primary">
-                      <BookOpen className="size-5" aria-hidden="true" />
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    {next.completedContentIds.length >= next.contentOrder.length ? 'Đã hoàn thành' : 'Tiếp tục học'}
-                  </p>
-                  <p className="truncate font-semibold text-foreground">{next.pathTitle || 'Lộ trình Creator'}</p>
-                  <div className="flex items-center gap-2">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200/80">
-                      <div
-                        className={`h-full rounded-full ${nextProgress >= 100 ? 'bg-emerald-500' : 'bg-primary'}`}
-                        style={{ width: `${nextProgress}%` }}
-                      />
-                    </div>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {next.completedContentIds.length}/{next.contentOrder.length} ({nextProgress}%)
-                    </span>
+          <div className="flex flex-col gap-4 rounded-xl border border-slate-200/80 bg-slate-50/75 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 flex-1 items-center gap-3.5">
+              <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-slate-100">
+                {next.thumbnailUrl ? (
+                  <img src={next.thumbnailUrl} alt={next.pathTitle || 'Lộ trình Creator'} className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-primary">
+                    <BookOpen className="size-5" aria-hidden="true" />
                   </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <p className="text-xs font-medium text-slate-500">
+                  {next.completedContentIds.length >= next.contentOrder.length ? 'Đã hoàn thành' : 'Tiếp tục học'}
+                </p>
+                <p className="truncate text-sm font-semibold text-slate-900">{next.pathTitle || 'Lộ trình Creator'}</p>
+                <div className="flex items-center gap-2.5">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className={`h-full rounded-full ${nextProgress >= 100 ? 'bg-emerald-500' : 'bg-primary'}`}
+                      style={{ width: `${nextProgress}%` }}
+                    />
+                  </div>
+                  <span className="shrink-0 text-xs font-medium text-slate-600 tabular-nums">
+                    {next.completedContentIds.length}/{next.contentOrder.length} ({nextProgress}%)
+                  </span>
                 </div>
               </div>
-              <div className="flex shrink-0 flex-wrap gap-2">
-                {nextContinueHref && (
-                  <Button asChild size="sm" className="gap-1.5 rounded-xl">
-                    <Link href={nextContinueHref}>
-                      <PlayCircle className="size-4" aria-hidden="true" />
-                      {nextProgress >= 100 ? 'Xem lại' : 'Tiếp tục học'}
-                    </Link>
-                  </Button>
-                )}
-                <Button asChild size="sm" variant="outline" className="rounded-xl">
-                  <Link href={`/dashboard/courses?pathId=${encodeURIComponent(next.pathId)}`}>Xem nội dung</Link>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2">
+              {nextContinueHref && (
+                <Button asChild size="sm" className="gap-1.5 rounded-xl">
+                  <Link href={nextContinueHref}>
+                    <PlayCircle className="size-4" aria-hidden="true" />
+                    {nextProgress >= 100 ? 'Xem lại' : 'Tiếp tục học'}
+                  </Link>
                 </Button>
-              </div>
+              )}
+              <Button asChild size="sm" variant="outline" className="rounded-xl">
+                <Link href={`/dashboard/courses?pathId=${encodeURIComponent(next.pathId)}`}>Xem nội dung</Link>
+              </Button>
             </div>
           </div>
         )}

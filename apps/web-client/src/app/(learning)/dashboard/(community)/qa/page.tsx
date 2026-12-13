@@ -2,10 +2,9 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Clock3, MessageCircle, RefreshCw } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Clock3, MessageCircle, RefreshCw } from 'lucide-react';
 import { listMyQuestionsAction, type QaQuestion, type QaQuestionList } from '@/app/actions/qa';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
@@ -52,10 +51,13 @@ export default function DashboardQaPage() {
       if (result.success && result.data) {
         setData(result.data);
         setDataOwnerId(ownerId);
+      } else {
+        setErrorMessage(result.message || 'Không thể tải danh sách câu hỏi.');
       }
-      else setErrorMessage(result.message || 'Không thể tải danh sách câu hỏi.');
     } catch {
-      if (requestId === requestVersion.current) setErrorMessage('Không kết nối được dịch vụ Hỏi đáp. Kiểm tra kết nối rồi thử tải lại.');
+      if (requestId === requestVersion.current) {
+        setErrorMessage('Không kết nối được dịch vụ Hỏi đáp. Kiểm tra kết nối rồi thử tải lại.');
+      }
     } finally {
       if (requestId === requestVersion.current) setLoading(false);
     }
@@ -83,12 +85,20 @@ export default function DashboardQaPage() {
       <PageHeader
         eyebrow="Trao đổi với Creator"
         title="Hỏi đáp bài học"
-        description={<>Theo dõi câu hỏi và phản hồi trực tiếp từ Creator trong từng bài giảng. Cần hỗ trợ tài khoản, đơn hàng hoặc lỗi hệ thống? Chuyển sang <Link href="/dashboard/support" className="font-semibold text-primary underline underline-offset-2">Hỗ trợ nền tảng</Link>.</>}
+        description={
+          <>
+            Theo dõi câu hỏi và phản hồi trực tiếp từ Creator trong từng bài giảng. Cần hỗ trợ tài khoản, đơn hàng hoặc lỗi hệ thống? Chuyển sang{' '}
+            <Link href="/dashboard/support" className="font-semibold text-primary underline underline-offset-2">
+              Hỗ trợ nền tảng
+            </Link>
+            .
+          </>
+        }
         variant="workspace"
         actions={
           <Button
             variant="outline"
-            className="rounded-xl font-bold bg-white/70 shadow-xs"
+            className="rounded-xl"
             onClick={() => void load()}
             disabled={loading}
           >
@@ -103,111 +113,128 @@ export default function DashboardQaPage() {
           label="Tổng câu hỏi"
           value={loading && !currentData ? '...' : stats.total.toString()}
           hint={currentData ? (currentData.pagination.totalPages > 0 ? `${currentData.pagination.page}/${currentData.pagination.totalPages} trang` : 'Chưa có câu hỏi') : 'Thread đã gửi'}
-          icon={<MessageCircle className="size-5" />}
+          icon={<MessageCircle className="size-4" />}
           tone="default"
         />
         <MetricCard
           label="Đã có trả lời"
           value={loading && !currentData ? '...' : stats.answered.toString()}
           hint="Trên trang hiện tại"
-          icon={<CheckCircle2 className="size-5" />}
+          icon={<CheckCircle2 className="size-4" />}
           tone="success"
         />
         <MetricCard
           label="Đang chờ phản hồi"
           value={loading && !currentData ? '...' : stats.waiting.toString()}
           hint="Trên trang hiện tại"
-          icon={<Clock3 className="size-5" />}
+          icon={<Clock3 className="size-4" />}
           tone="primary"
         />
       </div>
 
       {errorMessage && currentData && <StatusMessage type="error" message={errorMessage} />}
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc trạng thái câu hỏi">
-        {STATUS_OPTIONS.map((option) => (
-          <Button
-            key={option.value}
-            type="button"
-            variant={status === option.value ? 'default' : 'outline'}
-            className="rounded-xl font-semibold shadow-xs"
-            onClick={() => { setStatus(option.value); setPage(1); }}
-            aria-pressed={status === option.value}
-          >
-            {option.label}
-          </Button>
-        ))}
+      {/* Unified Filter Toolbar */}
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200/85 bg-white p-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Lọc trạng thái câu hỏi">
+          {STATUS_OPTIONS.map((option) => (
+            <Button
+              key={option.value}
+              type="button"
+              size="sm"
+              variant={status === option.value ? 'default' : 'ghost'}
+              className="h-8 rounded-lg px-3 text-xs font-medium"
+              onClick={() => { setStatus(option.value); setPage(1); }}
+              aria-pressed={status === option.value}
+            >
+              {option.label}
+            </Button>
+          ))}
+        </div>
+        <span className="px-2 text-xs text-slate-500 tabular-nums">
+          {currentData
+            ? `${questions.length} câu trên trang ${currentData.pagination.page} · ${currentData.pagination.total} câu phù hợp`
+            : 'Danh sách theo trạng thái đã chọn'}
+        </span>
       </div>
 
-      <Card className="glass-panel rounded-2xl border-white/70">
-        <CardHeader className="border-b border-white/50 pb-4">
-          <CardTitle className="text-base font-bold text-foreground">Thread của bạn</CardTitle>
-          <CardDescription className="text-xs text-muted-foreground">
-            {currentData ? `${questions.length} câu trên trang ${currentData.pagination.page} · ${currentData.pagination.total} câu phù hợp` : 'Danh sách theo trạng thái đã chọn'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="pt-6">
-          {loading ? (
-            <LoadingState title="Đang tải câu hỏi..." />
-          ) : errorMessage && !currentData ? (
-            <ErrorState
-              title="Không thể tải danh sách câu hỏi"
-              description={errorMessage}
-              onRetry={() => void load()}
-            />
-          ) : questions.length === 0 ? (
-            <EmptyState
-              icon={MessageCircle}
-              title="Chưa có thread phù hợp"
-              description="Bạn có thể đặt câu hỏi trực tiếp ngay trong từng bài giảng của khóa học."
-              actionLabel="Xem khóa học của tôi"
-              actionHref="/dashboard/creator-paths"
-            />
-          ) : (
-            <div className="space-y-3">
+      {/* Unified Thread Inbox Container */}
+      <section aria-label="Thread của bạn">
+        {loading ? (
+          <LoadingState title="Đang tải câu hỏi..." />
+        ) : errorMessage && !currentData ? (
+          <ErrorState
+            title="Không thể tải danh sách câu hỏi"
+            description={errorMessage}
+            onRetry={() => void load()}
+          />
+        ) : questions.length === 0 ? (
+          <EmptyState
+            icon={MessageCircle}
+            title="Chưa có thread phù hợp"
+            description="Bạn có thể đặt câu hỏi trực tiếp ngay trong từng bài giảng của khóa học."
+            actionLabel="Xem khóa học của tôi"
+            actionHref="/dashboard/creator-paths"
+          />
+        ) : (
+          <div className="overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="divide-y divide-slate-100">
               {questions.map((question: QaQuestion) => (
                 <Link
                   key={question.id}
                   href={`/qa/${encodeURIComponent(question.id)}`}
-                  className="block glass-panel rounded-xl border-white/70 p-4 transition-all duration-normal hover:-translate-y-0.5 hover:shadow-glass"
+                  className="group flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-slate-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:flex-row md:items-center md:justify-between"
                 >
-                  <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
-                    <div className="min-w-0 flex-1">
-                      <p className="font-bold text-foreground">{question.title}</p>
-                      <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{question.content}</p>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-slate-900 transition-colors group-hover:text-primary">
+                        {question.title}
+                      </p>
                     </div>
+                    <p className="line-clamp-1 text-sm text-slate-600">{question.content}</p>
+                    <p className="text-xs text-slate-500">
+                      {getLearnerQaContext(question.creatorPathTitle, question.courseTitle, question.lessonTitle) || 'Bài học'}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center justify-between gap-3 md:justify-end">
                     <span
-                      className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
-                        question.isAnswered ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                        question.isAnswered
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-amber-200 bg-amber-50 text-amber-800'
                       }`}
                     >
                       {learnerQaStates[question.state].label}
                       {question.lockedAt ? ' · Đã khóa' : !question.effectiveQaEnabled ? ' · Chỉ xem' : ''}
                     </span>
+                    <span className="text-xs text-slate-500 tabular-nums">
+                      {new Date(question.createdAt).toLocaleDateString('vi-VN')}
+                    </span>
+                    <ChevronRight className="size-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" aria-hidden="true" />
                   </div>
-                  <p className="mt-3 text-xs font-semibold text-muted-foreground">
-                    {getLearnerQaContext(question.creatorPathTitle, question.courseTitle, question.lessonTitle) || 'Bài học'} ·{' '}
-                    {new Date(question.createdAt).toLocaleDateString('vi-VN')}
-                  </p>
                 </Link>
               ))}
             </div>
-          )}
-          {!loading && currentData && currentData.pagination.totalPages > 1 && (
-            <nav className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4" aria-label="Phân trang câu hỏi">
-              <p className="text-sm text-muted-foreground">Trang {currentData.pagination.page} / {currentData.pagination.totalPages}</p>
-              <div className="flex gap-2">
-                <Button type="button" variant="outline" disabled={page <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>
-                  Trang trước
-                </Button>
-                <Button type="button" variant="outline" disabled={page >= currentData.pagination.totalPages} onClick={() => setPage((current) => Math.min(currentData.pagination.totalPages, current + 1))}>
-                  Trang sau
-                </Button>
-              </div>
-            </nav>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        )}
+
+        {!loading && currentData && currentData.pagination.totalPages > 1 && (
+          <nav className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/85 bg-white px-4 py-2.5" aria-label="Phân trang câu hỏi">
+            <p className="text-xs text-slate-500 tabular-nums">
+              Trang {currentData.pagination.page} / {currentData.pagination.totalPages}
+            </p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>
+                Trang trước
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={page >= currentData.pagination.totalPages} onClick={() => setPage((current) => Math.min(currentData.pagination.totalPages, current + 1))}>
+                Trang sau
+              </Button>
+            </div>
+          </nav>
+        )}
+      </section>
     </div>
   );
 }

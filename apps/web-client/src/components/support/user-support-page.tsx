@@ -392,7 +392,7 @@ export default function DashboardSupportPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         eyebrow="Hỗ trợ nền tảng"
         title="Hỗ trợ nền tảng (Admin)"
@@ -407,227 +407,134 @@ export default function DashboardSupportPage() {
           label="Tổng ticket"
           value={loading ? '...' : stats.total.toLocaleString('vi-VN')}
           hint="Yêu cầu đã gửi"
-          icon={<Headphones className="size-5" />}
+          icon={<Headphones className="size-4" />}
           tone="default"
         />
         <MetricCard
           label="Đang xử lý"
           value={loading ? '...' : stats.open.toLocaleString('vi-VN')}
           hint="Mới hoặc đang xử lý"
-          icon={<Clock3 className="size-5" />}
+          icon={<Clock3 className="size-4" />}
           tone="primary"
         />
         <MetricCard
           label="Đã đóng"
           value={loading ? '...' : stats.closed.toLocaleString('vi-VN')}
           hint="Yêu cầu đã kết thúc"
-          icon={<CheckCircle2 className="size-5" />}
+          icon={<CheckCircle2 className="size-4" />}
           tone="success"
         />
       </div>
 
-      <div className="space-y-6">
-        <Card className="glass-panel rounded-2xl border-white/70">
-          <CardHeader className="border-b border-white/50 pb-4">
-            <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
-              <MessageSquarePlus className="size-4 text-primary" />
-              Tạo yêu cầu mới
-            </CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
-              Mô tả rõ vấn đề để ban quản trị hỗ trợ nhanh hơn.
-            </CardDescription>
-            {(ticketContext.courseId || ticketContext.orderId) && (
-              <p className="mt-2 rounded-xl border border-primary/20 bg-primary/10 p-2.5 text-xs font-semibold text-primary">
-                Yêu cầu sẽ tự động đính kèm ngữ cảnh {ticketContext.courseId ? 'khóa học' : ''}
-                {ticketContext.courseId && ticketContext.orderId ? ' và ' : ''}
-                {ticketContext.orderId ? 'đơn hàng liên quan' : ''}.
-              </p>
-            )}
-          </CardHeader>
-          <CardContent className="pt-5">
-            <form className="grid gap-4 md:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void submitTicket(); }}>
-            {unknownSubmissionForOwner && (
-              <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 md:col-span-2" role="status">
-                <p>Gửi ticket chưa có kết quả xác nhận. Giữ nội dung này và tải danh sách trước khi thử lại.</p>
-                <p className="text-xs">Đang đối chiếu: {unknownSubmissionForOwner.subject} · {CATEGORY_LABEL[unknownSubmissionForOwner.category]} · {new Date(unknownSubmissionForOwner.startedAt).toLocaleString('vi-VN')}</p>
-                {unknownSubmissionForOwner.reviewed ? (
-                  <Button type="button" variant="outline" size="sm" onClick={() => {
-                    setUnknownTicketSubmission(null);
-                    setStatus({ type: 'error', message: 'Đã mở lại biểu mẫu sau khi đối chiếu. Nếu ticket cũ xuất hiện muộn, không gửi trùng yêu cầu.' });
-                  }}>
-                    Đã kiểm tra, cho phép gửi lại
-                  </Button>
-                ) : (
-                  <Button type="button" variant="outline" size="sm" disabled={reviewingTicketSubmission} onClick={() => void reviewUnknownTicketSubmission()}>
-                    {reviewingTicketSubmission ? 'Đang tải danh sách...' : 'Tải danh sách ticket để đối chiếu'}
-                  </Button>
-                )}
-              </div>
-            )}
-            <div className="space-y-1.5">
-              <label htmlFor="support-subject" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Tiêu đề
-              </label>
-              <Input
-                id="support-subject"
-                value={currentForm.subject}
-                required
-                minLength={6}
-                maxLength={160}
-                aria-invalid={subjectTooShort}
-                aria-describedby="support-subject-hint"
-                disabled={submitting || Boolean(unknownSubmissionForOwner)}
-                onChange={(event) => setForm((prev) => ({ ...prev, subject: event.target.value }))}
-                placeholder="VD: Chưa kích hoạt khóa học sau thanh toán"
-                className="rounded-xl"
-              />
-              <p id="support-subject-hint" className={`text-xs ${subjectTooShort ? 'text-destructive' : 'text-muted-foreground'}`}>
-                {subjectTooShort ? 'Tiêu đề cần ít nhất 6 ký tự.' : 'Tiêu đề cần tối thiểu 6 ký tự.'}
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <label htmlFor="support-category" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Nhóm vấn đề
-              </label>
-              <SoftSelect
-                id="support-category"
-                value={currentForm.category}
-                disabled={submitting || Boolean(unknownSubmissionForOwner)}
-                onValueChange={(value) => setForm((prev) => ({ ...prev, category: value as SupportTicketCategory }))}
-                options={Object.entries(CATEGORY_LABEL).map(([val, lbl]) => ({
-                  label: lbl,
-                  value: val,
-                }))}
-              />
-            </div>
-            <div className="space-y-1.5 md:col-span-2">
-              <label htmlFor="support-description" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Mô tả chi tiết
-              </label>
-              <Textarea
-                id="support-description"
-                className="min-h-24"
-                value={currentForm.description}
-                required
-                minLength={10}
-                aria-invalid={descriptionTooShort}
-                aria-describedby="support-description-hint"
-                disabled={submitting || Boolean(unknownSubmissionForOwner)}
-                onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
-                placeholder="Mô tả cụ thể vấn đề hoặc các thông tin liên quan."
-                maxLength={5000}
-              />
-              <p id="support-description-hint" className={`text-xs ${descriptionTooShort ? 'text-destructive' : 'text-muted-foreground'}`}>
-                {descriptionTooShort ? 'Mô tả cần ít nhất 10 ký tự.' : 'Mô tả cần tối thiểu 10 ký tự.'}
-              </p>
-            </div>
-            <div className="md:col-span-2 flex justify-end">
-              <Button
-                className="rounded-xl font-bold shadow-xs px-6"
-                type="submit"
-                disabled={submitting || Boolean(unknownSubmissionForOwner) || ticketSubmissionNeedsReview || currentForm.subject.trim().length < 6 || currentForm.description.trim().length < 10}
-              >
-                {submitting ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Send className="mr-2 size-4" />}
-                Gửi yêu cầu
-              </Button>
-            </div>
-            </form>
-          </CardContent>
-        </Card>
-
-        <Card className="glass-panel rounded-2xl border-white/70">
-          <CardHeader className="border-b border-white/50 pb-4">
-            <CardTitle className="text-base font-bold text-foreground">Yêu cầu của tôi</CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_420px]">
+        {/* Left Primary Zone: Unified Ticket Inbox & Conversation Thread */}
+        <Card className="overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <CardHeader className="border-b border-slate-100 pb-4">
+            <CardTitle className="text-base font-semibold text-slate-900">Yêu cầu của tôi</CardTitle>
+            <CardDescription className="text-xs text-slate-500">
               Theo dõi phản hồi từ ban quản trị trong từng ticket.
             </CardDescription>
           </CardHeader>
-          <CardContent className="pt-6">
+          <CardContent className="p-0">
             {loading ? (
-              <LoadingState title="Đang tải ticket..." />
+              <div className="p-6"><LoadingState title="Đang tải ticket..." /></div>
             ) : currentTickets.length === 0 && ticketLoadFailed ? (
-              <ErrorState
-                title="Không thể xác minh danh sách ticket"
-                description="Ticket chưa được tải nên không thể kết luận tài khoản không có yêu cầu hỗ trợ."
-                onRetry={() => void loadTickets(ownerId)}
-              />
+              <div className="p-6">
+                <ErrorState
+                  title="Không thể xác minh danh sách ticket"
+                  description="Ticket chưa được tải nên không thể kết luận tài khoản không có yêu cầu hỗ trợ."
+                  onRetry={() => void loadTickets(ownerId)}
+                />
+              </div>
             ) : currentTickets.length === 0 ? (
-              <EmptyState
-                icon={Headphones}
-                title="Bạn chưa gửi yêu cầu hỗ trợ nào"
-                description="Tạo ticket mới nếu cần hỗ trợ về thanh toán, khóa học hoặc tài khoản."
-              />
+              <div className="p-6">
+                <EmptyState
+                  icon={Headphones}
+                  title="Bạn chưa gửi yêu cầu hỗ trợ nào"
+                  description="Tạo ticket mới ở khung bên cạnh nếu cần hỗ trợ về thanh toán, khóa học hoặc tài khoản."
+                />
+              </div>
             ) : (
-              <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
-                <div className="space-y-2" role="group" aria-label="Danh sách ticket của tôi">
-                  {currentTickets.map((ticket) => (
-                    <button
-                      key={ticket.id}
-                      type="button"
-                      onClick={() => setSelectedId(ticket.id)}
-                      aria-pressed={selectedTicket?.id === ticket.id}
-                      className={`w-full rounded-xl border p-3.5 text-left text-sm transition-all duration-normal ${
-                        selectedTicket?.id === ticket.id
-                          ? 'border-primary/40 bg-primary/10 shadow-xs'
-                          : 'border-white/70 bg-white/60 hover:bg-white hover:shadow-glass'
-                      }`}
-                    >
-                      <p className="line-clamp-2 font-bold text-foreground">{ticket.subject}</p>
-                      <p className="mt-1 text-xs font-semibold text-muted-foreground">{CATEGORY_LABEL[ticket.category]}</p>
-                      <div className="mt-2">
-                        <StatusBadge status={ticket.status} size="sm" />
-                      </div>
-                    </button>
-                  ))}
+              <div className="grid md:grid-cols-[270px_minmax(0,1fr)] md:divide-x md:divide-slate-100">
+                <div className="divide-y divide-slate-100" role="group" aria-label="Danh sách ticket của tôi">
+                  {currentTickets.map((ticket) => {
+                    const active = selectedTicket?.id === ticket.id;
+                    return (
+                      <button
+                        key={ticket.id}
+                        type="button"
+                        onClick={() => setSelectedId(ticket.id)}
+                        aria-pressed={active}
+                        className={`relative w-full px-4 py-3.5 text-left text-sm transition-colors ${
+                          active
+                            ? 'bg-primary/[0.06] before:absolute before:bottom-2 before:left-0 before:top-2 before:w-[3px] before:rounded-r-full before:bg-primary'
+                            : 'bg-white hover:bg-slate-50/80'
+                        }`}
+                      >
+                        <p className="line-clamp-2 font-semibold text-slate-900">{ticket.subject}</p>
+                        <p className="mt-1 text-xs text-slate-500">{CATEGORY_LABEL[ticket.category]}</p>
+                        <div className="mt-2">
+                          <StatusBadge status={ticket.status} size="sm" />
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {selectedTicket && (
-                  <div className="space-y-4 rounded-xl border border-white/70 bg-white/75 p-5 shadow-xs">
+                  <div className="space-y-5 p-5 sm:p-6">
                     <div>
-                      <h2 className="text-lg font-bold text-foreground">{selectedTicket.subject}</h2>
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
-                        <span>{CATEGORY_LABEL[selectedTicket.category]}</span>
-                        <span>•</span>
+                      <h2 className="text-lg font-semibold text-slate-900">{selectedTicket.subject}</h2>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                        <span className="font-medium text-slate-700">{CATEGORY_LABEL[selectedTicket.category]}</span>
+                        <span aria-hidden="true">·</span>
                         <StatusBadge status={selectedTicket.status} size="sm" />
-                        <span>•</span>
-                        <span>{new Date(selectedTicket.createdAt).toLocaleString('vi-VN')}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">{new Date(selectedTicket.createdAt).toLocaleString('vi-VN')}</span>
                       </div>
-                      <p className="mt-3 whitespace-pre-wrap rounded-xl border border-white/70 bg-slate-50/70 p-3.5 text-sm leading-relaxed text-foreground">
+                      <p className="mt-3 whitespace-pre-wrap rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 text-sm leading-relaxed text-slate-800">
                         {selectedTicket.description}
                       </p>
                     </div>
 
-                    <div className="space-y-3">
+                    <div className="space-y-2.5">
                       {selectedTicket.replies.length === 0 ? (
-                        <p className="rounded-xl border border-white/60 bg-slate-50/50 p-3 text-xs font-medium text-muted-foreground">
+                        <p className="rounded-xl border border-slate-200/70 bg-slate-50/60 p-3 text-xs text-slate-500">
                           Chưa có phản hồi. Admin sẽ trả lời tại đây.
                         </p>
                       ) : (
                         selectedTicket.replies.map((reply) => (
-                          <div key={reply.id} className="rounded-xl border border-white/60 bg-white/80 p-3.5 shadow-xs">
-                            <p className="text-xs font-bold text-muted-foreground">
-                              {reply.authorRole === 'ADMIN' ? 'Admin' : 'Bạn'} · {new Date(reply.createdAt).toLocaleString('vi-VN')}
+                          <div
+                            key={reply.id}
+                            className={`rounded-xl border p-3.5 ${
+                              reply.authorRole === 'ADMIN'
+                                ? 'border-primary/20 bg-primary/[0.04]'
+                                : 'border-slate-200/80 bg-white'
+                            }`}
+                          >
+                            <p className="text-xs font-semibold text-slate-500">
+                              {reply.authorRole === 'ADMIN' ? 'Admin' : 'Bạn'} · <span className="tabular-nums">{new Date(reply.createdAt).toLocaleString('vi-VN')}</span>
                             </p>
-                            <p className="mt-1.5 whitespace-pre-wrap text-sm text-foreground">{reply.message}</p>
+                            <p className="mt-1.5 whitespace-pre-wrap text-sm text-slate-800">{reply.message}</p>
                           </div>
                         ))
                       )}
                     </div>
 
                     {selectedTicket.status !== 'CLOSED' && (
-                      <div className="space-y-2 pt-2">
+                      <div className="space-y-2 border-t border-slate-100 pt-4">
                         {pendingReply?.ticketId === selectedTicket.id && pendingReply.ownerId === ownerId && (
                           <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
                             Kết quả gửi chưa được xác minh. Không gửi lại nội dung này trước khi đối chiếu lịch sử ticket.
                             <Button type="button" variant="outline" size="sm" className="ml-2" disabled={replying} onClick={() => void reconcileReply(pendingReply)}>Tải lại ticket</Button>
                           </div>
                         )}
-                        <label htmlFor="support-reply" className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        <label htmlFor="support-reply" className="block text-xs font-semibold text-slate-700">
                           Phản hồi thêm
                         </label>
                         <Textarea
                           id="support-reply"
-                          className="min-h-24"
+                          className="min-h-24 rounded-xl"
                           value={replyMessage}
                           disabled={pendingReply?.ticketId === selectedTicket.id}
                           onChange={(event) => updateReplyDraft(selectedTicket.id, event.target.value)}
@@ -636,7 +543,7 @@ export default function DashboardSupportPage() {
                         />
                         <Button
                           type="button"
-                          className="rounded-xl font-bold shadow-xs"
+                          className="rounded-xl"
                           disabled={replying || replyMessage.trim().length < 2 || Boolean(pendingReply && pendingReply.ticketId !== selectedTicket.id)}
                           onClick={submitReply}
                         >
@@ -649,6 +556,113 @@ export default function DashboardSupportPage() {
                 )}
               </div>
             )}
+          </CardContent>
+        </Card>
+
+        {/* Right Sticky Zone: Create New Support Ticket */}
+        <Card className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] xl:sticky xl:top-20">
+          <CardHeader className="border-b border-slate-100 pb-4">
+            <CardTitle className="flex items-center gap-2 text-base font-semibold text-slate-900">
+              <MessageSquarePlus className="size-4 text-primary" />
+              Tạo yêu cầu mới
+            </CardTitle>
+            <CardDescription className="text-xs text-slate-500">
+              Mô tả rõ vấn đề để ban quản trị hỗ trợ nhanh hơn.
+            </CardDescription>
+            {(ticketContext.courseId || ticketContext.orderId) && (
+              <p className="mt-2 rounded-xl border border-primary/20 bg-primary/[0.06] p-2.5 text-xs font-medium text-primary">
+                Yêu cầu sẽ tự động đính kèm ngữ cảnh {ticketContext.courseId ? 'khóa học' : ''}
+                {ticketContext.courseId && ticketContext.orderId ? ' và ' : ''}
+                {ticketContext.orderId ? 'đơn hàng liên quan' : ''}.
+              </p>
+            )}
+          </CardHeader>
+          <CardContent className="pt-5">
+            <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void submitTicket(); }}>
+              {unknownSubmissionForOwner && (
+                <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
+                  <p>Gửi ticket chưa có kết quả xác nhận. Giữ nội dung này và tải danh sách trước khi thử lại.</p>
+                  <p className="text-xs">Đang đối chiếu: {unknownSubmissionForOwner.subject} · {CATEGORY_LABEL[unknownSubmissionForOwner.category]} · {new Date(unknownSubmissionForOwner.startedAt).toLocaleString('vi-VN')}</p>
+                  {unknownSubmissionForOwner.reviewed ? (
+                    <Button type="button" variant="outline" size="sm" onClick={() => {
+                      setUnknownTicketSubmission(null);
+                      setStatus({ type: 'error', message: 'Đã mở lại biểu mẫu sau khi đối chiếu. Nếu ticket cũ xuất hiện muộn, không gửi trùng yêu cầu.' });
+                    }}>
+                      Đã kiểm tra, cho phép gửi lại
+                    </Button>
+                  ) : (
+                    <Button type="button" variant="outline" size="sm" disabled={reviewingTicketSubmission} onClick={() => void reviewUnknownTicketSubmission()}>
+                      {reviewingTicketSubmission ? 'Đang tải danh sách...' : 'Tải danh sách ticket để đối chiếu'}
+                    </Button>
+                  )}
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <label htmlFor="support-subject" className="block text-xs font-semibold text-slate-700">
+                  Tiêu đề
+                </label>
+                <Input
+                  id="support-subject"
+                  value={currentForm.subject}
+                  required
+                  minLength={6}
+                  maxLength={160}
+                  aria-invalid={subjectTooShort}
+                  aria-describedby="support-subject-hint"
+                  disabled={submitting || Boolean(unknownSubmissionForOwner)}
+                  onChange={(event) => setForm((prev) => ({ ...prev, subject: event.target.value }))}
+                  placeholder="VD: Chưa kích hoạt khóa học sau thanh toán"
+                  className="rounded-xl"
+                />
+                <p id="support-subject-hint" className={`text-xs ${subjectTooShort ? 'text-destructive' : 'text-slate-500'}`}>
+                  {subjectTooShort ? 'Tiêu đề cần ít nhất 6 ký tự.' : 'Tiêu đề cần tối thiểu 6 ký tự.'}
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="support-category" className="block text-xs font-semibold text-slate-700">
+                  Nhóm vấn đề
+                </label>
+                <SoftSelect
+                  id="support-category"
+                  value={currentForm.category}
+                  disabled={submitting || Boolean(unknownSubmissionForOwner)}
+                  onValueChange={(value) => setForm((prev) => ({ ...prev, category: value as SupportTicketCategory }))}
+                  options={Object.entries(CATEGORY_LABEL).map(([val, lbl]) => ({
+                    label: lbl,
+                    value: val,
+                  }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="support-description" className="block text-xs font-semibold text-slate-700">
+                  Mô tả chi tiết
+                </label>
+                <Textarea
+                  id="support-description"
+                  className="min-h-28 rounded-xl"
+                  value={currentForm.description}
+                  required
+                  minLength={10}
+                  aria-invalid={descriptionTooShort}
+                  aria-describedby="support-description-hint"
+                  disabled={submitting || Boolean(unknownSubmissionForOwner)}
+                  onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
+                  placeholder="Mô tả cụ thể vấn đề hoặc các thông tin liên quan."
+                  maxLength={5000}
+                />
+                <p id="support-description-hint" className={`text-xs ${descriptionTooShort ? 'text-destructive' : 'text-slate-500'}`}>
+                  {descriptionTooShort ? 'Mô tả cần ít nhất 10 ký tự.' : 'Mô tả cần tối thiểu 10 ký tự.'}
+                </p>
+              </div>
+              <Button
+                className="w-full rounded-xl"
+                type="submit"
+                disabled={submitting || Boolean(unknownSubmissionForOwner) || ticketSubmissionNeedsReview || currentForm.subject.trim().length < 6 || currentForm.description.trim().length < 10}
+              >
+                {submitting ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Send className="mr-2 size-4" />}
+                Gửi yêu cầu
+              </Button>
+            </form>
           </CardContent>
         </Card>
       </div>

@@ -103,31 +103,31 @@ export function PersonalRoadmapContinueContent({
 }) {
   const visiblePlans = plans.slice(0, 2);
 
-  return <section className="space-y-4" aria-labelledby="personal-roadmap-continue-title">
-    <div className="flex flex-wrap items-end justify-between gap-3">
+  return <section className="rounded-2xl border border-slate-200/85 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]" aria-labelledby="personal-roadmap-continue-title">
+    <div className="mb-3 flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
       <div>
-        <h2 id="personal-roadmap-continue-title" className="text-xl font-bold tracking-tight text-foreground">Lộ trình của tôi</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Mở lại lộ trình cá nhân để đọc tiếp hoặc điều chỉnh chủ đề.</p>
+        <h2 id="personal-roadmap-continue-title" className="text-sm font-semibold text-slate-900">Lộ trình của tôi</h2>
+        <p className="mt-0.5 text-xs text-slate-500">Mở lại lộ trình cá nhân để đọc tiếp.</p>
       </div>
-      <Button asChild variant="outline" size="sm" className="min-h-10 rounded-xl bg-white/75 font-semibold">
-        <Link prefetch={false} href="/my-roadmaps">Quản lý lộ trình của tôi</Link>
+      <Button asChild variant="outline" size="sm" className="h-8 rounded-lg px-2.5 text-xs">
+        <Link prefetch={false} href="/my-roadmaps">Quản lý</Link>
       </Button>
     </div>
 
-    {loading && visiblePlans.length === 0 ? <div role="status" aria-label="Đang tải lộ trình cá nhân" className="grid gap-3 sm:grid-cols-2">
+    {loading && visiblePlans.length === 0 ? <div role="status" aria-label="Đang tải lộ trình cá nhân" className="space-y-2.5">
       <span className="sr-only">Đang tải lộ trình cá nhân…</span>
-      {[0, 1].map((index) => <div key={index} className="glass-panel h-24 animate-pulse rounded-2xl border-white/70" />)}
-    </div> : failed ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
-      <p role="alert" className="text-foreground">Chưa tải được lộ trình cá nhân. Bản lưu của bạn vẫn được giữ.</p>
-      <Button type="button" variant="outline" size="sm" className="min-h-10" onClick={onRetry}>Tải lại</Button>
+      {[0, 1].map((index) => <div key={index} className="h-16 animate-pulse rounded-xl bg-slate-100" />)}
+    </div> : failed ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 text-xs">
+      <p role="alert" className="text-slate-800">Chưa tải được lộ trình cá nhân. Bản lưu của bạn vẫn được giữ.</p>
+      <Button type="button" variant="outline" size="sm" className="h-8 text-xs" onClick={onRetry}>Tải lại</Button>
     </div> : <>
-      {partialFailure && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/70 bg-amber-50/70 p-4 text-sm text-amber-950">
+      {partialFailure && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
         <p role="status">Một số lộ trình chưa tải được. Các lộ trình đã tải vẫn hiển thị.</p>
-        <Button type="button" variant="outline" size="sm" className="min-h-10" onClick={onRetry}>Tải lại</Button>
+        <Button type="button" variant="outline" size="sm" className="h-8 text-xs" onClick={onRetry}>Tải lại</Button>
       </div>}
-      {partialFailure && visiblePlans.length === 0 ? <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
+      {partialFailure && visiblePlans.length === 0 ? <p className="rounded-xl border border-dashed border-slate-300 p-3.5 text-xs text-slate-600">
         Chưa thể xác nhận các lộ trình đã lưu. Mở <Link prefetch={false} href="/my-roadmaps" className="font-semibold text-primary underline underline-offset-4">Lộ trình của tôi</Link> để kiểm tra danh sách đầy đủ.
-      </p> : visiblePlans.length > 0 ? <ul className="grid gap-3 sm:grid-cols-2">{visiblePlans.map((plan) => {
+      </p> : visiblePlans.length > 0 ? <ul className="divide-y divide-slate-100">{visiblePlans.map((plan) => {
         const placementId = plan.progress.cursorPlacementId || personalRoadmapNextPlacement(plan.document, plan.progress, plan.resolutions);
         const href = placementId
           ? `/my-roadmaps/${encodeURIComponent(plan.id)}/items/${encodeURIComponent(placementId)}`
@@ -135,16 +135,16 @@ export function PersonalRoadmapContinueContent({
         const topicCount = plan.document.placements.length;
         const actionLabel = placementId ? 'Tiếp tục đọc' : 'Mở lộ trình';
 
-        return <li key={plan.id} className="glass-panel flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl border-white/70 p-4 shadow-xs">
+        return <li key={plan.id} className="flex min-w-0 items-center justify-between gap-3 py-3 first:pt-1 last:pb-0">
           <div className="min-w-0">
-            <h3 className="truncate font-semibold text-foreground">{plan.title}</h3>
-            <p className="mt-1 text-xs text-muted-foreground">{topicCount} chủ đề trong lộ trình</p>
+            <h3 className="truncate text-sm font-semibold text-slate-900">{plan.title}</h3>
+            <p className="mt-0.5 text-xs text-slate-500">{topicCount} chủ đề trong lộ trình</p>
           </div>
-          <Button asChild size="sm" className="min-h-10 shrink-0 rounded-xl">
+          <Button asChild size="sm" className="h-8 shrink-0 rounded-lg px-3 text-xs">
             <Link prefetch={false} href={href}>{actionLabel}</Link>
           </Button>
         </li>;
-      })}</ul> : <p className="rounded-xl border border-dashed border-border bg-white/45 p-4 text-sm text-muted-foreground">
+      })}</ul> : <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3.5 text-xs text-slate-600">
         Chưa có lộ trình cá nhân đang lưu. <Link prefetch={false} href="/my-roadmaps/new" className="font-semibold text-primary underline underline-offset-4">Tạo lộ trình</Link>
       </p>}
     </>}
