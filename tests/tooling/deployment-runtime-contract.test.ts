@@ -7,6 +7,13 @@ import { describe, expect, it } from 'vitest';
 const repositoryRoot = path.resolve(import.meta.dirname, '../..');
 
 describe('production deploy runtime contract', () => {
+  it('provisions Grafana dashboards from the read-only Compose mount', () => {
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.yml'), 'utf8');
+    const provider = fs.readFileSync(path.join(repositoryRoot, 'observability/grafana/provisioning/dashboards/dashboards.yaml'), 'utf8');
+    const directory = provider.match(/path: (\S+)/)?.[1];
+    expect(compose).toContain(`./observability/grafana/dashboards:${directory}:ro`);
+  });
+
   it('gates the entire Grafana subpath before stripping credentials and forwarding to Grafana', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
     const grafana = compose.split('  grafana:')[1].split('  catalog-postgres:')[0];
