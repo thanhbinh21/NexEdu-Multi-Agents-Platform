@@ -36,6 +36,12 @@ import { useAppDispatch, useAppSelector } from '@/lib/redux/hooks';
 import { setUser } from '@/lib/redux/authSlice';
 import { updateProfileAvatarAction } from '@/app/actions/auth';
 import {
+  mapInstructorProfileError,
+  validateInstructorProfile,
+  type InstructorProfileFieldErrors,
+  type InstructorSocialLinks,
+} from '@/lib/profile/instructor-profile-validation';
+import {
   confirmMediaUploadAction,
   getMyInstructorProfileAction,
   requestMediaUploadAction,
@@ -43,24 +49,9 @@ import {
   type InstructorProfileDto,
 } from '@/app/actions/instructor';
 
-function validateUrl(value: string) {
-  if (!value.trim()) return true;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'http:' || url.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
-function validateProfile(params: { displayName: string; slug: string; socialLinks: Record<string, string> }) {
-  if (params.displayName.trim().length < 2) return 'Tên hiển thị phải có ít nhất 2 ký tự.';
-  if (params.slug.trim() && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(params.slug.trim())) {
-    return 'Slug chỉ dùng chữ thường, số và dấu gạch ngang. Ví dụ: nguyen-van-a.';
-  }
-  const invalidLink = Object.entries(params.socialLinks).find(([, value]) => value.trim() && !validateUrl(value));
-  if (invalidLink) return `Liên kết ${invalidLink[0]} phải bắt đầu bằng http:// hoặc https://.`;
-  return '';
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return <p id={id} aria-live="polite" className="text-xs font-medium text-destructive">{message}</p>;
 }
 
 export default function InstructorProfilePage() {
@@ -80,7 +71,7 @@ export default function InstructorProfilePage() {
   const [bio, setBio] = useState('');
   const [slug, setSlug] = useState('');
   const [avatar, setAvatar] = useState('');
-  const [socialLinks, setSocialLinks] = useState({
+  const [socialLinks, setSocialLinks] = useState<InstructorSocialLinks>({
     website: '',
     facebook: '',
     youtube: '',
@@ -88,8 +79,14 @@ export default function InstructorProfilePage() {
     linkedin: '',
   });
 
+  const [fieldErrors, setFieldErrors] = useState<InstructorProfileFieldErrors>({});
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  const clearFieldError = (field: 'displayName' | 'headline' | 'bio' | 'slug') => {
+    setFieldErrors((current) => ({ ...current, [field]: undefined }));
+    setError('');
+  };
 
   useEffect(() => {
     identityRef.current = { userId: user?.id, sessionRevision };
@@ -108,9 +105,11 @@ export default function InstructorProfilePage() {
   }, [loading]);
 
   useEffect(() => {
+    let cancelled = false;
     async function load() {
       setLoading(true);
       const res = await getMyInstructorProfileAction();
+      if (cancelled) return;
       if (res.success && res.data) {
         setProfile(res.data);
         setDisplayName(res.data.displayName);
@@ -131,6 +130,7 @@ export default function InstructorProfilePage() {
       setLoading(false);
     }
     void load();
+    return () => { cancelled = true; };
   }, []);
 
   const handleAvatarUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -263,17 +263,20 @@ export default function InstructorProfilePage() {
   };
 
   const handleSave = async () => {
-    const validationMessage = validateProfile({ displayName, slug, socialLinks });
-    if (validationMessage) {
-      setError(validationMessage);
-      toast('error', 'Hồ sơ chưa hợp lệ', validationMessage);
+    setSuccess('');
+    const validationErrors = validateInstructorProfile({ displayName, headline, bio, slug, socialLinks });
+    if (Object.keys(validationErrors).length) {
+      setFieldErrors(validationErrors);
+      const message = 'Vui lòng kiểm tra các trường được đánh dấu.';
+      setError(message);
+      toast('error', 'Hồ sơ chưa hợp lệ', message);
       return;
     }
 
     try {
       setSaving(true);
       setError('');
-      setSuccess('');
+      setFieldErrors({});
 
       const res = await updateMyInstructorProfileAction({
         displayName: displayName.trim(),
@@ -284,9 +287,14 @@ export default function InstructorProfilePage() {
       });
 
       if (!res.success) {
-        const message =
-          res.code === 401
-            ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
+        const apiFieldError = mapInstructorProfileError(res.message);
+        if (apiFieldError) {
+          setFieldErrors({ [apiFieldError.field]: apiFieldError.message });
+        }
+        const message = res.code === 401
+          ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
+          : apiFieldError
+            ? 'Vui lòng kiểm tra trường được đánh dấu.'
             : 'Không thể lưu hồ sơ Creator. Vui lòng kiểm tra thông tin và thử lại.';
         setError(message);
         toast('error', 'Lưu hồ sơ thất bại', message);
@@ -401,6 +409,7 @@ export default function InstructorProfilePage() {
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2.3fr)_minmax(260px,1fr)]">
         <form
           className="flex min-w-0 flex-col gap-3"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             if (!busy && profile) void handleSave();
@@ -514,11 +523,14 @@ export default function InstructorProfilePage() {
                       autoComplete="name"
                       placeholder="Nguyễn Văn A"
                       value={displayName}
-                      onChange={(event) => setDisplayName(event.target.value)}
+                      aria-invalid={Boolean(fieldErrors.displayName)}
+                      aria-describedby={fieldErrors.displayName ? 'creator-display-name-error' : undefined}
+                      onChange={(event) => { setDisplayName(event.target.value); clearFieldError('displayName'); }}
                       disabled={saving || !profile}
                       className={inputClass}
                     />
                   </div>
+                  <FieldError id="creator-display-name-error" message={fieldErrors.displayName} />
                 </div>
                 <div className="flex flex-col gap-1.5">
                   <label
@@ -534,12 +546,13 @@ export default function InstructorProfilePage() {
                     />
                     <Input
                       id="creator-slug"
-                      aria-describedby="creator-slug-hint"
+                      aria-describedby={fieldErrors.slug ? 'creator-slug-hint creator-slug-error' : 'creator-slug-hint'}
+                      aria-invalid={Boolean(fieldErrors.slug)}
                       autoCapitalize="none"
                       spellCheck={false}
                       placeholder="nguyen-van-a"
                       value={slug}
-                      onChange={(event) => setSlug(event.target.value.toLowerCase())}
+                      onChange={(event) => { setSlug(event.target.value.toLowerCase()); clearFieldError('slug'); }}
                       disabled={saving || !profile}
                       className={inputClass}
                     />
@@ -551,6 +564,7 @@ export default function InstructorProfilePage() {
                     <Info className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
                     Để trống để tự tạo. Chỉ dùng chữ thường, số và dấu gạch ngang.
                   </p>
+                  <FieldError id="creator-slug-error" message={fieldErrors.slug} />
                 </div>
               </div>
               <div className="flex flex-col gap-1.5">
@@ -569,11 +583,14 @@ export default function InstructorProfilePage() {
                     id="creator-headline"
                     placeholder="Ví dụ: Chia sẻ kinh nghiệm React, Next.js và phát triển web"
                     value={headline}
-                    onChange={(event) => setHeadline(event.target.value)}
+                    aria-invalid={Boolean(fieldErrors.headline)}
+                    aria-describedby={fieldErrors.headline ? 'creator-headline-error' : undefined}
+                    onChange={(event) => { setHeadline(event.target.value); clearFieldError('headline'); }}
                     disabled={saving || !profile}
                     className={inputClass}
                   />
                 </div>
+                <FieldError id="creator-headline-error" message={fieldErrors.headline} />
               </div>
               <div
                 id="gioi-thieu"
@@ -596,10 +613,13 @@ export default function InstructorProfilePage() {
                     className="min-h-20 rounded-lg border-primary/20 bg-white/70 pl-9 text-sm"
                     placeholder="Chia sẻ kinh nghiệm, kỹ năng và phong cách giảng dạy của bạn."
                     value={bio}
-                    onChange={(event) => setBio(event.target.value)}
+                    aria-invalid={Boolean(fieldErrors.bio)}
+                    aria-describedby={fieldErrors.bio ? 'creator-bio-error' : undefined}
+                    onChange={(event) => { setBio(event.target.value); clearFieldError('bio'); }}
                     disabled={saving || !profile}
                   />
                 </div>
+                <FieldError id="creator-bio-error" message={fieldErrors.bio} />
               </div>
             </CardContent>
           </Card>
@@ -638,15 +658,26 @@ export default function InstructorProfilePage() {
                     <Input
                       id={`creator-social-${key}`}
                       type="url"
+                      aria-invalid={Boolean(fieldErrors.socialLinks?.[key as keyof InstructorSocialLinks])}
+                      aria-describedby={fieldErrors.socialLinks?.[key as keyof InstructorSocialLinks] ? `creator-social-${key}-error` : undefined}
                       autoCapitalize="none"
                       spellCheck={false}
                       placeholder={placeholder}
                       value={socialLinks[key as keyof typeof socialLinks]}
-                      onChange={(event) => setSocialLinks((current) => ({ ...current, [key]: event.target.value }))}
+                      onChange={(event) => {
+                        const socialKey = key as keyof InstructorSocialLinks;
+                        setSocialLinks((current) => ({ ...current, [socialKey]: event.target.value }));
+                        setFieldErrors((current) => ({
+                          ...current,
+                          socialLinks: { ...current.socialLinks, [socialKey]: undefined },
+                        }));
+                        setError('');
+                      }}
                       disabled={saving || !profile}
                       className={inputClass}
                     />
                   </div>
+                  <FieldError id={`creator-social-${key}-error`} message={fieldErrors.socialLinks?.[key as keyof InstructorSocialLinks]} />
                 </div>
               ))}
             </CardContent>
@@ -665,7 +696,7 @@ export default function InstructorProfilePage() {
               type="submit"
               className="min-w-32 rounded-xl"
               loading={saving}
-              disabled={busy || !profile || !displayName.trim()}
+              disabled={busy || !profile}
             >
               <Save />
               Lưu hồ sơ

@@ -33,7 +33,13 @@ const listCoursesQuerySchema = z.object({
   creatorResourceKind: z.enum(['COURSE', 'CONTENT', 'SKILL']).optional(),
 });
 
-const httpUrlSchema = z.string().url().refine((value) => ['http:', 'https:'].includes(new URL(value).protocol), 'URL must use http or https');
+const httpUrlSchema = z.string().url().refine((value) => {
+  try {
+    return ['http:', 'https:'].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}, 'URL must use http or https');
 
 const socialLinksSchema = z.object({
   website: httpUrlSchema.optional().or(z.literal('')),
