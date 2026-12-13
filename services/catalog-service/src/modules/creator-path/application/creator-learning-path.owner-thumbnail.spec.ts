@@ -113,4 +113,90 @@ describe('Creator Path owner thumbnail reads', () => {
 
     expect(result.thumbnailUrl).toBe(thumbnailUrl);
   });
+
+  it('falls back to first owned Content video thumbnail on listOwner when explicit cover is absent, ignoring cross-owner assets', async () => {
+    const withVideo = {
+      ...ownerPath('path-video', 'Lộ trình video'),
+      draftDocument: {
+        schemaVersion: 2,
+        title: 'Lộ trình video',
+        stages: [{ id: 's1', title: 'S1', entries: [{ id: 'e1', kind: 'CONTENT', contentId: 'content-1', context: 'ctx' }] }],
+      },
+    };
+    const crossOwner = {
+      ...ownerPath('path-foreign', 'Lộ trình chéo quyền'),
+      draftDocument: {
+        schemaVersion: 2,
+        title: 'Lộ trình chéo quyền',
+        stages: [{ id: 's2', title: 'S2', entries: [{ id: 'e2', kind: 'CONTENT', contentId: 'content-2', context: 'ctx' }] }],
+      },
+    };
+    const muxThumb = 'https://image.mux.com/playback_1/thumbnail.jpg?token=signed';
+    const courseFindMany = vi.fn().mockResolvedValue([
+      {
+        id: 'content-1',
+        instructorId: actor.id,
+        thumbnail: null,
+        authoringDraft: { creatorContentDocument: { lesson: { format: 'VIDEO', source: { kind: 'MEDIA', mediaAssetId: 'video-1' } } } },
+        chapters: [],
+      },
+      {
+        id: 'content-2',
+        instructorId: 'other-creator',
+        thumbnail: null,
+        authoringDraft: { creatorContentDocument: { lesson: { format: 'VIDEO', source: { kind: 'MEDIA', mediaAssetId: 'video-2' } } } },
+        chapters: [],
+      },
+    ]);
+    const service = new CreatorLearningPathService({
+      creatorLearningPath: { findMany: vi.fn().mockResolvedValue([withVideo, crossOwner]), findFirst: vi.fn(), update: vi.fn() },
+      course: { findMany: courseFindMany },
+    } as never, {} as never);
+    fetchMediaReadinessMock.mockResolvedValueOnce(new Map([
+      ['video-1', { id: 'video-1', type: 'VIDEO', status: 'PROCESSED', courseId: 'content-1', lessonId: 'l1', uploaderId: actor.id, thumbnailUrl: muxThumb }],
+      ['video-2', { id: 'video-2', type: 'VIDEO', status: 'PROCESSED', courseId: 'content-2', lessonId: 'l2', uploaderId: 'other-creator', thumbnailUrl: 'https://image.mux.com/foreign/thumbnail.jpg?token=x' }],
+    ]));
+
+    const result = await service.listOwner(actor);
+
+    expect(result.find((row) => row.id === 'path-video')?.thumbnailUrl).toBe(muxThumb);
+    expect(result.find((row) => row.id === 'path-foreign')?.thumbnailUrl).toBeNull();
+  });
+
+  it('resolves Mux, YouTube, and cover thumbnails on listReferences and degrades gracefully on media 503', async () => {
+    const courseFindMany = vi.fn()
+      .mockResolvedValueOnce([{ id: 'course-1', title: 'Course 1', slug: 'course-1', price: 0, thumbnail: 'https://cdn.example.test/course.jpg' }])
+      .mockResolvedValueOnce([
+        {
+          id: 'content-mux', title: 'Mux Lesson', slug: 'mux', price: 0, thumbnail: null, versions: [{ id: 'v1' }],
+          authoringDraft: { creatorContentDocument: { lesson: { format: 'VIDEO', source: { kind: 'MEDIA', mediaAssetId: 'video-mux' } } } },
+          chapters: [],
+        },
+        {
+          id: 'content-yt', title: 'YT Lesson', slug: 'yt', price: 0, thumbnail: null, versions: [],
+          authoringDraft: { creatorContentDocument: { lesson: { format: 'VIDEO', source: { kind: 'YOUTUBE', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' } } } },
+          chapters: [],
+        },
+        {
+          id: 'content-art', title: 'Article Lesson', slug: 'art', price: 0, thumbnail: 'https://cdn.example.test/art.webp', versions: [],
+          authoringDraft: { creatorContentDocument: { lesson: { format: 'ARTICLE' } } },
+          chapters: [],
+        },
+      ]);
+    const roadmaps = { listPublicItemReferences: vi.fn().mockResolvedValue([]) };
+    const service = new CreatorLearningPathService({
+      creatorLearningPath: { findMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
+      course: { findMany: courseFindMany },
+    } as never, roadmaps as never);
+    fetchMediaReadinessMock.mockRejectedValueOnce(new ServiceUnavailableException('down'));
+
+    const refs = await service.listReferences(actor);
+
+    expect(refs.courses[0].thumbnailUrl).toBe('https://cdn.example.test/course.jpg');
+    expect(refs.contents).toEqual([
+      { id: 'content-mux', title: 'Mux Lesson', slug: 'mux', price: 0, courseVersionId: 'v1', thumbnailUrl: null, contentFormat: 'VIDEO' },
+      { id: 'content-yt', title: 'YT Lesson', slug: 'yt', price: 0, courseVersionId: null, thumbnailUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg', contentFormat: 'VIDEO' },
+      { id: 'content-art', title: 'Article Lesson', slug: 'art', price: 0, courseVersionId: null, thumbnailUrl: 'https://cdn.example.test/art.webp', contentFormat: 'ARTICLE' },
+    ]);
+  });
 });
