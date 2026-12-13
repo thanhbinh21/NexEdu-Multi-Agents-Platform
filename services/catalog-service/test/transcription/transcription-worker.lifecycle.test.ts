@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   fetchMedia: vi.fn(),
   requestTranscript: vi.fn(),
-  deleteProviderFile: vi.fn(),
   extractAudio: vi.fn(),
   readAudio: vi.fn(),
   withDraftLock: vi.fn(),
@@ -13,7 +12,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/infrastructure/clients/media-client.js', () => ({ fetchInternalMediaReadiness: mocks.fetchMedia }));
 vi.mock('../../src/infrastructure/clients/ai-transcription-client.js', () => ({
   AiTranscriptionClientError: class AiTranscriptionClientError extends Error { code = 'PROVIDER_ERROR'; },
-  deleteAiTranscriptionProviderFile: mocks.deleteProviderFile,
   requestAiTranscription: mocks.requestTranscript,
 }));
 vi.mock('../../src/modules/transcription/transcription-audio.js', () => ({ extractTranscriptionAudio: mocks.extractAudio }));
@@ -50,7 +48,7 @@ function job() {
 describe('transcription worker stop and drain', () => {
   it.each([['en', 'vi'], ['vi', 'en'], ['en', 'en'], ['vi', 'vi']] as const)
     ('persists %s audio targeting %s with accurate caption provenance', async (sourceLanguage, targetLanguage) => {
-      vi.stubEnv('NODE_ENV', 'test'); vi.stubEnv('COURSE_TRANSCRIPTION_ENABLED', 'true'); vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'gemini');
+      vi.stubEnv('NODE_ENV', 'test'); vi.stubEnv('COURSE_TRANSCRIPTION_ENABLED', 'true'); vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'cloudflare');
       const current = { id: 'lesson-1', mediaAssetId: 'asset-1', draftRemovedAt: null,
         chapter: { courseId: 'course-1', draftRemovedAt: null, course: { status: 'PUBLISHED', instructorId: 'creator-1' } } };
       const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn(),
@@ -65,10 +63,10 @@ describe('transcription worker stop and drain', () => {
       mocks.withDraftLock.mockResolvedValue({ course: { status: 'PUBLISHED' } });
       mocks.extractAudio.mockResolvedValue(5); mocks.readAudio.mockResolvedValue(new Blob(['audio']));
       const segments = [{ start: 1, end: 2, text: targetLanguage === 'vi' ? 'Xin chào.' : 'Hello.' }];
-      mocks.requestTranscript.mockResolvedValue({ model: 'model-1', provider: 'gemini', sourceLanguage,
+      mocks.requestTranscript.mockResolvedValue({ model: 'model-1', provider: 'cloudflare', sourceLanguage,
         fullText: segments[0].text, segments });
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('x')));
-      await worker.process({ ...job(), provider: 'gemini', language: 'auto', targetLanguage });
+      await worker.process({ ...job(), provider: 'cloudflare', language: 'auto', targetLanguage });
       expect(mocks.requestTranscript).toHaveBeenCalledWith(expect.objectContaining({ language: 'auto', targetLanguage }));
       expect(tx.lessonTranscript.create).toHaveBeenCalledWith({ data: expect.objectContaining({
         language: targetLanguage, sourceLanguage, segments, reviewStatus: 'PENDING',
@@ -89,7 +87,6 @@ describe('transcription worker stop and drain', () => {
     const claimGate = deferred();
     const tx = { transcriptJob: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } };
     const worker = new TranscriptionWorker({ transcriptJob: tx.transcriptJob } as never, {} as never) as any;
-    worker.cleanup = vi.fn().mockResolvedValue(undefined);
     worker.claim = vi.fn(async () => { await claimGate.promise; return job(); });
     const process = vi.fn();
     worker.process = process;
@@ -110,15 +107,16 @@ describe('transcription worker stop and drain', () => {
     }));
   });
 
-  it('does not retry retained Gemini provider-file cleanup rows', async () => {
-    const findMany = vi.fn().mockResolvedValue([]);
+  it('does not touch historical cleanup rows while polling an empty queue', async () => {
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('COURSE_TRANSCRIPTION_ENABLED', 'true');
+    vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'cloudflare');
+    const findMany = vi.fn();
     const worker = new TranscriptionWorker({ transcriptJob: { findMany } } as never, {} as never) as any;
-    await worker.cleanup();
-
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
-      provider: 'groq', cleanupFile: { not: null }, status: { notIn: ['PROCESSING', 'QUEUED'] },
-    }) }));
-    expect(mocks.deleteProviderFile).not.toHaveBeenCalled();
+    worker.claim = vi.fn().mockResolvedValue(null);
+    await worker.tick();
+    expect(worker.claim).toHaveBeenCalledOnce();
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it('does not dispatch after shutdown aborts a pending dispatch-intent transaction', async () => {
@@ -142,7 +140,6 @@ describe('transcription worker stop and drain', () => {
       $transaction: vi.fn(async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx)),
     };
     const worker = new TranscriptionWorker(prisma as never, {} as never) as any;
-    worker.cleanup = vi.fn().mockResolvedValue(undefined);
     worker.claim = vi.fn().mockResolvedValue(job());
     worker.current = vi.fn().mockResolvedValue({ id: 'lesson-1', mediaAssetId: 'asset-1', chapter: { courseId: 'course-1', course: { status: 'PUBLISHED' } } });
     mocks.fetchMedia.mockResolvedValue(new Map([['asset-1', {

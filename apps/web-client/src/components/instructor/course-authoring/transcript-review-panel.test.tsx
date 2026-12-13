@@ -30,7 +30,7 @@ vi.mock('@/components/ui/button', () => ({ Button: ({ children }: { children: Re
 import { seekAndPlayTranscriptSegment, TranscriptReviewPanel } from './transcript-review-panel';
 
 const draft: CreatorTranscriptArtifact = {
-  id: 'new-draft', language: 'en', sourceType: 'AUTO_STT', provider: 'gemini', model: 'gemini-3.5-flash-lite',
+  id: 'new-draft', language: 'en', sourceType: 'AUTO_STT', provider: 'cloudflare', model: '@cf/openai/whisper-large-v3-turbo',
   status: 'READY', reviewStatus: 'PENDING', fullText: 'Hello. Next.',
   segments: [{ start: 1, end: 2, text: 'Hello.' }, { start: 4, end: 5, text: 'Next.' }],
   durationSec: 10, parentTranscriptId: 'published-source', mediaAssetId: 'video', selected: false, stale: false,
@@ -48,7 +48,7 @@ function render(list: CreatorTranscriptList, id = '', dirty = false) {
 
 describe('Transcript result visibility', () => {
   it('explains the extracted audio limit only on failure and keeps manual entry available', () => {
-    state.values = [{ enabled: true, mode: 'gemini', provider: 'gemini', actorDailySeconds: 3600, projectDailySeconds: 7200 },
+    state.values = [{ enabled: true, mode: 'cloudflare', provider: 'cloudflare', actorDailySeconds: 3600, projectDailySeconds: 7200 },
       { ...data, transcripts: [], job: { ...data.job, status: 'FAILED', phase: 'FAILED', errorCode: 'AUDIO_TOO_LARGE' } }];
     const html = renderToStaticMarkup(<TranscriptReviewPanel courseId="course" lessonId="lesson" mediaAssetId="video" draftRevision={1} onRevisionChange={() => undefined} />);
     expect(html).not.toContain('Tối đa 30 phút/video');
