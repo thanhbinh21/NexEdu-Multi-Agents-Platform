@@ -7,7 +7,7 @@ import { checkCreatorMutationEligibility } from '../../infrastructure/clients/au
 import { fetchInternalMediaReadiness } from '../../infrastructure/clients/media-client.js';
 import { withCourseDraftLock } from '../../modules/curriculum/application/course-authoring-command.js';
 import { findExistingCreatorCommandReceipt, runCreatorWorkflowCommand } from '../../modules/creator-path/application/creator-workflow-command.js';
-import { getAiTranscriptionProfile } from '../../infrastructure/clients/ai-transcription-client.js';
+import { getAiTranscriptionProfile, type AiTranscriptionProfile } from '../../infrastructure/clients/ai-transcription-client.js';
 import { commandSchema, createJobSchema, MAX_VIDEO_SECONDS, readTranscriptionConfig, segmentsSchema, TRANSCRIPTION_VERSION } from './transcription-contract.js';
 import { probeTranscriptionTools } from './transcription-audio.js';
 import { CAPTION_CONTENT_KINDS } from '../../lib/transcript-context.js';
@@ -17,6 +17,11 @@ export type JobRow = Prisma.TranscriptJobGetPayload<Record<string, never>>;
 export const jobDto = (row: JobRow) => ({ id: row.id, status: row.status, phase: row.phase, errorCode: row.lastError, transcriptId: row.transcriptId, createdAt: row.createdAt.toISOString() });
 export const saveTranscriptSchema = commandSchema.extend({ segments: z.array(z.object({ start: z.number(), end: z.number(), text: z.string() }).strict()).min(1).max(10000) }).strict();
 export const reviewTranscriptSchema = commandSchema.extend({ decision: z.enum(['APPROVED', 'REJECTED']) }).strict();
+
+function providerReady(config: ReturnType<typeof readTranscriptionConfig>, profile: AiTranscriptionProfile | null) {
+  return config.mode === 'mock' || Boolean(profile?.enabled && profile.model
+    && profile.mode === config.mode && profile.provider === config.provider);
+}
 
 @Injectable()
 export class TranscriptionService {
@@ -48,16 +53,15 @@ export class TranscriptionService {
     const lesson = await this.owned(courseId, lessonId, actor);
     const config = readTranscriptionConfig();
     const tools = config.enabled ? await probeTranscriptionTools() : false;
-    const aiProfile = config.enabled && (config.mode === 'openai-compatible' || config.mode === 'gemini') ? await getAiTranscriptionProfile(actor.traceId) : null;
+    const aiProfile = config.enabled && (config.mode === 'openai-compatible' || config.mode === 'cloudflare') ? await getAiTranscriptionProfile(actor.traceId) : null;
     const source = lesson.sourceType === 'UPLOAD' && Boolean(lesson.mediaAssetId);
-    const providerReady = (config.mode !== 'openai-compatible' && config.mode !== 'gemini') || Boolean(aiProfile?.enabled && aiProfile.model);
-    const enabled = config.enabled && tools && source && providerReady;
+    const enabled = config.enabled && tools && source && providerReady(config, aiProfile);
     return { enabled, mode: config.enabled ? config.mode : 'disabled', provider: aiProfile?.provider ?? config.provider, model: aiProfile?.model ?? config.model,
       unqualifiedTest: enabled && Boolean(aiProfile?.unqualifiedTest),
       maxDurationSec: MAX_VIDEO_SECONDS, actorDailySeconds: config.actorSeconds, projectDailySeconds: config.projectSeconds,
       message: !source ? 'AI transcript chỉ hỗ trợ video upload đã lưu.' : !config.enabled ? 'AI transcript đang tắt hoặc chưa đạt qualification. Bạn vẫn có thể nhập transcript thủ công.'
         : !tools ? 'Chưa có công cụ xử lý audio.' : config.mode === 'mock' ? 'Development mock: không gọi AI provider.'
-          : !aiProfile?.enabled ? 'Chưa thể tạo transcript tự động. Bạn vẫn có thể nhập transcript thủ công.'
+          : (!enabled || !aiProfile) ? 'Chưa thể tạo transcript tự động. Bạn vẫn có thể nhập transcript thủ công.'
             : aiProfile.message };
   }
 
@@ -128,11 +132,11 @@ export class TranscriptionService {
     });
     if (receipt) return { ...receipt.result, replayed: true };
     const initialConfig = readTranscriptionConfig();
-    const aiProfile = (initialConfig.mode === 'openai-compatible' || initialConfig.mode === 'gemini') ? await getAiTranscriptionProfile(actor.traceId) : null;
-    if (!initialConfig.enabled || ((initialConfig.mode === 'openai-compatible' || initialConfig.mode === 'gemini') && (!aiProfile?.enabled || !aiProfile.model))) {
+    const aiProfile = (initialConfig.mode === 'openai-compatible' || initialConfig.mode === 'cloudflare') ? await getAiTranscriptionProfile(actor.traceId) : null;
+    if (!initialConfig.enabled || !providerReady(initialConfig, aiProfile)) {
       throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
     }
-    if (input.targetLanguage && initialConfig.mode !== 'mock' && aiProfile?.provider !== 'gemini') {
+    if (input.targetLanguage && initialConfig.mode !== 'mock' && aiProfile?.provider !== 'cloudflare') {
       throw new BadRequestException('Chức năng dịch transcript chưa khả dụng với cấu hình hiện tại.');
     }
     if (lesson.sourceType !== 'UPLOAD' || !lesson.mediaAssetId) throw new BadRequestException('Cần video upload đã lưu.');
@@ -148,7 +152,7 @@ export class TranscriptionService {
       payload: { courseId, lessonId, ...input }, traceId: actor.traceId }, async tx => {
       const config = readTranscriptionConfig();
       if (!config.enabled || !await probeTranscriptionTools()) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
-      if ((config.mode === 'openai-compatible' || config.mode === 'gemini') && (!aiProfile?.enabled || !aiProfile.model)) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
+      if (!providerReady(config, aiProfile)) throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
       const locked = await withCourseDraftLock(tx, courseId, input.expectedRevision, actor);
       if (locked.course.status === 'ARCHIVED') throw new ConflictException('Course đã archive.');
       const current = await tx.lesson.findFirst({ where: { id: lessonId, draftRemovedAt: null, chapter: { courseId, draftRemovedAt: null } } });

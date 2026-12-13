@@ -1,6 +1,7 @@
 import type {
   AiHarnessProjection,
   CompanionActionDecision,
+  CompanionContextResolution,
   CompanionContextRef,
   CompanionConversationView,
   CompanionRoadmapReadSummaryV1,
@@ -15,6 +16,32 @@ import { cloneFlowFromPendingAction, type CompanionCloneFlow } from './companion
 import { isTaintedCompanionTurn } from './companion-turn-privacy';
 
 export const companionApiBase = '/api/learning-companion';
+
+export async function readCompanionCapabilities(
+  api: (path: string, init: RequestInit) => Promise<{ success: boolean; code: number; data: unknown }>,
+  isCurrent: () => boolean,
+) {
+  const read = () => api('/capabilities', { method: 'GET', signal: AbortSignal.timeout(15_000) });
+  const result = await read();
+  // This parameterless read also returned a transient 400 in production.
+  if (!result.success && (result.code === 400 || result.code === 408 || result.code >= 500) && isCurrent()) {
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    if (isCurrent()) return read();
+  }
+  return result;
+}
+
+export function sameRef(a: CompanionContextRef, b: CompanionContextRef): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function contextResolutionMatchesRefs(
+  resolution: CompanionContextResolution,
+  refs: readonly CompanionContextRef[],
+): boolean {
+  return resolution.rejected.length === 0 && resolution.contexts.length === refs.length
+    && resolution.contexts.every((context, index) => sameRef(context.ref, refs[index]!));
+}
 
 export function mayReplayPendingTurnAfterLookup(result: { success: boolean; code: number }): boolean {
   return !result.success && result.code === 404;
@@ -76,7 +103,7 @@ export const companionTurnReasons: Record<string, string> = {
   UNAVAILABLE: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.',
   PROVIDER_RESPONSE_INVALID: 'Câu trả lời chưa thể hiển thị đầy đủ. Hãy thử lại sau hoặc mở nguồn học NexEdu.',
   CONSENT_STALE: 'Điều khoản đã thay đổi. Hãy đồng ý lại trước khi tiếp tục.',
-  SOURCE_UNAVAILABLE: 'Nguồn NexEdu đang tạm thời không khả dụng.',
+  SOURCE_UNAVAILABLE: 'Chưa đọc được nguồn học. Bạn hãy kiểm tra quyền truy cập hoặc chọn lại nguồn.',
   LOCAL_QUOTA_DENIED: 'Trợ lý AI hiện đang bận. Vui lòng thử lại sau.',
   STALE_TASK: 'Hội thoại vừa được cập nhật kết quả mới. Hệ thống đã đồng bộ lại; bạn có thể gửi tiếp ngay.',
   INPUT_TOO_LARGE: 'Câu hỏi và ngữ cảnh vượt giới hạn xử lý. Hãy rút gọn hoặc bắt đầu hội thoại mới.',
@@ -315,7 +342,7 @@ export function parseCompanionClonePreview(value: unknown, sourceRoadmapId: stri
 export function latestAcceptedContextRefForRestore(turns: readonly CompanionTurnView[]): CompanionContextRef[] | null {
   for (let index = turns.length - 1; index >= 0; index -= 1) {
     const turn = turns[index]!;
-    if (turn.status !== 'COMPLETED' || !turn.contextSummary?.length) continue;
+    if (turn.status !== 'COMPLETED' || !turn.contextSummary) continue;
     const refs = turn.contextSummary.map(({ ref }) => ref);
     return new Set(refs.map((ref) => JSON.stringify(ref))).size === refs.length ? refs : null;
   }

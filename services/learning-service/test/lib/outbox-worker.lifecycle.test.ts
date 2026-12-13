@@ -67,7 +67,9 @@ describe('Learning outbox worker lifecycle', () => {
     expect(mocks.refreshOutboxMetrics).toHaveBeenCalledOnce();
     expect(mocks.publishEvent).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.anything(),
       expect.objectContaining({ traceParent: '00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01' }));
-    expect(client.outboxEvent.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: event.id },
+    const claim = client.outboxEvent.updateMany.mock.calls.find(([args]) => args.data.status === 'PROCESSING');
+    expect(client.outboxEvent.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: event.id, status: 'PROCESSING', updatedAt: claim![0].data.updatedAt },
       data: expect.objectContaining({ status: 'PENDING', lastError: 'OUTBOX_PUBLISH_FAILED' }) }));
   });
 

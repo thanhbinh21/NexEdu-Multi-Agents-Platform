@@ -159,6 +159,116 @@ function safeMediaUrl(value: string | null | undefined): string | null {
   }
 }
 
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtube-nocookie.com']);
+const YOUTUBE_VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+
+function youtubeThumbnailUrl(videoUrl: string | null | undefined): string | null {
+  if (!videoUrl || videoUrl.length > 2_048) return null;
+  try {
+    const parsed = new URL(videoUrl);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!YOUTUBE_HOSTS.has(host)) return null;
+    let id = '';
+    if (host === 'youtu.be') {
+      id = parsed.pathname.slice(1).split('/')[0] ?? '';
+    } else if (parsed.pathname.startsWith('/embed/') || parsed.pathname.startsWith('/shorts/')) {
+      id = parsed.pathname.split('/')[2] ?? '';
+    } else {
+      id = parsed.searchParams.get('v') ?? '';
+    }
+    return YOUTUBE_VIDEO_ID_PATTERN.test(id) ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : null;
+  } catch {
+    return null;
+  }
+}
+
+type CourseVisualRow = {
+  id: string;
+  instructorId?: string;
+  thumbnail?: string | null;
+  authoringDraft?: unknown;
+  chapters?: Array<{ lessons?: Array<{ mediaAssetId?: string | null; videoUrl?: string | null; sourceType?: string | null }> }>;
+};
+
+function extractContentVisualSource(content: CourseVisualRow): {
+  contentFormat: 'VIDEO' | 'ARTICLE' | null;
+  mediaAssetId: string | null;
+  youtubeUrl: string | null;
+  courseThumbnail: string | null;
+} {
+  let contentFormat: 'VIDEO' | 'ARTICLE' | null = null;
+  let mediaAssetId: string | null = null;
+  let youtubeUrl: string | null = null;
+
+  const draft = content.authoringDraft && typeof content.authoringDraft === 'object'
+    ? (content.authoringDraft as Record<string, unknown>)
+    : null;
+  if (draft?.creatorContentDocument && typeof draft.creatorContentDocument === 'object') {
+    try {
+      const parsed = parseCreatorContentDocument(draft.creatorContentDocument);
+      contentFormat = parsed.lesson.format;
+      if (parsed.lesson.format === 'VIDEO') {
+        if (parsed.lesson.source.kind === 'MEDIA') mediaAssetId = parsed.lesson.source.mediaAssetId;
+        else if (parsed.lesson.source.kind === 'YOUTUBE') youtubeUrl = parsed.lesson.source.url;
+      }
+    } catch {
+      const rawDoc = draft.creatorContentDocument as Record<string, unknown>;
+      const lesson = rawDoc.lesson && typeof rawDoc.lesson === 'object' ? (rawDoc.lesson as Record<string, unknown>) : null;
+      if (lesson?.format === 'VIDEO' || lesson?.format === 'ARTICLE') contentFormat = lesson.format;
+      const source = lesson?.source && typeof lesson.source === 'object' ? (lesson.source as Record<string, unknown>) : null;
+      if (source?.kind === 'MEDIA' && typeof source.mediaAssetId === 'string') mediaAssetId = source.mediaAssetId;
+      if (source?.kind === 'YOUTUBE' && typeof source.url === 'string') youtubeUrl = source.url;
+    }
+  }
+
+  const primaryLesson = content.chapters?.[0]?.lessons?.[0];
+  if (primaryLesson) {
+    if (!mediaAssetId && primaryLesson.mediaAssetId && primaryLesson.sourceType !== 'YOUTUBE') {
+      mediaAssetId = primaryLesson.mediaAssetId;
+      contentFormat ??= 'VIDEO';
+    }
+    if (!youtubeUrl && primaryLesson.videoUrl && primaryLesson.sourceType === 'YOUTUBE') {
+      youtubeUrl = primaryLesson.videoUrl;
+      contentFormat ??= 'VIDEO';
+    }
+  }
+
+  return {
+    contentFormat,
+    mediaAssetId,
+    youtubeUrl,
+    courseThumbnail: safeMediaUrl(content.thumbnail),
+  };
+}
+
+function resolveCourseVisualThumbnail(
+  course: CourseVisualRow,
+  assets: Map<string, InternalMediaReadiness>,
+  ownerId: string,
+): { thumbnailUrl: string | null; contentFormat: 'VIDEO' | 'ARTICLE' | null } {
+  const source = extractContentVisualSource(course);
+  if (course.instructorId && course.instructorId !== ownerId) {
+    return { thumbnailUrl: null, contentFormat: source.contentFormat };
+  }
+  if (source.mediaAssetId) {
+    const asset = assets.get(source.mediaAssetId);
+    if (
+      asset
+      && asset.uploaderId === ownerId
+      && asset.courseId === course.id
+      && asset.type === 'VIDEO'
+      && ['UPLOADED', 'PROCESSED'].includes(asset.status)
+    ) {
+      const signed = safeMediaUrl(asset.thumbnailUrl);
+      if (signed) return { thumbnailUrl: signed, contentFormat: source.contentFormat };
+    }
+  }
+  const yt = youtubeThumbnailUrl(source.youtubeUrl);
+  if (yt) return { thumbnailUrl: yt, contentFormat: source.contentFormat };
+  return { thumbnailUrl: source.courseThumbnail, contentFormat: source.contentFormat };
+}
+
 function assertCommand(commandId: string, expectedRevision: number): void {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(commandId)) {
     throw new BadRequestException('commandId must be a UUID');
@@ -273,36 +383,119 @@ export class CreatorLearningPathService {
   }
 
   private async readOwnedThumbnails(paths: PathRecord[], traceId: string): Promise<Map<string, string | null>> {
+    const result = new Map<string, string | null>();
     const ids = [...new Set(paths.flatMap((path) => {
       const id = (path.draftDocument as CreatorLearningPathDocument | null)?.thumbnailMediaId;
       return typeof id === 'string' ? [id] : [];
     }))];
-    if (ids.length === 0) return new Map();
-    let assets: Map<string, InternalMediaReadiness>;
-    try {
-      assets = await fetchInternalMediaReadiness(ids, traceId);
-    } catch (error) {
-      if (!(error instanceof ServiceUnavailableException)) throw error;
-      logger.warn({
-        errorCode: 'CREATOR_PATH_OWNER_THUMBNAIL_READINESS_UNAVAILABLE',
-        traceId,
-        pathCount: paths.length,
-        mediaCount: ids.length,
-      }, 'Optional Creator Path thumbnails unavailable');
-      const unavailable = new Map<string, string | null>();
-      for (const path of paths) unavailable.set(path.id, null);
-      return unavailable;
+    if (ids.length > 0) {
+      let assets: Map<string, InternalMediaReadiness>;
+      try {
+        assets = await fetchInternalMediaReadiness(ids, traceId);
+      } catch (error) {
+        if (!(error instanceof ServiceUnavailableException)) throw error;
+        logger.warn({
+          errorCode: 'CREATOR_PATH_OWNER_THUMBNAIL_READINESS_UNAVAILABLE',
+          traceId,
+          pathCount: paths.length,
+          mediaCount: ids.length,
+        }, 'Optional Creator Path thumbnails unavailable');
+        const unavailable = new Map<string, string | null>();
+        for (const path of paths) unavailable.set(path.id, null);
+        return unavailable;
+      }
+      for (const path of paths) {
+        const mediaId = (path.draftDocument as CreatorLearningPathDocument | null)?.thumbnailMediaId;
+        if (!mediaId) continue;
+        const asset = assets.get(mediaId);
+        result.set(path.id, asset?.uploaderId === path.creatorId && asset.creatorPathId === path.id
+          && asset.type === 'IMAGE' && ['UPLOADED', 'PROCESSED'].includes(asset.status)
+          && asset.accessClass === 'PUBLIC_CATALOG' && !asset.courseId && !asset.lessonId
+          ? safeMediaUrl(asset.url) : null);
+      }
     }
-    const result = new Map<string, string | null>();
-    for (const path of paths) {
-      const mediaId = (path.draftDocument as CreatorLearningPathDocument | null)?.thumbnailMediaId;
-      if (!mediaId) continue;
-      const asset = assets.get(mediaId);
-      result.set(path.id, asset?.uploaderId === path.creatorId && asset.creatorPathId === path.id
-        && asset.type === 'IMAGE' && ['UPLOADED', 'PROCESSED'].includes(asset.status)
-        && asset.accessClass === 'PUBLIC_CATALOG' && !asset.courseId && !asset.lessonId
-        ? safeMediaUrl(asset.url) : null);
+
+    const unresolvedPaths = paths.filter((path) => !result.get(path.id));
+    if (unresolvedPaths.length === 0 || !this.prisma.course?.findMany) return result;
+
+    const refIds = [...new Set(unresolvedPaths.flatMap((path) => {
+      const stages = (path.draftDocument as CreatorLearningPathDocument | null)?.stages;
+      if (!Array.isArray(stages)) return [];
+      return stages.flatMap((stage) => Array.isArray(stage.entries) ? stage.entries.flatMap((entry) =>
+        entry.kind === 'CONTENT' && entry.contentId ? [entry.contentId]
+          : entry.kind === 'COURSE' && entry.courseId ? [entry.courseId] : [],
+      ) : []);
+    }))];
+    if (refIds.length === 0) return result;
+
+    const creatorIds = [...new Set(unresolvedPaths.map((path) => path.creatorId))];
+    const refCourses = await this.prisma.course.findMany({
+      where: { id: { in: refIds }, instructorId: { in: creatorIds }, creatorDeletedAt: null },
+      select: {
+        id: true,
+        instructorId: true,
+        thumbnail: true,
+        authoringDraft: true,
+        chapters: {
+          where: { draftRemovedAt: null },
+          orderBy: { order: 'asc' },
+          take: 1,
+          select: {
+            lessons: {
+              where: { draftRemovedAt: null },
+              orderBy: { order: 'asc' },
+              take: 1,
+              select: { mediaAssetId: true, videoUrl: true, sourceType: true },
+            },
+          },
+        },
+      },
+    }) as CourseVisualRow[];
+
+    const videoMediaIds = [...new Set(refCourses.flatMap((course) => {
+      const id = extractContentVisualSource(course).mediaAssetId;
+      return id ? [id] : [];
+    }))];
+    let videoAssets = new Map<string, InternalMediaReadiness>();
+    if (videoMediaIds.length > 0) {
+      try {
+        videoAssets = await fetchInternalMediaReadiness(videoMediaIds, traceId);
+      } catch (error) {
+        if (!(error instanceof ServiceUnavailableException)) throw error;
+        logger.warn({
+          errorCode: 'CREATOR_PATH_OWNER_THUMBNAIL_READINESS_UNAVAILABLE',
+          traceId,
+          pathCount: unresolvedPaths.length,
+          mediaCount: videoMediaIds.length,
+        }, 'Optional Creator Path fallback thumbnails unavailable');
+      }
     }
+
+    const courseById = new Map(refCourses.map((course) => [course.id, course]));
+    for (const path of unresolvedPaths) {
+      const stages = (path.draftDocument as CreatorLearningPathDocument | null)?.stages;
+      if (!Array.isArray(stages)) continue;
+      for (const stage of stages) {
+        if (!Array.isArray(stage.entries)) continue;
+        let found: string | null = null;
+        for (const entry of stage.entries) {
+          const refId = entry.kind === 'CONTENT' ? entry.contentId : entry.kind === 'COURSE' ? entry.courseId : null;
+          if (!refId) continue;
+          const course = courseById.get(refId);
+          if (!course) continue;
+          const visual = resolveCourseVisualThumbnail(course, videoAssets, path.creatorId);
+          if (visual.thumbnailUrl) {
+            found = visual.thumbnailUrl;
+            break;
+          }
+        }
+        if (found) {
+          result.set(path.id, found);
+          break;
+        }
+      }
+    }
+
     return result;
   }
 
@@ -512,21 +705,73 @@ export class CreatorLearningPathService {
       this.prisma.course.findMany({
         where: { instructorId: actor.id, creatorResourceKind: 'COURSE', status: 'PUBLISHED', discoveryStatus: 'VISIBLE' },
         orderBy: { updatedAt: 'desc' }, take: 100,
-        select: { id: true, title: true, slug: true, price: true },
+        select: { id: true, title: true, slug: true, price: true, thumbnail: true },
       }),
       this.prisma.course.findMany({
         where: { instructorId: actor.id, creatorResourceKind: 'CONTENT', creatorDeletedAt: null, discoveryStatus: 'VISIBLE', status: { in: ['DRAFT', 'PUBLISHED'] } },
         orderBy: { updatedAt: 'desc' }, take: 200,
         select: {
-          id: true, title: true, slug: true, price: true,
+          id: true,
+          title: true,
+          slug: true,
+          price: true,
+          thumbnail: true,
+          authoringDraft: true,
           versions: { where: { status: 'PUBLISHED', creatorResourceKind: 'CONTENT' }, orderBy: { versionNumber: 'desc' }, take: 1, select: { id: true } },
+          chapters: {
+            where: { draftRemovedAt: null },
+            orderBy: { order: 'asc' },
+            take: 1,
+            select: {
+              lessons: {
+                where: { draftRemovedAt: null },
+                orderBy: { order: 'asc' },
+                take: 1,
+                select: { mediaAssetId: true, videoUrl: true, sourceType: true },
+              },
+            },
+          },
         },
       }),
       this.roadmaps.listPublicItemReferences(),
     ]);
+    const videoMediaIds = [...new Set(contents.flatMap((content) => {
+      const id = extractContentVisualSource(content as CourseVisualRow).mediaAssetId;
+      return id ? [id] : [];
+    }))];
+    let videoAssets = new Map<string, InternalMediaReadiness>();
+    if (videoMediaIds.length > 0) {
+      try {
+        videoAssets = await fetchInternalMediaReadiness(videoMediaIds, actor.traceId);
+      } catch (error) {
+        if (!(error instanceof ServiceUnavailableException)) throw error;
+        logger.warn({
+          errorCode: 'CREATOR_PATH_REFERENCE_THUMBNAIL_READINESS_UNAVAILABLE',
+          traceId: actor.traceId,
+          mediaCount: videoMediaIds.length,
+        }, 'Optional Creator Content thumbnails unavailable');
+      }
+    }
     return {
-      courses: courses.map((course) => ({ id: course.id, title: course.title, slug: course.slug, price: Number(course.price) })),
-      contents: contents.map((content) => ({ id: content.id, title: content.title, slug: content.slug, price: Number(content.price), courseVersionId: content.versions[0]?.id ?? null })),
+      courses: courses.map((course) => ({
+        id: course.id,
+        title: course.title,
+        slug: course.slug,
+        price: Number(course.price),
+        thumbnailUrl: safeMediaUrl(course.thumbnail),
+      })),
+      contents: contents.map((content) => {
+        const visual = resolveCourseVisualThumbnail(content as CourseVisualRow, videoAssets, actor.id);
+        return {
+          id: content.id,
+          title: content.title,
+          slug: content.slug,
+          price: Number(content.price),
+          courseVersionId: content.versions[0]?.id ?? null,
+          thumbnailUrl: visual.thumbnailUrl,
+          contentFormat: visual.contentFormat,
+        };
+      }),
       items: items.slice(0, 200),
     };
   }

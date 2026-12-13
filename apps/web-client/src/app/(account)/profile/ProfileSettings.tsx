@@ -377,7 +377,7 @@ export function ProfileSettings() {
                 </CardHeader>
 
                 <CardContent className="space-y-6 p-5 pt-2 md:p-6 md:pt-2">
-                  <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:gap-5">
+                  <div role="group" aria-label="Ảnh đại diện" className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:gap-5">
                     <div className="relative">
                       <div className="relative flex size-28 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-sky-50 shadow-xl">
                         <UserAvatar src={displayAvatarUrl} alt={user.name || 'Ảnh đại diện'} className="size-full border-0" />
@@ -412,6 +412,7 @@ export function ProfileSettings() {
                         />
                       </div>
                       <p className="text-xs font-medium text-muted-foreground">JPEG, PNG, WebP hoặc GIF. Giới hạn kích thước theo Media owner.</p>
+                      {profileMessage && <p role={profileMessage.kind === 'error' ? 'alert' : 'status'} className={profileMessage.kind === 'error' ? 'text-sm font-semibold text-destructive' : 'text-sm font-semibold text-emerald-700'}>{profileMessage.text}</p>}
                     </div>
                   </div>
 
@@ -471,7 +472,6 @@ export function ProfileSettings() {
 
                 <CardFooter className="flex flex-col items-start gap-3 border-t border-white/50 bg-white/10 p-5 md:p-6">
                   <p className="text-sm text-muted-foreground">Họ tên và email hiện chỉ đọc. Ảnh đại diện được lưu qua dịch vụ tài khoản.</p>
-                  {profileMessage && <p role={profileMessage.kind === 'error' ? 'alert' : 'status'} className={profileMessage.kind === 'error' ? 'text-sm font-semibold text-destructive' : 'text-sm font-semibold text-emerald-700'}>{profileMessage.text}</p>}
                 </CardFooter>
               </Card>
             ) : activeTab === 'security' ? (

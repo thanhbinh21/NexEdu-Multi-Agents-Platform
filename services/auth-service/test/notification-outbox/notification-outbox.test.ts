@@ -45,6 +45,27 @@ describe('auth security notification outbox', () => {
     expect(JSON.stringify(client.update.mock.calls)).not.toContain('private downstream diagnostics');
   });
 
+  it.each(['', '{}', '{"success":"true"}', '<html>upstream</html>'])('does not acknowledge malformed 2xx body %s', async body => {
+    const event = {
+      id: 'invalid-ack', eventId: 'invalid-ack-event', createdAt: new Date(), updatedAt: new Date(),
+      recipientUserId: 'user-123', recipientRole: 'STUDENT', type: 'SYSTEM', title: 'Notice', body: 'Notice',
+      metadata: {}, sourceService: 'auth-service', sourceResourceType: 'USER', sourceResourceId: 'user-123',
+      traceId: null, status: 'PENDING', attemptCount: 0,
+    };
+    const client = {
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }), findMany: vi.fn().mockResolvedValue([event]),
+      update: vi.fn().mockResolvedValue({}),
+    };
+    httpMocks.fetchWithTimeout.mockResolvedValueOnce(new Response(body, { status: 200 }));
+    startWorker({ notificationOutbox: client });
+    await vi.waitFor(() => expect(client.update).toHaveBeenCalled());
+    await notificationOutbox.stopAuthNotificationOutboxWorker();
+    expect(client.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: event.id, status: 'PROCESSING', attemptCount: 1 },
+      data: expect.objectContaining({ status: 'FAILED' }),
+    }));
+  });
+
   it('persists a fixed SYSTEM intent with a private normalized recipient snapshot', async () => {
     expect(enqueueSecurity).toBeTypeOf('function');
     const upsert = vi.fn().mockResolvedValue({});
@@ -335,7 +356,7 @@ describe('auth security notification outbox', () => {
     await vi.waitFor(() => expect(notificationOutboxClient.update).toHaveBeenCalledOnce());
 
     expect(notificationOutboxClient.update).toHaveBeenCalledWith({
-      where: { id: 'outbox-conflict' },
+      where: { id: 'outbox-conflict', status: 'PROCESSING', attemptCount: 1 },
       data: { status: 'CONFLICT', lastError: 'AUTH_SECURITY_NOTIFICATION_CONFLICT' },
     });
     expect(notificationOutboxClient.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -381,7 +402,7 @@ describe('auth security notification outbox', () => {
     await vi.waitFor(() => expect(notificationOutboxClient.update).toHaveBeenCalledOnce());
 
     expect(notificationOutboxClient.update).toHaveBeenCalledWith({
-      where: { id: 'outbox-rejected' },
+      where: { id: 'outbox-rejected', status: 'PROCESSING', attemptCount: 1 },
       data: { status: 'REJECTED', lastError: 'AUTH_SECURITY_NOTIFICATION_REJECTED' },
     });
   });
@@ -456,7 +477,7 @@ describe('auth security notification outbox', () => {
     await vi.waitFor(() => expect(httpMocks.fetchWithTimeout).toHaveBeenCalledOnce());
 
     expect(notificationOutboxClient.update).toHaveBeenCalledWith({
-      where: { id: 'outbox-race-expired' },
+      where: { id: 'outbox-race-expired', status: 'PROCESSING', attemptCount: 1 },
       data: { status: 'EXPIRED', lastError: 'AUTH_SECURITY_NOTIFICATION_EXPIRED' },
     });
   });

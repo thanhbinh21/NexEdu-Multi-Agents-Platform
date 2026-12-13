@@ -700,7 +700,7 @@ export async function verifyAccountEmailAction(code: string): Promise<ActionResp
     if (!/^\d{6}$/.test(code)) return { success: false, code: 400, message: 'Nhập mã xác minh gồm 6 chữ số.' };
     const challengeTicket = await readAuthCookie('authEmailVerification');
     if (!challengeTicket) return { success: false, code: 401, message: 'Yêu cầu xác minh đã hết hạn. Hãy thử lại.' };
-    const { response, result } = await publicAuthRequest('/email/verify', 'POST', { challengeTicket, code });
+    const { response, result } = await protectedAuthRequest('/email/verify', 'POST', { challengeTicket, code }, false);
     if (!response?.ok || !result?.success) return failure(response, result, 'Mã xác minh không hợp lệ hoặc đã hết hạn.');
     await clearTransientAuthCookie('authEmailVerification');
     return { success: true, code: response.status, data: {
@@ -717,7 +717,7 @@ export async function resendAccountEmailVerificationAction(): Promise<ActionResp
     await assertSameOriginRequest();
     const challengeTicket = await readAuthCookie('authEmailVerification');
     if (!challengeTicket) return { success: false, code: 401, message: 'Yêu cầu xác minh đã hết hạn. Hãy thử lại.' };
-    const { response, result } = await publicAuthRequest('/email/resend', 'POST', { challengeTicket });
+    const { response, result } = await protectedAuthRequest('/email/resend', 'POST', { challengeTicket }, false);
     if (!response?.ok || !result?.success || typeof result.data?.expiresAt !== 'string' || typeof result.data?.resendAvailableAt !== 'string') {
       return failure(response, result, 'Chưa thể gửi lại mã xác minh. Vui lòng thử lại sau.');
     }

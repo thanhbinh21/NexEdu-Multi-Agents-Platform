@@ -108,3 +108,75 @@ describe('MediaService.listAdminAssets', () => {
     expect(call.select).not.toHaveProperty('privateDeliveryProvenance');
   });
 });
+
+describe('MediaService.getReadiness', () => {
+  it('returns signed Mux thumbnailUrl only for ready VIDEO assets and keeps IMAGE/DOCUMENT unchanged', async () => {
+    const prisma: any = {
+      mediaAsset: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'video-ready',
+            type: 'VIDEO',
+            status: 'PROCESSED',
+            courseId: 'course-1',
+            lessonId: 'lesson-1',
+            creatorPathId: null,
+            uploaderId: 'creator-1',
+            accessClass: 'COURSE_CONTENT',
+            url: '/api/media/video-ready/content',
+            privateDeliveryProvenance: {
+              sourceStorageKey: 'private/video.mp4',
+              urls: [],
+              contentSha256: 'a'.repeat(64),
+              muxPlayback: { status: 'READY', playbackId: 'playback_id_ready_1', durationSeconds: 20 },
+            },
+          },
+          {
+            id: 'video-processing',
+            type: 'VIDEO',
+            status: 'UPLOADED',
+            courseId: 'course-2',
+            lessonId: 'lesson-2',
+            creatorPathId: null,
+            uploaderId: 'creator-1',
+            accessClass: 'COURSE_CONTENT',
+            url: '/api/media/video-processing/content',
+            privateDeliveryProvenance: {
+              sourceStorageKey: 'private/video-2.mp4',
+              urls: [],
+              muxPlayback: { status: 'PROCESSING', uploadId: 'upload_id_12345678' },
+            },
+          },
+          {
+            id: 'image-1',
+            type: 'IMAGE',
+            status: 'PROCESSED',
+            courseId: null,
+            lessonId: null,
+            creatorPathId: 'path-1',
+            uploaderId: 'creator-1',
+            accessClass: 'PUBLIC_CATALOG',
+            url: 'https://media.example.test/cover.webp',
+            privateDeliveryProvenance: null,
+          },
+        ]),
+      },
+    };
+    const muxPlayback: any = {
+      issueThumbnailUrl: vi.fn().mockReturnValue('https://image.mux.com/playback_id_ready_1/thumbnail.jpg?token=signed'),
+    };
+    const service = new MediaService(prisma, {} as any, {} as any, muxPlayback);
+
+    const rows = await service.getReadiness(['video-ready', 'video-processing', 'image-1']);
+
+    expect(muxPlayback.issueThumbnailUrl).toHaveBeenCalledTimes(1);
+    expect(muxPlayback.issueThumbnailUrl).toHaveBeenCalledWith({ playbackId: 'playback_id_ready_1' });
+    expect(rows[0]).toMatchObject({
+      id: 'video-ready',
+      contentSha256: 'a'.repeat(64),
+      thumbnailUrl: 'https://image.mux.com/playback_id_ready_1/thumbnail.jpg?token=signed',
+    });
+    expect(rows[1]).not.toHaveProperty('thumbnailUrl');
+    expect(rows[2]).not.toHaveProperty('thumbnailUrl');
+  });
+});

@@ -26,6 +26,21 @@ type PacketInput = Pick<AiContextPacketV1, 'ownerId' | 'conversationId' | 'turnI
   reservedInputTokens?: number;
 };
 
+function allocateFairly(limits: number[], budget: number): number[] {
+  const included = limits.map(() => 0);
+  while (budget > 0) {
+    let allocated = false;
+    for (let index = 0; index < limits.length && budget > 0; index++) {
+      if (included[index]! >= limits[index]!) continue;
+      included[index]!++;
+      budget--;
+      allocated = true;
+    }
+    if (!allocated) break;
+  }
+  return included;
+}
+
 export function buildAiContextPacket(input: PacketInput): AiContextPacketV1 {
   const budget = Math.min(input.inputBudgetTokens ?? AI_UNIFIED_LIMITS.mainInputTokens,
     input.purpose === 'MAIN' ? AI_UNIFIED_LIMITS.mainInputTokens : AI_UNIFIED_LIMITS.childInputTokens);
@@ -96,9 +111,16 @@ export function buildAiContextPacket(input: PacketInput): AiContextPacketV1 {
         delete item.outcome;
       }
     }
+    let lastShrunkSource = -1;
     const shrinkOneItem = () => {
-      const source = [...sources].reverse().find(candidate => candidate.includedItems.length > 0);
-      if (!source) return false;
+      let sourceIndex = -1;
+      for (let offset = 1; offset <= sources.length; offset++) {
+        const index = (lastShrunkSource + offset) % sources.length;
+        if (sources[index]!.includedItems.length > 0) { sourceIndex = index; break; }
+      }
+      if (sourceIndex < 0) return false;
+      const source = sources[sourceIndex]!;
+      lastShrunkSource = sourceIndex;
       const removed = source.includedItems.pop()!;
       source.includedItemCount = source.includedItems.length;
       source.omittedItemCount = source.totalItemCount - source.includedItemCount;
@@ -206,27 +228,32 @@ export function projectSelectedPublicItemIds(contexts: readonly ResolvedCompanio
 
 export function isSelectedOverviewQuery(text: string): boolean {
   const norm = text.normalize('NFC').toLocaleLowerCase('vi-VN');
-  return /(?:tổng\s+quan|cấu\s+trúc|gồm\s+những\s+(?:gì|mục|phần|bài)|có\s+những\s+(?:gì|mục|phần|bài)|danh\s+sách\s+(?:mục|bài)|tóm\s+tắt\s+lộ\s+trình|\b(?:overview|outline|structure|contents?|curriculum|syllabus|all\s+items)\b)/iu.test(norm);
+  return /(?:tổng\s+quan|cấu\s+trúc|số\s+(?:nhóm|mục)|mấy\s+(?:giai\s+đoạn|nhóm|mục)|so\s+sánh|gồm\s+những\s+(?:gì|mục|phần|bài)|có\s+những\s+(?:gì|mục|phần|bài)|danh\s+sách\s+(?:mục|bài)|tóm\s+tắt\s+lộ\s+trình|\b(?:compare|comparison|overview|outline|structure|contents?|curriculum|syllabus|all\s+items)\b)/iu.test(norm);
 }
 
 export function inferQueryPurpose(text: string, refs: readonly CompanionContextRef[]): AiQueryPurposeV1 {
-  const norm = text.normalize('NFC').toLocaleLowerCase('vi-VN');
-  if (refs.some(r => r.kind === 'MY_ROADMAP') || /(?:lộ\s+trình\s+của\s+tôi|my\s+roadmap)/iu.test(norm)) {
-    if (/tiếp\s+theo|học\s+gì\s+tiếp|tiến\s+độ|\b(?:next|progress|continue)\b/iu.test(norm)) return 'NEXT_CONTENT';
+  const norm = text.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLocaleLowerCase('vi-VN');
+  const catalogLookup = /\b(?:find|search|browse|list|show|discover|look\s+up|tim|tra\s+cuu|liet\s+ke|xem|hien\s+thi)\b/u.test(norm)
+    || /\bnexedu\b.{0,60}\b(?:co|have|has|exist|available)\b/u.test(norm);
+  if (refs.some(r => r.kind === 'MY_ROADMAP') || /(?:lo\s+trinh\s+cua\s+toi|my\s+roadmap)/u.test(norm)) {
+    if (/tiep\s+theo|hoc\s+gi\s+tiep|tien\s+do|\b(?:next|progress|continue)\b/u.test(norm)) return 'NEXT_CONTENT';
     return 'OWNED_ROADMAP_READ';
   }
   if (refs.length > 0 && isSelectedOverviewQuery(text)) return 'SELECTED_SOURCE_OVERVIEW';
-  if (/(?:tạo|lập|xây\s+dựng|sửa|chỉnh\s+sửa|đề\s+xuất)\s+(?:một\s+)?(?:lộ\s+trình|roadmap)/iu.test(norm)) {
+  const deniesComposition = /(?:\bkhong|\bdo\s+not|\bdon't|\bnever)\s+(?:tao|create|build|make)\b/u.test(norm);
+  if (!deniesComposition && /(?:tao|lap|xay\s+dung|sua|chinh\s+sua|de\s+xuat|create|build|make)\s+(?:mot\s+)?(?:lo\s+trinh|roadmap)/u.test(norm)) {
     return 'ROADMAP_COMPOSITION';
   }
-  if (/(?:lộ\s+trình\s+(?:nghề|nghề\s+nghiệp|vai\s+trò|trở\s+thành|làm)|career\s+roadmap|role\s+roadmap)/iu.test(norm)) {
+  if (/(?:lo\s+trinh\s+(?:nghe|nghe\s+nghiep|vai\s+tro|tro\s+thanh|lam)|(?:career|role|profession)\s+roadmap|roadmap\s+(?:for\s+)?(?:a\s+)?(?:career|role)|(?:career|role)\b.*\broadmap)/u.test(norm)) {
     return 'ROLE_ROADMAP_DISCOVERY';
   }
-  if (/(?:lộ\s+trình\s+kỹ\s+năng|skill\s+roadmap|kỹ\s+năng\s+nào|chủ\s+đề\s+nào)/iu.test(norm)) {
-    return 'SKILL_ROADMAP_DISCOVERY';
-  }
-  if (/(?:bài\s+học|chủ\s+đề|mục\s+học)\s+(?:nào|về)|item\s+discovery/iu.test(norm)) {
+  if (/(?:bai\s+hoc|chu\s+de|muc\s+hoc)\s+(?:nao|ve)|item\s+discovery/u.test(norm)
+    || catalogLookup && /\b(?:item|items|lesson|lessons|bai\s+hoc|chu\s+de)\b/u.test(norm)) {
     return 'ITEM_DISCOVERY';
+  }
+  if (/(?:lo\s+trinh\s+ky\s+nang|skill\s+roadmap|ky\s+nang\s+nao|chu\s+de\s+nao)/u.test(norm)
+    || catalogLookup && /\b(?:skill|skills|lo\s+trinh|roadmap|roadmaps|learning\s+path|nexedu|catalog|catalogue)\b/u.test(norm)) {
+    return 'SKILL_ROADMAP_DISCOVERY';
   }
   return 'GENERAL_EXPLANATION';
 }
@@ -263,9 +290,26 @@ export function buildSelectedSourceProjections(
   const roadmaps = dataset.roadmaps.filter(roadmap => ['SUPPORTED', 'PREVIEW'].includes(roadmap.status));
   const itemById = new Map(dataset.items.map(item => [item.id, item]));
   const projections: AiSelectedSourceProjectionV2[] = [];
-  let remainingItemsBudget = 60;
+  const selectedContexts = contexts.slice(0, 5);
+  const itemLimits = selectedContexts.map(context => {
+    const ref = context.ref;
+    if (context.providerDisposition !== 'ELIGIBLE') return 0;
+    if (ref.kind === 'ITEM') return itemById.has(ref.id) ? 1 : 0;
+    if (ref.kind !== 'PUBLIC_ROADMAP' && ref.kind !== 'SKILL_ROADMAP') return 0;
+    const roadmap = roadmaps.find(candidate => candidate.id === ref.id);
+    const count = new Set((roadmap?.placements ?? []).map(placement => placement.itemId).filter(id => itemById.has(id))).size;
+    return projection === 'OVERVIEW' ? count : Math.min(count, 12);
+  });
+  const includedItemCounts = allocateFairly(itemLimits, 60);
+  const groupLimits = selectedContexts.map(context => {
+    const ref = context.ref;
+    if (context.providerDisposition !== 'ELIGIBLE' || (ref.kind !== 'PUBLIC_ROADMAP' && ref.kind !== 'SKILL_ROADMAP')) return 0;
+    const roadmap = roadmaps.find(candidate => candidate.id === ref.id);
+    return Math.min(orderedRoadmapGroups(roadmap?.groups ?? []).length, 20);
+  });
+  const includedGroupCounts = allocateFairly(groupLimits, 20);
 
-  for (const context of contexts.slice(0, 5)) {
+  for (const [contextIndex, context] of selectedContexts.entries()) {
     const ref = context.ref;
     if (ref.kind === 'ITEM') {
       // A deep link through an owned Roadmap carries a private membership edge.
@@ -274,8 +318,7 @@ export function buildSelectedSourceProjections(
       const item = itemById.get(ref.id);
       if (!item) continue;
       const fingerprint = serviceBodyHash({ ref, item });
-      const included = remainingItemsBudget > 0;
-      if (included) remainingItemsBudget -= 1;
+      const included = includedItemCounts[contextIndex]! > 0;
       projections.push(aiSelectedSourceProjectionV2Schema.parse({
         ref,
         fingerprint,
@@ -285,8 +328,6 @@ export function buildSelectedSourceProjections(
         includedItems: included ? [{
           id: item.id,
           title: item.title.slice(0, 200),
-          ...(item.summary ? { summary: item.summary.slice(0, 500) } : {}),
-          ...(item.content?.outcomes?.[0]?.description ? { outcome: item.content.outcomes[0].description.slice(0, 500) } : {}),
         }] : [],
         omittedItems: included ? [] : [item.id],
         coverage: included ? 'COMPLETE' : 'PARTIAL',
@@ -316,19 +357,16 @@ export function buildSelectedSourceProjections(
       }
       const fingerprint = publicRoadmapSnapshotFingerprint(ref, roadmap, dataset);
       const totalItemCount = uniquePlacements.length;
-      const takeCount = projection === 'OVERVIEW'
-        ? Math.min(totalItemCount, remainingItemsBudget)
-        : Math.min(totalItemCount, Math.min(12, remainingItemsBudget));
-      remainingItemsBudget -= takeCount;
+      const takeCount = Math.min(totalItemCount, includedItemCounts[contextIndex]!);
 
       const includedPlacements = uniquePlacements.slice(0, takeCount);
       const omittedPlacements = uniquePlacements.slice(takeCount);
-      const groupSummaries = orderedGroups.slice(0, 20).map(g => ({
+      const groupSummaries = orderedGroups.slice(0, includedGroupCounts[contextIndex]!).map(g => ({
         id: g.id,
         title: g.title.slice(0, 200),
         itemCount: roadmap.placements.filter(p => p.groupId === g.id).length,
       }));
-      const coverage = omittedPlacements.length === 0 && orderedGroups.length <= 20 ? 'COMPLETE' : 'PARTIAL';
+      const coverage = omittedPlacements.length === 0 && orderedGroups.length === includedGroupCounts[contextIndex] ? 'COMPLETE' : 'PARTIAL';
 
       projections.push(aiSelectedSourceProjectionV2Schema.parse({
         ref,
@@ -343,7 +381,6 @@ export function buildSelectedSourceProjections(
             id: item.id,
             title: item.title.slice(0, 200),
             ...(groupTitle ? { groupTitle: groupTitle.slice(0, 200) } : {}),
-            ...(projection === 'OVERVIEW' && item.summary ? { summary: item.summary.slice(0, 500) } : {}),
           };
         }),
         omittedItems: omittedPlacements.slice(0, 20).map(p => p.itemId),
@@ -618,24 +655,18 @@ export function buildNextWorkingState(input: {
     : (resetSelection ? [] : (prev?.orderedObservedRefs ?? []));
   const nextActiveOwnerTarget = input.activeOwnerTarget
     ? input.activeOwnerTarget
-    : (!input.topicChanged && prev?.activeOwnerTarget ? prev.activeOwnerTarget : undefined);
+    : (!resetSelection && prev?.activeOwnerTarget ? prev.activeOwnerTarget : undefined);
   const workflowMode = input.workflowMode ?? prev?.workflowMode;
   const baseWorkflow = input.roadmapWorkflow ?? prev?.roadmapWorkflow;
   const nextRoadmapWorkflow: RoadmapWorkflowV1 | undefined = baseWorkflow
     ? {
       ...baseWorkflow,
-      ...(nextActiveOwnerTarget
-        ? {
-          activeTarget: {
-            planId: nextActiveOwnerTarget.planId,
-            observedRevision: nextActiveOwnerTarget.observedRevision,
-            ...(nextActiveOwnerTarget.originalTaskId ? { originalTaskId: nextActiveOwnerTarget.originalTaskId } : {}),
-            ...(nextActiveOwnerTarget.receiptRef ? { receiptRef: nextActiveOwnerTarget.receiptRef } : {}),
-          },
-        }
-        : input.topicChanged
-          ? {}
-          : {}),
+      activeTarget: nextActiveOwnerTarget ? {
+        planId: nextActiveOwnerTarget.planId,
+        observedRevision: nextActiveOwnerTarget.observedRevision,
+        ...(nextActiveOwnerTarget.originalTaskId ? { originalTaskId: nextActiveOwnerTarget.originalTaskId } : {}),
+        ...(nextActiveOwnerTarget.receiptRef ? { receiptRef: nextActiveOwnerTarget.receiptRef } : {}),
+      } : undefined,
     }
     : undefined;
   return aiConversationWorkingStateV1Schema.parse({

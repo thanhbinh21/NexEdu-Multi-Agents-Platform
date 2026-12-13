@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
 import Link from 'next/link';
 import {
@@ -100,8 +100,11 @@ export default function AdminSystemOverviewPage() {
   const [monitoringLoading, setMonitoringLoading] = useState(true);
   const [monitoringError, setMonitoringError] = useState<string | null>(null);
 
-  const loadMonitoring = useCallback(async (forceRefresh = false) => {
-    setMonitoringLoading(true);
+  const monitoringPending = useRef(false);
+  const loadMonitoring = useCallback(async (forceRefresh = false, background = false) => {
+    if (monitoringPending.current) return;
+    monitoringPending.current = true;
+    if (!background) setMonitoringLoading(true);
     setMonitoringError(null);
     try {
       const response = await getAdminTechnicalMonitoringAction({ forceRefresh });
@@ -115,6 +118,7 @@ export default function AdminSystemOverviewPage() {
       setMonitoring(null);
       setMonitoringError('Không thể tải trạng thái giám sát kỹ thuật.');
     } finally {
+      monitoringPending.current = false;
       setMonitoringLoading(false);
     }
   }, []);
@@ -477,6 +481,19 @@ export default function AdminSystemOverviewPage() {
       void loadMonitoring(false);
     });
   }, [loadSystemOverview, loadMonitoring]);
+
+  useEffect(() => {
+    if (monitoring?.mode === 'disabled' || monitoring?.mode === 'development') return;
+    const refresh = () => {
+      if (!document.hidden) void loadMonitoring(false, true);
+    };
+    const timer = window.setInterval(refresh, 16_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [loadMonitoring, monitoring?.mode]);
 
   const counts = useMemo(() => {
     const healthy = lanes.filter((l) => l.health === 'HEALTHY').length;

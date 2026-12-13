@@ -1,3 +1,4 @@
+import { payoutProfileVersion } from '../lib/payout-profile.js';
 import crypto from 'node:crypto';
 import { Controller, Get, Post, Patch, Req, Res, UseGuards, Param } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -82,18 +83,24 @@ const updatePayoutSchema = z.object({
   adminNote: z.string().trim().max(1000).optional(),
 });
 
+const settlementEvidence = {
+  attemptId: z.string().uuid(),
+  debitConfirmed: z.literal(true),
+  reauthToken: z.string().max(256).optional(),
+};
+const bankReferenceSchema = z.string().trim().min(3).max(200);
 const settlePayoutSchema = z.union([
   z.object({
     manualTransferConfirmed: z.literal(true),
-    reauthToken: z.string().optional(),
-    bankReference: z.string().trim().max(200).optional(),
+    ...settlementEvidence,
+    bankReference: bankReferenceSchema,
     note: z.string().trim().max(500).optional(),
   }).strict(),
   z.object({
-    settlementReference: z.string().trim().min(3).max(200),
+    settlementReference: bankReferenceSchema,
     transferredAt: z.coerce.date().optional(),
-    reauthToken: z.string().optional(),
-  }),
+    ...settlementEvidence,
+  }).strict(),
 ]);
 
 const manualDestinationSchema = z.object({
@@ -103,7 +110,6 @@ const manualDestinationSchema = z.object({
 });
 
 const transferBlockingStatuses = ['IN_PROGRESS', 'UNKNOWN', 'VERIFIED_SENT'];
-const bankReferenceSchema = z.string().trim().min(3).max(200);
 const reconciliationSchema = z.object({
   commandId: z.string().uuid(),
   attemptId: z.string().uuid(),
@@ -145,6 +151,7 @@ function receiptOutcome(json: Prisma.JsonValue | null): 'VERIFIED_SENT' | 'FAILE
 }
 
 const createPayoutSchema = z.object({
+  profileVersion: z.string().regex(/^[a-f0-9]{64}$/),
   amount: z.coerce.number().int('Số tiền rút phải là VND nguyên').min(50_000).max(10_000_000),
 });
 
@@ -222,6 +229,17 @@ function mapPayout<T extends { amount: unknown }>(payout: T): Omit<T, 'amount'> 
   return { ...safe, amount: toAmount(payout.amount as { toNumber: () => number } | number) };
 }
 
+function creatorPayout(payout: {
+  id: string; instructorId: string; amount: Prisma.Decimal; bankAccountMasked: string; status: string;
+  processedAt: Date | null; settledAt: Date | null; transferStartedAt: Date | null; attemptCount: number;
+  createdAt: Date; updatedAt: Date; attempts?: { id: string; status: string; attemptNumber: number }[];
+}) {
+  const { id, instructorId, bankAccountMasked, status, processedAt, settledAt, transferStartedAt,
+    attemptCount, createdAt, updatedAt, attempts } = payout;
+  return { id, instructorId, amount: toAmount(payout.amount), bankAccountMasked, status, processedAt,
+    settledAt, transferStartedAt, attemptCount, createdAt, updatedAt, attempts };
+}
+
 @Controller()
 export class PayoutController {
   constructor(private readonly prisma: PrismaService) {}
@@ -239,17 +257,17 @@ export class PayoutController {
         take: 50,
         select: {
           id: true, instructorId: true, amount: true, bankAccountMasked: true, status: true,
-          adminNote: true, processedAt: true, settledAt: true, transferStartedAt: true,
+          processedAt: true, settledAt: true, transferStartedAt: true,
           attemptCount: true, createdAt: true, updatedAt: true,
           attempts: { orderBy: { attemptNumber: 'desc' }, take: 1, select: { id: true, status: true, attemptNumber: true } },
         },
       });
 
-      const response: ApiResponse<Array<ReturnType<typeof mapPayout>>> = {
+      const response: ApiResponse<Array<ReturnType<typeof creatorPayout>>> = {
         success: true,
         code: 200,
         message: 'Đã tải danh sách yêu cầu rút tiền.',
-        data: items.map(mapPayout),
+        data: items.map(creatorPayout),
         trace_id: traceId,
       };
       return res.status(200).json(response);
@@ -345,8 +363,8 @@ export class PayoutController {
     }
 
     try {
-      const amount = parsed.data.amount;
-      const requestHash = crypto.createHash('sha256').update(`${instructorId}:${amount}`).digest('hex');
+      const { amount, profileVersion } = parsed.data;
+      const requestHash = hashEvidence({ instructorId, amount, profileVersion });
       const result = await this.prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${instructorId}))`;
 
@@ -359,11 +377,13 @@ export class PayoutController {
         const active = await tx.payout.findFirst({ where: { instructorId, status: { in: ['PENDING', 'APPROVED'] } }, select: { id: true } });
         if (active) return { kind: 'ACTIVE_REQUEST' as const };
 
+        await tx.$queryRaw`SELECT id FROM "instructor_payout_profiles" WHERE instructor_id = ${instructorId} FOR UPDATE`;
         const [profile, policy] = await Promise.all([
           tx.instructorPayoutProfile.findUnique({ where: { instructorId } }),
           tx.commercialPolicy.findFirst({ where: { status: 'ACTIVE' }, orderBy: { effectiveFrom: 'desc' } }),
         ]);
         if (!profile) return { kind: 'PROFILE_REQUIRED' as const };
+        if (profileVersion !== payoutProfileVersion(instructorId, profile)) return { kind: 'PROFILE_CHANGED' as const };
         const minimumAmount = policy?.payoutMinimum.toNumber() ?? 50_000;
         const maximumAmount = policy?.payoutMaximum.toNumber() ?? 10_000_000;
         if (amount < minimumAmount || amount > maximumAmount) return { kind: 'AMOUNT_OUT_OF_POLICY' as const, minimumAmount, maximumAmount };
@@ -435,6 +455,10 @@ export class PayoutController {
       });
 
       if (result.kind !== 'DONE') {
+        if (result.kind === 'PROFILE_CHANGED') return res.status(409).json({
+          success: false, code: 409, message: 'Tài khoản nhận tiền đã thay đổi. Hãy tải lại và xác nhận tài khoản mới.',
+          data: null, trace_id: traceId,
+        });
         const responseInfo = result.kind === 'PROFILE_REQUIRED'
           ? { code: 400, message: 'Vui lòng lưu thông tin nhận thanh toán trước khi rút tiền.' }
           : result.kind === 'AMOUNT_OUT_OF_POLICY'
@@ -461,11 +485,11 @@ export class PayoutController {
         traceId,
       });
 
-      const response: ApiResponse<ReturnType<typeof mapPayout>> = {
+      const response: ApiResponse<ReturnType<typeof creatorPayout>> = {
         success: true,
         code: 201,
         message: result.duplicate ? 'Yêu cầu rút tiền đã được ghi nhận trước đó.' : 'Đã tạo yêu cầu rút tiền.',
-        data: mapPayout(payout),
+        data: creatorPayout(payout),
         trace_id: traceId,
       };
       return res.status(result.duplicate ? 200 : 201).json(response);
@@ -668,7 +692,7 @@ export class PayoutController {
       const payout = await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "payouts" WHERE id = ${id} FOR UPDATE`;
         const locked = await tx.payout.findUnique({ where: { id } });
-        if (!locked || locked.status !== existing.status) throw new Error('PAYOUT_STATE_CHANGED');
+        if (!locked || locked.status !== existing.status || nextStatus === locked.status) throw new Error('PAYOUT_STATE_CHANGED');
         const activeAttempt = await tx.payoutAttempt.findFirst({ where: { payoutId: id, status: { in: transferBlockingStatuses } }, select: { id: true } });
         if (activeAttempt) throw new Error('PAYOUT_TRANSFER_IN_PROGRESS');
         const shouldRelease = nextStatus === 'REJECTED';
@@ -693,8 +717,8 @@ export class PayoutController {
           });
         }
 
-        const currentSnap = existing.destinationSnapshot && typeof existing.destinationSnapshot === 'object' && !Array.isArray(existing.destinationSnapshot)
-          ? existing.destinationSnapshot as Record<string, unknown>
+        const currentSnap = locked.destinationSnapshot && typeof locked.destinationSnapshot === 'object' && !Array.isArray(locked.destinationSnapshot)
+          ? locked.destinationSnapshot as Record<string, unknown>
           : {};
         const approverId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
         const now = new Date();
@@ -704,13 +728,12 @@ export class PayoutController {
             status: nextStatus,
             adminNote: parsed.data.adminNote ?? existing.adminNote,
             processedAt: now,
-            ...(nextStatus === 'APPROVED' && locked.status === 'PENDING' ? {
-              destinationSnapshot: {
-                ...currentSnap,
-                approvedBy: approverId,
-                approvedAt: now.toISOString(),
-              } as Prisma.InputJsonValue,
-            } : {}),
+            destinationSnapshot: {
+              ...currentSnap,
+              ...(shouldRelease
+                ? { rejectedBy: approverId, rejectedAt: now.toISOString() }
+                : { approvedBy: approverId, approvedAt: now.toISOString(), approvalNote: parsed.data.adminNote ?? null }),
+            } as Prisma.InputJsonValue,
           },
         });
         await enqueueFinanceNotificationOutbox(tx, TOPICS.PAYOUT_STATUS_CHANGED, {
@@ -764,6 +787,7 @@ export class PayoutController {
   @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async getPayoutTransferDetails(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
+    const actorId = readHeaderValue(req.headers['x-user-id']) || res.locals.userId;
     try {
       const payout = await this.prisma.payout.findUnique({
         where: { id },
@@ -804,7 +828,7 @@ export class PayoutController {
       const snapshot = payout.destinationSnapshot && typeof payout.destinationSnapshot === 'object' && !Array.isArray(payout.destinationSnapshot)
         ? payout.destinationSnapshot as Record<string, unknown>
         : {};
-      const hasBankSnapshot = typeof snapshot.bankAccount === 'string' && snapshot.bankAccount.length > 0;
+      const hasBankSnapshot = manualDestinationSchema.safeParse(snapshot).success;
       const approvedBy = typeof snapshot.approvedBy === 'string' ? snapshot.approvedBy : null;
       return res.status(200).json({
         success: true,
@@ -820,7 +844,9 @@ export class PayoutController {
           accountHolder: typeof snapshot.accountHolder === 'string' ? snapshot.accountHolder : '',
           hasBankSnapshot,
           approvedBy,
-          processedBy: payout.transferStartedBy ?? null,
+          processedBy: payout.status === 'PAID' && typeof snapshot.settlement === 'object'
+            && snapshot.settlement && 'actorId' in snapshot.settlement && typeof snapshot.settlement.actorId === 'string'
+            ? snapshot.settlement.actorId : null,
           adminNote: payout.adminNote,
           policyVersion: payout.policyVersion,
           settlementReference: payout.settlementReference,
@@ -830,6 +856,7 @@ export class PayoutController {
           createdAt: payout.createdAt,
           attempts: payout.attempts.map(({ destinationSnapshot, reconciliationEvidence, amount, ...attempt }) => ({
             ...attempt,
+            startedByMe: Boolean(actorId && attempt.actorId === actorId),
             amountVnd: toAmount(amount),
             destinationFingerprint: attemptDestinationFingerprint(attempt.id, destinationSnapshot),
             reconciliationOutcome: receiptOutcome(reconciliationEvidence),
@@ -878,17 +905,20 @@ export class PayoutController {
       return res.status(reauth.code).json({ success: false, code: reauth.code, message: reauth.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
 
-    await writeAuditLog({
+    const audited = reauth.proofId && await writeAuditLog({
       actorId,
       actorRole: 'ADMIN',
       action: 'PAYOUT_BANK_REVEALED',
       resourceType: 'PAYOUT',
       resourceId: payout.id,
       targetLabel: payout.instructorId,
-      payload: { reason, proofId: reauth.proofId ?? null, bankAccountMasked: payout.bankAccountMasked },
+      payload: { reason, proofId: reauth.proofId, bankAccountMasked: payout.bankAccountMasked },
       traceId,
     });
 
+    if (!audited) return res.status(503).json({
+      success: false, code: 503, message: 'Chưa thể mở thông tin ngân hàng. Hãy xác thực lại sau.', data: null, trace_id: traceId,
+    });
     return res.status(200).json({
       success: true,
       code: 200,
@@ -933,7 +963,7 @@ export class PayoutController {
         const snapshot = payout.destinationSnapshot && typeof payout.destinationSnapshot === 'object' && !Array.isArray(payout.destinationSnapshot)
           ? payout.destinationSnapshot as Record<string, unknown>
           : {};
-        if (typeof snapshot.bankAccount !== 'string' || !/^\d{8,20}$/.test(snapshot.bankAccount)) return { kind: 'BANK_SNAPSHOT_REQUIRED' as const };
+        if (!manualDestinationSchema.safeParse(snapshot).success || typeof snapshot.approvedBy !== 'string' || !snapshot.approvedBy.trim()) return { kind: 'BANK_SNAPSHOT_REQUIRED' as const };
         const attemptNumber = payout.attemptCount + 1;
         const attempt = await tx.payoutAttempt.create({
           data: {
@@ -984,7 +1014,12 @@ export class PayoutController {
     }
     const changed = await this.prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "payouts" WHERE id = ${id} FOR UPDATE`;
-      return tx.payoutAttempt.updateMany({ where: { id: attemptId, payoutId: id, status: 'IN_PROGRESS', payout: { status: 'APPROVED' } }, data: { status: 'UNKNOWN', failureReason: reason } });
+      return tx.payoutAttempt.updateMany({
+        where: { id: attemptId, payoutId: id, status: 'IN_PROGRESS', payout: { status: 'APPROVED' } },
+        data: { status: 'UNKNOWN', failureReason: reason, reconciliationEvidence: {
+          reportedBy: adminId, reportedAt: new Date().toISOString(),
+        } },
+      });
     });
     if (changed.count !== 1) return res.status(409).json({ success: false, code: 409, message: 'Lần chuyển khoản đã được cập nhật ở nơi khác.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
     await writeAuditLog({ actorId: res.locals.userId as string, actorRole: 'ADMIN', action: 'PAYOUT_TRANSFER_OUTCOME_UNKNOWN', resourceType: 'PAYOUT', resourceId: id, targetLabel: id, payload: { attemptId, reason }, traceId });
@@ -1049,7 +1084,7 @@ export class PayoutController {
           data: {
             status, providerReference: command.bankTransferReference,
             reconciliationCommandId: command.commandId, reconciliationRequestHash: requestHash,
-            reconciliationEvidence: { ...command, origin: 'ADMIN_BANK_EVIDENCE_ATTESTATION', actorId: adminId, initiatorId: attempt.actorId,
+            reconciliationEvidence: { ...command, uncertainty: attempt.reconciliationEvidence, origin: 'ADMIN_BANK_EVIDENCE_ATTESTATION', actorId: adminId, initiatorId: attempt.actorId,
               proofId: proof.proofId, recordedAt: new Date().toISOString(), payoutId: id },
           },
         });
@@ -1078,11 +1113,12 @@ export class PayoutController {
     if (!parsed.success) {
       return res.status(400).json({ success: false, code: 400, message: 'Thông tin xác nhận chi trả chưa hợp lệ.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
-    const manual = 'manualTransferConfirmed' in parsed.data;
-    const bankReference = 'bankReference' in parsed.data && parsed.data.bankReference ? parsed.data.bankReference : null;
-    const settlementNote = 'note' in parsed.data && parsed.data.note ? parsed.data.note : null;
-    const settlementReference = 'settlementReference' in parsed.data ? parsed.data.settlementReference : bankReference;
-    const transferredAt = 'transferredAt' in parsed.data ? parsed.data.transferredAt : undefined;
+    const command = parsed.data;
+    const manual = 'manualTransferConfirmed' in command;
+    const { attemptId, debitConfirmed, reauthToken = '' } = command;
+    const settlementNote = manual ? command.note || null : null;
+    const settlementReference = manual ? command.bankReference : command.settlementReference;
+    const transferredAt = manual ? undefined : command.transferredAt;
     const idempotencyKey = readHeaderValue(req.headers['idempotency-key']).trim();
     if (!/^[A-Za-z0-9._:-]{8,200}$/.test(idempotencyKey)) {
       return res.status(400).json({ success: false, code: 400, message: 'Không thể xác nhận chi trả. Hãy làm mới trang rồi thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
@@ -1101,22 +1137,20 @@ export class PayoutController {
         return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
 
-      const requestHash = crypto.createHash('sha256')
-        .update(manual ? `manual-approval:${id}` : `${id}:${settlementReference}:${transferredAt?.toISOString() ?? ''}`)
-        .digest('hex');
-      const reauthToken = typeof req.body?.reauthToken === 'string' ? req.body.reauthToken : '';
+      const requestHash = hashEvidence({
+        adminId, id, manual, attemptId, debitConfirmed, settlementReference, settlementNote,
+        transferredAt: transferredAt?.toISOString() ?? null,
+      });
       const result = await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "payouts" WHERE id = ${id} FOR UPDATE`;
         const keyOwner = await tx.payout.findUnique({ where: { settlementIdempotencyKey: idempotencyKey } });
-        if (keyOwner) return keyOwner.id === id && keyOwner.settlementRequestHash === requestHash && keyOwner.settlementReference === settlementReference
+        if (keyOwner) return keyOwner.status === 'PAID' && keyOwner.id === id && keyOwner.settlementRequestHash === requestHash && keyOwner.settlementReference === settlementReference
           ? { kind: 'DONE' as const, payout: keyOwner, duplicate: true }
           : { kind: 'IDEMPOTENCY_CONFLICT' as const };
         const existing = await tx.payout.findUnique({ where: { id } });
         if (!existing) return { kind: 'NOT_FOUND' as const };
         if (existing.status === 'PAID') {
-          const sameConfirmation = manual
-            ? existing.settlementRequestHash === requestHash && existing.settlementReference === settlementReference
-            : existing.settlementReference === settlementReference;
+          const sameConfirmation = existing.settlementRequestHash === requestHash && existing.settlementReference === settlementReference;
           return sameConfirmation
             ? { kind: 'DONE' as const, payout: existing, duplicate: true }
             : { kind: 'REFERENCE_CONFLICT' as const };
@@ -1130,7 +1164,7 @@ export class PayoutController {
         if (typeof snap.approvedBy === 'string' && snap.approvedBy !== 'SYSTEM_AUTO_APPROVE' && snap.approvedBy === adminId) {
           return { kind: 'SAME_ACTOR_FORBIDDEN' as const };
         }
-        if (manual && !manualDestinationSchema.safeParse(existing.destinationSnapshot).success) {
+        if (typeof snap.approvedBy !== 'string' || !snap.approvedBy.trim() || !manualDestinationSchema.safeParse(snap).success) {
           return { kind: 'BANK_SNAPSHOT_REQUIRED' as const };
         }
         const unknownAttempt = await tx.payoutAttempt.findFirst({
@@ -1143,11 +1177,20 @@ export class PayoutController {
           orderBy: { attemptNumber: 'desc' },
         });
         if (!activeAttempt) return { kind: 'TRANSFER_NOT_STARTED' as const };
+        if (activeAttempt.id !== attemptId) return { kind: 'ATTEMPT_MISMATCH' as const };
+        const approval = z.object({ approvedBy: z.string().min(1) }).safeParse(activeAttempt.destinationSnapshot);
+        if (approval.success && approval.data.approvedBy === adminId) return { kind: 'SAME_ACTOR_FORBIDDEN' as const };
         if (activeAttempt.status === 'VERIFIED_SENT') {
-          const originalApproval = z.object({ approvedBy: z.string().min(1) }).safeParse(activeAttempt.destinationSnapshot);
-          if (!originalApproval.success || originalApproval.data.approvedBy === adminId) return { kind: 'SAME_ACTOR_FORBIDDEN' as const };
-          if (!settlementReference || existing.settlementReference !== settlementReference || activeAttempt.providerReference !== settlementReference
+          if (existing.settlementReference !== settlementReference || activeAttempt.providerReference !== settlementReference
             || receiptOutcome(activeAttempt.reconciliationEvidence) !== 'VERIFIED_SENT') return { kind: 'REFERENCE_CONFLICT' as const };
+        }
+        const destinationFingerprint = attemptDestinationFingerprint(attemptId, activeAttempt.destinationSnapshot);
+        const amountVnd = toAmount(activeAttempt.amount);
+        if (!approval.success || approval.data.approvedBy !== snap.approvedBy
+          || !activeAttempt.actorId || activeAttempt.actorId !== existing.transferStartedBy
+          || activeAttempt.attemptNumber !== existing.attemptCount || amountVnd !== toAmount(existing.amount)
+          || !destinationFingerprint || destinationFingerprint !== attemptDestinationFingerprint(attemptId, snap)) {
+          return { kind: 'ATTEMPT_MISMATCH' as const };
         }
         const allocations = await tx.payoutAllocation.findMany({ where: { payoutId: id, status: 'RESERVED' }, select: { id: true, earningId: true, amount: true } });
         const total = allocations.reduce((sum, allocation) => sum + toAmount(allocation.amount), 0);
@@ -1158,7 +1201,7 @@ export class PayoutController {
           actorId: adminId,
           operation: 'PAYOUT_SETTLE',
           targetId: id,
-          payloadHash: hashEvidence({ payoutId: id, settlementReference: settlementReference ?? 'manual' }),
+          payloadHash: hashEvidence({ payoutId: id, attemptId, settlementReference, amountVnd, destinationFingerprint, debitConfirmed }),
           reauthToken,
           traceId,
         });
@@ -1166,27 +1209,36 @@ export class PayoutController {
           return { kind: 'REAUTH_FAILED' as const, code: reauth.code, message: reauth.message };
         }
 
+        if (!reauth.proofId) return { kind: 'PROOF_REQUIRED' as const };
         const now = transferredAt ?? new Date();
         const allocationUpdate = await tx.payoutAllocation.updateMany({ where: { payoutId: id, status: 'RESERVED' }, data: { status: 'SETTLED' } });
         if (allocationUpdate.count !== allocations.length) throw new Error('PAYOUT_ALLOCATION_CHANGED');
         const attemptUpdate = await tx.payoutAttempt.updateMany({
           where: { id: activeAttempt.id, status: activeAttempt.status },
-          data: { status: 'SETTLED', ...(settlementReference ? { providerReference: settlementReference } : {}), settledAt: now },
+          data: { status: 'SETTLED', providerReference: settlementReference, settledAt: now },
         });
         if (attemptUpdate.count !== 1) throw new Error('PAYOUT_TRANSFER_ATTEMPT_CHANGED');
         for (const earningId of new Set(allocations.map((allocation) => allocation.earningId))) {
-          const earning = await tx.instructorEarning.findUnique({ where: { id: earningId }, select: { netAmount: true } });
-          if (!earning) continue;
+          const earning = await tx.instructorEarning.findUnique({ where: { id: earningId }, select: { instructorId: true, netAmount: true } });
+          if (!earning || earning.instructorId !== existing.instructorId) throw new Error('PAYOUT_EARNING_MISMATCH');
           const settledRows = await tx.payoutAllocation.findMany({ where: { earningId, status: 'SETTLED' }, select: { amount: true } });
           const settledAmount = settledRows.reduce((sum, allocation) => sum + toAmount(allocation.amount), 0);
-          if (settledAmount >= toAmount(earning.netAmount)) {
-            await tx.instructorEarning.updateMany({ where: { id: earningId, instructorId: existing.instructorId, status: { in: ['AVAILABLE', 'PENDING'] } }, data: { status: 'WITHDRAWN' } });
+          if (settledAmount > toAmount(earning.netAmount)) throw new Error('PAYOUT_ALLOCATION_INCONSISTENT');
+          if (settledAmount === toAmount(earning.netAmount)) {
+            const withdrawn = await tx.instructorEarning.updateMany({ where: { id: earningId, instructorId: existing.instructorId, status: { in: ['AVAILABLE', 'PENDING'] } }, data: { status: 'WITHDRAWN' } });
+            if (withdrawn.count !== 1) throw new Error('PAYOUT_EARNING_CHANGED');
           }
         }
         const settled = await tx.payout.update({ where: { id }, data: {
           status: 'PAID',
           settlementReference,
-          ...(settlementNote ? { adminNote: settlementNote } : {}),
+          destinationSnapshot: {
+            ...snap,
+            settlement: {
+              actorId: adminId, proofId: reauth.proofId, attemptId, settlementReference, amountVnd, destinationFingerprint,
+              debitConfirmed, recordedAt: new Date().toISOString(), note: settlementNote,
+            },
+          } as Prisma.InputJsonValue,
           settlementIdempotencyKey: idempotencyKey,
           settlementRequestHash: requestHash,
           settledAt: now,

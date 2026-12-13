@@ -4,9 +4,14 @@ import { canonicalRole, internalHeaders, readRuntimeSystemConfig } from '@lms/ne
 import crypto, { randomUUID } from 'node:crypto';
 import { fetchWithTimeout } from '../lib/http.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { Prisma } from '../generated/prisma/index.js';
 import { EmailDeliveryService } from './email-delivery.service.js';
-import { EmailDeliveryError, sendAdminNotificationEmail, type AdminEmailDeliveryReceipt } from './resend.adapter.js';
+import {
+  EmailDeliveryError,
+  isAdminEmailDeliveryReceipt,
+  SAFE_EMAIL_FAILURES,
+  sendAdminNotificationEmail,
+  type AdminEmailDeliveryReceipt,
+} from './resend.adapter.js';
 
 const BATCH_SIZE = 100;
 const MAX_ATTEMPTS = 5;
@@ -179,8 +184,32 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
   async retry(id: string): Promise<NotificationBroadcastDto> {
     const broadcast = await this.prisma.notificationBroadcast.findUnique({ where: { id } });
     if (!broadcast) throw new Error('BROADCAST_NOT_FOUND');
-    const retried = await this.prisma.notificationBroadcastRecipient.updateMany({
+    const failed = await this.prisma.notificationBroadcastRecipient.findMany({
       where: { broadcastId: id, status: 'FAILED' },
+      select: { id: true, userId: true, channel: true, lastErrorCode: true },
+    });
+    const emails = await this.prisma.notification.findMany({
+      where: { sourceResourceType: 'ADMIN_BROADCAST', sourceResourceId: id, channel: 'EMAIL' },
+      select: { eventId: true, status: true, lastError: true },
+    });
+    const byEvent = new Map(emails.map((email) => [email.eventId, email]));
+    const retryableIds: string[] = [];
+    for (const recipient of failed) {
+      if (recipient.channel !== 'EMAIL') {
+        retryableIds.push(recipient.id);
+        continue;
+      }
+      if (['EMAIL_DELIVERY_UNCERTAIN', 'BROADCAST_EMAIL_DISPATCH_STARTED'].includes(recipient.lastErrorCode || '')) continue;
+      const eventId = `admin-broadcast-email:${id}:${recipient.userId}`;
+      const notification = byEvent.get(eventId);
+      const safeNotificationError = notification?.status === 'FAILED'
+        && SAFE_EMAIL_FAILURES.includes(notification.lastError || '');
+      const knownNoDispatch = !notification
+        && ['BROADCAST_EMAIL_RECIPIENT_LOOKUP_FAILED', 'BROADCAST_EMAIL_CLAIM_RECOVERED', 'EMAIL_RECIPIENT_MISSING', 'EMAIL_DISABLED_BY_CONFIG'].includes(recipient.lastErrorCode || '');
+      if (safeNotificationError || knownNoDispatch) retryableIds.push(recipient.id);
+    }
+    const retried = await this.prisma.notificationBroadcastRecipient.updateMany({
+      where: { broadcastId: id, id: { in: retryableIds }, status: 'FAILED' },
       data: { status: 'PENDING', attemptCount: 0, nextAttemptAt: new Date(), claimToken: null, claimedAt: null, lastErrorCode: null },
     });
     if (retried.count === 0) {
@@ -226,7 +255,7 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
       if (this.stopping) return;
       await this.prisma.notificationBroadcastRecipient.updateMany({
         where: { id: { in: selected.map((item: { id: string }) => item.id) }, status: 'PENDING' },
-        data: { status: 'PROCESSING', claimToken, claimedAt: new Date(), attemptCount: { increment: 1 } },
+        data: { status: 'PROCESSING', claimToken, claimedAt: new Date(), attemptCount: { increment: 1 }, lastErrorCode: 'BROADCAST_CLAIMED' },
       });
       const claimed = await this.prisma.notificationBroadcastRecipient.findMany({ where: { claimToken, status: 'PROCESSING' } });
       if (claimed.length === 0) return;
@@ -299,31 +328,12 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
       traceId: broadcast.traceId || '',
     });
 
-    if (!emailFlag.value) {
-      for (const recipient of claimed) {
-        const eventId = `admin-broadcast-email:${broadcast.id}:${recipient.userId}`;
-        await this.upsertBroadcastEmailNotification(broadcast, recipient.userId, eventId, {
-          status: 'FAILED',
-          sentAt: null,
-          lastError: 'EMAIL_DISABLED_BY_CONFIG',
-          attemptCount: recipient.attemptCount,
-          metadata: { broadcastId: broadcast.id, audience: broadcast.audience, deliveryMode: 'DISABLED_BY_CONFIG' },
-        });
-      }
-      await this.prisma.notificationBroadcastRecipient.updateMany({
-        where: { id: { in: claimed.map((recipient) => recipient.id) }, status: 'PROCESSING', claimToken },
-        data: { status: 'FAILED', claimToken: null, claimedAt: null, lastErrorCode: 'EMAIL_DISABLED_BY_CONFIG' },
-      });
-      return;
-    }
-
-    const recipientsInfo = await this.fetchRecipientContacts(
+    const recipientsInfo = emailFlag.value ? await this.fetchRecipientContacts(
       claimed.map((recipient) => recipient.userId),
       broadcast.traceId || '',
-    );
-    if (!recipientsInfo.ok) {
-      await this.requeueOrFailClaimed(claimed, claimToken, 'BROADCAST_EMAIL_DELIVERY_FAILED');
-      this.logger.warn({ errorCode: 'BROADCAST_EMAIL_DELIVERY_FAILED', broadcastId: broadcast.id, traceId: broadcast.traceId }, 'Broadcast email recipient lookup failed');
+    ) : null;
+    if (recipientsInfo && !recipientsInfo.ok) {
+      await this.requeueOrFailClaimed(claimed, claimToken, 'BROADCAST_EMAIL_RECIPIENT_LOOKUP_FAILED');
       return;
     }
 
@@ -335,64 +345,91 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
         : sendAdminNotificationEmail(to, subj, bodyHtml, idempotencyKey);
 
     const retryCandidates: Array<{ id: string; userId: string; attemptCount: number }> = [];
-    const permanentFailures: string[] = [];
 
     for (const recipient of claimed) {
       const eventId = `admin-broadcast-email:${broadcast.id}:${recipient.userId}`;
-      const contact = recipientsInfo.contacts.get(recipient.userId);
-      if (!contact?.email) {
-        await this.upsertBroadcastEmailNotification(broadcast, recipient.userId, eventId, {
-          status: 'FAILED',
-          sentAt: null,
-          lastError: 'EMAIL_RECIPIENT_MISSING',
-          attemptCount: recipient.attemptCount,
-          metadata: { broadcastId: broadcast.id, audience: broadcast.audience },
-        });
-        permanentFailures.push(recipient.id);
-        continue;
-      }
+      const contact = recipientsInfo?.contacts.get(recipient.userId);
+      const started = await this.prisma.notificationBroadcastRecipient.updateMany({
+        where: { id: recipient.id, status: 'PROCESSING', claimToken, lastErrorCode: 'BROADCAST_CLAIMED' },
+        data: { lastErrorCode: 'BROADCAST_EMAIL_DISPATCH_STARTED' },
+      });
+      if (started.count !== 1) continue;
 
-      try {
-        const receipt = await sendEmailFn(contact.email, subject, html, eventId);
-        const isDevSink = receipt.deliveryMode === 'DEV_SINK';
-        const deliveredAt = new Date();
-        await this.upsertBroadcastEmailNotification(broadcast, recipient.userId, eventId, {
-          status: isDevSink ? 'MOCKED' : 'SENT',
-          sentAt: isDevSink ? null : deliveredAt,
-          lastError: null,
-          attemptCount: recipient.attemptCount,
-          metadata: {
-            broadcastId: broadcast.id,
-            audience: broadcast.audience,
-            deliveryMode: receipt.deliveryMode,
-            ...(isDevSink ? { sinkRecordedAt: receipt.sinkRecordedAt } : { messageId: receipt.messageId }),
-          },
+      // A single-email retry competes for this same Notification, independently of the batch token.
+      const metadata = { broadcastId: broadcast.id, audience: broadcast.audience };
+      const inserted = await this.prisma.notification.createMany({
+        data: [{
+          eventId, userId: recipient.userId, type: 'ADMIN_BROADCAST', channel: 'EMAIL', status: 'PENDING',
+          title: broadcast.title, body: broadcast.body, metadata, traceId: broadcast.traceId,
+          sourceService: 'notification-service', sourceResourceType: 'ADMIN_BROADCAST', sourceResourceId: broadcast.id,
+          attemptCount: 1,
+        }],
+        skipDuplicates: true,
+      });
+      if (!inserted.count) {
+        const claimedEmail = await this.prisma.notification.updateMany({
+          where: { eventId, status: 'FAILED', lastError: { in: SAFE_EMAIL_FAILURES } },
+          data: { status: 'PENDING', lastError: null, attemptCount: { increment: 1 } },
         });
-        await this.prisma.notificationBroadcastRecipient.updateMany({
-          where: { id: recipient.id, status: 'PROCESSING', claimToken },
-          data: { status: 'SENT', deliveredAt, claimToken: null, claimedAt: null, lastErrorCode: null },
-        });
-      } catch (error) {
-        const errorCode = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNAVAILABLE';
-        await this.upsertBroadcastEmailNotification(broadcast, recipient.userId, eventId, {
-          status: 'FAILED',
-          sentAt: null,
-          lastError: errorCode,
-          attemptCount: recipient.attemptCount,
-          metadata: { broadcastId: broadcast.id, audience: broadcast.audience },
-        });
-        if (errorCode === 'EMAIL_DELIVERY_UNCERTAIN') {
-          permanentFailures.push(recipient.id);
-        } else {
-          retryCandidates.push(recipient);
+        if (claimedEmail.count !== 1) {
+          const row = await this.prisma.notification.findUnique({
+            where: { eventId }, select: { status: true, sentAt: true, metadata: true },
+          });
+          const proof = row?.metadata;
+          const simulated = row?.status === 'MOCKED';
+          if (proof && typeof proof === 'object' && !Array.isArray(proof)
+            && (simulated || (row.status === 'SENT' && row.sentAt))
+            && isAdminEmailDeliveryReceipt({ ...proof, simulated })) {
+            await this.prisma.notificationBroadcastRecipient.updateMany({
+              where: { id: recipient.id, status: 'PROCESSING', claimToken },
+              data: { status: 'SENT', deliveredAt: row.sentAt ?? new Date(), claimToken: null, claimedAt: null, lastErrorCode: null },
+            });
+          } else {
+            await this.markEmailClaimUncertain(recipient.id, claimToken);
+          }
+          continue;
         }
       }
-    }
 
-    if (permanentFailures.length > 0) {
+      let receipt: AdminEmailDeliveryReceipt | undefined;
+      let failure: string | null = !emailFlag.value ? 'EMAIL_DISABLED_BY_CONFIG' : 'EMAIL_RECIPIENT_MISSING';
+      if (emailFlag.value && contact?.email) {
+        try {
+          const result = await sendEmailFn(contact.email, subject, html, eventId);
+          if (!isAdminEmailDeliveryReceipt(result)) throw new EmailDeliveryError('EMAIL_DELIVERY_UNCERTAIN');
+          receipt = result;
+          failure = null;
+        } catch (error) {
+          failure = error instanceof EmailDeliveryError ? error.code : 'EMAIL_DELIVERY_UNCERTAIN';
+        }
+      }
+
+      const deliveredAt = receipt ? new Date() : null;
+      try {
+        const stored = await this.prisma.notification.updateMany({
+          where: { eventId, status: 'PENDING' },
+          data: {
+            status: !receipt ? 'FAILED' : receipt.deliveryMode === 'DEV_SINK' ? 'MOCKED' : 'SENT',
+            sentAt: receipt?.deliveryMode === 'RESEND' ? deliveredAt : null,
+            lastError: failure,
+            metadata: receipt ? {
+              ...metadata, deliveryMode: receipt.deliveryMode,
+              ...(receipt.deliveryMode === 'DEV_SINK' ? { sinkRecordedAt: receipt.sinkRecordedAt } : { messageId: receipt.messageId }),
+            } : metadata,
+          },
+        });
+        if (stored.count !== 1) throw new Error('BROADCAST_RECEIPT_NOT_STORED');
+      } catch {
+        await this.markEmailClaimUncertain(recipient.id, claimToken);
+        continue;
+      }
+      if (failure === 'EMAIL_DELIVERY_RETRYABLE' || failure === 'EMAIL_DELIVERY_UNAVAILABLE') {
+        retryCandidates.push(recipient);
+        continue;
+      }
       await this.prisma.notificationBroadcastRecipient.updateMany({
-        where: { id: { in: permanentFailures }, status: 'PROCESSING', claimToken },
-        data: { status: 'FAILED', claimToken: null, claimedAt: null, lastErrorCode: 'BROADCAST_EMAIL_DELIVERY_FAILED' },
+        where: { id: recipient.id, status: 'PROCESSING', claimToken },
+        data: { status: receipt ? 'SENT' : 'FAILED', deliveredAt, claimToken: null, claimedAt: null, lastErrorCode: failure },
       });
     }
     if (retryCandidates.length > 0) {
@@ -400,44 +437,10 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
     }
   }
 
-  private async upsertBroadcastEmailNotification(
-    broadcast: any,
-    userId: string,
-    eventId: string,
-    outcome: {
-      status: 'SENT' | 'MOCKED' | 'FAILED';
-      sentAt: Date | null;
-      lastError: string | null;
-      attemptCount: number;
-      metadata: Prisma.InputJsonValue;
-    },
-  ): Promise<void> {
-    await this.prisma.notification.upsert({
-      where: { eventId },
-      create: {
-        userId,
-        type: 'ADMIN_BROADCAST',
-        channel: 'EMAIL',
-        status: outcome.status,
-        title: broadcast.title,
-        body: broadcast.body,
-        metadata: outcome.metadata,
-        eventId,
-        traceId: broadcast.traceId,
-        sourceService: 'notification-service',
-        sourceResourceType: 'ADMIN_BROADCAST',
-        sourceResourceId: broadcast.id,
-        attemptCount: outcome.attemptCount,
-        lastError: outcome.lastError,
-        sentAt: outcome.sentAt,
-      },
-      update: {
-        status: outcome.status,
-        sentAt: outcome.sentAt,
-        lastError: outcome.lastError,
-        attemptCount: outcome.attemptCount,
-        metadata: outcome.metadata,
-      },
+  private async markEmailClaimUncertain(id: string, claimToken: string): Promise<void> {
+    await this.prisma.notificationBroadcastRecipient.updateMany({
+      where: { id, status: 'PROCESSING', claimToken },
+      data: { status: 'FAILED', claimToken: null, claimedAt: null, lastErrorCode: 'EMAIL_DELIVERY_UNCERTAIN' },
     });
   }
 
@@ -713,14 +716,36 @@ export class NotificationBroadcastService implements OnModuleInit, OnModuleDestr
     const staleBefore = new Date(Date.now() - CLAIM_STALE_MS);
     const stale = await this.prisma.notificationBroadcastRecipient.findMany({
       where: { status: 'PROCESSING', claimedAt: { lt: staleBefore } },
-      select: { id: true, broadcastId: true },
+      select: { id: true, broadcastId: true, channel: true, lastErrorCode: true },
       take: 1000,
     });
     if (stale.length === 0) return;
-    await this.prisma.notificationBroadcastRecipient.updateMany({
-      where: { id: { in: stale.map((recipient: { id: string }) => recipient.id) }, status: 'PROCESSING', claimedAt: { lt: staleBefore } },
-      data: { status: 'PENDING', claimToken: null, claimedAt: null, nextAttemptAt: new Date(), lastErrorCode: 'BROADCAST_CLAIM_RECOVERED' },
-    });
+    const inAppClaims = stale.filter((recipient) => recipient.channel !== 'EMAIL');
+    const emailBeforeDispatch = stale.filter((recipient) => recipient.channel === 'EMAIL' && recipient.lastErrorCode === 'BROADCAST_CLAIMED');
+    const emailUncertain = stale.filter((recipient) => recipient.channel === 'EMAIL' && recipient.lastErrorCode !== 'BROADCAST_CLAIMED');
+    for (const [recipients, lastErrorCode] of [
+      [inAppClaims, 'BROADCAST_CLAIM_RECOVERED'],
+      [emailBeforeDispatch, 'BROADCAST_EMAIL_CLAIM_RECOVERED'],
+      [emailUncertain, 'EMAIL_DELIVERY_UNCERTAIN'],
+    ] as const) {
+      if (recipients.length === 0) continue;
+      const uncertain = lastErrorCode === 'EMAIL_DELIVERY_UNCERTAIN';
+      await this.prisma.notificationBroadcastRecipient.updateMany({
+        where: {
+          id: { in: recipients.map((recipient) => recipient.id) },
+          status: 'PROCESSING',
+          claimedAt: { lt: staleBefore },
+          ...(recipients === emailBeforeDispatch ? { lastErrorCode: 'BROADCAST_CLAIMED' } : {}),
+        },
+        data: {
+          status: uncertain ? 'FAILED' : 'PENDING',
+          claimToken: null,
+          claimedAt: null,
+          ...(uncertain ? {} : { nextAttemptAt: new Date() }),
+          lastErrorCode,
+        },
+      });
+    }
     for (const id of new Set(stale.map((recipient: { broadcastId: string }) => recipient.broadcastId))) await this.refreshStatus(id);
   }
 }

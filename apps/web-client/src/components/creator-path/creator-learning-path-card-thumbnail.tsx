@@ -103,6 +103,7 @@ function SourceThumbnail({ src, title, palette, sizes }: {
       unoptimized
       sizes={sizes}
       loading="lazy"
+      referrerPolicy="origin"
       className="object-cover"
       onError={() => setFailed(true)}
     />
@@ -113,7 +114,7 @@ export function CreatorLearningPathCardThumbnail({ src, title, index, viewMode =
   src?: string | null;
   title: string;
   index: number;
-  viewMode?: 'grid' | 'list' | 'compact';
+  viewMode?: 'grid' | 'list' | 'compact' | 'cover';
   badgeLabel?: string;
 }) {
   const palette = getPalette(title, index);
@@ -128,6 +129,7 @@ export function CreatorLearningPathCardThumbnail({ src, title, index, viewMode =
     <div className={cn(
       'relative isolate aspect-[16/7.5] w-full shrink-0 overflow-hidden',
       palette.background,
+      viewMode === 'cover' && 'aspect-[15/4]',
       viewMode === 'compact' && 'aspect-auto min-h-28 w-24 md:w-28',
       viewMode === 'list' && 'md:aspect-auto md:min-h-[13rem] md:w-56',
     )}>

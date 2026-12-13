@@ -36,6 +36,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
   const isHydrated = useHydrated();
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [googleStarting, setGoogleStarting] = useState(false);
   const [invitationVerified, setInvitationVerified] = useState(false);
   const [invitationExpiresAt, setInvitationExpiresAt] = useState<string | null>(null);
   const [invitationRecoveryNotice, setInvitationRecoveryNotice] = useState('');
@@ -71,6 +72,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
   }, [oauthError, oauthMessage, pathname, router, searchParams]);
 
   const onSubmit = async (data: RegisterInput) => {
+    if (isLoading || googleStarting) return;
     setIsLoading(true);
     setError('');
     let navigationStarted = false;
@@ -275,7 +277,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
                     <FormControl>
                       <PasswordInput
                         autoComplete="new-password"
-                        placeholder="Nhập mật khẩu mới"
+                        placeholder="Mật khẩu mới"
                         className="h-9.5 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                         {...field}
                         disabled={isLoading}
@@ -296,7 +298,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
                     <FormControl>
                       <PasswordInput
                         autoComplete="new-password"
-                        placeholder="Nhập lại mật khẩu"
+                        placeholder="Nhập lại"
                         className="h-9.5 rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs shadow-xs transition-all placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-600/20"
                         {...field}
                         disabled={isLoading}
@@ -313,7 +315,7 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
             <Button
               type="submit"
               className="h-10 w-full rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-xs font-bold text-white shadow-md shadow-blue-500/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.99] flex items-center justify-center gap-1.5 mt-1"
-              disabled={isLoading || !isHydrated}
+              disabled={isLoading || googleStarting || !isHydrated}
             >
               {isLoading ? (
                 <>
@@ -347,6 +349,9 @@ export default function RegisterForm({ accountType = 'LEARNER' }: { accountType?
 
             <GoogleOAuthButton
               mode="register"
+              starting={googleStarting}
+              onStartingChange={setGoogleStarting}
+              disabled={isLoading}
               returnTo={returnTo}
               getRegisterDraft={() => ({ name: getValues('name'), email: getValues('email') })}
               className="h-9.5 w-full rounded-xl text-xs font-semibold"

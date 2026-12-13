@@ -23,7 +23,7 @@ export async function expirePendingOrder(
   order: string | { id: string; status: string },
   traceId: string,
   now: Date,
-  options: { onlyIfExpired?: boolean } = {},
+  options: { onlyIfExpired?: boolean; reason?: 'payment_url_expired' | 'another_order_completed' } = {},
 ): Promise<boolean> {
   if (typeof order !== 'string' && order.status !== 'PENDING') return false;
   const orderId = typeof order === 'string' ? order : order.id;
@@ -35,6 +35,7 @@ export async function expirePendingOrder(
   });
   if (current?.status !== 'PENDING') return false;
   if (options.onlyIfExpired && (!current.expiresAt || current.expiresAt.getTime() > now.getTime())) return false;
+  const reason = options.reason || 'payment_url_expired';
 
   await appendOrderEvents(tx, orderId, [
     {
@@ -42,7 +43,7 @@ export async function expirePendingOrder(
       payload: {
         orderId,
         expiredAt: now.toISOString(),
-        reason: 'payment_url_expired',
+        reason,
       },
       metadata: { traceId, source: 'payment-service' },
       occurredAt: now,
@@ -53,7 +54,9 @@ export async function expirePendingOrder(
     where: { id: orderId },
     data: {
       status: 'EXPIRED',
-      failureReason: 'Payment URL expired before payment completion',
+      failureReason: reason === 'payment_url_expired'
+        ? 'Payment URL expired before payment completion'
+        : 'Another order for this course has completed',
     },
   });
   return true;

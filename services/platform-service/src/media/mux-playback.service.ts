@@ -378,6 +378,26 @@ export class MuxPlaybackService {
     return ready;
   }
 
+  /** Issue a short-lived signed Mux image URL without calling Mux APIs. */
+  issueThumbnailUrl(input: { playbackId: string; ttlSeconds?: number }): string | null {
+    if (!SAFE_ID.test(input.playbackId)) return null;
+    const config = readConfig();
+    if (!config) return null;
+    const ttlSeconds = Number.isFinite(input.ttlSeconds) && (input.ttlSeconds ?? 0) > 0
+      ? Math.min(Math.ceil(input.ttlSeconds!), 60 * 60)
+      : 15 * 60;
+    const expiresAt = Math.ceil(Date.now() / 1000) + ttlSeconds;
+    const token = signMuxToken({
+      playbackId: input.playbackId,
+      audience: 't',
+      expiresAt,
+      keyId: config.signingKeyId,
+      privateKey: config.signingPrivateKey,
+      ...(config.playbackRestrictionId ? { playbackRestrictionId: config.playbackRestrictionId } : {}),
+    });
+    return `https://image.mux.com/${encodeURIComponent(input.playbackId)}/thumbnail.jpg?token=${encodeURIComponent(token)}&width=640&height=360&fit_mode=smartcrop`;
+  }
+
   issueCredentials(input: { playbackId: string; durationSeconds: number; viewerId?: string | null }): MuxPlaybackCredentials {
     const config = this.config();
     if (!SAFE_ID.test(input.playbackId) || !Number.isFinite(input.durationSeconds) || input.durationSeconds <= 0) {

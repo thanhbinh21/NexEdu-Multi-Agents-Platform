@@ -21,7 +21,7 @@ function options(args) {
 export function createDeploymentPlan(args, currentEnv) {
   const values = options(args);
   if (values.prepare && values.start) throw new Error('Choose --prepare or --start');
-  const mode = values.monitoring ?? currentEnv.MONITORING_MODE ?? 'off';
+  const mode = values.monitoring ?? currentEnv.MONITORING_MODE ?? 'full';
   if (!['off', 'full'].includes(mode)) throw new Error('Monitoring must be off or full');
   if (values.start && currentEnv.P3_CUTOVER_APPROVED !== 'true') {
     throw new Error('Starting writers requires P3_CUTOVER_APPROVED=true after PO cutover confirmation');
@@ -33,16 +33,20 @@ export function createDeploymentPlan(args, currentEnv) {
   }
   const env = { ...currentEnv, NODE_ENV: 'production', MONITORING_MODE: mode, OTEL_SDK_DISABLED: mode === 'off' ? 'true' : 'false' };
   const compose = ['docker', 'compose', '-p', 'nexedu', '--env-file', values['env-file'],
-    '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml', ...(mode === 'full' ? ['--profile', 'monitoring'] : [])];
-  const selected = [...business, ...(mode === 'full' ? monitoring : [])];
+    '-f', 'docker-compose.yml', '-f', 'docker-compose.production.yml'];
+  function serviceCommands(base, services, upOptions = []) {
+    const steps = [[...base, 'config', '--quiet'], [...base, 'pull', ...services]];
+    if (values.start) steps.push([...base, 'up', '-d', '--no-build', '--wait', ...upOptions, ...services]);
+    return steps;
+  }
   const commands = [
     [process.execPath, 'scripts/operations/render-kong-config.mjs', 'production'],
-    [...compose, 'config', '--quiet'], [...compose, 'pull', ...selected],
+    ...serviceCommands(compose, business),
   ];
-  if (values.start) {
-    commands.push([...compose, 'up', '-d', '--no-build', '--wait', ...selected]);
-  }
-  return { env, commands };
+  const monitoringCommands = mode === 'full'
+    ? serviceCommands([...compose, '--profile', 'monitoring'], monitoring, ['--no-deps'])
+    : [];
+  return { env, commands, monitoringCommands };
 }
 
 export function executeDeploymentPlan(plan, run) {
@@ -53,7 +57,7 @@ export function executeDeploymentPlan(plan, run) {
     return result.stdout || '';
   }
   for (const [command, ...args] of plan.commands) {
-    if (args.includes('up') && plan.env.MONITORING_MODE === 'off') {
+    if (args.includes('up') && plan.env.MONITORING_MODE !== 'full') {
       // Stop by exact Compose ownership labels without loading an inactive Grafana env file.
       const ids = new Set();
       for (const service of monitoring) {
@@ -70,6 +74,19 @@ export function executeDeploymentPlan(plan, run) {
     }
     checked(command, args);
   }
+
+  if (!plan.monitoringCommands.length) return;
+  try {
+    const grafanaEnv = {};
+    const file = plan.env.OBSERVABILITY_ENV_FILE || 'observability/.env.production';
+    applyEnvFileContents(fs.readFileSync(path.resolve(root, file), 'utf8'), grafanaEnv);
+    if (!grafanaEnv.GF_SECURITY_ADMIN_USER?.trim() || !grafanaEnv.GF_SECURITY_ADMIN_PASSWORD?.trim()) {
+      throw new Error('Missing Grafana credentials');
+    }
+    for (const [command, ...args] of plan.monitoringCommands) checked(command, args);
+  } catch {
+    console.warn('Monitoring deployment incomplete. Check the Grafana environment and monitoring containers. Business deployment completed independently.');
+  }
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
@@ -79,13 +96,6 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const env = { ...process.env };
     applyEnvFileContents(fs.readFileSync(path.resolve(root, values['env-file']), 'utf8'), env);
     const plan = createDeploymentPlan(args, env);
-    if (plan.env.MONITORING_MODE === 'full') {
-      const grafanaEnv = {};
-      applyEnvFileContents(fs.readFileSync(path.resolve(root, env.OBSERVABILITY_ENV_FILE || 'observability/.env.production'), 'utf8'), grafanaEnv);
-      if (!grafanaEnv.GF_SECURITY_ADMIN_USER?.trim() || !grafanaEnv.GF_SECURITY_ADMIN_PASSWORD?.trim()) {
-        throw new Error('Full monitoring requires existing Grafana admin credentials in OBSERVABILITY_ENV_FILE');
-      }
-    }
     executeDeploymentPlan(plan, spawnSync);
     console.log(values.start ? 'Production start completed; verify scoped readiness and data readback.' : 'Production preparation completed; no writers or migrations were started.');
   } catch (error) {

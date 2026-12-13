@@ -142,9 +142,9 @@ export default function CreatorApplicationStatusPage() {
   if (!isAuthenticated || !user) {
     return (
       <PublicPageShell publicPresentation="discovery" mainClassName="space-y-6 py-8 md:py-10">
-        <div className="mx-auto w-full max-w-3xl space-y-5">
+        <div className="mx-auto w-full max-w-4xl space-y-5">
           <PublicPageHeader title="Trạng thái hồ sơ Creator" description="Đăng nhập bằng tài khoản đã gửi hồ sơ để theo dõi kết quả. Learner có thể dùng tài khoản hiện tại và email Creator khác để nộp hồ sơ." />
-          <Card className="glass-panel border-white/60">
+          <Card className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <CardHeader><CardTitle>Bạn chưa đăng nhập</CardTitle><CardDescription>Hồ sơ được xét một lần. Nếu bạn dùng tài khoản Learner, tài khoản và lịch sử học sẽ được giữ nguyên; email Creator sẽ dùng để tạo tài khoản riêng sau khi được duyệt.</CardDescription></CardHeader>
             <CardContent className="flex flex-wrap gap-3">
               <Button asChild><Link href={withReturnIntent('/login', '/contribute')}>Đăng nhập để gửi hồ sơ</Link></Button>
@@ -159,9 +159,9 @@ export default function CreatorApplicationStatusPage() {
   if (!canViewApplicationStatus) {
     return (
       <PublicPageShell publicPresentation="discovery" mainClassName="space-y-6 py-8 md:py-10">
-        <div className="mx-auto w-full max-w-3xl space-y-5">
+        <div className="mx-auto w-full max-w-4xl space-y-5">
           <PublicPageHeader title="Dùng tài khoản Creator riêng" description="Tài khoản Learner hiện tại và lịch sử học của bạn được giữ nguyên." />
-          <Card className="glass-panel border-white/60">
+          <Card className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <CardHeader><CardTitle>Không thể gửi hồ sơ từ {accountLabel}</CardTitle><CardDescription>Hãy đăng xuất có chủ ý rồi đăng nhập hoặc tạo một tài khoản Creator bằng email chưa được sử dụng.</CardDescription></CardHeader>
             <CardContent><Button type="button" disabled={isSwitchingAccount} onClick={() => void switchToCreatorAccount()}>{isSwitchingAccount ? 'Đang chuyển tài khoản...' : 'Đăng xuất để dùng tài khoản Creator'}</Button></CardContent>
           </Card>
@@ -172,13 +172,13 @@ export default function CreatorApplicationStatusPage() {
 
   const statusLoading = lookup.userId !== user.id || lookup.status === 'loading';
   if (statusLoading && !hasCurrentSnapshot) {
-    return <PublicPageShell publicPresentation="discovery" mainClassName="py-8 md:py-10"><div className="mx-auto w-full max-w-3xl" role="status" aria-live="polite"><LoadingState title="Đang tải trạng thái hồ sơ..." description="Trang này chỉ tải khi bạn mở hoặc chủ động kiểm tra lại." /></div></PublicPageShell>;
+    return <PublicPageShell publicPresentation="discovery" mainClassName="py-8 md:py-10"><div className="mx-auto w-full max-w-4xl" role="status" aria-live="polite"><LoadingState title="Đang tải trạng thái hồ sơ..." description="Trang này chỉ tải khi bạn mở hoặc chủ động kiểm tra lại." /></div></PublicPageShell>;
   }
 
   if (!hasCurrentSnapshot) {
     return (
       <PublicPageShell publicPresentation="discovery" mainClassName="space-y-6 py-8 md:py-10">
-        <div className="mx-auto w-full max-w-3xl space-y-5">
+        <div className="mx-auto w-full max-w-4xl space-y-5">
           <PublicPageHeader title="Trạng thái hồ sơ Creator" description="Không thể xác nhận trạng thái hiện tại của hồ sơ và quyền Creator." />
           <div role="alert"><ErrorState title="Chưa tải được trạng thái" description={lookup.message || 'Lỗi kết nối không đồng nghĩa với việc bạn chưa gửi hồ sơ.'} onRetry={() => setAttempt((value) => value + 1)} retryLabel="Thử tải lại" /></div>
         </div>
@@ -191,7 +191,7 @@ export default function CreatorApplicationStatusPage() {
 
   return (
     <PublicPageShell publicPresentation="discovery" mainClassName="space-y-6 py-8 md:py-10">
-      <div className="mx-auto w-full max-w-3xl space-y-5">
+      <div className="mx-auto w-full max-w-4xl space-y-5">
         <PublicPageHeader
           eyebrow={isLearnerAccount ? 'Ứng viên Creator' : 'Tài khoản Creator'}
           title="Trạng thái hồ sơ Creator"
@@ -203,7 +203,7 @@ export default function CreatorApplicationStatusPage() {
 
         {refreshNotice && <div role="alert"><ErrorState compact title="Chưa cập nhật được trạng thái" description={`${refreshNotice} Thông tin bên dưới là lần tải thành công gần nhất.`} onRetry={() => setAttempt((value) => value + 1)} retryLabel="Thử lại" /></div>}
 
-        <Card className="glass-panel border-white/60">
+        <Card className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <CardHeader className="space-y-3">
             <div className="flex items-start gap-3">
               <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary" aria-hidden="true">
@@ -259,13 +259,13 @@ export default function CreatorApplicationStatusPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             {isLearnerAccount ? (
-              <dl className="grid gap-3 rounded-xl border border-border/60 bg-background/50 p-4 sm:grid-cols-2">
-                <div><dt className="text-xs font-semibold text-muted-foreground">Trạng thái hồ sơ Creator</dt><dd className="mt-1"><StatusBadge status={applicationStatus} customLabel={applicationStatusLabel} size="sm" /></dd></div>
-                {request?.email && <div><dt className="text-xs font-semibold text-muted-foreground">{applicationStatus === 'APPROVED' ? 'Email Creator được duyệt' : 'Email đăng ký Creator'}</dt><dd className="mt-1 break-all font-semibold">{request.email}</dd></div>}
-                {submittedAt && <div className="sm:col-span-2"><dt className="text-xs font-semibold text-muted-foreground">Ngày gửi hồ sơ gần nhất</dt><dd className="mt-1 font-semibold">{submittedAt}</dd></div>}
+              <dl className="grid gap-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-4 sm:grid-cols-2">
+                <div><dt className="text-xs font-medium text-slate-500">Trạng thái hồ sơ Creator</dt><dd className="mt-1"><StatusBadge status={applicationStatus} customLabel={applicationStatusLabel} size="sm" /></dd></div>
+                {request?.email && <div><dt className="text-xs font-medium text-slate-500">{applicationStatus === 'APPROVED' ? 'Email Creator được duyệt' : 'Email đăng ký Creator'}</dt><dd className="mt-1 break-all font-semibold text-slate-900">{request.email}</dd></div>}
+                {submittedAt && <div className="sm:col-span-2"><dt className="text-xs font-medium text-slate-500">Ngày gửi hồ sơ gần nhất</dt><dd className="mt-1 font-semibold text-slate-900">{submittedAt}</dd></div>}
               </dl>
             ) : (
-              <dl className="grid gap-3 rounded-xl border border-border/60 bg-background/50 p-4 sm:grid-cols-2">
+              <dl className="grid gap-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-4 sm:grid-cols-2">
                 <div><dt className="text-xs font-semibold text-muted-foreground">Tài khoản hiện tại</dt><dd className="mt-1 font-semibold">Creator</dd></div>
                 <div><dt className="text-xs font-semibold text-muted-foreground">Trạng thái tài khoản hiện tại</dt><dd className="mt-1 font-semibold">{({ ACTIVE: 'Đang hoạt động', BANNED: 'Đã khóa', SUSPENDED: 'Đang tạm ngưng' } as Record<string, string>)[eligibility?.accountStatus || ''] || 'Chưa xác định'}</dd></div>
                 <div><dt className="text-xs font-semibold text-muted-foreground">Trạng thái hồ sơ gần nhất</dt><dd className="mt-1 font-semibold">{applicationStatusLabel}</dd></div>

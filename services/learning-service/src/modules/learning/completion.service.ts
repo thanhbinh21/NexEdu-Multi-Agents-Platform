@@ -1,4 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { CreatorPathCompletion } from './creator-path-completion.js';
+import { logger } from '@lms/logger';
 import { randomUUID } from 'node:crypto';
 import type { CompletionPolicySnapshot } from '@lms/types';
 import { isCertificateEligible } from '@lms/types';
@@ -28,9 +30,9 @@ export class CompletionService {
 
     const policy = version.completionPolicy as CompletionPolicySnapshot;
     const versionLessonIds = version.sections.flatMap((section) => section.lessons).map((lesson) => lesson.id);
-    const recipientName = await getUserDisplayName(enrollment.userId);
-
-    return this.prisma.$transaction(async (tx) => {
+    const isContent = version.creatorResourceKind === 'CONTENT' || Boolean(version.creatorContentDocument);
+    const recipientName = isContent ? null : await getUserDisplayName(enrollment.userId);
+    const result = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "enrollments" WHERE id = ${enrollmentId} FOR UPDATE`;
       const currentEnrollment = await tx.enrollment.findUnique({ where: { id: enrollmentId } });
       if (!currentEnrollment) throw new NotFoundException('Enrollment not found');
@@ -94,6 +96,9 @@ export class CompletionService {
           },
         });
       }
+
+      // Content decisions are evidence for pinned paths. Only their issued certificates trigger notifications.
+      if (isContent) return { decision, certificate: null };
 
       await enqueueCompletionDecidedOutbox(tx, {
         enrollment_id: enrollment.id,
@@ -160,5 +165,17 @@ export class CompletionService {
 
       return { decision, certificate };
     });
+
+    // Reconcile every referencing path after the evidence transaction commits, including when grading finishes last.
+    if (isContent && result.decision.outcome === 'COMPLETED') {
+      try {
+        await new CreatorPathCompletion(this.prisma).reconcile(enrollment.userId, traceId, {
+          courseId: enrollment.courseId, courseVersionId: enrollment.courseVersionId,
+        });
+      } catch {
+        logger.warn({ event: 'creator_path_certificate.issue_failed', traceId }, 'Path certificate pending reconciliation');
+      }
+    }
+    return { ...result, isContent };
   }
 }

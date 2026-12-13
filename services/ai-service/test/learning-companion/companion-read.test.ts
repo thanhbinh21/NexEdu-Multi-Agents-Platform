@@ -16,6 +16,41 @@ const ownerId = 'learner-1';
 afterEach(() => vi.unstubAllEnvs());
 
 describe('Companion conversation detail', () => {
+  it('withholds unverifiable content without claiming the source changed on a read failure', async () => {
+    const { service } = harness('SQL join');
+    service.grounding.projectCompanionAnswer.mockRejectedValue(new Error('Owner timeout'));
+    const answer = await service.projectStoredAnswer({
+      answer: { groundingStatus: 'GROUNDED', blocks: [{ text: 'Verified source text', evidence: 'GROUNDED', citationRefs: [turnId] }] },
+      knowledgeBundle: { query: 'SQL join', passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' },
+    }, new AbortController().signal);
+    expect(answer.groundingStatus).toBe('SOURCE_UNAVAILABLE');
+    expect(answer.blocks).toEqual([{ text: 'Chưa thể xác minh nguồn NexEdu lúc này. Vui lòng thử lại.', evidence: 'GENERAL', citationRefs: [] }]);
+    expect(answer.supportingSources).toEqual([]);
+  });
+
+  it('gives source readback its own deadline and projects a page without starving later turns', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, row } = harness('SQL join');
+      service.prisma.learningCompanionTurn.findMany.mockResolvedValue([
+        { ...row, id: turnId }, { ...row, id: '80ca9a0c-3f03-4e08-aea8-ece79f82ab11', sequence: 3 },
+      ]);
+      const started: string[] = [];
+      vi.spyOn(service, 'turnView').mockImplementation(async (turn: any, _status: unknown, signal: any) => {
+        started.push(turn.id);
+        await new Promise(resolve => setTimeout(resolve, 4_000));
+        expect(signal.aborted).toBe(false);
+        return { turnId: turn.id, sequence: turn.sequence, revision: 1, status: 'RUNNING', createdAt: new Date().toISOString() };
+      });
+      const read = service.getConversation({ userId: ownerId, userRole: 'learner', traceId: '' }, conversationId);
+      const result = expect(read).resolves.toMatchObject({ turns: [{ turnId }, { turnId: '80ca9a0c-3f03-4e08-aea8-ece79f82ab11' }] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(started).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(4_000);
+      await result;
+    } finally { vi.useRealTimers(); }
+  });
+
   it('reads an active unexpired conversation without a write transaction', async () => {
     const { service } = harness('SQL join');
     service.prisma.$transaction.mockRejectedValue(new Error('Read-only connection'));

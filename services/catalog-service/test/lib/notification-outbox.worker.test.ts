@@ -57,7 +57,7 @@ describe('Catalog notification outbox worker lifecycle', () => {
     }
 
     expect(prisma.notificationOutbox.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'outbox-1' },
+      where: { id: 'outbox-1', status: 'PROCESSING', attemptCount: 1 },
       data: expect.objectContaining({ status: 'DELIVERED' }),
     }));
   });

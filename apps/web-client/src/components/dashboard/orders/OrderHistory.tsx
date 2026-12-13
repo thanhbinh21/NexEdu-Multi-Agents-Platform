@@ -2,11 +2,11 @@ import Link from 'next/link';
 import { ArrowRight, CheckCircle2, Clock3, ReceiptText, Wallet, XCircle } from 'lucide-react';
 import { getMyOrdersAction, type OrderDto } from '@/app/actions/payment';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { EmptyState, ErrorState } from '@/components/ui/empty-state';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { withReturnIntent } from '@/lib/return-intent';
 import { ContinuePaymentButton } from './ContinuePaymentButton';
 import { PageRetry } from '@/components/ui/page-retry';
@@ -24,6 +24,34 @@ function formatDate(value: string) {
 
 function courseLabel(order: OrderDto) {
   return order.productTitle || order.courseTitle || (order.productType === 'CREATOR_PATH' ? 'Lộ trình Creator' : 'Khóa học đã đăng ký');
+}
+
+function OrderAction({ order }: { order: OrderDto }) {
+  if (order.productType === 'CREATOR_PATH' && order.creatorPathSlug) {
+    return (
+      <Button asChild size="sm" variant={order.status === 'COMPLETED' || order.status === 'PENDING' ? 'default' : 'outline'} className="h-9 gap-1.5 rounded-xl">
+        <Link href={`/creator-paths/${encodeURIComponent(order.creatorPathSlug)}`}>
+          <ArrowRight className="size-3.5" aria-hidden="true" />
+          {order.status === 'PENDING' ? 'Tiếp tục thanh toán' : order.status === 'COMPLETED' ? 'Vào lộ trình' : 'Xem lộ trình'}
+        </Link>
+      </Button>
+    );
+  }
+  if (order.courseId) {
+    return (
+      <ContinuePaymentButton
+        order={{ ...order, courseId: order.courseId }}
+        label={order.status === 'PENDING'
+          ? 'Tiếp tục thanh toán'
+          : order.status === 'COMPLETED'
+            ? 'Kiểm tra quyền học'
+            : order.status === 'REFUNDED'
+              ? 'Xem trạng thái'
+              : 'Thanh toán lại'}
+      />
+    );
+  }
+  return null;
 }
 
 export async function OrderHistory() {
@@ -48,52 +76,58 @@ export async function OrderHistory() {
         description={checkoutDisabled ? 'Theo dõi lịch sử và quyền học. Chức năng thanh toán trực tuyến hiện tạm đóng; không thực hiện chuyển khoản.' : 'Theo dõi trạng thái giao dịch và kiểm tra quyền học của từng đơn hàng.'}
         variant="workspace"
         actions={
-          <Button asChild variant="outline" className="rounded-xl font-bold bg-white/70 shadow-xs">
+          <Button asChild variant="outline" className="rounded-xl">
             <Link href="/dashboard/creator-paths">
               Nội dung Creator của tôi
-              <ArrowRight className="ml-2 size-4" />
+              <ArrowRight className="ml-1.5 size-4" />
             </Link>
           </Button>
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <MetricCard
           label="Tổng đơn"
           value={result.success ? orders.length.toLocaleString('vi-VN') : '—'}
           hint="Tất cả giao dịch"
-          icon={<ReceiptText className="size-5" />}
+          icon={<ReceiptText className="size-4" />}
           tone="default"
         />
         <MetricCard
           label="Đã thanh toán"
           value={result.success ? completedCount.toLocaleString('vi-VN') : '—'}
           hint="Quyền học được kiểm tra riêng"
-          icon={<CheckCircle2 className="size-5" />}
+          icon={<CheckCircle2 className="size-4" />}
           tone="success"
         />
         <MetricCard
           label="Chờ thanh toán"
           value={result.success ? pendingCount.toLocaleString('vi-VN') : '—'}
           hint="Đang chờ xác nhận"
-          icon={<Clock3 className="size-5" />}
+          icon={<Clock3 className="size-4" />}
           tone="warning"
         />
         <MetricCard
           label="Cần thanh toán lại"
           value={result.success ? retryableCount.toLocaleString('vi-VN') : '—'}
           hint="Hết hạn hoặc lỗi"
-          icon={<XCircle className="size-5" />}
+          icon={<XCircle className="size-4" />}
           tone="danger"
         />
         <MetricCard
           label="Tổng đã chi"
           value={result.success ? paidAmount : '—'}
           hint="Đã hoàn tất thanh toán"
-          icon={<Wallet className="size-5" />}
+          icon={<Wallet className="size-4" />}
           tone="primary"
         />
       </div>
+
+      {checkoutDisabled && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
+          Chức năng thanh toán trực tuyến hiện tạm đóng. Lịch sử đơn hàng và quyền học của bạn vẫn được giữ nguyên.
+        </div>
+      )}
 
       {!result.success && (
         <ErrorState
@@ -121,56 +155,100 @@ export async function OrderHistory() {
         />
       )}
 
-      <div className="space-y-4">
-        {orders.map((order) => (
-          <Card key={order.id} className="glass-panel rounded-2xl border-white/70">
-            <CardHeader className="flex flex-col gap-3 pb-3 md:flex-row md:items-start md:justify-between border-b border-white/50">
-              <div className="min-w-0">
-                <CardTitle className="break-all text-base font-bold text-foreground">Đơn #{order.paymentCode}</CardTitle>
-                <p className="mt-1 text-xs text-muted-foreground">{formatDate(order.createdAt)}</p>
-              </div>
-              {order.checkoutEnabled === false && order.status === 'PENDING'
-                ? <span className="text-xs font-semibold text-muted-foreground">Đơn đang chờ · thanh toán đang tắt</span>
-                : <StatusBadge status={order.status} customLabel={order.status === 'EXPIRED' ? 'Thất bại (hết hạn)' : undefined} size="sm" />}
-            </CardHeader>
-            <CardContent className="space-y-4 pt-4 text-sm">
-              <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                <div>
-                  <p className="text-xs font-medium text-muted-foreground">
-                    {order.productType === 'CREATOR_PATH' ? 'Lộ trình Creator' : 'Khóa học'}
-                  </p>
-                  <p className="mt-1 font-semibold text-foreground">{courseLabel(order)}</p>
+      {result.success && orders.length > 0 && (
+        <>
+          {/* Desktop Full-Width Order Ledger */}
+          <div className="hidden lg:block">
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>Mã đơn &amp; Thời gian</TableHead>
+                  <TableHead>Sản phẩm</TableHead>
+                  <TableHead>Trạng thái</TableHead>
+                  <TableHead className="text-right">Tổng tiền</TableHead>
+                  <TableHead className="text-right">Thao tác</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {orders.map((order) => (
+                  <TableRow key={order.id}>
+                    <TableCell className="whitespace-nowrap">
+                      <p className="font-mono text-xs font-semibold text-slate-900">#{order.paymentCode}</p>
+                      <p className="mt-0.5 text-xs font-normal text-slate-500 tabular-nums">{formatDate(order.createdAt)}</p>
+                    </TableCell>
+                    <TableCell className="max-w-md">
+                      <p className="text-xs font-medium text-slate-500">
+                        {order.productType === 'CREATOR_PATH' ? 'Lộ trình Creator' : 'Khóa học'}
+                      </p>
+                      <p className="mt-0.5 font-semibold text-slate-900">{courseLabel(order)}</p>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {order.checkoutEnabled === false && order.status === 'PENDING' ? (
+                        <span className="text-xs font-medium text-slate-500">Đang chờ · thanh toán đang tắt</span>
+                      ) : (
+                        <StatusBadge
+                          status={order.status}
+                          customLabel={order.status === 'EXPIRED' ? 'Thất bại (hết hạn)' : undefined}
+                          size="sm"
+                        />
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums text-slate-900">
+                      {formatCurrency(order.amount, order.currency)}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-right">
+                      <div className="inline-flex justify-end">
+                        <OrderAction order={order} />
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+
+          {/* Mobile / Tablet Stacked Ledger */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:hidden">
+            <div className="divide-y divide-slate-100">
+              {orders.map((order) => (
+                <div key={order.id} className="space-y-3 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="break-all font-mono text-xs font-semibold text-slate-900">Đơn #{order.paymentCode}</p>
+                      <p className="mt-0.5 text-xs text-slate-500 tabular-nums">{formatDate(order.createdAt)}</p>
+                    </div>
+                    {order.checkoutEnabled === false && order.status === 'PENDING' ? (
+                      <span className="text-xs font-medium text-slate-500">Đơn đang chờ · thanh toán đang tắt</span>
+                    ) : (
+                      <StatusBadge
+                        status={order.status}
+                        customLabel={order.status === 'EXPIRED' ? 'Thất bại (hết hạn)' : undefined}
+                        size="sm"
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs text-slate-500">
+                        {order.productType === 'CREATOR_PATH' ? 'Lộ trình Creator' : 'Khóa học'}
+                      </p>
+                      <p className="text-sm font-semibold text-slate-900">{courseLabel(order)}</p>
+                    </div>
+                    <p className="text-sm font-semibold tabular-nums text-slate-900">
+                      {formatCurrency(order.amount, order.currency)}
+                    </p>
+                  </div>
+
+                  <div className="flex justify-end border-t border-slate-100 pt-3">
+                    <OrderAction order={order} />
+                  </div>
                 </div>
-                <div>
-                  <p className="text-xs font-medium text-muted-foreground">Tổng tiền</p>
-                  <p className="mt-1 font-semibold tabular-nums text-foreground">{formatCurrency(order.amount, order.currency)}</p>
-                </div>
-              </div>
-              <div className="flex min-w-0 flex-col items-stretch gap-3 border-t border-border/60 pt-4 sm:items-end">
-                {order.checkoutEnabled === false && <p className="text-xs text-muted-foreground">Chức năng thanh toán trực tuyến hiện tạm đóng. Lịch sử đơn hàng và quyền học của bạn vẫn được giữ nguyên.</p>}
-                {order.productType === 'CREATOR_PATH' && order.creatorPathSlug ? (
-                  <Button asChild variant={order.status === 'COMPLETED' || order.status === 'PENDING' ? 'default' : 'outline'} className="h-10 gap-2 sm:w-auto">
-                    <Link href={`/creator-paths/${encodeURIComponent(order.creatorPathSlug)}`}>
-                      <ArrowRight className="size-4" aria-hidden="true" />{order.status === 'PENDING' ? 'Tiếp tục thanh toán' : order.status === 'COMPLETED' ? 'Vào lộ trình' : 'Xem lộ trình'}
-                    </Link>
-                  </Button>
-                ) : order.courseId ? (
-                  <ContinuePaymentButton
-                    order={{ ...order, courseId: order.courseId }}
-                    label={order.status === 'PENDING'
-                      ? 'Tiếp tục thanh toán'
-                      : order.status === 'COMPLETED'
-                        ? 'Kiểm tra quyền học'
-                        : order.status === 'REFUNDED'
-                          ? 'Xem trạng thái'
-                          : 'Thanh toán lại'}
-                  />
-                ) : null}
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
     </section>
   );
 }

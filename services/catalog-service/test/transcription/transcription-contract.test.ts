@@ -7,11 +7,11 @@ describe('Creator transcription contracts', () => {
     expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true' }).enabled).toBe(false);
     expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_MODE: 'mock', COURSE_TRANSCRIPTION_ENABLED: 'true' }).enabled).toBe(false);
   });
-  it('accepts configured Gemini transcription in development and production', () => {
-    expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini' }))
-      .toMatchObject({ enabled: true, mode: 'gemini', provider: 'gemini' });
-    expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'gemini' }))
-      .toMatchObject({ enabled: true, mode: 'gemini', provider: 'gemini' });
+  it('accepts configured Cloudflare transcription in development and production', () => {
+    expect(readTranscriptionConfig({ NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'cloudflare' }))
+      .toMatchObject({ enabled: true, mode: 'cloudflare', provider: 'cloudflare' });
+    expect(readTranscriptionConfig({ NODE_ENV: 'production', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'cloudflare' }))
+      .toMatchObject({ enabled: true, mode: 'cloudflare', provider: 'cloudflare' });
   });
   it('accepts configured OpenAI-compatible transcription in development and production', () => {
     const testEnv = { NODE_ENV: 'development', COURSE_TRANSCRIPTION_ENABLED: 'true', COURSE_TRANSCRIPTION_MODE: 'openai-compatible' };

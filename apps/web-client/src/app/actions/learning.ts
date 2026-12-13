@@ -136,6 +136,8 @@ export interface MyCertificateSummary {
   creatorPathId?: string | null;
   creatorPathRevision?: number | null;
   creatorPathSlug?: string | null;
+  creatorPathThumbnailUrl?: string | null;
+  authorName?: string | null;
   courseTitle?: string | null;
   recipientName?: string | null;
   template: {
@@ -147,6 +149,7 @@ export interface MyCertificateSummary {
     id: string;
     title?: string;
     slug?: string;
+    thumbnail?: string | null;
     level?: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | string;
   };
 }
@@ -585,6 +588,7 @@ export async function getMyCertificatesAction(expectedUserId?: string) {
 }
 
 export interface CertificateDetail {
+  authorName?: string | null;
   certificateNumber: string;
   certificateType: 'COURSE' | 'CREATOR_PATH';
   valid: boolean;

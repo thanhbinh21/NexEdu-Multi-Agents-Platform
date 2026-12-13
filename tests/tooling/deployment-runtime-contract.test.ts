@@ -7,6 +7,39 @@ import { describe, expect, it } from 'vitest';
 const repositoryRoot = path.resolve(import.meta.dirname, '../..');
 
 describe('production deploy runtime contract', () => {
+  it('provisions Grafana dashboards from the read-only Compose mount', () => {
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.yml'), 'utf8');
+    const provider = fs.readFileSync(path.join(repositoryRoot, 'observability/grafana/provisioning/dashboards/dashboards.yaml'), 'utf8');
+    const directory = provider.match(/path: (\S+)/)?.[1];
+    expect(compose).toContain(`./observability/grafana/dashboards:${directory}:ro`);
+  });
+
+  it('gates the entire Grafana subpath before stripping credentials and forwarding to Grafana', () => {
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
+    const grafana = compose.split('  grafana:')[1].split('  catalog-postgres:')[0];
+    expect(grafana).toContain('PathPrefix(`/grafana/`)');
+    expect(grafana).toContain('nexedu-grafana-auth,nexedu-grafana-private,nexedu-grafana-strip');
+    expect(grafana).toContain('forwardauth.authrequestheaders: Cookie');
+    expect(grafana).toContain('forwardauth.authresponseheaders: X-Webauth-User');
+    for (const header of ['Cookie', 'Authorization']) {
+      expect(grafana).toContain(`customrequestheaders.${header}: ""`);
+    }
+    expect(grafana).toContain('GF_AUTH_ANONYMOUS_ENABLED: "false"');
+    expect(grafana).toContain('GF_AUTH_PROXY_WHITELIST: ${GRAFANA_PROXY_IP:-127.0.0.1}');
+    expect(grafana).toContain('GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer');
+  });
+
+  it('checks Web liveness and Kong locally without rendering the homepage or running the Kong CLI', async () => {
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
+    expect(compose).toContain('http://127.0.0.1:3000/livez');
+    expect(compose).toContain('/dev/tcp/127.0.0.1/8001');
+    expect(compose).toContain('GET /status HTTP/1.0');
+    const { GET } = await import('../../apps/web-client/src/app/livez/route');
+    const response = GET();
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('OK');
+  });
+
   it('initializes only the Catalog owner database and keeps provider keys out of dispatcher binding', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8').replace(/\r\n/g, '\n');
     const postgres = compose.match(/  catalog-postgres:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:)/)?.[0] ?? '';
@@ -50,8 +83,10 @@ describe('production deploy runtime contract', () => {
     for (const service of ['otel-collector', 'prometheus', 'jaeger', 'grafana']) {
       const section = base.match(new RegExp(`  ${service}:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\nvolumes:|$)`))?.[0] ?? '';
       expect(section).not.toContain('profiles:');
-      expect(production).toMatch(new RegExp(`  ${service}:\\n    profiles: \\[monitoring\\]`));
+      expect(production).toMatch(new RegExp(`  ${service}:\\n    profiles: \\[monitoring\\]\\n    restart: unless-stopped`));
     }
+    const collector = production.split('  otel-collector:\n')[1]?.split('\n  prometheus:')[0];
+    expect(collector).toContain('networks: [default, ai-internal, observability, observability-host]');
     expect(production).toContain('env_file: ${OBSERVABILITY_ENV_FILE:-./observability/.env.production}');
     expect(production).toContain('OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}');
     const web = production.match(/  web-client:\n([\s\S]*?)(?=\nvolumes:|$)/)?.[0] ?? '';
@@ -60,6 +95,8 @@ describe('production deploy runtime contract', () => {
     expect(worker).toContain('COURSE_ENV_FILE');
     expect(worker).toContain('command: ["node", "/app/dist/infrastructure/jobs/transcription.worker.js"]');
     expect(worker).toContain('NEXEDU_PROCESS_ROLE: transcription-worker');
+    expect(worker).toContain('AI_SERVICE_URL: http://ai-service:3007');
+    expect(worker).toContain('networks: [default, ai-internal]');
     expect(dockerfile).toContain('apk add --no-cache ffmpeg');
     for (const [name, fallback] of Object.entries({
       AUTH_IMAGE: 'auth-service', CATALOG_IMAGE: 'catalog-service', PAYMENT_IMAGE: 'payment-service',

@@ -1,5 +1,6 @@
 'use client';
 
+import { creatorFileMimeType, documentTypes, uploadFile, videoTypes } from './creator-media-upload';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, FileUp, Layers, LayoutList, Loader2, Plus, Rocket, Save, Send, Trash2, UploadCloud } from 'lucide-react';
@@ -51,30 +52,6 @@ function preflightBlockerMessage(blocker: { code: string; message: string }): st
     return 'Bản nháp cần đúng một video chính. Chọn video ở mục “Video chính”, rồi kiểm tra lại.';
   }
   return blocker.message;
-}
-
-function uploadWithPresigned(presignedUrl: string, file: File, fields?: Record<string, string>, onProgress?: (value: number) => void) {
-  return new Promise<boolean>((resolve) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open(fields ? 'POST' : 'PUT', presignedUrl);
-    if (!fields) xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
-    };
-    xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
-    xhr.onerror = () => resolve(false);
-    xhr.onabort = () => resolve(false);
-    xhr.ontimeout = () => resolve(false);
-    xhr.timeout = 60_000;
-    if (fields) {
-      const formData = new FormData();
-      Object.entries(fields).forEach(([key, value]) => formData.append(key, value));
-      formData.append('file', file);
-      xhr.send(formData);
-    } else {
-      xhr.send(file);
-    }
-  });
 }
 
 export function SingleVideoCourseEditor({ courseId }: { courseId: string }) {
@@ -504,20 +481,22 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
 
   const attachUploadedVideo = async (file?: File | null) => {
     if (!course || !chapter || !lesson || !file) return;
+    const mimeType = creatorFileMimeType(file, videoTypes);
+    if (!mimeType) { setStatus('error', 'Chọn video MP4, WebM, MOV hoặc AVI đúng định dạng.'); return; }
     setUploadingVideo(true);
     setUploadProgress(0);
     try {
       const request = await requestLessonUploadAction({
-        filename: file.name, mimeType: file.type || 'video/mp4', size: file.size,
+        filename: file.name, mimeType, size: file.size,
         courseId: course.id, lessonId: lesson.id,
       });
       if (!request.success || !request.data) {
         setStatus('error', request.message || 'Không chuẩn bị được video để tải lên.');
         return;
       }
-      const uploaded = await uploadWithPresigned(
+      const uploaded = await uploadFile(
         request.data.presignedUrl,
-        file,
+        file, mimeType,
         request.data.uploadMethod === 'POST_FORM' ? request.data.uploadFields : undefined,
         setUploadProgress,
       );
@@ -562,9 +541,9 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
         setStatus('error', request.message || 'Không chuẩn bị được ảnh bìa để tải lên.');
         return false;
       }
-      const uploaded = await uploadWithPresigned(
+      const uploaded = await uploadFile(
         request.data.presignedUrl,
-        file,
+        file, file.type || 'image/jpeg',
         request.data.uploadMethod === 'POST_FORM' ? request.data.uploadFields : undefined,
       );
       if (!uploaded) {
@@ -609,10 +588,12 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
 
   const uploadResource = async (resource: CreatorResource, file?: File | null) => {
     if (!course || !file) return;
+    const mimeType = creatorFileMimeType(file, documentTypes);
+    if (!mimeType) { setStatus('error', 'Chọn tài liệu PDF, DOC hoặc DOCX đúng định dạng.'); return; }
     setUploadingResourceKey(resource.key);
     const presigned = await requestMediaUploadAction({
       filename: file.name,
-      mimeType: file.type || 'application/octet-stream',
+      mimeType,
       size: file.size,
       type: 'DOCUMENT',
       courseId: course.id,
@@ -622,9 +603,9 @@ function SingleVideoCourseEditorPage({ courseId, actorId, actorRole }: { courseI
       setStatus('error', presigned.message || 'Không chuẩn bị được tài liệu để tải lên.');
       return;
     }
-    const uploaded = await uploadWithPresigned(
+    const uploaded = await uploadFile(
       presigned.data.presignedUrl,
-      file,
+      file, mimeType,
       presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined,
     );
     if (!uploaded) {

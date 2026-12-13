@@ -92,4 +92,51 @@ describe('selected Creator writes require current eligibility', () => {
     expect(res.body.data).toEqual({ ...profile, effectiveAvatar: null });
     expect(checkCreatorMutationEligibility).not.toHaveBeenCalled();
   });
+
+  it('saves a Creator profile when optional social links are left blank', async () => {
+    const profile = { instructorId: 'creator-1', slug: 'creator-one', displayName: 'Creator One' };
+    const prisma: any = {
+      instructorProfile: {
+        findUnique: vi.fn().mockResolvedValue(profile),
+        upsert: vi.fn().mockResolvedValue(profile),
+      },
+    };
+    const controller = new InstructorController(prisma);
+    const res = response();
+
+    await controller.updateMyInstructorProfile({
+      headers: { 'x-trace-id': 'trace-profile-blank-links' },
+      user: { userId: 'creator-1', userRole: 'CREATOR' },
+      body: {
+        displayName: 'Creator One', slug: 'creator-one',
+        socialLinks: { website: '', facebook: '', youtube: '', twitter: '', linkedin: '' },
+      },
+    } as any, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(prisma.instructorProfile.upsert).toHaveBeenCalledOnce();
+    expect(prisma.instructorProfile.upsert.mock.calls[0][0].update.socialLinks).toEqual({});
+  });
+
+  it('rejects unsupported social-link protocols without throwing', async () => {
+    const prisma: any = {
+      instructorProfile: {
+        findUnique: vi.fn(),
+        upsert: vi.fn(),
+      },
+    };
+    const controller = new InstructorController(prisma);
+    const res = response();
+
+    await controller.updateMyInstructorProfile({
+      headers: { 'x-trace-id': 'trace-profile-bad-link' },
+      user: { userId: 'creator-1', userRole: 'CREATOR' },
+      body: { displayName: 'Creator One', socialLinks: { website: 'ftp://example.test/profile' } },
+    } as any, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.success).toBe(false);
+    expect(prisma.instructorProfile.upsert).not.toHaveBeenCalled();
+  });
 });

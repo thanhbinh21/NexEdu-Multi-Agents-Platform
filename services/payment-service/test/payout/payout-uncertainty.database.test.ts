@@ -114,9 +114,10 @@ describe.runIf(process.env.NODE_ENV === 'development')('payout reconciliation ag
     const reauthToken = token(actor, f.id, { purpose: 'PAYOUT_TRANSFER_RECONCILIATION', payoutId: f.id, ...c });
     return call('reconcilePayoutTransfer', f.id, { ...c, reauthToken }, actor);
   }
-  function settle(id: string, bankReference: string, key: string) {
-    return call('settlePayout', id, { manualTransferConfirmed: true, bankReference,
-      reauthToken: token(reviewer, id, { payoutId: id, settlementReference: bankReference }) }, reviewer, key);
+  async function settle(id: string, bankReference: string, key: string) {
+    const { id: attemptId, destinationFingerprint, amountVnd } = (await call('getPayoutTransferDetails', id)).data.attempts[0];
+    return call('settlePayout', id, { manualTransferConfirmed: true, attemptId, debitConfirmed: true, bankReference,
+      reauthToken: token(reviewer, id, { payoutId: id, attemptId, settlementReference: bankReference, amountVnd, destinationFingerprint, debitConfirmed: true }) }, reviewer, key);
   }
 
   it('resolves the original attempts, excludes a shared bank reference and retains each receipt and allocation exactly once', async () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { forwardRef, useEffect, useId, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useState, type RefObject } from 'react';
 import MuxPlayer, { type MuxPlayerRefAttributes } from '@mux/mux-player-react';
 import type { MuxSignedPlayback } from '@/lib/learning/lesson-media-delivery';
 
@@ -16,6 +16,7 @@ export interface MuxSignedPlaybackPlayerProps {
   title: string;
   startTime?: number;
   playbackRate?: number;
+  playerRef?: RefObject<MuxPlayerRefAttributes | null>;
   onTimeUpdate?: () => void;
   onLoadedMetadata?: () => void;
   onError?: () => void;
@@ -26,12 +27,18 @@ export const MuxSignedPlaybackPlayer = forwardRef<MuxPlayerRefAttributes, MuxSig
   title,
   startTime = 0,
   playbackRate = 1,
+  playerRef,
   onTimeUpdate,
   onLoadedMetadata,
   onError,
 }, ref) {
   const [watermarkPosition, setWatermarkPosition] = useState(0);
   const fullscreenContainerId = `nexedu-mux-fullscreen-${useId().replace(/:/g, '')}`;
+  const assignRef = useCallback((node: MuxPlayerRefAttributes | null) => {
+    if (playerRef) playerRef.current = node;
+    if (typeof ref === 'function') ref(node);
+    else if (ref) ref.current = node;
+  }, [playerRef, ref]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -43,7 +50,7 @@ export const MuxSignedPlaybackPlayer = forwardRef<MuxPlayerRefAttributes, MuxSig
   return (
     <div id={fullscreenContainerId} className="absolute inset-0 bg-black">
       <MuxPlayer
-        ref={ref}
+        ref={assignRef}
         className="absolute inset-0 h-full w-full bg-black"
         style={{ height: '100%', width: '100%' }}
         playbackId={playback.playbackId}

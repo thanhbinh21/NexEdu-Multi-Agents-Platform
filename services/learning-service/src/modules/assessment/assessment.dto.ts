@@ -93,6 +93,7 @@ export const CreateAssessmentSchema = z.object({
 
 export const StartAssessmentAttemptSchema = z.object({
   assessmentVersionId: z.string().trim().min(1),
+  retry: z.boolean().optional().default(false),
 });
 
 export const KnowledgeCheckQuerySchema = z.object({

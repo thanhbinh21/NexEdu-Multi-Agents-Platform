@@ -90,7 +90,7 @@ describe('Internal courses and versions batch lookup', () => {
   it('hydrates creator learning paths metadata from publicSnapshot and draftDocument in one batch', async () => {
     const findMany = vi.fn().mockResolvedValue([
       {
-        id: 'path-1',
+        id: 'path-1', creatorId: 'creator-1',
         slug: 'python-core',
         status: 'PUBLISHED',
         publicSnapshot: {
@@ -134,7 +134,7 @@ describe('Internal courses and versions batch lookup', () => {
       data: {
         paths: [
           {
-            id: 'path-1',
+            id: 'path-1', creatorId: 'creator-1',
             slug: 'python-core',
             title: 'Python nền tảng',
             description: 'Học Python từ cơ bản đến thực hành.',
@@ -156,6 +156,18 @@ describe('Internal courses and versions batch lookup', () => {
         ],
       },
     }));
+  });
+
+  it('does not use an unpublished thumbnail for a published path certificate', async () => {
+    const findMany = vi.fn().mockResolvedValue([{
+      id: 'path-1', creatorId: 'author', slug: 'python', status: 'PUBLISHED',
+      publicSnapshot: { title: 'Python' }, draftDocument: { thumbnailUrl: '/draft.png' },
+    }]);
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+    await createController({ creatorLearningPath: { findMany } }).getCreatorPathsBatchInternal(
+      { headers: {}, body: { pathIds: ['path-1'] } } as any, res,
+    );
+    expect(res.json.mock.calls[0][0].data.paths[0]).toMatchObject({ creatorId: 'author', thumbnailUrl: null });
   });
 
   it('returns empty paths array without querying when pathIds is empty and rejects invalid pathIds', async () => {

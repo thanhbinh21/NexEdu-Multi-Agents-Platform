@@ -25,17 +25,44 @@ x-service-defaults: &service-defaults
 services:
   otel-collector:
     profiles: [monitoring]
+    restart: unless-stopped
+    networks: [default, ai-internal, observability, observability-host]
 
   prometheus:
     profiles: [monitoring]
+    restart: unless-stopped
 
   jaeger:
     profiles: [monitoring]
+    restart: unless-stopped
 
   grafana:
     profiles: [monitoring]
+    restart: unless-stopped
     env_file: ${OBSERVABILITY_ENV_FILE:-./observability/.env.production}
+    networks: [default, observability, observability-host, dokploy-network]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.nexedu-grafana.rule: Host(`${WEB_HOST:-nexedu.click}`) && PathPrefix(`/grafana/`)
+      traefik.http.routers.nexedu-grafana.entrypoints: websecure
+      traefik.http.routers.nexedu-grafana.tls: "true"
+      traefik.http.routers.nexedu-grafana.middlewares: nexedu-grafana-auth,nexedu-grafana-private,nexedu-grafana-strip
+      traefik.http.middlewares.nexedu-grafana-auth.forwardauth.address: http://nexedu-web-client-1:3000/api/admin/grafana-auth
+      traefik.http.middlewares.nexedu-grafana-auth.forwardauth.authrequestheaders: Cookie
+      traefik.http.middlewares.nexedu-grafana-auth.forwardauth.authresponseheaders: X-Webauth-User
+      traefik.http.middlewares.nexedu-grafana-private.headers.customrequestheaders.Cookie: ""
+      traefik.http.middlewares.nexedu-grafana-private.headers.customrequestheaders.Authorization: ""
+      traefik.http.middlewares.nexedu-grafana-private.headers.customresponseheaders.Set-Cookie: ""
+      traefik.http.middlewares.nexedu-grafana-private.headers.customresponseheaders.Cache-Control: private, no-store
+      traefik.http.middlewares.nexedu-grafana-strip.stripprefix.prefixes: /grafana
+      traefik.http.services.nexedu-grafana.loadbalancer.server.port: "3000"
     environment: !override
+      GF_SERVER_ROOT_URL: ${APP_ORIGIN:?Set APP_ORIGIN in .env.production}/grafana/
+      GF_AUTH_PROXY_ENABLED: "true"
+      GF_AUTH_PROXY_WHITELIST: ${GRAFANA_PROXY_IP:-127.0.0.1}
+      GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN: "false"
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
@@ -83,6 +110,18 @@ services:
       KONG_DATABASE: "off"
       KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
       KONG_ADMIN_LISTEN: 127.0.0.1:8001
+    healthcheck:
+      test:
+        - CMD
+        - /usr/bin/bash
+        - -ec
+        - |
+          test -f /usr/local/kong/.kong_env
+          kill -0 "$$(cat /usr/local/kong/pids/nginx.pid)"
+          exec 3<>/dev/tcp/127.0.0.1/8001
+          printf 'GET /status HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          read -rt 3 proto status rest <&3
+          test "$$status" = 200
     ports: !override
       - "127.0.0.1:8000:8000"
     volumes: !override
@@ -200,6 +239,8 @@ services:
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+      AI_SERVICE_URL: http://ai-service:3007
+    networks: [default, ai-internal]
     command: ["node", "/app/dist/infrastructure/jobs/transcription.worker.js"]
     depends_on:
       kafka:
@@ -442,7 +483,7 @@ services:
       traefik.http.routers.nexedu-web-http.entrypoints: web
       traefik.http.routers.nexedu-web-http.middlewares: nexedu-https-redirect
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/livez"]
       interval: 30s
       timeout: 5s
       retries: 3

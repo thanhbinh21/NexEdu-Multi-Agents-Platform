@@ -167,7 +167,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
   const unsupported = privateItem?.purpose === 'UNSUPPORTED_SKILL';
   const title = itemView.kind === 'CANONICAL' ? itemView.view.item.title : privateItem?.title ?? placement?.context ?? 'Chủ đề không khả dụng';
   const summary = unsupported
-    ? 'Kỹ năng chưa được hỗ trợ trong danh mục NexEdu.'
+    ? 'Mục này chưa có nội dung học trong danh mục NexEdu.'
     : itemView.kind === 'CANONICAL'
       ? itemView.view.item.summary
       : privateItem?.description || 'Mục riêng tư chỉ hiển thị trong lộ trình này.';

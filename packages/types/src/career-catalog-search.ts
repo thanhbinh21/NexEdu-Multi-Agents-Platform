@@ -68,7 +68,7 @@ export function searchCareerCatalog(dataset: RoadmapDataset, input: string, limi
   }
 
   const hasStrongRoadmapMatch = results.some((result) => result.kind === 'ROADMAP' && result.score >= 80);
-  return results.filter((result) => !hasStrongRoadmapMatch || result.kind === 'ROADMAP')
+  return results.filter((result) => options.includeItems === true || !hasStrongRoadmapMatch || result.kind === 'ROADMAP')
     .sort((a, b) => b.score - a.score || a.label.localeCompare(b.label, 'vi') || a.id.localeCompare(b.id))
     .slice(0, limit).map(({ kind, id, label, itemCount, detail }) => ({ kind, id, label, itemCount, detail }));
 }

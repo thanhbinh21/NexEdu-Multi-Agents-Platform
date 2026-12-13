@@ -42,6 +42,13 @@ function getCleanQrUrl(rawUrl: string): string {
 
 type EnrollmentState = 'UNKNOWN' | 'NOT_ENROLLED' | 'ACTIVE' | 'REVOKED' | 'ERROR';
 
+export function resolveCourseCheckoutOutcome(orderStatus: OrderStatus | null, enrollmentStatus: EnrollmentState) {
+  if (enrollmentStatus === 'ACTIVE') {
+    return orderStatus === 'COMPLETED' ? 'PAYMENT_AND_ACCESS_ACTIVE' : 'ACCESS_ACTIVE';
+  }
+  return orderStatus === 'COMPLETED' ? 'PAYMENT_PENDING_ACCESS' : 'WAITING';
+}
+
 export interface ActiveCourseOrder {
   orderId: string;
   status: OrderStatus;
@@ -98,6 +105,11 @@ export function CourseCheckoutModal({
   const pollInFlight = useRef(false);
   const redirectTriggered = useRef(false);
   const resumedOrderIdRef = useRef<string | null>(null);
+  const activeOrderIdRef = useRef(activeOrder?.orderId ?? null);
+
+  useEffect(() => {
+    activeOrderIdRef.current = activeOrder?.orderId ?? null;
+  }, [activeOrder?.orderId]);
 
   const status: OrderStatus = activeOrder?.status ?? 'PENDING';
   const paymentInfo = activeOrder?.paymentInfo ?? null;
@@ -111,10 +123,17 @@ export function CourseCheckoutModal({
     return () => window.clearInterval(timer);
   }, [open]);
 
-  const handleEnrollmentActivated = useCallback(() => {
+  const handleEnrollmentActivated = useCallback((paymentConfirmed: boolean) => {
     if (redirectTriggered.current) return;
     redirectTriggered.current = true;
-    toast('success', 'Thanh toán thành công', 'Quyền học đã được kích hoạt. Đang chuyển vào khóa học…');
+    setErrorMsg('');
+    toast(
+      'success',
+      paymentConfirmed ? 'Thanh toán thành công' : 'Quyền học đã được kích hoạt',
+      paymentConfirmed
+        ? 'Đơn hàng đã hoàn tất và quyền học đã sẵn sàng. Đang chuyển vào khóa học…'
+        : 'Bạn có quyền học khóa này. Đang chuyển vào khóa học…',
+    );
     onOpenChange(false);
     router.push(learnHref);
   }, [learnHref, onOpenChange, router]);
@@ -125,13 +144,19 @@ export function CourseCheckoutModal({
     if (clearError) setErrorMsg('');
     try {
       const accessRequest = getEnrollmentStatusAction(courseId).catch(() => null);
-      const orderRes = await getOrderAction(activeOrder.orderId);
+      const requestedOrderId = activeOrder.orderId;
+      const orderRes = await getOrderAction(requestedOrderId);
+      if (activeOrderIdRef.current !== requestedOrderId) return;
+      const orderMatchesRequest = orderRes.success
+        && orderRes.data?.id === requestedOrderId
+        && (!orderRes.data.courseId || orderRes.data.courseId === courseId);
+      const verifiedOrderStatus = orderMatchesRequest ? orderRes.data?.status ?? null : null;
 
       let nextStatus = activeOrder.status;
       let nextExpiresAt = activeOrder.expiresAt;
       let nextCheckoutEnabled = activeOrder.checkoutEnabled;
 
-      if (orderRes.success && orderRes.data) {
+      if (orderMatchesRequest && orderRes.data) {
         nextStatus = orderRes.data.status;
         if (nextStatus === 'COMPLETED') onOpenChange(false);
         nextExpiresAt = orderRes.data.expiresAt;
@@ -144,14 +169,22 @@ export function CourseCheckoutModal({
           paymentInfo: nextCheckoutEnabled === false ? null : activeOrder.paymentInfo,
         });
       } else {
-        setErrorMsg(safeCreatorActionError(orderRes.code, 'Chưa kiểm tra được trạng thái đơn hàng.'));
+        setErrorMsg(orderRes.success
+          ? 'Chưa xác minh được đơn hàng này. Hãy thử kiểm tra lại.'
+          : safeCreatorActionError(orderRes.code, 'Chưa kiểm tra được trạng thái đơn hàng.'));
       }
 
       const accessRes = await accessRequest;
+      if (activeOrderIdRef.current !== requestedOrderId) return;
       if (accessRes?.success && accessRes.data) {
         setEnrollment(accessRes.data.status);
-        if (accessRes.data.status === 'ACTIVE') {
-          handleEnrollmentActivated();
+        const outcome = resolveCourseCheckoutOutcome(verifiedOrderStatus, accessRes.data.status);
+        if (outcome === 'PAYMENT_AND_ACCESS_ACTIVE') {
+          handleEnrollmentActivated(true);
+        } else if (outcome === 'ACCESS_ACTIVE') {
+          handleEnrollmentActivated(false);
+        } else if (outcome === 'PAYMENT_PENDING_ACCESS') {
+          setErrorMsg('Thanh toán đã được xác nhận. Đang chờ quyền học, bạn không cần mua lại.');
         } else if (accessRes.data.status === 'REVOKED') {
           setErrorMsg('Quyền học đã bị thu hồi. Thanh toán không tự khôi phục quyền truy cập.');
         }
@@ -177,7 +210,7 @@ export function CourseCheckoutModal({
         return;
       }
       if (res.data.action === 'LEARN') {
-        handleEnrollmentActivated();
+        handleEnrollmentActivated(false);
         return;
       }
       setEnrollment('NOT_ENROLLED');
@@ -253,7 +286,7 @@ export function CourseCheckoutModal({
         if (orderRes.code === 409) {
           const accessRes = await getEnrollmentStatusAction(courseId).catch(() => null);
           if (accessRes?.success && accessRes.data?.status === 'ACTIVE') {
-            handleEnrollmentActivated();
+            handleEnrollmentActivated(false);
             return;
           }
           if (accessRes?.success && accessRes.data?.status === 'REVOKED') {
@@ -313,7 +346,19 @@ export function CourseCheckoutModal({
 
   return (
     <>
-    {!open && status === 'COMPLETED' && errorMsg && <p role="alert" className="text-sm text-destructive">{errorMsg}</p>}
+    {!open && status === 'COMPLETED' && enrollment !== 'ACTIVE' && (
+      <div role="status" className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+        <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-emerald-700" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">Đã xác nhận thanh toán</p>
+          <p className="mt-0.5 text-xs">Thanh toán đã được xác nhận. Đang chờ quyền học, bạn không cần mua lại.</p>
+          {errorMsg ? <p className="mt-1 text-xs">{errorMsg}</p> : null}
+          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void refreshStatus(true)}>
+            Kiểm tra lại quyền học
+          </Button>
+        </div>
+      </div>
+    )}
     <Dialog open={open && status !== 'COMPLETED'} onOpenChange={onOpenChange} aria-labelledby={titleId} aria-describedby={descId}>
       <DialogContent onClose={() => onOpenChange(false)} className="max-w-lg max-h-[95dvh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <DialogHeader>
@@ -390,8 +435,8 @@ export function CourseCheckoutModal({
               <div role="status" className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
                 <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-emerald-700" aria-hidden="true" />
                 <div>
-                  <p className="font-semibold">Thanh toán đã được xác nhận</p>
-                  <p className="mt-0.5 text-xs">Hệ thống đang kích hoạt quyền học cho bạn. Trang sẽ tự chuyển vào khóa học trong giây lát.</p>
+                  <p className="font-semibold">Đã xác nhận thanh toán</p>
+                  <p className="mt-0.5 text-xs">Đang chờ quyền học, bạn không cần mua lại.</p>
                 </div>
               </div>
             ) : isExpired || isFailed ? (

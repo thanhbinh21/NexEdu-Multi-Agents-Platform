@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { AlertCircle, AlertTriangle, Award, Loader2, Printer, ShieldCheck } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Loader2, Printer, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { CertificateSheet, formatDate } from './certificate-sheet';
 import { PublicPageHeader, PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { getCertificateByIdAction, type CertificateDetail } from '@/app/actions/learning';
 
@@ -17,16 +17,6 @@ type CertificateLookupState =
 
 function printCertificate() {
   window.print();
-}
-
-function formatDate(value: string | null | undefined) {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('vi-VN', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
 }
 
 export default function CertificatePreviewPage() {
@@ -121,7 +111,6 @@ export default function CertificatePreviewPage() {
   }
 
   const cert = currentState.certificate;
-  const completedResourceLabel = cert.certificateType === 'CREATOR_PATH' ? 'lộ trình Creator' : 'khóa học';
   const isValid = cert.status === 'ISSUED' && cert.valid;
   const status = cert.status === 'REVOKED'
     ? { label: 'Đã thu hồi', description: cert.revokedAt ? `Chứng chỉ này đã bị thu hồi ngày ${formatDate(cert.revokedAt)}.` : 'Chứng chỉ này đã bị thu hồi.', classes: 'border-rose-200 bg-rose-50 text-rose-900', icon: AlertTriangle }
@@ -158,41 +147,8 @@ export default function CertificatePreviewPage() {
           </div>
         </div>
 
-        <Card id="certificate-print-area" className="glass-panel overflow-hidden rounded-2xl border-4 border-amber-300 bg-white shadow-md print:rounded-none print:border-0 print:shadow-none">
-          <CardContent className="relative flex min-h-[34rem] flex-col items-center justify-center px-4 py-8 text-center sm:min-h-[36rem] sm:px-8 md:min-h-[39rem] md:px-12">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-2 rounded-xl border border-amber-200 sm:inset-4" />
-            <div className="mb-4 flex size-14 items-center justify-center rounded-full bg-amber-100 text-amber-700 sm:size-16 print:size-20">
-              <Award className="size-8 sm:size-9 print:size-12" aria-hidden="true" />
-            </div>
-            <p className="mb-2 text-xs font-bold uppercase tracking-[0.18em] text-amber-700 sm:tracking-[0.3em] print:text-sm">NEXEDU Learning Platform</p>
-            <h1 className="mb-5 text-xl font-bold text-slate-900 sm:text-2xl md:text-3xl print:text-4xl">CHỨNG CHỈ HOÀN THÀNH</h1>
-            <p className="mb-3 max-w-xl text-sm leading-relaxed text-slate-600 sm:text-base">Xác nhận học viên</p>
-            <p className="mb-4 max-w-full break-words text-2xl font-bold text-slate-900 sm:text-3xl print:text-4xl">{cert.recipientName || 'Học viên'}</p>
-            <p className="mb-2 max-w-xl text-sm leading-relaxed text-slate-600 sm:text-base">đã hoàn thành {completedResourceLabel}</p>
-            <p className="mb-4 max-w-full break-words text-lg font-bold text-slate-900 sm:text-xl md:text-2xl">{cert.courseTitle || (cert.certificateType === 'CREATOR_PATH' ? 'Lộ trình Creator' : 'Khóa học')}</p>
-            <p className={`mb-5 rounded-full px-3 py-1 text-xs font-bold ${isValid ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>{status.label}</p>
-
-            <dl className="mt-auto grid w-full max-w-2xl gap-3 border-t border-slate-200 pt-4 text-left text-xs sm:grid-cols-2 sm:text-sm">
-              <div><dt className="text-slate-500">Ngày hoàn thành</dt><dd className="mt-1 font-semibold text-slate-800">{formatDate(cert.completedAt)}</dd></div>
-              <div><dt className="text-slate-500">Ngày cấp</dt><dd className="mt-1 font-semibold text-slate-800">{formatDate(cert.issuedAt)}</dd></div>
-              {cert.certificateType === 'CREATOR_PATH' && cert.creatorPathRevision !== null && (
-                <div><dt className="text-slate-500">Phiên bản lộ trình</dt><dd className="mt-1 font-semibold text-slate-800">{cert.creatorPathRevision}</dd></div>
-              )}
-              <div className="sm:col-span-2"><dt className="text-slate-500">Mã chứng chỉ</dt><dd className="mt-1 break-all font-mono font-semibold text-slate-800">{cert.certificateNumber}</dd></div>
-            </dl>
-          </CardContent>
-        </Card>
+        <CertificateSheet cert={cert} />
       </div>
-
-      <style>{`
-        @media print {
-          body * { visibility: hidden; }
-          #certificate-print-area,
-          #certificate-print-area * { visibility: visible; }
-          #certificate-print-area { position: fixed; top: 0; left: 0; width: 100%; min-height: 0; border: none; border-radius: 0; }
-          @page { margin: 0; size: A4 landscape; }
-        }
-      `}</style>
     </PublicPageShell>
   );
 }

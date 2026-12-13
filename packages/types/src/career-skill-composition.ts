@@ -39,7 +39,7 @@ export interface CareerSkillCanonicalItem {
   itemId: string;
   groupId: string;
   importance: RoadmapImportance;
-  intent: 'LEARN';
+  intent: 'LEARN' | 'REVIEW';
   sourceSkillIds: string[];
   sourceRoadmapIds: string[];
 }

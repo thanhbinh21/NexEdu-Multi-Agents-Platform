@@ -9,7 +9,7 @@ import {
   type AiContextPacketV1, type AiContextPassageV1, type AiProfilePreferenceRefV2, type AiQueryPurposeV1, type AiRunDecisionV1, type AiRunDecisionV2, type CompanionContextRef, type CompanionKnowledgeBundle, type CompanionKnowledgePassage,
   type CreateCompanionConversationRequest, type CreateCompanionTurnRequest, type CompanionDraftAnswer, type CompanionTurnView, type Roadmap, type RoadmapDataset,
   type AiStudySessionViewV1, type AiUnifiedArtifactViewV1, type RoadmapWorkflowV1,
-  type CompanionLearningEvidenceV1,
+  type CompanionLearningEvidenceV1, type AgentRoadmapReadDetailRowV1,
 } from '@lms/types';
 import {
   buildUnifiedSystemAnswer,
@@ -27,6 +27,7 @@ import { isReadOnlyUnifiedCompanionTurn } from '../learning-operator/jobs/backgr
 import { readBackgroundTransportLane } from '../learning-operator/jobs/background-job-lane.js';
 import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
 import type { CompanionGrounding } from './companion-grounding.js';
+import { extractQueryConceptTokens, inferPreferredRoadmapKind } from './companion-grounding.js';
 import type { RemoteCompanionContextResolver } from './remote-companion-context.js';
 import type { CompanionLease } from './companion.service.js';
 import { APPROVED_PUBLISHERS, APPROVED_PUBLISHER_SCOPE_V2, matchApprovedPublisherUrl } from '../learning-research/publisher-manifest.js';
@@ -39,7 +40,7 @@ const duration = (days: number) => days * 86_400_000;
 const emptyBundle = (query: string): CompanionKnowledgeBundle => ({ query, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
 const isRoadmapRef = (ref: CompanionContextRef): ref is Extract<CompanionContextRef, { kind: 'PUBLIC_ROADMAP' | 'SKILL_ROADMAP' }> =>
   ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP';
-const isRoadmapRelationQuestion = (text: string) => /\b(?:prerequisites?|dependencies|sequence|ordering|before)\b|điều kiện tiên quyết|tiền đề|trước\s+khi\s+học|học gì trước|thứ tự|phụ thuộc/iu.test(text);
+const isRoadmapRelationQuestion = (text: string) => /\b(?:prerequisites?|dependencies|sequence|ordering|before)\b|điều kiện tiên quyết|tiền đề|trước\s+khi\s+học|học(?:\s+gì)?\s+trước|quan hệ|khuyến nghị|thứ tự|phụ thuộc/iu.test(text);
 
 function hasTrackedHistory(snapshot: Prisma.JsonValue | undefined): boolean {
   const messages = (snapshot as { messages?: unknown } | null)?.messages;
@@ -163,10 +164,30 @@ function projectKnowledgePassages(passages: readonly CompanionKnowledgePassage[]
   }));
 }
 
+function markSelectedSourcesWithoutEvidencePartial(packet: AiContextPacketV1): AiContextPacketV1 {
+  if (!packet.selectedSources?.length) return packet;
+  let changed = false;
+  const selectedSources = packet.selectedSources.map(source => {
+    if (source.coverage !== 'COMPLETE') return source;
+    const hasEvidence = packet.passages.some(passage => {
+      if (passage.sourceRef.sourceOwner === 'EXTERNAL') return false;
+      if ('id' in source.ref && passage.sourceRef.entityId === source.ref.id) return true;
+      return isRoadmapRef(source.ref) && source.includedItems.some(item => item.id === passage.sourceRef.entityId);
+    });
+    if (hasEvidence) return source;
+    changed = true;
+    return { ...source, coverage: 'PARTIAL' as const };
+  });
+  if (!changed) return packet;
+  const { packetHash: _packetHash, ...body } = packet;
+  return aiContextPacketV1Schema.parse({ ...body, selectedSources, packetHash: serviceBodyHash({ ...body, selectedSources }) });
+}
+
 export type UnifiedTurnOutcome = { status: 'COMPLETED' | 'FAILED' | 'UNKNOWN'; reason?: string;
   memoryCandidates?: import('@lms/types').AiLearningMemoryCandidateV1[];
   dispatchState: 'SENT' | 'UNKNOWN' | 'NOT_SENT'; answerOrigin?: CompanionTurnView['answerOrigin'];
   answer?: CompanionDraftAnswer; bundle?: CompanionKnowledgeBundle;
+  contextSummary?: NonNullable<CompanionTurnView['contextSummary']>;
   answerPurpose?: 'PERSONAL_ROADMAP_READ' };
 
 export function compactObservationsForModel(observations: readonly unknown[]): unknown[] {
@@ -239,6 +260,14 @@ function collectObservedPublicCompositionEvidence(
 export function projectUnifiedDecision(raw: unknown, packet: AiContextPacketV1,
   ownerActionTarget?: { planId: string; expectedRevision: number }, observations: readonly unknown[] = []): CompanionDraftAnswer {
   const decision = aiRunDecisionV1Schema.or(aiRunDecisionV2Schema).parse(raw);
+  if (decision.kind === 'PREPARE' && ['APPEND_SKILL', 'ROADMAP_ITEM_ACTION', 'ROADMAP_STRUCTURE_EDIT'].includes(decision.intent.kind)
+    && observations.some(row => row && typeof row === 'object' && 'capability' in row && row.capability === 'read_owned_roadmap'
+      && (!('status' in row) || row.status !== 'OK'))) {
+    const message = 'Chưa đọc đủ lộ trình để đề xuất thay đổi. Bạn hãy kiểm tra và chọn lại lộ trình.';
+    return companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL',
+      blocks: [{ text: message, evidence: 'GENERAL', citationRefs: [] }],
+      actionDecision: { kind: 'CLARIFY', operation: 'UNKNOWN', unresolvedFields: ['MY_ROADMAP'], message } });
+  }
   if (decision.kind === 'PREPARE' && decision.intent.kind === 'APPEND_SKILL') {
     const skillRoadmapId = decision.intent.skillRoadmapId;
     const observed = observations.some(observation => {
@@ -415,6 +444,15 @@ export type StudyHandoffContext = {
   title: string;
   summary: string;
   body: string;
+  handoffClaim: {
+    jobId: string;
+    deliveryRevision: number;
+    targetRevision: number;
+    workflowEpoch: number;
+    parentEpoch: number;
+    writerGeneration: number;
+    claimToken: string;
+  };
 };
 
 export type UnifiedRuntimeOptions = { enabled: () => boolean; assertActive: (actor: TaskActor) => Promise<void> };
@@ -435,7 +473,9 @@ export type UnifiedDelegationHandler = {
 
 /** Atomically admit a new invocation; caller holds the conversation lock and validates its revision/authority. */
 export async function persistUnifiedInvocation(tx: Prisma.TransactionClient, actor: TaskActor, conversation: LearningCompanionConversation,
-  input: { requestId: string; requestHash: string; text: string; contextRefs?: CompanionContextRef[]; purpose?: 'MAIN' | 'STUDY';
+  input: { requestId: string; requestHash: string; text: string; contextRefs?: CompanionContextRef[];
+    contextSnapshot?: Array<{ ref: CompanionContextRef; contentHash: string; roadmapRevision?: number }>;
+    purpose?: 'MAIN' | 'STUDY';
     selectedSessionId?: string; selectedArtifactId?: string;
     session?: { id: string; revision: number; stage: string; sourcePacketHash: string }; commandKind?: string }, writerGeneration: number) {
   const now = new Date();
@@ -448,6 +488,7 @@ export async function persistUnifiedInvocation(tx: Prisma.TransactionClient, act
     id: turnId, ownerId: actor.userId, conversationId: conversation.id, requestId: input.requestId, requestHash: input.requestHash,
     sequence: conversation.nextSequence, conversationRevision: revision, backgroundRevision: 1, writerGeneration,
     status: 'QUEUED', revision: 1, input: json({ text: input.text, contextRefs: input.contextRefs ?? [], traceId: actor.traceId,
+      ...(input.contextSnapshot ? { contextSnapshot: input.contextSnapshot } : {}),
       ...(input.selectedSessionId ? { selectedSessionId: input.selectedSessionId } : {}),
       ...(input.selectedArtifactId ? { selectedArtifactId: input.selectedArtifactId } : {}),
       unified: { schemaVersion: 1, runId, purpose, ...(input.session ? { sessionId: input.session.id, commandKind: input.commandKind } : {}) } }),
@@ -602,7 +643,7 @@ export class UnifiedCompanionService {
         throw operatorError('BUSY', 429);
       }
       const admitted = await persistUnifiedInvocation(tx, actor, current, { requestId: request.requestId, requestHash,
-        text: request.text, contextRefs: request.contextRefs,
+        text: request.text, contextRefs: request.contextRefs, contextSnapshot: request.contextSnapshot,
         ...(request.selectedSessionId ? { selectedSessionId: request.selectedSessionId } : {}),
         ...(request.selectedArtifactId ? { selectedArtifactId: request.selectedArtifactId } : {}),
       }, authority.generation);
@@ -653,10 +694,20 @@ export class UnifiedCompanionService {
 
   async buildContext(actor: TaskActor, run: AiUnifiedRun, text: string, refs: CompanionContextRef[], signal: AbortSignal,
     extra?: { constraints?: string[]; dataClass?: AiContextPacketV1['dataClass']; preferenceRefs?: AiProfilePreferenceRefV2[];
-      personalization?: NonNullable<AiContextPacketV1['personalization']> }) {
+      personalization?: NonNullable<AiContextPacketV1['personalization']>;
+      contextSnapshot?: Array<{ ref: CompanionContextRef; contentHash: string; roadmapRevision?: number }>;
+      summaryRefs?: CompanionContextRef[] }) {
     const includeLearningEvidence = extra?.dataClass === 'OWNER_SCOPED_READ' && Boolean(extra.personalization);
     const resolution = refs.length ? await this.contexts.resolveCompanionContexts(actor, refs, signal,
       includeLearningEvidence ? { includeLearningEvidence: true } : undefined) : undefined;
+    if (extra?.contextSnapshot?.length) {
+      const currentContexts = resolution?.contexts ?? [];
+      for (const snapshot of extra.contextSnapshot) {
+        const current = currentContexts.find(context => serviceBodyHash(context.ref) === serviceBodyHash(snapshot.ref));
+        if (!current || current.freshness.contentHash !== snapshot.contentHash
+          || current.freshness.roadmapRevision !== snapshot.roadmapRevision) throw operatorError('STALE_TASK', 409);
+      }
+    }
     const ownedContexts = resolution?.contexts.filter(context => context.ref.kind === 'MY_ROADMAP' && context.readable) ?? [];
     const ownedContext = ownedContexts.length === 1 ? ownedContexts[0] : undefined;
     const learnerFacts = extra?.dataClass === 'OWNER_SCOPED_READ' ? ownedContext?.learnerFacts : undefined;
@@ -681,11 +732,7 @@ export class UnifiedCompanionService {
     const selectedSources = sourceMode === 'SELECTED' && snapshot && resolution?.contexts?.length
       ? buildSelectedSourceProjections(resolution.contexts, snapshot.dataset, sourceProjection ?? 'FOCUSED')
       : [];
-    const preferredRoadmapKind: 'ROLE_BASED' | 'SKILL_BASED' | undefined = queryPurpose === 'ROLE_ROADMAP_DISCOVERY'
-      ? 'ROLE_BASED'
-      : queryPurpose === 'SKILL_ROADMAP_DISCOVERY'
-        ? 'SKILL_BASED'
-        : undefined;
+    const preferredRoadmapKind = inferPreferredRoadmapKind(text);
     const retrievalOpts = {
       ...(explicitItemIds.length && !topicSwitchedAway ? { selectedItemIds: explicitItemIds.slice(0, COMPANION_BOUNDS.contextRefs) } : {}),
       ...(selectedRoadmapIds.length && !topicSwitchedAway ? { selectedRoadmapIds } : {}),
@@ -727,7 +774,7 @@ export class UnifiedCompanionService {
         };
       }
     }
-    if (isRoadmapRelationQuestion(text)) {
+    if (sourceProjection === 'OVERVIEW' || isRoadmapRelationQuestion(text)) {
       const catalog = snapshot ?? await getPublicRoadmapCatalog(signal);
       const itemIds = new Set([...selectedIds, ...bundle.passages.flatMap(passage => passage.target.kind === 'ITEM' ? [passage.target.itemId] : [])]);
       const explicit = refs.filter(isRoadmapRef);
@@ -735,8 +782,8 @@ export class UnifiedCompanionService {
       const relatedItems = catalog.dataset.roadmaps.filter(roadmap => ['SUPPORTED', 'PREVIEW'].includes(roadmap.status)
         && roadmap.placements.some(placement => itemIds.has(placement.itemId)))
         .map(roadmap => ({ kind: roadmap.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP', id: roadmap.id }) as CompanionContextRef);
-      const roadmapRefs = [...new Map([...explicit, ...relatedItems, ...related].filter(isRoadmapRef)
-        .map(ref => [`${ref.kind}:${ref.id}`, ref])).values()].slice(0, 3);
+      const roadmapRefs = [...new Map((sourceMode === 'SELECTED' ? explicit : [...relatedItems, ...related]).filter(isRoadmapRef)
+        .map(ref => [`${ref.kind}:${ref.id}`, ref])).values()].slice(0, COMPANION_BOUNDS.contextRefs);
       const resolvedRefs = resolution?.contexts.filter(context => isRoadmapRef(context.ref)) ?? [];
       const missingRefs = roadmapRefs.filter(ref => !resolvedRefs.some(context => context.ref.kind === ref.kind && context.ref.id === ref.id));
       const additional = missingRefs.length ? await this.contexts.resolveCompanionContexts(actor, missingRefs, signal) : undefined;
@@ -772,7 +819,7 @@ export class UnifiedCompanionService {
       && roadmap.placements.some(placement => placement.itemId === nextItem.id));
     const localNextStep = nextItem && nextRoadmap ? { title: nextItem.title,
       href: `/roadmaps/${encodeURIComponent(nextRoadmap.slug)}/items/${encodeURIComponent(nextItem.id)}` } : undefined;
-    const packet = buildAiContextPacket({ ownerId: actor.userId, conversationId: run.conversationId, turnId: run.turnId, runId: run.id,
+    const packet = markSelectedSourcesWithoutEvidencePartial(buildAiContextPacket({ ownerId: actor.userId, conversationId: run.conversationId, turnId: run.turnId, runId: run.id,
       purpose: run.purpose as 'MAIN' | 'STUDY' | 'ANALYSIS', goal: text,
       ...(extra?.dataClass ? { dataClass: extra.dataClass } : {}),
       ...(extra?.preferenceRefs?.length ? { preferenceRefs: extra.preferenceRefs } : {}),
@@ -788,13 +835,17 @@ export class UnifiedCompanionService {
       candidateOrder: bundle.passages.map(passage => passage.refId), ...(refs.length ? { selectionRevision: run.consentRevision } : {}),
       allowedCapabilities: run.purpose === 'MAIN' ? ['ANSWER', 'OWNER_READ', 'PREPARE', 'STUDY_COACH', 'KNOWLEDGE_ANALYST'] : ['ANSWER'],
       ...(retrievalOmissions.length ? { preOmissions: retrievalOmissions } : {}),
-      ...(ownedContext?.ref.kind === 'MY_ROADMAP' && (learnerFacts || learningEvidence?.length) ? { ownerState: [{ owner: 'LEARNING',
+      ...(extra?.dataClass === 'OWNER_SCOPED_READ' && ownedContext?.ref.kind === 'MY_ROADMAP' ? { ownerState: [{ owner: 'LEARNING',
         entityId: ownedContext.ref.id, revision: ownedContext.freshness.roadmapRevision, contentHash: ownedContext.freshness.contentHash }] } : {}),
-    });
+    }));
     const expectedRevision = ownedContext?.freshness.roadmapRevision;
     const ownerActionTarget = ownedContext?.ref.kind === 'MY_ROADMAP' && Number.isSafeInteger(expectedRevision) && expectedRevision! > 0
       ? { planId: ownedContext.ref.id, expectedRevision: expectedRevision! } : undefined;
-    return { packet, bundle, ownerActionTarget, localNextStep };
+    const contextSummary = (extra?.summaryRefs ?? refs).flatMap(ref => {
+      const context = resolution?.contexts.find(candidate => serviceBodyHash(candidate.ref) === serviceBodyHash(ref));
+      return context ? [{ ref: context.ref, title: context.title.slice(0, 200), providerDisposition: context.providerDisposition }] : [];
+    });
+    return { packet, bundle, ownerActionTarget, localNextStep, contextSummary };
   }
 
   async assertPacketCurrent(actor: TaskActor, raw: unknown, signal: AbortSignal) {
@@ -804,10 +855,11 @@ export class UnifiedCompanionService {
     if (packet.dataClass === 'OWNER_SCOPED_READ') {
       for (const state of packet.ownerState) {
         if (state.owner !== 'LEARNING' || !state.contentHash) throw operatorError('SOURCE_UNAVAILABLE', 409);
-        const current = await this.contexts.resolveCompanionContexts(actor, [{ kind: 'MY_ROADMAP', id: state.entityId }], signal,
+        const resolved = await this.contexts.resolveCompanionContexts(actor, [{ kind: 'MY_ROADMAP', id: state.entityId }], signal,
           packet.personalization ? { includeLearningEvidence: true } : undefined);
-        const context = current.contexts.find(c => c.ref.kind === 'MY_ROADMAP' && c.ref.id === state.entityId);
-        if (!(context?.learnerFacts || (packet.personalization && context?.learningEvidence?.length))
+        const context = resolved.contexts.find(c => c.ref.kind === 'MY_ROADMAP' && c.ref.id === state.entityId);
+        if (resolved.rejected.length || !context?.readable
+          || packet.personalization && !(context.learnerFacts || context.learningEvidence?.length)
           || context.freshness.contentHash !== state.contentHash
           || context.freshness.roadmapRevision !== state.revision) throw operatorError('SOURCE_UNAVAILABLE', 409);
       }
@@ -1122,7 +1174,9 @@ export class UnifiedCompanionService {
     if (claimed.count !== 1) throw operatorError('STALE_TASK');
     let lastBundle: CompanionKnowledgeBundle | undefined;
     try {
-    const input = row.input as { text?: string; contextRefs?: CompanionContextRef[]; selectedSessionId?: string; selectedArtifactId?: string } | null;
+    const input = row.input as { text?: string; contextRefs?: CompanionContextRef[];
+      contextSnapshot?: Array<{ ref: CompanionContextRef; contentHash: string; roadmapRevision?: number }>;
+      selectedSessionId?: string; selectedArtifactId?: string } | null;
     if (!input?.text) throw operatorError('INVALID_INPUT', 400);
     const conversationRow = typeof this.prisma.learningCompanionConversation?.findUnique === 'function'
       ? await this.prisma.learningCompanionConversation.findUnique({ where: { id: lease.conversationId } })
@@ -1257,17 +1311,35 @@ export class UnifiedCompanionService {
       personalizationWithMemory = { ...personalization, memoryRefs: projection.refs };
     }
     const explicitTopicSwitch = isExplicitTopicChange(input.text);
-    const ordinalResolution = !explicitTopicSwitch ? resolveOrdinalReference(input.text, priorWorkingState) : null;
+    const loadedPriorTurns = typeof this.prisma.learningCompanionTurn?.findMany === 'function'
+      ? await this.prisma.learningCompanionTurn.findMany({ where: { conversationId: lease.conversationId,
+        ownerId: actor.userId, sequence: { lt: row.sequence }, status: 'COMPLETED', payloadExpiresAt: { gt: new Date() } },
+        orderBy: { sequence: 'desc' }, take: 6 }) : [];
+    const topicBoundary = loadedPriorTurns.findIndex(turn => {
+      const text = (turn.input as { text?: unknown } | null)?.text;
+      return typeof text === 'string' && isExplicitTopicChange(text);
+    });
+    const priorTurns = topicBoundary < 0 ? loadedPriorTurns : loadedPriorTurns.slice(0, topicBoundary + 1);
+    const latestInput = priorTurns[0]?.input as { contextRefs?: CompanionContextRef[] } | null | undefined;
+    const previousContextRefs = latestInput?.contextRefs ?? [];
+    const currentContextRefs = input.contextRefs ?? [];
+    const contextSelectionChanged = (previousContextRefs.length > 0 || currentContextRefs.length > 0)
+      && serviceBodyHash(previousContextRefs) !== serviceBodyHash(currentContextRefs);
+    const ordinalResolution = !explicitTopicSwitch && !contextSelectionChanged
+      ? resolveOrdinalReference(input.text, priorWorkingState) : null;
     const baseRefs = input.contextRefs ?? [];
     const effectiveRefs = ordinalResolution?.kind === 'CONTEXT_REF'
-      && !baseRefs.some(ref => JSON.stringify(ref) === JSON.stringify(ordinalResolution.ref))
+      && !baseRefs.some(ref => serviceBodyHash(ref) === serviceBodyHash(ordinalResolution.ref))
       ? [...baseRefs, ordinalResolution.ref].slice(0, COMPANION_BOUNDS.contextRefs)
       : baseRefs;
 
-    let { packet, bundle, ownerActionTarget: contextOwnerTarget, localNextStep } = await this.buildContext(
+    let { packet, bundle, ownerActionTarget: contextOwnerTarget, localNextStep, contextSummary } = await this.buildContext(
       actor, run, input.text, effectiveRefs, signal,
-      scopedRead ? { constraints: [...preferenceConstraints, ...memoryConstraints], dataClass: 'OWNER_SCOPED_READ',
-        preferenceRefs, ...(personalizationWithMemory ? { personalization: personalizationWithMemory } : {}) } : undefined,
+      {
+        ...(scopedRead ? { constraints: [...preferenceConstraints, ...memoryConstraints], dataClass: 'OWNER_SCOPED_READ' as const,
+          preferenceRefs, ...(personalizationWithMemory ? { personalization: personalizationWithMemory } : {}) } : {}),
+        ...(input.contextSnapshot ? { contextSnapshot: input.contextSnapshot, summaryRefs: input.contextRefs ?? [] } : {}),
+      },
     );
     lastBundle = bundle;
     const failureFence = { id: run.id, revision: run.revision, workflowEpoch: run.workflowEpoch, writerGeneration: run.writerGeneration };
@@ -1277,21 +1349,12 @@ export class UnifiedCompanionService {
       return { status: 'FAILED', reason, dispatchState: 'SENT', bundle };
     };
 
-    const loadedPriorTurns = await this.prisma.learningCompanionTurn.findMany({ where: { conversationId: lease.conversationId,
-      ownerId: actor.userId, sequence: { lt: row.sequence }, status: 'COMPLETED', payloadExpiresAt: { gt: new Date() } },
-      orderBy: { sequence: 'desc' }, take: 6 });
-    const topicBoundary = loadedPriorTurns.findIndex(turn => {
-      const text = (turn.input as { text?: unknown } | null)?.text;
-      return typeof text === 'string' && isExplicitTopicChange(text);
-    });
-    const priorTurns = topicBoundary < 0 ? loadedPriorTurns : loadedPriorTurns.slice(0, topicBoundary + 1);
-
     let resolvedOwnerTarget = contextOwnerTarget;
     if (!resolvedOwnerTarget) {
-      let candidatePlanId = ordinalResolution?.kind === 'ACTIVE_TARGET'
+      let candidatePlanId = !contextSelectionChanged && ordinalResolution?.kind === 'ACTIVE_TARGET'
         ? ordinalResolution.target.planId
-        : !explicitTopicSwitch ? priorWorkingState?.activeOwnerTarget?.planId : undefined;
-      if (!candidatePlanId && !explicitTopicSwitch && typeof this.prisma.learningOperatorTask?.findFirst === 'function') {
+        : !explicitTopicSwitch && !contextSelectionChanged ? priorWorkingState?.activeOwnerTarget?.planId : undefined;
+      if (!candidatePlanId && !explicitTopicSwitch && !contextSelectionChanged && typeof this.prisma.learningOperatorTask?.findFirst === 'function') {
         for (const prior of priorTurns) {
           const priorInput = prior.input as { kind?: unknown; actionBinding?: { taskId?: unknown } } | null | undefined;
           const handoffTaskId = priorInput?.kind === 'ACTION_HANDOFF' && typeof priorInput.actionBinding?.taskId === 'string'
@@ -1330,11 +1393,13 @@ export class UnifiedCompanionService {
       const refreshed = await this.buildContext(actor, run, input.text,
         scopedRefs.slice(0, COMPANION_BOUNDS.contextRefs), signal,
         { constraints: [...preferenceConstraints, ...memoryConstraints], dataClass: 'OWNER_SCOPED_READ', preferenceRefs,
-          ...(personalizationWithMemory ? { personalization: personalizationWithMemory } : {}) });
+          ...(personalizationWithMemory ? { personalization: personalizationWithMemory } : {}),
+          ...(input.contextSnapshot ? { contextSnapshot: input.contextSnapshot, summaryRefs: input.contextRefs ?? [] } : {}) });
       packet = refreshed.packet;
       bundle = refreshed.bundle;
       resolvedOwnerTarget = refreshed.ownerActionTarget;
       localNextStep = refreshed.localNextStep;
+      contextSummary = refreshed.contextSummary;
     }
 
     let selectedSessionRef = input.selectedSessionId ? undefined : (!explicitTopicSwitch ? priorWorkingState?.selectedSessionRef : undefined);
@@ -1413,10 +1478,10 @@ export class UnifiedCompanionService {
           input.text, signal, { selectedItemIds: selectedArtifactCatalogItemIds, purpose: 'MAIN' },
         );
         if (artifactKnowledge.bundle.passages.length) {
-          packet = rebuildPacketWithPassages(
+          packet = markSelectedSourcesWithoutEvidencePartial(rebuildPacketWithPassages(
             packet,
             projectKnowledgePassages(artifactKnowledge.bundle.passages, run.payloadExpiresAt.toISOString()),
-          );
+          ));
           bundle = { ...bundle, retrievalReason: 'MATCH', passages: [...bundle.passages,
             ...artifactKnowledge.bundle.passages.filter(p => !bundle.passages.some(existing => existing.refId === p.refId))] };
         }
@@ -1424,11 +1489,6 @@ export class UnifiedCompanionService {
         if (signal.aborted) throw err;
       }
     }
-    const latestInput = priorTurns[0]?.input as { contextRefs?: CompanionContextRef[] } | null | undefined;
-    const previousContextRefs = latestInput?.contextRefs ?? [];
-    const currentContextRefs = input.contextRefs ?? [];
-    const contextSelectionChanged = (previousContextRefs.length > 0 || currentContextRefs.length > 0)
-      && serviceBodyHash(previousContextRefs) !== serviceBodyHash(currentContextRefs);
     const groundedPriorTurnIds = priorTurns.flatMap(turn => {
       const result = turn.result as { answer?: unknown; answerPurpose?: string; contextSummary?: unknown } | null;
       const hasLocalOnlyContext = Array.isArray(result?.contextSummary) && result.contextSummary.some(context =>
@@ -1535,7 +1595,7 @@ export class UnifiedCompanionService {
           excludedAnswers.add(entry.turnId);
           continue;
         }
-        nextPacket = candidate;
+        nextPacket = markSelectedSourcesWithoutEvidencePartial(candidate);
         for (const [id, hash] of dependencies) nextRequiredSources.set(id, hash);
       }
       if (excludedAnswers.size) {
@@ -1554,24 +1614,176 @@ export class UnifiedCompanionService {
       data: { contextHash: packet.packetHash, contextPacket: json(packet), goalHash: packet.goalHash } });
     run = { ...run, status: 'RUNNING', contextHash: packet.packetHash, contextPacket: packet as unknown as Prisma.JsonValue, goalHash: packet.goalHash };
     const addEvidence = (extra: AiContextPacketV1['passages'], forAnalysis = false) => {
-      const next = rebuildPacketWithPassages(packet, extra, forAnalysis);
+      const next = markSelectedSourcesWithoutEvidencePartial(rebuildPacketWithPassages(packet, extra, forAnalysis));
       if (!forAnalysis && !containsSources(next, requiredSources)) throw operatorError('SOURCE_UNAVAILABLE', 409);
       return next;
     };
     const observations: unknown[] = [];
-    if (scopedRead && resolvedOwnerTarget && typeof this.contexts.getUserRoadmapDetail === 'function') {
+    if (packet.queryPurpose === 'ROLE_ROADMAP_DISCOVERY' || packet.queryPurpose === 'SKILL_ROADMAP_DISCOVERY'
+      || packet.queryPurpose === 'ITEM_DISCOVERY') {
+      const conceptQuery = extractQueryConceptTokens(input.text).join(' ');
+      if (conceptQuery.length >= 2) {
+        const catalog = await getPublicRoadmapCatalog(signal, { fresh: true });
+        const preferredKind = inferPreferredRoadmapKind(input.text);
+        const hits = searchCareerCatalog(catalog.dataset, conceptQuery, 8, {
+          roadmapKinds: preferredKind ? [preferredKind] : ['ROLE_BASED', 'SKILL_BASED'],
+          includeItems: packet.queryPurpose === 'ITEM_DISCOVERY',
+        });
+        const supportedRoadmaps = catalog.dataset.roadmaps.filter(roadmap => ['SUPPORTED', 'PREVIEW'].includes(roadmap.status));
+        const itemHits = hits.filter(hit => hit.kind === 'ITEM'
+          && supportedRoadmaps.some(roadmap => roadmap.placements.some(placement => placement.itemId === hit.id)));
+        const candidateRoadmaps = hits.flatMap(hit => hit.kind === 'ROADMAP'
+          ? supportedRoadmaps.filter(roadmap => roadmap.id === hit.id)
+          : supportedRoadmaps.filter(roadmap => roadmap.placements.some(placement => placement.itemId === hit.id)))
+          .filter((roadmap, index, all) => all.findIndex(candidate => candidate.id === roadmap.id) === index)
+          .slice(0, 3);
+        const roadmapRefs: CompanionContextRef[] = candidateRoadmaps.map(roadmap => ({
+          kind: roadmap.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP', id: roadmap.id,
+        }));
+        const itemRefs: CompanionContextRef[] = itemHits.map(hit => ({ kind: 'ITEM', id: hit.id }));
+        const authorizedContexts: Array<import('@lms/types').ResolvedCompanionContext> = [];
+        const authorizedRejected: Array<{ index: number; reason: string }> = [];
+        const discoveryRefs = [...roadmapRefs, ...itemRefs];
+        for (let offset = 0; offset < discoveryRefs.length; offset += COMPANION_BOUNDS.contextRefs) {
+          const chunk = discoveryRefs.slice(offset, offset + COMPANION_BOUNDS.contextRefs);
+          const result = await this.contexts.resolveCompanionContexts(actor, chunk, signal);
+          authorizedContexts.push(...result.contexts);
+          authorizedRejected.push(...result.rejected);
+        }
+        const authorized = discoveryRefs.length ? { contexts: authorizedContexts, rejected: authorizedRejected } : undefined;
+        const eligibleContexts = (authorized?.contexts ?? []).filter(context => context.providerDisposition === 'ELIGIBLE');
+        const eligibleRoadmaps = candidateRoadmaps.filter(roadmap => eligibleContexts.some(context => {
+          const ref = context.ref;
+          return isRoadmapRef(ref) && ref.id === roadmap.id
+            && ref.kind === (roadmap.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'PUBLIC_ROADMAP');
+        }));
+        const eligibleItems = new Set(eligibleContexts.flatMap(context => {
+          const ref = context.ref;
+          return ref.kind === 'ITEM' ? [ref.id] : [];
+        }));
+        const exactHits = hits.filter(hit => hit.kind === 'ROADMAP'
+          ? eligibleRoadmaps.some(roadmap => roadmap.id === hit.id)
+          : eligibleItems.has(hit.id) && itemHits.some(item => item.id === hit.id)
+            && eligibleRoadmaps.some(roadmap => roadmap.placements.some(placement => placement.itemId === hit.id)));
+        observations.push({
+          capability: 'search_public_roadmaps', status: exactHits.length ? 'OK' : 'NO_MATCH',
+          data: exactHits.map(hit => {
+            const roadmap = hit.kind === 'ROADMAP' ? eligibleRoadmaps.find(candidate => candidate.id === hit.id) : undefined;
+            const item = hit.kind === 'ITEM' ? catalog.dataset.items.find(candidate => candidate.id === hit.id) : undefined;
+            const itemRoadmap = item && eligibleRoadmaps.find(candidate => candidate.placements.some(placement => placement.itemId === item.id));
+            return { kind: hit.kind, id: hit.id, title: hit.label, ...(roadmap ? { slug: roadmap.slug,
+              href: `/roadmaps/${encodeURIComponent(roadmap.slug)}` } : {}),
+              ...(item && itemRoadmap ? { href: `/roadmaps/${encodeURIComponent(itemRoadmap.slug)}/items/${encodeURIComponent(item.id)}` } : {}) };
+          }),
+          entities: exactHits.map(hit => ({ kind: hit.kind === 'ITEM' ? 'ITEM' : hit.kind === 'ROADMAP'
+            ? (eligibleRoadmaps.find(roadmap => roadmap.id === hit.id)?.kind === 'SKILL_BASED' ? 'SKILL_ROADMAP' : 'ROLE_ROADMAP')
+            : 'ITEM', id: hit.id, title: hit.label, fingerprint: serviceBodyHash(hit) })),
+        });
+        const passages = eligibleRoadmaps.flatMap(roadmap => {
+          const ref = roadmapRefs.find(candidate => isRoadmapRef(candidate) && candidate.id === roadmap.id);
+          const context = eligibleContexts.find(candidate => ref && serviceBodyHash(candidate.ref) === serviceBodyHash(ref));
+          const passage = context && roadmapOverviewPassage(context, roadmap, catalog.dataset);
+          return passage ? [passage] : [];
+        });
+        if (passages.length) {
+          packet = addEvidence(projectKnowledgePassages(passages, run.payloadExpiresAt.toISOString()));
+          lastBundle = { ...bundle, retrievalReason: 'MATCH', passages: [...bundle.passages, ...passages] };
+          bundle = lastBundle;
+          await this.prisma.aiUnifiedRun.updateMany({ where: { ...failureFence, status: 'RUNNING' },
+            data: { contextHash: packet.packetHash, contextPacket: json(packet), goalHash: packet.goalHash } });
+          run = { ...run, contextHash: packet.packetHash, contextPacket: packet as unknown as Prisma.JsonValue, goalHash: packet.goalHash };
+        }
+        const eligibleRoadmapContexts = eligibleContexts.filter(context => {
+          const ref = context.ref;
+          return isRoadmapRef(ref) && eligibleRoadmaps.some(roadmap => roadmap.id === ref.id);
+        });
+        const publicProjections = buildSelectedSourceProjections(eligibleRoadmapContexts, catalog.dataset, 'OVERVIEW');
+        for (const roadmap of eligibleRoadmaps) {
+          const projection = publicProjections.find(candidate => isRoadmapRef(candidate.ref) && candidate.ref.id === roadmap.id);
+          if (!projection) continue;
+          const placements = projection.includedItems.slice(0, COMPANION_BOUNDS.supportingCards).flatMap(item => {
+            const placement = roadmap.placements.find(candidate => candidate.itemId === item.id);
+            if (!placement) return [];
+            return [{ itemId: item.id, title: item.title,
+              ...(item.summary ? { summary: item.summary } : {}),
+              href: `/roadmaps/${encodeURIComponent(roadmap.slug)}/items/${encodeURIComponent(item.id)}`,
+              sourceRoadmapId: roadmap.id, sourcePlacementId: placement.id,
+              ...(placement.groupId ? { groupId: placement.groupId } : {}), ...(item.groupTitle ? { groupTitle: item.groupTitle } : {}),
+              order: placement.order }];
+          });
+          const relationLimit = 10;
+          const relations = roadmap.relations.slice(0, relationLimit).map(relation => ({ fromPlacementId: relation.fromPlacementId,
+            toPlacementId: relation.toPlacementId, type: relation.type, ...(relation.reason ? { reason: relation.reason.slice(0, 300) } : {}) }));
+          const overviewSurvived = packet.passages.some(passage => passage.sourceRef.entityId === roadmap.id
+            && passage.sourceRef.sectionLocator?.endsWith('.overview'));
+          const complete = projection.coverage === 'COMPLETE' && placements.length === projection.totalItemCount
+            && overviewSurvived && roadmap.relations.length <= relationLimit;
+          observations.push({ capability: 'read_public_roadmap', status: complete ? 'OK' : 'INCOMPLETE', data: {
+            id: roadmap.id, kind: roadmap.kind, title: roadmap.title, slug: roadmap.slug,
+            href: `/roadmaps/${encodeURIComponent(roadmap.slug)}`, totalItemCount: projection.totalItemCount,
+            includedItemCount: placements.length, omittedItemCount: projection.totalItemCount - placements.length,
+            totalGroupCount: roadmap.groups.length, groups: projection.groups ?? [], coverage: complete ? 'COMPLETE' : 'PARTIAL',
+            items: placements, relations, totalRelationCount: roadmap.relations.length,
+          } });
+        }
+      }
+    }
+    const normalizedOwnerRequest = input.text.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLocaleLowerCase('vi-VN');
+    const needsOwnerStructure = packet.queryPurpose === 'OWNED_ROADMAP_READ'
+      || (packet.sourceMode === 'SELECTED' && effectiveRefs.some(ref => ref.kind === 'MY_ROADMAP' && ref.id === resolvedOwnerTarget?.planId))
+      || /\b(?:add|rename|move|reorder|remove|delete|create|merge|split)\b/u.test(normalizedOwnerRequest)
+      || /(?:them|doi ten|di chuyen|sap xep|xoa|tao|gop|tach)\b/u.test(normalizedOwnerRequest);
+    let hasOwnerRows = false;
+    if (scopedRead && needsOwnerStructure && resolvedOwnerTarget && typeof this.contexts.getUserRoadmapDetail === 'function') {
       try {
         const readOwnedSnapshot = async (target: { planId: string; expectedRevision: number }) => {
-          const raw = await this.contexts.getUserRoadmapDetail(actor, target.planId, signal, { limit: 20 });
-          const page = agentReadPageV1Schema(agentRoadmapReadDetailRowV1Schema).safeParse(raw);
-          const provenance = page.success && page.data.status === 'OK' ? page.data.provenance : undefined;
-          const validOwner = Boolean(provenance && provenance.owner === 'LEARNING'
-            && provenance.exportDisposition === 'OWNER_SCOPED_READ'
-            && provenance.entityRefs.length === 1 && provenance.entityRefs[0]?.kind === 'MY_ROADMAP'
-            && provenance.entityRefs[0].id === target.planId);
-          const completeOk = Boolean(page.success && page.data.status === 'OK' && page.data.complete && !page.data.omissions.length && validOwner);
-          const targetMatches = completeOk && provenance?.roadmapRevision === target.expectedRevision;
-          return { page, provenance, completeOk, targetMatches };
+          const rows: AgentRoadmapReadDetailRowV1[] = [];
+          const seenCursors = new Set<string>();
+          const omissions: unknown[] = [];
+          let cursor: string | undefined;
+          let sourceFingerprint: string | number | undefined;
+          let roadmapRevision: number | undefined;
+          for (let pageNumber = 0; pageNumber < 10; pageNumber += 1) {
+            const raw = await this.contexts.getUserRoadmapDetail(actor, target.planId, signal,
+              { limit: 20, ...(cursor ? { cursor } : {}) });
+            const parsed = agentReadPageV1Schema(agentRoadmapReadDetailRowV1Schema).safeParse(raw);
+            if (!parsed.success) return { status: 'UNAVAILABLE' as const, completeOk: false, targetMatches: false };
+            const page = parsed.data;
+            if (page.status !== 'OK' && page.status !== 'NO_MATCH') {
+              return { status: page.status === 'STALE' ? 'SOURCE_CHANGED' as const : page.status,
+                safeReason: page.safeReason, completeOk: false, targetMatches: false };
+            }
+            const provenance = page.provenance;
+            const validOwner = provenance.owner === 'LEARNING' && provenance.exportDisposition === 'OWNER_SCOPED_READ'
+              && provenance.entityRefs.length === 1 && provenance.entityRefs[0]?.kind === 'MY_ROADMAP'
+              && provenance.entityRefs[0].id === target.planId && Number.isSafeInteger(provenance.roadmapRevision);
+            if (!validOwner || sourceFingerprint !== undefined && sourceFingerprint !== provenance.revisionOrFingerprint
+              || roadmapRevision !== undefined && roadmapRevision !== provenance.roadmapRevision) {
+              return { status: 'SOURCE_CHANGED' as const, completeOk: false, targetMatches: false };
+            }
+            sourceFingerprint = provenance.revisionOrFingerprint;
+            roadmapRevision = provenance.roadmapRevision;
+            if (page.status === 'NO_MATCH') {
+              return { status: 'NO_MATCH' as const, completeOk: true, targetMatches: roadmapRevision === target.expectedRevision,
+                provenance, rows, omissions };
+            }
+            omissions.push(...page.omissions);
+            rows.push(...page.data);
+            if (new Set(rows.map(row => row.placementId)).size !== rows.length) {
+              return { status: 'INCOMPLETE' as const, completeOk: false, targetMatches: false, provenance, rows, omissions };
+            }
+            if (page.complete) {
+              const completeOk = omissions.length === 0;
+              return { status: completeOk ? 'OK' as const : 'INCOMPLETE' as const, completeOk,
+                targetMatches: roadmapRevision === target.expectedRevision, provenance, rows, omissions };
+            }
+            if (!page.nextCursor || seenCursors.has(page.nextCursor)) {
+              return { status: 'INCOMPLETE' as const, completeOk: false, targetMatches: roadmapRevision === target.expectedRevision, provenance, rows, omissions };
+            }
+            seenCursors.add(page.nextCursor);
+            cursor = page.nextCursor;
+          }
+          return { status: 'INCOMPLETE' as const, completeOk: false, targetMatches: roadmapRevision === target.expectedRevision, provenance: undefined, rows, omissions };
         };
         let read = await readOwnedSnapshot(resolvedOwnerTarget);
         if (!read.targetMatches && read.completeOk) {
@@ -1582,10 +1794,11 @@ export class UnifiedCompanionService {
               { kind: 'MY_ROADMAP', id: resolvedOwnerTarget.planId },
               ...effectiveRefs.filter(ref => !(ref.kind === 'MY_ROADMAP' && ref.id === resolvedOwnerTarget!.planId)),
             ];
-            const refreshed = await this.buildContext(actor, run, input.text,
+          const refreshed = await this.buildContext(actor, run, input.text,
               scopedRefs.slice(0, COMPANION_BOUNDS.contextRefs), signal,
               { constraints: [...preferenceConstraints, ...memoryConstraints], dataClass: 'OWNER_SCOPED_READ', preferenceRefs,
-                ...(personalizationWithMemory ? { personalization: personalizationWithMemory } : {}) });
+              ...(personalizationWithMemory ? { personalization: personalizationWithMemory } : {}),
+              ...(input.contextSnapshot ? { contextSnapshot: input.contextSnapshot, summaryRefs: input.contextRefs ?? [] } : {}) });
             if (refreshed.ownerActionTarget && refreshed.ownerActionTarget.planId === resolvedOwnerTarget.planId) {
               const mergedRefresh = mergeHistory(refreshed.packet);
               packet = mergedRefresh.packet;
@@ -1595,6 +1808,7 @@ export class UnifiedCompanionService {
               lastBundle = bundle;
               resolvedOwnerTarget = refreshed.ownerActionTarget;
               localNextStep = refreshed.localNextStep;
+              contextSummary = refreshed.contextSummary;
               await this.prisma.aiUnifiedRun.updateMany({ where: { ...failureFence, status: 'RUNNING' },
                 data: { contextHash: packet.packetHash, contextPacket: json(packet), goalHash: packet.goalHash } });
               run = { ...run, contextHash: packet.packetHash, contextPacket: packet as unknown as Prisma.JsonValue, goalHash: packet.goalHash };
@@ -1602,23 +1816,40 @@ export class UnifiedCompanionService {
           }
           read = await readOwnedSnapshot(resolvedOwnerTarget);
         }
-        if (read.targetMatches && read.page.success && read.page.data.status === 'OK') {
-          const groups = [...new Map(read.page.data.data.map(row => [row.group.id, row.group])).values()]
+        if (read.targetMatches && (read.status === 'OK' || read.status === 'INCOMPLETE') && read.rows.length) {
+          hasOwnerRows = true;
+          const complete = read.status === 'OK';
+          const groups = [...new Map(read.rows.map(row => [row.group.id, row.group])).values()]
             .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id))
-            .map(({ id, title, order, parentId }) => ({ id, title, order, ...(parentId ? { parentId } : {}) }));
-          const placements = read.page.data.data.map(row => ({ placementId: row.placementId, itemId: row.itemRef.id, itemTitle: row.itemTitle,
-            groupId: row.group.id, order: row.order }))
+            .map(group => complete ? { ...group, itemCount: read.rows.filter(row => row.group.id === group.id).length } : group);
+          const placements = read.rows.map(row => ({
+            placementId: row.placementId, itemId: row.itemRef.id, itemTitle: row.itemTitle,
+            groupId: row.group.id, groupTitle: row.group.title, group: row.group, order: row.order,
+            importance: row.importance, ...(row.branchId ? { branchId: row.branchId } : {}),
+            ...(row.choiceMembership ? { choiceMembership: row.choiceMembership } : {}), relations: row.relations,
+          }))
             .sort((left, right) => left.order - right.order || left.placementId.localeCompare(right.placementId));
-          observations.push({ capability: 'read_owned_roadmap', status: 'OK', data: {
-            revision: resolvedOwnerTarget.expectedRevision, complete: true, groups, placements,
+          observations.push({ capability: 'read_owned_roadmap', status: read.status, data: {
+            revision: resolvedOwnerTarget.expectedRevision, complete, groups, placements,
+            ...(complete ? { totalPlacementCount: placements.length, populatedGroupCount: groups.length } : {}),
           } });
         } else {
-          observations.push({ capability: 'read_owned_roadmap', status: 'SOURCE_CHANGED' });
+          const readStatus = read.status === 'OK' ? (read.targetMatches ? 'NO_MATCH' : 'SOURCE_CHANGED') : read.status;
+          observations.push({ capability: 'read_owned_roadmap', status: readStatus,
+            ...(read.safeReason ? { reason: read.safeReason } : {}),
+            ...(read.status === 'INCOMPLETE' ? { data: { complete: false, omissionCount: read.omissions.length } } : {}) });
         }
       } catch (err) {
         if (signal.aborted) throw err;
-        observations.push({ capability: 'read_owned_roadmap', status: 'UNAVAILABLE' });
+        const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+        observations.push({ capability: 'read_owned_roadmap', status: ['SOURCE_UNAVAILABLE', 'SOURCE_CHANGED', 'DENIED', 'NO_MATCH', 'INCOMPLETE'].includes(code)
+          ? code : 'UNAVAILABLE' });
       }
+    }
+    if (packet.sourceMode === 'SELECTED' && packet.queryPurpose === 'OWNED_ROADMAP_READ'
+      && effectiveRefs.length === 1 && effectiveRefs[0]?.kind === 'MY_ROADMAP'
+      && !hasOwnerRows && !localNextStep && !selectedSessionSummary && !selectedArtifactSummary && !packet.passages.length) {
+      throw operatorError('SOURCE_UNAVAILABLE', 503);
     }
     const workflowClarificationReply = Boolean(priorWorkingState?.roadmapWorkflow?.pendingQuestion && !explicitTopicSwitch);
     const activeWorkflowGoal = workflowClarificationReply
@@ -1665,6 +1896,10 @@ export class UnifiedCompanionService {
           'When context.sourceMode is SELECTED, prioritize context.selectedSources and context.selectedRefIds first; read actual passage explanations and examples rather than only titles. If the learner asks an unrelated question not covered by the selected source(s), explicitly state that the selected source does not cover this topic before offering any clearly labeled general explanation with sourceRefIds: [].',
           'Clearly distinguish three knowledge origins in your prose when relevant: (1) verified NexEdu Catalog passages (cited via sourceRefIds), (2) approved external/Internet documentation passages (sourceOwner EXTERNAL, explicitly noted as external web documentation with their URL), and (3) general model knowledge (explicitly framed as general foundational knowledge without fake citations).',
           'Use ANSWER for a useful direct explanation, CLARIFY only for missing essential information, READ for public Catalog/external knowledge or authorized metadata.',
+          'For Catalog discovery, use the server-provided search/read observations and overview passages before answering. When giving a roadmap or item recommendation, use its exact server-provided href; never construct or guess a URL. Numbered items and group order are display structure only, not a prerequisite sequence. State prerequisites or recommended-before relationships only when the observed relation records explicitly provide that edge and type.',
+          'Use verified rows and passages from partial public or owned sources for ordinary questions. Mention a gap briefly only if it affects the answer. Never expose coverage flags, internal IDs or technical omission details. If no usable evidence exists for the requested source, say so and ask the learner to check or reselect it. Do not ask for renewed consent or publication to use supplied evidence.',
+          'For an owner roadmap, use the already supplied read_owned_roadmap observation when present. Never call search_owned_roadmaps or read_owned_roadmap; owner export is not available through those tools.',
+          'Use totalPlacementCount and each group.itemCount from a complete owner observation for exact counts of readable placements. populatedGroupCount counts only groups represented by these placements; it does not establish the total number of owner groups, since empty groups may be absent. Do not state exact counts for thematic clusters you infer; distinguish your thematic grouping from owner-defined groups. Never infer totals from partial data.',
           'A request to research and compare explicit alternatives against multiple mandatory criteria requires KNOWLEDGE_ANALYST delegation and a criterionAssessment matrix, even when you already know the likely answer or no alternative appears feasible. The learner need not name the specialist. READ gathers evidence for that delegation; it does not turn this research request into a direct ANSWER. Ordinary comparisons or explanations without that research/decision requirement can still be answered directly.',
           'When the learner requires official documentation or version-specific evidence, use READ to acquire the relevant concrete documentation before delegating unless existing passages already cover the requested requirements. A publisher match or a document title alone is not evidence coverage. Prefer the documentation for the named product or feature over adjacent tools or protocol setup pages, and use a follow-up READ when the operative explanation is missing. Keep this research within two READ rounds, then pass explicit remaining evidence gaps to the Analyst.',
           'When working.workflowMode is ROADMAP, the learner has already selected Create/Edit My Roadmap mode: do NOT answer with a generic Q&A explanation or ask whether they want a roadmap. Keep working.roadmapWorkflow.activeGoal as the primary roadmap goal when processing clarification replies; emit CLARIFY with at most one concise bundled question only when essential info is missing; otherwise immediately READ relevant Catalog roadmaps/items (search_public_roadmaps + read_public_roadmap) and emit PREPARE (ROADMAP_COMPOSITION, ROADMAP_STRUCTURE_EDIT, or ROADMAP_ITEM_ACTION) with reasonable defaults so the Preview generates automatically.',
@@ -1723,7 +1958,10 @@ export class UnifiedCompanionService {
           sourceTurnIds: working.sourceTurnIds, summaryHash: working.summaryHash };
         requiredSources = new Map(packet.passages.filter(passage => historyRefIds.includes(passage.sourceRef.refId))
           .map(passage => [passage.sourceRef.refId, serviceBodyHash(passage)]));
-        observations.splice(0, observations.length, ...storedInput.observations);
+        const freshOwnedRead = observations.filter((observation) => (observation as { capability?: unknown } | null)?.capability === 'read_owned_roadmap');
+        observations.splice(0, observations.length,
+          ...(storedInput.observations as unknown[]).filter((observation) => (observation as { capability?: unknown } | null)?.capability !== 'read_owned_roadmap'),
+          ...freshOwnedRead);
         const restoredPacket = await this.assertPacketCurrent(actor, packet, signal);
         if (restoredPacket.packetHash !== packet.packetHash) throw operatorError('STALE_TASK');
         if (run.contextHash !== packet.packetHash) {
@@ -1777,9 +2015,19 @@ export class UnifiedCompanionService {
             continue;
           }
           if (call.name === 'search_public_knowledge') {
+            const selectedSources = packet.sourceMode === 'SELECTED' ? packet.selectedSources ?? [] : [];
+            const selectedRoadmapIds = selectedSources.flatMap(source => isRoadmapRef(source.ref) ? [source.ref.id] : []);
+            const selectedItemIds = selectedSources.flatMap(source => source.ref.kind === 'ITEM' && !source.ref.roadmapId ? [source.ref.id] : []);
+            if (packet.sourceMode === 'SELECTED' && !selectedRoadmapIds.length && !selectedItemIds.length) {
+              observations.push({ capability: call.name, status: 'NO_MATCH' });
+              continue;
+            }
+            const retrievalOptions = { purpose: 'MAIN' as const,
+              ...(selectedRoadmapIds.length ? { selectedRoadmapIds } : {}),
+              ...(selectedItemIds.length ? { selectedItemIds } : {}) };
             const retrieved = typeof this.grounding.retrieveCompanionKnowledgeWithDiagnostics === 'function'
-              ? await this.grounding.retrieveCompanionKnowledgeWithDiagnostics(call.args.query, signal, { purpose: 'MAIN' })
-              : { bundle: await this.grounding.retrieveCompanionKnowledge(call.args.query, signal, {}) };
+              ? await this.grounding.retrieveCompanionKnowledgeWithDiagnostics(call.args.query, signal, retrievalOptions)
+              : { bundle: await this.grounding.retrieveCompanionKnowledge(call.args.query, signal, retrievalOptions) };
             const added = retrieved.bundle.passages.slice(0, call.args.limit);
             const mapped = projectKnowledgePassages(added, run.payloadExpiresAt.toISOString());
             if (mapped.length) {
@@ -1841,6 +2089,7 @@ export class UnifiedCompanionService {
               kind: roadmap.kind,
               title: roadmap.title,
               slug: roadmap.slug,
+              href: `/roadmaps/${encodeURIComponent(roadmap.slug)}`,
               itemCount: new Set(roadmap.placements.map(p => p.itemId)).size,
             }));
             const entities = ranked.map(roadmap => ({
@@ -1921,6 +2170,8 @@ export class UnifiedCompanionService {
                     id: roadmap.id,
                     kind: roadmap.kind,
                     title: roadmap.title,
+                    slug: roadmap.slug,
+                    href: `/roadmaps/${encodeURIComponent(roadmap.slug)}`,
                     description: roadmap.description,
                     fingerprint: roadmapFingerprint,
                     projection: projectionMode,
@@ -1934,6 +2185,7 @@ export class UnifiedCompanionService {
                         sourcePlacementId: placement.id,
                         sourceRoadmapId: roadmap.id,
                         ...(item ? { title: item.title } : {}),
+                        href: `/roadmaps/${encodeURIComponent(roadmap.slug)}/items/${encodeURIComponent(placement.itemId)}`,
                         ...(placement.groupId && groupTitleById.get(placement.groupId) ? { groupTitle: groupTitleById.get(placement.groupId) } : {}),
                       };
                     }),
@@ -2045,6 +2297,7 @@ export class UnifiedCompanionService {
           if (done.count !== 1) throw operatorError('STALE_TASK');
         }
         return { status: 'COMPLETED', dispatchState: 'SENT', answerOrigin: settledOrigin, bundle: emptyBundle(input.text),
+          contextSummary,
           ...(decision.schemaVersion === 2 ? { memoryCandidates: decision.memoryCandidates } : {}),
           answer: projectUnifiedDecision({ schemaVersion: 1, kind: 'ANSWER', text, sourceRefIds: [] }, packet) };
       }
@@ -2144,6 +2397,7 @@ export class UnifiedCompanionService {
       if (showLocalNext && localNextStep) answer.blocks.push({ evidence: 'GENERAL', citationRefs: [],
         text: `Theo vị trí đọc và thứ tự trong lộ trình của bạn, mục gợi ý tiếp theo là [${localNextStep.title}](${localNextStep.href}). Thứ tự này không tự chứng minh điều kiện tiên quyết.` });
       return { status: 'COMPLETED', dispatchState: 'SENT', answerOrigin: settledOrigin, answer, bundle,
+        contextSummary,
         ...(decision.schemaVersion === 2 && 'memoryCandidates' in decision ? { memoryCandidates: decision.memoryCandidates } : {}),
         ...(showLocalNext ? { answerPurpose: 'PERSONAL_ROADMAP_READ' as const } : {}) };
     }

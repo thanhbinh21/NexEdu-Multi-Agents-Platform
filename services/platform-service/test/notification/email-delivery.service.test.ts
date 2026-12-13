@@ -31,14 +31,15 @@ describe('EmailDeliveryService bounded delivery lanes', () => {
     const second = deferred<{ simulated: boolean }>();
     mail.sendAuthEmail.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     mail.sendCreatorInvitationEmail.mockResolvedValue({ simulated: false, messageId: 'message-1' });
-    mail.sendEmail.mockResolvedValue(undefined);
+    mail.sendEmail.mockResolvedValue({ skippedByConfig: true, reason: 'MOCKED' });
     const service = new EmailDeliveryService(new DrainTracker());
     const criticalA = service.sendAuthEmail({ to: 'a@example.com', idempotencyKey: 'critical-a', subject: '', text: '', html: '' });
     const criticalB = service.sendAuthEmail({ to: 'b@example.com', idempotencyKey: 'critical-b', subject: '', text: '', html: '' });
 
     await expect(service.sendAuthEmail({ to: 'c@example.com', idempotencyKey: 'critical-c', subject: '', text: '', html: '' }))
       .rejects.toThrow('AUTH_EMAIL_UNAVAILABLE');
-    await expect(service.sendNotificationEmail('bulk@example.com', 'subject', '<p>body</p>')).resolves.toBeUndefined();
+    await expect(service.sendNotificationEmail('bulk@example.com', 'subject', '<p>body</p>'))
+      .resolves.toEqual({ skippedByConfig: true, reason: 'MOCKED' });
     expect(mail.sendAuthEmail).toHaveBeenCalledTimes(2);
     expect(mail.sendEmail).toHaveBeenCalledOnce();
 
@@ -48,7 +49,7 @@ describe('EmailDeliveryService bounded delivery lanes', () => {
   });
 
   it('rejects saturated bulk work as retryable while the critical lane remains available', async () => {
-    const bulk = deferred<void>();
+    const bulk = deferred<{ skippedByConfig: true; reason: 'MOCKED' }>();
     mail.sendEmail.mockReturnValueOnce(bulk.promise);
     mail.sendAuthEmail.mockResolvedValue({ simulated: true });
     const service = new EmailDeliveryService(new DrainTracker());
@@ -61,7 +62,7 @@ describe('EmailDeliveryService bounded delivery lanes', () => {
     expect(mail.sendEmail).toHaveBeenCalledOnce();
     expect(mail.sendAuthEmail).toHaveBeenCalledOnce();
 
-    bulk.resolve();
+    bulk.resolve({ skippedByConfig: true, reason: 'MOCKED' });
     await activeBulk;
   });
 

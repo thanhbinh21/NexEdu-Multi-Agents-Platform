@@ -22,7 +22,8 @@ const mailerMocks = vi.hoisted(() => ({
     }
   },
 }));
-vi.mock('../../src/notification/resend.adapter.js', () => ({
+vi.mock('../../src/notification/resend.adapter.js', async original => ({
+  ...await original<typeof import('../../src/notification/resend.adapter.js')>(),
   sendEmail: mailerMocks.sendEmail,
   sendAdminNotificationEmail: mailerMocks.sendAdminNotificationEmail,
   sendAuthEmail: mailerMocks.sendAuthEmail,
@@ -232,6 +233,8 @@ describe('NotificationController', () => {
       prismaMock.notification.count.mockResolvedValue(0);
 
       await notificationController.listMyNotifications(req, res);
+      expect(prismaMock.notification.findMany.mock.calls[0][0].where).toMatchObject({ OR: [{ sourceResourceType: null }, { sourceResourceType: { not: 'DUAL_NOTIFICATION' } }] });
+      expect(prismaMock.notification.count.mock.calls[0][0].where).toMatchObject({ OR: [{ sourceResourceType: null }, { sourceResourceType: { not: 'DUAL_NOTIFICATION' } }] });
       expect(res.status).toHaveBeenCalledWith(200);
       expect(jsonMock).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1302,6 +1305,79 @@ describe('NotificationController', () => {
   });
 
   describe('sendDirectAdminNotification', () => {
+    const direct = {
+      commandId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      recipientUserId: 'learner-1', title: 'Title', body: 'Body', channel: 'BOTH',
+    } as const;
+
+    beforeEach(() => {
+      vi.spyOn(userLib, 'getUserData').mockResolvedValue({
+        id: 'learner-1', name: 'Learner', email: 'learner@example.test', role: 'LEARNER', status: 'ACTIVE',
+      });
+      let unlock: Promise<unknown> = Promise.resolve();
+      prismaMock.$transaction = (run: (tx: unknown) => Promise<unknown>) => {
+        const previous = unlock;
+        const result = run({ notification: prismaMock.notification, $executeRaw: () => previous });
+        unlock = result.catch(() => {});
+        return result;
+      };
+      prismaMock.notification.create.mockImplementation(({ data }: any) =>
+        prismaMock.notification.upsert({ where: { eventId: data.eventId }, create: data, update: {} }));
+    });
+
+    it('dispatches once across concurrent calls and lost ACK, binding actor and payload', async () => {
+      const rows = installNotificationStore(prismaMock);
+      const service = new NotificationService(prismaMock);
+      const send = (admin = 'admin', input = direct) =>
+        service.sendDirectAdminNotification(input, admin, 'trace', mailerMocks.sendAdminNotificationEmail);
+      await Promise.all([send(), send()]);
+      await expect(send()).resolves.toMatchObject({ emailOutcome: 'DEV_SINK' });
+      expect(rows.size).toBe(2);
+      expect(mailerMocks.sendAdminNotificationEmail).toHaveBeenCalledTimes(1);
+      await expect(send('other')).resolves.toMatchObject({ code: 409 });
+      await expect(send('admin', { ...direct, body: 'Changed' } as any)).resolves.toMatchObject({ code: 409 });
+    });
+
+    it('does not confirm an old SENT row without provider proof', async () => {
+      const rows = installNotificationStore(prismaMock);
+      const send = () => new NotificationService(prismaMock).sendDirectAdminNotification(
+        direct, 'admin', 'trace', mailerMocks.sendAdminNotificationEmail,
+      );
+      mailerMocks.sendAdminNotificationEmail.mockResolvedValueOnce({
+        deliveryMode: 'RESEND', simulated: false, messageId: 'accepted',
+      });
+      await send();
+      await expect(send()).resolves.toMatchObject({ emailOutcome: 'SENT' });
+      delete rows.get(`admin-direct:${direct.commandId}:email`)!.metadata.messageId;
+      await expect(send()).resolves.toMatchObject({ emailOutcome: 'UNCERTAIN' });
+      expect(mailerMocks.sendAdminNotificationEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it('never sends when the second channel cannot be persisted', async () => {
+      installNotificationStore(prismaMock);
+      prismaMock.notification.create.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('insert'));
+      await expect(new NotificationService(prismaMock).sendDirectAdminNotification(
+        direct, 'admin', 'trace', mailerMocks.sendAdminNotificationEmail,
+      )).rejects.toThrow('insert');
+      expect(mailerMocks.sendAdminNotificationEmail).not.toHaveBeenCalled();
+    });
+
+    it.each(['missing', 'malformed', 'write', 'timeout'])('keeps %s receipt uncertain on readback', async (fault) => {
+      const rows = installNotificationStore(prismaMock);
+      const sendMail = vi.fn(async () => {
+        if (fault === 'timeout') throw new Error('timeout');
+        if (fault === 'missing') return;
+        if (fault === 'malformed') return { deliveryMode: 'RESEND', simulated: false, messageId: 'bad id' } as const;
+        prismaMock.notification.update.mockRejectedValueOnce(new Error('write'));
+        return { deliveryMode: 'RESEND', simulated: false, messageId: 'accepted' } as const;
+      });
+      const send = () => new NotificationService(prismaMock).sendDirectAdminNotification(direct, 'admin', 'trace', sendMail);
+      await expect(send()).resolves.toMatchObject({ emailOutcome: 'UNCERTAIN' });
+      await expect(send()).resolves.toMatchObject({ emailOutcome: 'UNCERTAIN' });
+      expect(rows.get(`admin-direct:${direct.commandId}:email`)?.lastError).toBe('EMAIL_DELIVERY_UNCERTAIN');
+      expect(sendMail).toHaveBeenCalledTimes(1);
+    });
+
     it('creates ONLY an EMAIL row when channel is EMAIL and records DEV_SINK as MOCKED', async () => {
       const rows = installNotificationStore(prismaMock);
       vi.mocked(userLib.getUserStatus).mockResolvedValue({ ok: true, id: 'admin-123', role: 'ADMIN', status: 'ACTIVE' });

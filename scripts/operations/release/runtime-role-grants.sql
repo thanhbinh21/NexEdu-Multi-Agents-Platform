@@ -106,6 +106,7 @@ BEGIN
         ('learning_operator_operations', 'SELECT, INSERT, UPDATE, DELETE'),
         ('learning_operator_tasks', 'SELECT, INSERT, UPDATE, DELETE'),
         ('learning_operator_usage_attempts', 'SELECT, INSERT, UPDATE, DELETE'),
+        ('research_delegations', 'SELECT, INSERT, UPDATE, DELETE'),
         ('research_tasks', 'SELECT, INSERT, UPDATE, DELETE'),
         ('ai_governance_config', 'SELECT, INSERT, UPDATE'),
         ('ai_governance_revisions', 'SELECT, INSERT')

@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Check, Pencil, Search, Trash2 } from 'lucide-react';
 import { canSelectCareerEvidence, resolveCareerSkillItems, validCareerSkillLabel } from '@lms/types';
-import type { CareerPriority, CareerRequirement, CareerReviewedSkill, CareerSkillCategory, RoadmapDataset } from '@lms/types';
+import type { CareerEvidenceAnalysis, CareerPriority, CareerRequirement, CareerReviewedSkill, CareerSkillCategory, RoadmapDataset } from '@lms/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -21,10 +21,21 @@ const gapLabels: Record<CareerReviewedSkill['gap'], string> = {
   CV_ONLY: 'Từ CV', JD_ONLY: 'Từ JD', MANUAL: 'Tự thêm',
 };
 
+const contextLabels = {
+  NO_EXPERIENCE: 'Chưa có kinh nghiệm', LIMITED: 'Đã tiếp xúc, chưa thành thạo',
+  LISTED: 'Chỉ liệt kê', LEARNING: 'Đang học', IMPLEMENTED: 'Đã triển khai', OPERATED: 'Đã vận hành',
+  WANTS_TO_LEARN: 'Muốn học', PRIMARY_DUTY: 'Nhiệm vụ chính', MUST: 'Bắt buộc', NICE: 'Điểm cộng',
+  ALTERNATIVE: 'Có thể thay thế', UNCLEAR: 'Chưa rõ',
+};
+const adviceLabels = {
+  CONFIRM: 'Kiểm tra lại', ASK_LEARNER: 'Bạn tự đánh giá thêm', LEARN_FIRST: 'Nên học trước',
+  REVIEW_IF_WANTED: 'Có thể ôn lại', LOWER_PRIORITY: 'Có thể học sau', ABSTAIN: '',
+};
+
 const mappingLabels = {
-  EXACT: 'Có nội dung học',
-  PARTIAL: 'Có nội dung học',
-  UNSUPPORTED: 'Chưa có nội dung',
+  EXACT: 'Có mục phù hợp',
+  PARTIAL: 'Khớp một phần',
+  UNSUPPORTED: 'Không tìm thấy chủ đề phù hợp',
   AMBIGUOUS: 'Cần xác nhận nội dung',
   NEGATED: 'Ngoài yêu cầu',
   PENDING: 'Chưa kiểm tra Catalog',
@@ -39,15 +50,52 @@ const coverageBadgeClass = {
   PENDING: 'border-border bg-muted text-muted-foreground',
 } as const;
 
-export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onBulkSelect, onRename, onRemove, evidenceText }: {
+function TopicChoices({ dataset, skill, preference, onChange, busy }: {
+  dataset: RoadmapDataset; skill: CareerReviewedSkill; preference?: string[];
+  onChange: (ids?: string[]) => void; busy: boolean;
+}) {
+  const topics = useMemo(() => {
+    const defaults = resolveCareerSkillItems(dataset, skill.label).itemIds;
+    const allowed = resolveCareerSkillItems(dataset, skill.label, undefined, true).itemIds;
+    const items = new Map(dataset.items.map(item => [item.id, item]));
+    return { defaults, choices: allowed.flatMap(id => items.get(id) ?? []) };
+  }, [dataset, skill.label]);
+  if (topics.choices.length < 2) return null;
+  const selected = preference ?? topics.defaults;
+  return <details className="pl-6 text-xs">
+    <summary className="cursor-pointer font-medium text-primary">Chọn chủ đề ({selected.length}/{topics.choices.length})</summary>
+    <p className="my-2 text-muted-foreground">Chọn riêng từ 1 đến 20 mục. Các mục liên quan có thể chỉ khớp một phần.</p>
+    {selected.length > 20 && <p className="text-muted-foreground">Đang dùng toàn bộ mặc định. Chọn một mục để bắt đầu danh sách riêng.</p>}
+    {topics.choices.map(item => {
+      if (selected.length > 20) return <button key={item.id} type="button" disabled={busy}
+        className="block py-1.5 text-left text-primary underline" onClick={() => onChange([item.id])}>{item.title}</button>;
+      const checked = selected.includes(item.id);
+      return <label key={item.id} className="flex items-start gap-2 py-1.5">
+        <Checkbox checked={checked} disabled={busy || (checked ? selected.length === 1 : selected.length >= 20)}
+          onChange={() => onChange(checked ? selected.filter(id => id !== item.id) : [...selected, item.id])} />
+        <span>{item.title}{topics.defaults.includes(item.id) && ' · Mặc định'}</span>
+      </label>;
+    })}
+    {preference && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => onChange()}>Về mặc định</Button>}
+  </details>;
+}
+
+export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onBulkSelect, onRename, onRemove, evidenceText,
+  onIntent, onPriority, priorities, preferences, onItems, catalogRefs, analysis, experience, onExperience }: {
+  experience?: Record<string, string>;
+  onExperience?: (skill: CareerReviewedSkill, value: string) => void;
+  analysis?: CareerEvidenceAnalysis[];
   skills: CareerReviewedSkill[];
   dataset: RoadmapDataset | null;
   busy: boolean;
   priorities?: Record<string, CareerPriority>;
+  preferences?: Record<string, string[]>;
+  catalogRefs?: Record<string, unknown>;
+  onItems?: (key: string, ids?: string[]) => void;
   onSelect: (skill: CareerReviewedSkill, selected: boolean) => void;
   onBulkSelect: (skills: CareerReviewedSkill[], selected: boolean) => void;
   onIntent?: (skill: CareerReviewedSkill, intent: 'LEARN' | 'REVIEW') => void;
-  onPriority?: (skill: CareerReviewedSkill, priority: CareerPriority) => void;
+  onPriority?: (skill: CareerReviewedSkill, priority: CareerPriority | 'AUTO') => void;
   onRename: (skillKey: string | null, label: string) => void;
   onRemove: (skillKey: string) => void;
   evidenceText: (evidence: CareerRequirement) => string;
@@ -57,8 +105,9 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
   const [edit, setEdit] = useState<{ key: string | null; label: string } | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const mappingStatuses = useMemo(() => new Map(skills.map((skill) => {
-    const relevant = skill.evidence.find((entry) => entry.sourceKind === 'JD' && entry.scope && !entry.negated);
-    return [skill.skillKey, dataset ? resolveCareerSkillItems(dataset, skill.label, relevant?.scope).status : 'PENDING'] as const;
+    const scopes = skill.evidence.filter(entry => entry.sourceKind === 'JD' && entry.scope && canSelectCareerEvidence(entry));
+    const status = dataset && scopes.length <= 1 ? resolveCareerSkillItems(dataset, skill.label, scopes[0]?.scope).status : 'PENDING';
+    return [skill.skillKey, status] as const;
   })), [dataset, skills]);
   const needle = query.normalize('NFKC').trim().toLocaleLowerCase();
   const visible = skills.filter((skill) => {
@@ -84,7 +133,7 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
         <label htmlFor="career-review-filter" className="text-xs font-medium text-muted-foreground">Lọc kỹ năng</label>
         <Select id="career-review-filter" value={filter} className="mt-1 h-9 w-full rounded-lg bg-card text-sm" onChange={(event) => setFilter(event.target.value)}>
           <option value="all">Tất cả</option><option value="cv">Từ CV</option><option value="jd">Từ JD</option>
-          <option value="gap">Thiếu hoặc chưa rõ bằng chứng</option><option value="review">Cần xác nhận</option><option value="unsupported">Chưa có nội dung</option>
+          <option value="gap">Thiếu hoặc chưa rõ bằng chứng</option><option value="review">Cần xác nhận</option><option value="unsupported">Không tìm thấy chủ đề phù hợp</option>
         </Select>
       </div>
       <Button type="button" variant="outline" size="sm" className="h-9 rounded-lg" onClick={() => setEdit({ key: null, label: '' })} disabled={busy}>Thêm kỹ năng</Button>
@@ -142,6 +191,9 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
             const selected = skill.evidence.some((entry) => entry.confirmed && canSelectCareerEvidence(entry));
             const sources = [...new Set(skill.evidence.flatMap(({ sourceKind }) => sourceKind !== 'GOAL' ? [sourceKind] : []))];
             const needsReview = skill.confidence === 'REVIEW_REQUIRED';
+            const alternatives = new Set(skill.evidence.flatMap(entry => entry.alternativeGroup ? [entry.alternativeGroup] : []));
+            const peers = alternatives.size ? skills.filter(other => other !== skill && other.evidence.some(entry =>
+              entry.alternativeGroup && alternatives.has(entry.alternativeGroup))).map(other => other.label) : [];
             const onlyNonRequirements = skill.evidence.every((entry) => entry.negated || entry.evidenceState === 'NOT_REQUIRED' || entry.evidenceState === 'UNKNOWN');
             const coverageStatus = mappingStatuses.get(skill.skillKey) ?? 'PENDING';
             return <li key={skill.skillKey} data-testid="career-skill-row"
@@ -155,11 +207,13 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
                     {sources.map((source) => <Badge variant="outline" key={source} className="border-border/70 bg-background/80 px-1.5 py-0 text-[10px] font-medium">{source}</Badge>)}
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    {(coverageStatus === 'UNSUPPORTED' || coverageStatus === 'AMBIGUOUS' || coverageStatus === 'NEGATED') && (
-                      <span className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${coverageBadgeClass[coverageStatus]}`}>
-                        {mappingLabels[coverageStatus]}
-                      </span>
-                    )}
+                    <span className={`rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${coverageBadgeClass[coverageStatus]}`}>
+                      {mappingLabels[coverageStatus]}
+                    </span>
+                    {!selected && skill.evidence.some(entry => entry.ambiguityReason && canSelectCareerEvidence(entry)) &&
+                      <span className="text-xs">Chọn riêng để xác nhận</span>}
+                    {alternatives.size > 0 && <span className="text-xs">Có lựa chọn thay thế · Chỉ cần một trong nhóm
+                      {peers.length > 0 && ` (${[skill.label, ...peers].join(' hoặc ')})`}</span>}
                     <span className="text-[11px] text-muted-foreground">{gapLabels[skill.gap]}</span>
                     {needsReview && <span className="text-[11px] font-medium text-warning">{skill.evidence.some((entry) => entry.origin === 'AI_CANDIDATE') ? 'AI gợi ý' : 'Cần xác nhận'}</span>}
                   </div>
@@ -169,6 +223,47 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
                   <Button type="button" size="icon-sm" variant="ghost" aria-label={`Xóa ${skill.label}`} disabled={busy} onClick={() => { onRemove(skill.skillKey); searchInput.current?.focus(); }}><Trash2 aria-hidden="true" className="size-3.5" /></Button>
                 </div>
               </div>
+              {onlyNonRequirements && skill.evidence.some(e => e.sourceKind === 'CV' && e.evidenceState === 'UNKNOWN') &&
+                <Button type="button" size="sm" variant="outline" className="self-start" disabled={busy}
+                  onClick={() => onRename(null, skill.label)}>Thêm làm mục tiêu cá nhân</Button>}
+              {analysis?.map(row => {
+                const source = skill.evidence.find(e => e.id === row.requirementId && e.start === row.start && e.end === row.end);
+                if (!source) return null;
+                if (source.sourceKind === 'CV' && experience?.[source.id]) return null;
+                const advice = adviceLabels[row.recommendation];
+                return <div key={row.requirementId} className="pl-6 text-xs text-muted-foreground">
+                  AI · {source.sourceKind} · {contextLabels[row.context]}{advice && ` · ${advice}`}
+                  {coverageStatus === 'UNSUPPORTED' && row.suggestedTopic &&
+                    <p className="mt-1">AI đề xuất ngoài danh mục (chưa kiểm duyệt) · {row.suggestedTopic}</p>}
+                </div>;
+              })}
+              {selected && sources.includes('CV') && onIntent && <label className="pl-6 text-xs">
+                Kinh nghiệm của bạn với {skill.label}
+                <Select disabled={busy} value={experience?.[skill.evidence[0]!.id] ?? ''}
+                  onChange={event => onExperience?.(skill, event.target.value)}>
+                  <option value="">Theo nguồn</option><option value="USED">Đã dùng · Gợi ý ôn</option>
+                  <option value="LIMITED">Đã dùng, chưa vững</option><option value="NONE">Chưa có kinh nghiệm</option>
+                  <option value="WANT">Muốn học</option>
+                </Select>
+              </label>}
+              {selected && <div className="flex flex-wrap gap-2 pl-6 text-xs">
+                {onIntent && <label className="min-w-32 flex-1">Mục tiêu với {skill.label}
+                  <Select disabled={busy} value={skill.evidence.some(e => e.confirmed && e.intent === 'REVIEW') ? 'REVIEW' : 'LEARN'}
+                    onChange={event => onIntent(skill, event.target.value === 'REVIEW' ? 'REVIEW' : 'LEARN')}>
+                    <option value="LEARN">Học</option><option value="REVIEW">Ôn tập</option>
+                  </Select>
+                </label>}
+                {onPriority && <label className="min-w-36 flex-1">Ưu tiên học {skill.label}
+                  <Select disabled={busy} value={priorities && Object.hasOwn(priorities, skill.skillKey) ? priorities[skill.skillKey] : 'AUTO'}
+                    onChange={event => onPriority(skill, event.target.value as CareerPriority | 'AUTO')}>
+                    <option value="AUTO">Theo nguồn</option><option value="MUST">Học trước</option>
+                    <option value="UNSPECIFIED">Bình thường</option><option value="NICE">Học sau</option>
+                  </Select>
+                </label>}
+              </div>}
+              {selected && dataset && onItems && !skill.evidence.some(e => catalogRefs?.[e.id] || (e.sourceKind === 'JD' && e.scope)) &&
+                <TopicChoices dataset={dataset} skill={skill} busy={busy} preference={preferences && Object.hasOwn(preferences, skill.skillKey) ? preferences[skill.skillKey] : undefined}
+                  onChange={ids => onItems(skill.skillKey, ids)} />}
               {!!sources.length && <details className="pl-6 text-xs">
                 <summary className="w-fit cursor-pointer rounded-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-offset-2">Xem nguồn ({skill.evidence.length})</summary>
                 <ul className="mt-1.5 flex flex-col gap-1 text-muted-foreground">
@@ -186,7 +281,8 @@ export function PersonalCareerSkillReview({ skills, dataset, busy, onSelect, onB
 }
 
 export function careerBulkSelectionState<T extends Pick<CareerReviewedSkill, 'evidence'>>(skills: T[]) {
-  const eligibleSkills = skills.filter((skill) => skill.evidence.some(canSelectCareerEvidence));
+  const eligibleSkills = skills.filter(skill => skill.evidence.some(entry =>
+    canSelectCareerEvidence(entry) && (!entry.ambiguityReason || entry.confirmed)));
   const selectedCount = eligibleSkills.filter((skill) => skill.evidence.some((entry) => entry.confirmed && canSelectCareerEvidence(entry))).length;
   return {
     eligibleSkills,

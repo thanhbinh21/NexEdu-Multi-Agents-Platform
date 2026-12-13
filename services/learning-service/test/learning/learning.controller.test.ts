@@ -13,6 +13,7 @@ const courseClientMock = vi.hoisted(() => ({
   getCourseVersionById: vi.fn(),
   getCreatorPathPurchaseManifest: vi.fn(),
   getCreatorPathOwnerMetadata: vi.fn(),
+  getCreatorPathsMetadataBatch: vi.fn().mockResolvedValue({}),
   getCreatorContentCatalog: vi.fn(),
   getCreatorCourseCatalog: vi.fn(),
 }));
@@ -209,8 +210,8 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
         type: 'ARTICLE', duration: 1, completionRule: { type: 'ACKNOWLEDGE' },
       }] }],
     });
-    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', creatorResourceKind: 'CONTENT' });
     completionService.reconcileEnrollment.mockResolvedValue({
+      isContent: true,
       decision: { outcome: 'COMPLETED', evidenceSummary: { completedLessonKeys: ['lesson:lesson-1'] } },
       certificate: null,
     });
@@ -223,6 +224,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     });
 
     expect(response).toMatchObject({ success: true, code: 200, trace_id: 'trace-content-complete-without-progress' });
+    expect(response.data).toMatchObject({ courseCompleted: false, certificate: null });
     expect(mockPrisma.learningJourneyEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { dedupeKey: 'enrollment-1:CREATOR_CONTENT_STARTED:version-1' },
       create: expect.objectContaining({ eventType: 'CREATOR_CONTENT_STARTED', entityId: 'course-1' }),
@@ -1402,7 +1404,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
   it('allows a learner on the exact pinned version to reply to its thread', async () => {
     mockPrisma.question.findFirst.mockResolvedValue({
-      id: 'question-v2', courseId: 'course-1', userId: 'other-learner', courseVersionId: 'version-2', isHidden: false, deletedAt: null,
+      id: 'question-v2', courseId: 'course-1', userId: 'learner-v2', courseVersionId: 'version-2', isHidden: false, deletedAt: null,
     });
     mockPrisma.enrollment.findUnique.mockResolvedValue({
       id: 'enrollment-v2', courseVersionId: 'version-2', revokedAt: null,
@@ -1441,7 +1443,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
   it('keeps null-version legacy threads replyable for an enrollment pinned to a legacy version', async () => {
     mockPrisma.question.findFirst.mockResolvedValue({
-      id: 'legacy-question', courseId: 'course-1', userId: 'other-learner', courseVersionId: null, isHidden: false, deletedAt: null,
+      id: 'legacy-question', courseId: 'course-1', userId: 'learner-v2', courseVersionId: null, isHidden: false, deletedAt: null,
     });
     mockPrisma.enrollment.findUnique.mockResolvedValue({
       id: 'enrollment-v2', courseVersionId: 'version-2', revokedAt: null,
@@ -1562,7 +1564,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
 
   it('keeps an enrolled Creator answering an unrelated course as a learner', async () => {
     mockPrisma.question.findFirst.mockResolvedValue({
-      id: 'question-1', courseId: 'course-1', userId: 'learner-1', courseVersionId: 'version-1', lessonId: 'lesson-1', isHidden: false, deletedAt: null,
+      id: 'question-1', courseId: 'course-1', userId: 'creator-1', courseVersionId: 'version-1', lessonId: 'lesson-1', isHidden: false, deletedAt: null,
     });
     mockPrisma.enrollment.findUnique.mockResolvedValue({ id: 'creator-enrollment', courseVersionId: 'version-1', revokedAt: null });
     courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', instructorId: 'another-creator' });

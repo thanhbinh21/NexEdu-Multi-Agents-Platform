@@ -82,12 +82,12 @@ export function CreatorPracticeReviewDetail({
         <p className="mt-3 break-words whitespace-pre-wrap text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">{item.prompt}</p>
       </div>
 
-      <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+      {item.successCriteria.length > 0 && <div className="space-y-2 rounded-xl bg-slate-50 p-3">
         <h4 className="text-sm font-semibold text-slate-800">Tiêu chí tham khảo</h4>
         <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
           {item.successCriteria.map((criterion, index) => <li className="break-words [overflow-wrap:anywhere]" key={`${index}-${criterion}`}>{criterion}</li>)}
         </ul>
-      </div>
+      </div>}
 
       <div className="space-y-2">
         <h4 className="text-sm font-semibold text-slate-800">Bài làm</h4>

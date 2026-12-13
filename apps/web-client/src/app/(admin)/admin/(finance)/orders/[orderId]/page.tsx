@@ -24,17 +24,9 @@ import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { Card, CardContent } from '@/components/ui/card';
-import { ConfirmDialog } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { toast } from '@/components/ui/toast';
 import { AdminFinanceLoading } from '@/components/admin/admin-finance-widgets';
-import { RefundOrderButton } from '@/components/admin/RefundOrderButton';
 import {
-  confirmAdminRefundAction,
-  failAdminRefundAction,
   getAdminOrderEventHistoryAction,
-  getAdminOrderRefundsAction,
   type AdminOrderEventHistoryDetailDto,
   type AdminOrderRefundDto,
 } from '@/app/actions/admin/orders';
@@ -308,17 +300,8 @@ function AdminOrderEventContent({ orderId }: { orderId: string }) {
   const backQuery = searchParams.toString();
   const [retryCount, setRetryCount] = useState(0);
   const [data, setData] = useState<AdminOrderEventHistoryDetailDto | null>(null);
-  const [refunds, setRefunds] = useState<AdminOrderRefundDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-
-  const [confirmTarget, setConfirmTarget] = useState<AdminOrderRefundDto | null>(null);
-  const [settlementReference, setSettlementReference] = useState('');
-  const [confirmError, setConfirmError] = useState<string | null>(null);
-
-  const [failTarget, setFailTarget] = useState<AdminOrderRefundDto | null>(null);
-  const [failReason, setFailReason] = useState('');
-  const [failError, setFailError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -327,18 +310,10 @@ function AdminOrderEventContent({ orderId }: { orderId: string }) {
       setError('');
       setData(null);
       try {
-        const [historyRes, refundsRes] = await Promise.all([
-          getAdminOrderEventHistoryAction(orderId),
-          getAdminOrderRefundsAction(orderId).catch(() => null),
-        ]);
+        const historyRes = await getAdminOrderEventHistoryAction(orderId);
         if (!active) return;
         if (historyRes.success && historyRes.data) {
           setData(historyRes.data);
-          if (refundsRes?.success && refundsRes.data) {
-            setRefunds(refundsRes.data.refunds);
-          } else {
-            setRefunds(historyRes.data.refunds ?? []);
-          }
         } else {
           setError(historyRes.message || 'Chưa thể tải lịch sử đơn hàng. Hãy thử tải lại.');
         }
@@ -352,7 +327,7 @@ function AdminOrderEventContent({ orderId }: { orderId: string }) {
     return () => { active = false; cancel(); };
   }, [orderId, retryCount]);
 
-  const hasActiveRefund = refunds.some((r) => ['REQUESTED', 'EXECUTION_PENDING', 'CONFIRMED'].includes(r.status));
+  const refunds = data?.refunds ?? [];
 
   return (
     <div className="min-w-0 space-y-5 pb-2 pt-12 md:pt-0">
@@ -426,85 +401,44 @@ function AdminOrderEventContent({ orderId }: { orderId: string }) {
 
           <Card className="min-w-0 rounded-2xl border-white/80 bg-card/85 shadow-sm">
             <CardContent className="space-y-4 p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Hoàn tiền đơn hàng</p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Theo dõi trạng thái hoàn tiền (EXECUTION_PENDING / CONFIRMED / FAILED) và xác nhận kết quả thực hiện từ nhà cung cấp.
-                  </p>
-                </div>
-                {data.currentState.status === 'COMPLETED' && !hasActiveRefund && (
-                  <RefundOrderButton
-                    orderId={orderId}
-                    onDone={() => setRetryCount((count) => count + 1)}
-                  />
-                )}
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Lịch sử hoàn tiền (chỉ đọc)</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Các bản ghi lịch sử được giữ cùng đơn hàng để tra cứu.
+                </p>
               </div>
 
               {refunds.length === 0 ? (
-                <p className="text-xs text-muted-foreground">Chưa có yêu cầu hoàn tiền nào cho đơn hàng này.</p>
+                <p className="text-xs text-muted-foreground">Chưa có bản ghi hoàn tiền cho đơn hàng này.</p>
               ) : (
                 <div className="space-y-3">
                   {refunds.map((refund) => (
                     <div key={refund.id} className="rounded-xl border border-border/70 bg-muted/20 p-4 text-xs">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <StatusBadge status={refund.status} size="sm" />
-                            <span className="font-bold text-foreground">{formatMoney(refund.amount, refund.currency)}</span>
-                            <span className="font-mono text-[11px] text-muted-foreground">ID: {refund.id}</span>
-                          </div>
-                          <p className="text-muted-foreground">Lý do: <span className="text-foreground">{refund.reason}</span></p>
-                          {refund.providerReference && (
-                            <p className="font-mono text-muted-foreground">
-                              Mã tham chiếu hoàn tiền: <span className="text-foreground">{refund.providerReference}</span>
-                            </p>
-                          )}
-                          {refund.failureReason && (
-                            <p className="text-destructive">Lý do thất bại: {refund.failureReason}</p>
-                          )}
-                          <p className="text-[11px] text-muted-foreground">
-                            Yêu cầu lúc {formatDate(refund.requestedAt)}
-                            {refund.confirmedAt ? ` · Xác nhận lúc ${formatDate(refund.confirmedAt)}` : ''}
-                            {refund.failedAt ? ` · Thất bại lúc ${formatDate(refund.failedAt)}` : ''}
-                          </p>
-                        </div>
-
-                        {refund.status === 'EXECUTION_PENDING' && (
-                          <div className="flex flex-wrap gap-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => {
-                                setConfirmTarget(refund);
-                                setSettlementReference(refund.providerReference ?? '');
-                                setConfirmError(null);
-                              }}
-                            >
-                              Xác nhận đã hoàn tiền
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="destructive"
-                              onClick={() => {
-                                setFailTarget(refund);
-                                setFailReason('');
-                                setFailError(null);
-                              }}
-                            >
-                              Đánh dấu thất bại
-                            </Button>
-                          </div>
-                        )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge status={refund.status} size="sm" />
+                        <span className="font-bold text-foreground">{formatMoney(refund.amount, refund.currency)}</span>
+                        <span className="font-mono text-[11px] text-muted-foreground">ID: {refund.id}</span>
                       </div>
+                      <p className="mt-2 text-muted-foreground">Lý do: <span className="text-foreground">{refund.reason}</span></p>
+                      {refund.providerReference && (
+                        <p className="mt-1 font-mono text-muted-foreground">
+                          Mã tham chiếu: <span className="text-foreground">{refund.providerReference}</span>
+                        </p>
+                      )}
+                      {refund.failureReason && (
+                        <p className="mt-1 text-destructive">Lý do thất bại: {refund.failureReason}</p>
+                      )}
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        Ghi nhận lúc {formatDate(refund.requestedAt)}
+                        {refund.confirmedAt ? ` · Xác nhận lúc ${formatDate(refund.confirmedAt)}` : ''}
+                        {refund.failedAt ? ` · Thất bại lúc ${formatDate(refund.failedAt)}` : ''}
+                      </p>
                     </div>
                   ))}
                 </div>
               )}
             </CardContent>
           </Card>
-
           <div className="flex items-center gap-3">
             <div className="h-px flex-1 bg-border/60" />
             <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -527,86 +461,6 @@ function AdminOrderEventContent({ orderId }: { orderId: string }) {
         </div>
       )}
 
-      <ConfirmDialog
-        isOpen={Boolean(confirmTarget)}
-        onClose={() => {
-          setConfirmTarget(null);
-          setSettlementReference('');
-          setConfirmError(null);
-        }}
-        title="Xác nhận đã hoàn tiền"
-        message="Nhập mã tham chiếu hoàn tiền từ cổng thanh toán hoặc ngân hàng để hoàn tất chuyển trạng thái đơn sang REFUNDED."
-        confirmLabel="Xác nhận hoàn tiền"
-        confirmDisabled={settlementReference.trim().length === 0}
-        onConfirm={async () => {
-          if (!confirmTarget || !settlementReference.trim()) return false;
-          setConfirmError(null);
-          const res = await confirmAdminRefundAction(confirmTarget.id, {
-            settlementReference: settlementReference.trim(),
-          });
-          if (!res.success) {
-            setConfirmError(res.message || 'Chưa thể xác nhận hoàn tiền.');
-            return false;
-          }
-          toast('success', 'Đã ghi nhận xác nhận hoàn tiền cho đơn hàng.');
-          setRetryCount((count) => count + 1);
-          return true;
-        }}
-      >
-        <div className="space-y-2">
-          <Label htmlFor="refund-settlement-ref" className="text-xs font-semibold">
-            Mã tham chiếu hoàn tiền (settlementReference)
-          </Label>
-          <Input
-            id="refund-settlement-ref"
-            value={settlementReference}
-            onChange={(e) => setSettlementReference(e.target.value)}
-            placeholder="Ví dụ: SEPAY-REFUND-123456"
-          />
-          {confirmError && (
-            <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {confirmError}
-            </p>
-          )}
-        </div>
-      </ConfirmDialog>
-
-      <ConfirmDialog
-        isOpen={Boolean(failTarget)}
-        onClose={() => {
-          setFailTarget(null);
-          setFailReason('');
-          setFailError(null);
-        }}
-        variant="danger"
-        title="Đánh dấu hoàn tiền thất bại"
-        message="Yêu cầu hoàn tiền sẽ chuyển sang FAILED để có thể kiểm tra và thực hiện lại."
-        confirmLabel="Xác nhận thất bại"
-        confirmationReason={{
-          value: failReason,
-          onChange: setFailReason,
-          label: 'Lý do thất bại (tối thiểu 5 ký tự)',
-          minLength: 5,
-        }}
-        onConfirm={async () => {
-          if (!failTarget || failReason.trim().length < 5) return false;
-          setFailError(null);
-          const res = await failAdminRefundAction(failTarget.id, { reason: failReason.trim() });
-          if (!res.success) {
-            setFailError(res.message || 'Chưa thể cập nhật trạng thái hoàn tiền thất bại.');
-            return false;
-          }
-          toast('success', 'Đã ghi nhận hoàn tiền thất bại.');
-          setRetryCount((count) => count + 1);
-          return true;
-        }}
-      >
-        {failError && (
-          <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-            {failError}
-          </p>
-        )}
-      </ConfirmDialog>
     </div>
   );
 }

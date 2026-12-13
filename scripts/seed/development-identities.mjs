@@ -17,7 +17,6 @@ const DEFAULT_ADMIN_CAPABILITIES = [
   'learning.evidence',
   'finance.read',
   'finance.reconcile',
-  'finance.refund',
   'finance.payout.review',
   'finance.payout.settle',
   'finance.payout.reveal_bank',

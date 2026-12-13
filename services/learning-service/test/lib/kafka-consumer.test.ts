@@ -96,7 +96,7 @@ function validPaymentEvent(overrides: Record<string, unknown> = {}) {
 
 describe('handlePaymentOrderCompletedEvent', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({
       $queryRaw: vi.fn(),
       enrollment: { findUnique, create, update },
@@ -108,6 +108,12 @@ describe('handlePaymentOrderCompletedEvent', () => {
       status: 'PUBLISHED',
       activeVersionId: '33333333-3333-4333-8333-333333333333',
     });
+    entitlementSourceUpsert.mockImplementation(async ({ create: source }: { create: { enrollmentId: string; courseVersionId: string } }) => ({
+      enrollmentId: source.enrollmentId,
+      courseVersionId: source.courseVersionId,
+      revokedAt: null,
+    }));
+    entitlementSourceFindUnique.mockResolvedValue(null);
   });
 
   it('returns ENROLLMENT_ALREADY_EXISTS when enrollment is present (idempotent)', async () => {
@@ -153,7 +159,7 @@ describe('handlePaymentOrderCompletedEvent', () => {
     }));
     expect(enqueueEnrollmentCreatedOutbox).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ order_id: '11111111-1111-4111-8111-111111111111' }),
+      expect.objectContaining({ order_id: '11111111-1111-4111-8111-111111111111', creator_id: 'instructor-1' }),
       'trace-1',
       'payment-event-1',
     );
@@ -213,21 +219,131 @@ describe('handlePaymentOrderCompletedEvent', () => {
     expect(transaction).not.toHaveBeenCalled();
   });
 
-  it('maps unique constraint race (P2002) to ENROLLMENT_ALREADY_EXISTS', async () => {
+  it('records the Course order source when a Path enrollment wins the unique race', async () => {
     const { Prisma } = await import('../../src/generated/prisma/index.js');
+    const winner = {
+      id: 'enr-race', orderId: null, userId: 'user-1',
+      courseId: '22222222-2222-4222-8222-222222222222',
+      courseVersionId: '55555555-5555-4555-8555-555555555555', revokedAt: null,
+    };
     findFirst
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'enr-race', orderId: '11111111-1111-4111-8111-111111111111' });
+      .mockResolvedValueOnce(winner);
 
-    transaction.mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError('Unique constraint', {
+    transaction.mockRejectedValueOnce(
+      Object.assign(new Prisma.PrismaClientKnownRequestError('Unique constraint', {
         code: 'P2002',
         clientVersion: 'test',
-      }),
+      }), { meta: { target: ['user_id', 'course_id'] } }),
     );
+    reconcileEnrollment.mockResolvedValue(undefined);
 
     const result = await handlePaymentOrderCompletedEvent(prisma, validPaymentEvent());
+
     expect(result).toBe('ENROLLMENT_ALREADY_EXISTS');
+    expect(entitlementSourceUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { sourceType_sourceId_sourceLineId: { sourceType: 'LEGACY_ORDER', sourceId: '11111111-1111-4111-8111-111111111111', sourceLineId: '22222222-2222-4222-8222-222222222222' } },
+      create: expect.objectContaining({ enrollmentId: 'enr-race', courseVersionId: '33333333-3333-4333-8333-333333333333' }),
+    }));
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(enqueueEnrollmentCreatedOutbox).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another owner', {
+      id: 'enr-other-owner', orderId: '11111111-1111-4111-8111-111111111111',
+      userId: 'user-other', courseId: '22222222-2222-4222-8222-222222222222',
+      courseVersionId: '33333333-3333-4333-8333-333333333333', revokedAt: null,
+    }, 'InvalidPaymentOrderCompletedEventError'],
+    ['a conflicting pinned version', {
+      id: 'enr-wrong-version', orderId: '11111111-1111-4111-8111-111111111111',
+      userId: 'user-1', courseId: '22222222-2222-4222-8222-222222222222',
+      courseVersionId: '55555555-5555-4555-8555-555555555555', revokedAt: null,
+    }, 'CourseVersionUnavailableError'],
+  ] as const)('rejects a P2002 winner with %s', async (_label, winner, expectedError) => {
+    const { Prisma } = await import('../../src/generated/prisma/index.js');
+    findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(winner);
+    transaction.mockRejectedValueOnce(Object.assign(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint', { code: 'P2002', clientVersion: 'test' }),
+      { meta: { target: ['order_id'] } },
+    ));
+
+    await expect(handlePaymentOrderCompletedEvent(prisma, validPaymentEvent()))
+      .rejects.toMatchObject({ name: expectedError });
+    expect(entitlementSourceUpsert).not.toHaveBeenCalled();
+    expect(enqueueEnrollmentCreatedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('does not treat a missing P2002 winner as a duplicate', async () => {
+    const { Prisma } = await import('../../src/generated/prisma/index.js');
+    findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    const conflict = Object.assign(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint', { code: 'P2002', clientVersion: 'test' }),
+      { meta: { target: ['user_id', 'course_id'] } },
+    );
+    transaction.mockRejectedValueOnce(conflict);
+
+    await expect(handlePaymentOrderCompletedEvent(prisma, validPaymentEvent())).rejects.toBe(conflict);
+    expect(entitlementSourceUpsert).not.toHaveBeenCalled();
+  });
+
+  it('does not reactivate a revoked secondary order source after the primary enrollment was replaced', async () => {
+    const { Prisma } = await import('../../src/generated/prisma/index.js');
+    const winner = {
+      id: 'enr-path', orderId: '99999999-9999-4999-8999-999999999999', userId: 'user-1',
+      courseId: '22222222-2222-4222-8222-222222222222',
+      courseVersionId: '55555555-5555-4555-8555-555555555555', revokedAt: new Date('2026-10-01T00:00:00.000Z'),
+    };
+    findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(winner);
+    transaction.mockRejectedValueOnce(Object.assign(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint', { code: 'P2002', clientVersion: 'test' }),
+      { meta: { target: ['user_id', 'course_id'] } },
+    ));
+    entitlementSourceFindUnique.mockResolvedValueOnce({
+      id: 'revoked-source', enrollmentId: winner.id, courseVersionId: '33333333-3333-4333-8333-333333333333',
+      revokedAt: new Date('2026-09-01T00:00:00.000Z'),
+    });
+
+    await expect(handlePaymentOrderCompletedEvent(prisma, validPaymentEvent())).resolves.toBe('ENROLLMENT_ALREADY_EXISTS');
+    expect(entitlementSourceFindUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { sourceType_sourceId_sourceLineId: { sourceType: 'LEGACY_ORDER', sourceId: '11111111-1111-4111-8111-111111111111', sourceLineId: '22222222-2222-4222-8222-222222222222' } },
+    }));
+    expect(update).not.toHaveBeenCalled();
+    expect(entitlementSourceUpsert).not.toHaveBeenCalled();
+    expect(enqueueEnrollmentCreatedOutbox).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['enrollment', { enrollmentId: 'another-enrollment', courseVersionId: '33333333-3333-4333-8333-333333333333' }, 'InvalidPaymentOrderCompletedEventError'],
+    ['pinned version', { enrollmentId: 'enr-existing', courseVersionId: '55555555-5555-4555-8555-555555555555' }, 'CourseVersionUnavailableError'],
+  ] as const)('rejects an existing legacy source with a mismatched %s', async (_label, source, expectedError) => {
+    findFirst.mockResolvedValueOnce({
+      id: 'enr-existing', orderId: '11111111-1111-4111-8111-111111111111', userId: 'user-1',
+      courseId: '22222222-2222-4222-8222-222222222222',
+      courseVersionId: '33333333-3333-4333-8333-333333333333', revokedAt: null,
+    });
+    entitlementSourceUpsert.mockResolvedValueOnce({ ...source, revokedAt: null });
+
+    await expect(handlePaymentOrderCompletedEvent(prisma, validPaymentEvent()))
+      .rejects.toMatchObject({ name: expectedError });
+    expect(reconcileEnrollment).not.toHaveBeenCalled();
+  });
+
+  it('does not revive a revoked winner for a duplicate completion of the same order', async () => {
+    const { Prisma } = await import('../../src/generated/prisma/index.js');
+    findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: 'enr-revoked', orderId: '11111111-1111-4111-8111-111111111111',
+      userId: 'user-1', courseId: '22222222-2222-4222-8222-222222222222',
+      courseVersionId: '33333333-3333-4333-8333-333333333333', revokedAt: new Date('2026-09-01T00:00:00.000Z'),
+    });
+    transaction.mockRejectedValueOnce(Object.assign(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint', { code: 'P2002', clientVersion: 'test' }),
+      { meta: { target: ['order_id'] } },
+    ));
+
+    await expect(handlePaymentOrderCompletedEvent(prisma, validPaymentEvent())).resolves.toBe('ENROLLMENT_ALREADY_EXISTS');
+    expect(update).not.toHaveBeenCalled();
+    expect(entitlementSourceUpsert).not.toHaveBeenCalled();
   });
 
   it('throws on invalid payment payload', async () => {

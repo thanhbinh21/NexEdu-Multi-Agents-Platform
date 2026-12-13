@@ -41,7 +41,7 @@ import { personalRoadmapListHref, type PersonalRoadmapListStatus } from './perso
 import { personalRoadmapConflictSuggestion, suggestOwnerPersonalRoadmapTitle } from '../personal-roadmap-title-suggestion';
 
 const PERSONAL_SUMMARY_CONCURRENCY = 5;
-const GROUP_PAGE_SIZE = 4;
+const GROUP_PAGE_SIZE = 6;
 
 export function resolveEntryOrigin(entry: PersonalRoadmapListEntry, view?: PersonalRoadmapView): PersonalRoadmapOrigin {
   if (entry.origin) return entry.origin;
@@ -603,50 +603,21 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
         </aside>
       )}
 
-      {/* Overview Stat Highlights */}
-      {status === 'ACTIVE' && visibleEntries.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5" aria-label="Tổng quan lộ trình cá nhân">
-          <div className="glass-panel flex items-center gap-3.5 rounded-2xl border-white/70 p-4 shadow-2xs">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Compass className="size-5.5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-muted-foreground">Lộ trình đã lưu</p>
-              <p className="text-xl font-bold tracking-tight text-foreground tabular-nums">
-                {stats.activeCount} <span className="text-xs font-normal text-muted-foreground">lộ trình</span>
-              </p>
-            </div>
-          </div>
-
-          <div className="glass-panel flex items-center gap-3.5 rounded-2xl border-white/70 p-4 shadow-2xs">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600">
-              <Route className="size-5.5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-muted-foreground">Đang có vị trí đọc</p>
-              <p className="text-xl font-bold tracking-tight text-foreground tabular-nums">
-                {stats.inProgressCount} <span className="text-xs font-normal text-muted-foreground">lộ trình</span>
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Filter and Search Bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-border/70 bg-card/60 p-2.5 backdrop-blur-xs shadow-2xs" aria-label="Bộ lọc và tìm kiếm lộ trình">
-        <div className="flex flex-wrap gap-1.5" aria-label="Lọc lộ trình">
+      {/* Unified Filter, Inline Stats & Search Bar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/85 bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:flex-row lg:items-center lg:justify-between" aria-label="Bộ lọc và tìm kiếm lộ trình">
+        <div className="flex flex-wrap items-center gap-1.5" aria-label="Lọc lộ trình">
           <Button
             type="button"
             variant={status === 'ACTIVE' ? 'default' : 'ghost'}
             size="sm"
-            className="rounded-xl font-semibold gap-1.5"
+            className="h-9 rounded-xl font-semibold gap-1.5"
             aria-pressed={status === 'ACTIVE'}
             onClick={() => changeScope('ACTIVE', 1)}
           >
             <Route className="size-3.5" aria-hidden="true" />
             Đã chọn theo học
             {status === 'ACTIVE' && visibleEntries.length > 0 && (
-              <span className="ml-1 rounded-full bg-primary-foreground/20 px-1.5 py-0.2 text-[10px] font-bold">
+              <span className="ml-1 rounded-full bg-primary-foreground/20 px-1.5 py-0.2 text-[10px] font-bold tabular-nums">
                 {total}
               </span>
             )}
@@ -655,25 +626,37 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
             type="button"
             variant={status === 'ARCHIVED' ? 'default' : 'ghost'}
             size="sm"
-            className="rounded-xl font-semibold gap-1.5"
+            className="h-9 rounded-xl font-semibold gap-1.5"
             aria-pressed={status === 'ARCHIVED'}
             onClick={() => changeScope('ARCHIVED', 1)}
           >
             <Archive className="size-3.5" aria-hidden="true" />
             Đã lưu trữ
             {status === 'ARCHIVED' && visibleEntries.length > 0 && (
-              <span className="ml-1 rounded-full bg-primary-foreground/20 px-1.5 py-0.2 text-[10px] font-bold">
+              <span className="ml-1 rounded-full bg-primary-foreground/20 px-1.5 py-0.2 text-[10px] font-bold tabular-nums">
                 {total}
               </span>
             )}
           </Button>
+          {status === 'ACTIVE' && visibleEntries.length > 0 && (
+            <div className="hidden items-center gap-3 border-l border-slate-200 pl-3 text-xs text-slate-500 sm:flex" aria-label="Tổng quan lộ trình cá nhân">
+              <span className="inline-flex items-center gap-1.5">
+                <Compass className="size-3.5 text-primary" aria-hidden="true" />
+                <strong className="font-semibold text-slate-900 tabular-nums">{stats.activeCount}</strong> đã lưu
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Route className="size-3.5 text-emerald-600" aria-hidden="true" />
+                <strong className="font-semibold text-slate-900 tabular-nums">{stats.inProgressCount}</strong> đang đọc
+              </span>
+            </div>
+          )}
         </div>
-        <div className="relative w-full sm:w-72">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" aria-hidden="true" />
+        <div className="relative w-full lg:w-72">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-slate-400 pointer-events-none" aria-hidden="true" />
           <Input
             type="search"
             placeholder="Tìm theo tên lộ trình..."
-            className="pl-9 pr-8 h-9 rounded-xl bg-background/80"
+            className="pl-9 pr-8 h-9 rounded-xl bg-slate-50/80 border-slate-200/80"
             maxLength={100}
             value={searchQuery}
             aria-label="Tìm theo tên lộ trình"
@@ -683,7 +666,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
             <button
               type="button"
               onClick={clearSearch}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
               aria-label="Xóa từ khóa tìm kiếm"
             >
               <X className="size-3.5" />
@@ -815,15 +798,15 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
                   </div>
                 ) : (
                   <>
-                    <div className="grid gap-4.5 sm:grid-cols-2">
+                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                       {pagedGroupEntries.map((entry) => (
                         <Card
                           key={entry.id}
                           role="article"
                           aria-label={entry.title}
-                          className="group relative flex flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/90 shadow-2xs transition-all duration-300 hover:border-primary/40 hover:shadow-md hover:-translate-y-0.5"
+                          className="surface-card-interactive group relative flex flex-col overflow-hidden rounded-2xl"
                         >
-                          <CardContent className="flex h-full flex-col gap-4.5 p-5 sm:p-6">
+                          <CardContent className="flex h-full flex-col gap-4 p-5">
                             {(() => {
                               const view = summaries[entry.id];
                               const nextId = view && view.status === 'ACTIVE' ? personalRoadmapNextPlacement(view.document, view.progress, view.resolutions) : null;
@@ -846,26 +829,24 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
                                 <>
                                   {/* Card Header */}
                                   <div className="flex items-start justify-between gap-3">
-                                    <div className="flex min-w-0 items-start gap-3.5">
+                                    <div className="flex min-w-0 items-start gap-3">
                                       {catalogTheme && CatalogIcon ? (
                                         <span
-                                          className="mt-0.5 flex size-12 shrink-0 items-center justify-center rounded-2xl border border-white/90 bg-white/95 shadow-xs transition-transform duration-200 group-hover:scale-105"
+                                          className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-white shadow-2xs"
                                           style={{ backgroundImage: catalogTheme.quarterCircleBg }}
                                         >
-                                          <CatalogIcon size={28} aria-hidden="true" className="shrink-0" />
+                                          <CatalogIcon size={24} aria-hidden="true" className="shrink-0" />
                                         </span>
                                       ) : (
-                                        <span className={`mt-0.5 flex size-12 shrink-0 items-center justify-center rounded-2xl ${fallbackTheme.iconStyles} shadow-xs border border-white/20 transition-transform duration-200 group-hover:scale-105`}>
-                                          <FallbackIcon aria-hidden="true" className="size-6" />
+                                        <span className={`mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl ${fallbackTheme.iconStyles} border border-white/20`}>
+                                          <FallbackIcon aria-hidden="true" className="size-5" />
                                         </span>
                                       )}
                                       <div className="min-w-0">
-                                        <div className="flex items-center gap-1.5 mb-1.5">
-                                          <Badge variant="outline" className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/90 py-0.5 px-2 rounded-md border-border/80 bg-muted/40">
-                                            {fallbackTheme.domainLabel}
-                                          </Badge>
-                                        </div>
-                                        <h3 className="text-base sm:text-lg font-bold tracking-tight text-foreground line-clamp-2">
+                                        <p className="text-xs font-medium text-slate-500">
+                                          {fallbackTheme.domainLabel}
+                                        </p>
+                                        <h3 className="mt-0.5 line-clamp-2 text-[15px] font-semibold leading-snug tracking-tight text-slate-900">
                                           {canNavigate ? (
                                             <Link
                                               className="rounded-sm underline-offset-4 hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -878,44 +859,43 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
                                             entry.title
                                           )}
                                         </h3>
-                                        <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                                          <Calendar className="size-3 text-muted-foreground/70" />
-                                          Cập nhật {new Date(entry.updatedAt).toLocaleDateString('vi-VN')}
-                                        </p>
                                       </div>
                                     </div>
 
                                     {entry.status === 'ACTIVE' ? (
-                                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 border border-emerald-500/20">
-                                        <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                                        <span className="size-1.5 rounded-full bg-emerald-500" />
                                         Đang theo học
                                       </span>
                                     ) : (
-                                      <Badge variant="outline" className="shrink-0 text-xs font-semibold text-muted-foreground">
+                                      <Badge variant="outline" className="shrink-0 text-xs font-medium text-slate-500">
                                         Đã lưu trữ
                                       </Badge>
                                     )}
                                   </div>
 
-                                  {/* Reading Anchor & Topic Summary */}
+                                  {/* Topic Metadata & Reading Anchor */}
                                   {view ? (
-                                    <div className="space-y-2 rounded-2xl border border-border/60 bg-white/55 p-3.5 transition-colors group-hover:bg-white/75" aria-label="Thông tin lộ trình">
-                                      <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                        <span className="font-semibold text-foreground">{view.document.placements.length} chủ đề trong lộ trình</span>
-                                        <span>Cập nhật {new Date(entry.updatedAt).toLocaleDateString('vi-VN')}</span>
+                                    <div className="space-y-2.5" aria-label="Thông tin lộ trình">
+                                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                                        <span className="font-medium text-slate-700 tabular-nums">{view.document.placements.length} chủ đề</span>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="inline-flex items-center gap-1 tabular-nums">
+                                          <Calendar className="size-3 text-slate-400" aria-hidden="true" />
+                                          Cập nhật {new Date(entry.updatedAt).toLocaleDateString('vi-VN')}
+                                        </span>
                                       </div>
 
-                                      {/* Next Lesson Callout */}
                                       {next && (
-                                        <div className="flex items-center gap-2 rounded-xl border border-primary/15 bg-primary/[0.06] px-3 py-2 text-xs">
+                                        <div className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/85 px-3 py-2 text-xs">
                                           <PlayCircle className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                                          <span className="shrink-0 font-medium text-muted-foreground">Đọc tiếp:</span>
-                                          <span className="truncate font-semibold text-foreground">{nextTitle}</span>
+                                          <span className="shrink-0 font-medium text-slate-500">Đọc tiếp:</span>
+                                          <span className="truncate font-semibold text-slate-800">{nextTitle}</span>
                                         </div>
                                       )}
                                     </div>
                                   ) : summaryFailures[entry.id] ? (
-                                    <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-xs text-destructive flex items-center justify-between">
+                                    <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50/50 p-3 text-xs text-rose-700">
                                       <span>Không tải được thông tin lộ trình.</span>
                                       <Button
                                         type="button"
@@ -929,28 +909,28 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
                                       </Button>
                                     </div>
                                   ) : (
-                                    <div className="flex items-center gap-2 text-xs text-muted-foreground p-3">
+                                    <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">
                                       <Clock className="size-3.5 animate-spin text-primary" />
                                       <span>Đang tải thông tin…</span>
                                     </div>
                                   )}
 
                                   {/* Card Footer Actions */}
-                                  <div className="mt-auto flex flex-wrap items-center gap-2 pt-3 border-t border-border/50">
+                                  <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
                                     {!canNavigate ? (
-                                      <Button type="button" size="sm" disabled aria-describedby="personal-draft-navigation-status" className="rounded-xl w-full">
+                                      <Button type="button" size="sm" disabled aria-describedby="personal-draft-navigation-status" className="w-full rounded-xl">
                                         Xử lý bản nháp trước
                                       </Button>
                                     ) : next ? (
-                                      <Button asChild size="sm" className="rounded-xl shadow-xs font-semibold flex-1 min-w-[140px] truncate bg-primary hover:bg-primary/90">
-                                        <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}/items/${encodeURIComponent(next.id)}`}>
+                                      <Button asChild size="sm" className="flex-1 rounded-xl">
+                                        <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}/items/${encodeURIComponent(next.id)}`} title={`Học tiếp: ${nextTitle}`}>
                                           <PlayCircle className="mr-1.5 size-4 shrink-0" aria-hidden="true" />
-                                          <span className="truncate">Học tiếp: {nextTitle}</span>
+                                          <span>Học tiếp</span>
                                           <ArrowRight aria-hidden="true" className="ml-1 size-3.5 shrink-0" />
                                         </Link>
                                       </Button>
                                     ) : (
-                                      <Button asChild size="sm" className="rounded-xl shadow-xs font-semibold flex-1 bg-primary hover:bg-primary/90">
+                                      <Button asChild size="sm" className="flex-1 rounded-xl">
                                         <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}`}>
                                           <Route className="mr-1.5 size-4" aria-hidden="true" />
                                           {entry.status === 'ACTIVE' ? 'Mở sơ đồ học' : 'Xem lộ trình'}
@@ -959,19 +939,27 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
                                       </Button>
                                     )}
 
-                                    {entry.status === 'ACTIVE' && canNavigate && (
-                                      <Button asChild variant="outline" size="sm" className="rounded-xl font-medium">
+                                    {entry.status === 'ACTIVE' && canNavigate && next && (
+                                      <Button asChild variant="outline" size="sm" className="rounded-xl px-2.5 text-xs font-medium">
                                         <Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(entry.id)}`}>
-                                          <Route aria-hidden="true" className="mr-1 size-3.5 text-muted-foreground" />
+                                          <Route aria-hidden="true" className="mr-1 size-3.5 text-slate-500" />
                                           Sơ đồ
                                         </Link>
                                       </Button>
                                     )}
 
                                     {entry.status === 'ACTIVE' && canNavigate && (
-                                      <Button type="button" variant="outline" size="sm" className="rounded-xl font-medium" disabled={actionBusy} onClick={() => startRename(entry)}>
-                                        <Pencil aria-hidden="true" className="mr-1 size-3.5 text-muted-foreground" />
-                                        Đổi tên
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        className="rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                                        disabled={actionBusy}
+                                        title="Đổi tên lộ trình"
+                                        aria-label="Đổi tên lộ trình"
+                                        onClick={() => startRename(entry)}
+                                      >
+                                        <Pencil aria-hidden="true" className="size-3.5" />
                                       </Button>
                                     )}
 
@@ -979,8 +967,8 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
                                       <Button
                                         type="button"
                                         variant="ghost"
-                                        size="sm"
-                                        className="rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted"
+                                        size="icon-sm"
+                                        className="rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                                         disabled={actionBusy}
                                         title="Lưu trữ lộ trình này"
                                         onClick={() => setLifecycleTarget({ entry, action: 'archive' })}
@@ -1004,7 +992,7 @@ function PersonalRoadmapListPage({ actorId, variant = 'public', initialStatus, i
                     </div>
 
                     {groupEntries.length > GROUP_PAGE_SIZE && !isShowAll && (
-                      <nav aria-label={`Phân trang ${group.title}`} className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-white/60 px-4 py-2.5 text-xs">
+                      <nav aria-label={`Phân trang ${group.title}`} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white px-4 py-2.5 text-xs">
                         <span className="text-muted-foreground">
                           Trang {currentGroupPage} / {totalGroupPages} · {groupEntries.length} lộ trình
                         </span>

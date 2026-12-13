@@ -25,6 +25,8 @@ import {
 import { confirmMediaUploadAction, requestCreatorPathThumbnailUploadAction } from '@/app/actions/instructor/media';
 import { CreatorThumbnailPicker } from '@/components/instructor/course-authoring/creator-thumbnail-picker';
 import { CreatorLearningPathFeedback } from '@/components/creator-path/creator-learning-path-feedback';
+import { CreatorLearningPathCardThumbnail } from '@/components/creator-path/creator-learning-path-card-thumbnail';
+import { CreatorContentEntryThumbnail } from '@/components/creator-path/creator-content-entry-thumbnail';
 import { Button, IconButton } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PageHeader } from '@/components/ui/page-header';
@@ -144,6 +146,33 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   const savingRef = useRef(false);
   const publishingRef = useRef(false);
   const busy = saving || publishing || thumbnailUploading || savingQaConfiguration;
+  const contentById = useMemo(
+    () => new Map(references.contents.map((item) => [item.id, item])),
+    [references.contents],
+  );
+  const courseById = useMemo(
+    () => new Map(references.courses.map((item) => [item.id, item])),
+    [references.courses],
+  );
+  const itemById = useMemo(
+    () => new Map(references.items.map((item) => [item.id, item])),
+    [references.items],
+  );
+  const derivedCoverThumbnailUrl = useMemo(() => {
+    for (const stage of document.stages) {
+      for (const entry of stage.entries) {
+        if (entry.kind === 'CONTENT') {
+          const thumb = contentById.get(entry.contentId)?.thumbnailUrl;
+          if (thumb) return thumb;
+        } else if (entry.kind === 'COURSE') {
+          const thumb = courseById.get(entry.courseId)?.thumbnailUrl;
+          if (thumb) return thumb;
+        }
+      }
+    }
+    return null;
+  }, [document.stages, contentById, courseById]);
+  const effectiveCoverUrl = thumbnailUrl ?? derivedCoverThumbnailUrl;
 
   useEffect(() => {
     let active = true;
@@ -558,7 +587,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
             <div className="flex flex-wrap items-center gap-2">
               <CreatorThumbnailPicker aspectRatio={15 / 4} outputWidth={1200} filename="creator-path-thumbnail.webp" showUploadFailure={false} disabled={thumbnailUploading || saving || publishing} onConfirm={attachThumbnail} />
               <Button type="button" variant="outline" disabled={thumbnailGenerating || thumbnailUploading || saving || publishing || document.title.trim().length < 3} onClick={() => void generateThumbnail()}>
-                <ImageIcon className="mr-2 size-4" aria-hidden="true" />{thumbnailGenerating ? 'Đang tạo ảnh…' : 'Tạo ảnh từ tiêu đề'}
+                <ImageIcon className="mr-2 size-4" aria-hidden="true" />{thumbnailGenerating ? 'Đang tạo ảnh…' : 'Tạo ảnh bằng AI'}
               </Button>
             </div>
             {thumbnailGenerating && <p role="status" className="text-sm text-muted-foreground">AI đang tạo ảnh bìa. Bạn vẫn có thể tiếp tục chỉnh sửa.</p>}
@@ -572,17 +601,40 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
                   <Button type="button" variant="ghost" disabled={thumbnailUploading} onClick={() => setGeneratedThumbnail(null)}>Bỏ gợi ý</Button>
                 </div>
               </div>
-            ) : thumbnailUrl ? (
-              <div className="space-y-2 rounded-xl border border-border/70 bg-white/60 p-3">
-                <img src={thumbnailUrl} alt="Ảnh bìa hiện tại của lộ trình" className="aspect-[15/4] w-full rounded-lg object-cover" />
-                <Button type="button" size="sm" variant="ghost" disabled={thumbnailUploading || saving || publishing} onClick={() => {
-                  invalidateThumbnailRequest();
-                  updateDocument((current) => { const next = { ...current }; delete next.thumbnailMediaId; return next; });
-                  setThumbnailUrl(null);
-                  setNotice('Đã gỡ ảnh bìa khỏi bản nháp. Hãy lưu để áp dụng thay đổi.');
-                }}><Trash2 className="mr-2 size-4" aria-hidden="true" />Gỡ ảnh bìa</Button>
+            ) : effectiveCoverUrl ? (
+              <div className="max-w-xl space-y-2 rounded-xl border border-border/70 bg-white/60 p-3">
+                <div className="overflow-hidden rounded-lg">
+                  <CreatorLearningPathCardThumbnail
+                    src={effectiveCoverUrl}
+                    title={document.title || 'Lộ trình mới'}
+                    index={0}
+                    badgeLabel=""
+                  />
+                </div>
+                {document.thumbnailMediaId ? (
+                  <Button type="button" size="sm" variant="ghost" disabled={thumbnailUploading || saving || publishing} onClick={() => {
+                    invalidateThumbnailRequest();
+                    updateDocument((current) => { const next = { ...current }; delete next.thumbnailMediaId; return next; });
+                    setThumbnailUrl(null);
+                    setNotice('Đã gỡ ảnh bìa khỏi bản nháp. Hãy lưu để áp dụng thay đổi.');
+                  }}><Trash2 className="mr-2 size-4" aria-hidden="true" />Gỡ ảnh bìa</Button>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Ảnh xem trước tự động từ nội dung trong lộ trình. Tải ảnh lên hoặc tạo ảnh từ tiêu đề để dùng ảnh bìa riêng.</p>
+                )}
               </div>
-            ) : null}
+            ) : (
+              <div className="max-w-xl space-y-2 rounded-xl border border-dashed border-border/70 bg-white/50 p-3">
+                <div className="overflow-hidden rounded-lg">
+                  <CreatorLearningPathCardThumbnail
+                    src={null}
+                    title={document.title || 'Lộ trình mới'}
+                    index={0}
+                    badgeLabel=""
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">Chưa có ảnh bìa riêng. Hệ thống sẽ ưu tiên ảnh từ video hoặc cho phép bạn tải ảnh bìa ở trên.</p>
+              </div>
+            )}
           </div>
           <div className="space-y-1.5 text-sm font-medium sm:col-span-2"><label htmlFor="path-description">Mô tả</label>
             <Textarea id="path-description" value={document.description} maxLength={2000} rows={3} onChange={(event) => updateDocument((current) => ({ ...current, description: event.target.value }))} placeholder="Lộ trình giúp người học hiểu và thực hành điều gì?" />
@@ -631,10 +683,47 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
               <div className="min-w-0 space-y-1 text-sm font-medium sm:col-span-2"><label htmlFor={`stage-description-${stage.id}`}>Mô tả chặng</label><Textarea id={`stage-description-${stage.id}`} value={stage.description ?? ''} maxLength={1000} rows={2} onChange={(event) => setStage(stageIndex, (current) => ({ ...current, description: event.target.value }))} placeholder="Mô tả ngắn nội dung của chặng." /></div>
             </CardHeader>
               <CardContent className="space-y-6">
-                {stage.entries.map((entry, entryIndex) => (
+                {stage.entries.map((entry, entryIndex) => {
+                  const contentRef = entry.kind === 'CONTENT' ? contentById.get(entry.contentId) : undefined;
+                  const courseRef = entry.kind === 'COURSE' ? courseById.get(entry.courseId) : undefined;
+                  const itemRef = entry.kind === 'SYSTEM_ITEM' ? itemById.get(entry.itemId) : undefined;
+                  const entryTitle = entry.kind === 'CONTENT'
+                    ? (contentRef?.title ?? 'Chưa chọn Content')
+                    : entry.kind === 'COURSE'
+                      ? (courseRef?.title ?? 'Chưa chọn Khóa học')
+                      : entry.kind === 'SYSTEM_ITEM'
+                        ? (itemRef?.title ?? 'Chưa chọn Item Roadmap')
+                        : (entry.title || 'Tài liệu tham khảo');
+                  const entryThumb = entry.kind === 'CONTENT'
+                    ? contentRef?.thumbnailUrl
+                    : entry.kind === 'COURSE'
+                      ? courseRef?.thumbnailUrl
+                      : null;
+
+                  return (
                   <div key={entry.id} className="grid min-w-0 grid-cols-1 gap-4 border-t border-border/60 pt-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-medium tabular-nums text-muted-foreground">Nội dung {stageIndex + 1}.{entryIndex + 1}</p>
-                      <div className="flex shrink-0 items-center gap-1" role="group" aria-label={`Sắp xếp nội dung ${stageIndex + 1}.${entryIndex + 1}`}>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                        <CreatorContentEntryThumbnail
+                          src={entryThumb}
+                          title={entryTitle}
+                          kind={entry.kind}
+                          contentFormat={contentRef?.contentFormat}
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="text-xs font-medium tabular-nums text-muted-foreground">Nội dung {stageIndex + 1}.{entryIndex + 1}</p>
+                          <p className="truncate text-sm font-semibold text-foreground">{entryTitle}</p>
+                          {entry.kind === 'CONTENT' && entry.contentId ? (
+                            <Link
+                              href={`/creator/studio/contents/${encodeURIComponent(entry.contentId)}`}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                            >
+                              Mở Content<ExternalLink className="size-3" aria-hidden="true" />
+                            </Link>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center justify-end gap-1" role="group" aria-label={`Sắp xếp nội dung ${stageIndex + 1}.${entryIndex + 1}`}>
                         <IconButton type="button" aria-label={`Chuyển mục ${entryIndex + 1} lên trong chặng ${stageIndex + 1}`} disabled={entryIndex === 0} onClick={() => setStage(stageIndex, (current) => ({ ...current, entries: moveItem(current.entries, entryIndex, -1) }))}><ArrowUp aria-hidden="true" /></IconButton>
                         <IconButton type="button" aria-label={`Chuyển mục ${entryIndex + 1} xuống trong chặng ${stageIndex + 1}`} disabled={entryIndex === stage.entries.length - 1} onClick={() => setStage(stageIndex, (current) => ({ ...current, entries: moveItem(current.entries, entryIndex, 1) }))}><ArrowDown aria-hidden="true" /></IconButton>
                         <IconButton type="button" aria-label={`Xóa mục ${entryIndex + 1} trong chặng ${stageIndex + 1}`} onClick={() => setStage(stageIndex, (current) => ({ ...current, entries: current.entries.filter((_, index) => index !== entryIndex) }))}><Trash2 aria-hidden="true" /></IconButton>
@@ -693,7 +782,8 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" size="sm" variant="outline" onClick={() => setStage(stageIndex, (current) => ({ ...current, entries: [...current.entries, newEntry(document.schemaVersion === 2 ? 'CONTENT' : 'COURSE')] }))}><Plus className="mr-2 size-4" aria-hidden="true" />Thêm nội dung</Button>
                 </div>

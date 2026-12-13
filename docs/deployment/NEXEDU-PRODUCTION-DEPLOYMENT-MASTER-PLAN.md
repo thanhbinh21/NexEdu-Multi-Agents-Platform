@@ -669,3 +669,51 @@ Committed the 12 reviewed tracked documents on `deploy` as `0bfc0c99` (`docs: cl
 Fresh checks on the merged `binhdevk4` tree: all ten AI regression files from §13.1 in one Vitest command **267/267 PASS**; `pnpm test:architecture` **251/251 PASS**, 24 files; AI `tsc --noEmit` exit 0; `git diff --check` and exact `deploy` tree comparison exit 0. Together these are 518 distinct regression tests, with no skipped tests in these runs. The initial process-fixture failure and existing functional/load limitations remain recorded above.
 
 This completion record is committed on `binhdevk4` only; `deploy` remains at `0bfc0c99`. The resulting branch difference is this handoff record, with no application/test/config difference. Working branch remains `binhdevk4`; no branch is pushed and no reverse sync or Production deployment occurs. The 25 ignored local closure annotations remain outside Git.
+
+
+## Observability trên VPS Production 8 GB
+
+Từ 13/12/2026, Production dùng `MONITORING_MODE=full` và `OTEL_SDK_DISABLED=false`. Script triển khai chạy các dịch vụ nghiệp vụ trước, sau đó bật profile `monitoring` riêng. Nếu thiếu cấu hình Grafana hoặc bước OBS lỗi, kiểm tra cảnh báo trước khi nghiệm thu Monitoring. Các dịch vụ nghiệp vụ tiếp tục chạy. Giữ file `observability/.env.production` quyền 600 với tài khoản Grafana đã cấu hình.
+
+Docker khởi động lại bốn container theo `unless-stopped`. Khi thiếu tài nguyên, chạy một trong hai lệnh sau trên VPS. Lệnh dừng giữ nguyên volumes và có hiệu lực qua reboot cho đến khi bật lại hoặc deploy full.
+
+```sh
+sudo docker stop nexedu-otel-collector-1 nexedu-prometheus-1 nexedu-jaeger-1 nexedu-grafana-1
+sudo docker start nexedu-jaeger-1 nexedu-prometheus-1 nexedu-grafana-1 nexedu-otel-collector-1
+```
+
+Kiểm tra `/admin/system` bằng tài khoản Admin. Khi OBS tắt, giao diện báo chưa kết nối. Khi bật lại, kiểm tra thời gian cập nhật và số tiến trình gửi telemetry. Các cổng OBS chỉ bind loopback. Không mở firewall cho chúng. Nút mở dashboard dùng HTTPS cùng domain tại `/grafana/`. Traefik kiểm tra phiên NexEdu Admin qua Web, bỏ cookie và Authorization trước khi chuyển yêu cầu đến Grafana. Tài khoản Grafana tự cấp có quyền Viewer. Web vẫn kiểm tra sức khỏe qua mạng Docker riêng.
+
+Khi tạo lại Traefik, đối chiếu `GRAFANA_PROXY_IP` trong `.env.production` với IP riêng do lệnh dưới trả về. Nếu IP đổi, cập nhật đúng một địa chỉ rồi áp dụng lại riêng service Grafana. Không cho phép cả subnet.
+
+```sh
+sudo docker inspect dokploy-traefik --format '{{(index .NetworkSettings.Networks "dokploy-network").IPAddress}}'
+```
+
+Development giữ `pnpm dev` và `pnpm dev:all`. Không cần Docker local cho Monitoring Production.
+
+## Mux Signed Playback trên nexedu.click — 13/12/2026
+
+Platform tạo asset với policy `signed`. Sau khi kiểm tra quyền, Platform đọc
+`MUX_PLAYBACK_RESTRICTION_ID` và ký claim `playback_restriction_id` cho từng JWT.
+Web chuyển Playback ID và token cho Mux Player. Danh sách domain nằm tại Mux.
+Thay restriction ID chỉ ảnh hưởng token cấp sau khi Platform nạp cấu hình mới.
+Giữ nguyên asset, Playback ID, signing key, enrollment và phiên bản bài học.
+
+Trong lần đối chứng trên draft riêng tư, restriction dùng chung với Development
+trả 403 `E184-2` trên HLS dù API Mux đã liệt kê cả `localhost` và `nexedu.click`.
+Với cùng signer, video và trình duyệt, restriction riêng cho `nexedu.click`
+trả playlist 200 và phát hết video. Chưa xác nhận cơ chế cache nội bộ của Mux.
+
+**Chờ PO phê duyệt áp dụng.** Kiểm tra lại playlist với token mới trước khi đổi.
+Nếu vẫn lỗi, sao lưu cấu hình Platform và chỉ đổi `MUX_PLAYBACK_RESTRICTION_ID`
+trong file do `PLATFORM_ENV_FILE` trỏ tới (mặc định `services/platform-service/.env.production`).
+Chọn restriction đã đối chứng trong đúng Mux environment, chỉ cho `nexedu.click`,
+giữ `allow_no_referrer` tắt. Giữ nguyên cấu hình Development. Nạp lại riêng
+`platform-service` và kiểm tra health. Nếu phát sinh hồi quy, khôi phục ID cũ
+và nạp lại cùng service.
+
+Kiểm tra Creator Studio với phiên mới, playlist có token trả 200 và thời gian phát tăng.
+Kiểm tra Learner trên video đã phát hành mà tài khoản có quyền đúng phiên bản.
+Giữ draft kiểm thử riêng tư. Khách và người không có quyền phải bị từ chối cấp token.
+Không ghi JWT, URL có chữ ký hoặc khóa vào log.

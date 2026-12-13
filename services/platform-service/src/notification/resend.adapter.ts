@@ -7,6 +7,8 @@ const SINGLE_MAILBOX_REGEX = /^(?:[^<>\r\n]+<)?([^\s@<>]+@[^\s@<>]+\.[^\s@<>]+)>
 const EMAIL_ADDRESS_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const MESSAGE_ID_REGEX = /^[A-Za-z0-9._@<>+-]{1,255}$/;
 
+export const SAFE_EMAIL_FAILURES = ['EMAIL_DELIVERY_UNAVAILABLE', 'EMAIL_DELIVERY_RETRYABLE', 'EMAIL_RECIPIENT_MISSING', 'EMAIL_DISABLED_BY_CONFIG'];
+
 export type EmailDeliveryErrorCode = 'EMAIL_DELIVERY_UNCERTAIN' | 'EMAIL_DELIVERY_UNAVAILABLE' | 'EMAIL_DELIVERY_RETRYABLE';
 
 export class EmailDeliveryError extends Error {
@@ -19,6 +21,24 @@ export class EmailDeliveryError extends Error {
 export type AdminEmailDeliveryReceipt =
   | { deliveryMode: 'DEV_SINK'; sinkRecordedAt: string; simulated: true }
   | { deliveryMode: 'RESEND'; messageId: string; simulated: false };
+export type NotificationEmailDeliveryResult =
+  | { skippedByConfig: true; reason: 'EMAIL_DISABLED_BY_CONFIG' | 'MOCKED' }
+  | { skippedByConfig: false; messageId: string };
+
+export function isResendMessageId(value: unknown): value is string {
+  return typeof value === 'string' && MESSAGE_ID_REGEX.test(value);
+}
+
+export function isAdminEmailDeliveryReceipt(value: unknown): value is AdminEmailDeliveryReceipt {
+  if (!value || typeof value !== 'object') return false;
+  const receipt = value as Record<string, unknown>;
+  if (receipt.deliveryMode === 'DEV_SINK') {
+    return receipt.simulated === true
+      && typeof receipt.sinkRecordedAt === 'string'
+      && Number.isFinite(Date.parse(receipt.sinkRecordedAt));
+  }
+  return receipt.deliveryMode === 'RESEND' && receipt.simulated === false && isResendMessageId(receipt.messageId);
+}
 
 export type AuthEmailContent = { subject: string; text: string; html: string };
 export type EmailVerificationPurpose = 'REGISTER' | 'EMAIL_VERIFY';
@@ -148,7 +168,7 @@ async function deliverNotificationEmailViaResend(
   subject: string,
   html: string,
   idempotencyKey?: string,
-): Promise<{ skippedByConfig: true } | { skippedByConfig: false; messageId: string }> {
+): Promise<NotificationEmailDeliveryResult> {
   const emailFlag = await readRuntimeSystemConfig({
     caller: 'platform-notification',
     key: 'email_notifications_enabled',
@@ -157,7 +177,7 @@ async function deliverNotificationEmailViaResend(
   });
   if (!emailFlag.value) {
     logger.info({ errorCode: 'EMAIL_DISABLED_BY_CONFIG', provenance: emailFlag.provenance }, 'Outbound notification email skipped by SystemConfig flag');
-    return { skippedByConfig: true };
+    return { skippedByConfig: true, reason: 'EMAIL_DISABLED_BY_CONFIG' };
   }
 
   const mode = process.env.AUTH_EMAIL_MODE;
@@ -165,7 +185,7 @@ async function deliverNotificationEmailViaResend(
     if (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test') {
       throw new EmailDeliveryError('EMAIL_DELIVERY_UNAVAILABLE');
     }
-    return { skippedByConfig: true };
+    return { skippedByConfig: true, reason: 'MOCKED' };
   }
   if (mode !== 'resend') {
     logger.warn({ errorCode: 'EMAIL_DELIVERY_UNAVAILABLE' }, 'Email delivery is unavailable because Resend email mode is not enabled.');
@@ -187,7 +207,7 @@ async function deliverNotificationEmailViaResend(
   }
 
   if (outcome.status >= 200 && outcome.status < 300) {
-    if (!outcome.messageId) {
+    if (!isResendMessageId(outcome.messageId)) {
       logger.error({ errorCode: 'EMAIL_DELIVERY_UNCERTAIN', deliveryMode: 'resend' }, 'Resend accepted request without a valid message id.');
       throw new EmailDeliveryError('EMAIL_DELIVERY_UNCERTAIN');
     }
@@ -211,8 +231,8 @@ export const sendEmail = async (
   subject: string,
   html: string,
   idempotencyKey?: string,
-): Promise<void> => {
-  await deliverNotificationEmailViaResend(to, subject, html, idempotencyKey);
+): Promise<NotificationEmailDeliveryResult> => {
+  return deliverNotificationEmailViaResend(to, subject, html, idempotencyKey);
 };
 
 export const sendAdminNotificationEmail = async (
@@ -401,7 +421,7 @@ export async function sendAuthEmail(input: AuthEmailContent & {
   }
 
   if (outcome.status >= 200 && outcome.status < 300) {
-    if (!outcome.messageId) throw new Error('AUTH_EMAIL_DELIVERY_UNCERTAIN');
+    if (!isResendMessageId(outcome.messageId)) throw new Error('AUTH_EMAIL_DELIVERY_UNCERTAIN');
     return { simulated: false, messageId: outcome.messageId };
   }
   if (outcome.status === 400 || outcome.status === 422) {
@@ -432,6 +452,10 @@ export const getPaymentSuccessTemplate = (name: string, amount: number, currency
   '  <p>Cảm ơn bạn đã tin tưởng NexEdu.</p>',
   '</div>',
 ].join('');
+
+export function getNotificationTemplate(name: string, title: string, body: string): string {
+  return `<h2>${escapeHtml(title)}</h2><p>Chào <strong>${escapeHtml(name)}</strong>,</p><p>${escapeHtml(body)}</p>`;
+}
 
 export const getEnrollmentCreatedTemplate = (name: string, courseName: string = 'khóa học mới') => [
   '<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #333;">',

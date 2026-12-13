@@ -1,3 +1,4 @@
+import { invalidateCourseDiscoveryCaches } from '../course/application/course-cache.js';
 import crypto from 'node:crypto';
 import { Controller, Delete, Get, HttpException, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from '../../common/http.js';
@@ -5,7 +6,7 @@ import type { ApiResponse } from '@lms/types';
 import type { Prisma } from '../../generated/prisma/index.js';
 import { z } from 'zod';
 import { logger } from '@lms/logger';
-import { cacheInvalidate, cacheInvalidatePattern } from '@lms/cache';
+import { cacheInvalidatePattern } from '@lms/cache';
 import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { handlePrismaError } from '../../lib/prisma-errors.js';
 import { AuthGuard, RoleGuard, Roles, verifyAdminCapability } from '@lms/nestjs-common';
@@ -22,10 +23,7 @@ const reviewSubmissionBodySchema = z.object({
 });
 
 async function invalidateCourseDiscoveryCachesForStatusChange(): Promise<void> {
-  await Promise.all([
-    cacheInvalidatePattern('cache:courses:list:*'),
-    cacheInvalidate('cache:courses:price-range', 'cache:categories:all'),
-  ]);
+  await invalidateCourseDiscoveryCaches({ includePriceRange: true, includeCategories: true });
 }
 
 async function invalidateCourseDiscoveryCachesForRatingChange(): Promise<void> {

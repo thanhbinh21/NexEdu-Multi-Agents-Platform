@@ -1,85 +1,22 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Award, Clock3, ExternalLink, Trophy } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Award, Clock3, Trophy } from 'lucide-react';
 import { PageHeader, SectionHeader } from '@/components/ui/page-header';
 import { MetricCard } from '@/components/ui/metric-card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
 import { getMyCertificatesAction, type MyCertificateSummary } from '@/app/actions/learning';
 import { useAppSelector } from '@/lib/redux/hooks';
+import { CourseTabs } from '@/components/learning/dashboard/course-tabs';
+import { CertificateCard } from './certificate-card';
 
 type CertificateListState =
   | { ownerId: string; status: 'loading' }
   | { ownerId: string; status: 'error'; message: string }
   | { ownerId: string; status: 'loaded'; certificates: MyCertificateSummary[] };
 
-const certificateStatus: Record<MyCertificateSummary['status'], { label: string; classes: string }> = {
-  ISSUED: { label: 'Còn hiệu lực', classes: 'bg-emerald-100 text-emerald-800' },
-  REVOKED: { label: 'Đã thu hồi', classes: 'bg-rose-100 text-rose-800' },
-  SUPERSEDED: { label: 'Đã thay thế', classes: 'bg-slate-200 text-slate-700' },
-};
 const EMPTY_CERTIFICATES: MyCertificateSummary[] = [];
-
-function CertificateCard({ certificate }: { certificate: MyCertificateSummary }) {
-  const status = certificateStatus[certificate.status];
-  const isCreatorPath = certificate.certificateType === 'CREATOR_PATH';
-  const resourceTitle = certificate.course?.title || certificate.courseTitle || (isCreatorPath ? 'Lộ trình Creator' : 'Khóa học');
-  const resourceHref = isCreatorPath
-    ? certificate.creatorPathSlug
-      ? `/creator-paths/${encodeURIComponent(certificate.creatorPathSlug)}`
-      : '/dashboard/creator-paths'
-    : certificate.courseId || certificate.course?.id
-      ? `/learn/${encodeURIComponent(certificate.courseId || certificate.course!.id)}`
-      : null;
-  const date = new Date(certificate.completedAt);
-
-  return (
-    <Card className="glass-panel rounded-2xl border-white/70 shadow-sm">
-      <CardContent className="space-y-4 p-5 md:p-6">
-        <div className="flex min-w-0 items-start gap-3 sm:gap-4">
-          <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700" aria-hidden="true">
-            <Award className="size-5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="min-w-0 flex-1 font-bold leading-snug text-foreground">{resourceTitle}</h3>
-              <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${status.classes}`}>{status.label}</span>
-            </div>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Cấp cho <span className="font-semibold text-foreground">{certificate.recipientName || 'Học viên'}</span>
-            </p>
-            <dl className="mt-3 grid gap-x-5 gap-y-1 text-xs text-muted-foreground sm:grid-cols-2">
-              <div><dt className="inline">Hoàn thành: </dt><dd className="inline font-medium text-foreground">{Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('vi-VN')}</dd></div>
-              <div><dt className="inline">Mã chứng chỉ: </dt><dd className="inline break-all font-mono font-medium text-foreground">{certificate.certificateNumber}</dd></div>
-              {isCreatorPath && certificate.creatorPathRevision !== undefined && certificate.creatorPathRevision !== null && (
-                <div><dt className="inline">Phiên bản lộ trình: </dt><dd className="inline font-medium text-foreground">{certificate.creatorPathRevision}</dd></div>
-              )}
-              {certificate.status === 'REVOKED' && certificate.revokedAt && (
-                <div><dt className="inline">Thu hồi: </dt><dd className="inline font-medium text-foreground">{(() => { const d = new Date(certificate.revokedAt); return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('vi-VN'); })()}</dd></div>
-              )}
-            </dl>
-          </div>
-        </div>
-        <div className="flex flex-col gap-2 border-t border-white/60 pt-3 sm:flex-row">
-          <Button asChild variant="outline" className="min-h-11 flex-1 gap-2 rounded-xl bg-white/70 font-bold">
-            <Link href={`/certificates/${encodeURIComponent(certificate.certificateNumber)}`}>
-              <Award className="size-4" aria-hidden="true" /> Xem chứng chỉ và trạng thái
-            </Link>
-          </Button>
-          {resourceHref && (
-            <Button asChild variant="ghost" className="min-h-11 flex-1 gap-2 rounded-xl font-semibold">
-              <Link href={resourceHref}>{isCreatorPath ? 'Xem lộ trình Creator' : 'Xem khóa học'} <ExternalLink className="size-4" aria-hidden="true" /></Link>
-            </Button>
-          )}
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
 
 export default function CertificatesPage() {
   const router = useRouter();
@@ -135,17 +72,12 @@ export default function CertificatesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Nội dung Creator"
         title="Chứng chỉ của tôi"
-        description="Chứng chỉ được cấp khi bạn hoàn tất đủ điều kiện của khóa học hoặc lộ trình Creator đã mở khóa."
+        description="Danh sách chứng chỉ đã cấp và lịch sử hiệu lực của bạn."
         variant="workspace"
-        actions={
-          <Button asChild variant="outline" className="min-h-11 rounded-xl bg-white/70 font-semibold">
-            <Link href="/dashboard/creator-paths">Xem Nội dung Creator của tôi</Link>
-          </Button>
-        }
       />
 
+      <CourseTabs active="certificates" />
       <div className="grid gap-3 sm:grid-cols-2">
         <MetricCard
           label="Còn hiệu lực"
@@ -176,7 +108,7 @@ export default function CertificatesPage() {
         <EmptyState
           icon={Trophy}
           title="Chưa có chứng chỉ"
-          description="Chứng chỉ sẽ xuất hiện sau khi bạn hoàn thành khóa học hoặc lộ trình Creator đủ điều kiện."
+          description="Chứng chỉ sẽ xuất hiện sau khi bạn hoàn thành một lộ trình và đáp ứng đầy đủ điều kiện cấp chứng chỉ."
           actionLabel="Khám phá Nội dung Creator"
           actionHref="/creator-paths"
         />

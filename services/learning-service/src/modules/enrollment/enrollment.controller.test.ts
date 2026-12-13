@@ -65,7 +65,7 @@ describe('legacy Creator Path enrollment event semantics', () => {
     await enrollThroughLegacyPath(0);
 
     expect(mocks.enrollmentEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      course_id: contentId, course_version_id: versionId, enrollment_kind: 'FULL',
+      course_id: contentId, course_version_id: versionId, enrollment_kind: 'FULL', creator_path_id: pathId,
     }), 'trace-1');
   });
 

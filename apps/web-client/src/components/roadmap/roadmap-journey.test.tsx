@@ -47,6 +47,8 @@ describe('public roadmap choices', () => {
     expect(html).not.toContain('Bản xem trước');
     expect(html).not.toContain('<progress');
     expect(html).not.toContain('Đã áp dụng toàn bộ lộ trình');
+    expect(html).toContain('href="/ai?contextKind=PUBLIC_ROADMAP&amp;id=roadmap.frontend&amp;returnTo=%2Froadmaps%2Ffrontend"');
+    expect(html).toContain('Hỏi AI về lộ trình');
   });
 
   it('hides PREVIEW labels from public branch choices', () => {
@@ -80,5 +82,9 @@ describe('public roadmap choices', () => {
     expect(html).not.toContain('Bản xem trước');
     expect(html).toContain('React');
     expect(html).toContain('Vue');
+    const skillHtml = renderToStaticMarkup(<RoadmapJourney view={{ ...view,
+      roadmap: { ...view.roadmap, kind: 'SKILL_BASED' },
+    } as unknown as RoadmapDetailView} />);
+    expect(skillHtml).toContain('href="/ai?contextKind=SKILL_ROADMAP&amp;id=roadmap.frontend&amp;returnTo=%2Froadmaps%2Ffrontend"');
   });
 });

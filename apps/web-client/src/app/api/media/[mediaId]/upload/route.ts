@@ -10,7 +10,10 @@ const fail = (status: number, message: string) => Response.json({ success: false
 export async function PUT(request: Request, context: { params: Promise<{ mediaId: string }> }) {
   const { mediaId } = await context.params;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mediaId)) return fail(400, 'Invalid media request');
-  if (request.headers.get('origin') !== new URL(request.url).origin) return fail(403, 'Same-origin upload required');
+  const expectedOrigin = process.env.APP_ORIGIN || new URL(request.url).origin;
+  if (request.headers.get('origin') !== expectedOrigin || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') {
+    return fail(403, 'Same-origin upload required');
+  }
   const length = request.headers.get('content-length');
   if (length !== null && (!/^\d+$/.test(length) || Number(length) > 100 * 1024 * 1024)) return fail(413, 'File exceeds the upload limit');
   if (!request.body) return fail(400, 'Empty upload body');

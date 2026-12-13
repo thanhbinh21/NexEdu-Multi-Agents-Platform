@@ -11,7 +11,7 @@ describe('homepage roadmap discovery', () => {
     expect(html).not.toContain('Xem toàn bộ 0');
   });
 
-  it('hides PREVIEW status text while retaining SUPPORTED status text', () => {
+  it('hides availability status labels while keeping roadmap cards', () => {
     const preview = ROADMAP_DATASET.roadmaps.find(roadmap => roadmap.status === 'PREVIEW');
     const supported = ROADMAP_DATASET.roadmaps.find(roadmap => roadmap.status === 'SUPPORTED');
     expect(preview).toBeDefined();
@@ -22,7 +22,9 @@ describe('homepage roadmap discovery', () => {
     );
 
     expect(html).not.toContain('Bản xem trước');
-    expect(html).toContain('Đã hỗ trợ');
+    expect(html).not.toContain('Đã hỗ trợ');
+    expect(html).toContain(preview!.title);
+    expect(html).toContain(supported!.title);
   });
 
   it('renders lightweight summary items cleanly for homepage discovery', () => {
@@ -37,7 +39,7 @@ describe('homepage roadmap discovery', () => {
             description: 'Xây dựng API và hệ thống máy chủ.',
             status: 'SUPPORTED',
             audience: 'Người học Backend',
-            inScopePreview: ['HTTP & REST', 'CSDL SQL', 'Caching Redis', 'Docker'],
+            inScopePreview: ['Lộ trình Backend', 'HTTP & REST', 'CSDL SQL', 'Caching Redis', 'Docker'],
             placementCount: 24,
             branchCount: 3,
             isFeatured: true,
@@ -48,7 +50,7 @@ describe('homepage roadmap discovery', () => {
       />,
     );
 
-    expect(html).toContain('Lộ trình Backend');
+    expect(html.match(/Lộ trình Backend/g)).toHaveLength(1);
     expect(html).toContain('24');
     expect(html).toContain('3');
     expect(html).toContain('HTTP &amp; REST');

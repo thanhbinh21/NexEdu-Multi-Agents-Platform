@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CreatorContentLesson } from '@lms/types';
 import type { LessonDto } from '@/app/actions/instructor';
-import { isCreatorContentSourceReady } from './creator-resource-preview';
+import { isCreatorContentSourceReady, previewVideoAssetId } from './creator-resource-preview';
 
 const lesson: LessonDto = {
   id: 'lesson-1',
@@ -56,4 +56,12 @@ describe('Creator Content preview readiness', () => {
     expect(isCreatorContentSourceReady({ format: 'ARTICLE', primaryLesson: lesson })).toBe(false);
     expect(isCreatorContentSourceReady({ format: 'VIDEO', primaryLesson: null })).toBe(false);
   });
+});
+
+it('previews the saved source before curriculum fallbacks and never treats YouTube or a PDF as an upload', () => {
+  expect(previewVideoAssetId(lesson)).toBe('video-asset-1');
+  expect(previewVideoAssetId({ ...lesson, sourceType: 'YOUTUBE' })).toBeNull();
+  expect(previewVideoAssetId(lesson, { kind: 'MEDIA', mediaAssetId: 'draft-asset' })).toBe('draft-asset');
+  expect(previewVideoAssetId(lesson, { kind: 'YOUTUBE', url: 'https://youtu.be/abc123' })).toBeNull();
+  expect(previewVideoAssetId(lesson, { kind: 'PDF', mediaAssetId: 'pdf', filename: 'guide.pdf' })).toBeNull();
 });

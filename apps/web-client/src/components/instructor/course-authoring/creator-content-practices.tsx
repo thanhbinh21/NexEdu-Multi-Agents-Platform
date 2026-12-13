@@ -26,7 +26,7 @@ export function validateCreatorContentPractice(practice: CreatorContentPractice)
     const field = issue.path[0];
     if (field === 'title' || field === 'prompt' || field === 'hint' || field === 'solution' || field === 'successCriteria') {
       errors[field] ??= field === 'successCriteria'
-        ? 'Nhập ít nhất một tiêu chí hợp lệ; mỗi tiêu chí cần từ 3 đến 1.000 ký tự.'
+        ? 'Nhập văn bản tối đa 12.011 ký tự.'
         : field === 'title'
           ? 'Tên bài thực hành cần từ 3 đến 200 ký tự.'
           : field === 'prompt'
@@ -46,7 +46,7 @@ export function reindexCreatorContentPractices(practices: CreatorContentPractice
 }
 
 export function splitPracticeCriteria(value: string): string[] {
-  return value.split('\n');
+  return value ? [value] : [];
 }
 
 export function creatorPracticeMatchesSnapshot(
@@ -258,13 +258,11 @@ function PracticeCard({
 
           <div>
             <CreatorPracticeTextField
-              label="Tiêu chí hoàn thành *"
+              label="Tiêu chí hoàn thành (không bắt buộc)"
               value={criteriaValue}
               onChange={value => onChange({ successCriteria: splitPracticeCriteria(value) })}
-              placeholder="Mỗi dòng là một tiêu chí"
-              description="Nhập ít nhất một tiêu chí, mỗi dòng một tiêu chí."
+              placeholder="Ví dụ, chạy được chương trình"
               maxLength={12_011}
-              required
               error={errors.successCriteria}
             />
           </div>

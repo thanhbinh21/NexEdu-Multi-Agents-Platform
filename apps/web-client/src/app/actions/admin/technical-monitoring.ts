@@ -189,9 +189,10 @@ export async function getAdminTechnicalMonitoringAction(options?: {
 
   const grafanaBase = resolveMonitoringBase(process.env.NEXEDU_GRAFANA_URL, 'http://127.0.0.1:3031');
   const prometheusBase = resolveMonitoringBase(process.env.NEXEDU_PROMETHEUS_URL, 'http://127.0.0.1:9090');
-  const grafanaHref = grafanaBase.startsWith('http://grafana')
-    ? 'http://127.0.0.1:3031/d/nexedu-foundation/nexedu-technical-monitoring'
-    : `${grafanaBase}/d/nexedu-foundation/nexedu-technical-monitoring`;
+  const dashboard = '/d/nexedu-foundation/nexedu-technical-monitoring';
+  const grafanaHref = process.env.NODE_ENV === 'production' && process.env.MONITORING_MODE === 'full'
+    ? `/grafana${dashboard}`
+    : `${grafanaBase}${dashboard}`;
 
   const overallController = new AbortController();
   const overallTimer = setTimeout(() => overallController.abort(), OVERALL_TIMEOUT_MS);
@@ -215,7 +216,7 @@ export async function getAdminTechnicalMonitoringAction(options?: {
     const prometheusReachable = rpsRes.reachable || p95Res.reachable || errorRes.reachable || collectorRes.reachable;
     const collectorUp = collectorRes.value === 1;
 
-    const freshnessEpochSeconds = snapshotRes.value !== null && snapshotRes.value > 0 ? snapshotRes.value : null;
+    const freshnessEpochSeconds = snapshotRes.value !== null && snapshotRes.value > 0 && snapshotRes.value <= nowMs / 1000 + 5 ? snapshotRes.value : null;
     const freshnessAt = freshnessEpochSeconds !== null ? new Date(freshnessEpochSeconds * 1_000).toISOString() : null;
     const staleSeconds = freshnessEpochSeconds !== null ? Math.max(0, Math.floor(nowMs / 1_000 - freshnessEpochSeconds)) : null;
 

@@ -69,7 +69,7 @@ export function DashboardBreadcrumb() {
             <BreadcrumbItem>
               <BreadcrumbLink asChild>
                 <Link href="/dashboard" className="hover:text-primary transition-colors">
-                  Dashboard
+                  Không gian học tập
                 </Link>
               </BreadcrumbLink>
             </BreadcrumbItem>

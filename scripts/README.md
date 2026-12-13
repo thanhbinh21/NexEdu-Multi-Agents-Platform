@@ -4,7 +4,7 @@ Unified developer, runtime, and deployment commands are documented in [root READ
 
 ## Core Orchestration (`scripts/development/`)
 
-- `dev-services.mjs`: Main launcher for the full NexEdu stack (`pnpm dev`: Docker infra + Observability + 6 owner services + Web). Supports `--bootstrap` (`pnpm dev:bootstrap`), `--only <target>` (`pnpm dev:only -- <target>`), `--built`, and `--ai-role=<role>`.
+- `dev-services.mjs`: Main launcher for NexEdu (`pnpm dev`: core Docker infra + 6 owner services + Web, without observability; `pnpm dev:all`: also starts OpenTelemetry, Prometheus, Jaeger, and Grafana). Supports `--bootstrap` (`pnpm dev:bootstrap`), `--only <target>` (`pnpm dev:only -- <target>`), `--built`, and `--ai-role=<role>`.
 - `stop-dev.mjs`: Cross-platform shutdown (`pnpm stop`) that stops local service ports (`3000,3001,3002,3003,3004,3006,3007`) and Docker containers without removing data volumes.
 - `health-check.mjs`: Unified runtime readiness check (`pnpm health`) inspecting Compose containers and HTTP `/readyz` across Web, Kong, all 6 owners, Prometheus, and Grafana.
 - `prepare-dev.mjs` & `kill-dev-ports.mjs`: Fail-closed port conflict checks and Next.js `.next/dev` cache cleanup.

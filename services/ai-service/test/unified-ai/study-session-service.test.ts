@@ -504,12 +504,14 @@ describe('Study session command journal', () => {
     const q1Id = reloadedQ1.question!.id;
 
     // Deterministic RESPOND -> instant REVEALED without provider call or new turn/run
+    runtime.assertConversation.mockClear();
     const afterRespond = await service.respond(actor, convId, storedSession.id, {
       schemaVersion: 1,
       requestId: randomUUID(),
       expectedRevision: reloadedQ1.revision,
       response: 'A',
     });
+    expect(runtime.assertConversation).toHaveBeenCalledTimes(1);
     expect(afterRespond.stage).toBe('REVEALED');
     expect(afterRespond.pendingTurnId).toBeUndefined();
     expect(afterRespond.currentAnswer).toMatchObject({ selectedIndex: 0, correctIndex: 0, isCorrect: true, focusConcept: 'SQL LEFT JOIN' });
@@ -933,6 +935,8 @@ describe('Study session command journal', () => {
     const runId = randomUUID();
     const turnId = randomUUID();
     const sessionId = randomUUID();
+    const fromTaskId = randomUUID();
+    const handoffJobId = randomUUID();
     const pastParentDeadline = new Date(Date.now() - 5_000);
     const futureExpiry = new Date(Date.now() + 86_400_000);
     const parentRun: any = {
@@ -944,7 +948,7 @@ describe('Study session command journal', () => {
       purpose: 'MAIN',
       status: 'RUNNING',
       revision: 1,
-      workflowEpoch: 1,
+      workflowEpoch: 7,
       writerGeneration: 1,
       profileVersion: 'v2',
       termsVersion: 't2',
@@ -984,6 +988,15 @@ describe('Study session command journal', () => {
       explanation: 'Giải thích ngắn.',
       focusConcept: `Khái niệm ${idx + 1}`,
     }));
+    const handoffJob = {
+      schemaVersion: 4 as const, jobId: handoffJobId, kind: 'JOIN_CHILD' as const, targetId: fromTaskId,
+      targetRevision: 2, deliveryRevision: 1, writerGeneration: 1, workflowEpoch: 1,
+      profileVersion: 'v2', expiresAt: futureExpiry.toISOString(),
+    };
+    const handoffOutbox = {
+      id: handoffJobId, schemaVersion: 4, status: 'V4', deliveryRevision: 1, deliveryState: 'CLAIMED',
+      claimToken: 'current-claim', lockedUntil: new Date(Date.now() + 180_000), boundWriterGeneration: 1, job: handoffJob,
+    };
     let invokedDeadlineMs = 0;
     const tx: any = {
       $queryRaw: vi.fn(async () => []),
@@ -994,9 +1007,11 @@ describe('Study session command journal', () => {
         })),
       },
       aiUnifiedRun: {
-        findUnique: vi.fn(async () => ({ ...parentRun, sessionId })),
-        update: vi.fn(async () => ({})),
+        findUnique: vi.fn(async () => parentRun),
+        update: vi.fn(async ({ data }: any) => Object.assign(parentRun, data)),
       },
+      aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', generation: 1 })) },
+      aiAgentJobOutbox: { findUnique: vi.fn(async () => handoffOutbox) },
       aiChildTask: {
         findFirst: vi.fn(async () => null),
         create: vi.fn(async ({ data }: any) => data),
@@ -1008,9 +1023,6 @@ describe('Study session command journal', () => {
       },
       aiRunStepReservation: { findUnique: vi.fn(async () => null) },
     };
-    tx.aiUnifiedRun.findUnique = vi.fn()
-      .mockResolvedValueOnce(parentRun)
-      .mockResolvedValueOnce({ ...parentRun, sessionId });
     const runtime: any = {
       options: { assertActive: vi.fn(async () => {}) },
       assertPacketCurrent: vi.fn(async () => packet),
@@ -1025,13 +1037,30 @@ describe('Study session command journal', () => {
       ...runtime,
       prisma: { ...tx, $transaction: async (fn: any) => fn(tx) },
     });
+    const handoffContext = {
+      isBackgroundHandoff: true as const, fromTaskId, artifactId: randomUUID(), title: 'B-Tree', summary: 'Summary', body: 'Body',
+      handoffClaim: { jobId: handoffJobId, deliveryRevision: 1, targetRevision: 2, workflowEpoch: 1, parentEpoch: 7,
+        writerGeneration: 1, claimToken: 'stale-claim' },
+    };
+    await expect(service.delegateFromMain(
+      actor,
+      parentRun,
+      { schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Ôn tập B-Tree' },
+      packet,
+      undefined,
+      handoffContext,
+    )).rejects.toMatchObject({ code: 'STALE_TASK' });
+    expect(tx.aiStudySession.create).not.toHaveBeenCalled();
+    expect(runtime.ledger.reserveInferenceIn).not.toHaveBeenCalled();
+    expect(runtime.invoke).not.toHaveBeenCalled();
+    handoffContext.handoffClaim.claimToken = 'current-claim';
     const out = await service.delegateFromMain(
       actor,
       parentRun,
       { schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Ôn tập B-Tree' },
       packet,
       undefined,
-      { isBackgroundHandoff: true, fromTaskId: randomUUID(), artifactId: randomUUID(), title: 'B-Tree', summary: 'Summary', body: 'Body' },
+      handoffContext,
     );
     expect(out.sessionId).toBe(sessionId);
     expect(invokedDeadlineMs).toBeGreaterThan(Date.now());

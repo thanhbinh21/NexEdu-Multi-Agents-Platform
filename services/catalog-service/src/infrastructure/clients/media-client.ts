@@ -17,6 +17,7 @@ export interface InternalMediaReadiness {
   accessClass?: 'COURSE_CONTENT' | 'PUBLIC_CATALOG' | 'PRIVATE_DRAFT';
   url?: string | null;
   contentSha256?: string | null;
+  thumbnailUrl?: string | null;
 }
 
 export async function fetchInternalMediaReadiness(mediaAssetIds: string[], traceId?: string) {
@@ -50,6 +51,7 @@ export async function fetchInternalMediaReadiness(mediaAssetIds: string[], trace
         accessClass: z.enum(['COURSE_CONTENT', 'PUBLIC_CATALOG', 'PRIVATE_DRAFT']).optional(),
         url: z.string().nullable().optional(),
         contentSha256: z.string().regex(/^[a-f0-9]{64}$/i).nullable().optional(),
+        thumbnailUrl: z.string().url().nullable().optional(),
       })),
     }).safeParse(payload);
     if (!parsed.success) throw new Error('Invalid media readiness response');

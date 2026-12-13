@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { resolveDevelopmentIdentities } from '../../../scripts/lib/development-identities.cjs';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
-test('canonical Creator creates, edits, validates, and reorders Content practices in the full-page editor', async ({ page }) => {
+test('canonical Creator creates, edits, validates, and reorders Content practices in the 5-step wizard', async ({ page }) => {
   test.setTimeout(300_000);
 
   const creator = resolveDevelopmentIdentities().find(identity => identity.id === 'nexedu-canonical-creator');
@@ -14,7 +14,7 @@ test('canonical Creator creates, edits, validates, and reorders Content practice
   const gateway = process.env.GATEWAY_URL || process.env.KONG_BASE_URL || 'http://localhost:8000';
   const title = `Creator Content editor ${randomUUID()}`;
   const editedTitle = `${title} edited`;
-  const description = 'A technical article for checking full-page Content authoring, practice validation, and persistence.';
+  const description = 'A technical article for checking 5-step Content authoring, practice validation, and persistence.';
   const body = 'Safe retries use a stable idempotency key, inspect the original outcome, and avoid repeating a write when the first result is uncertain.';
   const revisedBody = `${body}\n\nThe final check confirms that the edited article survives a reload.`;
   const fixtureTitles = new Set([title, editedTitle]);
@@ -30,8 +30,12 @@ test('canonical Creator creates, edits, validates, and reorders Content practice
     const card = page.locator('#content-practices article').nth(index);
     await card.getByLabel('Tên bài thực hành *', { exact: true }).fill(name);
     await card.getByLabel('Đề bài *', { exact: true }).fill(`${name}: complete the task and explain the result.`);
-    await card.getByLabel('Tiêu chí hoàn thành *', { exact: true }).fill('The result is correct and supported by a clear explanation.');
+    await card.getByLabel('Tiêu chí hoàn thành (không bắt buộc)', { exact: true }).fill('Code run');
     return card;
+  }
+
+  async function goToStep(stepLabel: string) {
+    await page.getByRole('navigation', { name: 'Các bước tạo Content' }).getByRole('button', { name: new RegExp(stepLabel) }).click();
   }
 
   try {
@@ -44,11 +48,32 @@ test('canonical Creator creates, edits, validates, and reorders Content practice
     await page.goto(createPath, { waitUntil: 'domcontentloaded' });
 
     await expect(page.getByRole('heading', { name: 'Tạo Content', exact: true })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Các bước tạo Content' }).getByRole('button')).toHaveCount(5);
     await expect(page.getByLabel(/Danh mục/)).toHaveCount(0);
+
+    // Step 1 validation before advancing
+    await page.getByRole('button', { name: 'Tiếp theo', exact: true }).click();
+    await expect(page.locator('#content-title-error')).toBeVisible();
+    await expect(page.locator('#content-description-error')).toBeVisible();
+    await expect(page.locator('#content-basics')).toBeVisible();
+
     await page.locator('#content-title').fill(title);
     await page.locator('#content-description').fill(description);
+    await page.getByRole('button', { name: 'Tiếp theo', exact: true }).click();
+
+    // Step 2 validation + ARTICLE text entry
+    await expect(page.locator('#content-main')).toBeVisible();
     await page.getByRole('radio', { name: 'Bài đọc', exact: true }).check();
+    await page.getByRole('button', { name: 'Tiếp theo', exact: true }).click();
+    await expect(page.locator('#content-body-error')).toBeVisible();
+
     await page.locator('#content-body').fill(body);
+    await page.getByRole('button', { name: 'Tiếp theo', exact: true }).click();
+
+    // Step 3 (optional PDF) -> Step 4 (Practices)
+    await expect(page.locator('#content-attachments')).toBeVisible();
+    await page.getByRole('button', { name: 'Tiếp theo', exact: true }).click();
+    await expect(page.locator('#content-practices')).toBeVisible();
 
     await page.getByRole('button', { name: 'Thêm bài thực hành', exact: true }).click();
     const firstCard = page.locator('#content-practices article').nth(0);
@@ -76,14 +101,20 @@ test('canonical Creator creates, edits, validates, and reorders Content practice
     await page.getByRole('button', { name: 'Thêm bài thực hành', exact: true }).click();
     const pendingCard = await practiceFields(1, 'Inspect a retried request');
     await expect(pendingCard.getByRole('button', { name: /Bài thực hành 2/ })).toBeVisible();
+    await pendingCard.getByLabel('Tiêu chí hoàn thành (không bắt buộc)', { exact: true }).clear();
     await page.getByRole('button', { name: 'Lưu hoàn tất', exact: true }).first().click();
-    await expect(page.getByRole('alert').filter({ hasText: 'Bài thực hành 2 chưa lưu.' })).toBeVisible();
-    await expect(page).toHaveURL(/\/creator\/studio\/contents\/create$/);
+    await expect(page.locator('#content-practice-error')).toContainText('Bài thực hành 2 chưa lưu.');
+    await expect(page).toHaveURL(/\/creator\/studio\/contents\/[0-9a-f-]{36}\?step=4$/i);
+
     await pendingCard.getByRole('button', { name: 'Lưu bài thực hành', exact: true }).click();
     await expect(pendingCard.getByRole('button', { name: /Bài thực hành 2/ })).toContainText('Đã lưu', { timeout: 30_000 });
 
+    // Step 5 (Transcript / Script for Article shows N/A notice) & finish
+    await page.getByRole('button', { name: 'Tiếp theo', exact: true }).click();
+    await expect(page.locator('#content-transcript')).toContainText('chỉ áp dụng cho Content dạng Video');
+
     await page.getByRole('button', { name: 'Lưu hoàn tất', exact: true }).first().click();
-    await expect(page).toHaveURL(/\/creator\/studio\/contents$/ , { timeout: 30_000 });
+    await expect(page).toHaveURL(/\/creator\/studio\/contents$/, { timeout: 30_000 });
     await expect(page.getByRole('status', { name: 'Thông báo' }).getByText('Đã lưu Content thành công.')).toBeVisible();
 
     const row = page.getByRole('row').filter({ hasText: title });
@@ -107,20 +138,31 @@ test('canonical Creator creates, edits, validates, and reorders Content practice
     });
     expect(savedEnvelope.data.authoringDraft.creatorContentDocument.practice.map((practice: { title: string }) => practice.title))
       .toEqual(['Reconcile an uncertain write', 'Inspect a retried request']);
+    expect(savedEnvelope.data.authoringDraft.creatorContentDocument.practice).toMatchObject([
+      { successCriteria: ['Code run'] }, { successCriteria: [] },
+    ]);
 
     await row.getByRole('link', { name: 'Mở Studio', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Biên tập Content', exact: true })).toBeVisible();
     await expect(page.locator('#content-title')).toHaveValue(title);
+
+    await goToStep('Nội dung chính');
     await expect(page.locator('#content-body')).toHaveValue(body);
+
+    await goToStep('Bài thực hành');
     await expect(page.locator('#content-practices article')).toHaveCount(2);
     await expect(page.locator('#content-practices article').nth(0).getByRole('button', { name: /Bài thực hành 1/ })).toContainText('Đã lưu');
+
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.locator('#content-title')).toHaveValue(title);
-    await expect(page.locator('#content-body')).toHaveValue(body);
     await expect(page.locator('#content-practices article')).toHaveCount(2);
+    await goToStep('Thông tin cơ bản');
+    await expect(page.locator('#content-title')).toHaveValue(title);
 
     await page.locator('#content-title').fill(editedTitle);
+    await goToStep('Nội dung chính');
+    await expect(page.locator('#content-body')).toHaveValue(body);
     await page.locator('#content-body').fill(revisedBody);
+
     await page.getByRole('button', { name: 'Lưu hoàn tất', exact: true }).first().click();
     await expect(page).toHaveURL(/\/creator\/studio\/contents$/, { timeout: 30_000 });
     await expect(page.getByRole('status', { name: 'Thông báo' }).getByText('Đã lưu Content thành công.')).toBeVisible();
@@ -129,10 +171,12 @@ test('canonical Creator creates, edits, validates, and reorders Content practice
     await expect(editedRow).toHaveCount(1);
     await editedRow.getByRole('link', { name: 'Mở Studio', exact: true }).click();
     await expect(page.locator('#content-title')).toHaveValue(editedTitle);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.locator('#content-title')).toHaveValue(editedTitle);
     await expect(page.locator('#content-description')).toHaveValue(description);
+
+    await goToStep('Nội dung chính');
+    await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.locator('#content-body')).toHaveValue(revisedBody);
+    await goToStep('Bài thực hành');
     await expect(page.locator('#content-practices article')).toHaveCount(2);
   } finally {
     const headers = await ownerHeaders().catch(() => undefined);

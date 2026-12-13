@@ -711,7 +711,6 @@ export function RoadmapGraph({
                                             {itemStatusLabel}
                                           </span>
                                         )}
-                                        {informational ? <span className="text-[11px] font-medium text-muted-foreground">Chưa được hỗ trợ</span> : null}
                                         <Badge
                                           variant="outline"
                                           className={cn('text-xs py-0 px-2', importanceVariants[placement.importance])}

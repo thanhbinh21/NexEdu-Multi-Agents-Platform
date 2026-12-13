@@ -33,8 +33,8 @@ export function LearnerWorkspaceShell({ children }: { children: React.ReactNode 
 
   if (!isMounted || isLoading || !isAuthenticated || isBlockedRole) {
     return (
-      <div className="glass-page flex min-h-screen items-center justify-center">
-        <Loader2 className="size-10 animate-spin text-primary" />
+      <div className="workspace-surface flex min-h-screen items-center justify-center">
+        <Loader2 className="size-8 animate-spin text-primary" />
       </div>
     );
   }
@@ -42,10 +42,10 @@ export function LearnerWorkspaceShell({ children }: { children: React.ReactNode 
   return (
     <AppShell
       variant="workspace"
-      topHeader={<SharedNavbar />}
+      topHeader={<SharedNavbar fullWidth />}
       sidebar={<DashboardNav />}
       breadcrumb={<DashboardBreadcrumb />}
-      mainClassName="pt-14! md:pt-6!"
+      mainClassName="pt-14 md:pt-5"
     >
       {children}
     </AppShell>

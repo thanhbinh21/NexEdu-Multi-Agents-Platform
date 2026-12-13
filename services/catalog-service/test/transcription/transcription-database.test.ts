@@ -50,6 +50,14 @@ describe('Transcription commands on the normal development Course database', () 
     await expect(service.create(courseId, lessonId, { ...input, language: 'en' }, actor)).rejects.toThrow('COMMAND_REUSED');
     await db.transcriptJob.update({ where: { id: a.jobId }, data: { status: 'FAILED' } });
   });
+  it('does not advertise or enqueue Cloudflare when the AI service advertises another provider', async () => {
+    vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'cloudflare');
+    vi.mocked(getAiTranscriptionProfile).mockResolvedValue({ enabled: true, configured: true, mode: 'openai-compatible',
+      provider: 'groq', model: 'whisper-large-v3', qualified: true, unqualifiedTest: false, message: '' });
+    expect((await service.capability(courseId, lessonId, actor)).enabled).toBe(false);
+    await expect(service.create(courseId, lessonId, { ...await command(), language: 'en', providerConsent: true }, actor))
+      .rejects.toThrow('AI transcript chưa khả dụng.');
+  });
   it('keeps replay readable with flag off and forbids new jobs', async () => {
     const input = { ...await command(), language: 'en' as const, providerConsent: true as const };
     const first = await service.create(courseId, lessonId, input, actor);
@@ -140,16 +148,16 @@ describe('Transcription commands on the normal development Course database', () 
 
   it('reuses only the requested output language and preserves translation provenance during edits', async () => {
     const original = await db.lessonTranscript.create({ data: { lessonId, sourceType: 'AUTO_STT',
-      contentKind: 'VERBATIM_TRANSCRIPT', provider: 'gemini', model: 'gemini-3.5-flash-lite', language: 'en',
+      contentKind: 'VERBATIM_TRANSCRIPT', provider: 'cloudflare', model: '@cf/openai/whisper-large-v3-turbo', language: 'en',
       videoHash: 'd'.repeat(64), mediaAssetId: mediaId, status: 'READY', reviewStatus: 'APPROVED',
       durationExactSec: 10, fullText: 'Hello.', segments: [{ start: 1, end: 2, text: 'Hello.' }] } });
-    const lookup = (target?: 'vi' | 'en') => (service as any).reusableCaption(db, actor.userId, 'd'.repeat(64), 'gemini', 'gemini-3.5-flash-lite', target);
+    const lookup = (target?: 'vi' | 'en') => (service as any).reusableCaption(db, actor.userId, 'd'.repeat(64), 'cloudflare', '@cf/openai/whisper-large-v3-turbo', target);
     expect(await lookup('vi')).toBeNull();
     expect(await lookup('en')).toBeNull(); // Old language hints are not detected source-language evidence.
     await db.lessonTranscript.update({ where: { id: original.id }, data: { sourceLanguage: 'en' } });
     expect(await lookup('en')).toMatchObject({ source: { id: original.id } });
     const translation = await db.lessonTranscript.create({ data: { lessonId, sourceType: 'AUTO_STT',
-      contentKind: 'TRANSLATED_TRANSCRIPT', sourceLanguage: 'en', provider: 'gemini', model: 'gemini-3.5-flash-lite', language: 'vi',
+      contentKind: 'TRANSLATED_TRANSCRIPT', sourceLanguage: 'en', provider: 'cloudflare', model: '@cf/openai/whisper-large-v3-turbo', language: 'vi',
       videoHash: 'd'.repeat(64), mediaAssetId: mediaId, status: 'READY', reviewStatus: 'APPROVED',
       durationExactSec: 10, fullText: 'Xin chào.', segments: [{ start: 1, end: 2, text: 'Xin chào.' }] } });
     expect(await lookup('vi')).toMatchObject({ source: { id: translation.id, sourceLanguage: 'en', contentKind: 'TRANSLATED_TRANSCRIPT' } });
@@ -163,9 +171,9 @@ describe('Transcription commands on the normal development Course database', () 
   });
 
   it('recovers an approved published caption after the mutable source becomes stale', async () => {
-    vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'gemini');
-    vi.mocked(getAiTranscriptionProfile).mockResolvedValue({ enabled: true, configured: true, mode: 'gemini',
-      provider: 'gemini', model: 'gemini-3.5-flash-lite', qualified: false, unqualifiedTest: true, message: '' });
+    vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'cloudflare');
+    vi.mocked(getAiTranscriptionProfile).mockResolvedValue({ enabled: true, configured: true, mode: 'cloudflare',
+      provider: 'cloudflare', model: '@cf/openai/whisper-large-v3-turbo', qualified: false, unqualifiedTest: true, message: '' });
     const version = await db.courseVersion.create({ data: { courseId, versionNumber: 1, title: 'Caption snapshot fixture',
       status: 'PUBLISHED', publishedAt: new Date(), sourceFingerprint: crypto.randomUUID() } });
     const section = await db.sectionVersion.create({ data: { courseVersionId: version.id, stableSectionKey: chapterId, title: 'Source' } });
@@ -174,9 +182,9 @@ describe('Transcription commands on the normal development Course database', () 
     const segments = [{ start: 1, end: 2, text: 'Approved speech.' }];
     const snapshot = await db.lessonTranscript.create({ data: { lessonId, lessonVersionId: snapshotLesson.id,
       sourceType: 'AUTO_STT', contentKind: 'VERBATIM_TRANSCRIPT', status: 'READY', reviewStatus: 'APPROVED',
-      provider: 'gemini', model: 'gemini-3.5-flash-lite', language: 'en', videoHash: 'a'.repeat(64),
+      provider: 'cloudflare', model: '@cf/openai/whisper-large-v3-turbo', language: 'en', videoHash: 'a'.repeat(64),
       mediaAssetId: mediaId, durationExactSec: 10, fullText: 'Approved speech.', segments } });
-    const lookup = () => (service as any).reusableCaption(db, actor.userId, 'a'.repeat(64), 'gemini', 'gemini-3.5-flash-lite');
+    const lookup = () => (service as any).reusableCaption(db, actor.userId, 'a'.repeat(64), 'cloudflare', '@cf/openai/whisper-large-v3-turbo');
     try {
       expect(await lookup()).toMatchObject({ source: { id: snapshot.id }, segments });
       const created = await service.create(courseId, lessonId, { ...await command(), language: 'en', providerConsent: true }, actor);
@@ -203,9 +211,9 @@ describe('Transcription commands on the normal development Course database', () 
   });
 
   it('reuses only approved same-owner identical-media captions, preserving their language without dispatch or quota', async () => {
-    vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'gemini');
-    vi.mocked(getAiTranscriptionProfile).mockResolvedValue({ enabled: true, configured: true, mode: 'gemini',
-      provider: 'gemini', model: 'gemini-3.5-flash-lite', qualified: false, unqualifiedTest: true, message: '' });
+    vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'cloudflare');
+    vi.mocked(getAiTranscriptionProfile).mockResolvedValue({ enabled: true, configured: true, mode: 'cloudflare',
+      provider: 'cloudflare', model: '@cf/openai/whisper-large-v3-turbo', qualified: false, unqualifiedTest: true, message: '' });
     await db.lesson.update({ where: { id: lessonId }, data: { sourceType: 'UPLOAD', duration: 10 } });
     await db.transcriptJob.updateMany({ where: { lessonId, status: { in: ['QUEUED', 'PROCESSING'] } }, data: { status: 'FAILED' } });
     const sourceCourse = await db.course.create({ data: { title: 'Caption reuse fixture', slug: `caption-reuse-${crypto.randomUUID()}`, instructorId: actor.userId } });
@@ -213,7 +221,7 @@ describe('Transcription commands on the normal development Course database', () 
     const sourceLesson = await db.lesson.create({ data: { chapterId: sourceChapter.id, title: 'Source', sourceType: 'UPLOAD' } });
     const segments = [{ start: 1, end: 2, text: 'Hello.' }, { start: 4, end: 5, text: 'Next.' }];
     const source = await db.lessonTranscript.create({ data: { lessonId: sourceLesson.id, sourceType: 'AUTO_STT',
-      provider: 'gemini', model: 'gemini-3.5-flash-lite', language: 'en', videoHash: 'a'.repeat(64),
+      provider: 'cloudflare', model: '@cf/openai/whisper-large-v3-turbo', language: 'en', videoHash: 'a'.repeat(64),
       mediaAssetId: crypto.randomUUID(), status: 'READY', reviewStatus: 'APPROVED', durationExactSec: 10,
       fullText: 'Hello. Next.', segments, generatedAt: new Date('2026-12-04T00:00:00Z') } });
     try {

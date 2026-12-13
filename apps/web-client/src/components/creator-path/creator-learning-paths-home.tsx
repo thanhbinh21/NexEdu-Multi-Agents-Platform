@@ -10,6 +10,7 @@ import { createCreatorLearningPathAction, deleteCreatorLearningPathAction, listC
 import { filterAndSortCreatorPaths, summarizeCreatorPaths, type PathListSort, type PathListStatus } from '@/lib/creator/learning-path-list';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { CreatorLearningPathCardThumbnail } from '@/components/creator-path/creator-learning-path-card-thumbnail';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { LoadingState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
@@ -237,8 +238,8 @@ export function CreatorLearningPathsHome() {
             </CardContent>
           </Card>
         ) : (
-          <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
-            {visiblePaths.map((path) => {
+          <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {visiblePaths.map((path, index) => {
               const pathTitleId = `creator-path-title-${path.id}`;
               const pathStatus = statusForPath(path);
               const description = path.document.description || path.document.goal || 'Chưa có mô tả.';
@@ -247,24 +248,26 @@ export function CreatorLearningPathsHome() {
                   key={path.id}
                   role="article"
                   aria-labelledby={pathTitleId}
-                  className="flex h-full min-w-0 flex-col rounded-2xl border-primary/10 bg-white/70 shadow-sm transition-shadow hover:shadow-md"
+                  className="flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border-primary/10 bg-white/70 shadow-sm transition-shadow hover:shadow-md"
                 >
-                  <CardHeader className="gap-4 space-y-0 px-5 pb-0 pt-5">
-                    <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="flex min-w-0 items-start gap-3">
-                        <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary" aria-hidden="true">
-                          <Route className="size-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <CardTitle>
-                            <h2 id={pathTitleId} title={path.document.title} className="truncate text-lg font-semibold leading-snug text-foreground">
-                              {path.document.title}
-                            </h2>
-                          </CardTitle>
-                          <CardDescription className="mt-1 line-clamp-2 min-h-10">{description}</CardDescription>
-                        </div>
+                  <CreatorLearningPathCardThumbnail
+                    src={path.thumbnailUrl}
+                    title={path.document.title}
+                    index={index}
+                    viewMode="cover"
+                    badgeLabel=""
+                  />
+                  <CardHeader className="space-y-0 px-4 pb-0 pt-3">
+                    <div className="flex min-w-0 flex-col gap-2">
+                      <div className="min-w-0 flex-1">
+                        <CardTitle>
+                          <h2 id={pathTitleId} title={path.document.title} className="line-clamp-2 break-words text-base font-semibold leading-snug text-foreground">
+                            {path.document.title}
+                          </h2>
+                        </CardTitle>
+                        <CardDescription className="mt-1 line-clamp-2 break-words">{description}</CardDescription>
                       </div>
-                      <div className="flex shrink-0 flex-row flex-wrap items-center gap-1 sm:flex-col sm:items-end">
+                      <div className="flex shrink-0 flex-row flex-wrap items-center gap-1">
                         <span className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${pathStatus.className}`}>
                           {pathStatus.label}
                         </span>
@@ -272,14 +275,14 @@ export function CreatorLearningPathsHome() {
                       </div>
                     </div>
                   </CardHeader>
-                  <CardContent className="flex flex-1 flex-col gap-4 px-5 pb-0 pt-4">
+                  <CardContent className="px-4 pb-0 pt-3 empty:hidden">
                     {path.moderationStatus === 'HIDDEN' && <div role="status" className="space-y-1 rounded-lg border border-amber-700/25 bg-amber-50 p-3 text-sm text-amber-950">
                       <p><span className="font-semibold">Lý do Admin ẩn:</span> {path.moderationReason || 'Admin chưa ghi lý do.'}</p>
                       <p>Chỉ Admin mới có thể mở lại lộ trình.</p>
                     </div>}
                   </CardContent>
-                  <CardFooter className="mt-auto flex flex-wrap items-center justify-between gap-3 px-5 pb-5 pt-4">
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+                  <CardFooter className="mt-auto flex flex-wrap items-center justify-between gap-2 px-4 pb-3 pt-3">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1.5"><Layers3 className="size-3.5" aria-hidden="true" />Bản sửa {path.draftRevision}</span>
                       <span className="inline-flex items-center gap-1.5"><Route className="size-3.5" aria-hidden="true" />{path.document.stages.length} chặng</span>
                       <span className="inline-flex items-center gap-1.5"><CalendarDays className="size-3.5" aria-hidden="true" />{formatUpdatedDate(path.updatedAt)}</span>

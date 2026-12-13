@@ -395,78 +395,78 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
   };
 
   if (!isHydrated || isAuthLoading || (isCheckingStatus && canCheckApplicationStatus)) {
-    return <Card className="glass-panel border-white/60"><CardContent className="flex items-center justify-center gap-3 py-14" role="status" aria-live="polite"><Loader2 className="size-6 animate-spin text-primary" /><span className="text-sm text-muted-foreground">Đang kiểm tra trạng thái hồ sơ...</span></CardContent></Card>;
+    return <Card className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]"><CardContent className="flex items-center justify-center gap-3 py-14" role="status" aria-live="polite"><Loader2 className="size-6 animate-spin text-primary" /><span className="text-sm text-slate-600">Đang kiểm tra trạng thái hồ sơ...</span></CardContent></Card>;
   }
   if (shouldEnterCreatorStudio) {
-    return <Card className="glass-panel border-white/60"><CardContent className="flex items-center justify-center gap-3 py-14" role="status" aria-live="polite"><Loader2 className="size-6 animate-spin text-primary" /><span className="text-sm text-muted-foreground">Đang mở Creator Studio...</span></CardContent></Card>;
+    return <Card className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]"><CardContent className="flex items-center justify-center gap-3 py-14" role="status" aria-live="polite"><Loader2 className="size-6 animate-spin text-primary" /><span className="text-sm text-slate-600">Đang mở Creator Studio...</span></CardContent></Card>;
   }
 
   if (!user) {
-    return <Card className="glass-panel border-white/60">
+    return <Card className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
       <CardHeader><CardTitle>Đăng nhập để gửi hồ sơ Creator</CardTitle><CardDescription>Nếu đã có tài khoản Learner, hãy đăng nhập bằng tài khoản đó rồi điền hồ sơ cùng email Creator khác. Tài khoản và lịch sử học hiện tại sẽ được giữ nguyên. Nếu chưa có tài khoản, hãy đăng ký Học viên trước để tiếp tục gửi đầy đủ hồ sơ.</CardDescription></CardHeader>
       <CardContent className="flex flex-wrap gap-3"><Button asChild><Link href={withReturnIntent('/login', '/contribute')}>Đăng nhập tài khoản hiện có</Link></Button><Button asChild variant="outline"><Link href={withReturnIntent('/register', '/contribute')}>Đăng ký Học viên để gửi hồ sơ</Link></Button></CardContent>
     </Card>;
   }
-  if (!canSubmitCreatorApplication && !isLearnerAccount) return <Card className="glass-panel border-white/60"><CardHeader><CardTitle>Tài khoản hiện tại chưa thể gửi hồ sơ Creator</CardTitle><CardDescription>Hãy đăng nhập bằng tài khoản Creator để quản lý hồ sơ chuyên môn.</CardDescription></CardHeader></Card>;
+  if (!canSubmitCreatorApplication && !isLearnerAccount) return <Card className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]"><CardHeader><CardTitle>Tài khoản hiện tại chưa thể gửi hồ sơ Creator</CardTitle><CardDescription>Hãy đăng nhập bằng tài khoản Creator để quản lý hồ sơ chuyên môn.</CardDescription></CardHeader></Card>;
   if (!eligibility) return <div role="alert"><ErrorState title="Chưa tải được trạng thái hồ sơ" description={error || 'Lỗi tải trạng thái không có nghĩa là bạn chưa gửi hồ sơ. Hãy thử lại trước khi tiếp tục.'} onRetry={() => user?.id && void refreshStatus(user.id)} retryLabel="Tải lại trạng thái" /></div>;
 
-  return <Card className="glass-panel border-white/60 shadow-lg shadow-primary/5">
-    <CardHeader className="space-y-2 border-b border-primary/10 px-5 py-5 sm:px-8">
-      <CardTitle className="flex items-center gap-2 text-xl"><FileText className="size-5 text-primary" />Hồ sơ Creator</CardTitle>
-      <CardDescription>{isLearnerAccount
+  return <Card className="rounded-2xl border border-slate-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+    <CardHeader className="space-y-1.5 border-b border-slate-100 px-5 py-5 sm:px-7">
+      <CardTitle className="flex items-center gap-2 text-lg font-semibold text-slate-900"><FileText className="size-5 text-primary" />Hồ sơ Creator</CardTitle>
+      <CardDescription className="text-sm text-slate-600">{isLearnerAccount
         ? 'Gửi hồ sơ chuyên môn cùng email chưa đăng ký NexEdu. Admin duyệt một lần và gửi lời mời tạo tài khoản Creator riêng; tài khoản Learner và lịch sử học của bạn không thay đổi.'
         : 'Điền thông tin liên quan đến chuyên môn của bạn. Sau khi được cấp quyền Creator, bạn có thể xuất bản khóa học khi hoàn tất nội dung và các thông tin bắt buộc.'}</CardDescription>
     </CardHeader>
-    <CardContent className="space-y-6 px-5 py-6 sm:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">{isLearnerAccount
-          ? <>Tài khoản Learner hiện tại: <strong className="text-foreground">{user.email}</strong>. Email Creator: <strong className="text-foreground">{existingRequest?.email || 'chưa nhập'}</strong>.</>
-          : <>Role tài khoản: <strong className="text-foreground">{eligibility.role}</strong>. Quyền Studio: <strong className="text-foreground">{eligibility.credentialStatus}</strong>.</>}</p>
+    <CardContent className="space-y-6 px-5 py-6 sm:px-7">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/80 px-4 py-3">
+        <p className="text-sm text-slate-600">{isLearnerAccount
+          ? <>Tài khoản Learner hiện tại: <strong className="font-semibold text-slate-900">{user.email}</strong> · Email Creator: <strong className="font-semibold text-slate-900">{existingRequest?.email || 'chưa nhập'}</strong></>
+          : <>Role tài khoản: <strong className="font-semibold text-slate-900">{eligibility.role}</strong> · Quyền Studio: <strong className="font-semibold text-slate-900">{eligibility.credentialStatus}</strong></>}</p>
         <Button type="button" variant="outline" size="sm" disabled={isCheckingStatus} onClick={() => user?.id && void refreshStatus(user.id)}>{isCheckingStatus ? 'Đang kiểm tra...' : 'Kiểm tra lại trạng thái'}</Button>
       </div>
       {error && <div role="alert" className="space-y-2"><StatusMessage type="error" message={error} /><Button type="button" size="sm" variant="outline" disabled={isCheckingStatus} onClick={() => user?.id && void refreshStatus(user.id)}>Thử tải lại trạng thái</Button></div>}
-      {existingRequest && <section aria-labelledby="creator-request-status" className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-4">
-        <div className="flex flex-wrap items-center gap-2"><FileText className="size-4 text-primary" /><h2 id="creator-request-status" className="font-semibold">Trạng thái hồ sơ gần nhất</h2>
+      {existingRequest && <section aria-labelledby="creator-request-status" className="space-y-3 rounded-xl border border-primary/20 bg-primary/[0.04] p-4">
+        <div className="flex flex-wrap items-center gap-2"><FileText className="size-4 text-primary" /><h2 id="creator-request-status" className="font-semibold text-slate-900">Trạng thái hồ sơ gần nhất</h2>
           {requestStatus === 'PENDING' && <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800"><Clock3 className="size-3.5" />Đang chờ duyệt</span>}
           {requestStatus === 'APPROVED' && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800"><CheckCircle2 className="size-3.5" />Đã duyệt</span>}
           {requestStatus === 'REJECTED' && <span className="inline-flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-800"><AlertCircle className="size-3.5" />Cần cập nhật</span>}
         </div>
-        {requestStatus === 'PENDING' && <div className="space-y-3"><p className="text-sm text-muted-foreground">{isLearnerAccount ? `Hồ sơ đang chờ Admin xét duyệt một lần. Nếu được duyệt, lời mời sẽ được gửi đến ${existingRequest.email}.` : existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật minh chứng đang được xử lý. Credential ACTIVE hiện có vẫn giữ nguyên.' : 'Hồ sơ đang chờ Admin xử lý. Studio chỉ mở sau khi Auth xác nhận credential ACTIVE.'}</p>{hasActiveCredential && existingRequest.requestType === 'EVIDENCE_UPDATE' && <Button type="button" onClick={enterStudio}>Vào Creator Studio <ArrowRight className="ml-2 size-4" /></Button>}</div>}
-        {requestStatus === 'APPROVED' && <div className="space-y-3"><p className="text-sm text-foreground">{isLearnerAccount ? `Admin đã duyệt hồ sơ một lần. Lời mời tạo tài khoản Creator riêng sẽ đến ${existingRequest.email}; tài khoản Learner hiện tại không đổi.` : existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật minh chứng đã được xử lý; quyền Creator hiện có không đổi.' : 'Admin đã duyệt hồ sơ Creator. Auth vẫn kiểm tra credential hiện hành trước khi mở Studio.'}</p>{!isLearnerAccount && (hasActiveCredential ? <div className="flex flex-wrap gap-2"><Button type="button" onClick={enterStudio} className="gap-2">Vào Creator Studio<ArrowRight className="size-4" /></Button>{!isEvidenceUpdate && <Button type="button" variant="outline" onClick={() => setIsEvidenceUpdate(true)}>Cập nhật minh chứng chuyên môn</Button>}</div> : <p className="text-sm text-destructive">Credential hiện không ACTIVE; không thể vào Studio.</p>)}</div>}
-        {requestStatus === 'REJECTED' && <div className="space-y-2"><p className="text-sm text-foreground">{existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật minh chứng cần chỉnh sửa. Credential ACTIVE hiện có vẫn giữ nguyên.' : 'Hồ sơ cần chỉnh sửa trước khi gửi lại.'}</p>{existingRequest.rejectionReason && <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"><strong>Lý do:</strong> {existingRequest.rejectionReason}</p>}{hasActiveCredential && existingRequest.requestType === 'EVIDENCE_UPDATE' && <Button type="button" variant="outline" onClick={() => setIsEvidenceUpdate(true)}>Sửa bản cập nhật minh chứng</Button>}{hasActiveCredential && <Button type="button" onClick={enterStudio}>Vào Creator Studio <ArrowRight className="ml-2 size-4" /></Button>}</div>}
+        {requestStatus === 'PENDING' && <div className="space-y-3"><p className="text-sm text-slate-600">{isLearnerAccount ? `Hồ sơ đang chờ Admin xét duyệt một lần. Nếu được duyệt, lời mời sẽ được gửi đến ${existingRequest.email}.` : existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật minh chứng đang được xử lý. Credential ACTIVE hiện có vẫn giữ nguyên.' : 'Hồ sơ đang chờ Admin xử lý. Studio chỉ mở sau khi Auth xác nhận credential ACTIVE.'}</p>{hasActiveCredential && existingRequest.requestType === 'EVIDENCE_UPDATE' && <Button type="button" onClick={enterStudio}>Vào Creator Studio <ArrowRight className="ml-2 size-4" /></Button>}</div>}
+        {requestStatus === 'APPROVED' && <div className="space-y-3"><p className="text-sm text-slate-900">{isLearnerAccount ? `Admin đã duyệt hồ sơ một lần. Lời mời tạo tài khoản Creator riêng sẽ đến ${existingRequest.email}; tài khoản Learner hiện tại không đổi.` : existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Yêu cầu cập nhật minh chứng đã được xử lý; quyền Creator hiện có không đổi.' : 'Admin đã duyệt hồ sơ Creator. Auth vẫn kiểm tra credential hiện hành trước khi mở Studio.'}</p>{!isLearnerAccount && (hasActiveCredential ? <div className="flex flex-wrap gap-2"><Button type="button" onClick={enterStudio} className="gap-2">Vào Creator Studio<ArrowRight className="size-4" /></Button>{!isEvidenceUpdate && <Button type="button" variant="outline" onClick={() => setIsEvidenceUpdate(true)}>Cập nhật minh chứng chuyên môn</Button>}</div> : <p className="text-sm text-destructive">Credential hiện không ACTIVE; không thể vào Studio.</p>)}</div>}
+        {requestStatus === 'REJECTED' && <div className="space-y-2"><p className="text-sm text-slate-900">{existingRequest.requestType === 'EVIDENCE_UPDATE' ? 'Bản cập nhật minh chứng cần chỉnh sửa. Credential ACTIVE hiện có vẫn giữ nguyên.' : 'Hồ sơ cần chỉnh sửa trước khi gửi lại.'}</p>{existingRequest.rejectionReason && <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"><strong>Lý do:</strong> {existingRequest.rejectionReason}</p>}{hasActiveCredential && existingRequest.requestType === 'EVIDENCE_UPDATE' && <Button type="button" variant="outline" onClick={() => setIsEvidenceUpdate(true)}>Sửa bản cập nhật minh chứng</Button>}{hasActiveCredential && <Button type="button" onClick={enterStudio}>Vào Creator Studio <ArrowRight className="ml-2 size-4" /></Button>}</div>}
       </section>}
 
       {canShowForm && <>
         {isEvidenceUpdate && <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">Đây là yêu cầu cập nhật bằng chứng riêng. Quyền Creator hiện có không đổi trong khi chờ xử lý.</div>}
-        <div className="rounded-xl border border-primary/15 bg-white/60 p-4">
-          <p className="mb-3 flex items-center gap-2 font-semibold text-foreground"><ShieldCheck className="size-4 text-primary" />Quy trình xét duyệt</p>
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 lg:hidden">
+          <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-900"><ShieldCheck className="size-4 text-primary" />Quy trình xét duyệt</p>
           {isLearnerAccount ? (
-            <ol className="grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
-              <li><span className="font-semibold text-foreground">1.</span> Gửi một lần hồ sơ đầy đủ và email chưa đăng ký NexEdu.</li>
-              <li><span className="font-semibold text-foreground">2.</span> Admin duyệt hồ sơ một lần; email này được phép đăng ký và nhận lời mời.</li>
-              <li className="sm:col-span-2"><span className="font-semibold text-foreground">3.</span> Dùng lời mời để tạo tài khoản Creator riêng. Tài khoản Learner và lịch sử học vẫn được giữ nguyên.</li>
+            <ol className="grid gap-3 text-sm text-slate-600 sm:grid-cols-2">
+              <li><span className="font-semibold text-slate-900">1.</span> Gửi một lần hồ sơ đầy đủ và email chưa đăng ký NexEdu.</li>
+              <li><span className="font-semibold text-slate-900">2.</span> Admin duyệt hồ sơ một lần; email này được phép đăng ký và nhận lời mời.</li>
+              <li className="sm:col-span-2"><span className="font-semibold text-slate-900">3.</span> Dùng lời mời để tạo tài khoản Creator riêng. Tài khoản Learner và lịch sử học vẫn được giữ nguyên.</li>
             </ol>
           ) : (
-            <ol className="grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
-              <li><span className="font-semibold text-foreground">1.</span> Gửi thông tin và liên kết tham khảo chuyên môn.</li>
-              <li><span className="font-semibold text-foreground">2.</span> Admin xử lý hồ sơ cấp quyền đóng góp.</li>
-              <li><span className="font-semibold text-foreground">3.</span> Tạo nội dung trong thư viện và ghép chúng thành khóa học.</li>
-              <li><span className="font-semibold text-foreground">4.</span> Kiểm tra khóa học rồi xuất bản trực tiếp.</li>
+            <ol className="grid gap-3 text-sm text-slate-600 sm:grid-cols-2">
+              <li><span className="font-semibold text-slate-900">1.</span> Gửi thông tin và liên kết tham khảo chuyên môn.</li>
+              <li><span className="font-semibold text-slate-900">2.</span> Admin xử lý hồ sơ cấp quyền đóng góp.</li>
+              <li><span className="font-semibold text-slate-900">3.</span> Tạo nội dung trong thư viện và ghép chúng thành khóa học.</li>
+              <li><span className="font-semibold text-slate-900">4.</span> Kiểm tra khóa học rồi xuất bản trực tiếp.</li>
             </ol>
           )}
         </div>
         {error && <div className="space-y-2"><StatusMessage type="error" message={error} />{!isCheckingStatus && <Button type="button" variant="outline" onClick={() => void refreshStatus(user.id)}>Kiểm tra lại trạng thái</Button>}</div>}
-        <form onSubmit={onSubmit} noValidate className="space-y-8" aria-describedby="creator-form-intro">
-          <p id="creator-form-intro" className="text-sm text-muted-foreground">Trường có dấu * là bắt buộc. Thông tin đang nhập chỉ còn trong trang này cho đến khi gửi thành công.</p>
-          {isLearnerAccount && <section aria-labelledby="creator-email-heading" className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4 sm:p-5">
+        <form onSubmit={onSubmit} noValidate className="space-y-7" aria-describedby="creator-form-intro">
+          <p id="creator-form-intro" className="text-xs text-slate-500">Trường có dấu * là bắt buộc. Thông tin đang nhập chỉ giữ trong trang này cho đến khi gửi thành công.</p>
+          {isLearnerAccount && <section aria-labelledby="creator-email-heading" className="space-y-3 rounded-xl border border-primary/25 bg-primary/[0.04] p-4 sm:p-5">
             <div className="space-y-1">
-              <h2 id="creator-email-heading" className="font-semibold text-foreground">Email nhận lời mời Creator</h2>
-              <p className="text-sm leading-relaxed text-muted-foreground">Nhập email khác với email Learner hiện tại. Admin sẽ xét hồ sơ một lần và gửi lời mời tạo tài khoản Creator đến địa chỉ này.</p>
+              <h2 id="creator-email-heading" className="text-sm font-semibold text-slate-900">01 · Email nhận lời mời Creator</h2>
+              <p className="text-xs leading-relaxed text-slate-600">Nhập email khác với email Learner hiện tại. Admin sẽ xét hồ sơ một lần và gửi lời mời tạo tài khoản Creator đến địa chỉ này.</p>
             </div>
             <Field id="email" label="Email sẽ nhận lời mời Creator" required className="w-full" value={form.email} error={errors.email} onChange={(value) => updateField('email', value)} placeholder="Nhập email chưa đăng ký NexEdu" type="email" autoComplete="off" />
           </section>}
-          <section aria-labelledby="creator-profile-heading" className="space-y-4">
-            <SectionHeader id="creator-profile-heading" title="Thông tin và chuyên môn" description="Cho biết cách liên hệ và lĩnh vực bạn có thể đóng góp." />
+          <section aria-labelledby="creator-profile-heading" className="space-y-4 border-t border-slate-100 pt-5">
+            <SectionHeader id="creator-profile-heading" title="02 · Thông tin và chuyên môn" description="Cho biết cách liên hệ và lĩnh vực bạn có thể đóng góp." />
             <div className="grid gap-4 md:grid-cols-2">
               <Field id="fullName" label="Họ và tên" required value={form.fullName} error={errors.fullName} onChange={(value) => updateField('fullName', value)} autoComplete="name" />
               <Field id="phone" label="Số điện thoại" required value={form.phone} error={errors.phone} onChange={(value) => updateField('phone', value)} placeholder="Ví dụ: 0901234567" type="tel" autoComplete="tel" />
@@ -478,8 +478,8 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
             </div>
           </section>
 
-          <section aria-labelledby="creator-links-heading" className="space-y-4">
-            <SectionHeader id="creator-links-heading" title="Liên kết tham khảo" description="Chia sẻ website hoặc hồ sơ chuyên môn nếu có." />
+          <section aria-labelledby="creator-links-heading" className="space-y-4 border-t border-slate-100 pt-5">
+            <SectionHeader id="creator-links-heading" title="03 · Liên kết tham khảo" description="Chia sẻ website hoặc hồ sơ chuyên môn nếu có." />
             <div className="grid gap-4 md:grid-cols-2">
               <Field id="website" label="Website cá nhân" value={form.website} error={errors.website} onChange={(value) => updateField('website', value)} placeholder="https://..." type="url" />
               <Field id="linkedin" label="LinkedIn" value={form.linkedin} error={errors.linkedin} onChange={(value) => updateField('linkedin', value)} placeholder="https://..." type="url" />
@@ -487,15 +487,15 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
             </div>
           </section>
 
-          <section aria-labelledby="creator-evidence-heading" className="space-y-4">
-            <SectionHeader id="creator-evidence-heading" title="Minh chứng chuyên môn" description={isEvidenceUpdate ? 'Có thể cập nhật bài dạy, dự án, bài viết và tài liệu chuyên môn. Chỉ gửi liên kết HTTPS công khai.' : 'Bắt buộc ít nhất một bài dạy mẫu, dự án hoặc bài viết do bạn thực hiện. Tệp CV và chứng chỉ là tùy chọn, được lưu riêng tư.'} />
+          <section aria-labelledby="creator-evidence-heading" className="space-y-4 border-t border-slate-100 pt-5">
+            <SectionHeader id="creator-evidence-heading" title="04 · Minh chứng chuyên môn" description={isEvidenceUpdate ? 'Có thể cập nhật bài dạy, dự án, bài viết và tài liệu chuyên môn. Chỉ gửi liên kết HTTPS công khai.' : 'Bắt buộc ít nhất một bài dạy mẫu, dự án hoặc bài viết do bạn thực hiện. Tệp CV và chứng chỉ là tùy chọn, được lưu riêng tư.'} />
             <div className="grid gap-4 md:grid-cols-2">
               <SelectField id="professionalEvidenceKind" label="Loại minh chứng" value={form.professionalEvidenceKind} onChange={(value) => updateField('professionalEvidenceKind', value as ProfessionalEvidenceKind)} />
               <Field id="professionalEvidenceUrl" label="Liên kết minh chứng" required={!isEvidenceUpdate} value={form.professionalEvidenceUrl} error={errors.professionalEvidenceUrl} onChange={(value) => updateField('professionalEvidenceUrl', value)} placeholder="https://..." type="url" />
               <TextareaField id="professionalEvidenceDescription" label="Mô tả minh chứng" required={!isEvidenceUpdate} value={form.professionalEvidenceDescription} error={errors.professionalEvidenceDescription} onChange={(value) => updateField('professionalEvidenceDescription', value)} placeholder="Vai trò của bạn và nội dung Admin cần xem xét." />
             </div>
-            <div className="space-y-3">
-              <p className="text-sm font-semibold text-foreground">Tài liệu bổ sung (tùy chọn)</p>
+            <div className="space-y-2.5 rounded-xl border border-dashed border-slate-300/90 bg-slate-50/70 p-4">
+              <p className="text-sm font-semibold text-slate-900">Tài liệu bổ sung (tùy chọn)</p>
               <SupportingDocumentsField
                 label="Tệp CV và chứng chỉ chuyên môn"
                 files={form.documentFiles}
@@ -507,17 +507,17 @@ function CreatorApplicationForm({ user, isAuthLoading }: {
             </div>
           </section>
 
-          <div className="flex flex-col gap-3 border-t border-primary/10 pt-5 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-3 border-t border-slate-200/80 pt-5 sm:flex-row sm:items-center">
             <Button type="submit" disabled={isSubmitting} className="min-h-11 w-full sm:w-auto">
               {isSubmitting ? <><Loader2 className="mr-2 size-4 animate-spin" />Đang gửi hồ sơ...</> : <><BookOpen className="mr-2 size-4" />{isEvidenceUpdate ? 'Gửi cập nhật hồ sơ' : 'Gửi hồ sơ Creator'}</>}
             </Button>
             {isEvidenceUpdate && requestStatus === 'APPROVED' && <Button type="button" variant="outline" onClick={() => { setIsEvidenceUpdate(false); setErrors({}); }} disabled={isSubmitting}>Hủy cập nhật</Button>}
-            <p className="text-xs leading-relaxed text-muted-foreground">Bạn sẽ nhận thông báo khi hồ sơ được xử lý. Thời gian phản hồi phụ thuộc vào năng lực xử lý hiện có.</p>
+            <p className="text-xs leading-relaxed text-slate-500">Bạn sẽ nhận thông báo khi hồ sơ được xử lý. Thời gian phản hồi phụ thuộc vào năng lực xử lý hiện có.</p>
           </div>
         </form>
       </>}
     </CardContent>
-    {existingRequest && requestStatus === 'PENDING' && <CardFooter className="border-t border-primary/10 bg-white/30 px-5 py-4 sm:px-8"><p className="text-xs text-muted-foreground">Hồ sơ đã gửi. Bạn có thể quay lại trang này để xem trạng thái mới nhất.</p></CardFooter>}
+    {existingRequest && requestStatus === 'PENDING' && <CardFooter className="border-t border-slate-100 bg-slate-50/70 px-5 py-4 sm:px-7"><p className="text-xs text-slate-500">Hồ sơ đã gửi. Bạn có thể quay lại trang này để xem trạng thái mới nhất.</p></CardFooter>}
   </Card>;
 }
 

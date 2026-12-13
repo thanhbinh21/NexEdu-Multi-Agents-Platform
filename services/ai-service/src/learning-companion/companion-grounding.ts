@@ -435,6 +435,41 @@ function candidateItems(dataset: RoadmapDataset, query: string): ItemCandidate[]
   }).sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title, 'vi') || a.item.id.localeCompare(b.item.id));
 }
 
+function rankSelectedRoadmapItems(
+  roadmapIds: Set<string>, roadmaps: RoadmapDataset['roadmaps'], items: RoadmapDataset['items'],
+  query: string, ranked: ItemCandidate[], limit: number, excluded = new Set<string>(),
+): ItemCandidate[] {
+  let candidatesByRoadmap = [...roadmapIds].map(id => {
+    const roadmap = roadmaps.find(candidate => candidate.id === id);
+    const itemIds = new Set(roadmap?.placements.map(placement => placement.itemId) ?? []);
+    return ranked.filter(candidate => itemIds.has(candidate.item.id) && candidate.score >= 40);
+  });
+  const comparesSelectedSources = /\b(?:compare|comparison|so sanh)\b/u.test(normalize(query));
+  if (comparesSelectedSources || !candidatesByRoadmap.some(candidates => candidates.length)) {
+    candidatesByRoadmap = [...roadmapIds].map((id, index) => {
+      if (candidatesByRoadmap[index]!.length) return candidatesByRoadmap[index]!;
+      const itemId = roadmaps.find(candidate => candidate.id === id)?.placements[0]?.itemId;
+      const item = itemId ? items.find(candidate => candidate.id === itemId) : undefined;
+      return item ? [{ item, score: 0, passages: itemPassages(item, 0, query) }] : [];
+    });
+  }
+  const matches: ItemCandidate[] = [];
+  const seen = new Set(excluded);
+  while (matches.length < limit) {
+    let added = false;
+    for (const candidates of candidatesByRoadmap) {
+      const next = candidates.find(candidate => !seen.has(candidate.item.id));
+      if (!next) continue;
+      matches.push(next);
+      seen.add(next.item.id);
+      added = true;
+      if (matches.length >= limit) break;
+    }
+    if (!added) break;
+  }
+  return matches;
+}
+
 export function rankCompanionItemIds(dataset: RoadmapDataset, query: string): string[] {
   return candidateItems(dataset, query).map(({ item }) => item.id);
 }
@@ -741,27 +776,21 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
       .map(id => dataset.items.find(item => item.id === id)!)
       .map(item => ({ item, score: 100_000, passages: itemPassages(item, 100_000, query) }));
     if (roadmapScopeItemIds?.size) {
-      const explicitSet = new Set(selected);
-      const roadmapRanked = candidateItems(dataset, query)
-        .filter(c => roadmapScopeItemIds.has(c.item.id) && !explicitSet.has(c.item.id) && c.score >= 40)
-        .slice(0, Math.max(0, COMPANION_BOUNDS.supportingCards - explicitCandidates.length));
+      const maxMatches = Math.min(12, Math.max(COMPANION_BOUNDS.supportingCards, explicitCandidates.length + selectedRoadmapSet.size));
+      const roadmapRanked = rankSelectedRoadmapItems(selectedRoadmapSet, visibleRoadmaps, dataset.items,
+        query, candidateItems(dataset, query), maxMatches - explicitCandidates.length, new Set(selected));
       matches = [...explicitCandidates, ...roadmapRanked];
     } else {
       matches = explicitCandidates;
     }
   } else if (roadmapScopeItemIds?.size) {
-    // Rank across ALL placements of the selected Roadmap(s) before taking bounded top-3, never blindly first-3.
-    const rankedInScope = candidateItems(dataset, query)
-      .filter(c => roadmapScopeItemIds.has(c.item.id) && c.score >= 40)
-      .slice(0, COMPANION_BOUNDS.supportingCards);
+    const maxMatches = Math.min(12, Math.max(COMPANION_BOUNDS.supportingCards, selectedRoadmapSet.size));
+    const rankedInScope = rankSelectedRoadmapItems(selectedRoadmapSet, visibleRoadmaps, dataset.items,
+      query, candidateItems(dataset, query), maxMatches);
     if (rankedInScope.length) {
       matches = rankedInScope;
     } else {
-      const fallbackIds = [...roadmapScopeItemIds].slice(0, Math.min(3, COMPANION_BOUNDS.supportingCards));
-      matches = fallbackIds
-        .map(id => dataset.items.find(item => item.id === id))
-        .filter((item): item is RoadmapItem => Boolean(item))
-        .map(item => ({ item, score: 0, passages: itemPassages(item, 0, query) }));
+      matches = [];
     }
   } else {
     matches = candidateItems(dataset, query).filter(candidate => candidate.score >= 40).slice(0, COMPANION_BOUNDS.supportingCards);
@@ -954,7 +983,7 @@ export async function lookupCompanionRoadmaps(query: string, signal: AbortSignal
   return relatedLearningFromCatalog(snapshot.dataset, query);
 }
 
-const STALE_CITATION_TEXT = 'Không thể xác minh nguồn NexEdu vì nội dung đã thay đổi trong khi tạo câu trả lời.';
+const STALE_CITATION_TEXT = 'Chưa thể xác minh nguồn NexEdu lúc này. Vui lòng tải lại hoặc chọn lại nguồn.';
 
 function publicItemSlug(dataset: RoadmapDataset | null, itemId: string): string | null {
   return dataset?.roadmaps.find((roadmap) => ROADMAP_PUBLIC_STATUSES.has(roadmap.status)

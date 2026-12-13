@@ -40,6 +40,7 @@ export default function LoginForm() {
   const isHydrated = useHydrated();
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
+  const [googleStarting, setGoogleStarting] = useState(false);
   const queryReturnTo = normalizeReturnIntent(searchParams.get('returnTo'));
   const [returnTo, setReturnTo] = useState<string | null>(queryReturnTo);
   const oauthError = searchParams.get('oauthError');
@@ -86,6 +87,7 @@ export default function LoginForm() {
   const formBusy = !isHydrated || isLoading;
 
   const onSubmit = async (data: LoginInput) => {
+    if (isLoading || googleStarting) return;
     setIsLoading(true);
     setError('');
     let navigationStarted = false;
@@ -229,7 +231,7 @@ export default function LoginForm() {
             <Button
               type="submit"
               className="h-10 w-full rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-xs font-bold text-white shadow-md shadow-blue-500/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.99] flex items-center justify-center gap-1.5 mt-1"
-              disabled={formBusy}
+              disabled={formBusy || googleStarting}
               aria-label={isLoading ? 'Đang tải' : undefined}
             >
               {isLoading ? (
@@ -259,6 +261,8 @@ export default function LoginForm() {
 
         <GoogleOAuthButton
           mode="login"
+          starting={googleStarting}
+          onStartingChange={setGoogleStarting}
           returnTo={returnTo}
           rememberMe={rememberMe}
           disabled={isLoading}

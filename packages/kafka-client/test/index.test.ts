@@ -21,6 +21,38 @@ import {
 } from '../src/index';
 import { z } from 'zod';
 
+describe('KafkaJS request queue scheduling', () => {
+  it('stops polling an empty queue but wakes pending requests after a throttle', () => {
+    const Queue = createRequire(import.meta.url)('kafkajs/src/network/requestQueue');
+    const queue = new Queue({ logger: { debug() {} }, requestTimeout: 30_000 });
+    vi.useFakeTimers();
+    try {
+      queue.checkPendingRequests();
+      expect(vi.getTimerCount()).toBe(0);
+      const sendRequest = vi.fn();
+      queue.maybeThrottle(50);
+      queue.push({ entry: { correlationId: 1, resolve() {}, reject() {} }, sendRequest, expectResponse: true });
+      vi.advanceTimersByTime(49);
+      expect(sendRequest).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(sendRequest).toHaveBeenCalledTimes(1);
+      queue.maxInFlightRequests = 1;
+      queue.push({ entry: { correlationId: 2, resolve() {}, reject() {} }, sendRequest, expectResponse: true });
+      vi.advanceTimersByTime(10);
+      expect(sendRequest).toHaveBeenCalledTimes(1);
+      queue.fulfillRequest({ correlationId: 1, payload: Buffer.alloc(0), size: 0 });
+      expect(sendRequest).toHaveBeenCalledTimes(2);
+      queue.fulfillRequest({ correlationId: 2, payload: Buffer.alloc(0), size: 0 });
+      // A previously armed capacity check may fire once, but must not reschedule.
+      vi.advanceTimersByTime(10);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      queue.destroy();
+      vi.useRealTimers();
+    }
+  });
+});
+
 // Reuse the logger-owned SDK; these tests replace only broker I/O, never tracing.
 const require = createRequire(new URL('../../logger/package.json', import.meta.url));
 const { NodeSDK } = require('@opentelemetry/sdk-node');

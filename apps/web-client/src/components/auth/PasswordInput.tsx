@@ -11,12 +11,12 @@ export const PasswordInput = forwardRef<HTMLInputElement, ComponentProps<typeof 
 
   return (
     <div className="relative">
-      <Input ref={ref} {...props} type={visible ? 'text' : 'password'} className={cn('pr-12', className)} />
+      <Input ref={ref} {...props} type={visible ? 'text' : 'password'} className={cn(className, 'pr-10')} />
       <Button
         type="button"
         variant="ghost"
         size="icon-sm"
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+        className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground"
         aria-label={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
         aria-pressed={visible}
         onMouseDown={(event) => event.preventDefault()}

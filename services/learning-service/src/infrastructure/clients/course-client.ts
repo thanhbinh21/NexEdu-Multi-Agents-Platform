@@ -47,6 +47,7 @@ export interface CreatorCourseCatalogEntry {
 }
 
 export interface CreatorPathBatchMetadata {
+  creatorId?: string;
   id: string;
   slug: string;
   title: string;
@@ -104,6 +105,7 @@ function isStrictCourseBasicInfo(value: unknown, courseId: string): value is Cou
 function isCourseVersionWithSafeCurriculum(value: unknown, versionId: string): value is CourseVersionInfo {
   if (!isRecord(value)
     || value.id !== versionId
+    || (value.creatorResourceKind !== undefined && !['CONTENT', 'SKILL', 'COURSE'].includes(String(value.creatorResourceKind)))
     || !Array.isArray(value.sections)
     || !isRecord(value.completionPolicy)
     || !Array.isArray(value.completionPolicy.requiredLessonKeys)
@@ -145,6 +147,7 @@ export interface ChapterWithLessons {
 }
 
 export interface CourseVersionInfo {
+  creatorResourceKind?: 'CONTENT' | 'SKILL' | 'COURSE';
   id: string;
   courseId: string;
   versionNumber: number;
@@ -469,7 +472,7 @@ export async function getCreatorPathPurchaseManifest(
 ): Promise<CreatorLearningPathPurchaseCatalog | null> {
   try {
     const res = await fetchWithTimeout(`${COURSE_SERVICE_URL}/internal/creator-learning-paths/${encodeURIComponent(pathId)}/purchase-manifest`, {
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
       headers: internalHeaders('learning-service'),
     });
     if (res.status === 404) return null;
@@ -533,6 +536,7 @@ export async function getCreatorPathsMetadataBatch(
         for (const item of json.data.paths) {
           if (!isRecord(item) || typeof item.id !== 'string' || typeof item.title !== 'string') continue;
           metadataById[item.id] = {
+            ...(typeof item.creatorId === 'string' ? { creatorId: item.creatorId } : {}),
             id: item.id,
             slug: typeof item.slug === 'string' ? item.slug : '',
             title: item.title,

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RESEND_EMAILS_URL,
+  isAdminEmailDeliveryReceipt,
   getAuthSecurityAlertTemplate,
   getCreatorInvitationTemplate,
   getEmailVerificationTemplate,
@@ -13,11 +14,17 @@ import {
   sendEmail,
 } from '../../src/notification/resend.adapter.js';
 
+const runtimeConfig = vi.hoisted(() => ({ emailEnabled: true }));
+vi.mock('@lms/nestjs-common', () => ({
+  readRuntimeSystemConfig: vi.fn(async () => ({ value: runtimeConfig.emailEnabled, provenance: 'test' })),
+}));
+
 describe('Resend unified email delivery', () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
     vi.clearAllMocks();
+    runtimeConfig.emailEnabled = true;
     vi.stubGlobal('fetch', fetchMock);
     vi.stubEnv('NODE_ENV', 'test');
     vi.stubEnv('AUTH_EMAIL_MODE', 'resend');
@@ -256,6 +263,17 @@ describe('Resend unified email delivery', () => {
       .rejects.toMatchObject({ code: 'EMAIL_DELIVERY_RETRYABLE' });
   });
 
+  it.each([
+    { enabled: false, mode: 'resend', expected: { skippedByConfig: true, reason: 'EMAIL_DISABLED_BY_CONFIG' } },
+    { enabled: true, mode: 'mock', expected: { skippedByConfig: true, reason: 'MOCKED' } },
+  ])('returns the actual skipped outcome when email is disabled or mocked', async ({ enabled, mode, expected }) => {
+    runtimeConfig.emailEnabled = enabled;
+    vi.stubEnv('AUTH_EMAIL_MODE', mode);
+
+    await expect(sendEmail('learner@example.test', 'Subject', '<p>Body</p>', 'notif-skip')).resolves.toEqual(expected);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('routes admin notification emails through non-delivering DEV_SINK outside production without calling Resend', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('AUTH_EMAIL_MODE', 'resend');
@@ -303,5 +321,15 @@ describe('Resend unified email delivery', () => {
       messageId: 'email_12345',
       simulated: false,
     });
+  });
+
+  it('accepts only complete admin delivery receipts', () => {
+    expect(isAdminEmailDeliveryReceipt({
+      deliveryMode: 'DEV_SINK', sinkRecordedAt: '2026-12-05T10:00:00.000Z', simulated: true,
+    })).toBe(true);
+    expect(isAdminEmailDeliveryReceipt({ deliveryMode: 'RESEND', messageId: 'email_123', simulated: false })).toBe(true);
+    expect(isAdminEmailDeliveryReceipt({ deliveryMode: 'RESEND', messageId: '', simulated: false })).toBe(false);
+    expect(isAdminEmailDeliveryReceipt({ deliveryMode: 'DEV_SINK', sinkRecordedAt: 'unknown', simulated: true })).toBe(false);
+    expect(isAdminEmailDeliveryReceipt({ deliveryMode: 'RESEND', messageId: 'email_123', simulated: true })).toBe(false);
   });
 });

@@ -1,41 +1,37 @@
 import { expect, test } from '@playwright/test';
 
-test('homepage preview uses public Catalog, changes topic with keyboard, and opens the actual reader', async ({ page }) => {
+test('homepage illustrates connected learning and opens a Catalog roadmap by keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  const preview = page.getByLabel('Đọc thử lộ trình từ Catalog NexEdu', { exact: true });
-  await expect(preview).toBeVisible();
-  await preview.getByRole('button', { name: 'Frontend', exact: true }).click();
-  await expect(preview.getByRole('button', { name: 'Frontend', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  const topics = preview.getByRole('group', { name: 'Chọn chủ đề đọc thử' }).getByRole('button');
-  await topics.nth(1).focus();
-  await page.keyboard.press('Enter');
-  await expect(topics.nth(1)).toHaveAttribute('aria-pressed', 'true');
-  const reader = preview.getByRole('link', { name: 'Đọc chủ đề này', exact: true });
-  await expect(reader).toHaveAttribute('href', /^\/roadmaps\/frontend\/items\/[^/]+$/);
-  const readerHref = await reader.getAttribute('href');
-  await reader.click();
-  await expect(page).toHaveURL(new RegExp(readerHref!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'));
-  await expect(page.locator('main h1')).toBeVisible();
-  await page.goto('/');
+  const hero = page.locator('.home-hero');
+  const ecosystem = hero.getByRole('figure', { name: 'Hệ sinh thái học tập NexEdu' });
+  await expect(ecosystem.getByRole('listitem')).toHaveText([/Lộ trình/, /Kiến thức/, /Creator/, /NexEdu AI/]);
+  await expect(hero.getByRole('button')).toHaveCount(0);
+  await expect(hero.getByRole('link', { name: 'Khám phá lộ trình' })).toHaveAttribute('href', '/roadmaps');
+  await expect(hero.getByRole('link', { name: 'Nội dung từ Creator' })).toHaveAttribute('href', '/creator-paths');
   const filters = page.getByRole('group', { name: 'Phân loại lộ trình' });
   await filters.getByRole('button', { name: /Theo kỹ năng/ }).click();
   await expect(filters.getByRole('button', { name: /Theo kỹ năng/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#kham-pha-lo-trinh article')).toHaveCount(6);
   await expect(page.locator('#kham-pha-lo-trinh article').filter({ hasText: 'Nghề nghiệp' })).toHaveCount(0);
   await expect(page.locator('#kham-pha-lo-trinh').getByRole('link', { name: /Xem toàn bộ/ })).toHaveAttribute('href', '/roadmaps');
+  const docker = page.locator('#kham-pha-lo-trinh a[href="/roadmaps/docker"]');
+  await docker.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/roadmaps\/docker$/);
+  await expect(page.locator('main h1').first()).toBeVisible();
 });
 
 test('homepage keeps its primary action visible and reflows without overflow on narrow screens', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const width of [768, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     const hero = page.locator('.home-hero');
     await expect(hero.getByRole('link', { name: 'Khám phá lộ trình', exact: true })).toBeInViewport();
-    const preview = page.getByLabel('Đọc thử lộ trình từ Catalog NexEdu', { exact: true });
-    await expect(preview).toBeVisible();
-    await preview.getByRole('button', { name: 'AI / ML', exact: true }).click();
-    await expect(preview.getByRole('link', { name: 'Mở lộ trình', exact: true })).toHaveAttribute('href', '/roadmaps/ai-ml-engineer');
+    const ecosystem = hero.getByRole('figure', { name: 'Hệ sinh thái học tập NexEdu' });
+    await expect(ecosystem).toBeVisible();
+    expect(await ecosystem.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
 });

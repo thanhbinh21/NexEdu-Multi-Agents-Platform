@@ -52,12 +52,12 @@ function PracticeCard({ courseId, courseVersionId: pinnedCourseVersionId, lesson
         </div>
       </div>
 
-      <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+      {practice.successCriteria.length > 0 && <div className="space-y-2 rounded-xl bg-slate-50 p-3">
         <h4 className="text-sm font-semibold text-slate-800">Tiêu chí tham khảo</h4>
         <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
           {practice.successCriteria.map((criterion) => <li className="min-w-0 break-words [overflow-wrap:anywhere] [&>div]:text-sm [&>div]:leading-6" key={criterion}><LessonReading content={criterion} /></li>)}
         </ul>
-      </div>
+      </div>}
 
       {practice.starterMaterials.length > 0 && (
         <div className="space-y-2">

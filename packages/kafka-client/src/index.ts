@@ -331,6 +331,9 @@ export const TOPICS = {
   PAYOUT_STATUS_CHANGED_RETRY_30S_2: 'payment.payout.status-changed.retry-30s-2',
 
   // Enrollment flow (Phase 16)
+  PATH_ENROLLED: 'learning.path.enrolled.v1',
+  PATH_ENROLLED_RETRY_30S: 'learning.path.enrolled.retry-30s',
+  PATH_ENROLLED_RETRY_30S_2: 'learning.path.enrolled.retry-30s-2',
   ENROLLMENT_CREATED: 'learning.enrollment.created',
   ENROLLMENT_CREATED_RETRY_5S: 'learning.enrollment.created.retry-5s',
   ENROLLMENT_CREATED_RETRY_30S: 'learning.enrollment.created.retry-30s',
@@ -540,7 +543,10 @@ const CreatorEarningNotificationSchema = z.object({
   creator_id: z.string().min(1),
   amount_vnd: z.number().int().positive(),
   available_at: z.string().datetime(),
-}).strict();
+  gross_amount_vnd: z.number().int().positive().optional(),
+  platform_fee_vnd: z.number().int().nonnegative().optional(),
+}).strict().refine(data => (data.gross_amount_vnd === undefined && data.platform_fee_vnd === undefined)
+  || (data.platform_fee_vnd !== undefined && data.gross_amount_vnd === data.amount_vnd + data.platform_fee_vnd));
 
 export const PaymentEarningHeldSchema = CreatorEarningNotificationSchema;
 export const PaymentEarningAvailableSchema = CreatorEarningNotificationSchema;
@@ -561,7 +567,18 @@ export const PayoutStatusChangedSchema = z.object({
   changed_at: z.string().datetime(),
 }).strict();
 
+export const PathEnrolledSchema = z.object({
+  user_id: z.string().min(1),
+  creator_id: z.string().min(1),
+  creator_path_id: z.string().uuid(),
+  path_title: z.string().min(1),
+  order_id: z.string().uuid().optional(),
+  path_revision: z.number().int().nonnegative(),
+}).strict();
+export type PathEnrolledEvent = z.infer<typeof PathEnrolledSchema>;
+
 export const EnrollmentCreatedSchema = z.object({
+  creator_id: z.string().min(1).optional(),
   user_id: z.string().min(1),
   course_id: z.string().uuid(),
   course_version_id: z.string().uuid(),
@@ -761,13 +778,7 @@ export interface CreatorPathOrderRefundedEvent {
   refunded_at: string;
 }
 
-export interface PaymentEarningHeldEvent {
-  earning_id: string;
-  order_id: string;
-  creator_id: string;
-  amount_vnd: number;
-  available_at: string;
-}
+export type PaymentEarningHeldEvent = z.infer<typeof PaymentEarningHeldSchema>;
 
 export type PaymentEarningAvailableEvent = PaymentEarningHeldEvent;
 
@@ -786,15 +797,7 @@ export interface PayoutStatusChangedEvent {
   changed_at: string;
 }
 
-export interface EnrollmentCreatedEvent {
-  user_id: string;
-  course_id: string;
-  course_version_id: string;
-  order_id: string;
-  enrolled_at: string;
-  enrollment_kind?: 'TRIAL' | 'FULL';
-  creator_path_id?: string;
-}
+export type EnrollmentCreatedEvent = z.infer<typeof EnrollmentCreatedSchema>;
 
 export interface CompletionDecidedEvent {
   enrollment_id: string;
@@ -893,6 +896,9 @@ export interface TopicEventMap {
   [TOPICS.PAYOUT_STATUS_CHANGED]: PayoutStatusChangedEvent;
   [TOPICS.PAYOUT_STATUS_CHANGED_RETRY_30S]: PayoutStatusChangedEvent;
   [TOPICS.PAYOUT_STATUS_CHANGED_RETRY_30S_2]: PayoutStatusChangedEvent;
+  [TOPICS.PATH_ENROLLED]: PathEnrolledEvent;
+  [TOPICS.PATH_ENROLLED_RETRY_30S]: PathEnrolledEvent;
+  [TOPICS.PATH_ENROLLED_RETRY_30S_2]: PathEnrolledEvent;
   [TOPICS.ENROLLMENT_CREATED]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_5S]: EnrollmentCreatedEvent;
   [TOPICS.ENROLLMENT_CREATED_RETRY_30S]: EnrollmentCreatedEvent;
@@ -1335,6 +1341,15 @@ export const CREATOR_PATH_ORDER_REFUNDED_RETRY: RetryPolicy = {
   retryChain: [
     { topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S, delayMs: 30_000 },
     { topic: TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S_2, delayMs: 30_000 },
+  ],
+  deadLetterTopic: TOPICS.DEAD_LETTER,
+};
+
+export const PATH_ENROLLED_RETRY: RetryPolicy = {
+  mainTopic: TOPICS.PATH_ENROLLED,
+  retryChain: [
+    { topic: TOPICS.PATH_ENROLLED_RETRY_30S, delayMs: 30_000 },
+    { topic: TOPICS.PATH_ENROLLED_RETRY_30S_2, delayMs: 30_000 },
   ],
   deadLetterTopic: TOPICS.DEAD_LETTER,
 };

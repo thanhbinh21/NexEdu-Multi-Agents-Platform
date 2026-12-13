@@ -1,5 +1,6 @@
 import { createConsumer, TOPICS, type Consumer } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
+import { hashEvidence } from '@lms/nestjs-common';
 import { createHash } from 'node:crypto';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 
@@ -82,7 +83,7 @@ export function startDlqProcessor(prisma: PrismaService): Promise<void> {
           ].includes(failureCode) ? failureCode : 'KAFKA_EVENT_MOVED_TO_DLQ';
           const originalKey = payload.message.key?.toString('utf-8');
 
-          await prisma.failedEvent.upsert({
+          const failedEvent = await prisma.failedEvent.upsert({
             where: { topic_consumerId_eventId: { topic: originalTopic, consumerId, eventId } },
             create: {
               topic: originalTopic,
@@ -95,14 +96,15 @@ export function startDlqProcessor(prisma: PrismaService): Promise<void> {
               retryCount,
               status: 'PENDING',
             },
-            update: {
-              traceId,
-              originalKey,
-              payload: parsed.parsed as object,
-              errorMessage,
-              retryCount,
-            },
+            update: {},
           });
+
+          if (hashEvidence(failedEvent.payload) !== hashEvidence(parsed.parsed)) {
+            logger.error(
+              { errorCode: 'DLQ_EVENT_CONTENT_MISMATCH', topic: originalTopic, consumerId, eventId, traceId },
+              '[learning-service] Duplicate DLQ identity has conflicting content; original evidence retained',
+            );
+          }
 
           await activeConsumer.commitOffsets([
             {
@@ -113,7 +115,7 @@ export function startDlqProcessor(prisma: PrismaService): Promise<void> {
           ]);
 
           logger.warn(
-            { originalTopic, consumerId, eventId, traceId, retryCount },
+            { originalTopic, consumerId, eventId, traceId, retryCount: failedEvent.retryCount },
             '[learning-service] DLQ event persisted',
           );
         }),

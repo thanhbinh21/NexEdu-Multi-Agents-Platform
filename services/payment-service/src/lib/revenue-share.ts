@@ -23,7 +23,8 @@ export function calculateRevenueSplit(
   }
   const revenueSharePct = Number(shareRatio.toFixed(4));
   const platformFeePct = Number((1 - revenueSharePct).toFixed(4));
-  const netAmount = Math.floor(gross * revenueSharePct + 0.5);
+  const shareUnits = BigInt(revenueSharePct.toFixed(4).replace('.', ''));
+  const netAmount = Number((BigInt(gross) * shareUnits + 5_000n) / 10_000n);
   const platformFee = gross - netAmount;
   return { gross, netAmount, platformFee, revenueSharePct, platformFeePct };
 }

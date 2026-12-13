@@ -12,7 +12,6 @@ import {
 } from '@/app/actions/admin';
 import { AdminTimeFilter } from '@/components/admin/AdminTimeFilter';
 import { AdminTimeSeriesChart, type AdminTimeSeries } from '@/components/admin/AdminTimeSeriesChart';
-import { RefundOrderButton } from '@/components/admin/RefundOrderButton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/empty-state';
@@ -362,7 +361,6 @@ function AdminOrdersContent() {
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-2">
                               <Button asChild variant="outline" size="sm" className="rounded-lg text-xs"><Link href={`/admin/orders/${order.id}${searchParamsValue ? `?${searchParamsValue}` : ''}`}>Lịch sử<ChevronRight aria-hidden="true" className="ml-1 size-3.5" /></Link></Button>
-                              {order.status === 'COMPLETED' && <RefundOrderButton orderId={order.id} onDone={() => setRetryCount((count) => count + 1)} />}
                             </div>
                           </TableCell>
                         </TableRow>

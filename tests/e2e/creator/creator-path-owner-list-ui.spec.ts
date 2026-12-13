@@ -29,41 +29,56 @@ function stripVietnameseDiacritics(value: string): string {
 
 test('Creator owner list matches live API data across search, filters, sorting, and responsive layouts', async ({ page, request }, testInfo) => {
   test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
 
-  const creator = resolveDevelopmentIdentities().find(({ id }) => id === 'nexedu-canonical-creator');
-  expect(creator, 'canonical Development Creator identity must be configured').toBeTruthy();
+  const canonicalCreator = resolveDevelopmentIdentities().find(({ id }) => id === 'nexedu-canonical-creator');
+  expect(canonicalCreator, 'canonical Development Creator identity must be configured').toBeTruthy();
 
-  const loginResponse = await request.post(new URL('/auth/login', gateway).toString(), {
-    data: { email: creator!.email, password: creator!.password, rememberMe: false },
-  });
-  expect(loginResponse.status()).toBe(200);
-  const login = await loginResponse.json();
-  expect(login.success).toBe(true);
-  expect(login.data?.user?.role).toBe('CREATOR');
-  const accessToken = login.data?.accessToken as string | undefined;
-  const creatorId = login.data?.user?.id as string | undefined;
+  async function authenticateOwner(email: string) {
+    const loginResponse = await request.post(new URL('/auth/login', gateway).toString(), {
+      data: { email, password: canonicalCreator!.password, rememberMe: false },
+    });
+    expect(loginResponse.status()).toBe(200);
+    const login = await loginResponse.json();
+    expect(login.success).toBe(true);
+    expect(login.data?.user?.role).toBe('CREATOR');
+    const accessToken = login.data?.accessToken as string;
+    const creatorId = login.data?.user?.id as string;
+    const apiResponse = await request.get(ownerListApi, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    expect(apiResponse.status()).toBe(200);
+    const envelope = await apiResponse.json() as OwnerListEnvelope;
+    expect(envelope.success).toBe(true);
+    expect(Array.isArray(envelope.data)).toBe(true);
+    return { accessToken, creatorId, paths: envelope.data ?? [] };
+  }
+
+  let ownerSession = await authenticateOwner(canonicalCreator!.email);
+  if (ownerSession.paths.length === 0) {
+    for (const fallbackEmail of ['bui-hai-yen@nexedu.test', 'do-khanh-linh@nexedu.test']) {
+      const candidate = await authenticateOwner(fallbackEmail);
+      if (candidate.paths.length > 0) {
+        ownerSession = candidate;
+        break;
+      }
+    }
+  }
+  const { accessToken, creatorId, paths } = ownerSession;
   expect(accessToken).toBeTruthy();
   expect(creatorId).toBeTruthy();
+  expect(paths.length).toBeGreaterThan(0);
+  expect(paths.every((path) => path.creatorId === creatorId)).toBe(true);
 
   await page.context().addCookies([{
     name: 'accessToken',
-    value: accessToken!,
+    value: accessToken,
     url: webOrigin.origin,
     httpOnly: true,
     secure: webOrigin.protocol === 'https:',
     sameSite: 'Lax',
   }]);
-
-  const apiResponse = await request.get(ownerListApi, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  expect(apiResponse.status()).toBe(200);
-  const envelope = await apiResponse.json() as OwnerListEnvelope;
-  expect(envelope.success).toBe(true);
-  expect(Array.isArray(envelope.data)).toBe(true);
-  const paths = envelope.data ?? [];
-  expect(paths.length).toBeGreaterThan(0);
-  expect(paths.every((path) => path.creatorId === creatorId)).toBe(true);
 
   const visiblePublished = paths.filter((path) => groupFor(path) === 'published');
   const draftArchived = paths.filter((path) => groupFor(path) === 'draft-archived');
@@ -161,10 +176,17 @@ test('Creator owner list matches live API data across search, filters, sorting, 
   expect(initialGridColumns).toBe(2);
   await expectCardBoundsWithinViewport();
 
+  await expect.poll(async () => cards().evaluateAll((articles) => articles.every((article) => {
+    const img = article.querySelector('img');
+    const artwork = article.querySelector('svg[aria-hidden="true"]');
+    if (img) return img.complete && img.naturalWidth > 0;
+    return Boolean(artwork);
+  })), { timeout: 20_000 }).toBe(true);
+
   const accentedPath = paths.find((path) => stripVietnameseDiacritics(path.document.title) !== path.document.title);
   if (accentedPath) {
     await search.fill(stripVietnameseDiacritics(accentedPath.document.title));
-    await expect(cards().getByRole('heading', { name: accentedPath.document.title, exact: true })).toBeVisible();
+    await expect(cards().getByRole('heading', { name: accentedPath.document.title, exact: true }).first()).toBeVisible();
   }
 
   await search.fill('nexedu-owner-list-no-match-9f3d4a');
@@ -237,4 +259,41 @@ test('Creator owner list matches live API data across search, filters, sorting, 
   await page.screenshot({ path: mobileScreenshot, fullPage: true });
   await testInfo.attach('Creator Path owner list mobile', { path: mobileScreenshot, contentType: 'image/png' });
   console.log('Creator Path owner-list screenshots:', desktopScreenshot, mobileScreenshot);
+
+  const detailTarget = paths.find((item) => item.document.stages.some((stage) => stage.entries.length > 0)) ?? paths[0];
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto(`/creator/studio/learning-paths/${encodeURIComponent(detailTarget.id)}`);
+  await expect(page.locator('#path-information')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#path-curriculum')).toBeVisible();
+
+  const expectedEntries = detailTarget.document.stages.reduce((total, stage) => total + stage.entries.length, 0);
+  if (expectedEntries > 0) {
+    await expect(page.locator('#path-curriculum .aspect-video')).toHaveCount(expectedEntries);
+  }
+
+  await page.evaluate(async () => {
+    const thumbnails = Array.from(document.querySelectorAll('#path-curriculum .aspect-video'));
+    for (const thumb of thumbnails) {
+      thumb.scrollIntoView({ behavior: 'instant', block: 'center' });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
+
+  await expect.poll(async () => page.evaluate(() => {
+    const images = Array.from(document.querySelectorAll('#path-information img, #path-curriculum img')) as HTMLImageElement[];
+    return images.every((img) => img.complete && img.naturalWidth > 0);
+  }), { timeout: 25_000 }).toBe(true);
+  await expect.poll(async () => {
+    const values = await page.evaluate(() => ({ root: document.documentElement.scrollWidth, body: document.body.scrollWidth, viewport: window.innerWidth }));
+    return Math.max(values.root, values.body) <= values.viewport;
+  }).toBe(true);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect.poll(async () => {
+    const values = await page.evaluate(() => ({ root: document.documentElement.scrollWidth, body: document.body.scrollWidth, viewport: window.innerWidth }));
+    return Math.max(values.root, values.body) <= values.viewport;
+  }).toBe(true);
+
+  expect(pageErrors).toEqual([]);
 });

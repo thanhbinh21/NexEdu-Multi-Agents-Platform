@@ -225,6 +225,8 @@ const OPERATOR_EXECUTING_STATUSES = ['QUEUED', 'RUNNING', 'APPLY_QUEUED', 'VERIF
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 50;
 const COMPANION_PROVIDER_RESERVE_MS = 2_000;
+// Source readback includes owner authorization and Catalog validation, beyond one retrieval call.
+const COMPANION_READBACK_TIMEOUT_MS = 8_000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const SAFE_TRACE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 
@@ -3280,7 +3282,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     catch {
       if (hasGroundedContent(envelope.answer)) {
         const suppressedBlocks = envelope.answer.blocks.map((block) => ({
-          text: block.evidence === 'GROUNDED' ? 'Không thể xác minh nguồn NexEdu vì nội dung đã thay đổi.' : block.text,
+          text: block.evidence === 'GROUNDED' ? 'Chưa thể xác minh nguồn NexEdu lúc này. Vui lòng thử lại.' : block.text,
           evidence: 'GENERAL' as const,
           citationRefs: [],
         }));
@@ -3661,7 +3663,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async readTurnView(turn: LearningCompanionTurn, conversationStatus: string): Promise<CompanionTurnView> {
-    const budget = timeoutSignal(new AbortController().signal, Math.min(COMPANION_BOUNDS.retrievalTimeoutMs, this.config.retrievalTimeoutMs || COMPANION_BOUNDS.retrievalTimeoutMs));
+    const budget = timeoutSignal(new AbortController().signal, COMPANION_READBACK_TIMEOUT_MS);
     try {
       const now = new Date();
       const inputObj = record(turn.input) ? turn.input : undefined;
@@ -3693,17 +3695,17 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const hasMore = rows.length > limit;
     const page = rows.slice(0, limit);
     const nextCursor = hasMore && page.length ? cursorFor(actor.userId, conversation.id, page.at(-1)!.sequence) : null;
-    const projectionBudget = timeoutSignal(new AbortController().signal, Math.min(COMPANION_BOUNDS.retrievalTimeoutMs, this.config.retrievalTimeoutMs || COMPANION_BOUNDS.retrievalTimeoutMs));
     const now = new Date();
     const unifiedTurnIds = page.filter(t => record(t.input) && Boolean(t.input.unified)).map(t => t.id);
     const activityMap = await this.loadTurnAgentActivityMap(unifiedTurnIds, now);
+    const reconciledTurns: LearningCompanionTurn[] = [];
+    for (const turn of page) reconciledTurns.push(await this.reconcileVisibleComposition(actor, turn));
+    const projectionBudget = timeoutSignal(new AbortController().signal, COMPANION_READBACK_TIMEOUT_MS);
     let turns: CompanionTurnView[];
     try {
-      turns = [];
-      for (const turn of page) {
-        const reconciled = await this.reconcileVisibleComposition(actor, turn);
-        turns.push(await this.turnView(reconciled, status, projectionBudget.signal, now, activityMap.get(reconciled.id)));
-      }
+      // Page size bounds parallel reads; earlier turns must not consume later turns' validation time.
+      turns = await Promise.all(reconciledTurns.map(turn =>
+        this.turnView(turn, status, projectionBudget.signal, now, activityMap.get(turn.id))));
     } finally { projectionBudget.close(); }
     const consent = status === 'ACTIVE' && conversation.payloadExpiresAt instanceof Date && conversation.payloadExpiresAt > new Date()
       && conversation.profileVersion && conversation.termsVersion ? { profileVersion: conversation.profileVersion,
@@ -6591,8 +6593,11 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         ? await this.study?.runTurn(lease, row, signal, Date.parse(deadlineAt), backgroundJob)
         : await this.unified.runTurn(lease, row, signal, backgroundJob);
       if (!outcome) throw operatorError('UNAVAILABLE', 503);
+      const contextSummary = 'contextSummary' in outcome && Array.isArray(outcome.contextSummary)
+        ? outcome.contextSummary as NonNullable<CompanionTurnView['contextSummary']> : undefined;
       await this.finish(lease, outcome.status, outcome.reason, outcome.dispatchState, outcome.answer, undefined, outcome.bundle,
-        false, undefined, undefined, 'answerPurpose' in outcome && outcome.answerPurpose === 'PERSONAL_ROADMAP_READ'
+        false, undefined, contextSummary,
+        'answerPurpose' in outcome && outcome.answerPurpose === 'PERSONAL_ROADMAP_READ'
           ? 'PERSONAL_ROADMAP_READ' : undefined, undefined, undefined,
         'answerOrigin' in outcome && typeof outcome.answerOrigin === 'string' ? outcome.answerOrigin : undefined,
         undefined, undefined, 'memoryCandidates' in outcome && Array.isArray(outcome.memoryCandidates) ? outcome.memoryCandidates : undefined);

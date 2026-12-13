@@ -203,6 +203,9 @@ export async function retryAdminNotificationAction(
         : 'Chưa thể thử gửi lại thông báo. Vui lòng thử lại sau.';
     return { ...res, message, data: null };
   }
+  if (res.data?.id !== id || (res.data.status !== 'SENT' && res.data.status !== 'MOCKED')) {
+    return { ...res, success: false, code: 409, data: null, message: 'Chưa xác nhận được kết quả gửi. Hãy kiểm tra lịch sử thông báo.' };
+  }
   return res;
 }
 
@@ -254,7 +257,7 @@ export async function createNotificationBroadcastAction(
   return safeBroadcastResponse(res);
 }
 
-export type DirectNotificationEmailOutcome = 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'DEV_SINK' | 'SENT' | 'DELIVERY_FAILED';
+export type DirectNotificationEmailOutcome = 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'DEV_SINK' | 'SENT' | 'DELIVERY_FAILED' | 'PENDING' | 'UNCERTAIN';
 
 function safeDirectNotificationResponse<T>(response: ApiResponse<T>): ApiResponse<T> {
   if (response.success) return response;
@@ -273,6 +276,7 @@ function safeDirectNotificationResponse<T>(response: ApiResponse<T>): ApiRespons
 }
 
 export async function sendDirectAdminNotificationAction(input: {
+  commandId: string;
   recipientUserId: string;
   title: string;
   body: string;
@@ -280,7 +284,7 @@ export async function sendDirectAdminNotificationAction(input: {
   reason?: string;
 }): Promise<ApiResponse<{ notification: { id: string; userId: string }; emailOutcome: DirectNotificationEmailOutcome }>> {
   const payload = {
-    commandId: crypto.randomUUID(),
+    commandId: input.commandId,
     recipientUserId: input.recipientUserId,
     title: input.title,
     body: input.body,
@@ -311,11 +315,15 @@ export async function getNotificationBroadcastsAction(params?: { page?: number; 
 }
 
 export async function retryNotificationBroadcastAction(id: string): Promise<ApiResponse<NotificationBroadcastDto>> {
-  return safeBroadcastResponse(await callApi<NotificationBroadcastDto>(
+  const res = await callApi<NotificationBroadcastDto>(
     `/notification/api/admin/broadcasts/${encodeURIComponent(id)}/retry`,
     { method: 'POST' },
     true,
-  ));
+  );
+  if (res.code === 409) {
+    return { ...res, data: null, message: 'Không có thông báo đủ điều kiện thử lại. Hãy đối chiếu lịch sử gửi.' };
+  }
+  return safeBroadcastResponse(res);
 }
 
 export async function getAdminSystemConfigsAction(): Promise<ApiResponse<AdminSystemConfigDto[]>> {

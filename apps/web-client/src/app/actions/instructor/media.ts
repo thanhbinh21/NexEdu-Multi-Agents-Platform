@@ -152,6 +152,26 @@ export async function registerYoutubeMediaAction(params: {
   );
 }
 
+export async function getMediaAssetAction(mediaAssetId: string) {
+  return callApi<{
+    id: string;
+    filename: string;
+    mimeType: string;
+    size: number;
+    type: 'VIDEO' | 'IMAGE' | 'DOCUMENT';
+    status: 'PENDING' | 'UPLOADED' | 'PROCESSED' | 'FAILED';
+    url?: string | null;
+    courseId?: string | null;
+    lessonId?: string | null;
+    sourceType?: 'UPLOAD' | 'YOUTUBE';
+    createdAt?: string;
+  }>(
+    `/media/api/media/${encodeURIComponent(mediaAssetId)}`,
+    { method: 'GET', cache: 'no-store' },
+    true,
+  );
+}
+
 export async function getLessonPlaybackAction(courseVersionId: string, lessonVersionId: string) {
   return callApi<{ lessonId: string; lessonVersionId: string; courseId: string; courseVersionId: string; videoUrl: string | null; mediaAssetId: string | null; sourceType: 'UPLOAD' | 'YOUTUBE'; isFree: boolean; duration: number }>(
     `/course/api/course-versions/${encodeURIComponent(courseVersionId)}/lessons/${encodeURIComponent(lessonVersionId)}/playback`,

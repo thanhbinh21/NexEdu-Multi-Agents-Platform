@@ -615,6 +615,10 @@ describe('Creator Review & Sole Publish Workflow (WP03)', () => {
         response,
       );
 
+      expect(cacheMocks.cacheInvalidate).toHaveBeenCalledWith(
+        'cache:courses:price-range', 'cache:courses:price-range:public-v2',
+        'cache:categories:all', 'cache:categories:public-v2',
+      );
       expect(state.status).toBe(200);
       expect(state.body.data.status).toBe('PUBLISHED');
       expect(prisma.courseVersion.updateMany).toHaveBeenCalledWith(
