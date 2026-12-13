@@ -4,6 +4,7 @@ RUN corepack enable
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.json ./
+COPY patches ./patches
 COPY scripts ./scripts
 COPY packages ./packages
 COPY services ./services
@@ -48,6 +49,12 @@ WORKDIR /app
 
 COPY --from=build --chown=node:node /prod /app
 RUN if [ "${SERVICE_FILTER}" != "web-client" ]; then OTEL_SDK_DISABLED=true node --import /app/packages/logger/dist/telemetry.js -e ''; fi
+# Verify pnpm deploy retained the idle queue patch in the actual service image.
+RUN if [ -d /app/node_modules/@lms/kafka-client ]; then node -e '\
+  const load = require("node:module").createRequire(require.resolve("@lms/kafka-client")); \
+  const Queue = load("kafkajs/src/network/requestQueue"); \
+  const queue = new Queue({}); queue.checkPendingRequests(); \
+  require("node:assert/strict").equal(queue.throttleCheckTimeoutId, null);'; fi
 RUN mkdir -p /app/uploads /app/services/platform-service/uploads && chown -R node:node /app/uploads /app/services/platform-service/uploads
 
 ENV SERVICE_FILTER="${SERVICE_FILTER}"

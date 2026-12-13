@@ -83,6 +83,18 @@ services:
       KONG_DATABASE: "off"
       KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
       KONG_ADMIN_LISTEN: 127.0.0.1:8001
+    healthcheck:
+      test:
+        - CMD
+        - /usr/bin/bash
+        - -ec
+        - |
+          test -f /usr/local/kong/.kong_env
+          kill -0 "$$(cat /usr/local/kong/pids/nginx.pid)"
+          exec 3<>/dev/tcp/127.0.0.1/8001
+          printf 'GET /status HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          read -rt 3 proto status rest <&3
+          test "$$status" = 200
     ports: !override
       - "127.0.0.1:8000:8000"
     volumes: !override
@@ -442,7 +454,7 @@ services:
       traefik.http.routers.nexedu-web-http.entrypoints: web
       traefik.http.routers.nexedu-web-http.middlewares: nexedu-https-redirect
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/livez"]
       interval: 30s
       timeout: 5s
       retries: 3
