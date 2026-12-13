@@ -96,13 +96,14 @@ describe('Catalog AI transcription worker transport', () => {
     let settled = false;
     const pending = requestAiTranscription({ requestId: 'job-original', audio: new Blob([new Uint8Array(1024 * 1024)]), duration: 5,
       language: 'en', expectedModel: 'model', signal: controller.signal, deadlineAt: Date.now() + 600_000 }).catch((error: unknown) => { settled = true; return error; });
-    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(310_000);
     const stillRunning = !settled;
     controller.abort();
     const error = await pending;
     expect(stillRunning).toBe(true);
     expect(error).toMatchObject({ code: 'AI_TRANSCRIPTION_UNAVAILABLE' });
     expect(cancelled).toBe(true);
+    expect(dispatch.mock.calls[0][1].dispatcher?.dispatch).toBeTypeOf('function');
     expect(dispatch).toHaveBeenCalledOnce();
     expect(JSON.parse(dispatch.mock.calls[0][1].headers.get('x-transcription-metadata')).requestId).toBe('job-original');
   });
