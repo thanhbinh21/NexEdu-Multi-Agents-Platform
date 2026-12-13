@@ -682,6 +682,12 @@ sudo docker stop nexedu-otel-collector-1 nexedu-prometheus-1 nexedu-jaeger-1 nex
 sudo docker start nexedu-jaeger-1 nexedu-prometheus-1 nexedu-grafana-1 nexedu-otel-collector-1
 ```
 
-Kiểm tra `/admin/system` bằng tài khoản Admin. Khi OBS tắt, giao diện báo chưa kết nối. Khi bật lại, kiểm tra thời gian cập nhật và số tiến trình gửi telemetry. Các cổng OBS chỉ bind loopback. Không mở firewall cho chúng. Link Grafana trực tiếp trỏ đến loopback và cần đường truy cập riêng, còn số liệu trong Admin dùng mạng Docker trên VPS.
+Kiểm tra `/admin/system` bằng tài khoản Admin. Khi OBS tắt, giao diện báo chưa kết nối. Khi bật lại, kiểm tra thời gian cập nhật và số tiến trình gửi telemetry. Các cổng OBS chỉ bind loopback. Không mở firewall cho chúng. Nút mở dashboard dùng HTTPS cùng domain tại `/grafana/`. Traefik kiểm tra phiên NexEdu Admin qua Web, bỏ cookie và Authorization trước khi chuyển yêu cầu đến Grafana. Tài khoản Grafana tự cấp có quyền Viewer. Web vẫn kiểm tra sức khỏe qua mạng Docker riêng.
+
+Khi tạo lại Traefik, đối chiếu `GRAFANA_PROXY_IP` trong `.env.production` với IP riêng do lệnh dưới trả về. Nếu IP đổi, cập nhật đúng một địa chỉ rồi áp dụng lại riêng service Grafana. Không cho phép cả subnet.
+
+```sh
+sudo docker inspect dokploy-traefik --format '{{(index .NetworkSettings.Networks "dokploy-network").IPAddress}}'
+```
 
 Development giữ `pnpm dev` và `pnpm dev:all`. Không cần Docker local cho Monitoring Production.
