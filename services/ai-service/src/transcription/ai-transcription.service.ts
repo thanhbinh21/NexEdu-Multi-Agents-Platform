@@ -34,17 +34,20 @@ function profile(env: NodeJS.ProcessEnv = process.env): AiTranscriptionProfile {
   const hasKey = selectedMode === 'gemini'
     ? Boolean(env.AI_TRANSCRIPTION_GEMINI_API_KEY?.trim())
     : Boolean(env.AI_TRANSCRIPTION_API_KEY?.trim());
-  const qualified = env.AI_TRANSCRIPTION_QUALIFIED === 'true';
+  const geminiModel = env.AI_TRANSCRIPTION_GEMINI_MODEL?.trim() ?? GEMINI_TEXT_TRANSCRIPTION_MODEL;
+  const qualified = env.AI_TRANSCRIPTION_QUALIFIED === 'true'
+    && (selectedMode !== 'gemini' || geminiModel === (env.AI_TRANSCRIPTION_QUALIFIED_MODEL ?? GEMINI_TEXT_TRANSCRIPTION_MODEL));
   const unqualifiedTest = development && requested && !qualified && env.AI_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED === 'true';
-  const configured = requested && hasKey;
-  const enabled = development && configured && (qualified || unqualifiedTest);
+  const configured = requested && hasKey && (selectedMode !== 'gemini' || /^gemini-\d+\.\d+-(?:flash(?:-lite)?|pro)$/u.test(geminiModel));
+  const productionGemini = env.NODE_ENV === 'production' && selectedMode === 'gemini';
+  const enabled = (development || productionGemini) && configured && (qualified || unqualifiedTest);
   const selectedProvider = selectedMode === 'gemini' ? 'gemini' : 'groq';
   return {
     enabled,
     configured,
     mode: enabled ? selectedMode as 'gemini' | 'openai-compatible' : 'disabled',
     provider: enabled ? selectedProvider : 'disabled',
-    model: enabled ? selectedProvider === 'gemini' ? GEMINI_TEXT_TRANSCRIPTION_MODEL : GROQ_TRANSCRIPTION_MODEL : null,
+    model: enabled ? selectedProvider === 'gemini' ? geminiModel : GROQ_TRANSCRIPTION_MODEL : null,
     qualified: enabled && qualified,
     unqualifiedTest: enabled && unqualifiedTest,
     message: !enabled
@@ -139,7 +142,7 @@ export class AiTranscriptionService implements OnModuleInit, OnModuleDestroy {
 
     try {
       const response = current.provider === 'gemini'
-        ? { provider: 'gemini' as const, model, ...await transcribeGeminiCaptions({ audio, key, duration: input.duration,
+        ? { provider: 'gemini' as const, model, ...await transcribeGeminiCaptions({ audio, key, model, duration: input.duration,
           language: input.language, targetLanguage: input.targetLanguage, signal: AbortSignal.timeout(600_000),
           onFileUploaded: async name => { await this.prisma.aiTranscriptionRequest.update({ where: { id: admitted.id }, data: { cleanupFile: name } }); },
           onFileCleanup: async (name, deleted) => {

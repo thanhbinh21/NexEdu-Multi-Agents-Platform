@@ -94,6 +94,7 @@ export async function deleteGeminiFile(name: string, key: string): Promise<boole
 }
 
 export async function transcribeGeminiCaptions(input: {
+  model?: string;
   audio: Buffer;
   duration: number;
   language: 'vi' | 'en' | 'auto';
@@ -148,7 +149,7 @@ export async function transcribeGeminiCaptions(input: {
       + 'Leave non-speech gaps uncovered. Do not estimate timestamps by evenly distributing text across the duration. '
       + 'If there is no intelligible speech, return an empty segments array. '
       + (input.targetLanguage || input.language === 'auto' ? 'Detect the spoken languages automatically.' : input.language === 'vi' ? 'Language hint: Vietnamese.' : 'Language hint: English.');
-    const response = await fetch(`${GEMINI_API}/v1beta/models/${GEMINI_TEXT_TRANSCRIPTION_MODEL}:generateContent`, {
+    const response = await fetch(`${GEMINI_API}/v1beta/models/${input.model ?? GEMINI_TEXT_TRANSCRIPTION_MODEL}:generateContent`, {
       method: 'POST', headers: { 'x-goog-api-key': input.key, 'Content-Type': 'application/json' }, signal: input.signal,
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: prompt }] },

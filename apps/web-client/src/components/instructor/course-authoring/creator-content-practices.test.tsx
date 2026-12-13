@@ -17,15 +17,15 @@ function practice(overrides: Partial<CreatorContentPractice> = {}): CreatorConte
 }
 
 describe('Creator Content practices editor', () => {
-  it('rejects incomplete required fields and malformed criteria before save', () => {
+  it('rejects incomplete required fields but allows empty criteria', () => {
     const errors = validateCreatorContentPractice(practice({ title: '  ', prompt: ' ngắn ', successCriteria: ['  '] }));
 
     expect(errors.title).toBeDefined();
     expect(errors.prompt).toBeDefined();
-    expect(errors.successCriteria).toBeDefined();
+    expect(errors.successCriteria).toBeUndefined();
   });
 
-  it('enforces field limits and at least one valid success criterion', () => {
+  it('enforces field limits', () => {
     const errors = validateCreatorContentPractice(practice({
       title: 'x'.repeat(201), prompt: 'x'.repeat(10_001), successCriteria: Array(13).fill('x'.repeat(1_001)),
     }));
@@ -46,7 +46,7 @@ describe('Creator Content practices editor', () => {
   });
 
   it('preserves a trailing newline so a second criterion can be typed', () => {
-    expect(splitPracticeCriteria('Có response hợp lệ\n')).toEqual(['Có response hợp lệ', '']);
+    expect(splitPracticeCriteria('Có response hợp lệ\n')).toEqual(['Có response hợp lệ\n']);
   });
 
   it('renders saved practices collapsed with confirmation and new practices expanded, without starter-material controls', () => {

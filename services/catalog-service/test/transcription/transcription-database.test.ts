@@ -50,6 +50,14 @@ describe('Transcription commands on the normal development Course database', () 
     await expect(service.create(courseId, lessonId, { ...input, language: 'en' }, actor)).rejects.toThrow('COMMAND_REUSED');
     await db.transcriptJob.update({ where: { id: a.jobId }, data: { status: 'FAILED' } });
   });
+  it('does not advertise or enqueue Gemini when the AI service advertises another provider', async () => {
+    vi.stubEnv('COURSE_TRANSCRIPTION_MODE', 'gemini');
+    vi.mocked(getAiTranscriptionProfile).mockResolvedValue({ enabled: true, configured: true, mode: 'openai-compatible',
+      provider: 'groq', model: 'whisper-large-v3', qualified: true, unqualifiedTest: false, message: '' });
+    expect((await service.capability(courseId, lessonId, actor)).enabled).toBe(false);
+    await expect(service.create(courseId, lessonId, { ...await command(), language: 'en', providerConsent: true }, actor))
+      .rejects.toThrow('AI transcript chưa khả dụng.');
+  });
   it('keeps replay readable with flag off and forbids new jobs', async () => {
     const input = { ...await command(), language: 'en' as const, providerConsent: true as const };
     const first = await service.create(courseId, lessonId, input, actor);

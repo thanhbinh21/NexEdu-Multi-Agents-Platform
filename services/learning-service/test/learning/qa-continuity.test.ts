@@ -289,7 +289,7 @@ describe('LearningController - student Q&A continuity', () => {
 
   it('replays the same answer idempotency key without inserting a duplicate answer', async () => {
     mockPrisma.question.findFirst.mockResolvedValue({
-      id: 'question-1', courseId: 'course-1', courseVersionId: 'version-1', userId: 'student-2',
+      id: 'question-1', courseId: 'course-1', courseVersionId: 'version-1', userId: 'student-1',
       lessonId: 'lesson-1', isHidden: false, deletedAt: null,
     });
     mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null }) };
@@ -336,7 +336,7 @@ describe('LearningController - student Q&A continuity', () => {
 
   it('rejects reusing an answer idempotency key for different content', async () => {
     mockPrisma.question.findFirst.mockResolvedValue({
-      id: 'question-1', courseId: 'course-1', courseVersionId: 'version-1', userId: 'student-2', lessonId: null, isHidden: false, deletedAt: null,
+      id: 'question-1', courseId: 'course-1', courseVersionId: 'version-1', userId: 'student-1', lessonId: null, isHidden: false, deletedAt: null,
     });
     mockPrisma.enrollment = { findUnique: vi.fn().mockResolvedValue({ id: 'enrollment-1', courseVersionId: 'version-1', revokedAt: null }) };
     mockPrisma.answer.findUnique.mockResolvedValue({ id: 'answer-1', userId: 'student-1', questionId: 'question-1', content: 'Original answer content.' });

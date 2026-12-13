@@ -89,6 +89,8 @@ describe('AI transcription request ownership and replay', () => {
     vi.stubEnv('NODE_ENV', 'test');
     vi.stubEnv('AI_TRANSCRIPTION_ENABLED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_MODE', 'gemini');
+    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_MODEL', 'gemini-3.5-flash-lite');
+    vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED_MODEL', 'gemini-3.5-flash-lite');
     vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'true');
     vi.stubEnv('AI_TRANSCRIPTION_GEMINI_API_KEY', 'synthetic-gemini-test-key');
   };
@@ -157,6 +159,21 @@ describe('AI transcription request ownership and replay', () => {
 
     expect(service.getProfile()).toMatchObject({ enabled: true, configured: true, mode: 'gemini',
       provider: 'gemini', model: 'gemini-3.5-flash-lite', qualified: true });
+  });
+
+  it('requires qualified Gemini in production even when the development override is set', () => {
+    configureGemini();
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_MODEL', 'gemini-3.1-flash-image');
+    vi.stubEnv('AI_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED', 'true');
+    const { service } = createHarness();
+    expect(service.getProfile().enabled).toBe(false);
+    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_MODEL', 'gemini-2.5-flash');
+    expect(service.getProfile().enabled).toBe(false);
+    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_MODEL', 'gemini-3.5-flash-lite');
+    expect(service.getProfile()).toMatchObject({ enabled: true, provider: 'gemini', model: 'gemini-3.5-flash-lite', qualified: true });
+    vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'false');
+    expect(service.getProfile().enabled).toBe(false);
   });
 
   it('forwards the target language to Gemini and preserves its detected source language', async () => {

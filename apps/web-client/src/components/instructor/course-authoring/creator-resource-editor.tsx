@@ -1692,9 +1692,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
   const savePracticeDrafts = async () => {
     if (!course) return;
-    if (practiceDrafts.some((item) => item.title.trim().length < 3 || item.prompt.trim().length < 5 || item.successCriteria.some((criterion) => criterion.trim().length < 3))
-      || practiceDrafts.some((item) => item.successCriteria.length === 0)) {
-      setStatus('error', 'Mỗi bài thực hành cần tiêu đề, đề bài và ít nhất một tiêu chí tham khảo.');
+    if (practiceDrafts.some((item) => item.title.trim().length < 3 || item.prompt.trim().length < 5)) {
+      setStatus('error', 'Mỗi bài thực hành cần tiêu đề và đề bài.');
       return;
     }
     const document = buildContentDocumentWithPractice(practiceDrafts);
@@ -1745,9 +1744,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
   const saveContentDraft = async (): Promise<boolean> => {
     if (!course || saveInFlightRef.current || draftLocked || uploadingLessonId || savingLessonId || savingAttachments) return false;
-    if (practiceDrafts.some((item) => item.title.trim().length < 3 || item.prompt.trim().length < 5
-      || !item.successCriteria.length || item.successCriteria.some((criterion) => criterion.trim().length < 3))) {
-      setStatus('error', 'Mỗi bài thực hành cần tiêu đề, đề bài và ít nhất một tiêu chí tham khảo.');
+    if (practiceDrafts.some((item) => item.title.trim().length < 3 || item.prompt.trim().length < 5)) {
+      setStatus('error', 'Mỗi bài thực hành cần tiêu đề và đề bài.');
       return false;
     }
     const primary = flatLessons[0]?.lesson;
@@ -2646,7 +2644,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                           <p className="mt-1 text-xs text-muted-foreground">Sau khi xuất bản, học viên có thể nộp bài để nhận phản hồi đạt hoặc cần làm lại, kèm ghi chú. Không có điểm số tự động.</p>
                                         </div>
                                         <Button type="button" variant="outline" size="sm" className="rounded-xl" onClick={() => setPracticeDrafts((items) => [...items, {
-                                          key: `practice-${crypto.randomUUID()}`, title: '', prompt: '', successCriteria: [''], starterMaterials: [], hint: '', solution: '', order: items.length,
+                                          key: `practice-${crypto.randomUUID()}`, title: '', prompt: '', successCriteria: [], starterMaterials: [], hint: '', solution: '', order: items.length,
                                         }])} disabled={isBusy}>
                                           <Plus className="mr-1.5 size-4" /> Thêm thực hành
                                         </Button>
@@ -2673,9 +2671,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
                                               <CreatorPracticeTextField
                                                 label={`Tiêu chí tham khảo ${practiceIndex + 1}`}
                                                 value={practice.successCriteria.join('\n')}
-                                                onChange={(value) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, successCriteria: value.split('\n') } : item))}
-                                                placeholder="Mỗi dòng là một tiêu chí tham khảo"
-                                                description="Mỗi dòng được lưu thành một tiêu chí riêng."
+                                                onChange={(value) => setPracticeDrafts((items) => items.map((item, index) => index === practiceIndex ? { ...item, successCriteria: value ? [value] : [] } : item))}
+                                                placeholder="Ví dụ, chạy được chương trình"
+                                                description="Không bắt buộc."
                                                 maxLength={12_011}
                                                 rows={3}
                                               />

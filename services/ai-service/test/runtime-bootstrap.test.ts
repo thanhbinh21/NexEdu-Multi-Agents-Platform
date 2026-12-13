@@ -18,7 +18,7 @@ describe('AI runtime cache bootstrap', () => {
   it('removes retired and current provider credentials from dispatcher processes', () => {
     vi.stubEnv('AI_PROCESS_ROLE', 'dispatcher');
     const keys = ['GEMINI_API_KEY', 'GEMINI_API_KEY_2', 'NEXEDU_GEMINI_PROJECTS_JSON', 'GROQ_API_KEY',
-      'DEEPSEEK_API_KEY', 'NEXEDU_AI_COMPANION_API_KEY', 'AI_TRANSCRIPTION_API_KEY'];
+      'DEEPSEEK_API_KEY', 'NEXEDU_AI_COMPANION_API_KEY', 'AI_TRANSCRIPTION_API_KEY', 'AI_CREATOR_PATH_THUMBNAIL_GEMINI_API_KEY'];
     for (const key of keys) vi.stubEnv(key, 'fixture-only');
     configureAiRuntimeEnvironment();
     for (const key of keys) expect(process.env[key]).toBeUndefined();
