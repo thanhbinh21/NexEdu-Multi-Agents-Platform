@@ -16,7 +16,7 @@ export type AiTranscriptionProfile = {
 };
 
 export class AiTranscriptionClientError extends Error {
-  constructor(readonly code: 'AI_TRANSCRIPTION_UNAVAILABLE' | 'AI_TRANSCRIPTION_INVALID' | 'NO_SPEECH_OR_TIMESTAMPS' = 'AI_TRANSCRIPTION_UNAVAILABLE') {
+  constructor(readonly code: 'AI_TRANSCRIPTION_UNAVAILABLE' | 'AI_TRANSCRIPTION_INVALID' | 'NO_SPEECH_OR_TIMESTAMPS' | 'PROVIDER_HTTP_429' = 'AI_TRANSCRIPTION_UNAVAILABLE') {
     super(code);
     this.name = 'AiTranscriptionClientError';
   }
@@ -76,6 +76,7 @@ export async function requestAiTranscription(input: {
   if (!response.ok || envelope.success !== true || envelope.code !== response.status || !envelope.data || typeof envelope.data !== 'object') {
     const reason = envelope.data && typeof envelope.data === 'object' && !Array.isArray(envelope.data)
       ? (envelope.data as Record<string, unknown>).reason : undefined;
+    if (reason === 'PROVIDER_HTTP_429') throw new AiTranscriptionClientError(reason);
     if (reason === 'INVALID_INPUT') throw new AiTranscriptionClientError('AI_TRANSCRIPTION_INVALID');
     if (reason === 'INVALID_PROVIDER_TIMESTAMPS') throw new AiTranscriptionClientError('NO_SPEECH_OR_TIMESTAMPS');
     throw new AiTranscriptionClientError();

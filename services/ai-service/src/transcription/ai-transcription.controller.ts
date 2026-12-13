@@ -52,8 +52,8 @@ export class AiTranscriptionController {
     } catch (error) {
       const status = error instanceof AiTranscriptionError ? error.statusCode : 503;
       const reason = error instanceof AiTranscriptionError ? error.code
-        : error instanceof TranscriptionProviderError && error.code === 'INVALID_PROVIDER_TIMESTAMPS'
-          ? 'INVALID_PROVIDER_TIMESTAMPS' : 'UNAVAILABLE';
+        : error instanceof TranscriptionProviderError && (error.code === 'INVALID_PROVIDER_TIMESTAMPS' || error.code === 'PROVIDER_HTTP_429')
+          ? error.code : 'UNAVAILABLE';
       const diagnosticCode = error instanceof AiTranscriptionError ? error.code
         : error instanceof TranscriptionProviderError
           ? isSafeTranscriptionProviderCode(error.code) ? error.code : 'AI_TRANSCRIPTION_INTERNAL_ERROR'
