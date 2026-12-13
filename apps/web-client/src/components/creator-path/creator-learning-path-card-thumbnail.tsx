@@ -103,6 +103,7 @@ function SourceThumbnail({ src, title, palette, sizes }: {
       unoptimized
       sizes={sizes}
       loading="lazy"
+      referrerPolicy="origin"
       className="object-cover"
       onError={() => setFailed(true)}
     />

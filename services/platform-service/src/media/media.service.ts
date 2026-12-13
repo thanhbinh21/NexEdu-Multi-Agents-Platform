@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { parsePrivateDeliveryProvenance } from '../storage/storage.interface.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { CourseAttachmentAuthorizationService } from './course-attachment-authorization.service.js';
+import { MuxPlaybackService } from './mux-playback.service.js';
 
 @Injectable()
 export class MediaService {
@@ -10,6 +11,7 @@ export class MediaService {
     private readonly prisma: PrismaService,
     private readonly courseAuthorization: CourseAttachmentAuthorizationService,
     private readonly storage: StorageService,
+    @Optional() private readonly muxPlayback?: MuxPlaybackService,
   ) {}
 
   async deleteAsset(id: string, userId: string, userRole: string, traceId: string): Promise<{ code: number; message: string }> {
@@ -117,10 +119,20 @@ export class MediaService {
         accessClass: true, url: true, privateDeliveryProvenance: true,
       },
     });
-    return assets.map(({ privateDeliveryProvenance, ...asset }) => ({
-      ...asset,
-      contentSha256: parsePrivateDeliveryProvenance(privateDeliveryProvenance)?.contentSha256 || null,
-    }));
+    return assets.map(({ privateDeliveryProvenance, ...asset }) => {
+      const provenance = parsePrivateDeliveryProvenance(privateDeliveryProvenance);
+      const thumbnailUrl = asset.type === 'VIDEO'
+        && ['UPLOADED', 'PROCESSED'].includes(asset.status)
+        && provenance?.muxPlayback?.status === 'READY'
+        && provenance.muxPlayback.playbackId
+        ? this.muxPlayback?.issueThumbnailUrl({ playbackId: provenance.muxPlayback.playbackId }) ?? null
+        : null;
+      return {
+        ...asset,
+        contentSha256: provenance?.contentSha256 || null,
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
+      };
+    });
   }
 
   checkDatabase() {

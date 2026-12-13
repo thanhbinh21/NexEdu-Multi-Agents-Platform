@@ -218,6 +218,8 @@ describe('Mux signed playback', () => {
     vi.stubEnv('MUX_TOKEN_ID', '');
     const service = new MuxPlaybackService();
     expect(() => service.issueCredentials({ playbackId: 'playback_id_12345678', durationSeconds: 60, viewerId: 'learner-1' })).toThrow('Signed playback is unavailable');
+    expect(service.issueThumbnailUrl({ playbackId: 'playback_id_12345678' })).toBeNull();
+    expect(service.issueThumbnailUrl({ playbackId: 'bad!' })).toBeNull();
     expect(parsePrivateDeliveryProvenance({
       sourceStorageKey: 'private/key.mp4', urls: [],
       muxPlayback: { status: 'UPLOADING', uploadId: 'upload_id_12345678', uploadUrl: 'https://attacker.example/steal' },
@@ -230,5 +232,32 @@ describe('Mux signed playback', () => {
       sourceStorageKey: 'private/key.mp4', urls: [],
       muxPlayback: { status: 'UPLOADING', uploadId: 'upload_id_12345678', uploadUrlEncrypted: 'v1.invalid.invalid.invalid' },
     })).toBeNull();
+  });
+
+  it('issues signed Mux thumbnail URLs with aud=t JWT for valid playback IDs', () => {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    vi.stubEnv('MUX_TOKEN_ID', 'mux-test-id');
+    vi.stubEnv('MUX_TOKEN_SECRET', 'mux-test-secret');
+    vi.stubEnv('MUX_PLAYBACK_RESTRICTION_ID', 'restriction_id_12345678');
+    vi.stubEnv('MUX_SIGNING_KEY_ID', 'signing_key_12345678');
+    vi.stubEnv('MUX_SIGNING_PRIVATE_KEY_BASE64', Buffer.from(privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()).toString('base64'));
+    vi.stubEnv('MEDIA_WATERMARK_SECRET_BASE64', Buffer.alloc(32, 7).toString('base64'));
+    vi.stubEnv('MUX_UPLOAD_URL_ENCRYPTION_KEY_BASE64', Buffer.alloc(32, 9).toString('base64'));
+
+    const service = new MuxPlaybackService();
+    const url = service.issueThumbnailUrl({ playbackId: 'playback_id_12345678', ttlSeconds: 300 });
+    expect(url).toBeTruthy();
+    const parsed = new URL(url!);
+    expect(parsed.origin).toBe('https://image.mux.com');
+    expect(parsed.pathname).toBe('/playback_id_12345678/thumbnail.jpg');
+    expect(parsed.searchParams.get('fit_mode')).toBe('smartcrop');
+    const token = parsed.searchParams.get('token')!;
+    const [header, payload, signature] = token.split('.');
+    expect(decodePart(payload)).toMatchObject({
+      sub: 'playback_id_12345678',
+      aud: 't',
+      playback_restriction_id: 'restriction_id_12345678',
+    });
+    expect(verify('RSA-SHA256', Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, 'base64url'))).toBe(true);
   });
 });

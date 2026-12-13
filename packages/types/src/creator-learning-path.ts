@@ -311,8 +311,16 @@ export interface CreatorPathLearningAnalyticsDto {
 }
 
 export interface CreatorLearningPathReferencesDto {
-  courses: Array<{ id: string; title: string; slug: string; price: number }>;
-  contents: Array<{ id: string; title: string; slug: string; price: number; courseVersionId: string | null }>;
+  courses: Array<{ id: string; title: string; slug: string; price: number; thumbnailUrl?: string | null }>;
+  contents: Array<{
+    id: string;
+    title: string;
+    slug: string;
+    price: number;
+    courseVersionId: string | null;
+    thumbnailUrl?: string | null;
+    contentFormat?: 'VIDEO' | 'ARTICLE' | null;
+  }>;
   items: Array<{ id: string; title: string; href: string }>;
 }
 
