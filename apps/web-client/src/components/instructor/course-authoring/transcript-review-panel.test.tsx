@@ -47,6 +47,17 @@ function render(list: CreatorTranscriptList, id = '', dirty = false) {
 }
 
 describe('Transcript result visibility', () => {
+  it('explains the extracted audio limit only on failure and keeps manual entry available', () => {
+    state.values = [{ enabled: true, mode: 'gemini', provider: 'gemini', actorDailySeconds: 3600, projectDailySeconds: 7200 },
+      { ...data, transcripts: [], job: { ...data.job, status: 'FAILED', phase: 'FAILED', errorCode: 'AUDIO_TOO_LARGE' } }];
+    const html = renderToStaticMarkup(<TranscriptReviewPanel courseId="course" lessonId="lesson" mediaAssetId="video" draftRevision={1} onRevisionChange={() => undefined} />);
+    expect(html).not.toContain('Tối đa 30 phút/video');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Phần âm thanh tách từ video quá lớn');
+    expect(html).toContain('Nhập transcript thủ công');
+    expect(html).not.toContain('25 MB');
+  });
+
   it.each(['PROVIDER_HTTP_429', 'DAILY_AUDIO_QUOTA_EXCEEDED'])('keeps manual entry available on %s', errorCode => {
     const html = render({ ...data, transcripts: [], job: { ...data.job!, status: 'FAILED', phase: 'FAILED', errorCode, transcriptId: null } });
     expect(html).toContain('Hãy thử lại sau hoặc nhập transcript thủ công.');

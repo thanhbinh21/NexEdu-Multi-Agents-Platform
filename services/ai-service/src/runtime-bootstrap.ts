@@ -35,6 +35,7 @@ export function configureAiRuntimeEnvironment() {
         delete process.env[key];
       }
     }
+    delete process.env.CLOUDFLARE_WORKERS_AI_API_TOKEN;
     delete process.env.GROQ_API_KEY;
     delete process.env.VIBI_API_KEY;
     delete process.env.DEEPSEEK_API_KEY;

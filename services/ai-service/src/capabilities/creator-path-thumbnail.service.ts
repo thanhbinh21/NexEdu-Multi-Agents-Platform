@@ -30,7 +30,7 @@ function imageResult(imageBase64: string): CreatorPathThumbnailImage {
   return { mimeType, imageBase64 };
 }
 
-async function requestImage(model: string, token: string, title: string, deadlineAt: number, accountId?: string) {
+async function requestImage(accountId: string, token: string, title: string, deadlineAt: number) {
   const prompt = [
     'Create a wide, image-only cover illustration for a technology learning path.',
     'Illustrate the subject with clear visual symbols and keep the important elements near the center.',
@@ -42,34 +42,13 @@ async function requestImage(model: string, token: string, title: string, deadlin
     'Return only an illustration with no written content, even if the subject reference requests text.',
   ].join(' ');
   const limits = { deadlineAt, maxRequestBytes: 8_192, maxResponseBytes: CREATOR_PATH_THUMBNAIL_MAX_RESPONSE_BYTES };
-  if (!accountId) {
-    const response = await fetchBounded(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: 'POST', headers: { 'x-goog-api-key': token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '4:1', imageSize: '512px' } },
-        }),
-      }, limits,
-    );
-    if (!response.ok) throw new CreatorPathThumbnailError(response.status === 429 ? 429 : response.status >= 500 ? 503 : 422);
-    type Part = { inlineData?: { data?: unknown; mimeType?: unknown }; thought?: boolean };
-    const result = await response.json() as { candidates?: Array<{ content?: { parts?: Part[] } }> };
-    const inline = result.candidates?.[0]?.content?.parts?.find(part => !part.thought && part.inlineData)?.inlineData;
-    if (typeof inline?.data !== 'string') throw new CreatorPathThumbnailError(422);
-    const image = imageResult(inline.data);
-    if (image.mimeType !== inline.mimeType) throw new CreatorPathThumbnailError(422);
-    return image;
-  }
-
   const form = new FormData();
   form.set('prompt', prompt);
   form.set('width', '1200');
   form.set('height', '320');
   const body = await new Response(form).blob();
   const response = await fetchBounded(
-    `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`,
+    `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${CLOUDFLARE_MODEL}`,
     { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': body.type }, body },
     limits,
   );
@@ -90,18 +69,14 @@ export class CreatorPathThumbnailService {
   constructor(private readonly prisma: PrismaService, private readonly governance?: AiGovernanceService) {}
 
   async generate(input: CreatorPathThumbnailInput & { pathId: string }, traceId: string): Promise<CreatorPathThumbnailImage> {
-    const flag = process.env.AI_CREATOR_PATH_THUMBNAIL_ENABLED;
-    const legacy = flag === undefined && process.env.NODE_ENV === 'development';
-    const accountId = legacy ? process.env.CLOUDFLARE_ACCOUNT_ID?.trim() : undefined;
-    const token = legacy ? process.env.CLOUDFLARE_WORKERS_AI_API_TOKEN?.trim()
-      : process.env.AI_CREATOR_PATH_THUMBNAIL_GEMINI_API_KEY?.trim();
-    const model = legacy ? CLOUDFLARE_MODEL : process.env.AI_CREATOR_PATH_THUMBNAIL_GEMINI_MODEL?.trim();
-    if (!token || /\s/u.test(token) || !model || (legacy
-      ? !accountId || !/^[a-f0-9]{32}$/iu.test(accountId)
-      : flag !== 'true' || !/^gemini-[a-z0-9.-]+-image(?:-[a-z0-9.-]+)?$/u.test(model))) {
+    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+    const token = process.env.CLOUDFLARE_WORKERS_AI_API_TOKEN?.trim();
+    if (process.env.AI_CREATOR_PATH_THUMBNAIL_ENABLED !== 'true'
+      || process.env.AI_CREATOR_PATH_CLOUDFLARE_FREE_TIER_CONFIRMED !== 'true'
+      || !accountId || !/^[a-f0-9]{32}$/iu.test(accountId) || !token || /\s/u.test(token)) {
       throw new CreatorPathThumbnailError(503);
     }
-    const version = legacy ? 'creator-path-thumbnail-cloudflare-v3' : 'creator-path-thumbnail-gemini-v1';
+    const version = 'creator-path-thumbnail-cloudflare-v3';
 
     const key = { callerService: 'course-service', requestId: input.requestId };
     const inputHash = serviceBodyHash({
@@ -121,7 +96,7 @@ export class CreatorPathThumbnailService {
         return tx.aiProviderRequest.create({
           data: {
             ...key, inputHash, capability: PURPOSE, purpose: PURPOSE, profileVersion: version,
-            policyVersion: version, provider: legacy ? 'cloudflare' : 'gemini', model, deadlineAt, status: 'THUMBNAIL_DISPATCHING',
+            policyVersion: version, provider: 'cloudflare', model: CLOUDFLARE_MODEL, deadlineAt, status: 'THUMBNAIL_DISPATCHING',
           },
           select: { id: true },
         });
@@ -135,7 +110,7 @@ export class CreatorPathThumbnailService {
     }
 
     try {
-      const image = await requestImage(model, token, input.title, deadlineAt.getTime(), accountId);
+      const image = await requestImage(accountId, token, input.title, deadlineAt.getTime());
       await this.prisma.aiProviderRequest.update({
         where: { id: row.id },
         data: { status: 'THUMBNAIL_SETTLED', result: image, resultExpiresAt: new Date(Date.now() + RESULT_TTL_MS) },
