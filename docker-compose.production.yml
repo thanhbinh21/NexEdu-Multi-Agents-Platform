@@ -239,6 +239,8 @@ services:
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
       CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+      AI_SERVICE_URL: http://ai-service:3007
+    networks: [default, ai-internal]
     command: ["node", "/app/dist/infrastructure/jobs/transcription.worker.js"]
     depends_on:
       kafka:
