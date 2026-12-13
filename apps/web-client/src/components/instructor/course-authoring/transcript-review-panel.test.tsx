@@ -47,6 +47,13 @@ function render(list: CreatorTranscriptList, id = '', dirty = false) {
 }
 
 describe('Transcript result visibility', () => {
+  it.each(['PROVIDER_HTTP_429', 'DAILY_AUDIO_QUOTA_EXCEEDED'])('keeps manual entry available on %s', errorCode => {
+    const html = render({ ...data, transcripts: [], job: { ...data.job!, status: 'FAILED', phase: 'FAILED', errorCode, transcriptId: null } });
+    expect(html).toContain('Hãy thử lại sau hoặc nhập transcript thủ công.');
+    expect(html).toContain('Nhập transcript thủ công');
+    expect(html).not.toContain(errorCode);
+  });
+
   it('uses authorized playback instead of the blocked raw video content route', () => {
     const html = render(data);
     expect(html).not.toContain('/api/media/video/content');

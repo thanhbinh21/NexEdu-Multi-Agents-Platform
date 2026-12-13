@@ -4,6 +4,16 @@ import { requestAiTranscription } from '../../src/infrastructure/clients/ai-tran
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('Catalog AI transcription worker transport', () => {
+  it('preserves a quota refusal without retrying the transcription', async () => {
+    const dispatch = vi.fn().mockResolvedValue(Response.json({
+      success: false, code: 503, data: { reason: 'PROVIDER_HTTP_429' },
+    }, { status: 503 }));
+    vi.stubGlobal('fetch', dispatch);
+    await expect(requestAiTranscription({ requestId: 'quota', audio: Buffer.from('audio'), duration: 3,
+      language: 'vi', expectedModel: 'gemini-3.5-flash-lite' })).rejects.toMatchObject({ code: 'PROVIDER_HTTP_429' });
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
   it('sends the explicit target independently of ASR hints and preserves source language', async () => {
     const result = { provider: 'gemini', model: 'gemini-3.5-flash-lite', sourceLanguage: 'en',
       fullText: 'Xin chào.', segments: [{ start: 1, end: 2, text: 'Xin chào.' }] };

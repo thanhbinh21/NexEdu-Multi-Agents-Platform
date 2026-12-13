@@ -70,7 +70,7 @@ async function generateWithProviderFailure(code: string) {
   const response = (thrown as HttpException).getResponse();
   expect(response).toMatchObject({ success: false, code: 503,
     message: 'Chưa thể tạo transcript lúc này. Vui lòng thử lại sau.',
-    data: { reason: code === 'INVALID_PROVIDER_TIMESTAMPS' ? 'INVALID_PROVIDER_TIMESTAMPS' : 'UNAVAILABLE' } });
+    data: { reason: ['INVALID_PROVIDER_TIMESTAMPS', 'PROVIDER_HTTP_429'].includes(code) ? code : 'UNAVAILABLE' } });
   expect(JSON.stringify(response)).not.toContain('private provider response');
   expect(JSON.stringify(loggerMock.warn.mock.calls)).not.toContain('private provider response');
   return loggerMock.warn.mock.calls.at(-1)?.[0];
