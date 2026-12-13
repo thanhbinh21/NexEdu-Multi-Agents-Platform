@@ -11,13 +11,13 @@ const positiveInt = (value: string | undefined, fallback: number) => value && /^
 export function readTranscriptionConfig(env: NodeJS.ProcessEnv = process.env) {
   const requestedMode = env.COURSE_TRANSCRIPTION_MODE || 'disabled';
   const production = env.NODE_ENV === 'production';
-  const mode = requestedMode === 'openai-compatible' || requestedMode === 'gemini' || (!production && requestedMode === 'mock')
+  const mode = requestedMode === 'openai-compatible' || requestedMode === 'cloudflare' || (!production && requestedMode === 'mock')
     ? requestedMode : 'disabled';
   const development = ['development', 'test'].includes(env.NODE_ENV || '');
   const ready = mode !== 'disabled';
   return {
     enabled: (development || production) && env.COURSE_TRANSCRIPTION_ENABLED === 'true' && ready,
-    mode, provider: mode === 'mock' ? 'mock' : mode === 'gemini' ? 'gemini' : mode === 'openai-compatible' ? 'groq' : 'disabled',
+    mode, provider: mode === 'mock' ? 'mock' : mode === 'cloudflare' ? 'cloudflare' : mode === 'openai-compatible' ? 'groq' : 'disabled',
     model: mode === 'mock' ? 'mock:transcription-v1' : 'ai-service:transcription',
     actorSeconds: positiveInt(env.COURSE_TRANSCRIPTION_ACTOR_DAILY_SECONDS, 3600),
     projectSeconds: positiveInt(env.COURSE_TRANSCRIPTION_PROJECT_DAILY_SECONDS, 7200),

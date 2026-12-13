@@ -2,13 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpException } from '@nestjs/common';
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 
-const provider = vi.hoisted(() => ({ transcribeOpenAiCompatibleAudio: vi.fn(), transcribeGeminiCaptions: vi.fn(), deleteGeminiFile: vi.fn() }));
+const provider = vi.hoisted(() => ({ transcribeOpenAiCompatibleAudio: vi.fn(), transcribeCloudflareCaptions: vi.fn() }));
 const loggerMock = vi.hoisted(() => ({ warn: vi.fn() }));
 
 vi.mock('../../src/transcription/transcription-provider.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../src/transcription/transcription-provider.js')>(),
-  deleteGeminiFile: provider.deleteGeminiFile,
-  transcribeGeminiCaptions: provider.transcribeGeminiCaptions,
+  transcribeCloudflareCaptions: provider.transcribeCloudflareCaptions,
   transcribeOpenAiCompatibleAudio: provider.transcribeOpenAiCompatibleAudio,
 }));
 vi.mock('@lms/logger', () => ({ logger: loggerMock }));
@@ -56,7 +55,7 @@ function createHarness(governance?: AiGovernanceService) {
 afterEach(() => {
   vi.unstubAllEnvs();
   provider.transcribeOpenAiCompatibleAudio.mockReset();
-  provider.transcribeGeminiCaptions.mockReset();
+  provider.transcribeCloudflareCaptions.mockReset();
   loggerMock.warn.mockReset();
 });
 
@@ -85,14 +84,16 @@ describe('AI transcription request ownership and replay', () => {
     vi.stubEnv('AI_TRANSCRIPTION_API_KEY', 'synthetic-test-key');
   };
 
-  const configureGemini = () => {
+  const configureCloudflare = () => {
     vi.stubEnv('NODE_ENV', 'test');
     vi.stubEnv('AI_TRANSCRIPTION_ENABLED', 'true');
-    vi.stubEnv('AI_TRANSCRIPTION_MODE', 'gemini');
-    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_MODEL', 'gemini-3.5-flash-lite');
-    vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED_MODEL', 'gemini-3.5-flash-lite');
+    vi.stubEnv('AI_TRANSCRIPTION_MODE', 'cloudflare');
+    vi.stubEnv('AI_TRANSCRIPTION_CLOUDFLARE_MODEL', '@cf/openai/whisper-large-v3-turbo');
+    vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED_MODEL', '@cf/openai/whisper-large-v3-turbo');
     vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'true');
-    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_API_KEY', 'synthetic-gemini-test-key');
+    vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'a'.repeat(32));
+    vi.stubEnv('CLOUDFLARE_WORKERS_AI_API_TOKEN', 'synthetic-test-key');
+    vi.stubEnv('AI_TRANSCRIPTION_CLOUDFLARE_FREE_TIER_CONFIRMED', 'true');
   };
 
   it('uses HTTP 200 for the successful transcription response envelope', () => {
@@ -131,35 +132,35 @@ describe('AI transcription request ownership and replay', () => {
   const flacRequest = (size: number, chunks: Buffer[]) => ({
     headers: { 'content-type': 'audio/flac', 'content-length': String(size),
       'x-transcription-metadata': JSON.stringify({ requestId: input.requestId, language: 'vi',
-        duration: 1800, expectedModel: 'gemini-3.5-flash-lite' }) },
+        duration: 1800, expectedModel: '@cf/openai/whisper-large-v3-turbo' }) },
     body: undefined,
     async *[Symbol.asyncIterator]() { yield* chunks; },
   });
 
   it('accepts 100 MiB of streamed FLAC at the 30 minute boundary', async () => {
-    configureGemini();
+    configureCloudflare();
     const { service } = createHarness();
-    provider.transcribeGeminiCaptions.mockResolvedValue({ fullText: 'A', segments: [{ start: 1799, end: 1800, text: 'A' }] });
+    provider.transcribeCloudflareCaptions.mockResolvedValue({ fullText: 'A', segments: [{ start: 1799, end: 1800, text: 'A' }] });
     const chunk = Buffer.alloc(1024 * 1024, 1);
     await new AiTranscriptionController(service).generate(flacRequest(100 * chunk.length, Array(100).fill(chunk)));
-    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
-    expect(provider.transcribeGeminiCaptions.mock.calls[0][0].audio.length).toBe(104857600);
+    expect(provider.transcribeCloudflareCaptions).toHaveBeenCalledOnce();
+    expect(provider.transcribeCloudflareCaptions.mock.calls[0][0].audio.length).toBe(104857600);
   });
 
   it.each(['{', '{}', 'null', '{"audioBase64":"QQ=="}'])('rejects invalid FLAC metadata %s before dispatch', async header => {
-    configureGemini();
+    configureCloudflare();
     const request = flacRequest(2, [Buffer.alloc(2)]);
     request.headers['x-transcription-metadata'] = header;
     await expect(new AiTranscriptionController(createHarness().service).generate(request)).rejects.toMatchObject({ status: 400 });
-    expect(provider.transcribeGeminiCaptions).not.toHaveBeenCalled();
+    expect(provider.transcribeCloudflareCaptions).not.toHaveBeenCalled();
   });
 
   it.each([0, 104857601, 1, 3])('rejects oversized, empty or mismatched FLAC length %i', async size => {
-    configureGemini();
+    configureCloudflare();
     const { service } = createHarness();
     await expect(new AiTranscriptionController(service).generate(flacRequest(size, [Buffer.alloc(2)])))
       .rejects.toMatchObject({ status: 400 });
-    expect(provider.transcribeGeminiCaptions).not.toHaveBeenCalled();
+    expect(provider.transcribeCloudflareCaptions).not.toHaveBeenCalled();
   });
 
   it('accepts multi-megabyte audio within the supported limit without overflowing validation', async () => {
@@ -187,55 +188,62 @@ describe('AI transcription request ownership and replay', () => {
       provider: 'groq', model: 'whisper-large-v3', qualified: true });
   });
 
-  it('advertises Gemini from its dedicated transcription profile without general Gemini routing flags', () => {
-    configureGemini();
+  it('advertises Cloudflare from its dedicated transcription profile without general Cloudflare routing flags', () => {
+    configureCloudflare();
     const { service } = createHarness();
 
-    expect(service.getProfile()).toMatchObject({ enabled: true, configured: true, mode: 'gemini',
-      provider: 'gemini', model: 'gemini-3.5-flash-lite', qualified: true });
+    expect(service.getProfile()).toMatchObject({ enabled: true, configured: true, mode: 'cloudflare',
+      provider: 'cloudflare', model: '@cf/openai/whisper-large-v3-turbo', qualified: true });
   });
 
-  it('requires qualified Gemini in production even when the development override is set', () => {
-    configureGemini();
+  it('requires qualified Cloudflare in production even when the development override is set', () => {
+    configureCloudflare();
     vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_MODEL', 'gemini-3.1-flash-image');
+    vi.stubEnv('AI_TRANSCRIPTION_CLOUDFLARE_MODEL', 'cloudflare-3.1-flash-image');
     vi.stubEnv('AI_TRANSCRIPTION_UNQUALIFIED_TEST_ENABLED', 'true');
     const { service } = createHarness();
     expect(service.getProfile().enabled).toBe(false);
-    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_MODEL', 'gemini-2.5-flash');
+    vi.stubEnv('AI_TRANSCRIPTION_CLOUDFLARE_MODEL', '@cf/openai/whisper-large-v3-turbo');
+    vi.stubEnv('AI_TRANSCRIPTION_CLOUDFLARE_FREE_TIER_CONFIRMED', 'false');
     expect(service.getProfile().enabled).toBe(false);
-    vi.stubEnv('AI_TRANSCRIPTION_GEMINI_MODEL', 'gemini-3.5-flash-lite');
-    expect(service.getProfile()).toMatchObject({ enabled: true, provider: 'gemini', model: 'gemini-3.5-flash-lite', qualified: true });
+    vi.stubEnv('AI_TRANSCRIPTION_CLOUDFLARE_FREE_TIER_CONFIRMED', 'true');
+    expect(service.getProfile()).toMatchObject({ enabled: true, provider: 'cloudflare', model: '@cf/openai/whisper-large-v3-turbo', qualified: true });
     vi.stubEnv('AI_TRANSCRIPTION_QUALIFIED', 'false');
     expect(service.getProfile().enabled).toBe(false);
   });
 
-  it('forwards the target language to Gemini and preserves its detected source language', async () => {
-    configureGemini();
+  it.each(['CLOUDFLARE_WORKERS_AI_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'])('requires %s without fallback', key => {
+    configureCloudflare();
+    vi.stubEnv(key, '');
+    expect(createHarness().service.getProfile().enabled).toBe(false);
+  });
+
+  it('forwards the target language to Cloudflare and preserves its detected source language', async () => {
+    configureCloudflare();
     const { service, readRow } = createHarness();
-    const request = { ...input, expectedModel: 'gemini-3.5-flash-lite', language: 'auto' as const, targetLanguage: 'vi' as const };
+    const request = { ...input, expectedModel: '@cf/openai/whisper-large-v3-turbo', language: 'auto' as const, targetLanguage: 'vi' as const };
     const generated = { fullText: 'Xin chào.', segments: [{ start: 0.25, end: 1.8, text: 'Xin chào.' }], sourceLanguage: 'en' as const };
-    provider.transcribeGeminiCaptions.mockResolvedValue(generated);
+    provider.transcribeCloudflareCaptions.mockResolvedValue(generated);
 
-    await expect(service.transcribe(request)).resolves.toEqual({ provider: 'gemini', model: 'gemini-3.5-flash-lite', ...generated });
+    await expect(service.transcribe(request)).resolves.toEqual({ provider: 'cloudflare', model: '@cf/openai/whisper-large-v3-turbo', ...generated });
 
-    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
-    expect(provider.transcribeGeminiCaptions.mock.calls[0][0]).toMatchObject({ language: 'auto', targetLanguage: 'vi' });
-    expect(readRow()).toMatchObject({ status: 'COMPLETED', result: { provider: 'gemini', sourceLanguage: 'en' } });
+    expect(provider.transcribeCloudflareCaptions).toHaveBeenCalledOnce();
+    expect(provider.transcribeCloudflareCaptions.mock.calls[0][0]).toMatchObject({ language: 'auto', targetLanguage: 'vi' });
+    expect(readRow()).toMatchObject({ status: 'COMPLETED', result: { provider: 'cloudflare', sourceLanguage: 'en' } });
   });
 
   it('rejects a reused request ID when its target language changes without redispatching', async () => {
-    configureGemini();
+    configureCloudflare();
     const { service, prisma } = createHarness();
-    provider.transcribeGeminiCaptions.mockResolvedValue({ fullText: 'Xin chào.',
+    provider.transcribeCloudflareCaptions.mockResolvedValue({ fullText: 'Xin chào.',
       segments: [{ start: 0.25, end: 1.8, text: 'Xin chào.' }], sourceLanguage: 'en' });
-    const request = { ...input, expectedModel: 'gemini-3.5-flash-lite', language: 'auto' as const, targetLanguage: 'vi' as const };
+    const request = { ...input, expectedModel: '@cf/openai/whisper-large-v3-turbo', language: 'auto' as const, targetLanguage: 'vi' as const };
 
     await service.transcribe(request);
     await expect(service.transcribe({ ...request, targetLanguage: 'en' }))
       .rejects.toMatchObject<Partial<AiTranscriptionError>>({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409 });
 
-    expect(provider.transcribeGeminiCaptions).toHaveBeenCalledOnce();
+    expect(provider.transcribeCloudflareCaptions).toHaveBeenCalledOnce();
     expect(prisma.aiTranscriptionRequest.create).toHaveBeenCalledOnce();
   });
 
@@ -249,7 +257,7 @@ describe('AI transcription request ownership and replay', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(prisma.aiTranscriptionRequest.create).not.toHaveBeenCalled();
     expect(provider.transcribeOpenAiCompatibleAudio).not.toHaveBeenCalled();
-    expect(provider.transcribeGeminiCaptions).not.toHaveBeenCalled();
+    expect(provider.transcribeCloudflareCaptions).not.toHaveBeenCalled();
   });
 
   it('denies transcription provider work in qualification mode', async () => {
@@ -260,7 +268,7 @@ describe('AI transcription request ownership and replay', () => {
     await expect(service.transcribe(input)).rejects.toBeInstanceOf(AiTranscriptionError);
     expect(provider.transcribeOpenAiCompatibleAudio).not.toHaveBeenCalled();
     expect(prisma.aiTranscriptionRequest.create).not.toHaveBeenCalled();
-    await expect(service.deleteProviderFile('files/qualification-file')).resolves.toBe(false);
+    expect(provider.transcribeCloudflareCaptions).not.toHaveBeenCalled();
   });
 
   it('transcribes buffered audio once and returns the retained result on replay', async () => {

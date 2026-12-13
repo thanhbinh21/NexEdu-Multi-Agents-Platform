@@ -7,8 +7,8 @@ const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:3007').r
 export type AiTranscriptionProfile = {
   enabled: boolean;
   configured: boolean;
-  mode: 'disabled' | 'openai-compatible' | 'gemini';
-  provider: 'disabled' | 'groq' | 'gemini';
+  mode: 'disabled' | 'openai-compatible' | 'cloudflare';
+  provider: 'disabled' | 'groq' | 'cloudflare';
   model: string | null;
   qualified: boolean;
   unqualifiedTest: boolean;
@@ -26,8 +26,8 @@ function isProfile(value: unknown): value is AiTranscriptionProfile {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const profile = value as Record<string, unknown>;
   return typeof profile.enabled === 'boolean' && typeof profile.configured === 'boolean'
-    && (profile.mode === 'disabled' || profile.mode === 'openai-compatible' || profile.mode === 'gemini')
-    && (profile.provider === 'disabled' || profile.provider === 'groq' || profile.provider === 'gemini')
+    && (profile.mode === 'disabled' || profile.mode === 'openai-compatible' || profile.mode === 'cloudflare')
+    && (profile.provider === 'disabled' || profile.provider === 'groq' || profile.provider === 'cloudflare')
     && (profile.model === null || typeof profile.model === 'string')
     && typeof profile.qualified === 'boolean' && typeof profile.unqualifiedTest === 'boolean'
     && typeof profile.message === 'string';
@@ -56,7 +56,7 @@ export async function requestAiTranscription(input: {
   traceId?: string;
   signal?: AbortSignal;
   deadlineAt?: number;
-}): Promise<{ provider: 'groq' | 'gemini'; model: string; fullText: string; sourceLanguage?: 'vi' | 'en'; segments: Array<{ start: number; end: number; text: string }> }> {
+}): Promise<{ provider: 'groq' | 'cloudflare'; model: string; fullText: string; sourceLanguage?: 'vi' | 'en'; segments: Array<{ start: number; end: number; text: string }> }> {
   let response: Response;
   try {
     response = await fetchWithTimeout(`${AI_SERVICE_URL}/internal/ai/transcriptions/generate`, {
@@ -82,7 +82,7 @@ export async function requestAiTranscription(input: {
     throw new AiTranscriptionClientError();
   }
   const result = envelope.data as Record<string, unknown>;
-  if ((result.provider !== 'groq' && result.provider !== 'gemini') || typeof result.model !== 'string' || typeof result.fullText !== 'string'
+  if ((result.provider !== 'groq' && result.provider !== 'cloudflare') || typeof result.model !== 'string' || typeof result.fullText !== 'string'
     || !Array.isArray(result.segments) || !result.segments.every((segment) => segment && typeof segment === 'object'
       && typeof (segment as Record<string, unknown>).start === 'number'
       && typeof (segment as Record<string, unknown>).end === 'number'
@@ -93,19 +93,5 @@ export async function requestAiTranscription(input: {
   if (!segmentsSchema(input.duration).safeParse(result.segments).success) {
     throw new AiTranscriptionClientError('NO_SPEECH_OR_TIMESTAMPS');
   }
-  return result as { provider: 'groq' | 'gemini'; model: string; fullText: string; sourceLanguage?: 'vi' | 'en'; segments: Array<{ start: number; end: number; text: string }> };
-}
-
-export async function deleteAiTranscriptionProviderFile(name: string, traceId?: string): Promise<boolean> {
-  if (!/^files\/[A-Za-z0-9_-]+$/.test(name)) return false;
-  try {
-    const response = await fetchWithTimeout(`${AI_SERVICE_URL}/internal/ai/transcriptions/provider-files/delete`, {
-      method: 'POST', headers: { ...internalHeaders('course-service', traceId), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    }, 15_000, { dependency: 'ai', capability: 'transcription-file-delete', operation: 'UNSAFE_WRITE' });
-    const envelope = await response.json() as { success?: unknown; code?: unknown; data?: { deleted?: unknown } };
-    return response.ok && envelope.success === true && envelope.code === response.status && envelope.data?.deleted === true;
-  } catch {
-    return false;
-  }
+  return result as { provider: 'groq' | 'cloudflare'; model: string; fullText: string; sourceLanguage?: 'vi' | 'en'; segments: Array<{ start: number; end: number; text: string }> };
 }

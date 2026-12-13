@@ -107,7 +107,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
   const [playbackError, setPlaybackError] = useState('');
   const [previewNonce, setPreviewNonce] = useState(0);
   useEffect(() => { onDirtyChange?.(dirty || Boolean(manual.trim()) || busy); }, [dirty, manual, busy, onDirtyChange]);
-  const canTranslate = capability?.provider === 'gemini' || capability?.mode === 'mock';
+  const canTranslate = capability?.provider === 'cloudflare' || capability?.mode === 'mock';
   const artifact = data?.transcripts.find(row => row.id === artifactId)
     || data?.transcripts.find(row => row.id === data.job?.transcriptId)
     || data?.transcripts.find(row => row.selected) || data?.transcripts[0];

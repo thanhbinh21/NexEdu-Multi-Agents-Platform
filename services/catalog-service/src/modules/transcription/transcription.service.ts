@@ -53,7 +53,7 @@ export class TranscriptionService {
     const lesson = await this.owned(courseId, lessonId, actor);
     const config = readTranscriptionConfig();
     const tools = config.enabled ? await probeTranscriptionTools() : false;
-    const aiProfile = config.enabled && (config.mode === 'openai-compatible' || config.mode === 'gemini') ? await getAiTranscriptionProfile(actor.traceId) : null;
+    const aiProfile = config.enabled && (config.mode === 'openai-compatible' || config.mode === 'cloudflare') ? await getAiTranscriptionProfile(actor.traceId) : null;
     const source = lesson.sourceType === 'UPLOAD' && Boolean(lesson.mediaAssetId);
     const enabled = config.enabled && tools && source && providerReady(config, aiProfile);
     return { enabled, mode: config.enabled ? config.mode : 'disabled', provider: aiProfile?.provider ?? config.provider, model: aiProfile?.model ?? config.model,
@@ -132,11 +132,11 @@ export class TranscriptionService {
     });
     if (receipt) return { ...receipt.result, replayed: true };
     const initialConfig = readTranscriptionConfig();
-    const aiProfile = (initialConfig.mode === 'openai-compatible' || initialConfig.mode === 'gemini') ? await getAiTranscriptionProfile(actor.traceId) : null;
+    const aiProfile = (initialConfig.mode === 'openai-compatible' || initialConfig.mode === 'cloudflare') ? await getAiTranscriptionProfile(actor.traceId) : null;
     if (!initialConfig.enabled || !providerReady(initialConfig, aiProfile)) {
       throw new ServiceUnavailableException('AI transcript chưa khả dụng.');
     }
-    if (input.targetLanguage && initialConfig.mode !== 'mock' && aiProfile?.provider !== 'gemini') {
+    if (input.targetLanguage && initialConfig.mode !== 'mock' && aiProfile?.provider !== 'cloudflare') {
       throw new BadRequestException('Chức năng dịch transcript chưa khả dụng với cấu hình hiện tại.');
     }
     if (lesson.sourceType !== 'UPLOAD' || !lesson.mediaAssetId) throw new BadRequestException('Cần video upload đã lưu.');

@@ -96,19 +96,4 @@ export class AiTranscriptionController {
       }, status);
     }
   }
-
-  @Post('provider-files/delete')
-  @InternalScopes('ai:transcription:generate' as InternalScope)
-  async deleteProviderFile(@Req() request: RequestLike) {
-    const traceId = readTraceId(request.headers);
-    const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
-      ? request.body as Record<string, unknown> : {};
-    if (Object.keys(body).some((key) => key !== 'name') || typeof body.name !== 'string') {
-      throw new HttpException({ success: false, code: 400, message: 'Yêu cầu dọn tệp transcript chưa đúng định dạng.', data: { reason: 'INVALID_INPUT' }, trace_id: traceId }, 400);
-    }
-    const deleted = await this.transcriptions.deleteProviderFile(body.name);
-    return { success: deleted, code: deleted ? 200 : 503,
-      message: deleted ? 'Provider file cleanup completed' : 'Provider file cleanup is unavailable',
-      data: { deleted }, trace_id: traceId };
-  }
 }

@@ -10,7 +10,7 @@ import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { withCourseDraftLock } from '../../modules/curriculum/application/course-authoring-command.js';
 import { fetchInternalMediaReadiness } from '../../infrastructure/clients/media-client.js';
 import { isCourseEmbeddedWorkersEnabled } from '../../lib/process-mode.js';
-import { AiTranscriptionClientError, deleteAiTranscriptionProviderFile, requestAiTranscription } from '../../infrastructure/clients/ai-transcription-client.js';
+import { AiTranscriptionClientError, requestAiTranscription } from '../../infrastructure/clients/ai-transcription-client.js';
 import { TranscriptionService, type JobRow } from './transcription.service.js';
 import { MAX_MEDIA_BYTES, readTranscriptionConfig, TRANSCRIPTION_VERSION, type Segment } from './transcription-contract.js';
 import { extractTranscriptionAudio } from './transcription-audio.js';
@@ -48,8 +48,6 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
     if (this.running || this.stopping) return;
     this.running = true;
     try {
-      await this.cleanup();
-      if (this.stopping) return;
       const config = readTranscriptionConfig();
       if (!config.enabled) return;
       const job = await this.claim();
@@ -63,13 +61,6 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
       }
       await this.process(job);
     } finally { this.running = false; }
-  }
-
-  private async cleanup() {
-    const rows = await this.prisma.transcriptJob.findMany({ where: { provider: 'groq', cleanupFile: { not: null }, status: { notIn: ['PROCESSING', 'QUEUED'] } }, take: 5 });
-    for (const row of rows) if (row.cleanupFile && await deleteAiTranscriptionProviderFile(row.cleanupFile)) {
-      await this.prisma.transcriptJob.updateMany({ where: { id: row.id, cleanupFile: row.cleanupFile }, data: { cleanupFile: null } });
-    }
   }
 
   private async claim(): Promise<JobRow | null> {
@@ -141,7 +132,7 @@ export class TranscriptionWorker implements OnModuleInit, OnModuleDestroy {
       const duration = await extractTranscriptionAudio(source, audio, control.signal);
       await this.current(job);
       const config = readTranscriptionConfig();
-      const jobMode = job.provider === 'mock' ? 'mock' : job.provider === 'gemini' ? 'gemini' : 'openai-compatible';
+      const jobMode = job.provider === 'mock' ? 'mock' : job.provider === 'cloudflare' ? 'cloudflare' : 'openai-compatible';
       if (!config.enabled || config.mode !== jobMode) throw new Error('TRANSCRIPTION_DISABLED');
       const seconds = Math.ceil(duration); const quotaDate = new Date().toISOString().slice(0, 10);
       // Reserve quota and commit dispatch intent before any provider side effect.
