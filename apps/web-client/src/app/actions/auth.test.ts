@@ -373,7 +373,7 @@ describe('authenticated email verification ticket boundary', () => {
     session.values.clear();
   });
 
-  it('keeps the ticket in an HttpOnly cookie and adds it only in the server-side Auth request', async () => {
+  it('binds a leading-zero account code to the requesting session and keeps the ticket HttpOnly', async () => {
     const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
     session.values.set('accessToken', `header.${payload}.signature`);
     vi.stubGlobal('fetch', vi.fn()
@@ -401,9 +401,21 @@ describe('authenticated email verification ticket boundary', () => {
       data: { verified: true, emailVerifiedAt: '2026-10-27T12:00:00.000Z' },
     });
     expect(verified).not.toHaveProperty('challengeTicket');
-    const verifyBody = JSON.parse(vi.mocked(fetch).mock.calls[1][1]?.body as string);
+    const [start, verify] = vi.mocked(fetch).mock.calls;
+    const authorization = new Headers(start[1]?.headers).get('Authorization');
+    expect(authorization).toBe('Bearer ' + session.values.get('accessToken'));
+    expect(new Headers(verify[1]?.headers).get('Authorization')).toBe(authorization);
+    const verifyBody = JSON.parse(verify[1]?.body as string);
     expect(verifyBody).toEqual({ challengeTicket: 'server-only-email-ticket', code: '000123' });
     expect(session.values.has('authEmailVerification')).toBe(false);
+  });
+
+  it('does not submit an account ticket anonymously when the session is missing', async () => {
+    session.values.set('authEmailVerification', 'server-only-email-ticket');
+    vi.stubGlobal('fetch', vi.fn());
+    await expect(verifyAccountEmailAction('000123')).resolves.toMatchObject({ success: false, code: 401 });
+    await expect(resendAccountEmailVerificationAction()).resolves.toMatchObject({ success: false, code: 401 });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('resends with the server-side ticket from the HttpOnly cookie', async () => {
@@ -416,6 +428,8 @@ describe('authenticated email verification ticket boundary', () => {
     } }))));
 
     await expect(resendAccountEmailVerificationAction()).resolves.toMatchObject({ success: true });
+    expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get('Authorization'))
+      .toBe('Bearer ' + session.values.get('accessToken'));
     const body = JSON.parse(vi.mocked(fetch).mock.calls[0][1]?.body as string);
     expect(body).toEqual({ challengeTicket: 'server-only-email-ticket' });
   });

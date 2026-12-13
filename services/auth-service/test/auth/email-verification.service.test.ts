@@ -182,26 +182,32 @@ describe('Email registration verification', () => {
     expect(mocks.setSession).toHaveBeenCalledWith('user-1', expect.any(Object), 24 * 60 * 60);
   });
 
-  it('takes the user session lock before the challenge row lock for account email verification', async () => {
+  it('rejects a leading-zero code without a session and verifies it with the bound session, locking user before challenge', async () => {
     const ticket = 'email-verification-ticket-with-enough-entropy-123';
-    const challenge = challengeFor('042000', ticket);
+    const code = '042000';
+    const challenge = challengeFor(code, ticket);
     challenge.purpose = 'EMAIL_VERIFY';
     challenge.userId = 'user-1';
     challenge.authVersion = 4;
     challenge.sessionRevision = 'session-revision';
     challenge.otpHash = createHmac('sha256', OTP_SECRET)
-      .update(`EMAIL_VERIFY:${challenge.id}:${challenge.codeVersion}:042000`).digest('hex');
+      .update(`EMAIL_VERIFY:${challenge.id}:${challenge.codeVersion}:${code}`).digest('hex');
     prisma.authChallenge.findUnique.mockResolvedValue(challenge);
     prisma.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'learner@example.test', role: 'LEARNER', status: 'ACTIVE', authVersion: 4 });
     prisma.user.update.mockResolvedValue({ id: 'user-1' });
 
+    await expect(service.verifyEmail({ challengeTicket: ticket, code, traceId: 'trace-missing-session' }))
+      .rejects.toMatchObject({ status: 400, response: { data: { reason: 'VERIFICATION_INVALID_OR_EXPIRED' } } });
+    expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+
     const result = await service.verifyEmail({
-      challengeTicket: ticket, code: '042000', binding: { userId: 'user-1', sessionRevision: 'session-revision' },
+      challengeTicket: ticket, code, binding: { userId: 'user-1', sessionRevision: 'session-revision' },
       traceId: 'trace-email-verify-lock-order',
     });
 
     expect(result.data).toMatchObject({ verified: true });
-    expect(prisma.$executeRawUnsafe.mock.invocationCallOrder[0]).toBeLessThan(prisma.$queryRaw.mock.invocationCallOrder[0]);
+    expect(prisma.$executeRawUnsafe.mock.invocationCallOrder[1]).toBeLessThan(prisma.$queryRaw.mock.invocationCallOrder[1]);
     expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
       'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', 'auth-session:user:user-1',
     );
