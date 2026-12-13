@@ -1,7 +1,5 @@
 'use client';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { RefObject } from 'react';
-import dynamic from 'next/dynamic';
 import type { MuxPlayerRefAttributes } from '@mux/mux-player-react';
 import type { CreatorTranscriptList, CreatorTranscriptSegment, CreatorTranscriptionCapability } from '@lms/types';
 import { createManualTranscriptAction } from '@/app/actions/instructor/transcript';
@@ -14,29 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { scheduleTask } from '@/lib/schedule-task';
 import { formatDateTimeVi } from '@/lib/format';
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
-import { getMediaDeliveryAction } from '@/app/actions/learning';
-import { resolveLessonVideoSource, type MuxSignedPlayback } from '@/lib/learning/lesson-media-delivery';
-
-const TranscriptPlayback = dynamic(() => import('@/components/learning/lesson/mux-signed-playback-player').then(module => module.MuxSignedPlaybackPlayer), { ssr: false });
-
-function TranscriptVideoPreview({ mediaAssetId, playerRef }: { mediaAssetId: string; playerRef: RefObject<MuxPlayerRefAttributes | null> }) {
-  const [playback, setPlayback] = useState<MuxSignedPlayback | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    void getMediaDeliveryAction(mediaAssetId).then(result => {
-      if (!active) return;
-      const source = result.success && result.data ? resolveLessonVideoSource({ mediaAssetId, delivery: result.data }) : null;
-      setPlayback(source?.signedPlayback ?? null);
-      setFailed(!source?.signedPlayback);
-    }).catch(() => { if (active) setFailed(true); });
-    return () => { active = false; };
-  }, [mediaAssetId, retry]);
-  if (failed) return <div role="status" className="flex aspect-video flex-col items-center justify-center gap-3 rounded-lg bg-muted p-4 text-center text-sm"><p>Chưa phát được video để rà transcript. Bạn vẫn có thể lưu nội dung đang biên tập.</p><Button type="button" variant="outline" size="sm" onClick={() => { setFailed(false); setRetry(value => value + 1); }}>Thử phát lại</Button></div>;
-  if (!playback) return <div role="status" className="flex aspect-video items-center justify-center rounded-lg bg-muted p-4 text-sm">Đang xác nhận quyền phát video…</div>;
-  return <div className="relative aspect-video overflow-hidden rounded-lg" aria-label="Video kiểm tra transcript"><TranscriptPlayback ref={playerRef} playback={playback} title="Video kiểm tra transcript" onError={() => setFailed(true)} /></div>;
-}
+import { CreatorVideoPreview } from './creator-video-preview';
 
 const phases: Record<string, string> = { QUEUED: 'Đang chờ xử lý', READING_MEDIA: 'Đang đọc video', EXTRACTING_AUDIO: 'Đang tách audio', TRANSCRIBING: 'Đang chép lời', COMPLETED: 'Đã tạo bản nháp', FAILED: 'Xử lý thất bại', STALE: 'Video nguồn đã thay đổi' };
 const errors: Record<string, string> = { VIDEO_TOO_LONG: 'Video dài hơn 30 phút. Bạn vẫn có thể nhập transcript thủ công.', NO_AUDIO_TRACK: 'Video không có audio.',
@@ -228,7 +204,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
         {dirty && <p className="text-xs text-muted-foreground">Có chỉnh sửa chưa lưu</p>}
         {artifact.sourceType === 'AUTO_STT' && !artifact.segments.length && <p className="text-xs text-muted-foreground">Transcript thuần, không có caption đồng bộ theo thời gian.</p>}
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-          {mediaAssetId && <TranscriptVideoPreview key={mediaAssetId} mediaAssetId={mediaAssetId} playerRef={video} />}
+          {mediaAssetId && <CreatorVideoPreview title="Video kiểm tra transcript" key={mediaAssetId} mediaAssetId={mediaAssetId} playerRef={video} />}
           <div className="flex max-h-[28rem] min-w-0 flex-col gap-3 overflow-y-auto">
             {visibleSegments.length ? visibleSegments.map((segment, index) => <fieldset key={index} className="flex min-w-0 flex-col gap-2 rounded-lg border border-border p-3" disabled={busy || artifact.stale}>
               <legend className="px-1 text-xs">Đoạn {index + 1}</legend>

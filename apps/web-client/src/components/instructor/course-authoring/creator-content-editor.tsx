@@ -1,5 +1,6 @@
 'use client';
 
+import { creatorFileMimeType, uploadFile, videoTypes } from './creator-media-upload';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -29,25 +30,6 @@ import { buildContentDocument, contentEditorValues, practiceIsSaved, type Conten
 const LIST_PATH = '/creator/studio/contents';
 type PrimaryLesson = { chapterId: string; lesson: LessonDto };
 type Notice = { type: 'error' | 'success' | 'info'; message: string } | null;
-
-function uploadFile(url: string, file: File, mimeType: string, fields?: Record<string, string>, progress?: (value: number) => void) {
-  return new Promise<boolean>((resolve) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open(fields ? 'POST' : 'PUT', url);
-    if (!fields) xhr.setRequestHeader('Content-Type', mimeType);
-    xhr.upload.onprogress = (event) => { if (event.lengthComputable) progress?.(Math.round(event.loaded / event.total * 100)); };
-    xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
-    xhr.onerror = () => resolve(false);
-    xhr.ontimeout = () => resolve(false);
-    xhr.timeout = 10 * 60 * 1000;
-    if (fields) {
-      const body = new FormData();
-      Object.entries(fields).forEach(([key, value]) => body.append(key, value));
-      body.append('file', file);
-      xhr.send(body);
-    } else xhr.send(file);
-  });
-}
 
 export function CreatorContentEditor({ courseId }: { courseId?: string }) {
   const router = useRouter();
@@ -256,9 +238,8 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
   async function upload(kind: 'video' | 'pdf' | 'attachment', file?: File) {
     if (!file || inFlight.current || locked || conflict) return;
     if (kind === 'video' && transcriptDirty) { fail('Hãy lưu hoặc hủy chỉnh sửa Transcript trước khi thay video.'); return; }
-    const videoTypes: Record<string, string> = { mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo' };
     const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
-    const mimeType = kind === 'video' ? videoTypes[extension] : extension === 'pdf' ? 'application/pdf' : undefined;
+    const mimeType = kind === 'video' ? creatorFileMimeType(file, videoTypes) : extension === 'pdf' ? 'application/pdf' : undefined;
     if (!mimeType || (file.type && file.type !== mimeType) || file.size < 1 || file.size > 100 * 1024 * 1024 || file.name.length > 200) {
       fail(kind === 'video' ? 'Chọn video MP4, WebM, MOV hoặc AVI, tối đa 100 MiB; tên tệp tối đa 200 ký tự.' : 'Chọn tệp PDF hợp lệ, tối đa 100 MiB; tên tệp tối đa 200 ký tự.'); return;
     }

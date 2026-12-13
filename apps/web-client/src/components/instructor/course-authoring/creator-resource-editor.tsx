@@ -1,4 +1,5 @@
 'use client';
+import { creatorFileMimeType, documentTypes, uploadFile, videoTypes } from './creator-media-upload';
 import { CourseQaConfiguration } from './course-qa-configuration';
 import { safeCreatorActionError, safeCreatorPublishBlocker } from '@/lib/creator/safe-action-error';
 
@@ -1239,37 +1240,13 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
   // ── Upload helpers ─────────────────────────────────────────────────────────
 
-  const uploadWithPresigned = async (
-    presignedUrl: string,
-    file: File,
-    uploadFields?: Record<string, string>,
-    onProgress?: (percent: number) => void,
-  ) => new Promise<boolean>((resolve) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open(uploadFields ? 'POST' : 'PUT', presignedUrl);
-    if (!uploadFields) xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
-    };
-    xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
-    xhr.onerror = () => resolve(false);
-    if (uploadFields) {
-      const formData = new FormData();
-      Object.entries(uploadFields).forEach(([key, value]) => formData.append(key, value));
-      formData.append('file', file);
-      xhr.send(formData);
-    } else {
-      xhr.send(file);
-    }
-  });
-
   const handleUploadThumbnail = async (file?: File | null) => {
     if (!file || !course) return false;
     setIsUploadingThumbnail(true);
     try {
       const presigned = await requestCourseThumbnailUploadAction({ filename: file.name, mimeType: file.type || 'image/jpeg', size: file.size, courseId: course.id });
       if (!presigned.success || !presigned.data) { setStatus('error', safeCreatorActionError(presigned.code, 'Không tạo được phiên upload ảnh bìa.')); return false; }
-      const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file, presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
+      const uploaded = await uploadFile(presigned.data.presignedUrl, file, file.type || 'image/jpeg', presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
       if (!uploaded) { setStatus('error', 'Upload ảnh bìa thất bại.'); return false; }
       const confirmed = await confirmLessonUploadAction(presigned.data.mediaId);
       if (!confirmed.success || !confirmed.data?.url) { setStatus('error', safeCreatorActionError(confirmed.code, 'Không xác nhận được ảnh bìa.')); return false; }
@@ -1406,12 +1383,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
   const handleUploadLessonVideo = async (payload: FlatLesson, file?: File | null) => {
     if (!file || !course) return;
-    const supportedMimeByExtension: Record<string, string> = {
-      mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo',
-    };
-    const extension = file.name.split('.').pop()?.toLowerCase();
-    const mimeType = file.type || (extension ? supportedMimeByExtension[extension] : undefined);
-    if (!extension || !supportedMimeByExtension[extension] || mimeType !== supportedMimeByExtension[extension]
+    const mimeType = creatorFileMimeType(file, videoTypes);
+    if (!mimeType
       || file.size < 1 || file.size > 100 * 1024 * 1024) {
       setStatus('error', 'Không hỗ trợ định dạng video này hoặc tệp vượt quá 100 MiB. Chọn MP4, WebM, MOV hoặc AVI.');
       return;
@@ -1424,9 +1397,9 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
       for (let attempt = 1; attempt <= 3; attempt++) {
         setUploadAttemptByLesson((current) => ({ ...current, [payload.lesson.id]: attempt }));
         setUploadProgressByLesson((current) => ({ ...current, [payload.lesson.id]: 0 }));
-        const uploaded = bytesPersisted || await uploadWithPresigned(
+        const uploaded = bytesPersisted || await uploadFile(
           presigned.data.presignedUrl,
-          file,
+          file, mimeType,
           presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined,
           (percent) => setUploadProgressByLesson((current) => ({ ...current, [payload.lesson.id]: percent })),
         );
@@ -1580,7 +1553,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         type: 'DOCUMENT', courseId: course.id,
       });
       if (!presigned.success || !presigned.data) { setStatus('error', safeCreatorActionError(presigned.code, 'Không tạo được phiên tải PDF.')); return; }
-      const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file,
+      const uploaded = await uploadFile(presigned.data.presignedUrl, file, 'application/pdf',
         presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
       if (!uploaded) { setStatus('error', 'Tải PDF thất bại. Bản nháp hiện tại vẫn được giữ.'); return; }
       const confirmed = await confirmMediaUploadAction(presigned.data.mediaId);
@@ -1696,7 +1669,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
         filename: file.name, mimeType: 'application/pdf', size: file.size, type: 'DOCUMENT', courseId: course.id,
       });
       if (!presigned.success || !presigned.data) { setStatus('error', 'Không thể chuẩn bị tệp PDF. Vui lòng thử lại.'); return; }
-      const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file,
+      const uploaded = await uploadFile(presigned.data.presignedUrl, file, 'application/pdf',
         presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
       if (!uploaded) { setStatus('error', 'Tải PDF thất bại. Bản nháp hiện tại vẫn được giữ.'); return; }
       const confirmed = await confirmMediaUploadAction(presigned.data.mediaId);
@@ -1745,12 +1718,8 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
 
   const uploadPracticeMaterial = async (practiceIndex: number, file?: File | null) => {
     if (!file || !course) return;
-    const extension = file.name.split('.').pop()?.toLowerCase();
-    const supportedMimeByExtension: Record<string, string> = {
-      pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    };
-    const mimeType = file.type || (extension ? supportedMimeByExtension[extension] : undefined);
-    if (!extension || !supportedMimeByExtension[extension] || mimeType !== supportedMimeByExtension[extension] || file.size > 100 * 1024 * 1024) {
+    const mimeType = creatorFileMimeType(file, documentTypes);
+    if (!mimeType || file.size > 100 * 1024 * 1024) {
       setStatus('error', 'Tài liệu thực hành cần là PDF, DOC hoặc DOCX và không quá 100 MiB.');
       return;
     }
@@ -1759,7 +1728,7 @@ function CourseWizardPageForActor({ actorId, actorRole, resourceKind }: { actorI
     try {
       const presigned = await requestMediaUploadAction({ filename: file.name, mimeType, size: file.size, type: 'DOCUMENT', courseId: course.id });
       if (!presigned.success || !presigned.data) { setStatus('error', safeCreatorActionError(presigned.code, 'Không tạo được phiên tải tài liệu.')); return; }
-      const uploaded = await uploadWithPresigned(presigned.data.presignedUrl, file, presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
+      const uploaded = await uploadFile(presigned.data.presignedUrl, file, mimeType, presigned.data.uploadMethod === 'POST_FORM' ? presigned.data.uploadFields : undefined);
       if (!uploaded) { setStatus('error', 'Tải tài liệu thực hành thất bại.'); return; }
       const confirmed = await confirmMediaUploadAction(presigned.data.mediaId);
       if (!confirmed.success || !confirmed.data?.id) { setStatus('error', safeCreatorActionError(confirmed.code, 'Không xác nhận được tài liệu thực hành.')); return; }
