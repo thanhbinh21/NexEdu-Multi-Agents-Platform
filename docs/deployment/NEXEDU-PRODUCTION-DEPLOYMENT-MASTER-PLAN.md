@@ -691,3 +691,29 @@ sudo docker inspect dokploy-traefik --format '{{(index .NetworkSettings.Networks
 ```
 
 Development giữ `pnpm dev` và `pnpm dev:all`. Không cần Docker local cho Monitoring Production.
+
+## Mux Signed Playback trên nexedu.click — 13/12/2026
+
+Platform tạo asset với policy `signed`. Sau khi kiểm tra quyền, Platform đọc
+`MUX_PLAYBACK_RESTRICTION_ID` và ký claim `playback_restriction_id` cho từng JWT.
+Web chuyển Playback ID và token cho Mux Player. Danh sách domain nằm tại Mux.
+Thay restriction ID chỉ ảnh hưởng token cấp sau khi Platform nạp cấu hình mới.
+Giữ nguyên asset, Playback ID, signing key, enrollment và phiên bản bài học.
+
+Trong lần đối chứng trên draft riêng tư, restriction dùng chung với Development
+trả 403 `E184-2` trên HLS dù API Mux đã liệt kê cả `localhost` và `nexedu.click`.
+Với cùng signer, video và trình duyệt, restriction riêng cho `nexedu.click`
+trả playlist 200 và phát hết video. Chưa xác nhận cơ chế cache nội bộ của Mux.
+
+**Chờ PO phê duyệt áp dụng.** Kiểm tra lại playlist với token mới trước khi đổi.
+Nếu vẫn lỗi, sao lưu cấu hình Platform và chỉ đổi `MUX_PLAYBACK_RESTRICTION_ID`
+trong file do `PLATFORM_ENV_FILE` trỏ tới (mặc định `services/platform-service/.env.production`).
+Chọn restriction đã đối chứng trong đúng Mux environment, chỉ cho `nexedu.click`,
+giữ `allow_no_referrer` tắt. Giữ nguyên cấu hình Development. Nạp lại riêng
+`platform-service` và kiểm tra health. Nếu phát sinh hồi quy, khôi phục ID cũ
+và nạp lại cùng service.
+
+Kiểm tra Creator Studio với phiên mới, playlist có token trả 200 và thời gian phát tăng.
+Kiểm tra Learner trên video đã phát hành mà tài khoản có quyền đúng phiên bản.
+Giữ draft kiểm thử riêng tư. Khách và người không có quyền phải bị từ chối cấp token.
+Không ghi JWT, URL có chữ ký hoặc khóa vào log.
