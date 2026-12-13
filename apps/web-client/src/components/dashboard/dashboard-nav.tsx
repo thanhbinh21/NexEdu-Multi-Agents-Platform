@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import {
   GraduationCap,
+  Award,
   Headphones,
   LayoutDashboard,
   LogOut,
@@ -26,6 +27,7 @@ type TabId =
   | 'overview'
   | 'my-roadmaps'
   | 'my-courses'
+  | 'certificates'
   | 'qa'
   | 'orders'
   | 'support';
@@ -41,6 +43,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Tổng quan', href: '/dashboard', icon: LayoutDashboard },
   { id: 'my-roadmaps', label: 'Lộ trình của tôi', href: '/my-roadmaps', icon: Route },
   { id: 'my-courses', label: 'Khóa học của tôi', href: '/dashboard/courses', icon: GraduationCap },
+  { id: 'certificates', label: 'Chứng chỉ của tôi', href: '/dashboard/certificates', icon: Award },
   { id: 'qa', label: 'Hỏi đáp bài học', href: '/dashboard/qa', icon: MessageCircle },
   { id: 'orders', label: 'Đơn hàng', href: '/dashboard/orders', icon: Wallet },
   { id: 'support', label: 'Hỗ trợ nền tảng', href: '/dashboard/support', icon: Headphones },

@@ -87,6 +87,9 @@ describe('owned courses / learning paths', () => {
 
     const markup = renderToStaticMarkup(await MyCoursesPage());
 
+    expect(markup).toContain('href="/dashboard/certificates"');
+    expect(markup).toContain('aria-current="page"');
+    expect(markup).toContain('Chứng chỉ');
     expect(markup).toContain('Python nền tảng 12 tuần');
     expect(markup).toContain('https://cdn.example.com/python-path.jpg');
     expect(markup).toContain('Lộ trình học Python từ cơ bản đến thực hành.');

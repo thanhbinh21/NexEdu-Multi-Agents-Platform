@@ -20,7 +20,7 @@ import type {
 import { creatorAllowsDedicatedQa, parseCreatorContentDocument } from '@lms/types';
 import { logger } from '@lms/logger';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { getCourseById, getLessonById, getCourseVersionById, getCreatorPathPurchaseManifest, getCreatorPathsMetadataBatch, getCreatorPathQaContext, getCreatorContentCatalog, getCreatorCourseCatalog, type CourseBasicInfo, type CourseVersionInfo } from '../../infrastructure/clients/course-client.js';
+import { getCourseById, getCoursesAndVersionsBatch, getLessonById, getCourseVersionById, getCreatorPathPurchaseManifest, getCreatorPathsMetadataBatch, getCreatorPathQaContext, getCreatorContentCatalog, getCreatorCourseCatalog, type CourseBasicInfo, type CourseVersionInfo } from '../../infrastructure/clients/course-client.js';
 import { checkCreatorMutationEligibility, getUserDisplayName, getUsersBatch } from '../../infrastructure/clients/auth-client.js';
 import { AdminGuard, AuthGuard, InternalGuard, InternalScopes, hashEvidence, readSupportTicketStatus } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../../common/http.js';
@@ -2138,20 +2138,29 @@ export class LearningController {
         orderBy: { issuedAt: 'desc' },
       });
 
-      // Lay course info cho tung chung chi (parallel, best-effort)
-      const courseDetails: Record<string, any> = {};
-      await Promise.allSettled(
-        certificates.map(async (certificate) => {
-          if (certificate.certificateType !== 'COURSE' || !certificate.courseId) return;
-          const course = await getCourseById(certificate.courseId);
-          if (course) courseDetails[certificate.courseId] = course;
-        }),
-      );
-
+      const pathIds = certificates.flatMap(c => c.creatorPathId ? [c.creatorPathId] : []);
+      const courseIds = certificates.flatMap(c => c.courseId ? [c.courseId] : []);
+      const signal = AbortSignal.timeout(2000);
+      const [paths, courseDetails] = await Promise.all([
+        getCreatorPathsMetadataBatch(pathIds, { signal }),
+        courseIds.length ? getCoursesAndVersionsBatch(courseIds, [], { signal }).then(result => result.courses) : {} as Record<string, CourseBasicInfo>,
+      ]);
+      const authorIds = [...new Set([
+        ...Object.values(paths).map(path => path.creatorId),
+        ...Object.values(courseDetails).map(course => course.instructorId),
+      ].filter((id): id is string => Boolean(id)))];
+      const authors: Awaited<ReturnType<typeof getUsersBatch>> = {};
+      for (let i = 0; i < authorIds.length; i += 100) {
+        Object.assign(authors, await getUsersBatch(authorIds.slice(i, i + 100), signal));
+      }
       const result = certificates.map((certificate) => {
         const isCreatorPath = certificate.certificateType === 'CREATOR_PATH';
+        const path = certificate.creatorPathId ? paths[certificate.creatorPathId] : undefined;
+        const authorId = path?.creatorId ?? courseDetails[certificate.courseId || '']?.instructorId;
         return {
           ...certificate,
+          authorName: authorId ? authors[authorId]?.name ?? null : null,
+          creatorPathThumbnailUrl: path?.status === 'PUBLISHED' ? path.thumbnailUrl : null,
           course: isCreatorPath
             ? {
               id: certificate.creatorPathId || certificate.id,
@@ -2243,6 +2252,7 @@ export class LearningController {
           certificateType: true,
           status: true,
           recipientName: true,
+          creatorPathId: true,
           courseId: true,
           courseVersionId: true,
           courseTitle: true,
@@ -2255,11 +2265,21 @@ export class LearningController {
       if (!certificate) {
         return res.status(404).json({ success: false, code: 404, message: 'Certificate not found', data: null, trace_id: traceId });
       }
+      const { creatorPathId, ...details } = certificate;
+      // Author attribution is optional and must not delay verification beyond this shared lookup budget.
+      const signal = AbortSignal.timeout(2000);
+      let authorId: string | undefined;
+      if (details.certificateType === 'CREATOR_PATH' && creatorPathId) {
+        authorId = (await getCreatorPathsMetadataBatch([creatorPathId], { signal }))[creatorPathId]?.creatorId;
+      } else if (details.certificateType === 'COURSE' && details.courseId) {
+        authorId = (await getCourseById(details.courseId, { signal }))?.instructorId;
+      }
+      const authorName = authorId ? await getUserDisplayName(authorId, signal) : null;
       return res.status(200).json({
         success: true,
         code: 200,
         message: 'Certificate verification result',
-        data: { ...certificate, valid: certificate.status === 'ISSUED' },
+        data: { ...details, authorName, valid: details.status === 'ISSUED' },
         trace_id: traceId,
       });
     } catch {
