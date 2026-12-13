@@ -1,5 +1,6 @@
 'use client';
 
+import { CreatorVideoPreview } from './creator-video-preview';
 import Image from 'next/image';
 import { useEffect, useMemo, useState } from 'react';
 import { scheduleTask } from '@/lib/schedule-task';
@@ -60,6 +61,11 @@ function getYoutubeEmbedUrl(url?: string | null): string | null {
   }
 
   return null;
+}
+
+export function previewVideoAssetId(lesson?: LessonDto | null, source?: CreatorContentLesson['source']) {
+  if (source) return source.kind === 'MEDIA' ? source.mediaAssetId : null;
+  return lesson?.sourceType === 'UPLOAD' ? lesson.mediaAssetId ?? null : null;
 }
 
 export function isCreatorContentSourceReady(input: {
@@ -194,6 +200,7 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
   const contentFormat = course.authoringDraft?.creatorContentFormat;
   const primaryLesson = lessons.length === 1 ? lessons[0].lesson : null;
   const contentIsVideo = contentLesson?.format === 'VIDEO' || contentFormat === 'VIDEO';
+  const videoAssetId = previewVideoAssetId(selected?.lesson, isContent ? contentLesson?.source : undefined);
   const contentText = contentLesson?.format === 'ARTICLE' && contentLesson.source.kind === 'TEXT'
     ? contentLesson.source.body
     : '';
@@ -245,7 +252,7 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
     },
     {
       label: `Có thể xem trước ${resourceLabel}`,
-      ok: !!previewLesson?.lesson.videoUrl || !!previewLesson?.lesson.content?.trim(),
+      ok: !!previewVideoAssetId(previewLesson?.lesson) || !!previewLesson?.lesson.videoUrl || !!previewLesson?.lesson.content?.trim(),
       action: 'Kiểm tra bài học miễn phí có video hoặc nội dung',
     },
   ];
@@ -435,7 +442,9 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
                 <p className="text-sm text-slate-700">PDF chính: <span className="font-semibold">{contentLesson.source.filename}</span></p>
                 <div className="mx-auto w-full max-w-4xl"><PdfLessonViewer compact mediaAssetId={contentLesson.source.mediaAssetId} courseVersionId={`draft:${course.id}:${course.draftRevision ?? 0}`} title={contentLesson.title} /></div>
               </div>
-            ) : selected?.lesson.videoUrl && selected.lesson.sourceType !== 'YOUTUBE' ? (
+            ) : videoAssetId ? (
+              <CreatorVideoPreview key={videoAssetId} mediaAssetId={videoAssetId} title={contentLesson?.title ?? course.title} />
+            ) : !contentLesson && selected?.lesson.videoUrl && selected.lesson.sourceType !== 'YOUTUBE' ? (
               <video controls preload="metadata" className={`w-full rounded-xl border border-white/70 bg-black ${isPreviewExpanded ? 'h-130' : 'h-75'}`} src={selected.lesson.videoUrl}>
                 Trình duyệt không hỗ trợ phát video.
               </video>
@@ -471,6 +480,8 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
         <CardContent className="space-y-3 pt-5">
           {!selected ? (
             <p className="text-muted-foreground">Chưa chọn bài học.</p>
+          ) : videoAssetId ? (
+            <CreatorVideoPreview key={videoAssetId} mediaAssetId={videoAssetId} title={selected.lesson.title} />
           ) : !selected.lesson.videoUrl ? (
             <p className="text-muted-foreground">Bài học chưa có video URL.</p>
           ) : selected.lesson.sourceType === 'YOUTUBE' ? (
@@ -496,7 +507,7 @@ export function CreatorResourcePreview({ resourceKind = 'COURSE' }: { resourceKi
             </video>
           )}
 
-          {selected?.lesson.videoUrl ? (
+          {!videoAssetId && selected?.lesson.videoUrl ? (
             <Button variant="outline" size="sm" className="rounded-xl font-bold bg-white/70 shadow-xs" onClick={() => setIsPreviewExpanded((prev) => !prev)}>
               {isPreviewExpanded ? 'Thu nhỏ' : 'Phóng to'}
             </Button>
