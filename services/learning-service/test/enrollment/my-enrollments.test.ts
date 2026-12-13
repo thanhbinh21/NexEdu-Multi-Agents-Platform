@@ -4,8 +4,7 @@ import { EnrollmentController } from '../../src/modules/enrollment/enrollment.co
 import * as courseClient from '../../src/infrastructure/clients/course-client.js';
 
 vi.mock('../../src/infrastructure/clients/course-client.js', () => ({
-  getCourseById: vi.fn(),
-  getCourseVersionById: vi.fn(),
+  getCoursesAndVersionsBatch: vi.fn(),
 }));
 
 describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)', () => {
@@ -64,7 +63,7 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
         updatedAt: new Date('2026-08-21T00:00:00Z'),
       },
     ]);
-    vi.mocked(courseClient.getCourseById).mockResolvedValueOnce({
+    const course: courseClient.CourseBasicInfo = {
       id: 'course-1',
       title: 'Khoá học mẫu',
       slug: 'khoa-hoc-mau',
@@ -75,9 +74,9 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
       instructorId: 'instructor-1',
       price: 0,
       status: 'PUBLISHED',
-    });
-
-    vi.mocked(courseClient.getCourseVersionById).mockResolvedValueOnce({
+      servingStatus: 'AVAILABLE', creatorResourceKind: 'COURSE',
+    };
+    const version = {
       id: 'version-1',
       courseId: 'course-1',
       versionNumber: 1,
@@ -93,6 +92,9 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
       sections: [{
         lessons: [{ id: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' }],
       }],
+    } as courseClient.CourseVersionInfo;
+    vi.mocked(courseClient.getCoursesAndVersionsBatch).mockResolvedValueOnce({
+      courses: { [course.id]: course }, versions: { [version.id]: version },
     });
 
     const reqMock: any = {
@@ -134,7 +136,7 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
       { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-1', stableLessonKey: 'lesson:lesson-1' },
       { enrollmentId: 'enrollment-1', lessonVersionId: 'lesson-version-2', stableLessonKey: 'lesson:lesson-2' },
     ]);
-    vi.mocked(courseClient.getCourseById).mockResolvedValueOnce({
+    const course: courseClient.CourseBasicInfo = {
       id: 'course-1',
       title: 'Khoá học mẫu',
       slug: 'khoa-hoc-mau',
@@ -145,8 +147,9 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
       instructorId: 'instructor-1',
       price: 0,
       status: 'PUBLISHED',
-    });
-    vi.mocked(courseClient.getCourseVersionById).mockResolvedValueOnce({
+      servingStatus: 'AVAILABLE', creatorResourceKind: 'COURSE',
+    };
+    const version = {
       id: 'version-1',
       courseId: 'course-1',
       versionNumber: 1,
@@ -165,6 +168,9 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
           { id: 'lesson-version-2', stableLessonKey: 'lesson:lesson-2' },
         ],
       }],
+    } as courseClient.CourseVersionInfo;
+    vi.mocked(courseClient.getCoursesAndVersionsBatch).mockResolvedValueOnce({
+      courses: { [course.id]: course }, versions: { [version.id]: version },
     });
 
     const res = await controller.getMyEnrollments({
@@ -194,10 +200,7 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
         missingRequirements: [],
       },
     ]);
-    vi.mocked(courseClient.getCourseById).mockRejectedValueOnce(
-      new ServiceUnavailableException('Course dependency unavailable'),
-    );
-    vi.mocked(courseClient.getCourseVersionById).mockRejectedValueOnce(
+    vi.mocked(courseClient.getCoursesAndVersionsBatch).mockRejectedValueOnce(
       new ServiceUnavailableException('Course dependency unavailable'),
     );
 
@@ -231,8 +234,7 @@ describe('EnrollmentController - getMyEnrollments (Unified Versioned Progress)',
       outcome: 'COMPLETED',
       missingRequirements: [],
     }]);
-    vi.mocked(courseClient.getCourseById).mockResolvedValueOnce(null);
-    vi.mocked(courseClient.getCourseVersionById).mockResolvedValueOnce(null);
+    vi.mocked(courseClient.getCoursesAndVersionsBatch).mockResolvedValueOnce({ courses: {}, versions: {} });
 
     const res = await controller.getMyEnrollments({
       user: { userId: 'user-1' },

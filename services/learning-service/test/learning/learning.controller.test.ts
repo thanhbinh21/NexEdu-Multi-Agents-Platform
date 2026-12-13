@@ -209,8 +209,8 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
         type: 'ARTICLE', duration: 1, completionRule: { type: 'ACKNOWLEDGE' },
       }] }],
     });
-    courseClientMock.getCourseById.mockResolvedValue({ id: 'course-1', creatorResourceKind: 'CONTENT' });
     completionService.reconcileEnrollment.mockResolvedValue({
+      isContent: true,
       decision: { outcome: 'COMPLETED', evidenceSummary: { completedLessonKeys: ['lesson:lesson-1'] } },
       certificate: null,
     });
@@ -223,6 +223,7 @@ describe('LearningController Certificate & Invariant Evaluation (TDD / ARC-115)'
     });
 
     expect(response).toMatchObject({ success: true, code: 200, trace_id: 'trace-content-complete-without-progress' });
+    expect(response.data).toMatchObject({ courseCompleted: false, certificate: null });
     expect(mockPrisma.learningJourneyEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { dedupeKey: 'enrollment-1:CREATOR_CONTENT_STARTED:version-1' },
       create: expect.objectContaining({ eventType: 'CREATOR_CONTENT_STARTED', entityId: 'course-1' }),
