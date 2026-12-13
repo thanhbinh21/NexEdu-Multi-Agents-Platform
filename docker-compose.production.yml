@@ -25,6 +25,7 @@ x-service-defaults: &service-defaults
 services:
   otel-collector:
     profiles: [monitoring]
+    networks: [default, ai-internal, observability, observability-host]
 
   prometheus:
     profiles: [monitoring]
