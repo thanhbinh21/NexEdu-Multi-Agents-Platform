@@ -40,7 +40,29 @@ services:
     profiles: [monitoring]
     restart: unless-stopped
     env_file: ${OBSERVABILITY_ENV_FILE:-./observability/.env.production}
+    networks: [default, observability, observability-host, dokploy-network]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.nexedu-grafana.rule: Host(`${WEB_HOST:-nexedu.click}`) && PathPrefix(`/grafana/`)
+      traefik.http.routers.nexedu-grafana.entrypoints: websecure
+      traefik.http.routers.nexedu-grafana.tls: "true"
+      traefik.http.routers.nexedu-grafana.middlewares: nexedu-grafana-auth,nexedu-grafana-private,nexedu-grafana-strip
+      traefik.http.middlewares.nexedu-grafana-auth.forwardauth.address: http://nexedu-web-client-1:3000/api/admin/grafana-auth
+      traefik.http.middlewares.nexedu-grafana-auth.forwardauth.authrequestheaders: Cookie
+      traefik.http.middlewares.nexedu-grafana-auth.forwardauth.authresponseheaders: X-Webauth-User
+      traefik.http.middlewares.nexedu-grafana-private.headers.customrequestheaders.Cookie: ""
+      traefik.http.middlewares.nexedu-grafana-private.headers.customrequestheaders.Authorization: ""
+      traefik.http.middlewares.nexedu-grafana-private.headers.customresponseheaders.Set-Cookie: ""
+      traefik.http.middlewares.nexedu-grafana-private.headers.customresponseheaders.Cache-Control: private, no-store
+      traefik.http.middlewares.nexedu-grafana-strip.stripprefix.prefixes: /grafana
+      traefik.http.services.nexedu-grafana.loadbalancer.server.port: "3000"
     environment: !override
+      GF_SERVER_ROOT_URL: ${APP_ORIGIN:?Set APP_ORIGIN in .env.production}/grafana/
+      GF_AUTH_PROXY_ENABLED: "true"
+      GF_AUTH_PROXY_WHITELIST: ${GRAFANA_PROXY_IP:-127.0.0.1}
+      GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN: "false"
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"

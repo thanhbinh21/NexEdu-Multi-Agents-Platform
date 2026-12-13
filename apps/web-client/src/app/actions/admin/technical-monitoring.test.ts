@@ -102,6 +102,16 @@ describe('getAdminTechnicalMonitoringAction', () => {
     });
   });
 
+  it('links to the same origin in production while probing the private Grafana service', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('MONITORING_MODE', 'full');
+    vi.stubEnv('NEXEDU_GRAFANA_URL', 'http://grafana:3000');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error());
+    const result = await getAdminTechnicalMonitoringAction();
+    expect(result.data?.grafanaHref).toBe('/grafana/d/nexedu-foundation/nexedu-technical-monitoring');
+    expect(fetchSpy).toHaveBeenCalledWith('http://grafana:3000/api/health', expect.anything());
+  });
+
   it('blocks non-loopback SSRF overrides and rejects redirects or oversized payloads', async () => {
     vi.stubEnv('NEXEDU_MONITORING_MODE', 'observability');
     vi.stubEnv('NEXEDU_PROMETHEUS_URL', 'http://169.254.169.254/latest/meta-data');

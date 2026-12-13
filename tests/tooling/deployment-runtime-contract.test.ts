@@ -7,6 +7,21 @@ import { describe, expect, it } from 'vitest';
 const repositoryRoot = path.resolve(import.meta.dirname, '../..');
 
 describe('production deploy runtime contract', () => {
+  it('gates the entire Grafana subpath before stripping credentials and forwarding to Grafana', () => {
+    const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
+    const grafana = compose.split('  grafana:')[1].split('  catalog-postgres:')[0];
+    expect(grafana).toContain('PathPrefix(`/grafana/`)');
+    expect(grafana).toContain('nexedu-grafana-auth,nexedu-grafana-private,nexedu-grafana-strip');
+    expect(grafana).toContain('forwardauth.authrequestheaders: Cookie');
+    expect(grafana).toContain('forwardauth.authresponseheaders: X-Webauth-User');
+    for (const header of ['Cookie', 'Authorization']) {
+      expect(grafana).toContain(`customrequestheaders.${header}: ""`);
+    }
+    expect(grafana).toContain('GF_AUTH_ANONYMOUS_ENABLED: "false"');
+    expect(grafana).toContain('GF_AUTH_PROXY_WHITELIST: ${GRAFANA_PROXY_IP:-127.0.0.1}');
+    expect(grafana).toContain('GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer');
+  });
+
   it('checks Web liveness and Kong locally without rendering the homepage or running the Kong CLI', async () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8');
     expect(compose).toContain('http://127.0.0.1:3000/livez');
