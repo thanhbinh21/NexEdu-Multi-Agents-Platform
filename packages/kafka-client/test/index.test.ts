@@ -6,7 +6,7 @@ import {
   TOPICS,
   CreatorPathOrderCompletedSchema,
   EnrollmentCreatedSchema,
-  PaymentEarningHeldSchema,
+  PaymentEarningAvailableSchema,
   PayoutRequestedSchema,
   PAYOUT_REQUESTED_RETRY,
   consumeTopicRoutes,
@@ -249,7 +249,7 @@ describe('consumeTopicRoutes', () => {
   });
 
   it('validates finance notifications and rejects bank data from payout events', () => {
-    expect(PaymentEarningHeldSchema.safeParse({
+    expect(PaymentEarningAvailableSchema.safeParse({
       earning_id: '123e4567-e89b-12d3-a456-426614174001',
       order_id: '123e4567-e89b-12d3-a456-426614174002',
       creator_id: 'creator-1',

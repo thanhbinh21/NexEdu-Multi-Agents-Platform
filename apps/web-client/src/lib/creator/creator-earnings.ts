@@ -37,7 +37,7 @@ export function getCreatorEarningStatusLabel(earning: CreatorEarningPayoutFields
   }
   if (earning.payoutStatus === 'REJECTED') return 'Yêu cầu bị từ chối, số dư đã trả về';
   if (earning.status === 'AVAILABLE') return 'Thu nhập khả dụng';
-  if (earning.status === 'HELD') return 'Thu nhập đang được giữ';
+  if (earning.status === 'HELD') return 'Thu nhập lịch sử: đã tạm giữ';
   if (earning.status === 'PENDING') return 'Đang chờ ghi nhận';
   return 'Đang cập nhật';
 }

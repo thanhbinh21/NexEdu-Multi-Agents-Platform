@@ -151,12 +151,13 @@ test.describe('Core product journeys', () => {
     await expect(page.getByRole('button', { name: /csv|xuất/i })).toBeVisible();
   });
 
-  test('A1 admin can inspect order/refund work queue and status evidence', async ({ page }) => {
+  test('A1 admin can inspect read-only order history and status evidence', async ({ page }) => {
     await login(page, admin, '/admin');
     await page.goto('/admin/orders');
     await expect(page.getByRole('button', { name: 'Làm mới', exact: true })).toBeEnabled();
     await expect(page.getByRole('heading', { name: /đơn (thanh toán|hàng)|order/i })).toBeVisible();
-    await expect(page.getByText(/Hoàn tiền|REFUNDED|Đã hoàn tiền|ORDER_REFUNDED/i).first()).toBeVisible();
+    await page.getByRole('group', { name: 'Lọc theo trạng thái' }).getByRole('button', { name: 'Hoàn tất', exact: true }).click();
+    await expect(page.getByText('Đã hoàn thành', { exact: true }).first()).toBeVisible();
     await page.getByRole('link', { name: /^Rút tiền/ }).click();
     await expect(page).toHaveURL(/\/admin\/payouts$/);
     await expect(page.getByRole('heading', { name: 'Quản lý rút tiền', exact: true })).toBeVisible();

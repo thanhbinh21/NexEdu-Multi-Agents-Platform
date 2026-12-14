@@ -64,10 +64,6 @@ test('Development priced checkout and payout stay safe-off without rewriting pen
     expect((await capability.json()).data.enabled).toBe(false);
     expect((await request.post(`${gateway}/payment/api/instructor/payouts`, { headers, data: {} })).status()).toBe(503);
     const admin = await login(request, process.env.E2E_ADMIN_EMAIL!);
-    const refundConfirm = await request.post(`${gateway}/payment/api/admin/refunds/${randomUUID()}/confirm`, {
-      headers: { Authorization: `Bearer ${admin.accessToken}` }, data: { settlementReference: 'DEVELOPMENT_UNVERIFIED_REFERENCE_NEVER_SETTLEMENT' },
-    });
-    expect(refundConfirm.status()).toBe(503);
     expect((await request.post(`${gateway}/payment/api/admin/payouts/${randomUUID()}/settle`, {
       headers: { Authorization: `Bearer ${admin.accessToken}`, 'Idempotency-Key': randomUUID() },
       data: { attemptId: randomUUID(), debitConfirmed: true, settlementReference: 'DEVELOPMENT_UNVERIFIED_REFERENCE_NEVER_SETTLEMENT' },

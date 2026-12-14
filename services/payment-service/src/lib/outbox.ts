@@ -2,19 +2,13 @@ import {
   createProducer,
   publishEvent,
   PaymentOrderCompletedSchema,
-  PaymentOrderRefundedSchema,
   CreatorPathOrderCompletedSchema,
-  CreatorPathOrderRefundedSchema,
-  PaymentEarningHeldSchema,
   PaymentEarningAvailableSchema,
   PayoutRequestedSchema,
   PayoutStatusChangedSchema,
   TOPICS,
   type PaymentOrderCompletedEvent,
-  type PaymentOrderRefundedEvent,
   type CreatorPathOrderCompletedEvent,
-  type CreatorPathOrderRefundedEvent,
-  type PaymentEarningHeldEvent,
   type PaymentEarningAvailableEvent,
   type PayoutRequestedEvent,
   type PayoutStatusChangedEvent,
@@ -36,14 +30,12 @@ const PAYMENT_OUTBOX_PAYLOAD_TTL_INTERVAL_MS = 60 * 60 * 1_000;
 const PAYMENT_OUTBOX_PAYLOAD_TTL_BATCH_SIZE = 500;
 
 type PaymentOutboxTx = Pick<PrismaClient, 'outboxEvent'>;
-type FinanceNotificationTopic = typeof TOPICS.PAYMENT_EARNING_HELD
-  | typeof TOPICS.PAYMENT_EARNING_AVAILABLE
+type FinanceNotificationTopic = typeof TOPICS.PAYMENT_EARNING_AVAILABLE
   | typeof TOPICS.PAYOUT_REQUESTED
   | typeof TOPICS.PAYOUT_STATUS_CHANGED;
-type FinanceNotificationEvent = PaymentEarningHeldEvent | PaymentEarningAvailableEvent | PayoutRequestedEvent | PayoutStatusChangedEvent;
+type FinanceNotificationEvent = PaymentEarningAvailableEvent | PayoutRequestedEvent | PayoutStatusChangedEvent;
 
 const financeNotificationTopics = new Set<string>([
-  TOPICS.PAYMENT_EARNING_HELD,
   TOPICS.PAYMENT_EARNING_AVAILABLE,
   TOPICS.PAYOUT_REQUESTED,
   TOPICS.PAYOUT_STATUS_CHANGED,
@@ -52,21 +44,15 @@ const financeNotificationTopics = new Set<string>([
 function validatePaymentOutboxPayload(topic: string, payload: unknown) {
   const schema = topic === TOPICS.PAYMENT_ORDER_COMPLETED
     ? PaymentOrderCompletedSchema
-    : topic === TOPICS.PAYMENT_ORDER_REFUNDED
-      ? PaymentOrderRefundedSchema
-      : topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED
-        ? CreatorPathOrderCompletedSchema
-      : topic === TOPICS.CREATOR_PATH_ORDER_REFUNDED
-        ? CreatorPathOrderRefundedSchema
-        : topic === TOPICS.PAYMENT_EARNING_HELD
-          ? PaymentEarningHeldSchema
-          : topic === TOPICS.PAYMENT_EARNING_AVAILABLE
-            ? PaymentEarningAvailableSchema
-            : topic === TOPICS.PAYOUT_REQUESTED
-              ? PayoutRequestedSchema
-              : topic === TOPICS.PAYOUT_STATUS_CHANGED
-                ? PayoutStatusChangedSchema
-                : null;
+    : topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED
+      ? CreatorPathOrderCompletedSchema
+      : topic === TOPICS.PAYMENT_EARNING_AVAILABLE
+        ? PaymentEarningAvailableSchema
+        : topic === TOPICS.PAYOUT_REQUESTED
+          ? PayoutRequestedSchema
+          : topic === TOPICS.PAYOUT_STATUS_CHANGED
+            ? PayoutStatusChangedSchema
+            : null;
   if (!schema) return { success: false as const, reason: `unsupported topic ${topic}` };
   const parsed = schema.safeParse(payload);
   if (!parsed.success) {
@@ -77,11 +63,10 @@ function validatePaymentOutboxPayload(topic: string, payload: unknown) {
 }
 
 function getOutboxEventKey(topic: string, payload: Record<string, unknown>): string | null {
-  if (topic === TOPICS.PAYMENT_ORDER_COMPLETED || topic === TOPICS.PAYMENT_ORDER_REFUNDED
-    || topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED || topic === TOPICS.CREATOR_PATH_ORDER_REFUNDED) {
+  if (topic === TOPICS.PAYMENT_ORDER_COMPLETED || topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED) {
     return typeof payload.order_id === 'string' ? payload.order_id : null;
   }
-  if (topic === TOPICS.PAYMENT_EARNING_HELD || topic === TOPICS.PAYMENT_EARNING_AVAILABLE) {
+  if (topic === TOPICS.PAYMENT_EARNING_AVAILABLE) {
     return typeof payload.earning_id === 'string' ? payload.earning_id : null;
   }
   if (financeNotificationTopics.has(topic)) return typeof payload.payout_id === 'string' ? payload.payout_id : null;
@@ -410,29 +395,11 @@ async function publishOutboxBatch(prisma: PrismaService): Promise<void> {
               eventId: event.id,
             },
           );
-        } else if (event.topic === TOPICS.PAYMENT_ORDER_REFUNDED) {
-          await publishEvent(
-            producer,
-            TOPICS.PAYMENT_ORDER_REFUNDED,
-            validation.data as PaymentOrderRefundedEvent,
-            {
-              traceId: event.traceId || undefined,
-              key: event.eventKey || undefined,
-              eventId: event.id,
-            },
-          );
         } else if (event.topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED) {
           await publishEvent(
             producer,
             TOPICS.CREATOR_PATH_ORDER_COMPLETED,
             validation.data as CreatorPathOrderCompletedEvent,
-            { traceId: event.traceId || undefined, key: event.eventKey || undefined, eventId: event.id },
-          );
-        } else if (event.topic === TOPICS.CREATOR_PATH_ORDER_REFUNDED) {
-          await publishEvent(
-            producer,
-            TOPICS.CREATOR_PATH_ORDER_REFUNDED,
-            validation.data as CreatorPathOrderRefundedEvent,
             { traceId: event.traceId || undefined, key: event.eventKey || undefined, eventId: event.id },
           );
         } else {
@@ -542,10 +509,8 @@ export async function requeuePaymentOutbox(
     const orderId = getOutboxEventKey(event.topic, data);
     if (!orderId) throw new Error('OUTBOX_PAYLOAD_INVALID');
     const order = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true } });
-    const isCompletedEvent = event.topic === TOPICS.PAYMENT_ORDER_COMPLETED || event.topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED;
-    const expectedStatus = isCompletedEvent ? 'COMPLETED' : 'REFUNDED';
-    if (order?.status !== expectedStatus) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
-  } else if (event.topic === TOPICS.PAYMENT_EARNING_HELD || event.topic === TOPICS.PAYMENT_EARNING_AVAILABLE) {
+    if (order?.status !== 'COMPLETED') throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
+  } else if (event.topic === TOPICS.PAYMENT_EARNING_AVAILABLE) {
     const earningId = getOutboxEventKey(event.topic, data);
     const earning = earningId ? await prisma.instructorEarning.findUnique({ where: { id: earningId }, select: { id: true } }) : null;
     if (!earning) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');

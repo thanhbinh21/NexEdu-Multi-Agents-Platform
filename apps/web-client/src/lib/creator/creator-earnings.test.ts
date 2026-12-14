@@ -48,6 +48,12 @@ describe('Creator earnings presentation', () => {
     })).toBe('Đơn đã hoàn sau payout');
   });
 
+  it('labels a legacy HELD earning as historical', () => {
+    expect(getCreatorEarningStatusLabel({
+      status: 'HELD', netAmount: 100_000, reservedAmount: 0, withdrawnAmount: 0,
+    })).toBe('Thu nhập lịch sử: đã tạm giữ');
+  });
+
   it('describes transfer uncertainty and only labels PAID as money already disbursed', () => {
     expect(getCreatorPayoutStatusLabel('APPROVED', 'UNKNOWN')).toBe('Chờ đối soát');
     expect(getCreatorPayoutStatusLabel('APPROVED', 'IN_PROGRESS')).toBe('Đang xử lý chuyển khoản');

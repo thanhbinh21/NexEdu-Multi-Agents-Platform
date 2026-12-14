@@ -4,7 +4,7 @@ import { callApi, type ApiResponse } from '@/lib/server/api-client';
 import { buildAdminQueryString, safeAdminErrorMessage } from '@/lib/admin-api';
 import type { PaginationDto } from './types';
 
-export type AdminTransactionsTab = 'inflow' | 'refund' | 'payout' | 'earning';
+export type AdminTransactionsTab = 'inflow' | 'payout' | 'earning';
 
 export interface AdminTransactionsResultDto {
   tab: AdminTransactionsTab;

@@ -7,8 +7,8 @@ import {
   BarChart3,
   Bell,
   CheckCircle2,
+  Clock3,
   ChevronRight,
-  Clock,
   Coins,
   CreditCard,
   Loader2,
@@ -483,10 +483,10 @@ export default function InstructorChannelSettingsPage() {
               iconClass: 'bg-emerald-100/80 text-emerald-700',
             },
             {
-              label: 'Đang giữ',
-              value: loading ? '...' : (summary ? formatVND(summary.heldBalance) : '—'),
-              hint: 'Doanh thu mới sẽ khả dụng sau 7 ngày.',
-              icon: Clock,
+              label: 'Chờ ghi nhận',
+              value: loading ? '...' : (summary ? formatVND(summary.pendingBalance) : '—'),
+              hint: 'Các khoản chưa được ghi nhận vào số dư khả dụng.',
+              icon: Clock3,
               iconClass: 'bg-amber-100/80 text-amber-700',
             },
             {
@@ -796,7 +796,7 @@ export default function InstructorChannelSettingsPage() {
                         className={earning.status === 'AVAILABLE'
                           ? 'border-emerald-200/80 bg-emerald-100/90 text-emerald-800'
                           : earning.status === 'HELD'
-                            ? 'border-amber-200/80 bg-amber-100/90 text-amber-800'
+                            ? 'border-muted bg-muted text-muted-foreground'
                             : undefined}
                       />
                     </div>
@@ -807,11 +807,6 @@ export default function InstructorChannelSettingsPage() {
                     {earning.orderStatus === 'REFUNDED' && earning.status === 'WITHDRAWN' && (
                       <p role="status" className="mt-2 text-xs font-semibold leading-relaxed text-amber-800">
                         Đơn đã được hoàn tiền sau khi đã chi trả. Số tiền đã chuyển chưa được tự trừ và cần được kiểm tra riêng.
-                      </p>
-                    )}
-                    {earning.status === 'HELD' && earning.availableAt && (
-                      <p className="mt-2 text-xs font-semibold text-amber-800">
-                        Khoản thu đang được giữ đến {formatDateVi(earning.availableAt)}.
                       </p>
                     )}
                   </div>

@@ -17,11 +17,6 @@ function makePrisma() {
       count: vi.fn().mockResolvedValue(0),
       groupBy: vi.fn().mockResolvedValue([]),
     },
-    refund: {
-      findMany: vi.fn().mockResolvedValue([]),
-      count: vi.fn().mockResolvedValue(0),
-      groupBy: vi.fn().mockResolvedValue([]),
-    },
     payout: {
       findMany: vi.fn().mockResolvedValue([]),
       count: vi.fn().mockResolvedValue(0),
@@ -79,47 +74,11 @@ describe('AdminTransactionsController', () => {
     });
   });
 
-  it('supports status, currency, and verification filters on refund tab', async () => {
-    const prisma = makePrisma();
-    prisma.refund.findMany.mockResolvedValue([
-      {
-        id: 'refund-1',
-        orderId: 'order-1',
-        status: 'CONFIRMED',
-        amount: 50_000,
-        currency: 'VND',
-        reason: 'Customer request',
-        requestedBy: 'admin-1',
-        providerReference: 'REF-1',
-        attemptCount: 1,
-        requestedAt: new Date('2026-12-01T00:00:00.000Z'),
-        confirmedAt: new Date('2026-12-01T01:00:00.000Z'),
-        failedAt: null,
-        events: [{ metadata: { evidenceOrigin: 'OPERATOR_REFERENCE', providerVerified: false } }],
-      },
-    ]);
-    prisma.refund.count.mockResolvedValue(1);
-    prisma.refund.groupBy
-      .mockResolvedValueOnce([{ currency: 'VND', _sum: { amount: 50_000 }, _count: { _all: 1 } }])
-      .mockResolvedValueOnce([{ status: 'CONFIRMED', _sum: { amount: 50_000 }, _count: { _all: 1 } }]);
-
-    const res = createResponse();
-    const result = await new AdminTransactionsController(prisma as never).list(
-      { query: { tab: 'refund', status: 'CONFIRMED', currency: 'vnd', verification: 'MANUAL_RECORDED' }, headers: {} } as never,
-      res,
-    ) as any;
-
-    expect(prisma.refund.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        status: 'CONFIRMED',
-        currency: 'VND',
-        events: expect.any(Object),
-      }),
-    }));
-    expect(result.data.items[0]).toMatchObject({
-      id: 'refund-1',
-      verificationStatus: 'MANUAL_RECORDED',
-    });
+  it('rejects the retired refund tab', async () => {
+    const result = await new AdminTransactionsController(makePrisma() as never).list(
+      { query: { tab: 'refund' }, headers: {} } as never, createResponse(),
+    );
+    expect(result).toMatchObject({ success: false, code: 400 });
   });
 
   it('supports status filter on payout tab', async () => {

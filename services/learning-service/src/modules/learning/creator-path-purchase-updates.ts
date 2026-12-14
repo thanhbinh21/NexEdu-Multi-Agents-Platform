@@ -62,8 +62,7 @@ export async function syncPurchasedCreatorPathUpdates(
 
   try {
     await prisma.$transaction(async tx => {
-      // Refund takes the same original-purchase lock. After it commits, a stale
-      // pre-refund Payment proof cannot recreate access from a revoked source.
+      // A revoked purchase source must not be recreated from stale payment proof.
       await tx.$queryRaw`SELECT id FROM "creator_path_enrollment_manifests" WHERE id = ${original.id} FOR UPDATE`;
       const revoked = await tx.enrollmentEntitlementSource.findFirst({
         where: { sourceType: 'PATH_ORDER', sourceId: orderId, revokedAt: { not: null } },

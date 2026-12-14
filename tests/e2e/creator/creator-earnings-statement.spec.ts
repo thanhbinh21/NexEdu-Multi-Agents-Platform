@@ -11,7 +11,7 @@ async function login(page: Page) {
   await page.waitForURL((url: URL) => url.pathname.startsWith('/creator/studio'), { timeout: 60_000 });
 }
 
-test('Creator analytics explains per-order fees, refunds, reserved and paid payout states', async ({ page }) => {
+test('Creator analytics preserves financial history and no longer presents revenue holds', async ({ page }) => {
   test.setTimeout(120_000);
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
@@ -28,6 +28,8 @@ test('Creator analytics explains per-order fees, refunds, reserved and paid payo
   const availableCard = page.getByText('Khả dụng', { exact: true }).locator('xpath=../..');
   await expect(availableCard.getByText('800 đ', { exact: true })).toBeVisible();
   await expect(page.getByText('Payout chưa được bật. Thu nhập vẫn được ghi nhận, nhưng hiện chưa thể rút.')).toBeVisible();
+  await expect(page.getByText('Đang giữ', { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/khả dụng sau 7 ngày|tạm giữ đến/i)).toHaveCount(0);
   await expect(page.getByText(/gross hoàn 9\.000 đ và net earning được đảo 6\.500 đ/)).toBeVisible();
   await expect(page.getByText(/Refund sau payout: 1 đơn, gross 5\.000 đ, net 3\.500 đ/)).toBeVisible();
 

@@ -24,7 +24,6 @@ function readPaymentDevelopmentConfig() {
   if (get('NODE_ENV') !== 'development'
     || get('SEPAY_WEBHOOK_MODE') !== 'test'
     || get('PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED') !== 'true'
-    || get('PAYMENT_DEVELOPMENT_REFUND_CONFIRM_ENABLED') !== 'true'
     || get('SEPAY_SANDBOX_CONFIRMED') !== 'true'
     || !accountNumber
     || get('SEPAY_SANDBOX_ACCOUNT') !== accountNumber
@@ -351,7 +350,7 @@ test('fixed Path purchase includes selected trial, future Content and published 
 });
 
 test('one development Creator Path order unlocks and navigates its unique pinned Content once @finance', async ({ browser }, testInfo) => {
-  test.skip(!paymentConfig, 'Creator Path checkout/refund acceptance requires explicitly confirmed local development sandbox configuration.');
+  test.skip(!paymentConfig, 'Creator Path checkout acceptance requires explicitly confirmed local development sandbox configuration.');
   test.setTimeout(360_000);
   const scenario = await creatorScenario();
   const creator = scenario.creator;
@@ -722,8 +721,8 @@ test('one development Creator Path order unlocks and navigates its unique pinned
 
     await expect.poll(async () => {
       const earnings = await scenario.ok(creator.token, '/payment/api/instructor/earnings');
-      return earnings.filter((earning: { orderId: string }) => earning.orderId === orderId).length;
-    }, { timeout: 60_000 }).toBe(1);
+      return earnings.find((earning: { orderId: string }) => earning.orderId === orderId)?.status;
+    }, { timeout: 60_000 }).toBe('AVAILABLE');
 
     await scenario.courseBudget(65);
     const purchasedPathRevision = manifest.manifest.pathRevision;
@@ -793,28 +792,6 @@ test('one development Creator Path order unlocks and navigates its unique pinned
     expect(enrollmentAfterFreeRegistration.filter((entry: { id: string }) => entry.id === freeSharedContent.id)).toHaveLength(1);
     expect(await scenario.ok(learner.token, '/payment/api/orders/my')).toHaveLength(orderHistoryBeforeFreeRegistration.length);
 
-    const refund = await scenario.ok(scenario.admin, `/payment/api/admin/orders/${orderId}/refund`, 'POST', {
-      refundReason: 'Synthetic development acceptance refund; no provider operation is performed.',
-    });
-    testInfo.annotations.push({ type: 'payment-refund-id', description: refund.id });
-    expect(refund.status).toBe('EXECUTION_PENDING');
-    const settlementReference = `DEV-UNVERIFIED-${randomUUID()}`;
-    const refundConfirmation = await scenario.call(scenario.admin, `/payment/api/admin/refunds/${refund.id}/confirm`, 'POST', { settlementReference });
-    expect(refundConfirmation.response.status()).toBe(200);
-    expect(refundConfirmation.body.message).toContain('provider settlement remains unverified');
-    expect(refundConfirmation.body.data).toMatchObject({ id: refund.id, status: 'CONFIRMED' });
-    const duplicateRefundConfirmation = await scenario.call(scenario.admin, `/payment/api/admin/refunds/${refund.id}/confirm`, 'POST', { settlementReference });
-    expect(duplicateRefundConfirmation.response.status()).toBe(200);
-    expect(duplicateRefundConfirmation.body.message).toContain('already recorded');
-
-    await expect.poll(async () => (await scenario.ok(learner.token, `/payment/api/orders/${orderId}`)).status, { timeout: 60_000 }).toBe('REFUNDED');
-    for (const content of [addedContent]) {
-      await expect.poll(async () => (await scenario.call(learner.token, `/learning/api/learn/${content.id}`)).response.status(), { timeout: 60_000 }).toBe(403);
-    }
-    for (const retained of checkoutContent) expect((await scenario.call(learner.token, `/learning/api/learn/${retained.id}`)).response.status()).toBe(200);
-    await expect.poll(async () => (await scenario.call(learner.token, `/learning/api/learn/${freeSharedContent.id}`)).response.status(), { timeout: 60_000 }).toBe(200);
-    const refundedEarnings = await scenario.ok(creator.token, '/payment/api/instructor/earnings');
-    expect(refundedEarnings.find((earning: { orderId: string }) => earning.orderId === orderId)).toMatchObject({ status: 'REFUNDED' });
   } finally {
     await orderContext?.close().catch(() => undefined);
     await callbackClient?.dispose();

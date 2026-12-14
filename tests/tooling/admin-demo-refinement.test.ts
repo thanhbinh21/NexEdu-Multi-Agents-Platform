@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildMonthBuckets,
-  buildDemoRefundTimeline,
   buildMonthlyDemoEvents,
   buildMonthlyDemoOrders,
   buildFinanceExpansionOrders,
@@ -39,7 +38,7 @@ import {
   parseRunOptions,
   requiredCoverage,
 } from '../../scripts/seed/admin-demo-refinement.mjs';
-import { resolveHoldHours, verifyExistingCohort } from '../../scripts/development/finance-demo-expansion.mjs';
+import { verifyExistingCohort } from '../../scripts/development/finance-demo-expansion.mjs';
 
 describe('admin demo refinement runner', () => {
   it('finds technical display names without changing protected admin identities', () => {
@@ -121,7 +120,6 @@ describe('admin demo refinement runner', () => {
     expect(new Set(rows.map(row => row.orderId)).size).toBe(24);
     expect(rows.every(row => row.occurredAt <= now && row.paymentCode.startsWith('DEV-DEMO-'))).toBe(true);
     expect(rows.filter(row => row.status === 'PENDING')).toHaveLength(1);
-    expect(rows.filter(row => row.status === 'REFUNDED').every(row => row.earningStatus === 'REFUNDED')).toBe(true);
     expect(rows.some(row => row.earningStatus === 'AVAILABLE')).toBe(true);
   });
 
@@ -184,14 +182,6 @@ describe('admin demo refinement runner', () => {
     );
   });
 
-  it('keeps the refund event, order and entitlement revocation sequence coherent', () => {
-    const paidAt = new Date('2026-03-15T03:00:00.000Z');
-    const timeline = buildDemoRefundTimeline(paidAt);
-    expect(timeline.requestedAt.getTime()).toBe(paidAt.getTime() + 3_600_000);
-    expect(timeline.executionPendingAt.getTime()).toBe(paidAt.getTime() + 7_200_000);
-    expect(timeline.confirmedAt.getTime()).toBe(paidAt.getTime() + 10_800_000);
-    expect(() => buildDemoRefundTimeline(new Date(Number.NaN))).toThrow(/valid synthetic payment/i);
-  });
 
   it('defaults to a read-only dry run and rejects conflicting modes', () => {
     expect(parseRunOptions([])).toEqual({ apply: false });
@@ -243,10 +233,9 @@ describe('admin demo refinement runner', () => {
     const orders = buildMonthlyDemoOrders(now, learners, courses);
     expect(orders).toHaveLength(12);
     expect(Object.groupBy(orders, order => order.status)).toMatchObject({
-      COMPLETED: expect.any(Array), REFUNDED: expect.any(Array), EXPIRED: expect.any(Array), PENDING: expect.any(Array),
+      COMPLETED: expect.any(Array), EXPIRED: expect.any(Array), PENDING: expect.any(Array),
     });
-    expect(orders.filter(order => order.status === 'COMPLETED')).toHaveLength(7);
-    expect(orders.filter(order => order.status === 'REFUNDED')).toHaveLength(2);
+    expect(orders.filter(order => order.status === 'COMPLETED')).toHaveLength(9);
     expect(orders.filter(order => order.status === 'EXPIRED')).toHaveLength(2);
     expect(orders.filter(order => order.status === 'PENDING')).toHaveLength(1);
     expect(orders.at(-1)).toMatchObject({
@@ -261,7 +250,7 @@ describe('admin demo refinement runner', () => {
     expect(orders.every(order => order.providerTransactionId === null)).toBe(true);
     expect(orders.at(-1)!.expiresAt.getTime()).toBeGreaterThan(now.getTime());
     expect(orders.slice(0, 11).every(order => order.expiresAt.getTime() < now.getTime())).toBe(true);
-    const entitlements = orders.filter(order => ['COMPLETED', 'REFUNDED'].includes(order.status));
+    const entitlements = orders.filter(order => order.status === 'COMPLETED');
     expect(new Set(entitlements.map(order => `${order.userId}:${order.courseId}`)).size).toBe(entitlements.length);
     const openPayouts = orders.filter(order => ['PENDING', 'APPROVED'].includes(order.payoutStatus));
     expect(new Set(openPayouts.map(order => order.instructorId)).size).toBe(openPayouts.length);
@@ -302,7 +291,7 @@ describe('admin demo refinement runner', () => {
       id: 'policy-demo', version: 'commercial-policy.v3', revenueSharePct: '0.6500', platformFeePct: '0.3500',
       currency: 'VND', payoutMinimum: '50000.00', payoutMaximum: '10000000.00',
     });
-    const entitlements = orders.filter(order => ['COMPLETED', 'REFUNDED'].includes(order.status));
+    const entitlements = orders.filter(order => order.status === 'COMPLETED');
     expect(new Set(entitlements.map(order => `${order.userId}:${order.courseId}`)).size).toBe(entitlements.length);
     expect(orders.every(order => order.revenueSharePct === '0.6500' && order.platformFeePct === '0.3500')).toBe(true);
     expect(orders[4]).toMatchObject({ commercialPolicyId: 'policy-demo', commercialPolicyVersion: 'commercial-policy.v3' });
@@ -446,18 +435,17 @@ describe('admin demo refinement runner', () => {
     expect(isResidualSkillSupportFixture({ id: 'admin-demo-v1-skill-2026-12', label: 'Demo NexEdu 2026-12: Đọc kết quả API' })).toBe(false);
   });
 
-  it('C-WP04: validates finance expansion HELD earning status against commercial policy earningHoldHours', () => {
+  it('makes completed demo earnings available immediately', () => {
     const now = new Date('2026-12-06T08:00:00.000Z');
     const learners = ['l-1', 'l-2', 'l-3'];
     const courses = Array.from({ length: 12 }, (_, idx) => ({
       id: `course-${idx}`, versionId: `ver-${idx}`, title: `Course ${idx}`, instructorId: `inst-${idx % 3}`, price: '299000.00',
     }));
-    const policy = { id: 'pol-1', version: 'v1', revenueSharePct: '0.80', platformFeePct: '0.20', earningHoldHours: 168 };
+    const policy = { id: 'pol-1', version: 'v1', revenueSharePct: '0.80', platformFeePct: '0.20' };
     const orders = buildFinanceExpansionOrders(now, learners, courses, policy, [], 24);
-    expect(resolveHoldHours(policy)).toBe(168);
-    const heldOrder = orders.find(o => o.month === '2026-12' && o.status === 'COMPLETED')!;
-    expect(heldOrder.earningStatus).toBe('HELD');
-    expect(heldOrder.availableAt!.getTime() - heldOrder.occurredAt.getTime()).toBe(168 * 3_600_000);
+    const paidOrder = orders.find(o => o.month === '2026-12' && o.status === 'COMPLETED')!;
+    expect(paidOrder.earningStatus).toBe('AVAILABLE');
+    expect(paidOrder.availableAt!.getTime() - paidOrder.occurredAt.getTime()).toBe(0);
 
     const dbRows = orders.map(order => ({
       id: order.orderId,
@@ -478,13 +466,13 @@ describe('admin demo refinement runner', () => {
       platform_fee_pct: order.platformFeePct,
       commercial_policy_snapshot: { demo: true, source: 'admin-finance-demo-expansion' },
       completion_events: order.paidAt ? 1 : 0,
-      refunds: order.status === 'REFUNDED' ? 1 : 0,
+      refunds: 0,
       earning_status: order.earningStatus,
       earning_split: order.earningStatus ? `${order.amount}|${order.platformFee}|${order.netAmount}` : null,
     }));
-    expect(() => verifyExistingCohort(dbRows, learners.map(id => ({ id })), courses, now, policy)).not.toThrow();
-    const stalePendingRows = dbRows.map(r => (r.id === heldOrder.orderId ? { ...r, earning_status: 'PENDING' } : r));
-    expect(() => verifyExistingCohort(stalePendingRows, learners.map(id => ({ id })), courses, now, policy))
+    expect(() => verifyExistingCohort(dbRows, learners.map(id => ({ id })), courses, now)).not.toThrow();
+    const stalePendingRows = dbRows.map(r => (r.id === paidOrder.orderId ? { ...r, earning_status: 'PENDING' } : r));
+    expect(() => verifyExistingCohort(stalePendingRows, learners.map(id => ({ id })), courses, now))
       .toThrow('FINANCE_EXPANSION_EXISTING_COHORT_MISMATCH');
   });
 });
