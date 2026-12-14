@@ -788,21 +788,8 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
 
   function addCatalogSkill(result: CareerCatalogSearchResult): CareerCatalogAddResult {
     const targetKey = careerSkillIdentity(result.label).skillKey;
-    const matchingEntries = requirements.filter((entry) => careerSkillIdentity(entry.label).skillKey === targetKey);
-    if (matchingEntries.length > 0) {
-      const selectable = matchingEntries.find((entry) => canSelectEvidence(entry));
-      const existingLabel = reviewedSkills.find((skill) => skill.skillKey === targetKey)?.label ?? matchingEntries[0]!.label;
-      if (selectable && (!selectable.confirmed || !catalogRefs[selectable.id])) {
-        cancelInputWork();
-        setCanFallbackStandardPreview(false);
-        setRequirements((current) => current.map((requirement) => requirement.id === selectable.id
-          ? { ...requirement, confirmed: true, intent: requirement.intent === 'REVIEW' ? 'REVIEW' : 'LEARN' }
-          : requirement));
-        setCatalogRefs((current) => ({ ...current, [selectable.id]: { kind: result.kind, id: result.id } }));
-        setPreview(null);
-      }
-      return { status: 'duplicate', label: existingLabel };
-    }
+    const existing = reviewedSkills.find((skill) => skill.skillKey === targetKey);
+    if (existing) return { status: 'duplicate', label: existing.label };
     const currentlySelected = selectedCareerSkills(requirements, catalogRefs).length;
     if (currentlySelected >= 100) {
       return { status: 'limit', label: result.label };

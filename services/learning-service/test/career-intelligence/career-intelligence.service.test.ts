@@ -696,13 +696,19 @@ describe('CareerIntelligenceService', () => {
       consent: { ...careerConsent({ provider: 'deepseek', model: deepseek.model, termsVersion: deepseek.termsVersion }), profileVersion: deepseek.profileVersion },
     };
 
-    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_RATE_LIMITED', 429, 'QUOTA_EXCEEDED'));
+    for (const status of ['PENDING', 'RUNNING', 'UNKNOWN'] as const) {
+      ai.generateCapability.mockResolvedValueOnce({ requestId, status });
+      const pendingService = new CareerIntelligenceService(ai as never);
+      await expect(pendingService.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_GENERATION_UNKNOWN', statusCode: 409 });
+    }
+
+    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_REQUEST_REJECTED', 429, 'QUOTA_EXCEEDED'));
     await expect(service.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_RATE_LIMITED', statusCode: 429 });
 
-    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_REQUEST_UNKNOWN', 409, 'UNKNOWN_OUTCOME'));
+    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_TRANSPORT_UNCERTAIN', 409, 'UNKNOWN_OUTCOME'));
     await expect(service.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_GENERATION_UNKNOWN', statusCode: 409 });
 
-    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_UNAVAILABLE', 503, 'UNAVAILABLE'));
+    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_SERVICE_UNAVAILABLE', 503));
     await expect(service.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_GENERATION_FAILED', statusCode: 503 });
 
     ai.generateCapability.mockResolvedValueOnce({
