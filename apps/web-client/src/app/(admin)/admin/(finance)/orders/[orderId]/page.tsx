@@ -346,7 +346,7 @@ function AdminOrderEventContent({ orderId }: { orderId: string }) {
         {[
           {
             title: 'Lịch sử đơn hàng',
-            desc: 'Các mốc tạo đơn, xác nhận thanh toán và hoàn tiền.',
+            desc: 'Các mốc tạo đơn và xác nhận thanh toán.',
             active: true,
           },
           {
@@ -399,18 +399,16 @@ function AdminOrderEventContent({ orderId }: { orderId: string }) {
         <div className="space-y-6">
           <CurrentStateCard state={data.currentState} totalEvents={data.totalEvents} />
 
-          <Card className="min-w-0 rounded-2xl border-white/80 bg-card/85 shadow-sm">
-            <CardContent className="space-y-4 p-6">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Lịch sử hoàn tiền (chỉ đọc)</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Các bản ghi lịch sử được giữ cùng đơn hàng để tra cứu.
-                </p>
-              </div>
+          {refunds.length > 0 && (
+            <Card className="min-w-0 rounded-2xl border-white/80 bg-card/85 shadow-sm">
+              <CardContent className="space-y-4 p-6">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Lịch sử hoàn tiền (chỉ đọc)</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Các bản ghi lịch sử được giữ cùng đơn hàng để tra cứu.
+                  </p>
+                </div>
 
-              {refunds.length === 0 ? (
-                <p className="text-xs text-muted-foreground">Chưa có bản ghi hoàn tiền cho đơn hàng này.</p>
-              ) : (
                 <div className="space-y-3">
                   {refunds.map((refund) => (
                     <div key={refund.id} className="rounded-xl border border-border/70 bg-muted/20 p-4 text-xs">
@@ -436,9 +434,9 @@ function AdminOrderEventContent({ orderId }: { orderId: string }) {
                     </div>
                   ))}
                 </div>
-              )}
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          )}
           <div className="flex items-center gap-3">
             <div className="h-px flex-1 bg-border/60" />
             <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
