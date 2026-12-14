@@ -1068,6 +1068,19 @@ describe('central AI capability requests', () => {
     expect(governance.assertEnabled.mock.calls).toEqual([['career-intelligence'], ['career-intelligence']]);
   });
 
+  it('lets an already-admitted request continue after its feature is paused', async () => {
+    const governance = { assertEnabled: vi.fn(async () => { throw { code: 'AI_FEATURE_DISABLED' }; }) };
+    const service = new AiCapabilityService({} as any, undefined, undefined, undefined, undefined, undefined, undefined, governance as any);
+    const providerDispatch = vi.spyOn(service as any, 'dispatchOpenAiCompatible').mockResolvedValue({ status: 'SUCCEEDED' });
+
+    await expect((service as any).dispatch({ id: 'admitted-row' },
+      { purpose: 'career-intelligence', operation: 'ANALYSIS' }, { provider: 'deepseek' }, {}, {}, Date.now() + 10_000))
+      .resolves.toMatchObject({ status: 'SUCCEEDED' });
+
+    expect(governance.assertEnabled).not.toHaveBeenCalled();
+    expect(providerDispatch).toHaveBeenCalledTimes(1);
+  });
+
   it('returns the governance revision used to evaluate its routes', async () => {
     const profile = { provider: 'deepseek', configured: true, enabled: true, model: 'deepseek-v4-flash',
       routeVersion: 'route-v1', profileVersion: 'profile-v1', termsVersion: 'terms-v1', accountAlias: 'account-1' } as ProviderProfile;
@@ -1076,9 +1089,11 @@ describe('central AI capability requests', () => {
     const governance = {
       read: vi.fn()
         .mockResolvedValueOnce({ revision: 7, config: { features: { 'learning-assistant': { enabled: true },
-          'career-intelligence': { enabled: true }, 'research-advisor': { enabled: true } } } })
-        .mockResolvedValueOnce({ revision: 8, config: { features: { 'learning-assistant': { enabled: true },
-          'career-intelligence': { enabled: true }, 'research-advisor': { enabled: false } } } }),
+          'career-intelligence': { enabled: true }, 'creator-assistance': { enabled: true },
+          'image-generation': { enabled: true }, transcription: { enabled: true } } } })
+        .mockResolvedValueOnce({ revision: 8, config: { features: { 'learning-assistant': { enabled: false },
+          'career-intelligence': { enabled: true }, 'creator-assistance': { enabled: true },
+          'image-generation': { enabled: true }, transcription: { enabled: true } } } }),
     };
     const service = new AiCapabilityService(prisma as any, registry as any, undefined, undefined, undefined,
       undefined, undefined, governance as any);

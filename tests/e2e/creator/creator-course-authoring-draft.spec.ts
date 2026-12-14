@@ -161,9 +161,7 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
     },
   };
   await page.goto(`/creator/studio/courses/${courseId}?step=1`);
-  const categorySelect = page.locator('#course-category');
-  await categorySelect.click();
-  await page.getByRole('option', { name: categories[0].name, exact: true }).click();
+  await expect(page.locator('#course-category')).toHaveCount(0);
   await page.locator('#course-language').click();
   await page.getByRole('option', { name: 'English', exact: true }).click();
   await page.getByRole('button', { name: 'Lưu thông tin cơ bản', exact: true }).click();
@@ -214,6 +212,7 @@ test('Step 1 language preserves the saved promise and policy across reload, auto
   }), { nextLanguage: originalLanguage, nextCompletion: unsavedCompletion }), { timeout: 10_000 }).toBe(true);
   await page.getByRole('button', { name: 'Bước 1: Cơ bản' }).click();
   await expect(page.locator('#course-language')).toHaveText(originalLanguage === 'en' ? 'English' : 'Japanese');
+  await expect(page.locator('#course-category')).toHaveCount(0);
   await page.locator('#course-language').click();
   await page.getByRole('option', { name: updatedLanguage === 'en' ? 'English' : 'Japanese', exact: true }).click();
   await page.getByRole('button', { name: 'Lưu thông tin cơ bản', exact: true }).click();

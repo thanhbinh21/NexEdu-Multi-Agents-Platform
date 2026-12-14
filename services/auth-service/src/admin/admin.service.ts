@@ -94,6 +94,16 @@ function escapeLikePattern(value: string): string {
   return `%${value.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
 }
 
+function userSearchConditions(search: string) {
+  const escapedSearch = search.replace(/[\\%_]/g, (character) => `\\${character}`);
+  return [
+    { id: { equals: search, mode: 'insensitive' as const } },
+    { username: { contains: escapedSearch, mode: 'insensitive' as const } },
+    { name: { contains: escapedSearch, mode: 'insensitive' as const } },
+    { email: { contains: escapedSearch, mode: 'insensitive' as const } },
+  ];
+}
+
 function aggregateCount(value: bigint | number | string): number {
   const count = Number(value);
   return Number.isFinite(count) ? count : 0;
@@ -205,10 +215,7 @@ export class AdminService {
 
     const where: Record<string, unknown> = {};
     if (search) {
-      where.OR = [
-        { name: { contains: search.replace(/[\\%_]/g, (c: string) => `\\${c}`), mode: 'insensitive' } },
-        { email: { contains: search.replace(/[\\%_]/g, (c: string) => `\\${c}`), mode: 'insensitive' } },
-      ];
+      where.OR = userSearchConditions(search);
     }
     if (matchesStudentRole) where.role = { in: ['LEARNER', 'STUDENT'] };
     else if (validRole) where.role = validRole;
@@ -433,15 +440,12 @@ export class AdminService {
 
     const where: Record<string, unknown> = {};
     if (search) {
-      where.OR = [
-        { name: { contains: search.replace(/[\\%_]/g, (character: string) => `\\${character}`), mode: 'insensitive' } },
-        { email: { contains: search.replace(/[\\%_]/g, (character: string) => `\\${character}`), mode: 'insensitive' } },
-      ];
+      where.OR = userSearchConditions(search);
     }
     if (matchesStudentRole) where.role = { in: ['LEARNER', 'STUDENT'] };
     else if (validRole) where.role = validRole;
     if (validStatus) where.status = validStatus;
-    if (timeRange) where.createdAt = { gte: timeRange.from, lt: timeRange.to };
+    if (timeRange && !search) where.createdAt = { gte: timeRange.from, lt: timeRange.to };
 
     const [users, total, analytics] = await Promise.all([
       this.prisma.user.findMany({ where, select: USER_SELECT, skip: (page - 1) * limit, take: limit, orderBy: { createdAt: 'desc' } }),
@@ -486,6 +490,8 @@ export class AdminService {
           AND created_at < (${timeRange.toIso}::timestamptz AT TIME ZONE 'UTC')
           AND (
             ${searchPattern}::text IS NULL
+            OR lower(id) = lower(${search})
+            OR username ILIKE ${searchPattern} ESCAPE CHR(92)
             OR name ILIKE ${searchPattern} ESCAPE CHR(92)
             OR email ILIKE ${searchPattern} ESCAPE CHR(92)
           )

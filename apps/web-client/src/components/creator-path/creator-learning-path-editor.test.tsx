@@ -62,6 +62,8 @@ describe('Creator Path authoring interface', () => {
     expect(html).toContain('Legacy custom audience');
     expect(html).toContain('type="checkbox"');
     expect(html).toContain('aria-label="Các bước tạo lộ trình"');
+    expect(html.match(/aria-current="location"/g) ?? []).toHaveLength(1);
+    expect(html).toMatch(/<a href="#path-information"[^>]*aria-current="location"/);
     expect(html.lastIndexOf('Phản hồi riêng với Admin')).toBeGreaterThan(html.lastIndexOf('Giá lộ trình và học thử'));
   });
 

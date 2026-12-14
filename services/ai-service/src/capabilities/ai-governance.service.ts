@@ -4,7 +4,9 @@ import { z } from 'zod';
 import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 
-export const governanceFeatureKeys = ['learning-assistant', 'career-intelligence', 'research-advisor'] as const;
+export const governanceFeatureKeys = [
+  'learning-assistant', 'career-intelligence', 'creator-assistance', 'image-generation', 'transcription',
+] as const;
 export type GovernanceFeature = typeof governanceFeatureKeys[number];
 const featureSchema = z.object({ enabled: z.boolean() }).strict();
 const configSchema = z.object({ features: z.object(Object.fromEntries(
@@ -28,7 +30,7 @@ export class AiGovernanceError extends Error {
 }
 
 export function governanceDefaults(): GovernanceConfig {
-  return { features: { 'learning-assistant': { enabled: true }, 'career-intelligence': { enabled: true }, 'research-advisor': { enabled: true } } };
+  return { features: Object.fromEntries(governanceFeatureKeys.map(key => [key, { enabled: true }])) as GovernanceConfig['features'] };
 }
 
 function parseConfig(value: unknown): GovernanceConfig {
@@ -41,16 +43,20 @@ function parseConfig(value: unknown): GovernanceConfig {
   const legacyEnabled = legacy.enabled !== false;
   const enabled = (keys: string[]) => legacyEnabled && keys.every(key => old[key]?.enabled !== false);
   return { features: {
-    'learning-assistant': { enabled: enabled(['companion-text', 'operator-decision']) },
+    'learning-assistant': { enabled: enabled(['learning-assistant', 'companion-text', 'operator-decision', 'research-advisor', 'research-text']) },
     'career-intelligence': { enabled: enabled(['career-intelligence', 'career-roadmap-generation']) },
-    'research-advisor': { enabled: enabled(['research-text']) },
+    'creator-assistance': { enabled: enabled(['creator-assistance', 'creator-metadata', 'creator-metadata-titles']) },
+    'image-generation': { enabled: enabled(['image-generation', 'creator-path-thumbnail']) },
+    transcription: { enabled: enabled(['transcription']) },
   } };
 }
 
 export function governanceFeatureFor(capability: string): GovernanceFeature | undefined {
-  if (capability === 'companion-text' || capability === 'operator-decision') return 'learning-assistant';
-  if (capability === 'career-intelligence') return 'career-intelligence';
-  if (capability === 'research-text') return 'research-advisor';
+  if (['companion-text', 'operator-decision', 'research-text'].includes(capability)) return 'learning-assistant';
+  if (['career-intelligence', 'career-roadmap-generation'].includes(capability)) return 'career-intelligence';
+  if (['creator-metadata', 'creator-metadata-titles'].includes(capability)) return 'creator-assistance';
+  if (capability === 'creator-path-thumbnail') return 'image-generation';
+  if (capability === 'transcription') return 'transcription';
   return undefined;
 }
 

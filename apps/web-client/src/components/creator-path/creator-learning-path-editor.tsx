@@ -3,7 +3,7 @@ import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Image as ImageIcon, Plus, Save, Trash2 } from 'lucide-react';
 import type {
   CreatorLearningPathDocument,
@@ -32,6 +32,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { PageHeader } from '@/components/ui/page-header';
 import { toast } from '@/components/ui/toast';
 import { CreatorPathEditorLoading } from './creator-path-editor-loading';
+import { getActiveCreatorPathEditorSection, getCreatorPathEditorScrollTop } from './creator-path-editor-navigation';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -119,6 +120,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   const [document, setDocument] = useState<CreatorLearningPathDocument>(EMPTY_DOCUMENT);
   const [references, setReferences] = useState<CreatorLearningPathReferencesDto>({ courses: [], contents: [], items: [] });
   const [loading, setLoading] = useState(true);
+  const [activeEditorSection, setActiveEditorSection] = useState('path-information');
   const [saving, setSaving] = useState(false);
   const [savingQaConfiguration, setSavingQaConfiguration] = useState(false);
   const [disableQaConfirmationOpen, setDisableQaConfirmationOpen] = useState(false);
@@ -173,6 +175,36 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     return null;
   }, [document.stages, contentById, courseById]);
   const effectiveCoverUrl = thumbnailUrl ?? derivedCoverThumbnailUrl;
+  const editorSections = useMemo(() => [
+    { id: 'path-information', label: 'Thông tin lộ trình' },
+    { id: 'path-curriculum', label: 'Sắp xếp nội dung' },
+    ...(document.schemaVersion === 2 ? [{ id: 'path-pricing', label: 'Giá và học thử' }] : []),
+    { id: 'path-qa', label: 'Hỏi đáp (Q&A)' },
+    ...(path?.publicRevision !== null && path?.publicRevision !== undefined ? [{ id: 'path-admin-feedback', label: 'Phản hồi riêng với Admin' }] : []),
+  ], [document.schemaVersion, path?.publicRevision]);
+
+  useEffect(() => {
+    const scrollport = window.document.getElementById('creator-main-content')?.parentElement;
+    if (loading || !scrollport) return;
+    const syncActiveSection = () => {
+      const visibleSections = editorSections.flatMap(({ id }) => {
+        const section = window.document.getElementById(id);
+        return section ? [{ id, top: section.getBoundingClientRect().top }] : [];
+      });
+      const atBottom = scrollport.scrollTop > 0 && scrollport.scrollTop + scrollport.clientHeight >= scrollport.scrollHeight - 1;
+      const activeId = getActiveCreatorPathEditorSection(
+        visibleSections, scrollport.getBoundingClientRect().top + 25, atBottom, window.location.hash.slice(1),
+      );
+      setActiveEditorSection((current) => current === activeId ? current : activeId);
+    };
+    scrollport.addEventListener('scroll', syncActiveSection, { passive: true });
+    window.addEventListener('resize', syncActiveSection);
+    syncActiveSection();
+    return () => {
+      scrollport.removeEventListener('scroll', syncActiveSection);
+      window.removeEventListener('resize', syncActiveSection);
+    };
+  }, [editorSections, loading]);
 
   useEffect(() => {
     let active = true;
@@ -219,6 +251,22 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     setCanRetrySave(false);
     setNotice(null);
     setDocument(update);
+  }
+
+  function navigateToEditorSection(event: MouseEvent<HTMLAnchorElement>, id: string) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const scrollport = window.document.getElementById('creator-main-content')?.parentElement;
+    const section = window.document.getElementById(id);
+    if (!scrollport || !section) return;
+    event.preventDefault();
+    const scrollTop = getCreatorPathEditorScrollTop(
+      section.getBoundingClientRect().top,
+      scrollport.getBoundingClientRect().top,
+      scrollport.scrollTop,
+    );
+    scrollport.scrollTo({ top: scrollTop, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    window.history.replaceState(window.history.state, '', `#${id}`);
+    setActiveEditorSection(id);
   }
 
   function updateTitle(value: string) {
@@ -818,9 +866,9 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         <aside className="hidden xl:block"><nav aria-label="Các bước tạo lộ trình" className="sticky top-6 flex flex-col gap-3">
           <p className="text-sm font-semibold">Các bước tạo lộ trình</p>
           <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm text-muted-foreground">
-            {[["path-information", "Thông tin lộ trình"], ["path-curriculum", "Sắp xếp nội dung"], ...(document.schemaVersion === 2 ? [["path-pricing", "Giá và học thử"]] : []), ["path-qa", "Hỏi đáp (Q&A)"]].map(([id, label]) => <li key={id}><a href={`#${id}`} className="block rounded-lg px-2 py-2 hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{label}</a></li>)}
+            {editorSections.filter(({ id }) => id !== 'path-admin-feedback').map(({ id, label }) => <li key={id}><a href={`#${id}`} onClick={(event) => navigateToEditorSection(event, id)} aria-current={activeEditorSection === id ? 'location' : undefined} className={`block rounded-lg px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeEditorSection === id ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-primary/5 hover:text-primary'}`}>{label}</a></li>)}
           </ol>
-          {path.publicRevision !== null && <a href="#path-admin-feedback" className="px-2 py-2 text-sm text-muted-foreground hover:text-primary">Phản hồi riêng với Admin</a>}
+          {path.publicRevision !== null && <a href="#path-admin-feedback" onClick={(event) => navigateToEditorSection(event, 'path-admin-feedback')} aria-current={activeEditorSection === 'path-admin-feedback' ? 'location' : undefined} className={`rounded-lg px-2 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeEditorSection === 'path-admin-feedback' ? 'bg-primary/10 font-semibold text-primary' : 'text-muted-foreground hover:text-primary'}`}>Phản hồi riêng với Admin</a>}
           <p className="mt-3 text-xs leading-5 text-muted-foreground">Lưu bản nháp để tiếp tục hoàn thiện. Xuất bản khi bạn đã sẵn sàng chia sẻ với người học.</p>
         </nav></aside>
         </div>

@@ -98,8 +98,8 @@ function AdminOrdersContent() {
   const [hasError, setHasError] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('ALL');
-  const [search, setSearch] = useState('');
-  const [searchInput, setSearchInput] = useState('');
+  const search = searchParams.get('search')?.trim() ?? '';
+  const [searchInput, setSearchInput] = useState(search);
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
 
@@ -150,6 +150,19 @@ function AdminOrdersContent() {
     router.replace(query.toString() ? `${pathname}?${query}` : pathname, { scroll: false });
     setPage(1);
   };
+
+  function setSearch(value: string) {
+    const query = new URLSearchParams(searchParamsValue);
+    if (value) query.set('search', value);
+    else query.delete('search');
+    router.replace(query.size ? `${pathname}?${query}` : pathname, { scroll: false });
+  }
+
+  useEffect(() => {
+    setSearchInput(search);
+    setStatusFilter('ALL');
+    setPage(1);
+  }, [search]);
 
   function handleSearch(event: React.FormEvent) {
     event.preventDefault();

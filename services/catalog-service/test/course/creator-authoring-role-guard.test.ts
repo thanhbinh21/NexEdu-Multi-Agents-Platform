@@ -6,7 +6,6 @@ import { CourseController } from '../../src/modules/course/course.controller.js'
 import { ChapterController } from '../../src/modules/curriculum/api/chapter.controller.js';
 import { LessonController } from '../../src/modules/curriculum/api/lesson.controller.js';
 import { InstructorController } from '../../src/modules/instructor/instructor.controller.js';
-import { CategoryController } from '../../src/modules/category/category.controller.js';
 
 describe('Creator authoring route role metadata', () => {
   const routes = [
@@ -17,7 +16,6 @@ describe('Creator authoring route role metadata', () => {
     [ChapterController, 'createChapter'],
     [LessonController, 'createLesson'],
     [InstructorController, 'updateMyInstructorProfile'],
-    [CategoryController, 'createInstructorCategory'],
   ] as const;
 
   for (const [controller, method] of routes) {

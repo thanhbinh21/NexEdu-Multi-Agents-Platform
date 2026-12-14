@@ -1,109 +1,15 @@
-/**
- * Configurable USD cost estimation and safe operator error summaries for Admin AI operations.
- * Estimates NEVER alter CPM quota enforcement, Redis reservations, or provider billing truth.
- */
-
+// Dashboard estimates only. Provider accounting remains in the execution ledger.
 export type CostBasis = 'PROVIDER_REPORTED' | 'ESTIMATED_CONFIGURED' | 'MIXED' | 'UNPRICED';
 
-export type ModelUnitPricingMicros = {
-  inputMicrosPerMillion: number;
-  outputMicrosPerMillion: number;
-};
-
-/**
- * Default USD-micro per 1M token estimation rates for configured DeepSeek/Groq models.
- * Note: Gateway `api.xah.io/v1/models` currently reports vendor prices in `VND` without
- * an explicit USD unit FX scalar, so DeepSeek USD figures here are configurable reference estimates
- * (explicitly labeled as estimated in Admin UI, overrideable via `NEXEDU_AI_ESTIMATED_PRICING_JSON`).
- */
-const DEFAULT_ESTIMATED_PRICING: Readonly<Record<string, ModelUnitPricingMicros>> = {
-  'deepseek-v4.1-flash': { inputMicrosPerMillion: 140_000, outputMicrosPerMillion: 280_000 },
-  'deepseek-v4-flash': { inputMicrosPerMillion: 140_000, outputMicrosPerMillion: 280_000 },
-  'deepseek-chat': { inputMicrosPerMillion: 140_000, outputMicrosPerMillion: 280_000 },
-  'deepseek-reasoner': { inputMicrosPerMillion: 550_000, outputMicrosPerMillion: 2_190_000 },
-};
-
-function parsePositiveFinite(value: unknown): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
-  return value;
-}
-
-export function loadConfiguredUsagePricing(env: NodeJS.ProcessEnv = process.env): Map<string, ModelUnitPricingMicros> {
-  const rates = new Map<string, ModelUnitPricingMicros>(Object.entries(DEFAULT_ESTIMATED_PRICING));
-  const raw = env.NEXEDU_AI_ESTIMATED_PRICING_JSON?.trim();
-  if (!raw) return rates;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return rates;
-    for (const [key, entry] of Object.entries(parsed)) {
-      const normalizedKey = key.trim().toLowerCase();
-      if (!normalizedKey || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-      const obj = entry as Record<string, unknown>;
-      const inMicros = parsePositiveFinite(obj.inputMicrosPerMillion)
-        ?? (parsePositiveFinite(obj.inputUsdPerMillion) !== null ? Math.round(Number(obj.inputUsdPerMillion) * 1_000_000) : null);
-      const outMicros = parsePositiveFinite(obj.outputMicrosPerMillion)
-        ?? (parsePositiveFinite(obj.outputUsdPerMillion) !== null ? Math.round(Number(obj.outputUsdPerMillion) * 1_000_000) : null);
-      if (inMicros !== null && outMicros !== null) {
-        rates.set(normalizedKey, { inputMicrosPerMillion: inMicros, outputMicrosPerMillion: outMicros });
-      }
-    }
-  } catch {
-    // Ignore malformed optional override env so operational dashboard stays available.
-  }
-  return rates;
-}
-
-export function resolveConfiguredModelPricing(
-  model: string | null | undefined,
-  logicalModel: string | null | undefined,
-  pricing: ReadonlyMap<string, ModelUnitPricingMicros>,
-): ModelUnitPricingMicros | null {
-  for (const candidate of [logicalModel, model]) {
-    const normalized = candidate?.trim().toLowerCase();
-    if (normalized && pricing.has(normalized)) {
-      return pricing.get(normalized)!;
-    }
-  }
-  return null;
-}
-
-export function computeConfiguredTokenUsdMicros(
-  inputTokens: number,
-  outputTokens: number,
-  rate: ModelUnitPricingMicros,
+export function dashboardCostMicros(
+  route: { provider: string | null; model: string | null; logicalModel: string | null },
+  input: number,
+  output: number,
 ): number {
-  return Math.round((inputTokens * rate.inputMicrosPerMillion + outputTokens * rate.outputMicrosPerMillion) / 1_000_000);
-}
-
-export function estimateAttemptCostUsdMicros(
-  attempt: {
-    provider?: string | null;
-    model?: string | null;
-    logicalModel?: string | null;
-    observedInputTokens: number | null;
-    observedOutputTokens: number | null;
-    observedUsdMicros?: bigint | number | null;
-  },
-  pricing: ReadonlyMap<string, ModelUnitPricingMicros>,
-): { costUsdMicros: number | null; basis: Exclude<CostBasis, 'MIXED'> } {
-  const observed = attempt.observedUsdMicros != null ? Number(attempt.observedUsdMicros) : null;
-  if (observed !== null && Number.isFinite(observed) && observed > 0) {
-    return { costUsdMicros: observed, basis: 'PROVIDER_REPORTED' };
-  }
-  if (attempt.observedInputTokens === null || attempt.observedOutputTokens === null) {
-    return { costUsdMicros: null, basis: 'UNPRICED' };
-  }
-  if (observed === 0) {
-    return { costUsdMicros: 0, basis: 'PROVIDER_REPORTED' };
-  }
-  const rate = resolveConfiguredModelPricing(attempt.model, attempt.logicalModel, pricing);
-  if (!rate) {
-    return { costUsdMicros: null, basis: 'UNPRICED' };
-  }
-  return {
-    costUsdMicros: computeConfiguredTokenUsdMicros(attempt.observedInputTokens, attempt.observedOutputTokens, rate),
-    basis: 'ESTIMATED_CONFIGURED',
-  };
+  const provider = route.provider?.toLowerCase();
+  const deepSeek = provider === 'deepseek' || (provider === 'openai-compatible'
+    && /^deepseek(?:[-/]|$)/i.test(route.model || route.logicalModel || ''));
+  return deepSeek ? (input * 14 + output * 28) / 100 : 0;
 }
 
 /**

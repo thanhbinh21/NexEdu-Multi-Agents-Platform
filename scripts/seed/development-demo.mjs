@@ -392,32 +392,15 @@ function persistBackendCategory(receipt, category, persist) {
   return backendCategory;
 }
 
-export async function ensureDemoCategory(api, creatorToken, adminToken, receipt, { persist = saveDemoReceipt } = {}) {
-  const readCategories = async () => exactBackendCategory(responseData(await api(
+export async function ensureDemoCategory(api, creatorToken, receipt, { persist = saveDemoReceipt } = {}) {
+  const category = exactBackendCategory(responseData(await api(
     '/course/api/categories', { token: creatorToken },
   )));
 
-  let category = await readCategories();
   if (!category) {
-    const createdResponse = await api('/course/api/admin/categories', {
-      method: 'POST', token: adminToken,
-      body: { name: 'Backend', slug: 'backend', order: 0 },
-    });
-    if (createdResponse?.status === 409) {
-      category = await readCategories();
-      if (!category) throw new Error('Backend category create conflicted, but exact Backend/backend readback is absent.');
-    } else {
-      const created = responseData(createdResponse);
-      if (!created?.id || created.name !== 'Backend' || created.slug !== 'backend') {
-        throw new Error('Admin category create response did not confirm exact Backend/backend identity.');
-      }
-      category = await readCategories();
-      if (!category || category.id !== created.id) {
-        throw new Error('Admin-created Backend category did not match the exact category readback.');
-      }
-    }
+    if (receipt.backendCategory) throw new Error("Recorded Backend category is missing.");
+    return { id: undefined, slug: undefined };
   }
-
   const recorded = persistBackendCategory(receipt, category, persist);
   return { id: recorded.id, slug: recorded.slug };
 }
@@ -642,7 +625,7 @@ async function seedFreeCourse(fixture, creator, admin, learner, receipt) {
     throw new Error('Development demo receipt belongs to a different Creator or Course fixture; refusing to continue.');
   }
 
-  const category = await ensureDemoCategory(ownerApi, creator.token, admin.token, receipt);
+  const category = await ensureDemoCategory(ownerApi, creator.token, receipt);
   if (checkpoint && (checkpoint.categoryId !== category.id || checkpoint.categorySlug !== category.slug)) {
     throw new Error('Recorded Course category no longer matches the live Backend category; refusing to rewrite the draft.');
   }

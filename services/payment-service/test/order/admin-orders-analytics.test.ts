@@ -169,7 +169,12 @@ describe('OrderController admin orders analytics', () => {
     const controller = new OrderController(prisma as never);
 
     await controller.getAdminOrders({
-      query: { search: 'NEXEDU-42' },
+      query: {
+        search: 'NEXEDU-42',
+        from: '2026-11-01T17:00:00.000Z',
+        to: '2026-12-01T17:00:00.000Z',
+        toExclusive: 'true',
+      },
       headers: { 'x-trace-id': 'trace-admin-orders-search' },
     } as never, response as never);
 
@@ -182,6 +187,7 @@ describe('OrderController admin orders analytics', () => {
         ],
       }),
     }));
+    expect(prisma.order.findMany.mock.calls[0][0].where.createdAt).toBeUndefined();
     const timelineQuery = prisma.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
     expect(timelineQuery.sql).toContain('ILIKE');
     expect(timelineQuery.values).toContain('%NEXEDU-42%');

@@ -17,15 +17,17 @@ describe('Admin AI feature governance authorization', () => {
     const response = { status: vi.fn() };
     const result = await controller.get(request, response) as any;
     expect(verifyAdmin).toHaveBeenCalledWith('current-token', 'admin', 'trace');
-    expect(Object.keys(result.data.config.features)).toEqual(['learning-assistant', 'career-intelligence', 'research-advisor']);
+    expect(Object.keys(result.data.config.features)).toEqual([
+      'learning-assistant', 'career-intelligence', 'creator-assistance', 'image-generation', 'transcription',
+    ]);
     expect(result.data.config.models).toBeUndefined();
   });
 
   it('requires current ENV Admin and step-up for a feature change, without an AI capability grant', async () => {
     const verifyAdmin = vi.spyOn(AdminActorClient.prototype, 'assertAdminActor').mockResolvedValue(undefined);
     vi.mocked(consumeAdminReauthProof).mockResolvedValue({ valid: true, code: 200, message: 'OK' });
-    const mutation = { expectedRevision: 4, idempotencyKey: 'pause-research', reason: 'Maintenance',
-      features: { 'research-advisor': { enabled: false } } };
+    const mutation = { expectedRevision: 4, idempotencyKey: 'pause-learning-ai', reason: 'Maintenance',
+      features: { 'learning-assistant': { enabled: false } } };
     const update = vi.fn(async (_actor: string, _mutation: unknown, authorize: () => Promise<void>) => {
       await authorize();
       return { revision: 5, config: governanceDefaults(), receiptId: 'receipt', replayed: false };

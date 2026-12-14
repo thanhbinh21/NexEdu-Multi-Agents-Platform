@@ -22,15 +22,18 @@ describe('Admin AI dashboard', () => {
     for (const name of [
       'NexEdu AI',
       'Career AI',
-      'Nghiên cứu lịch sử',
-      'Tổng Provider Requests',
-      'Kết quả Request',
-      'Tổng Token Usage',
-      'Chi phí USD Ước tính',
-      'Các requests AI gần đây',
+      'Hỗ trợ Creator',
+      'Tạo ảnh bằng AI',
+      'Transcript và dịch thuật',
+      'Tổng yêu cầu AI',
+      'Kết quả xử lý',
+      'Tổng token',
+      'Chi phí ước tính (USD)',
+      'Yêu cầu AI gần đây',
     ]) {
       expect(html).toContain(name);
     }
+    expect(html).not.toContain('Nghiên cứu lịch sử');
     expect(html).not.toContain('Báo cáo sử dụng AI lịch sử');
     expect(html).not.toContain('Dữ liệu demo synthetic');
     expect(html).not.toContain('Lịch sử Neon');
@@ -72,7 +75,7 @@ describe('Admin AI dashboard', () => {
   });
 
   it('patches one durable feature group at a time', () => {
-    for (const key of ['learning-assistant', 'career-intelligence', 'research-advisor'] as const) {
+    for (const key of ['learning-assistant', 'career-intelligence', 'creator-assistance', 'image-generation', 'transcription'] as const) {
       expect(featureTogglePatch(key, false)).toEqual({ features: { [key]: { enabled: false } } });
     }
   });
@@ -81,7 +84,8 @@ describe('Admin AI dashboard', () => {
     expect(formatAiUsageMetric(null)).toBe('Chưa đủ dữ liệu');
     expect(formatAiUsageMetric(undefined)).toBe('Chưa đủ dữ liệu');
     expect(formatAiUsageMetric(0)).toBe('0');
-    expect(formatEstimatedUsdMicros(null)).toBe('Chưa có đơn giá');
+    expect(formatEstimatedUsdMicros(null)).toBe('Chưa ghi nhận');
+    expect(formatEstimatedUsdMicros(0)).toBe('$0.0000');
     expect(formatEstimatedUsdMicros(1500)).toBe('~$0.0015');
   });
 

@@ -1692,7 +1692,7 @@ export class OrderController {
           { userId: { contains: search, mode: 'insensitive' } },
         ];
       }
-      if (hasDateRange) {
+      if (hasDateRange && !search) {
         where.createdAt = {
           gte: from,
           ...(toExclusive ? { lt: to } : { lte: to }),

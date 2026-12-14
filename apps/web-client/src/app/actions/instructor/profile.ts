@@ -13,7 +13,6 @@ import type {
   MediaUploadRequestInput,
   PresignedUploadDto,
   CourseCurriculumDto,
-  CourseCategoryDto,
   InstructorProfileDto,
   PublicInstructorCardDto,
   InstructorCourseSummaryDto,
