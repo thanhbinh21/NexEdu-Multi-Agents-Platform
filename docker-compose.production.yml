@@ -22,6 +22,21 @@ x-service-defaults: &service-defaults
     NODE_OPTIONS: --max-old-space-size=192
   networks: [default]
 
+# Neither auth counters nor active AI permits may be evicted.
+x-redis-defaults: &redis-defaults
+  image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+  restart: unless-stopped
+  logging: *production-logging
+  mem_limit: 128m
+  command: >-
+    redis-server --maxmemory 64mb --maxmemory-policy noeviction
+    --appendonly yes --appendfsync everysec --save ""
+  healthcheck:
+    test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+
 services:
   otel-collector:
     profiles: [monitoring]
@@ -157,30 +172,26 @@ services:
       AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
       NEXEDU_PROCESS_ROLE: api
       JWT_SECRET: ${KONG_JWT_SECRET:?Set KONG_JWT_SECRET in .env.production}
-      REDIS_URL: ${REDIS_URL:?Set REDIS_URL in .env.production}
-    networks: [default, ai-internal]
+      REDIS_URL: redis://redis-auth:6379
+    networks: [default, ai-internal, auth-internal]
+    depends_on:
+      redis-auth:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3001/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3
 
-  # Shared cache and expiring AI worker permits. Do not evict live permits.
+  redis-auth:
+    <<: *redis-defaults
+    volumes: [redis-auth-data:/data]
+    networks: [auth-internal]
+
   redis-cache:
-    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-    restart: unless-stopped
-    logging: *production-logging
-    mem_limit: 128m
-    command: >-
-      redis-server --maxmemory 64mb --maxmemory-policy noeviction
-      --appendonly yes --appendfsync everysec --save ""
+    <<: *redis-defaults
     volumes: [redis-cache-data:/data]
     networks: [cache-internal]
-    healthcheck:
-      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
 
   catalog-service:
     <<: *service-defaults
@@ -519,6 +530,7 @@ services:
       retries: 3
 
 volumes:
+  redis-auth-data:
   redis-cache-data:
   observability-prometheus-data: !override {}
   course-postgres-data: !override {}
@@ -526,6 +538,8 @@ volumes:
   grafana-settings:
 
 networks:
+  auth-internal:
+    internal: true
   cache-internal:
     internal: true
   default: !override
