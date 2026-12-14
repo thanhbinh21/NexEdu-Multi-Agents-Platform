@@ -2223,12 +2223,10 @@ export class AiProviderRegistry {
   }
 
   getCapabilityCandidates(capability: AiCapability, authorityActive = false,
-    operation?: AiCapabilityRequest['operation']): ProviderProfile[] {
+    _operation?: AiCapabilityRequest['operation']): ProviderProfile[] {
     const policy = loadAiPolicy(process.env, authorityActive);
     if (!aiCapabilitySchema.safeParse(capability).success) throw new AiProviderInputError();
-    const candidates = policy.capabilityCandidates[capability];
-    return capability === 'career-intelligence' && operation === 'ROADMAP_GENERATION'
-      ? [...candidates].reverse() : candidates;
+    return policy.capabilityCandidates[capability];
   }
 
   getAgentRoutingStatus(env: NodeJS.ProcessEnv = process.env): { enabled: boolean; reasonCode?: 'AGENT_ROUTING_LEGACY_PROFILE_ACTIVE' } {

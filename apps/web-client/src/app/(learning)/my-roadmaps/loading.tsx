@@ -1,7 +1,15 @@
+'use client';
+
+import { usePathname } from 'next/navigation';
+import { AiWorkspaceAuthLoading } from '@/components/ai/ai-workspace-shell';
 import { LearnerWorkspaceShell } from '@/components/dashboard/learner-workspace-shell';
 import { Skeleton } from '@/components/ui/empty-state';
 
 export default function MyRoadmapsLoading() {
+  if (usePathname() === '/my-roadmaps/intelligence') {
+    return <AiWorkspaceAuthLoading label="Đang tải lộ trình từ CV/JD…" />;
+  }
+
   return (
     <LearnerWorkspaceShell>
       <div className="space-y-6" role="status" aria-live="polite" aria-label="Đang tải lộ trình của bạn">

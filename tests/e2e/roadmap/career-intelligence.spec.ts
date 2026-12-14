@@ -72,6 +72,30 @@ for (const { locale, kinds, cv, jd } of careerAiScenarios) {
   });
 }
 
+test('CV/JD navigation never renders the personal library loading screen', async ({ page }) => {
+  await loginAs(page, process.env.E2E_STUDENT_FREE_EMAIL!, process.env.E2E_PASSWORD!, '/roadmaps');
+  await page.evaluate(() => {
+    const library = '[aria-label="Đang tải lộ trình của bạn"]';
+    new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node instanceof Element && (node.matches(library) || node.querySelector(library))) {
+          document.documentElement.dataset.libraryFlashed = 'true';
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.getByRole('button', { name: 'NexEdu AI', exact: true }).click();
+  await page.getByRole('link', { name: /Lộ trình từ CV \/ JD/ }).click();
+  await expect(page.getByTestId('career-source-cv')).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(origin + '/my-roadmaps/intelligence');
+  await expect(page.locator('html')).not.toHaveAttribute('data-library-flashed', 'true');
+  await page.goBack();
+  await expect(page).toHaveURL(origin + '/roadmaps');
+  await page.goForward();
+  await expect(page.getByTestId('career-source-jd')).toBeVisible();
+  await expect(page.locator('html')).not.toHaveAttribute('data-library-flashed', 'true');
+});
+
 for (const kinds of [['CV'], ['JD'], ['CV', 'JD']]) {
   test(`standard ${kinds.join('+')} saves and reopens through the builder`, async ({ page }) => {
     await login(page);
