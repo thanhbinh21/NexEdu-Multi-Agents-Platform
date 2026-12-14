@@ -1,5 +1,34 @@
 # Danh mục hình báo cáo
 
+## RPT-045 — Giao diện học viên, 14/12/2026
+
+Ảnh từ [đợt kiểm tra giao diện ngày 13/12](../../reports/ui-redesign-2026-12-13/after/) trong môi trường phát triển. Chín ảnh giao diện còn lại giữ mốc thực nghiệm ngày 07/12. Hình 4.14 giữ bản RPT-043.
+
+| Hình | Tệp | Đối tượng Google Docs |
+|---|---|---|
+| 4.3 | [Không gian học tập](UI-002-learner-workspace/dashboard.png) | `kix.54508xj2do9e` |
+| 4.4 | [Lộ trình](UI-002-learner-workspace/my-roadmaps.png) | `kix.4xaj1sel0t3h` |
+| 4.5 | [Khóa học](UI-002-learner-workspace/courses.png) | `kix.8cqttvo4qy3d` |
+| 4.12 | [Đơn hàng](UI-002-learner-workspace/orders.png) | `kix.g3kfe4ercksj` |
+
+## RPT-043 — Hình 4.14, 14/12/2026
+
+[REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0), mục 4.6.2, Hình 4.14. Kiến trúc triển khai NexEdu trên AWS, đối tượng `kix.xkwuyl3papwl`. [Draw.io](ARCH-017-target-deployment/ARCH-017-report.drawio) · [SVG](ARCH-017-target-deployment/ARCH-017-report.svg) · [PNG](ARCH-017-target-deployment/ARCH-017-report.png). Bản cho báo cáo dùng cấu hình 8 GB, PostgreSQL của Catalog và AI trên Lightsail, bốn dịch vụ trên Neon và Redis bên ngoài. Đối chiếu [hồ sơ triển khai](../../deployment/NEXEDU-PRODUCTION-DEPLOYMENT-MASTER-PLAN.md), [biên bản 13/12](../../superpowers/plans/2026-12-13-sync-redeploy.md) và [Compose](../../../docker-compose.production.yml). Kiểm tra XML và kết xuất cục bộ từ cùng mô hình bằng SVG và Sharp. Hình 4.1–4.13 giữ nguyên ảnh gốc của đợt thực nghiệm.
+
+## RPT-042 — Chương 3, 14/12/2026
+
+[REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0) dùng các hình sau thay cho các mục tương ứng trong lịch sử. Mỗi nguồn có SVG và PNG cùng tên. Hai sơ đồ UC-21 là bản vẽ mới. Ba hình khác giữ nền gốc từ Docs và có lớp nhãn chỉnh sửa được trong Draw.io.
+
+| Hình | Nội dung | Nguồn | Đối tượng Docs |
+| --- | --- | --- | --- |
+| 3.1 | Sơ đồ Use Case tổng quát của NexEdu | [UC-001](UC-001-nexedu-overview/UC-001-report.drawio) | kix.mqixyrbo1bud |
+| 3.42 | Sơ đồ hoạt động UC-21 — Tra cứu lịch sử đơn hàng | [ACT-060](ACT-060-order-history/ACT-060.drawio) | kix.jyxfma8337kz |
+| 3.43 | Sơ đồ tuần tự UC-21 — Tra cứu lịch sử đơn hàng | [SEQ-053](SEQ-053-order-history/SEQ-053.drawio) | kix.woq02it9u713 |
+| 3.52 | Kiến trúc tổng thể của NexEdu | [ARCH-001](ARCH-001-system/ARCH-001-report.drawio) | kix.6rh6v7vmhqee |
+| 3.67 | Cấu trúc điều hướng giữa khám phá, học tập và không gian theo vai trò | [NAV-001](NAV-001-navigation/NAV-001-report.drawio) | kix.6peayndgv0dz |
+
+Đối chiếu [thao tác quản trị](../../../apps/web-client/src/app/actions/admin/orders.ts), [lịch sử sự kiện Payment](../../../services/payment-service/src/event-history/event-history.controller.ts), [kiến trúc vận hành](../../deployment/NEXEDU-PRODUCTION-DEPLOYMENT-MASTER-PLAN.md) và [bản triển khai 13/12](../../superpowers/plans/2026-12-13-sync-redeploy.md). Cả năm nguồn qua kiểm tra XML. Render tại chỗ bằng SVG và Sharp vì máy không có Draw.io Desktop.
+
 > **SSRC - CLOSED BY PO (11/12/2026).** Stop SSRC research, development, expansion and pending SSRC qualification/LIVE/demo work under the [PO decision](../../../AGENT-POLICY.md#po-closure-and-branch-direction--2026-12-11). Earlier SSRC continuation or reopening proposals below are historical. Preserve scientific records, evidence/accounting and existing integrated NexEdu behavior. Continue NexEdu development on `binhdevk4`; sync back to `deploy` and deploy Production only when PO requests.
 
 ## RPT-039 — Ma trận kiểm chứng native trên Slides, 10/12/2026

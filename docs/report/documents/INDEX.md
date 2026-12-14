@@ -1,5 +1,33 @@
 # Danh mục tài liệu báo cáo
 
+## RPT-045 — Đồng bộ phần đầu, hình minh họa và phụ lục, 14/12/2026
+
+[REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0) đã cập nhật Abstract, Lời mở đầu, Chương 4 và Phụ lục 1, 3, 4 theo [hồ sơ triển khai](../../deployment/NEXEDU-PRODUCTION-DEPLOYMENT-MASTER-PLAN.md) và [biên bản 13/12](../../superpowers/plans/2026-12-13-sync-redeploy.md). Giữ nguyên phân công và số liệu tài chính giả định. [Bốn ảnh giao diện](../figures/INDEX.md) có mốc kiểm tra riêng. Danh mục 82 hình và 76 bảng dùng số trang tĩnh theo trang in. Mục lục tự động gồm 198 dòng sau khi người dùng làm mới.
+
+## RPT-044 — Chương 5 sau triển khai, 14/12/2026
+
+Đã cập nhật 15 đoạn thuộc mục 5.1–5.4 trong [REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0). Đối chiếu Chương 4, [biên bản phát hành 13/12](../../superpowers/plans/2026-12-13-sync-redeploy.md) và [hồ sơ vận hành](../../deployment/NEXEDU-PRODUCTION-DEPLOYMENT-MASTER-PLAN.md). Đã phân biệt kiểm tra truy cập với đo tải dài hạn, thử Mux với lỗi YouTube và khôi phục hai cơ sở dữ liệu với diễn tập toàn hệ thống. Đọc lại khớp phạm vi chỉnh sửa. Đã kiểm tra bốn trang in 199–202 và trang đầu tài liệu tham khảo. Bản kết xuất 236 trang. Không chạy thử nghiệm mới trên máy chủ.
+
+## RPT-043 — Chương 4 sau triển khai, 14/12/2026
+
+Đã sửa [REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0), phân biệt thực nghiệm phát triển 07/12 với [kiểm tra phát hành 13/12](../../superpowers/plans/2026-12-13-sync-redeploy.md). Giữ lỗi YouTube, kết quả SQL và các ca bỏ qua. Kết quả đối chứng Mux trên bản nháp chỉ áp dụng cho cấu hình đã thử. Đã cập nhật [Hình 4.14](../figures/ARCH-017-target-deployment/ARCH-017-report.drawio), đối chiếu 13 ảnh giao diện gốc, ba bảng và các chú thích. Đọc lại nội dung và kiểm tra bản kết xuất 236 trang, Chương 4 ở trang PDF 191–216. Bảng 4.2 và chú thích cùng trang 210. Bảng 4.1 và 4.3 tiếp tục qua nhiều trang. Chưa nghiệm thu toàn bộ bản in. Không chạy kiểm thử mới trên máy chủ.
+
+## RPT-042 — Chương 3 sau triển khai, 14/12/2026
+
+Đã cập nhật [REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0). UC-21 mô tả tra cứu lịch sử đơn hàng theo Payment, dữ liệu hoàn tiền chỉ để tra cứu. UC-23 nêu điều kiện tất toán theo [biên bản 13/12](../../superpowers/plans/2026-12-13-sync-redeploy.md). Đã cập nhật quy tắc học thử, vị trí dữ liệu, bộ nhớ học tập, bản chép lời video và điều hướng quản trị. Luồng Cloudflare mô tả mã nguồn e73de15b, chưa xác nhận phiên bản này chạy trên máy chủ.
+
+Đã đối chiếu tên và khả năng nhận NULL của 209 cột trong 28 bảng đặc tả với Prisma. Đọc lại nội dung và kiểm tra danh mục của 25 ca sử dụng, 65 bảng, 67 hình. [Năm hình cập nhật](../figures/INDEX.md) và bảng UC-21, UC-23 đã được kiểm tra bố cục theo từng trang liên quan. Bản render 236 trang, chưa nghiệm thu toàn bộ bản in hoặc làm mới mục lục tự động.
+
+## RPT-041 — Hoàn tất đồng bộ mục 4.6 và 5.3, 14/12/2026
+
+Đã cập nhật [REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0) theo [kết quả triển khai 13/12](../../superpowers/plans/2026-12-13-sync-redeploy.md) và [cấu hình giám sát](../../deployment/NEXEDU-PRODUCTION-DEPLOYMENT-MASTER-PLAN.md). Đọc lại 14 đoạn gồm chú thích Hình 4.14 và dòng tương ứng trong danh mục hình. Tiêu đề, kiểu chữ và ảnh gốc được giữ nguyên. Đã xử lý phần còn lại của RPT-040. Chưa kiểm tra phân trang sau sửa.
+
+## RPT-040 — Chương 1 và 2 sau triển khai, 14/12/2026
+
+Đã sửa 37 đoạn trong [REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0). Đối chiếu [biên bản triển khai 13/12](../../superpowers/plans/2026-12-13-sync-redeploy.md), cấu hình Compose và mã nguồn. Phân biệt kiểm thử phát triển với kiểm tra HTTPS sau phát hành. Đã đọc lại đủ 37 đoạn, đối chiếu tiêu đề, kiểu chữ, Bảng 1.1 và đối tượng Hình 2.1. Chưa kiểm tra phân trang. Checkout thiếu references/README.md, áp dụng quy tắc mẫu trong AGENTS.md và README.md của kho báo cáo.
+
+Ngoài phạm vi lần này, cần đồng bộ mục 4.6 và 5.3 về AWS, HTTPS và phát hành ảnh container. Giữ riêng kết quả thực nghiệm theo thời điểm đo.
+
 > **SSRC - CLOSED BY PO (11/12/2026).** Stop SSRC research, development, expansion and pending SSRC qualification/LIVE/demo work under the [PO decision](../../../AGENT-POLICY.md#po-closure-and-branch-direction--2026-12-11). Earlier SSRC continuation or reopening proposals below are historical. Preserve scientific records, evidence/accounting and existing integrated NexEdu behavior. Continue NexEdu development on `binhdevk4`; sync back to `deploy` and deploy Production only when PO requests.
 
 ## RPT-039 — SSRC-II-2026: hoàn thiện khoa học slide, 10/12/2026

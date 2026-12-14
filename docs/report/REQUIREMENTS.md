@@ -1,5 +1,29 @@
 # Sổ yêu cầu báo cáo NexEdu
 
+## RPT-045 — Đồng bộ toàn báo cáo sau triển khai, 14/12/2026
+
+Người dùng yêu cầu sửa các phần còn lệch với repo sau triển khai, ngoại trừ phân công công việc. Giữ nguyên mục 1.8, Bảng 1.1, Phụ lục 2 và các ô phân công trong kế hoạch, nhật ký. Người dùng đã làm mới mục lục Google Docs hai lần. Khi dàn trang lại cần đối chiếu cả số trang ghi trực tiếp trong danh mục hình và bảng.
+
+## RPT-044 — Đối chiếu Chương 5 sau triển khai, 14/12/2026
+
+Người dùng yêu cầu rà soát và chỉnh trực tiếp Chương 5 của REPORT_NEXEDU theo repo sau triển khai. Đối chiếu kết luận, giới hạn và hướng nâng cao chất lượng với kết quả thực nghiệm ở Chương 4. Giữ riêng kết quả kiểm tra trên máy chủ và kết quả trong môi trường phát triển.
+
+## RPT-043 — Đối chiếu Chương 4 sau triển khai, 14/12/2026
+
+Người dùng yêu cầu rà soát và sửa trực tiếp Chương 4 của REPORT_NEXEDU sau triển khai. Giữ kết quả thực nghiệm theo nguồn, môi trường và ngày quan sát. Phân biệt giao diện phát triển ngày 07/12 với các kiểm tra khi phát hành ngày 13/12.
+
+## RPT-042 — Đối chiếu Chương 3 sau triển khai, 14/12/2026
+
+Người dùng yêu cầu kiểm tra và sửa trực tiếp Chương 3 của REPORT_NEXEDU theo repo hiện hành sau triển khai. Giữ số thứ tự của 25 ca sử dụng và đồng bộ các mục liên quan trong danh mục. Các mô tả thiết kế dựa vào mã nguồn, nhận định vận hành dựa vào biên bản triển khai.
+
+## RPT-041 — Đồng bộ mục 4.6 và 5.3, 14/12/2026
+
+Người dùng mở rộng RPT-040 để cập nhật hai mục theo thực tế triển khai. Phân biệt kiểm tra truy cập sau phát hành với thực nghiệm phát triển và khôi phục thử từng cơ sở dữ liệu với khôi phục toàn hệ thống.
+
+## RPT-040 — Rà soát Chương 1 và 2 sau triển khai, 14/12/2026
+
+Người dùng xác nhận NexEdu đã triển khai và yêu cầu kiểm tra, sửa trực tiếp hai chương đầu của REPORT_NEXEDU. Theo phản hồi trong phiên, giữ nguyên Bảng 1.1, không bổ sung phân công. Phạm vi không bao gồm các chương sau.
+
 ## Use Case tổng quát — 12/12/2026
 
 Cập nhật trực tiếp [nguồn draw.io](figures/USECASE_ALL/nexedu-usecase.drawio) trên một trang với 30–40 mục tiêu nghiệp vụ đã triển khai. Đối chiếu quyền, nhà cung cấp và quan hệ UML với mã nguồn và ADR. Kiểm tra bản render trước khi bàn giao. Phạm vi chỉ gồm sơ đồ cục bộ, chưa chèn vào Google Docs.
