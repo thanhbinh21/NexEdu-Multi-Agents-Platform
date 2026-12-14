@@ -39,7 +39,6 @@ const TYPE_OPTIONS = [
   { label: 'ENROLLMENT_CREATED', value: 'ENROLLMENT_CREATED' },
   { label: 'COURSE_COMPLETED', value: 'COURSE_COMPLETED' },
   { label: 'EARNING_AVAILABLE', value: 'EARNING_AVAILABLE' },
-  { label: 'EARNING_HELD', value: 'EARNING_HELD' },
   { label: 'PAYOUT_UPDATED', value: 'PAYOUT_UPDATED' },
   { label: 'SUPPORT_CASE_UPDATED', value: 'SUPPORT_CASE_UPDATED' },
   { label: 'MODERATION_DECISION', value: 'MODERATION_DECISION' },

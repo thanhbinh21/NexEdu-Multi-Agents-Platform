@@ -91,7 +91,7 @@ const statusLabelMap: Record<string, string> = {
   VISIBLE: 'Đang hiển thị',
   LOCKED: 'Đã khóa',
   HOLD: 'Tạm giữ',
-  HELD: 'Đang tạm giữ',
+  HELD: 'Tạm giữ (lịch sử)',
   AVAILABLE: 'Khả dụng',
   PENDING_APPROVAL: 'Chờ phê duyệt',
   SUPERSEDED: 'Đã thay thế',

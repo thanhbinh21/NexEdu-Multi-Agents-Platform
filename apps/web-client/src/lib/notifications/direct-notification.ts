@@ -46,6 +46,7 @@ export async function sendDirectNotification(input: Input): Promise<{
 
 export function canRetryNotification(item: AdminNotificationHistoryDto): boolean {
   if (item.status !== 'FAILED' || item.channel !== 'EMAIL') return false;
+  if (item.type === 'EARNING_HELD') return false;
   if (item.sourceService === 'auth-service' || item.metadata?.securityEventType) return false;
   if (item.lastError === 'EMAIL_DELIVERY_UNCERTAIN') return false;
   if (item.sourceResourceType === 'DUAL_NOTIFICATION') {

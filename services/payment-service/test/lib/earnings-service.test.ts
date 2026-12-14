@@ -2,14 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const database = vi.hoisted(() => ({
   $transaction: vi.fn(),
-  order: { findMany: vi.fn() },
-  instructorEarning: { findMany: vi.fn() },
 }));
 const audit = vi.hoisted(() => ({ writeAuditLog: vi.fn() }));
 
 vi.mock('../../src/lib/audit.js', () => audit);
 
-const { createInstructorEarning, createInstructorEarningForCompletedOrder, releaseMatureInstructorEarnings, startEarningReleaseWorker, stopEarningReleaseWorker } = await import('../../src/lib/earnings-service.js');
+const { createInstructorEarning, createInstructorEarningForCompletedOrder } = await import('../../src/lib/earnings-service.js');
 
 function setup(orderOverrides: Record<string, unknown> = {}, existingEarning: unknown = null) {
   const tx = {
@@ -74,7 +72,7 @@ describe('createInstructorEarning', () => {
     }));
   });
 
-  it('keeps new policy-backed earnings held until the snapped availability time', async () => {
+  it('makes new policy-backed earnings available when payment completes', async () => {
     const tx = setup({
       paidAt: new Date('2026-01-01T00:00:00.000Z'),
       commercialPolicySnapshot: { earningHoldHours: 168 },
@@ -89,13 +87,13 @@ describe('createInstructorEarning', () => {
     } as never, new Date('2026-01-01T00:00:00.000Z'));
 
     expect(tx.instructorEarning.create).toHaveBeenCalledWith({ data: expect.objectContaining({
-      status: 'HELD',
-      availableAt: new Date('2026-01-08T00:00:00.000Z'),
+      status: 'AVAILABLE',
+      availableAt: new Date('2026-01-01T00:00:00.000Z'),
     }) });
     expect(tx.outboxEvent.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({
-        topic: 'payment.earning.held.v1',
-        payload: expect.objectContaining({ available_at: '2026-01-08T00:00:00.000Z', amount_vnd: 60, gross_amount_vnd: 100, platform_fee_vnd: 40 }),
+        topic: 'payment.earning.available.v1',
+        payload: expect.objectContaining({ available_at: '2026-01-01T00:00:00.000Z', amount_vnd: 60, gross_amount_vnd: 100, platform_fee_vnd: 40 }),
       }),
     }));
   });
@@ -131,53 +129,5 @@ describe('createInstructorEarning', () => {
     await expect(createInstructorEarning(database as never, '11111111-1111-4111-8111-111111111111', 'instructor-1', 'course-1', 100)).rejects.toThrow(/does not match accepted order/);
 
     expect(tx.instructorEarning.create).not.toHaveBeenCalled();
-  });
-
-  it('publishes the stored split when HELD becomes AVAILABLE', async () => {
-    const tx = setup();
-    const order = await tx.order.findUnique();
-    const earning = await tx.instructorEarning.create({ data: {
-      instructorId: order.instructorId, orderId: order.id, grossAmount: 100, netAmount: 60, platformFee: 40,
-    } });
-    database.instructorEarning.findMany.mockResolvedValue([earning]);
-    database.order.findMany.mockResolvedValue([order]);
-    Object.assign(tx.instructorEarning, { updateMany: vi.fn().mockResolvedValue({ count: 1 }) });
-    expect(await releaseMatureInstructorEarnings(database as never)).toBe(1);
-    expect(tx.outboxEvent.upsert.mock.calls[0][0].create).toMatchObject({
-      topic: 'payment.earning.available.v1',
-      payload: { creator_id: 'instructor-1', gross_amount_vnd: 100, platform_fee_vnd: 40, amount_vnd: 60 },
-    });
-  });
-
-  it('does not release held earnings if a refund commits before the hold worker gets the order lock', async () => {
-    database.instructorEarning.findMany.mockResolvedValue([{
-      id: 'earning-1', orderId: 'order-1', instructorId: 'instructor-1', courseId: 'course-1', creatorPathId: null,
-    }]);
-    database.order.findMany.mockResolvedValue([{ id: 'order-1' }]);
-    const tx = {
-      $queryRaw: vi.fn(),
-      order: { findUnique: vi.fn().mockResolvedValue({ status: 'REFUNDED' }) },
-      instructorEarning: { updateMany: vi.fn() },
-    };
-    database.$transaction.mockImplementation((callback) => callback(tx));
-
-    await expect(releaseMatureInstructorEarnings(database as never, new Date('2026-01-09T00:00:00.000Z'))).resolves.toBe(0);
-    expect(tx.$queryRaw).toHaveBeenCalledOnce();
-    expect(tx.instructorEarning.updateMany).not.toHaveBeenCalled();
-  });
-
-  it('leaves unclaimed held earnings for the next worker when shutdown begins during its query', async () => {
-    let release!: (rows: unknown[]) => void;
-    let entered!: () => void;
-    const started = new Promise<void>(resolve => { entered = resolve; });
-    database.instructorEarning.findMany.mockImplementation(() => { entered(); return new Promise(resolve => { release = resolve; }); });
-    database.order.findMany.mockResolvedValue([{ id: 'order-1' }]);
-    database.$transaction.mockResolvedValue(0);
-    startEarningReleaseWorker(database as never);
-    await started;
-    const stopping = stopEarningReleaseWorker();
-    release([{ id: 'earning-1', orderId: 'order-1' }]);
-    await stopping;
-    expect(database.$transaction).not.toHaveBeenCalled();
   });
 });

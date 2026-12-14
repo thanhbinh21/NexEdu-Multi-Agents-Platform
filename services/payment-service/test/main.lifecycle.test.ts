@@ -11,8 +11,6 @@ vi.mock('../src/lib/sepay.js', () => ({ loadSePayConfig: vi.fn() }));
 vi.mock('../src/lib/outbox.js', () => ({ startPaymentOutboxWorker: vi.fn(), stopPaymentOutboxWorker: mocks.stop }));
 vi.mock('../src/lib/notification-outbox.js', () => ({ startPaymentNotificationOutboxWorker: vi.fn(), stopPaymentNotificationOutboxWorker: mocks.stop }));
 vi.mock('../src/lib/kafka-consumer.js', () => ({ startKafkaConsumers: vi.fn(), stopKafkaConsumers: mocks.stop }));
-vi.mock('../src/lib/earnings-service.js', () => ({ startEarningReleaseWorker: vi.fn(), stopEarningReleaseWorker: mocks.stop }));
-
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 it('marks draining and waits for current HTTP work before closing the Payment owner', async () => {

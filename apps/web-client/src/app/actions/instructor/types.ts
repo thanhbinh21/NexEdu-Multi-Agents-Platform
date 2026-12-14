@@ -407,7 +407,6 @@ export interface InstructorEarningsSummary {
   platformFees: number;
   totalEarned: number;
   availableBalance: number;
-  heldBalance: number;
   pendingBalance: number;
   allocatedBalance: number;
   withdrawnBalance: number;

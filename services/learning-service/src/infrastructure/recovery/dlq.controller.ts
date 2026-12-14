@@ -12,14 +12,11 @@ import {
   type CreatorPathOrderCompletedEvent,
   type KafkaEventEnvelope,
   type PaymentOrderCompletedEvent,
-  type PaymentOrderRefundedEvent,
 } from '@lms/kafka-client';
 import {
   handleCreatorPathOrderCompletedEvent,
   handlePaymentOrderCompletedEvent,
-  handlePaymentOrderRefundedEvent,
   InvalidPaymentOrderCompletedEventError,
-  InvalidPaymentOrderRefundedEventError,
 } from '../messaging/kafka-consumer.js';
 import { AuthGuard, hashEvidence, internalHeaders, RoleGuard, Roles, verifyAdminCapability } from '@lms/nestjs-common';
 import { type Request, createResponseAdapter } from '../../common/http.js';
@@ -108,7 +105,6 @@ function remoteOwnerUrl(consumerId: string, topic: string): string | null {
     TOPICS.QA_QUESTION_CREATED,
     TOPICS.QA_ANSWER_CREATED,
     TOPICS.QA_FOLLOW_UP_CREATED,
-    TOPICS.PAYMENT_EARNING_HELD,
     TOPICS.PAYMENT_EARNING_AVAILABLE,
     TOPICS.PAYOUT_REQUESTED,
     TOPICS.PAYOUT_STATUS_CHANGED,
@@ -432,7 +428,7 @@ export class DlqController {
       }
 
       const learningOwner = event.consumerId === 'learning-service.enrollment-creator'
-        && [TOPICS.PAYMENT_ORDER_COMPLETED, TOPICS.PAYMENT_ORDER_REFUNDED, TOPICS.CREATOR_PATH_ORDER_COMPLETED].includes(event.topic as never);
+        && [TOPICS.PAYMENT_ORDER_COMPLETED, TOPICS.CREATOR_PATH_ORDER_COMPLETED].includes(event.topic as never);
       const ownerUrl = remoteOwnerUrl(event.consumerId, event.topic);
       if (!learningOwner && !ownerUrl) {
         const response: ApiResponse<null> = {
@@ -491,11 +487,6 @@ export class DlqController {
           const data = CreatorPathOrderCompletedSchema.safeParse(envelope.data);
           if (envelope.event_type !== event.topic || !data.success) throw new InvalidCreatorPathOrderCompletedEventError();
           result = await handleCreatorPathOrderCompletedEvent(this.prisma, { data: data.data, event_id: envelope.event_id, trace_id: envelope.trace_id });
-        } else {
-          logger.info({ eventId: id, consumerId: event.consumerId, topic: event.topic, traceId }, 'Admin retry handling payment.order.refunded');
-          const envelope = parseEnvelope<PaymentOrderRefundedEvent>(event.payload, InvalidPaymentOrderRefundedEventError);
-          if (envelope.event_type !== event.topic) throw new InvalidPaymentOrderRefundedEventError();
-          result = await handlePaymentOrderRefundedEvent(this.prisma, envelope);
         }
       } catch (error) {
         const uncertain = error instanceof ConsumerOwnerReplayError && error.statusCode >= 500;
@@ -590,7 +581,7 @@ export class DlqController {
         ? { errorName: err.name, databaseCode: 'code' in err && typeof err.code === 'string' ? err.code : undefined }
         : { errorName: 'UnknownError' };
       logger.error({ errorCode: 'ADMIN_DLQ_REPLAY_FAILED', eventId: id, traceId, ...failure }, 'Admin failed event retry failed');
-      if (err instanceof InvalidPaymentOrderCompletedEventError || err instanceof InvalidPaymentOrderRefundedEventError
+      if (err instanceof InvalidPaymentOrderCompletedEventError
         || err instanceof InvalidCreatorPathOrderCompletedEventError || err instanceof SyntaxError) {
         const response: ApiResponse<null> = {
           success: false,
@@ -775,10 +766,6 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
       ? { verified: true, checks: { entitlementSource: true, sourceActive: !source.revokedAt, enrollmentActive: !source.enrollment.revokedAt } }
       : { verified: false, reason: 'matching legacy order entitlement source is still missing or mismatched' };
   }
-  if (event.consumerId === 'learning-service.enrollment-creator' && event.topic === TOPICS.PAYMENT_ORDER_REFUNDED) {
-    const enrollment = await prisma.enrollment.findUnique({ where: { orderId: String(data.order_id) }, select: { id: true, revokedAt: true } });
-    return enrollment?.revokedAt ? { verified: true, checks: { enrollmentId: enrollment.id, revoked: true } } : { verified: false, reason: 'refunded entitlement is not revoked' };
-  }
   if (event.consumerId === 'learning-service.enrollment-creator' && event.topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED) {
     const parsed = CreatorPathOrderCompletedSchema.safeParse(data);
     if (!parsed.success) return { verified: false, reason: 'invalid Creator Path completion payload' };
@@ -836,7 +823,6 @@ async function verifyReplay(prisma: PrismaService, event: { topic: string; consu
     TOPICS.QA_QUESTION_CREATED,
     TOPICS.QA_ANSWER_CREATED,
     TOPICS.QA_FOLLOW_UP_CREATED,
-    TOPICS.PAYMENT_EARNING_HELD,
     TOPICS.PAYMENT_EARNING_AVAILABLE,
     TOPICS.PAYOUT_REQUESTED,
     TOPICS.PAYOUT_STATUS_CHANGED,

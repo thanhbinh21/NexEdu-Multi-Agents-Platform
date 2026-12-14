@@ -14,7 +14,6 @@ export interface CreatorEarningsSummary {
   platformFees: number;
   totalEarned: number;
   availableBalance: number;
-  heldBalance: number;
   pendingBalance: number;
   allocatedBalance: number;
   withdrawnBalance: number;
@@ -42,7 +41,6 @@ export function summarizeCreatorEarnings(rows: EarningsSummaryRow[]): CreatorEar
     (isStatus(row.status, 'REFUNDED') || isStatus(row.orderStatus, 'REFUNDED') ? refunded : retained).push(row);
   }
   const available = retained.filter((row) => isStatus(row.status, 'AVAILABLE'));
-  const held = retained.filter((row) => isStatus(row.status, 'HELD'));
   const pending = retained.filter((row) => isStatus(row.status, 'PENDING'));
   const legacyAllocated = pending.filter((row) =>
     isStatus(row.payoutStatus, 'PENDING') || isStatus(row.payoutStatus, 'APPROVED'));
@@ -56,7 +54,6 @@ export function summarizeCreatorEarnings(rows: EarningsSummaryRow[]): CreatorEar
     platformFees: sum(retained, 'platformFee'),
     totalEarned: sum(retained, 'netAmount'),
     availableBalance: available.reduce((total, row) => total + row.netAmount - (row.reservedAmount ?? 0) - (row.withdrawnAmount ?? 0), 0),
-    heldBalance: sum(held, 'netAmount'),
     pendingBalance: sum(awaitingEarning, 'netAmount'),
     allocatedBalance: legacyAllocated.reduce((total, row) => total + row.netAmount, 0)
       + available.reduce((total, row) => total + (row.reservedAmount ?? 0), 0),

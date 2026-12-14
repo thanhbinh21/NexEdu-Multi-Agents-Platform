@@ -298,7 +298,6 @@ Each row is an individual variable. Source includes maintenance/evaluation scrip
 | `COURSE_SERVICE_URL` | INFRASTRUCTURE | `services/payment-service/src/lib/course-client.ts`, `services/payment-service/src/reconciliation/reconciliation.service.ts` |
 | `DATABASE_URL` | SECRET | `packages/env-validator/src/index.ts` |
 | `DIRECT_URL` | SECRET | `packages/env-validator/src/index.ts` |
-| `EARNING_RELEASE_WORKER_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/payment-service/src/lib/earnings-service.ts` |
 | `INTERNAL_HTTP_TIMEOUT_MS` | INFRASTRUCTURE | `services/payment-service/src/lib/http.ts`, `services/payment-service/src/lib/learning-client.ts` |
 | `INTERNAL_SERVICE_SECRET` | SECRET | `services/payment-service/src/lib/learning-client.ts` |
 | `KAFKA_BROKER` | INFRASTRUCTURE | `services/payment-service/src/main.ts` |
@@ -316,7 +315,6 @@ Each row is an individual variable. Source includes maintenance/evaluation scrip
 | `PAYMENT_CREATOR_PATH_PURCHASE_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/payment-service/src/order/order.controller.ts` |
 | `PAYMENT_CURRENCY` | STABLE_APPLICATION_CONFIG | `services/payment-service/src/lib/sepay.ts` |
 | `PAYMENT_DEVELOPMENT_CHECKOUT_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/payment-service/src/order/order.controller.ts` |
-| `PAYMENT_DEVELOPMENT_REFUND_CONFIRM_ENABLED` | OPERATIONAL_SECURITY_GATE | `services/payment-service/src/order/order.controller.ts` |
 | `PAYMENT_EMBEDDED_WORKERS` | INFRASTRUCTURE | `services/payment-service/src/main.ts` |
 | `PAYMENT_INSTRUCTOR_SHARE_RATIO` | STABLE_APPLICATION_CONFIG | `services/payment-service/src/lib/revenue-share.ts` |
 | `PAYMENT_OUTBOX_PAYLOAD_TTL_START_AT` | INFRASTRUCTURE | `services/payment-service/src/lib/outbox.ts` |

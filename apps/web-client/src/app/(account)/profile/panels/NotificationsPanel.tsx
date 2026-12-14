@@ -17,7 +17,6 @@ import {
   BookOpen,
   BellRing,
   CheckCheck,
-  Clock3,
   CircleDot,
   GitBranch,
   Info,
@@ -63,10 +62,10 @@ const TYPE_META: Record<
     bg: 'bg-emerald-500/10',
   },
   EARNING_HELD: {
-    label: 'Thu nhập đang giữ',
-    icon: Clock3,
-    color: 'text-amber-600',
-    bg: 'bg-amber-500/10',
+    label: 'Thu nhập lịch sử',
+    icon: Info,
+    color: 'text-muted-foreground',
+    bg: 'bg-muted',
   },
   PAYOUT_UPDATED: {
     label: 'Rút tiền',

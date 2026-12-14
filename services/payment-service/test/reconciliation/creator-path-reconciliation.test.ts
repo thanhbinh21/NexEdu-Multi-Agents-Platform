@@ -71,7 +71,7 @@ function creatorEarning() {
     netAmount: { toNumber: () => 35000 },
     revenueSharePct: { toNumber: () => 0.7 },
     platformFeePct: { toNumber: () => 0.3 },
-    status: 'HELD',
+    status: 'AVAILABLE',
   };
 }
 

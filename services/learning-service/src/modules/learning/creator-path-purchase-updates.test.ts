@@ -121,7 +121,7 @@ describe('purchased Creator Path publication updates', () => {
 
   it('rechecks local revocation while holding the original purchase lock', async () => {
     const { db, tx, receiptCreate } = fixture();
-    tx.enrollmentEntitlementSource.findFirst.mockResolvedValueOnce({ id: 'refunded-source', revokedAt: new Date() });
+    tx.enrollmentEntitlementSource.findFirst.mockResolvedValueOnce({ id: 'revoked-source', revokedAt: new Date() });
     await syncPurchasedCreatorPathUpdates(db, input);
     expect(tx.$queryRaw).toHaveBeenCalled();
     expect(tx.enrollment.create).not.toHaveBeenCalled();

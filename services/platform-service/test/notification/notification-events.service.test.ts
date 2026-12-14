@@ -492,21 +492,21 @@ describe('NotificationEventsService registered event handlers', () => {
     expect(mailerLib.sendEmail).toHaveBeenCalledWith('owner@example.test', expect.any(String), expect.stringContaining('khóa học'), expect.any(String));
   });
 
-  it.each([TOPICS.PAYMENT_EARNING_HELD, TOPICS.PAYMENT_EARNING_AVAILABLE])('separates gross, fee and net on both channels for %s', async topic => {
+  it('separates gross, fee and net on both channels for available earnings', async () => {
     vi.mocked(userLib.getUserData).mockResolvedValue({ id: 'creator', name: 'Creator', email: 'owner@example.test' });
-    const event = envelope('earning', topic, { earning_id: courseId, order_id: courseVersionId, creator_id: 'creator',
+    const event = envelope('earning', TOPICS.PAYMENT_EARNING_AVAILABLE, { earning_id: courseId, order_id: courseVersionId, creator_id: 'creator',
       gross_amount_vnd: 100000, platform_fee_vnd: 30000, amount_vnd: 70000, available_at: timestamp });
-    await service.replayDeadLetter(topic, event);
+    await service.replayDeadLetter(TOPICS.PAYMENT_EARNING_AVAILABLE, event);
     const body = prisma.notification.upsert.mock.calls.find(([arg]) => arg.create.channel === 'IN_APP')![0].create.body;
     expect(body).toMatch(/Tổng giá trị đơn hàng.*100\.000.*Phí nền tảng.*30\.000.*Thu nhập thực nhận.*70\.000/);
     expect(mailerLib.sendEmail).toHaveBeenCalledWith('owner@example.test', expect.any(String), expect.stringContaining(body), 'earning:email');
     prisma.notification.findMany.mockResolvedValue([prisma.notification.upsert.mock.calls[0][0].create]);
-    expect((await service.verifyDeadLetter(topic, 'earning')).verified).toBe(false);
+    expect((await service.verifyDeadLetter(TOPICS.PAYMENT_EARNING_AVAILABLE, 'earning')).verified).toBe(false);
   });
 
   it('keeps an unresolved recipient retryable without emailing a mismatched Auth identity', async () => {
     vi.mocked(userLib.getUserData).mockResolvedValue({ id: 'other', name: 'Other', email: 'other@example.test' });
-    const topic = TOPICS.PAYMENT_EARNING_HELD;
+    const topic = TOPICS.PAYMENT_EARNING_AVAILABLE;
     await expect(service.replayDeadLetter(topic, envelope('unresolved', topic, {
       earning_id: courseId, order_id: courseVersionId, creator_id: 'creator', gross_amount_vnd: 100,
       platform_fee_vnd: 30, amount_vnd: 70, available_at: timestamp,
@@ -518,8 +518,8 @@ describe('NotificationEventsService registered event handlers', () => {
     }));
   });
 
-  it('writes a held earning notification idempotently without exposing payment provider data', async () => {
-    const event = envelope('earning-held-event-1', TOPICS.PAYMENT_EARNING_HELD, {
+  it('writes an available earning notification idempotently without exposing payment provider data', async () => {
+    const event = envelope('earning-available-event-1', TOPICS.PAYMENT_EARNING_AVAILABLE, {
       earning_id: '123e4567-e89b-12d3-a456-426614174002',
       order_id: '123e4567-e89b-12d3-a456-426614174003',
       creator_id: 'creator-1',
@@ -527,14 +527,14 @@ describe('NotificationEventsService registered event handlers', () => {
       available_at: timestamp,
     });
 
-    await service.replayDeadLetter(TOPICS.PAYMENT_EARNING_HELD, event);
-    await service.replayDeadLetter(TOPICS.PAYMENT_EARNING_HELD, event);
+    await service.replayDeadLetter(TOPICS.PAYMENT_EARNING_AVAILABLE, event);
+    await service.replayDeadLetter(TOPICS.PAYMENT_EARNING_AVAILABLE, event);
 
     expect(prisma.notification.upsert).toHaveBeenCalledTimes(2);
     expect(prisma.notification.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { eventId: event.event_id },
       create: expect.objectContaining({
-        userId: 'creator-1', type: 'EARNING_HELD', channel: 'IN_APP', status: 'SENT',
+        userId: 'creator-1', type: 'EARNING_AVAILABLE', channel: 'IN_APP', status: 'SENT',
         metadata: expect.objectContaining({ earningId: '123e4567-e89b-12d3-a456-426614174002' }),
       }),
       update: {},
@@ -543,6 +543,14 @@ describe('NotificationEventsService registered event handlers', () => {
     expect(mailerLib.sendEmail).not.toHaveBeenCalled();
     prisma.notification.findMany.mockResolvedValue([prisma.notification.upsert.mock.calls[0][0].create]);
     expect(await service.verifyDeadLetter(event.event_type, event.event_id)).toEqual({ verified: true, notificationCount: 1 });
+  });
+
+  it('rejects replay of retired held earning events without creating a notification', async () => {
+    const topic = 'payment.earning.held.v1';
+    await expect(service.replayDeadLetter(topic, envelope('old-held-event', topic, {
+      earning_id: courseId, order_id: courseVersionId, creator_id: 'creator', amount_vnd: 70000, available_at: timestamp,
+    }))).rejects.toMatchObject({ code: 'UNSUPPORTED_TOPIC' });
+    expect(prisma.notification.upsert).not.toHaveBeenCalled();
   });
 
   it('fans out payout requests to active admins with recipient-scoped dedupe keys', async () => {
@@ -598,11 +606,10 @@ describe('NotificationEventsService registered event handlers', () => {
     });
 
     prisma.notification.count.mockResolvedValueOnce(0);
-    await expect(service.verifyDeadLetter(TOPICS.PAYMENT_EARNING_HELD, 'earning-held-event-2')).resolves.toEqual({
-      verified: false,
-      notificationCount: 0,
+    await expect(service.verifyDeadLetter('payment.earning.held.v1', 'earning-held-event-2')).rejects.toMatchObject({
+      code: 'UNSUPPORTED_TOPIC',
     });
-    expect(prisma.notification.findMany).toHaveBeenCalledOnce();
+    expect(prisma.notification.findMany).not.toHaveBeenCalled();
 
     prisma.notification.findMany.mockResolvedValueOnce([{
       status: 'SENT', channel: 'EMAIL', metadata: { deliveryMode: 'RESEND' },

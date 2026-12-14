@@ -29,7 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { DEFAULT_ADMIN_TIME_ZONE } from '@/lib/admin-time';
 import { scheduleTask } from '@/lib/schedule-task';
 
-type VisibleTransactionsTab = Exclude<AdminTransactionsTab, 'refund'>;
+type VisibleTransactionsTab = AdminTransactionsTab;
 const TAB_STATUS_OPTIONS: Record<VisibleTransactionsTab, Array<{ value: string; label: string }>> = {
   inflow: [
     { value: 'COMPLETED', label: 'Hoàn tất (COMPLETED)' },
@@ -48,7 +48,6 @@ const TAB_STATUS_OPTIONS: Record<VisibleTransactionsTab, Array<{ value: string; 
   ],
   earning: [
     { value: 'ALL', label: 'Tất cả trạng thái nghĩa vụ' },
-    { value: 'HELD', label: 'Đang tạm giữ (HELD)' },
     { value: 'PENDING', label: 'Chờ chi trả (PENDING)' },
     { value: 'AVAILABLE', label: 'Khả dụng (AVAILABLE)' },
     { value: 'WITHDRAWN', label: 'Đã rút (WITHDRAWN)' },

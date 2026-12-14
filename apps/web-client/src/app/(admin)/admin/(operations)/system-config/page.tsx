@@ -149,7 +149,6 @@ export default function AdminSystemConfigPage() {
   const [policyDraft, setPolicyDraft] = useState({
     version: `creator-payout-${new Date().toISOString().slice(0, 10)}`,
     creatorSharePct: 70,
-    earningHoldHours: 168,
     payoutMinimum: 50_000,
     payoutMaximum: 10_000_000,
     reason: '',
@@ -197,10 +196,9 @@ export default function AdminSystemConfigPage() {
   async function saveCommercialPolicyProposal() {
     const draft = { ...policyDraft, version: policyDraft.version.trim(), reason: policyDraft.reason.trim() };
     if (!draft.version || draft.reason.length < 10 || draft.creatorSharePct <= 0 || draft.creatorSharePct >= 100
-      || !Number.isInteger(draft.earningHoldHours) || draft.earningHoldHours < 0
       || !Number.isInteger(draft.payoutMinimum) || !Number.isInteger(draft.payoutMaximum)
       || draft.payoutMinimum < 1 || draft.payoutMaximum < draft.payoutMinimum) {
-      setPolicyError('Kiểm tra phiên bản, tỷ lệ chia sẻ, thời gian giữ tiền, giới hạn rút và lý do thay đổi (>= 10 ký tự).');
+      setPolicyError('Kiểm tra phiên bản, tỷ lệ chia sẻ, giới hạn rút và lý do thay đổi (>= 10 ký tự).');
       return;
     }
     setPolicySaving(true);
@@ -388,7 +386,6 @@ export default function AdminSystemConfigPage() {
                     <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Phiên bản</dt><dd className="mt-1 font-bold">{commercialPolicy.version}</dd></div>
                     <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Phí nền tảng</dt><dd className="mt-1 font-bold">{(Number(commercialPolicy.platformFeePct) * 100).toFixed(2)}%</dd></div>
                     <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Creator nhận</dt><dd className="mt-1 font-bold">{(Number(commercialPolicy.revenueSharePct) * 100).toFixed(2)}%</dd></div>
-                    <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Thời gian giữ doanh thu</dt><dd className="mt-1 font-bold">{commercialPolicy.earningHoldHours} giờ</dd></div>
                     <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Giới hạn rút mỗi yêu cầu</dt><dd className="mt-1 font-bold">{Number(commercialPolicy.payoutMinimum).toLocaleString('vi-VN')} ₫ – {Number(commercialPolicy.payoutMaximum).toLocaleString('vi-VN')} ₫</dd></div>
                     <div className="rounded-xl border border-white/70 bg-white/60 p-4"><dt className="text-xs text-muted-foreground">Hiệu lực từ</dt><dd className="mt-1 font-bold">{new Date(commercialPolicy.effectiveFrom).toLocaleString('vi-VN')}</dd></div>
                   </dl>
@@ -399,7 +396,6 @@ export default function AdminSystemConfigPage() {
                   <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     <Input aria-label="Phiên bản chính sách" value={policyDraft.version} onChange={(event) => setPolicyDraft((current) => ({ ...current, version: event.target.value }))} placeholder="Phiên bản" />
                     <Input aria-label="Tỷ lệ Creator phần trăm" type="number" min="1" max="99.99" step="0.01" value={policyDraft.creatorSharePct} onChange={(event) => setPolicyDraft((current) => ({ ...current, creatorSharePct: Number(event.target.value) }))} />
-                    <Input aria-label="Thời gian giữ doanh thu theo giờ" type="number" min="0" max="8760" step="1" value={policyDraft.earningHoldHours} onChange={(event) => setPolicyDraft((current) => ({ ...current, earningHoldHours: Number(event.target.value) }))} />
                     <Input aria-label="Số tiền rút tối thiểu" type="number" min="1" step="1" value={policyDraft.payoutMinimum} onChange={(event) => setPolicyDraft((current) => ({ ...current, payoutMinimum: Number(event.target.value) }))} />
                     <Input aria-label="Số tiền rút tối đa" type="number" min="1" step="1" value={policyDraft.payoutMaximum} onChange={(event) => setPolicyDraft((current) => ({ ...current, payoutMaximum: Number(event.target.value) }))} />
                     <Input aria-label="Lý do thay đổi chính sách" value={policyDraft.reason} onChange={(event) => setPolicyDraft((current) => ({ ...current, reason: event.target.value }))} placeholder="Lý do đề xuất (ít nhất 10 ký tự)" />
@@ -435,7 +431,7 @@ export default function AdminSystemConfigPage() {
                               </Badge>
                             </div>
                             <p className="text-muted-foreground">
-                              Creator {(Number(item.revenueSharePct) * 100).toFixed(2)}% · Giữ doanh thu {item.earningHoldHours} giờ · Rút {Number(item.payoutMinimum).toLocaleString('vi-VN')} ₫ – {Number(item.payoutMaximum).toLocaleString('vi-VN')} ₫
+                              Creator {(Number(item.revenueSharePct) * 100).toFixed(2)}% · Rút {Number(item.payoutMinimum).toLocaleString('vi-VN')} ₫ – {Number(item.payoutMaximum).toLocaleString('vi-VN')} ₫
                             </p>
                             <p className="text-muted-foreground">
                               Đề xuất: {item.proposedBy || 'system'} {item.approvedBy ? `· Duyệt: ${item.approvedBy}` : ''} {item.rejectedReason ? `· Từ chối: ${item.rejectedReason}` : ''}

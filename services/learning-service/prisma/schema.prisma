@@ -96,7 +96,7 @@ model Enrollment {
   @@map("enrollments")
 }
 
-/// One entitlement source per purchased line, so refunding one source does not erase another.
+/// One entitlement source per purchased line, so revoking one source does not erase another.
 model EnrollmentEntitlementSource {
   id               String    @id @default(uuid())
   enrollmentId     String    @map("enrollment_id")

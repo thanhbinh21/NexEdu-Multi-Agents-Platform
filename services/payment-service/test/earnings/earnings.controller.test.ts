@@ -180,6 +180,7 @@ describe('Creator earnings summary', () => {
     const earnings = [
       earning({ id: 'available', orderId: 'order-available', grossAmount: decimal(1_000), platformFee: decimal(200), netAmount: decimal(800) }),
       earning({ id: 'allocated', orderId: 'order-allocated', status: 'PENDING', grossAmount: decimal(2_000), platformFee: decimal(600), netAmount: decimal(1_400), payoutAllocations: [{ amount: decimal(1_400), status: 'RESERVED', payout: { status: 'PENDING' } }] }),
+      earning({ id: 'legacy-held', orderId: 'order-legacy-held', status: 'HELD', grossAmount: decimal(700), platformFee: decimal(100), netAmount: decimal(600) }),
       earning({ id: 'withdrawn', orderId: 'order-withdrawn', status: 'WITHDRAWN', grossAmount: decimal(3_000), platformFee: decimal(1_200), netAmount: decimal(1_800) }),
       earning({ id: 'refunded', orderId: 'order-refunded', status: 'REFUNDED', grossAmount: decimal(4_000), platformFee: decimal(1_000), netAmount: decimal(3_000) }),
       earning({ id: 'withdrawn-refund', orderId: 'order-withdrawn-refund', status: 'WITHDRAWN', grossAmount: decimal(5_000), platformFee: decimal(1_500), netAmount: decimal(3_500), payoutAllocations: [{ amount: decimal(3_500), status: 'SETTLED', payout: { status: 'PAID' } }] }),
@@ -200,15 +201,14 @@ describe('Creator earnings summary', () => {
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       data: {
-        grossSales: 12_000,
-        platformFees: 3_800,
-        totalEarned: 8_200,
+        grossSales: 12_700,
+        platformFees: 3_900,
+        totalEarned: 8_800,
         availableBalance: 800,
-        heldBalance: 0,
         pendingBalance: 4_200,
         allocatedBalance: 1_400,
         withdrawnBalance: 5_300,
-        totalOrders: 4,
+        totalOrders: 5,
         refundGrossAmount: 9_000,
         refundNetAmount: 6_500,
         refundOrderCount: 2,
@@ -239,7 +239,6 @@ describe('Creator earnings summary', () => {
         platformFees: 0,
         totalEarned: 0,
         availableBalance: 0,
-        heldBalance: 0,
         pendingBalance: 0,
         allocatedBalance: 0,
         withdrawnBalance: 0,

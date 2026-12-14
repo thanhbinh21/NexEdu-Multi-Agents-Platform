@@ -118,7 +118,7 @@ describe('ReconciliationService bounded scan', () => {
     const outsideEarning = {
       id: 'outside-earning', orderId: 'outside-order', instructorId: 'creator-2', courseId: 'course-2', creatorPathId: null,
       grossAmount: { toNumber: () => 1000 }, platformFee: { toNumber: () => 300 }, netAmount: { toNumber: () => 700 },
-      revenueSharePct: { toNumber: () => 0.7 }, platformFeePct: { toNumber: () => 0.3 }, status: 'HELD',
+      revenueSharePct: { toNumber: () => 0.7 }, platformFeePct: { toNumber: () => 0.3 }, status: 'AVAILABLE',
     };
     const updateMany = vi.fn();
     const prisma = {
@@ -160,7 +160,7 @@ describe('ReconciliationService bounded scan', () => {
       instructorEarning: { findMany: vi.fn().mockResolvedValue([{
         id: 'earning-1', orderId: 'existing-order', instructorId: 'creator-1', courseId: 'course-1', creatorPathId: null,
         grossAmount: { toNumber: () => 1000 }, platformFee: { toNumber: () => 300 }, netAmount: { toNumber: () => 700 },
-        revenueSharePct: { toNumber: () => 0.7 }, platformFeePct: { toNumber: () => 0.3 }, status: 'HELD',
+        revenueSharePct: { toNumber: () => 0.7 }, platformFeePct: { toNumber: () => 0.3 }, status: 'AVAILABLE',
       }]) },
       reconciliationFinding: {
         findUnique: vi.fn().mockResolvedValue(null),
@@ -274,7 +274,7 @@ describe('ReconciliationService bounded scan', () => {
         netAmount: { toNumber: () => 700 },
         revenueSharePct: { toNumber: () => 0.7 },
         platformFeePct: { toNumber: () => 0.3 },
-        status: 'HELD',
+        status: 'AVAILABLE',
       }]) },
     };
     httpMock.fetchWithTimeout.mockImplementation(async (url: string) => {
@@ -341,7 +341,7 @@ describe('ReconciliationService bounded scan', () => {
             netAmount: { toNumber: () => 100_010 },
             revenueSharePct: { toNumber: () => 0.7 },
             platformFeePct: { toNumber: () => 0.3 },
-            status: 'HELD',
+            status: 'AVAILABLE',
           },
         ]),
       },

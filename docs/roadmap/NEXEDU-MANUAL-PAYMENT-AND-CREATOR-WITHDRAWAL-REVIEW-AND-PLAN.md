@@ -1,5 +1,7 @@
 # NexEdu | Review thanh toán và rút tiền thủ công
 
+> PO decision of 2026-12-15 supersedes earlier refund and seven-day hold instructions. New confirmed purchases credit the Creator immediately as AVAILABLE using the order snapshot (70% Creator and 30% platform under the current policy). Only the availability notification is emitted. Payment has no refund command, event consumer, hold timer or release job. Historical refunds, statuses, provider evidence, policy snapshots and audit events remain read-only for reconciliation. An internal historical status alone does not prove bank settlement. See [ADR-004](../decisions/ADR-004-payment-model-reframing-reconciliation.md).
+
 **12/12/2026 · binhdevk4 · b72e78d0e8805d13f64b630c12087ca60c12a339 · IMPLEMENT**
 
 Các mục 1–4 ghi nhận baseline trước khi sửa. Mục 5 mô tả lỗi ở baseline và tiêu chí kiểm tra. Kết quả triển khai nằm ở mục 7.
@@ -49,8 +51,7 @@ flowchart TD
     H -->|Hợp lệ lần đầu| O["Payment · receipt + COMPLETED + sự kiện + earning + outbox"]
     O --> K["Kafka → Learning → quyền học đúng phiên bản"]
     O --> F["Phí NexEdu = gross trừ net"]
-    O --> E["Net Creator · HELD"]
-    E -->|Đủ hạn và worker xác nhận| A["AVAILABLE"]
+    O --> A["Net Creator · AVAILABLE"]
     A -->|Gửi yêu cầu, giữ phần rút| P["PENDING · RESERVED"]
     P -->|Duyệt| D["APPROVED · vẫn RESERVED"]
     P --> R["REJECTED · RELEASED"]
@@ -81,17 +82,16 @@ Quy ước đường dẫn bên dưới dùng [Payment src](../../services/payme
 ### 3.2. Chia tiền, giữ và giải phóng
 
 - `lib/commercial-policy.ts:33–90`, `lib/revenue-share.ts:16–28`, `lib/earnings-service.ts:10–57,135–163`. Gross = số VND của đơn. Net theo hợp đồng = làm tròn nửa lên gross × tỷ lệ Creator đã chốt (4 chữ số thập phân). Phí = gross − net. Tỷ lệ hiện hành không tính lại đơn cũ. Consumer lặp kiểm đơn và earning hiện hữu.
-- Hạn giữ = paidAt + earningHoldHours trong snapshot. Mặc định 168 giờ. Snapshot thiếu hoặc giờ ngoài miền 1–8.760 trả 0, nên không khẳng định mọi dòng cũ đều giữ 7 ngày. Đây là thời gian giữ thu nhập, độc lập TTL payload outbox. `main.ts:28,51–65`, `lib/earnings-service.ts:60–123` chạy theo phút khi bật, kiểm đơn COMPLETED và cập nhật có điều kiện HELD → AVAILABLE cùng event. Đủ giờ chưa bảo đảm đã chạy worker.
+- Khi xác nhận thanh toán, Payment ghi AVAILABLE và sự kiện thông báo trong cùng giao dịch. TTL của payload outbox không ảnh hưởng đến quyền rút tiền.
 - `earnings/earnings.controller.ts:128–191,317–332` và `earnings/earnings-summary.ts:36–76` loại refund khỏi doanh số/net, giữ thông tin đã chi. Trên mỗi AVAILABLE, khả dụng = net − RESERVED − SETTLED. RELEASED không tiêu tiền. Đã chi gồm net WITHDRAWN và phần SETTLED của dòng còn AVAILABLE, có xử lý riêng lịch sử hoàn sau chi. PENDING cũ có payout mở tính vào phân bổ, phần chờ khác nằm ở pendingBalance.
 
-| Ví dụ một earning net 140.000 đ | HELD | Khả dụng | Đã giữ rút | Đã chi |
-|---|---:|---:|---:|---:|
-| Mới thu 200.000, phí 60.000 | 140.000 | 0 | 0 | 0 |
-| Worker giải phóng | 0 | 140.000 | 0 | 0 |
-| Xin rút 50.000, duyệt, bắt đầu hoặc UNKNOWN | 0 | 90.000 | 50.000 | 0 |
-| Nhánh từ chối hợp lệ | 0 | 140.000 | 0 | 0 |
-| Nhánh tất toán 50.000 | 0 | 90.000 | 0 | 50.000 |
-| Sau khi rút hết 90.000 còn lại | 0 | 0 | 0 | 140.000 |
+| Ví dụ một earning net 140.000 đ | Khả dụng | Đã giữ rút | Đã chi |
+|---|---:|---:|---:|
+| Mới thu 200.000, phí 60.000 | 140.000 | 0 | 0 |
+| Xin rút 50.000, duyệt, bắt đầu hoặc UNKNOWN | 90.000 | 50.000 | 0 |
+| Nhánh từ chối hợp lệ | 140.000 | 0 | 0 |
+| Nhánh tất toán 50.000 | 90.000 | 0 | 50.000 |
+| Sau khi rút hết 90.000 còn lại | 0 | 0 | 140.000 |
 
 ### 3.3. Rút tiền và quyền thao tác
 

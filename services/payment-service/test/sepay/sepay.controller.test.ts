@@ -103,7 +103,7 @@ describe('SePayController payment completion contract', () => {
     };
     prismaMock = { $transaction: vi.fn(async (callback) => callback(tx)) };
     outboxMock.enqueuePaymentCompletedOutbox.mockResolvedValue({ id: 'outbox-1', created: true });
-    earningMock.createInstructorEarningForCompletedOrder.mockResolvedValue({ id: 'earning-1', status: 'HELD' });
+    earningMock.createInstructorEarningForCompletedOrder.mockResolvedValue({ id: 'earning-1', status: 'AVAILABLE' });
   });
 
   it('returns a safe retryable response when webhook configuration is unavailable', async () => {
