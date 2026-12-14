@@ -1,10 +1,7 @@
 import { Prisma } from '../generated/prisma/index.js';
 import type { PrismaService } from '../infrastructure/prisma/prisma.service.js';
 import {
-  computeConfiguredTokenUsdMicros,
-  estimateAttemptCostUsdMicros,
-  loadConfiguredUsagePricing,
-  resolveConfiguredModelPricing,
+  dashboardCostMicros,
   summarizeSafeAiRequestError,
   type CostBasis,
 } from './ai-usage-pricing.js';
@@ -346,11 +343,9 @@ export async function readAiOperationsUsage(
   db: Pick<PrismaService, '$queryRaw'>,
   range: ReturnType<typeof usageRange>,
   filter: { capability?: string; model?: string; status?: AiOperationRequestStatus; limit?: number },
-  env: NodeJS.ProcessEnv = process.env,
 ) {
   const modelPattern = modelSearchPattern(filter.model);
   const limit = Math.min(100, Math.max(1, Number(filter.limit) || 50));
-  const pricing = loadConfiguredUsagePricing(env);
 
   const scopedCte = Prisma.sql`
     WITH journal AS (
@@ -394,14 +389,7 @@ export async function readAiOperationsUsage(
     provider: string | null;
     model: string | null;
     logicalModel: string | null;
-    reportedRequests: number;
     resolvableRequests: number;
-    reportedPricedAttempts: number;
-    reportedUsdMicros: number;
-    fallbackKnownAttempts: number;
-    fallbackInputTokens: number;
-    fallbackOutputTokens: number;
-    knownAttempts: number;
     knownInputTokens: number;
     knownOutputTokens: number;
   };
@@ -420,11 +408,6 @@ export async function readAiOperationsUsage(
     knownUsageAttempts: number;
     inputTokens: number | null;
     outputTokens: number | null;
-    reportedUsdMicros: number;
-    reportedPricedAttempts: number;
-    fallbackKnownAttempts: number;
-    fallbackInputTokens: number;
-    fallbackOutputTokens: number;
     outcomes: string[] | null;
   };
 
@@ -455,34 +438,9 @@ export async function readAiOperationsUsage(
         s.model,
         s.logical_model AS "logicalModel",
         count(DISTINCT s.id) FILTER (
-          WHERE a.observed_usd_micros IS NOT NULL
-        )::int AS "reportedRequests",
-        count(DISTINCT s.id) FILTER (
           WHERE a.observed_input_tokens IS NOT NULL
             AND a.observed_output_tokens IS NOT NULL
         )::int AS "resolvableRequests",
-        count(a.id) FILTER (
-          WHERE a.observed_usd_micros IS NOT NULL
-        )::int AS "reportedPricedAttempts",
-        COALESCE(sum(a.observed_usd_micros) FILTER (
-          WHERE a.observed_usd_micros IS NOT NULL
-        ), 0)::bigint AS "reportedUsdMicros",
-        count(a.id) FILTER (
-          WHERE a.observed_usd_micros IS NULL
-            AND a.observed_input_tokens IS NOT NULL
-            AND a.observed_output_tokens IS NOT NULL
-        )::int AS "fallbackKnownAttempts",
-        COALESCE(sum(a.observed_input_tokens) FILTER (
-          WHERE a.observed_usd_micros IS NULL
-            AND a.observed_input_tokens IS NOT NULL
-            AND a.observed_output_tokens IS NOT NULL
-        ), 0)::bigint AS "fallbackInputTokens",
-        COALESCE(sum(a.observed_output_tokens) FILTER (
-          WHERE a.observed_usd_micros IS NULL
-            AND a.observed_input_tokens IS NOT NULL
-            AND a.observed_output_tokens IS NOT NULL
-        ), 0)::bigint AS "fallbackOutputTokens",
-        count(a.id) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL)::int AS "knownAttempts",
         COALESCE(sum(a.observed_input_tokens) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL), 0)::bigint AS "knownInputTokens",
         COALESCE(sum(a.observed_output_tokens) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL), 0)::bigint AS "knownOutputTokens"
       FROM scoped s
@@ -513,27 +471,6 @@ export async function readAiOperationsUsage(
           THEN COALESCE(sum(a.observed_input_tokens) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL), 0)::bigint ELSE NULL END AS "inputTokens",
         CASE WHEN count(a.id) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL) > 0
           THEN COALESCE(sum(a.observed_output_tokens) FILTER (WHERE a.observed_input_tokens IS NOT NULL AND a.observed_output_tokens IS NOT NULL), 0)::bigint ELSE NULL END AS "outputTokens",
-        COALESCE(sum(a.observed_usd_micros) FILTER (
-          WHERE a.observed_usd_micros IS NOT NULL
-        ), 0)::bigint AS "reportedUsdMicros",
-        count(a.id) FILTER (
-          WHERE a.observed_usd_micros IS NOT NULL
-        )::int AS "reportedPricedAttempts",
-        count(a.id) FILTER (
-          WHERE a.observed_usd_micros IS NULL
-            AND a.observed_input_tokens IS NOT NULL
-            AND a.observed_output_tokens IS NOT NULL
-        )::int AS "fallbackKnownAttempts",
-        COALESCE(sum(a.observed_input_tokens) FILTER (
-          WHERE a.observed_usd_micros IS NULL
-            AND a.observed_input_tokens IS NOT NULL
-            AND a.observed_output_tokens IS NOT NULL
-        ), 0)::bigint AS "fallbackInputTokens",
-        COALESCE(sum(a.observed_output_tokens) FILTER (
-          WHERE a.observed_usd_micros IS NULL
-            AND a.observed_input_tokens IS NOT NULL
-            AND a.observed_output_tokens IS NOT NULL
-        ), 0)::bigint AS "fallbackOutputTokens",
         ARRAY_REMOVE(ARRAY_AGG(a.outcome ORDER BY a.attempt_number DESC), NULL) AS outcomes
       FROM recent r
       LEFT JOIN ai_provider_attempts a ON a.request_row_id = r.id
@@ -548,60 +485,21 @@ export async function readAiOperationsUsage(
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let totalCostMicros = 0;
-  let sawReported = false;
-  let sawEstimated = false;
   let pricedRequestsTotal = 0;
 
   for (const bucket of bucketRows) {
     totalInputTokens += Number(bucket.knownInputTokens ?? 0);
     totalOutputTokens += Number(bucket.knownOutputTokens ?? 0);
-    const repCount = Number(bucket.reportedPricedAttempts ?? 0);
-    const repMicros = Number(bucket.reportedUsdMicros ?? 0);
-    const rate = resolveConfiguredModelPricing(bucket.model, bucket.logicalModel, pricing);
-    const fbCount = Number(bucket.fallbackKnownAttempts ?? 0);
-    if (repCount > 0) {
-      sawReported = true;
-      totalCostMicros += repMicros;
-    }
-    if (fbCount > 0 && rate) {
-      sawEstimated = true;
-      totalCostMicros += computeConfiguredTokenUsdMicros(
-        Number(bucket.fallbackInputTokens ?? 0),
-        Number(bucket.fallbackOutputTokens ?? 0),
-        rate,
-      );
-    }
-    pricedRequestsTotal += rate
-      ? Number(bucket.resolvableRequests ?? 0)
-      : Number(bucket.reportedRequests ?? 0);
+    totalCostMicros += dashboardCostMicros(bucket, Number(bucket.knownInputTokens), Number(bucket.knownOutputTokens));
+    pricedRequestsTotal += Number(bucket.resolvableRequests);
   }
 
-  const costBasis: CostBasis = sawReported && sawEstimated
-    ? 'MIXED'
-    : sawReported
-      ? 'PROVIDER_REPORTED'
-      : sawEstimated
-        ? 'ESTIMATED_CONFIGURED'
-        : 'UNPRICED';
-
+  const costBasis: CostBasis = pricedRequestsTotal ? 'ESTIMATED_CONFIGURED' : 'UNPRICED';
   const items: AiOperationsUsageItem[] = recentRows.map((row) => {
     const status = normalizeOperationRequestStatus(row.rawStatus);
     const knownAttempts = Number(row.knownUsageAttempts ?? 0);
     const inTok = knownAttempts > 0 && row.inputTokens !== null ? Number(row.inputTokens) : null;
     const outTok = knownAttempts > 0 && row.outputTokens !== null ? Number(row.outputTokens) : null;
-    const repCount = Number(row.reportedPricedAttempts ?? 0);
-    const repMicros = Number(row.reportedUsdMicros ?? 0);
-    const fbCount = Number(row.fallbackKnownAttempts ?? 0);
-    const rate = resolveConfiguredModelPricing(row.model, row.logicalModel, pricing);
-    const hasReported = repCount > 0;
-    const hasFallback = fbCount > 0 && rate !== null;
-    let itemCost: number | null = null;
-    let itemBasis: CostBasis = 'UNPRICED';
-    if (hasReported || hasFallback) {
-      itemCost = (hasReported ? repMicros : 0)
-        + (hasFallback ? computeConfiguredTokenUsdMicros(Number(row.fallbackInputTokens ?? 0), Number(row.fallbackOutputTokens ?? 0), rate) : 0);
-      itemBasis = hasReported && hasFallback ? 'MIXED' : hasReported ? 'PROVIDER_REPORTED' : 'ESTIMATED_CONFIGURED';
-    }
     const purpose = row.purpose === 'MAIN' || row.purpose === 'STUDY' || row.purpose === 'ANALYSIS' ? row.purpose : null;
     return {
       id: row.id,
@@ -618,8 +516,8 @@ export async function readAiOperationsUsage(
       inputTokens: inTok,
       outputTokens: outTok,
       totalTokens: inTok !== null && outTok !== null ? inTok + outTok : null,
-      estimatedCostUsdMicros: itemCost,
-      costBasis: itemBasis,
+      estimatedCostUsdMicros: inTok === null || outTok === null ? null : Math.round(dashboardCostMicros(row, inTok, outTok)),
+      costBasis: knownAttempts ? 'ESTIMATED_CONFIGURED' : 'UNPRICED',
       errorSummary: summarizeSafeAiRequestError(row.rawStatus, row.result, Array.isArray(row.outcomes) ? row.outcomes : []),
     };
   });
@@ -640,7 +538,7 @@ export async function readAiOperationsUsage(
       inputTokens: totalInputTokens,
       outputTokens: totalOutputTokens,
       totalTokens: totalInputTokens + totalOutputTokens,
-      estimatedCostUsdMicros: costBasis === 'UNPRICED' ? null : totalCostMicros,
+      estimatedCostUsdMicros: costBasis === 'UNPRICED' ? null : Math.round(totalCostMicros),
       costBasis,
       pricedRequests: Math.min(totalRequests, pricedRequestsTotal),
       missingUsageRequests: Number(counts.missingUsageRequests ?? 0),

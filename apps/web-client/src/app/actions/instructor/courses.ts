@@ -13,7 +13,6 @@ import type {
   MediaUploadRequestInput,
   PresignedUploadDto,
   CourseCurriculumDto,
-  CourseCategoryDto,
   InstructorProfileDto,
   PublicInstructorCardDto,
   InstructorCourseSummaryDto,
@@ -94,7 +93,7 @@ export async function createCourseAction(
   idempotencyKey?: string,
   price?: number,
   contentFormat?: 'VIDEO' | 'ARTICLE',
-  information?: { categoryId: string; level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED'; language: string },
+  information?: { level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED'; language: string },
 ) {
   const result = await callApi<CourseDto>(
     '/course/api/courses',
@@ -107,7 +106,7 @@ export async function createCourseAction(
         ...(idempotencyKey ? { idempotencyKey } : {}),
         ...(creatorResourceKind === 'CONTENT' ? {} : { price: price ?? 0 }),
         ...(contentFormat ? { contentFormat } : {}),
-        ...(information ? { categoryId: information.categoryId, level: information.level } : {}),
+        ...(information ? { level: information.level } : {}),
       }),
     },
     true,
@@ -212,26 +211,6 @@ export async function getCoursePublishPreflightAction(courseId: string, input: C
     { method: 'POST', body: JSON.stringify(input) },
     true,
   );
-}
-
-export async function getCourseCategoriesAction() {
-  return callApi<CourseCategoryDto[]>(`/course/api/categories`, { method: 'GET' });
-}
-
-export async function createCourseCategoryAction(payload: { name: string; slug?: string; order?: number }) {
-  const result = await callApi<CourseCategoryDto>(
-    `/course/api/instructor/categories`,
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    },
-    true,
-  );
-
-  revalidateTag('categories', 'max');
-  revalidateTag('courses', 'max');
-  revalidatePath('/courses');
-  return { success: result.success, message: result.message, data: result.data };
 }
 
 export async function getInstructorCertificateTemplatesAction() {

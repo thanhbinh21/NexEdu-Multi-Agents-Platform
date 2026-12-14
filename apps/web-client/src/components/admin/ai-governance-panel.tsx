@@ -21,20 +21,25 @@ import {
 } from '@/app/actions/admin/ai-governance';
 
 const featureGroups = [
-  { key: 'learning-assistant', label: 'NexEdu AI', description: 'Công tắc dùng chung cho Hỏi đáp, Ôn tập và Phân tích trong NexEdu AI.' },
+  { key: 'learning-assistant', label: 'NexEdu AI / Multi-Agent', description: 'Điều khiển Hỏi đáp, Ôn tập, Phân tích và các tác vụ Multi-Agent.' },
   { key: 'career-intelligence', label: 'Career AI', description: 'Phân tích CV/JD và tạo đề xuất lộ trình nghề nghiệp.' },
-  { key: 'research-advisor', label: 'Nghiên cứu lịch sử', description: 'Công tắc cho luồng Research Advisor cũ; không điều khiển Phân tích trong NexEdu AI.' },
+  { key: 'creator-assistance', label: 'Hỗ trợ Creator', description: 'Gợi ý tiêu đề và thông tin khóa học.' },
+  { key: 'image-generation', label: 'Tạo ảnh bằng AI', description: 'Tạo ảnh bìa cho lộ trình của Creator.' },
+  { key: 'transcription', label: 'Transcript và dịch thuật', description: 'Tạo transcript và dịch nội dung âm thanh/video.' },
 ] as const;
 
 type FeatureGroupKey = typeof featureGroups[number]['key'];
 
 const capabilityNames: Record<string, string> = {
   'companion-text': 'NexEdu AI',
-  'operator-decision': 'Operator (lịch sử)',
+  'operator-decision': 'NexEdu AI · Multi-Agent',
   'career-intelligence': 'Career AI · Phân tích CV/JD',
   'career-roadmap-generation': 'Career AI · Tạo lộ trình',
-  'research-text': 'Nghiên cứu lịch sử',
-  'transcription': 'Chuyển âm thanh thành văn bản',
+  'research-text': 'NexEdu AI · Multi-Agent',
+  'creator-metadata': 'Hỗ trợ Creator · Metadata',
+  'creator-metadata-titles': 'Hỗ trợ Creator · Tiêu đề',
+  'creator-path-thumbnail': 'Tạo ảnh bằng AI',
+  'transcription': 'Transcript và dịch thuật',
 };
 
 const statusOptions: ReadonlyArray<{ value: AiOperationRequestStatus; label: string }> = [
@@ -100,11 +105,11 @@ export function formatAiUsageMetric(value: number | null | undefined) {
   return value == null ? 'Chưa đủ dữ liệu' : value.toLocaleString('vi-VN');
 }
 
-export function formatEstimatedUsdMicros(micros: number | null | undefined, zeroAsExact = false) {
-  if (micros == null) return 'Chưa có đơn giá';
+export function formatEstimatedUsdMicros(micros: number | null | undefined) {
+  if (micros == null) return 'Chưa ghi nhận';
   const usd = micros / 1_000_000;
   const formatted = usd.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
-  if (zeroAsExact && micros === 0) return `$${formatted}`;
+  if (micros === 0) return `$${formatted}`;
   return `~$${formatted}`;
 }
 
@@ -353,20 +358,16 @@ export function AiGovernancePanel() {
     setDebouncedModel('');
   };
 
-  const costBasisLabel = summary?.costBasis === 'PROVIDER_REPORTED'
-    ? 'Theo số liệu từ provider (tính trên lượt có đơn giá)'
-    : summary?.costBasis === 'MIXED'
-      ? `Kết hợp số liệu provider & đơn giá cấu hình ước tính (${summary.pricedRequests} lượt)`
-      : summary?.costBasis === 'ESTIMATED_CONFIGURED'
-        ? `Ước tính theo token & đơn giá cấu hình (${summary.pricedRequests} lượt) · không phải hóa đơn thực trả`
-        : 'Chưa cấu hình đơn giá ước tính cho mô hình đang dùng';
+  const costBasisLabel = summary?.pricedRequests
+    ? `Ước tính từ ${summary.pricedRequests} lượt có dữ liệu token`
+    : 'Chưa ghi nhận dữ liệu token';
 
   return (
     <div className="space-y-6">
       <AdminPageHeader
         eyebrow="AI & Agents"
         title="Quản lý AI"
-        description="Điều khiển trạng thái bật/tắt các nhóm AI và theo dõi request thực tế, token usage cùng chi phí USD ước tính."
+        description="Quản lý các nhóm AI và theo dõi mức sử dụng trong khoảng thời gian đã chọn."
         actions={(
           <Button
             type="button"
@@ -412,7 +413,7 @@ export function AiGovernancePanel() {
           Khoảng đã chọn: {from} – {to} (ICT) · Tự động cập nhật mỗi 10 giây khi tab đang mở{usage?.asOf ? ` · Cập nhật lúc ${formatOperationsRequestTime(usage.asOf)}` : ''}.
         </p>
         <AdminMetricCard
-          label="Tổng Provider Requests"
+          label="Tổng yêu cầu AI"
           value={summary ? summary.totalRequests : null}
           hint={config ? `${activeGroupCount}/${featureGroups.length} nhóm AI đang bật (cấu hình #${config.revision})` : undefined}
           icon={<Layers className="size-4" />}
@@ -421,7 +422,7 @@ export function AiGovernancePanel() {
           onRetry={() => { setLoading(true); setRefresh((v) => v + 1); }}
         />
         <AdminMetricCard
-          label="Kết quả Request"
+          label="Kết quả xử lý"
           value={summary ? `${summary.succeeded.toLocaleString('vi-VN')} thành công · ${summary.failed.toLocaleString('vi-VN')} thất bại` : null}
           hint={summary
             ? `Chưa xác định: ${summary.unknown.toLocaleString('vi-VN')}${summary.pending > 0 ? ` · Đang xử lý: ${summary.pending.toLocaleString('vi-VN')}` : ''}`
@@ -432,10 +433,10 @@ export function AiGovernancePanel() {
           onRetry={() => { setLoading(true); setRefresh((v) => v + 1); }}
         />
         <AdminMetricCard
-          label="Tổng Token Usage"
+          label="Tổng token"
           value={summary ? summary.totalTokens : null}
           hint={summary
-            ? `Input ${formatAiUsageMetric(summary.inputTokens)} · Output ${formatAiUsageMetric(summary.outputTokens)}${summary.missingUsageRequests > 0 ? ` · ${summary.missingUsageRequests.toLocaleString('vi-VN')} lượt thiếu usage` : ''}`
+            ? `Input ${formatAiUsageMetric(summary.inputTokens)} · Output ${formatAiUsageMetric(summary.outputTokens)}${summary.missingUsageRequests > 0 ? ` · ${summary.missingUsageRequests.toLocaleString('vi-VN')} lượt chưa ghi nhận token` : ''}`
             : undefined}
           icon={<Cpu className="size-4" />}
           loading={loading && !usage}
@@ -443,7 +444,7 @@ export function AiGovernancePanel() {
           onRetry={() => { setLoading(true); setRefresh((v) => v + 1); }}
         />
         <AdminMetricCard
-          label="Chi phí USD Ước tính"
+          label="Chi phí ước tính (USD)"
           value={summary ? formatEstimatedUsdMicros(summary.estimatedCostUsdMicros) : null}
           hint={summary ? costBasisLabel : undefined}
           icon={<Coins className="size-4" />}
@@ -453,11 +454,11 @@ export function AiGovernancePanel() {
         />
       </section>
 
-      {/* Điều khiển 3 nhóm tính năng AI */}
+      {/* Điều khiển 5 nhóm tính năng AI */}
       <section aria-labelledby="ai-feature-heading" className="space-y-3">
         <div>
           <h2 id="ai-feature-heading" className="text-base font-bold text-foreground">Điều khiển tính năng AI</h2>
-          <p className="text-xs text-muted-foreground">Bật hoặc tạm dừng từng nhóm AI; thay đổi được lưu bền vững và chỉ áp dụng cho request mới.</p>
+          <p className="text-xs text-muted-foreground">Tạm dừng chỉ chặn yêu cầu mới. Kết quả đã lưu và các thao tác thủ công vẫn dùng được.</p>
         </div>
 
         <div className="grid gap-4 lg:grid-cols-3">
@@ -518,11 +519,11 @@ export function AiGovernancePanel() {
       <section aria-labelledby="ai-usage-heading" className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 id="ai-usage-heading" className="text-base font-bold text-foreground">Các requests AI gần đây</h2>
+            <h2 id="ai-usage-heading" className="text-base font-bold text-foreground">Yêu cầu AI gần đây</h2>
             <p className="text-xs text-muted-foreground">
-              Sắp xếp mới nhất trước (múi giờ ICT), chỉ tính dữ liệu thực thi thực tế từ provider. Số liệu chi phí là ước tính tham khảo theo token và đơn giá cấu hình.
+              Chi phí chỉ để tham khảo. Mỗi triệu token DeepSeek được tính 0,14 USD đầu vào và 0,28 USD đầu ra. Các nhà cung cấp khác được tính 0 USD.
               {summary && summary.totalRequests > items.length
-                ? ` Đang hiển thị ${items.length.toLocaleString('vi-VN')}/${summary.totalRequests.toLocaleString('vi-VN')} requests mới nhất (tổng KPI phía trên tính toàn bộ khoảng đã chọn).`
+                ? ` Đang hiển thị ${items.length.toLocaleString('vi-VN')}/${summary.totalRequests.toLocaleString('vi-VN')} yêu cầu mới nhất trong khoảng đã chọn.`
                 : ''}
             </p>
           </div>
@@ -674,7 +675,7 @@ export function AiGovernancePanel() {
                         </TableCell>
                         <TableCell className="text-right tabular-nums text-xs text-muted-foreground">
                           {item.estimatedCostUsdMicros !== null
-                            ? formatEstimatedUsdMicros(item.estimatedCostUsdMicros, item.costBasis === 'PROVIDER_REPORTED' && item.estimatedCostUsdMicros === 0)
+                            ? formatEstimatedUsdMicros(item.estimatedCostUsdMicros)
                             : '—'}
                         </TableCell>
                         <TableCell>
@@ -712,7 +713,7 @@ export function AiGovernancePanel() {
         actionTitle="Xác nhận thay đổi tính năng AI"
         operation="ai.features.update"
         targetId="ai"
-        actionDescription="Thay đổi được lưu bền vững và ghi nhật ký. Tạm dừng chỉ chặn yêu cầu mới; yêu cầu đã gửi vẫn được ghi nhận kết quả."
+        actionDescription="Hệ thống lưu thay đổi vào nhật ký. Các yêu cầu đã tiếp nhận vẫn tiếp tục được xử lý."
         getPayload={({ reason }) => mutationWithReason(reason)}
         onVerified={async ({ reason, reauthToken }) => {
           if (!pending) return false;

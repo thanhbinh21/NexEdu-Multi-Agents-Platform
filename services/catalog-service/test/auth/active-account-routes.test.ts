@@ -11,8 +11,6 @@ import { LessonController } from '../../src/modules/curriculum/api/lesson.contro
 import { LessonService } from '../../src/modules/curriculum/application/lesson.service.js';
 import { AdminController } from '../../src/modules/admin/admin.controller.js';
 import { AdminModule } from '../../src/modules/admin/admin.module.js';
-import { CategoryController } from '../../src/modules/category/category.controller.js';
-import { CategoryModule } from '../../src/modules/category/category.module.js';
 import { CreatorItemMappingController } from '../../src/modules/editorial-mapping/api/creator-item-mapping.controller.js';
 
 function hasGuardAfterAuth(controller: Function, method: string, guard: Function): boolean {
@@ -72,13 +70,6 @@ describe('Course active-account route boundary', () => {
   it('checks the account on Admin moderation routes', () => {
     expect(hasGuardAfterAuth(AdminController, 'listAdminCourses', ActiveAccountGuard)).toBe(true);
     expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, AdminModule)).toContain(ActiveAccountGuard);
-  });
-
-  it('checks the account on every protected category mutation', () => {
-    const routes = ['createCategory', 'updateCategory', 'deleteCategory', 'createInstructorCategory'];
-    expect(routes.map((route) => hasGuardAfterAuth(CategoryController, route, ActiveAccountGuard)))
-      .toEqual(Array(routes.length).fill(true));
-    expect(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, CategoryModule)).toContain(ActiveAccountGuard);
   });
 
   it('leaves public learner review routes outside the account gate', () => {

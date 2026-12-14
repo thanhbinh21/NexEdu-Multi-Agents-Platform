@@ -52,7 +52,6 @@ test.describe('R5 maintained runtime readers and review surfaces', () => {
     let courseId = '';
     let instructorToken = '';
     let adminToken = '';
-    let categoryId = '';
     let activeSubmission: { id: string; revision: number; sourceFingerprint: string } | null = null;
     let courseArchived = false;
     const reviewPage = await browser.newPage();
@@ -61,16 +60,11 @@ test.describe('R5 maintained runtime readers and review surfaces', () => {
     await loginAs(page, instructorEmail, '/instructor/courses');
     await expect(page.getByRole('heading', { name: 'Tài nguyên của tôi', exact: true })).toBeVisible();
     instructorToken = await accessToken(page);
-    const category = await requestData<{ id: string }>(page.request, 'POST', '/course/api/instructor/categories', instructorToken, {
-      name: `Development ARTICLE recovery ${key.slice(0, 8)}`,
-    });
-    categoryId = category.id;
     const created = await requestData<{ id: string; draftRevision: number }>(page.request, 'POST', '/course/api/courses', instructorToken, {
       title: `ARTICLE recovery ${key.slice(0, 8)}`,
       description: 'Development-only ARTICLE fixture for Creator local draft recovery through the review workflow.',
       price: 0,
       level: 'BEGINNER',
-      categoryId,
     });
     courseId = created.id;
 
@@ -112,7 +106,6 @@ test.describe('R5 maintained runtime readers and review surfaces', () => {
         thumbnail: articleThumbnail,
         price: 0,
         level: 'BEGINNER',
-        categoryId,
       },
       authoringDraft: {
         promise,
@@ -252,13 +245,6 @@ test.describe('R5 maintained runtime readers and review surfaces', () => {
       const verifiedArchive = await requestData<{ status: string }>(page.request, 'GET', `/course/api/instructor/courses/${courseId}`, instructorToken);
       expect(verifiedArchive.status).toBe('ARCHIVED');
       courseArchived = true;
-      const categoryDelete = await page.request.delete(`${gateway}/course/api/admin/categories/${categoryId}`, { headers: headersFor(adminToken) });
-      if (categoryDelete.status() === 409) {
-        const retainedCategory = await requestData<Array<{ id: string }>>(page.request, 'GET', '/course/api/categories', instructorToken);
-        expect(retainedCategory.some((entry) => entry.id === categoryId), 'referenced development category must remain visible if Course history retains it').toBe(true);
-      } else {
-        expect(categoryDelete.status(), 'task-owned development category cleanup must succeed when no Course reference remains').toBe(200);
-      }
     } finally {
       await reviewPage.close();
       if (courseId && instructorToken && !courseArchived) {

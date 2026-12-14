@@ -269,12 +269,6 @@ export interface CourseCurriculumDto {
   chapters: ChapterDto[];
 }
 
-export interface CourseCategoryDto {
-  id: string;
-  name: string;
-  slug: string;
-}
-
 export interface InstructorProfileDto {
   id: string;
   instructorId: string;

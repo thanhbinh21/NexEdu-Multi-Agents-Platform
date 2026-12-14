@@ -202,12 +202,11 @@ describe('development demo seed contract', () => {
     }), 'creator-token')).rejects.toThrow(/existing Backend category/i);
   });
 
-  it('creates Backend through the Admin API once, records its readback, and reuses it by read-only lookup', async () => {
+  it('records and reuses an existing Backend category by read-only lookup', async () => {
     type ApiOptions = { method?: string; token?: string; body?: unknown };
     type EnsureBackendCategory = (
       api: (path: string, options?: ApiOptions) => Promise<{ status: number; body: unknown }>,
       creatorToken: string,
-      adminToken: string,
       receipt: Record<string, unknown>,
       options?: { persist?: (receipt: Record<string, unknown>) => unknown },
     ) => Promise<{ id: string; slug: string }>;
@@ -219,20 +218,12 @@ describe('development demo seed contract', () => {
     if (!ensureDemoCategory) return;
 
     const categoryRow = { id: 'backend-id', name: 'Backend', slug: 'backend', order: 0, courseCount: 0 };
-    const createdCategory = {
-      id: 'backend-id', name: 'Backend', slug: 'backend', order: 0,
-      createdAt: '2026-10-13T00:00:00.000Z', updatedAt: '2026-10-13T00:00:00.000Z',
-    };
-    let categories: typeof categoryRow[] = [];
+    const categories = [categoryRow];
     const calls: Array<{ path: string; options?: ApiOptions }> = [];
     const api = async (path: string, options?: ApiOptions) => {
       calls.push({ path, options });
       if (path === '/course/api/categories') {
         return { status: 200, body: { success: true, code: 200, message: 'Categories fetched', data: categories, trace_id: 'category-read' } };
-      }
-      if (path === '/course/api/admin/categories' && options?.method === 'POST') {
-        categories = [categoryRow];
-        return { status: 201, body: { success: true, code: 201, message: 'Category created', data: createdCategory, trace_id: 'category-create' } };
       }
       throw new Error(`Unexpected category API call: ${path}`);
     };
@@ -240,19 +231,16 @@ describe('development demo seed contract', () => {
     const savedReceipts: Array<Record<string, unknown>> = [];
     const persist = (next: Record<string, unknown>) => { savedReceipts.push({ ...next }); return next; };
 
-    await expect(ensureDemoCategory(api, 'creator-token', 'admin-token', receipt, { persist }))
+    await expect(ensureDemoCategory(api, 'creator-token', receipt, { persist }))
       .resolves.toEqual({ id: 'backend-id', slug: 'backend' });
     expect(calls.map(({ path, options }) => ({ path, method: options?.method ?? 'GET', token: options?.token }))).toEqual([
       { path: '/course/api/categories', method: 'GET', token: 'creator-token' },
-      { path: '/course/api/admin/categories', method: 'POST', token: 'admin-token' },
-      { path: '/course/api/categories', method: 'GET', token: 'creator-token' },
     ]);
-    expect(calls[1]?.options?.body).toEqual({ name: 'Backend', slug: 'backend', order: 0 });
     expect(receipt.backendCategory).toEqual({ id: 'backend-id', name: 'Backend', slug: 'backend' });
     expect(savedReceipts).toHaveLength(1);
 
     calls.length = 0;
-    await expect(ensureDemoCategory(api, 'creator-token', 'admin-token', receipt, { persist }))
+    await expect(ensureDemoCategory(api, 'creator-token', receipt, { persist }))
       .resolves.toEqual({ id: 'backend-id', slug: 'backend' });
     expect(calls.map(({ path, options }) => ({ path, method: options?.method ?? 'GET' }))).toEqual([
       { path: '/course/api/categories', method: 'GET' },
@@ -274,19 +262,18 @@ describe('development demo seed contract', () => {
           trace_id: 'category-read',
         },
       };
-    }, 'creator-token', 'admin-token', staleReceipt, {
+    }, 'creator-token', staleReceipt, {
       persist: (next) => { staleReceiptWrites += 1; return next; },
     })).rejects.toThrow(/receipt|provenance|mismatch/i);
     expect(staleReceipt.backendCategory).toEqual({ id: 'previous-backend-id', name: 'Backend', slug: 'backend' });
     expect(staleReceiptWrites).toBe(0);
   });
 
-  it('fails closed on a Backend slug collision and reconciles a create-time 409 only after exact readback', async () => {
+  it('rejects a Backend slug collision and allows new courses without a category', async () => {
     type ApiOptions = { method?: string; token?: string; body?: unknown };
     type EnsureBackendCategory = (
       api: (path: string, options?: ApiOptions) => Promise<{ status: number; body: unknown }>,
       creatorToken: string,
-      adminToken: string,
       receipt: Record<string, unknown>,
       options?: { persist?: (receipt: Record<string, unknown>) => unknown },
     ) => Promise<{ id: string; slug: string }>;
@@ -308,39 +295,14 @@ describe('development demo seed contract', () => {
           trace_id: 'category-read',
         },
       };
-    }, 'creator-token', 'admin-token', { schemaVersion: 1, creatorId: 'creator-id' }, { persist: (next) => next }))
+    }, 'creator-token', { schemaVersion: 1, creatorId: 'creator-id' }, { persist: (next) => next }))
       .rejects.toThrow(/collision|conflict|occupied/i);
     expect(collisionCalls).toEqual(['/course/api/categories']);
+    await expect(ensureDemoCategory(async () => ({
+      status: 200, body: { success: true, code: 200, message: 'OK', data: [], trace_id: 'empty' },
+    }), 'creator-token', {}, { persist: () => { throw new Error('unexpected write'); } }))
+      .resolves.toEqual({ id: undefined, slug: undefined });
 
-    const calls: Array<{ path: string; options?: ApiOptions }> = [];
-    let categoryReads = 0;
-    const receipt: Record<string, unknown> = { schemaVersion: 1, creatorId: 'creator-id' };
-    const savedReceipts: Array<Record<string, unknown>> = [];
-    const api = async (path: string, options?: ApiOptions) => {
-      calls.push({ path, options });
-      if (path === '/course/api/categories') {
-        categoryReads += 1;
-        const categories = categoryReads === 1 ? [] : [
-          { id: 'racing-backend-id', name: 'Backend', slug: 'backend', order: 0, courseCount: 0 },
-        ];
-        return { status: 200, body: { success: true, code: 200, message: 'Categories fetched', data: categories, trace_id: 'category-read' } };
-      }
-      if (path === '/course/api/admin/categories' && options?.method === 'POST') {
-        return { status: 409, body: { success: false, code: 409, message: 'Slug da ton tai', data: null, trace_id: 'category-conflict' } };
-      }
-      throw new Error(`Unexpected category API call: ${path}`);
-    };
-
-    await expect(ensureDemoCategory(api, 'creator-token', 'admin-token', receipt, {
-      persist: (next) => { savedReceipts.push({ ...next }); return next; },
-    })).resolves.toEqual({ id: 'racing-backend-id', slug: 'backend' });
-    expect(calls.map(({ path, options }) => ({ path, method: options?.method ?? 'GET' }))).toEqual([
-      { path: '/course/api/categories', method: 'GET' },
-      { path: '/course/api/admin/categories', method: 'POST' },
-      { path: '/course/api/categories', method: 'GET' },
-    ]);
-    expect(receipt.backendCategory).toEqual({ id: 'racing-backend-id', name: 'Backend', slug: 'backend' });
-    expect(savedReceipts).toHaveLength(1);
   });
 
   it('wires Premium Course through distinct owner actors and persists each helper checkpoint', async () => {
