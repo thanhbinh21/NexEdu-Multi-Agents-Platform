@@ -646,4 +646,69 @@ describe('CareerIntelligenceService', () => {
     expect(result.inferredRole).toMatchObject({ title: 'Backend Developer' });
     expect(result.requirements.some((req) => req.sourceText === 'PostgreSQL')).toBe(true);
   });
+
+  it('strips markdown fences and preserves non-catalog skills in generateRoadmap', async () => {
+    const deepseek = { ...profile, provider: 'deepseek', model: 'deepseek-v4-flash', termsVersion: 'deepseek-reviewed-v1' };
+    const ai = configureAi(deepseek);
+    ai.generateCapability.mockImplementationOnce(async (request) => ({
+      ...providerResponse({}, request.requestId, deepseek.model),
+      result: {
+        model: deepseek.model,
+        providerCalls: 1,
+        text: '```json\n{"skillOrder":["sql-skill"],"stages":[{"title":"Nền tảng SQL","skillIds":["sql-skill"]}]}\n```',
+      },
+    }));
+    const service = new CareerIntelligenceService(ai as never);
+    const skills = [
+      { id: 'sql-skill', label: 'SQL', priority: 'MUST' as const, catalogRef: { kind: 'ITEM' as const, id: 'sql' } },
+      { id: 'custom-ml', label: 'Uncatalogued Tensor Skill', priority: 'NICE' as const },
+    ];
+    const careerDraft = { version: 2 as const, sourceKinds: ['CV' as const] };
+    const baseline = await prepareCareerDraft({ dataset } as never, 'learner-1', 'SQL + Custom', skills, careerDraft);
+    const command = {
+      requestId,
+      title: 'SQL + Custom',
+      skills,
+      careerDraft,
+      sourceFingerprint: baseline.sourceFingerprint,
+      draftFingerprint: baseline.draftFingerprint,
+      consent: { ...careerConsent({ provider: 'deepseek', model: deepseek.model, termsVersion: deepseek.termsVersion }), profileVersion: deepseek.profileVersion },
+    };
+    const result = await service.generateRoadmap('learner-1', command);
+    expect(result.proposal.skills.map((s) => s.id)).toEqual(['sql-skill', 'custom-ml']);
+    expect(result.proposal.careerDraft.stageSuggestions).toEqual([{ title: 'Nền tảng SQL', skillLabels: ['SQL'] }]);
+  });
+
+  it('maps AiProviderClientError and invalid settled generation payloads to stable status codes', async () => {
+    const deepseek = { ...profile, provider: 'deepseek', model: 'deepseek-v4-flash', termsVersion: 'deepseek-reviewed-v1' };
+    const ai = configureAi(deepseek);
+    const service = new CareerIntelligenceService(ai as never);
+    const skills = [{ id: 'sql-skill', label: 'SQL', priority: 'MUST' as const, catalogRef: { kind: 'ITEM' as const, id: 'sql' } }];
+    const careerDraft = { version: 2 as const, sourceKinds: ['CV' as const] };
+    const baseline = await prepareCareerDraft({ dataset } as never, 'learner-1', 'SQL', skills, careerDraft);
+    const baseCommand = {
+      requestId,
+      title: 'SQL',
+      skills,
+      careerDraft,
+      sourceFingerprint: baseline.sourceFingerprint,
+      draftFingerprint: baseline.draftFingerprint,
+      consent: { ...careerConsent({ provider: 'deepseek', model: deepseek.model, termsVersion: deepseek.termsVersion }), profileVersion: deepseek.profileVersion },
+    };
+
+    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_RATE_LIMITED', 429, 'QUOTA_EXCEEDED'));
+    await expect(service.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_RATE_LIMITED', statusCode: 429 });
+
+    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_REQUEST_UNKNOWN', 409, 'UNKNOWN_OUTCOME'));
+    await expect(service.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_GENERATION_UNKNOWN', statusCode: 409 });
+
+    ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_UNAVAILABLE', 503, 'UNAVAILABLE'));
+    await expect(service.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_GENERATION_FAILED', statusCode: 503 });
+
+    ai.generateCapability.mockResolvedValueOnce({
+      ...providerResponse({}, requestId, deepseek.model),
+      result: { model: deepseek.model, providerCalls: 1, text: '{not-json' },
+    });
+    await expect(service.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_GENERATION_INVALID', statusCode: 422 });
+  });
 });

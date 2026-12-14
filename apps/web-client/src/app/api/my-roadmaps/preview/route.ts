@@ -7,5 +7,5 @@ export async function POST(request: NextRequest) {
   if (invalid) return invalid;
   const parsed = await readPersonalJson<PersonalRoadmapPreviewInput>(request);
   if ('response' in parsed) return parsed.response;
-  return proxyPersonalApi<PersonalRoadmapPreview>(request, '/learning/api/my-roadmaps/preview', 'POST', parsed.data);
+  return proxyPersonalApi<PersonalRoadmapPreview>(request, '/learning/api/my-roadmaps/preview', 'POST', parsed.data, 30_000);
 }

@@ -902,4 +902,22 @@ describe('career intelligence contracts', () => {
 
     expect(careerScopeForSpan(text, mention.start, mention.end, undefined, 2)).toBe(mention.scope);
   });
+
+  it('validates all public corpus titles and resolves bilingual skill roadmaps to canonical skills', () => {
+    const corpus = publicCatalog();
+    const skillRoadmaps = corpus.roadmaps.filter((roadmap) => roadmap.kind === 'SKILL_BASED');
+    for (const roadmap of skillRoadmaps) {
+      expect(roadmap.title.length).toBeLessThanOrEqual(100);
+    }
+    expect(careerSkillIdentity('Học máy (Machine Learning)').skillKey).toBe(careerSkillIdentity('Machine Learning').skillKey);
+    expect(careerSkillIdentity('Amazon Web Services (AWS)').skillKey).toBe(careerSkillIdentity('AWS').skillKey);
+    expect(careerSkillIdentity('Go (Golang)').skillKey).toBe(careerSkillIdentity('Go').skillKey);
+    expect(careerSkillIdentity('Git và GitHub').skillKey).toBe(careerSkillIdentity('Git').skillKey);
+    expect(careerSkillIdentity('Thiết kế Hệ thống (System Design)').skillKey).toBe(careerSkillIdentity('System Design').skillKey);
+
+    const mlResolved = resolveCareerSkillItems(corpus, 'Học máy (Machine Learning)');
+    expect(mlResolved.status).toBe('EXACT');
+    expect(mlResolved.itemIds).toContain('machine-learning-fundamentals');
+    expect(resolveCareerSkillItems(corpus, 'Machine Learning')).toEqual(mlResolved);
+  });
 });

@@ -1,28 +1,44 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Check, Plus, Search } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, Info, Plus, Search } from 'lucide-react';
+import { careerSkillIdentity } from '@lms/types';
 import type { RoadmapDataset } from '@lms/types';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { searchCareerCatalog, type CareerCatalogSearchResult } from './personal-career-catalog-search';
 
+export type CareerCatalogAddResult = { status: 'added' | 'duplicate' | 'limit'; label: string };
+
 export function PersonalCareerCatalogPicker({
   dataset,
   disabled,
+  existingSkillKeys,
   onAdd,
 }: {
   dataset: RoadmapDataset | null;
   disabled?: boolean;
-  onAdd: (result: CareerCatalogSearchResult) => void;
+  existingSkillKeys?: ReadonlySet<string>;
+  onAdd: (result: CareerCatalogSearchResult) => CareerCatalogAddResult | void;
 }) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<CareerCatalogSearchResult | null>(null);
+  const [feedback, setFeedback] = useState<{ status: 'added' | 'duplicate' | 'limit'; text: string } | null>(null);
   const results = useMemo(() => dataset ? searchCareerCatalog(dataset, query) : [], [dataset, query]);
 
   function addSelected() {
     if (!selected || disabled) return;
-    onAdd(selected);
+    const outcome = onAdd(selected);
+    if (outcome) {
+      if (outcome.status === 'duplicate') {
+        setFeedback({ status: 'duplicate', text: `Kỹ năng ${outcome.label} đã có trong danh sách` });
+      } else if (outcome.status === 'added') {
+        setFeedback({ status: 'added', text: `Đã thêm ${outcome.label} vào danh sách kỹ năng` });
+      } else {
+        setFeedback({ status: 'limit', text: 'Bạn có thể đưa tối đa 100 kỹ năng vào một My Roadmap. Bỏ qua một kỹ năng trước khi thêm kỹ năng khác.' });
+      }
+    }
     setQuery('');
     setSelected(null);
   }
@@ -50,6 +66,7 @@ export function PersonalCareerCatalogPicker({
             onChange={(event) => {
               setQuery(event.target.value);
               setSelected(null);
+              if (event.target.value.trim()) setFeedback(null);
             }}
             placeholder="Tìm kỹ năng, ví dụ SQL hoặc Docker"
             className="pl-9"
@@ -60,10 +77,35 @@ export function PersonalCareerCatalogPicker({
         </Button>
       </div>
 
+      {feedback && (
+        <div
+          data-testid="career-catalog-feedback"
+          role="status"
+          aria-live="polite"
+          className={`mt-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
+            feedback.status === 'added'
+              ? 'border-emerald-300/80 bg-emerald-50/80 text-emerald-900'
+              : feedback.status === 'duplicate'
+                ? 'border-amber-300/80 bg-amber-50/80 text-amber-900'
+                : 'border-destructive/50 bg-destructive/10 text-destructive'
+          }`}
+        >
+          {feedback.status === 'added' ? (
+            <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-emerald-700" />
+          ) : feedback.status === 'duplicate' ? (
+            <Info aria-hidden="true" className="size-4 shrink-0 text-amber-700" />
+          ) : (
+            <AlertCircle aria-hidden="true" className="size-4 shrink-0 text-destructive" />
+          )}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
       {query.trim().length > 0 && (
         <ul id="career-catalog-results" aria-label="Kết quả catalog NexEdu" className="mt-3 flex flex-col gap-2">
           {results.length ? results.map((result) => {
             const isSelected = selected?.kind === result.kind && selected.id === result.id;
+            const alreadyInList = existingSkillKeys?.has(careerSkillIdentity(result.label).skillKey) ?? false;
             return (
               <li key={`${result.kind}:${result.id}`}>
                 <button
@@ -80,7 +122,10 @@ export function PersonalCareerCatalogPicker({
                     <span className="block truncate text-sm font-medium text-foreground">{result.label}</span>
                     <span className="mt-0.5 block text-xs text-muted-foreground">{result.detail}</span>
                   </span>
-                  {isSelected && <Check aria-hidden="true" className="size-4 shrink-0 text-primary" />}
+                  <span className="flex shrink-0 items-center gap-2">
+                    {alreadyInList && <Badge variant="outline" className="text-[11px]">Đã có trong danh sách</Badge>}
+                    {isSelected && <Check aria-hidden="true" className="size-4 shrink-0 text-primary" />}
+                  </span>
                 </button>
               </li>
             );
