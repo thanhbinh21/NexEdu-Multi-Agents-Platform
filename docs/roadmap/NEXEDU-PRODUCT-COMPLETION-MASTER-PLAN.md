@@ -891,3 +891,25 @@ Bỏ các tab, liên kết đọc thử theo chủ đề và bốn lần gọi c
 Playwright MCP kiểm tra 320, 360, 390, 430, 640, 768, 1024, 1280 và 1440 px. Không tràn ngang, nhãn không chạm đường nối sau tinh chỉnh. Tương phản chữ phụ trên nền xanh đậm nhất của Hero khoảng 5,6:1. Một lần tải desktop không ghi nhận layout shift, lỗi hay cảnh báo console trên Homepage. Trang Docker mở được nhưng API tiến độ trả 401 cho phiên khách, ngoài phạm vi lần sửa này. Chưa kiểm tra đa trình duyệt hoặc nghiệm thu thị giác với PO.
 
 Ảnh Development sau sửa gồm [Hero desktop 1440 px](../../.tmp/homepage-ecosystem-hero.png) và [toàn bộ Hero mobile ở 390 px](../../.tmp/homepage-ecosystem-mobile.png).
+
+<a id="certificate-profile-20261213"></a>
+
+## 13. Nghiệm thu chứng chỉ, hoàn thành lộ trình và hồ sơ — 13/12/2026
+
+**PO đã chấp nhận kết quả và đóng nhiệm vụ trên Development.** Giữ nguyên bốn commit trên `binhdevk4`, đối chiếu với `58a05ff0`. Chưa push, chuyển sang `deploy` hay triển khai Production. Các thay đổi UI/UX Gemini đang thực hiện nằm ngoài phạm vi nghiệm thu này.
+
+| Commit | Kết quả |
+| --- | --- |
+| `0298b0a9` | Learning từng phát sự kiện hoàn thành khóa học khi một Content đạt yêu cầu. Nay Learning lưu bằng chứng theo phiên bản và kiểm tra từng lộ trình liên quan sau khi hoàn thành bài học hoặc chấm bài. Chỉ khi cấp chứng chỉ thành công mới phát sự kiện cho thông báo In-app. |
+| `794eceda` | Learner mở **Chứng chỉ của tôi** ngay dưới **Khóa học của tôi**. Trang chi tiết và xác minh công khai dùng chung mẫu chứng chỉ, giữ trạng thái hiệu lực và thu hồi. |
+| `50d43e38` | Catalog xử lý liên kết tùy chọn để trống mà không phát sinh HTTP 500. Web bỏ qua phản hồi tải cũ có thể ghi đè tên Creator đang nhập và hiển thị lỗi cạnh trường liên quan. |
+| `fe7dc8ea` | Cập nhật dữ liệu giả lập của test enrollment và completion cho API truy vấn theo lô và kết quả phân loại Content. |
+
+**Quyết định của PO.** Tiếp tục tra cứu tên tác giả tại thời điểm xem. Tên hiển thị có thể thay đổi theo hồ sơ hiện tại. Không thêm snapshot, mở rộng nghiệp vụ, chạy migration hay backfill dữ liệu. Không sửa hoặc cấp lại chứng chỉ lịch sử.
+
+### Kết quả kiểm chứng Development
+
+- Playwright qua Web, Kong và các dịch vụ Development đã kiểm tra môi trường. Hai kịch bản đạt ở lượt chạy cuối của từng kịch bản (exit 0). [Kiểm thử lộ trình](../../tests/e2e/creator/creator-path-certificates.spec.ts) xác nhận hai lộ trình dùng chung Content tăng tiến độ độc lập, chưa cấp chứng chỉ khi học dở, mỗi lộ trình hoàn tất có một chứng chỉ và một thông báo dù gửi lại thao tác hoàn thành. Đã kiểm tra danh sách, chi tiết, xác minh công khai và HTTP 403 khi tài khoản khác đọc chi tiết riêng.
+- [Kiểm thử hồ sơ](../../tests/e2e/profile/profile-save.spec.ts) xác nhận lỗi liên kết xuất hiện đúng trường, dữ liệu Creator đã lưu khớp API và trang sau tải lại. Learner tải lên, lưu và xóa ảnh đại diện, kiểm tra lại sau mỗi lần tải trang. Họ tên và email Learner vẫn chỉ đọc.
+- Typecheck Web, Learning, Catalog và hai file E2E đạt. Build Web (90/90 trang), Learning và Catalog đều trả exit 0. Các bộ test mục tiêu đạt 162 test Notification, 13 Catalog và 13 Web. Đã review độc lập phần completion và Profile.
+- Lần chạy toàn bộ Learning bằng `pnpm -C services/learning-service run test --maxWorkers=2 --testTimeout=30000` ghi nhận 1.103 đạt, 13 lỗi, 26 bỏ qua (exit 1). Sau cập nhật fixture, 5 test liên quan đã đạt khi chạy riêng (exit 0). Lần chạy lại bốn file liên quan ghi nhận 123 đạt và 8 lỗi (exit 1). Cả 7 lỗi Q&A và 1 lỗi Agent Owner đều tái hiện trên `58a05ff0`. PO ghi nhận và hoãn xử lý cả 8 lỗi. Chưa chạy lại toàn bộ bộ test sau cập nhật fixture.

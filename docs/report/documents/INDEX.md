@@ -1,5 +1,49 @@
 # Danh mục tài liệu báo cáo
 
+## RPT-037-FINAL — Báo cáo khởi nghiệp NexEdu, 15/12/2026
+
+[Google Docs gốc](https://docs.google.com/document/d/15AijaR6hkIy2FMQli1kS7tB5-kOnf5iIPhhjePOQsYg/edit?tab=t.0) · [PDF nộp, 44 trang](NexEdu-Khoi-nghiep.pdf) · [Biên bản kiểm tra](../research/startup-final-verification.json) · [Mô hình 24 tháng](../research/startup-finance-model.json)
+
+Đã hoàn tất trên tab `t.0`. Giữ bìa IUH và 2 đối tượng định vị. Có 1 tiêu đề bìa, 16 Heading 1, 36 Heading 2, 21 bảng native, 8 hình và 22 nguồn. Đã cập nhật mục lục bằng Chrome, kiểm tra 52 đích liên kết cùng 29 caption và số trang theo PDF. Không còn dòng giữ chỗ. PDF sau khi dọn Drive trùng SHA-256 với bản đã xem đủ 44 trang.
+
+Kịch bản Cơ sở Path-Only hòa vốn vận hành T9, hòa vốn kinh tế và khôi phục số dư vốn đầu kỳ T17. Phương án mở rộng tương ứng T8, T10 và T12. Các mốc là dự báo. Bản này thay thế trạng thái 08/12 và hướng dẫn trong `startup-resume-handoff.md`. Dừng tại bàn giao.
+
+## Slides bảo vệ NexEdu · 14/12/2026
+
+[Bản chính thức](https://docs.google.com/presentation/d/1wceOlIqMud-hZeDJkkffS9yPf8TIaEl10DvUGzvxrWg/edit) gồm 31 trang, sáu phần bắt đầu ở 03, 06, 09, 18, 24 và 25. Giữ sơ đồ chi tiết 07 theo PO. Bổ sung 11 về xuất bản và phiên bản, 16 về thu nhập và chi trả, 23 về kiểm soát nhà cung cấp AI. Trang 24 dẫn vào video tối đa 10 phút. Các tham chiếu đến 28 trang trong hồ sơ RPT-044 thuộc bản trước khi bổ sung.
+
+Đọc lại revision `fkNcCIEzA2iXsg`, kiểm tra 31 ghi chú, thứ tự và bản render PDF. Trang 31 có QR và liên kết trực tiếp https://nexedu.click. Giải mã được từ ảnh Google Slides và PDF ở chiều rộng 640, 960, 1280 và 1600 px. Chưa kiểm tra trên máy chiếu hoặc đo thời lượng tệp video.
+
+## RPT-044 · DOC-001 · 14/12/2026 (Ready to Print & Submit)
+
+[Google Docs gốc](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit) (`rev AHj4eMSSjsNZJ6...`, Drive `version=855`, `modifiedTime=2026-12-14T13:16:05.280Z`) · [Master Plan & kết quả RPT-044](nexedu-main/FINAL-THESIS-REPORT-REFINEMENT-MASTER-PLAN.md) · [Ảnh Production UI](../figures/PROD-001-production-ui-20261214/README.md) · [Bằng chứng kiểm chứng cuối RPT-044](../research/rpt044-final-verification.json).
+
+Đã tối ưu hai trang bìa (VI/EN) cân đối theo chuẩn A4/IUH (PDF tr. 1–2), bổ sung & thay thế **24 màn hình NexEdu Production READ-ONLY** (`Learner 7`, `Creator 8`, `Admin 9`) vào Chương 4 (`Hình 4.1–4.45`), cập nhật tham chiếu chéo `Hình 4.45` ở Chương 3, khắc phục đủ 3 lỗi nhỏ `[P2]/[P3]` của RPT-043 (`Bảng 3.3 UC-17`, `Bảng 3.28 UC-25`, `Bảng 3.34/3.36 SessionPersistence`), làm mới mục lục native trên Chrome và đồng bộ `0` sai lệch cho `198` đề mục TOC, `113` hình (`114 inlineObjects`) và `76` bảng trên PDF cuối **262 trang** (`21` trang đầu + `1..241`). Review độc lập xác nhận `0` `[P0]/[P1]/[P2]` và kết luận **Ready to Print & Submit — YES**.
+
+## RPT-043 · DOC-001 · 14/12/2026 (Lịch sử trước RPT-044)
+
+[Google Docs gốc](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit) (`rev AHj4eMQhv7am...`, Drive `version=830`) · [Master Plan & kết quả RPT-043](nexedu-main/FINAL-THESIS-REPORT-REFINEMENT-MASTER-PLAN.md) · [Bằng chứng kiểm chứng cuối](../research/rpt043-final-verification.json).
+
+Đã hoàn thiện nội dung, chèn Overall System ERD làm `Hình 3.57` (dịch `3.58–3.67`), đồng bộ `auth_sessions` (`Bảng 3.36`) và các mục Chương 1–5/Phụ lục, chuẩn hóa 28 bảng dữ liệu (`[110, 93, 50, 86, 100]` pt), làm mới mục lục native trên Chrome và khớp `0` sai lệch số trang PDF thực tế trên toàn bộ `198` đề mục, `96` hình và `76` bảng (247 trang PDF = 20 trang đầu + `1..227`). Bảo toàn Catalog/Platform **Deferred by PO**, ảnh Development Creator/AI và cấu trúc PL3. Verdict: **Ready to Print & Submit**.
+
+## RPT-042 · DOC-001 · 14/12/2026 (Lịch sử)
+
+[Google Docs gốc](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit) · [Master Plan và các mục còn mở](nexedu-main/FINAL-THESIS-REPORT-REFINEMENT-MASTER-PLAN.md) · [Đối chiếu trang và trường tự động](nexedu-main/NATIVE-FORMATTING-LIMITS.md) · [Ảnh §4.3](../figures/EXP-001-development-walkthrough/README.md) · [DBML logic](../figures/ERD-017-overall-system/nexedu-overview.dbml).
+
+Đã cập nhật các chương và phân công ở PL3 theo miền nghiệp vụ. 198 đề mục, 95 hình có số, 76 bảng có số. Chưa xác nhận bản in. Các trạng thái RPT-041 trở về trước là lịch sử.
+
+## RPT-041 — DOC-001 · 14/12/2026
+
+[Master Plan và các việc còn mở](nexedu-main/FINAL-THESIS-REPORT-REFINEMENT-MASTER-PLAN.md). Đã gỡ ERD tổng quan, bàn giao [DBML 6 nhóm](../figures/ERD-017-overall-system/nexedu-overview.dbml), sửa phân công, thay 3.52 và 3.55, thêm 3.66 về tác vụ nền, thay 11 ảnh giao diện. Đã kiểm phân cấp và kiểu chữ của 198 mục, 159 cặp danh mục–chú thích, 79 bảng và 84 ảnh. Có ảnh Production cho Guest/Learner, quan sát được trang quản lý lộ trình của Admin. Chưa khảo sát được Creator trên Production. Chưa chốt PL3, số trang và độ đọc hình dày khi in. Catalog và Platform Deferred by PO. Phần dưới chỉ lưu lịch sử.
+
+## RPT-040 — DOC-001 · 14/12/2026
+
+**Checkpoint hiện hành sau Final Review:** đã triển khai các sửa có căn cứ trên Docs gốc: UC-07/UC-09/UC-11, bảng dữ liệu, ERD tổng quan mới 3.57, hai ảnh Guest/Learner Production, kết quả–kết luận–Abstract và PL1–PL4. Review GPT-6 Luna xHigh độc lập; Main ghi tuần tự có revision guard và fresh readback. Bản đọc cuối `AHj4eMTpG…`: 79 bảng, 84 ảnh, 198 heading, 159 tên danh mục khớp 159 caption. Không còn lịch sử commit trong văn bản đọc được; giữ lỗi, skipped, giới hạn môi trường và giả định tài chính. **Chưa sẵn sàng in/nộp:** còn hai ERD PNG cần đồng bộ, riêng tư ảnh còn lại, Creator/Admin Production chưa khảo sát, xác nhận phân công/biểu mẫu và native refresh/phân trang. [Master Plan](nexedu-main/FINAL-THESIS-REPORT-REFINEMENT-MASTER-PLAN.md) ghi quyết định nghiệm thu và Pending PO Actions & Blockers; các checkpoint dưới là lịch sử. Không sửa source, credentials, quyền chia sẻ hoặc xuất báo cáo; không stage/commit/push.
+
+PO đã phê duyệt triển khai A–I toàn bộ, không cần giao lại từng phần. Theo checkpoint trong Master Plan: A chốt baseline Docs gốc; B đã ghi/đọc lại hai sửa tối thiểu ở phần mở đầu và §1.6.3 qua Plugin có revision guard, review GPT-6 Luna xHigh độc lập; bảo toàn 79 bảng/83 ảnh nội tuyến. Phân công thành viên vẫn chờ tác giả, Abstract chốt sau E. C đang đối chiếu Use Case/dữ liệu và ERD tổng quan; chưa nghiệm thu D–I. Lỗi hạn mức đọc HTTP 429 tạm thời đã hồi phục sau cooldown, Main xác minh fresh native readback. Không xuất báo cáo hoặc sửa source/credentials/quyền chia sẻ/Production. Trạng thái hiện hành này thay câu chờ duyệt dưới đây; Master Plan là checkpoint điều phối duy nhất.
+
+[Final Thesis Report Refinement Master Plan](nexedu-main/FINAL-THESIS-REPORT-REFINEMENT-MASTER-PLAN.md) bao quát phần đầu, năm chương, nguồn, bốn phụ lục, hình và kiểm tra trình bày cuối. Đã đọc Docs và slide gốc, đối chiếu hồ sơ kỹ thuật. Chờ duyệt kế hoạch và chỉ định phần thực hiện. Chưa sửa báo cáo, chưa xử lý hình hoặc khảo sát Production.
+
 > **SSRC - CLOSED BY PO (11/12/2026).** Stop SSRC research, development, expansion and pending SSRC qualification/LIVE/demo work under the [PO decision](../../../AGENT-POLICY.md#po-closure-and-branch-direction--2026-12-11). Earlier SSRC continuation or reopening proposals below are historical. Preserve scientific records, evidence/accounting and existing integrated NexEdu behavior. Continue NexEdu development on `binhdevk4`; sync back to `deploy` and deploy Production only when PO requests.
 
 ## RPT-039 — SSRC-II-2026: hoàn thiện khoa học slide, 10/12/2026
