@@ -1,5 +1,24 @@
 # DBML hiện hành — mỗi cụm ít nhất 3 bảng
 
+## RPT-042 · Sơ đồ logic tổng quan
+
+Nhập [nexedu-overview.dbml](ERD-017-overall-system/nexedu-overview.dbml) vào dbdiagram.io. Xem [phạm vi và nguồn đối chiếu](ERD-017-overall-system/README.md). Sáu nhóm thể hiện quyền sở hữu dữ liệu. Nhóm phụ `Conceptual_JSON_Views` tách các phần tử trong tài liệu JSON của Catalog để thể hiện quan hệ. Đường liền biểu diễn khóa ngoại trong cùng dịch vụ. Đường chấm xám biểu diễn tham chiếu logic, kể cả trường định danh xuyên dịch vụ và thành phần lồng trong JSON. Không dùng SQL xuất từ hình để tạo ràng buộc.
+
+Khi bố trí, đặt Learning ở giữa, Catalog về một phía và Payment về phía đối diện. Đặt Auth gần tài khoản học và nhà sáng tạo, AI gần lộ trình cá nhân, Platform gần tài nguyên và thông báo. Có thể lần theo đường đi từ lộ trình công bố qua đơn hàng, quyền học, đánh giá đến chứng chỉ. PO trực tiếp bố trí và chèn hình sau. Catalog và Platform tiếp tục **Deferred by PO**.
+
+## RPT-041 · Tệp tổng quan cho PO (lịch sử, đã thay thế)
+
+Nhập trực tiếp [nexedu-overview.dbml](ERD-017-overall-system/nexedu-overview.dbml) vào dbdiagram.io. Sáu TableGroup thể hiện sáu dịch vụ sở hữu dữ liệu. Chỉ các khóa ngoại vật lý trong miền được nối bằng Ref. Xem Note để đọc liên kết logic giữa miền. Tệp rút gọn phục vụ bố trí hình, không dùng để tạo cơ sở dữ liệu chung. Không tự chèn hình tổng quan vào Docs.
+
+Hai ảnh Catalog và Platform **Deferred by PO** trong RPT-041. Trạng thái đồng bộ cũ ở phần lịch sử bên dưới không còn là điều kiện chặn đợt này.
+
+## RPT-040 — Sửa schema chọn lọc và trạng thái ảnh, 14/12/2026
+
+- Catalog: [`catalog-service.dbml`](ERD-010-catalog/catalog-service.dbml) now includes nullable `lesson_transcripts.source_language TEXT`, matching [`LessonTranscript.sourceLanguage String?`](../../../services/catalog-service/prisma/schema.prisma#L478) and [migration `20261208070000_transcript_target_language`](../../../services/catalog-service/prisma/migrations/20261208070000_transcript_target_language/migration.sql).
+- Platform: [`platform-service.dbml`](ERD-014-platform/platform-service.dbml) now includes `notification_broadcasts.channel NotificationBroadcastChannel NOT NULL DEFAULT 'IN_APP'`, `notification_broadcast_recipients.channel NotificationChannel NOT NULL DEFAULT 'IN_APP'`, and the migration-backed unique key `(broadcast_id, user_id, channel)` named `notification_broadcast_recipients_broadcast_id_user_id_chan_key`. The distinct field types/defaults are defined in the [broadcast model](../../../services/platform-service/prisma/schema.prisma#L219), [recipient model](../../../services/platform-service/prisma/schema.prisma#L240), and [migration `20261206014000_broadcast_email_channel`](../../../services/platform-service/prisma/migrations/20261206014000_broadcast_email_channel/migration.sql).
+- Visual review of [`erd_catalog.png`](ERD_ALL/erd_catalog.png) and [`erd_platform.png`](ERD_ALL/erd_platform.png) confirmed both show the affected column lists. Both images are `NEEDS_SYNC`: the repository tracks these as raster PNGs only, while the per-service DBML does not store their approved visual positions. No replacement PNG was generated; this preserves the existing layout until a layout-preserving source is available.
+- These are report-source corrections only. No schema, migration, database, runtime, or Google Docs change was made here.
+
 ## ERD tổng hợp theo danh sách mới — 07/12/2026
 
 Yêu cầu mới dùng đúng **50 bảng** được người dùng liệt kê ở Bảng 3.33: Auth5, Catalog9, Learning15, Payment9, AI8, Platform4. File tổng hợp riêng: [nexedu-erd.dbml](ERD-015-nexedu-combined/nexedu-erd.dbml); [hướng dẫn và phạm vi](ERD-015-nexedu-combined/README.md). Bộ này là một ERD nhập chung vào dbdiagram, có tham chiếu logic được đánh dấu `LOGICAL_*` bên cạnh FK vật lý. Không phải tổng bảng của toàn database, không thay các file theo service bên dưới hoặc tiêu chí kiểm toán active trước đây.

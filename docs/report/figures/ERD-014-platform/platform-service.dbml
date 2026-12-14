@@ -62,6 +62,12 @@ Enum "NotificationBroadcastAudience" {
   "CREATORS"
 }
 
+Enum "NotificationBroadcastChannel" {
+  "IN_APP"
+  "EMAIL"
+  "BOTH"
+}
+
 Enum "NotificationBroadcastStatus" {
   "QUEUED"
   "PROCESSING"
@@ -203,6 +209,7 @@ Table "notification_broadcasts" {
   "id" TEXT [not null]
   "command_id" TEXT [not null]
   "audience" NotificationBroadcastAudience [not null]
+  "channel" NotificationBroadcastChannel [not null, default: 'IN_APP']
   "title" VARCHAR(120) [not null]
   "body" TEXT [not null]
   "status" NotificationBroadcastStatus [not null, default: 'QUEUED']
@@ -225,6 +232,7 @@ Table "notification_broadcast_recipients" {
   "id" TEXT [not null]
   "broadcast_id" TEXT [not null]
   "user_id" TEXT [not null]
+  "channel" NotificationChannel [not null, default: 'IN_APP']
   "status" NotificationBroadcastRecipientStatus [not null, default: 'PENDING']
   "attempt_count" INTEGER [not null, default: 0]
   "next_attempt_at" TIMESTAMP(3) [not null, default: `CURRENT_TIMESTAMP`]
@@ -240,7 +248,7 @@ Table "notification_broadcast_recipients" {
     (status, next_attempt_at, created_at) [name: "notification_broadcast_recipients_status_next_attempt_at_create"]
     claim_token [name: "notification_broadcast_recipients_claim_token_idx"]
     (broadcast_id, status) [name: "notification_broadcast_recipients_broadcast_id_status_idx"]
-    (broadcast_id, user_id) [unique, name: "notification_broadcast_recipients_broadcast_id_user_id_key"]
+    (broadcast_id, user_id, channel) [unique, name: "notification_broadcast_recipients_broadcast_id_user_id_chan_key"]
   }
 }
 

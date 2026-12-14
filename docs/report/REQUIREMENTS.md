@@ -1,5 +1,61 @@
 # Sổ yêu cầu báo cáo NexEdu
 
+## RPT-037-FINAL — Nghiệm thu báo cáo khởi nghiệp, 15/12/2026
+
+PO giao ngày 14/12/2026, tiếp tục ngày 15/12/2026. Chỉ chỉnh [Google Docs gốc](https://docs.google.com/document/d/15AijaR6hkIy2FMQli1kS7tB5-kOnf5iIPhhjePOQsYg/edit?tab=t.0), tab `t.0`, một người ghi. Cho phép dùng Chrome để cập nhật mục lục native, xuất PDF và chuyển đúng tám PNG tạm đã xác minh vào thùng rác. Giữ hướng kinh doanh, mô hình 24 tháng và tài sản gốc. Không sửa khóa luận, slide, video, mã nguồn, cấu hình hoặc Production.
+
+Đã kiểm tra bản xuất cuối theo [hồ sơ nghiệm thu](research/startup-final-verification.json). Bìa không đánh số, trang in 1–43 dùng Times New Roman 10 pt đen. Mục lục 52/52, danh mục bảng 21/21 và danh mục hình 8/8 khớp PDF. Hai danh mục là văn bản có số trang đã đối chiếu. Nếu thay đổi bố cục sau bàn giao, cần đối chiếu lại hai danh mục và làm mới mục lục. Checkpoint RPT-037 ngày 08/12 và các tệp QA 36 trang chỉ còn giá trị lịch sử.
+
+## RPT-044 — Final Cover & Production UI Enhancement, 14/12/2026
+
+Sau RPT-043, PO yêu cầu hoàn thiện hai trang bìa (tiếng Việt & tiếng Anh) cân đối, đúng chuẩn IUH (không thiết kế lại mẫu, không đổi tên đề tài) và mở rộng minh họa giao diện thực tế tại Chương 4 (`>= 20` màn hình) bằng cách truy cập **READ-ONLY** hệ thống Production `https://nexedu.click` với ba tài khoản mẫu Learner / Creator / Admin từ ENV (tuyệt đối không phát sinh dữ liệu, AI call, giao dịch mới và không lộ email/credentials/secret), đồng thời khắc phục 3 lỗi `[P2]/[P3]` còn lại từ RPT-043 và đồng bộ mục lục/danh mục theo PDF thực tế.
+
+Đã hoàn thành trực tiếp trên Google Docs gốc (`rev AHj4eMSSjsNZJ6...`, `version=855`): tối ưu Bìa 1 & Bìa 2 vừa khít 1 trang/bìa, thu thập và tích hợp **24 màn hình Production sạch** (Learner 7, Creator 8, Admin 9 -> **7 hình thay thế + 17 hình mới = 45 hình Chương 4 / 113 hình toàn văn**), sửa dứt điểm 3 lỗi nhỏ RPT-043 và tham chiếu chéo `Hình 4.45` ở Chương 3, làm mới mục lục native và kiểm chứng PDF `262` trang (`0` sai lệch `198/198` TOC, `113/113` hình, `76/76` bảng). Review độc lập xác nhận **Ready to Print & Submit — YES** ([rpt044-final-verification.json](research/rpt044-final-verification.json)).
+
+## RPT-043 — Final Report Completion & Acceptance, 14/12/2026
+
+PO phê duyệt nghiệm thu hoàn thiện trực tiếp bản Google Docs gốc `1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA` (`tabId: t.0`) để đạt trạng thái **Ready to Print & Submit**, kết hợp Docs API, Chrome Visual QA và PDF Visual QA.
+
+Các quyết định chốt cuối của PO được giữ nguyên và đã hoàn thành: (1) chèn Overall System ERD từ `docs/report/figures/ERD-017-overall-system/ERD_OVERVIEW.png` làm `Hình 3.57` và dịch `3.58–3.67`; (2) giữ nguyên hai ERD Catalog (`Hình 3.59`) và Platform (`Hình 3.63`) ở trạng thái **Deferred by PO**; (3) chấp nhận ảnh Development cho Creator (`§4.3.5`) và AI (`§4.3.6`); (4) cho phép bỏ qua ảnh kết quả đánh giá học viên (`§4.3.4`); (5) giữ nguyên cấu trúc Phụ lục 3 (`Bảng PL3.1`). Đã hoàn tất làm mới mục lục native, đồng bộ `0` sai lệch `198` đề mục TOC / `96` hình / `76` bảng trên PDF 247 trang và nghiệm thu review độc lập (`rpt043-final-verification.json`).
+
+## RPT-042 — Report Quality Refinement, 14/12/2026 (Lịch sử)
+
+PO xác nhận có thể dùng lịch sử đã lưu của học viên, nhà sáng tạo và quản trị viên. Ưu tiên giao diện có dữ liệu sẵn, không cần nhập mới. Phân biệt nguồn và ngày quan sát của từng ảnh.
+
+PO yêu cầu mô hình logic sáu miền có cạnh xuyên miền và chú giải thay DBML RPT-041. Không chèn tổng quan, Catalog và Platform Deferred by PO. Rà soát diễn đạt, hình, đoạn và bảng toàn văn. Dùng icon cho kiến trúc, đơn sắc cho mô hình logic. Mở rộng ảnh giao diện thành công theo vai trò, tối thiểu hóa dữ liệu cá nhân và giữ bằng chứng thất bại trong thực nghiệm. Chỉ khảo sát Production an toàn, không ghi nghiệp vụ, không gọi nhà cung cấp hay thanh toán. Điền hai cột PL3 theo trách nhiệm tổng quát đã xác nhận ở RPT-041, không suy lịch sử thực hiện. Duy trì một Master Plan, ghi Docs gốc, kiểm định dạng sau khi chốt hình, review độc lập.
+
+## RPT-041 — PO yêu cầu rà soát và triển khai lại 14/12/2026
+
+Giữ một Master Plan, cập nhật trước ghi và theo từng phần. Gỡ ERD tổng quan khỏi Docs, chỉ bàn giao DBML chọn lọc sáu nhóm để PO tự bố trí. Catalog và Platform Deferred by PO. Dùng detailed-system-architecture-v1.drawio, đổi minh họa cache, rà dữ liệu, sự kiện, AI và tác vụ nền theo mã và slide. Bảo toàn Use Case. Kiểm ảnh thực, nguồn, riêng tư, chạy khảo sát chỉ đọc với tài khoản Production được xác minh. Rà thuộc tính từng vùng mục lục, danh mục và báo cáo, kiểm duyệt độc lập.
+
+Phân công PO xác nhận ở mức nhóm việc. Nguyễn Thanh Bình phụ trách kiến trúc, mô hình và quản lý dữ liệu, chức năng học tập cốt lõi, AI đa tác tử, tích hợp và xử lý kỹ thuật. Nguyễn Minh Du phụ trách nghiệp vụ nhà sáng tạo, Creator Studio, xây dựng và quản lý khóa học, trang giới thiệu, tương tác và giải đáp, thanh toán, doanh thu và chi trả. Trình bày cân đối, không suy tỷ lệ, giữ mẫu tuần khi chưa có quy định khác.
+
+## RPT-040 — PO phê duyệt triển khai toàn bộ A–I, 14/12/2026
+
+PO phê duyệt Final Thesis Report Refinement Master Plan và giao thực hiện liên tục A–I, tuần tự từng phần lớn, không hỏi xác nhận lại giữa các phần. Google Docs gốc `1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA`, tab `t.0` là đích duy nhất. Main điều phối và ghi tuần tự; GPT-6 Luna xHigh ưu tiên soạn thảo và review độc lập. Phê duyệt này thay yêu cầu chờ giao từng phần trong ghi chép lập kế hoạch. Giữ các giới hạn an toàn, không sửa source/credentials/quyền chia sẻ, không thao tác Production nhạy cảm, không tạo báo cáo thay thế. Ghi các mục thiếu căn cứ/quyền/quyết định vào **Pending PO Actions & Blockers** trong Master Plan và tiếp tục phần độc lập. Không nghiệm thu hạng mục chưa kiểm chứng; báo cáo cuối bằng tiếng Việt tách hoàn thành, chưa hoàn thành, việc PO cần xử lý và mức sẵn sàng nộp.
+
+## RPT-040 — Rà soát khóa luận và lập kế hoạch, 14/12/2026
+
+PO yêu cầu [Master Plan](documents/nexedu-main/FINAL-THESIS-REPORT-REFINEMENT-MASTER-PLAN.md) cho DOC-001. Chỉ audit và lập kế hoạch. Sau khi duyệt, đợi yêu cầu thực hiện từng phần trên Docs gốc. Không bản sao, không xuất DOCX/PDF, không sửa Docs, slide, hình, mã hay truy cập Production trong đợt này.
+
+Áp dụng trạng thái sản phẩm cuối cùng từ mã và nexedu.click cho mọi phần, kể cả phụ lục, chú thích và nguồn. Bỏ lịch sử phát triển, nhật ký triển khai, mã commit, đường dẫn, tên tài liệu nội bộ, công cụ và nhãn phiên bản dự án. Giữ điều kiện đo, kết quả bất lợi và giới hạn kiểm chứng. Chỉ chỉnh điểm có căn cứ. Bảo toàn mẫu và văn phong học thuật liền mạch, cấu trúc, đánh số và chuẩn trích dẫn. Sau nội dung kiểm toàn bộ định dạng, sau đó cập nhật danh mục và tham chiếu, cuối cùng duyệt lại toàn văn.
+
+Không vẽ lại bất kỳ Use Case nào. Chỉ xét sửa Activity/Sequence khi chứng minh sai lệch nghiêm trọng, kế thừa mẫu. Chọn sơ đồ kiến trúc chi tiết theo hệ thống chốt, không chọn theo số phiên bản. Ưu tiên tài sản hiện có. Lập kế hoạch ERD tổng quan sáu miền, phân biệt FK nội bộ với tham chiếu logic. Ảnh thực tế sau phê duyệt dùng ba tài khoản đúng vai trò từ ENV, bảo vệ riêng tư. Ghi dữ liệu Production, thanh toán và gọi nhà cung cấp AI cần phép riêng.
+
+Chờ tác giả xác nhận phân công thực tế, cách giữ biểu mẫu Phụ lục 3 nếu trường bắt buộc và thông tin nhận diện phải có trên bản nộp. Xem các quyết định và tiêu chí ở cuối kế hoạch.
+
+## Slide bảo vệ NexEdu — 14/12/2026
+
+Theo yêu cầu trực tiếp của PO, chỉnh trên Google Slides chính thức, giữ sáu phần và mẫu IUH, không có phụ lục. Giữ sơ đồ kiến trúc chi tiết trang 07 để trình diễn dự án. Tên đề tài là “A Roadmap-Based Learning Platform with Multi-Agent AI and a Microservices Architecture”. Nội dung tiếng Anh, ghi chú giải thích bằng tiếng Việt. Phần năm dẫn vào video tối đa 10 phút. Trang cuối có QR và liên kết trực tiếp đến https://nexedu.click, kiểm tra cả trên Slides và PDF.
+
+## Slide báo cáo dự án — 13/12/2026 (lịch sử)
+
+Người dùng xác nhận [Slide_Nexedu](https://docs.google.com/presentation/d/1wceOlIqMud-hZeDJkkffS9yPf8TIaEl10DvUGzvxrWg/edit?slide=id.p3#slide=id.p3) là tệp Google Slides để hoàn thiện bài trình bày báo cáo dự án NexEdu.
+
+Người dùng chốt 26 trang chính và 10 trang phụ lục A–J. Sáu phần bắt đầu tại 03 Project Overview, 06 System Architecture and Technologies, 09 Key Technical Solutions, 14 Multi-Agent AI System, 19 System Implementation and Demonstration và 20 Results, Evaluation and Future Work. Trang 19 dẫn vào demo trực tiếp, sau đó quay lại trang 20. Các trang giao diện nằm trong phụ lục sau trang cảm ơn.
+
+Giữ theme IUH, tiêu đề tiếng Anh và “Team 086”. Tính trang bìa là 01, ẩn số trên bìa. Giữ nội dung 03–05. Các trang 10, 11, 13, 17 và 23 chỉ có khung và tiêu đề. Người dùng sẽ duyệt lần lượt nội dung, sơ đồ, ảnh và bản dịch tiếng Việt trong Speaker Notes ở các bước sau.
+
 ## Use Case tổng quát — 12/12/2026
 
 Cập nhật trực tiếp [nguồn draw.io](figures/USECASE_ALL/nexedu-usecase.drawio) trên một trang với 30–40 mục tiêu nghiệp vụ đã triển khai. Đối chiếu quyền, nhà cung cấp và quan hệ UML với mã nguồn và ADR. Kiểm tra bản render trước khi bàn giao. Phạm vi chỉ gồm sơ đồ cục bộ, chưa chèn vào Google Docs.

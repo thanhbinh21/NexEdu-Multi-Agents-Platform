@@ -1,5 +1,63 @@
 # Danh mục hình báo cáo
 
+## RPT-037-FINAL — Hình báo cáo khởi nghiệp, 15/12/2026
+
+[Google Docs gốc](https://docs.google.com/document/d/15AijaR6hkIy2FMQli1kS7tB5-kOnf5iIPhhjePOQsYg/edit?tab=t.0), tab `t.0`. Tám hình đã đồng bộ ngày 14/12, kiểm tra lại ngày 15/12. Số đầu của mỗi hình là chương chứa hình. Đã đối chiếu mã MD5 nguồn, đối tượng nhúng và ảnh PDF trước và sau khi chuyển tám tệp Drive tạm vào thùng rác. Bản BMC khác mã băm giữ nguyên. Xem [biên bản](../research/startup-final-verification.json).
+
+| Hình và nguồn PNG | Trang in | ID trong Docs |
+| --- | ---: | --- |
+| [Hình 3.1. Ma trận định vị cạnh tranh của NexEdu trên thị trường học công nghệ](BUS-002-competitive-positioning/BUS-002-competitive-positioning.png) | 15 | `kix.yrzjhzcmewt4` |
+| [Hình 4.1. Giao diện sơ đồ lộ trình học tập tương tác trên Production (https://nexedu.click)](PROD-001-production-ui-20261214/02-learner-roadmap-graph.png) | 18 | `kix.xal82x7dfg0i` |
+| [Hình 4.2. Công cụ phân tích CV/JD xử lý PDF trực tiếp trên thiết bị người học (Production)](PROD-001-production-ui-20261214/03-learner-cv-jd-intelligence.png) | 19 | `kix.itbcfbi1isud` |
+| [Hình 4.3. Không gian Creator Studio quản lý học liệu, ghi danh và tác vụ học viên trên Production (dữ liệu hiển thị là dữ liệu kiểm thử kỹ thuật)](PROD-001-production-ui-20261214/06-creator-studio-dashboard.png) | 20 | `kix.atqrakgydifs` |
+| [Hình 4.4. Vòng lặp giá trị và dòng tiền minh bạch trong hệ sinh thái NexEdu](BUS-001-value-ecosystem/BUS-001-value-ecosystem.png) | 21 | `kix.dd3dz46bfcrd` |
+| [Hình 5.1. Sơ đồ Business Model Canvas của dự án khởi nghiệp NexEdu](BUS-003-business-model-canvas/BUS-003-business-model-canvas.png) | 22 | `kix.1ourab1hdz7u` |
+| [Hình 8.1. Dự báo doanh thu nền tảng, điểm hòa vốn vận hành và tiền mặt khả dụng 24 tháng](BUS-004-financial-forecast/BUS-004-financial-forecast.png) | 34 | `kix.va5wxfc5nma4` |
+| [Hình 9.1. Lộ trình triển khai thương mại hóa 24 tháng theo cổng quyết định (Stage-Gate)](BUS-005-startup-roadmap/BUS-005-startup-roadmap.png) | 36 | `kix.rsn2b3gam6fv` |
+
+## RPT-044 · DOC-001 · 14/12/2026 (Bổ sung & thay thế 24 ảnh Production UI Chương 4 — Tổng 113 hình)
+
+- Bộ ảnh giao diện NexEdu Production thu thập **READ-ONLY** ngày 14/12/2026 tại [PROD-001-production-ui-20261214](PROD-001-production-ui-20261214/README.md): **24 màn hình không trùng lặp** (**Learner 7**, **Creator 8**, **Admin 9**, desktop `1440×900` @2x, đã ẩn/loại bỏ email cá nhân khỏi UI).
+- Tích hợp trực tiếp vào `DOC-001` (`§4.3`, `Hình 4.1–4.45`): **thay thế 7 hình** (`4.6`, `4.13`, `4.16–4.18` trọn bộ Creator, `4.36`, `4.40`) và **bổ sung 17 hình mới** (`4.7–4.8`, `4.14`, `4.19–4.25`, `4.33`, `4.37–4.38`, `4.41–4.44`), bảo toàn `20` hình đạt chuẩn (gồm `4.26–4.27` Dev AI đã PO duyệt và `4.30` Admin overview) + sơ đồ triển khai AWS đổi số thành **Hình 4.45** (kèm cập nhật tham chiếu chéo Chương 3 `§3.3.1`).
+- Toàn bộ **113/113** hình (`Hình 2.1`, `3.1–3.67`, `4.1–4.45`, cộng 1 logo IUH = `114` `inlineObjects`) đã khớp `0` sai lệch trong `DANH MỤC CÁC HÌNH ẢNH` theo bản PDF in `262` trang. Xem [rpt044-final-verification.json](../research/rpt044-final-verification.json).
+
+## RPT-043 · DOC-001 · 14/12/2026 (Đã chèn ERD tổng quan & đồng bộ 96 hình)
+
+- Đã chèn [ERD tổng quan hệ thống](ERD-017-overall-system/ERD_OVERVIEW.png) (`2394×2259`, nhúng `439×414,24 pt`, `kix.uh4nkfi7nh3i`) làm **Hình 3.57** tại `§3.4.2`, đẩy sáu ERD dịch vụ thành **Hình 3.58–3.63** (Auth `3.58`, Catalog `3.59`, Learning `3.60`, Payment `3.61`, AI `3.62`, Platform `3.63`) và các hình kiến trúc/triển khai AI sau đó thành **Hình 3.64–3.67**. Catalog (`Hình 3.59`) và Platform (`Hình 3.63`) tiếp tục **Deferred by PO**.
+- Toàn bộ **96/96** hình (`Hình 2.1`, `3.1–3.67`, `4.1–4.28`, cộng 1 logo IUH = `97` inlineObjects) đã đồng bộ đúng tiêu đề và số trang in thực tế trong `DANH MỤC CÁC HÌNH ẢNH` (`0` sai lệch). Xem [rpt043-final-verification.json](../research/rpt043-final-verification.json).
+
+## RPT-042 · DOC-001 · 14/12/2026 (Lịch sử)
+
+- Hình 2.1 giữ nhóm công nghệ. Hình 3.1–3.51 giữ nguyên Use Case và các cặp Activity, Sequence. Hai hình lịch sử đơn hàng 3.42–43 và hình truy xuất 3.64 lấy ảnh nhúng thực trong Docs làm chuẩn khi tệp cũ khác ảnh hiện hành.
+- Hình 3.52–3.56 giữ bản kiến trúc tổng thể PO chọn, phân tách dữ liệu, Kafka, bộ nhớ đệm và thanh toán. Hình 3.57–3.62 giữ sáu ERD, trong đó Catalog và Platform **Deferred by PO**. [Sơ đồ logic tổng quan](ERD-017-overall-system/nexedu-overview.dbml) để PO tự bố trí sau, chưa chèn.
+- Hình 3.63 [nguồn đơn sắc](ARCH-008-knowledge-evidence/ARCH-008-knowledge-evidence-report.drawio) và [PNG](ARCH-008-knowledge-evidence/ARCH-008-knowledge-evidence-report.png). Hình 3.64–3.66 minh họa truy xuất, điều phối và tác vụ nền. Hai hình 3.67–68 cũ đã gỡ, giữ Bảng 3.64–65.
+- Hình 4.1–4.27 xem [bảng nguồn ảnh và mã đối chiếu](EXP-001-development-walkthrough/README.md). Hình triển khai chuyển từ 4.14 sang 4.28, [nguồn chỉnh sửa](ARCH-017-target-deployment/ARCH-017-target-deployment-report.drawio) và [ảnh](ARCH-017-target-deployment/ARCH-017-target-deployment-report.png).
+- Chi tiết kiểm tra và hạn chế ở [Master Plan](../documents/nexedu-main/FINAL-THESIS-REPORT-REFINEMENT-MASTER-PLAN.md). Các mục cũ bên dưới là lịch sử.
+
+## RPT-041 · DOC-001 · 14/12/2026
+
+[REPORT_NEXEDU](https://docs.google.com/document/d/1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA/edit?tab=t.0). Các vị trí dưới thay lịch sử RPT-040. Đã gỡ ERD-017 và lưu nguồn cũ để tra cứu. ERD theo dịch vụ lần lượt là 3.57–3.62. Ảnh Catalog 3.58 và Platform 3.62 **Deferred by PO**. Hình 3.63 là bằng chứng tri thức, 3.64 truy xuất nguồn, 3.65 điều phối AI, 3.67 phân quyền, 3.68 điều hướng. Giữ UC-21 (3.42–43) theo ảnh thực trong Docs về lịch sử đơn hàng, không tái nhập từ các liên kết refund cũ.
+
+| Mục | Hình | Nguồn chính | Object đã đọc lại |
+| --- | --- | --- | --- |
+| §3.3.1 | 3.52. Kiến trúc tổng thể của NexEdu | [Bản PO chọn](ARCH-001-system/detailed-system-architecture-v1.drawio) và [bản xuất](ARCH-001-system/detailed-system-architecture-v1.png) | `kix.glwg3xaezal0` |
+| §3.3.5 | 3.55. Cache-aside và vô hiệu hóa dữ liệu đệm của Catalog | [ARCH-004 báo cáo](ARCH-004-catalog-cache/ARCH-004-catalog-cache-report.drawio) và [PNG](ARCH-004-catalog-cache/ARCH-004-catalog-cache-report.png) | `kix.6j6g1ziqs0mi` |
+| §3.5.4 | 3.66. Thực thi tác vụ AI nền và phục hồi khi xử lý gián đoạn | [ARCH-014](ARCH-014-ai-background-recovery/ARCH-014-ai-background-recovery.drawio) và [PNG](ARCH-014-ai-background-recovery/ARCH-014-ai-background-recovery.png) | `kix.vmdd8gpkw08n` |
+
+[Đối chiếu Hình 4.1–4.13](EXP-001-development-walkthrough/README.md) ghi tệp, object ID và dấu kiểm SHA-256 cho từng hình theo lần đọc sau cùng. Thay 11 ảnh, giữ 4.2 và 4.4. [DBML tổng quan](ERD-017-overall-system/nexedu-overview.dbml) dành cho PO, không chèn vào báo cáo.
+
+## RPT-040 — Hai ảnh Production đã đồng bộ, 14/12/2026
+
+[Nguồn và bằng chứng vùng chụp](EXP-001-development-walkthrough/README.md): Hình 4.2 Guest Backend (`15-production-guest-backend-20261214.png`, object `kix.r628t2tp7rta`, 439×95,33 pt) và Hình 4.4 Learner lộ trình chuẩn đã chọn (`16-production-learner-my-roadmaps-20261214.png`, object `kix.3rzqxe8ixezo`, 439×334,76 pt), Docs gốc `1DJpZwsBv0-CHLFo4qrkfCbpdwR3iESKZT0o7VuqmmwA`, tab `t.0`. GPT-6 Luna xHigh review ảnh và wording; Main ghi có revision guard và fresh native readback nội dung, kích thước, caption. Giữ 84 ảnh/79 bảng sau khi chèn ERD-017. Scoped native readback đã xác nhận thuộc tính giữ ảnh cùng caption trên hai ảnh mới; G sửa thêm hai ảnh cũ thiếu thuộc tính. Chưa nghiệm thu pagination bản in hoặc riêng tư của các ảnh khác; không coi hai ảnh là nghiệm thu toàn phần D.
+
+## RPT-040 — ERD-017 và DBML hiệu chỉnh, 14/12/2026
+
+[ERD-017 evidence](ERD-017-overall-system/README.md): Figure 3.57 is inserted in DOC-001 §3.4.2 (`kix.gkgl277zw2ba`) at 439 × 583.87 pt. Native readback confirmed its position after the section introduction and before the six service ERDs. Independent semantic and visual review approved text/legend at ≥9 pt at 439 pt content width. Final print pagination remains pending stage H. The Catalog and Platform ERD_ALL PNGs are `NEEDS_SYNC` after the DBML corrections below; their field lists are visible, but no editable layout source is tracked, so no replacement image was generated.
+
+## ARCH-001 — Overall System Architecture · 13/12/2026
+
+[Slide 07](https://docs.google.com/presentation/d/1wceOlIqMud-hZeDJkkffS9yPf8TIaEl10DvUGzvxrWg/edit#slide=id.hf8b0720dfaa95a_0_34) · [Draw.io](ARCH-001-system/slide-07.drawio) · [SVG](ARCH-001-system/slide-07.svg) · [PNG](ARCH-001-system/slide-07.png). Đã đọc lại ảnh `nexedu_architecture_slide07` và ghi chú tiếng Việt. Bản trình chiếu dùng vùng 1920 × 800 giữa tiêu đề và chân trang IUH. Bản luận văn giữ nguyên.
+
 > **SSRC - CLOSED BY PO (11/12/2026).** Stop SSRC research, development, expansion and pending SSRC qualification/LIVE/demo work under the [PO decision](../../../AGENT-POLICY.md#po-closure-and-branch-direction--2026-12-11). Earlier SSRC continuation or reopening proposals below are historical. Preserve scientific records, evidence/accounting and existing integrated NexEdu behavior. Continue NexEdu development on `binhdevk4`; sync back to `deploy` and deploy Production only when PO requests.
 
 ## RPT-039 — Ma trận kiểm chứng native trên Slides, 10/12/2026
@@ -279,6 +337,7 @@ Nguồn kỹ thuật của 31 hình mới là .drawio; SVG/PNG sinh từ nguồn
 | ERD-007  | ERD tác vụ nghiên cứu, outbox và lần gọi nhà cung cấp AI              | [Nguồn](ERD-007-ai/ERD-007-ai.drawio)                                                         | [SVG](ERD-007-ai/ERD-007-ai.svg)                                                         | [PNG](ERD-007-ai/ERD-007-ai.png)                                                         | Source reviewed; local render                                                         | DOC-001 · Hình 3.29 · `kix.u2inu17iyu05` | REMOVED_FROM_DOCS — RPT-024: mục ERD để trống; nguồn giữ làm lịch sử                                        |
 | ERD-008  | ERD tài nguyên và thông báo của Platform                              | [Nguồn](ERD-008-platform/ERD-008-platform.drawio)                                             | [SVG](ERD-008-platform/ERD-008-platform.svg)                                             | [PNG](ERD-008-platform/ERD-008-platform.png)                                             | Source reviewed; local render                                                         | DOC-001 · Hình 3.30 · `kix.31w51fogn1wa` | REMOVED_FROM_DOCS — RPT-024: mục ERD để trống; nguồn giữ làm lịch sử                                        |
 | ERD-009  | Dữ liệu lộ trình chuẩn và lộ trình cá nhân theo miền sở hữu           | [Nguồn](ERD-009-roadmap/ERD-009-roadmap.drawio)                                               | [SVG](ERD-009-roadmap/ERD-009-roadmap.svg)                                               | [PNG](ERD-009-roadmap/ERD-009-roadmap.png)                                               | Source reviewed; local render                                                         | DOC-001 · Hình 3.31 · `kix.t4so867y7byr` | REMOVED_FROM_DOCS — RPT-024: mục ERD để trống; nguồn giữ làm lịch sử                                        |
+| ERD-017  | Mô hình dữ liệu tổng quan NexEdu                                     | [Nguồn](ERD-017-overall-system/ERD-017-overall-system.drawio)                                | [SVG](ERD-017-overall-system/ERD-017-overall-system.svg)                                | [PNG](ERD-017-overall-system/ERD-017-overall-system.png)                                | Independent semantic/visual review approved; text and legend ≥9 pt at 439 pt width   | DOC-001 · Hình 3.57 · `kix.gkgl277zw2ba` | SYNCED · 14/12/2026; native position readback confirmed, print pagination pending stage H                  |
 | ARCH-003 | Dòng dữ liệu truy xuất và sinh nội dung của các trợ lý AI             | [Nguồn](ARCH-003-ai-retrieval/ARCH-003-ai-retrieval.drawio)                                   | [SVG](ARCH-003-ai-retrieval/ARCH-003-ai-retrieval.svg)                                   | [PNG](ARCH-003-ai-retrieval/ARCH-003-ai-retrieval.png)                                   | Source reviewed; local render                                                         | DOC-001 · Hình 3.32 · `kix.54u6azeldr3t` | SYNCED · 02/12/2026                                                                                         |
 | NAV-001  | Cấu trúc điều hướng giữa khám phá, học tập và không gian theo vai trò | [Nguồn](NAV-001-navigation/NAV-001-navigation.drawio)                                         | [SVG](NAV-001-navigation/NAV-001-navigation.svg)                                         | [PNG](NAV-001-navigation/NAV-001-navigation.png)                                         | Source reviewed; local render                                                         | DOC-001 · Hình 3.33 · `kix.vz6jjto4cyzm` | SYNCED · 02/12/2026                                                                                         |
 
