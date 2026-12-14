@@ -760,7 +760,9 @@ export class CareerIntelligenceService {
       if (reason === 'FORBIDDEN' || reason === 'POLICY_DENIED') throw new CareerIntelligenceError('CAREER_GENERATION_UNAVAILABLE', 503);
       throw new CareerIntelligenceError('CAREER_GENERATION_FAILED', 503);
     }
-    if (view.status === 'UNKNOWN') throw new CareerIntelligenceError('CAREER_GENERATION_UNKNOWN', 409);
+    if (view.status === 'PENDING' || view.status === 'RUNNING' || view.status === 'UNKNOWN') {
+      throw new CareerIntelligenceError('CAREER_GENERATION_UNKNOWN', 409);
+    }
     if (view.status !== 'SETTLED') {
       const reason = view.reason === 'QUOTA_EXCEEDED' ? 'CAREER_RATE_LIMITED'
         : view.reason === 'CONSENT_STALE' ? 'CAREER_GENERATION_CONSENT_STALE'

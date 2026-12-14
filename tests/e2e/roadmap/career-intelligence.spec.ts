@@ -226,7 +226,7 @@ test('skill composition preview creates one canonical roadmap with safe retries 
     const dataset = (await catalogResponse.json()).data.dataset;
     const sqlRoute = dataset.roadmaps.find((roadmap: { id: string }) => roadmap.id === 'roadmap.sql');
     const mysqlRoute = dataset.roadmaps.find((roadmap: { id: string }) => roadmap.id === 'roadmap.mysql');
-    expect(sqlRoute?.placements.length).toBe(7);
+    expect(sqlRoute?.placements).toHaveLength(8);
     expect(sqlRoute.placements.map((placement: { itemId: string }) => placement.itemId)).toContain('sql');
     expect(mysqlRoute?.placements.map((placement: { itemId: string }) => placement.itemId)).toContain('sql');
 
@@ -369,6 +369,11 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   await expect(page.locator('[data-testid^="career-catalog-result-"]')).toHaveCount(0);
   const addCatalogSkill = page.locator('section[aria-labelledby="career-catalog-title"] button').filter({ hasText: /Th.m v.o danh s.ch/ });
   await expect(addCatalogSkill).toBeDisabled();
+  await catalogSearch.fill('TypeScript');
+  await page.getByTestId('career-catalog-result-roadmap.typescript').click();
+  await addCatalogSkill.click();
+  await expect(page.getByTestId('career-catalog-feedback')).toContainText('đã có trong danh sách');
+  await expect(skippedCheckbox).not.toBeChecked();
   await catalogSearch.fill('MySQL');
   const mysqlResult = page.getByTestId('career-catalog-result-roadmap.mysql');
   await expect(mysqlResult).toBeVisible();
@@ -390,7 +395,7 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   const sqlRoute = dataset.roadmaps.find((roadmap: { id: string }) => roadmap.id === 'roadmap.sql');
   const dockerRoute = dataset.roadmaps.find((roadmap: { id: string }) => roadmap.id === 'roadmap.docker');
   const mysqlRoute = dataset.roadmaps.find((roadmap: { id: string }) => roadmap.id === 'roadmap.mysql');
-  expect(sqlRoute?.placements).toHaveLength(7);
+  expect(sqlRoute?.placements).toHaveLength(8);
   expect(dockerRoute?.placements.length).toBeGreaterThan(0);
   expect(mysqlRoute?.placements).toHaveLength(3);
   const expectedItems = new Set(['sql', 'docker', 'mysql-innodb-engine']);
@@ -628,7 +633,8 @@ test('Admin triages a learner skill request without publishing content @a11y', a
   try {
     await login(adminPage, true);
     await adminPage.goto('/admin/skill-support-requests');
-    await adminPage.getByRole('button', { name: label, exact: true }).click();
+    await adminPage.getByRole('row').filter({ has: adminPage.getByText(label, { exact: true }) })
+      .getByRole('button', { name: 'Xem & xử lý', exact: true }).click();
     await adminPage.getByLabel('Trạng thái xử lý', { exact: true }).click();
     await adminPage.getByRole('option', { name: /Đã đóng|CLOSED/i }).click();
     await adminPage.getByLabel('Ghi chú nội bộ', { exact: true }).fill('Technical development fixture; no editorial promise.');

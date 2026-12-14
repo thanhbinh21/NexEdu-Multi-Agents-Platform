@@ -588,14 +588,14 @@ function isSkillFoundation(item: RoadmapItem, skillKey: string): boolean {
 }
 
 interface PrecomputedItemMatch {
+  id: string;
   title: string;
   scope: string;
-  summary: string;
-  aliasesLen: number;
-  tagsLen: number;
-  inScopeLen: number;
-  outOfScopeLen: number;
-  outcomesLen: number;
+  aliases: string[];
+  tags: string[];
+  inScope: string[];
+  outOfScope: string[];
+  outcomes: string[];
   foldedNames: string[];
   foldedNamesTrimmed: string[];
   foldedNamesReactStripped: string[];
@@ -608,18 +608,19 @@ interface PrecomputedItemMatch {
 
 const itemMatchCache = new WeakMap<RoadmapItem, PrecomputedItemMatch>();
 
+function sameStrings(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
 function precomputedItem(item: RoadmapItem): PrecomputedItemMatch {
-  const aliasesLen = item.aliases?.length ?? 0;
-  const tagsLen = item.tags?.length ?? 0;
-  const inScopeLen = item.content.inScope.length;
-  const outOfScopeLen = item.content.outOfScope.length;
-  const outcomesLen = item.content.outcomes.length;
   const cached = itemMatchCache.get(item);
-  if (cached && cached.title === item.title && cached.scope === item.content.scope && cached.summary === item.summary
-    && cached.aliasesLen === aliasesLen && cached.tagsLen === tagsLen && cached.inScopeLen === inScopeLen
-    && cached.outOfScopeLen === outOfScopeLen && cached.outcomesLen === outcomesLen) {
-    return cached;
-  }
+  const { scope, inScope, outOfScope, outcomes } = item.content;
+  const { id, title, aliases = [], tags = [] } = item;
+  if (cached && cached.id === id && cached.title === title && cached.scope === scope
+    && sameStrings(cached.aliases, aliases) && sameStrings(cached.tags, tags)
+    && sameStrings(cached.inScope, inScope) && sameStrings(cached.outOfScope, outOfScope)
+    && cached.outcomes.length === outcomes.length
+    && outcomes.every((outcome, index) => outcome.description === cached.outcomes[index])) return cached;
   const names = titleNames(item);
   const foldedNames = names.map(fold);
   const foldedNamesTrimmed = foldedNames.map((field) => field.trim());
@@ -636,14 +637,9 @@ function precomputedItem(item: RoadmapItem): PrecomputedItemMatch {
     nameSuffixCandidates.push({ canonicalName: name, testPattern: boundaryTestPattern(name) });
   }
   const entry: PrecomputedItemMatch = {
-    title: item.title,
-    scope: item.content.scope,
-    summary: item.summary,
-    aliasesLen,
-    tagsLen,
-    inScopeLen,
-    outOfScopeLen,
-    outcomesLen,
+    id, title, scope,
+    aliases: [...aliases], tags: [...tags], inScope: [...inScope], outOfScope: [...outOfScope],
+    outcomes: outcomes.map(({ description }) => description),
     foldedNames,
     foldedNamesTrimmed,
     foldedNamesReactStripped,
@@ -657,9 +653,8 @@ function precomputedItem(item: RoadmapItem): PrecomputedItemMatch {
   return entry;
 }
 
-function matchItem(label: string, item: RoadmapItem, version?: 2): 'NAME' | 'TITLE' | 'EQUIVALENT' | 'PARTIAL' | null {
+function matchItem(label: string, prepared: PrecomputedItemMatch, version?: 2): 'NAME' | 'TITLE' | 'EQUIVALENT' | 'PARTIAL' | null {
   const normalized = fold(label).trim();
-  const prepared = precomputedItem(item);
   if (prepared.foldedNamesTrimmed.some((field) => field === normalized)) return 'NAME';
   if (prepared.foldedEquivalentsTrimmed.some((field) => field === normalized)) return 'EQUIVALENT';
   const synonymGroup = COMPILED_SYNONYM_GROUPS.find((group) => group.terms.has(normalized));
@@ -717,8 +712,9 @@ function evaluateMapping(requirement: Pick<CareerRequirement, 'id' | 'label' | '
   const skillKey = version === 2 ? careerSkillIdentity(label).skillKey : '';
   if (version === 2 && requirement.ambiguityReason) return { requirementId: requirement.id, status: 'AMBIGUOUS', itemIds: [], reason: 'Kỹ năng cần được xác nhận.' };
   const hits = items.flatMap((item) => {
-    const canonicalName = version === 2 && precomputedItem(item).canonicalNameKeys.has(skillKey);
-    const status = canonicalName ? 'NAME' : matchItem(label, item, version);
+    const prepared = precomputedItem(item);
+    const canonicalName = version === 2 && prepared.canonicalNameKeys.has(skillKey);
+    const status = canonicalName ? 'NAME' : matchItem(label, prepared, version);
     return status ? [{ item, status }] : [];
   });
   if (requirement.scope) {
@@ -778,9 +774,7 @@ function evaluateMapping(requirement: Pick<CareerRequirement, 'id' | 'label' | '
 }
 
 interface DatasetResolutionCache {
-  roadmapsLen: number;
-  itemsLen: number;
-  publicItems: RoadmapItem[];
+  items: PrecomputedItemMatch[];
   resolveCache: Map<string, CareerRequirementMapping>;
 }
 
@@ -792,29 +786,22 @@ function careerPublicItemIds(dataset: RoadmapDataset): Set<string> {
 }
 
 export function resolveCareerSkillItems(dataset: RoadmapDataset, label: string, scope?: string, includeRelated = false): CareerRequirementMapping {
-  const canCache = dataset.items.length >= 20;
-  if (canCache) {
-    let cached = datasetResolutionCache.get(dataset);
-    if (!cached || cached.roadmapsLen !== dataset.roadmaps.length || cached.itemsLen !== dataset.items.length) {
-      const publicIds = careerPublicItemIds(dataset);
-      cached = {
-        roadmapsLen: dataset.roadmaps.length,
-        itemsLen: dataset.items.length,
-        publicItems: dataset.items.filter(({ id }) => publicIds.has(id)),
-        resolveCache: new Map(),
-      };
-      datasetResolutionCache.set(dataset, cached);
-    }
-    const cacheKey = `${label}\u0000${scope ?? ''}\u0000${includeRelated ? '1' : '0'}`;
-    const hit = cached.resolveCache.get(cacheKey);
-    if (hit) return { ...hit, itemIds: [...hit.itemIds] };
-    const result = evaluateMapping({ id: careerSkillIdentity(label).skillKey, label, scope, negated: false }, cached.publicItems, 2, includeRelated);
+  const publicIds = careerPublicItemIds(dataset);
+  const publicItems = dataset.items.filter(({ id }) => publicIds.has(id));
+  const items = publicItems.map(precomputedItem);
+  let cached = datasetResolutionCache.get(dataset);
+  if (!cached || cached.items.length !== items.length || items.some((item, i) => item !== cached!.items[i])) {
+    cached = { items, resolveCache: new Map() };
+    datasetResolutionCache.set(dataset, cached);
+  }
+  const cacheKey = JSON.stringify([label, scope, includeRelated]);
+  let result = cached.resolveCache.get(cacheKey);
+  if (!result) {
+    result = evaluateMapping({ id: careerSkillIdentity(label).skillKey, label, scope, negated: false }, publicItems, 2, includeRelated);
     if (cached.resolveCache.size >= 2048) cached.resolveCache.clear();
     cached.resolveCache.set(cacheKey, result);
-    return { ...result, itemIds: [...result.itemIds] };
   }
-  const publicIds = careerPublicItemIds(dataset);
-  return evaluateMapping({ id: careerSkillIdentity(label).skillKey, label, scope, negated: false }, dataset.items.filter(({ id }) => publicIds.has(id)), 2, includeRelated);
+  return { ...result, itemIds: [...result.itemIds] };
 }
 
 function evaluateRouteMapping(requirement: CareerRequirement, items: RoadmapItem[], selected?: CareerConfirmedMapping): CareerRequirementMapping {

@@ -58,6 +58,22 @@ const requirement = (
 });
 
 describe('career intelligence contracts', () => {
+  it('refreshes lookups when an alias changes in place', () => {
+    const source = dataset();
+    const aliases = source.items[0]!.aliases!;
+    expect(resolveCareerSkillItems(source, aliases[0]!).itemIds).toEqual(['sql']);
+    aliases[0] = 'AlternateName';
+    expect(resolveCareerSkillItems(source, 'AlternateName').itemIds).toEqual(['sql']);
+  });
+
+  it('does not reuse a public mapping after the roadmap becomes a draft', () => {
+    const source = dataset();
+    source.items.push(...Array.from({ length: 15 }, (_, i) => ({ ...source.items[0]!, id: 'unused-' + i })));
+    expect(resolveCareerSkillItems(source, 'SQL').itemIds).toEqual(['sql']);
+    source.roadmaps[0]!.status = 'DRAFT';
+    expect(resolveCareerSkillItems(source, 'SQL').itemIds).toEqual([]);
+  });
+
   it('keeps explicitly reviewed learning intent when bulk selecting eligible evidence', () => {
     const reviewed = { ...requirement('java', 'Java'), intent: 'REVIEW' as const };
     expect(setCareerRequirementsIncluded([reviewed], true)).toEqual([reviewed]);

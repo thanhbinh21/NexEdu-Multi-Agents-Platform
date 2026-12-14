@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CareerRequirement, CareerRoleHint, CareerSkillSelection, CareerSourceText } from '@lms/types';
+import type { CareerRequirement, CareerRoleHint, CareerSourceText } from '@lms/types';
 import { setCareerRequirementsIncluded } from '@lms/types';
 import { careerRoadmapDefaultTitle } from '../personal-roadmap-title';
 import {
