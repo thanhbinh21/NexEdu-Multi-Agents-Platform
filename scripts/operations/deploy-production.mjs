@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { applyEnvFileContents } from '../../packages/env-validator/src/load-env.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const business = ['catalog-postgres', 'redis-cache', 'kafka', 'kong', 'auth-service', 'catalog-service', 'course-enrollment-worker',
+const business = ['catalog-postgres', 'redis-auth', 'redis-cache', 'kafka', 'kong', 'auth-service', 'catalog-service', 'course-enrollment-worker',
   'course-transcription-worker', 'payment-service', 'platform-service', 'learning-service', 'ai-service',
   'ai-dispatcher', 'ai-worker', 'web-client'];
 const monitoring = ['otel-collector', 'prometheus', 'jaeger', 'grafana'];
