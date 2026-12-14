@@ -415,7 +415,7 @@ function AdminOrdersContent() {
             <Info className="mt-0.5 size-5 shrink-0 text-info" />
             <div className="text-xs leading-relaxed">
               <p className="text-xs font-semibold normal-case tracking-normal">Lịch sử xử lý đơn hàng</p>
-              <p className="mt-1">Mở chi tiết đơn để xem các mốc tiếp nhận, xác nhận thanh toán, hoàn tất và hoàn tiền (nếu có).</p>
+              <p className="mt-1">Mở chi tiết đơn để xem lịch sử giao dịch và các mốc xác nhận thanh toán.</p>
             </div>
           </div>
         </>

@@ -71,7 +71,7 @@ function earningStatusLabel(earning: InstructorEarningDto): string {
 
 function payoutAllocationLabel(earning: InstructorEarningDto): string {
   const amounts = getCreatorEarningPayoutBreakdown(earning);
-  return `Khả dụng ${formatVND(amounts.availableAmount)} · Đang giữ ${formatVND(amounts.reservedAmount)} · Đã chi ${formatVND(amounts.withdrawnAmount)}`;
+  return `Khả dụng ${formatVND(amounts.availableAmount)} · Đang rút ${formatVND(amounts.reservedAmount)} · Đã chi ${formatVND(amounts.withdrawnAmount)}`;
 }
 
 const panelClass = 'glass-panel min-w-0 rounded-2xl border-white/80 bg-white/65 shadow-sm';
@@ -856,7 +856,7 @@ export default function InstructorAnalyticsPage() {
               icon={TrendingUp}
               compact
               title="Chưa có thu nhập để xếp hạng"
-              description="Nội dung có đơn thanh toán chưa hoàn tiền sẽ xuất hiện tại đây."
+              description="Nội dung có doanh thu sẽ xuất hiện tại đây."
             />
           ) : (
             <div className="flex flex-col gap-3 py-1">

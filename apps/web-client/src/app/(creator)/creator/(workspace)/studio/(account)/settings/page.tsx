@@ -541,7 +541,7 @@ export default function InstructorChannelSettingsPage() {
           <PanelHeader
             icon={ShieldCheck}
             title="Luồng thu nhập"
-            description="Doanh thu mới được giữ 7 ngày từ lúc thanh toán, sau đó chuyển sang khả dụng nếu đơn chưa hoàn tiền."
+            description="Thu nhập của bạn được cộng vào số dư khả dụng ngay khi thanh toán được xác nhận."
           />
           <CardContent className="px-4 pb-4 pt-3">
             <ol className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
