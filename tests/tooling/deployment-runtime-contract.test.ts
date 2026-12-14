@@ -96,7 +96,7 @@ describe('production deploy runtime contract', () => {
     expect(worker).toContain('command: ["node", "/app/dist/infrastructure/jobs/transcription.worker.js"]');
     expect(worker).toContain('NEXEDU_PROCESS_ROLE: transcription-worker');
     expect(worker).toContain('AI_SERVICE_URL: http://ai-service:3007');
-    expect(worker).toContain('networks: [default, ai-internal]');
+    expect(worker).toContain('networks: [default, ai-internal, cache-internal]');
     expect(dockerfile).toContain('apk add --no-cache ffmpeg');
     for (const [name, fallback] of Object.entries({
       AUTH_IMAGE: 'auth-service', CATALOG_IMAGE: 'catalog-service', PAYMENT_IMAGE: 'payment-service',
@@ -162,7 +162,7 @@ describe('production deploy runtime contract', () => {
     expect(kafka).toContain('ports: !reset []');
     for (const role of ['ai-service', 'ai-dispatcher', 'ai-worker']) {
       const service = section(production, role);
-      expect(service).toContain('networks: [ai-internal]');
+      expect(service).toContain('networks: [ai-internal, cache-internal]');
       expect(service).toContain('catalog-postgres:\n        condition: service_healthy');
       expect(service).toContain('kafka:\n        condition: service_healthy');
     }
@@ -189,13 +189,13 @@ describe('production deploy runtime contract', () => {
     expect(aiService).not.toMatch(/AI_ENV_FILE:\?/);
     expect(envValidator).toContain('AI service requires valid DATABASE_URL_AI and DIRECT_URL_AI values');
     expect(aiDispatcher).toContain('AI_PROVIDER_DISPATCH_ENABLED: "false"');
-    expect(aiService).toContain('networks: [ai-internal]');
+    expect(aiService).toContain('networks: [ai-internal, cache-internal]');
     expect(kongService).toContain('networks: [default, ai-internal, dokploy-network]');
     expect(aiService).toContain('AUTH_SERVICE_URL: http://auth-service:3001');
     expect(aiService).toContain('COURSE_SERVICE_URL: http://catalog-service:3002');
     expect(aiService).toContain('LEARNING_SERVICE_URL: http://learning-service:3006');
     expect(authService).toContain('networks: [default, ai-internal]');
-    expect(courseService).toContain('networks: [default, ai-internal]');
+    expect(courseService).toContain('networks: [default, ai-internal, cache-internal]');
     expect(learningService).toContain('networks: [default, ai-internal]');
     expect(courseService).toContain('AI_SERVICE_URL: http://ai-service:3007');
     expect(learningService).toContain('AI_SERVICE_URL: http://ai-service:3007');
@@ -268,11 +268,17 @@ describe('production deploy runtime contract', () => {
     expect(compose).not.toContain('redis-coordination:');
     expect(compose).not.toContain('redis-cache:');
     expect(production).not.toContain('redis-coordination:');
-    expect(production).not.toContain('redis-cache:');
-    expect(production).not.toContain('redis://redis-');
-    expect(prodEnvExample).not.toContain('redis://redis-');
+    const redis = production.split('  redis-cache:')[1]?.split(/\n  [a-z]/)[0];
+    expect(redis).toContain('networks: [cache-internal]');
+    expect(redis).not.toContain('ports:');
+    expect(redis).toContain('redis-cache-data:/data');
+    expect(redis).toContain('--maxmemory-policy noeviction');
+    expect(redis).toContain('--appendonly yes');
+    expect(production).toMatch(/cache-internal:\s+internal: true/);
+    expect(production.match(/CACHE_REDIS_URL: redis:\/\/redis-cache:6379/g)).toHaveLength(6);
+    expect(production).toContain('REDIS_URL: ${REDIS_URL:?');
     expect(prodEnvExample).toMatch(/^REDIS_URL=rediss:\/\//m);
-    expect(prodEnvExample).toMatch(/^CACHE_REDIS_URL=rediss:\/\//m);
+    expect(prodEnvExample).not.toMatch(/^CACHE_REDIS_URL=/m);
     expect(compose).toContain('127.0.0.1:4318:4318');
     expect(compose).toContain('127.0.0.1:16686:16686');
     expect(compose).toContain('127.0.0.1:9090:9090');
