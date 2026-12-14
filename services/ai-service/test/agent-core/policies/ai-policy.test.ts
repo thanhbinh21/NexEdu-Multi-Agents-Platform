@@ -72,12 +72,12 @@ describe('AI-owned provider policy', () => {
     const policy = loadAiPolicy(env, true);
     expect(policy.profiles.filter(profile => profile.enabled).map(profile => [profile.capability, profile.provider]))
       .toEqual([
-        ['creator-metadata', 'groq'], ['creator-metadata-titles', 'groq'],
-        ['career-intelligence', 'groq'], ['companion-text', 'groq'],
-        ['operator-decision', 'groq'], ['research-text', 'deepseek'],
+        ['creator-metadata', 'deepseek'], ['creator-metadata-titles', 'deepseek'],
+        ['career-intelligence', 'deepseek'], ['companion-text', 'deepseek'],
+        ['operator-decision', 'deepseek'], ['research-text', 'deepseek'],
       ]);
-    expect(policy.capabilityCandidates['companion-text'][0]).toMatchObject({ provider: 'groq', reasoningEffort: 'medium' });
-    expect(policy.operator.provider).toMatchObject({ id: 'groq', model: GROQ_MODEL, termsVersion: 'groq-zdr-general-v1' });
+    expect(policy.capabilityCandidates['companion-text'][1]).toMatchObject({ provider: 'groq', reasoningEffort: 'medium' });
+    expect(policy.operator.provider).toMatchObject({ id: 'deepseek', model: 'deepseek-v4-flash', termsVersion: 'deepseek-authorized-processing-v1' });
     expect(policy.capabilityCandidates['research-text'][0]).toMatchObject({
       provider: 'deepseek',
       freeTier: false,
@@ -119,8 +119,14 @@ describe('AI-owned provider policy', () => {
       accountAlias: 'nexedu-deepseek-test',
       enabled: true,
     });
-    expect(policy.capabilityCandidates['companion-text'].map(profile => profile.provider)).toEqual(['groq', 'deepseek']);
-    expect(policy.capabilityCandidates['career-intelligence'].map(profile => profile.provider)).toEqual(['groq', 'deepseek']);
+    expect(policy.capabilityCandidates['companion-text'].map(profile => profile.provider)).toEqual(['deepseek', 'groq']);
+    expect(policy.capabilityCandidates['career-intelligence'].map(profile => profile.provider)).toEqual(['deepseek', 'groq']);
+  });
+
+  it.each(['ANALYSIS', 'ROADMAP_GENERATION'] as const)('keeps DeepSeek first for career %s', operation => {
+    for (const [name, value] of Object.entries(configuredEnv())) vi.stubEnv(name, value);
+    const routes = new AiProviderRegistry().getCapabilityCandidates('career-intelligence', true, operation);
+    expect(routes.map(route => route.provider)).toEqual(['deepseek', 'groq']);
   });
 
   it('rebinds a logical DeepSeek route across public gateways without changing its account identity', () => {
@@ -253,11 +259,12 @@ describe('AI-owned provider policy', () => {
 
   it('keeps capability model routes fixed and does not expose provider credentials in profile output', () => {
     const policy = loadAiPolicy({ ...configuredEnv(), CAREER_AI_ENABLED: 'true' }, true);
-    expect(policy.profiles.find(profile => profile.capability === 'creator-metadata')).toMatchObject({ provider: 'groq', model: GROQ_MODEL, enabled: true });
-    expect(policy.profiles.find(profile => profile.capability === 'creator-metadata-titles')).toMatchObject({ provider: 'groq', model: GROQ_MODEL, enabled: true });
-    expect(policy.profiles.find(profile => profile.capability === 'operator-decision')).toMatchObject({ provider: 'groq', model: GROQ_MODEL, enabled: true });
-    expect(policy.profiles.find(profile => profile.capability === 'companion-text')).toMatchObject({ provider: 'groq', model: GROQ_MODEL, enabled: true });
-    expect(policy.profiles.find(profile => profile.capability === 'research-text')).toMatchObject({ provider: 'deepseek', model: 'deepseek-v4-flash', enabled: true });
+    for (const capability of ['creator-metadata', 'creator-metadata-titles', 'career-intelligence', 'operator-decision', 'companion-text', 'research-text'] as const) {
+      expect(policy.capabilityCandidates[capability]).toMatchObject([
+        { provider: 'deepseek', model: 'deepseek-v4-flash', enabled: true },
+        { provider: 'groq', model: GROQ_MODEL, enabled: true },
+      ]);
+    }
     expect(policy.profiles.find(profile => profile.capability === 'draft-assistance')).toMatchObject({ provider: 'disabled', enabled: false, model: null });
   });
 
@@ -272,7 +279,7 @@ describe('AI-owned provider policy', () => {
     const policy = loadAiPolicy(env, true);
     expect(policy.companion).toMatchObject({ enabled: true, providerEnabled: true, mode: 'ACTIVE' });
     const profile = policy.profiles.find(candidate => candidate.capability === 'companion-text');
-    expect(profile).toMatchObject({ capability: 'companion-text', provider: 'groq', model: GROQ_MODEL, configured: true, enabled: true });
+    expect(profile).toMatchObject({ capability: 'companion-text', provider: 'deepseek', model: 'deepseek-v4-flash', configured: true, enabled: true });
   });
 
   it('honors an explicit provider dispatch kill switch across capabilities and Agent flags', () => {
@@ -335,7 +342,9 @@ describe('AI-owned provider policy', () => {
     const profile = loadAiPolicy(env, true).profiles.find((candidate) => candidate.capability === 'creator-metadata')!;
     const safe = sanitizeCapabilityProfile(profile);
 
-    expect(safe).toMatchObject({ capability: 'creator-metadata', configured: true, enabled: true, model: GROQ_MODEL });
+    expect(safe).toMatchObject({ capability: 'creator-metadata', configured: true, enabled: true, model: 'deepseek-v4-flash' });
+    expect(JSON.stringify(safe)).not.toContain('fixture-deepseek-key');
+    expect(JSON.stringify(safe)).not.toContain('nexedu-deepseek-test');
     expect(JSON.stringify(safe)).not.toContain('fixture-groq-key');
     expect(JSON.stringify(safe)).not.toContain('nexedu-test-groq');
   });
