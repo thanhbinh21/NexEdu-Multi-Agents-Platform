@@ -876,3 +876,16 @@ Cấu hình trước rollout lưu riêng tại `/opt/nexedu/backups/batch02-2-20
 PO tiếp tục tại [Creator](https://nexedu.click/creator/studio/settings) và [Admin](https://nexedu.click/admin/payouts). Với yêu cầu 200.000đ hiện hữu, dùng đúng nội dung và giao dịch đã có nếu có; không tạo lại. Admin khác người duyệt nhập mã tham chiếu rồi xác nhận qua hộp xác thực lại. Backend vẫn kiểm SePay, nguồn tiền, bằng chứng, quyền và chống trùng.
 
 Không kiểm thử ngân hàng thật, không tạo mới giao dịch SePay hoặc tất toán yêu cầu 200.000đ trên Production. Luồng duyệt tự chuẩn bị lượt được kiểm chứng trên DB Development thật; thao tác ghi hoàn tất mới trên Production để PO trải nghiệm. Thông báo lịch sử và các khoản chưa rõ nguồn từ Batch 02.1 được giữ nguyên. Chưa nghiệm thu mobile hoặc tác vụ ngoài phạm vi tài chính.
+
+## Final Fix · Payment & Payout demo · 15/12/2026, 21:29 ICT
+
+Quyết định PO mới thay thế phần bỏ QR và nhãn từng giao dịch ở Batch 02.2. Creator, Learner và Admin dùng chung thông báo demo. Trang cấu hình Admin hiển thị SePay Test Mode. Thông báo chi trả cũ được chuẩn hóa khi đọc, giữ nguyên bản ghi. Sau duyệt, Admin xem tài khoản nhận, QR, số tiền và nội dung, nhập mã tham chiếu và xác thực như trước. Giữ quyền người duyệt và người xác nhận riêng biệt.
+
+QR demo dùng cấu trúc VietQR động với định danh không định tuyến NEXEDU / DEMO, số tiền và nội dung của giao dịch. Mã không chứa tài khoản nhận thật và không dùng để chuyển qua ứng dụng ngân hàng. Web build dùng NEXT_PUBLIC_SEPAY_MODE=test, đã đối chiếu SEPAY_WEBHOOK_MODE=test trên Payment khi triển khai. Chuyển sang Live cần cấu hình lại và nghiệm thu riêng.
+
+- [Release f41ef36e](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49561920651) và hai lượt kiểm tra kiến trúc đạt. Chỉ thay Web và Platform theo digest, giữ nguyên Compose, cấu hình còn lại và Payment.
+- Web sha256:b2ca6128dac924cad76c99c601cc582c5927c90ad92938fb2c8e6aacc17119ea
+- Platform sha256:a13b38344170798c30e683aafcb562ff8d26123f478c74d6c5b783cf47de92c3
+- Vitest Web toàn bộ 1.163/1.163, Platform notification-events và notification.controller 107/107, Web tsc --noEmit và build Platform đều đạt, exit 0. ESLint các màn hình kiểm tra không có lỗi, còn cảnh báo cũ. Ba tệp Playwright đã cập nhật chỉ kiểm tra danh sách 8 ca, chưa chạy lại hành trình ghi dữ liệu.
+- Playwright Production desktop kiểm tra Creator có một dòng đã duyệt và ba dòng đã chi trả, Learner có lịch sử đơn hàng, Admin có cấu hình môi trường và QR 168px khớp mẫu đối chiếu theo số tiền và nội dung hiện hữu. Đã mở rồi hủy hộp xác thực. Không tất toán, tạo giao dịch hay chuyển tiền thật. Yêu cầu 200.000đ vẫn APPROVED với một lượt IN_PROGRESS. Số dòng và mã băm của 18 bảng Payment không đổi.
+- VPS lúc 21:29 ICT có 21 container chạy, 15/15 healthcheck đạt, 6 container không có healthcheck, không ghi nhận restart hay OOM. Payment, Notification, Media trả HTTP 200 tại readyz. RAM khả dụng 4.232 MiB, đĩa trống 129 GiB. Chưa nghiệm thu mobile, ngân hàng hoặc xác nhận chi trả mới.
