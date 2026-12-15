@@ -1,6 +1,6 @@
 import { payoutProfileVersion } from '../lib/payout-profile.js';
 import { classifyOrderSources, payoutMode, payoutSource } from '../lib/payout-source.js';
-import { loadSePayConfig, verifyNoPayoutTransaction, verifySandboxDebit } from '../lib/sepay.js';
+import { findSandboxDebits, loadSePayConfig, verifyNoPayoutTransaction, verifySandboxDebit } from '../lib/sepay.js';
 import crypto from 'node:crypto';
 import { Controller, Get, Post, Patch, Req, Res, UseGuards, Param } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -85,12 +85,16 @@ const updatePayoutSchema = z.object({
   adminNote: z.string().trim().max(1000).optional(),
   cancellation: z.object({
     attemptId: z.string().uuid(), neverSubmitted: z.literal(true), noDebitOrPending: z.literal(true),
-    evidenceReference: z.string().trim().min(3).max(160), reauthToken: z.string().min(1).max(256),
+    evidenceReference: z.string().trim().min(3).max(160), reauthToken: z.string().min(1).max(256).optional(),
   }).strict().optional(),
 });
 
-function simulationContent(attemptId: string) {
-  return 'NX' + attemptId.replace(/-/g, '').toUpperCase();
+function transferMemo(attempt: { id: string; destinationSnapshot: Prisma.JsonValue }) {
+  const hex = attempt.id.replaceAll('-', '');
+  // Older transfers were already issued with the full hexadecimal UUID.
+  const snapshot = attempt.destinationSnapshot;
+  const compact = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) && snapshot.memoFormat === 'NX36';
+  return 'NX' + (compact ? BigInt('0x' + hex).toString(36).padStart(25, '0') : hex).toUpperCase();
 }
 
 const settlementEvidence = {
@@ -763,24 +767,31 @@ export class PayoutController {
           const fingerprint = attemptDestinationFingerprint(cancellation.attemptId, locked.destinationSnapshot);
           if (!attempt || attempt.status !== 'IN_PROGRESS' || attempt.attemptNumber !== locked.attemptCount
             || attempt.settledAt || attempt.providerReference || attempt.reconciliationEvidence || attempt.reconciliationCommandId
-            || !attempt.actorId || attempt.actorId !== locked.transferStartedBy || attempt.actorId === adminId
+            || !attempt.actorId || attempt.actorId !== locked.transferStartedBy
             || !fingerprint || fingerprint !== attemptDestinationFingerprint(attempt.id, attempt.destinationSnapshot)
             || toAmount(attempt.amount) !== toAmount(locked.amount)) throw new Error('PAYOUT_TRANSFER_IN_PROGRESS');
           const source = await payoutSource(tx, id);
           if (!source || source !== payoutMode()) throw new Error('PAYOUT_SOURCE_MISMATCH');
           const config = loadSePayConfig();
-          if (config.webhookMode !== source || !await verifyNoPayoutTransaction(config, simulationContent(attempt.id))) {
+          if (config.webhookMode !== source || !await verifyNoPayoutTransaction(config, transferMemo(attempt))) {
             throw new Error('PAYOUT_TRANSFER_IN_PROGRESS');
           }
           const evidence = { purpose: 'PAYOUT_CANCEL', payoutId: id, attemptId: attempt.id, amountVnd: toAmount(locked.amount),
             destinationFingerprint: fingerprint, neverSubmitted: true, noDebitOrPending: true, evidenceReference: cancellation.evidenceReference, reason: adminNote! };
-          const proof = await consumeAdminReauthProof({ caller: 'payment-service', actorId: adminId, operation: 'PAYOUT_SETTLE',
-            targetId: id, payloadHash: hashEvidence(evidence), reauthToken: cancellation.reauthToken, traceId });
-          if (!proof.valid || !proof.proofId) throw new Error('PAYOUT_STATE_CHANGED');
+          const sessionAllowed = source === 'test' && attempt.actorId === adminId;
+          let authorization: { proofId: string } | { sessionConfirmed: true; traceId: string };
+          if (sessionAllowed && !cancellation.reauthToken) {
+            authorization = { sessionConfirmed: true, traceId };
+          } else {
+            const proof = await consumeAdminReauthProof({ caller: 'payment-service', actorId: adminId, operation: 'PAYOUT_SETTLE',
+              targetId: id, payloadHash: hashEvidence(evidence), reauthToken: cancellation.reauthToken ?? '', traceId });
+            if (!proof.valid || !proof.proofId) throw new Error('PAYOUT_STATE_CHANGED');
+            authorization = { proofId: proof.proofId };
+          }
           const ended = await tx.payoutAttempt.updateMany({
             where: { id: attempt.id, payoutId: id, status: 'IN_PROGRESS', providerReference: null, settledAt: null },
             data: { status: 'FAILED', failureReason: adminNote, reconciliationEvidence: {
-              ...evidence, actorId: adminId, proofId: proof.proofId, recordedAt: new Date().toISOString(),
+              ...evidence, actorId: adminId, ...authorization, recordedAt: new Date().toISOString(),
             } },
           });
           if (ended.count !== 1) throw new Error('PAYOUT_STATE_CHANGED');
@@ -833,7 +844,7 @@ export class PayoutController {
             requestHash: hashEvidence({ purpose: 'PAYOUT_APPROVED_TRANSFER', payoutId: locked.id, attemptNumber, approverId, source, amount: toAmount(locked.amount) }),
             status: 'IN_PROGRESS',
             amount: locked.amount,
-            destinationSnapshot: nextSnapshot as Prisma.InputJsonValue,
+            destinationSnapshot: { ...nextSnapshot, memoFormat: 'NX36' } as Prisma.InputJsonValue,
             actorId: approverId,
           },
         });
@@ -966,7 +977,9 @@ export class PayoutController {
           accountHolder: typeof snapshot.accountHolder === 'string' ? snapshot.accountHolder : '',
           hasBankSnapshot,
           settlementMode,
-          simulationContent: current ? simulationContent(current.id) : null,
+          automaticVerification: settlementMode === 'test' && this.syncEnabled(),
+          matchedDebitCount: z.object({ providerReferences: z.array(z.string()) }).safeParse(snapshot.settlement).data?.providerReferences.length,
+          simulationContent: current ? transferMemo(current) : null,
           approvedBy,
           processedBy: payout.status === 'PAID' && typeof snapshot.settlement === 'object'
             && snapshot.settlement && 'actorId' in snapshot.settlement && typeof snapshot.settlement.actorId === 'string'
@@ -981,6 +994,7 @@ export class PayoutController {
           attempts: payout.attempts.map(({ destinationSnapshot, reconciliationEvidence, amount, ...attempt }) => ({
             ...attempt,
             startedByMe: Boolean(actorId && attempt.actorId === actorId),
+            canCancelWithSession: settlementMode === 'test' && attempt.status === 'IN_PROGRESS' && attempt.actorId === actorId,
             amountVnd: toAmount(amount),
             destinationFingerprint: attemptDestinationFingerprint(attempt.id, destinationSnapshot),
             reconciliationOutcome: receiptOutcome(reconciliationEvidence),
@@ -1112,7 +1126,7 @@ export class PayoutController {
             requestHash,
             status: 'IN_PROGRESS',
             amount: payout.amount,
-            destinationSnapshot: payout.destinationSnapshot ?? {},
+            destinationSnapshot: { ...snapshot, memoFormat: 'NX36' } as Prisma.InputJsonValue,
             actorId: adminId,
           },
         });
@@ -1255,12 +1269,6 @@ export class PayoutController {
     }
     const command = parsed.data;
     const manual = 'manualTransferConfirmed' in command;
-    const { attemptId, debitConfirmed, reauthToken = '' } = command;
-    const simulation = manual && command.simulation === true;
-    const proofMode = simulation ? { simulation: true as const } : {};
-    const settlementNote = manual ? command.note || null : null;
-    const settlementReference = manual ? command.bankReference : command.settlementReference;
-    const transferredAt = manual ? undefined : command.transferredAt;
     const idempotencyKey = readHeaderValue(req.headers['idempotency-key']).trim();
     if (!/^[A-Za-z0-9._:-]{8,200}$/.test(idempotencyKey)) {
       return res.status(400).json({ success: false, code: 400, message: 'Không thể xác nhận chi trả. Hãy làm mới trang rồi thử lại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
@@ -1279,133 +1287,7 @@ export class PayoutController {
         return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
 
-      const requestHash = hashEvidence({
-        adminId, id, manual, attemptId, debitConfirmed, settlementReference, settlementNote, ...proofMode,
-        transferredAt: transferredAt?.toISOString() ?? null,
-      });
-      const result = await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "payouts" WHERE id = ${id} FOR UPDATE`;
-        const keyOwner = await tx.payout.findUnique({ where: { settlementIdempotencyKey: idempotencyKey } });
-        if (keyOwner) return keyOwner.status === 'PAID' && keyOwner.id === id && keyOwner.settlementRequestHash === requestHash && keyOwner.settlementReference === settlementReference
-          ? { kind: 'DONE' as const, payout: keyOwner, duplicate: true }
-          : { kind: 'IDEMPOTENCY_CONFLICT' as const };
-        const existing = await tx.payout.findUnique({ where: { id } });
-        if (!existing) return { kind: 'NOT_FOUND' as const };
-        if (existing.status === 'PAID') {
-          const sameConfirmation = existing.settlementRequestHash === requestHash && existing.settlementReference === settlementReference;
-          return sameConfirmation
-            ? { kind: 'DONE' as const, payout: existing, duplicate: true }
-            : { kind: 'REFERENCE_CONFLICT' as const };
-        }
-        if (existing.status !== 'APPROVED') {
-          return { kind: 'INVALID_STATUS' as const };
-        }
-        const snap = existing.destinationSnapshot && typeof existing.destinationSnapshot === 'object' && !Array.isArray(existing.destinationSnapshot)
-          ? existing.destinationSnapshot as Record<string, unknown>
-          : {};
-        if (typeof snap.approvedBy === 'string' && snap.approvedBy !== 'SYSTEM_AUTO_APPROVE' && snap.approvedBy === adminId) {
-          return { kind: 'SAME_ACTOR_FORBIDDEN' as const };
-        }
-        if (typeof snap.approvedBy !== 'string' || !snap.approvedBy.trim() || !manualDestinationSchema.safeParse(snap).success) {
-          return { kind: 'BANK_SNAPSHOT_REQUIRED' as const };
-        }
-        const unknownAttempt = await tx.payoutAttempt.findFirst({
-          where: { payoutId: id, status: 'UNKNOWN' },
-          select: { id: true },
-        });
-        if (unknownAttempt) return { kind: 'UNKNOWN_ATTEMPT_BLOCKED' as const };
-        const activeAttempt = await tx.payoutAttempt.findFirst({
-          where: { payoutId: id, status: { in: ['IN_PROGRESS', 'VERIFIED_SENT'] } },
-          orderBy: { attemptNumber: 'desc' },
-        });
-        if (!activeAttempt) return { kind: 'TRANSFER_NOT_STARTED' as const };
-        if (activeAttempt.id !== attemptId) return { kind: 'ATTEMPT_MISMATCH' as const };
-        const approval = z.object({ approvedBy: z.string().min(1) }).safeParse(activeAttempt.destinationSnapshot);
-        if (approval.success && approval.data.approvedBy === adminId) return { kind: 'SAME_ACTOR_FORBIDDEN' as const };
-        if (activeAttempt.status === 'VERIFIED_SENT') {
-          if (existing.settlementReference !== settlementReference || activeAttempt.providerReference !== settlementReference
-            || receiptOutcome(activeAttempt.reconciliationEvidence) !== 'VERIFIED_SENT') return { kind: 'REFERENCE_CONFLICT' as const };
-        }
-        const destinationFingerprint = attemptDestinationFingerprint(attemptId, activeAttempt.destinationSnapshot);
-        const amountVnd = toAmount(activeAttempt.amount);
-        if (!approval.success || approval.data.approvedBy !== snap.approvedBy
-          || !activeAttempt.actorId || activeAttempt.actorId !== existing.transferStartedBy
-          || activeAttempt.attemptNumber !== existing.attemptCount || amountVnd !== toAmount(existing.amount)
-          || !destinationFingerprint || destinationFingerprint !== attemptDestinationFingerprint(attemptId, snap)) {
-          return { kind: 'ATTEMPT_MISMATCH' as const };
-        }
-        const allocations = await tx.payoutAllocation.findMany({ where: { payoutId: id, status: 'RESERVED' }, select: { id: true, earningId: true, amount: true } });
-        const total = allocations.reduce((sum, allocation) => sum + toAmount(allocation.amount), 0);
-        if (allocations.length === 0 || total !== toAmount(existing.amount)) return { kind: 'ALLOCATION_MISMATCH' as const };
-
-        const source = await payoutSource(tx, id);
-        if (source !== (simulation || !manual ? 'test' : 'live') || source !== payoutMode()) {
-          return { kind: 'SOURCE_MISMATCH' as const };
-        }
-        if (simulation && (activeAttempt.status !== 'IN_PROGRESS'
-          || !await verifySandboxDebit(loadSePayConfig(), settlementReference, simulationContent(attemptId), amountVnd))) {
-          return { kind: 'REFERENCE_CONFLICT' as const };
-        }
-        const reauth = await consumeAdminReauthProof({
-          caller: 'payment-service',
-          actorId: adminId,
-          operation: 'PAYOUT_SETTLE',
-          targetId: id,
-          payloadHash: hashEvidence({ payoutId: id, attemptId, settlementReference, amountVnd, destinationFingerprint, debitConfirmed, ...proofMode }),
-          reauthToken,
-          traceId,
-        });
-        if (!reauth.valid) {
-          return { kind: 'REAUTH_FAILED' as const, code: reauth.code, message: reauth.message };
-        }
-
-        if (!reauth.proofId) return { kind: 'PROOF_REQUIRED' as const };
-        const now = transferredAt ?? new Date();
-        const allocationUpdate = await tx.payoutAllocation.updateMany({ where: { payoutId: id, status: 'RESERVED' }, data: { status: 'SETTLED' } });
-        if (allocationUpdate.count !== allocations.length) throw new Error('PAYOUT_ALLOCATION_CHANGED');
-        const attemptUpdate = await tx.payoutAttempt.updateMany({
-          where: { id: activeAttempt.id, status: activeAttempt.status },
-          data: { status: 'SETTLED', providerReference: settlementReference, settledAt: now },
-        });
-        if (attemptUpdate.count !== 1) throw new Error('PAYOUT_TRANSFER_ATTEMPT_CHANGED');
-        for (const earningId of new Set(allocations.map((allocation) => allocation.earningId))) {
-          const earning = await tx.instructorEarning.findUnique({ where: { id: earningId }, select: { instructorId: true, netAmount: true } });
-          if (!earning || earning.instructorId !== existing.instructorId) throw new Error('PAYOUT_EARNING_MISMATCH');
-          const settledRows = await tx.payoutAllocation.findMany({ where: { earningId, status: 'SETTLED' }, select: { amount: true } });
-          const settledAmount = settledRows.reduce((sum, allocation) => sum + toAmount(allocation.amount), 0);
-          if (settledAmount > toAmount(earning.netAmount)) throw new Error('PAYOUT_ALLOCATION_INCONSISTENT');
-          if (settledAmount === toAmount(earning.netAmount)) {
-            const withdrawn = await tx.instructorEarning.updateMany({ where: { id: earningId, instructorId: existing.instructorId, status: { in: ['AVAILABLE', 'PENDING'] } }, data: { status: 'WITHDRAWN' } });
-            if (withdrawn.count !== 1) throw new Error('PAYOUT_EARNING_CHANGED');
-          }
-        }
-        const settled = await tx.payout.update({ where: { id }, data: {
-          status: 'PAID',
-          settlementReference,
-          destinationSnapshot: {
-            ...snap,
-            settlement: {
-              actorId: adminId, proofId: reauth.proofId, attemptId, settlementReference, amountVnd, destinationFingerprint,
-              debitConfirmed, ...proofMode, recordedAt: new Date().toISOString(), note: settlementNote,
-            },
-          } as Prisma.InputJsonValue,
-          settlementIdempotencyKey: idempotencyKey,
-          settlementRequestHash: requestHash,
-          settledAt: now,
-          processedAt: now,
-          transferStartedAt: null,
-          transferStartedBy: null,
-        } });
-        await enqueueFinanceNotificationOutbox(tx, TOPICS.PAYOUT_STATUS_CHANGED, {
-          payout_id: settled.id,
-          creator_id: settled.instructorId,
-          amount_vnd: toAmount(settled.amount),
-          status: 'PAID',
-          ...proofMode,
-          changed_at: settled.settledAt?.toISOString() || now.toISOString(),
-        }, traceId);
-        return { kind: 'DONE' as const, payout: settled, duplicate: false };
-      });
+      const result = await this.commitSettlement(id, adminId, traceId, idempotencyKey, command);
       if (result.kind !== 'DONE') {
         if (result.kind === 'REAUTH_FAILED') {
           return res.status(result.code).json({ success: false, code: result.code, message: result.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
@@ -1426,13 +1308,220 @@ export class PayoutController {
                     : 'Yêu cầu chi trả đã thay đổi hoặc cần được đối soát.';
         return res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
-      if (!result.duplicate) await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'PAYOUT_SETTLED', resourceType: 'PAYOUT', resourceId: result.payout.id, targetLabel: result.payout.instructorId, payload: manual ? { confirmationMethod: simulation ? 'SEPAY_SANDBOX_MANUAL' : 'ADMIN_MANUAL' } : { settlementReference }, traceId });
       return res.status(200).json({ success: true, code: 200, message: result.duplicate ? 'Chi trả này đã được xác nhận.' : 'Đã xác nhận chuyển khoản.', data: mapPayout(result.payout), trace_id: traceId } satisfies ApiResponse<ReturnType<typeof mapPayout>>);
     } catch (err) {
       if (err && typeof err === 'object' && 'code' in err && err.code === 'P2002') {
         return res.status(409).json({ success: false, code: 409, message: 'Mã giao dịch đã được dùng cho một yêu cầu khác.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
       return res.status(409).json({ success: false, code: 409, message: 'Không thể xác nhận chi trả ở trạng thái hiện tại.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    }
+  }
+
+  private async commitSettlement(id: string, adminId: string, traceId: string, idempotencyKey: string,
+    command: z.infer<typeof settlePayoutSchema>, debits?: { amount: number; rows: Awaited<ReturnType<typeof findSandboxDebits>> }) {
+    const manual = 'manualTransferConfirmed' in command;
+    const { attemptId, debitConfirmed, reauthToken = '' } = command;
+    const simulation = manual && command.simulation === true;
+    const proofMode = simulation ? { simulation: true as const } : {};
+    const settlementNote = manual ? command.note || null : null;
+    const settlementReference = manual ? command.bankReference : command.settlementReference;
+    const transferredAt = manual ? debits?.rows[0]?.date : command.transferredAt;
+    const requestHash = hashEvidence({
+      adminId, id, manual, attemptId, debitConfirmed, settlementReference, settlementNote, ...proofMode,
+      transferredAt: transferredAt?.toISOString() ?? null,
+    });
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "payouts" WHERE id = ${id} FOR UPDATE`;
+      const keyOwner = await tx.payout.findUnique({ where: { settlementIdempotencyKey: idempotencyKey } });
+      if (keyOwner) return keyOwner.status === 'PAID' && keyOwner.id === id && keyOwner.settlementRequestHash === requestHash && keyOwner.settlementReference === settlementReference
+        ? { kind: 'DONE' as const, payout: keyOwner, duplicate: true }
+        : { kind: 'IDEMPOTENCY_CONFLICT' as const };
+      const existing = await tx.payout.findUnique({ where: { id } });
+      if (!existing) return { kind: 'NOT_FOUND' as const };
+      if (existing.status === 'PAID') {
+        const sameConfirmation = existing.settlementRequestHash === requestHash && existing.settlementReference === settlementReference;
+        return sameConfirmation
+          ? { kind: 'DONE' as const, payout: existing, duplicate: true }
+          : { kind: 'REFERENCE_CONFLICT' as const };
+      }
+      if (existing.status !== 'APPROVED') {
+        return { kind: 'INVALID_STATUS' as const };
+      }
+      const snap = existing.destinationSnapshot && typeof existing.destinationSnapshot === 'object' && !Array.isArray(existing.destinationSnapshot)
+        ? existing.destinationSnapshot as Record<string, unknown>
+        : {};
+      if (!debits && typeof snap.approvedBy === 'string' && snap.approvedBy !== 'SYSTEM_AUTO_APPROVE' && snap.approvedBy === adminId) {
+        return { kind: 'SAME_ACTOR_FORBIDDEN' as const };
+      }
+      if (typeof snap.approvedBy !== 'string' || !snap.approvedBy.trim() || !manualDestinationSchema.safeParse(snap).success) {
+        return { kind: 'BANK_SNAPSHOT_REQUIRED' as const };
+      }
+      const unknownAttempt = await tx.payoutAttempt.findFirst({
+        where: { payoutId: id, status: 'UNKNOWN' },
+        select: { id: true },
+      });
+      if (unknownAttempt) return { kind: 'UNKNOWN_ATTEMPT_BLOCKED' as const };
+      const activeAttempt = await tx.payoutAttempt.findFirst({
+        where: { payoutId: id, status: { in: ['IN_PROGRESS', 'VERIFIED_SENT'] } },
+        orderBy: { attemptNumber: 'desc' },
+      });
+      if (!activeAttempt) return { kind: 'TRANSFER_NOT_STARTED' as const };
+      if (activeAttempt.id !== attemptId) return { kind: 'ATTEMPT_MISMATCH' as const };
+      const approval = z.object({ approvedBy: z.string().min(1) }).safeParse(activeAttempt.destinationSnapshot);
+      if (!debits && approval.success && approval.data.approvedBy === adminId) return { kind: 'SAME_ACTOR_FORBIDDEN' as const };
+      if (activeAttempt.status === 'VERIFIED_SENT') {
+        if (existing.settlementReference !== settlementReference || activeAttempt.providerReference !== settlementReference
+          || receiptOutcome(activeAttempt.reconciliationEvidence) !== 'VERIFIED_SENT') return { kind: 'REFERENCE_CONFLICT' as const };
+      }
+      const destinationFingerprint = attemptDestinationFingerprint(attemptId, activeAttempt.destinationSnapshot);
+      const amountVnd = toAmount(activeAttempt.amount);
+      if (!approval.success || approval.data.approvedBy !== snap.approvedBy
+        || !activeAttempt.actorId || activeAttempt.actorId !== existing.transferStartedBy
+        || activeAttempt.attemptNumber !== existing.attemptCount || amountVnd !== toAmount(existing.amount)
+        || !destinationFingerprint || destinationFingerprint !== attemptDestinationFingerprint(attemptId, snap)) {
+        return { kind: 'ATTEMPT_MISMATCH' as const };
+      }
+      const allocations = await tx.payoutAllocation.findMany({ where: { payoutId: id, status: 'RESERVED' }, select: { id: true, earningId: true, amount: true } });
+      const total = allocations.reduce((sum, allocation) => sum + toAmount(allocation.amount), 0);
+      if (allocations.length === 0 || total !== toAmount(existing.amount)) return { kind: 'ALLOCATION_MISMATCH' as const };
+
+      const source = await payoutSource(tx, id);
+      if (source !== (simulation || !manual ? 'test' : 'live') || source !== payoutMode()) {
+        return { kind: 'SOURCE_MISMATCH' as const };
+      }
+      if (debits && (!simulation || activeAttempt.status !== 'IN_PROGRESS' || activeAttempt.actorId !== adminId
+        || activeAttempt.providerReference || activeAttempt.settledAt || existing.settlementReference || existing.settledAt
+        || activeAttempt.reconciliationEvidence || amountVnd !== debits.amount || debits.rows[0]?.reference !== settlementReference)) {
+        return { kind: 'ATTEMPT_MISMATCH' as const };
+      }
+      if (!debits && simulation && (activeAttempt.status !== 'IN_PROGRESS'
+        || !await verifySandboxDebit(loadSePayConfig(), settlementReference, transferMemo(activeAttempt), amountVnd))) {
+        return { kind: 'REFERENCE_CONFLICT' as const };
+      }
+      let evidence;
+      if (debits) {
+        evidence = { providerReferences: debits.rows.map(row => row.reference), providerTransactionIds: debits.rows.map(row => row.id) };
+      } else {
+        const reauth = await consumeAdminReauthProof({
+          caller: 'payment-service',
+          actorId: adminId,
+          operation: 'PAYOUT_SETTLE',
+          targetId: id,
+          payloadHash: hashEvidence({ payoutId: id, attemptId, settlementReference, amountVnd, destinationFingerprint, debitConfirmed, ...proofMode }),
+          reauthToken,
+          traceId,
+        });
+        if (!reauth.valid) {
+          return { kind: 'REAUTH_FAILED' as const, code: reauth.code, message: reauth.message };
+        }
+
+        if (!reauth.proofId) return { kind: 'PROOF_REQUIRED' as const };
+        evidence = { proofId: reauth.proofId };
+      }
+      const now = transferredAt ?? new Date();
+      const allocationUpdate = await tx.payoutAllocation.updateMany({ where: { payoutId: id, status: 'RESERVED' }, data: { status: 'SETTLED' } });
+      if (allocationUpdate.count !== allocations.length) throw new Error('PAYOUT_ALLOCATION_CHANGED');
+      const attemptUpdate = await tx.payoutAttempt.updateMany({
+        where: { id: activeAttempt.id, status: activeAttempt.status },
+        data: { status: 'SETTLED', providerReference: settlementReference, settledAt: now },
+      });
+      if (attemptUpdate.count !== 1) throw new Error('PAYOUT_TRANSFER_ATTEMPT_CHANGED');
+      for (const earningId of new Set(allocations.map((allocation) => allocation.earningId))) {
+        const earning = await tx.instructorEarning.findUnique({ where: { id: earningId }, select: { instructorId: true, netAmount: true } });
+        if (!earning || earning.instructorId !== existing.instructorId) throw new Error('PAYOUT_EARNING_MISMATCH');
+        const settledRows = await tx.payoutAllocation.findMany({ where: { earningId, status: 'SETTLED' }, select: { amount: true } });
+        const settledAmount = settledRows.reduce((sum, allocation) => sum + toAmount(allocation.amount), 0);
+        if (settledAmount > toAmount(earning.netAmount)) throw new Error('PAYOUT_ALLOCATION_INCONSISTENT');
+        if (settledAmount === toAmount(earning.netAmount)) {
+          const withdrawn = await tx.instructorEarning.updateMany({ where: { id: earningId, instructorId: existing.instructorId, status: { in: ['AVAILABLE', 'PENDING'] } }, data: { status: 'WITHDRAWN' } });
+          if (withdrawn.count !== 1) throw new Error('PAYOUT_EARNING_CHANGED');
+        }
+      }
+      const settled = await tx.payout.update({ where: { id }, data: {
+        status: 'PAID',
+        settlementReference,
+        destinationSnapshot: {
+          ...snap,
+          settlement: {
+            actorId: adminId, ...evidence, attemptId, settlementReference, amountVnd, destinationFingerprint,
+            debitConfirmed, ...proofMode, recordedAt: new Date().toISOString(), note: settlementNote,
+          },
+        } as Prisma.InputJsonValue,
+        settlementIdempotencyKey: idempotencyKey,
+        settlementRequestHash: requestHash,
+        settledAt: now,
+        processedAt: now,
+        transferStartedAt: null,
+        transferStartedBy: null,
+      } });
+      await enqueueFinanceNotificationOutbox(tx, TOPICS.PAYOUT_STATUS_CHANGED, {
+        payout_id: settled.id,
+        creator_id: settled.instructorId,
+        amount_vnd: toAmount(settled.amount),
+        status: 'PAID',
+        ...proofMode,
+        changed_at: settled.settledAt?.toISOString() || now.toISOString(),
+      }, traceId);
+      return { kind: 'DONE' as const, payout: settled, duplicate: false };
+    });
+    if (result.kind === 'DONE' && !result.duplicate) {
+      await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'PAYOUT_SETTLED', resourceType: 'PAYOUT',
+        resourceId: id, targetLabel: result.payout.instructorId, traceId,
+        payload: debits ? { confirmationMethod: 'SEPAY_VERIFIED', attemptId, matchedDebitCount: debits.rows.length }
+          : manual ? { confirmationMethod: simulation ? 'SEPAY_SANDBOX_MANUAL' : 'ADMIN_MANUAL' } : { settlementReference } });
+    }
+    return result;
+  }
+
+  private pollTimer?: NodeJS.Timeout;
+  private running?: Promise<void>;
+  private lastAttemptId = '';
+
+  private syncEnabled() {
+    return process.env.PAYMENT_EMBEDDED_WORKERS !== 'false'
+      && process.env.PAYOUT_MANUAL_APPROVAL_ENABLED === 'true' && payoutMode() === 'test';
+  }
+
+  onModuleInit() {
+    if (!this.syncEnabled()) return;
+    this.pollTimer = setInterval(() => {
+      if (!this.running) this.running = this.syncPayoutDebits()
+        .catch(() => { logger.warn({ errorCode: 'PAYOUT_SYNC_UNAVAILABLE' }, 'Payout verification deferred'); })
+        .finally(() => { this.running = undefined; });
+    }, 10_000);
+    this.pollTimer.unref();
+  }
+
+  async onModuleDestroy() {
+    clearInterval(this.pollTimer);
+    await this.running;
+  }
+
+  async syncPayoutDebits() {
+    if (!this.syncEnabled()) return;
+    const attempts = await this.prisma.payoutAttempt.findMany({
+      where: { status: 'IN_PROGRESS', payout: { status: 'APPROVED' }, id: { gt: this.lastAttemptId } },
+      select: { id: true, payoutId: true, actorId: true, amount: true, createdAt: true, destinationSnapshot: true },
+      orderBy: { id: 'asc' }, take: 5,
+    });
+    this.lastAttemptId = attempts.length === 5 ? attempts[4].id : '';
+    for (const attempt of attempts) {
+      if (!attempt.actorId) continue;
+      const traceId = crypto.randomUUID();
+      try {
+        const amount = toAmount(attempt.amount);
+        const rows = await findSandboxDebits(loadSePayConfig(), transferMemo(attempt), amount, attempt.createdAt);
+        if (!rows.length) continue;
+        const cap = await verifyAdminCapability({ caller: 'payment-service', userId: attempt.actorId, capability: 'finance.payout.settle', traceId });
+        if (!cap.allowed) continue;
+        // Repeated debits are evidence for one attempt. Keep every reference but settle only the first debit.
+        const result = await this.commitSettlement(attempt.payoutId, attempt.actorId, traceId, 'sepay-debit:' + attempt.id, {
+          manualTransferConfirmed: true, simulation: true, attemptId: attempt.id, debitConfirmed: true, bankReference: rows[0].reference,
+        }, { amount, rows });
+        if (result.kind !== 'DONE') logger.warn({ errorCode: result.kind, traceId }, 'Payout verification deferred');
+      } catch {
+        logger.warn({ errorCode: 'PAYOUT_DEBIT_CHECK_FAILED', traceId }, 'Payout verification deferred');
+      }
     }
   }
 }

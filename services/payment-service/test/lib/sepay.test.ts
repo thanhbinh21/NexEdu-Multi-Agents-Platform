@@ -226,6 +226,14 @@ describe('SePay payment and webhook boundary', () => {
     expect(verifySePayWebhookSignature({ rawBody, timestamp, signature: 'sha256=wrong', secret: config.webhookSecret })).toBe(false);
   });
 
+  it('never treats an inbound payout memo as order revenue, even with a conflicting order code', () => {
+    const code = 'NEX' + '1'.repeat(30);
+    for (const memo of ['NX' + 'Z'.repeat(25), 'NX' + 'A'.repeat(32)]) {
+      expect(() => parseSePayWebhookPayload({ id: 1, transferType: 'in', transferAmount: 100000,
+        accountNumber: '0123456789', content: memo, code })).toThrow();
+    }
+  });
+
   it('normalizes only inbound credit webhook data with a provider transaction id', () => {
     expect(parseSePayWebhookPayload({
       id: 'transaction-1', accountNumber: '0123456789', code: 'NEXEDU-ORDER-123',

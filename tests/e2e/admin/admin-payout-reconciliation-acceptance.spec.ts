@@ -22,7 +22,6 @@ function fixture(key: string) {
     account, holder: 'Synthetic acceptance ' + key, mask: '********' + account.slice(-4), amount: 50_000 };
 }
 const a = fixture('A'), b = fixture('B');
-const settlementNote = 'Đã kiểm tra lượt chuyển và chứng từ mô phỏng.';
 let db: PrismaClient;
 let tokens: string[];
 let actorIds: string[];
@@ -104,7 +103,6 @@ async function settle(page: Page, f: Fixture, ref: string) {
   if (await reference.getAttribute('readonly') === null) await reference.fill(ref);
   else await expect(reference).toHaveValue(ref);
   await page.getByRole('button', { name: 'Xác nhận chi trả', exact: true }).click();
-  await page.locator('#admin-reauth-reason').fill(settlementNote);
   await password(page);
   await page.getByRole('dialog').filter({ has: page.locator('#admin-reauth-password') }).getByRole('button', { name: 'Xác nhận chi trả', exact: true }).click();
   await expect.poll(async () => (await read(f)).status, { timeout: 40_000 }).toBe('PAID');
@@ -223,6 +221,7 @@ test.describe('two-Admin payout evidence through the Development Gateway', () =>
         await expect(page.getByLabel('Mã tham chiếu giao dịch')).toHaveValue(ref);
       } else {
         await expect(page.getByRole('img', { name: /VietQR/ })).toBeVisible();
+        await page.getByText('Đối soát thủ công', { exact: true }).click();
         await expect(page.getByLabel('Mã tham chiếu giao dịch')).toHaveValue('');
         await expect.poll(async () => (await read(f)).attempts.length).toBe(2);
         expect((await api(tokens[1], url(f) + '/transfer/start', 'POST', {}, randomUUID())).code).toBe(409);
@@ -240,7 +239,6 @@ test.describe('two-Admin payout evidence through the Development Gateway', () =>
       attemptId: settledAttemptId,
       debitConfirmed: true,
       bankReference: ref,
-      note: settlementNote,
     }, `manual-settle:${f.id}:${settledAttemptId}:${hash(ref)}`)).code).toBe(200);
     expect(await db.outboxEvent.count({ where: { eventKey: f.id, topic: 'payment.payout.status-changed.v1', payload: { path: ['status'], equals: 'PAID' } } })).toBe(1);
     const ledger = await api(tokens[1], '/payment/api/admin/transactions?tab=payout&search=' + f.id);

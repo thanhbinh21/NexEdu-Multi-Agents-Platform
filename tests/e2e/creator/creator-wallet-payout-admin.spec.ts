@@ -193,10 +193,10 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
 
     await scenario.signIn(page, process.env.E2E_ADMIN_SECONDARY_EMAIL!, '/admin/payouts?payoutId=' + payout!.id);
     await expect(page.getByRole('img', { name: /VietQR/ })).toBeVisible();
+    await page.getByText('Đối soát thủ công', { exact: true }).click();
     const reference = 'DEV-' + payout!.id;
     await page.getByLabel('Mã tham chiếu giao dịch').fill(reference);
     await page.getByRole('button', { name: 'Xác nhận chi trả', exact: true }).click();
-    await page.locator('#admin-reauth-reason').fill('Đối chiếu chứng từ mô phỏng của yêu cầu thử nghiệm.');
     await page.locator('#admin-reauth-password').fill(process.env.E2E_PASSWORD!);
     await page.getByRole('dialog').filter({ has: page.locator('#admin-reauth-password') }).getByRole('button', { name: 'Xác nhận chi trả', exact: true }).click();
     await expect.poll(async () => (await payment.query('SELECT status FROM payouts WHERE id = $1', [payout!.id])).rows[0]?.status).toBe('PAID');

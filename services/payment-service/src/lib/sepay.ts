@@ -140,10 +140,9 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
   };
 }
 
-// A matching transaction or an inconclusive lookup must keep the reservation.
-export async function verifyNoPayoutTransaction(config: SePayConfig, content: string) {
+async function payoutTransactions(config: SePayConfig, content: string) {
   const host = config.webhookMode === 'test' ? 'userapi-sandbox.sepay.vn' : 'userapi.sepay.vn';
-  if (config.apiUrl !== 'https://' + host + '/v2') return false;
+  if (config.apiUrl !== 'https://' + host + '/v2') return null;
   const url = new URL(config.apiUrl + '/transactions');
   url.searchParams.set('transaction_content', content);
   try {
@@ -151,13 +150,39 @@ export async function verifyNoPayoutTransaction(config: SePayConfig, content: st
       headers: { Authorization: 'Bearer ' + config.apiToken, Accept: 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(Math.min(config.verifyTimeoutMs, 3000)),
     });
-    return response.ok && z.object({
-      status: z.literal('success'), data: z.tuple([]),
-      meta: z.object({ pagination: z.object({ total: z.literal(0), has_more: z.literal(false) }) }),
-    }).safeParse(await response.json()).success;
+    if (!response.ok) return null;
+    const result = z.object({
+      status: z.literal('success'), data: z.array(z.unknown()),
+      meta: z.object({ pagination: z.object({ total: z.number().int(), has_more: z.literal(false) }) }),
+    }).parse(await response.json());
+    return result.meta.pagination.total === result.data.length ? result.data : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function verifyNoPayoutTransaction(config: SePayConfig, content: string) {
+  return (await payoutTransactions(config, content))?.length === 0;
+}
+
+const exactVnd = (value: number) => z.union([z.literal(value), z.literal(String(value)), z.literal(value + '.00')]);
+
+export async function findSandboxDebits(config: SePayConfig, content: string, amount: number, started: Date) {
+  if (config.webhookMode !== 'test') return [];
+  const rows = await payoutTransactions(config, content);
+  if (!rows) throw new Error('PAYOUT_LOOKUP_UNAVAILABLE');
+  const debit = z.object({
+    id: z.string().min(1).max(100), reference_number: z.string().regex(/^[A-Za-z0-9._:-]{3,200}$/),
+    transaction_date: z.string(), transfer_type: z.literal('out'), transaction_content: z.literal(content),
+    account_number: z.literal(config.accountNumber), amount_out: exactVnd(amount), amount_in: exactVnd(0),
+  });
+  return rows.flatMap(row => {
+    const match = debit.safeParse(row);
+    if (!match.success) return [];
+    const date = parseSePayTransactionDate(match.data.transaction_date);
+    if (!date || date.getTime() + 999 < started.getTime() || date.getTime() > Date.now() + 60_000) return [];
+    return [{ id: match.data.id, reference: match.data.reference_number, date }];
+  }).sort((a, b) => a.date.getTime() - b.date.getTime() || a.id.localeCompare(b.id));
 }
 
 // Sandbox only. A bank instruction or an inbound callback cannot prove a debit.
@@ -171,7 +196,6 @@ export async function verifySandboxDebit(config: SePayConfig, reference: string,
       redirect: 'error', signal: AbortSignal.timeout(Math.min(config.verifyTimeoutMs, 3000)),
     });
     if (!response.ok) return false;
-    const exactVnd = (value: number) => z.union([z.literal(value), z.literal(String(value)), z.literal(value + '.00')]);
     return z.object({
       meta: z.object({ pagination: z.object({ total: z.literal(1) }) }),
       data: z.tuple([z.object({
@@ -257,6 +281,10 @@ export function parseSePayWebhookPayload(payload: unknown): SePayWebhookTransact
   // An older SePay prefix can truncate NEX codes; use the unambiguous signed memo.
   const memoCodes = [...new Set([...((parsed.content || '').matchAll(/\bNEX[A-F0-9]{30}\b/g))].map((match) => match[0]))];
   const providerCode = parsed.code?.trim() || '';
+  const payoutMemo = /\bNX(?:[A-Z0-9]{25}|[A-F0-9]{32})\b/i;
+  if (payoutMemo.test(parsed.content ?? '') || payoutMemo.test(providerCode)) {
+    throw new Error('Payout memo cannot identify a course order');
+  }
   const matchingTruncatedPrefix = /^NEX[A-F0-9]{7}$/.test(providerCode) && memoCodes[0]?.startsWith(providerCode);
   if (memoCodes.length > 1 || (memoCodes.length === 1 && providerCode && providerCode !== memoCodes[0] && !matchingTruncatedPrefix)) {
     throw new Error('SePay webhook contains conflicting payment codes');

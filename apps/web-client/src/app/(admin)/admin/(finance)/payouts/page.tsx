@@ -317,7 +317,7 @@ function AdminPayoutsContent() {
     const timer = window.setInterval(() => {
       void fetchPayouts();
       const payoutId = activePayoutId.current;
-      if (payoutId && !drawerDetailsError) void loadDrawerDetails(payoutId, false);
+      if (payoutId && !drawerDetailsError && drawerDetailsRef.current?.status !== 'APPROVED') void loadDrawerDetails(payoutId, false);
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [drawerDetailsError, fetchPayouts, loadDrawerDetails]);
@@ -396,6 +396,20 @@ function AdminPayoutsContent() {
   const settlementAttempt = verifiedAttempt ?? inProgressAttempt;
   const settlementReference = (verifiedAttempt?.providerReference ?? bankReference).trim();
   const drawerReady = drawerDetailsCurrent && !drawerLoading && !drawerDetailsError;
+  useEffect(() => {
+    if (!drawerOpen || displayedStatus !== 'APPROVED' || drawerDetailsError || actionLoading) return;
+    const timer = window.setInterval(async () => {
+      const id = activePayoutId.current;
+      if (!id || drawerDetailsRef.current?.status !== 'APPROVED') return;
+      const latest = await loadDrawerDetails(id, false);
+      if (latest?.status === 'PAID') {
+        toast('success', 'Đã xác nhận chi trả');
+        void fetchPayouts();
+      }
+    }, 6_000);
+    return () => window.clearInterval(timer);
+  }, [actionLoading, displayedStatus, drawerDetailsError, drawerOpen, fetchPayouts, loadDrawerDetails]);
+
   const hasBlockingAttempt = Boolean(unknownAttempt || inProgressAttempt || verifiedAttempt || attempts.some(attempt => attempt.status === 'SETTLED'));
   const canReviewPayout = Boolean(drawerReady && !drawerSyncing && !actionLoading && !hasBlockingAttempt
     && (displayedStatus === 'PENDING' || displayedStatus === 'APPROVED'));
@@ -432,6 +446,27 @@ function AdminPayoutsContent() {
     try {
       const details = await verifyPayoutMutation(id, 'Yêu cầu đã được duyệt', details => details.status === 'APPROVED');
       if (details?.status === 'APPROVED' && details.attempts?.length) await revealBank(details);
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  const cancelReason = 'Đã xác minh chưa gửi lệnh chuyển và không có giao dịch chờ.';
+  async function cancelPayout(evidenceReference: string, reauthToken?: string) {
+    if (!selectedPayout || !cancelPayload || actionLoading) return;
+    const { attemptId } = cancelPayload;
+    const id = selectedPayout.id;
+    setActionLoading(true);
+    try {
+      await updateAdminPayoutAction(id, 'REJECTED', cancelReason, {
+        attemptId, neverSubmitted: true, noDebitOrPending: true, evidenceReference, reauthToken,
+      }).catch(() => null);
+      const details = await refreshActiveDrawer(id);
+      if (details?.status === 'REJECTED' && details.attempts?.some(a => a.id === attemptId && a.status === 'FAILED')) {
+        toast('success', 'Đã hủy yêu cầu và giải phóng số dư');
+      } else {
+        toast('error', 'Không xác nhận được việc hủy', 'Kiểm tra lại trạng thái và giao dịch. Nếu đã chuyển, không gửi lại.');
+      }
     } finally {
       setActionLoading(false);
     }
@@ -718,6 +753,13 @@ function AdminPayoutsContent() {
               </div>
 
 
+              {displayedStatus === 'PAID' && drawerDetails?.settlementReference && (
+                <p role="status" className="break-all">Đã chi trả · Mã giao dịch <strong>{drawerDetails.settlementReference}</strong></p>
+              )}
+              {(drawerDetails?.matchedDebitCount ?? 0) > 1 && (
+                <p role="alert" className="text-warning">Có {drawerDetails?.matchedDebitCount} giao dịch chi khớp cùng lượt. Chỉ ghi nhận một lần. Đối chiếu sao kê và không chuyển thêm.</p>
+              )}
+
               {/* Masked / Gated Bank Info */}
               <div className="rounded-xl border border-border/70 bg-muted/25 p-3.5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -854,55 +896,64 @@ function AdminPayoutsContent() {
                     </div>
                   ) : (
                     <div className="space-y-2.5">
-                      <Label htmlFor="payout-bank-reference">Mã tham chiếu giao dịch</Label>
-                      <Input
-                        id="payout-bank-reference"
-                        aria-label="Mã tham chiếu giao dịch"
-                        value={verifiedAttempt ? settlementReference : bankReference}
-                        readOnly={Boolean(verifiedAttempt)}
-                        required
-                        minLength={3}
-                        maxLength={200}
-                        autoComplete="off"
-                        disabled={actionLoading || drawerSyncing || settleReauthOpen}
-                        onChange={(e) => setBankReference(e.target.value)}
-                        placeholder="Nhập mã tham chiếu giao dịch..."
-                      />
-                      <div className="flex flex-wrap gap-2">
-                        <Button type="button" size="sm" disabled={!canSettlePayout} onClick={() => setSettleReauthOpen(true)}>
-                          <CheckCircle2 className="mr-1.5 size-3.5" aria-hidden="true" />
-                          Xác nhận chi trả
-                        </Button>
-                        {inProgressAttempt && !isSimulatedPayout && <Button type="button" size="sm" variant="outline" disabled={actionLoading || drawerSyncing} onClick={() => void handleMarkUncertain()}>
-                          Chờ đối soát
-                        </Button>}
-                      </div>
-                      {cancelPayload && (inProgressAttempt?.startedByMe ? (
-                        <div className="space-y-1">
-                          <Button type="button" size="sm" variant="destructive" disabled>Hủy yêu cầu</Button>
-                          <p className="text-xs text-muted-foreground">Cần quản trị viên khác xác minh trước khi hủy yêu cầu.</p>
+                      {inProgressAttempt && <p role="status">
+                        {drawerDetails?.automaticVerification
+                          ? 'Đang chờ giao dịch chi. Giữ nguyên số tiền và nội dung VietQR. Khi khớp giao dịch, yêu cầu sẽ tự chuyển sang Đã chi trả. Nếu đã chuyển, không gửi lại.'
+                          : 'Đối chiếu sao kê trước khi xác nhận. Nếu chưa rõ kết quả, không chuyển lại.'}
+                      </p>}
+                      <details className="space-y-2" open={Boolean(verifiedAttempt)}>
+                        <summary className="cursor-pointer font-semibold">Đối soát thủ công</summary>
+                        <Label htmlFor="payout-bank-reference">Mã tham chiếu giao dịch</Label>
+                        <Input
+                          id="payout-bank-reference"
+                          aria-label="Mã tham chiếu giao dịch"
+                          value={verifiedAttempt ? settlementReference : bankReference}
+                          readOnly={Boolean(verifiedAttempt)}
+                          required
+                          minLength={3}
+                          maxLength={200}
+                          autoComplete="off"
+                          disabled={actionLoading || drawerSyncing || settleReauthOpen}
+                          onChange={(e) => setBankReference(e.target.value)}
+                          placeholder="Nhập mã tham chiếu giao dịch..."
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <Button type="button" size="sm" disabled={!canSettlePayout} onClick={() => setSettleReauthOpen(true)}>
+                            <CheckCircle2 className="mr-1.5 size-3.5" aria-hidden="true" />
+                            Xác nhận chi trả
+                          </Button>
+                          {inProgressAttempt && !isSimulatedPayout && <Button type="button" size="sm" variant="outline" disabled={actionLoading || drawerSyncing} onClick={() => void handleMarkUncertain()}>
+                            Chờ đối soát
+                          </Button>}
                         </div>
-                      ) : (
+                      </details>
+                      {cancelPayload && (
                         <details key={cancelPayload.attemptId} className="space-y-2 border-t pt-2">
                           <summary className="cursor-pointer font-semibold text-destructive">Hủy yêu cầu</summary>
                           <form className="space-y-2" onSubmit={event => {
                             event.preventDefault();
+                            if (inProgressAttempt?.canCancelWithSession && drawerDetails?.simulationContent) {
+                              void cancelPayout(drawerDetails.simulationContent);
+                              return;
+                            }
                             const reference = String(new FormData(event.currentTarget).get('evidence')).trim();
                             if (reference.length >= 3) setCancelEvidence(reference);
                           }}>
+                            {!inProgressAttempt?.canCancelWithSession && <>
                             <Label htmlFor="cancel-evidence">Mã hồ sơ đối chiếu chưa chi trả</Label>
                             <Input id="cancel-evidence" name="evidence" required minLength={3} maxLength={160} />
+                            </>}
                             <label className="flex items-start gap-2">
                               <input type="checkbox" required className="mt-1" />
-                              Tôi đã đối chiếu với người xử lý và ngân hàng. Chưa từng gửi lệnh chuyển cho lượt này, không có ghi nợ hoặc lệnh chờ.
+                              Tôi xác nhận chưa gửi lệnh chuyển, không có ghi nợ hoặc lệnh chờ. Hủy sẽ trả toàn bộ số tiền đang giữ cho Creator.
                             </label>
                             <Button type="submit" size="sm" variant="destructive"
                               disabled={actionLoading || drawerSyncing || Boolean(bankReference.trim())}>
-                              Xác thực để hủy
+                              Xác nhận hủy
                             </Button>
                           </form>
                         </details>
-                      ))}
+                      )}
                     </div>
                   )}
                 </div>
@@ -917,24 +968,9 @@ function AdminPayoutsContent() {
         actionTitle="Hủy yêu cầu rút tiền"
         actionDescription="Chỉ hủy khi chưa từng gửi lệnh chuyển. Nếu đã gửi hoặc chưa rõ kết quả, hãy đối soát trước. Hủy sẽ kết thúc lượt xử lý và trả toàn bộ số tiền đang giữ cho Creator."
         operation="PAYOUT_SETTLE" targetId={selectedPayout.id}
-        getPayload={({ reason }) => ({ ...cancelPayload, evidenceReference: cancelEvidence, reason })}
-        requireReason confirmLabel="Xác nhận hủy"
-        onVerified={async ({ reauthToken, reason }) => {
-          const { attemptId } = cancelPayload;
-          const id = selectedPayout.id;
-          setActionLoading(true);
-          try {
-            await updateAdminPayoutAction(id, 'REJECTED', reason, { attemptId, neverSubmitted: true, noDebitOrPending: true, evidenceReference: cancelEvidence, reauthToken }).catch(() => null);
-            const details = await refreshActiveDrawer(id);
-            if (details?.status === 'REJECTED' && details.attempts?.some(a => a.id === attemptId && a.status === 'FAILED')) {
-              toast('success', 'Đã hủy yêu cầu và giải phóng số dư');
-            } else {
-              toast('error', 'Chưa xác minh được kết quả hủy', 'Kiểm tra lại giao dịch và trạng thái yêu cầu trước khi tiếp tục.');
-            }
-          } finally {
-            setActionLoading(false);
-          }
-        }}
+        getPayload={() => ({ ...cancelPayload, evidenceReference: cancelEvidence, reason: cancelReason })}
+        confirmLabel="Xác nhận hủy"
+        onVerified={({ reauthToken }) => cancelPayout(cancelEvidence, reauthToken)}
       />}
 
       {selectedPayout && reconciliation && <AdminReauthDialog
@@ -978,15 +1014,9 @@ function AdminPayoutsContent() {
         operation="PAYOUT_SETTLE"
         targetId={selectedPayout?.id ?? ''}
         getPayload={() => settlementPayload ?? {}}
-        requireReason
         confirmLabel="Xác nhận chi trả"
-        onVerified={async ({ reauthToken, reason }) => {
+        onVerified={async ({ reauthToken }) => {
           if (!selectedPayout || !settlementAttempt || !settlementPayload) return true;
-          const note = reason.trim();
-          if (note.length > 500) {
-            toast('error', 'Lý do quá dài', 'Nhập lý do không quá 500 ký tự rồi thử lại.');
-            return false;
-          }
           const id = selectedPayout.id;
           const attemptId = settlementAttempt.id;
           const reference = settlementPayload.settlementReference;
@@ -996,7 +1026,6 @@ function AdminPayoutsContent() {
             debitConfirmed: true,
             reauthToken,
             bankReference: reference,
-            note,
             ...transferMode.payload,
           }).catch(() => null);
           try {

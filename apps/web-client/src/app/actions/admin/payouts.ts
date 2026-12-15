@@ -65,7 +65,7 @@ export async function updateAdminPayoutAction(
   payoutId: string,
   status: 'APPROVED' | 'REJECTED',
   adminNote?: string,
-  cancellation?: { attemptId: string; neverSubmitted: true; noDebitOrPending: true; evidenceReference: string; reauthToken: string },
+  cancellation?: { attemptId: string; neverSubmitted: true; noDebitOrPending: true; evidenceReference: string; reauthToken?: string },
 ): Promise<ApiResponse<AdminPayoutDto>> {
   return callApi<AdminPayoutDto>(
     `/payment/api/admin/payouts/${payoutId}`,
@@ -82,6 +82,7 @@ export interface AdminPayoutAttemptDto {
   failureReason?: string | null;
   actorId?: string | null;
   startedByMe: boolean;
+  canCancelWithSession?: boolean;
   amountVnd: number;
   destinationFingerprint: string | null;
   reconciliationOutcome: 'VERIFIED_SENT' | 'FAILED' | null;
@@ -95,6 +96,8 @@ export interface AdminPayoutTransferDetailsDto {
   status: string;
   simulation?: true;
   settlementMode: PayoutSettlementMode;
+  automaticVerification?: boolean;
+  matchedDebitCount?: number;
   simulationContent: string | null;
   amount: number;
   bankName: string;
