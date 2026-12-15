@@ -1,6 +1,6 @@
 # NexEdu — Final Product Direction & Master Plan
 
-**15/12/2026 · Chuẩn bị công khai mã nguồn.** PO duyệt lọc lịch sử của 5 nhánh và triển khai lại Production. Giữ repository Private đến khi kiểm tra quyền truy cập tài liệu cũ trên GitHub và PO xác nhận. Thành viên làm theo [hướng dẫn đồng bộ lịch sử](../development/GIT-HISTORY-SYNC.md) trước khi push. Không thay đổi kiến trúc V1 hoặc nghiệp vụ.
+**15/12/2026 · NOT READY FOR PUBLIC.** Đã đồng bộ lịch sử sạch của 5 nhánh và triển khai Production từ `a2da0798`. GitHub vẫn phục vụ tài liệu cũ cho tài khoản có quyền đọc. Giữ Private đến khi xử lý PR refs, kiểm tra lại quyền truy cập và PO phê duyệt. Xem [nghiệm thu](../deployment/NEXEDU-PRODUCTION-DEPLOYMENT-MASTER-PLAN.md#public-readiness-20261215) và [hướng dẫn đồng bộ trước khi push](../development/GIT-HISTORY-SYNC.md).
 
 **Checkpoint 13/12/2026 · PO đã nghiệm thu và đóng nhiệm vụ trên Development.** Bốn commit trên `binhdevk4` từ `0298b0a9` đến `fe7dc8ea` hoàn thiện tiến độ lộ trình, chứng chỉ và hồ sơ. Content là tài nguyên có thể dùng lại. Learner nhận thông báo hoàn thành lộ trình khi chứng chỉ đã được cấp cho đúng phiên bản đăng ký. PO giữ cách tra cứu tên tác giả hiện tại và ghi nhận 8 test lỗi từ baseline. Chưa push hoặc deploy. Xem [báo cáo nghiệm thu và phạm vi kiểm chứng](NEXEDU-PRODUCT-COMPLETION-MASTER-PLAN.md#certificate-profile-20261213).
 

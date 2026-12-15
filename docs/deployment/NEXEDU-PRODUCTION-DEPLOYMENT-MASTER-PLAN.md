@@ -734,3 +734,30 @@ Không ghi JWT, URL có chữ ký hoặc khóa vào log.
 - Đã thay số điện thoại trong fixture SePay bằng dữ liệu giả, giữ nguyên kiểm tra mã đơn hàng. Chạy `pnpm exec vitest run --no-file-parallelism services/payment-service/test/lib/sepay.test.ts tests/tooling/development-identities.test.ts services/auth-service/test/auth/admin-sync.service.test.ts tests/tooling/production-deployment.test.ts tests/tooling/deployment-runtime-contract.test.ts tests/tooling/development-targets.test.ts` trên Development. Mã thoát 0, 99/99 kiểm thử đạt trong 6 tệp, không bỏ qua bài nào.
 - Không còn tệp CV hoặc báo cáo thực tập dạng PDF/DOCX trong bản làm việc. Kiểm tra theo các định danh đã xác định không tìm thấy số điện thoại và email của CV, mã sinh viên đã rà soát hoặc email quản trị thật trong nội dung tệp. Bản PNG kiến trúc trùng với hình V1 đã duyệt.
 - **Chưa nghiệm thu công khai.** Các phiên bản cũ vẫn chứa CV, phiếu đăng ký đề tài, báo cáo thực tập và ảnh minh họa tài khoản. Cần xác nhận quyền phân phối, đặc biệt với tài liệu có mã sinh viên ngoài nhóm và ảnh chưa rõ nguồn dữ liệu. Chưa kiểm chứng lại toàn bộ luồng nghiệp vụ, khôi phục backup hoặc quyền phân phối từng nội dung media.
+
+<a id="public-readiness-20261215"></a>
+## 15/12/2026 · Nghiệm thu lọc lịch sử và redeploy
+
+**NOT READY FOR PUBLIC.** Repository vẫn Private. GitHub còn phục vụ tài liệu cá nhân trong lịch sử cũ qua API có xác thực. Phải giải quyết quyền truy cập này trước khi PO quyết định công khai.
+
+### Git và GitHub
+
+- Đã sao lưu toàn bộ refs vào Git bundle và lưu 19 tệp đang thay đổi cùng bản diff ngoài checkout. Đã kiểm tra bundle, đối chiếu từng tệp và xác minh SHA-256 sau khi giải mã bản sao lưu bằng tài khoản Windows hiện tại.
+- Dùng git-filter-repo loại 60 blob gồm tệp người dùng từng tải lên, phiếu đăng ký và trạng thái phiên tạm. Che dữ liệu nhận diện, thông tin vận hành và credential cũ trong 65 phiên bản tệp. Giữ các fixture và media dùng chung với ứng dụng.
+- Đối chiếu 471 commit trước và sau lọc, gồm 107 merge. Giữ 4 tác giả, người commit, thời gian, nội dung thông điệp và quan hệ cha con. Có 470 SHA thay đổi và 82 chữ ký cũ không còn hiệu lực. Cả 8.941 chênh lệch tệp đều thuộc danh sách lọc. Cây phát hành, README và ảnh kiến trúc V1 khớp bản đã duyệt trước khi lọc.
+- Đã push atomic với lease theo SHA từng nhánh. Khi phát hành, `main`, `binhdevk4` và `deploy` cùng ở `a2da0798`. Hai nhánh riêng vẫn giữ công việc của thành viên tại `minhzu` (`97dac29e`) và `refactor/nexedu-backend-modularization-20261108` (`429e8aa8`). Không có tag. Bản nghiệm thu chỉ bổ sung tài liệu trên main và binhdevk4.
+- Quét lại các nhánh không thấy 60 blob đã loại, 65 bản gốc đã thay thế, định danh đã biết trong nội dung tệp hay mẫu khóa riêng, DeepSeek và GitHub đã kiểm tra. Vẫn giữ metadata tác giả. Kiểm thử liên quan đạt 99/99 trước và sau lọc. Backend architecture đạt trên 4 nhánh. [CI nhánh refactor](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49501405591) lỗi typecheck Auth, gồm TS2307 và TS2339. Đầu nhánh đó chỉ thay dữ liệu test Payment. Chưa sửa lỗi ngoài phạm vi.
+
+### Production
+
+- [Release 49501404737](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49501404737) đã xác minh gói schema và build 7 image. Đã kiểm tra digest artifact, revision image, cấu hình Compose và sao lưu cấu hình cũ trên VPS. Chỉ đổi 7 digest, triển khai theo nhóm 11 container ứng dụng. Không chạy migration hoặc thay credential.
+- Auth trả 502 qua Kong sau khi đổi container dù gọi trực tiếp từ mạng gateway trả 200. Reload không khắc phục. Đã restart riêng Kong, sau đó kiểm tra Auth qua gateway nội bộ 8/8 lần đạt và endpoint bên ngoài trả 200.
+- Sau triển khai, 15 container healthy và 5 running. Cả 6 backend trả ready. Không có restart tự động của ứng dụng hoặc lỗi nghiêm trọng trong mẫu log đã kiểm tra. Giữ nguyên ID 9 container hạ tầng, mounts, cấu hình môi trường ứng dụng và tệp credential PostgreSQL. Số lượng khóa học, bài học và lộ trình tác giả khớp trước và sau.
+- Trang chủ, khóa học, lộ trình, gateway, Auth, danh sách và chi tiết khóa học, dữ liệu lộ trình và hai API tìm kiếm đều phản hồi thành công. Chỉ kiểm tra đọc, không tạo giao dịch, đăng nhập tài khoản thật hay gọi AI trả phí.
+- Nếu cần rollback, dùng 7 digest trước triển khai đã lưu trên VPS, kiểm tra Compose và tạo lại nhóm ứng dụng bị ảnh hưởng với `--no-deps`. Giữ dữ liệu và cấu hình hiện hành. Kiểm tra lại đường qua Kong và các endpoint công khai.
+
+### Điều kiện mở Public
+
+Cả 73 PR head vẫn trỏ tới lịch sử trước khi lọc. Ít nhất 68 PR có tổ tiên chứa tài liệu cá nhân. Với tài khoản có quyền đọc, cả 8 đối tượng cũ được kiểm tra vẫn phản hồi thành công với HEAD. Đây là kiểm tra trong repository Private, chưa xác minh quyền truy cập ẩn danh khi Public.
+
+PO cần yêu cầu [GitHub Support xử lý PR refs, cache và thu gom object](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository), sau đó kiểm tra lại các SHA cũ bằng tài khoản có quyền và đối chiếu một tệp hiện hành làm mẫu. Chỉ mở Public sau khi tài liệu nhạy cảm không còn truy cập được và PO đồng ý. Giữ riêng các bản sao cũ, reflog, worktree và bản sao lưu. Thành viên làm theo [hướng dẫn đồng bộ](../development/GIT-HISTORY-SYNC.md) trước khi push. Không thay đổi Actions artifacts hiện hữu.
