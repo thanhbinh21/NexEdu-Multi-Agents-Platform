@@ -10,7 +10,7 @@ const BANKS = [
   { bin: '970416', names: ['ACB', 'Ngân hàng TMCP Á Châu'] },
   { bin: '970432', names: ['VPB', 'VPBank', 'Ngân hàng TMCP Việt Nam Thịnh Vượng'] },
   { bin: '970423', names: ['TPB', 'TPBank', 'Ngân hàng TMCP Tiên Phong'] },
-  { bin: '970403', names: ['STB', 'Sacombank', 'Ngân hàng TMCP Sài Gòn Tài Lộc'] },
+  { bin: '970403', names: ['STB', 'Sacombank', 'Ngân hàng TMCP Sài Gòn Tài Lộc', 'Ngân hàng TMCP Sài Gòn Thương Tín'] },
   { bin: '970437', names: ['HDB', 'HDBank', 'Ngân hàng TMCP Phát triển Thành phố Hồ Chí Minh'] },
   { bin: '970454', names: ['VCCB', 'VietCapitalBank', 'Ngân hàng TMCP Bản Việt'] },
   { bin: '970429', names: ['SCB', 'Ngân hàng TMCP Sài Gòn'] },

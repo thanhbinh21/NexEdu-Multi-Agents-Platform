@@ -20,6 +20,8 @@ describe('VietQR bank resolution', () => {
   it('resolves official names and common aliases without guessing ambiguous names', () => {
     expect(resolveVietQrBankBin('Ngân hàng TMCP Ngoại Thương Việt Nam')).toBe('970436');
     expect(resolveVietQrBankBin('Techcom Bank')).toBe('970407');
+    expect(resolveVietQrBankBin('Ngân hàng TMCP Sài Gòn Thương Tín')).toBe('970403');
+    expect(resolveVietQrBankBin('Ngân hàng TMCP Sài Gòn Tài Lộc')).toBe('970403');
     expect(resolveVietQrBankBin('Kookmin Bank')).toBeNull();
     expect(resolveVietQrBankBin('Unknown Bank')).toBeNull();
   });
