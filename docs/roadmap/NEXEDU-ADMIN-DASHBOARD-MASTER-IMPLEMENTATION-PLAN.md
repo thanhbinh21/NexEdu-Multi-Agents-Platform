@@ -701,8 +701,8 @@ Mục này ghi nhận các yêu cầu bổ sung của Product Owner ngày 2026-1
 ### 11.1 Chuẩn hóa cơ chế tài khoản Admin (Gmail Allowlist + Env Sync)
 
 - **Hai tài khoản Admin chính thức**:
-  - **Nguyễn Thanh Bình** (`admin1@example.invalid`)
-  - **Nguyễn Minh Du** (`admin2@example.invalid`)
+  - **Nguyễn Thanh Bình** (`Admin 1`)
+  - **Nguyễn Minh Du** (`Admin 2`)
 - **Cơ chế xác thực & đồng bộ**:
   - `isAdminEmailAllowed` ([admin-email-allowlist.ts](file:///F:/khoaluan_final/nexedu/services/auth-service/src/auth/admin-email-allowlist.ts)) chuyển sang fail-closed khi `NEXEDU_ADMIN_EMAIL_ALLOWLIST` trống hoặc không hợp lệ.
   - `AdminSyncService` ([admin-sync.service.ts](file:///F:/khoaluan_final/nexedu/services/auth-service/src/auth/admin-sync.service.ts)) được kích hoạt idempotent khi `auth-service` khởi động (`main.ts`): đọc cấu hình `NEXEDU_ADMIN_EMAIL_ALLOWLIST` và `NEXEDU_ADMIN_1..10_*` từ server `.env`, upsert tài khoản theo Gmail với password băm `bcryptjs`, đặt `username: null`, cấp đồng bộ full `ADMIN_CAPABILITIES` ngang quyền cho cả hai Admin (nhưng giữ kiểm soát tách người đề xuất / người duyệt), đồng thời thu hồi grant/session/refresh token và hạ quyền + tạm ngưng (`LEARNER` / `SUSPENDED`) mọi tài khoản `ADMIN` ngoài allowlist mà không xóa lịch sử audit.
@@ -739,8 +739,8 @@ Mục này ghi nhận các yêu cầu bổ sung của Product Owner ngày 2026-1
 - **Production Build (`pnpm --filter web-client build`)**: exit `0` (`Next.js 16.1.4 Turbopack`, `Proxy (Middleware)` + 88 static pages + toàn bộ dynamic routes).
 - **Database & Seed Verification (`verify-development-seed.ts`)**: exit `0` (`status: "OK"` — 10 canonical courses, 10 published versions, 1 draft, 12 learners, 3 creators, 5 orders, 11 enrollments, 20 assessmentVersions, 2 certificates, 3 goalPlans, 3 goalPackVersions, 3 paths, 4 technologyOpportunities).
 - **Live Runtime & Browser Verification**:
-  - Gateway `POST http://localhost:8000/auth/login`: `admin@nexedu.test` bị từ chối (`401`); cả `admin1@example.invalid` (`ADMIN`) và `admin2@example.invalid` (`ADMIN`) đều đăng nhập thành công (`200`).
-  - Playwright MCP (`/login`, `/`, `/roadmaps`, `/creators`, `/creator-paths`) + Playwright E2E sweep qua Kong/Web thực (**40 lượt kiểm tra**, gồm 20 route `/admin/*` desktop `1440×900`, `/admin/users/[id]`, 4 màn mobile `390×844`, Admin 2 `admin2@example.invalid`, Public, Learner và Creator): **0 errors, 0 broken images, 0 placeholder image hosts, 0 `NaN`/`undefined`/`null` text leaks, 0 horizontal overflow**.
+  - Gateway `POST http://localhost:8000/auth/login`: `admin@nexedu.test` bị từ chối (`401`); cả `Admin 1` (`ADMIN`) và `Admin 2` (`ADMIN`) đều đăng nhập thành công (`200`).
+  - Playwright MCP (`/login`, `/`, `/roadmaps`, `/creators`, `/creator-paths`) + Playwright E2E sweep qua Kong/Web thực (**40 lượt kiểm tra**, gồm 20 route `/admin/*` desktop `1440×900`, `/admin/users/[id]`, 4 màn mobile `390×844`, Admin 2 `Admin 2`, Public, Learner và Creator): **0 errors, 0 broken images, 0 placeholder image hosts, 0 `NaN`/`undefined`/`null` text leaks, 0 horizontal overflow**.
 - **Independent Review (`research`, `Model: pro`)**: `0` `[P0]`; toàn bộ `[P1]` (`#1`–`#3` và các endpoint capability trọng yếu ở `#4`) cùng `[P2]` (`#1`–`#4`) đã được khắc phục và kiểm chứng lại bằng `tsc`, `vitest`, và `next build` (lưu ý: một số route `catalog-service`/`learning-service`/`media-service` nội bộ vẫn giữ `@Roles('ADMIN')` + `ActiveAccountGuard` khi không có scoped grant check chuyên biệt; không bật provider LIVE, real settlement hay push production).
 
 

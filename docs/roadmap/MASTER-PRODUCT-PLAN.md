@@ -1,5 +1,7 @@
 # NexEdu — Final Product Direction & Master Plan
 
+**15/12/2026 · Chuẩn bị công khai mã nguồn.** PO duyệt lọc lịch sử của 5 nhánh và triển khai lại Production. Giữ repository Private đến khi kiểm tra quyền truy cập tài liệu cũ trên GitHub và PO xác nhận. Thành viên làm theo [hướng dẫn đồng bộ lịch sử](../development/GIT-HISTORY-SYNC.md) trước khi push. Không thay đổi kiến trúc V1 hoặc nghiệp vụ.
+
 **Checkpoint 13/12/2026 · PO đã nghiệm thu và đóng nhiệm vụ trên Development.** Bốn commit trên `binhdevk4` từ `0298b0a9` đến `fe7dc8ea` hoàn thiện tiến độ lộ trình, chứng chỉ và hồ sơ. Content là tài nguyên có thể dùng lại. Learner nhận thông báo hoàn thành lộ trình khi chứng chỉ đã được cấp cho đúng phiên bản đăng ký. PO giữ cách tra cứu tên tác giả hiện tại và ghi nhận 8 test lỗi từ baseline. Chưa push hoặc deploy. Xem [báo cáo nghiệm thu và phạm vi kiểm chứng](NEXEDU-PRODUCT-COMPLETION-MASTER-PLAN.md#certificate-profile-20261213).
 
 **PO decision of 2026-12-15 supersedes earlier refund and seven-day hold instructions.** New confirmed purchases credit the Creator immediately as AVAILABLE using the order snapshot (70% Creator and 30% platform under the current policy). Only the availability notification is emitted. Payment has no refund command, event consumer, hold timer or release job. Historical refunds, statuses, provider evidence, policy snapshots and audit events remain read-only for reconciliation. An internal historical status alone does not prove bank settlement.

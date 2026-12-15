@@ -32,8 +32,8 @@ function resolveDevelopmentIdentities(env = process.env) {
   const identities = [
     { id: 'nexedu-canonical-student-free', email: normalizeDevelopmentEmail(env.E2E_STUDENT_FREE_EMAIL || 'learner@nexedu.test', 'E2E_STUDENT_FREE_EMAIL'), name: 'Nguyễn Minh Anh', username: 'nexedu_learner', role: 'STUDENT', avatar: null },
     { id: 'nexedu-canonical-creator', email: normalizeDevelopmentEmail(env.E2E_INSTRUCTOR_EMAIL || 'creator@nexedu.test', 'E2E_INSTRUCTOR_EMAIL'), name: 'Trần Hoàng Nam', username: 'nexedu_creator', role: 'CREATOR', avatar: null },
-    { id: 'nexedu-canonical-admin', email: normalizeDevelopmentEmail(env.E2E_ADMIN_EMAIL || 'admin1@example.invalid', 'E2E_ADMIN_EMAIL'), name: 'Nguyễn Thanh Bình', username: null, role: 'ADMIN', avatar: null },
-    { id: 'nexedu-knowledge-reviewer', email: normalizeDevelopmentEmail(env.E2E_ADMIN_SECONDARY_EMAIL || 'admin2@example.invalid', 'E2E_ADMIN_SECONDARY_EMAIL'), name: 'Nguyễn Minh Du', username: null, role: 'ADMIN', avatar: null },
+    { id: 'nexedu-canonical-admin', email: normalizeDevelopmentEmail(env.E2E_ADMIN_EMAIL, 'E2E_ADMIN_EMAIL'), name: 'Nguyễn Thanh Bình', username: null, role: 'ADMIN', avatar: null },
+    { id: 'nexedu-knowledge-reviewer', email: normalizeDevelopmentEmail(env.E2E_ADMIN_SECONDARY_EMAIL, 'E2E_ADMIN_SECONDARY_EMAIL'), name: 'Nguyễn Minh Du', username: null, role: 'ADMIN', avatar: null },
   ];
   if (new Set(identities.map(({ email }) => email.toLowerCase())).size !== identities.length) {
     throw new Error('Reusable development identity emails must be distinct.');

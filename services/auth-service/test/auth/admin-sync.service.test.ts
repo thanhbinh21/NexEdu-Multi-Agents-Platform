@@ -82,11 +82,11 @@ describe('AdminSyncService', () => {
 
   it('parses configured Gmail Admin accounts and validates allowlist membership', () => {
     const accounts = parseConfiguredAdminAccounts({
-      NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'admin1@example.invalid, admin2@example.invalid',
-      NEXEDU_ADMIN_1_EMAIL: 'admin1@example.invalid ',
+      NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'nexedu.fixture.admin1@gmail.com, nexedu.fixture.admin2@gmail.com',
+      NEXEDU_ADMIN_1_EMAIL: 'NEXEDU.FIXTURE.ADMIN1@GMAIL.COM ',
       NEXEDU_ADMIN_1_NAME: 'Nguyễn Thanh Bình',
       NEXEDU_ADMIN_1_PASSWORD: 'StrongDevPassword#1',
-      NEXEDU_ADMIN_2_EMAIL: 'admin2@example.invalid',
+      NEXEDU_ADMIN_2_EMAIL: 'nexedu.fixture.admin2@gmail.com',
       NEXEDU_ADMIN_2_NAME: 'Nguyễn Minh Du',
       NEXEDU_ADMIN_2_PASSWORD: 'StrongDevPassword#2',
     } as any);
@@ -95,19 +95,19 @@ describe('AdminSyncService', () => {
     expect(accounts[0]).toMatchObject({
       slot: 1,
       stableId: 'nexedu-canonical-admin',
-      email: 'admin1@example.invalid',
+      email: 'nexedu.fixture.admin1@gmail.com',
       name: 'Nguyễn Thanh Bình',
     });
     expect(accounts[1]).toMatchObject({
       slot: 2,
       stableId: 'nexedu-knowledge-reviewer',
-      email: 'admin2@example.invalid',
+      email: 'nexedu.fixture.admin2@gmail.com',
       name: 'Nguyễn Minh Du',
     });
 
     expect(() =>
       parseConfiguredAdminAccounts({
-      NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'admin1@example.invalid,admin2@example.invalid',
+      NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'nexedu.fixture.admin1@gmail.com,nexedu.fixture.admin2@gmail.com',
         NEXEDU_ADMIN_1_EMAIL: 'outside@gmail.com',
         NEXEDU_ADMIN_1_NAME: 'Outside',
         NEXEDU_ADMIN_1_PASSWORD: 'StrongDevPassword#1',
@@ -120,7 +120,7 @@ describe('AdminSyncService', () => {
     const users: Record<string, any> = {
       'nexedu-canonical-admin': {
         id: 'nexedu-canonical-admin',
-        email: 'admin1@example.invalid',
+        email: 'nexedu.fixture.admin1@gmail.com',
         name: 'Nguyễn Thanh Bình',
         username: null,
         role: 'ADMIN',
@@ -173,18 +173,18 @@ describe('AdminSyncService', () => {
 
     const service = new AdminSyncService(prisma as never);
     const res = await service.syncFromEnv({
-      NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'admin1@example.invalid,admin2@example.invalid',
-      NEXEDU_ADMIN_1_EMAIL: 'admin1@example.invalid',
+      NEXEDU_ADMIN_EMAIL_ALLOWLIST: 'nexedu.fixture.admin1@gmail.com,nexedu.fixture.admin2@gmail.com',
+      NEXEDU_ADMIN_1_EMAIL: 'nexedu.fixture.admin1@gmail.com',
       NEXEDU_ADMIN_1_NAME: 'Nguyễn Thanh Bình',
       NEXEDU_ADMIN_1_PASSWORD: 'StrongDevPassword#1',
-      NEXEDU_ADMIN_2_EMAIL: 'admin2@example.invalid',
+      NEXEDU_ADMIN_2_EMAIL: 'nexedu.fixture.admin2@gmail.com',
       NEXEDU_ADMIN_2_NAME: 'Nguyễn Minh Du',
       NEXEDU_ADMIN_2_PASSWORD: 'StrongDevPassword#2',
     } as any);
 
     expect(res).toEqual({ syncedCount: 2, revokedCount: 1 });
     expect(users['nexedu-canonical-admin'].password).toBe(existingPasswordHash);
-    expect(users['nexedu-knowledge-reviewer'].email).toBe('admin2@example.invalid');
+    expect(users['nexedu-knowledge-reviewer'].email).toBe('nexedu.fixture.admin2@gmail.com');
     expect(users['nexedu-knowledge-reviewer'].password).not.toBe('StrongDevPassword#2');
     expect(await bcrypt.compare('StrongDevPassword#2', users['nexedu-knowledge-reviewer'].password)).toBe(true);
     expect(tx.adminCapabilityGrant.createMany).toHaveBeenCalledTimes(1);

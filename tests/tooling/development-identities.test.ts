@@ -105,6 +105,13 @@ describe('reusable development identities', () => {
     })).toThrow('development');
   });
 
+  it('requires both admin addresses before resolving seed identities', () => {
+    const env = { NODE_ENV: 'development', E2E_PASSWORD: 'local-demo-password-123' };
+    expect(() => resolveDevelopmentIdentities(env)).toThrow('E2E_ADMIN_EMAIL');
+    expect(() => resolveDevelopmentIdentities({ ...env, E2E_ADMIN_EMAIL: 'admin@nexedu.test' }))
+      .toThrow('E2E_ADMIN_SECONDARY_EMAIL');
+  });
+
   it('rejects malformed configured identity emails with a generic message', () => {
     expect(() => resolveDevelopmentIdentities({
       NODE_ENV: 'development',
@@ -120,6 +127,7 @@ describe('reusable development identities', () => {
       E2E_STUDENT_FREE_EMAIL: ' Learner@NexEdu.Test ',
       E2E_INSTRUCTOR_EMAIL: ' Creator@NexEdu.Test ',
       E2E_ADMIN_EMAIL: ' Admin@NexEdu.Test ',
+      E2E_ADMIN_SECONDARY_EMAIL: 'reviewer@nexedu.test',
     });
 
     expect(identities.slice(0, 3).map(({ email }) => email)).toEqual([
@@ -135,6 +143,7 @@ describe('reusable development identities', () => {
       E2E_STUDENT_FREE_EMAIL: 'learner@nexedu.test',
       E2E_INSTRUCTOR_EMAIL: 'creator@nexedu.test',
       E2E_ADMIN_EMAIL: 'admin@nexedu.test',
+      E2E_ADMIN_SECONDARY_EMAIL: 'reviewer@nexedu.test',
     });
 
     expect(identities.map(({ id, email, name, username, role, avatar }) => ({ id, email, name, username, role, avatar }))).toEqual([
@@ -151,7 +160,7 @@ describe('reusable development identities', () => {
         username: null, role: 'ADMIN', avatar: null,
       },
       {
-        id: 'nexedu-knowledge-reviewer', email: 'admin2@example.invalid', name: 'Nguyễn Minh Du',
+        id: 'nexedu-knowledge-reviewer', email: 'reviewer@nexedu.test', name: 'Nguyễn Minh Du',
         username: null, role: 'ADMIN', avatar: null,
       },
     ]);

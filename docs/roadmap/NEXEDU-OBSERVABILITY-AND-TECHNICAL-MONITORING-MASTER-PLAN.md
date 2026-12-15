@@ -323,7 +323,7 @@ Nguồn đã tra ở audit đầu ngày06/12/2026; lượt finalize kiểm thêm
 - **Kiểm chứng đồng thời với Admin/AI/Learner/Creator:**
   - Tất cả 7 Docker containers (`nexedu-postgres`, `nexedu-kafka-1`, `nexedu-kong-1`, `nexedu-otel-collector-1`, `nexedu-prometheus-1`, `nexedu-jaeger-1`, `nexedu-grafana-1`) và 14 endpoints health/readiness (`/readyz` của 6 services + `/media/readyz` + `/notification/readyz`, Web `:3000/login`, Kong `:8000`, Grafana `:3031/api/health`, Prometheus `:9090/-/ready`, Jaeger `:16686/`) đều trả **`200`**.
   - Xác nhận không có xung đột giữa `Observability ON`, DB AI local `nexedu_ai` (`ACTIVE/KAFKA`), `AI_PROVIDER_DISPATCH_ENABLED=true` và các luồng Learner/Creator/Admin (`/ai/api/admin/runtime`, `/ai/api/admin/usage?view=summary`, `/ai/api/admin/tasks`, `/learning/api/my-roadmaps`, `/course/api/courses`, `/course/api/instructor/courses` đều `200`).
-  - Playwright smoke trên `/admin/ai` và `/admin/system` (`admin1@example.invalid`) xác nhận `0` console error, `0` response `>= 500`, section `Giám sát kỹ thuật` ở trạng thái `Hoạt động` (`42 lượt/phút`, `4.750 ms`, `0%`, `Mở giám sát kỹ thuật`) và `mobileOverflow: false`.
+  - Playwright smoke trên `/admin/ai` và `/admin/system` (`Admin 1`) xác nhận `0` console error, `0` response `>= 500`, section `Giám sát kỹ thuật` ở trạng thái `Hoạt động` (`42 lượt/phút`, `4.750 ms`, `0%`, `Mở giám sát kỹ thuật`) và `mobileOverflow: false`.
   - Hệ thống được giữ chạy trực tiếp qua daemon `task-849` sẵn sàng cho PO nghiệm thu và demo; chưa commit/push/deploy production.
 
 ### 10.7 Feature Flag Consolidation & Final Runtime Verification (2026-12-06 19:02 ICT)

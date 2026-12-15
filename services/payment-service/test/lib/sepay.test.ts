@@ -224,7 +224,7 @@ describe('SePay payment and webhook boundary', () => {
       id: 12345,
       accountNumber: '0123456789',
       code: null,
-      content: `154406080631 0000000000 ${orderCode}`,
+      content: `000000000000 0000000000 ${orderCode}`,
       transferType: 'in',
       transferAmount: 145_000,
     }).orderCode).toBe(orderCode);

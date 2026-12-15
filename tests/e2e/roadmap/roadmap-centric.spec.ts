@@ -122,7 +122,7 @@ test('Admin editor verifies CRUD/preview/validation, retains failed edits, resol
   } finally {
     const after = (await (await page.request.get(`${endpoint}/state`, { headers })).json()).data;
     if (after.status === 'DRAFT') {
-      const reviewerEmail = process.env.E2E_ADMIN_SECONDARY_EMAIL || 'admin2@example.invalid';
+      const reviewerEmail = process.env.E2E_ADMIN_SECONDARY_EMAIL!;
       const revLogin = await page.request.post('http://localhost:8000/auth/login', {
         data: { email: reviewerEmail, password: process.env.E2E_PASSWORD! },
       });

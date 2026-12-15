@@ -14,7 +14,7 @@
 
 ## 1. Quyết định và evidence P0
 
-- Giữ Lightsail `nexedu-production`, Singapore, IPv4 `192.0.2.1`, 2CPU/4GB/SSD80GB; domain `nexedu.click`, iNET + Cloudflare Free. Singapore thay tham chiếu us-east-1 cũ.
+- Giữ Lightsail `nexedu-production`, Singapore, IPv4 `${VPS_HOST}`, 2CPU/4GB/SSD80GB; domain `nexedu.click`, iNET + Cloudflare Free. Singapore thay tham chiếu us-east-1 cũ.
 - Docker/Dokploy Compose, Traefik trước Web/Kong, sáu owners Auth/Catalog/Learning/Payment/AI/Platform, Kafka KRaft, Catalog PostgreSQL16 và đầy đủ jobs/workers hiện hữu. Năm Neon owners, hai External Upstash TLS, Cloudinary và integrations dùng nguyên tài nguyên/credentials local.
 - **Khởi chạy không monitoring stack trước**; giữ business logs/audit, AI governance/accounting. Có thể bật full monitoring bằng cùng stack sau khi ứng dụng chạy được. Không cắt nghiệp vụ hoặc security controls.
 - Build ngoài VPS, đích GitHub Actions → GHCR → Dokploy. Manual Run workflow/Deploy trên dashboard được chấp nhận, không cần tự động hóa mọi bước.
@@ -22,7 +22,7 @@
 
 ### 1.1 SSH và inventory đã kiểm chứng
 
-Lúc **09/12/2026 10:37 UTC / 17:37 ICT**, SSH từ Codex bằng key `~/.ssh/example.pem`, user `ubuntu`, host `192.0.2.1` thành công; giữ BatchMode và StrictHostKeyChecking. Không sửa key, credentials hoặc firewall. Timeout cũ là lịch sử; PO đã bật lại VPS, chưa có host logs chứng minh duy nhất nguyên nhân timeout là stopped.
+Lúc **09/12/2026 10:37 UTC / 17:37 ICT**, SSH từ Codex bằng key `${VPS_SSH_KEY}`, user `${VPS_USER}`, host `${VPS_HOST}` thành công; giữ BatchMode và StrictHostKeyChecking. Không sửa key, credentials hoặc firewall. Timeout cũ là lịch sử; PO đã bật lại VPS, chưa có host logs chứng minh duy nhất nguyên nhân timeout là stopped.
 
 | Surface | Evidence read-only |
 |---|---|
@@ -114,7 +114,7 @@ Codex chịu trách nhiệm source/config/scripts, Docker/Dokploy/Traefik/Kong, 
 | Thời điểm | PO truy cập/chọn | Fields và values | Codex kiểm chứng/tiếp tục |
 |---|---|---|---|
 | **Đầu tiên** | Review plan trong chat | Approve implementation giữ4GB/mode nhẹ, reuse local ENV; local chỉ dừng writers ở cutover. Production data tests và LIVE scope theo quyền được duyệt | Bắt đầu P1/P2 song song; chưa tự gọi provider hoặc dừng local ngay |
-| DNS song song build | [Cloudflare](https://dash.cloudflare.com/) → `nexedu.click` → DNS → Records | A `@`=`192.0.2.1`, A `api`=`192.0.2.1`, Proxy=DNS only, TTL=Auto. Review conflicting A/AAAA, giữ records mail. Chỉ nếu delegation thiếu: [iNET](https://inet.vn/) → domain → Nameservers, nhập đúng hai NS Cloudflare hiển thị | Codex kiểm authoritative NS/A/AAAA/CAA, propagation/TLS HTTP-01; không cần API token |
+| DNS song song build | [Cloudflare](https://dash.cloudflare.com/) → `nexedu.click` → DNS → Records | A `@`=`${VPS_HOST}`, A `api`=`${VPS_HOST}`, Proxy=DNS only, TTL=Auto. Review conflicting A/AAAA, giữ records mail. Chỉ nếu delegation thiếu: [iNET](https://inet.vn/) → domain → Nameservers, nhập đúng hai NS Cloudflare hiển thị | Codex kiểm authoritative NS/A/AAAA/CAA, propagation/TLS HTTP-01; không cần API token |
 | AWS khi cần xem budget/state | [Lightsail](https://lightsail.aws.amazon.com/) → Singapore → `nexedu-production` → Networking; [Billing](https://console.aws.amazon.com/billing/) → Credits | Giữ Running/staticIP hiện hữu, HTTP/HTTPS như đã mở. Không đổi SSH/firewall khi không có lỗi. Chỉ xem credit balance/expiry/eligible services, không bật paid features | SSH/sudo đã đạt; Codex tự cài/config sau approval, không nhờ PO thao tác Linux |
 | GitHub trước publish nếu access thiếu | [Repository](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform) → Settings → Actions → General; Actions tab | Giữ visibility; allow workflow repo. Workflow Codex chuẩn bị dùng contents:read/packages:write. PO login browser theo device flow do Codex mở hoặc bấm Run workflow tại ref Codex nêu | Codex build/publish bảy images/lấy digests. Remote workflow cần source đã lên GitHub; commit/push cần quyền riêng, nếu chưa có Codex chuẩn bị diff và nhờ PO tích hợp qua UI, không bỏ qua gate |
 | Dokploy sau cài host | Browser `http://localhost:13000` qua SSH tunnel Codex mở tới host3000; xác nhận tunnel ở đúng máy PO | PO trực tiếp tạo/login admin, không gửi password chat; project=NexEdu, environment=production, Compose=nexedu; Web domain=`nexedu.click`, target `web-client:3000`; API domain=`api.nexedu.click`, target `kong:8000`, HTTPS | Codex cung cấp/config networks/labels/compose. Dokploy dùng host3000 nên bỏ Web host publish3000 hoặc đổi binding; Traefik vẫn target container3000. PO bấm Deploy khi Codex xác nhận data gates đủ |
@@ -308,12 +308,12 @@ PO yêu cầu dừng deployment, fix ổ C rồi báo cáo tài liệu trước 
 - **Sửa kết luận static §8.1:** cả6 owner có existing `.env.migration.local`, distinct migrator/runtime usernames; không cần tạo/gửi lại credentials. Owner runtime `.env` DIRECT_URL trùng runtime không là lý do tạo role mới; migration phải load đúng existing isolated migration ENV khi P3 thật sự cần.
 - Guarded READ ONLY metadata/ledger trên Auth/Learning/Payment/Platform: target match, source/applied migration counts lần lượt2/2,9/9,3/3,3/3; pending0, checksum mismatch0, failed0, ledger-only0. Runtime roles non-superuser, no create-role/create-db/bypass-RLS, own0 public objects, CONNECT/USAGE yes/CREATE no; table CRUD coverage23/23,53/53,18/18,7/7. Runtime không được SELECT migration ledger; không grant thêm để kiểm. Migration ledger đọc bằng existing migrator, không DDL/ACL changes.
 - Client-to-Neon TLS verified encrypted/authorized TLS1.3 ở4 owners; server pg_stat_ssl=false phản ánh backend leg và không chứng minh client thiếu TLS. Catalog/AI local endpoint5433 không listener, target guard fail nên không query; counts/pending/TLS/data handover **UNVERIFIED**, cần phục hồi đúng database local trước P3, không suy migration lại tất cả.
-- PO đã thay iNET NS thành austin.ns.cloudflare.com / ingrid.ns.cloudflare.com. Registry trace và recursive resolvers vẫn trả NS VCloudDNS lúc kiểm; tiếp tục theo dõi. Direct Cloudflare query thấy root còn3 A103.* và AAAA2001:df7:ce00:16::3:0, đã gửi PO exact deletion fields; giữ mail và hai A192.0.2.1. Chưa request ACME/claim HTTPS khi DNS còn sai.
+- PO đã thay iNET NS thành austin.ns.cloudflare.com / ingrid.ns.cloudflare.com. Registry trace và recursive resolvers vẫn trả NS VCloudDNS lúc kiểm; tiếp tục theo dõi. Direct Cloudflare query thấy root còn3 A103.* và AAAA2001:df7:ce00:16::3:0, đã gửi PO exact deletion fields; giữ mail và hai A${VPS_HOST}. Chưa request ACME/claim HTTPS khi DNS còn sai.
 - P3 writers/data/migration, LIVE providers/payment/public go-live vẫn chưa thực hiện. P1/P2 tiếp tục độc lập với DNS propagation.
 - Final artifact handoff retest: sync verifier fix qua SSH, `verifyStandaloneSchemaRelease` trên `/opt/nexedu/artifacts/release/nexedu-schema-v1-5cb110f7420a05850880e869b68ae0b0e23d47d2a25de4542c9a75a976c2b386` **PASS**, đúng manifest hash. Không copy DB hoặc execute migration.
 - Actions run48339428145 **SUCCESS: schema + đủ7 images** tại commit95e8a30c, downloaded7 immutable digest artifacts. VPS anonymous pull bị unauthorized thật; PO approve existing CLI read:packages device flow, registry login qua stdin-over-SSH **PASS**, credential file root-only600; không in token/tạo PAT/đổi package visibility. Prepare/config/Kong/pull đang chạy, không start containers/writers.
 - CI Backend architecture clean runner thiếu shared build output; thêm existing `pnpm build:shared` sau generate. Local generate + shared build +6 owner typechecks **PASS**; chờ Actions retest sau push. Broad local architecture run248/249 (Auth process identity fixture fail), isolated same fixture retest2/2 PASS; ghi transient actual failure, chưa claim broad final PASS.
-- DNS sau PO cleanup/delegation: `.click` authoritative +1.1.1.1 NS đã đúng austin/ingrid Cloudflare; root/api chỉ192.0.2.1, root AAAA absent. `www` records cũ ngoài serving scope hiện tại, chưa đổi. DNS gate root/api **PASS**.
+- DNS sau PO cleanup/delegation: `.click` authoritative +1.1.1.1 NS đã đúng austin/ingrid Cloudflare; root/api chỉ${VPS_HOST}, root AAAA absent. `www` records cũ ngoài serving scope hiện tại, chưa đổi. DNS gate root/api **PASS**.
 - HTTPS bootstrap không start apps: dùng Traefik [defaultGeneratedCert](https://doc.traefik.io/traefik/reference/routing-configuration/http/tls/tls-certificates/) cho root+api. Bỏ placeholder ACME email test@localhost.com (không đòi PO cung cấp email/key), giữ account/cert storage600. Traefik file provider phát hiện empty `routers: {}` từ Dokploy installer; bỏ exact empty key sau backup, giữ private Dokploy service và sample config. `curl` verified TLS trên cả2 hosts trả404 expected khi chưa có business router/app, không là application acceptance/public go-live. Cần ghi leaf certificate issuer/SAN/expiry trong final P2 check.
 
 ### 8.5 P1/P2 acceptance trước P3 —09/12/2026
@@ -381,7 +381,7 @@ POreportsTestModedelivery1/1/398ms. Actualorderreadback200COMPLETED amount79000 
 ### 8.12 Pragmatic P5 closure scope —10/12/2026
 POlimitsremainingverificationtoessentialsmokes, inheritsSePayPASS, noextrastress/refactor/benchmarks. Remainingrealintegrationattempts requireexplicitboundedemailrecipient/AIallowance/mediafixtureapproval; askedPOonce, keepindependentchecks. GoogleOAuthGETstart/capabilities/callbackonlypublicrouter andWebcallbackonlyprepared; capabilities200, clientID/secretunchanged. GoogleendtoendpendingPOdirectloginandtargetedtokenexchangeegress (broadproviderfencekept). NoG5PASSuntilremainingessentialevidenceorPOexplicitacceptedlimitations. NoP6servingapprovalyet.
 
-P5LIVEscopeamendment10/12: POapproves1OTP tothanhbinhfit2004@gmail.com,1Cloudinaryfixtureupload/read/delete,1AIworkflow UI currentprofile withruntimebounds/CPM/consent; noUNKNOWNretry. GoogleegressapprovedandPOcompletedlogin. Runtimeauthlog auth.google.callback_completed usera4c4ce1c-b8c2-4f8c-ae07-3188f966ab12 thenGoogleexchangePOST/sessionRediswrite observed; read-onlypersistedevidenceinprogress. OTPforgotpasswordrequestoncegeneric200 notdeliveryproof, noresetconfirm. NoSePayretest. ProductionAIcompatfixfocused4/4PASS, broadexistingconsenttestfailure208/209underinvestigationbeforeLIVE. Mediaexistinglocaldemoassetsoutsideimages needpersistentmount; preservedoriginalstaticfiles noDBrewrite.
+P5LIVEscopeamendment10/12: POapproves1OTP [??a ch? nh?n th? nghi?m],1Cloudinaryfixtureupload/read/delete,1AIworkflow UI currentprofile withruntimebounds/CPM/consent; noUNKNOWNretry. GoogleegressapprovedandPOcompletedlogin. Runtimeauthlog auth.google.callback_completed usera4c4ce1c-b8c2-4f8c-ae07-3188f966ab12 thenGoogleexchangePOST/sessionRediswrite observed; read-onlypersistedevidenceinprogress. OTPforgotpasswordrequestoncegeneric200 notdeliveryproof, noresetconfirm. NoSePayretest. ProductionAIcompatfixfocused4/4PASS, broadexistingconsenttestfailure208/209underinvestigationbeforeLIVE. Mediaexistinglocaldemoassetsoutsideimages needpersistentmount; preservedoriginalstaticfiles noDBrewrite.
 
 P5CloudinaryPASS actualPlatformcontainerexistingcredentials: exactly1pixelPNGupload/1api.resource read/1destroy, fixture nexedu-p5-smoke/a73a57d0-853b-47c6-810f-e5dfa5b0e52a removedproviderack. Publicstaticdemoassets copiedfromexistinglocalbaselineandmountedreadonly persistent./public/demo; GETknownavatar200 afterrecreate, nocatalogDBrewrite. AIfocusedproductiongates4/4PASS; broaderunrelatedalternateconsenttestfailsidenticallyatBASE (confirmedtemporaryhunkrevert/restore), noconsentlogicchanged; recordriskforboundedUIguardcheck, noUNKNOWNretry.
 
@@ -455,7 +455,7 @@ Initial Web404 immediately after recreation was transient before Docker health/T
 ### 9.1 Hệ thống đang phục vụ
 
 - Web **https://nexedu.click**, Gateway **https://api.nexedu.click**. API root `/` không bắt buộc có route; dùng `/media/health`200 hoặc protected endpoint401 khi chưa có JWT để kiểm tra Gateway.
-- VPS `ubuntu@192.0.2.1`, Lightsail `nexedu-production`, Singapore,4GB; Compose project `nexedu` tại `/opt/nexedu`. Có14 business/infra containers, thêm Dokploy/Traefik control plane riêng; không chạy Collector/Prometheus/Jaeger/Grafana.
+- VPS `${VPS_USER}@${VPS_HOST}`, Lightsail `nexedu-production`, Singapore,4GB; Compose project `nexedu` tại `/opt/nexedu`. Có14 business/infra containers, thêm Dokploy/Traefik control plane riêng; không chạy Collector/Prometheus/Jaeger/Grafana.
 - AI3 roles dùng source5107a1f7, Web91200698, pinned digests tại§8.14. Các owner khác kế thừa image đã nghiệm thu. Toàn bộ image refs, revisions, logging/restart policies và checksums hiện tại nằm trong `/opt/nexedu/backups/p6-live-manifest.json` (không chứa ENV secrets).
 - Giữ **SePay Test Mode**: không yêu cầu người dùng chuyển tiền thật, không coi simulated earnings là đối soát tiền thật. OAuth/OTP/media giữ cấu hình đã verified.
 - AI dùng DeepSeek primary/Groq backup hiện hữu, consent và CPM/quota/runtime bounds. Không tăng quota, bật billing, thay keys/routes hay replay UNKNOWN để chữa lỗi. Free Tier/quota theo tài khoản thực tế; `COST=MISSING` không có nghĩa chi phí0.
@@ -465,7 +465,7 @@ Initial Web404 immediately after recreation was transient before Docker health/T
 Trên máy Windows hiện có, mở PowerShell:
 
 ```powershell
-ssh -i ~/.ssh/example.pem -o StrictHostKeyChecking=yes ubuntu@192.0.2.1
+ssh -i "${VPS_SSH_KEY}" -o StrictHostKeyChecking=yes ${VPS_USER}@${VPS_HOST}
 ```
 
 Trong SSH Ubuntu, định nghĩa shorthand cho phiên terminal hiện tại:
@@ -542,7 +542,7 @@ dc stop -t 60 kong kafka catalog-postgres
 ```
 
 - Vào **Lightsail → Singapore → nexedu-production → Stop**. Giữ instance, disks/static IP, DNS và external owners; không chọn Delete hoặc dọn Docker data. Acceptance này không thực hiện power-cycle thật.
-- Khi dùng lại: **Start**, chờ Running/SSH, kiểm tra IP vẫn192.0.2.1, SSH vào và chạy hai lệnh `dc up` ở§9.3. `unless-stopped` nhớ việc operator đã stop nên **Start VPS không thay thế bước start stack này**. Docker đã enabled tại boot; xem control-plane Swarm bằng `sudo docker service ls`.
+- Khi dùng lại: **Start**, chờ Running/SSH, kiểm tra IP vẫn${VPS_HOST}, SSH vào và chạy hai lệnh `dc up` ở§9.3. `unless-stopped` nhớ việc operator đã stop nên **Start VPS không thay thế bước start stack này**. Docker đã enabled tại boot; xem control-plane Swarm bằng `sudo docker service ls`.
 - Recheck HTTPS/UI, `dc ps`, logs và AI READY sau warm-up. Nếu IP đổi, đối chiếu static-IP/DNS hiện hữu trước khi coi phục hồi thành công. Không bật local writers để bù cho VPS đang dừng.
 
 ### 9.6 Truy cập Dokploy riêng tư
@@ -550,7 +550,7 @@ dc stop -t 60 kong kafka catalog-postgres
 Reuse admin đã tạo ở P2, không tạo/reset account mới. Port3000 không public. Target SSH tunnel đã kiểm chứng là Dokploy task172.18.0.4:3000:
 
 ```powershell
-ssh -N -i ~/.ssh/example.pem -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:13000:172.18.0.4:3000 ubuntu@192.0.2.1
+ssh -N -i "${VPS_SSH_KEY}" -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:13000:172.18.0.4:3000 ${VPS_USER}@${VPS_HOST}
 ```
 
 Giữ terminal mở, vào **http://127.0.0.1:13000** trên cùng máy Windows. Tunnel đã trảHTTP200. Nếu13000 đã có tunnel hiện hữu, reuse thay vì mở thêm. Đóng terminal để kết thúc tunnel; không mở port quản trị ra public.
@@ -717,3 +717,20 @@ Kiểm tra Creator Studio với phiên mới, playlist có token trả 200 và t
 Kiểm tra Learner trên video đã phát hành mà tài khoản có quyền đúng phiên bản.
 Giữ draft kiểm thử riêng tư. Khách và người không có quyền phải bị từ chối cấp token.
 Không ghi JWT, URL có chữ ký hoặc khóa vào log.
+
+## Nghiệm thu kỹ thuật trước khi công khai — 15/12/2026
+
+**Giữ repository ở chế độ Private để PO quyết định quyền công khai tài liệu lịch sử.** Đợt này thực hiện trên bản làm việc của `binhdevk4` tại `bcfdd590`. Giữ nguyên lịch sử Git, README, ảnh kiến trúc V1, cấu hình ứng dụng, SSH key, AI provider và Actions artifacts.
+
+### PostgreSQL và trạng thái dịch vụ
+
+- Đã thay riêng mật khẩu quản trị của cụm PostgreSQL chứa Catalog trên Production và Development. Trước khi ghi, đã xác nhận đường quản trị nội bộ, kiểm tra tính toàn vẹn bản sao vật lý Production và chạy `node scripts/assert-development-env.mjs --service course --connect` cho Development. Không chạy migration hay phục hồi dữ liệu.
+- Đã xác thực kết nối mới qua TCP yêu cầu SCRAM trên từng cụm. Đọc lại cấu hình migration Development và bản lưu quản trị Production để kiểm tra. Các role, quyền sở hữu database và đối tượng Catalog, ACL, quyền mặc định cùng số bản ghi migration khớp trước và sau thay đổi. Không thử lại mật khẩu đã lộ.
+- Production giữ nguyên 20 container, gồm 15 container có healthcheck đạt và 5 container đang chạy không có healthcheck. Cả sáu dịch vụ backend đạt kiểm tra readiness. Trang chủ, danh sách khóa học và lộ trình trả HTTP 200. Không cần triển khai lại.
+- Khi phục hồi từ bản sao cũ, phải cập nhật thông tin xác thực trước khi mở kết nối. Không khôi phục mật khẩu lịch sử từ bản lưu cấu hình hoặc bản sao vật lý.
+
+### Source và quyền riêng tư
+
+- Đã thay số điện thoại trong fixture SePay bằng dữ liệu giả, giữ nguyên kiểm tra mã đơn hàng. Chạy `pnpm exec vitest run --no-file-parallelism services/payment-service/test/lib/sepay.test.ts tests/tooling/development-identities.test.ts services/auth-service/test/auth/admin-sync.service.test.ts tests/tooling/production-deployment.test.ts tests/tooling/deployment-runtime-contract.test.ts tests/tooling/development-targets.test.ts` trên Development. Mã thoát 0, 99/99 kiểm thử đạt trong 6 tệp, không bỏ qua bài nào.
+- Không còn tệp CV hoặc báo cáo thực tập dạng PDF/DOCX trong bản làm việc. Kiểm tra theo các định danh đã xác định không tìm thấy số điện thoại và email của CV, mã sinh viên đã rà soát hoặc email quản trị thật trong nội dung tệp. Bản PNG kiến trúc trùng với hình V1 đã duyệt.
+- **Chưa nghiệm thu công khai.** Các phiên bản cũ vẫn chứa CV, phiếu đăng ký đề tài, báo cáo thực tập và ảnh minh họa tài khoản. Cần xác nhận quyền phân phối, đặc biệt với tài liệu có mã sinh viên ngoài nhóm và ảnh chưa rõ nguồn dữ liệu. Chưa kiểm chứng lại toàn bộ luồng nghiệp vụ, khôi phục backup hoặc quyền phân phối từng nội dung media.

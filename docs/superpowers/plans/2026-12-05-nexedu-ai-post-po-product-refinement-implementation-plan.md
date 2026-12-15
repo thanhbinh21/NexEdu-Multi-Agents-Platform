@@ -1183,7 +1183,7 @@ Test results, root continuation logs, temporary resume helpers and this run's br
 
 ### 21.3 LIVE Browser Verification (`binhdev` + `Learner`, 0 Console Errors)
 
-- **Admin (`admin1@example.invalid`):**
+- **Admin (`Admin 1`):**
   - **New conversation without Skill + AI Profile active + Preview -> Confirm Save -> My Roadmap + Reload:** `conversation=916d2ac1-fc50-47d7-aa53-9ce8946730a7` -> confirmed `"Skill ưu tiên"` hidden, `"Tạo bản xem trước"` enabled immediately on `"Học Java Spring Boot từ đầu trong 3 tháng"`, AI Profile applied automatically -> auto Preview (`4 giai đoạn · 14 mục`) -> reload `/ai?conversation=916d2ac1-fc50-47d7-aa53-9ce8946730a7` restored preview -> Confirm Save (`task=77d1b5bc-aa8a-8163-9a67-224c45992598`) -> redirected to `/my-roadmaps/5f31a016-a7f9-4c54-ad6c-86012d105115` -> post-save reload restored `Đã hoàn tất` + `"Mở My Roadmap"`.
   - **Edit saved Roadmap:** Opened `"Tùy chọn trợ lý"` -> `"Sửa My Roadmap"` -> `RENAME_TITLE` on `5f31a016-a7f9-4c54-ad6c-86012d105115` (`task=3386e7e8-f99a-81d7-b389-01518b455a0f`) -> confirmed -> redirected and verified title `"Lộ trình 3 tháng: Java Spring Boot & PostgreSQL (V2)"`.
   - **Knowledge Analyst Artifact -> Roadmap Preview:** Opened `conversation=44274c83-2a40-4b02-a4dd-fef82d06b6df&artifact=26f09ba3-8d82-4e38-a4fa-33d9a11ba303` -> clicked `"Chuẩn bị lộ trình từ kết quả này"` -> `conversation=1ce5d1c4-3cbb-4e77-9f59-1dbcceb52ce5` -> clarification prompt -> replied -> auto Preview `"Spring Boot và bảo mật API cho Backend Engineer"` (`5 giai đoạn · 8 mục`, `Chờ bạn xác nhận`).

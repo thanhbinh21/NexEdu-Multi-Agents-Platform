@@ -1,175 +1,45 @@
-# NexEdu Roadmap Learning Platform
+# NexEdu
 
-NexEdu là nền tảng học công nghệ lấy roadmap làm trung tâm, kế thừa kiến trúc LMS microservices. Người học chọn Role-based hoặc Skill-based roadmap, học kiến thức cốt lõi miễn phí và tài nguyên bổ sung, theo dõi tiến độ và tùy biến lộ trình cá nhân theo Master Plan. Runtime hiện có một web client và sáu backend service:
+**Nền tảng học công nghệ theo lộ trình, tích hợp trợ lý AI**
 
-| Thành phần | Vai trò | Port local |
-|---|---|---:|
-| `apps/web-client` | Next.js web/BFF | 3000 |
-| `auth-service` | Identity, role, session | 3001 |
-| `catalog-service` | Catalog, course và lesson | 3002 |
-| `payment-service` | Order, SePay, earnings, payout | 3003 |
-| `platform-service` | Media upload and private delivery, Notification and OTP | 3004 |
-| `learning-service` | Enrollment, progress, assessment, certificates and learner Roadmaps | 3006 |
-| `ai-service` | Agent capabilities, AI providers and accounting | 3007 |
+[Truy cập NexEdu](https://nexedu.click) · [Hướng dẫn chạy cục bộ](docs/development/LOCAL-DEVELOPMENT.md)
 
-Client chỉ gọi backend qua Kong Gateway. Các service không truy cập database của nhau; internal HTTP cần `x-internal-secret`. Public và protected response dùng `ApiResponse<T>` với đủ `success`, `code`, `message`, `data`, `trace_id`.
+NexEdu giúp người học chọn lộ trình theo nghề nghiệp hoặc kỹ năng, điều chỉnh nội dung theo mục tiêu và theo dõi tiến độ từ bài học đầu tiên đến khi nhận chứng chỉ. Chẳng hạn, người muốn trở thành lập trình viên backend có thể học theo lộ trình nghề nghiệp hoặc tập trung vào một kỹ năng như SQL.
 
-## Product authority
+## Chức năng chính
 
-[Final Product Direction & Master Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md) là authority duy nhất cho direction, domain model, coverage, phases và next work package. Source đã có roadmap foundation; Master Plan phân biệt phần đó với target chưa triển khai. M-register, roadmap và plan cũ là historical evidence, không là backlog active. Technical acceptance không chứng minh human learning effectiveness, mastery hoặc provider settlement; kế hoạch không tự authorize implementation hoặc production operations.
+- **Người học** khám phá lộ trình, học qua video và tài liệu, làm bài kiểm tra, nộp bài thực hành và đặt câu hỏi cho giảng viên.
+- **Trợ lý AI** giải thích kiến thức theo ngữ cảnh bài học, tổng hợp tài liệu có trích dẫn và đề xuất thay đổi lộ trình để người học xác nhận.
+- **Nhà sáng tạo** xây dựng khóa học và lộ trình, phản hồi bài nộp, giải đáp thắc mắc và theo dõi doanh thu.
+- **Quản trị viên** kiểm duyệt nội dung, quản lý tài khoản, theo dõi giao dịch và giám sát hoạt động hệ thống.
 
-## Shared Gemini configuration
+## Kiến trúc hệ thống
 
-Learning owns the AI credentials in the ignored `services/learning-service/.env`. Operator, Companion, Career Intelligence, and Course metadata share its project registry and persistent Redis quotas. Course requests metadata through Learning's scoped internal API; Web and other services do not receive provider keys. Each feature keeps its own consent, access, and activation checks.
+Ứng dụng Next.js kết nối qua Kong Gateway đến sáu microservice phụ trách danh tính, nội dung, học tập, thanh toán, tiện ích nền tảng và AI. Chọn sơ đồ để xem bản đầy đủ.
 
-The examples use `project-a` and `project-b` as illustrative local identities; confirmed Google project numbers (strings of digits) are also accepted. An identity is an accounting namespace, not proof of Google project ownership. Keep active identities stable to preserve quota accounting, and verify key-to-project mapping in AI Studio before approval. Never register two keys from the same Google project as independent quota pools.
+[![Sơ đồ kiến trúc NexEdu V1 với ứng dụng web, Kong, sáu dịch vụ và tầng dữ liệu](docs/architecture/detailed-system-architecture-v1.png)](docs/architecture/detailed-system-architecture-v1.png)
 
-Add Project 2's real key **only** to `services/learning-service/.env`:
+*Sơ đồ V1. Nhãn “refunds” phản ánh thiết kế trước đây. Hệ thống hiện chỉ lưu lịch sử hoàn tiền để đối soát.*
 
-```dotenv
-GEMINI_API_KEY_2=your-project-2-key
-```
+## Kỹ thuật nổi bật
 
-The pending entry is already present in the single-line `NEXEDU_GEMINI_PROJECTS_JSON` array:
+- **Quản lý phiên bản lộ trình.** Tiến độ và chứng chỉ gắn với phiên bản người học đã đăng ký, kể cả khi tác giả cập nhật nội dung.
+- **Xử lý sự kiện.** Mỗi dịch vụ quản lý dữ liệu riêng. Transactional Outbox và Kafka giúp chuyển sự kiện thanh toán sang luồng cấp quyền học. Bên nhận kiểm tra sự kiện trùng trước khi xử lý.
+- **Phối hợp tác nhân AI.** Trợ lý sử dụng ngữ cảnh học tập và chuyển yêu cầu nghiên cứu cho tác nhân chuyên trách. Những thao tác thay đổi dữ liệu học tập cần người học xác nhận.
 
-```json
-{
-  "projectId": "project-b",
-  "displayName": "NexEdu Project 2 (pending verification)",
-  "apiKeyEnv": "GEMINI_API_KEY_2",
-  "enabled": false,
-  "verified": false,
-  "authorized": false,
-  "freeTier": false
-}
-```
+## Công nghệ
 
-Before activation, replace the pending `projectId` with its confirmed, distinct Google project ID or project number (leave any active identity unchanged). Verify processing rights, Free Tier status and per-model quotas; set `verified`, `authorized`, `freeTier`, then `enabled` to `true` only when all are confirmed. Restart Learning and renew consent if its active route/profile fingerprint changes. Adding a key alone never activates a project. Disabled pending entries do not change the active route, its fingerprint or Project 1's credentials. Malformed entries, duplicate project IDs, duplicate key references or duplicate supplied keys still fail closed.
+| Thành phần | Công nghệ |
+| --- | --- |
+| Web | Next.js, React, TypeScript, Tailwind CSS |
+| Backend và dữ liệu | NestJS, Node.js, PostgreSQL, Prisma, Redis |
+| Tích hợp và AI | Kong, Kafka, DeepSeek, Groq |
+| Triển khai và giám sát | Docker, GitHub Actions, OpenTelemetry, Prometheus, Grafana, Jaeger |
+| Kiểm thử | Vitest, Playwright |
 
-Model roles and task choices live in `AI_POLICY.geminiRoles` / `geminiTasks` in Learning's `src/modules/agent-owner/ai-policy.ts`. Projects share these choices and the same per-feature prompts/context. Models are selected before dispatch and stay fixed for that request; the registry is not a fallback chain. Companion is pinned to Primary; its model ENV override is retired. Operator preserves explicit checkpoint project affinity; otherwise each feature uses the first approved project (Companion retains its explicit project selector). Quota/service errors never rotate to another project/model, and UNKNOWN reservations remain charged with no replacement request.
+## Nhóm thực hiện
 
-| Function | Model | Reason |
-|---|---|---|
-| Companion knowledge Q&A, code explanations, ordinary chat | `gemini-3.5-flash-lite` (Primary) | General conversation and current GENERAL-only scope |
-| Operator function calling and multi-step learning planning | `gemini-3.8-flash` (Advanced) | Agent/tool reasoning, existing owner confirmation still required |
-| Career AI skill extraction from reviewed source text | `gemini-3.5-flash-lite` (Primary) | Exact UTF-16 spans need better quality than Lightweight delivered in live checks; no autonomous career decisions |
-| Course creator metadata | Titles only: `gemini-3.1-flash-lite`; descriptions/mixed fields: `gemini-3.5-flash-lite` | Learning selects by requested schema before dispatch; Course sends no model default or credentials |
-| Practice Coach | Deterministic native path | Private learner work has no approved provider-consent contract; no direct Gemini key path |
+Khóa luận tốt nghiệp tại Trường Đại học Công nghiệp Thành phố Hồ Chí Minh (IUH).
 
-Quota defaults in `AI_POLICY.geminiModelLimits` are the Google AI Studio values PO confirmed for both projects on 2026-10-25, not inferred from key validity or `models.list`:
-
-| Model | RPM | TPM | RPD |
-|---|---:|---:|---:|
-| 3.5 Flash-Lite | 15 | 250,000 | 500 |
-| 3.1 Flash-Lite | 15 | 250,000 | 500 |
-| 3.8 Flash | 5 | 250,000 | 20 |
-
-Lower project-specific `modelLimits` may tighten these limits; overrides cannot raise the common verified ceilings. Task capacity, request/output-token bounds, timeouts, accounting weights and retention are separate internal safety policies, not Google quotas. Redis usage remains shared across all consumers and survives process restarts; no counters are reset during configuration changes. Re-verify each new project's tier and quotas before activation. [Google rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), [pricing](https://ai.google.dev/gemini-api/docs/pricing), [Advanced model capabilities](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash).
-
-For Project 3/4 later, add `GEMINI_API_KEY_3`/`GEMINI_API_KEY_4` and append an entry with a distinct confirmed `projectId` and matching `apiKeyEnv`. Use the same explicit approval flags; no repeated model/context/prompt/timeout configuration is needed. Store the **whole array on one ENV line**. Never put API key values into the JSON, source, Web ENV or documentation.
-
-Career uses deterministic analysis by default. Gemini is a separate opt-in requiring current Gemini consent and confirmation that the reviewed input is non-sensitive and permitted for provider processing. Old Groq consent is not valid for Gemini. The API stores usage metadata, not CV/JD text.
-
-Learning's fixed AI policy lives in `services/learning-service/src/modules/agent-owner/ai-policy.ts`: qualified models, function/generation deadlines, token/protocol bounds, task capacity, accounting reservations, retention, consent terms and contract versions. `COMPANION_BOUNDS` remains the shared wire-contract authority for Companion bounds. The Operator and Companion loaders apply this policy; they do not reconstruct it from dozens of ENV values.
-
-| Configuration class | Where it belongs |
-|---|---|
-| Secrets | Learning ENV: `GEMINI_API_KEY`, optional `_2`/`_3`, database/internal/Redis credentials. No separate Operator/Companion API key. |
-| Runtime authorization | Operator: `NEXEDU_OPERATOR_ENABLED`, `NEXEDU_OPERATOR_ALLOW_APPLY`, `NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED`, `NEXEDU_OPERATOR_APPROVED_POLICY`, `NEXEDU_OPERATOR_ALLOWED_ACTORS`. |
-| Runtime authorization/selection | Companion: `NEXEDU_COMPANION_ENABLED`, `NEXEDU_COMPANION_PROVIDER`, `NEXEDU_COMPANION_PROVIDER_OPERATION_APPROVED`, `NEXEDU_COMPANION_APPROVED_POLICY`, `NEXEDU_COMPANION_ALLOWED_ACTORS`; optional `NEXEDU_COMPANION_GEMINI_PROJECT_ID`. |
-| Business/security policy | Capacity/storage/confirmation approvals, budget/retention approvals, consent/disclosure/version fields, accounting weights/caps and retention are one reviewed policy in code. |
-| Technical constants | Calls/tools/slots, token/byte bounds, leases and deadlines are typed policy values, with existing limits preserved. PO-confirmed Google project/model quotas live in AI_POLICY; registry overrides can only tighten them. |
-| Development fixtures / legacy | Evaluation batch IDs/modes/actors and fixture hashes belong to test fixtures. Old single-key aliases, provider/pricing overrides and per-student daily caps are not supported runtime ENV. |
-
-Operator resolves eligible Skill Roadmaps from the current published Course Catalog on each search/read/preview and owner apply. No roadmap ID ENV allowlist is needed; development fixture catalogs do not restrict runtime coverage.
-
-The two `*_APPROVED_POLICY` values are **explicit approval gates**: Operator accepts `operator-gemini-development-v1`; Companion accepts `companion-general-v1`. Old ENV profile labels are rejected rather than reinterpreted as approval; consent/profile labels remain in code unchanged. Setting a feature switch alone is insufficient. A matching approval token acknowledges its reviewed capacity, confirmation, budget, retention and source-use contract. Provider-operation approval, actor access and Operator owner-write permission remain separate. Keep these gates empty/false until approved; local `.env` migration preserves existing grants rather than enabling new ones. Existing consent hashes/terms and UNKNOWN accounting remain unchanged.
-
-Companion remains **GENERAL-only**: no NexEdu passages are authorized for provider use. A stale non-empty `COMPANION_APPROVED_SOURCE_USE_BASES` is rejected. Scripted development fixtures still require both `NEXEDU_COMPANION_PROVIDER=scripted` and `NEXEDU_COMPANION_SCRIPTED_MODE_APPROVED=true`; they never become a provider fallback.
-
-Startup validates AI ENV and rejects retired/unknown Operator/Companion settings, invalid booleans and unapproved policy tokens. Remove old policy/approval/batch variables from service files **and shell/CI overrides** during migration; do not silently ignore a former disabled gate. Historical evidence profiles are not current startup instructions. To revise the approved policy, review the source policy and consent/version implications; adding ENV constants is not the extension path.
-
-## Local development
-
-On Windows, run `start-dev.bat` (or cross-platform `pnpm dev`) to start NexEdu without observability: core Docker infrastructure (Catalog PostgreSQL, Kafka KRaft, Kong Gateway) + External Upstash Redis (`REDIS_URL`, `CACHE_REDIS_URL`), all six owner services with workers/AI, and `apps/web-client`. Application logs, audit and CPM accounting remain active. Use `pnpm dev:all` to also start OTel Collector, Prometheus, Jaeger, and Grafana. The former `pnpm dev:ssrc` command is now `pnpm dev`. Open [NexEdu](http://localhost:3000) after Web is ready (`localhost`, not `127.0.0.1`, for Next.js HMR). Use `pnpm stop` (or `stop-dev.bat`) to stop local processes and containers cleanly without removing data volumes.
-
-```bash
-# Daily startup (core infra + 6 services + web, without observability)
-pnpm dev
-
-# Full startup, including observability
-pnpm dev:all
-
-# First-time setup or after schema/dependency changes (warmup + migrate + prisma generate + shared build + start)
-pnpm dev:bootstrap
-
-# Debug a single component when needed (web | services | auth | catalog | learning | payment | platform | ai)
-pnpm dev:only -- web
-pnpm dev:only -- auth
-
-# Operations, logs, and readiness (pnpm dev)
-pnpm health -- --without-monitoring
-# Include monitoring checks after pnpm dev:all
-pnpm health
-pnpm logs
-pnpm stop
-
-# Explicit development account sync (idempotent; never runs automatically during startup)
-pnpm db:seed
-
-# Build, lint, and tests
-pnpm build
-pnpm lint
-pnpm test:unit
-pnpm test:architecture
-```
-
-`pnpm dev` mặc định chạy toàn bộ ứng dụng với hạ tầng cốt lõi, không khởi động observability và tắt OpenTelemetry exporter. Dùng `pnpm dev:all` khi cần thêm OpenTelemetry và Admin System Monitoring. Auth vẫn được giám sát riêng qua `/livez` với backoff 1/2/4/8/16 giây và isolation bảo vệ các service khác khi một process dừng. Dùng `pnpm dev:only -- <target>` (thêm `--built` để chạy bản build `dist/main.js`) khi cần debug riêng từng thành phần. Sau khi khôi phục, dùng `pnpm health -- --without-monitoring` cho chế độ mặc định hoặc `pnpm health` cho `pnpm dev:all` để kiểm tra container và `/readyz` trên cả 6 owners.
-
-Nghiệm thu Agent giữ nguyên [Real-Execution Parity & Usability Policy](AGENT-POLICY.md#real-execution-parity--usability-policy) và toàn bộ cơ chế an toàn (Always-Enabled Provider Policy, CPM/quota, consent, owner fences, no-replay). Lượt finite LIVE chỉ chạy khi được PO cấp phép riêng.
-
-`pnpm db:seed` (tương đương `node scripts/seed/development-identities.mjs`) đồng bộ các tài khoản kiểm thử phát triển ổn định; không có lệnh tự reset DB trong luồng khởi chạy. `node scripts/seed/development-demo.mjs` chỉ xem kế hoạch trừ khi truyền `--apply`.
-
-Roadmap uses one canonical model at `packages/types/src/roadmap.ts`. `pnpm data:export` validates and exports the current corpus and coverage. Course, enrollment and Payment retain their exact version contracts.
-
-## Baseline runtime verification commands
-
-Reusable Learner/Creator/Admin/Independent Admin Reviewer identities use the ignored root `.env`. `NEXEDU_DEMO_PASSWORD` is the development credential for explicit account synchronization (`pnpm db:seed`); `E2E_PASSWORD` remains a fallback. Never put credential values in tracked files or verification reports.
-
-```bash
-pnpm build
-pnpm lint
-pnpm test:architecture
-pnpm test:unit
-pnpm schema:release:verify
-```
-
-Prisma generation accepts valid placeholder URLs. Development uses five Neon databases (Auth, Learning, Payment, AI and Platform on the former Notification project) and Docker PostgreSQL for Catalog. Verify owner targets with `node scripts/assert-development-env.mjs --connect`; preserve the existing volume and source databases. Schema corrections after cutover use forward migrations. Database reset or reseeding is prohibited for this completion task.
-
-Payment can run locally while SePay setup is deferred: set `SEPAY_ENABLED=false` in `services/payment-service/.env`. This mode is development-only; priced checkout and SePay webhooks return 503 while the remaining Payment APIs and database readiness stay available. The API token may be stored now without enabling the provider. To enable SePay later, remove this flag or set it to `true` and provide the complete confirmed sandbox configuration. Production cannot use the disabled mode.
-
-### Machine-specific development database targets
-
-Runtime credentials use an owner-specific restricted role in both `DATABASE_URL` and `DIRECT_URL`. Keep the original migration-owner credential separately in the ignored `services/<owner>-service/.env.migration.local` as `DIRECT_URL` (AI uses `DIRECT_URL_AI`). Guarded migration dev/deploy/status commands read that file, require the same approved database and a distinct role, and never pass migration credentials to the service launcher. Runtime roles have business-table DML, no schema CREATE and no migration-ledger access. Preserve these local migration credentials and their protected recovery copies.
-
-Build the schema-only production release with `pnpm schema:release:package`; verify its manifest with `node scripts/operations/package-schema-release.mjs --verify`. Baselines are included by default; later forward migrations require an explicit reviewed `--allow-forward=<owner-service>/<timestamp_name>`. Production owner env files use `.env.production`; never copy Development connections into them. Production launch remains blocked by `scripts/operations/deploy-lightsail.sh` until the migration/target and release acceptance gates are complete. Cold local rehearsal is separate from permission to deploy.
-
-When an explicitly authorized development setup uses different Neon endpoints, create the ignored root `development-targets.local.json`. Each owner (`auth`, `learning`, `payment`, `platform`, `ai`) may pin `endpointId` (without `-pooler`), `projectId` and `branchId`; use `null` for unknown project/branch metadata. Do not put credentials or URLs in this file. Unlisted owners retain the repository defaults. The guard still checks the exact endpoint, Neon hostname, database, schema and read-only connectivity before database commands. Course cannot be overridden and must use `127.0.0.1:5433/nexedu_catalog` with `DATABASE_TARGET_MODE=local`.
-
-```json
-{
-  "auth": {
-    "endpointId": "ep-your-authorized-development-endpoint",
-    "projectId": null,
-    "branchId": null
-  }
-}
-```
-
-For a fresh local Course volume, set `POSTGRES_USER=course_user`, `POSTGRES_DB=nexedu_catalog` and a matching development-only `POSTGRES_PASSWORD` under `services.catalog-postgres.environment` in the ignored `docker-compose.override.yml`. If an older override uses `services.course-db`, rename that key to `catalog-postgres` and keep its values. The PostgreSQL volume name is declared in `docker-compose.yml`. For an existing Kafka broker on a different volume, set `NEXEDU_KAFKA_DATA_VOLUME` in the local root `.env` to the volume already mounted at `/var/lib/kafka/data` before switching Compose projects. Stop the legacy PostgreSQL, Kafka, and Kong containers before starting the replacement containers on the same ports and volumes. Preserve existing development data before applying migrations.
-
-## Documentation
-
-Product direction, phase tiếp theo, technical invariants và historical evidence map: xem [Master Plan](docs/roadmap/MASTER-PRODUCT-PLAN.md). Agent V1 (Learning Copilot, Research Advisor **Adaptive V7** + SSRC `criterion-evidence-v2` và Multi-Agent handoff) đã hoàn thiện và đóng phạm vi V1 tại [Demo Readiness Master Plan §11](docs/ai-agent/NEXEDU-MULTI-AGENT-V1-DEMO-READINESS-MASTER-PLAN.md#11-nghiệm-thu-và-đóng-post-ssrc-agent-2-v1--2026-12-03-ict). Source/config và fresh runtime quyết định behavior hiện tại.
-
-Kiểm thử sản phẩm theo vai trò tại development runtime: [Manual Product UAT R1–R7](docs/testing/R1-R7-MANUAL-PRODUCT-UAT-GUIDE.md). Guide ghi các tài khoản ổn định, điểm bắt đầu, kết quả mong đợi và giới hạn đang được giữ; không cần reset hoặc seed toàn hệ thống để đăng nhập thủ công.
+- **Sinh viên** — Nguyễn Thanh Bình và Nguyễn Minh Du
+- **Giảng viên hướng dẫn** — TS. Nguyễn Trọng Tiến

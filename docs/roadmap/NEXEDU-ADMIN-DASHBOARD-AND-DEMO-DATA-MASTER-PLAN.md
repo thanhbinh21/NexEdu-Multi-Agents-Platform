@@ -741,7 +741,7 @@ Toàn bộ liên kết giữa Admin pages, Server Actions (`apps/web-client/src/
   - `GET /ai/api/admin/runtime` (`200`): `providerDispatchEnabled: true`, `authority: ACTIVE / KAFKA (generation 1, epoch 1)`, 6 capabilities `HEALTHY / AVAILABLE` (`creator-metadata`, `creator-metadata-titles`, `career-intelligence`, `companion-text`, `operator-decision`, `research-text`; `draft-assistance` giữ `PROJECT_UNAVAILABLE`), `unified` 7-day synthetic stats nguyên vẹn (`conversationCount: 4`, `MAIN: 6`, `STUDY: 4`, `ANALYSIS: 3`), `heldUnknownAttempts: 0`.
   - `GET /ai/api/admin/usage?view=summary` (`200`): giữ nguyên breakdown tách biệt `NEON_AI_REPORT_ONLY` và `SYNTHETIC_DEMO_REPORT_ONLY`. `GET /ai/api/admin/tasks` (`200`).
   - Role reads qua Kong: Learner (`learner@nexedu.test`) `/learning/api/my-roadmaps` (`200`), `/course/api/courses?limit=5` (`200`); Creator (`creator@nexedu.test`) `/course/api/instructor/courses` (`200`).
-  - Playwright smoke (`/admin/ai` và `/admin/system` với `admin1@example.invalid`): `0` console errors, `0` HTTP `>= 500`, `/admin/ai` hiển thị dữ liệu thật không cảnh báo tắt dispatch/503, `/admin/system` hiển thị `Giám sát kỹ thuật · Hoạt động`, KPI (`42 lượt/phút`, `4.750 ms`, `0%`), 1 nút `Mở giám sát kỹ thuật`, và `mobileOverflow: false` (`375×812`).
+  - Playwright smoke (`/admin/ai` và `/admin/system` với `Admin 1`): `0` console errors, `0` HTTP `>= 500`, `/admin/ai` hiển thị dữ liệu thật không cảnh báo tắt dispatch/503, `/admin/system` hiển thị `Giám sát kỹ thuật · Hoạt động`, KPI (`42 lượt/phút`, `4.750 ms`, `0%`), 1 nút `Mở giám sát kỹ thuật`, và `mobileOverflow: false` (`375×812`).
 
 ---
 
