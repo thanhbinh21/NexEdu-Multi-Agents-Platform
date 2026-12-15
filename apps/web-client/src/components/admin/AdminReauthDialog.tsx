@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { Lock, ShieldCheck } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -39,6 +39,7 @@ export function AdminReauthDialog({
   confirmLabel = 'Xác thực & tiếp tục',
   onVerified,
 }: AdminReauthDialogProps) {
+  const id = useId();
   const [password, setPassword] = useState('');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -96,16 +97,16 @@ export function AdminReauthDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleClose} contentClassName="max-w-md">
+    <Dialog open={open} onOpenChange={handleClose} aria-labelledby={id + "-title"} aria-describedby={id + "-description"} contentClassName="max-w-md">
       <DialogContent className="p-6">
         <DialogHeader className="space-y-2">
           <div className="flex items-center gap-2 text-primary">
             <span className="flex size-8 items-center justify-center rounded-xl bg-primary/10">
               <ShieldCheck className="size-4" aria-hidden="true" />
             </span>
-            <DialogTitle className="text-base font-bold">{actionTitle}</DialogTitle>
+            <DialogTitle id={id + "-title"} className="text-base font-bold">{actionTitle}</DialogTitle>
           </div>
-          <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
+          <DialogDescription id={id + "-description"} className="text-xs leading-relaxed text-muted-foreground">
             {actionDescription}
           </DialogDescription>
         </DialogHeader>

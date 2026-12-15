@@ -65,7 +65,7 @@ export async function updateAdminPayoutAction(
   payoutId: string,
   status: 'APPROVED' | 'REJECTED',
   adminNote?: string,
-  cancellation?: { attemptId: string; noDebitOrPending: true; evidenceReference: string; reauthToken: string },
+  cancellation?: { attemptId: string; neverSubmitted: true; noDebitOrPending: true; evidenceReference: string; reauthToken: string },
 ): Promise<ApiResponse<AdminPayoutDto>> {
   return callApi<AdminPayoutDto>(
     `/payment/api/admin/payouts/${payoutId}`,

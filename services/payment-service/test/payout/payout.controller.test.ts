@@ -781,7 +781,7 @@ describe('payout controller', () => {
     }));
   });
 
-  it.each(['clear', 'debit', 'unavailable', 'missing evidence', 'stale', 'UNKNOWN', 'SETTLED', 'VERIFIED_SENT', 'initiator', 'bad proof', 'race'])(
+  it.each(['clear', 'debit', 'unavailable', 'missing evidence', 'submitted', 'stale', 'UNKNOWN', 'SETTLED', 'VERIFIED_SENT', 'initiator', 'bad proof', 'race'])(
     'cancels only the exact unpaid attempt with independent confirmation (%s)', async scenario => {
       const { attempt, command } = setupUnknown();
       attempt.status = ['UNKNOWN', 'SETTLED', 'VERIFIED_SENT'].includes(scenario) ? scenario : 'IN_PROGRESS';
@@ -799,7 +799,7 @@ describe('payout controller', () => {
       if (scenario === 'unavailable') read.mockRejectedValueOnce(new Error('timeout'));
       vi.stubGlobal('fetch', read);
       const res = mockResponse(scenario === 'initiator' ? 'sender' : 'other', 'ADMIN');
-      const cancellation = { attemptId: scenario === 'stale' ? commandId : attemptId, noDebitOrPending: true, evidenceReference: scenario === 'missing evidence' ? undefined : 'REVIEW-43', reauthToken: 'proof' };
+      const cancellation = { attemptId: scenario === 'stale' ? commandId : attemptId, neverSubmitted: scenario !== 'submitted', noDebitOrPending: true, evidenceReference: scenario === 'missing evidence' ? undefined : 'REVIEW-43', reauthToken: 'proof' };
       try {
         await controller.updatePayout({ headers: {}, body: { status: 'REJECTED', adminNote: command.reason, cancellation } } as any, res, payoutId);
       } finally {
@@ -807,7 +807,7 @@ describe('payout controller', () => {
         vi.unstubAllGlobals();
       }
       if (scenario !== 'clear') {
-        expect(res.status).toHaveBeenCalledWith(scenario === 'missing evidence' ? 400 : 409);
+        expect(res.status).toHaveBeenCalledWith(['missing evidence', 'submitted'].includes(scenario) ? 400 : 409);
         expect(prismaMock.payoutAllocation.updateMany).not.toHaveBeenCalled();
         return;
       }

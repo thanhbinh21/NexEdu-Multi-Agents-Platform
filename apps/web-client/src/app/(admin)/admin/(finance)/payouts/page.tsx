@@ -405,7 +405,7 @@ function AdminPayoutsContent() {
     && inProgressAttempt?.destinationFingerprint && !unknownAttempt && !verifiedAttempt
     && !inProgressAttempt.providerReference && !drawerDetails?.settlementReference && !attempts.some(a => a.status === 'SETTLED')
     ? { purpose: 'PAYOUT_CANCEL', payoutId: drawerDetails?.payoutId, attemptId: inProgressAttempt.id,
-      amountVnd: inProgressAttempt.amountVnd, destinationFingerprint: inProgressAttempt.destinationFingerprint, noDebitOrPending: true }
+      amountVnd: inProgressAttempt.amountVnd, destinationFingerprint: inProgressAttempt.destinationFingerprint, neverSubmitted: true, noDebitOrPending: true }
     : null;
   const settlementPayload = selectedPayout && settlementAttempt?.destinationFingerprint
     && settlementReference.length >= 3 && settlementReference.length <= 200
@@ -878,7 +878,10 @@ function AdminPayoutsContent() {
                         </Button>}
                       </div>
                       {cancelPayload && (inProgressAttempt?.startedByMe ? (
-                        <p className="text-xs text-muted-foreground">Cần quản trị viên khác xác minh trước khi hủy yêu cầu.</p>
+                        <div className="space-y-1">
+                          <Button type="button" size="sm" variant="destructive" disabled>Hủy yêu cầu</Button>
+                          <p className="text-xs text-muted-foreground">Cần quản trị viên khác xác minh trước khi hủy yêu cầu.</p>
+                        </div>
                       ) : (
                         <details key={cancelPayload.attemptId} className="space-y-2 border-t pt-2">
                           <summary className="cursor-pointer font-semibold text-destructive">Hủy yêu cầu</summary>
@@ -891,7 +894,7 @@ function AdminPayoutsContent() {
                             <Input id="cancel-evidence" name="evidence" required minLength={3} maxLength={160} />
                             <label className="flex items-start gap-2">
                               <input type="checkbox" required className="mt-1" />
-                              Tôi đã kiểm tra đúng lượt, chưa ghi nợ và không còn lệnh chờ. Nếu chưa rõ kết quả, hãy chờ đối soát.
+                              Tôi đã đối chiếu với người xử lý và ngân hàng. Chưa từng gửi lệnh chuyển cho lượt này, không có ghi nợ hoặc lệnh chờ.
                             </label>
                             <Button type="submit" size="sm" variant="destructive"
                               disabled={actionLoading || drawerSyncing || Boolean(bankReference.trim())}>
@@ -912,7 +915,7 @@ function AdminPayoutsContent() {
       {selectedPayout && cancelPayload && <AdminReauthDialog
         open={Boolean(cancelEvidence)} onOpenChange={open => { if (!open) setCancelEvidence(''); }}
         actionTitle="Hủy yêu cầu rút tiền"
-        actionDescription="Tôi đã đối chiếu tài khoản, số tiền và nội dung chuyển khoản, xác nhận chưa ghi nợ và không còn lệnh chờ. Hủy sẽ kết thúc lượt xử lý và trả toàn bộ số tiền đang giữ cho Creator."
+        actionDescription="Chỉ hủy khi chưa từng gửi lệnh chuyển. Nếu đã gửi hoặc chưa rõ kết quả, hãy đối soát trước. Hủy sẽ kết thúc lượt xử lý và trả toàn bộ số tiền đang giữ cho Creator."
         operation="PAYOUT_SETTLE" targetId={selectedPayout.id}
         getPayload={({ reason }) => ({ ...cancelPayload, evidenceReference: cancelEvidence, reason })}
         requireReason confirmLabel="Xác nhận hủy"
@@ -921,7 +924,7 @@ function AdminPayoutsContent() {
           const id = selectedPayout.id;
           setActionLoading(true);
           try {
-            await updateAdminPayoutAction(id, 'REJECTED', reason, { attemptId, noDebitOrPending: true, evidenceReference: cancelEvidence, reauthToken }).catch(() => null);
+            await updateAdminPayoutAction(id, 'REJECTED', reason, { attemptId, neverSubmitted: true, noDebitOrPending: true, evidenceReference: cancelEvidence, reauthToken }).catch(() => null);
             const details = await refreshActiveDrawer(id);
             if (details?.status === 'REJECTED' && details.attempts?.some(a => a.id === attemptId && a.status === 'FAILED')) {
               toast('success', 'Đã hủy yêu cầu và giải phóng số dư');

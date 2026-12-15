@@ -84,7 +84,7 @@ const updatePayoutSchema = z.object({
   status: z.enum(['APPROVED', 'REJECTED']),
   adminNote: z.string().trim().max(1000).optional(),
   cancellation: z.object({
-    attemptId: z.string().uuid(), noDebitOrPending: z.literal(true),
+    attemptId: z.string().uuid(), neverSubmitted: z.literal(true), noDebitOrPending: z.literal(true),
     evidenceReference: z.string().trim().min(3).max(160), reauthToken: z.string().min(1).max(256),
   }).strict().optional(),
 });
@@ -773,7 +773,7 @@ export class PayoutController {
             throw new Error('PAYOUT_TRANSFER_IN_PROGRESS');
           }
           const evidence = { purpose: 'PAYOUT_CANCEL', payoutId: id, attemptId: attempt.id, amountVnd: toAmount(locked.amount),
-            destinationFingerprint: fingerprint, noDebitOrPending: true, evidenceReference: cancellation.evidenceReference, reason: adminNote! };
+            destinationFingerprint: fingerprint, neverSubmitted: true, noDebitOrPending: true, evidenceReference: cancellation.evidenceReference, reason: adminNote! };
           const proof = await consumeAdminReauthProof({ caller: 'payment-service', actorId: adminId, operation: 'PAYOUT_SETTLE',
             targetId: id, payloadHash: hashEvidence(evidence), reauthToken: cancellation.reauthToken, traceId });
           if (!proof.valid || !proof.proofId) throw new Error('PAYOUT_STATE_CHANGED');
