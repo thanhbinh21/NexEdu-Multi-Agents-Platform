@@ -19,13 +19,12 @@ const view = {
 } as unknown as PersonalRoadmapView;
 
 describe('personal learning summaries', () => {
-  it('shows stage counts in personalized order using selected learning Items without counting skips or unsupported nodes', () => {
+  it('shows stage counts in personalized order without counting skips or unsupported nodes', () => {
     const before = JSON.stringify(view);
     const html = renderToStaticMarkup(<PersonalStageProgress view={view} />);
     expect(html.indexOf('Second stage')).toBeLessThan(html.indexOf('First stage'));
     expect(html).toContain('0/1 mục đã học');
-    expect(html).toContain('1/1 mục đã học');
-    expect(html).toContain('tuyến đã chọn');
+    expect(html).toContain('2/2 mục đã học');
     expect(html).toContain('Tiến độ tự báo cáo');
     expect(JSON.stringify(view)).toBe(before);
   });

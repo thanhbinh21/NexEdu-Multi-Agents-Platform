@@ -308,7 +308,7 @@ describe('PersonalRoadmapService', () => {
       data: [{ placementId: 'placement.1', group: { id: 'group.backend', parentId: 'group.root' }, itemRef: { id: 'item.1' } }] });
     const second = await service.getAgentRoadmapDetail('learner-a', planId, { ...query, cursor: first.nextCursor }) as any;
     expect(second).toMatchObject({ version: 1, status: 'OK', complete: false, data: [{
-      placementId: 'placement.2', branchId: 'branch.public', choiceMembership: { choiceSetId: 'choice.public' },
+      placementId: 'placement.2',
       relations: [{ id: 'edge.first', fromPlacementId: 'placement.1', toPlacementId: 'placement.2' }],
     }], omissions: expect.arrayContaining([{ reason: 'PRIVATE_FIELDS', count: 1 }, { reason: 'UNRESOLVED_RELATION', count: 1 }]) });
     expect(JSON.stringify(second)).not.toContain('private note');
@@ -600,7 +600,7 @@ describe('PersonalRoadmapService', () => {
       expect.objectContaining({ id: 'private.f610ad39-1174-4e70-a633-7ca7f90f9c26', ref: { kind: 'PRIVATE', privateItemId: 'f610ad39-1174-4e70-a633-7ca7f90f9c26' }, importance: 'OPTIONAL' }),
     ]));
     expect(saved.document.privateItems).toEqual([{ id: 'f610ad39-1174-4e70-a633-7ca7f90f9c26', title: 'Kubernetes', description: '', purpose: 'UNSUPPORTED_SKILL' }]);
-    expect(Object.keys(saved.learningState.selectedChoices)).toHaveLength(1);
+    expect(saved.learningState.selectedChoices).toEqual({});
   });
 
   it('rejects mismatched or source-text-bearing career composition before writing a plan', async () => {
@@ -946,17 +946,21 @@ describe('PersonalRoadmapService', () => {
     expect(tx.personalRoadmap.updateMany).toHaveBeenCalledTimes(1);
   });
 
-  it('writes canonical learning status to the shared Item row and keeps context and branch choice plan-local', async () => {
+  it('writes canonical learning status to the shared Item row and keeps context plan-local and rejects obsolete branch changes', async () => {
     const { service, tx, plan } = serviceWith();
     const document: any = { ...blankDoc, placements: [{ id: 'canonical.web.html', ref: { kind: 'CANONICAL', itemId: 'web.html' }, groupId: blankDoc.groups[0].id, order: 0, importance: 'REQUIRED', context: '' }],
-      choiceSets: [{ id: 'choice.track', title: 'Track', required: true, candidates: [{ id: 'candidate.web', kind: 'ITEM', placementId: 'canonical.web.html' }] }] };
+      choiceSets: [] };
     plan.document = document;
     vi.mocked(catalogClient.getPublicRoadmapCatalog).mockResolvedValue({ dataset: { id: 'catalog', items: [{ id: 'web.html' }], roadmaps: [], sources: [], resources: [], itemResourceMappings: [] } } as any);
+    await expect(service.updateProgress('learner-a', planId, { commandId, expectedPlanRevision: 1, expectedProgressRevision: 0,
+      statusChange: { placementId: 'canonical.web.html', status: 'COMPLETED' }, choiceChanges: { 'choice.track': 'candidate.web' } }))
+      .rejects.toMatchObject({ statusCode: 400 });
+    expect(tx.roadmapItemProgress.upsert).not.toHaveBeenCalled();
     await service.updateProgress('learner-a', planId, { commandId, expectedPlanRevision: 1, expectedProgressRevision: 0,
-      statusChange: { placementId: 'canonical.web.html', status: 'COMPLETED' }, choiceChanges: { 'choice.track': 'candidate.web' },
+      statusChange: { placementId: 'canonical.web.html', status: 'COMPLETED' },
       placementContext: { placementId: 'canonical.web.html', skipped: true, note: 'My private note' } });
     expect(tx.roadmapItemProgress.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { userId: 'learner-a', itemId: 'web.html', status: 'COMPLETED' } }));
-    expect(plan.learningState).toMatchObject({ selectedChoices: { 'choice.track': 'candidate.web' }, skippedPlacementIds: ['canonical.web.html'], notes: { 'canonical.web.html': 'My private note' } });
+    expect(plan.learningState).toMatchObject({ selectedChoices: {}, skippedPlacementIds: ['canonical.web.html'], notes: { 'canonical.web.html': 'My private note' } });
   });
 
   it.each([null, 'Retained canonical note'])('atomically carries placeholder context without losing earlier canonical notes (%s)', async (retainedNote) => {

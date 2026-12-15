@@ -197,7 +197,7 @@ describe('agent-workspace-state', () => {
   });
 
   it('retains legacy record URLs and binds child links to their original conversation', () => {
-    expect(unifiedHistoryHref({ kind: 'LEGACY_RESEARCH', id: taskId, conversationId: convId })).toBe(`/research?task=${taskId}`);
+    expect(unifiedHistoryHref({ kind: 'LEGACY_RESEARCH', id: taskId, conversationId: convId })).toBe('/ai');
     expect(unifiedHistoryHref({ kind: 'LEGACY_OPERATOR', id: taskId, conversationId: convId })).toBe(`/my-roadmaps/operator?task=${taskId}`);
     expect(unifiedHistoryHref({ kind: 'ARTIFACT', id: taskId })).toBeNull();
     expect(unifiedHistoryHref({ kind: 'STUDY_SESSION', id: taskId, conversationId: convOther })).toBe(`/ai?conversation=${convOther}&session=${taskId}`);

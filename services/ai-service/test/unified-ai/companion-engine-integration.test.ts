@@ -7,7 +7,15 @@ function fixture() {
   const runtime = { createConversation: vi.fn(async () => ({ conversationId: id, revision: 1 })),
     createTurn: vi.fn(async () => ({ conversationId: id, turnId: id, revision: 2 })),
     runTurn: vi.fn(async () => ({ status: 'COMPLETED', dispatchState: 'SENT', answer: { blocks: [] }, bundle: {} })) };
-  const prisma = { learningCompanionConversation: { findFirst: vi.fn(async () => ({ id, engineVersion: 'UNIFIED_V1' })) } };
+  const consent = { ownerId: actor.userId, termsVersion: 't1', profileVersion: 'p1', consentScope: 'CHAT_ONLY',
+    acceptedAt: new Date(), revokedAt: null };
+  const aiAccountConsent = { findUnique: vi.fn(async () => consent) };
+  const transaction = { $queryRaw: vi.fn(async () => []), $executeRaw: vi.fn(async () => 0), aiAccountConsent };
+  const prisma = {
+    aiAccountConsent,
+    $transaction: vi.fn(async (callback: (tx: unknown) => unknown) => callback(transaction)),
+    learningCompanionConversation: { findFirst: vi.fn(async () => ({ id, engineVersion: 'UNIFIED_V1', termsVersion: 't1', profileVersion: 'p1' })) },
+  };
   const service = new CompanionService(prisma as any, { turnTimeoutMs: 60_000 } as any, {} as any, {} as any,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     runtime as any);

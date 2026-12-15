@@ -83,6 +83,7 @@ BEGIN
       SELECT * FROM (VALUES
         ('ai_historical_usage_attempts', 'SELECT'),
         ('ai_historical_usage_requests', 'SELECT'),
+        ('ai_account_consents', 'SELECT, INSERT, UPDATE, DELETE'),
         ('ai_agent_job_outbox', 'SELECT, INSERT, UPDATE, DELETE'),
         ('ai_background_job_replays', 'SELECT, INSERT, UPDATE'),
         ('ai_job_quarantines', 'SELECT, INSERT, UPDATE'),

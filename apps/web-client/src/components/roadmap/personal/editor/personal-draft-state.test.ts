@@ -137,7 +137,7 @@ describe('personal roadmap draft state', () => {
     expect(retryPersonalCommand(pending)?.body).toBeDefined();
   });
 
-  it('cleans unused choice branches and routes when removing a placement', () => {
+  it('drops obsolete branch metadata from legacy drafts when removing either placement', () => {
     const routeA = personalPlacementId({ kind: 'CANONICAL', itemId: 'item-a' });
     const routeB = personalPlacementId({ kind: 'CANONICAL', itemId: 'item-b' });
     const document = {
@@ -151,11 +151,14 @@ describe('personal roadmap draft state', () => {
     };
     const result = removePersonalPlacement(document, routeA);
     expect(result.placements.map((item) => item.id)).toEqual([routeB]);
-    expect(result.choiceSets[0].candidates).toEqual([{ id: 'candidate-b', kind: 'BRANCH', branchId: 'branch-b' }]);
+    expect(result.choiceSets).toEqual([]);
+    expect(result.branches).toEqual([]);
+    expect(result.placements[0]).toMatchObject({ order: 0, context: 'B' });
     expect(validatePersonalRoadmapDocument(result).errors).toEqual([]);
     const withoutLastBranchRoute = removePersonalPlacement(document, routeB);
     expect(withoutLastBranchRoute.branches).toEqual([]);
-    expect(withoutLastBranchRoute.choiceSets[0].candidates).toEqual([{ id: 'candidate-a', kind: 'ITEM', placementId: routeA }]);
+    expect(withoutLastBranchRoute.choiceSets).toEqual([]);
+    expect(withoutLastBranchRoute.placements.map(item => item.id)).toEqual([routeA]);
     expect(validatePersonalRoadmapDocument(withoutLastBranchRoute).errors).toEqual([]);
   });
 

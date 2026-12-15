@@ -1021,3 +1021,41 @@ Webhook thanh toán khóa học vẫn chỉ nhận tiền vào. Dòng bỏ qua w
 - Payment `sha256:9e3a5a07a6abb1da5a1ec789bd3b8838df0c40f9fcaaff6a9e4dccdef40e38f7`. Web `sha256:588559e6a3f644b6ff248908181ffca99a5862c191ee609f00b83b18f5696b98`. Compose exit 0. Cả hai đúng revision, healthy, restart 0, OOM false. VPS 21 container, 15 healthy. Trang chủ và readyz Auth, Payment, Notification, Media qua api.nexedu.click đều HTTP 200.
 - Payment `vitest run --exclude "dist/**" --maxWorkers=3 --testTimeout=30000` đạt 393, bỏ qua 3 theo cấu hình. Build Payment, Web tsc --noEmit, ESLint tệp Web thay đổi đạt, exit 0. Web `vitest run --config vitest.config.ts --maxWorkers=4` đạt 1.163/1.163 và `with-development-database.mjs --service payment` chạy payout-uncertainty.database.test.ts trên nexedu_payment đạt 2/2, exit 0 trước chỉnh mã NX36. Sau chỉnh mã, bộ Payment tập trung đạt 110/110 và đã kiểm chứng trình duyệt Production với SePay thật trong Test Mode.
 - Hai tệp E2E Development liệt kê 4 ca bằng Playwright --list, chưa chạy lại toàn bộ hành trình đó. Không nghiệm thu Live, ngân hàng thật hoặc mobile. Kiểm tra lặp chỉ bao gồm các bản ghi đã có khi tất toán, không theo dõi tiếp giao dịch mới gửi sau khi yêu cầu đã đóng.
+
+<a id="ux-20261216"></a>
+
+## 16/12/2026 · Hoàn thiện Roadmap, NexEdu AI và không gian học tập
+
+### Đối chiếu báo cáo Gemini với mã nguồn
+
+Nhận working tree chưa commit tại `fadbf3c1` trên `binhdevk4`. Ba lượt review xHigh kiểm tra độc lập Roadmap, Consent và Research, Dashboard và Creator. Các kết quả dưới đây phân biệt kiểm thử tại checkout với kiểm tra trên nexedu.click.
+
+- **Roadmap.** Redirect cũ luôn về React hoặc AWS và bỏ qua link bài học. Web mới chọn theo bài học cụ thể, tham số cũ hợp lệ rồi lịch sử học. Giữ chế độ xem và xử lý cả nguồn tạo My Roadmap. Chặn ghi lại tài liệu có nhánh. Bỏ phép xếp hạng các nhánh rỗng trong gợi ý nghề nghiệp. So sánh corpus với Git cho thấy 70 → 72 Roadmap, không mất Item, quan hệ hay đích liên kết sau tách. Toàn bộ 188 Item, 690 nguồn, 515 tài nguyên và 575 ánh xạ giữ nguyên.
+- **Consent.** Bản đầu có thể khôi phục nhầm quyền từ hội thoại cũ sau khi thu hồi, vẫn cho phép lượt chờ thực thi và mở thừa hai endpoint qua Operator. Đã bổ sung kiểm thử cho thu hồi, ngăn dùng sai tài khoản, chặn lượt chờ và chỉ nhận yêu cầu qua Companion. Đồng ý chat không thay xác nhận hành động trên My Roadmap.
+- **Legacy Research.** Tám tệp kiểm thử bị xóa chứa 56 khai báo test trực tiếp của biểu mẫu, báo cáo, thông báo và tác vụ Research cũ. Hai test BFF cũ gắn với API đã gỡ. Giữ kiểm thử tách dữ liệu theo tài khoản, đổi hội thoại, bản nháp và bảng tác vụ hợp nhất. Thay các ca chọn nhánh bằng kiểm tra Roadmap độc lập, liên kết cũ và dữ liệu trước chuyển đổi.
+
+### Kiểm chứng trước phát hành
+
+- `pnpm data:verify`, `pnpm --filter @lms/types build` và `test` đạt 482/482. Catalog `vitest run test/roadmap` đạt 60/60. Hai bộ seed Catalog và migration đạt 15/15 tại thời điểm kiểm tra.
+- `node scripts/with-development-database.mjs --service learning -- pnpm --filter @lms/learning-service exec vitest run test/roadmap test/agent-facade/agent-facade.controller.test.ts test/agent-facade/agent-workspace-draft.controller.test.ts --maxWorkers=3` đạt 199/199 sau khi sửa fixture có nhánh. Wrapper chấp nhận cấu hình Development, nhưng đối chiếu thực tế phát hiện trùng đích Production như ghi bên dưới.
+- Kiến trúc, schema release, deployment-runtime-contract, auth-process-runtime và development-startup-safety đạt 120/120 khi chạy `vitest run --no-file-parallelism`. Lượt song song đầu lỗi xác minh danh tính tiến trình Auth, chạy riêng đạt 2/2. Giữ nguyên kiểm soát tiến trình.
+- Docker Desktop Linux amd64 build `Dockerfile.service` với `SERVICE_FILTER=web-client` và gateway Production thành công. Kiểm tra trong image có `server.js` và `BUILD_ID`. Lỗi symlink EPERM Gemini báo trên Windows không tái hiện trên Linux. Đây là bản kiểm tra trung gian.
+- Payment chạy 9 tệp unit/contract về SePay, đơn hàng, payout và đối soát, đạt 195/195. Các lệnh đạt ở trên có exit 0. Không phát sinh giao dịch, không gọi nhà cung cấp để kiểm thử.
+
+### Dữ liệu và hoàn tác
+
+Trước thay đổi, Catalog Production revision 7 có draft trùng bản công bố và cùng hash với corpus Git `b2bb52225bd9e011dde8163c67d350cb953e090abec3af986251527e5b45801f`. Learning có 87 My Roadmap, 12 bản chứa lựa chọn, 16 đề xuất, 2 con trỏ gồm một Vue, 0 dòng tiến độ Item. AI có 17 migration hoàn tất. Sao lưu Catalog, AI và cấu hình tại `/opt/nexedu/backups/ux-20261215T184811Z`, Learning tại `~/nexedu-backups/ux-20261215T184827Z` trên máy vận hành. Đã kiểm SHA-256 và đọc toàn bộ dump bằng pg_restore, chưa phục hồi lên DB khác.
+
+Nếu có lỗi, ngừng ghi ở phần bị ảnh hưởng, giữ bản sao trạng thái lỗi và kiểm tra phát sinh mới. Dùng digest cũ trong bản sao cấu hình, khôi phục đồng bộ các dòng Catalog và Learning đã thay đổi sau đối chiếu phiên bản. Không ghi đè dữ liệu phát sinh sau backup. Giữ bảng đồng ý và bản ghi thu hồi. Không mở lại AI bằng bản cũ nếu bản đó bỏ qua thu hồi. Kiểm tra lại quyền, số lượng, liên kết, health và trình duyệt trước mở ghi.
+
+### Kiểm thử sau sửa
+
+Web Client `tsc --noEmit` và `vitest run --maxWorkers=4` đạt 1.105/1.105 trong 196 tệp. Shared types đạt 485/485. Learning chạy lại với DB đạt 199/199. Bộ runtime và kiến trúc đạt 120/120 sau khi tăng thời gian chờ của fixture Windows để hai lượt PowerShell/CIM có thể xác minh PID trước khi tiến trình kết thúc. Không đổi mã Auth. Dashboard phân biệt vị trí Roadmap, lộ trình cá nhân, khóa độc lập và Creator Path. Nguồn lỗi hiển thị trạng thái không có dữ liệu và cho phép thử lại.
+
+**Lưu ý về cách ly môi trường.** Đối chiếu hostname sau khi chuẩn hóa hậu tố pooler, database và schema cho thấy wrapper Learning Development trỏ cùng đích Neon public với runtime Production. Phát hiện sau khi chạy test Learning. Test triage tạo một yêu cầu hỗ trợ kỹ năng bằng UUID ngẫu nhiên mỗi lần chạy, đổi sang IN_PROGRESS rồi dọn theo đúng id và ownerId. Truy vấn lại còn 0 dòng `admin-triage-%`. Không dùng cấu hình này để chạy thêm test ghi hay migration Development. Không thay credentials. Cần tách đích Learning trước lần test ghi tiếp theo. Catalog Development chạy cục bộ, đã sao lưu state revision 8, dry-run rồi chuyển lên 9 để kiểm thử snapshot AI.
+
+Review chéo phát hiện thu hồi sau khi AI đọc quyền nhưng trước lúc giữ chỗ suy luận. Unified kiểm tra lại trong cùng giao dịch giữ chỗ, dùng chung khóa với thao tác thu hồi. Test mô phỏng đúng thứ tự này xác nhận không gọi CPM. AI build đạt, 534/534 test offline đạt.
+
+Web đã bỏ các tuyến BFF riêng của Research và điều hướng trang cũ sang NexEdu AI. Giữ endpoint nội bộ có xác thực của Learning và AI cho dữ liệu lịch sử, xử lý tác vụ, tương thích và tải báo cáo cũ từ service. Không xóa bản ghi lịch sử. Typecheck AI, lint các service đã sửa và 640 test AI trong 25 tệp đạt, bao gồm ba ca bộ nhớ với PostgreSQL. Ca Kafka đã chạy với Redis cục bộ tại cổng 16379. CPM trong kiểm thử dùng phản hồi lập trình sẵn.
+
+Child lifecycle đạt 8/8 với PostgreSQL, Kafka, Redis và Catalog HTTP cục bộ. Sửa fixture Coach theo hợp đồng batch hiện hành, xác minh đủ 5, 7, 10 câu, từng phản hồi, tổng kết, đúng một lượt suy luận mô phỏng mỗi phiên và dọn bộ nhớ fixture trước phiên để thỏa khóa ngoại. Tổng hai lượt kiểm thử AI gồm 648 ca độc lập trong 26 tệp.

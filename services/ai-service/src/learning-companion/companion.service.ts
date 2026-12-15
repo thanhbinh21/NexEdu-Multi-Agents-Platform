@@ -63,6 +63,8 @@ import {
   aiHarnessReasonSchema,
   createCompanionConversationRequestSchema,
   updateCompanionConversationConsentRequestSchema,
+  acceptCompanionAccountConsentRequestSchema,
+  companionAccountConsentSchema,
   COMPANION_SHARED_CONSENT_SCOPE,
   createCompanionRoadmapActionRequestSchema,
   prepareCompanionItemEditActionRequestSchema,
@@ -101,6 +103,8 @@ import { isResearchEvidenceProviderExportable } from '../learning-research/publi
 import { extractResearchSemanticTokens } from '../learning-research/research-validator.js';
 import type {
   CancelCompanionTurnRequest,
+  AcceptCompanionAccountConsentRequest,
+  CompanionAccountConsent,
   CompanionAnswer,
   CompanionCapabilities,
   CompanionConversationCreated,
@@ -3094,6 +3098,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ...(unifiedConsentRaw.consentSummary ? { consentSummary: unifiedConsentRaw.consentSummary } : {}),
       ...(unifiedConsentRaw.disclosureSections?.length ? { disclosureSections: unifiedConsentRaw.disclosureSections } : {}),
     } : undefined;
+    const activeTermsVersion = unifiedConsentProfile?.termsVersion ?? (enabled ? this.config.termsVersion : null);
+    const activeProfileVersion = unifiedConsentProfile?.profileVersion ?? (enabled ? this.config.profileVersion : null);
+    const accountConsent = await this.readAccountConsent(actor.userId, activeTermsVersion, activeProfileVersion);
     return companionCapabilitiesSchema.parse({
       unifiedEnabled: Boolean(unifiedConsentProfile),
       ...(unifiedConsentProfile ? { unifiedConsentProfile } : {}),
@@ -3104,6 +3111,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       createAuthorized: false,
       termsVersion: enabled ? this.config.termsVersion : null,
       profileVersion: enabled ? this.config.profileVersion : null,
+      accountConsent,
       ...(backupConsentProfile ? { backupConsentProfile } : {}),
       features: { history: true, actions: actionsEnabled, context: enabled && !!this.contexts, practice: false, images: imagesEnabled, memory: Boolean(unifiedConsentProfile) },
       ...(enabled ? {
@@ -3119,6 +3127,161 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         },
       } : {}),
       bounds: COMPANION_BOUNDS,
+    });
+  }
+
+  private async readAccountConsent(
+    ownerId: string,
+    activeTermsVersion: string | null,
+    activeProfileVersion: string | null,
+    db: Pick<PrismaService, 'aiAccountConsent' | 'learningCompanionConversation'> = this.prisma,
+  ): Promise<CompanionAccountConsent> {
+    const row = db.aiAccountConsent?.findUnique
+      ? await db.aiAccountConsent.findUnique({ where: { ownerId } })
+      : null;
+    if (row) {
+      const accepted = Boolean(
+        !row.revokedAt
+        && activeTermsVersion
+        && activeProfileVersion
+        && row.termsVersion === activeTermsVersion
+        && row.profileVersion === activeProfileVersion,
+      );
+      return companionAccountConsentSchema.parse({
+        accepted,
+        termsVersion: row.termsVersion ?? null,
+        profileVersion: row.profileVersion ?? null,
+        acceptedAt: row.acceptedAt ? new Date(row.acceptedAt).toISOString() : null,
+        revokedAt: row.revokedAt ? new Date(row.revokedAt).toISOString() : null,
+      });
+    }
+    if (activeTermsVersion && activeProfileVersion && typeof db.learningCompanionConversation?.findFirst === 'function') {
+      const prior = await db.learningCompanionConversation.findFirst({
+        where: {
+          ownerId,
+          termsVersion: activeTermsVersion,
+          profileVersion: activeProfileVersion,
+          status: 'ACTIVE',
+          payloadExpiresAt: { gt: new Date() },
+        },
+        orderBy: { acceptedAt: 'desc' },
+        select: { termsVersion: true, profileVersion: true, acceptedAt: true },
+      });
+      if (prior && prior.termsVersion && prior.profileVersion) {
+        return companionAccountConsentSchema.parse({
+          accepted: true,
+          termsVersion: prior.termsVersion,
+          profileVersion: prior.profileVersion,
+          acceptedAt: prior.acceptedAt ? new Date(prior.acceptedAt).toISOString() : new Date().toISOString(),
+          revokedAt: null,
+        });
+      }
+    }
+    return companionAccountConsentSchema.parse({
+      accepted: false,
+      termsVersion: null,
+      profileVersion: null,
+      acceptedAt: null,
+      revokedAt: null,
+    });
+  }
+
+  private async assertAccountConsent(ownerId: string, termsVersion: string | null, profileVersion: string | null,
+    db: Pick<PrismaService, 'aiAccountConsent' | 'learningCompanionConversation'> = this.prisma) {
+    if (!(await this.readAccountConsent(ownerId, termsVersion, profileVersion, db)).accepted) throw operatorError('CONSENT_STALE');
+  }
+
+  private async recordAccountConsent(
+    ownerId: string,
+    termsVersion: string,
+    profileVersion: string,
+  ): Promise<CompanionAccountConsent> {
+    const now = new Date();
+    if (!this.prisma.aiAccountConsent?.upsert) throw operatorError('UNAVAILABLE', 503);
+    const saved = await this.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      return tx.aiAccountConsent.upsert({
+        where: { ownerId },
+        create: {
+          ownerId,
+          termsVersion,
+          profileVersion,
+          consentScope: 'CHAT_ONLY',
+          acceptedAt: now,
+          revokedAt: null,
+        },
+        update: {
+          termsVersion,
+          profileVersion,
+          consentScope: 'CHAT_ONLY',
+          acceptedAt: now,
+          revokedAt: null,
+        },
+      });
+    });
+    return companionAccountConsentSchema.parse({
+      accepted: true,
+      termsVersion: saved.termsVersion,
+      profileVersion: saved.profileVersion,
+      acceptedAt: saved.acceptedAt ? new Date(saved.acceptedAt).toISOString() : null,
+      revokedAt: null,
+    });
+  }
+
+  private async rememberConversationConsent(ownerId: string, termsVersion: string, profileVersion: string) {
+    if (!this.prisma.aiAccountConsent?.findUnique) return;
+    const now = new Date();
+    await this.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      const existing = await tx.aiAccountConsent.findUnique({ where: { ownerId } });
+      if (existing?.revokedAt || existing?.termsVersion === termsVersion && existing.profileVersion === profileVersion) return;
+      if (existing) {
+        await tx.aiAccountConsent.update({ where: { ownerId }, data: {
+          termsVersion, profileVersion, consentScope: 'CHAT_ONLY', acceptedAt: now,
+        } });
+      } else {
+        await tx.aiAccountConsent.create({ data: {
+          ownerId, termsVersion, profileVersion, consentScope: 'CHAT_ONLY', acceptedAt: now, revokedAt: null,
+        } });
+      }
+    });
+  }
+
+  async acceptAccountConsent(actor: TaskActor, raw: AcceptCompanionAccountConsentRequest): Promise<CompanionAccountConsent> {
+    validRole(actor);
+    const parsed = acceptCompanionAccountConsentRequestSchema.safeParse(raw);
+    if (!parsed.success) throw operatorError('INVALID_INPUT', 400);
+    await this.refreshRuntimeConfig(actor);
+    const unifiedConsent = await this.unified?.consentProfile(actor).catch(() => undefined);
+    const expectedTerms = unifiedConsent?.termsVersion ?? this.config.termsVersion;
+    const expectedProfile = unifiedConsent?.profileVersion ?? this.config.profileVersion;
+    if (!expectedTerms || !expectedProfile
+      || parsed.data.termsVersion !== expectedTerms
+      || parsed.data.profileVersion !== expectedProfile) {
+      throw operatorError('CONSENT_STALE');
+    }
+    return this.recordAccountConsent(actor.userId, parsed.data.termsVersion, parsed.data.profileVersion);
+  }
+
+  async revokeAccountConsent(actor: TaskActor): Promise<CompanionAccountConsent> {
+    validRole(actor);
+    if (!this.prisma.aiAccountConsent?.findUnique) throw operatorError('UNAVAILABLE', 503);
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
+      const existing = await tx.aiAccountConsent.findUnique({ where: { ownerId: actor.userId } });
+      if (existing?.revokedAt) return existing;
+      return existing
+        ? tx.aiAccountConsent.update({ where: { ownerId: actor.userId }, data: { revokedAt: now } })
+        : tx.aiAccountConsent.create({ data: { ownerId: actor.userId, termsVersion: null, profileVersion: null,
+          consentScope: 'CHAT_ONLY', acceptedAt: null, revokedAt: now } });
+    });
+    return companionAccountConsentSchema.parse({
+      accepted: false,
+      termsVersion: updated.termsVersion ?? null,
+      profileVersion: updated.profileVersion ?? null,
+      acceptedAt: updated.acceptedAt ? new Date(updated.acceptedAt).toISOString() : null,
+      revokedAt: updated.revokedAt ? new Date(updated.revokedAt).toISOString() : null,
     });
   }
 
@@ -3138,7 +3301,9 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     const request = parsed.data;
     if (request.engineVersion === 'UNIFIED_V1') {
       if (!this.unified) throw operatorError('UNAVAILABLE', 503);
-      return this.unified.createConversation(actor, request);
+      const created = await this.unified.createConversation(actor, request);
+      await this.rememberConversationConsent(actor.userId, request.consent.termsVersion, request.consent.profileVersion);
+      return created;
     }
     const requestHash = personalFingerprint({ actorId: actor.userId, request });
     return this.prisma.$transaction(async (tx) => {
@@ -3214,7 +3379,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         operatorConsentProfileVersion: operatorConsent?.profileVersion ?? null,
       } });
       return companionConversationCreatedSchema.parse({ conversationId, revision: updated.revision });
-    }, { timeout: 15_000 });
+    }, { timeout: 15_000 }).then(async (result) => {
+      await this.rememberConversationConsent(actor.userId, request.consent.termsVersion, request.consent.profileVersion);
+      return result;
+    });
   }
 
   private async lockConversation(tx: PrismaTypes.TransactionClient, id: string) {
@@ -3908,8 +4076,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     if (!parsed.success || !UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
     const request = parsed.data;
     if (this.unified) {
-      const conversation = await this.prisma.learningCompanionConversation.findFirst({ where: { id: conversationId, ownerId: actor.userId }, select: { engineVersion: true } });
+      const conversation = await this.prisma.learningCompanionConversation.findFirst({ where: { id: conversationId, ownerId: actor.userId },
+        select: { engineVersion: true, termsVersion: true, profileVersion: true } });
       if (conversation?.engineVersion === 'UNIFIED_V1') {
+        await this.assertAccountConsent(actor.userId, conversation.termsVersion, conversation.profileVersion);
         const accepted = await this.unified.createTurn(actor, conversationId, request);
         this.emitJobEnqueued();
         return accepted;
@@ -3932,6 +4102,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (existing.requestHash !== requestHash) throw operatorError('REQUEST_MISMATCH');
       return companionTurnAcceptedSchema.parse({ conversationId: existing.conversationId, turnId: existing.id, revision: existing.conversationRevision });
     }
+    await this.assertAccountConsent(actor.userId, this.config.termsVersion, this.config.profileVersion);
     if (request.mode === 'PRACTICE' || request.imageRefs) throw operatorError('UNAVAILABLE', 503);
     if (request.backupConsent) {
       const currentBackupProfile = await this.provider.getBackupConsentProfile?.();
@@ -3969,6 +4140,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (browser && conversation.acceptedAt.getTime() < browser.startsAt) throw operatorError('OUTSIDE_SCOPE', 403);
       if (conversation.status !== 'ACTIVE' || conversation.payloadExpiresAt <= new Date()) throw operatorError('EXPIRED');
       if (conversation.termsVersion !== this.config.termsVersion || conversation.profileVersion !== this.config.profileVersion) throw operatorError('CONSENT_STALE');
+      await this.assertAccountConsent(actor.userId, conversation.termsVersion, conversation.profileVersion, tx);
       if (conversation.consentScope !== 'CHAT_ONLY' && conversation.consentScope !== COMPANION_SHARED_CONSENT_SCOPE) throw operatorError('CONSENT_STALE');
       if (conversation.revision !== request.expectedRevision) throw operatorError('STALE_TASK');
 
@@ -6586,6 +6758,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     await this.refreshRuntimeConfig({ userId: lease.ownerId, userRole: 'learner', traceId: '' });
     const row = preloadedRow !== undefined ? preloadedRow : await this.loadRunningTurn(lease);
     if (!row || row.status !== 'RUNNING' || row.conversation.status !== 'ACTIVE' || row.conversation.payloadExpiresAt <= new Date()) throw operatorError('STALE_TASK');
+    if (row.dispatchState === 'NOT_SENT') {
+      const consent = await this.readAccountConsent(lease.ownerId, row.conversation.termsVersion, row.conversation.profileVersion);
+      if (!consent.accepted) {
+        await this.finish(lease, 'FAILED', 'CONSENT_STALE', 'NOT_SENT');
+        return;
+      }
+    }
     if (row.conversation.engineVersion === 'UNIFIED_V1') {
       if (!this.unified) throw operatorError('UNAVAILABLE', 503);
       const stored = row.input as { unified?: { purpose?: string } } | null;
@@ -7550,6 +7729,10 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       await operatorAdmissionLock(tx);
       const turn = await lockCompanionTurn(tx, lease.turnId);
       assertCompanionLease(turn, lease);
+      const conversation = await tx.learningCompanionConversation.findUnique({ where: { id: turn.conversationId },
+        select: { termsVersion: true, profileVersion: true } });
+      if (!conversation) throw operatorError('STALE_TASK');
+      await this.assertAccountConsent(turn.ownerId, conversation.termsVersion, conversation.profileVersion, tx);
       if (!isProviderMode(this.config.mode) || !this.config.enabled) throw operatorError('UNAVAILABLE', 503);
       const existing = parseBudgetJournal(turn.usageJournal);
       const correlationId = safeCompanionTraceId(record(turn.input) ? turn.input.traceId : undefined, turn.id);

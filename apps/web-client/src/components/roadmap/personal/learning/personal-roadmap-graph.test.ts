@@ -14,7 +14,6 @@ function documentWithPlacements(count: number): PersonalRoadmapDocument {
       order: index,
       importance: 'REQUIRED' as const,
       context: `Context ${index}`,
-      ...(index === 1 ? { branchId: 'branch.backend', choiceMembership: { choiceSetId: 'choice.track', candidateId: 'candidate.backend' } } : {}),
     };
   });
   return {
@@ -28,25 +27,24 @@ function documentWithPlacements(count: number): PersonalRoadmapDocument {
       { id: 'relation.valid', fromPlacementId: 'canonical.item.0', toPlacementId: 'canonical.item.1', type: 'PREREQUISITE', reason: 'Nền tảng cần trước' },
       { id: 'relation.dangling', fromPlacementId: 'missing', toPlacementId: 'canonical.item.1', type: 'RECOMMENDED_BEFORE', reason: 'Bỏ qua quan hệ không thuộc document' },
     ],
-    branches: [{ id: 'branch.backend', title: 'Backend', choiceSetId: 'choice.track' }],
-    choiceSets: [{ id: 'choice.track', title: 'Hướng học', required: true, candidates: [{ id: 'candidate.backend', kind: 'BRANCH', branchId: 'branch.backend' }] }],
+    branches: [],
+    choiceSets: [],
     privateItems: [],
   };
 }
 
 describe('projectPersonalRoadmapGraph', () => {
-  it('retains every placement while projecting group hierarchy, branch choice and only saved relations', () => {
+  it('retains every placement while projecting group hierarchy and only saved relations', () => {
     const source = documentWithPlacements(200);
     const projection = projectPersonalRoadmapGraph(source, { 'canonical.item.0': 'HTML', 'canonical.item.1': 'Node.js' });
 
     expect(projection.placementCount).toBe(200);
     expect(projection.groups.map((group) => group.title)).toEqual(['Nền tảng', 'Thực hành']);
     expect(projection.groups[1].parentTitle).toBe('Nền tảng');
-    expect(projection.groups[0].tracks.map((track) => track.title)).toContain('Backend');
+    expect(projection.groups[0].tracks.map((track) => track.title)).toEqual(['Phần chung']);
     expect(projection.incomingRelations.get('canonical.item.1')).toEqual([
       { id: 'relation.valid', sourcePlacementId: 'canonical.item.0', sourceLabel: 'HTML', type: 'PREREQUISITE', reason: 'Nền tảng cần trước' },
     ]);
-    expect(projection.choiceByPlacement.get('canonical.item.1')).toMatchObject({ choiceSetId: 'choice.track', title: 'Hướng học', candidateTitle: 'Backend', candidateId: 'candidate.backend' });
     expect(projection.groups.flatMap((group) => group.tracks.flatMap((track) => track.placements))).toHaveLength(200);
     expect(projection.groups[0].placements[1]).toBe(source.placements[1]);
   });

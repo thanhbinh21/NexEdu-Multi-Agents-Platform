@@ -9,8 +9,6 @@ import {
   CheckCircle2,
   Clock,
   Filter,
-  GitBranch,
-  Layers,
   RotateCcw,
   Sparkles,
   ZoomIn,
@@ -42,7 +40,6 @@ export function RoadmapGraph({
   roadmap,
   items,
   activeItem,
-  choices,
   progress,
   onOpen,
   itemHref,
@@ -53,7 +50,7 @@ export function RoadmapGraph({
   roadmap: Roadmap;
   items: RoadmapItem[];
   activeItem: string | null;
-  choices: Record<string, string>;
+  choices?: Record<string, string>;
   progress?: RoadmapProgressView | null;
   onOpen: (event: React.MouseEvent<HTMLAnchorElement>, id: string) => void;
   itemHref?: (id: string) => string;
@@ -503,10 +500,9 @@ export function RoadmapGraph({
           {/* Milestone Groups / Learning Stages */}
           {orderedRoadmapGroups(roadmap.groups)
             .map((group, groupIdx) => {
-              const groupPlacements = roadmap.placements.filter((p) => p.groupId === group.id);
-              const groupBranches = roadmap.branches.filter((b) =>
-                groupPlacements.some((p) => p.branchId === b.id),
-              );
+              const groupPlacements = roadmap.placements
+                .filter((p) => p.groupId === group.id)
+                .sort((a, b) => a.order - b.order);
 
               return (
                 <section
@@ -539,76 +535,13 @@ export function RoadmapGraph({
                       <span className="rounded-md bg-muted/60 px-2 py-0.5 font-medium text-foreground/80">
                         {groupPlacements.length} chủ đề
                       </span>
-                      {groupBranches.length > 1 && (
-                        <span className="flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 font-medium text-primary">
-                          <GitBranch className="size-3" aria-hidden="true" />
-                          {groupBranches.length} nhánh lựa chọn
-                        </span>
-                      )}
                     </div>
                   </div>
 
-                  {/* Group Tracks: Common core vs Specialized branches */}
-                  <div className="grid gap-8 md:grid-cols-2">
-                    {[
-                      null,
-                      ...roadmap.branches.filter((branch) =>
-                        groupPlacements.some((p) => p.branchId === branch.id),
-                      ),
-                    ].map((branchBucket) => {
-                      const placements = groupPlacements
-                        .filter((p) => (p.branchId ?? null) === (branchBucket?.id ?? null))
-                        .sort((a, b) => a.order - b.order);
-
-                      if (!placements.length) return null;
-
-                      const branchCount = groupBranches.length;
-
-                      return (
-                        <div
-                          key={branchBucket?.id ?? 'common'}
-                          className={cn(
-                            'relative flex min-w-0 flex-col gap-4',
-                            (!branchBucket || branchCount === 1) && 'md:col-span-2',
-                          )}
-                        >
-                          {roadmap.branches.length > 1 && (
-                            <div className="flex items-center gap-2 rounded-lg bg-muted/30 px-3 py-1.5 text-xs">
-                              {branchBucket ? (
-                                <GitBranch className="size-4 text-primary shrink-0" aria-hidden="true" />
-                              ) : (
-                                <Layers className="size-4 text-muted-foreground shrink-0" aria-hidden="true" />
-                              )}
-                              <h3 className="font-semibold text-foreground">
-                                {branchBucket ? branchBucket.title : 'Khối kiến thức chung'}
-                                {branchBucket && (
-                                  <span className="ml-2 font-normal text-muted-foreground">· Nhánh rẽ</span>
-                                )}
-                              </h3>
-                              {branchBucket && branchBucket.scope.inScope.length > 0 && (
-                                <span className="ml-auto text-[11px] text-muted-foreground hidden lg:inline">
-                                  {branchBucket.scope.inScope.slice(0, 2).join(', ')}
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Node Cards Grid */}
-                          <ol
-                            className={cn(
-                              'grid gap-x-7 gap-y-8',
-                              (!branchBucket || branchCount === 1)
-                                ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
-                                : 'grid-cols-1 xl:grid-cols-2',
-                            )}
-                          >
-                            {placements.map((placement) => {
+                  {/* Node Cards Grid */}
+                  <ol className="grid grid-cols-1 gap-x-7 gap-y-8 md:grid-cols-2 xl:grid-cols-3">
+                    {groupPlacements.map((placement) => {
                               const item = itemMap.get(placement.itemId);
-                              const branch = roadmap.branches.find((b) => b.id === placement.branchId);
-                              const chosen =
-                                placement.choiceMembership &&
-                                choices[placement.choiceMembership.choiceSetId] ===
-                                  placement.choiceMembership.candidateId;
                               const isItemSelected = selected === placement.itemId;
                               const isImportanceHighlighted =
                                 importanceFilter !== 'ALL' &&
@@ -648,7 +581,6 @@ export function RoadmapGraph({
                                   className={cn(
                                     'group relative z-10 flex min-w-0 flex-col justify-between rounded-2xl border p-3.5 shadow-2xs backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm bg-card/95',
                                     techTheme.cardStyles,
-                                    chosen && 'ring-1 ring-primary/40',
                                     isImportanceHighlighted && 'ring-2 ring-primary/45 border-primary/50 shadow-sm',
                                     isItemSelected && cn('ring-2 ring-primary ring-offset-2 z-20 shadow-md', techTheme.cardActiveStyles),
                                     isPrereq && 'ring-2 ring-blue-500 ring-offset-1 border-blue-400 bg-blue-50/50 shadow-xs z-15',
@@ -743,21 +675,9 @@ export function RoadmapGraph({
                                     )}
                                   </div>
 
-                                  {/* Card Footer: Branch Indicator & Action Affordance */}
+                                  {/* Card Footer */}
                                   <div className="mt-2.5 flex items-center justify-between border-t border-border/50 pt-2 text-xs text-muted-foreground">
-                                    {branch && roadmap.branches.length > 1 ? (
-                                      <div className="flex items-center gap-1.5 font-medium">
-                                        <GitBranch className="size-3 text-primary shrink-0" aria-hidden="true" />
-                                        <span className="line-clamp-1">{branch.title}</span>
-                                        {chosen && (
-                                          <span className="rounded-full bg-primary/10 px-1.5 py-0.2 text-[10px] font-bold text-primary">
-                                            Đang xem
-                                          </span>
-                                        )}
-                                      </div>
-                                    ) : (
-                                      <span className="text-[11px] text-muted-foreground/75">Kiến thức cốt lõi</span>
-                                    )}
+                                    <span className="text-[11px] text-muted-foreground/75">Kiến thức chuẩn</span>
 
                                     <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-primary/80 group-hover:text-primary transition-colors">
                                       <span>Chi tiết</span>
@@ -768,10 +688,6 @@ export function RoadmapGraph({
                               );
                             })}
                           </ol>
-                        </div>
-                      );
-                    })}
-                  </div>
                 </section>
               );
             })}

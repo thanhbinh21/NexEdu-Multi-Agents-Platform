@@ -13,7 +13,6 @@ export interface RoadmapSummaryItem {
   audience: string;
   inScopePreview: string[];
   placementCount: number;
-  branchCount: number;
   isFeatured: boolean;
 }
 export interface RoadmapSummariesResponse {
@@ -36,7 +35,7 @@ export async function getRoadmapSummaries(params: { kind?: string; q?: string; p
 }
 export async function getRoadmap(slug:string){return callApi<RoadmapDetailView>(`/course/api/public/roadmaps/${encodeURIComponent(slug)}`);}
 export async function getRoadmapItem(id:string){return callApi<RoadmapItemView>(`/course/api/public/roadmap-items/${encodeURIComponent(id)}`);}
-export async function saveRoadmapProgress(id:string,input:{expectedRevision:number;itemId?:string;status?:RoadmapProgressStatus;cursorItemId?:string|null;choices?:Record<string,string>}){return callApi<RoadmapProgressView>(`/learning/api/roadmap-progress/${encodeURIComponent(id)}`,{method:'PUT',body:JSON.stringify(input)},true);}
+export async function saveRoadmapProgress(id:string,input:{expectedRevision:number;itemId?:string;status?:RoadmapProgressStatus;cursorItemId?:string|null}){return callApi<RoadmapProgressView>(`/learning/api/roadmap-progress/${encodeURIComponent(id)}`,{method:'PUT',body:JSON.stringify(input)},true);}
 export async function getRoadmapProgressHistory(){return callApi<RoadmapProgressHistory>('/learning/api/roadmap-progress',undefined,true);}
 export async function getRoadmapAdminState(expectedUserId?:string){return callApi<RoadmapAdminState>('/course/api/admin/roadmaps/state',{},true,undefined,expectedUserId);}
 async function actor(){const session=await restoreSessionAction();return session.success&&session.user?.role==='ADMIN'?session.user.id:null;}

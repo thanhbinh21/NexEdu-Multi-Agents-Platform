@@ -14,7 +14,7 @@ const canonical = (value: unknown): unknown =>
       )
     : value;
 
-const EXPECTED_HASH = '002b4a00d866c09ddfc6be8c9b2750ee6ce552bdc474d4686bbc70988d15aecc';
+const EXPECTED_HASH = 'c17b49ad02410ba34ad28b37177c8ce06f20a3e82c4f532033f2c79372f4aa22';
 
 const dataset = buildRoadmapCatalog();
 const actualHash = createHash('sha256').update(JSON.stringify(canonical(dataset))).digest('hex');
@@ -24,8 +24,8 @@ console.log('Expected Hash:', EXPECTED_HASH);
 console.log('Actual Hash:  ', actualHash);
 assert.strictEqual(actualHash, EXPECTED_HASH, `Hash mismatch!`);
 
-console.log('Roadmaps count:', dataset.roadmaps.length, '(expected 70)');
-assert.strictEqual(dataset.roadmaps.length, 70);
+console.log('Roadmaps count:', dataset.roadmaps.length, '(expected 72)');
+assert.strictEqual(dataset.roadmaps.length, 72);
 
 console.log('Items count:', dataset.items.length, '(expected 188)');
 assert.strictEqual(dataset.items.length, 188);

@@ -74,8 +74,7 @@ export function getAiNavItemsForPath(_pathname: string) {
 
 function isAiRouteActive(pathname: string) {
   return aiNavItems.some((item) => isActive(pathname, item.href))
-    || isActive(pathname, '/my-roadmaps/operator')
-    || isActive(pathname, '/research');
+    || isActive(pathname, '/my-roadmaps/operator');
 }
 
 function isCreatorRouteActive(pathname: string) {

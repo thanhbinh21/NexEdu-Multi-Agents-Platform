@@ -67,6 +67,32 @@ describe('Companion conversation detail', () => {
     const actor = { userId: ownerId, userRole: 'learner', traceId: '' };
     await expect(service.getConversation(actor, conversationId)).rejects.toBe(expiryGuard);
   });
+
+  it('does not dispatch an admitted turn after the account-level consent is revoked', async () => {
+    const { service, row, provider, prisma, lease } = harness('Explain event loops.');
+    prisma.aiAccountConsent = {
+      findUnique: vi.fn(async () => ({ ownerId, termsVersion: 'terms-v1', profileVersion: 'profile-v1',
+        acceptedAt: new Date('2026-12-10T00:00:00.000Z'), revokedAt: new Date() })),
+    };
+
+    await service.processTurn(lease, new AbortController().signal);
+
+    expect(provider.generateCompanionAnswer).not.toHaveBeenCalled();
+    expect(row).toMatchObject({ status: 'FAILED', reason: 'CONSENT_STALE', dispatchState: 'NOT_SENT' });
+  });
+
+  it('rejects new turn admission after account-level consent is revoked', async () => {
+    const test = harness('Explain event loops.');
+    test.prisma.aiAccountConsent = {
+      findUnique: vi.fn(async () => ({ ownerId, termsVersion: 'terms-v1', profileVersion: 'profile-v1',
+        acceptedAt: new Date('2026-12-10T00:00:00.000Z'), revokedAt: new Date() })),
+    };
+
+    await expect(test.service.createTurn({ userId: ownerId, userRole: 'learner' }, conversationId, {
+      requestId: 'e12bba1c-5854-4e6d-84f1-4e0308fd6cb6', expectedRevision: 1, text: 'Explain event loops.',
+    })).rejects.toMatchObject({ code: 'CONSENT_STALE' });
+    expect(test.tx.learningCompanionTurn.create).not.toHaveBeenCalled();
+  });
 });
 
 describe('Companion conversation shared consent scope', () => {
@@ -89,6 +115,28 @@ describe('Companion conversation shared consent scope', () => {
       ...sharedConsent, operatorConsent: { ...sharedConsent.operatorConsent, profileVersion: 'old-profile' },
     } })).rejects.toMatchObject({ code: 'CONSENT_STALE' });
     expect(stale.tx.learningCompanionConversation.create).not.toHaveBeenCalled();
+  });
+
+  it('does not restore account consent from a legacy conversation after revocation', async () => {
+    const test = harness('Explain event loops.');
+    const revoked = { ownerId, termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentScope: 'CHAT_ONLY',
+      acceptedAt: new Date('2026-12-10T00:00:00.000Z'), revokedAt: new Date('2026-12-15T00:00:00.000Z') };
+    const findUnique = vi.fn(async () => revoked);
+    const create = vi.fn();
+    const update = vi.fn();
+    const upsert = vi.fn();
+    const accountConsent = { findUnique, create, update, upsert };
+    test.prisma.aiAccountConsent = accountConsent;
+    test.tx.aiAccountConsent = accountConsent;
+
+    await test.service.createConversation(actor, { requestId: 'e12bba1c-5854-4e6d-84f1-4e0308fd6cb6', consent: {
+      termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true, scope: 'CHAT_ONLY',
+    } });
+
+    expect(revoked.revokedAt).toEqual(new Date('2026-12-15T00:00:00.000Z'));
+    expect(create).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(upsert).not.toHaveBeenCalled();
   });
 
   it('upgrades an owned conversation once, advances revision, and rejects stale or foreign updates', async () => {
@@ -390,7 +438,8 @@ function harness(text: string, options: ReadHarnessOptions = {}) {
         return { count: 1 };
       }),
     },
-    learningCompanionConversation: { findUnique: vi.fn(async ({ where }: any = {}) => where?.ownerId_requestId ? null : row.conversation),
+    learningCompanionConversation: { findFirst: vi.fn(async () => row.conversation),
+      findUnique: vi.fn(async ({ where }: any = {}) => where?.ownerId_requestId ? null : row.conversation),
       create: vi.fn(async ({ data }: any) => { row.conversation = data; return row.conversation; }),
       update: vi.fn(async ({ data }: any) => {
         for (const [key, value] of Object.entries(data)) {

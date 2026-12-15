@@ -45,6 +45,8 @@ import {
   researchTasksListQueryV1Schema,
   operatorTaskControlContextSchema as operatorControlContextSchema,
   cancelCompanionTurnRequestSchema,
+  acceptCompanionAccountConsentRequestSchema,
+  updateCompanionConversationConsentRequestSchema,
   companionContextRefsSchema,
   companionConversationQuerySchema,
   cancelOperatorTaskInputSchema,
@@ -616,6 +618,46 @@ export class LearningCompanionFacadeController {
     }
   }
 
+  @Post('consent')
+  @Header('Cache-Control', 'private, no-store')
+  async acceptAccountConsent(@Req() req: Request, @Res() res: Response, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const input = acceptCompanionAccountConsentRequestSchema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: '/internal/learning-companion/consent',
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã lưu xác nhận sử dụng NexEdu AI cho tài khoản.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Delete('consent')
+  @Header('Cache-Control', 'private, no-store')
+  async revokeAccountConsent(@Req() req: Request, @Res() res: Response) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.ai.request({
+        method: 'DELETE',
+        path: '/internal/learning-companion/consent',
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã thu hồi đồng ý sử dụng NexEdu AI.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
   @Get('capabilities')
   @Header('Cache-Control', 'private, no-store')
   async capabilities(@Req() req: Request, @Res() res: Response) {
@@ -757,6 +799,33 @@ export class LearningCompanionFacadeController {
         actor,
       });
       return res.status(200).json({ success: true, code: 200, message: 'Companion conversation deleted', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Post('conversations/:conversationId/consent')
+  @Header('Cache-Control', 'private, no-store')
+  async updateConversationConsent(
+    @Param('conversationId') conversationId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedId = z.string().uuid().parse(conversationId);
+      const input = updateCompanionConversationConsentRequestSchema.parse(body);
+      const data = await this.ai.request({
+        method: 'POST',
+        path: `/internal/learning-companion/conversations/${encodeURIComponent(parsedId)}/consent`,
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã cập nhật phạm vi đồng ý cho hội thoại.', data, trace_id: actor.traceId });
     } catch (error) {
       return handleFacadeError(error, actor.traceId);
     }

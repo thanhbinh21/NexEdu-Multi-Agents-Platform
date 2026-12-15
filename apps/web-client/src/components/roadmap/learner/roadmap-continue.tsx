@@ -21,7 +21,6 @@ function recentEntries(entries: RoadmapResumeEntry[]) {
 function roadmapHref(entry: RoadmapResumeEntry, itemId: string | null) {
   const params = new URLSearchParams();
   if (itemId) params.set('item', itemId);
-  for (const [key, value] of Object.entries(entry.choices)) params.set('choice.' + key, value);
   return `/roadmaps/${entry.slug}${params.size ? '?' + params.toString() : ''}`;
 }
 
@@ -141,7 +140,6 @@ function RoadmapContinueCard({ entry, progress, onRetry }: { entry: RoadmapResum
       {summary.percent !== null && <div role="progressbar" aria-label={`Tiến độ cốt lõi ${entry.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={summary.percent} className="h-1.5 overflow-hidden rounded-full bg-primary/10">
         <div className="h-full rounded-full bg-primary" style={{ width: `${summary.percent}%` }} />
       </div>}
-      {summary.unresolvedRequiredChoices.length > 0 && <p className="text-xs text-foreground/75">Chưa chọn đủ nhánh · Chưa tính tổng tiến độ</p>}
     </div> : known ? <p className="text-xs text-foreground/75">Bạn chưa lưu trạng thái học cho lộ trình này.</p> : <p className="text-xs text-foreground/75">Xem lại lộ trình; tiến độ hiện chưa khả dụng.</p>}
 
     <div className="mt-auto flex flex-wrap items-center justify-between gap-2">

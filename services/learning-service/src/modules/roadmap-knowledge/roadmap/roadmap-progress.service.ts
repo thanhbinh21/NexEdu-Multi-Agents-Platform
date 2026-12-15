@@ -13,22 +13,19 @@ export class RoadmapProgressError extends Error {
 }
 function record(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 function parseUpdate(value: unknown): UpdateInput {
-  if (!record(value) || Object.keys(value).some(key => !['expectedRevision', 'itemId', 'status', 'cursorItemId', 'choices', 'choiceChanges', 'placementId', 'skipped', 'note'].includes(key))
+  if (!record(value) || Object.keys(value).some(key => !['expectedRevision', 'itemId', 'status', 'cursorItemId', 'placementId', 'skipped', 'note'].includes(key))
     || !Number.isSafeInteger(value.expectedRevision) || Number(value.expectedRevision) < 0
     || (value.itemId !== undefined && (typeof value.itemId !== 'string' || !value.itemId.trim()))
     || (value.status !== undefined && !STATUSES.has(value.status as RoadmapProgressStatus))
     || (value.cursorItemId !== undefined && value.cursorItemId !== null && (typeof value.cursorItemId !== 'string' || !value.cursorItemId.trim()))
-    || (value.choices !== undefined && (!record(value.choices) || Object.entries(value.choices).some(([key, selection]) => !key || typeof selection !== 'string' || !selection)))
-    || (value.choiceChanges !== undefined && (!record(value.choiceChanges) || Object.keys(value.choiceChanges).length === 0 || Object.entries(value.choiceChanges).some(([key, selection]) => !key || selection !== null && (typeof selection !== 'string' || !selection))))
-    || (value.choices !== undefined && value.choiceChanges !== undefined)
     || (value.placementId !== undefined && (typeof value.placementId !== 'string' || !value.placementId.trim()))
     || (value.skipped !== undefined && typeof value.skipped !== 'boolean')
     || (value.note !== undefined && (typeof value.note !== 'string' || value.note.length > 5000))) {
     throw new RoadmapProgressError('INVALID_INPUT', 400, 'Thông tin tiến độ lộ trình không hợp lệ');
   }
   if ((value.itemId === undefined) !== (value.status === undefined)
-    || value.itemId === undefined && value.cursorItemId === undefined && value.choices === undefined && value.choiceChanges === undefined && value.placementId === undefined) {
-    throw new RoadmapProgressError('INVALID_INPUT', 400, 'Hãy cập nhật trạng thái Item, vị trí tiếp tục hoặc lựa chọn nhánh');
+    || value.itemId === undefined && value.cursorItemId === undefined && value.placementId === undefined) {
+    throw new RoadmapProgressError('INVALID_INPUT', 400, 'Hãy cập nhật trạng thái Item, vị trí tiếp tục hoặc ghi chú');
   }
   if ((value.skipped !== undefined || value.note !== undefined) && value.placementId === undefined) {
     throw new RoadmapProgressError('INVALID_INPUT', 400, 'Skip và ghi chú cần placementId');
@@ -90,8 +87,6 @@ export class RoadmapProgressService {
     if (input.itemId !== undefined && !placements.has(input.itemId)) throw new RoadmapProgressError('ITEM_NOT_IN_ROADMAP', 400, 'Item không thuộc lộ trình này');
     if (input.cursorItemId !== undefined && input.cursorItemId !== null && !placements.has(input.cursorItemId)) throw new RoadmapProgressError('CURSOR_NOT_IN_ROADMAP', 400, 'Item tiếp tục không thuộc lộ trình này');
     if (input.placementId !== undefined && !roadmap.placements.some(placement => placement.id === input.placementId)) throw new RoadmapProgressError('PLACEMENT_NOT_IN_ROADMAP', 400, 'Placement không thuộc lộ trình này');
-    if (input.choices !== undefined) this.validateChoices(roadmap, input.choices);
-    if (input.choiceChanges !== undefined) this.validateChoiceChanges(roadmap, input.choiceChanges);
 
     try {
       return await this.prisma.$transaction(async tx => {
@@ -106,17 +101,9 @@ export class RoadmapProgressService {
             create: { userId, itemId: input.itemId, status: input.status },
             update: { status: input.status } });
         }
-        if (input.cursorItemId !== undefined || input.choices !== undefined || input.choiceChanges !== undefined || input.placementId !== undefined) {
+        if (input.cursorItemId !== undefined || input.placementId !== undefined) {
           const cursorKey = { userId_roadmapId: { userId, roadmapId } };
           const current = await tx.roadmapCursor.findUnique({ where: cursorKey });
-          let choicesToWrite = input.choices;
-          if (input.choiceChanges !== undefined) {
-            choicesToWrite = record(current?.choices) ? { ...current!.choices } as Record<string, string> : {};
-            for (const [choiceSetId, selection] of Object.entries(input.choiceChanges)) {
-              if (selection === null) delete choicesToWrite[choiceSetId];
-              else choicesToWrite[choiceSetId] = selection;
-            }
-          }
           const context = record(current?.context) ? { ...current!.context } : {};
           const skippedPlacementIds = new Set(Array.isArray(context.skippedPlacementIds) ? context.skippedPlacementIds.filter((id: unknown): id is string => typeof id === 'string') : []);
           const storedNotes = record(context.notes) ? { ...context.notes } as Record<string, unknown> : {};
@@ -132,12 +119,12 @@ export class RoadmapProgressService {
           }
           const data = {
             ...(input.cursorItemId === undefined ? {} : { cursorItemId: input.cursorItemId }),
-            ...(choicesToWrite === undefined ? {} : { choices: choicesToWrite as any }),
+            choices: {} as any,
             ...(input.placementId === undefined ? {} : { context: context as any }),
             revision: input.expectedRevision + 1,
           };
           if (current) await tx.roadmapCursor.update({ where: cursorKey, data });
-          else await tx.roadmapCursor.create({ data: { userId, roadmapId, cursorItemId: null, choices: {}, context: {}, ...data } });
+          else await tx.roadmapCursor.create({ data: { userId, roadmapId, cursorItemId: null, context: {}, ...data } });
         }
         const [state, rows, cursor] = await Promise.all([
           tx.roadmapProgressState.findUnique({ where: compound }),
@@ -153,28 +140,11 @@ export class RoadmapProgressService {
     }
   }
 
-  private validateChoices(roadmap: Row, choices: Record<string, string>): void {
-    const groups = new Map<string,Set<string>>(roadmap.choiceSets.map((c:Row)=>[c.id,new Set<string>(c.candidates.map((v:Row)=>v.id))]));
-    for (const [groupId, selected] of Object.entries(choices)) {
-      if (!groups.get(groupId)?.has(selected)) throw new RoadmapProgressError('INVALID_CHOICE', 400, `Lựa chọn ${groupId} không có trong lộ trình này`);
-    }
-  }
-
-  private validateChoiceChanges(roadmap: Row, changes: Record<string, string | null>): void {
-    const groups = new Map<string,Set<string>>(roadmap.choiceSets.map((choice:Row)=>[choice.id,new Set<string>(choice.candidates.map((candidate:Row)=>candidate.id))]));
-    for (const [groupId, selected] of Object.entries(changes)) {
-      if (!groups.has(groupId) || selected !== null && !groups.get(groupId)!.has(selected)) {
-        throw new RoadmapProgressError('INVALID_CHOICE', 400, `Lựa chọn ${groupId} không có trong lộ trình này`);
-      }
-    }
-  }
-
   private view(roadmap: Row, stateRevision: number, rows: Row[], cursor: Row | null): RoadmapProgressView {
     const allowed = new Set(roadmap.placements.map((placement: Row) => placement.itemId));
     const statuses: Record<string, RoadmapProgressStatus> = Object.fromEntries([...allowed].map(id => [id, 'NOT_STARTED']));
     for (const row of rows) if (allowed.has(row.itemId) && STATUSES.has(row.status) && row.status !== 'NOT_STARTED') statuses[row.itemId] = row.status;
-    const storedChoices=record(cursor?.choices)?cursor!.choices:{};
-    const choices=Object.fromEntries(Object.entries(storedChoices).filter(([id,selected])=>roadmap.choiceSets.some((choice:Row)=>choice.id===id&&choice.candidates.some((candidate:Row)=>candidate.id===selected)))) as Record<string,string>;
+    const choices: Record<string, string> = {};
     const context=record(cursor?.context)?cursor!.context:{};
     const skippedPlacementIds=Array.isArray(context.skippedPlacementIds)?[...new Set(context.skippedPlacementIds.filter((id:unknown):id is string=>typeof id==='string'&&roadmap.placements.some((placement:Row)=>placement.id===id)))] as string[]:[];
     const notes=record(context.notes)?Object.fromEntries(Object.entries(context.notes).filter(([id,note])=>roadmap.placements.some((placement:Row)=>placement.id===id)&&typeof note==='string'&&note.length<=5000)) as Record<string,string>:{};

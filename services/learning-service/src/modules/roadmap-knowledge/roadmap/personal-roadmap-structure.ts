@@ -14,13 +14,7 @@ export function personalOrigin(roadmap: Roadmap, placementId: string): PersonalP
     itemId: roadmap.placements.find(p => p.id === e.fromPlacementId)!.itemId, reason: e.reason,
   })) };
 }
-export function clonePersonalTemplate(roadmap: Roadmap, selectedChoices: Record<string, string> = {}, identitySeed?: string) {
-  if (roadmap.choiceSets.some(choice => choice.required && choice.candidates.length === 0)) {
-    throw new PersonalRoadmapError('CHOICE_UNAVAILABLE', 409, 'Lộ trình chưa có nhánh bắt buộc được công bố. Hãy chọn lộ trình khác hoặc quay lại sau.');
-  }
-  for (const [id, candidate] of Object.entries(selectedChoices)) {
-    if (!roadmap.choiceSets.some(c => c.id === id && c.candidates.some(v => v.id === candidate))) throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'Lựa chọn không thuộc template');
-  }
+export function clonePersonalTemplate(roadmap: Roadmap, _selectedChoices: Record<string, string> = {}, identitySeed?: string) {
   const ids = new Map<string, string>();
   const allocate = (kind: string, id: string) => {
     const key = `${kind}:${id}`;
@@ -35,28 +29,21 @@ export function clonePersonalTemplate(roadmap: Roadmap, selectedChoices: Record<
     return ids.get(key)!;
   };
   for (const row of roadmap.groups) allocate('group', row.id);
-  for (const row of roadmap.branches) allocate('branch', row.id);
-  for (const row of roadmap.choiceSets) allocate('choice', row.id);
-  for (const row of roadmap.choiceSets.flatMap(c => c.candidates)) allocate('candidate', row.id);
   for (const row of roadmap.relations) allocate('relation', row.id);
   const sourcePlacements = [...roadmap.placements].sort((a, b) => a.order - b.order);
   const placementIds = new Map(sourcePlacements.map(p => [p.id, `canonical.${p.itemId}`]));
   const document: PersonalRoadmapDocument = {
     planNote: '', privateItems: [],
     groups: roadmap.groups.map(g => ({ ...g, id: allocate('group', g.id), ...(g.parentId ? { parentId: allocate('group', g.parentId) } : {}) })),
-    branches: roadmap.branches.map(b => ({ id: allocate('branch', b.id), title: b.title, choiceSetId: allocate('choice', b.choiceSetId) })),
-    choiceSets: roadmap.choiceSets.map(c => ({ id: allocate('choice', c.id), title: c.title, required: c.required, candidates: c.candidates.map(v => v.kind === 'ITEM'
-      ? { id: allocate('candidate', v.id), kind: 'ITEM' as const, placementId: `canonical.${v.itemId}` }
-      : { id: allocate('candidate', v.id), kind: 'BRANCH' as const, branchId: allocate('branch', v.branchId) }) })),
+    branches: [],
+    choiceSets: [],
     placements: sourcePlacements.map((p, order) => ({ id: placementIds.get(p.id)!, ref: { kind: 'CANONICAL', itemId: p.itemId }, groupId: allocate('group', p.groupId), order,
-      importance: p.importance, context: p.context, ...(p.branchId ? { branchId: allocate('branch', p.branchId) } : {}),
-      ...(p.choiceMembership ? { choiceMembership: { choiceSetId: allocate('choice', p.choiceMembership.choiceSetId), candidateId: allocate('candidate', p.choiceMembership.candidateId) } } : {}),
+      importance: p.importance, context: p.context,
       origin: personalOrigin(roadmap, p.id),
     })),
     relations: roadmap.relations.map(e => ({ ...e, id: allocate('relation', e.id), fromPlacementId: placementIds.get(e.fromPlacementId)!, toPlacementId: placementIds.get(e.toPlacementId)! })),
   };
-  const initialSelectedChoices = Object.fromEntries(Object.entries(selectedChoices).map(([id, candidate]) => [allocate('choice', id), allocate('candidate', candidate)]));
-  return { document, initialSelectedChoices };
+  return { document, initialSelectedChoices: {} as Record<string, string> };
 }
 /** Check retained identities against the locked aggregate, never a client allowlist. */
 export function validateNewSelections(
@@ -157,7 +144,7 @@ export function preparePersonalRoadmapEdit(document: PersonalRoadmapDocument, ra
       && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status));
     const sourcePlacement = source?.placements.find(placement => placement.id === recipe.sourcePlacementId && placement.itemId === recipe.itemId);
     const publicItem = catalog?.dataset.items.some(item => item.id === recipe.itemId);
-    if (!source || !sourcePlacement || !publicItem || sourcePlacement.branchId || sourcePlacement.choiceMembership) {
+    if (!source || !sourcePlacement || !publicItem) {
       throw new PersonalRoadmapError('INVALID_REFERENCE', 400, 'The requested public source item is unavailable');
     }
     if (next.placements.some(placement => placement.ref.kind === 'CANONICAL' && placement.ref.itemId === recipe.itemId)) {
@@ -268,27 +255,20 @@ export function preparePersonalRoadmapEdit(document: PersonalRoadmapDocument, ra
     && removedIds.has(relation.fromPlacementId) && !removedIds.has(relation.toPlacementId))) {
     throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'A retained placement requires a placement selected for removal');
   }
-  for (const placement of removed) if (placement.branchId
-    && !document.placements.some(candidate => candidate.branchId === placement.branchId && !removedIds.has(candidate.id))) {
-    throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'Removing the last placement in a branch is not supported');
-  }
 
   const removedRelations = document.relations.filter(relation => removedIds.has(relation.fromPlacementId) || removedIds.has(relation.toPlacementId));
-  const removedChoiceCandidates = removed.flatMap(placement => {
-    if (!placement.choiceMembership) return [];
-    const choice = document.choiceSets.find(candidate => candidate.id === placement.choiceMembership!.choiceSetId);
-    const candidate = choice?.candidates.find(row => row.id === placement.choiceMembership!.candidateId);
-    return candidate?.kind === 'ITEM' && candidate.placementId === placement.id
-      ? [{ choiceSetId: choice!.id, candidateId: candidate.id }] : [];
-  });
+  const removedChoiceCandidates: { choiceSetId: string; candidateId: string }[] = [];
   const archivedResourceSelections = (document.resourceSelections ?? []).filter(selection => removedIds.has(selection.placementId))
     .map(({ id: selectionId, placementId, resourceId }) => ({ selectionId, placementId, resourceId }));
   const beforeOrders = new Map(document.placements.map(placement => [placement.id, placement.order]));
   next.placements = document.placements.filter(placement => !removedIds.has(placement.id)).sort((left, right) => left.order - right.order)
-    .map((placement, order) => ({ ...placement, order }));
+    .map((placement, order) => {
+      const { branchId: _branchId, choiceMembership: _choiceMembership, ...rest } = placement;
+      return { ...rest, order };
+    });
   next.relations = document.relations.filter(relation => !removedIds.has(relation.fromPlacementId) && !removedIds.has(relation.toPlacementId));
-  next.choiceSets = document.choiceSets.map(choice => ({ ...choice, candidates: choice.candidates.filter(candidate =>
-    !removedChoiceCandidates.some(removedCandidate => removedCandidate.choiceSetId === choice.id && removedCandidate.candidateId === candidate.id)) }));
+  next.branches = [];
+  next.choiceSets = [];
   if (document.resourceSelections) next.resourceSelections = document.resourceSelections.filter(selection => !removedIds.has(selection.placementId));
   const validation = validatePersonalRoadmapDocument(next);
   if (validation.errors.length) throw new PersonalRoadmapError('UNSUPPORTED_COVERAGE', 409, 'Removing these placements would make the roadmap structure invalid');
@@ -428,14 +408,6 @@ export function prepareComposedRoadmapCreate(catalog: RoadmapCatalogSnapshot, ra
       const ref = { kind: 'CANONICAL' as const, itemId };
       const placementId = personalPlacementId(ref);
       const origin = personalOrigin(sourceRoadmap, sourcePlacement.id);
-      if (sourcePlacement.choiceMembership || sourcePlacement.branchId) {
-        warnings.push({
-          code: 'PARTIAL_CHOICE_SOURCE',
-          reason: 'Mục này thuộc một nhánh lựa chọn ở lộ trình gốc và được đưa vào lộ trình ghép dưới dạng mục đơn lẻ.',
-          placementId,
-          relatedId: sourcePlacement.choiceMembership?.choiceSetId ?? sourcePlacement.branchId,
-        });
-      }
       placements.push({
         id: placementId,
         ref,

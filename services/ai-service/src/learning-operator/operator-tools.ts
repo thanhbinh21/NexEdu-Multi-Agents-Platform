@@ -529,7 +529,7 @@ export class OperatorTools {
     const source = snapshot.dataset.roadmaps.find(roadmap => roadmap.id === recipe.sourceRoadmapId
       && ['PREVIEW', 'SUPPORTED'].includes(roadmap.status));
     const sourcePlacement = source?.placements.find(placement => placement.id === recipe.sourcePlacementId
-      && placement.itemId === recipe.itemId && !placement.branchId && !placement.choiceMembership);
+      && placement.itemId === recipe.itemId);
     if (!source || !sourcePlacement || !snapshot.dataset.items.some(item => item.id === recipe.itemId)) {
       throw new Error('STALE_PROPOSAL');
     }
@@ -747,7 +747,7 @@ export class OperatorTools {
         const titleNorm = r.title.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
         const slugNorm = r.slug.toLowerCase();
         return titleNorm.includes(queryNorm) || slugNorm.includes(queryNorm)
-          || (queryNorm.includes('web') && ['frontend', 'backend', 'full-stack'].includes(r.slug));
+          || (queryNorm.includes('web') && ['frontend-react', 'frontend-vue', 'backend', 'full-stack'].includes(r.slug));
       });
       if (matchedRoleRoadmaps.length) {
         const associatedSkillIds = new Set<string>();

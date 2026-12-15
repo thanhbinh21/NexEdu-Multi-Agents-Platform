@@ -105,8 +105,12 @@ export class UnifiedRunLedger {
     }, { timeout: 15_000 });
   }
 
-  async reserveInference<T extends InferenceReservationIntent>(intent: T) {
-    return this.prisma.$transaction(tx => this.reserveInferenceIn(tx, intent), { timeout: 15_000 });
+  async reserveInference<T extends InferenceReservationIntent>(intent: T,
+    validate?: (tx: Prisma.TransactionClient) => Promise<void>) {
+    return this.prisma.$transaction(async tx => {
+      if (validate) await validate(tx);
+      return this.reserveInferenceIn(tx, intent);
+    }, { timeout: 15_000 });
   }
 
   async reserveInferenceIn<T extends InferenceReservationIntent>(tx: Prisma.TransactionClient, intent: T) {

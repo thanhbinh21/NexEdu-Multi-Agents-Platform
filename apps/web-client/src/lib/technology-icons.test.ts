@@ -77,9 +77,9 @@ describe('technology-icons canonical mapping', () => {
     }
   });
 
-  it('covers all 25 role roadmaps with Lucide icons', () => {
-    expect(Object.keys(ROLE_ROADMAP_ICONS).length).toBe(25);
-    const sampleRoles = ['backend', 'frontend', 'full-stack', 'devops', 'cloud-engineer', 'ai-ml-engineer'];
+  it('covers all 29 role roadmap keys with Lucide icons', () => {
+    expect(Object.keys(ROLE_ROADMAP_ICONS).length).toBe(29);
+    const sampleRoles = ['backend', 'frontend-react', 'frontend-vue', 'full-stack', 'devops', 'cloud-engineer-aws', 'cloud-engineer-multicloud', 'ai-ml-engineer'];
     for (const role of sampleRoles) {
       expect(ROLE_ROADMAP_ICONS[role]).toBeDefined();
       expect(getRoadmapSemanticIcon(role)).toBe(ROLE_ROADMAP_ICONS[role]);

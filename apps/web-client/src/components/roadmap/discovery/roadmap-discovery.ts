@@ -49,17 +49,7 @@ function scoreRoadmap(r: Roadmap, terms: string[], itemIds: Set<string>): number
     score += 800;
   }
 
-  // 3. Branches match (e.g. branch backend.java 'Java / Spring Boot / PostgreSQL')
-  if (r.branches?.some((b) => terms.some((t) => isWordMatch(b.title, t) || isWordMatch(b.id, t)))) {
-    score += 600;
-  }
-
-  // 4. Choice sets match
-  if (r.choiceSets?.some((c) => terms.some((t) => isWordMatch(c.title, t)))) {
-    score += 450;
-  }
-
-  // 5. In-scope curriculum topics match
+  // 3. In-scope curriculum topics match
   if (r.scope?.inScope?.some((s) => terms.some((t) => isWordMatch(s, t)))) {
     score += 350;
   }
@@ -111,7 +101,7 @@ export const ROADMAP_DOMAINS: RoadmapDomain[] = [
     id: 'frontend',
     label: 'Frontend & Giao diện',
     description: 'Giao diện tương tác, tối ưu trải nghiệm người dùng và kiến trúc web hiện đại.',
-    slugs: ['frontend', 'react', 'typescript', 'javascript', 'angular', 'css', 'html', 'nextjs', 'tailwind', 'vue'],
+    slugs: ['frontend-react', 'frontend-vue', 'react', 'typescript', 'javascript', 'angular', 'css', 'html', 'nextjs', 'tailwind', 'vue'],
     suggestedSkills: [
       { title: 'React', slug: 'react' },
       { title: 'TypeScript', slug: 'typescript' },
@@ -123,7 +113,7 @@ export const ROADMAP_DOMAINS: RoadmapDomain[] = [
     id: 'fullstack',
     label: 'Full Stack Web',
     description: 'Bao quát toàn diện từ giao diện người dùng đến dịch vụ backend và cơ sở dữ liệu.',
-    slugs: ['full-stack', 'frontend', 'backend', 'react', 'nodejs', 'sql'],
+    slugs: ['full-stack', 'frontend-react', 'frontend-vue', 'backend', 'react', 'nodejs', 'sql'],
     suggestedSkills: [
       { title: 'React', slug: 'react' },
       { title: 'Node.js', slug: 'nodejs' },
@@ -137,7 +127,8 @@ export const ROADMAP_DOMAINS: RoadmapDomain[] = [
     label: 'DevOps & Đám mây',
     description: 'Tự động hóa CI/CD, đóng gói container, quản trị cụm và hạ tầng Linux.',
     slugs: [
-      'devops', 'docker', 'kubernetes', 'linux', 'git-github', 'ansible', 'aws', 'bash', 'cicd', 'cloud-engineer',
+      'devops', 'docker', 'kubernetes', 'linux', 'git-github', 'ansible', 'aws', 'bash', 'cicd',
+      'cloud-engineer-aws', 'cloud-engineer-multicloud',
       'cloud-computing', 'devsecops', 'sre-engineer', 'terraform', 'mlops', 'mlops-engineer',
     ],
     suggestedSkills: [

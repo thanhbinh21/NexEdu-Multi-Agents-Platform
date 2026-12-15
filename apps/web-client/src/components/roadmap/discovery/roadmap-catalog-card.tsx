@@ -142,11 +142,6 @@ export function RoadmapCatalogCard({
           <span className="font-mono font-medium text-foreground/80">
             {roadmap.placements.length} chủ đề
           </span>
-          {roadmap.branches.length > 1 && (
-            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">
-              {roadmap.branches.length} chuyên ngành
-            </span>
-          )}
         </div>
 
         <Popover open={open} onOpenChange={handleOpenChange}>

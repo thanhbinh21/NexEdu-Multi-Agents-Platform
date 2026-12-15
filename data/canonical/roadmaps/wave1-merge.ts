@@ -15,7 +15,6 @@ export interface Wave1PlacementSpec {
   itemId: string;
   groupId: string;
   order: number;
-  branchId?: string | null;
   importance?: 'REQUIRED' | 'RECOMMENDED' | 'OPTIONAL';
   context?: string;
 }
@@ -23,7 +22,6 @@ export interface Wave1PlacementSpec {
 export interface Wave1RoadmapSpec {
   slug: string;
   description?: string;
-  branchStatusUpdates?: Record<string, RoadmapPublicationStatus>;
   groups: RoadmapGroup[];
   placements: Wave1PlacementSpec[];
   relations: [string, string, ('PREREQUISITE' | 'RECOMMENDED_BEFORE')?, string?][];
@@ -243,22 +241,10 @@ export function applyWave1RoadmapUpgrades(
       ]),
     );
 
-    const branchChoiceById = new Map<string, { choiceSetId: string; candidateId: string }>();
-    for (const cs of roadmap.choiceSets ?? []) {
-      for (const cand of cs.candidates ?? []) {
-        if (cand.branchId) {
-          branchChoiceById.set(cand.branchId, { choiceSetId: cs.id, candidateId: cand.id });
-        }
-      }
-    }
-
     const nextPlacements: RoadmapPlacement[] = spec.placements.map(p => {
       const oldP = oldPlacementsById.get(p.placementId);
       const item = itemById.get(p.itemId);
       if (!item) throw new Error(`[${roadmap.slug}] unknown itemId ${p.itemId}`);
-      const membership = p.branchId
-        ? oldP?.choiceMembership ?? branchChoiceById.get(p.branchId)
-        : undefined;
       const placement: RoadmapPlacement = {
         id: p.placementId,
         itemId: p.itemId,
@@ -269,8 +255,6 @@ export function applyWave1RoadmapUpgrades(
           p.context ??
           oldP?.context ??
           `${item.title}: trọng tâm thực hành trong lộ trình ${roadmap.title}.`,
-        ...(p.branchId ? { branchId: p.branchId } : {}),
-        ...(membership ? { choiceMembership: membership } : {}),
       };
       return placement;
     });
@@ -294,38 +278,11 @@ export function applyWave1RoadmapUpgrades(
       },
     );
 
-    const updatedBranches = (roadmap.branches ?? []).map(branch => {
-      const nextStatus = spec.branchStatusUpdates?.[branch.id] ?? branch.status;
-      const branchPlacements = nextPlacements.filter(
-        p => !p.branchId || p.branchId === branch.id,
-      );
-      const manifestStatus = nextStatus === 'SUPPORTED' ? 'ACCEPTED' : 'PARTIAL';
-      const extended = extendManifestForPlacements(
-        branch.coverageManifest,
-        branch.scope,
-        branchPlacements,
-        manifestStatus,
-        itemById,
-        resourcesById,
-        mappingsByItem,
-      );
-      return {
-        ...branch,
-        status: nextStatus,
-        scope: extended.scope,
-        coverageManifest: extended.coverageManifest,
-      };
-    });
-
     const rootStatus = roadmap.status === 'SUPPORTED' ? 'ACCEPTED' : 'PARTIAL';
-    const rootPlacements =
-      updatedBranches.length > 0 && roadmap.status === 'SUPPORTED'
-        ? nextPlacements.filter(p => !p.branchId)
-        : nextPlacements;
     const rootExtended = extendManifestForPlacements(
       roadmap.coverageManifest,
       roadmap.scope,
-      rootPlacements,
+      nextPlacements,
       rootStatus,
       itemById,
       resourcesById,
@@ -338,7 +295,8 @@ export function applyWave1RoadmapUpgrades(
       groups: spec.groups,
       placements: nextPlacements,
       relations: nextRelations,
-      branches: updatedBranches,
+      choiceSets: [],
+      branches: [],
       scope: rootExtended.scope,
       coverageManifest: rootExtended.coverageManifest,
     };

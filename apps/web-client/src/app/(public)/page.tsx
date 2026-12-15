@@ -88,7 +88,7 @@ const LEARNING_STEPS = [
   {
     step: '02',
     title: 'Khám phá cây tri thức',
-    description: 'Xem toàn cảnh lộ trình, phân biệt phần cốt lõi cần nắm và các nhánh chuyên sâu.',
+    description: 'Xem toàn cảnh lộ trình, phân biệt phần cốt lõi cần nắm và các chủ đề chuyên sâu.',
     href: '#kham-pha-lo-trinh',
     action: 'Khám phá danh mục',
   },
@@ -137,7 +137,7 @@ async function FeaturedRoadmapsSection() {
             Bắt đầu từ vai trò nghề nghiệp hoặc kỹ năng chuyên sâu
           </h2>
           <p className="text-base leading-relaxed text-slate-600">
-            Chọn lộ trình để xem các chủ đề cốt lõi, nhánh lựa chọn và tài liệu gốc đi kèm.
+            Chọn lộ trình để xem các chủ đề cốt lõi, chủ đề tự chọn và tài liệu gốc đi kèm.
           </p>
         </div>
 
@@ -326,7 +326,7 @@ export default function Home() {
                   Cấu trúc tri thức rõ ràng, không học lan man
                 </h2>
                 <p className="text-base leading-relaxed text-slate-600">
-                  Mỗi lộ trình phân tách rõ phần nền tảng bắt buộc, chuyên môn trọng tâm và nhánh mở rộng để bạn luôn biết bước tiếp theo.
+                  Mỗi lộ trình phân tách rõ phần nền tảng bắt buộc, chuyên môn trọng tâm và kiến thức mở rộng để bạn luôn biết bước tiếp theo.
                 </p>
               </div>
 

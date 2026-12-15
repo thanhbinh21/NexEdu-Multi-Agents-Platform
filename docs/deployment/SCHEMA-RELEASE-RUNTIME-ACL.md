@@ -28,7 +28,7 @@ For AI, the same parameterized recipe applies only the currently verified table 
 
 | Tables | Runtime privileges |
 |---|---|
-| `ai_agent_job_outbox`, `ai_provider_attempts`, `ai_provider_daily_usage`, `ai_provider_requests`, `ai_runtime_authorities`, `ai_workspace_drafts`, `learning_companion_conversations`, `learning_companion_turns`, `learning_operator_operations`, `learning_operator_tasks`, `learning_operator_usage_attempts`, `research_tasks` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
+| `ai_account_consents`, `ai_agent_job_outbox`, `ai_provider_attempts`, `ai_provider_daily_usage`, `ai_provider_requests`, `ai_runtime_authorities`, `ai_workspace_drafts`, `learning_companion_conversations`, `learning_companion_turns`, `learning_operator_operations`, `learning_operator_tasks`, `learning_operator_usage_attempts`, `research_tasks` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` |
 | `ai_background_job_replays`, `ai_job_quarantines`, `ai_transcription_requests` | `SELECT`, `INSERT`, `UPDATE` |
 | `_prisma_migrations` | No runtime privileges |
 | `ai_governance_config` | `SELECT`, `INSERT`, `UPDATE` |

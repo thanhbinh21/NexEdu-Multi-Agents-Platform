@@ -95,8 +95,8 @@ const PIPELINE_TRACKS: PipelineTrack[] = [
   },
   {
     id: 'frontend',
-    slug: 'frontend',
-    title: 'Lập trình viên Frontend',
+    slug: 'frontend-react',
+    title: 'Lập trình Frontend — React & Next.js',
     shortName: 'Frontend',
     roleIcon: Code2,
     milestones: [

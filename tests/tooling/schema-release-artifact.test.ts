@@ -92,7 +92,9 @@ describe('schema-only release artifact', () => {
       }
     }
     expect(declared.has('ai-service/20261210121000_align_unified_child_deadline')).toBe(true);
-    expect(declared.size).toBe(33);
+    expect(declared.has('ai-service/20261216000100_ai_account_consent')).toBe(true);
+    expect(declared.has('ai-service/20261216000200_ai_account_consent_runtime_grant')).toBe(true);
+    expect(declared.size).toBe(35);
     const verified = new Set([...packageJson.scripts['schema:release:verify'].matchAll(/--allow-forward=([^ ]+)/g)].map((match: RegExpMatchArray) => match[1]));
     expect(verified).toEqual(declared);
     expect([...declared].filter(name => name.startsWith('ai-service/20261211')).sort()).toEqual([
@@ -119,7 +121,7 @@ describe('schema-only release artifact', () => {
     expect(aiBranch?.[1]).toContain('ai_agent_job_outbox');
     expect(aiBranch?.[1]).toContain('ai_transcription_requests');
     for (const table of ['ai_unified_runs', 'ai_run_step_reservations', 'ai_study_sessions', 'ai_child_tasks',
-      'ai_unified_artifacts', 'ai_learner_preferences', 'ai_learner_memories', 'research_delegations']) {
+      'ai_unified_artifacts', 'ai_learner_preferences', 'ai_learner_memories', 'ai_account_consents', 'research_delegations']) {
       expect(aiBranch?.[1]).toContain(`('${table}', 'SELECT, INSERT, UPDATE, DELETE')`);
     }
     for (const table of ['ai_study_session_commands', 'ai_learner_preference_commands']) {

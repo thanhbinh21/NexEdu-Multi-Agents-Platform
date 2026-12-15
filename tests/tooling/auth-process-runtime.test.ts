@@ -89,7 +89,8 @@ describe('Auth process runtime adapter', () => {
       '  leaf.unref();',
       '  leaf.once("exit", () => process.exit(0));',
       `  fs.writeFileSync(${JSON.stringify(leafPidPath)}, String(leaf.pid));`,
-      '}, 2200);',
+      // Windows takes two PowerShell/CIM snapshots before it can identify the wrapper.
+      `}, ${process.platform === 'win32' ? 6500 : 2200});`,
       'setInterval(() => {}, 1000);',
     ].join('\n'));
     await fs.writeFile(parentScriptPath, [
@@ -119,7 +120,7 @@ describe('Auth process runtime adapter', () => {
     let ownedLeafPid: number | undefined;
 
     try {
-      const markerDeadline = Date.now() + 5_000;
+      const markerDeadline = Date.now() + (process.platform === 'win32' ? 12_000 : 5_000);
       while (!ownedLeafPid && Date.now() < markerDeadline) {
         try { ownedLeafPid = Number(await fs.readFile(leafPidPath, 'utf8')); }
         catch { await new Promise((resolve) => setTimeout(resolve, 50)); }

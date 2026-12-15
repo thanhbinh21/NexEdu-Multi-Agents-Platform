@@ -77,9 +77,13 @@ function createHarness(options: {
       readable: true, providerDisposition: 'ELIGIBLE', omittedFields: [], sourceSummary: [],
     })), rejected: [] })),
   };
+  const accountConsent = { ownerId, termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentScope: 'CHAT_ONLY',
+    acceptedAt: new Date(), revokedAt: null };
+  const aiAccountConsent = { findUnique: vi.fn(async ({ where }: any) => where.ownerId === ownerId ? accountConsent : null) };
   const tx: any = {
     $executeRaw: vi.fn(async () => undefined),
     $queryRaw: vi.fn(async () => []),
+    aiAccountConsent,
     learningCompanionTurn: {
       findUnique: vi.fn(async ({ where }: any) => {
         const target: any = where.id === row.id ? row : (options.previous ?? []).find(turn => (turn as any).id === where.id);
@@ -135,6 +139,7 @@ function createHarness(options: {
     learningOperatorTask: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null), findUnique: vi.fn(async () => null) },
   };
   const prisma: any = {
+    aiAccountConsent,
     aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ id: 'ai', state: 'ACTIVE', generation: 1 })) },
     learningCompanionConversation: {
       findFirst: vi.fn(async () => row.conversation), findMany: vi.fn(async () => []),
@@ -463,6 +468,8 @@ describe('Companion intent routing and current-context grounding', () => {
     const request = { requestId: 'cde9bd31-b958-4d24-a825-3d124f1508eb', expectedRevision: 1, text: 'Explain event loops.' };
     let prior: any = null;
     const prisma = {
+      aiAccountConsent: { findUnique: vi.fn(async () => ({ ownerId, termsVersion: 'terms-v1', profileVersion: 'profile-v1',
+        consentScope: 'CHAT_ONLY', acceptedAt: new Date(), revokedAt: null })) },
       learningCompanionTurn: { findUnique: vi.fn(async () => prior), create: vi.fn() },
       $transaction: vi.fn(async () => { throw new Error('new turn transaction should not start'); }),
     };

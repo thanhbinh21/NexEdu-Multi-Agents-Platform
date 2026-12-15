@@ -877,3 +877,15 @@ model AiLearnerPreferenceCommand {
   @@index([preferenceId, expectedRevision])
   @@map("ai_learner_preference_commands")
 }
+
+model AiAccountConsent {
+  ownerId        String    @id @map("owner_id")
+  termsVersion   String?   @map("terms_version")
+  profileVersion String?   @map("profile_version")
+  consentScope   String    @default("CHAT_ONLY") @map("consent_scope")
+  acceptedAt     DateTime? @default(now()) @map("accepted_at")
+  revokedAt      DateTime? @map("revoked_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@map("ai_account_consents")
+}

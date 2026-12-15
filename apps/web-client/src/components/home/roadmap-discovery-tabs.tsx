@@ -10,7 +10,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { getRoadmapKindTheme } from '@/components/roadmap/reader/roadmap-tech-theme';
 import { cn } from '@/lib/utils';
 
-const PREFERRED_ROLE_ORDER = ['backend', 'frontend', 'devops', 'ai-ml-engineer', 'full-stack', 'cloud-engineer', 'api-designer', 'data-engineer', 'security-engineer'];
+const PREFERRED_ROLE_ORDER = ['backend', 'frontend-react', 'frontend-vue', 'devops', 'ai-ml-engineer', 'full-stack', 'cloud-engineer-aws', 'api-designer', 'data-engineer', 'security-engineer'];
 const PREFERRED_SKILL_ORDER = ['docker', 'spring-boot', 'react', 'kubernetes', 'postgresql', 'git-github', 'nextjs', 'sql', 'python', 'linux'];
 type RoadmapDiscoveryCardItem = Roadmap | RoadmapSummaryItem;
 
@@ -25,9 +25,6 @@ function roadmapInScope(roadmap: RoadmapDiscoveryCardItem): string[] {
 }
 function roadmapPlacementCount(roadmap: RoadmapDiscoveryCardItem): number {
   return 'placementCount' in roadmap ? roadmap.placementCount : roadmap.placements.length;
-}
-function roadmapBranchCount(roadmap: RoadmapDiscoveryCardItem): number {
-  return 'branchCount' in roadmap ? roadmap.branchCount : roadmap.branches.length;
 }
 
 export function RoadmapDiscoveryTabs({ roleRoadmaps, skillRoadmaps, totalRoadmapsCount }: RoadmapDiscoveryTabsProps) {
@@ -114,7 +111,7 @@ export function RoadmapDiscoveryTabs({ roleRoadmaps, skillRoadmaps, totalRoadmap
                   <div className="home-discovery-footer">
                     <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 tabular-nums">
                       {isRole ? <Route className="size-3.5" aria-hidden="true" /> : <Layers className="size-3.5" aria-hidden="true" />}
-                      {roadmapPlacementCount(roadmap)} chủ đề{roadmapBranchCount(roadmap) > 0 && ` · ${roadmapBranchCount(roadmap)} nhánh`}
+                      {roadmapPlacementCount(roadmap)} chủ đề
                     </span>
                     <span className="home-discovery-action">
                       Xem chi tiết

@@ -371,7 +371,7 @@ export function UnsupportedSkillInfo({
               })}
             </div>
             <p className="text-xs text-emerald-700/80">
-              Thao tác liên kết sẽ chuyển placeholder này thành Node chính thức của NexEdu, bảo toàn toàn bộ vị trí, nhánh học và mối liên hệ đã sắp xếp trong My Roadmap.
+              Khi liên kết, bài học của NexEdu sẽ thay thế mục kỹ năng này và giữ nguyên vị trí cùng các liên kết trong lộ trình.
             </p>
           </div>
         )}
@@ -387,7 +387,7 @@ export function UnsupportedSkillInfo({
             isOpen
             onClose={clearRelink}
             title="Liên kết mục học công khai?"
-            message="Mục kỹ năng này sẽ dùng bài học của NexEdu. Vị trí, nhánh học và quan hệ trong lộ trình được giữ."
+            message="Mục kỹ năng này sẽ dùng bài học của NexEdu. Vị trí và quan hệ trong lộ trình được giữ."
             confirmLabel="Xác nhận và liên kết"
             onConfirm={async () => {
               await finishRelink(pendingRelink);

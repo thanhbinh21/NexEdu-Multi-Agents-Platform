@@ -173,9 +173,8 @@ function stateOf(value: unknown): Row {
   };
 }
 function refId(ref: PersonalItemRef): string { return ref.kind === 'CANONICAL' ? ref.itemId : ref.privateItemId; }
-function selected(document: PersonalRoadmapDocument, state: Row): Record<string, string> {
-  const choices = new Map(document.choiceSets.map(choice => [choice.id, new Set(choice.candidates.map(candidate => candidate.id))]));
-  return Object.fromEntries(Object.entries(state.selectedChoices as Record<string, unknown>).filter(([key, value]) => choices.get(key)?.has(String(value)))) as Record<string, string>;
+function selected(_document: PersonalRoadmapDocument, _state: Row): Record<string, string> {
+  return {};
 }
 function safeStatus(row: Row | undefined): RoadmapProgressStatus { return row && statuses.has(row.status) ? row.status : 'NOT_STARTED'; }
 function validateDocument(value: unknown): PersonalRoadmapDocument {
@@ -380,13 +379,12 @@ export class PersonalRoadmapService {
     }
     if (input.mode === 'CLONE') {
       const catalog = await getPublicRoadmapCatalog(); const source = roadmapById(catalog, input.sourceRoadmapId);
-      const choices = input.selectedChoices ?? {};
+      const choices: Record<string, string> = {};
       const sourceFingerprint = roadmapSourceFingerprint(source, choices);
       const prior = input.originatingTurnId ? await this.prisma.personalRoadmapProposal.findFirst({ where: { ownerId: actor, originatingTurnId: input.originatingTurnId }, orderBy: { createdAt: 'desc' } }) : null;
       let proposal = prior;
       if (prior) {
-        if (prior.status !== 'READY' || prior.expiresAt <= new Date() || prior.sourceFingerprint !== sourceFingerprint
-          || personalFingerprint(prior.selectedChoices ?? {}) !== personalFingerprint(choices)) {
+        if (prior.status !== 'READY' || prior.expiresAt <= new Date() || prior.sourceFingerprint !== sourceFingerprint) {
           if (prior.status === 'READY') await this.prisma.personalRoadmapProposal.updateMany({ where: { id: prior.id, ownerId: actor, status: 'READY' }, data: { status: 'EXPIRED' } });
           throw err('PROPOSAL_STALE', 409, 'The request could not be completed');
         }
@@ -398,8 +396,7 @@ export class PersonalRoadmapService {
         } catch (error) {
           if (!input.originatingTurnId || !object(error) || error.code !== 'P2002') throw error;
           proposal = await this.prisma.personalRoadmapProposal.findFirst({ where: { ownerId: actor, originatingTurnId: input.originatingTurnId } });
-          if (!proposal || proposal.status !== 'READY' || proposal.expiresAt <= new Date() || proposal.sourceFingerprint !== sourceFingerprint
-            || personalFingerprint(proposal.selectedChoices ?? {}) !== personalFingerprint(choices)) throw err('PROPOSAL_STALE', 409, 'The request could not be completed');
+          if (!proposal || proposal.status !== 'READY' || proposal.expiresAt <= new Date() || proposal.sourceFingerprint !== sourceFingerprint) throw err('PROPOSAL_STALE', 409, 'The request could not be completed');
         }
       }
       const clone = clonePersonalTemplate(source, choices, proposal!.id);
@@ -780,7 +777,7 @@ export class PersonalRoadmapService {
       else if (input.mode === 'CLONE') {
         if (!prepared?.catalog || !input.sourceRoadmapId) throw err('INVALID_INPUT', 400, 'The request could not be completed');
         const source = roadmapById(prepared.catalog, input.sourceRoadmapId);
-        const fingerprint = roadmapSourceFingerprint(source, input.selectedChoices ?? {});
+        const fingerprint = roadmapSourceFingerprint(source, {});
         if (fingerprint !== input.sourceFingerprint) throw err('SOURCE_CHANGED', 409, 'The request could not be completed');
         await this.assertExpectedMapping(prepared.catalog, source.id, input.expectedMapping);
         const clone = clonePersonalTemplate(source, input.selectedChoices ?? {}, cloneProposal?.id);
@@ -808,8 +805,7 @@ export class PersonalRoadmapService {
       authorize: async (tx, prepared) => {
         if (input.mode === 'CLONE') {
           if (!cloneProposal || cloneProposal.ownerId !== actor || cloneProposal.sourceRoadmapId !== input.sourceRoadmapId
-            || cloneProposal.sourceFingerprint !== input.sourceFingerprint
-            || personalFingerprint(cloneProposal.selectedChoices ?? {}) !== personalFingerprint(input.selectedChoices ?? {})) throw err('PROPOSAL_STALE', 409, 'The request could not be completed');
+            || cloneProposal.sourceFingerprint !== input.sourceFingerprint) throw err('PROPOSAL_STALE', 409, 'The request could not be completed');
           const claimed = await tx.personalRoadmapProposal.updateMany({ where: { id: cloneProposal.id, ownerId: actor, status: 'READY', expiresAt: { gt: new Date() } }, data: { status: 'CONFIRMED' } });
           if (claimed.count !== 1) throw err('PROPOSAL_STALE', 409, 'The request could not be completed');
         }
@@ -1031,8 +1027,6 @@ export class PersonalRoadmapService {
       group: { id: group.id, title: group.title, order: group.order, ...(group.parentId ? { parentId: group.parentId } : {}) },
       itemRef: { kind: 'ITEM' as const, id: item.id }, itemTitle: item.title, itemSummary: item.summary,
       order: placement.order, importance: placement.importance,
-      ...(placement.branchId ? { branchId: placement.branchId } : {}),
-      ...(placement.choiceMembership ? { choiceMembership: placement.choiceMembership } : {}),
       relations: document.relations.filter(relation => relation.toPlacementId === placement.id && publicPlacementIds.has(relation.fromPlacementId))
         .map(({ id: relationId, type, fromPlacementId, toPlacementId }) => ({ id: relationId, type, fromPlacementId, toPlacementId })),
     }));
@@ -1576,12 +1570,8 @@ export class PersonalRoadmapService {
       if (input.statusChange && !member(input.statusChange.placementId)) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
       if (input.cursorPlacementId && !member(input.cursorPlacementId)) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
       if (input.placementContext && !member(input.placementContext.placementId)) throw err('PLAN_NOT_FOUND', 404, 'The request could not be completed');
-      const current = stateOf(plan.learningState); const choices = { ...(current.selectedChoices as Record<string, string>) };
-      const choiceSets = new Map(doc.choiceSets.map(c => [c.id, new Set(c.candidates.map(v => v.id))]));
-      for (const [choiceId, choice] of Object.entries(input.choiceChanges ?? {})) {
-        if (!choiceSets.has(choiceId) || choice !== null && !choiceSets.get(choiceId)!.has(choice)) throw err('INVALID_INPUT', 400, 'The request could not be completed');
-        if (choice === null) delete choices[choiceId]; else choices[choiceId] = choice;
-      }
+      const current = stateOf(plan.learningState);
+      const choices: Record<string, string> = {};
       if (input.statusChange) {
         const placement = member(input.statusChange.placementId)!;
         if (placement.ref.kind === 'CANONICAL') {
@@ -1894,12 +1884,11 @@ export class PersonalRoadmapService {
     throw err('MATCH_SOURCE_CHANGED', 409, 'The request could not be completed');
   }
   private parseProgress(value: unknown): PersonalRoadmapProgressInput {
-    if (!object(value) || !exact(value, ['commandId', 'expectedPlanRevision', 'expectedProgressRevision', 'statusChange', 'cursorPlacementId', 'choiceChanges', 'placementContext']) || typeof value.commandId !== 'string' || !Number.isSafeInteger(value.expectedPlanRevision) || Number(value.expectedPlanRevision) < 1 || !Number.isSafeInteger(value.expectedProgressRevision) || Number(value.expectedProgressRevision) < 0) throw err('INVALID_INPUT', 400, 'The request could not be completed');
-    const hasIntent = value.statusChange !== undefined || value.cursorPlacementId !== undefined || value.choiceChanges !== undefined || value.placementContext !== undefined;
+    if (!object(value) || !exact(value, ['commandId', 'expectedPlanRevision', 'expectedProgressRevision', 'statusChange', 'cursorPlacementId', 'placementContext']) || typeof value.commandId !== 'string' || !Number.isSafeInteger(value.expectedPlanRevision) || Number(value.expectedPlanRevision) < 1 || !Number.isSafeInteger(value.expectedProgressRevision) || Number(value.expectedProgressRevision) < 0) throw err('INVALID_INPUT', 400, 'The request could not be completed');
+    const hasIntent = value.statusChange !== undefined || value.cursorPlacementId !== undefined || value.placementContext !== undefined;
     if (!hasIntent) throw err('INVALID_INPUT', 400, 'The request could not be completed');
     if (value.statusChange !== undefined && (!object(value.statusChange) || !exact(value.statusChange, ['placementId','status']) || typeof value.statusChange.placementId !== 'string' || !statuses.has(value.statusChange.status as RoadmapProgressStatus))) throw err('INVALID_INPUT', 400, 'The request could not be completed');
     if (value.cursorPlacementId !== undefined && value.cursorPlacementId !== null && typeof value.cursorPlacementId !== 'string') throw err('INVALID_INPUT', 400, 'The request could not be completed');
-    if (value.choiceChanges !== undefined && (!object(value.choiceChanges) || Object.keys(value.choiceChanges).length === 0 || Object.values(value.choiceChanges).some(v => v !== null && typeof v !== 'string'))) throw err('INVALID_INPUT', 400, 'The request could not be completed');
     if (value.placementContext !== undefined && (!object(value.placementContext) || !exact(value.placementContext, ['placementId','skipped','note']) || typeof value.placementContext.placementId !== 'string' || value.placementContext.skipped !== undefined && typeof value.placementContext.skipped !== 'boolean' || value.placementContext.note !== undefined && (typeof value.placementContext.note !== 'string' || value.placementContext.note.length > 5000) || value.placementContext.skipped === undefined && value.placementContext.note === undefined)) throw err('INVALID_INPUT', 400, 'The request could not be completed');
     return value as unknown as PersonalRoadmapProgressInput;
   }

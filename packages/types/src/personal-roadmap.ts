@@ -511,7 +511,6 @@ export interface PersonalRoadmapProgressInput {
   expectedProgressRevision: number;
   statusChange?: { placementId: string; status: RoadmapProgressStatus };
   cursorPlacementId?: string | null;
-  choiceChanges?: Record<string, string | null>;
   placementContext?: { placementId: string; skipped?: boolean; note?: string };
 }
 
@@ -551,7 +550,6 @@ const MAX_BYTES = 250_000;
 const MAX_PLACEMENTS = 500;
 const MAX_GROUPS = 100;
 const MAX_RELATIONS = 2_000;
-const MAX_CHOICES = 50;
 const MAX_ACTIVE_PRIVATE_ITEMS = 500;
 
 export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmapValidationResult {
@@ -588,8 +586,9 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
   if (Array.isArray(value.groups) && value.groups.length > MAX_GROUPS) fail('groups', 'LIMIT_EXCEEDED');
   if (Array.isArray(value.placements) && value.placements.length > MAX_PLACEMENTS) fail('placements', 'LIMIT_EXCEEDED');
   if (Array.isArray(value.relations) && value.relations.length > MAX_RELATIONS) fail('relations', 'LIMIT_EXCEEDED');
-  if (Array.isArray(value.choiceSets) && value.choiceSets.length > MAX_CHOICES) fail('choiceSets', 'LIMIT_EXCEEDED');
-  if (Array.isArray(value.branches) && value.branches.length > 100) fail('branches', 'LIMIT_EXCEEDED');
+  for (const key of ['branches', 'choiceSets']) {
+    if (Array.isArray(value[key]) && value[key].length) fail(key, 'BRANCHING_NOT_SUPPORTED');
+  }
 
   const ids = new Map<string, string>();
   const register = (id: unknown, path: string) => {
@@ -660,9 +659,7 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
     if (!Number.isSafeInteger(p.order) || (p.order as number) < 0) fail(`${path}.order`, 'INVALID_ORDER');
     if (typeof p.importance !== 'string' || !['REQUIRED', 'RECOMMENDED', 'OPTIONAL'].includes(p.importance)) fail(`${path}.importance`, 'INVALID_IMPORTANCE');
     if (typeof p.context !== 'string' || p.context.length > 5000) fail(`${path}.context`, 'INVALID_TEXT');
-    if (p.branchId !== undefined && typeof p.branchId !== 'string') fail(`${path}.branchId`, 'INVALID_REFERENCE');
-    if (own(p.choiceMembership) && !exactKeys(p.choiceMembership, ['choiceSetId', 'candidateId'])) fail(`${path}.choiceMembership`, 'INVALID_MEMBERSHIP');
-    if (p.choiceMembership !== undefined && !own(p.choiceMembership)) fail(`${path}.choiceMembership`, 'INVALID_MEMBERSHIP');
+    if (p.branchId !== undefined || p.choiceMembership !== undefined) fail(path, 'BRANCHING_NOT_SUPPORTED');
     if (p.origin !== undefined) {
       const origin = p.origin;
       if (!own(origin) || !exactKeys(origin, ['roadmapId', 'placementId', 'prerequisites']) || typeof origin.roadmapId !== 'string' || !CANONICAL_ID.test(origin.roadmapId)
@@ -674,41 +671,6 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
   const placementOrder = Array.isArray(value.placements) ? value.placements.map((p) => own(p) ? p.order : undefined) : [];
   if (placementOrder.some((order, index) => order !== index)) fail('placements', 'INVALID_ORDER');
 
-  const branchIds = new Set<string>(); const choiceIds = new Set<string>(); const candidates = new Map<string, { kind: unknown; placementId?: unknown; branchId?: unknown }>();
-  if (Array.isArray(value.branches)) value.branches.forEach((b, i) => {
-    const path = `branches[${i}]`; if (!own(b) || !exactKeys(b, ['id', 'title', 'choiceSetId'])) { fail(path, 'INVALID_BRANCH'); return; }
-    register(b.id, `${path}.id`); if (typeof b.id === 'string') branchIds.add(b.id);
-    if (typeof b.title !== 'string' || !b.title.trim() || b.title.length > 200 || typeof b.choiceSetId !== 'string') fail(path, 'INVALID_BRANCH');
-  });
-  if (Array.isArray(value.choiceSets)) value.choiceSets.forEach((c, i) => {
-    const path = `choiceSets[${i}]`; if (!own(c) || !exactKeys(c, ['id', 'title', 'required', 'candidates'])) { fail(path, 'INVALID_CHOICE_SET'); return; }
-    register(c.id, `${path}.id`); if (typeof c.id === 'string') choiceIds.add(c.id);
-    if (typeof c.title !== 'string' || !c.title.trim() || c.title.length > 200 || typeof c.required !== 'boolean' || !Array.isArray(c.candidates) || c.candidates.length > 20) { fail(path, 'INVALID_CHOICE_SET'); return; }
-    c.candidates.forEach((candidate, j) => {
-      const cp = `${path}.candidates[${j}]`; if (!own(candidate) || !exactKeys(candidate, candidate.kind === 'ITEM' ? ['id', 'kind', 'placementId'] : ['id', 'kind', 'branchId'])) { fail(cp, 'INVALID_CANDIDATE'); return; }
-      register(candidate.id, `${cp}.id`);
-      if (candidate.kind !== 'ITEM' && candidate.kind !== 'BRANCH') fail(cp, 'INVALID_CANDIDATE');
-      if (typeof candidate.id === 'string') candidates.set(candidate.id, candidate as { kind: unknown; placementId?: unknown; branchId?: unknown });
-      if (candidate.kind === 'ITEM' && (typeof candidate.placementId !== 'string' || !placements.has(candidate.placementId))) fail(cp, 'UNKNOWN_PLACEMENT');
-      if (candidate.kind === 'BRANCH' && (typeof candidate.branchId !== 'string' || !branchIds.has(candidate.branchId))) fail(cp, 'UNKNOWN_BRANCH');
-    });
-    if (!c.candidates.length) fail(`${path}.candidates`, 'NO_CANDIDATE_ROUTE');
-  });
-  if (Array.isArray(value.branches)) value.branches.forEach((b, i) => { if (own(b) && typeof b.choiceSetId === 'string' && !choiceIds.has(b.choiceSetId)) fail(`branches[${i}].choiceSetId`, 'UNKNOWN_CHOICE_SET'); });
-  for (const [id, p] of placements) {
-    if (typeof p.branchId === 'string' && !branchIds.has(p.branchId)) fail(`placements.${id}.branchId`, 'UNKNOWN_BRANCH');
-    if (own(p.choiceMembership)) {
-      const member = p.choiceMembership; const candidate = typeof member.candidateId === 'string' ? candidates.get(member.candidateId) : undefined;
-      if (typeof member.choiceSetId !== 'string' || !choiceIds.has(member.choiceSetId) || !candidate) fail(`placements.${id}.choiceMembership`, 'UNKNOWN_CHOICE_CANDIDATE');
-      else if (candidate.kind === 'ITEM' ? candidate.placementId !== id : candidate.branchId !== p.branchId) fail(`placements.${id}.choiceMembership`, 'CHOICE_MEMBERSHIP_MISMATCH');
-      if (!Array.isArray(value.choiceSets) || !value.choiceSets.some(c => own(c) && c.id === member.choiceSetId && Array.isArray(c.candidates) && c.candidates.some(v => own(v) && v.id === member.candidateId))) fail(`placements.${id}.choiceMembership`, 'CHOICE_MEMBERSHIP_MISMATCH');
-    }
-    if (p.branchId !== undefined && (!own(p.choiceMembership) || !Array.isArray(value.branches) || !value.branches.some(b => own(b) && b.id === p.branchId && b.choiceSetId === (p.choiceMembership as Record<string, unknown>).choiceSetId))) fail(`placements.${id}`, 'BRANCH_MEMBERSHIP_MISMATCH');
-  }
-  if (Array.isArray(value.choiceSets)) for (const choice of value.choiceSets) if (own(choice) && Array.isArray(choice.candidates)) for (const candidate of choice.candidates) {
-    if (own(candidate) && ![...placements.values()].some(p => own(p.choiceMembership) && p.choiceMembership.choiceSetId === choice.id && p.choiceMembership.candidateId === candidate.id)) fail('choiceSets', 'NO_CANDIDATE_ROUTE');
-    if (own(candidate) && candidate.kind === 'BRANCH' && (!Array.isArray(value.branches) || !value.branches.some(b => own(b) && b.id === candidate.branchId && b.choiceSetId === choice.id))) fail('choiceSets', 'CHOICE_BRANCH_MISMATCH');
-  }
   if (value.legacyImport !== undefined) {
     const legacy = value.legacyImport;
     if (!own(legacy) || !exactKeys(legacy, ['kind', 'sourceId', 'sourceFingerprint', 'rows']) || !['KNOWLEDGE_PATH', 'GOAL_PERSONAL_PATH'].includes(String(legacy.kind))
@@ -740,32 +702,14 @@ export function validatePersonalRoadmapDocument(value: unknown): PersonalRoadmap
   return { errors, warnings };
 }
 
-function selectedPlacementIds(document: PersonalRoadmapDocument, choices: Record<string, string>): Set<string> {
-  const selected = new Set<string>();
-  const choiceSets = new Map(document.choiceSets.map((choice) => [choice.id, choice]));
-  for (const placement of document.placements) {
-    const membership = placement.choiceMembership;
-    if (!membership) { selected.add(placement.id); continue; }
-    const selection = safeRecordValue(choices, membership.choiceSetId);
-    if (selection === membership.candidateId) { selected.add(placement.id); continue; }
-    const choice = choiceSets.get(membership.choiceSetId);
-    const candidate = choice?.candidates.find((entry) => entry.id === selection);
-    if (candidate?.kind === 'BRANCH' && placement.branchId === candidate.branchId) selected.add(placement.id);
-  }
-  return selected;
-}
-
 export function personalRoadmapProgressSummary(document: PersonalRoadmapDocument, progress: PersonalRoadmapProgress, resolutions: PersonalResolution[] = []): PersonalRoadmapProgressSummary {
-  const unresolvedRequiredChoices = document.choiceSets.filter((choice) => choice.required && !safeRecordValue(progress.selectedChoices, choice.id)).map((choice) => choice.id);
-  const selected = selectedPlacementIds(document, progress.selectedChoices);
   const statusFor = (placement: PersonalPlacement): RoadmapProgressStatus | undefined => safeRecordValue(progress.statuses, placement.id) as RoadmapProgressStatus | undefined;
   const unsupported = new Set(document.privateItems.filter(item => item.purpose === 'UNSUPPORTED_SKILL').map(item => item.id));
-  const count = (importance: RoadmapImportance) => document.placements.filter((p) => selected.has(p.id) && p.importance === importance
+  const count = (importance: RoadmapImportance) => document.placements.filter((p) => p.importance === importance
     && !(p.ref.kind === 'PRIVATE' && unsupported.has(p.ref.privateItemId)));
   const required = count('REQUIRED'); const recommended = count('RECOMMENDED'); const optional = count('OPTIONAL');
   const completed = (placements: PersonalPlacement[]) => placements.filter((p) => statusFor(p) === 'COMPLETED').length;
   const unavailable = new Set(resolutions.filter((r) => r.state === 'UNAVAILABLE').map((r) => r.itemId));
-  const unresolved = unresolvedRequiredChoices.length > 0;
   const requiredCompleted = completed(required);
   return {
     requiredTotal: required.length, requiredCompleted,
@@ -773,8 +717,8 @@ export function personalRoadmapProgressSummary(document: PersonalRoadmapDocument
     optionalTotal: optional.length, optionalCompleted: completed(optional),
     skippedRequired: required.filter((p) => progress.skippedPlacementIds.includes(p.id)).length,
     unavailableRequired: required.filter((p) => p.ref.kind === 'CANONICAL' && unavailable.has(p.ref.itemId)).length,
-    unresolvedRequiredChoices,
-    percent: required.length === 0 || unresolved ? null : Math.floor((requiredCompleted / required.length) * 100),
+    unresolvedRequiredChoices: [],
+    percent: required.length === 0 ? null : Math.floor((requiredCompleted / required.length) * 100),
   };
 }
 
@@ -783,11 +727,10 @@ export function personalRoadmapNextPlacement(document: PersonalRoadmapDocument, 
   const unsupported = new Set(document.privateItems.filter(item => item.purpose === 'UNSUPPORTED_SKILL').map(item => item.id));
   const cursor = progress.cursorPlacementId;
   if (cursor && placements.has(cursor) && !(placements.get(cursor)!.ref.kind === 'PRIVATE' && unsupported.has((placements.get(cursor)!.ref as Extract<PersonalItemRef, { kind: 'PRIVATE' }>).privateItemId))) return cursor;
-  const selected = selectedPlacementIds(document, progress.selectedChoices);
   const unavailable = new Set(resolutions.filter((r) => r.state === 'UNAVAILABLE').map((r) => r.itemId));
   const groupOrder = new Map(orderedRoadmapGroups(document.groups).map((group, index) => [group.id, index]));
   return [...document.placements].sort((a, b) => (groupOrder.get(a.groupId) ?? 0) - (groupOrder.get(b.groupId) ?? 0) || a.order - b.order).find((p) => {
-    if (!selected.has(p.id) || progress.skippedPlacementIds.includes(p.id)) return false;
+    if (progress.skippedPlacementIds.includes(p.id)) return false;
     if (p.ref.kind === 'PRIVATE') return !unsupported.has(p.ref.privateItemId) && safeRecordValue(progress.statuses, p.id) !== 'COMPLETED';
     return safeRecordValue(progress.statuses, p.id) !== 'COMPLETED' && !unavailable.has(p.ref.itemId);
   })?.id ?? null;
@@ -795,18 +738,15 @@ export function personalRoadmapNextPlacement(document: PersonalRoadmapDocument, 
 
 export function personalRoadmapWarnings(document: PersonalRoadmapDocument, progress: PersonalRoadmapProgress, resolutions: PersonalResolution[] = [], currentPrerequisites?: Record<string, string[]>): PersonalRoadmapWarning[] {
   const warnings: PersonalRoadmapWarning[] = [];
-  const selected = selectedPlacementIds(document, progress.selectedChoices);
   const cursor = document.placements.find(p => p.id === progress.cursorPlacementId);
   if (cursor?.ref.kind === 'CANONICAL' && resolutions.some(r => r.itemId === (cursor.ref as Extract<PersonalItemRef, {kind:'CANONICAL'}>).itemId && r.state === 'UNAVAILABLE')) warnings.push({ reason: 'CURSOR_UNAVAILABLE', placementId: cursor.id });
-  for (const choice of document.choiceSets) if (choice.required && !safeRecordValue(progress.selectedChoices, choice.id)) warnings.push({ reason: 'UNRESOLVED_REQUIRED_CHOICE', relatedId: choice.id });
   for (const placement of document.placements) {
-    if (!selected.has(placement.id)) continue;
     const prerequisites = currentPrerequisites?.[placement.id] ?? placement.origin?.prerequisites.map(prerequisite => prerequisite.itemId) ?? [];
     for (const prerequisiteItemId of prerequisites) {
       const candidate = document.placements.find(candidate => candidate.ref.kind === 'CANONICAL' && candidate.ref.itemId === prerequisiteItemId);
       if (!candidate) {
         warnings.push({ reason: 'MISSING_PREREQUISITE', placementId: placement.id, relatedId: prerequisiteItemId });
-      } else if (!selected.has(candidate.id)) warnings.push({ reason: 'INACTIVE_PREREQUISITE', placementId: placement.id, relatedId: candidate.id });
+      }
     }
     if (placement.ref.kind === 'CANONICAL') {
       const itemId = placement.ref.itemId;
@@ -815,6 +755,5 @@ export function personalRoadmapWarnings(document: PersonalRoadmapDocument, progr
       if (resolution?.state === 'UNVERIFIED') warnings.push({ reason: 'ITEM_UNVERIFIED', placementId: placement.id, relatedId: itemId });
     }
   }
-  for (const relation of document.relations) if (relation.type === 'PREREQUISITE' && selected.has(relation.toPlacementId) && !selected.has(relation.fromPlacementId)) warnings.push({ reason: 'INACTIVE_PREREQUISITE', placementId: relation.toPlacementId, relatedId: relation.fromPlacementId });
   return warnings;
 }

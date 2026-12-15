@@ -112,8 +112,7 @@ export async function prepareCareerDraft(catalog: RoadmapCatalogSnapshot, actor:
   const publicRoutes = dataset.roadmaps.filter(({ status }) => status === 'SUPPORTED' || status === 'PREVIEW')
     .sort((a, b) => Number(b.status === 'SUPPORTED') - Number(a.status === 'SUPPORTED') || a.id.localeCompare(b.id));
   const items = new Map(dataset.items.map((item) => [item.id, item]));
-  const exposures = publicRoutes.flatMap((roadmap) => roadmap.placements.filter((placement) => !placement.branchId
-    || roadmap.branches.some(({ id, status }) => id === placement.branchId && (status === 'SUPPORTED' || status === 'PREVIEW')))
+  const exposures = publicRoutes.flatMap((roadmap) => roadmap.placements
     .map((placement) => ({ roadmap, placement })));
   const document: PersonalRoadmapDocument = {
     planNote: '', groups: [], placements: [], relations: [], branches: [], choiceSets: [], privateItems: [], skillSources: [],

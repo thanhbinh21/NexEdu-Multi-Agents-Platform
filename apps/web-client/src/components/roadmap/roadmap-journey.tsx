@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ExternalLink, List, Network, X, BookOpen, CheckCircle2, CopyPlus } from 'lucide-react';
+import { ExternalLink, List, Network, X, BookOpen, CopyPlus } from 'lucide-react';
 import { roadmapNextItem, type RoadmapDetailView, type RoadmapItemView } from '@lms/types';
 import { getRoadmapItem } from '@/app/actions/roadmap';
 import { Button } from '@/components/ui/button';
@@ -34,19 +34,9 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
   const learner = useRequiredLearner();
   const progress = learner.progress;
   const progressState = learner.phase;
-  const hasUnavailableRequiredChoice = view.roadmap.choiceSets.some(choice => choice.required && choice.candidates.length === 0);
-  const [message, setMessage] = useState('');
-  const pending = learner.busy || !!learner.pendingEdit;
   const [itemRetry, setItemRetry] = useState(0);
   const [reader, setReader] = useState<{ id: string; data?: RoadmapItemView; error?: string } | null>(null);
   const cache = useRef(new Map<string, RoadmapItemView>());
-
-  const choices = Object.fromEntries(
-    view.roadmap.choiceSets.flatMap(choice => {
-      const value = params.get(`choice.${choice.id}`) ?? progress?.choices[choice.id];
-      return choice.candidates.some(candidate => candidate.id === value) ? [[choice.id, value!]] : [];
-    })
-  );
 
   const href = (id: string) => `/roadmaps/${view.roadmap.slug}/items/${id}`;
 
@@ -112,17 +102,7 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
     return () => cancelAnimationFrame(frame);
   }, [itemId]);
 
-  async function choose(group: string, candidate: string | null) {
-    updateUrl({ [`choice.${group}`]: candidate });
-    if (!progress || progressState !== 'ready') {
-      setMessage('Hướng đang xem được giữ trong URL; chưa lưu vào tiến độ tài khoản.');
-      return;
-    }
-    const saved = await learner.save({ choiceChanges: { [group]: candidate } });
-    setMessage(saved ? 'Đã lưu lựa chọn' : 'Chưa lưu được lựa chọn. Hướng đang xem được giữ trên URL; thay đổi vẫn có thể khôi phục.');
-  }
-
-  const next = progress ? roadmapNextItem(view.roadmap, progress.statuses, choices, null, progress.skippedPlacementIds) : null;
+  const next = progress ? roadmapNextItem(view.roadmap, progress.statuses, {}, null, progress.skippedPlacementIds) : null;
   const ordered = orderedRoadmapPlacements(view.roadmap);
   const currentIndex = ordered.findIndex(p => p.itemId === itemId);
   const previous = ordered[currentIndex - 1], following = ordered[currentIndex + 1];
@@ -170,24 +150,12 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
               Hỏi AI về lộ trình
             </Link>
           </Button>
-          {hasUnavailableRequiredChoice ? (
-            <div className="flex flex-col gap-1">
-              <Button type="button" variant="outline" disabled aria-describedby="roadmap-follow-disabled-reason" className="font-semibold shadow-2xs">
-                <CopyPlus className="size-4" aria-hidden="true" />
-                Chọn theo học
-              </Button>
-              <p id="roadmap-follow-disabled-reason" className="max-w-xs text-xs text-muted-foreground">
-                Chưa thể chọn theo học vì một nhánh bắt buộc chưa được công bố.
-              </p>
-            </div>
-          ) : (
-            <Button asChild variant="outline" className="font-semibold shadow-2xs">
-              <Link prefetch={false} href={buildPersonalFollowHref(view.roadmap.id, view.roadmap.choiceSets, choices)}>
-                <CopyPlus className="size-4" aria-hidden="true" />
-                Chọn theo học
-              </Link>
-            </Button>
-          )}
+          <Button asChild variant="outline" className="font-semibold shadow-2xs">
+            <Link prefetch={false} href={buildPersonalFollowHref(view.roadmap.id)}>
+              <CopyPlus className="size-4" aria-hidden="true" />
+              Chọn theo học
+            </Link>
+          </Button>
           {next && (
             <Button asChild variant="outline" className="border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 font-semibold shadow-2xs">
               <Link href={href(next)}>
@@ -207,104 +175,12 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
         </p>
       </div>
 
-      {/* Choice Sets / Branch Selection */}
-      {view.roadmap.choiceSets.map(choice => {
-        if (!choice.candidates.length) {
-          return (
-            <section key={choice.id} role="status" aria-label={choice.title} className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-950">
-              <h2 className="font-semibold">Nhánh đang chuẩn bị/chưa công bố</h2>
-              <p className="mt-1 text-amber-900">{choice.title} chưa có lựa chọn công khai. Bạn vẫn có thể đọc phần kiến thức chung; lựa chọn sẽ xuất hiện khi có nhánh được công bố.</p>
-            </section>
-          );
-        }
-
-        const isSingleBranch = choice.candidates.length === 1;
-
-        if (isSingleBranch) {
-          return null;
-        }
-
-        return (
-          <fieldset key={choice.id} className="rounded-3xl border border-white/80 bg-white/75 p-5 shadow-xs backdrop-blur-xl md:p-6">
-            <legend className="px-2 font-bold text-foreground text-base tracking-tight flex items-center gap-2">
-              <span>{choice.title}</span>
-              <span className="text-xs font-normal text-muted-foreground">({choice.candidates.length} hướng học)</span>
-            </legend>
-            <p className="mb-4 text-xs text-muted-foreground">
-              Chọn hướng chuyên sâu phù hợp với mục tiêu của bạn. Có thể chuyển đổi bất cứ lúc nào mà không mất tiến độ.
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {choice.candidates.map(candidate => {
-                const branch = candidate.kind === 'BRANCH' ? view.roadmap.branches.find(b => b.id === candidate.branchId) : null;
-                const title = branch?.title ?? (candidate.kind === 'ITEM' ? view.items.find(i => i.id === candidate.itemId)?.title : candidate.id);
-                const isSelected = choices[choice.id] === candidate.id;
-                return (
-                  <label
-                    key={candidate.id}
-                    className={cn(
-                      'relative flex cursor-pointer flex-col justify-between rounded-2xl border p-4 transition-all duration-200 select-none shadow-2xs',
-                      isSelected
-                        ? 'border-primary bg-primary/[0.05] ring-2 ring-primary/30 shadow-xs'
-                        : 'border-border/70 bg-card/80 hover:border-primary/40 hover:bg-muted/30'
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          className="size-4 accent-primary"
-                          type="radio"
-                          name={choice.id}
-                          value={candidate.id}
-                          checked={isSelected}
-                          disabled={pending}
-                          onChange={() => void choose(choice.id, candidate.id)}
-                        />
-                        <span className="font-bold text-foreground text-sm leading-snug">{title}</span>
-                      </div>
-                      {isSelected && (
-                        <span className="flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-primary/10 px-2 py-0.5 rounded-full shrink-0">
-                          <CheckCircle2 className="size-3" aria-hidden="true" />
-                          Đang chọn
-                        </span>
-                      )}
-                    </div>
-
-                    {branch && branch.scope.inScope.length > 0 && (
-                      <div className="mt-3 pt-2.5 border-t border-border/50 flex flex-col gap-1.5 text-xs">
-                        <p className="text-muted-foreground line-clamp-2 text-[11px]">
-                          {branch.scope.inScope.join(', ')}
-                        </p>
-                      </div>
-                    )}
-                  </label>
-                );
-              })}
-            </div>
-            {choices[choice.id] && (
-              <Button className="mt-3 text-xs" variant="ghost" size="sm" disabled={pending} onClick={() => void choose(choice.id, null)}>
-                Đặt lại lựa chọn mặc định
-              </Button>
-            )}
-          </fieldset>
-        );
-      })}
-
-      {progress && <RoadmapProgressSummary roadmap={view.roadmap} choices={choices} onOpen={id => updateUrl({ item: id })} showRecovery={!itemId} />}
+      {progress && <RoadmapProgressSummary roadmap={view.roadmap} onOpen={id => updateUrl({ item: id })} showRecovery={!itemId} />}
 
       {/* Status feedback & actions */}
-      {message && (
-        <p role="status" aria-label="Trạng thái Roadmap" className="text-sm font-medium text-primary bg-primary/5 p-3 rounded-lg border border-primary/20">
-          {message}
-        </p>
-      )}
       {progressState === 'error' && (
         <Button className="self-start" variant="outline" onClick={() => void learner.refresh()}>
           Tải lại tiến độ
-        </Button>
-      )}
-      {progress && progressState === 'ready' && Object.entries(choices).some(([group, candidate]) => progress.choices[group] !== candidate) && (
-        <Button className="self-start" variant="outline" disabled={pending} onClick={() => { const [group, candidate] = Object.entries(choices).find(([group, candidate]) => progress.choices[group] !== candidate)!; void choose(group, candidate); }}>
-          Lưu lựa chọn đang xem
         </Button>
       )}
 
@@ -320,7 +196,7 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
       {sections ? (
         <RoadmapSections roadmap={view.roadmap} items={view.items} progress={progress} itemHref={href} onOpen={open} />
       ) : (
-        <RoadmapGraph roadmap={view.roadmap} items={view.items} choices={choices} activeItem={itemId} progress={progress} onOpen={open} />
+        <RoadmapGraph roadmap={view.roadmap} items={view.items} activeItem={itemId} progress={progress} onOpen={open} />
       )}
 
       {/* Reader Drawer */}
@@ -339,11 +215,6 @@ function RoadmapJourneyContent({ view }: { view: RoadmapDetailView }) {
                   <Badge variant="outline" className="text-xs">
                     {importanceLabels[ordered[currentIndex].importance]}
                   </Badge>
-                )}
-                {ordered[currentIndex]?.branchId && (
-                  <span className="text-xs text-muted-foreground">
-                    · {view.roadmap.branches.find(b => b.id === ordered[currentIndex].branchId)?.title}
-                  </span>
                 )}
               </div>
             )}

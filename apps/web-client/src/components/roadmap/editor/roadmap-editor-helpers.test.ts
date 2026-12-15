@@ -57,24 +57,18 @@ const sampleDataset: RoadmapDataset = {
       status: 'SUPPORTED',
       scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
       groups: [{ id: 'grp-1', title: 'Foundation', order: 0 }],
-      choiceSets: [{ id: 'choice-db', title: 'Database option', required: true, candidates: [{ id: 'candidate-item-1', kind: 'ITEM', itemId: 'item-1' }] }],
-      branches: [
-        {
-          id: 'branch-java',
-          title: 'Java Branch',
-          choiceSetId: 'choice-1',
-          status: 'PREVIEW',
-          scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
-          coverageManifest: { requirements: [{ id: 'req-runtime', topic: 'Runtime', importance: 'REQUIRED', status: 'PARTIAL', outcomes: [{ id: 'out-runtime', description: 'Handle asynchronous I/O', scopeOutcomeIds: [], status: 'PARTIAL', mappings: [{ itemId: 'item-2', outcomeId: 'out-2', coreIdeaIds: [], resourceIds: [] }] }] }], benchmarks: [] },
-        },
-      ],
+      choiceSets: [],
+      branches: [],
       placements: [
-        { id: 'p-1', itemId: 'item-1', groupId: 'grp-1', order: 0, importance: 'REQUIRED', context: 'Set up the service foundation', choiceMembership: { choiceSetId: 'choice-db', candidateId: 'candidate-item-1' } },
-        { id: 'p-2', itemId: 'item-2', groupId: 'grp-1', order: 1, importance: 'REQUIRED', branchId: 'branch-java', context: '' },
+        { id: 'p-1', itemId: 'item-1', groupId: 'grp-1', order: 0, importance: 'REQUIRED', context: 'Set up the service foundation' },
+        { id: 'p-2', itemId: 'item-2', groupId: 'grp-1', order: 1, importance: 'REQUIRED', context: '' },
       ],
       relations: [],
       links: [],
-      coverageManifest: { requirements: [{ id: 'req-storage', topic: 'Storage', importance: 'REQUIRED', status: 'PARTIAL', outcomes: [{ id: 'out-storage', description: 'Persist application data', scopeOutcomeIds: [], status: 'PARTIAL', mappings: [{ itemId: 'item-1', outcomeId: 'out-1', coreIdeaIds: [], resourceIds: [] }] }] }], benchmarks: [] },
+      coverageManifest: { requirements: [
+        { id: 'req-storage', topic: 'Storage', importance: 'REQUIRED', status: 'PARTIAL', outcomes: [{ id: 'out-storage', description: 'Persist application data', scopeOutcomeIds: [], status: 'PARTIAL', mappings: [{ itemId: 'item-1', outcomeId: 'out-1', coreIdeaIds: [], resourceIds: [] }] }] },
+        { id: 'req-runtime', topic: 'Runtime', importance: 'REQUIRED', status: 'PARTIAL', outcomes: [{ id: 'out-runtime', description: 'Handle asynchronous I/O', scopeOutcomeIds: [], status: 'PARTIAL', mappings: [{ itemId: 'item-2', outcomeId: 'out-2', coreIdeaIds: [], resourceIds: [] }] }] },
+      ], benchmarks: [] },
     },
     {
       id: 'roadmap-fullstack',
@@ -131,7 +125,7 @@ describe('roadmap-editor-helpers', () => {
     expect(restored?.roadmaps.find((roadmap) => roadmap.id === 'roadmap-backend')?.status).toBe('PREVIEW');
   });
 
-  it('getItemRoadmapUsage finds all roadmaps and branches referencing an item', () => {
+  it('getItemRoadmapUsage finds all roadmaps referencing an item', () => {
     const item1Usage = getItemRoadmapUsage(sampleDataset, 'item-1');
     expect(item1Usage).toHaveLength(2);
     expect(item1Usage[0].roadmapId).toBe('roadmap-backend');
@@ -139,15 +133,12 @@ describe('roadmap-editor-helpers', () => {
     expect(item1Usage[0]).toMatchObject({
       groupTitle: 'Foundation',
       context: 'Set up the service foundation',
-      choiceTitle: 'Database option',
-      candidateTitle: 'Item 1',
       coverageOutcomes: [{ topic: 'Storage', description: 'Persist application data', status: 'PARTIAL' }],
     });
 
     const item2Usage = getItemRoadmapUsage(sampleDataset, 'item-2');
     expect(item2Usage).toHaveLength(1);
-    expect(item2Usage[0].branchTitle).toBe('Java Branch');
-    expect(item2Usage[0].coverageOutcomes).toEqual([{ topic: 'Runtime', description: 'Handle asynchronous I/O', status: 'PARTIAL', branchTitle: 'Java Branch' }]);
+    expect(item2Usage[0].coverageOutcomes).toEqual([{ topic: 'Runtime', description: 'Handle asynchronous I/O', status: 'PARTIAL' }]);
 
     const item3Usage = getItemRoadmapUsage(sampleDataset, 'item-3');
     expect(item3Usage).toHaveLength(0);

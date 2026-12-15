@@ -1839,13 +1839,6 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                 ) : (
                   <ul className="mt-4 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
                     {recommendations.map((recommendation) => {
-                      const roadmap = dataset?.roadmaps.find(({ id }) => id === recommendation.roadmapId);
-                      const routeChoices = roadmap?.choiceSets.flatMap((choice) => {
-                        const candidate = choice.candidates.find(({ id }) => id === recommendation.selectedChoices[choice.id]);
-                        const label = candidate?.kind === 'ITEM' ? graphLabels[candidate.itemId]
-                          : candidate?.kind === 'BRANCH' ? roadmap.branches.find(({ id }) => id === candidate.branchId)?.title : undefined;
-                        return label ? [label] : [];
-                      }) ?? [];
                       const coveragePercent = recommendation.contentCoveragePercent
                         ?? (recommendation.totalWeight > 0 ? Math.round((100 * recommendation.matchedWeight) / recommendation.totalWeight) : 0);
                       return (
@@ -1876,13 +1869,11 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                             {recommendation.missingHighlights && recommendation.missingHighlights.length > 0 && (
                               <p className="mt-1.5 text-xs text-muted-foreground">Chưa nằm trong lộ trình này: {recommendation.missingHighlights.join(', ')}</p>
                             )}
-                            {routeChoices.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Nhánh được tính điểm: {routeChoices.join(', ')}.</p>}
                           </div>
                           <details className="text-xs">
                             <summary className="w-fit cursor-pointer rounded-sm font-medium text-primary focus-visible:outline-2">Xem cách tính</summary>
                             <p className="mt-2 text-muted-foreground">Phạm vi điểm dùng các nhu cầu JD đã chọn còn khoảng trống trong CV (nếu có); nếu không còn khoảng trống thì dùng toàn bộ nhu cầu JD đã chọn. Cộng kỹ năng Học/Ôn bạn tự thêm. Với CV-only, tính trên yêu cầu CV đã chọn cùng kỹ năng Học/Ôn tự thêm. Các lựa chọn OR nằm chung một nhóm. MUST có trọng số 2, nhóm khác 1; khớp đủ nhận toàn điểm, khớp một phần nhận nửa điểm. Đây không phải số kỹ năng, số học liệu hay mức độ thành thạo.</p>
                             {typeof recommendation.roleRelevanceScore === 'number' && <p className="mt-1 text-muted-foreground">Điểm phù hợp định hướng là gợi ý theo nội dung đã duyệt, không phải xác suất được tuyển dụng.</p>}
-                            {recommendation.limitedSearch && <p className="mt-1 text-muted-foreground">Điểm dựa trên các nhánh đã đối chiếu.</p>}
                             <ul className="mt-2 flex flex-col gap-2">
                               {recommendation.breakdown?.map((entry, index) => (
                                 <li key={index}>
@@ -1897,7 +1888,7 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                           </details>
                           <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
                             <Button asChild size="sm" variant="outline" className="rounded-lg">
-                              <Link href={buildPersonalFollowHref(recommendation.roadmapId, roadmap?.choiceSets ?? [], recommendation.selectedChoices)}>
+                              <Link href={buildPersonalFollowHref(recommendation.roadmapId)}>
                                 Chọn theo học
                               </Link>
                             </Button>

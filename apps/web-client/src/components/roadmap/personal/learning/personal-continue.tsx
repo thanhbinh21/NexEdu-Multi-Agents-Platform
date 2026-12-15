@@ -50,7 +50,7 @@ export function PersonalContinue({ view, onCustomize }: { view: PersonalRoadmapV
             <Badge variant="secondary" className="bg-primary/10 text-blue-700 border-primary/20 font-bold text-xs py-1 px-2.5 rounded-lg">
               <Compass className="mr-1.5 size-3.5" /> Hành trình cá nhân hóa
             </Badge>
-            {view.summary.requiredTotal > 0 && completed > 0 && completed === total && !view.summary.unresolvedRequiredChoices.length ? (
+            {view.summary.requiredTotal > 0 && completed > 0 && completed === total ? (
               <Badge variant="outline" className="text-emerald-700 bg-emerald-50/80 border-emerald-500/30 text-xs font-semibold py-1 px-2.5 rounded-lg">
                 <CheckCircle2 className="mr-1.5 size-3.5 text-emerald-600" /> Đã hoàn thành toàn bộ lộ trình
               </Badge>
@@ -81,9 +81,7 @@ export function PersonalContinue({ view, onCustomize }: { view: PersonalRoadmapV
               </h2>
               <p className="text-xs sm:text-sm font-semibold text-foreground/90">
                 {view.summary.percent === null
-                  ? view.summary.unresolvedRequiredChoices.length
-                    ? 'Chọn tuyến học để xác định tiến độ mục bắt buộc.'
-                    : 'Chưa có phần bắt buộc để tính tiến độ.'
+                  ? 'Chưa có phần bắt buộc để tính tiến độ.'
                   : `Đã hoàn thành ${view.summary.requiredCompleted}/${view.summary.requiredTotal} mục bắt buộc (${percent}%)`}
               </p>
               <p className="text-xs text-muted-foreground leading-relaxed">{`Khuyến nghị: ${view.summary.recommendedCompleted}/${view.summary.recommendedTotal} · Tùy chọn: ${view.summary.optionalCompleted}/${view.summary.optionalTotal}. Tiến độ tự báo cáo; bỏ qua không tính hoàn thành.`}</p>
@@ -128,8 +126,6 @@ export function PersonalContinue({ view, onCustomize }: { view: PersonalRoadmapV
             <div className="text-right text-xs text-muted-foreground max-w-[200px]">
               {onlyUnsupported
                 ? 'Lộ trình chưa có nội dung học để bắt đầu.'
-                : view.summary.unresolvedRequiredChoices.length
-                ? 'Chọn tuyến học ở sơ đồ bên dưới.'
                 : 'Chọn mục bất kỳ trong sơ đồ để đọc hoặc ôn tập.'}
             </div>
           )}

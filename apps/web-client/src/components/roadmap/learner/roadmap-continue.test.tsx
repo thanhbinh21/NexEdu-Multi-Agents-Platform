@@ -7,7 +7,7 @@ vi.mock('@/lib/redux/hooks', () => ({ useAppSelector: (selector: (state: unknown
 
 const entry: RoadmapResumeEntry = {
   roadmapId: 'roadmap.backend', slug: 'backend', title: 'Backend', updatedAt: '2026-10-14T10:00:00Z',
-  cursorItemId: 'http-api', nextItemId: 'sql', choices: { track: 'java' },
+  cursorItemId: 'http-api', nextItemId: 'sql', choices: {},
   summary: { requiredTotal: 10, requiredCompleted: 0, recommendedTotal: 2, recommendedCompleted: 0,
     optionalTotal: 1, optionalCompleted: 0, unresolvedRequiredChoices: [], percent: 0 },
 };
@@ -26,7 +26,7 @@ describe('homepage roadmap continuation', () => {
     expect(html).not.toContain('Đang học');
     expect(html).not.toContain('role="progressbar"');
     expect(html).toContain('item=http-api');
-    expect(html).toContain('choice.track=java');
+    expect(html).not.toContain('choice.');
     expect(html).not.toContain('item=sql');
   });
 
@@ -38,11 +38,10 @@ describe('homepage roadmap continuation', () => {
     expect(html).toContain('item=http-api');
   });
 
-  it('does not invent an overall percentage while a required branch is unresolved', () => {
-    const unresolved = { ...entry, summary: { ...entry.summary, requiredCompleted: 2, percent: null, unresolvedRequiredChoices: ['track'] } };
-    const html = renderToStaticMarkup(<RoadmapContinueContent entries={[unresolved]} progressByRoadmap={{ [entry.roadmapId]: progress({ sql: 'COMPLETED' }) }} />);
+  it('omits percentage bar when percent is null', () => {
+    const partial = { ...entry, summary: { ...entry.summary, requiredCompleted: 2, percent: null, unresolvedRequiredChoices: [] } };
+    const html = renderToStaticMarkup(<RoadmapContinueContent entries={[partial]} progressByRoadmap={{ [entry.roadmapId]: progress({ sql: 'COMPLETED' }) }} />);
     expect(html).toContain('2/10');
-    expect(html).toContain('Chưa chọn đủ nhánh');
     expect(html).not.toContain('role="progressbar"');
     expect(html).not.toContain('20%');
   });

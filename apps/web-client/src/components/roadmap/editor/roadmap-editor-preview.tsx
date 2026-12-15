@@ -129,7 +129,6 @@ export function RoadmapEditorPreview({ collection, row, dataset }: { collection:
             .map((p) => (
               <p key={p.id} className="text-sm">
                 {p.order + 1}. {dataset.items.find((i) => i.id === p.itemId)?.title ?? p.itemId} · {p.importance}
-                {p.branchId ? ` · ${p.branchId}` : ''}
               </p>
             ))}
           {value.coverageManifest?.requirements?.map((r) => (

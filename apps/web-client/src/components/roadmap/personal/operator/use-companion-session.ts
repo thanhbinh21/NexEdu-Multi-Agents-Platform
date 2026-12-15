@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  CompanionAccountConsent,
   CompanionCapabilities,
   CompanionConsentScope,
   CompanionContextRef,
@@ -27,6 +28,7 @@ import type {
 } from '@lms/types';
 import {
   COMPANION_SHARED_CONSENT_SCOPE,
+  companionAccountConsentSchema,
   companionAttachmentViewSchema,
   companionCapabilitiesSchema,
   companionContextResolutionSchema,
@@ -277,8 +279,15 @@ export function useCompanionSession(params: {
   const imagePolicyVersion = imagePolicy ? `${imagePolicy.termsVersion}:${imagePolicy.profileVersion}` : '';
   const imageConsentAccepted = Boolean(imagePolicyVersion && imageConsentVersion === imagePolicyVersion);
   const serverConsent = conversation?.conversationId === conversationId && conversation.status === 'ACTIVE' ? conversation.consent : undefined;
-  const consentAcceptedForConversation = Boolean(versions && (consentVersion === versions || serverConsent
-    && Date.parse(serverConsent.expiresAt) > Date.now() && agentConsentVersion(serverConsent) === versions));
+  const accountConsentMatches = Boolean(
+    capabilities?.termsVersion
+    && capabilities?.profileVersion
+    && capabilitySnapshot?.accountConsent?.accepted === true
+    && capabilitySnapshot.accountConsent.termsVersion === capabilities.termsVersion
+    && capabilitySnapshot.accountConsent.profileVersion === capabilities.profileVersion,
+  );
+  const accountConsentAccepted = Boolean(versions && (consentVersion === versions || accountConsentMatches));
+  const consentAcceptedForConversation = accountConsentAccepted;
   const roadmapConsentAcceptedForConversation = Boolean(versions && serverConsent?.scope === COMPANION_SHARED_CONSENT_SCOPE
     && serverConsent.operatorConsent?.termsVersion === operatorCapabilities?.termsVersion
     && serverConsent.operatorConsent?.profileVersion === operatorCapabilities?.profileVersion
@@ -738,6 +747,20 @@ export function useCompanionSession(params: {
 
   const acceptConversationConsent = useCallback(async () => {
     if (!actorId || !capabilities?.termsVersion || !capabilities.profileVersion) return false;
+    const accountSaved = await api<CompanionAccountConsent>('/consent', {
+      method: 'POST',
+      body: JSON.stringify({
+        termsVersion: capabilities.termsVersion,
+        profileVersion: capabilities.profileVersion,
+        accepted: true,
+      }),
+    });
+    const parsedAccountConsent = companionAccountConsentSchema.safeParse(accountSaved.data);
+    if (!accountSaved.success || !parsedAccountConsent.success || !parsedAccountConsent.data.accepted) {
+      setError(accountSaved.message || 'Không thể lưu đồng ý sử dụng AI cho tài khoản. Hãy thử lại.');
+      return false;
+    }
+    setCapabilities(previous => previous ? { ...previous, accountConsent: parsedAccountConsent.data } : previous);
     const hasRoadmapCapability = !useUnifiedConsent
       && Boolean(operatorCapabilities?.enabled && operatorCapabilities.termsVersion && operatorCapabilities.profileVersion);
     const scope: CompanionConsentScope = hasRoadmapCapability ? COMPANION_SHARED_CONSENT_SCOPE : 'CHAT_ONLY';
@@ -774,6 +797,21 @@ export function useCompanionSession(params: {
     setError('');
     return true;
   }, [actorId, api, capabilities, conversation, conversationId, operatorCapabilities, refresh, useUnifiedConsent]);
+
+  const revokeAccountConsent = useCallback(async () => {
+    if (!actorId) return false;
+    const result = await api<CompanionAccountConsent>('/consent', { method: 'DELETE' });
+    const parsed = companionAccountConsentSchema.safeParse(result.data);
+    if (!result.success || !parsed.success) {
+      setError(result.message || 'Không thể thu hồi đồng ý sử dụng AI lúc này. Vui lòng thử lại.');
+      return false;
+    }
+    setConsentVersion('');
+    creationConsentGrant.current = null;
+    setCapabilities(previous => previous ? { ...previous, accountConsent: parsed.data } : previous);
+    setError('');
+    return true;
+  }, [actorId, api]);
 
   useEffect(() => {
     if (!actorId || !conversationId || conversation?.conversationId === conversationId) return;
@@ -896,7 +934,6 @@ export function useCompanionSession(params: {
       setError('');
       setDraft('');
       setOptimisticTurn(null);
-      setConsentVersion('');
       setBackupConsentVersion('');
       setSelectedContexts([]);
       setSelectedFocusSources(null);
@@ -944,7 +981,6 @@ export function useCompanionSession(params: {
     clearSelectedImage();
     setConversation(null);
     setConversationId('');
-    setConsentVersion('');
     setBackupConsentVersion('');
     setError('');
     setDraft('');
@@ -1076,7 +1112,7 @@ export function useCompanionSession(params: {
       setError(feedbackTask ? 'Góp ý lộ trình không hỗ trợ gửi ảnh.' : 'Vui lòng đọc và đồng ý riêng với thông tin xử lý ảnh trước khi gửi.');
       return false;
     }
-    if (!feedbackTask && !consentAccepted && consentVersion !== versions) return false;
+    if (!feedbackTask && !consentAccepted && !accountConsentAccepted) return false;
     let submitEditVersion = draftEditVersionRef.current;
     if (!feedbackTask) {
       commandLock.current = true;
@@ -1161,7 +1197,7 @@ export function useCompanionSession(params: {
       commandLock.current = false;
       return false;
     }
-    if (!consentAccepted && consentVersion !== versions) {
+    if (!consentAccepted && !accountConsentAccepted) {
       setDraft(textToSend.trim());
       setOptimisticTurn(null);
       setBusy(false);
@@ -1170,7 +1206,7 @@ export function useCompanionSession(params: {
     }
 
     commandLock.current = true; setBusy(true); setError('');
-    if (consentAccepted) setConsentVersion(versions);
+    if (consentAccepted || accountConsentAccepted) setConsentVersion(versions);
     let sendAccepted = false;
     try {
       let current = conversation;
@@ -1431,6 +1467,10 @@ export function useCompanionSession(params: {
       if (result.data && typeof result.data === 'object' && 'reason' in result.data && result.data.reason === 'CONSENT_STALE') {
         currentConversationId.current = ''; creationId.current = ''; pending.current = null; setAcceptedTurnId(null);
         setConversation(null); setConversationId(''); setConsentVersion(''); setSelectedFocusSources(null);
+        setCapabilities(previous => previous ? {
+          ...previous,
+          accountConsent: { accepted: false, termsVersion: null, profileVersion: null, acceptedAt: null, revokedAt: null },
+        } : previous);
         try { sessionStorage.removeItem(storageKey); } catch {}
         onSyncUrlConversation(null);
         await workspaceDraft.save({
@@ -1502,8 +1542,8 @@ export function useCompanionSession(params: {
       }
     }
   }, [
-    actionPending, activeTurnPending, actorId, api, capabilities, clearPendingImageHint, clearSelectedImage,
-    consentVersion, backupConsentVersion, conversation, conversationId, feedbackTask, imageConsentAccepted, imagePolicy,
+    actionPending, activeTurnPending, accountConsentAccepted, actorId, api, capabilities, clearPendingImageHint, clearSelectedImage,
+    backupConsentVersion, conversation, conversationId, feedbackTask, imageConsentAccepted, imagePolicy,
     loadHistory, newConversationEnabled, newConversationEngine, onSyncUrlConversation, pendingRoadmapConfig, pendingWorkspaceSubmit, refresh, rememberAcceptedTurn,
     revokeCompanionClones, selectConversation, selectedContexts, selectedFocusSources, selectedImage, storageKey, versions, workspaceContent, workspaceDraft,
   ]);
@@ -2406,6 +2446,7 @@ export function useCompanionSession(params: {
     consentAcceptedForConversation,
     roadmapConsentAcceptedForConversation,
     acceptConversationConsent,
+    revokeAccountConsent,
     markConversationConsentAccepted: () => setConsentVersion(versions),
     cloneFlows,
     saveCloneFlow,

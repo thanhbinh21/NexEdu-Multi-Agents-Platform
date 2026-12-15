@@ -1,5 +1,7 @@
+import { legacyRoadmapSlug, legacyRoadmapHref } from '@/components/roadmap/legacy-roadmap';
 import Link from 'next/link';
-import { ArrowLeft, ArrowRight, Sparkles, Route, Layers, GitBranch } from 'lucide-react';
+import { redirect } from 'next/navigation';
+import { ArrowLeft, ArrowRight, Sparkles, Route, Layers } from 'lucide-react';
 import { getRoadmap, getRoadmapCatalog } from '@/app/actions/roadmap';
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { RoadmapJourney } from '@/components/roadmap/roadmap-journey';
@@ -8,8 +10,14 @@ import { RoadmapRetry } from '@/components/roadmap/learner/roadmap-retry';
 import { Badge } from '@/components/ui/badge';
 import { getRoadmapKindTheme } from '@/components/roadmap/reader/roadmap-tech-theme';
 
-export default async function RoadmapPage({ params }: { params: Promise<{ slug: string }> }) {
+export default async function RoadmapPage({ params, searchParams }: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { slug } = await params;
+  const query = await searchParams;
+  const target = await legacyRoadmapSlug(slug, query);
+  if (target) redirect(legacyRoadmapHref(target, query.view));
   const [result, catalog] = await Promise.all([getRoadmap(slug), getRoadmapCatalog()]);
   const related =
     result.data?.roadmap.links.flatMap(link => {
@@ -73,13 +81,6 @@ export default async function RoadmapPage({ params }: { params: Promise<{ slug: 
               <span className="rounded-xl border border-border/60 bg-background/80 px-3 py-1 font-mono text-xs font-semibold text-foreground/85 shadow-2xs">
                 {roadmap.placements.length} chủ đề học
               </span>
-
-              {roadmap.branches.length > 1 && (
-                <span className="flex items-center gap-1.5 rounded-xl border border-primary/20 bg-primary/5 px-3 py-1 text-xs font-semibold text-primary shadow-2xs">
-                  <GitBranch className="size-3.5" aria-hidden="true" />
-                  {roadmap.branches.length} chuyên ngành
-                </span>
-              )}
             </div>
           </header>
 

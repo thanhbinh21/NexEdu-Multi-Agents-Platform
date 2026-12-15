@@ -715,17 +715,12 @@ export function RoadmapEditor({
                         <div className="min-w-0 flex-1 space-y-1">
                           <span className="font-bold text-foreground">{u.roadmapTitle}</span>
                           <span className="ml-2 font-mono text-[10px] text-muted-foreground">({u.roadmapSlug})</span>
-                          {u.branchTitle && (
-                            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
-                              Nhánh: {u.branchTitle}
-                            </span>
-                          )}
                           <p className="text-[11px] text-foreground">Placement: <span className="font-mono">{u.placementId}</span> · Nhóm: {u.groupTitle} · {u.importance}</p>
                           {u.context && <p className="text-[11px] text-muted-foreground">Vai trò: {u.context}</p>}
                           {u.choiceTitle && <p className="text-[11px] text-muted-foreground">Lựa chọn: {u.choiceTitle} · {u.candidateTitle}</p>}
                           {u.coverageOutcomes.length > 0 && <ul className="list-disc pl-4 text-[11px] text-foreground">
                             {u.coverageOutcomes.map((outcome, outcomeIndex) => <li key={`${outcome.topic}-${outcome.description}-${outcomeIndex}`}>
-                              Độ phủ{outcome.branchTitle ? ` · ${outcome.branchTitle}` : ''}: {outcome.topic} — {outcome.description} ({outcome.status})
+                              Độ phủ {outcome.topic} — {outcome.description} ({outcome.status})
                             </li>)}
                           </ul>}
                         </div>

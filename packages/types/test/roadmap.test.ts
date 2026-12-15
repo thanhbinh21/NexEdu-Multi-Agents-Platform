@@ -48,54 +48,32 @@ describe('public Roadmap projection',()=>{
     resources:['core','preview','draft','retired'].map(id=>({id:`resource.${id}`,sourceId:`source.resource.${id}`})),
     itemResourceMappings:['core','preview','draft','retired'].map(id=>({itemId:`item.${id}`,resourceId:`resource.${id}`,status:'REVIEWED'})).concat({itemId:'item.core',resourceId:'resource.missing',status:'REVIEWED'})};
 
-  it('hides unreleased branches and prunes the dependent graph and catalog rows',()=>{
+  it('strips legacy branches and choiceSets when projecting public roadmaps and rejects them in validation',()=>{
     const projected=publicRoadmapDataset(dataset);
     const route=projected.roadmaps.find(row=>row.id==='roadmap.frontend')!;
-    expect(route.branches.map(branch=>branch.id)).toEqual(['branch.preview','branch.supported']);
-    expect(route.placements.map(placement=>placement.id)).toEqual(['placement.core','placement.preview','placement.supported']);
-    expect(route.choiceSets[0].candidates.map((candidate:any)=>candidate.id)).toEqual(['candidate.preview','candidate.supported']);
-    expect(route.relations.map((relation:any)=>relation.id)).toEqual(['relation.preview','relation.supported']);
+    expect(route.branches).toEqual([]);
+    expect(route.choiceSets).toEqual([]);
+    expect(route.placements.map(placement=>placement.id)).toEqual(['placement.core','placement.preview','placement.supported','placement.draft','placement.retired']);
     expect(route.links.map((link:any)=>link.targetRoadmapId)).toEqual(['roadmap.public']);
-    expect(projected.items.map(row=>row.id)).toEqual(['item.core','item.preview','item.supported']);
-    expect(projected.itemResourceMappings.map(row=>row.resourceId)).toEqual(['resource.core','resource.preview']);
-    expect(projected.resources.map(row=>row.id)).toEqual(['resource.core','resource.preview']);
-    expect(projected.sources.map(row=>row.id)).toEqual(['source.item.core','source.item.preview','source.item.supported','source.resource.core','source.resource.preview']);
-  });
-
-  it('leaves a required choice unresolved when every candidate branch is unreleased',()=>{
-    const allUnreleased=structuredClone(dataset);
-    allUnreleased.roadmaps[0].branches=allUnreleased.roadmaps[0].branches.filter((branch:any)=>branch.id==='branch.draft'||branch.id==='branch.retired');
-    allUnreleased.roadmaps[0].choiceSets[0].candidates=allUnreleased.roadmaps[0].choiceSets[0].candidates.filter((candidate:any)=>candidate.id==='candidate.draft'||candidate.id==='candidate.retired');
-    allUnreleased.roadmaps[0].placements=allUnreleased.roadmaps[0].placements.filter((placement:any)=>placement.id==='placement.core'||placement.id==='placement.draft'||placement.id==='placement.retired');
-    const route=publicRoadmapDataset(allUnreleased).roadmaps[0];
-    expect(route.choiceSets[0].candidates).toEqual([]);
-    expect(roadmapProgressSummary(route,{ 'item.core':'COMPLETED' },{})).toMatchObject({requiredTotal:1,requiredCompleted:1,unresolvedRequiredChoices:['choice.framework'],percent:null});
-  });
-
-  it('accepts empty required choices only on PREVIEW roadmaps',()=>{
-    const allUnreleased=structuredClone(dataset);
-    allUnreleased.roadmaps[0].branches=allUnreleased.roadmaps[0].branches.filter((branch:any)=>branch.id==='branch.draft'||branch.id==='branch.retired');
-    allUnreleased.roadmaps[0].choiceSets[0].candidates=[];
-    allUnreleased.roadmaps[0].placements=allUnreleased.roadmaps[0].placements.filter((placement:any)=>placement.id==='placement.core');
-    const projected=publicRoadmapDataset(allUnreleased);
-    const choiceError='Invalid choice: roadmap.frontend/choice.framework';
-    expect(validateRoadmapDataset(projected)).not.toContain(choiceError);
-    expect(validateRoadmapDataset({...projected,roadmaps:projected.roadmaps.map(route=>({...route,status:'SUPPORTED'}))})).toContain(choiceError);
+    expect(validateRoadmapDataset(dataset)).toEqual(expect.arrayContaining([
+      'Branching is not supported: roadmap.frontend/branches',
+      'Branching is not supported: roadmap.frontend/choiceSets',
+    ]));
   });
 });
 
 describe('roadmap learner progress summaries',()=>{
   const roadmap:any={placements:[
     {id:'p1',itemId:'required',importance:'REQUIRED',order:0},
-    {id:'p2',itemId:'branch',importance:'REQUIRED',order:1,choiceMembership:{choiceSetId:'choice',candidateId:'candidate'}},
+    {id:'p2',itemId:'extra',importance:'REQUIRED',order:1},
     {id:'p3',itemId:'optional',importance:'OPTIONAL',order:2},
     {id:'p4',itemId:'recommended',importance:'RECOMMENDED',order:3},
-  ],choiceSets:[{id:'choice',required:true,candidates:[{id:'candidate'}]}]};
+  ],choiceSets:[]};
 
-  it('separates importance counts and leaves unresolved required choices without a percentage',()=>{
-    expect(roadmapProgressSummary(roadmap,{required:'COMPLETED',branch:'COMPLETED',optional:'COMPLETED',recommended:'REVIEWED'},{})).toEqual({
-      requiredTotal:1,requiredCompleted:1,recommendedTotal:1,recommendedCompleted:0,optionalTotal:1,optionalCompleted:1,
-      unresolvedRequiredChoices:['choice'],percent:null,
+  it('separates importance counts without branch choices',()=>{
+    expect(roadmapProgressSummary(roadmap,{required:'COMPLETED',extra:'COMPLETED',optional:'COMPLETED',recommended:'REVIEWED'},{})).toEqual({
+      requiredTotal:2,requiredCompleted:2,recommendedTotal:1,recommendedCompleted:0,optionalTotal:1,optionalCompleted:1,
+      unresolvedRequiredChoices:[],percent:100,
     });
   });
 
@@ -108,22 +86,9 @@ describe('roadmap learner progress summaries',()=>{
     expect(roadmapNextItem(route,{}, {}, 'first', [])).toBe('first');
   });
 
-  it('returns no percentage when the selected route has no required Items',()=>{
+  it('returns no percentage when the route has no required Items',()=>{
     const route:any={...roadmap,choiceSets:[],placements:[{id:'p1',itemId:'optional',importance:'OPTIONAL',order:0}]};
     expect(roadmapProgressSummary(route,{optional:'COMPLETED'},{})).toMatchObject({requiredTotal:0,requiredCompleted:0,optionalTotal:1,percent:null});
-  });
-
-  it('changes the denominator with the selected alternative while retaining shared completion',()=>{
-    const route:any={...roadmap,placements:[
-      {id:'core',itemId:'shared.core',importance:'REQUIRED',order:0},
-      {id:'java',itemId:'branch.java',importance:'REQUIRED',order:1,choiceMembership:{choiceSetId:'choice',candidateId:'java'}},
-      {id:'kotlin.one',itemId:'branch.kotlin.one',importance:'REQUIRED',order:2,choiceMembership:{choiceSetId:'choice',candidateId:'kotlin'}},
-      {id:'kotlin.two',itemId:'branch.kotlin.two',importance:'REQUIRED',order:3,choiceMembership:{choiceSetId:'choice',candidateId:'kotlin'}},
-    ],choiceSets:[{id:'choice',required:true,candidates:[{id:'java'},{id:'kotlin'}]}]};
-    const statuses={ 'shared.core':'COMPLETED' as const };
-    expect(roadmapProgressSummary(route,statuses,{choice:'java'})).toMatchObject({requiredTotal:2,requiredCompleted:1,percent:50});
-    expect(roadmapProgressSummary(route,statuses,{choice:'kotlin'})).toMatchObject({requiredTotal:3,requiredCompleted:1,percent:33});
-    expect(roadmapNextItem(route,statuses,{choice:'kotlin'},'branch.java')).toBe('branch.kotlin.one');
   });
 
   it('keeps a skipped required Item in the denominator while its shared status remains incomplete',()=>{

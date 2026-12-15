@@ -770,8 +770,7 @@ export function useOperatorWorkflow(params: {
   const ownedEditSourcePlacements = useMemo(() => {
     const source = ownedEditSourceRoadmaps.find(roadmap => roadmap.id === ownedEditSourceRoadmapId);
     if (!source || !ownedEditPlan) return [];
-    return source.placements.filter(placement => !placement.branchId && !placement.choiceMembership
-      && dataset?.items.some(item => item.id === placement.itemId)
+    return source.placements.filter(placement => dataset?.items.some(item => item.id === placement.itemId)
       && !ownedEditPlan.document.placements.some(target => target.ref.kind === 'CANONICAL' && target.ref.itemId === placement.itemId));
   }, [dataset, ownedEditPlan, ownedEditSourceRoadmapId, ownedEditSourceRoadmaps]);
   const ownedEditGroups = useMemo(() => (ownedEditPlan?.document.groups ?? []).filter(group => {

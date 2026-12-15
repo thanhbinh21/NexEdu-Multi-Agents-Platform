@@ -538,6 +538,14 @@ export class UnifiedCompanionService {
     return consent.routeSet;
   }
 
+  private async assertAccountConsent(ownerId: string, termsVersion: string, profileVersion: string,
+    db: Pick<PrismaService, 'aiAccountConsent'> = this.prisma) {
+    const consent = await db.aiAccountConsent.findUnique({ where: { ownerId } });
+    if (consent && (consent.revokedAt || consent.termsVersion !== termsVersion || consent.profileVersion !== profileVersion)) {
+      throw operatorError('CONSENT_STALE');
+    }
+  }
+
   async createConversation(actor: TaskActor, raw: CreateCompanionConversationRequest) {
     const request = createCompanionConversationRequestSchema.parse(raw);
     const profile = await this.consentProfile(actor);
@@ -631,6 +639,7 @@ export class UnifiedCompanionService {
       if (!current || current.ownerId !== actor.userId) throw operatorError('NOT_FOUND', 404);
       if (current.revision !== request.expectedRevision || current.status !== 'ACTIVE' || current.payloadExpiresAt <= new Date()
         || current.profileVersion !== conversation.profileVersion || current.termsVersion !== conversation.termsVersion) throw operatorError('STALE_TASK');
+      await this.assertAccountConsent(actor.userId, current.termsVersion, current.profileVersion, tx);
       const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } });
       if (!authority || authority.state !== 'ACTIVE' || !await readBackgroundTransportLane(tx)) throw operatorError('UNAVAILABLE', 503);
       const [activeTurns, activeOperator] = await Promise.all([
@@ -1057,13 +1066,17 @@ export class UnifiedCompanionService {
       }
     }
     const routeSet = await this.routeConsentFor(run, specification.taskClass);
+    await this.assertAccountConsent(actor.userId, run.termsVersion, run.profileVersion);
     const prior = await this.prisma.aiRunStepReservation.findUnique({ where: { runId_logicalStepId: { runId: run.id, logicalStepId } } });
     const intent: AiInferenceIntentV1 = { schemaVersion: 1, requestId: prior?.providerRequestId ?? randomUUID(), runId: run.id, logicalStepId,
       ownerId: actor.userId, conversationId: run.conversationId, runRevision: run.revision, workflowEpoch: run.workflowEpoch,
       contextHash: packet.packetHash, consent: { accepted: true, termsVersion: run.termsVersion, profileVersion: run.profileVersion,
         routeSet },
       deadlineAt: run.deadlineAt.toISOString(), dataClass: packet.dataClass ?? 'GENERAL', ...specification };
-    await this.ledger.reserveInference(intent);
+    await this.ledger.reserveInference(intent, async tx => {
+      await operatorAdmissionLock(tx);
+      await this.assertAccountConsent(actor.userId, run.termsVersion, run.profileVersion, tx);
+    });
     try {
       const view = await this.cpm.submitUnifiedInference('ai-service', intent, ['ai:companion:use'], signal, childExecution);
       const failedRequest = view.status === 'FAILED' && view.harness
@@ -1167,6 +1180,7 @@ export class UnifiedCompanionService {
     let run = await this.prisma.aiUnifiedRun.findUnique({ where: { turnId: lease.turnId } });
     if (!run || run.ownerId !== actor.userId || run.conversationId !== lease.conversationId || run.writerGeneration !== lease.writerGeneration) throw operatorError('STALE_TASK');
     if (run.status !== 'QUEUED' || run.deadlineAt <= new Date()) throw operatorError('STALE_TASK');
+    await this.assertAccountConsent(actor.userId, run.termsVersion, run.profileVersion);
     const resumePacket = aiContextPacketV1Schema.safeParse(run.contextPacket);
     const resumeContextHash = run.contextHash;
     const claimed = await this.prisma.aiUnifiedRun.updateMany({ where: { id: run.id, revision: run.revision, status: 'QUEUED', writerGeneration: lease.writerGeneration },
@@ -1825,8 +1839,7 @@ export class UnifiedCompanionService {
           const placements = read.rows.map(row => ({
             placementId: row.placementId, itemId: row.itemRef.id, itemTitle: row.itemTitle,
             groupId: row.group.id, groupTitle: row.group.title, group: row.group, order: row.order,
-            importance: row.importance, ...(row.branchId ? { branchId: row.branchId } : {}),
-            ...(row.choiceMembership ? { choiceMembership: row.choiceMembership } : {}), relations: row.relations,
+            importance: row.importance, relations: row.relations,
           }))
             .sort((left, right) => left.order - right.order || left.placementId.localeCompare(right.placementId));
           observations.push({ capability: 'read_owned_roadmap', status: read.status, data: {

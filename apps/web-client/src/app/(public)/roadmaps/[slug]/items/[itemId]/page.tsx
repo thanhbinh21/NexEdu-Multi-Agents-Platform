@@ -1,6 +1,7 @@
+import { legacyRoadmapSlug, legacyRoadmapHref } from '@/components/roadmap/legacy-roadmap';
 import Link from 'next/link';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { ArrowLeft, ArrowRight, CornerDownRight } from 'lucide-react';
 import { getRoadmap, getRoadmapItem } from '@/app/actions/roadmap';
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
@@ -19,6 +20,9 @@ export default async function RoadmapItemPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { slug, itemId } = await params;
+  const query = await searchParams;
+  const target = await legacyRoadmapSlug(slug, query, itemId);
+  if (target) redirect(legacyRoadmapHref(target, query.view, itemId));
   const [roadmap, result] = await Promise.all([getRoadmap(slug), getRoadmapItem(itemId)]);
 
   if (!roadmap.success || !roadmap.data) {
@@ -94,15 +98,8 @@ export default async function RoadmapItemPage({
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
-  const query = await searchParams;
   const returnParams = new URLSearchParams();
   if (query.view === 'sections' || query.view === 'graph') returnParams.set('view', query.view);
-  for (const choice of roadmap.data.roadmap.choiceSets) {
-    const value = query['choice.' + choice.id];
-    if (typeof value === 'string' && choice.candidates.some((candidate) => candidate.id === value)) {
-      returnParams.set('choice.' + choice.id, value);
-    }
-  }
   const queryString = returnParams.size ? `?${returnParams.toString()}` : '';
   const returnHref = `/roadmaps/${slug}${queryString}#roadmap-item-${itemId}`;
 

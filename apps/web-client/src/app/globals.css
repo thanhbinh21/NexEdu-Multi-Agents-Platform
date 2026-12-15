@@ -423,26 +423,37 @@ body {
 }
 
 .workspace-surface {
-  background: linear-gradient(180deg, #f3f7fe 0%, #f6f8fc 220px, #f6f8fc 100%);
-  color: #0b1b3b;
+  background:
+    radial-gradient(50% 50% at 90% -5%, rgba(184, 212, 248, 0.55), transparent 68%),
+    radial-gradient(58% 58% at -10% 42%, rgba(214, 232, 255, 0.48), transparent 70%),
+    linear-gradient(rgba(50, 100, 220, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(50, 100, 220, 0.04) 1px, transparent 1px),
+    linear-gradient(145deg, #b8d4f8 0%, #d6e8ff 36%, #e8f2ff 68%, #c8dcf8 100%);
+  background-size: auto, auto, 40px 40px, 40px 40px, auto;
+  color: #071a45;
 }
 
 .surface-card {
-  background: #ffffff;
-  border: 1px solid hsl(214 28% 89%);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.06);
 }
 
 .surface-card-interactive {
-  background: #ffffff;
-  border: 1px solid hsl(214 28% 89%);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.06);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 
 .surface-card-interactive:hover {
+  background: rgba(255, 255, 255, 0.96);
   border-color: hsl(var(--primary) / 0.35);
-  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.14);
+  box-shadow: 0 8px 24px -12px rgba(29, 78, 216, 0.18);
 }
 
 .learner-workspace-main {

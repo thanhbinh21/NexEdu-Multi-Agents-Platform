@@ -86,15 +86,14 @@ describe('personal roadmap shared contract', () => {
     expect(personalRoadmapNextPlacement(doc, { ...progress, cursorPlacementId: 'canonical.last' })).toBe('canonical.last');
   });
 
-  it('explains inactive prerequisites and unavailable manual cursor without selecting a replacement', () => {
+  it('explains missing prerequisites and unavailable manual cursor without selecting a replacement', () => {
     const doc: PersonalRoadmapDocument = { ...blank,
       placements: [
-        { id: 'canonical.core', ref: { kind: 'CANONICAL', itemId: 'core' }, groupId: 'group-root', order: 0, importance: 'REQUIRED', context: '', choiceMembership: { choiceSetId: 'route', candidateId: 'candidate' } },
-        { id: 'canonical.advanced', ref: { kind: 'CANONICAL', itemId: 'advanced' }, groupId: 'group-root', order: 1, importance: 'REQUIRED', context: '', origin: { roadmapId: 'roadmap.source', placementId: 'placement.source', prerequisites: [{ itemId: 'core', reason: 'Foundation' }] } },
-      ], choiceSets: [{ id: 'route', title: 'Route', required: true, candidates: [{ id: 'candidate', kind: 'ITEM', placementId: 'canonical.core' }] }],
+        { id: 'canonical.advanced', ref: { kind: 'CANONICAL', itemId: 'advanced' }, groupId: 'group-root', order: 0, importance: 'REQUIRED', context: '', origin: { roadmapId: 'roadmap.source', placementId: 'placement.source', prerequisites: [{ itemId: 'core', reason: 'Foundation' }] } },
+      ],
     };
     const progress = { selectedChoices: {}, skippedPlacementIds: [], cursorPlacementId: 'canonical.advanced' };
-    expect(personalRoadmapWarnings(doc, progress).map(w => w.reason)).toContain('INACTIVE_PREREQUISITE');
+    expect(personalRoadmapWarnings(doc, progress).map(w => w.reason)).toContain('MISSING_PREREQUISITE');
     const resolutions = [{ itemId: 'advanced', state: 'UNAVAILABLE' as const }];
     expect(personalRoadmapNextPlacement(doc, progress, resolutions)).toBe('canonical.advanced');
     expect(personalRoadmapWarnings(doc, progress, resolutions).map(w => w.reason)).toContain('CURSOR_UNAVAILABLE');
@@ -123,7 +122,9 @@ describe('personal roadmap shared contract', () => {
     expect(validatePersonalRoadmapDocument({ ...doc, placements: [{ ...doc.placements[0], origin: { ...doc.placements[0].origin, content: 'forged' } }] }).errors.length).toBeGreaterThan(0);
     expect(validatePersonalRoadmapDocument({ ...doc, placements: [{ ...doc.placements[0], choiceMembership: 'wrong' }] }).errors.length).toBeGreaterThan(0);
     const choices = { ...doc, branches: [{ id: 'branch', title: 'B', choiceSetId: 'c' }], choiceSets: [{ id: 'c', title: 'C', required: true, candidates: [{ id: 'candidate', kind: 'BRANCH', branchId: 'branch' }] }] };
-    expect(validatePersonalRoadmapDocument(choices).errors.map(e => e.reason)).toContain('NO_CANDIDATE_ROUTE');
+    expect(validatePersonalRoadmapDocument(choices).errors.map(e => e.reason)).toContain('BRANCHING_NOT_SUPPORTED');
+    const oldRoute = { ...choices, placements: [{ ...doc.placements[0], branchId: 'branch', choiceMembership: { choiceSetId: 'c', candidateId: 'candidate' } }] };
+    expect(validatePersonalRoadmapDocument(oldRoute).errors.map(e => e.reason)).toContain('BRANCHING_NOT_SUPPORTED');
     expect(validatePersonalRoadmapDocument({ ...doc, legacyImport: { kind: 'FAKE', sourceId: 's', sourceFingerprint: 'hash', rows: [] } }).errors.length).toBeGreaterThan(0);
   });
   it('keeps the grammar of immutable historical references and rejects private network links and excessive active definitions', () => {
@@ -194,19 +195,18 @@ describe('personal roadmap shared contract', () => {
     expect(result.warnings.map((warning) => warning.reason)).toContain('RELATION_REVERSES_ORDER');
   });
 
-  it('keeps skipped items incomplete and unresolved required choices percentage null', () => {
+  it('keeps skipped items in the denominator and computes percent without branch choices', () => {
     const doc: PersonalRoadmapDocument = {
       ...blank,
       placements: [
         { id: 'canonical.core', ref: { kind: 'CANONICAL', itemId: 'core' }, groupId: 'group-root', order: 0, importance: 'REQUIRED', context: '' },
-        { id: 'canonical.java', ref: { kind: 'CANONICAL', itemId: 'java' }, groupId: 'group-root', order: 1, importance: 'REQUIRED', context: '', choiceMembership: { choiceSetId: 'language', candidateId: 'java-candidate' } },
+        { id: 'canonical.java', ref: { kind: 'CANONICAL', itemId: 'java' }, groupId: 'group-root', order: 1, importance: 'REQUIRED', context: '' },
       ],
-      choiceSets: [{ id: 'language', title: 'Language', required: true, candidates: [{ id: 'java-candidate', kind: 'ITEM', placementId: 'canonical.java' }] }],
     };
     const summary = personalRoadmapProgressSummary(doc, {
-      statuses: { 'canonical.core': 'COMPLETED', 'canonical.java': 'COMPLETED' }, selectedChoices: {}, skippedPlacementIds: ['canonical.core'],
+      statuses: { 'canonical.core': 'COMPLETED', 'canonical.java': 'NOT_STARTED' }, selectedChoices: {}, skippedPlacementIds: ['canonical.core'],
     });
-    expect(summary).toMatchObject({ requiredTotal: 1, requiredCompleted: 1, skippedRequired: 1, percent: null });
+    expect(summary).toMatchObject({ requiredTotal: 2, requiredCompleted: 1, skippedRequired: 1, unresolvedRequiredChoices: [], percent: 50 });
     expect(validatePersonalRoadmapDocument(doc).errors).toEqual([]);
   });
 

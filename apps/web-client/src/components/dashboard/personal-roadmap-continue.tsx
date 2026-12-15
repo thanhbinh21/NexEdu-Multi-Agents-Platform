@@ -103,7 +103,7 @@ export function PersonalRoadmapContinueContent({
 }) {
   const visiblePlans = plans.slice(0, 2);
 
-  return <section className="rounded-2xl border border-slate-200/85 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]" aria-labelledby="personal-roadmap-continue-title">
+  return <section className="rounded-2xl border border-white/85 bg-white/88 p-5 shadow-sm backdrop-blur-sm" aria-labelledby="personal-roadmap-continue-title">
     <div className="mb-3 flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
       <div>
         <h2 id="personal-roadmap-continue-title" className="text-sm font-semibold text-slate-900">Lộ trình của tôi</h2>

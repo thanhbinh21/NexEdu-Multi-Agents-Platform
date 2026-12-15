@@ -629,20 +629,12 @@ describe('career intelligence contracts', () => {
     });
   });
 
-  it('does not combine mutually exclusive branch coverage into one recommendation', async () => {
+  it('evaluates flat standalone roadmaps cleanly with empty selectedChoices', async () => {
     const catalog = dataset();
     const roadmap = catalog.roadmaps[0];
-    roadmap.choiceSets = [{ id: 'language', title: 'Language', required: true, candidates: [
-      { id: 'java-option', kind: 'BRANCH', branchId: 'java-branch' },
-      { id: 'kotlin-option', kind: 'BRANCH', branchId: 'kotlin-branch' },
-    ] }];
-    roadmap.branches = [
-      { id: 'java-branch', title: 'Java', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
-      { id: 'kotlin-branch', title: 'Kotlin', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
-    ];
     roadmap.placements = [
-      { id: 'java-placement', itemId: 'java', groupId: 'main', order: 0, importance: 'REQUIRED', context: '', branchId: 'java-branch' },
-      { id: 'kotlin-placement', itemId: 'kotlin', groupId: 'main', order: 1, importance: 'REQUIRED', context: '', branchId: 'kotlin-branch' },
+      { id: 'java-placement', itemId: 'java', groupId: 'main', order: 0, importance: 'REQUIRED', context: '' },
+      { id: 'kotlin-placement', itemId: 'kotlin', groupId: 'main', order: 1, importance: 'REQUIRED', context: '' },
     ];
     const result = await matchCareerRoadmaps(catalog, {
       requirements: [requirement('java', 'Java'), requirement('kotlin', 'Kotlin')],
@@ -652,98 +644,26 @@ describe('career intelligence contracts', () => {
       ],
     });
 
-    expect(result.recommendations[0]).toMatchObject({ matchedWeight: 2, totalWeight: 4, selectedChoices: { language: 'kotlin-option' } });
+    expect(result.recommendations[0]).toMatchObject({ matchedWeight: 2, totalWeight: 4, selectedChoices: {} });
     expect(result.recommendations[0].mappings).toMatchObject([
       { requirementId: 'java', status: 'UNSUPPORTED' },
       { requirementId: 'kotlin', status: 'EXACT' },
     ]);
   });
 
-  it('does not suggest other alternatives when a selected route satisfies their OR group', async () => {
+  it('does not suggest items already present in the standalone roadmap', async () => {
     const catalog = dataset();
     const roadmap = catalog.roadmaps[0];
-    roadmap.choiceSets = [{ id: 'language', title: 'Language', required: true, candidates: [
-      { id: 'java-option', kind: 'BRANCH', branchId: 'java-branch' },
-      { id: 'kotlin-option', kind: 'BRANCH', branchId: 'kotlin-branch' },
-    ] }];
-    roadmap.branches = [
-      { id: 'java-branch', title: 'Java', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
-      { id: 'kotlin-branch', title: 'Kotlin', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
-    ];
     roadmap.placements = [
-      { id: 'java-placement', itemId: 'java', groupId: 'main', order: 0, importance: 'REQUIRED', context: '', branchId: 'java-branch' },
-      { id: 'kotlin-placement', itemId: 'kotlin', groupId: 'main', order: 1, importance: 'REQUIRED', context: '', branchId: 'kotlin-branch' },
+      { id: 'java-placement', itemId: 'java', groupId: 'main', order: 0, importance: 'REQUIRED', context: '' },
+      { id: 'kotlin-placement', itemId: 'kotlin', groupId: 'main', order: 1, importance: 'REQUIRED', context: '' },
     ];
     const result = await matchCareerRoadmaps(catalog, { requirements: [
       requirement('java', 'Java', 'MUST', 'language'), requirement('kotlin', 'Kotlin', 'MUST', 'language'),
     ] });
 
-    expect(result.recommendations[0].selectedChoices).toEqual({ language: 'java-option' });
+    expect(result.recommendations[0].selectedChoices).toEqual({});
     expect(result.recommendations[0].expectedMapping.itemIds).toEqual([]);
-  });
-
-  it('does not suggest an inactive base branch Item as a supplemental clone', async () => {
-    const catalog = dataset();
-    const roadmap = catalog.roadmaps[0];
-    roadmap.choiceSets = [{ id: 'language', title: 'Language', required: true, candidates: [
-      { id: 'java-option', kind: 'BRANCH', branchId: 'java-branch' },
-      { id: 'kotlin-option', kind: 'BRANCH', branchId: 'kotlin-branch' },
-    ] }];
-    roadmap.branches = [
-      { id: 'java-branch', title: 'Java', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
-      { id: 'kotlin-branch', title: 'Kotlin', choiceSetId: 'language', status: 'SUPPORTED', scope: roadmap.scope, coverageManifest: { requirements: [], benchmarks: [] } },
-    ];
-    roadmap.placements = [
-      { id: 'java-placement', itemId: 'java', groupId: 'main', order: 0, importance: 'REQUIRED', context: '', branchId: 'java-branch' },
-      { id: 'kotlin-placement', itemId: 'kotlin', groupId: 'main', order: 1, importance: 'REQUIRED', context: '', branchId: 'kotlin-branch' },
-    ];
-    const result = await matchCareerRoadmaps(catalog, { requirements: [
-      requirement('java', 'Java'), requirement('kotlin', 'Kotlin'),
-    ], mappings: [{ requirementId: 'kotlin', status: 'EXACT', itemIds: ['kotlin'] }] });
-
-    expect(result.recommendations[0].selectedChoices).toEqual({ language: 'java-option' });
-    expect(result.recommendations[0].expectedMapping.itemIds).toEqual([]);
-  });
-
-  it('keeps global mappings but does not recommend a public roadmap with an unavailable required choice', async () => {
-    const catalog = dataset();
-    const itemFrom = (id: string, title: string) => {
-      const base = structuredClone(catalog.items[0]!);
-      return {
-        ...base, id, title, aliases: [], summary: `${title} fundamentals`,
-        content: { ...base.content, scope: `${title} fundamentals`, inScope: [`${title} basics`], outcomes: [{ id: `${id}.outcome`, description: `${title} basics` }] },
-        provenance: { ...base.provenance, topic: title },
-      };
-    };
-    const frontend = catalog.roadmaps.find((roadmap) => roadmap.id === 'frontend')!;
-    const backend = catalog.roadmaps.find((roadmap) => roadmap.id === 'backend')!;
-    catalog.items.push(itemFrom('typescript', 'TypeScript'), itemFrom('docker', 'Docker'), itemFrom('redis', 'Redis'));
-    frontend.choiceSets = [{ id: 'language-choice', title: 'Language', required: true, candidates: [
-      { id: 'draft-option', kind: 'BRANCH', branchId: 'draft-language' },
-    ] }];
-    frontend.branches = [{ id: 'draft-language', title: 'Draft language', choiceSetId: 'language-choice', status: 'DRAFT', scope: frontend.scope, coverageManifest: { requirements: [], benchmarks: [] } }];
-    frontend.placements.push(
-      { id: 'typescript-core', itemId: 'typescript', groupId: 'main', order: 1, importance: 'REQUIRED', context: '' },
-      { id: 'draft-language-item', itemId: 'javascript', groupId: 'main', order: 2, importance: 'REQUIRED', context: '', branchId: 'draft-language', choiceMembership: { choiceSetId: 'language-choice', candidateId: 'draft-option' } },
-    );
-    backend.placements.push(
-      { id: 'docker-core', itemId: 'docker', groupId: 'main', order: 2, importance: 'REQUIRED', context: '' },
-      { id: 'redis-core', itemId: 'redis', groupId: 'main', order: 3, importance: 'REQUIRED', context: '' },
-    );
-
-    const projected = publicRoadmapDataset(catalog);
-    expect(projected.roadmaps.find((roadmap) => roadmap.id === 'frontend')?.choiceSets[0]?.candidates).toEqual([]);
-    expect(projected.items.map((item) => item.id)).toEqual(expect.arrayContaining(['typescript', 'docker', 'redis']));
-    const result = await matchCareerRoadmaps(projected, { requirements: [
-      requirement('typescript', 'TypeScript', 'MUST'), requirement('docker', 'Docker', 'NICE'), requirement('redis', 'Redis', 'NICE'),
-    ] });
-
-    expect(result.mappings).toMatchObject([
-      { requirementId: 'typescript', status: 'EXACT', itemIds: ['typescript'] },
-      { requirementId: 'docker', status: 'EXACT', itemIds: ['docker'] },
-      { requirementId: 'redis', status: 'EXACT', itemIds: ['redis'] },
-    ]);
-    expect(result.recommendations.some((recommendation) => recommendation.roadmapId === 'frontend')).toBe(false);
   });
 
   it('fingerprints only the selected base and supplemental public items', async () => {

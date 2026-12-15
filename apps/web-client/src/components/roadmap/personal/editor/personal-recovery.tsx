@@ -12,8 +12,6 @@ const sectionLabels: Record<string, string> = {
   privateItems: 'Mục học riêng',
   groups: 'Phần học',
   resourceSelections: 'Tài nguyên đã chọn',
-  choiceSets: 'Lựa chọn tuyến học',
-  branches: 'Nhánh học',
   relations: 'Quan hệ giữa các mục',
   planNote: 'Ghi chú lộ trình',
 };
@@ -22,7 +20,6 @@ const fieldLabels: Record<string, string> = {
   title: 'Tên',
   order: 'Thứ tự',
   groupId: 'Phần học',
-  branchId: 'Nhánh học',
   context: 'Ghi chú',
   importance: 'Mức độ',
   ref: 'Nội dung học',
@@ -35,9 +32,7 @@ function changeLabel(key: string, state: PersonalDraftState): string {
   const section = sectionLabels[field] ?? 'Nội dung lộ trình';
   const matchesItem = ({ id }: { id: string }) => itemPath === id || itemPath?.startsWith(`${id}.`);
   const name = field === 'groups' ? document?.groups.find(matchesItem)?.title
-    : field === 'privateItems' ? document?.privateItems.find(matchesItem)?.title
-      : field === 'choiceSets' ? document?.choiceSets.find(matchesItem)?.title
-        : field === 'branches' ? document?.branches.find(matchesItem)?.title : undefined;
+    : field === 'privateItems' ? document?.privateItems.find(matchesItem)?.title : undefined;
   const detail = fieldLabels[itemPath?.split('.').at(-1) ?? ''];
   return [section, name, detail].filter(Boolean).join(' · ');
 }

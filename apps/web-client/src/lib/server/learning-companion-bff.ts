@@ -17,23 +17,17 @@ import {
   aiUnifiedListQueryV1Schema,
   companionContextRefsSchema, revealCompanionPracticeRequestSchema,
   createCompanionConversationRequestSchema,
+  acceptCompanionAccountConsentRequestSchema,
   updateCompanionConversationConsentRequestSchema,
   createCompanionTurnRequestSchema,
   cancelCompanionTurnRequestSchema,
   companionRoadmapActionRequestSchema,
   initCompanionAttachmentRequestSchema,
   completeCompanionAttachmentRequestSchema,
-  startResearchInputV1Schema,
-  researchCancelInputV1Schema,
-  companionConversationQuerySchema,
-  acceptResearchDelegationV1Schema,
-  declineResearchDelegationV1Schema,
-  researchTasksListQueryV1Schema,
 } from '@lms/types';
 import {
   callApi,
   fetchAuthenticatedCompanionAttachment,
-  fetchAuthenticatedResearchReportPdf,
   uploadAuthenticatedCompanionAttachment,
 } from '@/lib/server/api-client';
 import { parseOperatorBody } from './learning-operator-bff';
@@ -94,6 +88,15 @@ export async function companionConsent(request: NextRequest, conversationId: str
   if ('response' in parsed) return parsed.response;
   return proxy(request, `${prefix}/conversations/${conversationId}/consent`, 'POST', parsed.data);
 }
+export async function companionAccountConsent(request: NextRequest) {
+  const parsed = await parseOperatorBody(request, acceptCompanionAccountConsentRequestSchema);
+  if ('response' in parsed) return parsed.response;
+  return proxy(request, `${prefix}/consent`, 'POST', parsed.data);
+}
+export async function companionRevokeAccountConsent(request: NextRequest) {
+  if (request.headers.get('origin') !== (process.env.APP_ORIGIN || request.nextUrl.origin) || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') return invalid(403);
+  return proxy(request, `${prefix}/consent`, 'DELETE');
+}
 export async function companionDelete(request: NextRequest, conversationId: string) {
   if (!uuid.safeParse(conversationId).success) return invalid();
   if (request.headers.get('origin') !== (process.env.APP_ORIGIN || request.nextUrl.origin) || request.headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') return invalid(403);
@@ -110,163 +113,6 @@ export async function companionRevealPractice(request: NextRequest, conversation
   const parsed = await parseOperatorBody(request, revealCompanionPracticeRequestSchema);
   if ('response' in parsed) return parsed.response;
   return proxy(request, `${prefix}/conversations/${conversationId}/practice/${turnId}/reveal`, 'POST', parsed.data);
-}
-
-export async function companionResearchCapabilities(request: NextRequest) {
-  if (Array.from(request.nextUrl.searchParams.keys()).length > 0) return invalid();
-  return proxy(request, `${prefix}/research/capabilities`, 'GET');
-}
-
-export async function companionResearchList(request: NextRequest, conversationId: string) {
-  if (!uuid.safeParse(conversationId).success) return invalid();
-  const entries = Array.from(request.nextUrl.searchParams.entries());
-  if (new Set(entries.map(([key]) => key)).size !== entries.length) return invalid();
-  const parsedQuery = companionConversationQuerySchema.safeParse(Object.fromEntries(entries));
-  if (!parsedQuery.success) return invalid();
-  const query = parsedQuery.data.cursor ? `?cursor=${encodeURIComponent(parsedQuery.data.cursor)}` : '';
-  return proxy(request, `${prefix}/conversations/${conversationId}/research${query}`, 'GET');
-}
-
-export async function companionResearchStart(request: NextRequest, conversationId: string) {
-  if (!uuid.safeParse(conversationId).success) return invalid();
-  const parsed = await parseOperatorBody(request, startResearchInputV1Schema);
-  if ('response' in parsed) return parsed.response;
-  return proxy(request, `${prefix}/conversations/${conversationId}/research`, 'POST', parsed.data);
-}
-
-export async function companionResearchDetail(request: NextRequest, conversationId: string, researchTaskId: string) {
-  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(researchTaskId).success) return invalid();
-  return proxy(request, `${prefix}/conversations/${conversationId}/research/${researchTaskId}`, 'GET');
-}
-
-export async function companionResearchCancel(request: NextRequest, conversationId: string, researchTaskId: string) {
-  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(researchTaskId).success) return invalid();
-  const parsed = await parseOperatorBody(request, researchCancelInputV1Schema);
-  if ('response' in parsed) return parsed.response;
-  return proxy(request, `${prefix}/conversations/${conversationId}/research/${researchTaskId}/cancel`, 'POST', parsed.data);
-}
-
-export async function companionDelegationList(request: NextRequest, conversationId: string) {
-  if (!uuid.safeParse(conversationId).success) return invalid();
-  const entries = Array.from(request.nextUrl.searchParams.entries());
-  if (new Set(entries.map(([key]) => key)).size !== entries.length) return invalid();
-  const allowedKeys = entries.every(([key]) => key === 'cursor');
-  if (!allowedKeys) return invalid();
-  const cursor = request.nextUrl.searchParams.get('cursor');
-  if (cursor !== null && (cursor.length < 1 || cursor.length > 512)) return invalid();
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-  return proxy(request, `${prefix}/conversations/${conversationId}/delegations${query}`, 'GET');
-}
-
-export async function companionDelegationAccept(
-  request: NextRequest,
-  conversationId: string,
-  delegationId: string,
-) {
-  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(delegationId).success) return invalid();
-  const parsed = await parseOperatorBody(request, acceptResearchDelegationV1Schema);
-  if ('response' in parsed) return parsed.response;
-  return proxy(
-    request,
-    `${prefix}/conversations/${conversationId}/delegations/${delegationId}/accept`,
-    'POST',
-    parsed.data,
-  );
-}
-
-export async function companionDelegationDecline(
-  request: NextRequest,
-  conversationId: string,
-  delegationId: string,
-) {
-  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(delegationId).success) return invalid();
-  const parsed = await parseOperatorBody(request, declineResearchDelegationV1Schema);
-  if ('response' in parsed) return parsed.response;
-  return proxy(
-    request,
-    `${prefix}/conversations/${conversationId}/delegations/${delegationId}/decline`,
-    'POST',
-    parsed.data,
-  );
-}
-
-export async function standaloneResearchList(request: NextRequest) {
-  const entries = Array.from(request.nextUrl.searchParams.entries());
-  if (new Set(entries.map(([key]) => key)).size !== entries.length) return invalid();
-  const parsed = researchTasksListQueryV1Schema.safeParse(Object.fromEntries(entries));
-  if (!parsed.success) return invalid();
-  const params = new URLSearchParams();
-  if (parsed.data.cursor) params.set('cursor', parsed.data.cursor);
-  if (parsed.data.scope) params.set('scope', parsed.data.scope);
-  if (parsed.data.limit !== undefined) params.set('limit', String(parsed.data.limit));
-  const query = params.toString() ? `?${params.toString()}` : '';
-  return proxy(request, `${prefix}/research/tasks${query}`, 'GET');
-}
-
-export async function standaloneResearchStart(request: NextRequest) {
-  const parsed = await parseOperatorBody(request, startResearchInputV1Schema);
-  if ('response' in parsed) return parsed.response;
-  return proxy(request, `${prefix}/research/tasks`, 'POST', parsed.data);
-}
-
-export async function standaloneResearchDetail(request: NextRequest, researchTaskId: string) {
-  if (!uuid.safeParse(researchTaskId).success) return invalid();
-  return proxy(request, `${prefix}/research/tasks/${researchTaskId}`, 'GET');
-}
-
-export async function standaloneResearchCancel(request: NextRequest, researchTaskId: string) {
-  if (!uuid.safeParse(researchTaskId).success) return invalid();
-  const parsed = await parseOperatorBody(request, researchCancelInputV1Schema);
-  if ('response' in parsed) return parsed.response;
-  return proxy(request, `${prefix}/research/tasks/${researchTaskId}/cancel`, 'POST', parsed.data);
-}
-
-export async function standaloneResearchReportPdf(request: NextRequest, researchTaskId: string) {
-  if (!uuid.safeParse(researchTaskId).success) return invalid();
-  const response = await fetchAuthenticatedResearchReportPdf(
-    null,
-    researchTaskId,
-    request.signal,
-    request.headers.get('x-expected-user-id') ?? undefined,
-  );
-  const responseHeaders = new Headers({
-    'Cache-Control': 'private, no-store',
-    'X-Content-Type-Options': 'nosniff',
-    Vary: 'Cookie, Origin',
-  });
-  const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
-  if (contentType && ['application/pdf', 'application/json'].includes(contentType)) {
-    responseHeaders.set('Content-Type', contentType);
-  }
-  const disposition = response.headers.get('content-disposition');
-  if (disposition && contentType === 'application/pdf') {
-    responseHeaders.set('Content-Disposition', disposition);
-  }
-  return new Response(response.body, { status: response.status, headers: responseHeaders });
-}
-
-export async function companionResearchReportPdf(request: NextRequest, conversationId: string, researchTaskId: string) {
-  if (!uuid.safeParse(conversationId).success || !uuid.safeParse(researchTaskId).success) return invalid();
-  const response = await fetchAuthenticatedResearchReportPdf(
-    conversationId,
-    researchTaskId,
-    request.signal,
-    request.headers.get('x-expected-user-id') ?? undefined,
-  );
-  const responseHeaders = new Headers({
-    'Cache-Control': 'private, no-store',
-    'X-Content-Type-Options': 'nosniff',
-    Vary: 'Cookie, Origin',
-  });
-  const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
-  if (contentType && ['application/pdf', 'application/json'].includes(contentType)) {
-    responseHeaders.set('Content-Type', contentType);
-  }
-  const disposition = response.headers.get('content-disposition');
-  if (disposition && contentType === 'application/pdf') {
-    responseHeaders.set('Content-Disposition', disposition);
-  }
-  return new Response(response.body, { status: response.status, headers: responseHeaders });
 }
 
 export async function companionAttachment(

@@ -71,7 +71,6 @@ export function RoadmapSections({ roadmap, items, progress, itemHref, onOpen, it
                             </div>
                             <Badge variant="outline" className="text-xs">
                               {importanceLabels[placement.importance]}
-                              {placement.branchId && ` · ${roadmap.branches.find(b => b.id === placement.branchId)?.title}`}
                             </Badge>
                           </div>
 

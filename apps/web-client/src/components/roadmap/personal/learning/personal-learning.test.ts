@@ -36,19 +36,19 @@ describe('personal learning presentation', () => {
     const { roadmap, progress, labels } = personalLearningPresentation(plan, null);
     expect(roadmap.placements.map(p => p.id)).toEqual(plan.document.placements.map(p => p.id));
     expect(roadmap.relations).toEqual(plan.document.relations);
-    expect(roadmap.choiceSets[0].candidates[1]).toEqual({ id: 'no', kind: 'ITEM', itemId: 'c' });
+    expect(roadmap.choiceSets).toEqual([]);
     expect(progress.statuses).toEqual({ a: 'COMPLETED', b: 'LEARNING' });
     expect(labels['private.old']).toBe('Legacy note');
     expect(plan.document.privateItems[0].description).toBe('Keep me');
   });
-  it('uses only selected branches through the actual saved cursor, without inferring completion', () => {
+  it('uses all canonical topics up to the saved cursor without branch filtering', () => {
     const before = JSON.stringify(plan);
     expect(personalReviewItems(plan, items, { kind: 'CURRENT' }).map(row => row.item.id)).toEqual(['a', 'b']);
     expect(JSON.stringify(plan)).toBe(before);
   });
-  it('requires a real cursor on the selected route and keeps single Node review independent of branch selection', () => {
+  it('requires a real cursor for CURRENT review and keeps single Node review independent', () => {
     expect(personalReviewItems({ ...plan, progress: { ...plan.progress, cursorPlacementId: null } }, items, { kind: 'CURRENT' })).toEqual([]);
-    expect(personalReviewItems({ ...plan, progress: { ...plan.progress, cursorPlacementId: 'canonical.c' } }, items, { kind: 'CURRENT' })).toEqual([]);
+    expect(personalReviewItems({ ...plan, progress: { ...plan.progress, cursorPlacementId: 'canonical.c' } }, items, { kind: 'CURRENT' }).map(row => row.item.id)).toEqual(['a', 'b', 'c']);
     expect(personalReviewItems(plan, items, { kind: 'NODE', placementId: 'canonical.c' }).map(row => row.item.id)).toEqual(['c']);
   });
   it('excludes private, unavailable, and unverified content from canonical review', () => {

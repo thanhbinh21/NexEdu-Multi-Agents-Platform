@@ -1,4 +1,4 @@
-import type { PersonalPlacement, PersonalRoadmapView, Roadmap, RoadmapChoiceCandidate, RoadmapDataset, RoadmapItem, RoadmapProgressStatus, RoadmapProgressView } from '@lms/types';
+import type { PersonalPlacement, PersonalRoadmapView, Roadmap, RoadmapDataset, RoadmapItem, RoadmapProgressStatus, RoadmapProgressView } from '@lms/types';
 import { orderedRoadmapGroups } from '../../roadmap-group-order';
 
 export const learningStatusLabels: Record<RoadmapProgressStatus, string> = {
@@ -19,14 +19,10 @@ export function personalLearningPresentation(view: PersonalRoadmapView, dataset:
     id: view.id, slug: view.id, title: view.title, description: view.document.planNote,
     kind: source?.kind ?? 'ROLE_BASED', status: source?.status ?? 'PREVIEW', scope, coverageManifest,
     groups: view.document.groups,
-    placements: view.document.placements.map(p => ({ id: p.id, itemId: personalItemId(p), groupId: p.groupId, order: p.order, importance: p.importance, context: p.context, ...(p.branchId ? { branchId: p.branchId } : {}), ...(p.choiceMembership ? { choiceMembership: p.choiceMembership } : {}) })),
+    placements: view.document.placements.map(p => ({ id: p.id, itemId: personalItemId(p), groupId: p.groupId, order: p.order, importance: p.importance, context: p.context })),
     relations: view.document.relations,
-    branches: view.document.branches.map(branch => ({ ...branch, status: source?.status ?? 'PREVIEW', scope, coverageManifest })),
-    choiceSets: view.document.choiceSets.map(choice => ({ ...choice, candidates: choice.candidates.flatMap<RoadmapChoiceCandidate>(candidate => {
-      if (candidate.kind === 'BRANCH') return [candidate];
-      const placement = view.document.placements.find(p => p.id === candidate.placementId);
-      return placement ? [{ id: candidate.id, kind: 'ITEM' as const, itemId: personalItemId(placement) }] : [];
-    }) })),
+    branches: [],
+    choiceSets: [],
     links: [],
   };
   const progress: RoadmapProgressView = {
@@ -50,13 +46,7 @@ export function personalReviewScope(value: string): PersonalReviewScope {
 
 export function personalSelectedPlacements(view: PersonalRoadmapView) {
   const groupOrder = new Map(orderedRoadmapGroups(view.document.groups).map((group, index) => [group.id, index]));
-  return [...view.document.placements].sort((a, b) => (groupOrder.get(a.groupId) ?? 0) - (groupOrder.get(b.groupId) ?? 0) || a.order - b.order || a.id.localeCompare(b.id)).filter(p => {
-    if (!p.choiceMembership) return true;
-    const choice = view.document.choiceSets.find(c => c.id === p.choiceMembership!.choiceSetId);
-    const selection = view.progress.selectedChoices[p.choiceMembership.choiceSetId];
-    const candidate = choice?.candidates.find(c => c.id === selection);
-    return selection === p.choiceMembership.candidateId || candidate?.kind === 'BRANCH' && p.branchId === candidate.branchId;
-  });
+  return [...view.document.placements].sort((a, b) => (groupOrder.get(a.groupId) ?? 0) - (groupOrder.get(b.groupId) ?? 0) || a.order - b.order || a.id.localeCompare(b.id));
 }
 
 export function personalReviewPlacements(view: PersonalRoadmapView, scope: PersonalReviewScope) {

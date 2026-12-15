@@ -19,23 +19,22 @@ import { usePersonalDraft } from './personal-draft-provider';
 import type { PersonalPendingCommand } from './personal-draft-state';
 import { newPersonalCommandId, personalApi } from '../personal-client';
 import { classifyPersonalRoadmapFailure, personalRoadmapConflictSuggestion, personalRoadmapCreateErrorMessage, suggestOwnerPersonalRoadmapTitle } from '../personal-roadmap-title-suggestion';
-import { buildPersonalFollowLoginHref, readPersonalFollowChoices, sameSourcePersonalRoadmaps, withPersonalFollowChoices } from '../personal-follow';
+import { buildPersonalFollowLoginHref, sameSourcePersonalRoadmaps } from '../personal-follow';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { personalSnapshotDirty } from './personal-draft-state';
 
-export function PersonalRoadmapCreate(props: { dataset: RoadmapDataset | null; sourceId?: string; choiceParams?: Record<string, string> }) {
+export function PersonalRoadmapCreate(props: { dataset: RoadmapDataset | null; sourceId?: string }) {
   const actorId = usePersonalActorId();
   return <PersonalRoadmapCreatePage key={actorId ?? 'guest'} actorId={actorId} {...props} />;
 }
 
-function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actorId }: { dataset: RoadmapDataset | null; sourceId?: string; choiceParams?: Record<string, string>; actorId: string | null }) {
+function PersonalRoadmapCreatePage({ dataset, sourceId, actorId }: { dataset: RoadmapDataset | null; sourceId?: string; actorId: string | null }) {
   const router = useRouter();
   const draft = usePersonalDraft();
   const hydrated = useHydrated();
   const authLoading = useAppSelector((state) => state.auth.isLoading);
   const [preview, setPreview] = useState<PersonalRoadmapPreview | null>(null);
-  const [previewChoices, setPreviewChoices] = useState<Record<string, string>>({});
   const [customTitle, setCustomTitle] = useState('');
   const [existingPlans, setExistingPlans] = useState<PersonalRoadmapListEntry[]>([]);
   const [existingPlansLoading, setExistingPlansLoading] = useState(false);
@@ -56,14 +55,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
   useEffect(() => { previewGeneration.current += 1; }, [sourceId]);
   const templates = useMemo(() => dataset?.roadmaps.filter((roadmap) => roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED') ?? [], [dataset]);
   const selectedTemplate = templates.find((item) => item.id === sourceId || item.slug === sourceId);
-  const followChoices = useMemo(() => readPersonalFollowChoices(new URLSearchParams(choiceParams), selectedTemplate?.choiceSets ?? []), [choiceParams, selectedTemplate]);
-  const loginHref = buildPersonalFollowLoginHref(sourceId, choiceParams);
-  const choiceLabels = selectedTemplate?.choiceSets.flatMap((choice) => {
-    const candidate = choice.candidates.find(({ id }) => id === previewChoices[choice.id]);
-    const title = candidate?.kind === 'BRANCH' ? selectedTemplate.branches.find(({ id }) => id === candidate.branchId)?.title
-      : candidate?.kind === 'ITEM' ? dataset?.items.find(({ id }) => id === candidate.itemId)?.title : undefined;
-    return title ? [title] : [];
-  }) ?? [];
+  const loginHref = buildPersonalFollowLoginHref(sourceId);
 
   useEffect(() => {
     const roadmapId = selectedTemplate?.id;
@@ -95,16 +87,10 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
   async function makePreview() {
     if (!actorId) { setMessage('Đăng nhập để theo dõi roadmap.'); return; }
     if (!selectedTemplate) { setMessage('Chọn một roadmap chuẩn trước khi xem nội dung.'); return; }
-    if (followChoices.invalidChoiceIds.length) {
-      setMessage('Lựa chọn nhánh đã thay đổi hoặc không còn khả dụng. Mở lại roadmap để chọn nhánh hiện tại rồi thử lại.');
-      setPreview(null); setPreviewChoices({});
-      return;
-    }
     const generation = previewGeneration.current;
     setBusy(true); setMessage(''); setPreview(null);
-    setPreviewChoices({});
     const result = await personalApi<PersonalRoadmapPreview>('/api/my-roadmaps/preview', {
-      method: 'POST', body: JSON.stringify({ mode: 'CLONE', sourceRoadmapId: selectedTemplate.id, ...withPersonalFollowChoices(followChoices.selectedChoices) }),
+      method: 'POST', body: JSON.stringify({ mode: 'CLONE', sourceRoadmapId: selectedTemplate.id }),
     }, actorId);
     if (!activeRef.current || actorRef.current !== actorId) return;
     if (previewGeneration.current !== generation) { setBusy(false); return; }
@@ -112,7 +98,6 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
     else {
       const data = result.data;
       setPreview(data);
-      setPreviewChoices(followChoices.selectedChoices);
       const suggestedTitle = await suggestOwnerPersonalRoadmapTitle(data.title, actorId);
       if (!activeRef.current || actorRef.current !== actorId) return;
       if (previewGeneration.current !== generation) { setBusy(false); return; }
@@ -133,7 +118,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
       setTitleConflictSuggestion(personalRoadmapConflictSuggestion(result));
       const failure = classifyPersonalRoadmapFailure(result);
       if (failure.kind === 'PROPOSAL_STALE' || failure.kind === 'SOURCE_CHANGED') {
-        setPreview(null); setPreviewChoices({});
+        setPreview(null);
       }
       if (result.code >= 400 && result.code < 500) draft.setPendingCreate(null);
     }
@@ -152,7 +137,7 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
     setTitleConflictSuggestion(null);
     const finalTitle = customTitle.trim() || preview.title;
     const commandId = newPersonalCommandId();
-    const create: Record<string, unknown> = { commandId, title: finalTitle, mode: 'CLONE', sourceRoadmapId: preview.sourceRoadmapId, sourceFingerprint: preview.sourceFingerprint, proposalId: preview.proposalId, ...withPersonalFollowChoices(previewChoices) };
+    const create: Record<string, unknown> = { commandId, title: finalTitle, mode: 'CLONE', sourceRoadmapId: preview.sourceRoadmapId, sourceFingerprint: preview.sourceFingerprint, proposalId: preview.proposalId };
     const command: PersonalPendingCommand = { commandId, method: 'POST', path: '/api/my-roadmaps', body: create };
     draft.setPendingCreate(command);
     await runCreate(command);
@@ -164,9 +149,8 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
     {!hydrated || authLoading ? <PublicState variant="loading" title="Đang kiểm tra phiên đăng nhập" /> : !actorId ? <PublicState variant="error" title="Cần đăng nhập" description="Đăng nhập để theo dõi roadmap và lưu tiến độ cá nhân." action={<Button asChild><Link href={loginHref}>Đăng nhập</Link></Button>} /> : <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.8fr)]">
       <Card className="glass-panel"><CardContent className="space-y-5 p-5">
         <label className="grid gap-2 text-sm font-medium" htmlFor="personal-template">Roadmap chuẩn<SoftSelect id="personal-template" placeholder="Chọn roadmap" value={selectedTemplate?.id ?? ''} disabled={busy || !!pendingCreate || anotherPendingCommand} onValueChange={(value) => { const roadmap = templates.find((item) => item.id === value); if (roadmap) router.replace(`/my-roadmaps/new?source=${encodeURIComponent(roadmap.id)}`); else router.replace('/my-roadmaps/new'); previewGeneration.current += 1; setBusy(false); setPreview(null); }} options={[{ value: '', label: 'Chọn roadmap' }, ...templates.map((roadmap) => ({ value: roadmap.id, label: roadmap.title }))]} /></label>
-        <p className="text-sm text-muted-foreground">Xem cấu trúc, nội dung và nhánh trước khi theo dõi. Tiến độ cá nhân được lưu riêng và giữ theo đúng revision đã xem trước.</p>
-        {followChoices.invalidChoiceIds.length > 0 && selectedTemplate && <p role="alert" className="rounded-lg border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">Lựa chọn nhánh đã thay đổi hoặc không còn khả dụng. <Link className="font-semibold underline" href={`/roadmaps/${encodeURIComponent(selectedTemplate.slug)}`}>Mở lại roadmap để chọn nhánh hiện tại.</Link></p>}
-        <Button type="button" variant="outline" disabled={busy || existingPlansLoading || !selectedTemplate || followChoices.invalidChoiceIds.length > 0 || !!pendingCreate || anotherPendingCommand || !dataset} onClick={() => void makePreview()}><Route aria-hidden="true" />Xem nội dung</Button>
+        <p className="text-sm text-muted-foreground">Xem cấu trúc và nội dung trước khi theo dõi. Tiến độ cá nhân được lưu riêng và giữ theo đúng revision đã xem trước.</p>
+        <Button type="button" variant="outline" disabled={busy || existingPlansLoading || !selectedTemplate || !!pendingCreate || anotherPendingCommand || !dataset} onClick={() => void makePreview()}><Route aria-hidden="true" />Xem nội dung</Button>
         {!dataset && <p role="alert" className="text-sm text-destructive">Không tải được danh mục roadmap. <Button type="button" variant="link" onClick={() => router.refresh()}>Tải lại danh mục</Button></p>}
       </CardContent></Card>
       <Card className="glass-panel"><CardContent className="space-y-4 p-5">
@@ -179,7 +163,6 @@ function PersonalRoadmapCreatePage({ dataset, sourceId, choiceParams = {}, actor
         </section>}
         {!preview ? <p className="text-sm text-muted-foreground">Chọn roadmap để xem số mục học và các lưu ý trước khi theo dõi.</p> : <>
           <p className="text-sm"><strong>{preview.title}</strong> · {preview.document.placements.length} mục học</p>
-          {choiceLabels.length > 0 && <p className="text-sm text-muted-foreground">Nhánh đã chọn: {choiceLabels.join(', ')}</p>}
           <PersonalRoadmapWarnings document={preview.document} warnings={preview.warnings} items={dataset?.items ?? []} />
           <div className="space-y-1.5">
             <label className="text-sm font-medium" htmlFor="personal-create-title">Tên lộ trình của bạn</label>

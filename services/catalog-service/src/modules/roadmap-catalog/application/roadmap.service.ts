@@ -310,7 +310,6 @@ export class RoadmapService {
       audience:r.scope?.audience??'',
       inScopePreview:(r.scope?.inScope??[]).slice(0,4),
       placementCount:r.placements.length,
-      branchCount:r.branches.length,
       isFeatured:r.status==='SUPPORTED',
     }));
     return {

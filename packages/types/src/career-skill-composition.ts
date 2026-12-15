@@ -97,23 +97,8 @@ function publicRoadmap(roadmap: Roadmap): boolean {
   return roadmap.kind === 'SKILL_BASED' && SUPPORT_STATUSES.has(roadmap.status);
 }
 
-function visiblePlacements(roadmap: Roadmap): RoadmapPlacement[] {
-  const publicBranches = new Set(roadmap.branches.filter((branch) => SUPPORT_STATUSES.has(branch.status)).map((branch) => branch.id));
-  const choices = new Map(roadmap.choiceSets.map((choice) => [choice.id, choice]));
-  const availableBranches = new Set(roadmap.choiceSets.flatMap((choice) => choice.candidates.flatMap((candidate) =>
-    candidate.kind === 'BRANCH' && publicBranches.has(candidate.branchId) ? [candidate.branchId] : [])));
-  return roadmap.placements.filter((placement) => {
-    if (placement.branchId && (!publicBranches.has(placement.branchId) || !availableBranches.has(placement.branchId))) return false;
-    if (!placement.choiceMembership) return true;
-    const choice = choices.get(placement.choiceMembership.choiceSetId);
-    const candidate = choice?.candidates.find(({ id }) => id === placement.choiceMembership!.candidateId);
-    return candidate?.kind === 'ITEM' ? candidate.itemId === placement.itemId
-      : candidate?.kind === 'BRANCH' && candidate.branchId === placement.branchId && publicBranches.has(candidate.branchId);
-  });
-}
-
 function publicItemIds(dataset: RoadmapDataset, roads: Roadmap[]): Set<string> {
-  return new Set(roads.flatMap((roadmap) => visiblePlacements(roadmap).map(({ itemId }) => itemId))
+  return new Set(roads.flatMap((roadmap) => roadmap.placements.map(({ itemId }) => itemId))
     .filter((id) => dataset.items.some((item) => item.id === id)));
 }
 
@@ -194,16 +179,12 @@ function itemProjection(dataset: RoadmapDataset, item: RoadmapItem, exposureRoad
 
 function roadmapProjection(roadmap: Roadmap, placements: RoadmapPlacement[]) {
   const placementIds = new Set(placements.map(({ id }) => id));
-  const activeBranchIds = new Set(roadmap.branches.filter(({ id, status }) => SUPPORT_STATUSES.has(status)
-    && roadmap.choiceSets.some((choice) => choice.candidates.some((candidate) => candidate.kind === 'BRANCH' && candidate.branchId === id))).map(({ id }) => id));
-  const choiceIds = new Set(roadmap.choiceSets.filter((choice) => !choice.required || choice.candidates.some((candidate) =>
-    placements.some((placement) => placement.choiceMembership?.choiceSetId === choice.id && placement.choiceMembership.candidateId === candidate.id))).map(({ id }) => id));
   return {
     id: roadmap.id, slug: roadmap.slug, title: roadmap.title, description: roadmap.description, kind: roadmap.kind, status: roadmap.status,
     scope: roadmap.scope,
     groups: [...roadmap.groups].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
-    branches: roadmap.branches.filter(({ id }) => activeBranchIds.has(id)).sort((a, b) => a.id.localeCompare(b.id)),
-    choiceSets: roadmap.choiceSets.filter(({ id }) => choiceIds.has(id)).sort((a, b) => a.id.localeCompare(b.id)),
+    branches: [],
+    choiceSets: [],
     placements: [...placements].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
     relations: roadmap.relations.filter((relation) => placementIds.has(relation.fromPlacementId) && placementIds.has(relation.toPlacementId))
       .sort((a, b) => a.id.localeCompare(b.id)),
@@ -218,7 +199,7 @@ function resolveSelection(dataset: RoadmapDataset, selection: CareerSkillSelecti
     const roadmap = dataset.roadmaps.find((candidate) => candidate.id === selection.catalogRef!.id && publicRoadmap(candidate));
     if (!roadmap) throw new TypeError('Selected Skill-based Roadmap is not public');
     if (!routeNameMatches(selection.label, roadmap)) throw new TypeError('Selected Roadmap does not match the reviewed skill');
-    const placements = visiblePlacements(roadmap).filter(({ itemId }) => publicIds.has(itemId));
+    const placements = roadmap.placements.filter(({ itemId }) => publicIds.has(itemId));
     if (!placements.length) throw new TypeError('Selected Skill-based Roadmap has no public Items');
     return { status: 'FULL_ROADMAP', roadmap, placements, itemIds: [...new Set(placements.map(({ itemId }) => itemId))], candidateRoadmapIds: [roadmap.id], candidateItemIds: [] };
   }
@@ -237,7 +218,7 @@ function resolveSelection(dataset: RoadmapDataset, selection: CareerSkillSelecti
   }
   if (matchingRoadmaps.length === 1) {
     const roadmap = matchingRoadmaps[0]!;
-    const placements = visiblePlacements(roadmap).filter(({ itemId }) => publicIds.has(itemId));
+    const placements = roadmap.placements.filter(({ itemId }) => publicIds.has(itemId));
     if (placements.length) return {
       status: 'FULL_ROADMAP', roadmap, placements,
       itemIds: [...new Set(placements.map(({ itemId }) => itemId))], candidateRoadmapIds: [roadmap.id], candidateItemIds: [],
@@ -271,7 +252,7 @@ export async function buildCareerSkillComposition(dataset: RoadmapDataset, selec
   const publicIds = publicItemIds(dataset, allPublicRoadmaps);
   const itemExposureRoadmaps = new Map<string, string[]>();
   for (const roadmap of allPublicRoadmaps) {
-    for (const { itemId } of visiblePlacements(roadmap)) {
+    for (const { itemId } of roadmap.placements) {
       const ids = itemExposureRoadmaps.get(itemId) ?? [];
       if (!ids.includes(roadmap.id)) ids.push(roadmap.id);
       itemExposureRoadmaps.set(itemId, ids);

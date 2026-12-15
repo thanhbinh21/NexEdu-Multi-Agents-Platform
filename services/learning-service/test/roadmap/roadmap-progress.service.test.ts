@@ -118,8 +118,8 @@ describe('RoadmapProgressService', () => {
 
   it('stores skip and notes by roadmap placement, with empty note deleting only that placement note', async () => {
     const { service } = createProgressStore();
-    const first = await service.updateProgress('learner-1', 'roadmap.backend', { expectedRevision: 0, itemId: 'item.shared', status: 'LEARNING', cursorItemId: 'item.second', choices: { 'choice.language': 'java' }, placementId: 'placement.shared', skipped: true, note: 'Review later' });
-    expect(first).toMatchObject({ statuses: { 'item.shared': 'LEARNING' }, cursorItemId: 'item.second', choices: { 'choice.language': 'java' }, skippedPlacementIds: ['placement.shared'], notes: { 'placement.shared': 'Review later' } });
+    const first = await service.updateProgress('learner-1', 'roadmap.backend', { expectedRevision: 0, itemId: 'item.shared', status: 'LEARNING', cursorItemId: 'item.second', placementId: 'placement.shared', skipped: true, note: 'Review later' });
+    expect(first).toMatchObject({ statuses: { 'item.shared': 'LEARNING' }, cursorItemId: 'item.second', choices: {}, skippedPlacementIds: ['placement.shared'], notes: { 'placement.shared': 'Review later' } });
     const otherRoadmap = await service.getProgress('learner-1', 'roadmap.data');
     expect(otherRoadmap).toMatchObject({ skippedPlacementIds: [], notes: {} });
     await service.updateProgress('learner-1', 'roadmap.backend', { expectedRevision: 1, placementId: 'placement.shared', note: '' });
@@ -137,29 +137,23 @@ describe('RoadmapProgressService', () => {
     ]) await expect(service.updateProgress('learner-1', 'roadmap.backend', input)).rejects.toMatchObject({ statusCode: 400 });
   });
 
-  it('merges independent choice changes after refresh, clears only the targeted choice, and preserves item status', async () => {
+  it('requires status, cursor, or placement context updates and clears choices on flat roadmaps', async () => {
     const { service } = createProgressStore();
     await service.updateProgress('learner-1', 'roadmap.backend', {
       expectedRevision: 0, itemId: 'item.shared', status: 'LEARNING',
-      choices: { 'choice.language': 'java', 'choice.database': 'postgres' },
     });
-    await service.updateProgress('learner-1', 'roadmap.backend', { expectedRevision: 1, choiceChanges: { 'choice.database': 'mysql' } });
-    await expect(service.updateProgress('learner-1', 'roadmap.backend', { expectedRevision: 1, choiceChanges: { 'choice.language': 'kotlin' } }))
-      .rejects.toMatchObject({ statusCode: 409 });
-
-    const retried = await service.updateProgress('learner-1', 'roadmap.backend', { expectedRevision: 2, choiceChanges: { 'choice.language': 'kotlin' } });
-    expect(retried.choices).toEqual({ 'choice.language': 'kotlin', 'choice.database': 'mysql' });
-    expect(retried.statuses['item.shared']).toBe('LEARNING');
-
-    const cleared = await service.updateProgress('learner-1', 'roadmap.backend', { expectedRevision: 3, choiceChanges: { 'choice.language': null } });
-    expect(cleared.choices).toEqual({ 'choice.database': 'mysql' });
-    expect(cleared.statuses['item.shared']).toBe('LEARNING');
-    await expect(service.getHistory('learner-1')).resolves.toMatchObject({ entries: [{ summary: { unresolvedRequiredChoices: ['choice.language'] } }] });
+    const current = await service.getProgress('learner-1', 'roadmap.backend');
+    expect(current.choices).toEqual({});
+    expect(current.statuses['item.shared']).toBe('LEARNING');
+    await expect(service.updateProgress('learner-1', 'roadmap.backend', { expectedRevision: 1, choiceChanges: { 'choice.database': 'mysql' } }))
+      .rejects.toMatchObject({ statusCode: 400 });
   });
 
   it('rejects invalid choice changes and full-map plus patch updates together', async () => {
     const { service } = createProgressStore();
     for (const input of [
+      { expectedRevision: 0, itemId: 'item.shared', status: 'LEARNING', choices: { 'choice.language': 'java' } },
+      { expectedRevision: 0, cursorItemId: 'item.shared', choiceChanges: { 'choice.language': 'java' } },
       { expectedRevision: 0, choiceChanges: { 'choice.unknown': 'java' } },
       { expectedRevision: 0, choiceChanges: { 'choice.language': 'unknown' } },
       { expectedRevision: 0, choiceChanges: { 'choice.language': 2 } },
@@ -177,7 +171,7 @@ describe('RoadmapProgressService', () => {
     ].filter(row => row.userId === where.userId).sort((a,b) => b.updatedAt.getTime() - a.updatedAt.getTime()));
     const history = await service.getHistory('learner-1');
     expect(history.entries.map((entry: Row) => entry.roadmapId)).toEqual(['roadmap.backend', 'roadmap.data']);
-    expect(history.entries[0]).toMatchObject({ updatedAt: '2026-02-01T00:00:00.000Z', cursorItemId: 'item.shared', nextItemId: 'item.shared', summary: { requiredTotal: 1, unresolvedRequiredChoices: ['choice.language', 'choice.database'], percent: null } });
+    expect(history.entries[0]).toMatchObject({ updatedAt: '2026-02-01T00:00:00.000Z', cursorItemId: 'item.shared', nextItemId: 'item.shared', summary: { requiredTotal: 2, unresolvedRequiredChoices: [], percent: 0 } });
     expect(history.entries[1].summary).toMatchObject({ requiredTotal: 1 });
   });
 });

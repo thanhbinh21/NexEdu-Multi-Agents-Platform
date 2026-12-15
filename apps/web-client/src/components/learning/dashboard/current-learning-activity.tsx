@@ -3,10 +3,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type {
-  LearnerActivityEventDto,
   PersonalRoadmapListResult,
   RoadmapProgressHistory,
-  RoadmapResumeEntry,
 } from '@lms/types';
 import { Activity, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Play, RefreshCw, Route } from 'lucide-react';
 import {
@@ -14,6 +12,7 @@ import {
   getMyLearnerCreatorPathManifestsAction,
   type LearnerCreatorPathManifestDto,
 } from '@/app/actions/learning';
+import { toRoadmapEvent } from './dashboard-metrics';
 import { loadRoadmapHistory } from '@/components/roadmap/learner/progress-client';
 import { personalApi } from '@/components/roadmap/personal/personal-client';
 import { Button } from '@/components/ui/button';
@@ -22,7 +21,6 @@ import { SoftSelect } from '@/components/ui/soft-select';
 
 type ActivityFilter = 'all' | 'roadmaps' | 'creator';
 type ActivityRange = 7 | 30 | 90;
-type ActivityRow = LearnerActivityEventDto;
 
 type Snapshot = {
   requestKey: string;
@@ -37,23 +35,6 @@ const PAGE_SIZE = 10;
 
 export function LearningActivity({ userId }: { userId: string }) {
   return <ActivityForActor key={userId} userId={userId} />;
-}
-
-function toRoadmapEvent(entry: RoadmapResumeEntry): ActivityRow {
-  const query = new URLSearchParams();
-  if (entry.cursorItemId) query.set('item', entry.cursorItemId);
-  for (const [key, value] of Object.entries(entry.choices)) query.set(`choice.${key}`, value);
-
-  return {
-    id: `roadmap:${entry.roadmapId}`,
-    type: 'ROADMAP_CHECKPOINT',
-    category: 'ROADMAP',
-    occurredAt: entry.updatedAt,
-    label: 'Vị trí học đã lưu',
-    title: entry.title,
-    detail: `${entry.summary.requiredCompleted}/${entry.summary.requiredTotal} mục cốt lõi đã tự ghi nhận${entry.summary.percent === null ? ' · Chưa chọn đủ nhánh' : ''}`,
-    href: `/roadmaps/${encodeURIComponent(entry.slug)}${query.size ? `?${query.toString()}` : ''}`,
-  };
 }
 
 function ActivityForActor({ userId }: { userId: string }) {

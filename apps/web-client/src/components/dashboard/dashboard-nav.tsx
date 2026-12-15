@@ -180,12 +180,12 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
         aria-modal={mobileOpen ? true : undefined}
         aria-labelledby="dashboard-navigation-title"
         aria-label={mobileOpen ? undefined : 'Điều hướng không gian học tập'}
-        className={`glass-shell-panel fixed left-0 top-0 z-50 h-dvh w-60 shrink-0 border-r border-slate-200/85 bg-white transition-transform duration-200 md:sticky md:top-16 md:z-20 md:h-[calc(100vh-4rem)] md:translate-x-0 xl:w-[248px] ${
+        className={`glass-panel glass-shell-panel fixed left-0 top-0 z-50 h-dvh w-60 shrink-0 border-r border-white/60 transition-transform duration-200 md:sticky md:top-16 md:z-20 md:h-[calc(100vh-4rem)] md:translate-x-0 xl:w-[248px] ${
           mobileOpen ? 'visible translate-x-0' : 'invisible -translate-x-full md:visible'
         }`}
       >
-        <div className="flex h-full flex-col px-3 py-4">
-          <div className="mb-3 flex items-center justify-between gap-2 border-b border-slate-200/80 px-2 pb-3">
+        <div className="relative z-10 flex h-full flex-col px-3 py-4">
+          <div className="mb-3 flex items-center justify-between gap-2 border-b border-white/60 px-2 pb-3">
             <div>
               <h2 id="dashboard-navigation-title" className="text-sm font-semibold text-slate-900">
                 Không gian học tập
@@ -212,7 +212,7 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
           >
             {NAV_GROUPS.map((group) => (
               <div key={group.key} className="space-y-1">
-                <p className="px-3 pb-1 text-xs font-medium text-slate-400">
+                <p className="px-3 pb-1 text-xs font-semibold text-slate-500">
                   {group.label}
                 </p>
                 {NAV_ITEMS.filter((item) => item.group === group.key).map((item) => {
@@ -224,13 +224,13 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
                       href={item.href}
                       onClick={() => setMobileOpen(false)}
                       aria-current={isActive ? 'page' : undefined}
-                      className={`relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
+                      className={`relative flex h-9 items-center gap-2.5 rounded-xl px-3 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${
                         isActive
-                          ? 'bg-primary/[0.08] font-semibold text-primary before:absolute before:bottom-1.5 before:left-0 before:top-1.5 before:w-[3px] before:rounded-r-full before:bg-primary'
-                          : 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                          ? 'bg-primary text-primary-foreground font-semibold shadow-xs'
+                          : 'font-medium text-slate-700 hover:bg-primary/10 hover:text-primary'
                       }`}
                     >
-                      <Icon className={`size-4 shrink-0 ${isActive ? 'text-primary' : 'text-slate-400'}`} aria-hidden="true" />
+                      <Icon className={`size-4 shrink-0 ${isActive ? 'text-primary-foreground' : 'text-slate-500'}`} aria-hidden="true" />
                       <span className="truncate">{item.label}</span>
                     </Link>
                   );
@@ -240,15 +240,15 @@ export function DashboardNav({ activeTab }: DashboardNavProps) {
           </nav>
 
           {user && (
-            <div className="mt-3 flex items-center gap-1.5 border-t border-slate-200/80 pt-3">
+            <div className="mt-3 flex items-center gap-1.5 border-t border-white/60 pt-3">
               <Link
                 href="/profile"
                 onClick={() => setMobileOpen(false)}
                 aria-label={`Hồ sơ & cài đặt ${user.name ?? ''}`}
-                className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   pathname === '/profile' || pathname.startsWith('/profile/')
-                    ? 'border-primary/25 bg-primary/[0.07] text-primary'
-                    : 'border-slate-200/80 bg-slate-50/70 hover:bg-slate-100/80'
+                    ? 'border-primary/30 bg-primary/10 text-primary'
+                    : 'border-white/70 bg-white/55 hover:bg-white/80'
                 }`}
               >
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary">

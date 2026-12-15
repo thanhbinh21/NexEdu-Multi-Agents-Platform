@@ -19,7 +19,6 @@ function recentEntries(entries: RoadmapResumeEntry[]) {
 function roadmapHref(entry: RoadmapResumeEntry, itemId: string | null) {
   const params = new URLSearchParams();
   if (itemId) params.set('item', itemId);
-  for (const [key, value] of Object.entries(entry.choices)) params.set(`choice.${key}`, value);
   return `/roadmaps/${entry.slug}${params.size ? `?${params.toString()}` : ''}`;
 }
 
@@ -137,6 +136,13 @@ export function RoadmapContinueLearningContent({
   );
 }
 
+function roadmapProgressMetrics(entry: RoadmapResumeEntry) {
+  const totalItems = entry.summary.requiredTotal + entry.summary.recommendedTotal + entry.summary.optionalTotal;
+  const completedItems = entry.summary.requiredCompleted + entry.summary.recommendedCompleted + entry.summary.optionalCompleted;
+  const percent = entry.summary.percent ?? (totalItems > 0 ? Math.round((completedItems / totalItems) * 100) : 0);
+  return { totalItems, completedItems, percent };
+}
+
 function RoadmapContinueCard({ entry, progress, onRetry, single = false }: { entry: RoadmapResumeEntry; progress?: RoadmapProgressView; onRetry?: () => void; single?: boolean }) {
   const Icon = getRoadmapKindTheme(entry.slug, 'ROLE_BASED').icon;
   const hasSavedItem = Boolean(entry.cursorItemId || entry.nextItemId);
@@ -144,17 +150,38 @@ function RoadmapContinueCard({ entry, progress, onRetry, single = false }: { ent
   const href = roadmapHref(entry, target);
   const label = !progress ? 'Chưa tải được trạng thái' : hasSavedItem ? 'Vị trí đọc gần nhất' : 'Đã xem gần đây';
   const action = hasSavedItem ? 'Tiếp tục đọc' : 'Xem lộ trình';
+  const metrics = roadmapProgressMetrics(entry);
 
   if (single) {
     return (
       <li className="surface-card-interactive flex min-w-0 flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-start gap-3.5 sm:items-center">
+        <div className="flex min-w-0 flex-1 items-start gap-3.5 sm:items-center">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/[0.08] text-primary"><Icon className="size-5" aria-hidden="true" /></span>
-          <div className="min-w-0 flex-1 space-y-1">
+          <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-semibold leading-5 text-slate-900">{entry.title}</h3>
               <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${hasSavedItem ? 'bg-primary/[0.08] text-primary' : 'bg-slate-100 text-slate-700'}`}>{label}</span>
             </div>
+            {metrics.totalItems > 0 && (
+              <div className="flex max-w-md items-center gap-2.5">
+                <div
+                  role="progressbar"
+                  aria-label={`Tiến độ ${entry.title}`}
+                  aria-valuenow={metrics.percent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200/80"
+                >
+                  <div
+                    className={`h-full rounded-full ${metrics.percent >= 100 ? 'bg-emerald-500' : 'bg-primary'}`}
+                    style={{ width: `${metrics.percent}%` }}
+                  />
+                </div>
+                <span className="shrink-0 text-xs font-medium text-slate-600 tabular-nums">
+                  {metrics.completedItems}/{metrics.totalItems} chủ đề · {metrics.percent}%
+                </span>
+              </div>
+            )}
             <p className="text-xs leading-relaxed text-slate-600">
               Cập nhật <time dateTime={entry.updatedAt}>{new Date(entry.updatedAt).toLocaleDateString('vi-VN')}</time>
               {' · '}
@@ -191,6 +218,27 @@ function RoadmapContinueCard({ entry, progress, onRetry, single = false }: { ent
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className={`rounded-md px-2.5 py-0.5 text-xs font-medium ${hasSavedItem ? 'bg-primary/[0.08] text-primary' : 'bg-slate-100 text-slate-700'}`}>{label}</span>
     </div>
+
+    {metrics.totalItems > 0 && (
+      <div className="flex items-center gap-2.5">
+        <div
+          role="progressbar"
+          aria-label={`Tiến độ ${entry.title}`}
+          aria-valuenow={metrics.percent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200/80"
+        >
+          <div
+            className={`h-full rounded-full ${metrics.percent >= 100 ? 'bg-emerald-500' : 'bg-primary'}`}
+            style={{ width: `${metrics.percent}%` }}
+          />
+        </div>
+        <span className="shrink-0 text-xs font-medium text-slate-600 tabular-nums">
+          {metrics.completedItems}/{metrics.totalItems} · {metrics.percent}%
+        </span>
+      </div>
+    )}
 
     <p className="text-xs leading-relaxed text-slate-600">
       {!progress

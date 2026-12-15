@@ -97,6 +97,21 @@ describe('AgentFacade Controllers (Learning Service)', () => {
         : DEFAULT_AGENT_ERROR_MESSAGE } });
   });
 
+  it('exposes account consent only under Companion and binds it to the signed-in actor', async () => {
+    const req = { headers: actorHeaders } as any;
+    const input = { termsVersion: 'terms-v1', profileVersion: 'profile-v1', accepted: true };
+    await expect(companionController.acceptAccountConsent(req, mockRes(), { ...input, ownerId: 'other' }))
+      .rejects.toMatchObject({ status: 400 });
+    expect(dummyAi.request).not.toHaveBeenCalled();
+    await companionController.acceptAccountConsent(req, mockRes(), input);
+    await companionController.revokeAccountConsent(req, mockRes());
+    const target = { path: '/internal/learning-companion/consent', actor: expect.objectContaining({ userId: actorHeaders['x-user-id'] }) };
+    expect(dummyAi.request).toHaveBeenNthCalledWith(1, expect.objectContaining({ ...target, method: 'POST', body: input }));
+    expect(dummyAi.request).toHaveBeenNthCalledWith(2, expect.objectContaining({ ...target, method: 'DELETE' }));
+    expect(operatorController).not.toHaveProperty('acceptAccountConsent');
+    expect(operatorController).not.toHaveProperty('revokeAccountConsent');
+  });
+
   it('operator capabilities forwards to AI service', async () => {
     const req = { headers: actorHeaders } as any;
     const res = mockRes();

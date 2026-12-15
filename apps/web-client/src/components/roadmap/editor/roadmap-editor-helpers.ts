@@ -22,7 +22,7 @@ export function isSavedRoadmapRecordId(savedDataset:RoadmapDataset,currentDatase
 }
 export function createDraftItem(id:string,actorId:string):RoadmapItem{return {id,title:'',summary:'',content:{scope:'',inScope:[],outOfScope:[],outcomes:[],coreIdeas:[],sourceIds:[]},provenance:{derivation:'NEXEDU_AUTHORED',topic:'',sourceIds:[],accessedAt:new Date().toISOString().slice(0,10),sourceRevision:'NexEdu editorial',editorId:actorId}};}
 export function createDraftRoadmap(id:string):Roadmap{return {id,slug:id,title:'',description:'',kind:'SKILL_BASED',status:'PREVIEW',scope:{audience:'',inScope:[],outOfScope:[],entryAssumptions:[],outcomes:[]},groups:[],choiceSets:[],branches:[],placements:[],relations:[],links:[],coverageManifest:{requirements:[],benchmarks:[]}};}
-export function prepareRoadmapItemDeletion(dataset:RoadmapDataset,itemId:string):{dataset:RoadmapDataset|null;blockedBy:string[]}{const blockedBy=dataset.roadmaps.flatMap(r=>[...r.placements.filter(p=>p.itemId===itemId).map(p=>`${r.slug}/placement/${p.id}`),...r.choiceSets.flatMap(c=>c.candidates.filter(v=>v.kind==='ITEM'&&v.itemId===itemId).map(v=>`${r.slug}/choice/${v.id}`)),...[r.coverageManifest,...r.branches.map(b=>b.coverageManifest)].flatMap(m=>m.requirements.flatMap(q=>q.outcomes.filter(o=>o.mappings.some(v=>v.itemId===itemId)).map(o=>`${r.slug}/coverage/${o.id}`)))]);if(blockedBy.length)return {dataset:null,blockedBy};const next=cloneRoadmapDraft(dataset);next.items=next.items.filter(i=>i.id!==itemId);next.itemResourceMappings=next.itemResourceMappings.filter(m=>m.itemId!==itemId);return {dataset:next,blockedBy};}
+export function prepareRoadmapItemDeletion(dataset:RoadmapDataset,itemId:string):{dataset:RoadmapDataset|null;blockedBy:string[]}{const blockedBy=dataset.roadmaps.flatMap(r=>[...r.placements.filter(p=>p.itemId===itemId).map(p=>`${r.slug}/placement/${p.id}`),...r.coverageManifest.requirements.flatMap(q=>q.outcomes.filter(o=>o.mappings.some(v=>v.itemId===itemId)).map(o=>`${r.slug}/coverage/${o.id}`))]);if(blockedBy.length)return {dataset:null,blockedBy};const next=cloneRoadmapDraft(dataset);next.items=next.items.filter(i=>i.id!==itemId);next.itemResourceMappings=next.itemResourceMappings.filter(m=>m.itemId!==itemId);return {dataset:next,blockedBy};}
 export function diffRoadmapDrafts(base:RoadmapDataset,local:RoadmapDataset):Array<{path:string;before:string;after:string}>{const result:Array<{path:string;before:string;after:string}>=[];function visit(a:unknown,b:unknown,path:string){if(JSON.stringify(a)===JSON.stringify(b))return;if(a&&b&&typeof a==='object'&&typeof b==='object'&&!Array.isArray(a)&&!Array.isArray(b)){for(const key of new Set([...Object.keys(a),...Object.keys(b)]))visit((a as Record<string,unknown>)[key],(b as Record<string,unknown>)[key],`${path}.${key}`);}else result.push({path,before:JSON.stringify(a)??'—',after:JSON.stringify(b)??'—'});}visit(base,local,'draft');return result;}
 
 export type ItemUsageBacklink = {
@@ -33,10 +33,9 @@ export type ItemUsageBacklink = {
   groupTitle: string;
   context: string;
   importance: string;
-  branchTitle?: string;
   choiceTitle?: string;
   candidateTitle?: string;
-  coverageOutcomes: Array<{ topic: string; description: string; status: string; branchTitle?: string }>;
+  coverageOutcomes: Array<{ topic: string; description: string; status: string }>;
 };
 
 export function getItemRoadmapUsage(dataset: RoadmapDataset, itemId: string): ItemUsageBacklink[] {
@@ -44,22 +43,11 @@ export function getItemRoadmapUsage(dataset: RoadmapDataset, itemId: string): It
   for (const r of dataset.roadmaps) {
     for (const p of r.placements) {
       if (p.itemId === itemId) {
-        const branch = p.branchId ? r.branches.find((b) => b.id === p.branchId)?.title : undefined;
-        const choice = p.choiceMembership && r.choiceSets.find((value) => value.id === p.choiceMembership?.choiceSetId);
-        const candidate = choice?.candidates.find((value) => value.id === p.choiceMembership?.candidateId);
-        const candidateTitle = candidate?.kind === 'ITEM'
-          ? dataset.items.find((item) => item.id === candidate.itemId)?.title ?? candidate.itemId
-          : candidate?.kind === 'BRANCH'
-            ? r.branches.find((value) => value.id === candidate.branchId)?.title ?? candidate.branchId
-            : undefined;
-        const coverageOutcomes = [
-          { manifest: r.coverageManifest, branchTitle: undefined, branchId: undefined },
-          ...r.branches.map((value) => ({ manifest: value.coverageManifest, branchTitle: value.title, branchId: value.id })),
-        ].filter(({ branchId }) => !branchId || branchId === p.branchId).flatMap(({ manifest, branchTitle }) => manifest.requirements.flatMap((requirement) =>
+        const coverageOutcomes = r.coverageManifest.requirements.flatMap((requirement) =>
           requirement.outcomes
             .filter((outcome) => outcome.mappings.some((mapping) => mapping.itemId === itemId))
-            .map((outcome) => ({ topic: requirement.topic, description: outcome.description, status: outcome.status, branchTitle }))
-        ));
+            .map((outcome) => ({ topic: requirement.topic, description: outcome.description, status: outcome.status }))
+        );
         usage.push({
           roadmapId: r.id,
           roadmapTitle: r.title || r.slug,
@@ -68,9 +56,6 @@ export function getItemRoadmapUsage(dataset: RoadmapDataset, itemId: string): It
           groupTitle: r.groups.find((group) => group.id === p.groupId)?.title ?? p.groupId,
           context: p.context,
           importance: p.importance,
-          branchTitle: branch,
-          choiceTitle: choice?.title,
-          candidateTitle,
           coverageOutcomes,
         });
       }
@@ -121,9 +106,9 @@ export function searchRoadmapItems(
       ...sources.flatMap((source) => [source.id, source.title, source.publisher]),
       ...resources.flat(),
       ...usages.flatMap((usage) => [
-        usage.roadmapTitle, usage.roadmapSlug, usage.branchTitle, usage.groupTitle, usage.context,
+        usage.roadmapTitle, usage.roadmapSlug, usage.groupTitle, usage.context,
         usage.choiceTitle, usage.candidateTitle, usage.importance,
-        ...usage.coverageOutcomes.flatMap((outcome) => [outcome.topic, outcome.description, outcome.status, outcome.branchTitle]),
+        ...usage.coverageOutcomes.flatMap((outcome) => [outcome.topic, outcome.description, outcome.status]),
       ]),
       issues.length ? 'có lỗi validation cần kiểm tra' : 'không có lỗi validation trong bản nháp',
     ].filter((value): value is string => typeof value === 'string').join(' ');

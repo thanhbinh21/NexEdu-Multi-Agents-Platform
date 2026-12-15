@@ -81,6 +81,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
         }
         await prisma.aiStudySessionCommand.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
         await prisma.aiUnifiedRun.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
+        await prisma.aiLearnerMemory.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
         await prisma.aiStudySession.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
         await prisma.learningCompanionTurn.deleteMany({ where: { conversationId: { in: createdConversationIds } } });
         await prisma.learningCompanionConversation.deleteMany({ where: { id: { in: createdConversationIds } } });
@@ -332,13 +333,40 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     const termsVersion = 'unified-terms-v1';
     const cpm = {
       getUnifiedConsentProfile: vi.fn(async () => ({ profileVersion: routeSet.routeSetVersion, termsVersion, routeSet })),
-      submitUnifiedInference: vi.fn(async (_caller: string, intent: { requestId: string; messages: Array<{ content: string }> }) => {
-        const input = JSON.parse(intent.messages[1]!.content) as { stage: string; questionNumber?: number; currentAgenda?: { topic?: string } };
-        const decision = input.stage === 'QUESTION'
-          ? { schemaVersion: 2, stage: 'QUESTION', question: { prompt: `Scripted ${input.questionNumber}: ${input.currentAgenda?.topic ?? 'topic'}` }, sourceRefIds: [], limitations: ['GENERAL'] }
-          : input.stage === 'FEEDBACK'
-            ? { schemaVersion: 2, stage: 'FEEDBACK', feedback: 'Scripted formative feedback.', sourceRefIds: [], limitations: ['GENERAL'] }
-            : { schemaVersion: 2, stage: 'SUMMARY', summary: 'Scripted session summary.', sourceRefIds: [], limitations: ['GENERAL'] };
+      submitUnifiedInference: vi.fn(async (_caller: string, intent: {
+        requestId: string;
+        outputSchemaRef: string;
+        messages: Array<{ content: string }>;
+      }) => {
+        if (intent.outputSchemaRef !== 'ai.study.batch.v1') {
+          throw new Error(`Unexpected scripted Coach schema: ${intent.outputSchemaRef}`);
+        }
+        const input = JSON.parse(intent.messages[1]!.content) as {
+          questionCount?: number;
+          agenda?: Array<{ topic?: string }>;
+          goal?: string;
+          sources?: unknown[];
+        };
+        const sourceRefIds = (input.sources ?? []).flatMap((source) => {
+          if (!source || typeof source !== 'object' || Array.isArray(source)) return [];
+          const refId = (source as Record<string, unknown>).refId;
+          return typeof refId === 'string' ? [refId] : [];
+        });
+        const decision = {
+          schemaVersion: 1,
+          questions: Array.from({ length: Math.max(5, Math.min(10, input.questionCount ?? 5)) }, (_, index) => {
+            const focusConcept = input.agenda?.[index]?.topic ?? input.goal ?? 'Fixture topic';
+            return {
+              prompt: `Scripted ${index + 1}: ${focusConcept}`,
+              choices: ['A. Correct scripted choice', 'B. Distractor one', 'C. Distractor two', 'D. Distractor three'],
+              correctIndex: 0,
+              explanation: `Scripted explanation for ${focusConcept}.`,
+              focusConcept: focusConcept.slice(0, 240),
+            };
+          }),
+          sourceRefIds,
+          limitations: sourceRefIds.length ? [] : ['Scripted general-knowledge fixture without catalog sources.'],
+        };
         return { requestId: intent.requestId, status: 'SETTLED', result: { mode: 'JSON_INTENT', decision } };
       }),
     };
@@ -545,9 +573,9 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
   }, 30_000);
 
   it.each([
-    ['SIMPLE', 2, 4, 8],
-    ['STANDARD', 4, 8, 16],
-    ['DETAILED', 6, 12, 24],
+    ['SIMPLE', 5, 6, 8],
+    ['STANDARD', 7, 8, 12],
+    ['DETAILED', 10, 10, 16],
   ] as const)('persists scripted Coach V2 %s progression, summary, and exact counters through real admission and lease', (depth, target, maxResponses, maxGenerates) => {
     const execution = (async () => {
       const ownerId = randomUUID();
@@ -573,29 +601,30 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
         prompts.push(current.question!.prompt);
 
         const feedback = await study.respond(actor, conversation.conversationId, started.id, {
-          schemaVersion: 1, requestId: randomUUID(), expectedRevision: current.revision, response: `Answer ${index}`,
+          schemaVersion: 1, requestId: randomUUID(), expectedRevision: current.revision, response: 'A',
         });
-        await runAdmittedCoachTurn(worker, feedback.pendingTurnId!);
-        current = await study.get(actor, conversation.conversationId, started.id);
-        expect(current.stage).toBe('FEEDBACK');
+        expect(feedback).toMatchObject({ status: 'ACTIVE', stage: 'REVEALED', currentQuestionIndex: index });
 
         const next = await study.next(actor, conversation.conversationId, started.id, {
-          schemaVersion: 2, requestId: randomUUID(), expectedRevision: current.revision,
+          schemaVersion: 2, requestId: randomUUID(), expectedRevision: feedback.revision,
           questionId: questionIds[index - 1]!, selfExplanation: `Self explanation ${index}`,
         });
-        await runAdmittedCoachTurn(worker, next.pendingTurnId!);
-        current = await study.get(actor, conversation.conversationId, started.id);
+        current = next;
+        if (index < target) {
+          expect(current).toMatchObject({ status: 'ACTIVE', stage: 'QUESTION', currentQuestionIndex: index + 1 });
+        }
       }
 
       expect(new Set(questionIds).size).toBe(target);
       expect(new Set(prompts).size).toBe(target);
       expect(current).toMatchObject({ status: 'COMPLETED', stage: 'SUMMARY', depth, questionTarget: target,
-        currentQuestionIndex: target, summary: 'Scripted session summary.' });
+        currentQuestionIndex: target });
+      expect(current.summary).toContain(`Bạn đã hoàn thành **${target}/${target}** câu hỏi`);
       expect(current.completedQuestionIds).toHaveLength(target);
       const persisted = await prisma.aiStudySession.findUniqueOrThrow({ where: { id: started.id } });
-      expect(persisted).toMatchObject({ sessionVersion: 2, responseCount: target, usedGenerates: 2 * target + 1,
+      expect(persisted).toMatchObject({ sessionVersion: 2, responseCount: target, usedGenerates: 1,
         reservedGenerates: 0, maxResponses, maxGenerates, status: 'COMPLETED', stage: 'SUMMARY' });
-      expect(cpm.submitUnifiedInference).toHaveBeenCalledTimes(2 * target + 1);
+      expect(cpm.submitUnifiedInference).toHaveBeenCalledTimes(1);
     })();
     pendingCoachCases.push(execution);
     return execution;

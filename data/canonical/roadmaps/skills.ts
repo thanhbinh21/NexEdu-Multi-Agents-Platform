@@ -15,7 +15,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -293,7 +293,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -553,7 +553,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -864,7 +864,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -1149,7 +1149,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -1475,7 +1475,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -1797,7 +1797,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -1865,8 +1865,8 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "link.0",
         "kind": "FURTHER_LEARNING",
-        "targetRoadmapId": "roadmap.cloud-engineer",
-        "reason": "Xem lộ trình toàn diện của vị trí Cloud Engineer."
+        "targetRoadmapId": "roadmap.cloud-engineer-aws",
+        "reason": "Xem lộ trình toàn diện của vị trí Cloud Engineer (AWS)."
       }
     ],
     "coverageManifest": {
@@ -2076,7 +2076,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -2336,7 +2336,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -2579,7 +2579,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -2817,7 +2817,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -3061,7 +3061,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -3235,7 +3235,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -3520,7 +3520,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -3696,7 +3696,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -3872,7 +3872,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -4200,7 +4200,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -4459,7 +4459,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -4799,7 +4799,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -5016,7 +5016,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -5345,7 +5345,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -5714,7 +5714,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -5888,7 +5888,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -6662,7 +6662,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -7602,7 +7602,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -8337,7 +8337,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -8601,7 +8601,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -9022,7 +9022,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -9282,7 +9282,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -9709,7 +9709,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -9994,7 +9994,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -10274,7 +10274,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -10554,7 +10554,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -10813,7 +10813,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -11199,7 +11199,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -11252,7 +11252,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "link.0",
         "kind": "FURTHER_LEARNING",
-        "targetRoadmapId": "roadmap.cloud-engineer",
+        "targetRoadmapId": "roadmap.cloud-engineer-aws",
         "reason": "Ứng dụng chia dải mạng subnetting vào kiến trúc AWS VPC."
       }
     ],
@@ -12067,7 +12067,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -12428,7 +12428,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -12946,7 +12946,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -13185,7 +13185,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -13446,7 +13446,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -13666,7 +13666,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -14190,7 +14190,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -14471,7 +14471,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -14858,7 +14858,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -15136,7 +15136,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -15353,7 +15353,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -15637,7 +15637,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -17066,7 +17066,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -17349,7 +17349,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -17523,7 +17523,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -17782,7 +17782,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
         "Candidate testing; chưa cam kết đủ coverage hoặc job-ready."
       ],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -18039,7 +18039,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -18280,7 +18280,7 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       ],
       "outOfScope": [],
       "entryAssumptions": [
-        "Đọc scope và prerequisite trước khi chọn nhánh."
+        "Xem phạm vi và kiến thức cần có trước khi bắt đầu."
       ],
       "outcomes": [
         {
@@ -18348,8 +18348,8 @@ const ALL_RAW_SKILL_ROADMAPS: Roadmap[] = [
       {
         "id": "link.0",
         "kind": "FURTHER_LEARNING",
-        "targetRoadmapId": "roadmap.frontend",
-        "reason": "Xem cách Vue được ứng dụng trong nhánh Framework Frontend."
+        "targetRoadmapId": "roadmap.frontend-vue",
+        "reason": "Xem lộ trình toàn diện cho lập trình viên Frontend với Vue.js."
       }
     ],
     "coverageManifest": {

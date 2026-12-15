@@ -20,11 +20,10 @@ describe('personal learning progress', () => {
     expect(html).not.toContain('Đã hoàn thành toàn bộ lộ trình');
   });
 
-  it('does not invent a percentage or whole-plan completion while a required choice is unresolved', () => {
-    const html = renderToStaticMarkup(<PersonalContinue view={view({ recommendedTotal: 0, percent: null, unresolvedRequiredChoices: ['track'] })} />);
+  it('omits progress bar percentage when percent is null', () => {
+    const html = renderToStaticMarkup(<PersonalContinue view={view({ requiredTotal: 0, requiredCompleted: 0, recommendedTotal: 0, percent: null, unresolvedRequiredChoices: [] })} />);
     expect(html).not.toContain('aria-valuenow');
-    expect(html).not.toContain('Đã hoàn thành toàn bộ lộ trình');
-    expect(html).toContain('Chọn tuyến học');
+    expect(html).toContain('Chưa có phần bắt buộc');
   });
   it('shows full completion while keeping the saved completed item available to revisit', () => {
     const completedView = view({

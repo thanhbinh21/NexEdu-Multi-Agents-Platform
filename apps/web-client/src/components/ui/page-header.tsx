@@ -32,7 +32,7 @@ export function PageHeader({
       className={cn(
         'relative w-full',
         isWorkspace
-          ? 'space-y-3 border-b border-slate-200/80 pb-4 pt-1'
+          ? 'space-y-3 border-b border-white/65 pb-4 pt-1'
           : 'space-y-4 py-3 md:py-5',
         centered ? 'mx-auto max-w-3xl text-center' : 'w-full',
         className

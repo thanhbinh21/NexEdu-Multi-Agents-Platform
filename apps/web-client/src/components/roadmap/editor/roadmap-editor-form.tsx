@@ -28,7 +28,7 @@ function EditorArrayRow({label,children,defaultOpen=false,anchorId}:{label:strin
 
 const objectArrayFields = new Set([
   'outcomes', 'coreIdeas', 'examples', 'reviewQuestions', 'practice', 'learningReferences',
-  'groups', 'choiceSets', 'candidates', 'branches', 'placements', 'relations', 'links',
+  'groups', 'placements', 'relations', 'links',
   'requirements', 'mappings', 'benchmarks', 'itemResourceMappings',
 ]);
 const metadataFields = new Set(['editorId']);
@@ -53,12 +53,11 @@ const fieldLabels: Record<string, string> = {
   accessedAt: 'Ngày đối chiếu', sourceRevision: 'Phiên bản nguồn', editorId: 'Người biên tập',
   granularityRationale: 'Lý do chọn phạm vi', reviewQuestionRationale: 'Lý do chọn câu hỏi ôn tập',
   code: 'Mã ví dụ', expectedResult: 'Kết quả mong đợi', options: 'Lựa chọn trắc nghiệm', correctOption: 'Vị trí đáp án đúng (0 trở đi)',
-  groups: 'Nhóm nội dung', choiceSets: 'Lựa chọn thay thế', candidates: 'Phương án', branches: 'Nhánh lộ trình',
+  groups: 'Nhóm nội dung',
   placements: 'Kiến thức trong lộ trình', relations: 'Quan hệ tiên quyết', links: 'Lộ trình liên quan',
   coverageManifest: 'Độ phủ kết quả học', requirements: 'Chủ đề cần đáp ứng', mappings: 'Nội dung đáp ứng',
   benchmarks: 'Chuẩn tham chiếu', itemResourceMappings: 'Ánh xạ tài liệu', itemId: 'Kiến thức chuẩn',
-  resourceId: 'Tài liệu', sourceId: 'Nguồn tham chiếu', groupId: 'Nhóm nội dung', branchId: 'Nhánh',
-  choiceSetId: 'Bộ lựa chọn', candidateId: 'Phương án', targetRoadmapId: 'Lộ trình đích',
+  resourceId: 'Tài liệu', sourceId: 'Nguồn tham chiếu', groupId: 'Nhóm nội dung', targetRoadmapId: 'Lộ trình đích',
   fromPlacementId: 'Kiến thức trước', toPlacementId: 'Kiến thức sau', importance: 'Mức độ ưu tiên',
   context: 'Vai trò trong lộ trình', order: 'Thứ tự', required: 'Bắt buộc chọn', explanation: 'Giải thích',
   instructions: 'Hướng dẫn', supports: 'Nội dung tài liệu hỗ trợ', prompt: 'Câu hỏi', answer: 'Gợi ý trả lời',
@@ -122,13 +121,6 @@ function referenceChoices(name: string, path: string[], dataset: RoadmapDataset)
   if (name === 'resourceId') return dataset.resources.map(resource => ({ value: resource.id, label: `${resource.title || resource.id} · ${resource.kind} · ${dataset.sources.find(source => source.id === resource.sourceId)?.title ?? resource.sourceId} · ${resource.id}` }));
   if (name === 'sourceId') return dataset.sources.map(source => ({ value: source.id, label: `${source.title || source.id} · ${source.publisher} · ${source.id}` }));
   if (name === 'groupId') return (roadmap?.groups ?? []).map(group => ({ value: group.id, label: `${group.title || group.id} · ${group.id}` }));
-  if (name === 'branchId') return (roadmap?.branches ?? []).map(branch => ({ value: branch.id, label: `${branch.title || branch.id} · ${branch.id}` }));
-  if (name === 'choiceSetId') return (roadmap?.choiceSets ?? []).map(choice => ({ value: choice.id, label: `${choice.title || choice.id} · ${choice.id}` }));
-  if (name === 'candidateId') {
-    const row = atPath(dataset, path.slice(0, -1)) as Record<string, unknown> | undefined;
-    const choiceSet = roadmap?.choiceSets.find(choice => choice.id === row?.choiceSetId);
-    return (choiceSet?.candidates ?? []).map(candidate => ({ value: candidate.id, label: `${candidate.id} · ${candidate.kind}` }));
-  }
   if (name === 'fromPlacementId' || name === 'toPlacementId') return (roadmap?.placements ?? []).map(placement => ({ value: placement.id, label: `${placement.id} · ${placement.itemId}` }));
   if (name === 'targetRoadmapId') return dataset.roadmaps.filter(value => value.id !== roadmap?.id).map(value => ({ value: value.id, label: `${value.title || value.id} · ${value.id}` }));
   if (name === 'type') return enumOptions.type.map(value => ({ value, label: value }));
@@ -152,9 +144,6 @@ function createRow(name: string, path: string[], dataset: RoadmapDataset): unkno
   if (name === 'practice') return { id: draftId('practice'), title: '', instructions: '', sourceIds: [] };
   if (name === 'learningReferences') return { sourceId: '', supports: '', coreIdeaIds: [] };
   if (name === 'groups') return { id: draftId('group'), title: '', order: roadmap?.groups.length ?? 0 };
-  if (name === 'choiceSets') return { id: draftId('choice'), title: '', required: true, candidates: [] };
-  if (name === 'candidates') return { id: draftId('candidate'), kind: 'ITEM', itemId: firstItemId};
-  if (name === 'branches') return { id: draftId('branch'), title: '', choiceSetId: roadmap?.choiceSets[0]?.id ?? '', status: 'PREVIEW', scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] }, coverageManifest: { requirements: [], benchmarks: [] } };
   if (name === 'placements') return { id: draftId('placement'), itemId: firstItemId, groupId: roadmap?.groups[0]?.id ?? '', order: roadmap?.placements.length ?? 0, importance: 'REQUIRED', context: '' };
   if (name === 'relations') {
     const first = roadmap?.placements[0]?.id ?? '';
@@ -277,36 +266,17 @@ function Field({ name, value, path, dataset, onChange, depth = 0, readOnlyId, fo
 
   if (typeof value === 'object' && value !== null) {
     const row = value as Record<string, unknown>;
-    const isPlacement = path.includes('placements') && 'itemId' in row && 'groupId' in row;
     const isReviewQuestion = path.at(-2) === 'reviewQuestions';
     const isExample = path.at(-2) === 'examples';
     const missingExampleFields = isExample && (['code', 'language', 'expectedResult'] as const).some(key => !(key in row));
-    const addOptional = (key: 'branchId' | 'choiceMembership') => {
-      onChange(key === 'branchId' ? { ...row, branchId: '' } : { ...row, choiceMembership: { choiceSetId: '', candidateId: '' } });
-    };
-    const removeOptional = (key: 'branchId' | 'choiceMembership') => {
-      const next = { ...row };
-      delete next[key];
-      onChange(next);
-    };
     return <fieldset className="grid gap-3 rounded-lg border border-border/70 p-3">
       <legend className="px-1 text-sm font-semibold">{label}</legend>
       {Object.entries(row).map(([key, child]) => <Field key={`${path.join('.')}.${key}`} name={key} value={child} path={[...path, key]} dataset={dataset} onChange={next => {
-        if (path.includes('candidates') && key === 'kind') {
-          const itemId = dataset.items[0]?.id ?? '';
-          onChange(next === 'BRANCH' ? {id:row.id,kind:'BRANCH',branchId:''} : {id:row.id,kind:'ITEM',itemId});
-          return;
-        }
         if (path.includes('premiumSelector') && key === 'kind') {
           const selector = next === 'SECTION' ? { kind: next, courseVersionId: '', sectionVersionId: '' }
             : next === 'LESSON' ? { kind: next, courseVersionId: '', lessonVersionId: '' }
               : { kind: next, courseVersionId: '', resourceKey: '' };
           onChange({ ...row, ...selector });
-          return;
-        }
-        if (path.includes('choiceMembership') && key === 'choiceSetId') {
-          const choiceSet = currentRoadmap(dataset, path)?.choiceSets.find(choice => choice.id === next);
-          onChange({ ...row, choiceSetId: next, candidateId: choiceSet?.candidates[0]?.id ?? '' });
           return;
         }
         if (key === 'access' && path.includes('resources')) {
@@ -317,7 +287,7 @@ function Field({ name, value, path, dataset, onChange, depth = 0, readOnlyId, fo
           }
           return;
         }
-        if ((path.includes('candidates') || path.includes('placements') || path.includes('mappings') || path.includes('itemResourceMappings')) && key === 'itemId') {
+        if ((path.includes('placements') || path.includes('mappings') || path.includes('itemResourceMappings')) && key === 'itemId') {
           onChange(selectRoadmapItem(dataset, row, String(next)));
           return;
         }
@@ -331,7 +301,6 @@ function Field({ name, value, path, dataset, onChange, depth = 0, readOnlyId, fo
         else { next.options = []; next.correctOption = 0; }
         onChange(next);
       }}>{'options' in row ? 'Bỏ lựa chọn trắc nghiệm' : 'Thêm lựa chọn trắc nghiệm'}</Button>}
-      {isPlacement && <div className="flex flex-wrap gap-2">{!('branchId' in row) && <Button type="button" variant="outline" size="sm" onClick={() => addOptional('branchId')}>Gán vào branch</Button>}{!('choiceMembership' in row) && <Button type="button" variant="outline" size="sm" onClick={() => addOptional('choiceMembership')}>Gán vào choice set</Button>}{'branchId' in row && <Button type="button" variant="ghost" size="sm" onClick={() => removeOptional('branchId')}>Bỏ branch</Button>}{'choiceMembership' in row && <Button type="button" variant="ghost" size="sm" onClick={() => removeOptional('choiceMembership')}>Bỏ choice set</Button>}</div>}
     </fieldset>;
   }
 
@@ -341,7 +310,7 @@ function Field({ name, value, path, dataset, onChange, depth = 0, readOnlyId, fo
   }
   if (typeof value === 'string') {
     const choices = referenceChoices(name, path, dataset);
-    const referenceNames = ['itemId', 'sourceId', 'resourceId', 'groupId', 'branchId', 'choiceSetId', 'candidateId', 'targetRoadmapId', 'fromPlacementId', 'toPlacementId'];
+    const referenceNames = ['itemId', 'sourceId', 'resourceId', 'groupId', 'targetRoadmapId', 'fromPlacementId', 'toPlacementId'];
     if (choices?.length || referenceNames.includes(name)) {
       const options = [
         ...(choices ?? []),
@@ -423,7 +392,7 @@ export function RoadmapEditorRecordFields({
       {field(['scope', 'audience'])}{field(['scope', 'inScope'])}{field(['scope', 'outOfScope'])}{field(['scope', 'entryAssumptions'])}{field(['scope', 'outcomes'])}
     </>)}
     {section('Cấu trúc học', <>{field(['groups'])}{field(['placements'])}</>)}
-    {advanced('Lựa chọn và quan hệ giữa các lộ trình', <>{field(['choiceSets'])}{field(['branches'])}{field(['relations'])}{field(['links'])}</>)}
+    {advanced('Quan hệ giữa các lộ trình', <>{field(['relations'])}{field(['links'])}</>)}
     {advanced('Độ phủ kết quả và chuẩn tham chiếu', <>{field(['coverageManifest'])}</>)}
   </div>;
 

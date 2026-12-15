@@ -40,6 +40,7 @@ import {
   aiUnifiedDeleteV1Schema,
   aiUnifiedListQueryV1Schema,
   cancelCompanionTurnRequestSchema,
+  acceptCompanionAccountConsentRequestSchema,
   companionContextRefsSchema,
   createCompanionConversationRequestSchema,
   createCompanionRoadmapActionRequestSchema,
@@ -179,6 +180,47 @@ export class CompanionController {
       const input = parsed.data;
       const data = await this.companion.resolveContexts(actor, input.refs);
       return { success: true, code: HttpStatus.OK, message: 'Đã kiểm tra nguồn học tập.', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Post('consent')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async acceptAccountConsent(@Req() req: CompanionRequest, @Body() body: unknown) {
+    const actor = actorFrom(req);
+    try {
+      const input = acceptCompanionAccountConsentRequestSchema.parse(body);
+      const data = await this.companion.acceptAccountConsent(actor, input);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Đã lưu xác nhận sử dụng NexEdu AI cho tài khoản.',
+        data,
+        trace_id: actor.traceId,
+      };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Delete('consent')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async revokeAccountConsent(@Req() req: CompanionRequest) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.companion.revokeAccountConsent(actor);
+      return {
+        success: true,
+        code: HttpStatus.OK,
+        message: 'Đã thu hồi đồng ý sử dụng NexEdu AI.',
+        data,
+        trace_id: actor.traceId,
+      };
     } catch (error) {
       return mapError(error, actor.traceId);
     }

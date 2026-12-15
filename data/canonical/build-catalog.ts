@@ -9,7 +9,7 @@ export const MASTER_PLAN_SLUGS = [
   'ai-ml-engineer', 'android-developer', 'ansible', 'apache-kafka', 'api-designer',
   'aspnet-core', 'backend', 'bash', 'bi-analyst', 'cicd',
   'data-analyst', 'data-engineer', 'data-warehousing', 'database-administrator', 'devops',
-  'django', 'docker', 'fastapi', 'frontend', 'full-stack',
+  'django', 'docker', 'fastapi', 'frontend-react', 'frontend-vue', 'full-stack',
   'git-github', 'graphql', 'ios-developer', 'java', 'javascript',
   'kubernetes', 'linux', 'microservices', 'mobile-developer', 'mysql',
   'nestjs', 'network-engineer', 'networking', 'nodejs', 'postgresql',

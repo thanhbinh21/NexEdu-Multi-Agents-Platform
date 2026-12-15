@@ -219,8 +219,7 @@ export class CoursePublicClient {
     const data = selected.map(({ placement, item, group }) => ({
       placementId: placement.id, group: { id: group.id, title: group.title, order: group.order, ...(group.parentId ? { parentId: group.parentId } : {}) },
       itemRef: { kind: 'ITEM' as const, id: item.id }, itemTitle: item.title, itemSummary: item.summary,
-      order: placement.order, importance: placement.importance, ...(placement.branchId ? { branchId: placement.branchId } : {}),
-      ...(placement.choiceMembership ? { choiceMembership: placement.choiceMembership } : {}),
+      order: placement.order, importance: placement.importance,
       relations: roadmap.relations.filter(relation => relation.toPlacementId === placement.id && placementIds.has(relation.fromPlacementId))
         .map(({ id, type, fromPlacementId, toPlacementId }) => ({ id, type, fromPlacementId, toPlacementId })),
       ...(item.content?.examples?.length ? {

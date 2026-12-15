@@ -56,13 +56,13 @@ describe('personal group editing', () => {
 
 describe('direct node customization', () => {
   const placements: PersonalRoadmapDocument['placements'] = ['java', 'http', 'docker'].map((itemId, order) => ({ id: `canonical.${itemId}`, ref: { kind: 'CANONICAL', itemId }, groupId: order === 1 ? 'b' : 'a', order, importance: 'REQUIRED', context: itemId }));
-  it('replaces identity at its slot while preserving choice candidates and graph topology without transferring resource selections', () => {
-    const base: PersonalRoadmapDocument = { ...document, placements: [{ ...placements[0], choiceMembership: { choiceSetId: 'choice', candidateId: 'candidate' } }, ...placements.slice(1)], relations: [{ id: 'edge', type: 'PREREQUISITE', fromPlacementId: placements[0].id, toPlacementId: placements[1].id, reason: '' }], choiceSets: [{ id: 'choice', title: 'Language', required: true, candidates: [{ id: 'candidate', kind: 'ITEM', placementId: placements[0].id }] }] };
+  it('replaces identity at its slot while preserving graph topology without transferring resource selections', () => {
+    const base: PersonalRoadmapDocument = { ...document, placements, relations: [{ id: 'edge', type: 'PREREQUISITE', fromPlacementId: placements[0].id, toPlacementId: placements[1].id, reason: '' }] };
     const replacement = { ...placements[0], id: 'canonical.typescript', ref: { kind: 'CANONICAL' as const, itemId: 'typescript' }, context: 'TypeScript' };
     const next = replacePersonalPlacement(base, placements[0].id, replacement);
     expect(next.placements.map(p => p.id)).toEqual(['canonical.typescript', 'canonical.http', 'canonical.docker']);
-    expect(next.placements[0].choiceMembership).toEqual(base.placements[0].choiceMembership);
-    expect(next.choiceSets[0].candidates[0]).toMatchObject({ id: 'candidate', placementId: replacement.id });
+    expect(next.placements[0].choiceMembership).toBeUndefined();
+    expect(next.choiceSets).toEqual([]);
     expect(next.relations[0]).toMatchObject({ id: 'edge', fromPlacementId: replacement.id });
     expect(next.placements[1]).toBe(base.placements[1]);
     expect(base.placements[0].id).toBe('canonical.java');

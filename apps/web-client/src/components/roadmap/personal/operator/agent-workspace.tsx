@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Archive, BookOpen, ChevronDown, GraduationCap, Monitor, Moon, MoreHorizontal, PencilLine, Plus, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
-import type { AiLearnerPreferenceValueV1, AiProfileBatchUpdateItemV2, AiProfileFieldKeyV2, AiProfileFieldViewV2, AiProfileViewV2, CompanionContextRef, OwnerRoadmapActionOperation, OwnerStructureEditChangeV3, PersonalRoadmapListResult, PersonalRoadmapView, ResearchViewV1, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
+import { BookOpen, ChevronDown, GraduationCap, Monitor, Moon, MoreHorizontal, PencilLine, Plus, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
+import type { AiLearnerPreferenceValueV1, AiProfileBatchUpdateItemV2, AiProfileFieldKeyV2, AiProfileFieldViewV2, AiProfileViewV2, CompanionContextRef, OwnerRoadmapActionOperation, OwnerStructureEditChangeV3, PersonalRoadmapListResult, PersonalRoadmapView, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
 import { COMPANION_BOUNDS, aiProfileViewV2Schema, aiStudySessionViewV1Schema, companionContextRefSchema, companionConversationViewSchema, withReturnIntent } from '@lms/types';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { AiWorkspaceAuthLoading, AiWorkspaceFrame } from '@/components/ai/ai-workspace-shell';
@@ -13,7 +13,6 @@ import {
   useAiWorkspaceTheme,
 } from '@/components/research/ai-workspace-theme';
 import { ResearchActivityDrawer } from '@/components/research/research-activity-drawer';
-import { useResearchActivity } from '@/components/research/use-research-activity';
 import { AppShell } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -376,7 +375,6 @@ function AgentWorkspaceForActor({
   const unified = workspacePath === '/ai';
   const router = useRouter();
   const { preference: themePreference, resolvedTheme, cyclePreference } = useAiWorkspaceTheme();
-  const researchActivity = useResearchActivity();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [workspaceExpanded, setWorkspaceExpanded] = useState(false);
   const [workspaceSplitRatio, setWorkspaceSplitRatio] = useState(0.5);
@@ -388,10 +386,8 @@ function AgentWorkspaceForActor({
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
   const [commandMenuIndex, setCommandMenuIndex] = useState(0);
   const [activeOverlay, setActiveOverlay] = useState<
-    'NONE' | 'SIDEBAR' | 'SOURCES' | 'CONTEXT' | 'RESEARCH_ACTIVITY' | 'CANCEL_CONFIRMATION'
+    'NONE' | 'SIDEBAR' | 'SOURCES' | 'CONTEXT' | 'RESEARCH_ACTIVITY'
   >('NONE');
-  const [researchCancelTarget, setResearchCancelTarget] = useState<ResearchViewV1 | null>(null);
-  const [researchCancelError, setResearchCancelError] = useState<string | null>(null);
   const contextDrawerOpen = activeOverlay === 'CONTEXT';
   const researchActivityOpen = activeOverlay === 'RESEARCH_ACTIVITY';
   const [contextSelectionDraft, setContextSelectionDraft] = useState<ResolvedCompanionContext[]>([]);
@@ -506,7 +502,6 @@ function AgentWorkspaceForActor({
 
   const openContextPicker = () => {
     setContextSelectionDraft(companion.selectedContexts);
-    setResearchCancelTarget(null);
     setActiveOverlay('CONTEXT');
   };
 
@@ -520,8 +515,6 @@ function AgentWorkspaceForActor({
   };
 
   const openResearchActivity = useCallback(() => {
-    setResearchCancelTarget(null);
-    setResearchCancelError(null);
     setPrivacyDialogOpen(false);
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setSidebarOpen(false);
@@ -598,35 +591,6 @@ function AgentWorkspaceForActor({
       }
     }
   }, [openPreferencesDialog, openResearchActivity, unified, urlParams.view]);
-
-  const requestCancelResearchTask = useCallback((task: ResearchViewV1) => {
-    // Overlay exclusivity (§14.4): close activity drawer BEFORE opening ConfirmDialog
-    setResearchCancelError(null);
-    setResearchCancelTarget(task);
-    setActiveOverlay('CANCEL_CONFIRMATION');
-  }, []);
-
-  const closeCancelResearchTask = useCallback(() => {
-    setResearchCancelTarget(null);
-    setResearchCancelError(null);
-    setActiveOverlay((prev) => (prev === 'CANCEL_CONFIRMATION' ? 'NONE' : prev));
-  }, []);
-
-  const confirmCancelResearchTask = useCallback(async () => {
-    if (!researchCancelTarget) return true;
-    const res = await researchActivity.cancelTask(
-      researchCancelTarget.id,
-      researchCancelTarget.conversationId,
-    );
-    if (!res.ok) {
-      setResearchCancelError(res.error ?? 'Không thể dừng nghiên cứu lúc này. Vui lòng thử lại.');
-      return false;
-    }
-    setResearchCancelTarget(null);
-    setResearchCancelError(null);
-    setActiveOverlay('NONE');
-    return true;
-  }, [researchActivity, researchCancelTarget]);
 
   const syncUrlConversation = useCallback((conversationId: string | null, pushUrl?: boolean) => {
     const query = new URLSearchParams();
@@ -772,42 +736,6 @@ function AgentWorkspaceForActor({
 
   const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
   const handleOpenSidebar = useCallback(() => setSidebarOpen(true), []);
-
-  const delegationSyncKey = useMemo(
-    () =>
-      (companion.conversation?.turns ?? [])
-        .filter((turn) => Boolean(turn.researchDelegationRef?.delegationId) || turn.actionDecision?.kind === 'DELEGATE_RESEARCH')
-        .map((turn) => `${turn.turnId}:${turn.revision}:${turn.researchDelegationRef?.delegationId ?? ''}`)
-        .join('|'),
-    [companion.conversation?.turns],
-  );
-
-  // Load delegations for the active conversation & auto-refresh turns when delegated research joins (§14.3)
-  useEffect(() => {
-    if (!actorId || !companion.conversationId) return;
-    if (companion.conversation?.conversationId !== companion.conversationId) return;
-    if (companion.conversation.engineVersion === 'UNIFIED_V1' && !delegationSyncKey) return;
-    void researchActivity.loadConversationDelegations(companion.conversationId);
-  }, [actorId, companion.conversation?.conversationId, companion.conversation?.engineVersion, companion.conversationId, companion.conversation?.revision, delegationSyncKey, researchActivity.loadConversationDelegations]);
-
-  useEffect(() => {
-    if (!actorId || !companion.conversationId) return;
-    const convId = companion.conversationId;
-    return researchActivity.registerConversationRefreshListener(convId, () => {
-      void companion.refreshConversation(true);
-      void researchActivity.loadConversationDelegations(convId);
-    });
-  }, [
-    actorId,
-    companion.conversationId,
-    companion.refreshConversation,
-    researchActivity.loadConversationDelegations,
-    researchActivity.registerConversationRefreshListener,
-  ]);
-
-  const currentConversationDelegations = companion.conversationId
-    ? researchActivity.getDelegationsForConversation(companion.conversationId)
-    : [];
 
   const workflowLinked = Boolean(workflowFocusId && focusConversationId && operatorWorkflow.task?.taskId === workflowFocusId
     && companion.conversation?.conversationId === focusConversationId && verifyWorkflowLinkage({
@@ -1530,7 +1458,6 @@ function AgentWorkspaceForActor({
             else void operatorWorkflow.workspaceDraft.clear(null);
           }}
           onOpenPrivacy={() => setPrivacyDialogOpen(true)}
-          researchCountByConversation={researchActivity.getActiveCountForConversation}
         />
       }
       headerAvatar={<Agent1Avatar className="size-8" />}
@@ -1548,24 +1475,22 @@ function AgentWorkspaceForActor({
       }
       headerActions={
         <>
-          <Button
-            type="button"
-            variant={researchActivity.activeTasks.length > 0 ? 'secondary' : 'ghost'}
-            size="sm"
-            data-testid="workspace-research-activity-trigger"
-            aria-label={unified ? 'Mở danh sách tác vụ AI' : 'Xem các yêu cầu nghiên cứu sâu'}
-            className="inline-flex h-8 gap-1.5 px-2.5 text-xs"
-            title={unified ? 'Xem các tác vụ AI' : 'Xem các yêu cầu nghiên cứu sâu'}
-            aria-expanded={researchActivityOpen}
-            onClick={openActivityDrawer}
-          >
-            <Sparkles className="size-3.5 shrink-0 text-info" aria-hidden="true" />
-            <span className="hidden sm:inline">
-              {unified ? 'Tác vụ' : researchActivity.activeTasks.length > 0
-                ? `Đang hỗ trợ: ${researchActivity.activeTasks.length}`
-                : 'Nghiên cứu'}
-            </span>
-          </Button>
+          {unified && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="workspace-research-activity-trigger"
+              aria-label="Mở danh sách tác vụ AI"
+              className="inline-flex h-8 gap-1.5 px-2.5 text-xs"
+              title="Xem các tác vụ AI"
+              aria-expanded={researchActivityOpen}
+              onClick={openActivityDrawer}
+            >
+              <Sparkles className="size-3.5 shrink-0 text-info" aria-hidden="true" />
+              <span className="hidden sm:inline">Tác vụ</span>
+            </Button>
+          )}
           <Button
             type="button"
             variant="secondary"
@@ -1727,16 +1652,19 @@ function AgentWorkspaceForActor({
                   )}
                   <span>Giao diện: {AI_WORKSPACE_THEME_LABELS[themePreference]}</span>
                 </button>
-                {unified && (
-                  <Link
-                    href="/research"
+                {companion.consentAcceptedForConversation && (
+                  <button
+                    type="button"
                     role="menuitem"
-                    onClick={() => setHeaderMenuOpen(false)}
+                    data-testid="workspace-revoke-consent"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      void companion.revokeAccountConsent();
+                    }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground hover:bg-muted"
                   >
-                    <Archive className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span>Báo cáo cũ</span>
-                  </Link>
+                    <span>Thu hồi đồng ý AI</span>
+                  </button>
                 )}
               </div>
             )}
@@ -1904,17 +1832,9 @@ function AgentWorkspaceForActor({
               composerRef.current?.focus();
             }}
             onPracticeReveal={(tid, qid, stg) => void companion.handlePracticeReveal(tid, qid, stg)}
-            delegations={currentConversationDelegations}
             onOpenResearchActivity={openActivityDrawer}
             onOpenArtifact={(artifactId) => selectFocus({ kind: 'artifact', id: artifactId })}
             onOpenStudySession={(sessionId) => selectFocus({ kind: 'session', id: sessionId })}
-            onRequestCancelResearchTask={requestCancelResearchTask}
-            onDelegationSettled={() => {
-              if (companion.conversationId) {
-                void companion.refreshConversation(true);
-                void researchActivity.loadConversationDelegations(companion.conversationId);
-              }
-            }}
           />
           )}
 
@@ -2681,40 +2601,14 @@ function AgentWorkspaceForActor({
         }}
       />
 
-      {/* Multi-Task Research Activity Drawer (single overlay exclusivity §14.4) */}
+      {/* Unified AI Task Drawer */}
       <ResearchActivityDrawer
         open={researchActivityOpen}
         onClose={closeResearchActivity}
-        currentConversationId={companion.conversationId}
-        onSelectConversation={handleSelectConversation}
-        onRequestCancelTask={requestCancelResearchTask}
         unifiedTaskList={unified && actorId ? (
           <UnifiedWorkspaceTaskList actorId={actorId} onOpen={(href) => void handleOpenProjectedHref(href)} />
         ) : undefined}
       />
-
-      {/* Task-specific Research Cancel Confirmation (closes drawer first §14.4) */}
-      <ConfirmDialog
-        isOpen={Boolean(researchCancelTarget)}
-        onClose={closeCancelResearchTask}
-        title={
-          researchCancelTarget
-            ? `Dừng nghiên cứu "${researchCancelTarget.goal.slice(0, 64)}"?`
-            : 'Dừng nghiên cứu này?'
-        }
-        message="Hệ thống sẽ gửi yêu cầu dừng xử lý tiếp. Nếu nghiên cứu đã hoàn tất trước khi dừng, kết quả đã lưu vẫn được giữ lại."
-        variant="danger"
-        confirmLabel="Dừng nghiên cứu"
-        loadingLabel="Đang gửi yêu cầu dừng..."
-        workspaceTheme={resolvedTheme}
-        onConfirm={confirmCancelResearchTask}
-      >
-        {researchCancelError && (
-          <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-            {researchCancelError}
-          </p>
-        )}
-      </ConfirmDialog>
 
       {/* Unified Study Session Starter Dialog */}
       <Dialog

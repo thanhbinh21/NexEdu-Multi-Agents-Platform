@@ -96,7 +96,7 @@ describe('public roadmap graph statuses', () => {
       return card?.match(/#\d{2}/)?.[0];
     };
 
-    expect(['p-common', 'p-branch-a', 'p-branch-a-next', 'p-branch-b', 'p-later'].map(ordinalFor)).toEqual([
+    expect(['p-common', 'p-branch-b', 'p-branch-a', 'p-branch-a-next', 'p-later'].map(ordinalFor)).toEqual([
       '#01', '#02', '#03', '#04', '#05',
     ]);
   });

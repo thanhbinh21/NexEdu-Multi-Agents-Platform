@@ -25,9 +25,10 @@ function fixture(enabled = true) {
   const tx = { $queryRaw: vi.fn(), $executeRaw: vi.fn(), learningCompanionConversation: {
     findUnique: vi.fn(async ({ where }) => rows.find(row => row.ownerId === where.ownerId_requestId.ownerId && row.requestId === where.ownerId_requestId.requestId)),
     create: vi.fn(async ({ data }) => { rows.push(data); return data; }),
-  } };
+  }, aiAccountConsent: { findUnique: vi.fn(async () => null) } };
   const cpm = { getUnifiedConsentProfile: vi.fn(async () => ({ termsVersion: 'terms-v1', profileVersion: 'profile-v1', disclosure: 'Approved processing' })) };
-  const service = new UnifiedCompanionService({ $transaction: async (fn: any) => fn(tx) } as any, cpm as any,
+  const prisma = { ...tx, $transaction: async (fn: any) => fn(tx) };
+  const service = new UnifiedCompanionService(prisma as any, cpm as any,
     {} as any, {} as any, { enabled: () => enabled, assertActive: async () => {} });
   vi.spyOn(service, 'routeConsentFor').mockResolvedValue({ version: 1, routeSetVersion: 'test-general', approvedRoutes: [] } as any);
   return { service, rows, cpm };
@@ -252,6 +253,7 @@ describe('Unified concurrent conversation admission', () => {
     const tx = {
       $queryRaw: vi.fn(async () => [{ lane: 'KAFKA' }]),
       $executeRaw: vi.fn(async () => 0),
+      aiAccountConsent: { findUnique: vi.fn(async () => null) },
       aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', generation: 1 })) },
       learningCompanionConversation: {
         findUnique: vi.fn(async () => conversation),
@@ -837,7 +839,46 @@ describe('Unified Main persisted invocation', () => {
     expect(submit.mock.calls[1]![1]).toMatchObject({ requestId: submit.mock.calls[0]![1].requestId, contextHash: packet.packetHash });
     expect(service.ledger.reserveInference).toHaveBeenNthCalledWith(2, expect.objectContaining({
       requestId: submit.mock.calls[0]![1].requestId, contextHash: packet.packetHash,
-    }));
+    }), expect.any(Function));
+  });
+
+  it('rechecks account revocation under the admission lock before reserving inference', async () => {
+    const { service, cpm } = fixture();
+    vi.spyOn(service, 'assertPacketCurrent').mockResolvedValue({ packetHash: 'a'.repeat(64) } as any);
+    const acceptedConsent = { ownerId: actor.userId, termsVersion: 'terms-v1', profileVersion: 'profile-v1',
+      consentScope: 'CHAT_ONLY', acceptedAt: new Date(), revokedAt: null };
+    const revokedConsent = { ...acceptedConsent, revokedAt: new Date() };
+    const events: string[] = [];
+    let consentReads = 0;
+    const accountConsent = service.prisma.aiAccountConsent as any;
+    accountConsent.findUnique = vi.fn(async () => {
+      consentReads += 1;
+      events.push(`consent-read-${consentReads}`);
+      return consentReads === 1 ? acceptedConsent : revokedConsent;
+    });
+    const run = { id: 'run', ownerId: actor.userId, conversationId: 'conversation', status: 'RUNNING', revision: 1,
+      workflowEpoch: 1, termsVersion: 'terms-v1', profileVersion: 'profile-v1', deadlineAt: new Date(Date.now() + 60_000), reservedGenerates: 0, usedGenerates: 0,
+      maxGenerates: 2, tombstonedAt: null, sessionId: null };
+    const tx = service.prisma as any;
+    tx.$queryRaw = vi.fn(async () => { events.push('authority-lock'); return []; });
+    tx.$executeRaw = vi.fn(async () => { events.push('admission-lock'); return 0; });
+    tx.aiUnifiedRun = { findUnique: vi.fn(async () => run), update: vi.fn(async () => run) };
+    tx.aiRunStepReservation = { findUnique: vi.fn(async () => null), create: vi.fn(async ({ data }: any) => data) };
+    tx.aiProviderRequest = { findUnique: vi.fn(async () => null) };
+    tx.$transaction = vi.fn(async (work: (transaction: unknown) => unknown) => work(tx));
+    const submit = vi.fn();
+    cpm.submitUnifiedInference = submit;
+    const intent = {
+      purpose: 'MAIN' as const, taskClass: 'GROUNDED_CHAT' as const, outputSchemaRef: 'ai.main.decision.v1',
+      maxOutputTokens: 20, messages: [{ role: 'user' as const, content: 'Explain access control' }],
+    };
+
+    await expect(service.invoke(actor, run as any, { packetHash: 'a'.repeat(64) } as any, 'main.1', intent,
+      new AbortController().signal)).rejects.toMatchObject({ code: 'CONSENT_STALE' });
+
+    expect(events).toEqual(['consent-read-1', 'authority-lock', 'admission-lock', 'consent-read-2']);
+    expect(tx.aiRunStepReservation.create).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it('stops before reservation or dispatch when the provider route changes after conversation consent', async () => {

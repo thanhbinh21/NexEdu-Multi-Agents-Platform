@@ -326,17 +326,8 @@ export function publicRoadmapDataset(dataset:RoadmapDataset):RoadmapDataset {
   const visible=dataset.roadmaps.filter(r=>r.status==='PREVIEW'||r.status==='SUPPORTED');
   const roadmapIds=new Set(visible.map(r=>r.id));
   const roadmaps=visible.map(r=>{
-    const branches=r.branches.filter(b=>b.status==='PREVIEW'||b.status==='SUPPORTED');
-    const branchIds=new Set(branches.map(b=>b.id));
-    const placements=r.placements.filter(p=>!p.branchId||branchIds.has(p.branchId));
-    const choiceSets=r.choiceSets.flatMap(choice=>{
-      const candidates=choice.candidates.filter(candidate=>placements.some(p=>p.choiceMembership?.choiceSetId===choice.id&&p.choiceMembership.candidateId===candidate.id&&(candidate.kind==='ITEM'?p.itemId===candidate.itemId:p.branchId===candidate.branchId)));
-      return candidates.length||choice.required?[{...choice,candidates}]:[];
-    });
-    const candidateIds=new Map(choiceSets.map(choice=>[choice.id,new Set(choice.candidates.map(candidate=>candidate.id))]));
-    const retainedPlacements=placements.filter(p=>!p.choiceMembership||candidateIds.get(p.choiceMembership.choiceSetId)?.has(p.choiceMembership.candidateId));
+    const retainedPlacements=r.placements.map(({branchId:_branchId,choiceMembership:_choiceMembership,...rest})=>rest);
     const retainedPlacementIds=new Set(retainedPlacements.map(p=>p.id));
-    const retainedBranchIds=new Set(choiceSets.flatMap(choice=>choice.candidates.flatMap(candidate=>candidate.kind==='BRANCH'?[candidate.branchId]:[])));
     const groupsById=new Map(r.groups.map(group=>[group.id,group]));
     const groupIds=new Set(retainedPlacements.map(p=>p.groupId));
     for(const id of [...groupIds])for(let parentId=groupsById.get(id)?.parentId;parentId&&!groupIds.has(parentId);parentId=groupsById.get(parentId)?.parentId)groupIds.add(parentId);
@@ -344,10 +335,10 @@ export function publicRoadmapDataset(dataset:RoadmapDataset):RoadmapDataset {
     const resourceIds=new Set(dataset.resources.map(resource=>resource.id));
     const mappings=dataset.itemResourceMappings.filter(mapping=>routeItemIds.has(mapping.itemId)&&resourceIds.has(mapping.resourceId));
     const coverageManifest=publicCoverageManifest(r.coverageManifest,routeItemIds,mappings);
-    return {...r,groups:r.groups.filter(group=>groupIds.has(group.id)),choiceSets,
+    return {...r,groups:r.groups.filter(group=>groupIds.has(group.id)),choiceSets:[],
       placements:retainedPlacements,relations:r.relations.filter(relation=>retainedPlacementIds.has(relation.fromPlacementId)&&retainedPlacementIds.has(relation.toPlacementId)),
       links:r.links.filter(link=>roadmapIds.has(link.targetRoadmapId)),coverageManifest,
-      branches:branches.filter(branch=>retainedBranchIds.has(branch.id)).map(branch=>({...branch,coverageManifest:publicCoverageManifest(branch.coverageManifest,routeItemIds,mappings)}))};
+      branches:[]};
   });
   const itemIds=new Set(roadmaps.flatMap(r=>r.placements.map(p=>p.itemId)));
   const items=dataset.items.filter(i=>itemIds.has(i.id));
@@ -366,8 +357,6 @@ export interface RoadmapProgressUpdate {
   itemId?: string;
   status?: RoadmapProgressStatus;
   cursorItemId?: string | null;
-  choices?: Record<string, string>;
-  choiceChanges?: Record<string, string | null>;
   placementId?: string;
   skipped?: boolean;
   note?: string;
@@ -395,19 +384,15 @@ export interface RoadmapResumeEntry {
 }
 export interface RoadmapProgressHistory { revision: number; entries: RoadmapResumeEntry[] }
 
-export function roadmapProgressSummary(roadmap: Roadmap, statuses: Record<string, RoadmapProgressStatus>, choices: Record<string, string>): RoadmapProgressSummary {
+export function roadmapProgressSummary(roadmap: Roadmap, statuses: Record<string, RoadmapProgressStatus>, _choices: Record<string, string> = {}): RoadmapProgressSummary {
   const importanceByItem = new Map<string, RoadmapImportance>();
   const priority: Record<RoadmapImportance, number> = { REQUIRED: 3, RECOMMENDED: 2, OPTIONAL: 1 };
   for (const placement of roadmap.placements) {
-    if (placement.choiceMembership && choices[placement.choiceMembership.choiceSetId] !== placement.choiceMembership.candidateId) continue;
     const current = importanceByItem.get(placement.itemId);
     if (!current || priority[placement.importance] > priority[current]) importanceByItem.set(placement.itemId, placement.importance);
   }
   const items = (importance: RoadmapImportance) => [...importanceByItem].filter(([, value]) => value === importance).map(([id]) => id);
   const completed = (ids: string[]) => ids.filter(id => statuses[id] === 'COMPLETED').length;
-  const unresolvedRequiredChoices = roadmap.choiceSets
-    .filter(choice => choice.required && !choice.candidates.some(candidate => candidate.id === choices[choice.id]))
-    .map(choice => choice.id);
   const requiredItems = items('REQUIRED');
   const requiredTotal = requiredItems.length;
   const requiredCompleted = completed(requiredItems);
@@ -415,8 +400,8 @@ export function roadmapProgressSummary(roadmap: Roadmap, statuses: Record<string
     requiredTotal, requiredCompleted,
     recommendedTotal: items('RECOMMENDED').length, recommendedCompleted: completed(items('RECOMMENDED')),
     optionalTotal: items('OPTIONAL').length, optionalCompleted: completed(items('OPTIONAL')),
-    unresolvedRequiredChoices,
-    percent: requiredTotal === 0 || unresolvedRequiredChoices.length > 0 ? null : Math.round(requiredCompleted / requiredTotal * 100),
+    unresolvedRequiredChoices: [],
+    percent: requiredTotal === 0 ? null : Math.round(requiredCompleted / requiredTotal * 100),
   };
 }
 
@@ -514,7 +499,7 @@ export function validateRoadmapDataset(value: unknown): string[] {
       }
       if(supported&&(!manifest.requirements.length||s.outcomes.some((o:any)=>!manifest.requirements.some((r:any)=>r.outcomes.some((v:any)=>v.scopeOutcomeIds.includes(o.id)&&v.status==='ACCEPTED'))))) fail(`Uncovered supported scope: ${path}`);
       for(const b of manifest.benchmarks) if(!https(b.url)||!['title','publisher','version','accessedAt','useBasis'].every(k=>text(b[k]))) fail(`Invalid benchmark: ${path}`);
-      if(supported)for(const placement of placements.filter(p=>p.importance!=='OPTIONAL'||p.choiceMembership)){
+      if(supported)for(const placement of placements.filter(p=>p.importance!=='OPTIONAL')){
         const item=items.get(placement.itemId);if(!item)continue;
         for(const outcome of item.content.outcomes){
           const covered=routeManifests.some(manifest=>manifest.requirements.some((r:any)=>r.outcomes.some((o:any)=>o.status==='ACCEPTED'&&o.mappings.some((m:any)=>m.itemId===item.id&&m.outcomeId===outcome.id))));
@@ -527,28 +512,26 @@ export function validateRoadmapDataset(value: unknown): string[] {
     for(const r of roadmaps.values()) {
       if(!text(r.title)||!text(r.description)||!stableId(r.slug)||!['ROLE_BASED','SKILL_BASED'].includes(r.kind)||!['DRAFT','PREVIEW','SUPPORTED','RETIRED'].includes(r.status)) fail(`Invalid roadmap: ${r.id}`);
       scope(r.scope,r.id);
-      const groups=identities(r.groups,`${r.id}/groups`),placements=identities(r.placements,`${r.id}/placements`),branches=identities(r.branches,`${r.id}/branches`),choices=identities(r.choiceSets,`${r.id}/choices`);
+      const groups=identities(r.groups,`${r.id}/groups`),placements=identities(r.placements,`${r.id}/placements`);
+      if(!Array.isArray(r.branches)||r.branches.length>0)fail(`Branching is not supported: ${r.id}/branches`);
+      if(!Array.isArray(r.choiceSets)||r.choiceSets.length>0)fail(`Branching is not supported: ${r.id}/choiceSets`);
       if(new Set(r.placements.map((p:any)=>p.itemId)).size!==r.placements.length)fail(`Duplicate item placement: ${r.id}`);
       for(const g of groups.values()) if(!text(g.title)||!Number.isSafeInteger(g.order)||g.order<0||g.parentId&&!groups.has(g.parentId)) fail(`Invalid group: ${r.id}/${g.id}`);
       cycle([...groups.values()].filter(g=>g.parentId).map(g=>[g.parentId,g.id]),`${r.id}/groups`);
-      for(const choice of choices.values()) {if(!text(choice.title)||typeof choice.required!=='boolean'||!Array.isArray(choice.candidates)||!choice.candidates.length&&!(r.status==='PREVIEW'&&choice.required)) fail(`Invalid choice: ${r.id}/${choice.id}`);else {identities(choice.candidates,`${r.id}/${choice.id}`);for(const c of choice.candidates) if(c.kind==='ITEM'?!items.has(c.itemId):c.kind!=='BRANCH'||!branches.has(c.branchId)||branches.get(c.branchId).choiceSetId!==choice.id) fail(`Invalid choice candidate: ${r.id}/${c.id}`);} }
-      for(const p of placements.values()) {if(!items.has(p.itemId)||!groups.has(p.groupId)||!Number.isSafeInteger(p.order)||p.order<0||!text(p.context)||!['REQUIRED','RECOMMENDED','OPTIONAL'].includes(p.importance)||p.branchId&&!branches.has(p.branchId)) fail(`Invalid placement: ${r.id}/${p.id}`);if(p.choiceMembership){const choice=choices.get(p.choiceMembership.choiceSetId),c=choice?.candidates?.find((c:any)=>c.id===p.choiceMembership.candidateId);if(!c||(c.kind==='ITEM'?c.itemId!==p.itemId:c.branchId!==p.branchId)) fail(`Invalid choice membership: ${r.id}/${p.id}`);}if(p.branchId&&(!p.choiceMembership||branches.get(p.branchId)?.choiceSetId!==p.choiceMembership.choiceSetId))fail(`Branch placement without choice: ${r.id}/${p.id}`);}
-      for(const choice of choices.values())for(const candidate of choice.candidates??[])if(!r.placements.some((p:any)=>p.choiceMembership?.choiceSetId===choice.id&&p.choiceMembership?.candidateId===candidate.id))fail(`Choice candidate has no route: ${r.id}/${candidate.id}`);
-      if(r.status==='SUPPORTED')for(const choice of choices.values())for(const candidate of choice.candidates??[])if(candidate.kind==='BRANCH'&&branches.get(candidate.branchId)?.status!=='SUPPORTED')fail(`Supported roadmap offers unsupported branch: ${r.id}/${candidate.branchId}`);
+      for(const p of placements.values()) {if(!items.has(p.itemId)||!groups.has(p.groupId)||!Number.isSafeInteger(p.order)||p.order<0||!text(p.context)||!['REQUIRED','RECOMMENDED','OPTIONAL'].includes(p.importance)) fail(`Invalid placement: ${r.id}/${p.id}`);if(p.branchId!==undefined||p.choiceMembership!==undefined)fail(`Branching is not supported: ${r.id}/${p.id}`);}
       identities(r.relations,`${r.id}/relations`);
-      for(const e of r.relations){const a=placements.get(e.fromPlacementId),b=placements.get(e.toPlacementId);if(!a||!b||a.id===b.id||!text(e.reason)||!['PREREQUISITE','RECOMMENDED_BEFORE'].includes(e.type))fail(`Invalid relation: ${r.id}/${e.id}`);else{if(a.order>=b.order)fail(`Relation conflicts with order: ${r.id}/${e.id}`);if(e.type==='PREREQUISITE'&&(a.branchId&&a.branchId!==b.branchId||a.choiceMembership&&(a.choiceMembership.choiceSetId!==b.choiceMembership?.choiceSetId||a.choiceMembership.candidateId!==b.choiceMembership?.candidateId)))fail(`Prerequisite outside route: ${r.id}/${e.id}`);}}
+      for(const e of r.relations){const a=placements.get(e.fromPlacementId),b=placements.get(e.toPlacementId);if(!a||!b||a.id===b.id||!text(e.reason)||!['PREREQUISITE','RECOMMENDED_BEFORE'].includes(e.type))fail(`Invalid relation: ${r.id}/${e.id}`);else if(a.order>=b.order)fail(`Relation conflicts with order: ${r.id}/${e.id}`);}
       cycle(r.relations.map((e:any)=>[e.fromPlacementId,e.toPlacementId]),`${r.id}/relations`);
-      coverage(r.coverageManifest,r.scope,r.placements,r.id,r.status==='SUPPORTED',[r.coverageManifest,...r.branches.map((b:any)=>b.coverageManifest)]);
-      for(const b of branches.values()){scope(b.scope,b.id);if(!['DRAFT','PREVIEW','SUPPORTED','RETIRED'].includes(b.status)||!text(b.title))fail(`Invalid branch: ${b.id}`);if(!choices.has(b.choiceSetId)||!choices.get(b.choiceSetId).candidates.some((c:any)=>c.kind==='BRANCH'&&c.branchId===b.id))fail(`Branch not offered by choice: ${b.id}`);coverage(b.coverageManifest,b.scope,r.placements.filter((p:any)=>!p.branchId||p.branchId===b.id),b.id,b.status==='SUPPORTED',[r.coverageManifest,b.coverageManifest]);}
+      coverage(r.coverageManifest,r.scope,r.placements,r.id,r.status==='SUPPORTED',[r.coverageManifest]);
       identities(r.links,`${r.id}/links`);for(const link of r.links)if(!roadmaps.has(link.targetRoadmapId)||link.targetRoadmapId===r.id||!text(link.reason))fail(`Invalid roadmap link: ${r.id}`);
     }
   } catch { fail('Malformed nested roadmap dataset'); }
   return errors;
 }
-export function roadmapNextItem(roadmap: Roadmap, statuses: Record<string,RoadmapProgressStatus>, choices: Record<string,string>, cursorItemId?: string|null, skippedPlacementIds: string[] = []): string|null {
+export function roadmapNextItem(roadmap: Roadmap, statuses: Record<string,RoadmapProgressStatus>, _choices: Record<string,string> = {}, cursorItemId?: string|null, skippedPlacementIds: string[] = []): string|null {
   const placements = [...roadmap.placements].sort((a,b)=>a.order-b.order);
   const skipped = new Set(skippedPlacementIds);
-  const eligible = (p: RoadmapPlacement) => !skipped.has(p.id) && statuses[p.itemId] !== 'COMPLETED' && (!p.choiceMembership || choices[p.choiceMembership.choiceSetId] === p.choiceMembership.candidateId);
+  const eligible = (p: RoadmapPlacement) => !skipped.has(p.id) && statuses[p.itemId] !== 'COMPLETED';
   return placements.find(p=>p.itemId===cursorItemId && eligible(p))?.itemId ?? placements.find(eligible)?.itemId ?? null;
 }
 

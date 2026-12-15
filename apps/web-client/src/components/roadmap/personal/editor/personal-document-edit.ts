@@ -20,9 +20,8 @@ export function replacePersonalPlacement(document: PersonalRoadmapDocument, plac
   if (!previous || document.placements.some(item => item.id === replacement.id)) return document;
   return {
     ...document,
-    placements: document.placements.map(item => item.id === placementId ? { ...clearPersonalChoiceMembership(replacement), groupId: previous.groupId, order: previous.order, importance: previous.importance, ...(previous.branchId ? { branchId: previous.branchId } : {}), ...(previous.choiceMembership ? { choiceMembership: previous.choiceMembership } : {}) } : item),
+    placements: document.placements.map(item => item.id === placementId ? { ...clearPersonalChoiceMembership(replacement), groupId: previous.groupId, order: previous.order, importance: previous.importance } : item),
     relations: document.relations.map(relation => ({ ...relation, fromPlacementId: relation.fromPlacementId === placementId ? replacement.id : relation.fromPlacementId, toPlacementId: relation.toPlacementId === placementId ? replacement.id : relation.toPlacementId })),
-    choiceSets: document.choiceSets.map(choice => ({ ...choice, candidates: choice.candidates.map(candidate => candidate.kind === 'ITEM' && candidate.placementId === placementId ? { ...candidate, placementId: replacement.id } : candidate) })),
     ...(document.resourceSelections ? { resourceSelections: document.resourceSelections.filter(selection => selection.placementId !== placementId) } : {}),
   };
 }
@@ -163,29 +162,12 @@ export function removePersonalPlacement(document: PersonalRoadmapDocument, place
   const placements = document.placements
     .filter((placement) => placement.id !== placementId)
     .map((placement, order) => ({ ...placement, order }));
-  const remainingIds = new Set(placements.map((placement) => placement.id));
-  const choiceSets = document.choiceSets.map((choice) => ({
-    ...choice,
-    candidates: choice.candidates.filter((candidate) => candidate.kind === 'ITEM'
-      ? candidate.placementId !== placementId && remainingIds.has(candidate.placementId)
-      : placements.some((placement) => placement.branchId === candidate.branchId && placement.choiceMembership?.choiceSetId === choice.id && placement.choiceMembership.candidateId === candidate.id)),
-  })).filter((choice) => choice.candidates.length > 0);
-  const candidateIds = new Set(choiceSets.flatMap((choice) => choice.candidates.map((candidate) => candidate.id)));
-  const choiceIds = new Set(choiceSets.map((choice) => choice.id));
-  const normalizedPlacements = placements.map((placement) => {
-    const membership = placement.choiceMembership;
-    if (membership && (!choiceIds.has(membership.choiceSetId) || !candidateIds.has(membership.candidateId))) {
-      return clearPersonalChoiceMembership(placement);
-    }
-    return placement;
-  });
-  const branches = document.branches.filter((branch) => choiceSets.some((choice) => choice.id === branch.choiceSetId && choice.candidates.some((candidate) => candidate.kind === 'BRANCH' && candidate.branchId === branch.id)));
   return {
     ...document,
-    placements: normalizedPlacements,
+    placements: placements.map(clearPersonalChoiceMembership),
     relations: document.relations.filter((relation) => relation.fromPlacementId !== placementId && relation.toPlacementId !== placementId),
-    choiceSets,
-    branches,
+    choiceSets: [],
+    branches: [],
     ...(document.resourceSelections ? { resourceSelections: document.resourceSelections.filter(selection => selection.placementId !== placementId) } : {}),
   };
 }

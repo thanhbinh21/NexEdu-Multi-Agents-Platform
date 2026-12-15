@@ -2,7 +2,7 @@
 
 import type { PersonalRoadmapDocument, PersonalProgressView, PersonalRoadmapResolutions } from '@lms/types';
 import Link from 'next/link';
-import { ArrowDown, ArrowDownRight, ArrowUp, BookOpen, Check, Circle, GitBranch, Layers, LockKeyhole, Pencil, Plus, X } from 'lucide-react';
+import { ArrowDown, ArrowDownRight, ArrowUp, Circle, LockKeyhole, Pencil, Plus, X } from 'lucide-react';
 import { useId, useMemo } from 'react';
 import { learningStatusLabels } from './personal-learning';
 import { orderedRoadmapGroups } from '../../roadmap-group-order';
@@ -47,7 +47,6 @@ type ProjectedGroup = {
 export type PersonalRoadmapGraphProjection = {
   groups: ProjectedGroup[];
   incomingRelations: Map<string, ProjectedRelation[]>;
-  choiceByPlacement: Map<string, { choiceSetId: string; title: string; candidateTitle: string; candidateId: string }>;
   placementCount: number;
 };
 
@@ -66,19 +65,11 @@ export function projectPersonalRoadmapGraph(
   labels: Record<string, string>,
 ): PersonalRoadmapGraphProjection {
   const groupsById = new Map(document.groups.map((group) => [group.id, group]));
-  const branchesById = new Map(document.branches.map((branch) => [branch.id, branch]));
   const placements = [...document.placements].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   const groups = orderedRoadmapGroups(document.groups)
     .map((group): ProjectedGroup => {
       const inGroup = placements.filter((placement) => placement.groupId === group.id);
-      const branchIds = [...new Set(inGroup.flatMap((placement) => placement.branchId ? [placement.branchId] : []))];
-      const tracks: ProjectedTrack[] = [];
-      const common = inGroup.filter((placement) => !placement.branchId);
-      if (common.length) tracks.push({ branchId: null, title: 'Phần chung', placements: common });
-      for (const branchId of branchIds) {
-        const branch = branchesById.get(branchId);
-        tracks.push({ branchId, title: branch?.title ?? `Nhánh ${branchId}`, placements: inGroup.filter((placement) => placement.branchId === branchId) });
-      }
+      const tracks: ProjectedTrack[] = inGroup.length ? [{ branchId: null, title: 'Phần chung', placements: inGroup }] : [];
       return { id: group.id, title: group.title, parentTitle: group.parentId ? groupsById.get(group.parentId)?.title : undefined, placements: inGroup, tracks };
     });
 
@@ -97,20 +88,7 @@ export function projectPersonalRoadmapGraph(
     incomingRelations.set(relation.toPlacementId, rows);
   }
 
-  const choiceByPlacement = new Map<string, { choiceSetId: string; title: string; candidateTitle: string; candidateId: string }>();
-  for (const placement of placements) {
-    const membership = placement.choiceMembership;
-    if (!membership) continue;
-    const set = document.choiceSets.find((choice) => choice.id === membership.choiceSetId);
-    const candidate = set?.candidates.find((item) => item.id === membership.candidateId);
-    if (!set || !candidate) continue;
-    const candidateTitle = candidate.kind === 'BRANCH'
-      ? branchesById.get(candidate.branchId)?.title ?? `Nhánh ${candidate.branchId}`
-      : displayLabel(document, labels, candidate.placementId);
-    choiceByPlacement.set(placement.id, { choiceSetId: set.id, title: set.title, candidateTitle, candidateId: candidate.id });
-  }
-
-  return { groups, incomingRelations, choiceByPlacement, placementCount: placements.length };
+  return { groups, incomingRelations, placementCount: placements.length };
 }
 
 export function PersonalRoadmapGraph({
@@ -150,7 +128,6 @@ export function PersonalRoadmapGraph({
   const headingId = useId().replace(/:/g, '');
   const resolutionByItem = new Map(resolutions.map((resolution) => [resolution.itemId, resolution]));
   const visibleGroups = projection.groups.filter((group) => group.placements.length > 0 || Boolean(onAdd));
-  const showTrackHeaders = document.branches.length > 1;
   let globalNumber = 0;
 
   return (
@@ -160,11 +137,6 @@ export function PersonalRoadmapGraph({
           <h2 className="text-lg font-bold tracking-tight text-foreground">{layout === 'graph' ? 'Sơ đồ lộ trình' : 'Các phần trong lộ trình'}</h2>
           <p className="mt-1 text-sm text-muted-foreground">{projection.placementCount} mục học · {onEdit ? 'Chọn bút chì trên mục để tùy chỉnh hoặc dùng nút lên/xuống để sắp xếp.' : 'Chọn một mục để mở nội dung và học.'}</p>
         </div>
-        {showTrackHeaders && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground" aria-label="Chú giải sơ đồ">
-            <span className="inline-flex items-center gap-1.5"><GitBranch className="size-3.5 text-primary" aria-hidden="true" />Nhánh lựa chọn</span>
-          </div>
-        )}
       </div>
 
       <div role="region" aria-label={preview ? 'Kỹ năng và các phần trong bản xem trước' : 'Sơ đồ các nhóm và mục đã lưu'} tabIndex={0}
@@ -188,12 +160,6 @@ export function PersonalRoadmapGraph({
               <div className="space-y-5">
                 {group.tracks.map((track) => (
                   <section key={track.branchId ?? 'common'} aria-label={track.title} className="min-w-0">
-                    {showTrackHeaders && (
-                      <h4 className="mb-2.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                        {track.branchId ? <GitBranch className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : <Layers className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
-                        <span>{track.title}</span>
-                      </h4>
-                    )}
                     <ol className={personalTrackClassName(layout, false)}>
                       {track.placements.map((placement, placementIndex) => {
                         globalNumber += 1;
@@ -206,8 +172,6 @@ export function PersonalRoadmapGraph({
                         const unsupportedSkill = isUnsupportedSkill(document, placement);
                         const resolution = placement.ref.kind === 'CANONICAL' ? resolutionByItem.get(placement.ref.itemId) : undefined;
                         const relationRows = projection.incomingRelations.get(placement.id) ?? [];
-                        const choice = projection.choiceByPlacement.get(placement.id);
-                        const isChoiceSelected = choice && progress?.selectedChoices[choice.choiceSetId] === choice.candidateId;
                         const unsavedDescriptionId = `unsaved-placement-${headingId}-${encodeURIComponent(placement.id)}`;
                         const unsupportedDescriptionId = `unsupported-placement-${headingId}-${encodeURIComponent(placement.id)}`;
                         const theme = getTechTheme(placement.ref.kind === 'CANONICAL' ? placement.ref.itemId : placement.id, label, placement.context);
@@ -312,7 +276,7 @@ export function PersonalRoadmapGraph({
                                 </div>
                               </div>
 
-                              {((!saved && !preview) || unsupportedSkill || (resolution && resolution.state !== 'AVAILABLE') || (placement.context && placement.context !== label) || choice || relationRows.length > 0) && (
+                              {((!saved && !preview) || unsupportedSkill || (resolution && resolution.state !== 'AVAILABLE') || (placement.context && placement.context !== label) || relationRows.length > 0) && (
                                 <div className="mt-2.5 space-y-1.5 border-t border-border/50 pt-2 text-xs">
                                   {!saved && !preview && <p id={unsavedDescriptionId} className="text-muted-foreground">Lưu thay đổi để mở mục này.</p>}
                                   {unsupportedSkill && <p id={unsupportedDescriptionId} className="text-muted-foreground">Placeholder chưa có nội dung học; bạn có thể ghi chú hoặc yêu cầu bổ sung.</p>}
@@ -321,13 +285,6 @@ export function PersonalRoadmapGraph({
                                   )}
                                   {placement.context && placement.context !== label && (
                                     <p className="line-clamp-2 text-muted-foreground">{placement.context}</p>
-                                  )}
-                                  {choice && (
-                                    <p className="flex flex-wrap items-center gap-1 text-muted-foreground">
-                                      <GitBranch className="size-3 shrink-0 text-primary" aria-hidden="true" />
-                                      <span>{choice.title}: {choice.candidateTitle}</span>
-                                      {isChoiceSelected && <Check className="size-3 text-emerald-700" aria-hidden="true" />}
-                                    </p>
                                   )}
                                   {relationRows.length > 0 && (
                                     <details>

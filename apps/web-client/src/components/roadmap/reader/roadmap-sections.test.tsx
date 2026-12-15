@@ -33,7 +33,7 @@ describe('roadmap sections', () => {
       <RoadmapSections roadmap={roadmap} items={items} itemHref={id => id} onOpen={() => {}} />,
     );
 
-    expect([...html.matchAll(/data-placement-id="([^"]+)"/g)].map((match) => match[1])).toEqual(['p1', 'p3', 'p4', 'p2', 'p5']);
+    expect([...html.matchAll(/data-placement-id="([^"]+)"/g)].map((match) => match[1])).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
     for (const ordinal of ['#01', '#02', '#03', '#04', '#05']) expect(html).toContain(ordinal);
     expect(html).not.toContain('#11');
   });

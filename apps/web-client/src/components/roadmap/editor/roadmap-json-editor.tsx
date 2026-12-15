@@ -1099,7 +1099,7 @@ export function RoadmapJsonEditor({
                         </div>
                         <div className="space-y-2">
                           <p className="font-semibold">
-                            Nhóm & Placements ({rm.placements.length}) · Nhánh ({rm.branches.length}) · ChoiceSets ({rm.choiceSets.length})
+                            Nhóm & Placements ({rm.placements.length})
                           </p>
                           {[...rm.placements]
                             .sort((a, b) => a.order - b.order)
@@ -1116,7 +1116,6 @@ export function RoadmapJsonEditor({
                                     </span>
                                     <span className="ml-2 text-muted-foreground">
                                       {p.importance}
-                                      {p.branchId ? ` · nhánh ${p.branchId}` : ''}
                                     </span>
                                   </div>
                                   <Button

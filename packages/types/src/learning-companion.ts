@@ -1179,6 +1179,24 @@ const companionBoundsSchema = z.object({
   metadataRetentionDays: z.literal(COMPANION_BOUNDS.metadataRetentionDays),
 }).strict();
 
+export const companionAccountConsentSchema = z.object({
+  accepted: z.boolean(),
+  termsVersion: z.string().trim().min(1).max(100).nullable(),
+  profileVersion: z.string().trim().min(1).max(100).nullable(),
+  acceptedAt: z.string().datetime().nullable(),
+  revokedAt: z.string().datetime().nullable(),
+}).strict().superRefine((consent, context) => {
+  if (consent.accepted && (!consent.termsVersion || !consent.profileVersion || !consent.acceptedAt || consent.revokedAt)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['accepted'], message: 'Accepted account consent requires current policy versions and no revocation.' });
+  }
+});
+
+export const acceptCompanionAccountConsentRequestSchema = z.object({
+  termsVersion: boundedNonblank(100),
+  profileVersion: boundedNonblank(100),
+  accepted: z.literal(true),
+}).strict();
+
 export const companionCapabilitiesSchema = z.object({
   enabled: z.boolean(),
   unifiedEnabled: z.boolean().optional(),
@@ -1204,6 +1222,7 @@ export const companionCapabilitiesSchema = z.object({
   developmentPreview: z.boolean().optional(),
   termsVersion: z.string().trim().min(1).max(100).nullable(),
   profileVersion: z.string().trim().min(1).max(100).nullable(),
+  accountConsent: companionAccountConsentSchema.optional(),
   backupConsentProfile: backupConsentProfileSchema.optional(),
   features: z.object({
     history: z.boolean(),
@@ -1250,6 +1269,8 @@ export const companionCapabilitiesSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['features'], message: 'Disabled capabilities cannot expose enabled features' });
   }
 });
+export type CompanionAccountConsent = z.infer<typeof companionAccountConsentSchema>;
+export type AcceptCompanionAccountConsentRequest = z.infer<typeof acceptCompanionAccountConsentRequestSchema>;
 export type CompanionCapabilities = z.infer<typeof companionCapabilitiesSchema>;
 
 export const companionResearchContextItemSchema = z.object({

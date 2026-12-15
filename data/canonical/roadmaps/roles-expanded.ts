@@ -12,7 +12,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư DevSecOps'],
       outOfScope: [],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.devsecops',
@@ -76,7 +76,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Chuyên viên Phân tích Dữ liệu'],
       outOfScope: [],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.data-analyst',
@@ -137,7 +137,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư MLOps'],
       outOfScope: [],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.mlops-engineer',
@@ -200,7 +200,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư Mạng và Hạ tầng'],
       outOfScope: [],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.network-engineer',
@@ -266,7 +266,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư SRE'],
       outOfScope: [],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.sre-engineer',
@@ -329,7 +329,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Quản trị viên Cơ sở Dữ liệu (DBA)'],
       outOfScope: [],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.database-administrator',
@@ -393,7 +393,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư Thiết kế và Phát triển API'],
       outOfScope: [],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.api-designer',
@@ -454,7 +454,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Lập trình viên Android'],
       outOfScope: [],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.android-developer',
@@ -516,7 +516,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Lập trình viên iOS'],
       outOfScope: [],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.ios-developer',
@@ -576,7 +576,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Lập trình viên Blockchain'],
       outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.blockchain-developer',
@@ -636,7 +636,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư Hệ thống Nhúng và IoT'],
       outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.embedded-systems',
@@ -694,7 +694,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Lập trình viên Trò chơi Điện tử'],
       outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.game-developer',
@@ -754,7 +754,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Chuyên viên Phân tích BI'],
       outOfScope: [],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.bi-analyst',
@@ -814,7 +814,7 @@ export const EXPANDED_ROLE_ROADMAPS: Roadmap[] = [
       audience: 'Người tự học có nền tảng theo prerequisite của roadmap.',
       inScope: ['Kỹ sư AI Red Teaming'],
       outOfScope: ['Candidate testing; chưa cam kết đủ coverage hoặc job-ready.'],
-      entryAssumptions: ['Đọc scope và prerequisite trước khi chọn nhánh.'],
+      entryAssumptions: ['Xem phạm vi và kiến thức cần có trước khi bắt đầu.'],
       outcomes: [
         {
           id: 'scope.ai-red-teaming',

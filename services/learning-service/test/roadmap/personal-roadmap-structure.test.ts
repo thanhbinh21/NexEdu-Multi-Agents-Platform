@@ -15,18 +15,13 @@ describe('personal structural composition', () => {
     document.groups = [{ id: 'group.backend', title: 'Backend', order: 0 }];
     document.placements = [
       { id: 'canonical.java', ref: { kind: 'CANONICAL', itemId: 'java' }, groupId: 'group.backend', order: 0, importance: 'REQUIRED', context: '' },
-      { id: 'canonical.docker', ref: { kind: 'CANONICAL', itemId: 'docker' }, groupId: 'group.backend', order: 1, importance: 'REQUIRED', context: 'Container context', choiceMembership: { choiceSetId: 'choice.stack', candidateId: 'candidate.docker' } },
+      { id: 'canonical.docker', ref: { kind: 'CANONICAL', itemId: 'docker' }, groupId: 'group.backend', order: 1, importance: 'REQUIRED', context: 'Container context' },
       { id: 'canonical.sql', ref: { kind: 'CANONICAL', itemId: 'sql' }, groupId: 'group.backend', order: 2, importance: 'REQUIRED', context: '' },
     ];
-    document.placements[0]!.choiceMembership = { choiceSetId: 'choice.stack', candidateId: 'candidate.java' };
-    document.choiceSets = [{ id: 'choice.stack', title: 'Runtime', required: true, candidates: [
-      { id: 'candidate.java', kind: 'ITEM', placementId: 'canonical.java' },
-      { id: 'candidate.docker', kind: 'ITEM', placementId: 'canonical.docker' },
-    ] }];
     document.relations = [{ id: 'edge.java-docker', type: 'PREREQUISITE', fromPlacementId: 'canonical.java', toPlacementId: 'canonical.docker', reason: 'private edge detail' }];
     document.resourceSelections = [{ id: '33333333-3333-4333-8333-333333333333', placementId: 'canonical.docker', resourceId: 'resource.docker', courseId: '44444444-4444-4444-8444-444444444444',
       selector: { kind: 'LESSON', courseVersionId: '11111111-1111-4111-8111-111111111111', lessonVersionId: '22222222-2222-4222-8222-222222222222' } }];
-    const learningState = { cursorPlacementId: 'canonical.docker', selectedChoices: { 'choice.stack': 'candidate.docker' },
+    const learningState = { cursorPlacementId: 'canonical.docker', selectedChoices: {},
       skippedPlacementIds: ['canonical.docker'], notes: { 'canonical.docker': 'private learner note' }, privateStatuses: {} };
 
     expect(validatePersonalRoadmapDocument(document).errors).toEqual([]);
@@ -40,20 +35,20 @@ describe('personal structural composition', () => {
     expect(prepared.operation).toMatchObject({ kind: 'REMOVE_PLACEMENTS', removedPlacements: [
       { placementId: 'canonical.docker', itemId: 'docker', order: 1, contextLength: 17 },
     ], removedRelations: [{ id: 'edge.java-docker', fromPlacementId: 'canonical.java', toPlacementId: 'canonical.docker' }],
-    removedChoiceCandidates: [{ choiceSetId: 'choice.stack', candidateId: 'candidate.docker' }],
+    removedChoiceCandidates: [],
     archivedResourceSelections: [{ selectionId: '33333333-3333-4333-8333-333333333333', placementId: 'canonical.docker' }],
     orderChanges: [{ placementId: 'canonical.sql', beforeOrder: 2, afterOrder: 1 }],
     learningRetention: { contextNotesRetained: 1, existingNotesRetained: 1, cursorWillBeFiltered: true,
-      skippedPlacementsWillBeFiltered: 1, selectedChoicesWillBeFiltered: 1, globalCanonicalProgressPreserved: true } });
+      skippedPlacementsWillBeFiltered: 1, selectedChoicesWillBeFiltered: 0, globalCanonicalProgressPreserved: true } });
     expect(JSON.stringify(prepared.operation)).not.toContain('private learner note');
-    expect(prepared.document.placements.find(({ id }) => id === 'canonical.java')?.choiceMembership?.candidateId).toBe('candidate.java');
+    expect(prepared.document.choiceSets).toEqual([]);
     expect(prepared.learningState).toMatchObject({ cursorPlacementId: null, selectedChoices: {}, skippedPlacementIds: [],
       notes: { 'canonical.docker': expect.stringContaining('private learner note') } });
     expect((prepared.learningState as { notes: Record<string, string> }).notes['canonical.docker']).toContain('[Ghi chú bối cảnh]: Container context');
     expect(prepared.learningState).not.toEqual(learningState);
   });
 
-  it('rejects a removal that empties a required choice route and requires a complete group permutation', () => {
+  it('rejects edits on an unmigrated branch document and requires a complete group permutation', () => {
     const document = blankPersonalDocument();
     document.groups = [{ id: 'group.backend', title: 'Backend', order: 0 }];
     document.placements = [{ id: 'canonical.docker', ref: { kind: 'CANONICAL', itemId: 'docker' }, groupId: 'group.backend', order: 0,
@@ -62,7 +57,7 @@ describe('personal structural composition', () => {
       candidates: [{ id: 'candidate.docker', kind: 'ITEM', placementId: 'canonical.docker' }] }];
 
     expect(() => preparePersonalRoadmapEdit(document, {}, { commandId: 'command', planId: 'plan', expectedRevision: 1,
-      mode: 'REMOVE_PLACEMENTS', placementIds: ['canonical.docker'] })).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_COVERAGE' }));
+      mode: 'REMOVE_PLACEMENTS', placementIds: ['canonical.docker'] })).toThrow(expect.objectContaining({ code: 'INVALID_GRAPH' }));
 
     const valid = blankPersonalDocument();
     valid.groups = [{ id: 'group.backend', title: 'Backend', order: 0 }];
@@ -155,25 +150,28 @@ describe('personal structural composition', () => {
     const forged = structuredClone(next); forged.skillSources![0].label = 'Fake provenance';
     expect(() => reconcilePersonalDocument(previous, forged, null)).toThrow(/provenance/i);
   });
-  it('rejects cloning a required track with no released candidates', () => {
-    const pending = structuredClone(template);
-    pending.choiceSets[0].required = true;
-    pending.choiceSets[0].candidates = [];
-    expect(() => clonePersonalTemplate(pending)).toThrow(/CHOICE_UNAVAILABLE|chưa có nhánh/i);
+  it('strips legacy choiceSets and branches when cloning a template', () => {
+    const legacy = structuredClone(template);
+    legacy.choiceSets[0].required = true;
+    legacy.choiceSets[0].candidates = [];
+    const cloned = clonePersonalTemplate(legacy);
+    expect(cloned.document.branches).toEqual([]);
+    expect(cloned.document.choiceSets).toEqual([]);
+    expect(cloned.initialSelectedChoices).toEqual({});
   });
   it('creates a known empty document with a group and no learner/content copies', () => {
     expect(blankPersonalDocument()).toMatchObject({ planNote: '', placements: [], privateItems: [], groups: [{ title: 'Chưa phân nhóm', order: 0 }] });
   });
-  it('clones all identities and exact route choices while retaining canonical references', () => {
+  it('clones all identities cleanly as a flat roadmap while retaining canonical references', () => {
     const { document, initialSelectedChoices } = clonePersonalTemplate(template, { 'choice.a': 'candidate.a' });
     expect(document.placements.map(p => p.id)).toEqual(['canonical.item.a', 'canonical.item.b']);
     expect(document.groups[1].parentId).toBe(document.groups[0].id);
     expect(document.groups[0].id).not.toBe('group.root');
     expect(document.relations[0].fromPlacementId).toBe('canonical.item.a');
     expect(document.placements[1].origin?.prerequisites).toEqual([{ itemId: 'item.a', reason: 'Foundation' }]);
-    expect(initialSelectedChoices[document.choiceSets[0].id]).toBe(document.choiceSets[0].candidates[0].id);
-    expect(document.placements[1].choiceMembership).toEqual({ choiceSetId: document.choiceSets[0].id, candidateId: document.choiceSets[0].candidates[0].id });
-    expect(clonePersonalTemplate(template).initialSelectedChoices).toEqual({});
+    expect(initialSelectedChoices).toEqual({});
+    expect(document.branches).toEqual([]);
+    expect(document.choiceSets).toEqual([]);
   });
   it('recreates the same private structural identities for one persisted proposal seed', () => {
     const first = clonePersonalTemplate(template, { 'choice.a': 'candidate.a' }, 'proposal-a');

@@ -187,7 +187,7 @@ export function unifiedHistoryHref(item: Pick<AiUnifiedHistoryRefV1, 'kind' | 'i
   if (item.openTarget) {
     switch (item.openTarget.kind) {
       case 'LEGACY_RESEARCH_ARCHIVE':
-        return `/research?${new URLSearchParams({ task: item.openTarget.taskId })}`;
+        return '/ai';
       case 'LEGACY_OPERATOR_ARCHIVE':
         return `/my-roadmaps/operator?${new URLSearchParams({ task: item.openTarget.taskId })}`;
       case 'CONVERSATION':
@@ -202,7 +202,7 @@ export function unifiedHistoryHref(item: Pick<AiUnifiedHistoryRefV1, 'kind' | 'i
         return `/ai?${new URLSearchParams({ conversation: item.openTarget.conversationId, workflow: item.openTarget.taskId })}`;
     }
   }
-  if (item.kind === 'LEGACY_RESEARCH') return `/research?${new URLSearchParams({ task: item.id })}`;
+  if (item.kind === 'LEGACY_RESEARCH') return '/ai';
   if (item.kind === 'LEGACY_OPERATOR') return `/my-roadmaps/operator?${new URLSearchParams({ task: item.id })}`;
   if (item.kind === 'CONVERSATION') return `/ai?${new URLSearchParams({ conversation: item.id })}`;
   if (!item.conversationId) return null;

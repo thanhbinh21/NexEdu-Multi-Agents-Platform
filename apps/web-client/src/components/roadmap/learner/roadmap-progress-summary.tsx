@@ -5,7 +5,7 @@ import { useRequiredLearner } from './roadmap-learner-provider';
 import { LearnerRecovery } from './learner-recovery';
 import { clearSavedDraftFields, hasDirtyRoadmapDrafts } from './roadmap-draft-state';
 import type { RoadmapProgressEdit } from './learner-state';
-export function RoadmapProgressSummary({roadmap,choices,onOpen,showRecovery=true}:{roadmap:Roadmap;choices:Record<string,string>;onOpen:(id:string)=>void;showRecovery?:boolean}){
+export function RoadmapProgressSummary({roadmap,onOpen,showRecovery=true}:{roadmap:Roadmap;onOpen:(id:string)=>void;showRecovery?:boolean}){
  const learner=useRequiredLearner();const progress=learner.progress;
  if(!progress)return null;
  const clearRecoveredDrafts=(edit:RoadmapProgressEdit|null)=>{
@@ -14,7 +14,7 @@ export function RoadmapProgressSummary({roadmap,choices,onOpen,showRecovery=true
   else for(const placementId of learner.drafts.keys())clearSavedDraftFields(learner.drafts,null,placementIds,placementId);
   learner.markDirty(hasDirtyRoadmapDrafts(learner.drafts));
  };
- const next=roadmapNextItem(roadmap,progress.statuses,choices,null,progress.skippedPlacementIds);
+ const next=roadmapNextItem(roadmap,progress.statuses,{},null,progress.skippedPlacementIds);
  if(!progress.cursorItemId && !next && !learner.pendingEdit && !learner.conflict)return null;
  return <section role="region" aria-label="Vị trí đọc lộ trình" className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl border-white/75 p-4">
  <div className="space-y-0.5">

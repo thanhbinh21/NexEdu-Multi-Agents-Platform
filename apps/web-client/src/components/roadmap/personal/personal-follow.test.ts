@@ -1,55 +1,52 @@
-import { describe, expect, it } from 'vitest';
-import { buildPersonalFollowHref, buildPersonalFollowLoginHref, readPersonalFollowChoices, sameSourcePersonalRoadmaps, validatePersonalFollowChoices, withPersonalFollowChoices } from './personal-follow';
+import { describe, expect, it, vi } from 'vitest';
+import { buildPersonalFollowHref, buildPersonalFollowLoginHref, sameSourcePersonalRoadmaps } from './personal-follow';
+import { legacyRoadmapSlug } from '../legacy-roadmap';
+import { ROADMAP_DATASET } from '../../../../../../data/canonical/dataset';
 
-const choiceSets = [
-  { id: 'backend', candidates: [{ id: 'java' }, { id: 'node' }] },
-  { id: 'frontend', candidates: [{ id: 'react' }, { id: 'vue' }] },
-];
+vi.mock('@/app/actions/roadmap', () => ({
+  getRoadmapProgressHistory: async () => ({ success: true, data: { entries: [{ slug: 'frontend-vue' }, { slug: 'cloud-engineer-multicloud' }] } }),
+  getRoadmapCatalog: async () => ({ success: true, data: { dataset: ROADMAP_DATASET } }),
+}));
 
-describe('personal roadmap Follow choices', () => {
-  it('keeps only candidate choices that still exist in the selected roadmap', () => {
-    const result = readPersonalFollowChoices(
-      new URLSearchParams('choice.backend=java&choice.frontend=retired&choice.removed=old'),
-      choiceSets,
-    );
-
-    expect(result).toEqual({
-      selectedChoices: { backend: 'java' },
-      invalidChoiceIds: ['frontend', 'removed'],
-    });
+describe('legacy roadmap links', () => {
+  it('resumes the migrated roadmap unless an explicit old link selects another', async () => {
+    expect(await legacyRoadmapSlug('frontend', {})).toBe('frontend-vue');
+    expect(await legacyRoadmapSlug('cloud-engineer', {})).toBe('cloud-engineer-multicloud');
+    expect(await legacyRoadmapSlug('frontend', { 'choice.frontend.framework-track': 'track-react' })).toBe('frontend-react');
+    expect(await legacyRoadmapSlug('cloud-engineer', { 'choice.cloud.provider-choice': 'choice-aws' })).toBe('cloud-engineer-aws');
+    expect(await legacyRoadmapSlug('backend', {})).toBeUndefined();
   });
 
-  it('carries only valid choices into the Follow URL', () => {
-    const href = buildPersonalFollowHref('roadmap/java-backend', choiceSets, {
-      backend: 'java',
-      frontend: 'retired',
-      removed: 'old',
-    });
+  it('keeps every old item reachable even when history or a query points elsewhere', async () => {
+    for (const roadmap of ROADMAP_DATASET.roadmaps) {
+      if (!['frontend-react', 'frontend-vue', 'cloud-engineer-aws', 'cloud-engineer-multicloud'].includes(roadmap.slug)) continue;
+      const slug = roadmap.slug.startsWith('frontend') ? 'frontend' : 'cloud-engineer';
+      for (const { itemId } of roadmap.placements) {
+        const target = await legacyRoadmapSlug(slug, { 'choice.frontend.framework-track': 'track-react', 'choice.cloud.provider-choice': 'choice-aws' }, itemId);
+        expect(ROADMAP_DATASET.roadmaps.find(r => r.slug === target)?.placements.some(p => p.itemId === itemId)).toBe(true);
+      }
+    }
+  });
+});
+
+describe('personal roadmap Follow helpers', () => {
+  it('builds a clean Follow URL without choice params', () => {
+    const href = buildPersonalFollowHref('roadmap/java-backend');
     const url = new URL(href, 'https://nexedu.test');
 
     expect(url.pathname).toBe('/my-roadmaps/new');
     expect(url.searchParams.get('source')).toBe('roadmap/java-backend');
-    expect(url.searchParams.get('choice.backend')).toBe('java');
-    expect(url.searchParams.has('choice.frontend')).toBe(false);
-    expect(url.searchParams.has('choice.removed')).toBe(false);
+    expect([...url.searchParams.keys()]).toEqual(['source']);
   });
 
-  it('preserves the Follow source and branch query through login returnTo', () => {
-    const login = new URL(buildPersonalFollowLoginHref('roadmap-a', { 'choice.backend': 'java', 'choice.retired': 'old' }), 'https://nexedu.test');
+  it('preserves the Follow source through login returnTo without branch query', () => {
+    const login = new URL(buildPersonalFollowLoginHref('roadmap-a'), 'https://nexedu.test');
     const returnTo = new URL(login.searchParams.get('returnTo')!, 'https://nexedu.test');
 
     expect(login.pathname).toBe('/login');
     expect(returnTo.pathname).toBe('/my-roadmaps/new');
     expect(returnTo.searchParams.get('source')).toBe('roadmap-a');
-    expect(returnTo.searchParams.get('choice.backend')).toBe('java');
-    expect(returnTo.searchParams.get('choice.retired')).toBe('old');
-  });
-
-  it('marks removed choice sets and retired candidates so the learner can reselect', () => {
-    expect(validatePersonalFollowChoices(choiceSets, { removed: 'old', backend: 'retired' })).toEqual({
-      selectedChoices: {},
-      invalidChoiceIds: ['removed', 'backend'],
-    });
+    expect(returnTo.searchParams.has('choice.backend')).toBe(false);
   });
 
   it('shows only existing plans cloned from the selected canonical roadmap', () => {
@@ -60,10 +57,5 @@ describe('personal roadmap Follow choices', () => {
       { id: 'blank', sourceRoadmapId: null },
     ];
     expect(sameSourcePersonalRoadmaps('roadmap-a', entries).map((entry) => entry.id)).toEqual(['active', 'archived']);
-  });
-
-  it('uses the same selected-choice payload for preview and clone, omitting empty selections', () => {
-    expect(withPersonalFollowChoices({ backend: 'java' })).toEqual({ selectedChoices: { backend: 'java' } });
-    expect(withPersonalFollowChoices({})).toEqual({});
   });
 });

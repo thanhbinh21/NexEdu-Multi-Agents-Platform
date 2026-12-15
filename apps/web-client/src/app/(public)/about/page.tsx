@@ -15,7 +15,7 @@ export default function AboutPage() {
       <section aria-labelledby="about-learning" className="grid gap-6 md:grid-cols-[1.2fr_0.8fr]">
         <div className="glass-panel rounded-2xl border-white/70 p-6 md:p-8">
           <h2 id="about-learning" className="text-xl font-bold text-foreground">Kiến thức nền mở, lộ trình linh hoạt</h2>
-          <p className="mt-3 max-w-2xl leading-relaxed text-muted-foreground">Mỗi lộ trình là hướng dẫn để hình dung kiến thức và thứ tự gợi ý. Người học có thể mở chủ đề hoặc nhánh phù hợp, theo dõi tiến độ và quay lại khi thuận tiện.</p>
+          <p className="mt-3 max-w-2xl leading-relaxed text-muted-foreground">Mỗi lộ trình là hướng dẫn để hình dung kiến thức và thứ tự gợi ý. Người học có thể mở chủ đề phù hợp, theo dõi tiến độ và quay lại khi thuận tiện.</p>
           <p className="mt-3 max-w-2xl leading-relaxed text-muted-foreground">Tài nguyên Creator là lựa chọn bổ sung. Chúng không thay thế kiến thức nền miễn phí hoặc quyết định tiến độ học của bạn.</p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Button asChild><Link href="/roadmaps"><Map className="mr-2 size-4" />Khám phá lộ trình</Link></Button>

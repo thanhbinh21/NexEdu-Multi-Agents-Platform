@@ -479,12 +479,6 @@ function publicRoadmap(roadmap: Roadmap): boolean {
   return roadmap.status === 'PREVIEW' || roadmap.status === 'SUPPORTED';
 }
 
-function publicBranch(roadmap: Roadmap, branchId: string | undefined): boolean {
-  if (!branchId) return true;
-  const branch = roadmap.branches.find((value) => value.id === branchId);
-  return Boolean(branch && publicRoadmap({ ...roadmap, status: branch.status }));
-}
-
 function itemText(item: RoadmapItem): string[] {
   return [
     item.title,
@@ -673,39 +667,6 @@ function matchItem(label: string, prepared: PrecomputedItemMatch, version?: 2): 
   return fields.some((field) => synonymGroup.testPatterns.some((pattern) => pattern.test(field))) ? 'PARTIAL' : null;
 }
 
-function findRouteChoices(roadmap: Roadmap, version?: 2): Array<Record<string, string>> | null {
-  const choiceSets = roadmap.choiceSets.filter((choice) => choice.candidates.some((candidate) =>
-    candidate.kind === 'ITEM' || publicBranch(roadmap, roadmap.branches.find((branch) => branch.id === candidate.branchId)?.id),
-  ));
-  if (roadmap.choiceSets.some((choice) => choice.required && !choiceSets.some((available) => available.id === choice.id))) return null;
-  if (version === 2) choiceSets.sort((a, b) => a.id.localeCompare(b.id));
-  let choices: Array<Record<string, string>> = [{}];
-  for (const set of choiceSets) {
-    const candidates = set.candidates.filter((candidate) => candidate.kind === 'ITEM'
-      || publicBranch(roadmap, roadmap.branches.find((branch) => branch.id === candidate.branchId)?.id));
-    if (version === 2) candidates.sort((a, b) => a.id.localeCompare(b.id));
-    const next = choices.flatMap((current) => [
-      ...(version === 2 && !set.required ? [current] : []),
-      ...candidates.map((candidate) => ({ ...current, [set.id]: candidate.id })),
-    ]);
-    choices = next.slice(0, 256);
-  }
-  return choices;
-}
-
-function activeItemIds(roadmap: Roadmap, choices: Record<string, string>): Set<string> {
-  const selectedBranchIds = new Set(roadmap.choiceSets.flatMap((set) => {
-    const candidate = set.candidates.find((value) => value.id === choices[set.id]);
-    return candidate?.kind === 'BRANCH' && publicBranch(roadmap, candidate.branchId) ? [candidate.branchId] : [];
-  }));
-  return new Set(roadmap.placements.filter((placement) => {
-    if (!publicBranch(roadmap, placement.branchId)) return false;
-    if (placement.branchId && !selectedBranchIds.has(placement.branchId)) return false;
-    if (placement.choiceMembership && choices[placement.choiceMembership.choiceSetId] !== placement.choiceMembership.candidateId) return false;
-    return true;
-  }).map((placement) => placement.itemId));
-}
-
 function evaluateMapping(requirement: Pick<CareerRequirement, 'id' | 'label' | 'scope' | 'negated' | 'ambiguityReason'>, items: RoadmapItem[], version?: 2, includeRelated = false): CareerRequirementMapping {
   if (requirement.negated) return { requirementId: requirement.id, status: 'NEGATED', itemIds: [], reason: 'Tuyên bố này loại trừ kỹ năng.' };
   const label = version === 2 ? careerSkillIdentity(requirement.label).label : requirement.label;
@@ -781,8 +742,7 @@ interface DatasetResolutionCache {
 const datasetResolutionCache = new WeakMap<RoadmapDataset, DatasetResolutionCache>();
 
 function careerPublicItemIds(dataset: RoadmapDataset): Set<string> {
-  return new Set(dataset.roadmaps.filter(publicRoadmap).flatMap((roadmap) => roadmap.placements
-    .filter((placement) => publicBranch(roadmap, placement.branchId)).map((placement) => placement.itemId)));
+  return new Set(dataset.roadmaps.filter(publicRoadmap).flatMap((roadmap) => roadmap.placements.map((placement) => placement.itemId)));
 }
 
 export function resolveCareerSkillItems(dataset: RoadmapDataset, label: string, scope?: string, includeRelated = false): CareerRequirementMapping {
@@ -1139,90 +1099,77 @@ export async function matchCareerRoadmaps(dataset: RoadmapDataset, input: Career
   const recommendations: CareerRoadmapRecommendation[] = [];
   async function evaluateRoadmapPool(pool: Roadmap[]) {
     for (const roadmap of pool) {
-      const choices = findRouteChoices(roadmap, version);
-      if (!choices) continue;
-      const routes = choices.map((selection) => {
-        const active = activeItemIds(roadmap, selection);
-        const routeItems = candidateItems.filter((item) => active.has(item.id));
-        const routeMappings = requirements.map((requirement) => version === 2 ? evaluateMapping(requirement, routeItems, version)
-          : evaluateRouteMapping(requirement, routeItems, supplied.get(requirement.id)));
-        const routeMappingById = new Map(routeMappings.map((mapping) => [mapping.requirementId, mapping]));
-        const demand = requirements.filter((requirement) => !requirement.negated && requirement.intent !== 'UNDECIDED'
-          && (version !== 2 || (!requirement.evidenceState || requirement.evidenceState === 'ASSERTED') && !requirement.ambiguityReason));
-        const groupWeights = new Map<string, number>();
-        const breakdown = new Map<string, NonNullable<CareerRoadmapRecommendation['breakdown']>[number]>();
-        for (const requirement of demand) {
-          const key = requirementGroupKey(requirement, version);
-          groupWeights.set(key, Math.max(groupWeights.get(key) ?? 0, weight(requirement.priority)));
-        }
-        const matchedGroups = new Map<string, number>();
-        for (const requirement of demand) {
-          const status = routeMappingById.get(requirement.id)?.status;
-          const key = requirementGroupKey(requirement, version);
-          const groupWeight = version === 2 ? groupWeights.get(key)! : weight(requirement.priority);
-          const covered = status === 'EXACT' ? groupWeight : status === 'PARTIAL' ? groupWeight / 2 : 0;
-          matchedGroups.set(key, Math.max(matchedGroups.get(key) ?? 0, covered));
-          if (version === 2) {
-            const row = breakdown.get(key) ?? { labels: [], status: 'UNSUPPORTED', points: 0, weight: groupWeight, itemIds: [] };
-            const label = careerSkillIdentity(requirement.label).label;
-            if (!row.labels.includes(label)) row.labels.push(label);
-            const catalogStatus = mappingById.get(requirement.id)?.status;
-            row.hasCatalogContent ||= catalogStatus === 'EXACT' || catalogStatus === 'PARTIAL';
-            if (covered > row.points) {
-              row.status = status!;
-              row.points = covered;
-              row.itemIds = routeMappingById.get(requirement.id)!.itemIds;
-            }
-            breakdown.set(key, row);
+      const active = new Set(roadmap.placements.map(placement => placement.itemId));
+      const routeItems = candidateItems.filter((item) => active.has(item.id));
+      const routeMappings = requirements.map((requirement) => version === 2 ? evaluateMapping(requirement, routeItems, version)
+        : evaluateRouteMapping(requirement, routeItems, supplied.get(requirement.id)));
+      const routeMappingById = new Map(routeMappings.map((mapping) => [mapping.requirementId, mapping]));
+      const demand = requirements.filter((requirement) => !requirement.negated && requirement.intent !== 'UNDECIDED'
+        && (version !== 2 || (!requirement.evidenceState || requirement.evidenceState === 'ASSERTED') && !requirement.ambiguityReason));
+      const groupWeights = new Map<string, number>();
+      const breakdown = new Map<string, NonNullable<CareerRoadmapRecommendation['breakdown']>[number]>();
+      for (const requirement of demand) {
+        const key = requirementGroupKey(requirement, version);
+        groupWeights.set(key, Math.max(groupWeights.get(key) ?? 0, weight(requirement.priority)));
+      }
+      const matchedGroups = new Map<string, number>();
+      for (const requirement of demand) {
+        const status = routeMappingById.get(requirement.id)?.status;
+        const key = requirementGroupKey(requirement, version);
+        const groupWeight = version === 2 ? groupWeights.get(key)! : weight(requirement.priority);
+        const covered = status === 'EXACT' ? groupWeight : status === 'PARTIAL' ? groupWeight / 2 : 0;
+        matchedGroups.set(key, Math.max(matchedGroups.get(key) ?? 0, covered));
+        if (version === 2) {
+          const row = breakdown.get(key) ?? { labels: [], status: 'UNSUPPORTED', points: 0, weight: groupWeight, itemIds: [] };
+          const label = careerSkillIdentity(requirement.label).label;
+          if (!row.labels.includes(label)) row.labels.push(label);
+          const catalogStatus = mappingById.get(requirement.id)?.status;
+          row.hasCatalogContent ||= catalogStatus === 'EXACT' || catalogStatus === 'PARTIAL';
+          if (covered > row.points) {
+            row.status = status!;
+            row.points = covered;
+            row.itemIds = routeMappingById.get(requirement.id)!.itemIds;
           }
+          breakdown.set(key, row);
         }
-        const matchedWeight = [...matchedGroups.values()].reduce((sum, current) => sum + current, 0);
-        const totalWeight = [...groupWeights.values()].reduce((sum, current) => sum + current, 0);
-        const mustCovered = version === 2 ? [...breakdown.values()].filter((row) => row.weight === 2 && row.status === 'EXACT').length
-          : new Set(demand.filter((requirement) => requirement.priority === 'MUST' && routeMappingById.get(requirement.id)?.status === 'EXACT').map((requirement) => requirementGroupKey(requirement))).size;
-        const mustMatchedWeight = version === 2 ? [...breakdown.values()].filter((row) => row.weight === 2).reduce((sum, row) => sum + row.points, 0)
-          : demand.filter((requirement) => requirement.priority === 'MUST').reduce((sum, requirement) => {
-          const status = routeMappingById.get(requirement.id)?.status;
-          const covered = status === 'EXACT' ? weight(requirement.priority) : status === 'PARTIAL' ? weight(requirement.priority) / 2 : 0;
-          return sum + covered;
-        }, 0);
-        const routeByRequirementId = new Map(routeMappings.map((mapping) => [mapping.requirementId, mapping]));
-        const coveredGroups = new Set(requirements.filter((requirement) => routeByRequirementId.get(requirement.id)?.status === 'EXACT').map((requirement) => requirementGroupKey(requirement, version)));
-        const baseItemIds = new Set(roadmap.placements.map((placement) => placement.itemId));
-        const supplemental = new Set<string>();
-        for (const requirement of requirements) {
-          const baseMapping = routeByRequirementId.get(requirement.id);
-          if (baseMapping?.status === 'EXACT' || coveredGroups.has(requirementGroupKey(requirement, version))) continue;
-          const selected = supplied.get(requirement.id);
-          const candidate = mappingById.get(requirement.id);
-          const canSuggest = selected ? selected.status === 'EXACT' || selected.status === 'PARTIAL' : candidate?.status === 'EXACT' || candidate?.status === 'PARTIAL';
-          if (canSuggest) for (const itemId of selected?.itemIds ?? candidate?.itemIds ?? []) {
-            if (!active.has(itemId) && !baseItemIds.has(itemId) && publicItemIds.has(itemId)) supplemental.add(itemId);
-          }
+      }
+      const matchedWeight = [...matchedGroups.values()].reduce((sum, current) => sum + current, 0);
+      const totalWeight = [...groupWeights.values()].reduce((sum, current) => sum + current, 0);
+      const mustMatchedWeight = version === 2 ? [...breakdown.values()].filter((row) => row.weight === 2).reduce((sum, row) => sum + row.points, 0)
+        : demand.filter((requirement) => requirement.priority === 'MUST').reduce((sum, requirement) => {
+        const status = routeMappingById.get(requirement.id)?.status;
+        const covered = status === 'EXACT' ? weight(requirement.priority) : status === 'PARTIAL' ? weight(requirement.priority) / 2 : 0;
+        return sum + covered;
+      }, 0);
+      const coveredGroups = new Set(requirements.filter((requirement) => routeMappingById.get(requirement.id)?.status === 'EXACT').map((requirement) => requirementGroupKey(requirement, version)));
+      const supplemental = new Set<string>();
+      for (const requirement of requirements) {
+        const baseMapping = routeMappingById.get(requirement.id);
+        if (baseMapping?.status === 'EXACT' || coveredGroups.has(requirementGroupKey(requirement, version))) continue;
+        const selected = supplied.get(requirement.id);
+        const candidate = mappingById.get(requirement.id);
+        const canSuggest = selected ? selected.status === 'EXACT' || selected.status === 'PARTIAL' : candidate?.status === 'EXACT' || candidate?.status === 'PARTIAL';
+        if (canSuggest) for (const itemId of selected?.itemIds ?? candidate?.itemIds ?? []) {
+          if (!active.has(itemId) && publicItemIds.has(itemId)) supplemental.add(itemId);
         }
-        return { routeMappings, matchedWeight, totalWeight, mustCovered, mustMatchedWeight, supplemental, breakdown: [...breakdown.values()], selectedChoices: selection, selectionKey: Object.entries(selection).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => `${key}:${value}`).join('|') };
-      }).sort((a, b) => {
-        const score = (route: typeof a) => route.totalWeight ? route.matchedWeight / route.totalWeight : 0;
-        return score(b) - score(a) || b.mustCovered - a.mustCovered || (version === 2 ? b.mustMatchedWeight - a.mustMatchedWeight : a.supplemental.size - b.supplemental.size) || a.selectionKey.localeCompare(b.selectionKey);
-      });
-      const best = routes[0];
-      if (!best || best.totalWeight === 0 || best.matchedWeight === 0) continue;
-      const coverageRatio = best.matchedWeight / best.totalWeight;
-      const relevance = computeRoleRelevance(roadmap, best.breakdown, input.roleHints, input.inferredRole);
+      }
+      if (totalWeight === 0 || matchedWeight === 0) continue;
+      const coverageRatio = matchedWeight / totalWeight;
+      const relevance = computeRoleRelevance(roadmap, [...breakdown.values()], input.roleHints, input.inferredRole);
       if (version === 2 && coverageRatio < 0.2 && relevance.score < 45) continue;
-      const itemIds = [...best.supplemental].sort();
+      const itemIds = [...supplemental].sort();
       recommendations.push({
         roadmapId: roadmap.id,
         title: roadmap.title,
-        matchedWeight: best.matchedWeight,
-        totalWeight: best.totalWeight,
-        mustMatchedWeight: best.mustMatchedWeight,
-        mappings: best.routeMappings,
-        selectedChoices: best.selectedChoices,
+        matchedWeight,
+        totalWeight,
+        mustMatchedWeight,
+        mappings: routeMappings,
+        selectedChoices: {},
         ...(version === 2 ? {
           slug: roadmap.slug,
-          breakdown: best.breakdown,
-          limitedSearch: choices.length >= 256,
+          breakdown: [...breakdown.values()],
+          limitedSearch: false,
           roleRelevanceScore: relevance.score,
           contentCoveragePercent: Math.round(coverageRatio * 100),
           matchReasons: relevance.reasons,

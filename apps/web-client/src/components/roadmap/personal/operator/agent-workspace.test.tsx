@@ -6,7 +6,7 @@ import type { CompanionConversationView, OperatorCapabilities, OperatorTaskView,
 import { setUser } from '@/lib/redux/authSlice';
 import { makeStore } from '@/lib/redux/store';
 import { AppShell } from '@/components/layout/AppShell';
-import { getUnifiedDrawerLegacyVisibility } from '@/components/research/research-activity-drawer';
+import { ResearchActivityDrawer } from '@/components/research/research-activity-drawer';
 import { AgentWorkspace, emptyPreferenceEditValues, openItemEditDecisionInWorkspace, preferenceEditValues } from './agent-workspace';
 import * as workspaceModule from './agent-workspace';
 import { AgentChatTimeline, shouldPromoteInlineTaskToShared, type AgentChatTimelineProps } from './agent-chat-timeline';
@@ -20,6 +20,11 @@ import {
   parseWorkspaceCommand,
   resetWorkspaceStateForActorSwitch,
 } from './agent-workspace-state';
+
+vi.mock('@/components/ui/dialog', async importOriginal => ({
+  ...await importOriginal<typeof import('@/components/ui/dialog')>(),
+  DialogPortal: ({ children }: { children: ReactNode }) => children,
+}));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -461,36 +466,15 @@ describe('Unified AI Chat Workspace (W2)', () => {
     expect(blockedComposerHtml).toContain('Đang đồng bộ hội thoại và bản nháp, vui lòng chờ trong giây lát.');
   });
 
-  it('separates legacy Research empty states from Unified Tasks drawer while preserving Báo cáo cũ archive link (WP9)', () => {
-    expect(getUnifiedDrawerLegacyVisibility(true, 0)).toEqual({
-      showActiveLegacySection: false,
-      showRecentLegacySection: false,
-      footerArchiveLabel: 'Báo cáo cũ',
-    });
-    expect(getUnifiedDrawerLegacyVisibility(true, 2)).toEqual({
-      showActiveLegacySection: true,
-      showRecentLegacySection: false,
-      footerArchiveLabel: 'Báo cáo cũ',
-    });
-    expect(getUnifiedDrawerLegacyVisibility(false, 0)).toEqual({
-      showActiveLegacySection: true,
-      showRecentLegacySection: true,
-      footerArchiveLabel: 'Lịch sử nghiên cứu',
-    });
-  });
-
-  it('keeps the legacy active section visible during load failure or refresh, without mixing archive history into Unified Tasks', () => {
-    expect(getUnifiedDrawerLegacyVisibility(true, 0, true, false)).toMatchObject({
-      showActiveLegacySection: true,
-      showRecentLegacySection: false,
-      footerArchiveLabel: 'Báo cáo cũ',
-    });
-    expect(getUnifiedDrawerLegacyVisibility(true, 0, false, true)).toMatchObject({
-      showActiveLegacySection: true,
-      showRecentLegacySection: false,
-      footerArchiveLabel: 'Báo cáo cũ',
-    });
-    expect(getUnifiedDrawerLegacyVisibility(true, 0, false, false).showActiveLegacySection).toBe(false);
+  it('keeps the Unified Tasks drawer scoped to unified tasks without legacy archive links', () => {
+    const drawer = (tasks?: ReactNode) => renderToStaticMarkup(
+      <ResearchActivityDrawer open onClose={vi.fn()} unifiedTaskList={tasks} />,
+    );
+    expect(drawer()).toContain('Chưa có tác vụ AI nào đang mở');
+    const active = drawer(<span>Đang tạo lộ trình</span>);
+    expect(active).toContain('Đang tạo lộ trình');
+    expect(active).not.toContain('Chưa có tác vụ');
+    expect(active).not.toMatch(/Báo cáo cũ|href="\/research/);
   });
 
   it('returns dialog focus to the persistent assistant menu trigger after its menu item unmounts', () => {
