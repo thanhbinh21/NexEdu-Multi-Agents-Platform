@@ -251,6 +251,17 @@ function creatorPayout(payout: {
 export class PayoutController {
   constructor(private readonly prisma: PrismaService) {}
 
+  // Read only the flag for rows already visible to the caller, never the bank snapshot.
+  private async simulatedIds(items: { id: string; status: string }[]) {
+    const ids = items.filter(item => item.status === 'PAID').map(item => item.id);
+    if (!ids.length) return new Set<string>();
+    const rows = await this.prisma.payout.findMany({
+      where: { id: { in: ids }, destinationSnapshot: { path: ['settlement', 'simulation'], equals: true } },
+      select: { id: true },
+    });
+    return new Set(rows.map(row => row.id));
+  }
+
   @Get('api/instructor/payouts/my')
   @UseGuards(AuthGuard, CreatorGuard, ActiveAccountGuard)
   async listMyPayouts(@Req() req: Request, @Res() res: Response) {
@@ -270,11 +281,15 @@ export class PayoutController {
         },
       });
 
-      const response: ApiResponse<Array<ReturnType<typeof creatorPayout>>> = {
+      const simulated = await this.simulatedIds(items);
+      const response: ApiResponse<Array<ReturnType<typeof creatorPayout> & { simulation?: true }>> = {
         success: true,
         code: 200,
         message: 'Đã tải danh sách yêu cầu rút tiền.',
-        data: items.map(creatorPayout),
+        data: items.map(item => ({
+          ...creatorPayout(item),
+          ...(simulated.has(item.id) ? { simulation: true as const } : {}),
+        })),
         trace_id: traceId,
       };
       return res.status(200).json(response);
@@ -608,11 +623,15 @@ export class PayoutController {
         `),
       ]);
 
-      const instructorMap = await fetchUsersByIds(items.map((item) => item.instructorId), traceId);
+      const [instructorMap, simulated] = await Promise.all([
+        fetchUsersByIds(items.map((item) => item.instructorId), traceId),
+        this.simulatedIds(items),
+      ]);
       const analytics = createPayoutAnalytics(analyticsRows);
 
       type PayoutListItem = Omit<(typeof items)[number], 'amount'> & {
         amount: number;
+        simulation?: true;
         instructorName: string | null;
         instructorEmail: string | null;
       };
@@ -630,6 +649,7 @@ export class PayoutController {
             const instructor = instructorMap[item.instructorId] || null;
             return {
               ...item,
+              ...(simulated.has(item.id) ? { simulation: true as const } : {}),
               amount: toAmount(item.amount),
               lastAttemptId: item.attempts[0]?.id ?? null,
               lastAttemptStatus: item.attempts[0]?.status ?? null,
@@ -859,6 +879,8 @@ export class PayoutController {
           payoutId: payout.id,
           instructorId: payout.instructorId,
           status: payout.status,
+          ...(payout.status === 'PAID' && z.object({ simulation: z.literal(true) }).safeParse(snapshot.settlement).success
+            ? { simulation: true } : {}),
           amount: toAmount(payout.amount),
           bankName: typeof snapshot.bankName === 'string' ? snapshot.bankName : '',
           bankAccountMasked: typeof snapshot.bankAccountMasked === 'string' ? snapshot.bankAccountMasked : payout.bankAccountMasked,

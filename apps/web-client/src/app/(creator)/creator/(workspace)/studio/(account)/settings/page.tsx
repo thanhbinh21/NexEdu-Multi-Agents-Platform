@@ -43,6 +43,7 @@ import {
   getCreatorPayoutAmountMaximum,
   getCreatorPayoutHistoryDescription,
   getCreatorPayoutStatusLabel,
+  getPayoutSimulationPresentation,
 } from '@/lib/creator/creator-earnings';
 import {
   creatorPayoutIntentStorageKey,
@@ -769,27 +770,35 @@ export default function InstructorChannelSettingsPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {payouts.map((item) => (
-                        <TableRow key={item.id} className="border-b border-white/50 hover:bg-white/40">
-                          <TableCell className="px-3 py-2.5 align-top">
-                            <p className="text-sm font-bold text-foreground">{formatVND(item.amount)}</p>
-                            <p className="text-xs text-muted-foreground">{item.bankAccountMasked}</p>
-                          </TableCell>
-                          <TableCell className="px-3 py-2.5 align-top text-xs text-muted-foreground">{formatDateVi(item.createdAt)}</TableCell>
-                          <TableCell className="px-3 py-2.5 align-top">
-                            <StatusBadge status={item.status} size="sm" />
-                            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                              {getCreatorPayoutStatusLabel(item.status, item.attempts?.[0]?.status)}
-                            </p>
-                          </TableCell>
-                          <TableCell className="px-3 py-2.5 align-top text-xs leading-relaxed text-muted-foreground">
-                            {item.transferStartedAt && <p>Bắt đầu chuyển: {formatDateVi(item.transferStartedAt)}</p>}
-                            {item.settledAt && <p>Ngày chi: {formatDateVi(item.settledAt)}</p>}
-                            {!item.transferStartedAt && !item.settledAt && item.processedAt && <p>Ngày xử lý: {formatDateVi(item.processedAt)}</p>}
-                            {!item.transferStartedAt && !item.settledAt && !item.processedAt && 'Đang chờ cập nhật'}
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                      {payouts.map((item) => {
+                        const simulationPresentation = getPayoutSimulationPresentation(item.status, item.simulation);
+                        return (
+                          <TableRow key={item.id} className="border-b border-white/50 hover:bg-white/40">
+                            <TableCell className="px-3 py-2.5 align-top">
+                              <p className="text-sm font-bold text-foreground">{formatVND(item.amount)}</p>
+                              <p className="text-xs text-muted-foreground">{item.bankAccountMasked}</p>
+                            </TableCell>
+                            <TableCell className="px-3 py-2.5 align-top text-xs text-muted-foreground">{formatDateVi(item.createdAt)}</TableCell>
+                            <TableCell className="px-3 py-2.5 align-top">
+                              <StatusBadge
+                                status={item.status}
+                                customLabel={simulationPresentation?.statusLabel}
+                                size="sm"
+                              />
+                              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                {simulationPresentation?.noTransferMessage
+                                  ?? getCreatorPayoutStatusLabel(item.status, item.attempts?.[0]?.status, item.simulation)}
+                              </p>
+                            </TableCell>
+                            <TableCell className="px-3 py-2.5 align-top text-xs leading-relaxed text-muted-foreground">
+                              {item.transferStartedAt && <p>{item.simulation === true ? 'Bắt đầu mô phỏng:' : 'Bắt đầu chuyển:'} {formatDateVi(item.transferStartedAt)}</p>}
+                              {item.settledAt && <p>{item.simulation === true ? 'Ngày ghi nhận mô phỏng:' : 'Ngày chi:'} {formatDateVi(item.settledAt)}</p>}
+                              {!item.transferStartedAt && !item.settledAt && item.processedAt && <p>Ngày xử lý: {formatDateVi(item.processedAt)}</p>}
+                              {!item.transferStartedAt && !item.settledAt && !item.processedAt && 'Đang chờ cập nhật'}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 </div>

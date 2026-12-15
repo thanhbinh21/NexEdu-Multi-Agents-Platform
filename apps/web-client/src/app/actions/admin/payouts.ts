@@ -92,6 +92,7 @@ export interface AdminPayoutTransferDetailsDto {
   payoutId: string;
   instructorId: string;
   status: string;
+  simulation?: true;
   settlementMode: PayoutSettlementMode;
   simulationContent: string | null;
   amount: number;

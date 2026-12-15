@@ -290,6 +290,22 @@ describe('payout controller', () => {
     }));
   });
 
+  it('identifies simulated settlements without fetching bank snapshots into Creator history', async () => {
+    const paid = { instructorId: 'creator-1', amount: decimal(500_000), status: 'PAID', attempts: [] };
+    prismaMock.payout.findMany.mockResolvedValueOnce([{ ...paid, id: 'sim' }, { ...paid, id: 'bank' }])
+      .mockResolvedValueOnce([{ id: 'sim' }]);
+    const res = mockResponse();
+    await controller.listMyPayouts({ headers: {} } as any, res);
+    const items = res.json.mock.calls[0][0].data;
+    expect(items[0]).toMatchObject({ id: 'sim', simulation: true });
+    expect(items[1]).not.toHaveProperty('simulation');
+    expect(prismaMock.payout.findMany.mock.calls[0][0].select).not.toHaveProperty('destinationSnapshot');
+    expect(prismaMock.payout.findMany.mock.calls[1][0]).toEqual({
+      where: { id: { in: ['sim', 'bank'] }, destinationSnapshot: { path: ['settlement', 'simulation'], equals: true } },
+      select: { id: true },
+    });
+  });
+
   it('aggregates the filtered creation cohort across statuses and creators before paging', async () => {
     prismaMock.payout.findMany.mockResolvedValue([{
       id: 'payout-page-item',

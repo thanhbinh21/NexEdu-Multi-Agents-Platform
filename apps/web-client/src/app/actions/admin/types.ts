@@ -102,6 +102,7 @@ export interface AdminPayoutDto {
   amount: number;
   bankAccountMasked: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
+  simulation?: true;
   adminNote?: string | null;
   processedAt?: string | null;
   settledAt?: string | null;

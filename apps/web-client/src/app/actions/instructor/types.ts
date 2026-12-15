@@ -475,6 +475,7 @@ export interface InstructorPayoutDto {
   amount: number;
   bankAccountMasked: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
+  simulation?: true;
   processedAt?: string | null;
   settledAt?: string | null;
   transferStartedAt?: string | null;

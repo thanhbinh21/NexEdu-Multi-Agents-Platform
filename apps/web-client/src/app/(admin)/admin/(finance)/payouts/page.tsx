@@ -20,6 +20,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { buildPayoutVietQrPayload } from '@/lib/vietqr';
 import { getPayoutTransferMode } from '@/lib/creator/payout-transfer-mode';
+import { getPayoutSimulationPresentation } from '@/lib/creator/creator-earnings';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   approveManualAdminPayoutAction,
@@ -67,7 +68,7 @@ const PAYOUT_STATUS_SERIES: Array<AdminTimeSeries & { status: AdminPayoutStatus 
   { key: 'PENDING', status: 'PENDING', label: 'Chờ duyệt', colorToken: 'warning' },
   { key: 'APPROVED', status: 'APPROVED', label: 'Đã duyệt, chờ hoàn tất', colorToken: 'info' },
   { key: 'REJECTED', status: 'REJECTED', label: 'Từ chối', colorToken: 'destructive' },
-  { key: 'PAID', status: 'PAID', label: 'Đã chi trả', colorToken: 'success' },
+  { key: 'PAID', status: 'PAID', label: 'Đã hoàn tất', colorToken: 'success' },
 ];
 
 function formatMoney(value: number): string {
@@ -360,6 +361,8 @@ function AdminPayoutsContent() {
 
   const drawerDetailsCurrent = Boolean(selectedPayout && drawerDetails?.payoutId === selectedPayout.id);
   const displayedStatus = drawerDetailsCurrent ? drawerDetails?.status as AdminPayoutStatus : selectedPayout?.status;
+  const isSimulatedPayout = selectedPayout?.simulation === true || (drawerDetailsCurrent && drawerDetails?.simulation === true);
+  const payoutSimulationPresentation = getPayoutSimulationPresentation(displayedStatus ?? '', isSimulatedPayout);
   const attempts = drawerDetailsCurrent ? drawerDetails?.attempts ?? [] : [];
   const transferMode = getPayoutTransferMode(drawerDetailsCurrent ? drawerDetails?.settlementMode ?? null : null);
   const unknownAttempt = attempts.find((a) => a.status === 'UNKNOWN');
@@ -611,7 +614,7 @@ function AdminPayoutsContent() {
                       { label: 'Chờ xử lý (PENDING)', value: 'PENDING' },
                       { label: 'Đã duyệt (APPROVED)', value: 'APPROVED' },
                       { label: 'Từ chối (REJECTED)', value: 'REJECTED' },
-                      { label: 'Đã chi trả (PAID)', value: 'PAID' },
+                      { label: 'Đã hoàn tất (PAID)', value: 'PAID' },
                     ]}
                   />
                 </div>
@@ -635,25 +638,37 @@ function AdminPayoutsContent() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {items.map((payout) => (
-                      <TableRow key={payout.id}>
-                        <TableCell>
-                          <p className="text-xs font-semibold">{payout.instructorName || payout.instructorId}</p>
-                          <p className="font-mono text-[11px] text-muted-foreground">{payout.id.slice(0, 10)}…</p>
-                        </TableCell>
-                        <TableCell className="text-xs font-bold tabular-nums">{formatMoney(payout.amount)}</TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">{payout.bankAccountMasked}</TableCell>
-                        <TableCell>
-                          <StatusBadge status={payout.status} size="sm" />
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{formatCreatedAt(payout.createdAt)}</TableCell>
-                        <TableCell className="text-right">
-                          <Button type="button" size="sm" variant="outline" onClick={() => void openPayoutDrawer(payout)}>
-                            Xem & xử lý
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {items.map((payout) => {
+                      const simulationPresentation = getPayoutSimulationPresentation(payout.status, payout.simulation);
+                      return (
+                        <TableRow key={payout.id}>
+                          <TableCell>
+                            <p className="text-xs font-semibold">{payout.instructorName || payout.instructorId}</p>
+                            <p className="font-mono text-[11px] text-muted-foreground">{payout.id.slice(0, 10)}…</p>
+                          </TableCell>
+                          <TableCell className="text-xs font-bold tabular-nums">{formatMoney(payout.amount)}</TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground">{payout.bankAccountMasked}</TableCell>
+                          <TableCell>
+                            <StatusBadge
+                              status={payout.status}
+                              customLabel={simulationPresentation?.statusLabel}
+                              size="sm"
+                            />
+                            {simulationPresentation?.noTransferMessage && (
+                              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                {simulationPresentation.noTransferMessage}
+                              </p>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{formatCreatedAt(payout.createdAt)}</TableCell>
+                          <TableCell className="text-right">
+                            <Button type="button" size="sm" variant="outline" onClick={() => void openPayoutDrawer(payout)}>
+                              Xem & xử lý
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               )}
@@ -699,14 +714,24 @@ function AdminPayoutsContent() {
           {selectedPayout && (
             <div className="space-y-4 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <StatusBadge status={displayedStatus ?? selectedPayout.status} size="sm" />
+                <StatusBadge
+                  status={displayedStatus ?? selectedPayout.status}
+                  customLabel={payoutSimulationPresentation?.statusLabel}
+                  size="sm"
+                />
                 {drawerDetails?.approvedBy && (
                   <Badge variant="outline">Đã duyệt: {drawerDetails.approvedBy === 'SYSTEM_AUTO_APPROVE' ? 'Tự động' : 'Admin duyệt'}</Badge>
                 )}
                 {displayedStatus === 'PAID' && drawerDetails?.processedBy && (
-                  <Badge variant="outline">Đã chi: Admin tất toán</Badge>
+                  <Badge variant="outline">{payoutSimulationPresentation ? 'Đã ghi nhận mô phỏng' : 'Đã chi: Admin tất toán'}</Badge>
                 )}
               </div>
+
+              {payoutSimulationPresentation && (
+                <p role="status" className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs leading-relaxed">
+                  {payoutSimulationPresentation.noTransferMessage}
+                </p>
+              )}
 
               {/* Masked / Gated Bank Info */}
               <div className="rounded-xl border border-border/70 bg-muted/25 p-3.5 space-y-2">
@@ -732,7 +757,7 @@ function AdminPayoutsContent() {
                 </p>
               </div>
 
-              {transferMode.isSimulation && (
+              {transferMode.isSimulation && !payoutSimulationPresentation && (
                 <div role="status" aria-label="Thông tin mô phỏng SePay" className="space-y-2 rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs">
                   <p className="font-semibold">Mô phỏng trên SePay · Không chuyển tiền thật</p>
                   {inProgressAttempt && (
