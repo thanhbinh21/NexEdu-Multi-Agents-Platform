@@ -17,6 +17,15 @@ describe('Career AI proposal validation', () => {
     expect(() => applyCareerGeneration(skills, { version: 2, sourceKinds: [] }, ['sql','ts'],
       { skillOrder: ['sql','ts'], stages: [{ title: 'Fake', skillIds: ['manual'] }] })).toThrow();
   });
+  it('allows organizing more than 20 skills inside a single stage up to 100', () => {
+    const manySkills = Array.from({ length: 25 }, (_, i) => ({ id: `skill-${i}`, label: `Skill ${i}`, priority: 'MUST' as const }));
+    const ids = manySkills.map((s) => s.id);
+    const proposal = applyCareerGeneration(manySkills, { version: 2, sourceKinds: ['JD'] }, ids, {
+      skillOrder: ids,
+      stages: [{ title: 'Core Stack', skillIds: ids }],
+    });
+    expect(proposal.careerDraft.stageSuggestions?.[0]?.skillLabels).toHaveLength(25);
+  });
   it('builds provider context from public canonical facts, excluding local private title and unsupported labels', () => {
     const prompt = buildCareerGenerationPrompt([{ id: 'sql', priority: 'MUST', items: ['SQL JOIN'] }], { weeks: 4, hoursPerWeek: 5 });
     expect(prompt).toContain('SQL JOIN');

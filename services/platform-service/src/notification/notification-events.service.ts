@@ -13,7 +13,6 @@ import {
   PathEnrolledSchema,
   type PathEnrolledEvent,
   PAYMENT_ORDER_COMPLETED_RETRY,
-  PAYMENT_EARNING_HELD_RETRY,
   PAYMENT_EARNING_AVAILABLE_RETRY,
   PAYOUT_REQUESTED_RETRY,
   PAYOUT_STATUS_CHANGED_RETRY,
@@ -21,7 +20,6 @@ import {
   KafkaEventEnvelopeSchema,
   PaymentOrderCompletedSchema,
   CreatorPathOrderCompletedSchema,
-  PaymentEarningHeldSchema,
   PaymentEarningAvailableSchema,
   PayoutRequestedSchema,
   PayoutStatusChangedSchema,
@@ -206,7 +204,7 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
 
   private async notifyBoth(eventId: string, traceId: string, notice: {
     userId: string;
-    type: 'ENROLLMENT_CREATED' | 'EARNING_HELD' | 'EARNING_AVAILABLE';
+    type: 'ENROLLMENT_CREATED' | 'EARNING_AVAILABLE';
     title: string;
     body: string;
     metadata: Prisma.InputJsonObject;
@@ -454,8 +452,8 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       TOPICS.ENROLLMENT_CREATED_RETRY_1M,
     ];
     const path = topic === TOPICS.PATH_ENROLLED || PATH_ENROLLED_RETRY.retryChain.some(step => step.topic === topic);
-    const earning = [PAYMENT_EARNING_HELD_RETRY, PAYMENT_EARNING_AVAILABLE_RETRY]
-      .some(policy => policy.mainTopic === topic || policy.retryChain.some(step => step.topic === topic));
+    const earning = PAYMENT_EARNING_AVAILABLE_RETRY.mainTopic === topic
+      || PAYMENT_EARNING_AVAILABLE_RETRY.retryChain.some(step => step.topic === topic);
     const requiresEmailReceipt = emailTopics.includes(topic as KafkaTopic) || path || earning;
     const eventIdWhere = payoutFanout ? { startsWith: `${eventId}:admin:` } : eventId;
     if (requiresEmailReceipt) {
@@ -593,38 +591,22 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic }, 'Creator Path payment notification consumer failed'),
     })));
 
-    const earningHandler = async (event: KafkaEventEnvelope<unknown>, held: boolean) => {
-      const data = PaymentEarningHeldSchema.parse(event.data);
-      const availableDate = new Date(data.available_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+    const earningHandler = async (event: KafkaEventEnvelope<unknown>) => {
+      const data = PaymentEarningAvailableSchema.parse(event.data);
       const breakdown = data.gross_amount_vnd !== undefined && data.platform_fee_vnd !== undefined
         ? `Tổng giá trị đơn hàng: ${formatVnd(data.gross_amount_vnd)}. Phí nền tảng: ${formatVnd(data.platform_fee_vnd)}. `
         : '';
-      const state = held ? `Khoản này đang được giữ và dự kiến khả dụng từ ${availableDate}.`
-        : 'Khoản này đã khả dụng để yêu cầu rút tiền.';
       await this.notifyBoth(event.event_id, event.trace_id, {
         userId: data.creator_id,
-        type: held ? 'EARNING_HELD' : 'EARNING_AVAILABLE',
-        title: held ? 'Thu nhập mới đang được giữ' : 'Thu nhập đã khả dụng',
-        body: breakdown + `Thu nhập thực nhận: ${formatVnd(data.amount_vnd)}. ${state}`,
+        type: 'EARNING_AVAILABLE',
+        title: 'Thu nhập đã khả dụng',
+        body: breakdown + `Thu nhập thực nhận: ${formatVnd(data.amount_vnd)}. Khoản này đã khả dụng để yêu cầu rút tiền.`,
         metadata: {
           earningId: data.earning_id, orderId: data.order_id, availableAt: data.available_at,
           route: '/creator/studio/settings', ...(breakdown ? { emailRequired: true } : {}),
         },
       }, Boolean(breakdown)); // Legacy net-only events retain their original in-app scope.
     };
-    routes.push(...[
-      TOPICS.PAYMENT_EARNING_HELD,
-      TOPICS.PAYMENT_EARNING_HELD_RETRY_30S,
-      TOPICS.PAYMENT_EARNING_HELD_RETRY_30S_2,
-    ].map((topic) => ({
-      topic,
-      consumerId: 'notification-service.events.v1',
-      schema: PaymentEarningHeldSchema,
-      retry: PAYMENT_EARNING_HELD_RETRY,
-      handler: (event: KafkaEventEnvelope<unknown>) => earningHandler(event, true),
-      onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic }, 'Creator earning notification consumer failed'),
-    })));
-
     routes.push(...[
       TOPICS.PAYMENT_EARNING_AVAILABLE,
       TOPICS.PAYMENT_EARNING_AVAILABLE_RETRY_30S,
@@ -634,7 +616,7 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
       consumerId: 'notification-service.events.v1',
       schema: PaymentEarningAvailableSchema,
       retry: PAYMENT_EARNING_AVAILABLE_RETRY,
-      handler: (event: KafkaEventEnvelope<unknown>) => earningHandler(event, false),
+      handler: earningHandler,
       onError: (err: unknown) => logger.error({ errorCode: notificationErrorCode(err), topic }, 'Creator earning availability notification consumer failed'),
     })));
 

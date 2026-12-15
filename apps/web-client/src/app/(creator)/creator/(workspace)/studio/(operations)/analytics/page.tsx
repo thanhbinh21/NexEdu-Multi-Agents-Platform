@@ -12,7 +12,7 @@ import {
   Coins,
   Download,
   Layers,
-  LockKeyhole,
+  ArrowDownToLine,
   Pencil,
   RefreshCw,
   TrendingUp,
@@ -71,7 +71,7 @@ function earningStatusLabel(earning: InstructorEarningDto): string {
 
 function payoutAllocationLabel(earning: InstructorEarningDto): string {
   const amounts = getCreatorEarningPayoutBreakdown(earning);
-  return `Khả dụng ${formatVND(amounts.availableAmount)} · Đang giữ ${formatVND(amounts.reservedAmount)} · Đã chi ${formatVND(amounts.withdrawnAmount)}`;
+  return `Khả dụng ${formatVND(amounts.availableAmount)} · Đang rút ${formatVND(amounts.reservedAmount)} · Đã chi ${formatVND(amounts.withdrawnAmount)}`;
 }
 
 const panelClass = 'glass-panel min-w-0 rounded-2xl border-white/80 bg-white/65 shadow-sm';
@@ -341,11 +341,11 @@ export default function InstructorAnalyticsPage() {
           text: 'text-amber-700',
         },
         {
-          label: 'Đang giữ',
-          value: summary.heldBalance + summary.allocatedBalance,
-          icon: LockKeyhole,
-          color: 'bg-muted-foreground',
-          text: 'text-muted-foreground',
+          label: 'Đang rút',
+          value: summary.allocatedBalance,
+          icon: ArrowDownToLine,
+          color: 'bg-violet-500',
+          text: 'text-violet-700',
         },
       ]
     : [];
@@ -678,8 +678,8 @@ export default function InstructorAnalyticsPage() {
               <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
                 Tỷ lệ tính trên tổng các khoản dương được hiển thị.{' '}
                 {getPayoutAvailabilityHint(payoutCapability, availableBalance)}
-                {summary.heldBalance > 0 || summary.allocatedBalance > 0
-                  ? ` Đang giữ: ${formatVND(summary.heldBalance)}; phân bổ cho yêu cầu rút: ${formatVND(summary.allocatedBalance)}.`
+                {summary.allocatedBalance > 0
+                  ? ` Đang xử lý rút: ${formatVND(summary.allocatedBalance)}.`
                   : ''}
               </p>
             </div>
@@ -856,7 +856,7 @@ export default function InstructorAnalyticsPage() {
               icon={TrendingUp}
               compact
               title="Chưa có thu nhập để xếp hạng"
-              description="Nội dung có đơn thanh toán chưa hoàn tiền sẽ xuất hiện tại đây."
+              description="Nội dung có doanh thu sẽ xuất hiện tại đây."
             />
           ) : (
             <div className="flex flex-col gap-3 py-1">

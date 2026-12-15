@@ -33,6 +33,8 @@ function careerFailure(res: Response, trace: string, status: number, reason: str
     CAREER_REVIEW_STALE: 'Nội dung chuẩn đã thay đổi. Hãy tải lại bản xem trước và rà soát lựa chọn.',
     CAREER_GENERATION_CONSENT_STALE: 'Thông tin xử lý AI đã thay đổi. Hãy kiểm tra và xác nhận lại trước khi tiếp tục.',
     CAREER_GENERATION_UNKNOWN: 'Kết quả AI chưa được xác định. Hãy giữ yêu cầu hiện tại và kiểm tra lại sau.',
+    CAREER_GENERATION_INVALID: 'Gợi ý sắp xếp bằng AI chưa hợp lệ. Lựa chọn của bạn vẫn được giữ để thử lại hoặc xem bản tiêu chuẩn.',
+    CAREER_RATE_LIMITED: 'Hệ thống AI đang bận hoặc tạm đạt giới hạn. Bạn có thể thử lại sau ít phút hoặc xem bản tiêu chuẩn.',
     CAREER_NO_CANONICAL_CONTENT: 'Chưa có nội dung chuẩn phù hợp để AI đề xuất. Bạn vẫn có thể dùng bản xem trước hiện tại.',
   };
   return reply(res, trace, status, { reason }, messages[reason] ?? (status < 500 ? 'Thông tin chưa hợp lệ. Hãy rà soát lại yêu cầu.'

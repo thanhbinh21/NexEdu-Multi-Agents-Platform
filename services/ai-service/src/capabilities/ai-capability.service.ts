@@ -67,7 +67,7 @@ import {
   resolveCurrentResearchExecutionSessionId,
 } from '../learning-research/research-execution-session.js';
 import { resolveAiProcessRole } from '../process-role.js';
-import { AiGovernanceService, governanceFeatureFor, type GovernanceFeature } from './ai-governance.service.js';
+import { AiGovernanceService, governanceFeatureFor, lockAiGovernanceRevision, type GovernanceFeature } from './ai-governance.service.js';
 import { AgentAccountClient } from '../integrations/auth/agent-account.client.js';
 
 const RESULT_TTL_MS = 60 * 60_000;
@@ -2148,6 +2148,15 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
         const current = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' }, select: { generation: true, state: true, quotaCheckpoint: true } });
         if (!current || current.generation !== authority.generation || current.state !== 'ACTIVE') throw new AiCapabilityError('UNAVAILABLE');
+        const feature = !linked && this.governanceFeature(request.purpose, request.operation);
+        if (feature && this.governance) {
+          await lockAiGovernanceRevision(tx);
+          try {
+            await this.governance.assertEnabled(feature, tx as unknown as Pick<PrismaService, 'aiGovernanceConfig'>);
+          } catch (error) {
+            throw new AiCapabilityError((error as { code?: string }).code === 'AI_FEATURE_DISABLED' ? 'AI_FEATURE_DISABLED' : 'UNAVAILABLE');
+          }
+        }
         if (vibiGrant) {
           const { cases, grantId } = vibiGrant.definition;
           const index = cases.findIndex(entry => entry.requestId === request.requestId);
@@ -2218,6 +2227,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       });
       return { created: true, request: created };
     } catch (error) {
+      if ((error as { code?: string }).code === 'AI_FEATURE_DISABLED') throw error;
       if (!isUniqueViolation(error)) throw new AiCapabilityError('UNAVAILABLE');
       const prior = await this.findRequest(callerService, request.requestId);
       if (!prior) throw new AiCapabilityError('UNAVAILABLE');
@@ -2263,7 +2273,6 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
   private async dispatch(row: any, request: AiCapabilityRequest, profile: ProviderProfile, prepared: PreparedProviderRequest,
     authority: Authority, deadlineAt: number, signal?: AbortSignal,
     researchFence?: { taskId: string; workflowEpoch: number; leaseToken: number; inferenceWorkflowEpoch?: number }): Promise<AiRequestView> {
-    await this.assertGovernanceEnabled(request.purpose, request.operation);
     await this.assertActorAccess(request, profile);
     if (!isOpenAiCompatibleFamilyProvider(profile.provider)) {
       return this.finishWithoutDispatch(row, 'FAILED', 'UNAVAILABLE');
@@ -2881,13 +2890,6 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
           || binding.gatewayId !== profile.gatewayId || binding.routeVersion !== profile.routeVersion
           || binding.accountAlias !== profile.accountAlias || binding.model !== profile.model
           || binding.profileVersion !== profile.profileVersion || binding.termsVersion !== profile.termsVersion) return false;
-      }
-      const feature = capabilityRequest && this.governanceFeature(capabilityRequest.purpose, capabilityRequest.operation);
-      if (this.governance && capabilityRequest && feature) {
-        try {
-          await this.governance.assertEnabled(feature,
-            tx as unknown as Pick<PrismaService, 'aiGovernanceConfig'>);
-        } catch { return false; }
       }
       let dispatchUntil = request.deadlineAt?.getTime() ?? Number.MAX_SAFE_INTEGER;
       if (request.provider === 'vibi' && request.callerService === VIBI_QUALIFICATION_CALLER) {

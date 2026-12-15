@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { BarChart3, Download, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
@@ -29,6 +30,7 @@ import {
 } from '@/app/actions/admin/users';
 import type { AdminUserDto, AdminUserStatsDto, PaginationDto } from '@/app/actions/admin/types';
 import type { AdminUserAnalyticsDto } from '@/app/actions/admin/users';
+import { resolveAdminUserRouteState } from '@/lib/admin-navigation';
 import {
   getDefaultAdminTimeFilter,
   parseAdminTimeFilter,
@@ -47,6 +49,8 @@ const CAPABILITY_MATRIX = [
 ];
 
 export default function AdminUsersPage() {
+  const searchParams = useSearchParams();
+  const routeQuery = searchParams.toString();
   const [activeTab, setActiveTab] = useState<'list' | 'roles'>('list');
   const [showChart, setShowChart] = useState(false);
   const [myCapabilities, setMyCapabilities] = useState<string[]>([]);
@@ -92,6 +96,7 @@ export default function AdminUsersPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordReauthOpen, setPasswordReauthOpen] = useState(false);
 
+  const routeSearch = useRef<string | null>(null);
   const requestSequence = useRef(0);
   const timeRange = useMemo(() => resolveAdminTimeRange(timeFilter), [timeFilter]);
   const chartData = useMemo(
@@ -115,13 +120,19 @@ export default function AdminUsersPage() {
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(routeQuery);
+    const routeState = resolveAdminUserRouteState(params);
     setTimeFilter(parseAdminTimeFilter(params));
-    if (params.get('search')) setSearch(params.get('search') || '');
-    if (params.get('tab') === 'roles') setActiveTab('roles');
+    setActiveTab(routeState.tab);
+    if (routeSearch.current !== routeState.search) {
+      routeSearch.current = routeState.search;
+      setSearch(routeState.search);
+      setRoleFilter('');
+      setStatusFilter('');
+      setPage(1);
+    }
     setTimeFilterReady(true);
-  }, []);
+  }, [routeQuery]);
 
   const fetchUsers = useCallback(async () => {
     if (!timeFilterReady) return;

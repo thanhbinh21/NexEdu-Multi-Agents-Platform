@@ -255,9 +255,15 @@ const CAREER_ALIAS_GROUPS = [
   ['Node.js', 'NodeJS', 'Node JS', 'Node'], ['Kafka', 'Apache Kafka'], ['React Native', 'React-Native'],
   ['React', 'React.js', 'ReactJS'], ['Vue', 'Vue.js', 'VueJS'], ['Express', 'Express.js', 'ExpressJS'],
   ['Ruby on Rails', 'Rails'], ['HTML', 'HTML5'], ['CSS', 'CSS3'], ['PyTorch', 'Torch'],
-  ['PostgreSQL', 'Postgres'], ['Kubernetes', 'K8s'], ['Go', 'Golang'], ['Next.js', 'NextJS'], ['NestJS', 'Nest.js'],
+  ['PostgreSQL', 'Postgres'], ['Kubernetes', 'K8s'], ['Go', 'Golang', 'Go (Golang)'], ['Next.js', 'NextJS'], ['NestJS', 'Nest.js'],
   ['Tailwind CSS', 'Tailwind'], ['Apache Spark', 'Spark'], ['Text Embeddings', 'Embeddings'],
-  ['RAG', 'Retrieval-Augmented Generation'], ...SKILL_SYNONYMS.slice(0, 2),
+  ['RAG', 'Retrieval-Augmented Generation', 'Hệ thống RAG (Retrieval-Augmented Generation)'],
+  ['Machine Learning', 'Học máy (Machine Learning)', 'Học máy'],
+  ['Deep Learning', 'Học sâu với PyTorch (Deep Learning)'],
+  ['AWS', 'Amazon Web Services (AWS)', 'Amazon Web Services'],
+  ['Git', 'Git và GitHub'],
+  ['System Design', 'Thiết kế Hệ thống (System Design)'],
+  ...SKILL_SYNONYMS.slice(0, 2),
 ];
 
 const careerLookup = (value: string) => fold(value.normalize('NFKC')).trim().replace(/\s+/gu, ' ');
@@ -274,7 +280,7 @@ export function careerSkillIdentity(label: string): { skillKey: string; label: s
 }
 
 export function validCareerSkillLabel(label: unknown): label is string {
-  return typeof label === 'string' && label.length <= 100 && /^[\p{L}\p{N}.][\p{L}\p{M}\p{N} .+#/():&,’'-]*$/u.test(label) && /\p{L}/u.test(label);
+  return typeof label === 'string' && label.length <= 100 && /^[\p{L}\p{N}.][\p{L}\p{M}\p{N} .+#/():&,’'`–—-]*$/u.test(label) && /\p{L}/u.test(label);
 }
 
 export function careerRoleHints(sources: CareerSourceText[]): CareerRoleHint[] {
@@ -317,6 +323,30 @@ function boundaryPattern(term: string): RegExp {
   const body = escapeRegExp(term.trim()).replace(/\s+/g, '\\s+');
   return new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, 'giu');
 }
+
+function boundaryTestPattern(term: string): RegExp {
+  const body = escapeRegExp(term.trim()).replace(/\s+/g, '\\s+');
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, 'iu');
+}
+
+const boundaryTestCache = new Map<string, RegExp>();
+function cachedBoundaryTestPattern(normalized: string): RegExp {
+  let pattern = boundaryTestCache.get(normalized);
+  if (!pattern) {
+    if (boundaryTestCache.size >= 1024) boundaryTestCache.clear();
+    pattern = boundaryTestPattern(normalized);
+    boundaryTestCache.set(normalized, pattern);
+  }
+  return pattern;
+}
+
+const COMPILED_SYNONYM_GROUPS = SKILL_SYNONYMS.map((group) => {
+  const foldedTerms = [...new Set(group.map(fold))];
+  return {
+    terms: new Set(foldedTerms),
+    testPatterns: foldedTerms.map((term) => boundaryTestPattern(term)),
+  };
+});
 
 function evidenceClauseBounds(text: string, start: number, end: number, version?: 2): { start: number; end: number } {
   const preceding = text.slice(0, start);
@@ -557,35 +587,90 @@ function isSkillFoundation(item: RoadmapItem, skillKey: string): boolean {
     || title.startsWith(`${word} `) && careerSkillIdentity(stripSeparator(title.slice(word.length))).skillKey === skillKey);
 }
 
-function matchItem(label: string, item: RoadmapItem, version?: 2): 'NAME' | 'TITLE' | 'EQUIVALENT' | 'PARTIAL' | null {
+interface PrecomputedItemMatch {
+  id: string;
+  title: string;
+  scope: string;
+  aliases: string[];
+  tags: string[];
+  inScope: string[];
+  outOfScope: string[];
+  outcomes: string[];
+  foldedNames: string[];
+  foldedNamesTrimmed: string[];
+  foldedNamesReactStripped: string[];
+  canonicalNameKeys: Set<string>;
+  foldedEquivalentsTrimmed: string[];
+  foldedFieldsV2: string[];
+  foldedFieldsV1: string[];
+  nameSuffixCandidates: Array<{ canonicalName: string; testPattern: RegExp }>;
+}
+
+const itemMatchCache = new WeakMap<RoadmapItem, PrecomputedItemMatch>();
+
+function sameStrings(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function precomputedItem(item: RoadmapItem): PrecomputedItemMatch {
+  const cached = itemMatchCache.get(item);
+  const { scope, inScope, outOfScope, outcomes } = item.content;
+  const { id, title, aliases = [], tags = [] } = item;
+  if (cached && cached.id === id && cached.title === title && cached.scope === scope
+    && sameStrings(cached.aliases, aliases) && sameStrings(cached.tags, tags)
+    && sameStrings(cached.inScope, inScope) && sameStrings(cached.outOfScope, outOfScope)
+    && cached.outcomes.length === outcomes.length
+    && outcomes.every((outcome, index) => outcome.description === cached.outcomes[index])) return cached;
+  const names = titleNames(item);
+  const foldedNames = names.map(fold);
+  const foldedNamesTrimmed = foldedNames.map((field) => field.trim());
+  const foldedNamesReactStripped = foldedNames.map((field) => field.replace(/\breact\s+native\b/giu, ''));
+  const canonicalNameKeys = new Set(names.map((name) => careerSkillIdentity(name).skillKey));
+  const equivalentRaw = [item.content.scope, ...item.content.inScope, ...item.content.outcomes.map((outcome) => outcome.description)];
+  const foldedEquivalents = equivalentRaw.map(fold);
+  const foldedEquivalentsTrimmed = foldedEquivalents.map((field) => field.trim());
+  const foldedFieldsV2 = [...foldedNames, ...foldedEquivalents];
+  const foldedFieldsV1 = itemText(item).map(fold);
+  const nameSuffixCandidates: Array<{ canonicalName: string; testPattern: RegExp }> = [];
+  for (const name of foldedNamesTrimmed) {
+    if (!name || ![...tokens(name)].some((token) => !MATCH_STOPWORDS.has(token))) continue;
+    nameSuffixCandidates.push({ canonicalName: name, testPattern: boundaryTestPattern(name) });
+  }
+  const entry: PrecomputedItemMatch = {
+    id, title, scope,
+    aliases: [...aliases], tags: [...tags], inScope: [...inScope], outOfScope: [...outOfScope],
+    outcomes: outcomes.map(({ description }) => description),
+    foldedNames,
+    foldedNamesTrimmed,
+    foldedNamesReactStripped,
+    canonicalNameKeys,
+    foldedEquivalentsTrimmed,
+    foldedFieldsV2,
+    foldedFieldsV1,
+    nameSuffixCandidates,
+  };
+  itemMatchCache.set(item, entry);
+  return entry;
+}
+
+function matchItem(label: string, prepared: PrecomputedItemMatch, version?: 2): 'NAME' | 'TITLE' | 'EQUIVALENT' | 'PARTIAL' | null {
   const normalized = fold(label).trim();
-  const names = titleNames(item).map(fold);
-  if (names.some((field) => field.trim() === normalized)) return 'NAME';
-  const equivalentFields = [item.content.scope, ...item.content.inScope, ...item.content.outcomes.map((outcome) => outcome.description)].map(fold);
-  if (equivalentFields.some((field) => field.trim() === normalized)) return 'EQUIVALENT';
-  const synonyms = SKILL_SYNONYMS.find((group) => group.some((term) => fold(term) === normalized)) ?? [];
-  const titlePatterns = [...new Set([normalized, ...synonyms.map(fold)])].map(boundaryPattern);
-  if (names.some((field) => {
-    const title = normalized === 'react' ? field.replace(/\breact\s+native\b/giu, '') : field;
-    return titlePatterns.some((pattern) => { pattern.lastIndex = 0; return pattern.test(title); });
-  })) return 'TITLE';
-  const fields = (version === 2
-    ? [item.title, ...(item.aliases ?? []), item.content.scope, ...item.content.inScope, ...item.content.outcomes.map((outcome) => outcome.description)]
-    : itemText(item)).map(fold);
-  const labelPattern = boundaryPattern(normalized);
+  if (prepared.foldedNamesTrimmed.some((field) => field === normalized)) return 'NAME';
+  if (prepared.foldedEquivalentsTrimmed.some((field) => field === normalized)) return 'EQUIVALENT';
+  const synonymGroup = COMPILED_SYNONYM_GROUPS.find((group) => group.terms.has(normalized));
+  const labelPattern = cachedBoundaryTestPattern(normalized);
+  const titlePatterns = synonymGroup ? [...new Set([labelPattern, ...synonymGroup.testPatterns])] : [labelPattern];
+  const titleFields = normalized === 'react' ? prepared.foldedNamesReactStripped : prepared.foldedNames;
+  if (titleFields.some((title) => titlePatterns.some((pattern) => pattern.test(title)))) return 'TITLE';
+  const fields = version === 2 ? prepared.foldedFieldsV2 : prepared.foldedFieldsV1;
   if (fields.some((field) => labelPattern.test(field))) return 'PARTIAL';
-  if (names.some((name) => {
-    const canonicalName = name.trim();
-    if (!canonicalName || canonicalName.length >= normalized.length
-      || ![...tokens(canonicalName)].some((token) => !MATCH_STOPWORDS.has(token))) return false;
-    const occurrence = boundaryPattern(canonicalName).exec(normalized);
+  if (prepared.nameSuffixCandidates.some(({ canonicalName, testPattern }) => {
+    if (canonicalName.length >= normalized.length) return false;
+    const occurrence = testPattern.exec(normalized);
     return Boolean(occurrence && occurrence.index + occurrence[0].length === normalized.length);
   })) return 'PARTIAL';
-  const synonymFields = version === 2
-    ? [item.title, ...(item.aliases ?? []), item.content.scope, ...item.content.inScope, ...item.content.outcomes.map((outcome) => outcome.description)]
-    : itemText(item);
-  return SKILL_SYNONYMS.some((group) => group.some((term) => fold(term) === normalized)
-    && synonymFields.some((field) => group.some((term) => boundaryPattern(fold(term)).test(fold(field))))) ? 'PARTIAL' : null;
+  if (!synonymGroup) return null;
+  return fields.some((field) => synonymGroup.testPatterns.some((pattern) => pattern.test(field))) ? 'PARTIAL' : null;
 }
 
 function findRouteChoices(roadmap: Roadmap, version?: 2): Array<Record<string, string>> | null {
@@ -627,9 +712,9 @@ function evaluateMapping(requirement: Pick<CareerRequirement, 'id' | 'label' | '
   const skillKey = version === 2 ? careerSkillIdentity(label).skillKey : '';
   if (version === 2 && requirement.ambiguityReason) return { requirementId: requirement.id, status: 'AMBIGUOUS', itemIds: [], reason: 'Kỹ năng cần được xác nhận.' };
   const hits = items.flatMap((item) => {
-    const names = titleNames(item);
-    const canonicalName = version === 2 && names.some((name) => careerSkillIdentity(name).skillKey === skillKey);
-    const status = canonicalName ? 'NAME' : matchItem(label, item, version);
+    const prepared = precomputedItem(item);
+    const canonicalName = version === 2 && prepared.canonicalNameKeys.has(skillKey);
+    const status = canonicalName ? 'NAME' : matchItem(label, prepared, version);
     return status ? [{ item, status }] : [];
   });
   if (requirement.scope) {
@@ -688,6 +773,13 @@ function evaluateMapping(requirement: Pick<CareerRequirement, 'id' | 'label' | '
   return { requirementId: requirement.id, status: 'UNSUPPORTED', itemIds: [], reason: 'Không tìm thấy Hạng mục công khai phù hợp.' };
 }
 
+interface DatasetResolutionCache {
+  items: PrecomputedItemMatch[];
+  resolveCache: Map<string, CareerRequirementMapping>;
+}
+
+const datasetResolutionCache = new WeakMap<RoadmapDataset, DatasetResolutionCache>();
+
 function careerPublicItemIds(dataset: RoadmapDataset): Set<string> {
   return new Set(dataset.roadmaps.filter(publicRoadmap).flatMap((roadmap) => roadmap.placements
     .filter((placement) => publicBranch(roadmap, placement.branchId)).map((placement) => placement.itemId)));
@@ -695,7 +787,21 @@ function careerPublicItemIds(dataset: RoadmapDataset): Set<string> {
 
 export function resolveCareerSkillItems(dataset: RoadmapDataset, label: string, scope?: string, includeRelated = false): CareerRequirementMapping {
   const publicIds = careerPublicItemIds(dataset);
-  return evaluateMapping({ id: careerSkillIdentity(label).skillKey, label, scope, negated: false }, dataset.items.filter(({ id }) => publicIds.has(id)), 2, includeRelated);
+  const publicItems = dataset.items.filter(({ id }) => publicIds.has(id));
+  const items = publicItems.map(precomputedItem);
+  let cached = datasetResolutionCache.get(dataset);
+  if (!cached || cached.items.length !== items.length || items.some((item, i) => item !== cached!.items[i])) {
+    cached = { items, resolveCache: new Map() };
+    datasetResolutionCache.set(dataset, cached);
+  }
+  const cacheKey = JSON.stringify([label, scope, includeRelated]);
+  let result = cached.resolveCache.get(cacheKey);
+  if (!result) {
+    result = evaluateMapping({ id: careerSkillIdentity(label).skillKey, label, scope, negated: false }, publicItems, 2, includeRelated);
+    if (cached.resolveCache.size >= 2048) cached.resolveCache.clear();
+    cached.resolveCache.set(cacheKey, result);
+  }
+  return { ...result, itemIds: [...result.itemIds] };
 }
 
 function evaluateRouteMapping(requirement: CareerRequirement, items: RoadmapItem[], selected?: CareerConfirmedMapping): CareerRequirementMapping {
@@ -851,7 +957,7 @@ export function extractCareerMentions(sources: CareerSourceText[], dataset?: Roa
         : version === 2 && source.kind === 'CV' && /\b(production|commercial|san xuat|thuc te)\b/u.test(local) ? 'WORK' : undefined;
       const statementType: CareerStatementType = source.kind === 'CV' ? 'CLAIM' : source.kind === 'JD' ? 'REQUIREMENT' : 'GOAL';
       const result: CareerRequirement = {
-        id: `${source.kind.toLowerCase()}-${match.start}-${fold(match.label).replace(/[^a-z0-9]+/g, '-')}`,
+        id: `${source.kind.toLowerCase()}-${match.start}-${fold(match.label).replace(/[^a-z0-9]+/g, '-').slice(0, 80)}`,
         label: match.label,
         sourceKind: source.kind,
         sourceText: match.label,

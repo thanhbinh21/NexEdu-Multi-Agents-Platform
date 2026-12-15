@@ -106,7 +106,6 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
       metadata.level = 'INTERMEDIATE';
       await editor.locator('#course-title').fill(metadata.title);
       await editor.locator('#course-level').selectOption(metadata.level);
-      await editor.locator('#course-category').selectOption(metadata.categoryId);
       await editor.getByRole('button', { name: 'Lưu thông tin cơ bản', exact: true }).click();
       await expect.poll(async () => (await read()).title).toBe(metadata.title);
       await ownerBudget();
@@ -133,7 +132,7 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
       await editor.goto(`/creator/studio/courses/${first.id}?step=1`);
       await expect(editor.locator('#course-title')).toHaveValue(metadata.title);
       await expect(editor.locator('#course-level')).toHaveValue(metadata.level);
-      await expect(editor.locator('#course-category')).toHaveValue(metadata.categoryId);
+      expect((await read()).categoryId).toBe(metadata.categoryId);
       expect((await editor.request.get(metadata.thumbnail)).status()).toBe(200);
     } catch (error) {
       throw new Error(`Owner editor regression at ${new URL(editor.url()).pathname}; browser errors: ${editorErrors.join(' | ')}`, { cause: error });
@@ -169,10 +168,8 @@ test('eligible Creators keep drafts isolated and Skill editing stays in its own 
     skill.id = new URL(page.url()).pathname.split('/').at(-1)!;
     courses.push(skill.id);
     await expect(page.getByLabel('Tên Skill', { exact: true })).toHaveValue(skill.title);
-    await expect.poll(() => page.locator('#course-category option').count()).toBeGreaterThan(1);
-    await page.locator('#course-category').selectOption(categories[0].id);
     await page.getByRole('button', { name: 'Lưu thông tin cơ bản', exact: true }).click();
-    await expect.poll(async () => (await ok(other, `/course/api/instructor/courses/${skill.id}`)).categoryId).toBe(categories[0].id);
+    await expect.poll(async () => (await ok(other, `/course/api/instructor/courses/${skill.id}`)).categoryId).toBeNull();
     await page.getByRole('link', { name: 'Danh sách Skills', exact: true }).click();
     await expect(page.getByRole('heading', { name: skill.title, exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mở Studio', exact: true }).click();

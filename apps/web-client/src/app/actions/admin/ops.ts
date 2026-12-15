@@ -38,7 +38,6 @@ export interface AdminCommercialPolicyDto {
   currency: string;
   effectiveFrom: string;
   effectiveTo?: string | null;
-  earningHoldHours: number;
   payoutMinimum: number;
   payoutMaximum: number;
   reason?: string;
@@ -53,7 +52,6 @@ export interface AdminCommercialPolicyDto {
 export async function createAdminCommercialPolicyAction(input: {
   version: string;
   creatorSharePct: number;
-  earningHoldHours: number;
   payoutMinimum: number;
   payoutMaximum: number;
   reason: string;
@@ -65,7 +63,6 @@ export async function createAdminCommercialPolicyAction(input: {
       revenueSharePct: input.creatorSharePct / 100,
       platformFeePct: (100 - input.creatorSharePct) / 100,
       currency: 'VND',
-      earningHoldHours: input.earningHoldHours,
       payoutMinimum: input.payoutMinimum,
       payoutMaximum: input.payoutMaximum,
       reason: input.reason,
@@ -103,7 +100,6 @@ export async function getAdminCommercialPolicyHistoryAction(): Promise<
 export async function proposeAdminCommercialPolicyAction(input: {
   version: string;
   creatorSharePct: number;
-  earningHoldHours: number;
   payoutMinimum: number;
   payoutMaximum: number;
   reason: string;
@@ -116,7 +112,6 @@ export async function proposeAdminCommercialPolicyAction(input: {
       revenueSharePct: input.creatorSharePct / 100,
       platformFeePct: (100 - input.creatorSharePct) / 100,
       currency: 'VND',
-      earningHoldHours: input.earningHoldHours,
       payoutMinimum: input.payoutMinimum,
       payoutMaximum: input.payoutMaximum,
       reason: input.reason,

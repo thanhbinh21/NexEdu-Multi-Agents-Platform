@@ -28,11 +28,7 @@ for (const { locale, kinds, cv, jd } of careerAiScenarios) {
     const ai = page.getByRole('radio', { name: /^Phân tích bằng AI/ });
     await expect(ai).toBeEnabled({ timeout: 30_000 });
     await ai.check();
-    await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
-    await page.getByRole('button', { name: 'Xem thông tin xử lý AI', exact: true }).click();
-    const consent = page.getByRole('dialog', { name: 'Dùng AI để phân tích và gợi ý lộ trình?' });
-    await consent.getByRole('checkbox').check();
-    await consent.getByRole('button', { name: 'Đồng ý dùng AI', exact: true }).click();
+    await page.getByTestId('career-ai-consent').check();
     const analysisStartedAt = Date.now();
     const analyzedWait = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
     await page.getByTestId('career-analyze').click();
@@ -76,12 +72,35 @@ for (const { locale, kinds, cv, jd } of careerAiScenarios) {
   });
 }
 
+test('CV/JD navigation never renders the personal library loading screen', async ({ page }) => {
+  await loginAs(page, process.env.E2E_STUDENT_FREE_EMAIL!, process.env.E2E_PASSWORD!, '/roadmaps');
+  await page.evaluate(() => {
+    const library = '[aria-label="Đang tải lộ trình của bạn"]';
+    new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node instanceof Element && (node.matches(library) || node.querySelector(library))) {
+          document.documentElement.dataset.libraryFlashed = 'true';
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.getByRole('button', { name: 'NexEdu AI', exact: true }).click();
+  await page.getByRole('link', { name: /Lộ trình từ CV \/ JD/ }).click();
+  await expect(page.getByTestId('career-source-cv')).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(origin + '/my-roadmaps/intelligence');
+  await expect(page.locator('html')).not.toHaveAttribute('data-library-flashed', 'true');
+  await page.goBack();
+  await expect(page).toHaveURL(origin + '/roadmaps');
+  await page.goForward();
+  await expect(page.getByTestId('career-source-jd')).toBeVisible();
+  await expect(page.locator('html')).not.toHaveAttribute('data-library-flashed', 'true');
+});
+
 for (const kinds of [['CV'], ['JD'], ['CV', 'JD']]) {
   test(`standard ${kinds.join('+')} saves and reopens through the builder`, async ({ page }) => {
     await login(page);
     if (kinds.includes('CV')) await page.getByTestId('career-source-cv').fill('Frontend Developer\nSkills: React, Next.js, TypeScript, Node.js, Docker, CI/CD.');
     if (kinds.includes('JD')) await page.getByTestId('career-source-jd').fill('Role: Full Stack Developer\nRequired: React, Next.js, TypeScript, SQL. Docker preferred.');
-    await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
     const analysisWait = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
     await page.getByTestId('career-analyze').click();
     const analyzed = await analysisWait;
@@ -231,7 +250,7 @@ test('skill composition preview creates one canonical roadmap with safe retries 
     const dataset = (await catalogResponse.json()).data.dataset;
     const sqlRoute = dataset.roadmaps.find((roadmap: { id: string }) => roadmap.id === 'roadmap.sql');
     const mysqlRoute = dataset.roadmaps.find((roadmap: { id: string }) => roadmap.id === 'roadmap.mysql');
-    expect(sqlRoute?.placements.length).toBe(7);
+    expect(sqlRoute?.placements).toHaveLength(8);
     expect(sqlRoute.placements.map((placement: { itemId: string }) => placement.itemId)).toContain('sql');
     expect(mysqlRoute?.placements.map((placement: { itemId: string }) => placement.itemId)).toContain('sql');
 
@@ -339,7 +358,6 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   await upload.setInputFiles({ name: 'nexedu-synthetic-cv.pdf', mimeType: 'application/pdf', buffer: pdfFixture(pdfText) });
   const cv = page.getByTestId('career-source-cv');
   await expect(cv).toHaveValue(/TypeScript SQL Docker Elixir/, { timeout: 30_000 });
-  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
 
   const analysisRequest = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
   await page.getByTestId('career-analyze').click();
@@ -375,13 +393,24 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   await expect(page.locator('[data-testid^="career-catalog-result-"]')).toHaveCount(0);
   const addCatalogSkill = page.locator('section[aria-labelledby="career-catalog-title"] button').filter({ hasText: /Th.m v.o danh s.ch/ });
   await expect(addCatalogSkill).toBeDisabled();
+  await catalogSearch.fill('TypeScript');
+  await page.getByTestId('career-catalog-result-roadmap.typescript').click();
+  await addCatalogSkill.click();
+  await expect(page.getByTestId('career-catalog-feedback')).toContainText('đã có trong danh sách');
+  await expect(skippedCheckbox).not.toBeChecked();
   await catalogSearch.fill('MySQL');
   const mysqlResult = page.getByTestId('career-catalog-result-roadmap.mysql');
   await expect(mysqlResult).toBeVisible();
   await mysqlResult.click();
   await expect(mysqlResult).toHaveAttribute('aria-pressed', 'true');
   await addCatalogSkill.click();
+  await expect(page.getByTestId('career-catalog-feedback')).toContainText('Đã thêm MySQL vào danh sách kỹ năng');
   await expect(page.getByText('MySQL', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('career-skill-row').filter({ has: page.getByText('MySQL', { exact: true }) })).toHaveCount(1);
+  await catalogSearch.fill('MySQL');
+  await page.getByTestId('career-catalog-result-roadmap.mysql').click();
+  await addCatalogSkill.click();
+  await expect(page.getByTestId('career-catalog-feedback')).toContainText('Kỹ năng MySQL đã có trong danh sách');
   await expect(page.getByTestId('career-skill-row').filter({ has: page.getByText('MySQL', { exact: true }) })).toHaveCount(1);
 
   const catalogResponse = await page.request.get('http://localhost:8000/course/api/public/roadmaps');
@@ -390,7 +419,7 @@ test('synthetic CV, catalog add and skill review create one complete My Roadmap 
   const sqlRoute = dataset.roadmaps.find((roadmap: { id: string }) => roadmap.id === 'roadmap.sql');
   const dockerRoute = dataset.roadmaps.find((roadmap: { id: string }) => roadmap.id === 'roadmap.docker');
   const mysqlRoute = dataset.roadmaps.find((roadmap: { id: string }) => roadmap.id === 'roadmap.mysql');
-  expect(sqlRoute?.placements).toHaveLength(7);
+  expect(sqlRoute?.placements).toHaveLength(8);
   expect(dockerRoute?.placements.length).toBeGreaterThan(0);
   expect(mysqlRoute?.placements).toHaveLength(3);
   const expectedItems = new Set(['sql', 'docker', 'mysql-innodb-engine']);
@@ -477,7 +506,6 @@ test('placeholder-only V2 roadmap saves notes and remains information-only, with
   await page.goto('/my-roadmaps/intelligence');
   const label = 'NexEdu Fixture Language';
   await page.getByTestId('career-source-jd').fill('Skills: ' + label);
-  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
 
   const analysisWait = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
   await page.getByTestId('career-analyze').click();
@@ -565,8 +593,7 @@ test('V2 reviews both sources together and opens a system roadmap before any sav
   await cv.fill('Backend Developer\nSkills: Node.js, NodeJS, Docker, Redis, Redis.');
   await jd.fill('Role: Backend Developer at FPT\nJava and SQL required. Docker preferred. React Native is a plus.\nSkills: NexEdu Fixture Language.');
   await capture('01-cv-jd.png');
-  await expect(page.getByTestId('career-analyze')).toBeDisabled();
-  await page.getByRole('checkbox', { name: 'Đồng ý gửi nội dung để phân tích' }).check();
+  await expect(page.getByTestId('career-analyze')).toBeEnabled();
   const analysis = page.waitForResponse((response) => response.url().endsWith('/roadmap-intelligence/analyze'));
   await page.getByTestId('career-analyze').click();
   const analyzed = await analysis;
@@ -630,7 +657,8 @@ test('Admin triages a learner skill request without publishing content @a11y', a
   try {
     await login(adminPage, true);
     await adminPage.goto('/admin/skill-support-requests');
-    await adminPage.getByRole('button', { name: label, exact: true }).click();
+    await adminPage.getByRole('row').filter({ has: adminPage.getByText(label, { exact: true }) })
+      .getByRole('button', { name: 'Xem & xử lý', exact: true }).click();
     await adminPage.getByLabel('Trạng thái xử lý', { exact: true }).click();
     await adminPage.getByRole('option', { name: /Đã đóng|CLOSED/i }).click();
     await adminPage.getByLabel('Ghi chú nội bộ', { exact: true }).fill('Technical development fixture; no editorial promise.');
@@ -714,8 +742,6 @@ test('extracts CV and JD PDF locally and gives truthful fallback for scan-only o
   await expect(page.getByText(/PDF vượt quá giới hạn 5 MiB/)).toBeVisible({ timeout: 30_000 });
   await expect(cv).toHaveValue(vietnameseCvText);
   await expect(jd).toHaveValue(vietnameseJdText);
-  await expect(page.getByTestId('career-analyze')).toBeDisabled();
-  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
   await expect(page.getByTestId('career-analyze')).toBeEnabled();
 });
 
@@ -758,8 +784,6 @@ test('public JD URL import preserves reviewed text on failure and can retry', as
   await url.fill('https://example.com/');
   await importButton.click();
   await expect(jd).toHaveValue(/Example Domain/, { timeout: 15_000 });
-  await expect(page.getByTestId('career-analyze')).toBeDisabled();
-  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
   await expect(page.getByTestId('career-analyze')).toBeEnabled();
 });
 
@@ -769,7 +793,6 @@ test('lost career create ACK survives reload and retries the same aggregate comm
   await page.goto('/my-roadmaps/intelligence');
   const marker = 'private-source-marker-' + Date.now();
   await page.getByTestId('career-source-jd').fill('Required SQL and MySQL. Elixir is also required. ' + marker);
-  await page.getByLabel('Đồng ý gửi nội dung để phân tích', { exact: true }).check();
   const analysisWait = page.waitForResponse(response => response.url().endsWith('/roadmap-intelligence/analyze') && response.request().method() === 'POST');
   await page.getByTestId('career-analyze').click();
   const analysis = await analysisWait;

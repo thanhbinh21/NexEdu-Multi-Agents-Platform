@@ -221,8 +221,6 @@ test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it
     if (new URL(creatorPage.url()).pathname === '/creator/apply') {
       await creatorPage.getByRole('button', { name: 'Vào Creator Studio', exact: true }).click();
     }
-    const categories = await ok(creator, '/course/api/categories');
-    const categoryId = categories.find((item: { name: string }) => /backend|web|typescript/i.test(item.name))?.id || categories[0].id;
     await creatorPage.goto('/creator/studio/courses/create');
     await creatorPage.getByRole('radio', { name: 'Khóa học nhiều bài', exact: true }).check();
     await creatorPage.locator('#creator-topic').fill(marker);
@@ -231,7 +229,6 @@ test('included CourseVersion Q&A leads to a reviewed FAQ and moderation hides it
     await creatorPage.waitForURL((url) => url.pathname.startsWith('/creator/studio/courses/') && !url.pathname.endsWith('/create'));
     courseId = new URL(creatorPage.url()).pathname.split('/').at(-1)!;
 
-    await creatorPage.locator('#course-category').selectOption(categoryId);
     await creatorPage.locator('#course-language').selectOption('vi');
     await creatorPage.getByRole('button', { name: 'Lưu thông tin cơ bản', exact: true }).click();
     await creatorPage.waitForLoadState('networkidle');

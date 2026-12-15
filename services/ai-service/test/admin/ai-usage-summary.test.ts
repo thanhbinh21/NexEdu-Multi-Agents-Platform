@@ -281,54 +281,11 @@ it('LNK-04: returns complete empty historical fields and NONE source when 0 hist
   expect(res.data.historical.source).toBe('NONE');
 });
 
-it('OPS-01: estimates configured USD cost transparently without overwriting provider-reported billing and rejects unpriced or missing usage', async () => {
-  const {
-    estimateAttemptCostUsdMicros,
-    loadConfiguredUsagePricing,
-    summarizeSafeAiRequestError,
-  } = await import('../../src/admin/ai-usage-pricing.js');
-
-  const pricing = loadConfiguredUsagePricing({
-    NEXEDU_AI_ESTIMATED_PRICING_JSON: JSON.stringify({
-      'custom-model': { inputMicrosPerMillion: 500_000, outputMicrosPerMillion: 1_500_000 },
-    }),
-  });
-  expect(estimateAttemptCostUsdMicros({
-    provider: 'openai-compatible',
-    model: 'deepseek-v4.1-flash',
-    logicalModel: 'deepseek-v4.1-flash',
-    observedInputTokens: 1_000_000,
-    observedOutputTokens: 500_000,
-    observedUsdMicros: null,
-  }, pricing)).toEqual({ costUsdMicros: 280_000, basis: 'ESTIMATED_CONFIGURED' });
-
-  expect(estimateAttemptCostUsdMicros({
-    provider: 'openrouter',
-    model: 'custom-model',
-    logicalModel: 'custom-model',
-    observedInputTokens: 100_000,
-    observedOutputTokens: 100_000,
-    observedUsdMicros: 9_999,
-  }, pricing)).toEqual({ costUsdMicros: 9_999, basis: 'PROVIDER_REPORTED' });
-
-  expect(estimateAttemptCostUsdMicros({
-    provider: 'openrouter',
-    model: 'custom-free-model',
-    logicalModel: 'custom-free-model',
-    observedInputTokens: 1_000,
-    observedOutputTokens: 500,
-    observedUsdMicros: 0,
-  }, pricing)).toEqual({ costUsdMicros: 0, basis: 'PROVIDER_REPORTED' });
-
-  expect(estimateAttemptCostUsdMicros({
-    provider: 'openai-compatible',
-    model: 'deepseek-v4.1-flash',
-    logicalModel: 'deepseek-v4.1-flash',
-    observedInputTokens: null,
-    observedOutputTokens: null,
-    observedUsdMicros: null,
-  }, pricing)).toEqual({ costUsdMicros: null, basis: 'UNPRICED' });
-
+it('OPS-01: applies fixed DeepSeek token rates and a zero estimate for other providers', async () => {
+  const { dashboardCostMicros, summarizeSafeAiRequestError } = await import('../../src/admin/ai-usage-pricing.js');
+  const route = { provider: 'openai-compatible', model: 'deepseek-v4.1-flash', logicalModel: null };
+  expect(dashboardCostMicros(route, 1_000_000, 500_000)).toBe(280_000);
+  expect(dashboardCostMicros({ ...route, provider: 'groq' }, 1_000_000, 500_000)).toBe(0);
   expect(summarizeSafeAiRequestError('FAILED', { reason: 'PROVIDER_RESPONSE_INVALID', rawSecret: 'sk-leak' }, [
     'SETTLED|DIAG=FINISH_LENGTH',
   ])).toBe('Vượt giới hạn độ dài phản hồi');
@@ -358,16 +315,19 @@ it('OPS-02: readAiOperationsUsage excludes historical tables, enforces exact tot
           provider: 'openai-compatible',
           model: 'deepseek-v4.1-flash',
           logicalModel: 'deepseek-v4.1-flash',
-          reportedRequests: 1,
-          resolvableRequests: 2,
-          reportedPricedAttempts: 1,
-          reportedUsdMicros: 500,
-          fallbackKnownAttempts: 1,
-          fallbackInputTokens: 1_000,
-          fallbackOutputTokens: 500,
+          resolvableRequests: 1,
           knownAttempts: 2,
           knownInputTokens: 2_000,
           knownOutputTokens: 1_000,
+        },
+        {
+          provider: 'groq',
+          model: 'openai/gpt-oss-120b',
+          logicalModel: 'openai/gpt-oss-120b',
+          resolvableRequests: 1,
+          knownAttempts: 1,
+          knownInputTokens: 500,
+          knownOutputTokens: 250,
         },
       ])
       .mockResolvedValueOnce([
@@ -386,11 +346,8 @@ it('OPS-02: readAiOperationsUsage excludes historical tables, enforces exact tot
           knownUsageAttempts: 2,
           inputTokens: 2_000,
           outputTokens: 1_000,
-          reportedUsdMicros: 500,
-          reportedPricedAttempts: 1,
-          fallbackKnownAttempts: 1,
-          fallbackInputTokens: 1_000,
-          fallbackOutputTokens: 500,
+          reportedUsdMicros: 99_999,
+          reportedPricedAttempts: 2,
           outcomes: ['SETTLED|OPENAI_COMPATIBLE'],
         },
         {
@@ -421,17 +378,17 @@ it('OPS-02: readAiOperationsUsage excludes historical tables, enforces exact tot
           createdAt: new Date(now.getTime() - 20_000),
           capability: 'companion-text',
           purpose: 'STUDY',
-          provider: 'openai-compatible',
-          model: 'deepseek-v4.1-flash',
-          logicalModel: 'deepseek-v4.1-flash',
+          provider: 'groq',
+          model: 'openai/gpt-oss-120b',
+          logicalModel: 'openai/gpt-oss-120b',
           rawStatus: 'UNKNOWN',
           result: { reason: 'UNKNOWN_OUTCOME' },
           attemptCount: 1,
-          knownUsageAttempts: 0,
-          inputTokens: null,
-          outputTokens: null,
-          reportedUsdMicros: 0,
-          reportedPricedAttempts: 0,
+          knownUsageAttempts: 1,
+          inputTokens: 500,
+          outputTokens: 250,
+          reportedUsdMicros: 99_999,
+          reportedPricedAttempts: 1,
           fallbackKnownAttempts: 0,
           fallbackInputTokens: 0,
           fallbackOutputTokens: 0,
@@ -444,31 +401,34 @@ it('OPS-02: readAiOperationsUsage excludes historical tables, enforces exact tot
   const sqlAll = db.$queryRaw.mock.calls.map((c) => String((c[0] as { sql?: string })?.sql ?? '')).join('\n');
   expect(sqlAll).toContain('ai_provider_requests');
   expect(sqlAll).not.toContain('ai_historical_usage_requests');
+  expect(sqlAll).not.toContain('observed_usd_micros');
   expect(ops.summary).toMatchObject({
     totalRequests: 3,
     succeeded: 1,
     failed: 1,
     unknown: 1,
     pending: 0,
-    inputTokens: 2_000,
-    outputTokens: 1_000,
-    totalTokens: 3_000,
-    costBasis: 'MIXED',
+    inputTokens: 2_500,
+    outputTokens: 1_250,
+    totalTokens: 3_750,
+    costBasis: 'ESTIMATED_CONFIGURED',
     pricedRequests: 2,
   });
   expect(ops.summary.pricedRequests).toBeLessThanOrEqual(ops.summary.totalRequests);
-  // 500 reported + configured estimate on (1000 in, 500 out) = 500 + 280 = 780 micros
-  expect(ops.summary.estimatedCostUsdMicros).toBe(780);
+  // DeepSeek estimate uses 2000 input and 1000 output tokens. Groq contributes $0.
+  expect(ops.summary.estimatedCostUsdMicros).toBe(560);
   expect(ops.items).toHaveLength(3);
   expect(ops.items[0]).toMatchObject({
     requestId: 'r-3',
     status: 'SUCCEEDED',
-    costBasis: 'MIXED',
-    estimatedCostUsdMicros: 780,
+    costBasis: 'ESTIMATED_CONFIGURED',
+    estimatedCostUsdMicros: 560,
     errorSummary: null,
   });
   expect(ops.items[1]).toMatchObject({ requestId: 'r-2', status: 'FAILED', errorSummary: 'Vượt giới hạn độ dài phản hồi' });
   expect(ops.items[2]).toMatchObject({ requestId: 'r-1', status: 'UNKNOWN', errorSummary: 'Hết thời gian chờ hoặc bị hủy giữa chừng' });
+  expect(ops.items[1].estimatedCostUsdMicros).toBeNull();
+  expect(ops.items[2].estimatedCostUsdMicros).toBe(0);
 
   const auth = { assertAdminActor: vi.fn().mockResolvedValue(undefined) };
   const controller = new AdminAiController(db as never, {} as never, auth as never);
@@ -505,24 +465,20 @@ it('includes current transcription in operational totals and list without invent
     inputTokens: null, outputTokens: null, totalTokens: null, estimatedCostUsdMicros: null });
 });
 
-it('OPS-03: includes provider-reported cost even when token usage is missing', async () => {
+it('OPS-03: leaves cost unrecorded when usage is missing even if a provider reported cost', async () => {
   const { readAiOperationsUsage } = await import('../../src/admin/ai-usage-summary.js');
   const db = {
     $queryRaw: vi.fn()
       .mockResolvedValueOnce([{ totalRequests: 1, succeeded: 0, failed: 0, unknown: 1, pending: 0, missingUsageRequests: 1 }])
       .mockResolvedValueOnce([{
-        provider: 'openrouter', model: 'custom-model', logicalModel: 'custom-model',
-        reportedRequests: 1, resolvableRequests: 0, reportedPricedAttempts: 1, reportedUsdMicros: 900,
-        fallbackKnownAttempts: 0, fallbackInputTokens: 0, fallbackOutputTokens: 0,
-        knownAttempts: 0, knownInputTokens: 0, knownOutputTokens: 0,
+        provider: 'groq', model: 'openai/gpt-oss-120b', logicalModel: 'openai/gpt-oss-120b',
+        resolvableRequests: 0, knownAttempts: 0, knownInputTokens: 0, knownOutputTokens: 0,
       }])
       .mockResolvedValueOnce([]),
   };
 
   const ops = await readAiOperationsUsage(db as never, usageRange('2026-12-09T00:00:00Z', '2026-12-10T00:00:00Z'), {});
   const modelSql = (db.$queryRaw.mock.calls[1]?.[0] as { sql?: string }).sql ?? '';
-  const reportedCostFilter = modelSql.match(/sum\(a\.observed_usd_micros\) FILTER \(\s*WHERE([\s\S]*?)\), 0\)::bigint AS "reportedUsdMicros"/u)?.[1] ?? '';
-
-  expect(reportedCostFilter).not.toMatch(/observed_(input|output)_tokens/u);
-  expect(ops.summary).toMatchObject({ estimatedCostUsdMicros: 900, costBasis: 'PROVIDER_REPORTED', pricedRequests: 1 });
+  expect(modelSql).not.toContain('observed_usd_micros');
+  expect(ops.summary).toMatchObject({ estimatedCostUsdMicros: null, costBasis: 'UNPRICED', pricedRequests: 0 });
 });

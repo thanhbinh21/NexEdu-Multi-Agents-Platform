@@ -84,7 +84,6 @@ const commercialPolicySchema = z.object({
   revenueSharePct: z.coerce.number().min(0).max(1),
   platformFeePct: z.coerce.number().min(0).max(1),
   currency: z.string().trim().length(3).default('VND'),
-  earningHoldHours: z.coerce.number().int().min(0).max(24 * 365).default(168),
   payoutMinimum: z.coerce.number().int().min(1).default(50_000),
   payoutMaximum: z.coerce.number().int().min(1).default(10_000_000),
   effectiveFrom: z.coerce.date().optional(),
@@ -1692,7 +1691,7 @@ export class OrderController {
           { userId: { contains: search, mode: 'insensitive' } },
         ];
       }
-      if (hasDateRange) {
+      if (hasDateRange && !search) {
         where.createdAt = {
           gte: from,
           ...(toExclusive ? { lt: to } : { lte: to }),
@@ -1912,7 +1911,6 @@ export class OrderController {
           revenueSharePct: parsed.data.revenueSharePct,
           platformFeePct: parsed.data.platformFeePct,
           currency: parsed.data.currency,
-          earningHoldHours: parsed.data.earningHoldHours,
           payoutMinimum: parsed.data.payoutMinimum,
           payoutMaximum: parsed.data.payoutMaximum,
           effectiveFrom: parsed.data.effectiveFrom || new Date(),

@@ -5,19 +5,13 @@ import {
   TOPICS,
   PAYMENT_ORDER_COMPLETED_RETRY,
   CREATOR_PATH_ORDER_COMPLETED_RETRY,
-  CREATOR_PATH_ORDER_REFUNDED_RETRY,
-  PAYMENT_ORDER_REFUNDED_RETRY,
   type KafkaEventEnvelope,
   type PaymentOrderCompletedEvent,
-  type PaymentOrderRefundedEvent,
   type CreatorPathOrderCompletedEvent,
-  type CreatorPathOrderRefundedEvent,
   type KafkaTopic,
   validateKafkaEvent,
   PaymentOrderCompletedSchema,
-  PaymentOrderRefundedSchema,
   CreatorPathOrderCompletedSchema,
-  CreatorPathOrderRefundedSchema,
   type Consumer,
   type Producer,
 } from '@lms/kafka-client';
@@ -66,12 +60,6 @@ export type PaymentOrderCompletedHandlingResult =
   | 'ENROLLMENT_REACTIVATED'
   | 'ENROLLMENT_ALREADY_EXISTS';
 
-export type PaymentOrderRefundedHandlingResult =
-  | 'ENTITLEMENT_REVOKED'
-  | 'ENTITLEMENT_ALREADY_REVOKED'
-  | 'REFUNDED_SOURCE_REVOKED_ACCESS_RETAINED'
-  | 'REFUND_IGNORED_STALE_ORDER';
-
 export class InvalidPaymentOrderCompletedEventError extends Error {
   constructor() {
     super('Invalid payment.order.completed payload');
@@ -83,20 +71,6 @@ export class CourseVersionUnavailableError extends Error {
   constructor(courseId: string) {
     super(`Paid enrollment is missing a pinned course version for course ${courseId}`);
     this.name = 'CourseVersionUnavailableError';
-  }
-}
-
-export class EnrollmentUnavailableForRefundError extends Error {
-  constructor(orderId: string) {
-    super(`Enrollment for refunded order ${orderId} is not available yet`);
-    this.name = 'EnrollmentUnavailableForRefundError';
-  }
-}
-
-export class InvalidPaymentOrderRefundedEventError extends Error {
-  constructor() {
-    super('Invalid payment.order.refunded.v1 payload');
-    this.name = 'InvalidPaymentOrderRefundedEventError';
   }
 }
 
@@ -298,83 +272,6 @@ export async function handlePaymentOrderCompletedEvent(
   }
 }
 
-export async function handlePaymentOrderRefundedEvent(
-  prisma: PrismaService,
-  event: Pick<KafkaEventEnvelope<PaymentOrderRefundedEvent>, 'data' | 'event_id' | 'trace_id'>,
-): Promise<PaymentOrderRefundedHandlingResult> {
-  const validated = validateKafkaEvent(
-    PaymentOrderRefundedSchema,
-    event.data,
-    'payment.order.refunded.v1',
-    logger,
-  );
-  if (!validated) throw new InvalidPaymentOrderRefundedEventError();
-
-  const { order_id, user_id, course_id, course_version_id, refund_reason, refunded_at } = validated;
-  const result = await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "enrollments" WHERE user_id = ${user_id} AND course_id = ${course_id} FOR UPDATE`;
-    const enrollment = await tx.enrollment.findUnique({
-      where: { userId_courseId: { userId: user_id, courseId: course_id } },
-    });
-    if (!enrollment) return { kind: 'MISSING' as const };
-    if (enrollment.userId !== user_id || enrollment.courseId !== course_id) {
-      throw new InvalidPaymentOrderRefundedEventError();
-    }
-    const entitlementSource = await tx.enrollmentEntitlementSource.findUnique({
-      where: { sourceType_sourceId_sourceLineId: { sourceType: 'LEGACY_ORDER', sourceId: order_id, sourceLineId: course_id } },
-    });
-    if (!entitlementSource && enrollment.orderId !== order_id) {
-      return { kind: 'STALE' as const, currentOrderId: enrollment.orderId };
-    }
-    if (entitlementSource?.courseVersionId && entitlementSource.courseVersionId !== course_version_id) {
-      throw new CourseVersionUnavailableError(course_id);
-    }
-    if (!entitlementSource && enrollment.courseVersionId !== course_version_id) {
-      throw new CourseVersionUnavailableError(course_id);
-    }
-    if (entitlementSource?.revokedAt || (!entitlementSource && enrollment.revokedAt)) return { kind: 'ALREADY_REVOKED' as const, enrollmentId: enrollment.id };
-
-    if (entitlementSource) {
-      await tx.enrollmentEntitlementSource.updateMany({
-        where: { id: entitlementSource.id, revokedAt: null },
-        data: { revokedAt: new Date(refunded_at), revocationReason: refund_reason },
-      });
-    }
-    const activeSourceCount = await tx.enrollmentEntitlementSource.count({ where: { enrollmentId: enrollment.id, revokedAt: null } });
-    const legacyCurrentSourceRemains = Boolean(enrollment.orderId && enrollment.orderId !== order_id);
-    if (activeSourceCount > 0 || legacyCurrentSourceRemains) {
-      return { kind: 'SOURCE_REVOKED_RETAINED' as const, enrollmentId: enrollment.id };
-    }
-    const revoked = await tx.enrollment.updateMany({
-      where: { id: enrollment.id, revokedAt: null },
-      data: { revokedAt: new Date(refunded_at), revocationReason: refund_reason },
-    });
-    if (revoked.count !== 1) throw new EnrollmentUnavailableForRefundError(order_id);
-    await tx.certificate.updateMany({
-      where: { enrollmentId: enrollment.id, status: 'ISSUED' },
-      data: { status: 'REVOKED', revokedAt: new Date(refunded_at), revokeReason: `Payment refund: ${refund_reason}` },
-    });
-    return { kind: 'REVOKED' as const, enrollmentId: enrollment.id };
-  });
-
-  if (result.kind === 'MISSING') throw new EnrollmentUnavailableForRefundError(order_id);
-  if (result.kind === 'STALE') {
-    logger.warn(
-      { orderId: order_id, currentOrderId: result.currentOrderId, userId: user_id, courseId: course_id },
-      'Ignoring a refund event for a superseded order',
-    );
-    return 'REFUND_IGNORED_STALE_ORDER';
-  }
-  if (result.kind === 'ALREADY_REVOKED') return 'ENTITLEMENT_ALREADY_REVOKED';
-  if (result.kind === 'SOURCE_REVOKED_RETAINED') return 'REFUNDED_SOURCE_REVOKED_ACCESS_RETAINED';
-
-  logger.info(
-    { enrollmentId: result.enrollmentId, orderId: order_id, userId: user_id, courseId: course_id, traceId: event.trace_id },
-    'Enrollment entitlement revoked after payment refund',
-  );
-  return 'ENTITLEMENT_REVOKED';
-}
-
 function isPrismaUniqueConflict(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'P2002');
 }
@@ -523,52 +420,6 @@ export async function handleCreatorPathOrderCompletedEvent(
   }
 }
 
-export async function handleCreatorPathOrderRefundedEvent(
-  prisma: PrismaService,
-  event: Pick<KafkaEventEnvelope<CreatorPathOrderRefundedEvent>, 'data' | 'event_id' | 'trace_id'>,
-): Promise<void> {
-  const validated = validateKafkaEvent(CreatorPathOrderRefundedSchema, event.data, TOPICS.CREATOR_PATH_ORDER_REFUNDED, logger);
-  if (!validated) throw new Error('Invalid payment.creator-path.order.refunded.v1 payload');
-  const refundedAt = new Date(validated.refunded_at);
-  await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "creator_path_enrollment_manifests" WHERE source_order_id = ${validated.order_id} FOR UPDATE`;
-    const orderSources = await tx.enrollmentEntitlementSource.findMany({
-        where: { sourceType: 'PATH_ORDER', sourceId: validated.order_id,
-          ...(validated.pricing_model === 'PATH_FIXED' ? {} : { sourceLineId: { startsWith: 'path-update:' } }) },
-        include: { enrollment: { select: { courseId: true } } },
-      });
-    const sourceEntries = orderSources.map(source => ({ line_id: source.sourceLineId, content_id: source.enrollment.courseId,
-      course_version_id: source.courseVersionId, access_at_quote: 'NEW' as const }));
-    const refundEntries = validated.pricing_model === 'PATH_FIXED' ? sourceEntries
-      : [...validated.entries.filter(line => line.access_at_quote === 'NEW'), ...sourceEntries];
-    for (const entry of refundEntries) {
-      await tx.$queryRaw`SELECT id FROM "enrollments" WHERE user_id = ${validated.user_id} AND course_id = ${entry.content_id} FOR UPDATE`;
-      const enrollment = await tx.enrollment.findUnique({ where: { userId_courseId: { userId: validated.user_id, courseId: entry.content_id } } });
-      if (!enrollment) throw new EnrollmentUnavailableForRefundError(validated.order_id);
-      const source = await tx.enrollmentEntitlementSource.findUnique({
-        where: { sourceType_sourceId_sourceLineId: { sourceType: 'PATH_ORDER', sourceId: validated.order_id, sourceLineId: entry.line_id } },
-      });
-      if (!source || source.revokedAt) continue;
-      if (source.courseVersionId && source.courseVersionId !== entry.course_version_id) throw new Error('Creator Path refund version does not match its entitlement source');
-      await tx.enrollmentEntitlementSource.updateMany({
-        where: { id: source.id, revokedAt: null },
-        data: { revokedAt: refundedAt, revocationReason: validated.refund_reason },
-      });
-      const activeSourceCount = await tx.enrollmentEntitlementSource.count({ where: { enrollmentId: enrollment.id, revokedAt: null } });
-      const independentLegacySource = Boolean(enrollment.orderId && enrollment.orderId !== validated.order_id);
-      if (activeSourceCount > 0 || independentLegacySource || enrollment.revokedAt) continue;
-      await tx.enrollment.updateMany({
-        where: { id: enrollment.id, revokedAt: null },
-        data: { revokedAt: refundedAt, revocationReason: validated.refund_reason },
-      });
-      await tx.certificate.updateMany({
-        where: { enrollmentId: enrollment.id, status: 'ISSUED' },
-        data: { status: 'REVOKED', revokedAt: refundedAt, revokeReason: `Payment refund: ${validated.refund_reason}` },
-      });
-    }
-  });
-}
-
 export function startKafkaConsumers(prisma: PrismaService): Promise<void> {
   if (stopping) return Promise.reject(new Error('LEARNING_KAFKA_CONSUMER_STOPPING'));
   if (startPromise) return startPromise;
@@ -596,19 +447,6 @@ export function startKafkaConsumers(prisma: PrismaService): Promise<void> {
         TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_30S_2,
         TOPICS.CREATOR_PATH_ORDER_COMPLETED_RETRY_1M,
       ];
-      const refundedTopics: KafkaTopic[] = [
-        TOPICS.PAYMENT_ORDER_REFUNDED,
-        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_5S,
-        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S,
-        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_30S_2,
-        TOPICS.PAYMENT_ORDER_REFUNDED_RETRY_1M,
-        TOPICS.CREATOR_PATH_ORDER_REFUNDED,
-        TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_5S,
-        TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S,
-        TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_30S_2,
-        TOPICS.CREATOR_PATH_ORDER_REFUNDED_RETRY_1M,
-      ];
-
       await consumeTopicRoutes(nextConsumer, nextProducer, {
         routes: [
           ...completedTopics.map((topic) => ({
@@ -621,20 +459,10 @@ export function startKafkaConsumers(prisma: PrismaService): Promise<void> {
               : async (event: KafkaEventEnvelope<PaymentOrderCompletedEvent>) => { await runConsumerHandler(() => handlePaymentOrderCompletedEvent(prisma, event)); },
             onError: () => logger.error({ errorCode: 'KAFKA_CONSUMER_HANDLER_FAILED', topic }, '[learning-service] Consumer handler failed'),
           })),
-          ...refundedTopics.map((topic) => ({
-            topic,
-            consumerId: HANDLER_GROUP,
-            schema: topic.startsWith('payment.creator-path.order.refunded') ? CreatorPathOrderRefundedSchema : PaymentOrderRefundedSchema,
-            retry: topic.startsWith('payment.creator-path.order.refunded') ? CREATOR_PATH_ORDER_REFUNDED_RETRY : PAYMENT_ORDER_REFUNDED_RETRY,
-            handler: topic.startsWith('payment.creator-path.order.refunded')
-              ? async (event: KafkaEventEnvelope<CreatorPathOrderRefundedEvent>) => { await runConsumerHandler(() => handleCreatorPathOrderRefundedEvent(prisma, event)); }
-              : async (event: KafkaEventEnvelope<PaymentOrderRefundedEvent>) => { await runConsumerHandler(() => handlePaymentOrderRefundedEvent(prisma, event)); },
-            onError: () => logger.error({ errorCode: 'KAFKA_CONSUMER_HANDLER_FAILED', topic }, '[learning-service] Refund consumer failed'),
-          })),
         ],
-        partitionsConsumedConcurrently: completedTopics.length + refundedTopics.length,
+        partitionsConsumedConcurrently: completedTopics.length,
       });
-      logger.info({ topics: [...completedTopics, ...refundedTopics] }, '[learning-service] Kafka consumers running');
+      logger.info({ topics: completedTopics }, '[learning-service] Kafka consumers running');
     } catch (err) {
       let cleanupFailed = false;
       let consumerQuiesced = !nextConsumer;

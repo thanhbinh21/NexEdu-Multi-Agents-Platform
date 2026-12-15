@@ -22,6 +22,21 @@ x-service-defaults: &service-defaults
     NODE_OPTIONS: --max-old-space-size=192
   networks: [default]
 
+# Neither auth counters nor active AI permits may be evicted.
+x-redis-defaults: &redis-defaults
+  image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+  restart: unless-stopped
+  logging: *production-logging
+  mem_limit: 128m
+  command: >-
+    redis-server --maxmemory 64mb --maxmemory-policy noeviction
+    --appendonly yes --appendfsync everysec --save ""
+  healthcheck:
+    test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+
 services:
   otel-collector:
     profiles: [monitoring]
@@ -157,13 +172,26 @@ services:
       AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
       NEXEDU_PROCESS_ROLE: api
       JWT_SECRET: ${KONG_JWT_SECRET:?Set KONG_JWT_SECRET in .env.production}
-      REDIS_URL: ${REDIS_URL:?Set REDIS_URL in .env.production}
-    networks: [default, ai-internal]
+      REDIS_URL: redis://redis-auth:6379
+    networks: [default, ai-internal, auth-internal]
+    depends_on:
+      redis-auth:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3001/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+  redis-auth:
+    <<: *redis-defaults
+    volumes: [redis-auth-data:/data]
+    networks: [auth-internal]
+
+  redis-cache:
+    <<: *redis-defaults
+    volumes: [redis-cache-data:/data]
+    networks: [cache-internal]
 
   catalog-service:
     <<: *service-defaults
@@ -183,16 +211,18 @@ services:
       NEXEDU_PROCESS_ROLE: api
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+      CACHE_REDIS_URL: redis://redis-cache:6379
       # HTTP-only: enrollment worker runs as sibling container below.
       COURSE_EMBEDDED_WORKERS: "false"
       AI_SERVICE_URL: http://ai-service:3007
     depends_on:
+      redis-cache:
+        condition: service_healthy
       catalog-postgres:
         condition: service_healthy
       kafka:
         condition: service_healthy
-    networks: [default, ai-internal]
+    networks: [default, ai-internal, cache-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3002/readyz"]
       interval: 30s
@@ -215,9 +245,12 @@ services:
       NODE_OPTIONS: --import=/app/packages/logger/dist/telemetry.js --max-old-space-size=160
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+      CACHE_REDIS_URL: redis://redis-cache:6379
     command: ["node", "/app/dist/infrastructure/jobs/enrollment.worker.js"]
+    networks: [default, cache-internal]
     depends_on:
+      redis-cache:
+        condition: service_healthy
       kafka:
         condition: service_healthy
       catalog-service:
@@ -238,11 +271,13 @@ services:
       NODE_OPTIONS: --import=/app/packages/logger/dist/telemetry.js --max-old-space-size=160
       AUTH_SERVICE_URL: http://auth-service:3001
       LEARNING_SERVICE_URL: http://learning-service:3006
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+      CACHE_REDIS_URL: redis://redis-cache:6379
       AI_SERVICE_URL: http://ai-service:3007
-    networks: [default, ai-internal]
+    networks: [default, ai-internal, cache-internal]
     command: ["node", "/app/dist/infrastructure/jobs/transcription.worker.js"]
     depends_on:
+      redis-cache:
+        condition: service_healthy
       kafka:
         condition: service_healthy
       catalog-service:
@@ -353,7 +388,7 @@ services:
       OTEL_SERVICE_NAME: ai-service
       NODE_OPTIONS: --max-old-space-size=320
       PLATFORM_SERVICE_URL: http://platform-service:3004
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+      CACHE_REDIS_URL: redis://redis-cache:6379
       AI_PROCESS_ROLE: api
       AI_PROVIDER_DISPATCH_ENABLED: ${AI_PROVIDER_DISPATCH_ENABLED:-true}
       NEXEDU_RESEARCH_GRAPH_ENABLED: ${NEXEDU_RESEARCH_GRAPH_ENABLED:-true}
@@ -364,12 +399,14 @@ services:
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
+      redis-cache:
+        condition: service_healthy
       catalog-postgres:
         condition: service_healthy
       kafka:
         condition: service_healthy
     expose: ["3007"]
-    networks: [ai-internal]
+    networks: [ai-internal, cache-internal]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3007/readyz"]
       interval: 30s
@@ -393,7 +430,7 @@ services:
       OTEL_SERVICE_NAME: ai-dispatcher
       NODE_OPTIONS: --max-old-space-size=320
       PLATFORM_SERVICE_URL: http://platform-service:3004
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+      CACHE_REDIS_URL: redis://redis-cache:6379
       AI_PROCESS_ROLE: dispatcher
       # Security invariant: dispatcher never holds or invokes provider API keys.
       AI_PROVIDER_DISPATCH_ENABLED: "false"
@@ -401,11 +438,13 @@ services:
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
+      redis-cache:
+        condition: service_healthy
       catalog-postgres:
         condition: service_healthy
       kafka:
         condition: service_healthy
-    networks: [ai-internal]
+    networks: [ai-internal, cache-internal]
 
   ai-worker:
     <<: *service-defaults
@@ -424,7 +463,7 @@ services:
       OTEL_SERVICE_NAME: ai-worker
       NODE_OPTIONS: --max-old-space-size=320
       PLATFORM_SERVICE_URL: http://platform-service:3004
-      CACHE_REDIS_URL: ${CACHE_REDIS_URL:?Set CACHE_REDIS_URL in .env.production}
+      CACHE_REDIS_URL: redis://redis-cache:6379
       AI_PROCESS_ROLE: worker
       AI_PROVIDER_DISPATCH_ENABLED: ${AI_PROVIDER_DISPATCH_ENABLED:-true}
       NEXEDU_RESEARCH_GRAPH_ENABLED: ${NEXEDU_RESEARCH_GRAPH_ENABLED:-true}
@@ -435,11 +474,13 @@ services:
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
     depends_on:
+      redis-cache:
+        condition: service_healthy
       catalog-postgres:
         condition: service_healthy
       kafka:
         condition: service_healthy
-    networks: [ai-internal]
+    networks: [ai-internal, cache-internal]
 
   web-client:
     <<: *service-defaults
@@ -489,12 +530,18 @@ services:
       retries: 3
 
 volumes:
+  redis-auth-data:
+  redis-cache-data:
   observability-prometheus-data: !override {}
   course-postgres-data: !override {}
   kafka-kraft-data: !override {}
   grafana-settings:
 
 networks:
+  auth-internal:
+    internal: true
+  cache-internal:
+    internal: true
   default: !override
     driver: bridge
   ai-internal:

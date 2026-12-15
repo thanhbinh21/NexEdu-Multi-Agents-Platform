@@ -30,7 +30,7 @@ export const careerNativeDraftSchema = careerSourceSchema.extend({
   placeholderNotes: z.record(careerDraftId, z.string().max(5000)).refine((value) => Object.keys(value).length <= 100).optional(),
   stageSuggestions: z.array(z.object({
     title: z.string().trim().min(1).max(100),
-    skillLabels: z.array(z.string().trim().min(1).max(100)).min(1).max(20),
+    skillLabels: z.array(z.string().trim().min(1).max(100)).min(1).max(100),
   }).strict()).max(8).optional(),
 }).strict();
 export type CareerNativeDraft = z.infer<typeof careerNativeDraftSchema>;

@@ -9,7 +9,7 @@ import { AdminGrantsService, ADMIN_CAPABILITIES } from '../../src/admin/admin-gr
 describe('AdminGrantsService retired refund capability', () => {
   const prisma = {
     user: { findUnique: vi.fn() },
-    adminCapabilityGrant: { create: vi.fn(), findMany: vi.fn() },
+    adminCapabilityGrant: { create: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
   };
   const service = new AdminGrantsService(prisma as never);
 
@@ -68,5 +68,19 @@ describe('AdminGrantsService retired refund capability', () => {
 
     expect(result.data.capabilities).toEqual(['finance.read']);
     expect(result.data.grants.map((grant) => grant.id)).toEqual(['read-grant']);
+  });
+
+  it('does not activate a historical capability outside the current grant allowlist', async () => {
+    prisma.adminCapabilityGrant.findFirst.mockResolvedValue({ id: 'legacy-grant' });
+
+    await expect(service.checkCapability({
+      userId: 'admin-2',
+      capability: 'finance.legacy_refund',
+    }, 'trace-legacy-capability-check')).resolves.toMatchObject({
+      success: true,
+      data: { allowed: false, grantId: null },
+    });
+
+    expect(prisma.adminCapabilityGrant.findFirst).not.toHaveBeenCalled();
   });
 });

@@ -355,6 +355,7 @@ Table "lesson_transcripts" {
   "model" TEXT
   "media_asset_id" TEXT
   "parent_transcript_id" TEXT
+  "source_language" TEXT
   "language" TEXT [not null, default: 'vi']
   "status" TEXT [not null, default: 'PENDING']
   "full_text" TEXT

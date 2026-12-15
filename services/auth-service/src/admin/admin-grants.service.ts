@@ -38,6 +38,10 @@ export const ADMIN_CAPABILITIES = [
 
 export type AdminCapability = (typeof ADMIN_CAPABILITIES)[number];
 
+function isAdminCapability(value: string): value is AdminCapability {
+  return (ADMIN_CAPABILITIES as readonly string[]).includes(value);
+}
+
 const createGrantSchema = z.object({
   granteeId: z.string().min(1).max(128),
   capability: z.string().trim().min(2).max(80),
@@ -110,7 +114,7 @@ export class AdminGrantsService {
             grantedBy: grant.grantedBy,
             approvalRef: grant.approvalRef,
             reason: grant.reason,
-            effectiveStatus: grant.capability === 'finance.refund'
+            effectiveStatus: !isAdminCapability(grant.capability)
               ? 'UNSUPPORTED'
               : isRevoked ? 'REVOKED' : isExpired ? 'EXPIRED' : isNotYetValid ? 'SCHEDULED' : 'ACTIVE',
             createdAt: grant.createdAt.toISOString(),
@@ -131,7 +135,7 @@ export class AdminGrantsService {
     }
 
     const { granteeId, capability, scope, approvalRef, reason, expiresAt } = parsed.data;
-    if (!(ADMIN_CAPABILITIES as readonly string[]).includes(capability)) {
+    if (!isAdminCapability(capability)) {
       throw new HttpException(
         { success: false, code: 400, message: 'Mã quyền tác nghiệp không nằm trong danh mục hợp lệ.', data: null, trace_id: traceId },
         HttpStatus.BAD_REQUEST,
@@ -260,7 +264,7 @@ export class AdminGrantsService {
     const capability = String(params.capability || '').trim();
     const scope = String(params.scope || 'GLOBAL').trim() || 'GLOBAL';
 
-    if (!userId || !capability || capability === 'finance.refund') {
+    if (!userId || !isAdminCapability(capability)) {
       return { success: true, code: 200, message: 'OK', data: { allowed: false, grantId: null }, trace_id: traceId };
     }
 
@@ -406,13 +410,14 @@ export class AdminGrantsService {
       },
       select: { id: true, capability: true, scope: true, expiresAt: true },
     });
+    const effectiveGrants = grants.filter((grant) => isAdminCapability(grant.capability));
     return {
       success: true,
       code: 200,
       message: 'OK',
       data: {
-        capabilities: grants.map((g) => g.capability).filter((capability) => capability !== 'finance.refund'),
-        grants: grants.filter((grant) => grant.capability !== 'finance.refund'),
+        capabilities: effectiveGrants.map((grant) => grant.capability),
+        grants: effectiveGrants,
       },
       trace_id: traceId,
     };

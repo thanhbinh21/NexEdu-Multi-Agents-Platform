@@ -780,7 +780,7 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false, ap
     const groqModel = env.NEXEDU_GROQ_QUALIFIED_MODEL?.trim() || GROQ_MODEL;
     const groq = loadGroqProfile(baseConfigured, groqModel, authorityActive, 'SERVING', env);
     const deepseek = loadDeepSeekServingProfile(baseConfigured, authorityActive, env);
-    const ordered = (capability === 'research-text' ? [deepseek, groq] : [groq, deepseek])
+    const ordered = [deepseek, groq]
       .filter((profile): profile is ProviderProfile => Boolean(profile));
     capabilityCandidates[capability] = ordered.length ? ordered : [baseDisabled];
   }

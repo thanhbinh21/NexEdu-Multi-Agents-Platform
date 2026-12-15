@@ -52,7 +52,7 @@ it.each(['FAILED', 'PENDING'])('does not report a %s retry as successful', async
   expect(await retryAdminNotificationAction('id')).toMatchObject({ success: false, data: null });
 });
 
-it.each(['EARNING_HELD', 'EARNING_AVAILABLE', 'ENROLLMENT_CREATED'])('offers safe retry for %s email only', async type => {
+it.each(['EARNING_AVAILABLE', 'ENROLLMENT_CREATED'])('offers safe retry for %s email only', async type => {
   const { canRetryNotification } = await import('./direct-notification');
   const item = { type, channel: 'EMAIL', status: 'FAILED', sourceResourceType: 'DUAL_NOTIFICATION', lastError: 'EMAIL_DELIVERY_RETRYABLE' };
   expect(canRetryNotification(item as never)).toBe(true);
@@ -60,4 +60,13 @@ it.each(['EARNING_HELD', 'EARNING_AVAILABLE', 'ENROLLMENT_CREATED'])('offers saf
   expect(canRetryNotification({ ...item, channel: 'IN_APP' } as never)).toBe(false);
   expect(canRetryNotification({ ...item, lastError: 'EMAIL_DELIVERY_UNCERTAIN' } as never)).toBe(false);
   expect(canRetryNotification({ ...item, lastError: 'EMAIL_DISABLED_BY_CONFIG' } as never)).toBe(false);
+});
+
+it('does not replay a historical held-earning notification', async () => {
+  const { canRetryNotification } = await import('./direct-notification');
+  const item = {
+    type: 'EARNING_HELD', channel: 'EMAIL', status: 'FAILED', sourceResourceType: 'DUAL_NOTIFICATION',
+    lastError: 'EMAIL_DELIVERY_RETRYABLE',
+  };
+  expect(canRetryNotification(item as never)).toBe(false);
 });

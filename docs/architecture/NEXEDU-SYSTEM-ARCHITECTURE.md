@@ -63,7 +63,7 @@ Web → same-origin Next.js BFF → Kong → owner service. Kong xác minh ident
 | Course | Canonical Role/Skill/Item catalog, resources/editorial; Course draft/published CourseVersion; Creator assistance proposals | Canonical roadmap draft/published dataset/fingerprint khác hệ immutable CourseVersion; CAS revision không tự là content version |
 | Learning | Progress/cursor, PersonalRoadmap/receipts; pinned enrollment, assessment/grading/completion/certificate, retrieval/knowledge; public Agent façade và native owner APIs | Exact confirmation/fences, business mutation + native receipt/proof cùng Learning transaction; roadmap tick không là mastery/certificate |
 | AI | Companion/Operator runtime/history/tasks; centralized provider registry/credentials, quota/usage journal; AI-owned local PostgreSQL database and owner role | Không đọc Learning/Course DB; HTTP owner prepare/confirm/execute/receipt/readback; DB-backed runner G1, chưa Kafka AI jobs |
-| Payment | Order, provider receipts/audit, ledger/earning/refund/payout, reconciliation/outbox | Payment xác nhận financial facts; Learning sở hữu enrollment/access projection. Order + audit log không phải full Event Sourcing |
+| Payment | Order, provider receipts/audit, ledger/earning/payout và lịch sử hoàn tiền, reconciliation/outbox | Payment xác nhận financial facts; Learning sở hữu enrollment/access projection. Order + audit log không phải full Event Sourcing |
 | Media | Asset metadata/binding, bytes/storage adapter, private upload/delivery/lifecycle | Course giữ content reference; AI giữ conversation authority qua Learning compatibility façade; Image Live vẫn SAFE-OFF |
 | Notification | Inbox/read state, delivery status/attempts, templates/email, consumers/internal APIs | Không chỉ gửi email, không tính lại payment/enrollment/completion |
 
@@ -85,7 +85,6 @@ Tên chính xác lấy từ shared Kafka contracts. Bảng không khẳng địn
 | Fact/event | Producer → consumer/group hiện có | Giá trị |
 |---|---|---|
 | payment.order.completed | Payment outbox → Learning learning-service.enrollment-creator; Payment payment-service.earnings-writer; Notification notification-service.events.v1 | Pinned enrollment, earning projection, notification độc lập |
-| payment.order.refunded.v1 | Payment outbox → Learning enrollment group | Access theo refund policy |
 | learning.enrollment.created | Learning outbox → Course course-service.enrollment-count; Notification events group | Count projection và enrollment notification |
 | learning.completion.decided.v1 / learning.certificate.issued.v1 | Learning outbox → Notification events group | Thông báo theo owner fact |
 | learning.qa.question.created.v1 / learning.qa.answer.created.v1 | Learning outbox → Notification events group | Delivery không buộc owner request chờ |

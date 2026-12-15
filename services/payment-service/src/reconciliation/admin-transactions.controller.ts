@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
 const querySchema = z.object({
-  tab: z.enum(['inflow', 'refund', 'payout', 'earning']).default('inflow'),
+  tab: z.enum(['inflow', 'payout', 'earning']).default('inflow'),
   page: z.coerce.number().int().min(1).max(1000).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   search: z.string().trim().max(160).optional(),
@@ -15,9 +15,8 @@ const querySchema = z.object({
   verification: z.enum(['ALL', 'PROVIDER_VERIFIED', 'MANUAL_RECORDED', 'UNVERIFIED']).optional(),
 });
 
-const TAB_STATUSES: Record<'inflow' | 'refund' | 'payout' | 'earning', readonly string[]> = {
+const TAB_STATUSES: Record<'inflow' | 'payout' | 'earning', readonly string[]> = {
   inflow: ['PENDING', 'COMPLETED', 'FAILED', 'EXPIRED', 'REFUNDED'],
-  refund: ['REQUESTED', 'EXECUTION_PENDING', 'CONFIRMED', 'FAILED'],
   payout: ['PENDING', 'APPROVED', 'REJECTED', 'PAID'],
   earning: ['HELD', 'PENDING', 'AVAILABLE', 'WITHDRAWN', 'REFUNDED'],
 };
@@ -225,149 +224,6 @@ export class AdminTransactionsController {
               totalAmount: Number(totalsByCurrency.VND?.totalAmountDecimal ?? Object.values(totalsByCurrency)[0]?.totalAmountDecimal ?? '0'),
               currency: currency?.toUpperCase() || Object.keys(totalsByCurrency)[0] || 'VND',
               statusFilter: normalizedStatus ?? 'COMPLETED',
-              statusBreakdown,
-              mixedStatuses: !normalizedStatus && Object.keys(statusBreakdown).length > 1,
-            },
-          },
-          trace_id: traceId,
-        });
-      }
-
-      if (tab === 'refund') {
-        const where: Record<string, unknown> = {};
-        if (normalizedStatus) where.status = normalizedStatus;
-        if (currency) where.currency = currency.toUpperCase();
-        const operatorRecordedFilter = {
-          some: {
-            status: 'CONFIRMED',
-            OR: [
-              { metadata: { path: ['evidenceOrigin'], equals: 'OPERATOR_REFERENCE' } },
-              { metadata: { path: ['providerVerified'], equals: false } },
-            ],
-          },
-        };
-        if (verification === 'MANUAL_RECORDED') {
-          if (normalizedStatus && normalizedStatus !== 'CONFIRMED') return emptyResponse('Đã tải sổ hoàn tiền.');
-          where.status = 'CONFIRMED';
-          where.events = operatorRecordedFilter;
-        } else if (verification === 'PROVIDER_VERIFIED') {
-          if (normalizedStatus && normalizedStatus !== 'CONFIRMED') return emptyResponse('Đã tải sổ hoàn tiền.');
-          where.status = 'CONFIRMED';
-          where.NOT = { events: operatorRecordedFilter };
-        } else if (verification === 'UNVERIFIED') {
-          if (normalizedStatus && !['REQUESTED', 'EXECUTION_PENDING'].includes(normalizedStatus)) {
-            return emptyResponse('Đã tải sổ hoàn tiền.');
-          }
-          if (!normalizedStatus) {
-            where.status = { in: ['REQUESTED', 'EXECUTION_PENDING'] };
-          }
-        }
-        if (search) {
-          where.OR = [
-            { id: { contains: search, mode: 'insensitive' } },
-            { orderId: { contains: search, mode: 'insensitive' } },
-            { providerReference: { contains: search, mode: 'insensitive' } },
-          ];
-        }
-        const [rows, total, currencyGroups, statusGroups] = await Promise.all([
-          this.prisma.refund.findMany({
-            where,
-            orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }],
-            skip,
-            take: limit,
-            select: {
-              id: true,
-              orderId: true,
-              status: true,
-              amount: true,
-              currency: true,
-              reason: true,
-              requestedBy: true,
-              providerReference: true,
-              attemptCount: true,
-              requestedAt: true,
-              confirmedAt: true,
-              failedAt: true,
-              events: {
-                orderBy: { createdAt: 'desc' },
-                take: 1,
-                select: { metadata: true },
-              },
-            },
-          }),
-          this.prisma.refund.count({ where }),
-          this.prisma.refund.groupBy({
-            by: ['currency'],
-            where,
-            _sum: { amount: true },
-            _count: { _all: true },
-          }),
-          typeof this.prisma.refund.groupBy === 'function'
-            ? this.prisma.refund.groupBy({
-                by: ['status'],
-                where,
-                _sum: { amount: true },
-                _count: { _all: true },
-              })
-            : Promise.resolve([]),
-        ]);
-
-        const items = rows.map((row) => {
-          const amountDecimal = decimalToString(row.amount);
-          const latestMeta = (row.events?.[0]?.metadata ?? {}) as Record<string, unknown>;
-          const isOperatorDev = latestMeta.evidenceOrigin === 'OPERATOR_REFERENCE' || latestMeta.providerVerified === false;
-          const verificationStatus = row.status === 'CONFIRMED'
-            ? (isOperatorDev ? 'MANUAL_RECORDED' : 'PROVIDER_VERIFIED')
-            : row.status === 'FAILED'
-              ? 'FAILED'
-              : 'UNVERIFIED';
-          return {
-            id: row.id,
-            orderId: row.orderId,
-            status: row.status,
-            amount: Number(amountDecimal),
-            amountDecimal,
-            amountMinor: toMinorUnits(amountDecimal, row.currency),
-            currency: row.currency,
-            reason: row.reason,
-            requestedBy: row.requestedBy,
-            providerReference: row.providerReference,
-            providerVerified: verificationStatus === 'PROVIDER_VERIFIED',
-            verificationStatus,
-            attemptCount: row.attemptCount,
-            requestedAt: row.requestedAt,
-            confirmedAt: row.confirmedAt,
-            failedAt: row.failedAt,
-            basis: 'REFUND_CONFIRMED_AT',
-          };
-        });
-
-        const totalsByCurrency: Record<string, { totalAmountDecimal: string; totalAmountMinor: string; count: number }> = {};
-        for (const group of currencyGroups) {
-          const dec = decimalToString(group._sum.amount ?? 0);
-          totalsByCurrency[group.currency] = {
-            totalAmountDecimal: dec,
-            totalAmountMinor: toMinorUnits(dec, group.currency),
-            count: group._count._all,
-          };
-        }
-        const statusBreakdown = buildStatusBreakdown(statusGroups as unknown as StatusGroupRow[]);
-
-        return res.status(200).json({
-          success: true,
-          code: 200,
-          message: 'Đã tải sổ hoàn tiền.',
-          data: {
-            tab,
-            asOf,
-            items,
-            pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
-            summary: {
-              totalCount: total,
-              totalsByCurrency,
-              totalAmount: Number(totalsByCurrency.VND?.totalAmountDecimal ?? Object.values(totalsByCurrency)[0]?.totalAmountDecimal ?? '0'),
-              currency: currency?.toUpperCase() || Object.keys(totalsByCurrency)[0] || 'VND',
-              statusFilter: normalizedStatus ?? 'ALL',
               statusBreakdown,
               mixedStatuses: !normalizedStatus && Object.keys(statusBreakdown).length > 1,
             },

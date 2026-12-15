@@ -23,6 +23,8 @@ describe('production deployment authorization', () => {
     const plan = createDeploymentPlan(['--start'], { ...images, P3_CUTOVER_APPROVED: 'true' });
     const start = plan.commands.find(command => command.includes('up'))!;
     expect(start).toContain('--no-build');
+    expect(start).toContain('redis-cache');
+    expect(start).toContain('redis-auth');
     expect(start).toContain('course-transcription-worker');
     expect(start).not.toContain('grafana');
     expect(plan.commands.flat().join(' ')).not.toContain('migrate');

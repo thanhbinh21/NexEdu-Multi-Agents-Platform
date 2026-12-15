@@ -234,14 +234,6 @@ export function buildMonthlyDemoEvents(now, learnerIds) {
   });
 }
 
-export function buildDemoRefundTimeline(paidAt) {
-  if (!(paidAt instanceof Date) || Number.isNaN(paidAt.getTime())) throw new Error('A valid synthetic payment timestamp is required.');
-  const requestedAt = new Date(paidAt.getTime() + 3_600_000);
-  const executionPendingAt = new Date(paidAt.getTime() + 7_200_000);
-  const confirmedAt = new Date(paidAt.getTime() + 10_800_000);
-  return { requestedAt, executionPendingAt, confirmedAt };
-}
-
 export function payoutEligibleDemoCourses(courses, policy) {
   const shareBasisPoints = Math.round(Number(policy.revenueSharePct) * 10_000);
   const minimum = BigInt(Math.round(Number(policy.payoutMinimum ?? 50_000) * 100));
@@ -370,8 +362,7 @@ export function buildMonthlyDemoOrders(now, learnerIds, courses, policy = {
     throw new Error('A valid active Development commercial policy is required for demo finance rows.');
   }
   const events = buildMonthlyDemoEvents(now, learnerIds);
-  const states = ['COMPLETED', 'COMPLETED', 'COMPLETED', 'REFUNDED', 'COMPLETED', 'COMPLETED',
-    'REFUNDED', 'COMPLETED', 'COMPLETED', 'EXPIRED', 'EXPIRED', 'PENDING'];
+  const states = [...Array(9).fill('COMPLETED'), 'EXPIRED', 'EXPIRED', 'PENDING'];
   const minPayoutCents = BigInt(Math.round(Number(policy.payoutMinimum ?? 50_000) * 100));
   const maxPayoutCents = BigInt(Math.round(Number(policy.payoutMaximum ?? 10_000_000) * 100));
   const reservedInstructors = new Set(reservedPayoutInstructorIds);
@@ -431,12 +422,11 @@ export function buildMonthlyDemoOrders(now, learnerIds, courses, policy = {
       commercialPolicyId: policy.id,
       commercialPolicyVersion: policy.version,
       status,
-      earningStatus: status === 'REFUNDED' ? 'REFUNDED'
-        : status === 'COMPLETED' && [7, 10].includes(index) ? 'PENDING' : status === 'COMPLETED' ? 'AVAILABLE' : null,
+      earningStatus: status === 'COMPLETED' ? 'AVAILABLE' : null,
       payoutStatus: ({ 0: 'PENDING', 1: 'APPROVED', 2: 'REJECTED' })[index] ?? null,
       expiresAt,
       providerTransactionId: null,
-      paidAt: ['COMPLETED', 'REFUNDED'].includes(status) ? event.occurredAt : null,
+      paidAt: status === 'COMPLETED' ? event.occurredAt : null,
     };
   });
 }
@@ -452,10 +442,7 @@ export function buildFinanceExpansionOrders(now, learnerIds, courses, policy, ex
   const existingPairs = new Set(existingEnrollments.map(row => `${row.user_id}:${row.course_id}`));
   const assignedPairs = new Set();
   const monthBuckets = buildMonthBuckets(now);
-  const statuses = ['COMPLETED', 'COMPLETED', 'EXPIRED', 'COMPLETED', 'REFUNDED', 'COMPLETED',
-    'EXPIRED', 'COMPLETED', 'COMPLETED', 'REFUNDED', 'COMPLETED', 'COMPLETED'];
-  const holdHours = Number(policy.earningHoldHours ?? 168);
-  const holdMs = (Number.isFinite(holdHours) && holdHours >= 0 ? holdHours : 168) * 3_600_000;
+  const statuses = Array.from({ length: 12 }, (_, i) => [2, 6].includes(i) ? 'EXPIRED' : 'COMPLETED');
   return Array.from({ length: count }, (_, index) => {
     const month = monthBuckets[index % monthBuckets.length];
     const [year, monthNumber] = month.split('-').map(Number);
@@ -490,10 +477,9 @@ export function buildFinanceExpansionOrders(now, learnerIds, courses, policy, ex
       occurredAt, status, orderId: `admin-demo-v2-order-${month}-${suffix}`,
       paymentCode: `DEV-DEMO-ADMIN-V2-${month}-${suffix}`, expiresAt: new Date(occurredAt.getTime() + (status === 'PENDING' ? 86_400_000 : 3_600_000)),
       providerTransactionId: null,
-      paidAt: ['COMPLETED', 'REFUNDED'].includes(status) ? occurredAt : null,
-      earningStatus: status === 'REFUNDED' ? 'REFUNDED' : status === 'COMPLETED'
-        ? new Date(occurredAt.getTime() + holdMs) <= now ? 'AVAILABLE' : 'HELD' : null,
-      availableAt: status === 'COMPLETED' ? new Date(occurredAt.getTime() + holdMs) : null,
+      paidAt: status === 'COMPLETED' ? occurredAt : null,
+      earningStatus: status === 'COMPLETED' ? 'AVAILABLE' : null,
+      availableAt: status === 'COMPLETED' ? occurredAt : null,
     };
   });
 }
@@ -1072,12 +1058,12 @@ async function readDemoCohortReadback(clients, monthlyOrders, f05WindowRows, pro
         f01Dependencies.flatMap(row => row.outboxIds)]),
   ]);
   const orderCounts = Object.fromEntries(orders.rows.map(row => [row.status, row.count]));
-  const expectedOrderCounts = { COMPLETED: 7, EXPIRED: 2, PENDING: 1, REFUNDED: 2 };
+  const expectedOrderCounts = { COMPLETED: 9, EXPIRED: 2, PENDING: 1 };
   if (Object.keys(orderCounts).length !== Object.keys(expectedOrderCounts).length
     || Object.entries(expectedOrderCounts).some(([status, count]) => orderCounts[status] !== count)
     || orders.rows.reduce((sum, row) => sum + Number(row.unexpected_external_rows), 0) !== 0
     || Number(earnings.rows[0]?.count) !== 9 || Number(earnings.rows[0]?.mismatch_count) !== 0
-    || Number(refunds.rows[0]?.count) !== 2 || Number(refunds.rows[0]?.chronology_or_actor_mismatches) !== 0
+    || Number(refunds.rows[0]?.count) !== 0 || Number(refunds.rows[0]?.chronology_or_actor_mismatches) !== 0
     || enrollments.rows.length !== 9 || sources.rows.length !== 9 || payouts.rows.length !== 3
     || payouts.rows.some(row => Number(row.allocation_count) !== 1 || Number(row.allocation_state_mismatches)
       || Number(row.owner_amount_mismatches))) {
@@ -1088,7 +1074,7 @@ async function readDemoCohortReadback(clients, monthlyOrders, f05WindowRows, pro
   const entitlementMismatches = expectedEntitlements.filter(order => {
     const enrollment = enrollmentByOrder.get(order.orderId);
     return !enrollment || enrollment.user_id !== order.userId || enrollment.course_id !== order.courseId
-      || Boolean(enrollment.revoked_at) !== (order.status === 'REFUNDED');
+      || Boolean(enrollment.revoked_at);
   }).length;
   const revokedSources = sources.rows.reduce((sum, row) => sum + Number(row.revoked_count), 0);
   const sumVnd = key => monthlyOrders.filter(order => order.paidAt).reduce((sum, order) => {
@@ -1103,7 +1089,7 @@ async function readDemoCohortReadback(clients, monthlyOrders, f05WindowRows, pro
     skills.rows.filter(row => row.source === source).reduce((sum, row) => sum + Number(row.count), 0)]));
   const f01Zero = Object.values(f01Residual.rows[0]).every(value => Number(value) === 0);
   const f05Count = f05WindowRows.filter(isF05FixtureRequest).length;
-  if (entitlementMismatches || revokedSources !== 2 || Object.values(statusCounts).some(count => count !== 3)
+  if (entitlementMismatches || revokedSources !== 0 || Object.values(statusCounts).some(count => count !== 3)
     || Object.values(sourceCounts).some(count => count !== 3) || !f01Zero || f05Count !== 0) {
     throw new Error('12-month demo post-seed readback found missing access/source coverage, remaining cleanup, or mismatched Skill Support counts.');
   }
@@ -1455,6 +1441,11 @@ async function main(argv = process.argv.slice(2)) {
             skillStatus === 'CLOSED' ? 'Yêu cầu mô phỏng được đóng theo phạm vi demo.' : null, event.occurredAt],
         );
       }
+      const legacy = await clients.get('payment').query(
+        `SELECT 1 FROM orders o LEFT JOIN instructor_earnings e ON e.order_id=o.id
+         WHERE o.id=ANY($1::text[]) AND (o.status='REFUNDED' OR e.status IN ('HELD','REFUNDED')
+           OR EXISTS (SELECT 1 FROM refunds WHERE order_id=o.id)) LIMIT 1`, [monthlyOrders.map(order => order.orderId)]);
+      if (legacy.rowCount) throw new Error('Legacy demo finance history requires manual review.');
       for (const order of monthlyOrders) {
         await clients.get('payment').query(
           `INSERT INTO orders (id, user_id, product_type, course_id, course_version_id, product_title,
@@ -1473,8 +1464,7 @@ async function main(argv = process.argv.slice(2)) {
             order.orderId, order.paidAt, order.commercialPolicyId, order.commercialPolicyVersion,
             JSON.stringify({ id: order.commercialPolicyId, version: order.commercialPolicyVersion,
               revenueSharePct: order.revenueSharePct, platformFeePct: order.platformFeePct, currency: 'VND', demo: true }),
-            order.occurredAt, order.status === 'REFUNDED' ? new Date(order.occurredAt.getTime() + 10_800_000)
-              : order.status === 'EXPIRED' ? order.expiresAt : order.occurredAt, order.revenueSharePct, order.platformFeePct],
+            order.occurredAt, order.status === 'EXPIRED' ? order.expiresAt : order.occurredAt, order.revenueSharePct, order.platformFeePct],
         );
         const createdPayload = JSON.stringify({
           orderId: order.orderId, userId: order.userId, courseId: order.courseId, courseVersionId: order.courseVersionId,
@@ -1503,38 +1493,8 @@ async function main(argv = process.argv.slice(2)) {
           [`${order.orderId}-expired`, order.orderId, JSON.stringify({ orderId: order.orderId }),
             eventMetadata, order.expiresAt],
         );
-        if (order.status === 'REFUNDED') {
-          const refundId = `admin-demo-v1-refund-${order.month}`;
-          const { requestedAt, executionPendingAt, confirmedAt } = buildDemoRefundTimeline(order.paidAt);
-          await clients.get('payment').query(
-            `INSERT INTO refunds (id, order_id, status, amount, currency, reason, requested_by,
-              requested_at, execution_pending_at, confirmed_at, created_at, updated_at)
-             VALUES ($1, $2, 'CONFIRMED', $3::numeric, 'VND', 'Hoàn tiền mô phỏng Development', $4,
-              $5, $6, $7, $5, $7)
-             ON CONFLICT (order_id) DO UPDATE SET status = EXCLUDED.status, amount = EXCLUDED.amount,
-              requested_at = EXCLUDED.requested_at, execution_pending_at = EXCLUDED.execution_pending_at,
-              confirmed_at = EXCLUDED.confirmed_at, updated_at = EXCLUDED.updated_at`,
-              [refundId, order.orderId, order.amount, 'nexedu-canonical-admin', requestedAt, executionPendingAt, confirmedAt],
-          );
-          for (const [i, status] of ['REQUESTED', 'EXECUTION_PENDING', 'CONFIRMED'].entries()) {
-            const at = [requestedAt, executionPendingAt, confirmedAt][i];
-            await clients.get('payment').query(
-              `INSERT INTO refund_events (id, refund_id, status, actor_id, actor_role, reason, metadata, created_at)
-               VALUES ($1, $2, $3, $4, $5, 'Hoàn tiền mô phỏng Development', $6::jsonb, $7)
-               ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, created_at = EXCLUDED.created_at`,
-              [`${refundId}-${status.toLowerCase()}`, refundId, status, 'nexedu-canonical-admin', 'ADMIN', eventMetadata, at],
-            );
-          }
-          await clients.get('payment').query(
-            `INSERT INTO order_events (id, order_id, event_type, version, payload, metadata, occurred_at, created_at)
-             VALUES ($1, $2, 'ORDER_REFUNDED', 3, $3::jsonb, $4::jsonb, $5, $5)
-             ON CONFLICT (order_id, version) DO UPDATE SET payload = EXCLUDED.payload, occurred_at = EXCLUDED.occurred_at`,
-            [`${order.orderId}-refunded`, order.orderId, JSON.stringify({ orderId: order.orderId, refundId }), eventMetadata, confirmedAt],
-          );
-        }
-        if (['COMPLETED', 'REFUNDED'].includes(order.status)) {
+        if (order.status === 'COMPLETED') {
           const enrolledAt = order.paidAt;
-          const revokedAt = order.status === 'REFUNDED' ? new Date(order.occurredAt.getTime() + 10_800_000) : null;
           const learning = clients.get('learning');
           const enrollmentId = `admin-demo-v1-enrollment-${order.month}`;
           await learning.query(
@@ -1543,8 +1503,8 @@ async function main(argv = process.argv.slice(2)) {
              ON CONFLICT (order_id) DO UPDATE SET user_id = EXCLUDED.user_id, course_id = EXCLUDED.course_id,
               course_version_id = EXCLUDED.course_version_id, enrolled_at = EXCLUDED.enrolled_at,
               revoked_at = EXCLUDED.revoked_at, revocation_reason = EXCLUDED.revocation_reason`,
-            [enrollmentId, order.userId, order.courseId, order.courseVersionId, order.orderId, enrolledAt, revokedAt,
-              revokedAt ? 'DEVELOPMENT_DEMO_REFUND' : null],
+            [enrollmentId, order.userId, order.courseId, order.courseVersionId, order.orderId, enrolledAt, null,
+              null],
           );
           await learning.query(
             `INSERT INTO enrollment_entitlement_sources (id, enrollment_id, source_type, source_id, source_line_id,
@@ -1554,7 +1514,7 @@ async function main(argv = process.argv.slice(2)) {
               course_version_id = EXCLUDED.course_version_id, granted_at = EXCLUDED.granted_at,
               revoked_at = EXCLUDED.revoked_at, revocation_reason = EXCLUDED.revocation_reason`,
             [`${enrollmentId}-source`, enrollmentId, order.orderId, order.courseId, order.courseVersionId,
-              enrolledAt, revokedAt, revokedAt ? 'DEVELOPMENT_DEMO_REFUND' : null],
+              enrolledAt, null, null],
           );
         }
         if (order.earningStatus) await clients.get('payment').query(
@@ -1566,8 +1526,8 @@ async function main(argv = process.argv.slice(2)) {
             net_amount = EXCLUDED.net_amount, status = EXCLUDED.status, available_at = EXCLUDED.available_at`,
           [`admin-demo-v1-earning-${order.month}`, order.orderId, order.instructorId, order.courseId,
             order.amount, order.platformFee, order.revenueSharePct, order.platformFeePct, order.netAmount, order.earningStatus,
-            ['AVAILABLE', 'WITHDRAWN'].includes(order.earningStatus) ? new Date(order.occurredAt.getTime() + 1_209_600_000) : null,
-            order.status === 'REFUNDED' ? new Date(order.occurredAt.getTime() + 10_800_000) : order.occurredAt],
+            order.paidAt,
+            order.occurredAt],
         );
         if (order.payoutStatus) {
           const payoutId = `admin-demo-v1-payout-${order.month}`;

@@ -201,7 +201,7 @@ model CommercialPolicy {
   currency        String    @default("VND")
   effectiveFrom   DateTime  @map("effective_from")
   effectiveTo     DateTime? @map("effective_to")
-  earningHoldHours Int      @default(168) @map("earning_hold_hours")
+  earningHoldHours Int      @default(168) @map("earning_hold_hours") @ignore
   payoutMinimum   Decimal   @default(50000) @map("payout_minimum") @db.Decimal(12, 2)
   payoutMaximum   Decimal   @default(10000000) @map("payout_maximum") @db.Decimal(12, 2)
   reason           String

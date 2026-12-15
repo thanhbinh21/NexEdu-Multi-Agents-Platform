@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { CareerRequirement, CareerReviewedSkill, RoadmapDataset } from '@lms/types';
+import { PersonalCareerCatalogPicker } from '../catalog/personal-career-catalog-picker';
 import * as reviewModule from './personal-career-skill-review';
 import { PersonalCareerSkillReview } from './personal-career-skill-review';
 
@@ -91,13 +92,38 @@ describe('career visible-skill bulk selection', () => {
     expect(html).toContain('/ 2 kỹ năng được chọn');
   });
 
-  it('describes a missing catalog match without an unsupported availability label', () => {
-    const dataset = { items: [], roadmaps: [] } as unknown as RoadmapDataset;
+  it('describes unsupported skills clearly with self-study guidance and summary counts', () => {
+    const items = [{ id: 'sql', title: 'SQL', content: { scope: 'SQL', inScope: [], outOfScope: [], outcomes: [] } }];
+    const dataset = {
+      items,
+      roadmaps: [{ status: 'SUPPORTED', kind: 'SKILL_BASED', placements: [{ itemId: 'sql' }] }],
+    } as unknown as RoadmapDataset;
     const html = renderToStaticMarkup(<PersonalCareerSkillReview {...reviewProps([
+      skill('SQL', [evidence('sql')]),
       skill('Kubernetes', [evidence('kubernetes')]),
     ], dataset)} />);
 
-    expect(html).toContain('Không tìm thấy chủ đề phù hợp');
-    expect(html).not.toContain('Chưa có nội dung');
+    expect(html).toContain('Có trong Catalog: 1');
+    expect(html).toContain('Chưa có trong Catalog: 1');
+    expect(html).toContain('Chưa được NexEdu hỗ trợ — cần tự học hoặc bổ sung từ nguồn khác.');
+    expect(html).toContain('Chọn nhóm');
+    expect(html).not.toContain('Không tìm thấy chủ đề phù hợp');
+  });
+
+  it('renders existing-skill marker in PersonalCareerCatalogPicker when skillKeys overlap', () => {
+    const dataset = {
+      items: [{ id: 'java', title: 'Java', aliases: [], summary: 'Java', tags: [], content: {}, provenance: {} }],
+      roadmaps: [{
+        id: 'roadmap.java', slug: 'java', kind: 'SKILL_BASED', title: 'Java', description: 'Java', status: 'SUPPORTED',
+        scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] }, groups: [], choiceSets: [], branches: [],
+        placements: [{ id: 'p1', itemId: 'java', groupId: 'g1', order: 0, importance: 'REQUIRED', context: '' }],
+        relations: [], links: [], coverageManifest: {},
+      }],
+      sources: [], resources: [], itemResourceMappings: [],
+    } as unknown as RoadmapDataset;
+    const html = renderToStaticMarkup(
+      <PersonalCareerCatalogPicker dataset={dataset} existingSkillKeys={new Set(['java'])} onAdd={() => ({ status: 'duplicate', label: 'Java' })} />,
+    );
+    expect(html).toContain('Thêm kỹ năng từ catalog NexEdu');
   });
 });

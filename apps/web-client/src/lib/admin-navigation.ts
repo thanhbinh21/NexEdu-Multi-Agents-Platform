@@ -8,7 +8,6 @@ export type AdminNavIconKey =
   | 'courses'
   | 'faq'
   | 'reviews'
-  | 'categories'
   | 'learning'
   | 'enrollments'
   | 'assets'
@@ -85,7 +84,6 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
         aliases: ['/admin/creator-learning-paths'],
         icon: 'courses',
       },
-      { id: 'categories', label: 'Danh mục', href: '/admin/categories', icon: 'categories' },
     ],
   },
   {
@@ -158,12 +156,15 @@ export function normalizeAdminPath(path: string): string {
   return clean || '/admin';
 }
 
+const adminRoutes = ADMIN_NAV_GROUPS.flatMap(({ items }) => items.flatMap((item) =>
+  [item.href, ...(item.aliases ?? [])].map((href) => ({ id: item.id, href: normalizeAdminPath(href) })),
+)).sort((a, b) => b.href.length - a.href.length);
+
 export function isAdminNavItemActive(pathname: string, item: AdminNavItem): boolean {
   const current = normalizeAdminPath(pathname);
-  const candidates = [item.href, ...(item.aliases ?? [])].map(normalizeAdminPath);
-  return candidates.some((href) =>
-    href === '/admin' ? current === '/admin' : current === href || current.startsWith(`${href}/`),
-  );
+  return adminRoutes.find(({ href }) =>
+    current === href || (href !== '/admin' && current.startsWith(`${href}/`)),
+  )?.id === item.id;
 }
 
 const ROUTE_DETAIL_LABELS: Array<{ prefix: string; label: string }> = [
@@ -214,6 +215,8 @@ export function resolveQuickEntityJump(rawInput: string): string | null {
   if (!value) return null;
 
   const lower = value.toLowerCase();
+  const paymentCode = value.replace(/^(?:ord|order):\s*/i, '');
+  if (/^NEX[0-9a-f]{30}$/i.test(paymentCode)) return `/admin/orders?search=${paymentCode}`;
   if (lower.startsWith('ord:') || lower.startsWith('order:')) {
     const id = value.slice(value.indexOf(':') + 1).trim();
     return id ? `/admin/orders/${encodeURIComponent(id)}` : null;
@@ -248,4 +251,11 @@ export function resolveQuickEntityJump(rawInput: string): string | null {
   }
 
   return `/admin/users?search=${encodeURIComponent(value)}`;
+}
+
+export function resolveAdminUserRouteState(searchParams: Pick<URLSearchParams, 'get'>) {
+  return {
+    search: searchParams.get('search') ?? '',
+    tab: searchParams.get('tab') === 'roles' ? 'roles' as const : 'list' as const,
+  };
 }
