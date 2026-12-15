@@ -1,6 +1,6 @@
 import { payoutProfileVersion } from '../lib/payout-profile.js';
 import { classifyOrderSources, payoutMode, payoutSource } from '../lib/payout-source.js';
-import { loadSePayConfig, verifySandboxDebit } from '../lib/sepay.js';
+import { loadSePayConfig, verifyNoPayoutTransaction, verifySandboxDebit } from '../lib/sepay.js';
 import crypto from 'node:crypto';
 import { Controller, Get, Post, Patch, Req, Res, UseGuards, Param } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -83,6 +83,10 @@ function createPayoutAnalytics(rows: PayoutAnalyticsRow[]) {
 const updatePayoutSchema = z.object({
   status: z.enum(['APPROVED', 'REJECTED']),
   adminNote: z.string().trim().max(1000).optional(),
+  cancellation: z.object({
+    attemptId: z.string().uuid(), noDebitOrPending: z.literal(true),
+    evidenceReference: z.string().trim().min(3).max(160), reauthToken: z.string().min(1).max(256),
+  }).strict().optional(),
 });
 
 function simulationContent(attemptId: string) {
@@ -741,12 +745,47 @@ export class PayoutController {
         return res.status(400).json(response);
       }
 
-      const nextStatus = parsed.data.status;
+      const { status: nextStatus, cancellation, adminNote } = parsed.data;
+      if (cancellation) {
+        if (nextStatus !== 'REJECTED' || existing.status !== 'APPROVED' || !adminNote || adminNote.length < 6) {
+          return res.status(409).json({ success: false, code: 409, message: 'Ki?m tra l?i y?u c?u v? l? do h?y.', data: null, trace_id: traceId });
+        }
+        const permission = await verifyAdminCapability({ caller: 'payment-service', userId: adminId, capability: 'finance.payout.settle', traceId });
+        if (!permission.allowed) return res.status(permission.code).json({ success: false, code: permission.code, message: permission.message, data: null, trace_id: traceId });
+      }
       const { payout, attempt } = await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "payouts" WHERE id = ${id} FOR UPDATE`;
         const locked = await tx.payout.findUnique({ where: { id } });
         if (!locked || locked.status !== existing.status || nextStatus === locked.status) throw new Error('PAYOUT_STATE_CHANGED');
-        const activeAttempt = await tx.payoutAttempt.findFirst({ where: { payoutId: id, status: { in: transferBlockingStatuses } }, select: { id: true } });
+        if (locked.settledAt || locked.settlementReference || locked.settlementIdempotencyKey) throw new Error('PAYOUT_STATE_CHANGED');
+        if (cancellation) {
+          const attempt = await tx.payoutAttempt.findFirst({ where: { payoutId: id, id: cancellation.attemptId } });
+          const fingerprint = attemptDestinationFingerprint(cancellation.attemptId, locked.destinationSnapshot);
+          if (!attempt || attempt.status !== 'IN_PROGRESS' || attempt.attemptNumber !== locked.attemptCount
+            || attempt.settledAt || attempt.providerReference || attempt.reconciliationEvidence || attempt.reconciliationCommandId
+            || !attempt.actorId || attempt.actorId !== locked.transferStartedBy || attempt.actorId === adminId
+            || !fingerprint || fingerprint !== attemptDestinationFingerprint(attempt.id, attempt.destinationSnapshot)
+            || toAmount(attempt.amount) !== toAmount(locked.amount)) throw new Error('PAYOUT_TRANSFER_IN_PROGRESS');
+          const source = await payoutSource(tx, id);
+          if (!source || source !== payoutMode()) throw new Error('PAYOUT_SOURCE_MISMATCH');
+          const config = loadSePayConfig();
+          if (config.webhookMode !== source || !await verifyNoPayoutTransaction(config, simulationContent(attempt.id))) {
+            throw new Error('PAYOUT_TRANSFER_IN_PROGRESS');
+          }
+          const evidence = { purpose: 'PAYOUT_CANCEL', payoutId: id, attemptId: attempt.id, amountVnd: toAmount(locked.amount),
+            destinationFingerprint: fingerprint, noDebitOrPending: true, evidenceReference: cancellation.evidenceReference, reason: adminNote! };
+          const proof = await consumeAdminReauthProof({ caller: 'payment-service', actorId: adminId, operation: 'PAYOUT_SETTLE',
+            targetId: id, payloadHash: hashEvidence(evidence), reauthToken: cancellation.reauthToken, traceId });
+          if (!proof.valid || !proof.proofId) throw new Error('PAYOUT_STATE_CHANGED');
+          const ended = await tx.payoutAttempt.updateMany({
+            where: { id: attempt.id, payoutId: id, status: 'IN_PROGRESS', providerReference: null, settledAt: null },
+            data: { status: 'FAILED', failureReason: adminNote, reconciliationEvidence: {
+              ...evidence, actorId: adminId, proofId: proof.proofId, recordedAt: new Date().toISOString(),
+            } },
+          });
+          if (ended.count !== 1) throw new Error('PAYOUT_STATE_CHANGED');
+        }
+        const activeAttempt = await tx.payoutAttempt.findFirst({ where: { payoutId: id, status: { not: 'FAILED' } }, select: { id: true } });
         if (activeAttempt) throw new Error('PAYOUT_TRANSFER_IN_PROGRESS');
         const shouldRelease = nextStatus === 'REJECTED';
         const approverId = readHeaderValue(req.headers['x-user-id']) || res.locals.userId as string;
@@ -805,6 +844,7 @@ export class PayoutController {
             adminNote: parsed.data.adminNote ?? existing.adminNote,
             processedAt: now,
             destinationSnapshot: nextSnapshot as Prisma.InputJsonValue,
+            ...(cancellation && { transferStartedAt: null, transferStartedBy: null }),
             ...(transferAttempt ? {
               attemptCount: attemptNumber,
               transferStartedAt: now,
@@ -820,16 +860,16 @@ export class PayoutController {
           changed_at: updated.processedAt?.toISOString() || new Date().toISOString(),
         }, traceId);
         return { payout: updated, attempt: transferAttempt };
-      });
+      }, { timeout: 15_000 });
 
       await writeAuditLog({
         actorId: res.locals.userId as string,
         actorRole: 'ADMIN',
-        action: `PAYOUT_${nextStatus}`,
+        action: cancellation ? 'PAYOUT_CANCELLED' : `PAYOUT_${nextStatus}`,
         resourceType: 'PAYOUT',
         resourceId: payout.id,
         targetLabel: payout.instructorId,
-        payload: { beforeStatus: existing.status, afterStatus: payout.status, amount: toAmount(payout.amount) },
+        payload: { ...(cancellation && { attemptId: cancellation.attemptId }), beforeStatus: existing.status, afterStatus: payout.status, amount: toAmount(payout.amount) },
         traceId,
       });
       if (attempt) await writeAuditLog({ actorId: readHeaderValue(req.headers['x-user-id']) || res.locals.userId as string, actorRole: 'ADMIN', action: 'PAYOUT_TRANSFER_STARTED', resourceType: 'PAYOUT', resourceId: id, targetLabel: id, payload: { attemptId: attempt.id, attemptNumber: attempt.attemptNumber, createdDuringApproval: true }, traceId });

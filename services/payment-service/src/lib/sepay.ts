@@ -140,6 +140,26 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
   };
 }
 
+// A matching transaction or an inconclusive lookup must keep the reservation.
+export async function verifyNoPayoutTransaction(config: SePayConfig, content: string) {
+  const host = config.webhookMode === 'test' ? 'userapi-sandbox.sepay.vn' : 'userapi.sepay.vn';
+  if (config.apiUrl !== 'https://' + host + '/v2') return false;
+  const url = new URL(config.apiUrl + '/transactions');
+  url.searchParams.set('transaction_content', content);
+  try {
+    const response = await fetch(url, {
+      headers: { Authorization: 'Bearer ' + config.apiToken, Accept: 'application/json' },
+      redirect: 'error', signal: AbortSignal.timeout(Math.min(config.verifyTimeoutMs, 3000)),
+    });
+    return response.ok && z.object({
+      status: z.literal('success'), data: z.tuple([]),
+      meta: z.object({ pagination: z.object({ total: z.literal(0), has_more: z.literal(false) }) }),
+    }).safeParse(await response.json()).success;
+  } catch {
+    return false;
+  }
+}
+
 // Sandbox only. A bank instruction or an inbound callback cannot prove a debit.
 export async function verifySandboxDebit(config: SePayConfig, reference: string, content: string, amount: number) {
   if (config.webhookMode !== 'test' || config.apiUrl !== 'https://userapi-sandbox.sepay.vn/v2') return false;

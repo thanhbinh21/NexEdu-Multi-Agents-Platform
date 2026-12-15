@@ -159,6 +159,7 @@ function AdminPayoutsContent() {
   useEffect(() => () => { activePayoutId.current = null; detailLoadVersion.current += 1; }, []);
 
   const [revealing, setRevealing] = useState(false);
+  const [cancelEvidence, setCancelEvidence] = useState('');
   const [settleReauthOpen, setSettleReauthOpen] = useState(false);
 
   const loadVersion = useRef(0);
@@ -224,6 +225,7 @@ function AdminPayoutsContent() {
     setOutcome('');
     setReconciliation(null);
     setReconcileOpen(false);
+    setCancelEvidence('');
     setSettleReauthOpen(false);
     setBankReference('');
   }, []);
@@ -251,6 +253,7 @@ function AdminPayoutsContent() {
       setReconciliation(null);
       setOutcome('');
       setRejectNote('');
+      setCancelEvidence('');
       setSettleReauthOpen(false);
       return null;
     }
@@ -275,6 +278,7 @@ function AdminPayoutsContent() {
       setReconciliation(null);
       setOutcome('');
       setRejectNote('');
+      setCancelEvidence('');
       setSettleReauthOpen(false);
     }
     setDrawerDetails(details);
@@ -397,6 +401,12 @@ function AdminPayoutsContent() {
     && (displayedStatus === 'PENDING' || displayedStatus === 'APPROVED'));
   const canApprovePayout = canReviewPayout && displayedStatus === 'PENDING';
   const canRejectPayout = canReviewPayout;
+  const cancelPayload = drawerReady && displayedStatus === 'APPROVED' && transferMode.actionsEnabled
+    && inProgressAttempt?.destinationFingerprint && !unknownAttempt && !verifiedAttempt
+    && !inProgressAttempt.providerReference && !drawerDetails?.settlementReference && !attempts.some(a => a.status === 'SETTLED')
+    ? { purpose: 'PAYOUT_CANCEL', payoutId: drawerDetails?.payoutId, attemptId: inProgressAttempt.id,
+      amountVnd: inProgressAttempt.amountVnd, destinationFingerprint: inProgressAttempt.destinationFingerprint, noDebitOrPending: true }
+    : null;
   const settlementPayload = selectedPayout && settlementAttempt?.destinationFingerprint
     && settlementReference.length >= 3 && settlementReference.length <= 200
     ? {
@@ -867,6 +877,29 @@ function AdminPayoutsContent() {
                           Chờ đối soát
                         </Button>}
                       </div>
+                      {cancelPayload && (inProgressAttempt?.startedByMe ? (
+                        <p className="text-xs text-muted-foreground">Cần quản trị viên khác xác minh trước khi hủy yêu cầu.</p>
+                      ) : (
+                        <details key={cancelPayload.attemptId} className="space-y-2 border-t pt-2">
+                          <summary className="cursor-pointer font-semibold text-destructive">Hủy yêu cầu</summary>
+                          <form className="space-y-2" onSubmit={event => {
+                            event.preventDefault();
+                            const reference = String(new FormData(event.currentTarget).get('evidence')).trim();
+                            if (reference.length >= 3) setCancelEvidence(reference);
+                          }}>
+                            <Label htmlFor="cancel-evidence">Mã hồ sơ đối chiếu chưa chi trả</Label>
+                            <Input id="cancel-evidence" name="evidence" required minLength={3} maxLength={160} />
+                            <label className="flex items-start gap-2">
+                              <input type="checkbox" required className="mt-1" />
+                              Tôi đã kiểm tra đúng lượt, chưa ghi nợ và không còn lệnh chờ. Nếu chưa rõ kết quả, hãy chờ đối soát.
+                            </label>
+                            <Button type="submit" size="sm" variant="destructive"
+                              disabled={actionLoading || drawerSyncing || Boolean(bankReference.trim())}>
+                              Xác thực để hủy
+                            </Button>
+                          </form>
+                        </details>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -875,6 +908,31 @@ function AdminPayoutsContent() {
           )}
         </AdminDataState>
       </AdminDrawer>
+
+      {selectedPayout && cancelPayload && <AdminReauthDialog
+        open={Boolean(cancelEvidence)} onOpenChange={open => { if (!open) setCancelEvidence(''); }}
+        actionTitle="Hủy yêu cầu rút tiền"
+        actionDescription="Tôi đã đối chiếu tài khoản, số tiền và nội dung chuyển khoản, xác nhận chưa ghi nợ và không còn lệnh chờ. Hủy sẽ kết thúc lượt xử lý và trả toàn bộ số tiền đang giữ cho Creator."
+        operation="PAYOUT_SETTLE" targetId={selectedPayout.id}
+        getPayload={({ reason }) => ({ ...cancelPayload, evidenceReference: cancelEvidence, reason })}
+        requireReason confirmLabel="Xác nhận hủy"
+        onVerified={async ({ reauthToken, reason }) => {
+          const { attemptId } = cancelPayload;
+          const id = selectedPayout.id;
+          setActionLoading(true);
+          try {
+            await updateAdminPayoutAction(id, 'REJECTED', reason, { attemptId, noDebitOrPending: true, evidenceReference: cancelEvidence, reauthToken }).catch(() => null);
+            const details = await refreshActiveDrawer(id);
+            if (details?.status === 'REJECTED' && details.attempts?.some(a => a.id === attemptId && a.status === 'FAILED')) {
+              toast('success', 'Đã hủy yêu cầu và giải phóng số dư');
+            } else {
+              toast('error', 'Chưa xác minh được kết quả hủy', 'Kiểm tra lại giao dịch và trạng thái yêu cầu trước khi tiếp tục.');
+            }
+          } finally {
+            setActionLoading(false);
+          }
+        }}
+      />}
 
       {selectedPayout && reconciliation && <AdminReauthDialog
         open={reconcileOpen} onOpenChange={setReconcileOpen}

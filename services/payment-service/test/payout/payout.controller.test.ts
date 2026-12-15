@@ -218,7 +218,7 @@ describe('payout controller', () => {
       }),
     );
     prismaMock.payout.findUnique.mockResolvedValue(null);
-    prismaMock.payoutAttempt.findFirst.mockResolvedValue(null);
+    prismaMock.payoutAttempt.findFirst.mockReset().mockResolvedValue(null);
     prismaMock.payoutAttempt.findUnique.mockResolvedValue(null);
     prismaMock.outboxEvent.findUnique.mockResolvedValue(null);
     prismaMock.outboxEvent.upsert.mockResolvedValue({ id: 'outbox-event-1' });
@@ -780,6 +780,43 @@ describe('payout controller', () => {
       } }),
     }));
   });
+
+  it.each(['clear', 'debit', 'unavailable', 'missing evidence', 'stale', 'UNKNOWN', 'SETTLED', 'VERIFIED_SENT', 'initiator', 'bad proof', 'race'])(
+    'cancels only the exact unpaid attempt with independent confirmation (%s)', async scenario => {
+      const { attempt, command } = setupUnknown();
+      attempt.status = ['UNKNOWN', 'SETTLED', 'VERIFIED_SENT'].includes(scenario) ? scenario : 'IN_PROGRESS';
+      const payout = { id: payoutId, instructorId: 'creator', status: 'APPROVED', amount: attempt.amount, attemptCount: 1,
+        transferStartedBy: 'sender', destinationSnapshot: { ...attempt.destinationSnapshot, approvedBy: 'sender' } };
+      prismaMock.payout.findUnique.mockResolvedValue(payout);
+      prismaMock.payoutAttempt.findFirst.mockResolvedValueOnce(attempt).mockResolvedValue(null);
+      prismaMock.payoutAllocation.findMany.mockResolvedValue([{ earningId: 'e1', amount: decimal(70000) }, { earningId: 'e2', amount: decimal(30000) }]);
+      prismaMock.payoutAllocation.updateMany.mockResolvedValue({ count: 2 });
+      prismaMock.payout.update.mockResolvedValue({ ...payout, status: 'REJECTED' });
+      if (scenario === 'race') prismaMock.payoutAttempt.updateMany.mockResolvedValueOnce({ count: 0 });
+      if (scenario === 'bad proof') authorityMock.consumeAdminReauthProof.mockResolvedValueOnce({ valid: false, code: 403 });
+      const config = vi.spyOn(sepay, 'loadSePayConfig').mockReturnValue({ webhookMode: 'live', apiUrl: 'https://userapi.sepay.vn/v2', verifyTimeoutMs: 3000 } as sepay.SePayConfig);
+      const read = vi.fn().mockResolvedValue(Response.json({ status: 'success', data: [], meta: { pagination: { total: scenario === 'debit' ? 1 : 0, has_more: false } } }));
+      if (scenario === 'unavailable') read.mockRejectedValueOnce(new Error('timeout'));
+      vi.stubGlobal('fetch', read);
+      const res = mockResponse(scenario === 'initiator' ? 'sender' : 'other', 'ADMIN');
+      const cancellation = { attemptId: scenario === 'stale' ? commandId : attemptId, noDebitOrPending: true, evidenceReference: scenario === 'missing evidence' ? undefined : 'REVIEW-43', reauthToken: 'proof' };
+      try {
+        await controller.updatePayout({ headers: {}, body: { status: 'REJECTED', adminNote: command.reason, cancellation } } as any, res, payoutId);
+      } finally {
+        config.mockRestore();
+        vi.unstubAllGlobals();
+      }
+      if (scenario !== 'clear') {
+        expect(res.status).toHaveBeenCalledWith(scenario === 'missing evidence' ? 400 : 409);
+        expect(prismaMock.payoutAllocation.updateMany).not.toHaveBeenCalled();
+        return;
+      }
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(read.mock.calls[0][0].searchParams.get('transaction_content')).toBe('NX' + attemptId.replaceAll('-', ''));
+      expect(prismaMock.payoutAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED' }) }));
+      expect(prismaMock.payoutAllocation.updateMany).toHaveBeenCalledWith({ where: { payoutId, status: 'RESERVED' }, data: { status: 'RELEASED' } });
+      expect(auditMock.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'PAYOUT_CANCELLED' }));
+    });
 
   it.each(['IN_PROGRESS', 'UNKNOWN', 'VERIFIED_SENT'])('blocks rejection after a concurrent %s', async status => {
     prismaMock.payout.findUnique.mockResolvedValue({ id: payoutId, status: 'APPROVED' });

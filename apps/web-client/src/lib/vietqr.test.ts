@@ -92,14 +92,11 @@ describe('buildPayoutVietQrPayload', () => {
     expect(buildPayoutVietQrPayload({ ...valid, memo: 'Invalid memo!' })).toMatchObject({ ok: false, reason: 'memo' });
   });
 
-  it('encodes real Creator bank BIN, account number, VND amount, and memo without demo identifiers', () => {
-    const result = buildPayoutVietQrPayload({
-      bankName: 'Vietcombank',
-      accountNumber: '6529473111',
-      amountVnd: 200000,
-      payoutId: '92211522-0fdd-4c0c-a3f1-e48506babd21',
-      memo: 'NX16572CFCC731438F9FB252A8A69A83F5',
-    });
+  it.each([
+    ['Vietcombank', '970436', '0012345678', 200000, '92211522-0fdd-4c0c-a3f1-e48506babd21', 'NX16572CFCC731438F9FB252A8A69A83F5'],
+    ['ACB', '970416', '009876543210', 123000, '430712ab-f5da-4cd4-8dc6-a944fbc83765', 'NX430712ABF5DA4CD48DC6A944FBC83765'],
+  ] as const)('encodes the requested %s destination, amount and memo', (bankName, bin, accountNumber, amountVnd, payoutId, memo) => {
+    const result = buildPayoutVietQrPayload({ bankName, accountNumber, amountVnd, payoutId, memo });
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -108,10 +105,10 @@ describe('buildPayoutVietQrPayload', () => {
     const accountInfo = parseTlvFields(fields.get('38')!);
     const beneficiary = parseTlvFields(accountInfo.get('01')!);
     const transferDetails = parseTlvFields(fields.get('62')!);
-    expect(beneficiary.get('00')).toBe('970436');
-    expect(beneficiary.get('01')).toBe('6529473111');
-    expect(fields.get('54')).toBe('200000');
-    expect(transferDetails.get('08')).toBe('NX16572CFCC731438F9FB252A8A69A83F5');
+    expect(beneficiary.get('00')).toBe(bin);
+    expect(beneficiary.get('01')).toBe(accountNumber);
+    expect(fields.get('54')).toBe(String(amountVnd));
+    expect(transferDetails.get('08')).toBe(memo);
     expect(result.payload).not.toContain('NEXEDU');
     expect(result.payload).not.toContain('DEMO');
     expect(result.payload.slice(-4)).toBe(crc16(result.payload.slice(0, -4)));
