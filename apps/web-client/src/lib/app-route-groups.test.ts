@@ -17,7 +17,7 @@ describe('App Router organization', () => {
     const directories = fs.readdirSync(app, { withFileTypes: true })
       .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
     expect(directories).toEqual([
-      '(account)', '(admin)', '(auth)', '(creator)', '(learning)', '(public)', 'actions', 'api',
+      '(account)', '(admin)', '(auth)', '(creator)', '(learning)', '(public)', 'actions', 'api', 'livez',
     ]);
     expect(fs.existsSync(path.join(app, 'layout.tsx'))).toBe(true);
     expect(fs.existsSync(path.join(app, '(public)/page.tsx'))).toBe(true);

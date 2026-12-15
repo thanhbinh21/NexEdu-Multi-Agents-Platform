@@ -4,7 +4,7 @@ import { SePayController } from '../../src/sepay/sepay.controller.js';
 
 const outboxMock = vi.hoisted(() => ({ enqueuePaymentCompletedOutbox: vi.fn() }));
 const sepayConfigMock = vi.hoisted(() => ({ loadSePayConfig: vi.fn(() => ({
-  webhookSecret: 'test-webhook-secret', accountNumber: '0123456789', currency: 'VND',
+  webhookSecret: 'test-webhook-secret', accountNumber: '0123456789', currency: 'VND', webhookMode: 'test',
 })) }));
 const orderEventsMock = vi.hoisted(() => ({
   appendOrderEvents: vi.fn(),
@@ -85,7 +85,7 @@ describe('SePayController payment completion contract', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sepayConfigMock.loadSePayConfig.mockImplementation(() => ({
-      webhookSecret: 'test-webhook-secret', accountNumber: '0123456789', currency: 'VND',
+      webhookSecret: 'test-webhook-secret', accountNumber: '0123456789', currency: 'VND', webhookMode: 'test',
     }));
     tx = {
       $executeRaw: vi.fn(),
@@ -381,6 +381,12 @@ describe('SePayController payment completion contract', () => {
       skipDuplicates: true,
     }));
     expect(tx.paymentWebhookAudit.create).toHaveBeenCalled();
+    expect(orderEventsMock.appendOrderEvents).toHaveBeenCalledWith(tx, 'order-1', expect.arrayContaining([
+      expect.objectContaining({
+        eventType: 'PAYMENT_VERIFIED',
+        payload: expect.objectContaining({ webhookMode: 'test' }),
+      }),
+    ]));
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
   });
 

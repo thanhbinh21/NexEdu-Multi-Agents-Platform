@@ -2,6 +2,7 @@ import { Controller, Get, Req, Res, UseGuards } from '@nestjs/common';
 import { AdminGuard, readHeaderValue } from '@lms/nestjs-common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { Prisma } from '../generated/prisma/index.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 
@@ -236,7 +237,10 @@ export class AdminTransactionsController {
         if ((currency && currency.toUpperCase() !== 'VND') || verification === 'PROVIDER_VERIFIED') {
           return emptyResponse('Đã tải sổ chi trả Creator.');
         }
-        const where: Record<string, unknown> = {};
+        // Simulation history stays in payouts, outside the bank disbursement ledger.
+        const where: Record<string, unknown> = {
+          destinationSnapshot: { path: ['settlement', 'simulation'], equals: Prisma.AnyNull },
+        };
         if (normalizedStatus) where.status = normalizedStatus;
         if (verification === 'MANUAL_RECORDED') {
           where.AND = [{ OR: [{ status: 'PAID' }, { settlementReference: { not: null } }] }];

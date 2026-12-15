@@ -522,7 +522,11 @@ export const PayoutStatusChangedSchema = z.object({
   amount_vnd: z.number().int().positive(),
   status: PayoutStatusSchema,
   changed_at: z.string().datetime(),
-}).strict();
+  simulation: z.literal(true).optional(),
+}).strict().refine((event) => !event.simulation || event.status === 'PAID', {
+  path: ['simulation'],
+  message: 'Simulated payout status must be PAID',
+});
 
 export const PathEnrolledSchema = z.object({
   user_id: z.string().min(1),
@@ -726,6 +730,7 @@ export interface PayoutStatusChangedEvent {
   amount_vnd: number;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
   changed_at: string;
+  simulation?: true;
 }
 
 export type EnrollmentCreatedEvent = z.infer<typeof EnrollmentCreatedSchema>;

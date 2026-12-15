@@ -8,6 +8,7 @@ import {
   EnrollmentCreatedSchema,
   PaymentEarningAvailableSchema,
   PayoutRequestedSchema,
+  PayoutStatusChangedSchema,
   PAYOUT_REQUESTED_RETRY,
   consumeTopicRoutes,
   calculateConsumerOffsetLag,
@@ -263,6 +264,17 @@ describe('consumeTopicRoutes', () => {
       requested_at: '2026-01-01T00:00:00.000Z',
       bank_account: '1234567890',
     }).success).toBe(false);
+    const payoutStatusEvent = {
+      payout_id: '123e4567-e89b-12d3-a456-426614174001',
+      creator_id: 'creator-1',
+      amount_vnd: 50_000,
+      status: 'PAID',
+      changed_at: '2026-01-01T00:00:00.000Z',
+    };
+    expect(PayoutStatusChangedSchema.safeParse(payoutStatusEvent).success).toBe(true);
+    expect(PayoutStatusChangedSchema.safeParse({ ...payoutStatusEvent, simulation: true }).success).toBe(true);
+    expect(PayoutStatusChangedSchema.safeParse({ ...payoutStatusEvent, simulation: false }).success).toBe(false);
+    expect(PayoutStatusChangedSchema.safeParse({ ...payoutStatusEvent, status: 'PENDING', simulation: true }).success).toBe(false);
     expect(PAYOUT_REQUESTED_RETRY.retryChain.map((step) => step.delayMs)).toEqual([30_000, 30_000]);
   });
 

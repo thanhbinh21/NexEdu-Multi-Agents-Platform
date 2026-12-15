@@ -48,6 +48,39 @@ describe('Admin payout actions', () => {
     expect(String((options.headers as Record<string, string>)['Idempotency-Key'])).not.toContain('BANK-REF-123');
   });
 
+  it('binds sandbox settlement to the confirmed attempt', async () => {
+    await approveManualAdminPayoutAction(payoutId, {
+      attemptId,
+      debitConfirmed: true,
+      reauthToken: 'reauth-token',
+      bankReference: 'SEPAY-TEST-123',
+      simulation: true,
+    });
+
+    const [, options] = callApiMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(options.body))).toEqual({
+      manualTransferConfirmed: true,
+      attemptId,
+      debitConfirmed: true,
+      reauthToken: 'reauth-token',
+      bankReference: 'SEPAY-TEST-123',
+      simulation: true,
+    });
+  });
+
+  it('rejects an explicit non-simulation flag before calling Payment', async () => {
+    const result = await approveManualAdminPayoutAction(payoutId, {
+      attemptId,
+      debitConfirmed: true,
+      reauthToken: 'reauth-token',
+      bankReference: 'BANK-REF-123',
+      simulation: false,
+    } as never);
+
+    expect(result).toMatchObject({ success: false, code: 400, data: null });
+    expect(callApiMock).not.toHaveBeenCalled();
+  });
+
   it('reuses the same start idempotency key for one intended attempt', async () => {
     await startAdminPayoutTransferAction(payoutId, 2);
     await startAdminPayoutTransferAction(payoutId, 2);

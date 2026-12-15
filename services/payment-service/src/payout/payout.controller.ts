@@ -1,4 +1,6 @@
 import { payoutProfileVersion } from '../lib/payout-profile.js';
+import { classifyOrderSources, payoutMode, payoutSource } from '../lib/payout-source.js';
+import { loadSePayConfig, verifySandboxDebit } from '../lib/sepay.js';
 import crypto from 'node:crypto';
 import { Controller, Get, Post, Patch, Req, Res, UseGuards, Param } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -83,6 +85,10 @@ const updatePayoutSchema = z.object({
   adminNote: z.string().trim().max(1000).optional(),
 });
 
+function simulationContent(attemptId: string) {
+  return 'NX' + attemptId.replace(/-/g, '').toUpperCase();
+}
+
 const settlementEvidence = {
   attemptId: z.string().uuid(),
   debitConfirmed: z.literal(true),
@@ -92,6 +98,7 @@ const bankReferenceSchema = z.string().trim().min(3).max(200);
 const settlePayoutSchema = z.union([
   z.object({
     manualTransferConfirmed: z.literal(true),
+    simulation: z.literal(true).optional(),
     ...settlementEvidence,
     bankReference: bankReferenceSchema,
     note: z.string().trim().max(500).optional(),
@@ -362,6 +369,14 @@ export class PayoutController {
       return res.status(400).json(response);
     }
 
+    const mode = payoutMode();
+    if (!mode) {
+      return res.status(503).json({
+        success: false, code: 503, message: 'Tạo yêu cầu rút tiền hiện chưa khả dụng. Hãy thử lại sau.',
+        data: null, trace_id: traceId,
+      } satisfies ApiResponse<null>);
+    }
+
     try {
       const { amount, profileVersion } = parsed.data;
       const requestHash = hashEvidence({ instructorId, amount, profileVersion });
@@ -394,11 +409,14 @@ export class PayoutController {
           orderBy: { createdAt: 'asc' },
           select: {
             id: true,
+            orderId: true,
             netAmount: true,
             payoutAllocations: { where: { status: { in: ['RESERVED', 'SETTLED'] } }, select: { status: true, amount: true } },
           },
         });
-        const selected = selectEarningsForAmount(earnings.map((earning) => ({
+        const sources = await classifyOrderSources(tx, earnings.map((earning) => earning.orderId));
+        const eligibleEarnings = earnings.filter((earning) => sources.get(earning.orderId) === mode);
+        const selected = selectEarningsForAmount(eligibleEarnings.map((earning) => ({
           id: earning.id,
           netAmount: earning.netAmount,
           reservedAmount: earning.payoutAllocations.filter((item) => item.status === 'RESERVED').reduce((sum, item) => sum + toAmount(item.amount), 0),
@@ -830,6 +848,9 @@ export class PayoutController {
         : {};
       const hasBankSnapshot = manualDestinationSchema.safeParse(snapshot).success;
       const approvedBy = typeof snapshot.approvedBy === 'string' ? snapshot.approvedBy : null;
+      const source = await payoutSource(this.prisma, id);
+      const settlementMode = source === payoutMode() ? source : null;
+      const current = payout.attempts.find(a => a.status === 'IN_PROGRESS');
       return res.status(200).json({
         success: true,
         code: 200,
@@ -843,6 +864,8 @@ export class PayoutController {
           bankAccountMasked: typeof snapshot.bankAccountMasked === 'string' ? snapshot.bankAccountMasked : payout.bankAccountMasked,
           accountHolder: typeof snapshot.accountHolder === 'string' ? snapshot.accountHolder : '',
           hasBankSnapshot,
+          settlementMode,
+          simulationContent: settlementMode === 'test' && current ? simulationContent(current.id) : null,
           approvedBy,
           processedBy: payout.status === 'PAID' && typeof snapshot.settlement === 'object'
             && snapshot.settlement && 'actorId' in snapshot.settlement && typeof snapshot.settlement.actorId === 'string'
@@ -895,7 +918,7 @@ export class PayoutController {
     if (payout.status === 'APPROVED') {
       try {
         const settleCap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'finance.payout.settle', traceId });
-        if (settleCap.allowed) {
+        if (settleCap.allowed && payoutMode() === 'live' && await payoutSource(this.prisma, id) === 'live') {
           const attempt = await this.prisma.payoutAttempt.findFirst({
             where: { payoutId: id, status: 'IN_PROGRESS', actorId },
             orderBy: { attemptNumber: 'desc' },
@@ -977,6 +1000,8 @@ export class PayoutController {
           ? payout.destinationSnapshot as Record<string, unknown>
           : {};
         if (!manualDestinationSchema.safeParse(snapshot).success || typeof snapshot.approvedBy !== 'string' || !snapshot.approvedBy.trim()) return { kind: 'BANK_SNAPSHOT_REQUIRED' as const };
+        const source = await payoutSource(tx, id);
+        if (!source || source !== payoutMode()) return { kind: 'SOURCE_MISMATCH' as const };
         const attemptNumber = payout.attemptCount + 1;
         const attempt = await tx.payoutAttempt.create({
           data: {
@@ -1077,6 +1102,7 @@ export class PayoutController {
         if (!payout || payout.status !== 'APPROVED' || !attempt || attempt.payoutId !== id || attempt.attemptNumber !== payout.attemptCount
           || attempt.status !== 'UNKNOWN' || attempt.reconciliationCommandId || !attempt.actorId) return conflict;
         if (attempt.actorId === adminId) return { code: 403, message: 'Cần quản trị viên khác đối chiếu chứng từ ngân hàng.' };
+        if (payoutMode() !== 'live' || await payoutSource(tx, id) !== 'live') return conflict;
         const now = Date.now();
         const observed = Date.parse(command.evidence.observedAt);
         if (observed < attempt.createdAt.getTime() || observed < now - 15 * 60_000 || observed > now + 5 * 60_000) {
@@ -1129,6 +1155,8 @@ export class PayoutController {
     const command = parsed.data;
     const manual = 'manualTransferConfirmed' in command;
     const { attemptId, debitConfirmed, reauthToken = '' } = command;
+    const simulation = manual && command.simulation === true;
+    const proofMode = simulation ? { simulation: true as const } : {};
     const settlementNote = manual ? command.note || null : null;
     const settlementReference = manual ? command.bankReference : command.settlementReference;
     const transferredAt = manual ? undefined : command.transferredAt;
@@ -1138,7 +1166,7 @@ export class PayoutController {
     }
     const settlementEnabled = manual
       ? process.env.PAYOUT_MANUAL_APPROVAL_ENABLED === 'true'
-      : process.env.PAYOUT_SETTLEMENT_ENABLED === 'true' && process.env.PAYOUT_SANDBOX_APPROVED === 'true';
+      : ['development', 'test'].includes(process.env.NODE_ENV ?? '') && process.env.PAYOUT_SETTLEMENT_ENABLED === 'true' && process.env.PAYOUT_SANDBOX_APPROVED === 'true';
     if (!settlementEnabled) {
       return res.status(503).json({ success: false, code: 503, message: 'Chức năng xác nhận chi trả hiện chưa khả dụng.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
@@ -1151,7 +1179,7 @@ export class PayoutController {
       }
 
       const requestHash = hashEvidence({
-        adminId, id, manual, attemptId, debitConfirmed, settlementReference, settlementNote,
+        adminId, id, manual, attemptId, debitConfirmed, settlementReference, settlementNote, ...proofMode,
         transferredAt: transferredAt?.toISOString() ?? null,
       });
       const result = await this.prisma.$transaction(async (tx) => {
@@ -1209,12 +1237,20 @@ export class PayoutController {
         const total = allocations.reduce((sum, allocation) => sum + toAmount(allocation.amount), 0);
         if (allocations.length === 0 || total !== toAmount(existing.amount)) return { kind: 'ALLOCATION_MISMATCH' as const };
 
+        const source = await payoutSource(tx, id);
+        if (source !== (simulation || !manual ? 'test' : 'live') || source !== payoutMode()) {
+          return { kind: 'SOURCE_MISMATCH' as const };
+        }
+        if (simulation && (activeAttempt.status !== 'IN_PROGRESS'
+          || !await verifySandboxDebit(loadSePayConfig(), settlementReference, simulationContent(attemptId), amountVnd))) {
+          return { kind: 'REFERENCE_CONFLICT' as const };
+        }
         const reauth = await consumeAdminReauthProof({
           caller: 'payment-service',
           actorId: adminId,
           operation: 'PAYOUT_SETTLE',
           targetId: id,
-          payloadHash: hashEvidence({ payoutId: id, attemptId, settlementReference, amountVnd, destinationFingerprint, debitConfirmed }),
+          payloadHash: hashEvidence({ payoutId: id, attemptId, settlementReference, amountVnd, destinationFingerprint, debitConfirmed, ...proofMode }),
           reauthToken,
           traceId,
         });
@@ -1249,7 +1285,7 @@ export class PayoutController {
             ...snap,
             settlement: {
               actorId: adminId, proofId: reauth.proofId, attemptId, settlementReference, amountVnd, destinationFingerprint,
-              debitConfirmed, recordedAt: new Date().toISOString(), note: settlementNote,
+              debitConfirmed, ...proofMode, recordedAt: new Date().toISOString(), note: settlementNote,
             },
           } as Prisma.InputJsonValue,
           settlementIdempotencyKey: idempotencyKey,
@@ -1264,6 +1300,7 @@ export class PayoutController {
           creator_id: settled.instructorId,
           amount_vnd: toAmount(settled.amount),
           status: 'PAID',
+          ...proofMode,
           changed_at: settled.settledAt?.toISOString() || now.toISOString(),
         }, traceId);
         return { kind: 'DONE' as const, payout: settled, duplicate: false };
@@ -1288,7 +1325,7 @@ export class PayoutController {
                     : 'Yêu cầu chi trả đã thay đổi hoặc cần được đối soát.';
         return res.status(code).json({ success: false, code, message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
       }
-      if (!result.duplicate) await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'PAYOUT_SETTLED', resourceType: 'PAYOUT', resourceId: result.payout.id, targetLabel: result.payout.instructorId, payload: manual ? { confirmationMethod: 'ADMIN_MANUAL' } : { settlementReference }, traceId });
+      if (!result.duplicate) await writeAuditLog({ actorId: adminId, actorRole: 'ADMIN', action: 'PAYOUT_SETTLED', resourceType: 'PAYOUT', resourceId: result.payout.id, targetLabel: result.payout.instructorId, payload: manual ? { confirmationMethod: simulation ? 'SEPAY_SANDBOX_MANUAL' : 'ADMIN_MANUAL' } : { settlementReference }, traceId });
       return res.status(200).json({ success: true, code: 200, message: result.duplicate ? 'Chi trả này đã được xác nhận.' : 'Đã xác nhận chuyển khoản.', data: mapPayout(result.payout), trace_id: traceId } satisfies ApiResponse<ReturnType<typeof mapPayout>>);
     } catch (err) {
       if (err && typeof err === 'object' && 'code' in err && err.code === 'P2002') {

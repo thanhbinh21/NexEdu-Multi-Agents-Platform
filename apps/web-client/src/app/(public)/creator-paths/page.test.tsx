@@ -49,7 +49,7 @@ describe('Creator Path catalog page', () => {
       limit: 100,
     });
     expect(mocks.discoveryLayout).toHaveBeenCalledWith({ paths: [publishedPath], creatorScoped: true });
-    expect(html).toContain('<main class="space-y-6 py-6 md:py-8"><div data-testid="creator-paths-discovery"></div></main>');
+    expect(html).toContain('<main class="space-y-6 py-6 md:py-10"><div data-testid="creator-paths-discovery"></div></main>');
   });
 
   it('passes a null path list to the discovery layout when discovery fails', async () => {

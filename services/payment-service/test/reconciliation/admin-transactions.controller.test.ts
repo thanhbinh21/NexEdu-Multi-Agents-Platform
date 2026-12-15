@@ -108,7 +108,10 @@ describe('AdminTransactionsController', () => {
     ) as any;
 
     expect(prisma.payout.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ status: 'APPROVED' }),
+      where: expect.objectContaining({
+        status: 'APPROVED',
+        destinationSnapshot: { path: ['settlement', 'simulation'], equals: expect.anything() },
+      }),
     }));
     expect(result.data.summary.statusBreakdown).toMatchObject({
       APPROVED: { count: 1, totalAmountDecimal: '200000' },

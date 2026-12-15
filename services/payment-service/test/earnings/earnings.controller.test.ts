@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 const eligibilityMock = vi.hoisted(() => ({ checkCreatorMutationEligibility: vi.fn() }));
 vi.mock('../../src/lib/auth-client.js', () => eligibilityMock);
+const payoutSourceMock = vi.hoisted(() => ({
+  payoutMode: vi.fn(() => 'live'),
+  classifyOrderSources: vi.fn(async (_tx: unknown, ids: string[]) => new Map(ids.map((id) => [id, 'live']))),
+}));
+vi.mock('../../src/lib/payout-source.js', () => payoutSourceMock);
+import { classifyOrderSources, payoutMode } from '../../src/lib/payout-source.js';
 import { EarningsController } from '../../src/earnings/earnings.controller.js';
 
 function decimal(value: number) {
@@ -160,6 +166,36 @@ describe('Creator sales order page', () => {
 });
 
 describe('Creator earnings summary', () => {
+  it('keeps totals and booked balances while restricting available earnings to the validated mode', async () => {
+    vi.mocked(payoutMode).mockReturnValue('live');
+    vi.mocked(classifyOrderSources).mockResolvedValueOnce(new Map([
+      ['order-live', 'live'],
+      ['order-test', 'test'],
+      ['order-unverified', null],
+    ]));
+    const earnings = [
+      earning({ id: 'live', orderId: 'order-live', grossAmount: decimal(125), platformFee: decimal(25), netAmount: decimal(100) }),
+      earning({ id: 'test', orderId: 'order-test', grossAmount: decimal(250), platformFee: decimal(50), netAmount: decimal(200), payoutAllocations: [{ amount: decimal(40), status: 'RESERVED', payout: { status: 'PENDING' } }] }),
+      earning({ id: 'unverified', orderId: 'order-unverified', grossAmount: decimal(375), platformFee: decimal(75), netAmount: decimal(300) }),
+    ];
+    const orders = earnings.map((row: any) => ({ id: row.orderId, status: 'COMPLETED', amount: row.grossAmount }));
+    const prisma = makePrisma(earnings, orders);
+    const res = response();
+
+    await new EarningsController(prisma as any).getInstructorEarningsSummary({ headers: {} } as any, res as any);
+
+    expect(res.json.mock.calls[0][0].data).toMatchObject({
+      grossSales: 750,
+      platformFees: 150,
+      totalEarned: 600,
+      availableBalance: 100,
+      pendingBalance: 0,
+      allocatedBalance: 40,
+      withdrawnBalance: 0,
+    });
+    expect(classifyOrderSources).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ['PENDING', 'RESERVED', 90000, 50000, 0],
     ['APPROVED', 'RESERVED', 90000, 50000, 0],
@@ -279,6 +315,7 @@ describe('Creator earnings statement', () => {
         withdrawnAmount: 0,
       })],
     }));
+    expect(res.json.mock.calls[0][0].data[0]).not.toHaveProperty('sourceMode');
   });
 });
 

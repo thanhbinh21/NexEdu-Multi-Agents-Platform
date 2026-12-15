@@ -140,6 +140,31 @@ export function loadSePayConfig(env: NodeJS.ProcessEnv = process.env): SePayConf
   };
 }
 
+// Sandbox only. A bank instruction or an inbound callback cannot prove a debit.
+export async function verifySandboxDebit(config: SePayConfig, reference: string, content: string, amount: number) {
+  if (config.webhookMode !== 'test' || config.apiUrl !== 'https://userapi-sandbox.sepay.vn/v2') return false;
+  const url = new URL(config.apiUrl + '/transactions');
+  url.searchParams.set('reference_number', reference);
+  try {
+    const response = await fetch(url, {
+      headers: { Authorization: 'Bearer ' + config.apiToken, Accept: 'application/json' },
+      redirect: 'error', signal: AbortSignal.timeout(Math.min(config.verifyTimeoutMs, 3000)),
+    });
+    if (!response.ok) return false;
+    const exactVnd = (value: number) => z.union([z.literal(value), z.literal(String(value)), z.literal(value + '.00')]);
+    return z.object({
+      meta: z.object({ pagination: z.object({ total: z.literal(1) }) }),
+      data: z.tuple([z.object({
+        transfer_type: z.literal('out'), reference_number: z.literal(reference),
+        account_number: z.literal(config.accountNumber), transaction_content: z.literal(content),
+        amount_out: exactVnd(amount), amount_in: exactVnd(0),
+      })]),
+    }).safeParse(await response.json()).success;
+  } catch {
+    return false;
+  }
+}
+
 export function buildSePayPaymentInfo(
   config: Pick<SePayConfig, 'accountNumber' | 'bankName' | 'accountName' | 'qrTemplate' | 'currency' | 'webhookMode' | 'sandboxQrAccount'>,
   params: { orderCode: string; amount: number },

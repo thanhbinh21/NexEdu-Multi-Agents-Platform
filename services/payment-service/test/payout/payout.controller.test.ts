@@ -1,8 +1,18 @@
+import * as sepay from '../../src/lib/sepay.js';
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminTransactionsController } from '../../src/reconciliation/admin-transactions.controller.js';
 import { hashEvidence } from '@lms/nestjs-common';
 import { PayoutController, selectEarningsForAmount } from '../../src/payout/payout.controller.js';
+
+import { classifyOrderSources, payoutMode, payoutSource } from '../../src/lib/payout-source.js';
+
+vi.mock('../../src/lib/payout-source.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../src/lib/payout-source.js')>(),
+  payoutMode: vi.fn(() => 'live'),
+  payoutSource: vi.fn(async () => 'live'),
+  classifyOrderSources: vi.fn(async (_tx, ids: string[]) => new Map(ids.map((id) => [id, 'live']))),
+}));
 
 const prismaMock = vi.hoisted(() => ({
   instructorPayoutProfile: { findUnique: vi.fn() },
@@ -391,10 +401,37 @@ describe('payout controller', () => {
     expect(prismaMock.payout.create).not.toHaveBeenCalled();
   });
 
+  it('reserves FIFO earnings from only the validated current mode', async () => {
+    vi.mocked(payoutMode).mockReturnValueOnce('test');
+    vi.mocked(classifyOrderSources).mockResolvedValueOnce(new Map([
+      ['order-test-1', 'test'], ['order-test-2', 'test'], ['order-live', 'live'], ['order-unknown', null],
+    ]));
+    prismaMock.payout.findFirst.mockResolvedValue(null);
+    prismaMock.instructorPayoutProfile.findUnique.mockResolvedValue(profile);
+    prismaMock.instructorEarning.findMany.mockResolvedValue([
+      { id: 'test-1', orderId: 'order-test-1', netAmount: decimal(25_000), payoutAllocations: [] },
+      { id: 'test-2', orderId: 'order-test-2', netAmount: decimal(25_000), payoutAllocations: [] },
+      { id: 'live', orderId: 'order-live', netAmount: decimal(50_000), payoutAllocations: [] },
+      { id: 'unknown', orderId: 'order-unknown', netAmount: decimal(50_000), payoutAllocations: [] },
+    ]);
+    prismaMock.payout.create.mockResolvedValue({ id: '66666666-6666-4666-8666-666666666666', instructorId: 'creator-1', amount: decimal(50_000) });
+    const res = mockResponse();
+
+    await controller.createPayout({ body: { profileVersion, amount: 50_000 }, headers: { 'idempotency-key': 'request-key-test' } } as any, res);
+
+    expect(classifyOrderSources).toHaveBeenCalledOnce();
+    expect(prismaMock.payout.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        allocations: { create: [{ earningId: 'test-1', amount: 25_000 }, { earningId: 'test-2', amount: 25_000 }] },
+      }),
+    }));
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+
   it('creates immutable allocations for exactly the reserved earnings', async () => {
     prismaMock.instructorPayoutProfile.findUnique.mockResolvedValue(profile);
     prismaMock.payout.findFirst.mockResolvedValue(null);
-    prismaMock.instructorEarning.findMany.mockResolvedValue([{ id: 'earning-1', netAmount: decimal(100_000), payoutAllocations: [] }]);
+    prismaMock.instructorEarning.findMany.mockResolvedValue([{ id: 'earning-1', orderId: 'order-1', netAmount: decimal(100_000), payoutAllocations: [] }]);
     prismaMock.payout.create.mockResolvedValue({ id: '33333333-3333-4333-8333-333333333333', instructorId: 'instructor-1', amount: decimal(100_000) });
     const res = mockResponse();
 
@@ -421,7 +458,7 @@ describe('payout controller', () => {
   it('fails the competing reservation instead of creating a second payout', async () => {
     prismaMock.instructorPayoutProfile.findUnique.mockResolvedValue(profile);
     prismaMock.payout.findFirst.mockResolvedValue(null);
-    prismaMock.instructorEarning.findMany.mockResolvedValue([{ id: 'earning-1', netAmount: decimal(100_000), payoutAllocations: [] }]);
+    prismaMock.instructorEarning.findMany.mockResolvedValue([{ id: 'earning-1', orderId: 'order-1', netAmount: decimal(100_000), payoutAllocations: [] }]);
     prismaMock.payout.create.mockRejectedValue({ code: 'P2002' });
     const res = mockResponse();
 
@@ -580,9 +617,22 @@ describe('payout controller', () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
+  it('never accepts a synthetic settlement command against real earnings', async () => {
+    vi.stubEnv('PAYOUT_SETTLEMENT_ENABLED', 'true');
+    vi.stubEnv('PAYOUT_SANDBOX_APPROVED', 'true');
+    const { transaction } = setupSettlementMocks();
+    const res = mockResponse('admin-1', 'ADMIN');
+    await controller.settlePayout({ headers: { 'idempotency-key': 'synthetic-denied' },
+      body: { attemptId, debitConfirmed: true, settlementReference: 'DEV-TRANSFER-3' } } as any, res, payoutId);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(transaction.payout.update).not.toHaveBeenCalled();
+  });
+
   it('settles a payout once and returns the same result for an idempotent repeat', async () => {
     process.env.PAYOUT_SETTLEMENT_ENABLED = 'true';
     process.env.PAYOUT_SANDBOX_APPROVED = 'true';
+    vi.mocked(payoutMode).mockReturnValueOnce('test');
+    vi.mocked(payoutSource).mockResolvedValueOnce('test');
     const { transaction } = setupSettlementMocks();
     const request = {
       params: { id: '44444444-4444-4444-8444-444444444444' },
@@ -953,6 +1003,8 @@ describe('payout controller', () => {
   it('rolls back allocation settlement if the transfer attempt changed concurrently', async () => {
     process.env.PAYOUT_SETTLEMENT_ENABLED = 'true';
     process.env.PAYOUT_SANDBOX_APPROVED = 'true';
+    vi.mocked(payoutMode).mockReturnValueOnce('test');
+    vi.mocked(payoutSource).mockResolvedValueOnce('test');
     const { transaction, getRollbackCount } = setupSettlementMocks(0);
     const res = mockResponse('admin-1', 'ADMIN');
 
@@ -968,6 +1020,44 @@ describe('payout controller', () => {
     expect(getRollbackCount()).toBe(1);
     expect(transaction.payout.update).not.toHaveBeenCalled();
     expect(transaction.outboxEvent.upsert).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('settles only a matched sandbox debit with a mode-bound proof (%s)', async matched => {
+    vi.stubEnv('PAYOUT_MANUAL_APPROVAL_ENABLED', 'true');
+    const { transaction } = setupSettlementMocks();
+    vi.mocked(payoutMode).mockReturnValueOnce('test');
+    vi.mocked(payoutSource).mockResolvedValueOnce('test');
+    const config = vi.spyOn(sepay, 'loadSePayConfig').mockReturnValue({ webhookMode: 'test' } as sepay.SePayConfig);
+    const check = vi.spyOn(sepay, 'verifySandboxDebit').mockResolvedValue(matched);
+    try {
+      const res = mockResponse('admin-1', 'ADMIN');
+      await controller.settlePayout({ headers: { 'idempotency-key': 'sandbox-manual' },
+        body: { manualTransferConfirmed: true, simulation: true, attemptId, debitConfirmed: true, bankReference: 'SB123' } } as any, res, payoutId);
+      expect(check).toHaveBeenCalledWith({ webhookMode: 'test' }, 'SB123', 'NX' + attemptId.replace(/-/g, ''), 100000);
+      expect(res.status).toHaveBeenCalledWith(matched ? 200 : 409);
+      expect(transaction.payout.update).toHaveBeenCalledTimes(matched ? 1 : 0);
+      expect(authorityMock.consumeAdminReauthProof).toHaveBeenCalledTimes(matched ? 1 : 0);
+      if (matched) {
+        expect(transaction.outboxEvent.upsert.mock.calls[0][0].create.payload).toMatchObject({ simulation: true });
+        expect(transaction.payout.update.mock.calls[0][0].data.destinationSnapshot).toMatchObject({ settlement: { simulation: true } });
+        expect(auditMock.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({ payload: { confirmationMethod: 'SEPAY_SANDBOX_MANUAL' } }));
+      }
+    } finally {
+      config.mockRestore();
+      check.mockRestore();
+    }
+  });
+
+  it.each([null, 'test'] as const)('blocks bank settlement for origin %s before consuming proof', async origin => {
+    vi.stubEnv('PAYOUT_MANUAL_APPROVAL_ENABLED', 'true');
+    const { transaction } = setupSettlementMocks();
+    vi.mocked(payoutSource).mockResolvedValueOnce(origin);
+    const res = mockResponse('admin-1', 'ADMIN');
+    await controller.settlePayout({ headers: { 'idempotency-key': 'no-mixed-source' },
+      body: { manualTransferConfirmed: true, attemptId, debitConfirmed: true, bankReference: 'BANK-41' } } as any, res, payoutId);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(authorityMock.consumeAdminReauthProof).not.toHaveBeenCalled();
+    expect(transaction.payoutAllocation.updateMany).not.toHaveBeenCalled();
   });
 
   it('rejects a payout finalization when it has no immutable earning allocations', async () => {

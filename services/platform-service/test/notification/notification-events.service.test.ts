@@ -596,6 +596,28 @@ describe('NotificationEventsService registered event handlers', () => {
     }));
   });
 
+  it('clearly labels simulated payouts and says no real transfer occurred', async () => {
+    const event = envelope('payout-simulation-event-1', TOPICS.PAYOUT_STATUS_CHANGED, {
+      payout_id: '123e4567-e89b-12d3-a456-426614174002',
+      creator_id: 'creator-1',
+      amount_vnd: 400_000,
+      status: 'PAID',
+      changed_at: timestamp,
+      simulation: true,
+    });
+
+    await service.replayDeadLetter(TOPICS.PAYOUT_STATUS_CHANGED, event);
+
+    expect(prisma.notification.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        userId: 'creator-1', type: 'PAYOUT_UPDATED', status: 'SENT',
+        title: 'Mô phỏng rút tiền đã hoàn tất',
+        body: 'Đã hoàn tất mô phỏng rút tiền. Không có chuyển khoản thật.',
+        metadata: expect.objectContaining({ payoutId: event.data.payout_id, status: 'PAID', simulation: true }),
+      }),
+    }));
+  });
+
   it('verifies owner delivery from SENT records and checks payout fanout by event prefix', async () => {
     await expect(service.verifyDeadLetter(TOPICS.PAYOUT_REQUESTED, 'payout-request-event-2')).resolves.toEqual({
       verified: true,

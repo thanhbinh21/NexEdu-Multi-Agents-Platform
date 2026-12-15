@@ -6,6 +6,12 @@ import { resolveDevelopmentTarget, verifyDevelopmentTarget } from '../../../../s
 import { PrismaService } from '../../src/prisma/prisma.service.js';
 import { PayoutController } from '../../src/payout/payout.controller.js';
 
+// Exercise bank reconciliation in the isolated transaction fixture, with no provider calls.
+vi.mock('../../src/lib/payout-source.js', async original => ({
+  ...await original<typeof import('../../src/lib/payout-source.js')>(),
+  payoutMode: () => 'live',
+}));
+
 const proofBook = vi.hoisted(() => new Map<string, { actorId: string; targetId: string; payloadHash: string }>());
 vi.mock('@lms/nestjs-common', async original => ({
   ...(await original<typeof import('@lms/nestjs-common')>()),
@@ -52,6 +58,11 @@ describe.runIf(process.env.NODE_ENV === 'development')('payout reconciliation ag
       }
       if (createdEarningIds.length > 0) {
         await db.instructorEarning.deleteMany({ where: { id: { in: createdEarningIds } } });
+        const where = { orderId: { in: createdEarningIds } };
+        await db.paymentWebhookAudit.deleteMany({ where });
+        await db.paymentProviderTransaction.deleteMany({ where });
+        await db.orderEvent.deleteMany({ where });
+        await db.order.deleteMany({ where: { id: { in: createdEarningIds }, traceId } });
       }
     } finally {
       vi.unstubAllEnvs();
@@ -76,7 +87,21 @@ describe.runIf(process.env.NODE_ENV === 'development')('payout reconciliation ag
     const destination = { bankName: 'Synthetic bank', accountHolder: 'Synthetic fixture', bankAccount: '000000000001', approvedBy: approver };
     const amount = 50_000;
     await db.$transaction(async tx => {
-      await tx.instructorEarning.create({ data: { id: earningId, instructorId, orderId: randomUUID(), grossAmount: amount, platformFee: 0, netAmount: amount, status: 'AVAILABLE' } });
+      const orderId = earningId;
+      const providerTransactionId = 'FIXTURE-' + orderId;
+      await tx.order.create({ data: {
+        id: orderId, instructorId, userId: randomUUID(), amount, traceId, paymentCode: providerTransactionId,
+        status: 'COMPLETED', paidAt: new Date(), providerTransactionId,
+        providerTransactions: { create: { provider: 'sepay', providerTransactionId, amount } },
+        webhookAudits: { create: { provider: 'sepay', providerTransactionId, signatureValid: true,
+          outcome: 'COMPLETED', payload: { fixture: traceId } } },
+      } });
+      await tx.orderEvent.create({ data: {
+        orderId, version: 1, eventType: 'PAYMENT_VERIFIED', occurredAt: new Date(),
+        payload: { provider: 'sepay', providerTransactionId, amountVerified: true, webhookMode: 'live' },
+        metadata: { source: 'sepay-webhook', fixture: traceId },
+      } });
+      await tx.instructorEarning.create({ data: { id: earningId, instructorId, orderId, grossAmount: amount, platformFee: 0, netAmount: amount, status: 'AVAILABLE' } });
       await tx.payout.create({ data: { id, instructorId, status: 'APPROVED', amount, bankAccountMasked: '********0001',
         destinationSnapshot: destination, attemptCount: 1, adminNote: 'Synthetic reconciliation DB regression', transferStartedBy: initiator, transferStartedAt: new Date(),
         allocations: { create: { earningId, amount, status: 'RESERVED' } },

@@ -2,6 +2,7 @@
 
 import { createHash } from 'node:crypto';
 import { callApi, type ApiResponse } from '@/lib/server/api-client';
+import type { PayoutSettlementMode } from '@/lib/creator/payout-transfer-mode';
 import type { AdminPayoutDto, PaginationDto } from './types';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -91,6 +92,8 @@ export interface AdminPayoutTransferDetailsDto {
   payoutId: string;
   instructorId: string;
   status: string;
+  settlementMode: PayoutSettlementMode;
+  simulationContent: string | null;
   amount: number;
   bankName: string;
   bankAccount?: string | null;
@@ -183,7 +186,7 @@ export async function reconcileAdminPayoutTransferAction(payoutId: string, comma
 
 export async function approveManualAdminPayoutAction(
   payoutId: string,
-  input: { attemptId: string; debitConfirmed: true; reauthToken: string; bankReference: string; note?: string },
+  input: { attemptId: string; debitConfirmed: true; reauthToken: string; bankReference: string; note?: string; simulation?: true },
 ) {
   const candidate = input as unknown as Record<string, unknown> | null;
   if (!candidate || typeof candidate !== 'object') return invalidSettlementInput<AdminPayoutDto>();
@@ -193,6 +196,7 @@ export async function approveManualAdminPayoutAction(
   const noteValue = candidate.note;
   const note = typeof noteValue === 'string' ? noteValue.trim() : undefined;
   if (!UUID_PATTERN.test(payoutId) || !UUID_PATTERN.test(attemptId) || candidate.debitConfirmed !== true
+    || (candidate.simulation !== undefined && candidate.simulation !== true)
     || !reauthToken.trim() || reauthToken.length > 256 || bankReference.length < 3 || bankReference.length > 200
     || (noteValue !== undefined && typeof noteValue !== 'string') || (note !== undefined && note.length > 500)) {
     return invalidSettlementInput<AdminPayoutDto>();
@@ -210,6 +214,7 @@ export async function approveManualAdminPayoutAction(
         reauthToken,
         bankReference,
         ...(note ? { note } : {}),
+        ...(candidate.simulation === true ? { simulation: true } : {}),
       }),
     },
     true,

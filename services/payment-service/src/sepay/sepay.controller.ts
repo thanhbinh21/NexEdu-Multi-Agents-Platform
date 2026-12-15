@@ -10,6 +10,7 @@ import {
   parseSePayTransactionDate,
   parseSePayWebhookPayload,
   verifySePayWebhookSignature,
+  type SePayConfig,
   type SePayWebhookTransaction,
 } from '../lib/sepay.js';
 import { enqueueCreatorPathOrderCompletedOutbox, enqueuePaymentCompletedOutbox } from '../lib/outbox.js';
@@ -119,8 +120,10 @@ export class SePayController {
     order: Order;
     webhook: SePayWebhookTransaction;
     traceId: string;
+    webhookMode?: SePayConfig['webhookMode'];
   }): Promise<CompletionOutcome> {
     const { order, webhook, traceId } = params;
+    const webhookMode = params.webhookMode ?? loadSePayConfig().webhookMode;
     return this.prisma.$transaction(async (tx): Promise<CompletionOutcome> => {
       await lockUserCreatorContentCheckout(tx, order.userId);
       if (order.productType === 'COURSE' && order.courseId) {
@@ -309,6 +312,7 @@ export class SePayController {
             provider: 'sepay',
             providerTransactionId: webhook.transactionId,
             amountVerified: true,
+            webhookMode,
           },
           metadata: { traceId, source: 'sepay-webhook' },
           occurredAt: paidAt,
@@ -439,7 +443,7 @@ export class SePayController {
       return acknowledgeSePay(res);
     }
 
-    const outcome = await this.completePaidOrderFromSePay({ order, webhook, traceId });
+    const outcome = await this.completePaidOrderFromSePay({ order, webhook, traceId, webhookMode: config.webhookMode });
     if (outcome.status === 'CONFIRM_SUCCESS') {
       logger.info({ event: 'payment.order.completed', orderId: order.id, traceId }, 'SePay payment completed');
     }

@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  verifySandboxDebit,
   buildSePayPaymentInfo,
   loadSePayConfig,
   parseSePayWebhookPayload,
@@ -22,6 +23,24 @@ const config = {
 };
 
 describe('SePay payment and webhook boundary', () => {
+  it('matches exactly one sandbox debit to its account, attempt, amount and reference', async () => {
+    const debit = { transfer_type: 'out', account_number: config.accountNumber, reference_number: 'SB001',
+      transaction_content: 'NX123', amount_out: '500000.00', amount_in: '0.00' };
+    const read = vi.fn();
+    vi.stubGlobal('fetch', read);
+    try {
+      const verify = () => verifySandboxDebit({ ...config, bankAccount: config.accountNumber, webhookMode: 'test' }, 'SB001', 'NX123', 500000);
+      for (const rows of [[debit], [], [debit, debit], ...Object.keys(debit).map(key => [{ ...debit, [key]: 'wrong' }])]) {
+        read.mockResolvedValueOnce(Response.json({ data: rows, meta: { pagination: { total: rows.length } } }));
+        expect(await verify()).toBe(rows.length === 1 && rows[0] === debit);
+      }
+      read.mockRejectedValueOnce(new Error('unavailable'));
+      expect(await verify()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('requires a confirmed sandbox account and sandbox endpoint in development', () => {
     const env = {
       NODE_ENV: 'development',

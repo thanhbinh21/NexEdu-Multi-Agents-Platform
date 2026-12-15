@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { buildPayoutVietQrPayload } from '@/lib/vietqr';
+import { getPayoutTransferMode } from '@/lib/creator/payout-transfer-mode';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   approveManualAdminPayoutAction,
@@ -262,11 +263,13 @@ function AdminPayoutsContent() {
     const latestAttempt = details.attempts?.[0];
     const decisionChanged = previous?.status !== details.status || previous?.approvedBy !== details.approvedBy
       || previous?.bankName !== details.bankName || previous?.accountHolder !== details.accountHolder
+      || previous?.settlementMode !== details.settlementMode
       || previous?.amount !== details.amount || previous?.bankAccountMasked !== details.bankAccountMasked;
     const attemptChanged = previousAttempt?.id !== latestAttempt?.id || previousAttempt?.status !== latestAttempt?.status
       || previousAttempt?.amountVnd !== latestAttempt?.amountVnd
       || previousAttempt?.destinationFingerprint !== latestAttempt?.destinationFingerprint
-      || previousAttempt?.providerReference !== latestAttempt?.providerReference;
+      || previousAttempt?.providerReference !== latestAttempt?.providerReference
+      || previous?.simulationContent !== details.simulationContent;
     drawerDetailsRef.current = details;
     if (decisionChanged || attemptChanged) {
       setRevealedAccount(null);
@@ -358,6 +361,7 @@ function AdminPayoutsContent() {
   const drawerDetailsCurrent = Boolean(selectedPayout && drawerDetails?.payoutId === selectedPayout.id);
   const displayedStatus = drawerDetailsCurrent ? drawerDetails?.status as AdminPayoutStatus : selectedPayout?.status;
   const attempts = drawerDetailsCurrent ? drawerDetails?.attempts ?? [] : [];
+  const transferMode = getPayoutTransferMode(drawerDetailsCurrent ? drawerDetails?.settlementMode ?? null : null);
   const unknownAttempt = attempts.find((a) => a.status === 'UNKNOWN');
   const inProgressAttempt = attempts.find((a) => a.status === 'IN_PROGRESS');
   const verifiedAttempt = attempts.find((a) => a.status === 'VERIFIED_SENT');
@@ -370,7 +374,7 @@ function AdminPayoutsContent() {
   const canApprovePayout = canReviewPayout && displayedStatus === 'PENDING';
   const canRejectPayout = canReviewPayout;
   const canStartTransfer = Boolean(drawerReady && !drawerSyncing && !actionLoading && displayedStatus === 'APPROVED' && !hasBlockingAttempt
-    && drawerDetails?.hasBankSnapshot === true && Boolean(drawerDetails.approvedBy?.trim()));
+    && transferMode.actionsEnabled && drawerDetails?.hasBankSnapshot === true && Boolean(drawerDetails.approvedBy?.trim()));
   const settlementPayload = selectedPayout && settlementAttempt?.destinationFingerprint
     && settlementReference.length >= 3 && settlementReference.length <= 200
     ? {
@@ -380,9 +384,11 @@ function AdminPayoutsContent() {
       amountVnd: settlementAttempt.amountVnd,
       destinationFingerprint: settlementAttempt.destinationFingerprint,
       debitConfirmed: true as const,
+      ...transferMode.payload,
     }
     : null;
   const canSettlePayout = Boolean(drawerReady && !drawerSyncing && displayedStatus === 'APPROVED' && !actionLoading
+    && transferMode.actionsEnabled && (!transferMode.isSimulation || Boolean(drawerDetails?.simulationContent?.trim()))
     && drawerDetails?.hasBankSnapshot === true && Boolean(drawerDetails.approvedBy?.trim())
     && settlementPayload && debitConfirmed);
 
@@ -422,6 +428,7 @@ function AdminPayoutsContent() {
   const revealedBankAccount = revealedAccount?.payoutId === selectedPayout?.id ? revealedAccount?.value : null;
 
   const qr = revealedBankAccount && drawerDetails && drawerReady && displayedStatus === 'APPROVED'
+    && transferMode.canShowQr
     && inProgressAttempt?.startedByMe && inProgressAttempt.id === revealedAccount?.qrAttemptId
     && inProgressAttempt.amountVnd === drawerDetails.amount && !unknownAttempt && !verifiedAttempt
     && !attempts.some(attempt => attempt.status === 'SETTLED')
@@ -456,9 +463,9 @@ function AdminPayoutsContent() {
       const details = await refreshActiveDrawer(id);
       const attempt = details?.attempts?.find(candidate => candidate.attemptNumber === nextAttemptNumber);
       if (details?.status === 'APPROVED' && attempt?.status === 'IN_PROGRESS') {
-        if (attempt.startedByMe && drawerDetailsRef.current === details && activePayoutId.current === id) await revealBank(details);
+        if (transferMode.canShowQr && attempt.startedByMe && drawerDetailsRef.current === details && activePayoutId.current === id) await revealBank(details);
         toast(attempt.startedByMe ? 'success' : 'info', attempt.startedByMe
-          ? 'Lượt chuyển khoản đang được xử lý.'
+          ? transferMode.isSimulation ? 'Lượt mô phỏng đang được xử lý.' : 'Lượt chuyển khoản đang được xử lý.'
           : 'Admin khác đang xử lý. Không chuyển khoản lại.');
       } else {
         toast('error', 'Chưa thể xác minh trạng thái yêu cầu', details
@@ -708,7 +715,7 @@ function AdminPayoutsContent() {
                     <ShieldCheck className="size-3.5 text-primary" aria-hidden="true" />
                     Tài khoản nhận tiền
                   </p>
-                  {drawerDetails?.hasBankSnapshot && (
+                  {drawerDetails?.hasBankSnapshot && transferMode.canShowQr && (
                     <Button type="button" size="sm" variant="outline" loading={revealing}
                       disabled={!drawerReady || drawerSyncing || actionLoading || revealing}
                       onClick={() => revealedBankAccount ? setRevealedAccount(null) : void revealBank(drawerDetails)}>
@@ -724,6 +731,26 @@ function AdminPayoutsContent() {
                   <strong className="font-mono">{revealedBankAccount ?? drawerDetails?.bankAccountMasked ?? selectedPayout.bankAccountMasked}</strong>
                 </p>
               </div>
+
+              {transferMode.isSimulation && (
+                <div role="status" aria-label="Thông tin mô phỏng SePay" className="space-y-2 rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs">
+                  <p className="font-semibold">Mô phỏng trên SePay · Không chuyển tiền thật</p>
+                  {inProgressAttempt && (
+                    <>
+                      <p>Số tiền mô phỏng: <strong className="tabular-nums">{formatMoney(inProgressAttempt.amountVnd)}</strong></p>
+                      {drawerDetails?.simulationContent?.trim() ? (
+                        <p>Nội dung chuyển khoản chính xác:
+                          <code className="mt-1 block break-all whitespace-pre-wrap rounded-lg bg-background/70 px-2 py-1 font-mono">
+                            {drawerDetails.simulationContent}
+                          </code>
+                        </p>
+                      ) : (
+                        <p role="alert" className="font-medium">Chưa có nội dung mô phỏng chính xác. Tải lại chi tiết trước khi xác nhận.</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               {qr && drawerDetails && (qr.ok ? (
                 <div className="space-y-2 rounded-xl border border-border p-4 text-center">
@@ -789,9 +816,21 @@ function AdminPayoutsContent() {
 
               {displayedStatus === 'APPROVED' && drawerReady && (
                 <div className="space-y-3 rounded-xl border border-border/70 p-3.5">
-                  <p className="font-semibold">Bước 2 & 3: Chuyển khoản & Tất toán (tách người duyệt)</p>
+                  <p className="font-semibold">{!transferMode.actionsEnabled
+                    ? 'Chưa thể tiếp tục chi trả'
+                    : transferMode.isSimulation
+                      ? 'Bước 2 & 3: Mô phỏng & Ghi nhận (tách người duyệt)'
+                      : 'Bước 2 & 3: Chuyển khoản & Tất toán (tách người duyệt)'}</p>
 
-                  {unknownAttempt ? (
+                  {!transferMode.actionsEnabled ? (
+                    <p role="alert" className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs">
+                      Chưa xác định được chế độ chi trả. Cần đối soát trạng thái trước khi tiếp tục; các thao tác ngân hàng đang khóa.
+                    </p>
+                  ) : transferMode.isSimulation && unknownAttempt ? (
+                    <p role="status" className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs">
+                      Lượt mô phỏng cần được đọc lại trạng thái chính xác. Không đối soát chứng từ ngân hàng hoặc khởi tạo lượt khác.
+                    </p>
+                  ) : unknownAttempt ? (
                     <form key={unknownAttempt.id} className="space-y-3 rounded-xl border border-border p-3" onSubmit={prepareReconciliation} onChange={() => setReconciliation(null)}>
                       <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4" aria-hidden="true" />Lượt #{unknownAttempt.attemptNumber} đang chờ đối soát</p>
                       <p className="text-muted-foreground">Quản trị viên khác người khởi tạo cần kiểm tra chứng từ ngân hàng của đúng lệnh, số tiền và tài khoản nhận. Nếu lệnh còn chờ hoặc chưa thấy giao dịch, hãy giữ nguyên trạng thái.</p>
@@ -825,20 +864,25 @@ function AdminPayoutsContent() {
                     </form>
                   ) : !inProgressAttempt && !verifiedAttempt ? (
                     <div className="space-y-2">
-                      <p className="text-muted-foreground">Khởi tạo lượt chuyển khoản trước khi nhập mã UNC và xác nhận tất toán.</p>
+                      <p className="text-muted-foreground">{transferMode.isSimulation
+                        ? 'Khởi tạo lượt mô phỏng trước khi nhập mã tham chiếu trên SePay.'
+                        : 'Khởi tạo lượt chuyển khoản trước khi nhập mã UNC và xác nhận tất toán.'}</p>
                       <Button type="button" size="sm" disabled={!canStartTransfer} onClick={() => void handleStartTransfer()}>
                         <Play className="mr-1.5 size-3.5" aria-hidden="true" />
-                        Bắt đầu chuyển khoản
+                        {transferMode.isSimulation ? 'Bắt đầu mô phỏng' : 'Bắt đầu chuyển khoản'}
                       </Button>
                     </div>
                   ) : (
                     <div className="space-y-2.5">
                       <p className="text-muted-foreground">
-                        Xác nhận ghi nợ {formatMoney(settlementAttempt?.amountVnd ?? selectedPayout.amount)} tới tài khoản {drawerDetails?.bankAccountMasked || selectedPayout.bankAccountMasked}.
+                        {transferMode.isSimulation
+                          ? `Xác nhận giao dịch mô phỏng ${formatMoney(settlementAttempt?.amountVnd ?? selectedPayout.amount)} trên SePay. Không chuyển tiền thật.`
+                          : `Xác nhận ghi nợ ${formatMoney(settlementAttempt?.amountVnd ?? selectedPayout.amount)} tới tài khoản ${drawerDetails?.bankAccountMasked || selectedPayout.bankAccountMasked}.`}
                       </p>
+                      {transferMode.isSimulation && <Label htmlFor="payout-bank-reference">Mã tham chiếu trên SePay</Label>}
                       <Input
                         id="payout-bank-reference"
-                        aria-label="Mã tham chiếu ngân hàng"
+                        aria-label={transferMode.isSimulation ? 'Mã tham chiếu trên SePay' : 'Mã tham chiếu ngân hàng'}
                         value={verifiedAttempt ? settlementReference : bankReference}
                         readOnly={Boolean(verifiedAttempt)}
                         required
@@ -847,7 +891,7 @@ function AdminPayoutsContent() {
                         autoComplete="off"
                         disabled={actionLoading || drawerSyncing || settleReauthOpen}
                         onChange={(e) => setBankReference(e.target.value)}
-                        placeholder="Mã tham chiếu ngân hàng / số UNC..."
+                        placeholder={transferMode.isSimulation ? 'Nhập mã tham chiếu trên SePay…' : 'Mã tham chiếu ngân hàng / số UNC...'}
                       />
                       <label htmlFor="payout-debit-confirmed" className="flex items-start gap-2 leading-relaxed">
                         <input
@@ -859,14 +903,16 @@ function AdminPayoutsContent() {
                           disabled={actionLoading || drawerSyncing || settleReauthOpen}
                           onChange={(event) => setDebitConfirmed(event.target.checked)}
                         />
-                        Tôi đã kiểm tra sao kê và xác nhận đã ghi nợ đúng số tiền tới tài khoản nhận được che ở trên.
+                        {transferMode.isSimulation
+                          ? 'Tôi đã kiểm tra đúng số tiền và nội dung mô phỏng trên SePay. Không có lệnh chuyển tiền thật hoặc lệnh đang chờ.'
+                          : 'Tôi đã kiểm tra sao kê và xác nhận đã ghi nợ đúng số tiền tới tài khoản nhận được che ở trên.'}
                       </label>
                       <div className="flex flex-wrap gap-2">
                         <Button type="button" size="sm" disabled={!canSettlePayout} onClick={() => setSettleReauthOpen(true)}>
                           <CheckCircle2 className="mr-1.5 size-3.5" aria-hidden="true" />
-                          Xác nhận đã chi trả (Re-auth)
+                          {transferMode.isSimulation ? 'Xác nhận mô phỏng' : 'Xác nhận đã chi trả (Re-auth)'}
                         </Button>
-                        {inProgressAttempt && <Button type="button" size="sm" variant="outline" disabled={actionLoading || drawerSyncing} onClick={() => void handleMarkUncertain()}>
+                        {inProgressAttempt && !transferMode.isSimulation && <Button type="button" size="sm" variant="outline" disabled={actionLoading || drawerSyncing} onClick={() => void handleMarkUncertain()}>
                           Đánh dấu chưa rõ (UNKNOWN)
                         </Button>}
                       </div>
@@ -912,15 +958,18 @@ function AdminPayoutsContent() {
       />}
 
       <AdminReauthDialog
-        key={`settle:${selectedPayout?.id ?? ''}:${settlementAttempt?.id ?? ''}:${settlementAttempt?.status ?? ''}:${settlementReference}`}
+        key={`settle:${selectedPayout?.id ?? ''}:${settlementAttempt?.id ?? ''}:${settlementAttempt?.status ?? ''}:${drawerDetails?.settlementMode ?? 'unknown'}:${settlementReference}`}
         open={settleReauthOpen}
         onOpenChange={setSettleReauthOpen}
-        actionTitle="Xác nhận tất toán chi trả Creator"
+        actionTitle={transferMode.isSimulation ? 'Xác nhận mô phỏng chi trả Creator' : 'Xác nhận tất toán chi trả Creator'}
+        actionDescription={transferMode.isSimulation
+          ? 'Mô phỏng trên SePay · Không chuyển tiền thật. Xác nhận đúng mã tham chiếu, số tiền và nội dung của lượt này.'
+          : undefined}
         operation="PAYOUT_SETTLE"
         targetId={selectedPayout?.id ?? ''}
         getPayload={() => settlementPayload ?? {}}
         requireReason
-        confirmLabel="Hoàn tất chi trả (PAID)"
+        confirmLabel={transferMode.isSimulation ? 'Ghi nhận mô phỏng' : 'Hoàn tất chi trả (PAID)'}
         onVerified={async ({ reauthToken, reason }) => {
           if (!selectedPayout || !settlementAttempt || !settlementPayload || !debitConfirmed) return true;
           const note = reason.trim();
@@ -938,12 +987,13 @@ function AdminPayoutsContent() {
             reauthToken,
             bankReference: reference,
             note,
+            ...transferMode.payload,
           }).catch(() => null);
           try {
             const details = await refreshActiveDrawer(id);
             const settledAttempt = details?.attempts?.find(attempt => attempt.id === attemptId);
             if (details?.status === 'PAID' && details.settlementReference === reference && settledAttempt?.status === 'SETTLED') {
-              toast('success', 'Chi trả đã được xác nhận hoàn tất');
+              toast('success', transferMode.isSimulation ? 'Giao dịch mô phỏng đã được ghi nhận' : 'Chi trả đã được xác nhận hoàn tất');
             } else {
               toast('error', 'Chưa thể xác minh kết quả chi trả', details
                 ? 'Chi tiết mới nhất đã được tải. Kiểm tra trạng thái hiện tại trước khi tiếp tục.'

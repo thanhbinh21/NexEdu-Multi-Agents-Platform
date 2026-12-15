@@ -8,6 +8,7 @@ import { AuthGuard, CreatorGuard } from '@lms/nestjs-common';
 import { checkCreatorMutationEligibility } from '../lib/auth-client.js';
 import { ActiveAccountGuard } from '../auth/active-account.guard.js';
 import { summarizeCreatorEarnings } from './earnings-summary.js';
+import { classifyOrderSources, payoutMode } from '../lib/payout-source.js';
 import { expireOverduePendingOrders, expirePendingOrdersById } from '../lib/order-expiry.js';
 import type { Prisma } from '../generated/prisma/index.js';
 
@@ -29,6 +30,7 @@ interface CreatorEarningStatement {
   payoutAllocationAmount: number | null;
   reservedAmount: number;
   withdrawnAmount: number;
+  sourceMode: 'test' | 'live' | null;
   availableAt: Date | null;
   createdAt: Date;
 }
@@ -163,6 +165,7 @@ export class EarningsController {
       select: { id: true, status: true, amount: true, courseTitle: true, productTitle: true },
     });
     const orderById = new Map(orders.map((order) => [order.id, order]));
+    const sourceByOrder = await classifyOrderSources(this.prisma, earnings.map((earning) => earning.orderId));
 
     return earnings.map((earning) => {
       const order = orderById.get(earning.orderId);
@@ -191,6 +194,7 @@ export class EarningsController {
         payoutAllocationAmount: reservedAmount + withdrawnAmount,
         reservedAmount,
         withdrawnAmount,
+        sourceMode: sourceByOrder.get(earning.orderId) ?? null,
         availableAt: earning.availableAt,
         createdAt: earning.createdAt,
       };
@@ -208,13 +212,11 @@ export class EarningsController {
     try {
       const earnings = await this.listCreatorEarnings(instructorId);
 
-      const response: ApiResponse<
-        CreatorEarningStatement[]
-      > = {
+      const response: ApiResponse<Omit<CreatorEarningStatement, 'sourceMode'>[]> = {
         success: true,
         code: 200,
         message: 'Đã tải thông tin doanh thu.',
-        data: earnings,
+        data: earnings.map(({ sourceMode: _sourceMode, ...statement }) => statement),
         trace_id: traceId,
       };
       return res.status(200).json(response);
@@ -327,7 +329,7 @@ export class EarningsController {
 
     try {
       const earnings = await this.listCreatorEarnings(instructorId);
-      const summary = summarizeCreatorEarnings(earnings);
+      const summary = summarizeCreatorEarnings(earnings, payoutMode());
       const response: ApiResponse<typeof summary> = {
         success: true,
         code: 200,
