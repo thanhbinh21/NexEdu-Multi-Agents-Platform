@@ -591,12 +591,14 @@ describe('NotificationEventsService registered event handlers', () => {
       where: { eventId: event.event_id },
       create: expect.objectContaining({
         userId: 'creator-1', type: 'PAYOUT_UPDATED', status: 'SENT',
+        title: 'Yêu cầu rút tiền đã hoàn tất',
+        body: 'Quản trị viên đã xác nhận chi trả cho yêu cầu rút tiền của bạn.',
         metadata: expect.objectContaining({ payoutId: event.data.payout_id, status: 'PAID' }),
       }),
     }));
   });
 
-  it('clearly labels simulated payouts and says no real transfer occurred', async () => {
+  it('uses the same payout copy and retains simulation metadata', async () => {
     const event = envelope('payout-simulation-event-1', TOPICS.PAYOUT_STATUS_CHANGED, {
       payout_id: '123e4567-e89b-12d3-a456-426614174002',
       creator_id: 'creator-1',
@@ -612,7 +614,7 @@ describe('NotificationEventsService registered event handlers', () => {
       create: expect.objectContaining({
         userId: 'creator-1', type: 'PAYOUT_UPDATED', status: 'SENT',
         title: 'Yêu cầu rút tiền đã hoàn tất',
-        body: 'Đã ghi nhận chi trả. Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.',
+        body: 'Quản trị viên đã xác nhận chi trả cho yêu cầu rút tiền của bạn.',
         metadata: expect.objectContaining({ payoutId: event.data.payout_id, status: 'PAID', simulation: true }),
       }),
     }));

@@ -2,30 +2,50 @@ import { describe, expect, it } from 'vitest';
 import { getNextPayoutAttemptNumber, getPayoutTransferMode } from './payout-transfer-mode';
 
 describe('payout transfer mode', () => {
-  it('fails closed without an explicit mode, disables QR for every source, and binds simulation mode', async () => {
-    expect(getPayoutTransferMode('test')).toEqual({
+  it('keeps settlement mode from the owner while restricting a test build to a demo QR', () => {
+    expect(getPayoutTransferMode('live', 'test')).toEqual({
       actionsEnabled: true,
-      canShowQr: false,
+      canShowQr: true,
+      isSimulation: false,
+      payload: {},
+      qrMode: 'test',
+    });
+    expect(getPayoutTransferMode('test', 'live')).toEqual({
+      actionsEnabled: true,
+      canShowQr: true,
       isSimulation: true,
       payload: { simulation: true },
+      qrMode: 'test',
     });
-    expect(getPayoutTransferMode('live')).toEqual({
+  });
+
+  it('shows a live QR only when the source is explicitly live', () => {
+    expect(getPayoutTransferMode('live', 'live')).toEqual({
+      actionsEnabled: true,
+      canShowQr: true,
+      isSimulation: false,
+      payload: {},
+      qrMode: 'live',
+    });
+  });
+
+  it('disables QR for an unknown build mode without changing owner settlement actions', () => {
+    expect(getPayoutTransferMode('live', 'other')).toEqual({
       actionsEnabled: true,
       canShowQr: false,
       isSimulation: false,
       payload: {},
+      qrMode: null,
     });
-    expect(getPayoutTransferMode(null)).toEqual({
+  });
+
+  it('fails closed for unknown owner modes even when the build requests demo QR', () => {
+    expect(getPayoutTransferMode(null, 'test')).toEqual({
       actionsEnabled: false,
       canShowQr: false,
       isSimulation: false,
       payload: {},
-    });
-    expect(getPayoutTransferMode(undefined)).toEqual({
-      actionsEnabled: false,
-      canShowQr: false,
-      isSimulation: false,
-      payload: {},
+      qrMode: null,
     });
   });
 });

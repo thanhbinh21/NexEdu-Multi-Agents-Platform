@@ -17,7 +17,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { getNextPayoutAttemptNumber, getPayoutTransferMode } from '@/lib/creator/payout-transfer-mode';
-import { getPayoutSimulationPresentation } from '@/lib/creator/creator-earnings';
+import { QRCodeSVG } from 'qrcode.react';
+import { buildDemoVietQrPayload, buildPayoutVietQrPayload } from '@/lib/vietqr';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   approveManualAdminPayoutAction,
@@ -384,7 +385,6 @@ function AdminPayoutsContent() {
   const transferMode = getPayoutTransferMode(drawerDetailsCurrent ? drawerDetails?.settlementMode ?? null : null);
   const isSimulatedPayout = selectedPayout?.simulation === true || (drawerDetailsCurrent && drawerDetails?.simulation === true)
     || transferMode.isSimulation;
-  const payoutSimulationPresentation = getPayoutSimulationPresentation(displayedStatus ?? '', isSimulatedPayout);
   const attempts = drawerDetailsCurrent ? drawerDetails?.attempts ?? [] : [];
   const unknownAttempt = attempts.find((a) => a.status === 'UNKNOWN');
   const inProgressAttempt = attempts.find((a) => a.status === 'IN_PROGRESS');
@@ -444,6 +444,22 @@ function AdminPayoutsContent() {
   }
 
   const revealedBankAccount = revealedAccount?.payoutId === selectedPayout?.id ? revealedAccount?.value : null;
+
+  function payoutQr() {
+    if (!drawerReady || displayedStatus !== 'APPROVED' || !drawerDetails?.hasBankSnapshot
+      || !inProgressAttempt || unknownAttempt || verifiedAttempt || !transferMode.canShowQr) return null;
+    const memo = drawerDetails.simulationContent?.trim();
+    if (!memo || inProgressAttempt.amountVnd !== drawerDetails.amount) return null;
+    const amountVnd = inProgressAttempt.amountVnd;
+    if (transferMode.qrMode === 'test' || isSimulatedPayout) return buildDemoVietQrPayload(amountVnd, memo);
+    if (!revealedBankAccount) return null;
+    const result = buildPayoutVietQrPayload({
+      bankName: drawerDetails.bankName, accountNumber: revealedBankAccount,
+      amountVnd, payoutId: drawerDetails.payoutId, memo,
+    });
+    return result.ok ? result.payload : null;
+  }
+  const qrPayload = payoutQr();
 
   async function revealBank(details: AdminPayoutTransferDetailsDto) {
     const version = detailLoadVersion.current;
@@ -619,7 +635,6 @@ function AdminPayoutsContent() {
                   </TableHeader>
                   <TableBody>
                     {items.map((payout) => {
-                      const simulationPresentation = getPayoutSimulationPresentation(payout.status, payout.simulation);
                       return (
                         <TableRow key={payout.id}>
                           <TableCell>
@@ -631,14 +646,8 @@ function AdminPayoutsContent() {
                           <TableCell>
                             <StatusBadge
                               status={payout.status}
-                              customLabel={simulationPresentation?.statusLabel}
                               size="sm"
                             />
-                            {simulationPresentation?.noTransferMessage && (
-                              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                                {simulationPresentation.noTransferMessage}
-                              </p>
-                            )}
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground">{formatCreatedAt(payout.createdAt)}</TableCell>
                           <TableCell className="text-right">
@@ -696,22 +705,10 @@ function AdminPayoutsContent() {
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge
                   status={displayedStatus ?? selectedPayout.status}
-                  customLabel={payoutSimulationPresentation?.statusLabel}
                   size="sm"
                 />
-                {drawerDetails?.approvedBy && (
-                  <Badge variant="outline">Đã duyệt: {drawerDetails.approvedBy === 'SYSTEM_AUTO_APPROVE' ? 'Tự động' : 'Admin duyệt'}</Badge>
-                )}
-                {displayedStatus === 'PAID' && drawerDetails?.processedBy && (
-                  <Badge variant="outline">Đã ghi nhận chi trả</Badge>
-                )}
               </div>
 
-              {payoutSimulationPresentation && (
-                <p role="status" className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs leading-relaxed">
-                  {payoutSimulationPresentation.noTransferMessage}
-                </p>
-              )}
 
               {/* Masked / Gated Bank Info */}
               <div className="rounded-xl border border-border/70 bg-muted/25 p-3.5 space-y-2">
@@ -738,28 +735,28 @@ function AdminPayoutsContent() {
               </div>
 
               {displayedStatus === 'APPROVED' && drawerDetailsCurrent && (
-                <div role="status" aria-label="Thông tin chi trả" className="space-y-2 rounded-xl border border-border/70 bg-muted/25 p-3.5 text-xs">
-                  <p className="font-semibold">Thông tin chi trả</p>
-                  <p>Số tiền: <strong className="tabular-nums">{formatMoney(settlementAttempt?.amountVnd ?? drawerDetails?.amount ?? selectedPayout.amount)}</strong></p>
-                  <p>Nội dung chuyển khoản:
-                    {drawerDetails?.simulationContent?.trim() ? (
-                      <code className="mt-1 block break-all whitespace-pre-wrap rounded-lg bg-background/70 px-2 py-1 font-mono">{drawerDetails.simulationContent}</code>
-                    ) : <span role="alert" className="ml-1 font-medium">Chưa thể xác minh nội dung. Tải lại trước khi tiếp tục.</span>}
-                  </p>
-                  {isSimulatedPayout && <p className="font-medium text-amber-800">Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.</p>}
+                <div role="status" aria-label="Thông tin chi trả" className="flex flex-wrap items-center gap-4 rounded-xl border border-border/70 bg-muted/25 p-3.5 text-sm">
+                  {qrPayload && (
+                    <QRCodeSVG value={qrPayload} size={168} marginSize={4} role="img" aria-label="VietQR chi trả" className="shrink-0 rounded-lg bg-white" />
+                  )}
+                  <div className="min-w-0 flex-1 basis-52 space-y-2">
+                    <p className="font-semibold">Thông tin chi trả</p>
+                    <p>Số tiền: <strong className="tabular-nums">{formatMoney(settlementAttempt?.amountVnd ?? drawerDetails?.amount ?? selectedPayout.amount)}</strong></p>
+                    <p>Nội dung chuyển khoản:
+                      {drawerDetails?.simulationContent?.trim() ? (
+                        <code className="mt-1 block break-all whitespace-pre-wrap rounded-lg bg-background/70 px-2 py-1 font-mono">{drawerDetails.simulationContent}</code>
+                      ) : <span role="alert" className="ml-1 font-medium">Chưa thể xác minh nội dung. Tải lại trước khi tiếp tục.</span>}
+                    </p>
+                  </div>
                 </div>
               )}
 
-              {/* Attempts History */}
-              <div className="space-y-2">
-                <p className="font-semibold">Lịch sử chuyển khoản ({attempts.length})</p>
-                {attempts.length === 0 ? (
-                  <p className="text-muted-foreground">Chưa có lượt chuyển khoản nào.</p>
-                ) : (
-                  attempts.map((a) => (
+              {attempts.length > 0 && !(attempts.length === 1 && inProgressAttempt) && <details className="space-y-2">
+                <summary className="cursor-pointer font-semibold">Lịch sử chuyển khoản ({attempts.length})</summary>
+                  {attempts.map((a) => (
                     <div key={a.id} className="flex items-center justify-between gap-2 rounded-xl border border-border/70 p-2.5">
                       <div>
-                        <p className="font-semibold">Lượt #{a.attemptNumber} · {a.status === 'IN_PROGRESS' ? 'Đang xử lý' : a.status === 'UNKNOWN' ? 'Chờ đối soát' : a.status === 'VERIFIED_SENT' ? 'Đã xác minh' : a.status === 'SETTLED' ? 'Hoàn tất' : a.status === 'FAILED' ? 'Không thực hiện' : 'Đang cập nhật'}</p>
+                        <p className="font-semibold">Lượt #{a.attemptNumber}</p>
                         <p className="font-mono text-muted-foreground">{a.providerReference || 'Chưa có mã tham chiếu'}</p>
                         {a.reconciliationOutcome && <p className="text-muted-foreground">
                           {a.reconciliationOutcome === 'VERIFIED_SENT'
@@ -771,9 +768,8 @@ function AdminPayoutsContent() {
                         {a.status === 'IN_PROGRESS' ? 'Đang xử lý' : a.status === 'UNKNOWN' ? 'Chờ đối soát' : a.status === 'VERIFIED_SENT' ? 'Đã xác minh' : a.status === 'SETTLED' ? 'Hoàn tất' : a.status === 'FAILED' ? 'Không thực hiện' : 'Đang cập nhật'}
                       </Badge>
                     </div>
-                  ))
-                )}
-              </div>
+                  ))}
+              </details>}
 
               {/* Lifecycle Controls */}
               {canReviewPayout && (
@@ -850,7 +846,6 @@ function AdminPayoutsContent() {
                     </div>
                   ) : (
                     <div className="space-y-2.5">
-                      <p className="text-muted-foreground">Nhập mã tham chiếu của giao dịch {formatMoney(settlementAttempt?.amountVnd ?? selectedPayout.amount)} tới tài khoản {drawerDetails?.bankAccountMasked || selectedPayout.bankAccountMasked}.</p>
                       <Label htmlFor="payout-bank-reference">Mã tham chiếu giao dịch</Label>
                       <Input
                         id="payout-bank-reference"
@@ -920,9 +915,7 @@ function AdminPayoutsContent() {
         open={settleReauthOpen}
         onOpenChange={setSettleReauthOpen}
         actionTitle="Xác nhận chi trả Creator"
-        actionDescription={isSimulatedPayout
-          ? 'Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.'
-          : 'Xác nhận ngân hàng đã ghi nợ đúng số tiền tới đúng tài khoản nhận.'}
+        actionDescription="Xác nhận đã đối chiếu số tiền, tài khoản nhận và mã tham chiếu với giao dịch đã ghi nợ."
         operation="PAYOUT_SETTLE"
         targetId={selectedPayout?.id ?? ''}
         getPayload={() => settlementPayload ?? {}}

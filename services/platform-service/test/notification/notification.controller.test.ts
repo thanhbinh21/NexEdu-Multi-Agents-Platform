@@ -221,6 +221,21 @@ describe('NotificationController', () => {
   });
 
   describe('listMyNotifications', () => {
+    it('shows the current payout wording for historical paid notifications', async () => {
+      const json = vi.fn();
+      const res: any = { status: vi.fn().mockReturnValue({ json }), locals: { userId: 'creator-1' } };
+      prismaMock.notification.findMany.mockResolvedValue([{
+        type: 'PAYOUT_UPDATED', metadata: { status: 'PAID', simulation: true }, body: 'Dữ liệu kiểm thử',
+      }]);
+      prismaMock.notification.count.mockResolvedValue(1);
+      await notificationController.listMyNotifications({ query: {}, headers: {} } as any, res);
+      expect(json.mock.calls[0][0].data.items[0]).toMatchObject({
+        title: 'Yêu cầu rút tiền đã hoàn tất',
+        body: 'Quản trị viên đã xác nhận chi trả cho yêu cầu rút tiền của bạn.',
+        metadata: { status: 'PAID', simulation: true },
+      });
+    });
+
     it('should return empty list when no notifications found', async () => {
       const req: any = { query: {}, headers: {} };
       const jsonMock = vi.fn();

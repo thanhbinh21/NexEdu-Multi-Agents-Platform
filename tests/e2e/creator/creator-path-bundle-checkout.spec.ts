@@ -522,7 +522,10 @@ test('one development Creator Path order unlocks and navigates its unique pinned
       if (paymentConfig!.sandboxQrEnabled) {
         await expect(checkoutDialog.getByRole('img', { name: 'Mã QR thanh toán lộ trình' })).toBeVisible();
       } else {
-        await expect(checkoutDialog.getByText('Thanh toán kiểm thử · Không chuyển tiền thật', { exact: true })).toBeVisible();
+        const paymentDetails = checkoutDialog.locator('dl').last();
+        await expect(paymentDetails.getByText('Số tiền', { exact: true })).toBeVisible();
+        await expect(paymentDetails.getByText('Nội dung thanh toán', { exact: true })).toBeVisible();
+        await expect(paymentDetails).not.toContainText(/kiểm thử|sandbox|demo|mô phỏng|giả lập/i);
         await expect(checkoutDialog.locator('img')).toHaveCount(0);
       }
       await orderPage.getByRole('button', { name: 'Thoát', exact: true }).click();

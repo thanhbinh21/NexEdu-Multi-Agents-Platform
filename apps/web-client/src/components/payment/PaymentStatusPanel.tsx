@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { PaymentQr } from './PaymentQr';
 import { CheckCircle2, Clock3, ExternalLink, Loader2, RefreshCw, XCircle } from 'lucide-react';
 import { getEnrollmentStatusAction } from '@/app/actions/learning';
 import {
@@ -270,8 +271,7 @@ export function PaymentStatusPanel({
                 {qrExpired || qrExpiryUnknown || !paymentInfo.qrCodeUrl ? (
                   <div className="flex aspect-square items-center justify-center rounded-xl border border-amber-200 bg-amber-50 px-4 text-center text-sm font-semibold text-amber-800">{qrExpired ? 'Mã QR đã hết hạn' : 'Chưa có mã QR trực tiếp'}</div>
                 ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={paymentInfo.qrCodeUrl} alt="Mã QR thanh toán chuyển khoản" className="aspect-square w-full rounded-lg border border-slate-100 object-contain" />
+                  <PaymentQr info={paymentInfo} label="Mã QR thanh toán chuyển khoản" className="aspect-square w-full rounded-lg border border-slate-100 object-contain" />
                 )}
               </div>
               <div className="min-w-0 space-y-1 break-words text-sm">

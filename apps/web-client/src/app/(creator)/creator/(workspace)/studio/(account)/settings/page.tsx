@@ -43,7 +43,6 @@ import {
   getCreatorPayoutAmountMaximum,
   getCreatorPayoutHistoryDescription,
   getCreatorPayoutStatusLabel,
-  getPayoutSimulationPresentation,
 } from '@/lib/creator/creator-earnings';
 import {
   creatorPayoutIntentStorageKey,
@@ -771,7 +770,7 @@ export default function InstructorChannelSettingsPage() {
                     </TableHeader>
                     <TableBody>
                       {payouts.map((item) => {
-                        const simulationPresentation = getPayoutSimulationPresentation(item.status, item.simulation);
+                        const statusLabel = getCreatorPayoutStatusLabel(item.status, item.attempts?.[0]?.status);
                         return (
                           <TableRow key={item.id} className="border-b border-white/50 hover:bg-white/40">
                             <TableCell className="px-3 py-2.5 align-top">
@@ -782,14 +781,10 @@ export default function InstructorChannelSettingsPage() {
                             <TableCell className="px-3 py-2.5 align-top">
                               <StatusBadge
                                 status={item.status}
-                                customLabel={simulationPresentation?.statusLabel}
+                                customLabel={item.status === 'PAID' ? statusLabel : undefined}
                                 size="sm"
                               />
-                              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                                {item.simulation === true
-                                  ? 'Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.'
-                                  : getCreatorPayoutStatusLabel(item.status, item.attempts?.[0]?.status)}
-                              </p>
+                              {item.status !== 'PAID' && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{statusLabel}</p>}
                             </TableCell>
                             <TableCell className="px-3 py-2.5 align-top text-xs leading-relaxed text-muted-foreground">
                               {item.transferStartedAt && <p>Bắt đầu xử lý: {formatDateVi(item.transferStartedAt)}</p>}

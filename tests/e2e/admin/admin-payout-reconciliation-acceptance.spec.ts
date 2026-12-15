@@ -65,7 +65,6 @@ async function ensureFixture(f: Fixture) {
 async function ensureUnknown(f: Fixture) {
   let row = await read(f);
   if (row.status === 'PENDING') expect((await api(tokens[0], url(f), 'PATCH', { status: 'APPROVED' })).code).toBe(200);
-  if (!row.attempts.length) expect((await api(tokens[0], url(f) + '/transfer/start', 'POST', {}, fixtureId(f.key + '-start'))).code).toBe(201);
   row = await read(f);
   const original = row.attempts[0];
   if (original.status === 'IN_PROGRESS') expect((await api(tokens[0], url(f) + '/transfer/uncertain', 'POST',
@@ -101,14 +100,13 @@ async function password(page: Page) {
   try { await input.fill(admins[1].password); } catch { throw new Error('Scoped Admin reauthentication field unavailable'); }
 }
 async function settle(page: Page, f: Fixture, ref: string) {
-  const reference = page.getByLabel('Mã tham chiếu ngân hàng');
+  const reference = page.getByLabel('Mã tham chiếu giao dịch');
   if (await reference.getAttribute('readonly') === null) await reference.fill(ref);
   else await expect(reference).toHaveValue(ref);
-  await page.getByRole('checkbox', { name: /Tôi đã kiểm tra sao kê/ }).check();
-  await page.getByRole('button', { name: /Xác nhận đã chi trả/ }).click();
+  await page.getByRole('button', { name: 'Xác nhận chi trả', exact: true }).click();
   await page.locator('#admin-reauth-reason').fill(settlementNote);
   await password(page);
-  await page.getByRole('button', { name: 'Hoàn tất chi trả (PAID)' }).click();
+  await page.getByRole('dialog').filter({ has: page.locator('#admin-reauth-password') }).getByRole('button', { name: 'Xác nhận chi trả', exact: true }).click();
   await expect.poll(async () => (await read(f)).status, { timeout: 40_000 }).toBe('PAID');
   const ledger = await read(f);
   expect(ledger.settlementReference).toBe(ref);
@@ -222,17 +220,14 @@ test.describe('two-Admin payout evidence through the Development Gateway', () =>
       expect(recorded.allocations[0].status).toBe('RESERVED');
       if (outcome === 'SENT') {
         expect((await api(tokens[0], url(f) + '/transfer/start', 'POST', {}, randomUUID())).code).toBe(409);
-        await expect(page.getByLabel('Mã tham chiếu ngân hàng')).toHaveValue(ref);
+        await expect(page.getByLabel('Mã tham chiếu giao dịch')).toHaveValue(ref);
       } else {
-        if (recorded.attempts.length === 1) {
-          await page.getByRole('button', { name: 'Bắt đầu chuyển khoản' }).click();
-          await expect(page.getByRole('img', { name: /VietQR/ })).toBeVisible();
-          await expect(page.getByLabel('Mã tham chiếu ngân hàng')).toHaveValue('');
-        }
+        await expect(page.getByRole('img', { name: /VietQR/ })).toBeVisible();
+        await expect(page.getByLabel('Mã tham chiếu giao dịch')).toHaveValue('');
         await expect.poll(async () => (await read(f)).attempts.length).toBe(2);
         expect((await api(tokens[1], url(f) + '/transfer/start', 'POST', {}, randomUUID())).code).toBe(409);
-        await page.getByLabel('Mã tham chiếu ngân hàng').fill(ref);
-        await expect(page.getByRole('img', { name: /VietQR/ })).toHaveCount(0);
+        await page.getByLabel('Mã tham chiếu giao dịch').fill(ref);
+        await expect(page.getByRole('img', { name: /VietQR/ })).toBeVisible();
       }
       await settle(page, f, ref);
     }

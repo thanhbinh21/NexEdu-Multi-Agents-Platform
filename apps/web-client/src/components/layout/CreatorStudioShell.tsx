@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, useTransition, type ComponentType } from 'react';
 import Image from 'next/image';
+import { PaymentDemoNotice } from '@/components/shared/payment-demo-notice';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { FocusTrap } from 'focus-trap-react';
@@ -320,6 +321,7 @@ function CreatorStudioShellContent({ user, children }: { user: CreatorStudioUser
           </div>
         </header>
 
+        <PaymentDemoNotice />
         {mobileOpen && !isDesktop && (
           <FocusTrap
             focusTrapOptions={{

@@ -25,20 +25,9 @@ import {
 import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 import { formatVnd } from '@/lib/format';
 import { withReturnIntent } from '@/lib/return-intent';
+import { PaymentQr } from './PaymentQr';
 
 const POLL_INTERVAL_MS = 5_000;
-
-function getCleanQrUrl(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.hostname.includes('vietqr.app')) {
-      parsed.searchParams.set('showinfo', 'false');
-    }
-    return parsed.toString();
-  } catch {
-    return rawUrl;
-  }
-}
 
 type EnrollmentState = 'UNKNOWN' | 'NOT_ENROLLED' | 'ACTIVE' | 'REVOKED' | 'ERROR';
 
@@ -462,10 +451,9 @@ export function CourseCheckoutModal({
                 <div className="flex flex-col items-center gap-3 rounded-2xl border border-border/70 bg-white p-3.5 sm:p-4">
                   <div className="flex size-48 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 sm:size-52">
                     {paymentInfo.qrCodeUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={getCleanQrUrl(paymentInfo.qrCodeUrl)}
-                        alt="Mã QR thanh toán chuyển khoản"
+                      <PaymentQr
+                        info={paymentInfo}
+                        label="Mã QR thanh toán chuyển khoản"
                         className="size-full object-contain"
                       />
                     ) : (

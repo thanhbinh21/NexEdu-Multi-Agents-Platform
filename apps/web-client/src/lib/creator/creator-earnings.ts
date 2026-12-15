@@ -61,16 +61,8 @@ export function getCreatorEarningStatusLabel(earning: CreatorEarningPayoutFields
   return 'Đang cập nhật';
 }
 
-export function getPayoutSimulationPresentation(status: string, simulation?: boolean) {
-  if (status !== 'PAID' || simulation !== true) return null;
-  return {
-    statusLabel: 'Đã ghi nhận chi trả',
-    noTransferMessage: 'Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.',
-  };
-}
-
-export function getCreatorPayoutStatusLabel(status: string, attemptStatus?: string, simulation?: boolean): string {
-  if (status === 'PAID') return getPayoutSimulationPresentation(status, simulation)?.statusLabel ?? 'Đã chi';
+export function getCreatorPayoutStatusLabel(status: string, attemptStatus?: string): string {
+  if (status === 'PAID') return 'Đã chi trả';
   if (status === 'PENDING') return 'Chờ duyệt';
   if (status === 'REJECTED') return 'Đã từ chối. Hãy kiểm tra thông tin nhận tiền và liên hệ hỗ trợ trước khi gửi lại.';
   if (status !== 'APPROVED') return 'Đang cập nhật';

@@ -492,6 +492,7 @@ export default function AdminSystemConfigPage() {
                     <p className="text-xs text-muted-foreground">Cổng mặc định</p>
                     <p className="mt-1 font-mono text-sm font-bold text-foreground">
                       {formatStoredValue(configMap.get('payment_provider')?.value ?? 'SEPAY')}
+                      {process.env.NEXT_PUBLIC_SEPAY_MODE === 'test' && ' · Test Mode'}
                     </p>
                   </div>
                   <div className="rounded-xl border border-white/70 bg-white/60 p-3.5">

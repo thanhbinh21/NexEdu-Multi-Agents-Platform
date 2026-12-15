@@ -3,6 +3,7 @@ import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
 import Image from 'next/image';
+import { PaymentQr } from '@/components/payment/PaymentQr';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, useTransition } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Clock3, ExternalLink, List, Loader2, LockKeyhole, Network, RefreshCw, Route } from 'lucide-react';
@@ -898,9 +899,11 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
             <Button className="w-full" disabled={checkoutLoading || Boolean(checkoutError) || !quote.quoteId} onClick={() => { void createOrder(); }}>Tạo đơn và thanh toán một lần</Button>
           </div>}
           {activeOrder && <div className="space-y-4">
-            {activeOrder.paymentInfo?.qrCodeUrl ? (
-              <div className="grid gap-4 rounded-xl border bg-background/80 p-4 text-sm sm:grid-cols-[minmax(0,176px)_minmax(0,1fr)] sm:items-center">
-                <img src={activeOrder.paymentInfo.qrCodeUrl} alt="Mã QR thanh toán lộ trình" className="mx-auto w-44 max-w-full rounded-lg border bg-white p-2" />
+            {activeOrder.paymentInfo ? (
+              <div className={`rounded-xl border bg-background/80 p-4 text-sm ${activeOrder.paymentInfo.qrCodeUrl ? 'grid gap-4 sm:grid-cols-[176px_minmax(0,1fr)] sm:items-center' : ''}`}>
+                {activeOrder.paymentInfo.qrCodeUrl && (
+                  <PaymentQr info={activeOrder.paymentInfo} label="Mã QR thanh toán lộ trình" className="mx-auto aspect-square h-auto w-44 max-w-full rounded-lg border bg-white p-2" />
+                )}
                 <dl className="min-w-0 space-y-3">
                   {activeOrder.paymentInfo.accountNumber && (
                     <div>
@@ -910,38 +913,18 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                     </div>
                   )}
                   <div>
-                    <dt className="text-muted-foreground">Số tiền chuyển khoản</dt>
+                    <dt className="text-muted-foreground">Số tiền</dt>
                     <dd className="font-semibold">{activeOrder.amount.toLocaleString('vi-VN')}đ</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">Nội dung chuyển khoản</dt>
+                    <dt className="text-muted-foreground">Nội dung thanh toán</dt>
                     <dd className="select-all break-all font-mono font-medium">{activeOrder.paymentInfo.paymentCode}</dd>
                   </div>
+                  <div>
+                    <dt className="text-muted-foreground">Hạn thanh toán</dt>
+                    <dd>{new Date(activeOrder.paymentInfo.expiresAt).toLocaleTimeString('vi-VN')}</dd>
+                  </div>
                 </dl>
-              </div>
-            ) : activeOrder.paymentInfo?.environment === 'test' ? (
-              <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-slate-700">
-                <div>
-                  <p className="font-semibold text-sky-900">Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật</p>
-                  <p className="mt-1">Khoản thanh toán này không tạo giao dịch tiền thật.</p>
-                </div>
-                <p>Số tiền: <strong>{activeOrder.amount.toLocaleString('vi-VN')}đ</strong></p>
-                <div className="rounded-lg border border-sky-200 bg-white p-3">
-                  <p className="font-semibold text-sky-900">Nội dung thanh toán</p>
-                  <p className="mt-1 select-all break-all font-mono font-semibold">{activeOrder.paymentInfo.paymentCode}</p>
-                </div>
-                <p className="text-xs">Quyền học cập nhật sau khi hệ thống ghi nhận thanh toán.</p>
-                <p className="text-xs text-muted-foreground">Đơn hết hạn lúc {new Date(activeOrder.paymentInfo.expiresAt).toLocaleTimeString('vi-VN')}.</p>
-              </div>
-            ) : activeOrder.paymentInfo ? (
-              <div className="grid gap-4 sm:grid-cols-[180px_1fr]">
-                <div className="space-y-2 text-sm">
-                  <p>Chuyển khoản đúng số tiền <strong>{activeOrder.amount.toLocaleString('vi-VN')}đ</strong> với nội dung <strong className="font-mono">{activeOrder.paymentInfo.paymentCode}</strong>.</p>
-                  {activeOrder.paymentInfo.bankName && activeOrder.paymentInfo.accountNumber && activeOrder.paymentInfo.accountName
-                    ? <p>{activeOrder.paymentInfo.bankName} · {activeOrder.paymentInfo.accountNumber} · {activeOrder.paymentInfo.accountName}</p>
-                    : null}
-                  <p className="text-xs text-muted-foreground">Đơn hết hạn lúc {new Date(activeOrder.paymentInfo.expiresAt).toLocaleTimeString('vi-VN')}.</p>
-                </div>
               </div>
             ) : null}
             {orderStatus === 'PENDING' && activeOrder.paymentInfo?.expiresAt && (

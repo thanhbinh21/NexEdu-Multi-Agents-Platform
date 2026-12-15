@@ -9,6 +9,17 @@ import { EmailDeliveryError, isAdminEmailDeliveryReceipt, isResendMessageId, typ
 
 type DirectOutcome = 'NOT_REQUESTED' | 'DISABLED_BY_CONFIG' | 'DEV_SINK' | 'SENT' | 'DELIVERY_FAILED' | 'PENDING' | 'UNCERTAIN';
 
+export const PAID_PAYOUT_COPY = {
+  title: 'Yêu cầu rút tiền đã hoàn tất',
+  body: 'Quản trị viên đã xác nhận chi trả cho yêu cầu rút tiền của bạn.',
+};
+
+function displayNotification<T extends { type: string; metadata: unknown }>(row: T) {
+  return row.type === 'PAYOUT_UPDATED' && isRecord(row.metadata) && row.metadata.status === 'PAID'
+    ? { ...row, ...PAID_PAYOUT_COPY }
+    : row;
+}
+
 const ALLOWED_INTERNAL_TYPES = new Set([
   'PAYMENT_SUCCESS',
   'ENROLLMENT_CREATED',
@@ -373,7 +384,7 @@ export class NotificationService {
         || notification.type !== 'SYSTEM'
         || notification.sourceService !== 'auth-service'
         || !isRecord(notification.metadata)
-      ) return notification;
+      ) return displayNotification(notification);
       const metadata = { ...notification.metadata };
       delete metadata.recipientEmailSnapshot;
       return { ...notification, metadata };
@@ -428,11 +439,11 @@ export class NotificationService {
     ]));
     const items = rawItems.map((notification) => {
       if (!isRecord(notification.metadata) || !Object.hasOwn(notification.metadata, 'recipientEmailSnapshot')) {
-        return notification;
+        return displayNotification(notification);
       }
       const metadata = { ...notification.metadata };
       delete metadata.recipientEmailSnapshot;
-      return { ...notification, metadata };
+      return displayNotification({ ...notification, metadata });
     });
     return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }

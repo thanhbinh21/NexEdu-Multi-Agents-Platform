@@ -80,27 +80,26 @@ export function resolveVietQrBankBin(bankName: string): string | null {
 
 type PayoutVietQrResult =
   | { ok: true; payload: string; reference: string }
-  | { ok: false; reason: 'bank' | 'account' | 'amount' | 'payout-id' };
+  | { ok: false; reason: 'bank' | 'account' | 'amount' | 'memo' | 'payout-id' };
 
-export function buildPayoutVietQrPayload(input: {
-  bankName: string;
-  accountNumber: string;
+const DEMO_BANK_ID = 'NEXEDU';
+const DEMO_ACCOUNT_ALIAS = 'DEMO';
+const MEMO_PATTERN = /^[A-Za-z0-9 ]{1,95}$/;
+
+function isValidVietQrAmount(amountVnd: number) {
+  return Number.isSafeInteger(amountVnd) && amountVnd > 0 && String(amountVnd).length <= 13;
+}
+
+function encodeVietQrPayload(input: {
+  bankId: string;
+  account: string;
   amountVnd: number;
-  payoutId: string;
-}): PayoutVietQrResult {
-  const bin = resolveVietQrBankBin(input.bankName);
-  if (!bin) return { ok: false, reason: 'bank' };
-  if (!/^\d{8,19}$/.test(input.accountNumber)) return { ok: false, reason: 'account' };
-  if (!Number.isSafeInteger(input.amountVnd) || input.amountVnd <= 0 || String(input.amountVnd).length > 13) {
-    return { ok: false, reason: 'amount' };
-  }
-  if (!UUID_PATTERN.test(input.payoutId)) return { ok: false, reason: 'payout-id' };
-
-  const reference = BigInt(`0x${input.payoutId.replace(/-/g, '')}`).toString(36).toUpperCase();
-  if (reference.length > 25) return { ok: false, reason: 'payout-id' };
-
-  const accountInfo = `${tlv('00', 'A000000727')}${tlv('01', `${tlv('00', bin)}${tlv('01', input.accountNumber)}`)}${tlv('02', 'QRIBFTTA')}`;
-  const transferDetails = `${tlv('05', reference)}${tlv('08', reference)}`;
+  memo: string;
+  reference?: string;
+}) {
+  const accountInfo = `${tlv('00', 'A000000727')}${tlv('01', `${tlv('00', input.bankId)}${tlv('01', input.account)}`)}${tlv('02', 'QRIBFTTA')}`;
+  const transferDetails = `${input.reference ? tlv('05', input.reference) : ''}${tlv('08', input.memo)}`;
+  if (accountInfo.length > 99 || transferDetails.length > 99) return null;
   const body = [
     tlv('00', '01'),
     tlv('01', '12'),
@@ -111,6 +110,44 @@ export function buildPayoutVietQrPayload(input: {
     tlv('62', transferDetails),
   ].join('');
   const checksumInput = `${body}6304`;
+  return `${checksumInput}${crc16(checksumInput)}`;
+}
 
-  return { ok: true, reference, payload: `${checksumInput}${crc16(checksumInput)}` };
+export function buildDemoVietQrPayload(amountVnd: number, memo: string): string | null {
+  if (!isValidVietQrAmount(amountVnd) || typeof memo !== 'string'
+    || !MEMO_PATTERN.test(memo) || !/[A-Za-z0-9]/.test(memo)) return null;
+  return encodeVietQrPayload({
+    bankId: DEMO_BANK_ID,
+    account: DEMO_ACCOUNT_ALIAS,
+    amountVnd,
+    memo,
+  });
+}
+
+export function buildPayoutVietQrPayload(input: {
+  bankName: string;
+  accountNumber: string;
+  amountVnd: number;
+  payoutId: string;
+  memo: string;
+}): PayoutVietQrResult {
+  const bin = resolveVietQrBankBin(input.bankName);
+  if (!bin) return { ok: false, reason: 'bank' };
+  if (!/^\d{8,19}$/.test(input.accountNumber)) return { ok: false, reason: 'account' };
+  if (!isValidVietQrAmount(input.amountVnd)) return { ok: false, reason: 'amount' };
+  if (typeof input.memo !== 'string' || !MEMO_PATTERN.test(input.memo) || !/[A-Za-z0-9]/.test(input.memo)) {
+    return { ok: false, reason: 'memo' };
+  }
+  if (!UUID_PATTERN.test(input.payoutId)) return { ok: false, reason: 'payout-id' };
+
+  const reference = BigInt(`0x${input.payoutId.replace(/-/g, '')}`).toString(36).toUpperCase();
+  if (reference.length > 25) return { ok: false, reason: 'payout-id' };
+  const payload = encodeVietQrPayload({
+    bankId: bin,
+    account: input.accountNumber,
+    amountVnd: input.amountVnd,
+    memo: input.memo,
+    reference,
+  });
+  return payload ? { ok: true, reference, payload } : { ok: false, reason: 'memo' };
 }

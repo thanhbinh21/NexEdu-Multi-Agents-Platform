@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useTransition, type ComponentType, type FormEvent } from 'react';
 import Image from 'next/image';
+import { PaymentDemoNotice } from '@/components/shared/payment-demo-notice';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { FocusTrap } from 'focus-trap-react';
@@ -443,6 +444,7 @@ export function AdminShell({ user, children }: AdminShellProps) {
           </div>
         </header>
 
+        <PaymentDemoNotice />
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
           <main
             id="admin-main-content"

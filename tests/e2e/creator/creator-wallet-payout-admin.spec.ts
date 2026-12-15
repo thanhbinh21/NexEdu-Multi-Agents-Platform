@@ -187,20 +187,20 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
     await expect(bankDetails.getByText('NGÂN HÀNG MỚI', { exact: true })).toBeVisible();
     await expect(bankDetails.getByRole('button', { name: 'Bắt đầu chuyển khoản' })).toHaveCount(0);
     await bankDetails.getByRole('button', { name: /Duyệt yêu cầu/ }).click();
-    await expect(bankDetails.getByRole('button', { name: 'Bắt đầu chuyển khoản' })).toBeEnabled();
-    await expect(bankDetails.getByText(updatedBankAccount, { exact: true })).toHaveCount(0);
+    await expect(bankDetails.getByRole('img', { name: /VietQR/ })).toBeVisible();
+    await expect(bankDetails.getByText(updatedBankAccount, { exact: true })).toBeVisible();
+    await expect(bankDetails.getByRole('button', { name: /Bắt đầu/ })).toHaveCount(0);
 
     await scenario.signIn(page, process.env.E2E_ADMIN_SECONDARY_EMAIL!, '/admin/payouts?payoutId=' + payout!.id);
-    await page.getByRole('button', { name: 'Bắt đầu chuyển khoản' }).click();
+    await expect(page.getByRole('img', { name: /VietQR/ })).toBeVisible();
     const reference = 'DEV-' + payout!.id;
-    await page.getByLabel('Mã tham chiếu ngân hàng').fill(reference);
-    await page.getByRole('checkbox', { name: /Tôi đã kiểm tra sao kê/ }).check();
-    await page.getByRole('button', { name: /Xác nhận đã chi trả/ }).click();
+    await page.getByLabel('Mã tham chiếu giao dịch').fill(reference);
+    await page.getByRole('button', { name: 'Xác nhận chi trả', exact: true }).click();
     await page.locator('#admin-reauth-reason').fill('Đối chiếu chứng từ mô phỏng của yêu cầu thử nghiệm.');
     await page.locator('#admin-reauth-password').fill(process.env.E2E_PASSWORD!);
-    await page.getByRole('button', { name: 'Hoàn tất chi trả (PAID)' }).click();
+    await page.getByRole('dialog').filter({ has: page.locator('#admin-reauth-password') }).getByRole('button', { name: 'Xác nhận chi trả', exact: true }).click();
     await expect.poll(async () => (await payment.query('SELECT status FROM payouts WHERE id = $1', [payout!.id])).rows[0]?.status).toBe('PAID');
-    await expect(page.getByRole('button', { name: /Xác nhận đã chi trả/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Xác nhận chi trả', exact: true })).toHaveCount(0);
 
     const ledger = (await payment.query(
       `SELECT p.status AS payout_status, p.amount::numeric AS payout_amount,

@@ -14,6 +14,7 @@ RUN pnpm install --frozen-lockfile
 
 ARG SERVICE_FILTER
 ARG NEXT_PUBLIC_GATEWAY_URL
+ARG NEXT_PUBLIC_SEPAY_MODE=test
 ENV NEXT_PUBLIC_GATEWAY_URL="${NEXT_PUBLIC_GATEWAY_URL}"
 RUN pnpm exec turbo run build --filter="${SERVICE_FILTER}" && \
     mkdir -p /prod && \

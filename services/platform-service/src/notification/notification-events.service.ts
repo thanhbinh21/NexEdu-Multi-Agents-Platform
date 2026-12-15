@@ -3,6 +3,7 @@ import type { Prisma } from '../generated/prisma/index.js';
 import { logger } from '@lms/logger';
 import { validatePlatformNotificationEnv } from '@lms/env-validator';
 import { withRetry } from '@lms/db-prisma';
+import { PAID_PAYOUT_COPY } from './notification.service.js';
 import {
   createConsumer,
   createProducer,
@@ -656,14 +657,11 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
 
     const payoutStatusHandler = async (event: KafkaEventEnvelope<unknown>) => {
       const data = PayoutStatusChangedSchema.parse(event.data);
-      const copy = data.simulation ? {
-        title: 'Yêu cầu rút tiền đã hoàn tất',
-        body: 'Đã ghi nhận chi trả. Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.',
-      } : {
+      const copy = {
         PENDING: { title: 'Yêu cầu rút tiền đã được tiếp nhận', body: `Yêu cầu rút ${formatVnd(data.amount_vnd)} đang chờ Admin xử lý.` },
         APPROVED: { title: 'Yêu cầu rút tiền đã được duyệt', body: 'Yêu cầu rút tiền đã được duyệt và đang chờ chuyển khoản.' },
         REJECTED: { title: 'Yêu cầu rút tiền chưa được duyệt', body: 'Yêu cầu đã bị từ chối và số tiền được trả lại số dư khả dụng.' },
-        PAID: { title: 'Yêu cầu rút tiền đã được thanh toán', body: 'Admin đã xác nhận chuyển khoản cho yêu cầu rút tiền này.' },
+        PAID: PAID_PAYOUT_COPY,
       }[data.status];
       await withRetry(() => this.prisma.notification.upsert({
         where: { eventId: event.event_id },
