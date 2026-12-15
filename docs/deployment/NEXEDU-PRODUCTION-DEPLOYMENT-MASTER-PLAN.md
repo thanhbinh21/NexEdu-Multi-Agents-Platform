@@ -960,3 +960,33 @@ QR demo dùng cấu trúc VietQR động với định danh không định tuy�
 1. Đăng nhập Admin **khác** người đã duyệt (`binhdev@gmail.com`), ví dụ tài khoản Admin thứ hai (`minhdu@gmail.com`).
 2. Mở [Quản lý rút tiền](https://nexedu.click/admin/payouts?payoutId=92211522-0fdd-4c0c-a3f1-e48506babd21), kiểm tra thông tin `Vietcombank` · `6529473111` · `NGÔ MINH TÂM`, mã QR VietQR động, số tiền `200.000 đ` và nội dung `NX16572CFCC731438F9FB252A8A69A83F5`.
 3. **Không tạo lại giao dịch chiều chi trên SePay** (đã có sẵn giao dịch khớp). Nhập đúng mã tham chiếu `SBB19964911F2C` vào ô **Mã tham chiếu giao dịch**, bấm **Xác nhận chi trả**, nhập lý do và mật khẩu xác thực lại của Admin thứ hai để tất toán về `PAID`.
+
+## Final Payout Lifecycle & Dynamic VietQR · 15/12/2026 ICT
+
+Phần này thay thế hướng dẫn tất toán thủ công ở trên. **Khoản 200.000đ đã tất toán. Không nhập lại mã giao dịch, không chuyển lại.** Phạm vi kiểm chứng là Production nexedu.click với SePay Sandbox.
+
+### Đối soát và thay đổi
+
+- Trước khi ghi, Payment trả về `APPROVED`, một lượt `16572cfc-c731-438f-9fb2-52a8a69a83f5` đang xử lý. API SePay tìm theo nội dung trả đúng một bản ghi. Hàm `verifySandboxDebit` xác nhận chiều chi, tài khoản nguồn, tham chiếu `SBB19964911F2C`, nội dung và 200.000đ. Admin thứ hai xác thực lại và gọi lệnh tất toán hiện có qua Kong một lần, HTTP 200. [Yêu cầu cũ](https://nexedu.click/admin/payouts?payoutId=92211522-0fdd-4c0c-a3f1-e48506babd21) chuyển sang `PAID`. Lượt gốc và hai phân bổ 197.900đ + 2.100đ đều `SETTLED`. Đọc lại audit thấy `PAYOUT_SETTLED`.
+- Khi duyệt, Payment đã tạo lượt `IN_PROGRESS` nên thao tác từ chối thông thường bị chặn. Ngăn chi tiết nay có **Hủy yêu cầu** cho lượt chưa gửi lệnh. Admin khác người bắt đầu lượt, có quyền duyệt và xác nhận, phải kiểm tra hồ sơ, xác nhận chưa từng gửi lệnh, chưa ghi nợ và không có lệnh chờ, nhập mã hồ sơ, lý do và xác thực lại. Bằng chứng xác thực gắn với đúng yêu cầu, lượt, số tiền, dấu vân tay tài khoản, căn cứ và lý do.
+- Payment khóa yêu cầu, kiểm tra nguồn tiền, snapshot, lượt, tra cứu SePay theo nội dung, kết thúc lượt bằng `FAILED` và dùng lại `REJECTED` để kết thúc yêu cầu. Giao dịch DB lưu bằng chứng, chuyển toàn bộ phân bổ của yêu cầu từ `RESERVED` sang `RELEASED` và ghi outbox. Nhật ký tập trung được gửi sau commit theo cơ chế hiện có. Không đổi schema, webhook, banner hay luồng giao diện theo môi trường.
+- Giới hạn vận hành. Lịch sử SePay không xác minh lệnh chờ bên ngân hàng. Mã hồ sơ là căn cứ do Admin lưu và xác nhận thủ công. Nếu đã gửi lệnh, thiếu chứng từ hoặc chưa rõ kết quả, giữ tiền và dùng đối soát. Không dùng nút hủy để thay cho xác nhận giao dịch đã chi.
+
+### Hồ sơ và QR
+
+Creator đã đổi VPBank đuôi 3112 sang ACB đuôi 3210, đổi tên chủ tài khoản và tạo [yêu cầu 123.000đ](https://nexedu.click/admin/payouts?payoutId=aaad083c-14e6-43ce-8e2e-ae1786638055) qua trình duyệt. Khả dụng giảm từ 9.781.100đ xuống 9.658.100đ, giữ 123.000đ. Khôi phục đúng hồ sơ VPBank trước khi Admin duyệt. Chi tiết vẫn hiển thị ACB và tên chủ tài khoản thử nghiệm. Yêu cầu 200.000đ vẫn giữ Vietcombank đuôi 3111.
+
+Đã giải mã SVG trên trang Admin bằng ZXing cục bộ. BIN 970416, đủ số tài khoản gồm hai số 0 đầu, số tiền 123000, tham chiếu tính từ mã yêu cầu, nội dung `NX1FDD379D20724898BFA404BEF8B2D4E6` khớp lượt và CRC hợp lệ. Ẩn số tài khoản cũng ẩn QR. Tên chủ tài khoản lấy từ snapshot để hiển thị, không mã hóa trong QR. Danh mục BIN cục bộ và quy tắc số tài khoản 8–19 chữ số của bộ tạo QR vẫn giữ nguyên.
+
+### NEXEDU-PO-20261215-AAAD083C · Kiểm chứng sau triển khai
+
+- Lượt ACB do phiên kiểm thử này tạo và duyệt. Không gửi lệnh chuyển khoản, không gọi API tạo giao dịch. Tra cứu Sandbox trước và sau hủy trả 0 giao dịch theo nội dung ACB, đúng 1 giao dịch theo nội dung Vietcombank. Trên revision mới, Admin thứ hai mở chi tiết và giải mã lại đúng QR. Form chặn thiếu mã hồ sơ hoặc chưa xác nhận. Hộp xác thực có tên truy cập được. Hủy thành công qua giao diện, QR biến mất, lịch sử giữ nguyên một lượt.
+- Đọc lại DB Payment ở chế độ chỉ đọc xác nhận yêu cầu `REJECTED`, lượt `FAILED`, người hủy khác người khởi tạo, có proof và mã hồ sơ, đúng 123.000đ `RELEASED`. API nhật ký trả `PAYOUT_APPROVED`, `PAYOUT_TRANSFER_STARTED`, `PAYOUT_BANK_REVEALED`, `PAYOUT_CANCELLED`. Nhãn lịch sử chung vẫn là “Từ chối”.
+- Creator tạo tiếp [yêu cầu 150.000đ](https://nexedu.click/admin/payouts?payoutId=74f92a05-aaeb-4862-87e8-db5029264468) bằng hồ sơ VPBank đã khôi phục. Sau khi thấy 9.631.100đ khả dụng và 150.000đ giữ, Admin từ chối qua API khi còn `PENDING`. Đọc lại 0 lượt, 150.000đ `RELEASED`. Cuối phiên 0 yêu cầu mở, 9.781.100đ khả dụng, 0đ giữ, 3.151.400đ đã chi. Không xóa lịch sử. Đã đăng xuất trình duyệt.
+
+### Kết quả phát hành
+
+- Source `0a13af88` trên cả hai nhánh. [Release 49580601432](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49580601432), kiến trúc [binhdevk4](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49580601383) và [deploy](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49580601252) đạt. Chỉ đổi hai image. Sao lưu tại `/opt/nexedu/backups/payout-0a13af88/`.
+- Payment `sha256:ab3b57b581f58078a9246a00e20a568ba20c36a734ce9f457252eb81a7e34551`, Web `sha256:1b2ccb3e9ef20ac6bae40dc9e2ea7a669c58d00bbd877e1a632571c7074b8534`. Compose exit 0, cả hai healthy đúng revision, restart 0, OOM false. 21 container hoạt động, 15 healthy. Trang chủ và readyz Auth, Payment, Notification, Media qua api.nexedu.click trả 200.
+- Web `vitest run --config vitest.config.ts --maxWorkers=4` đạt 1.163/1.163, `tsc --noEmit` và ESLint trên file Web thay đổi đạt. Payment build đạt, `vitest run --exclude "dist/**" --maxWorkers=3` chạy riêng đạt 389, bỏ qua 3 theo cấu hình. Hai test lifecycle HTTP/Kafka từng lỗi khi chạy đồng thời với Web, chạy lại riêng cả với timeout mặc định đạt. Các lệnh xác minh cuối trả 0.
+- `node scripts/with-development-database.mjs --service payment -- pnpm --dir services/payment-service exec vitest run test/payout/payout-uncertainty.database.test.ts` đạt 2/2 trên DB Development nexedu_payment sau guard, trước bước bổ sung xác nhận chưa gửi lệnh. Không cộng các test này vào số test unit. Playwright MCP desktop Production và đọc lại Payment, audit, SePay Sandbox là bằng chứng riêng. Không nghiệm thu mobile, Live hoặc ngân hàng thật.
