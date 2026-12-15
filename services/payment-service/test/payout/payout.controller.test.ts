@@ -306,6 +306,31 @@ describe('payout controller', () => {
     });
   });
 
+  it('identifies test-source active requests in Creator history without exposing bank details', async () => {
+    prismaMock.payout.findMany.mockResolvedValueOnce([
+      { id: 'test-active', instructorId: 'creator-1', amount: decimal(200_000), status: 'APPROVED', attempts: [{ status: 'IN_PROGRESS' }] },
+      { id: 'live-active', instructorId: 'creator-1', amount: decimal(100_000), status: 'PENDING', attempts: [] },
+    ]);
+    prismaMock.payoutAllocation.findMany.mockResolvedValue([
+      { payoutId: 'test-active', earning: { orderId: 'test-order' } },
+      { payoutId: 'live-active', earning: { orderId: 'live-order' } },
+    ]);
+    vi.mocked(classifyOrderSources).mockResolvedValueOnce(new Map([['test-order', 'test'], ['live-order', 'live']]));
+
+    const res = mockResponse();
+    await controller.listMyPayouts({ headers: {} } as any, res);
+
+    expect(res.json.mock.calls[0][0].data).toEqual([
+      expect.objectContaining({ id: 'test-active', status: 'APPROVED', simulation: true }),
+      expect.objectContaining({ id: 'live-active', status: 'PENDING' }),
+    ]);
+    expect(res.json.mock.calls[0][0].data[1]).not.toHaveProperty('simulation');
+    expect(prismaMock.payoutAllocation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { payoutId: { in: ['test-active', 'live-active'] }, status: 'RESERVED' },
+      select: { payoutId: true, earning: { select: { orderId: true } } },
+    }));
+  });
+
   it('aggregates the filtered creation cohort across statuses and creators before paging', async () => {
     prismaMock.payout.findMany.mockResolvedValue([{
       id: 'payout-page-item',
@@ -526,6 +551,34 @@ describe('payout controller', () => {
     expect(prismaMock.payout.update).not.toHaveBeenCalled();
     expect(prismaMock.outboxEvent.upsert).not.toHaveBeenCalled();
     expect(auditMock.writeAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('prepares one transfer attempt atomically when an admin approves a payout', async () => {
+    const pending = {
+      id: '88888888-8888-4888-8888-888888888888', instructorId: 'creator-1', amount: decimal(200_000), status: 'PENDING',
+      adminNote: null, attemptCount: 0, destinationSnapshot: {
+        bankName: 'Example Bank', bankAccount: '123456789012', accountHolder: 'Creator', bankAccountMasked: '********9012',
+      },
+    };
+    const approved = { ...pending, status: 'APPROVED' };
+    prismaMock.payout.findUnique.mockResolvedValueOnce(pending).mockResolvedValueOnce(pending);
+    prismaMock.payout.update.mockResolvedValue(approved);
+    prismaMock.payoutAttempt.create.mockResolvedValue({ id: 'attempt-created', attemptNumber: 1, status: 'IN_PROGRESS' });
+    const res = mockResponse('reviewer', 'ADMIN');
+
+    await controller.updatePayout({
+      params: { id: pending.id }, body: { status: 'APPROVED' }, headers: { 'x-user-id': 'reviewer' },
+    } as any, res, pending.id);
+
+    expect(payoutSource).toHaveBeenCalled();
+    expect(prismaMock.payoutAttempt.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      payoutId: pending.id, attemptNumber: 1, status: 'IN_PROGRESS', actorId: 'reviewer', amount: pending.amount,
+    }) });
+    expect(prismaMock.payout.update).toHaveBeenCalledWith({ where: { id: pending.id }, data: expect.objectContaining({
+      status: 'APPROVED', attemptCount: 1, transferStartedBy: 'reviewer',
+    }) });
+    expect(res.json.mock.calls[0][0]).toEqual(expect.objectContaining({ success: true }));
+    expect(res.status).toHaveBeenCalledWith(200);
   });
 
   it('requires evidence and scoped reauth on the legacy NOT_SENT route', async () => {
@@ -959,6 +1012,7 @@ describe('payout controller', () => {
       await controller.getPayoutTransferDetails({ headers: {} } as any, res, payoutId);
       const data = res.json.mock.calls[0][0].data;
       expect(data.attempts[0].startedByMe).toBe(actor === 'sender');
+      expect(data.simulationContent).toBe('NX' + attemptId.replace(/-/g, '').toUpperCase());
       expect(data.processedBy).toBeNull();
       expect(JSON.stringify(data)).not.toContain(profile.bankAccount);
     }

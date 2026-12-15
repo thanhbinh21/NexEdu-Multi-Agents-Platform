@@ -922,20 +922,15 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
             ) : activeOrder.paymentInfo?.environment === 'test' ? (
               <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-slate-700">
                 <div>
-                  <p className="font-semibold text-sky-900">Thanh toán kiểm thử · Không chuyển tiền thật</p>
-                  <p className="mt-1">Dùng SePay Test Mode để mô phỏng giao dịch cho đơn này.</p>
+                  <p className="font-semibold text-sky-900">Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật</p>
+                  <p className="mt-1">Khoản thanh toán này không tạo giao dịch tiền thật.</p>
                 </div>
                 <p>Số tiền: <strong>{activeOrder.amount.toLocaleString('vi-VN')}đ</strong></p>
                 <div className="rounded-lg border border-sky-200 bg-white p-3">
-                  <p className="font-semibold text-sky-900">Mã chuyển khoản SePay Test Mode</p>
+                  <p className="font-semibold text-sky-900">Nội dung thanh toán</p>
                   <p className="mt-1 select-all break-all font-mono font-semibold">{activeOrder.paymentInfo.paymentCode}</p>
                 </div>
-                <ol className="list-inside list-decimal space-y-1">
-                  <li>Mở mục mô phỏng giao dịch trong SePay Test Mode.</li>
-                  <li>Chọn tài khoản Test Mode, loại giao dịch tiền vào.</li>
-                  <li>Nhập đúng số tiền, dán mã trên vào ô Nội dung chuyển khoản rồi gửi giao dịch thử.</li>
-                </ol>
-                <p className="text-xs">Khi SePay xác nhận giao dịch thử, quyền học sẽ tự cập nhật.</p>
+                <p className="text-xs">Quyền học cập nhật sau khi hệ thống ghi nhận thanh toán.</p>
                 <p className="text-xs text-muted-foreground">Đơn hết hạn lúc {new Date(activeOrder.paymentInfo.expiresAt).toLocaleTimeString('vi-VN')}.</p>
               </div>
             ) : activeOrder.paymentInfo ? (

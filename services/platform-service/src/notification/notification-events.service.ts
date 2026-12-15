@@ -657,8 +657,8 @@ export class NotificationEventsService implements OnModuleInit, OnModuleDestroy,
     const payoutStatusHandler = async (event: KafkaEventEnvelope<unknown>) => {
       const data = PayoutStatusChangedSchema.parse(event.data);
       const copy = data.simulation ? {
-        title: 'Mô phỏng rút tiền đã hoàn tất',
-        body: 'Đã hoàn tất mô phỏng rút tiền. Không có chuyển khoản thật.',
+        title: 'Yêu cầu rút tiền đã hoàn tất',
+        body: 'Đã ghi nhận chi trả. Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.',
       } : {
         PENDING: { title: 'Yêu cầu rút tiền đã được tiếp nhận', body: `Yêu cầu rút ${formatVnd(data.amount_vnd)} đang chờ Admin xử lý.` },
         APPROVED: { title: 'Yêu cầu rút tiền đã được duyệt', body: 'Yêu cầu rút tiền đã được duyệt và đang chờ chuyển khoản.' },

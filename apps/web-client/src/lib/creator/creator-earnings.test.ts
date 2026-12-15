@@ -77,15 +77,15 @@ describe('Creator earnings presentation', () => {
     expect(getCreatorPayoutStatusLabel('APPROVED', 'VERIFIED_SENT')).toBe('Đã xác minh chuyển khoản, chờ tất toán');
     expect(getCreatorPayoutStatusLabel('APPROVED', undefined)).toBe('Đã duyệt, chờ chuyển khoản');
     expect(getCreatorPayoutStatusLabel('PAID', 'SETTLED')).toBe('Đã chi');
-    expect(getCreatorPayoutStatusLabel('PAID', 'SETTLED', true)).toBe('Đã mô phỏng chi trả');
+    expect(getCreatorPayoutStatusLabel('PAID', 'SETTLED', true)).toBe('Đã ghi nhận chi trả');
     expect(getCreatorPayoutStatusLabel('PENDING', undefined)).toBe('Chờ duyệt');
     expect(getCreatorPayoutStatusLabel('REJECTED', undefined)).toContain('liên hệ hỗ trợ');
   });
 
   it('discloses that simulated payouts did not transfer real money', () => {
     expect(getPayoutSimulationPresentation('PAID', true)).toEqual({
-      statusLabel: 'Đã mô phỏng chi trả',
-      noTransferMessage: 'Không có giao dịch chuyển tiền thật nào được thực hiện.',
+      statusLabel: 'Đã ghi nhận chi trả',
+      noTransferMessage: 'Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.',
     });
     expect(getPayoutSimulationPresentation('PAID', false)).toBeNull();
     expect(getPayoutSimulationPresentation('APPROVED', true)).toBeNull();

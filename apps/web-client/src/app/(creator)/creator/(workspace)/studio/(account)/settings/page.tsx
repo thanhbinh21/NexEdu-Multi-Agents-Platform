@@ -786,13 +786,14 @@ export default function InstructorChannelSettingsPage() {
                                 size="sm"
                               />
                               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                                {simulationPresentation?.noTransferMessage
-                                  ?? getCreatorPayoutStatusLabel(item.status, item.attempts?.[0]?.status, item.simulation)}
+                                {item.simulation === true
+                                  ? 'Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.'
+                                  : getCreatorPayoutStatusLabel(item.status, item.attempts?.[0]?.status)}
                               </p>
                             </TableCell>
                             <TableCell className="px-3 py-2.5 align-top text-xs leading-relaxed text-muted-foreground">
-                              {item.transferStartedAt && <p>{item.simulation === true ? 'Bắt đầu mô phỏng:' : 'Bắt đầu chuyển:'} {formatDateVi(item.transferStartedAt)}</p>}
-                              {item.settledAt && <p>{item.simulation === true ? 'Ngày ghi nhận mô phỏng:' : 'Ngày chi:'} {formatDateVi(item.settledAt)}</p>}
+                              {item.transferStartedAt && <p>Bắt đầu xử lý: {formatDateVi(item.transferStartedAt)}</p>}
+                              {item.settledAt && <p>Ngày ghi nhận: {formatDateVi(item.settledAt)}</p>}
                               {!item.transferStartedAt && !item.settledAt && item.processedAt && <p>Ngày xử lý: {formatDateVi(item.processedAt)}</p>}
                               {!item.transferStartedAt && !item.settledAt && !item.processedAt && 'Đang chờ cập nhật'}
                             </TableCell>

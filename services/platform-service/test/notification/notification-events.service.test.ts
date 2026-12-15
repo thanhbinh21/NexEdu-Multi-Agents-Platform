@@ -611,8 +611,8 @@ describe('NotificationEventsService registered event handlers', () => {
     expect(prisma.notification.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({
         userId: 'creator-1', type: 'PAYOUT_UPDATED', status: 'SENT',
-        title: 'Mô phỏng rút tiền đã hoàn tất',
-        body: 'Đã hoàn tất mô phỏng rút tiền. Không có chuyển khoản thật.',
+        title: 'Yêu cầu rút tiền đã hoàn tất',
+        body: 'Đã ghi nhận chi trả. Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.',
         metadata: expect.objectContaining({ payoutId: event.data.payout_id, status: 'PAID', simulation: true }),
       }),
     }));

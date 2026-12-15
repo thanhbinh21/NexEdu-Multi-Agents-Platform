@@ -80,7 +80,7 @@ describe.runIf(process.env.NODE_ENV === 'development')('payout reconciliation ag
     return result;
   }
 
-  async function fixture() {
+  async function fixture(status: 'APPROVED' | 'PENDING' = 'APPROVED', eventMode: 'live' | 'test' = 'live') {
     const id = randomUUID(), attemptId = randomUUID(), instructorId = randomUUID(), earningId = randomUUID();
     createdPayoutIds.push(id);
     createdEarningIds.push(earningId);
@@ -98,18 +98,20 @@ describe.runIf(process.env.NODE_ENV === 'development')('payout reconciliation ag
       } });
       await tx.orderEvent.create({ data: {
         orderId, version: 1, eventType: 'PAYMENT_VERIFIED', occurredAt: new Date(),
-        payload: { provider: 'sepay', providerTransactionId, amountVerified: true, webhookMode: 'live' },
+        payload: { provider: 'sepay', providerTransactionId, amountVerified: true, webhookMode: eventMode },
         metadata: { source: 'sepay-webhook', fixture: traceId },
       } });
       await tx.instructorEarning.create({ data: { id: earningId, instructorId, orderId, grossAmount: amount, platformFee: 0, netAmount: amount, status: 'AVAILABLE' } });
-      await tx.payout.create({ data: { id, instructorId, status: 'APPROVED', amount, bankAccountMasked: '********0001',
-        destinationSnapshot: destination, attemptCount: 1, adminNote: 'Synthetic reconciliation DB regression', transferStartedBy: initiator, transferStartedAt: new Date(),
+      await tx.payout.create({ data: { id, instructorId, status, amount, bankAccountMasked: '********0001',
+        destinationSnapshot: destination, attemptCount: status === 'APPROVED' ? 1 : 0, adminNote: 'Synthetic reconciliation DB regression',
+        ...(status === 'APPROVED' ? { transferStartedBy: initiator, transferStartedAt: new Date() } : {}),
         allocations: { create: { earningId, amount, status: 'RESERVED' } },
-        attempts: { create: { id: attemptId, attemptNumber: 1, status: 'UNKNOWN', actorId: initiator, amount,
-          createdAt: new Date(Date.now() - 60_000), destinationSnapshot: destination } },
+        ...(status === 'APPROVED' ? { attempts: { create: { id: attemptId, attemptNumber: 1, status: 'UNKNOWN', actorId: initiator, amount,
+          createdAt: new Date(Date.now() - 60_000), destinationSnapshot: destination } } } : {}),
       } });
     });
     console.info('Retained synthetic payout fixture', { id, attemptId, instructorId, earningId, traceId });
+    if (status === 'PENDING') return { id, attemptId, destinationFingerprint: '', amount };
     const detail = await call('getPayoutTransferDetails', id);
     expect(detail.code).toBe(200);
     expect(JSON.stringify(detail.data)).not.toContain(destination.bankAccount);
@@ -144,6 +146,21 @@ describe.runIf(process.env.NODE_ENV === 'development')('payout reconciliation ag
     return call('settlePayout', id, { manualTransferConfirmed: true, attemptId, debitConfirmed: true, bankReference,
       reauthToken: token(reviewer, id, { payoutId: id, attemptId, settlementReference: bankReference, amountVnd, destinationFingerprint, debitConfirmed: true }) }, reviewer, key);
   }
+
+  it('approves only source-matched requests and creates one transfer attempt in the same transition', async () => {
+    const rejectedSource = await fixture('PENDING', 'test');
+    expect((await call('updatePayout', rejectedSource.id, { status: 'APPROVED' }, approver)).code).toBe(409);
+    expect(await db.payout.findUniqueOrThrow({ where: { id: rejectedSource.id } })).toMatchObject({ status: 'PENDING', attemptCount: 0 });
+    expect(await db.payoutAttempt.count({ where: { payoutId: rejectedSource.id } })).toBe(0);
+
+    const eligible = await fixture('PENDING');
+    expect((await call('updatePayout', eligible.id, { status: 'APPROVED' }, approver)).code).toBe(200);
+    expect(await db.payout.findUniqueOrThrow({ where: { id: eligible.id } })).toMatchObject({ status: 'APPROVED', attemptCount: 1, transferStartedBy: approver });
+    expect(await db.payoutAttempt.findMany({ where: { payoutId: eligible.id }, select: { attemptNumber: true, actorId: true, status: true } }))
+      .toEqual([{ attemptNumber: 1, actorId: approver, status: 'IN_PROGRESS' }]);
+    expect((await call('updatePayout', eligible.id, { status: 'APPROVED' }, reviewer)).code).toBe(409);
+    expect(await db.payoutAttempt.count({ where: { payoutId: eligible.id } })).toBe(1);
+  }, 120_000);
 
   it('resolves the original attempts, excludes a shared bank reference and retains each receipt and allocation exactly once', async () => {
     const left = await fixture(), right = await fixture();

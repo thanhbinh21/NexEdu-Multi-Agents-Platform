@@ -64,8 +64,8 @@ export function getCreatorEarningStatusLabel(earning: CreatorEarningPayoutFields
 export function getPayoutSimulationPresentation(status: string, simulation?: boolean) {
   if (status !== 'PAID' || simulation !== true) return null;
   return {
-    statusLabel: 'Đã mô phỏng chi trả',
-    noTransferMessage: 'Không có giao dịch chuyển tiền thật nào được thực hiện.',
+    statusLabel: 'Đã ghi nhận chi trả',
+    noTransferMessage: 'Dữ liệu kiểm thử · Không phát sinh chuyển tiền thật.',
   };
 }
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { getPayoutTransferMode } from './payout-transfer-mode';
+import { getNextPayoutAttemptNumber, getPayoutTransferMode } from './payout-transfer-mode';
 
 describe('payout transfer mode', () => {
-  it('fails closed without an explicit mode, limits QR to live, and binds simulation mode', async () => {
+  it('fails closed without an explicit mode, disables QR for every source, and binds simulation mode', async () => {
     expect(getPayoutTransferMode('test')).toEqual({
       actionsEnabled: true,
       canShowQr: false,
@@ -11,7 +11,7 @@ describe('payout transfer mode', () => {
     });
     expect(getPayoutTransferMode('live')).toEqual({
       actionsEnabled: true,
-      canShowQr: true,
+      canShowQr: false,
       isSimulation: false,
       payload: {},
     });
@@ -27,5 +27,18 @@ describe('payout transfer mode', () => {
       isSimulation: false,
       payload: {},
     });
+  });
+});
+
+describe('next payout attempt', () => {
+  it('allows a new attempt only when there is no attempt or all prior attempts failed', () => {
+    expect(getNextPayoutAttemptNumber([])).toBe(1);
+    expect(getNextPayoutAttemptNumber([
+      { attemptNumber: 1, status: 'FAILED' },
+      { attemptNumber: 3, status: 'FAILED' },
+    ])).toBe(4);
+    for (const status of ['IN_PROGRESS', 'UNKNOWN', 'VERIFIED_SENT', 'SETTLED', 'other']) {
+      expect(getNextPayoutAttemptNumber([{ attemptNumber: 1, status }])).toBeNull();
+    }
   });
 });
