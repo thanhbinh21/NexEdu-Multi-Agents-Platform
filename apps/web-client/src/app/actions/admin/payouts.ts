@@ -117,19 +117,17 @@ export async function getAdminPayoutTransferDetailsAction(payoutId: string) {
   );
 }
 
-export async function revealAdminPayoutBankAction(
-  payoutId: string,
-  input: { reason: string; reauthToken: string },
-) {
+export async function revealAdminPayoutBankAction(payoutId: string) {
   return callApi<{
     payoutId: string;
     bankName: string;
     bankAccount: string;
+    qrAttemptId: string | null;
     bankAccountMasked: string;
     accountHolder: string;
   }>(
     `/payment/api/admin/payouts/${encodeURIComponent(payoutId)}/bank-details/reveal`,
-    { method: 'POST', body: JSON.stringify(input) },
+    { method: 'POST', cache: 'no-store' },
     true,
   );
 }

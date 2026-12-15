@@ -872,18 +872,18 @@ export class PayoutController {
   @Post('api/admin/payouts/:id/bank-details/reveal')
   @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async revealPayoutBankDetails(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
+    res.setHeader('Cache-Control', 'no-store');
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const actorId = (req.headers['x-user-id'] as string) || (res.locals.userId as string) || '';
     const cap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'finance.payout.reveal_bank', traceId });
     if (!cap.allowed) {
       return res.status(cap.code).json({ success: false, code: cap.code, message: cap.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
     }
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-    if (reason.length < 5 || reason.length > 500) {
-      return res.status(400).json({ success: false, code: 400, message: 'Cần nhập lý do xem số tài khoản đầy đủ (tối thiểu 5 ký tự).', data: null, trace_id: traceId } satisfies ApiResponse<null>);
-    }
 
-    const payout = await this.prisma.payout.findUnique({ where: { id }, select: { id: true, instructorId: true, bankAccountMasked: true, destinationSnapshot: true } });
+    const payout = await this.prisma.payout.findUnique({ where: { id }, select: {
+      id: true, instructorId: true, status: true, amount: true, attemptCount: true,
+      bankAccountMasked: true, destinationSnapshot: true,
+    } });
     if (!payout) return res.status(404).json({ success: false, code: 404, message: 'Không tìm thấy yêu cầu rút tiền.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
     const snapshot = payout.destinationSnapshot && typeof payout.destinationSnapshot === 'object' && !Array.isArray(payout.destinationSnapshot)
       ? payout.destinationSnapshot as Record<string, unknown>
@@ -891,44 +891,57 @@ export class PayoutController {
     const bankAccount = typeof snapshot.bankAccount === 'string' ? snapshot.bankAccount : null;
     if (!bankAccount) return res.status(409).json({ success: false, code: 409, message: 'Yêu cầu này chưa có số tài khoản đầy đủ.', data: null, trace_id: traceId } satisfies ApiResponse<null>);
 
-    const reauthToken = typeof req.body?.reauthToken === 'string' ? req.body.reauthToken : '';
-    const reauth = await consumeAdminReauthProof({
-      caller: 'payment-service',
-      actorId,
-      operation: 'PAYOUT_REVEAL_BANK',
-      targetId: id,
-      payloadHash: hashEvidence({ payoutId: id, reason }),
-      reauthToken,
-      traceId,
-    });
-    if (!reauth.valid) {
-      return res.status(reauth.code).json({ success: false, code: reauth.code, message: reauth.message, data: null, trace_id: traceId } satisfies ApiResponse<null>);
+    let qrAttemptId: string | null = null;
+    if (payout.status === 'APPROVED') {
+      try {
+        const settleCap = await verifyAdminCapability({ caller: 'payment-service', userId: actorId, capability: 'finance.payout.settle', traceId });
+        if (settleCap.allowed) {
+          const attempt = await this.prisma.payoutAttempt.findFirst({
+            where: { payoutId: id, status: 'IN_PROGRESS', actorId },
+            orderBy: { attemptNumber: 'desc' },
+            select: { id: true, status: true, actorId: true, attemptNumber: true, amount: true, destinationSnapshot: true },
+          });
+          const payoutDestination = manualDestinationSchema.safeParse(snapshot);
+          const attemptDestination = manualDestinationSchema.safeParse(attempt?.destinationSnapshot);
+          if (attempt?.status === 'IN_PROGRESS' && attempt.actorId === actorId && attempt.attemptNumber === payout.attemptCount
+            && toAmount(attempt.amount) === toAmount(payout.amount)
+            && payoutDestination.success && attemptDestination.success
+            && payoutDestination.data.bankName === attemptDestination.data.bankName
+            && payoutDestination.data.bankAccount === attemptDestination.data.bankAccount
+            && payoutDestination.data.accountHolder === attemptDestination.data.accountHolder) {
+            qrAttemptId = attempt.id;
+          }
+        }
+      } catch {
+        qrAttemptId = null;
+      }
     }
 
-    const audited = reauth.proofId && await writeAuditLog({
+    const audited = await writeAuditLog({
       actorId,
       actorRole: 'ADMIN',
       action: 'PAYOUT_BANK_REVEALED',
       resourceType: 'PAYOUT',
       resourceId: payout.id,
       targetLabel: payout.instructorId,
-      payload: { reason, proofId: reauth.proofId, bankAccountMasked: payout.bankAccountMasked },
+      payload: { bankAccountMasked: payout.bankAccountMasked },
       traceId,
     });
 
     if (!audited) return res.status(503).json({
-      success: false, code: 503, message: 'Chưa thể mở thông tin ngân hàng. Hãy xác thực lại sau.', data: null, trace_id: traceId,
+      success: false, code: 503, message: 'Chưa thể mở thông tin ngân hàng. Hãy thử lại sau.', data: null, trace_id: traceId,
     });
     return res.status(200).json({
       success: true,
       code: 200,
-      message: 'Đã mở khóa thông tin ngân hàng theo phiên xác thực.',
+      message: 'Đã tải thông tin ngân hàng.',
       data: {
         payoutId: payout.id,
         bankName: typeof snapshot.bankName === 'string' ? snapshot.bankName : '',
         bankAccount,
         bankAccountMasked: typeof snapshot.bankAccountMasked === 'string' ? snapshot.bankAccountMasked : payout.bankAccountMasked,
         accountHolder: typeof snapshot.accountHolder === 'string' ? snapshot.accountHolder : '',
+        qrAttemptId,
       },
       trace_id: traceId,
     });

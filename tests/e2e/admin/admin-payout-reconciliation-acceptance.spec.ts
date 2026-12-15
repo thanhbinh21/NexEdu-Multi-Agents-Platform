@@ -55,7 +55,7 @@ async function ensureFixture(f: Fixture) {
     await tx.instructorEarning.create({ data: { id: f.earning, orderId: fixtureId(f.key + '-order'), instructorId: f.creator,
       grossAmount: 100_000, netAmount: 100_000, status: 'AVAILABLE' } });
     await tx.payout.create({ data: { id: f.id, instructorId: f.creator, amount: f.amount, bankAccountMasked: f.mask,
-      adminNote: run, destinationSnapshot: { bankAccount: f.account, bankAccountMasked: f.mask, accountHolder: f.holder, bankName: 'Synthetic bank' },
+      adminNote: run, destinationSnapshot: { bankAccount: f.account, bankAccountMasked: f.mask, accountHolder: f.holder, bankName: 'Vietcombank' },
       allocations: { create: { earningId: f.earning, amount: f.amount, status: 'RESERVED' } } } });
   });
   const row = await read(f);
@@ -153,25 +153,21 @@ test.describe('two-Admin payout evidence through the Development Gateway', () =>
   });
   test.afterAll(async () => { await db?.$disconnect(); });
 
-  test('drawer drops revealed accounts, typed reauthentication and delayed details on A to B navigation', async ({ page }) => {
+  test('drawer reveals without reauth and drops accounts and delayed details on A to B navigation', async ({ page }) => {
     await browserLogin(page);
     await open(page, a);
-    await page.getByRole('button', { name: /Hiện STK đầy đủ/ }).click();
-    await page.locator('#admin-reauth-reason').fill('Đối chiếu tài khoản mô phỏng đúng yêu cầu.');
-    await password(page);
-    await page.getByRole('button', { name: 'Hiện số tài khoản', exact: true }).click();
+    await page.getByRole('button', { name: 'Hiện số tài khoản' }).click();
     await expect(page.getByText(a.account, { exact: true })).toHaveCount(1);
+    await expect(page.locator('#admin-reauth-password, #admin-reauth-reason')).toHaveCount(0);
+    await expect(page.getByRole('img', { name: /VietQR/ })).toHaveCount(0);
     await open(page, b);
     expect(await page.getByText(a.account, { exact: true }).count()).toBe(0);
-    await page.getByRole('button', { name: /Hiện STK đầy đủ/ }).click();
-    await page.locator('#admin-reauth-reason').fill('Unsent draft reason');
-    await page.locator('#admin-reauth-password').fill('unsent-private-field');
+    await page.getByRole('button', { name: 'Hiện số tài khoản' }).click();
+    await expect(page.getByText(b.account, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Ẩn số tài khoản' }).click();
+    await expect(page.getByText(b.account, { exact: true })).toHaveCount(0);
     await open(page, a);
-    await expect(page.locator('#admin-reauth-password')).toHaveCount(0);
-    await page.getByRole('button', { name: /Hiện STK đầy đủ/ }).click();
-    await expect(page.locator('#admin-reauth-reason')).toHaveValue('');
-    await expect(page.locator('#admin-reauth-password')).toHaveValue('');
-    await page.getByRole('button', { name: 'Hủy', exact: true }).click();
+    await expect(page.getByText(a.account, { exact: true })).toHaveCount(0);
     await open(page, b);
     // Delay delivery of the genuine A response while B becomes the active drawer.
     let observed!: () => void, release!: () => void;
@@ -228,10 +224,15 @@ test.describe('two-Admin payout evidence through the Development Gateway', () =>
         expect((await api(tokens[0], url(f) + '/transfer/start', 'POST', {}, randomUUID())).code).toBe(409);
         await expect(page.getByLabel('Mã tham chiếu ngân hàng')).toHaveValue(ref);
       } else {
-        if (recorded.attempts.length === 1) await page.getByRole('button', { name: 'Bắt đầu chuyển khoản' }).click();
+        if (recorded.attempts.length === 1) {
+          await page.getByRole('button', { name: 'Bắt đầu chuyển khoản' }).click();
+          await expect(page.getByRole('img', { name: /VietQR/ })).toBeVisible();
+          await expect(page.getByLabel('Mã tham chiếu ngân hàng')).toHaveValue('');
+        }
         await expect.poll(async () => (await read(f)).attempts.length).toBe(2);
         expect((await api(tokens[1], url(f) + '/transfer/start', 'POST', {}, randomUUID())).code).toBe(409);
         await page.getByLabel('Mã tham chiếu ngân hàng').fill(ref);
+        await expect(page.getByRole('img', { name: /VietQR/ })).toHaveCount(0);
       }
       await settle(page, f, ref);
     }

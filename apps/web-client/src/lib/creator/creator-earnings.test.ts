@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   getCreatorEarningPayoutBreakdown,
   getCreatorEarningStatusLabel,
+  getCreatorPayoutAmountIssue,
+  getCreatorPayoutAmountMaximum,
   getCreatorPayoutHistoryDescription,
   getCreatorPayoutStatusLabel,
   getPayoutAvailabilityHint,
@@ -9,6 +11,20 @@ import {
 } from './creator-earnings';
 
 describe('Creator earnings presentation', () => {
+  it('allows payout amounts from the minimum through the inclusive available maximum', () => {
+    expect(getCreatorPayoutAmountIssue(50_000, 50_000, 500_000, 900_000)).toBeNull();
+    expect(getCreatorPayoutAmountMaximum(500_000, 900_000)).toBe(500_000);
+    expect(getCreatorPayoutAmountIssue(500_000, 50_000, 900_000, 500_000)).toBeNull();
+    expect(getCreatorPayoutAmountMaximum(900_000, 500_000)).toBe(500_000);
+  });
+
+  it('rejects payout values below the minimum or above either upper bound', () => {
+    expect(getCreatorPayoutAmountIssue(49_999, 50_000, 900_000, 900_000)).toBe('BELOW_MINIMUM');
+    expect(getCreatorPayoutAmountIssue(500_001, 50_000, 500_000, 900_000)).toBe('ABOVE_CAP');
+    expect(getCreatorPayoutAmountIssue(300_001, 50_000, 900_000, 300_000)).toBe('ABOVE_BALANCE');
+    expect(getCreatorPayoutAmountIssue(50_000.5, 50_000, 900_000, 900_000)).toBe('INVALID');
+  });
+
   it('excludes refunded earning rows from retained net projections', () => {
     expect(isIncludedInNetEarnings({ status: 'REFUNDED' })).toBe(false);
     expect(isIncludedInNetEarnings({ status: 'AVAILABLE', orderStatus: 'COMPLETED' })).toBe(true);

@@ -9,6 +9,25 @@ type CreatorEarningPayoutFields = {
   withdrawnAmount: number;
 };
 
+export type CreatorPayoutAmountIssue = 'INVALID' | 'BELOW_MINIMUM' | 'ABOVE_CAP' | 'ABOVE_BALANCE';
+
+export function getCreatorPayoutAmountMaximum(availableBalance: number, payoutMaximum: number): number {
+  return Math.max(0, Math.floor(Math.min(availableBalance, payoutMaximum)));
+}
+
+export function getCreatorPayoutAmountIssue(
+  amount: number,
+  minimumAmount: number,
+  payoutMaximum: number,
+  availableBalance: number,
+): CreatorPayoutAmountIssue | null {
+  if (!Number.isFinite(amount) || !Number.isInteger(amount)) return 'INVALID';
+  if (amount < minimumAmount) return 'BELOW_MINIMUM';
+  if (amount > payoutMaximum) return 'ABOVE_CAP';
+  if (amount > availableBalance) return 'ABOVE_BALANCE';
+  return null;
+}
+
 export function isIncludedInNetEarnings(earning: { status: string; orderStatus?: string | null }): boolean {
   return earning.status.trim().toUpperCase() !== 'REFUNDED'
     && earning.orderStatus?.trim().toUpperCase() !== 'REFUNDED';

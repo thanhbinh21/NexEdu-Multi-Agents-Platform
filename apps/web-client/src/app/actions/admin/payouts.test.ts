@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const callApiMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/server/api-client', () => ({ callApi: callApiMock }));
 
-import { approveManualAdminPayoutAction, startAdminPayoutTransferAction } from './payouts';
+import { approveManualAdminPayoutAction, revealAdminPayoutBankAction, startAdminPayoutTransferAction } from './payouts';
 
 describe('Admin payout actions', () => {
   const payoutId = '11111111-1111-4111-8111-111111111111';
@@ -12,6 +12,15 @@ describe('Admin payout actions', () => {
   beforeEach(() => {
     callApiMock.mockReset();
     callApiMock.mockResolvedValue({ success: true, code: 200, data: {} });
+  });
+
+  it('requests an audited reveal without credentials, a reason or a cache entry', async () => {
+    await revealAdminPayoutBankAction(payoutId);
+    expect(callApiMock).toHaveBeenCalledWith(
+      `/payment/api/admin/payouts/${payoutId}/bank-details/reveal`,
+      { method: 'POST', cache: 'no-store' },
+      true,
+    );
   });
 
   it('binds manual settlement to the confirmed attempt and a trimmed reference', async () => {

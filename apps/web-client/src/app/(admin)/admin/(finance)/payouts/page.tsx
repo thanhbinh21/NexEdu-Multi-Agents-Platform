@@ -17,6 +17,8 @@ import {
   Wallet,
   XCircle,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import { buildPayoutVietQrPayload } from '@/lib/vietqr';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   approveManualAdminPayoutAction,
@@ -139,7 +141,12 @@ function AdminPayoutsContent() {
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerSyncing, setDrawerSyncing] = useState(false);
   const [drawerDetailsError, setDrawerDetailsError] = useState(false);
-  const [revealedAccount, setRevealedAccount] = useState<{ payoutId: string; value: string } | null>(null);
+  const [revealedAccount, setRevealedAccount] = useState<{ payoutId: string; value: string; qrAttemptId: string | null } | null>(null);
+  useEffect(() => {
+    if (!revealedAccount) return;
+    const timer = window.setTimeout(() => setRevealedAccount(null), 60_000);
+    return () => window.clearTimeout(timer);
+  }, [revealedAccount]);
   const [bankReference, setBankReference] = useState('');
   const [debitConfirmed, setDebitConfirmed] = useState(false);
   const [rejectNote, setRejectNote] = useState('');
@@ -151,8 +158,7 @@ function AdminPayoutsContent() {
   const handledDeepLink = useRef<string | null>(null);
   useEffect(() => () => { activePayoutId.current = null; detailLoadVersion.current += 1; }, []);
 
-  // Reauth dialogs
-  const [revealReauthOpen, setRevealReauthOpen] = useState(false);
+  const [revealing, setRevealing] = useState(false);
   const [settleReauthOpen, setSettleReauthOpen] = useState(false);
 
   const loadVersion = useRef(0);
@@ -218,7 +224,6 @@ function AdminPayoutsContent() {
     setOutcome('');
     setReconciliation(null);
     setReconcileOpen(false);
-    setRevealReauthOpen(false);
     setSettleReauthOpen(false);
     setBankReference('');
     setDebitConfirmed(false);
@@ -248,7 +253,6 @@ function AdminPayoutsContent() {
       setReconciliation(null);
       setOutcome('');
       setRejectNote('');
-      setRevealReauthOpen(false);
       setSettleReauthOpen(false);
       return null;
     }
@@ -257,6 +261,7 @@ function AdminPayoutsContent() {
     const previousAttempt = previous?.attempts?.[0];
     const latestAttempt = details.attempts?.[0];
     const decisionChanged = previous?.status !== details.status || previous?.approvedBy !== details.approvedBy
+      || previous?.bankName !== details.bankName || previous?.accountHolder !== details.accountHolder
       || previous?.amount !== details.amount || previous?.bankAccountMasked !== details.bankAccountMasked;
     const attemptChanged = previousAttempt?.id !== latestAttempt?.id || previousAttempt?.status !== latestAttempt?.status
       || previousAttempt?.amountVnd !== latestAttempt?.amountVnd
@@ -271,7 +276,6 @@ function AdminPayoutsContent() {
       setReconciliation(null);
       setOutcome('');
       setRejectNote('');
-      setRevealReauthOpen(false);
       setSettleReauthOpen(false);
     }
     setDrawerDetails(details);
@@ -417,6 +421,31 @@ function AdminPayoutsContent() {
 
   const revealedBankAccount = revealedAccount?.payoutId === selectedPayout?.id ? revealedAccount?.value : null;
 
+  const qr = revealedBankAccount && drawerDetails && drawerReady && displayedStatus === 'APPROVED'
+    && inProgressAttempt?.startedByMe && inProgressAttempt.id === revealedAccount?.qrAttemptId
+    && inProgressAttempt.amountVnd === drawerDetails.amount && !unknownAttempt && !verifiedAttempt
+    && !attempts.some(attempt => attempt.status === 'SETTLED')
+    && !debitConfirmed && !bankReference.trim() && !actionLoading && !drawerSyncing
+    ? buildPayoutVietQrPayload({
+      payoutId: drawerDetails.payoutId, bankName: drawerDetails.bankName,
+      accountNumber: revealedBankAccount, amountVnd: inProgressAttempt.amountVnd,
+    }) : null;
+
+  async function revealBank(details: AdminPayoutTransferDetailsDto) {
+    const version = detailLoadVersion.current;
+    setRevealing(true);
+    const res = await revealAdminPayoutBankAction(details.payoutId).catch(() => null);
+    setRevealing(false);
+    if (version !== detailLoadVersion.current || activePayoutId.current !== details.payoutId) return;
+    const bank = res?.data;
+    if (!res?.success || !bank?.bankAccount || bank.payoutId !== details.payoutId
+      || bank.bankName !== details.bankName || bank.bankAccountMasked !== details.bankAccountMasked) {
+      toast('error', 'Không thể xem tài khoản nhận tiền', 'Hãy tải lại chi tiết yêu cầu hoặc kiểm tra quyền truy cập.');
+      return;
+    }
+    setRevealedAccount({ payoutId: bank.payoutId, value: bank.bankAccount, qrAttemptId: bank.qrAttemptId });
+  }
+
   async function handleStartTransfer() {
     if (!selectedPayout || !canStartTransfer || actionLoading) return;
     const id = selectedPayout.id;
@@ -427,6 +456,7 @@ function AdminPayoutsContent() {
       const details = await refreshActiveDrawer(id);
       const attempt = details?.attempts?.find(candidate => candidate.attemptNumber === nextAttemptNumber);
       if (details?.status === 'APPROVED' && attempt?.status === 'IN_PROGRESS') {
+        if (attempt.startedByMe && drawerDetailsRef.current === details && activePayoutId.current === id) await revealBank(details);
         toast(attempt.startedByMe ? 'success' : 'info', attempt.startedByMe
           ? 'Lượt chuyển khoản đang được xử lý.'
           : 'Admin khác đang xử lý. Không chuyển khoản lại.');
@@ -482,7 +512,7 @@ function AdminPayoutsContent() {
     <div className="min-w-0 space-y-5 pb-2">
       <PageHeader
         title="Quản lý rút tiền"
-        description="Quy trình duyệt, khởi tạo chuyển khoản, soi chứng từ ngân hàng (reauth) và tất toán tách người duyệt/chi."
+        description="Duyệt yêu cầu, đối chiếu chứng từ và xác nhận chi trả. Người duyệt và người xác nhận chi trả phải khác nhau."
         variant="workspace"
         className="py-1 md:py-2 [&_h1]:text-2xl [&_p]:text-sm"
       />
@@ -673,15 +703,17 @@ function AdminPayoutsContent() {
 
               {/* Masked / Gated Bank Info */}
               <div className="rounded-xl border border-border/70 bg-muted/25 p-3.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-semibold flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 font-semibold">
                     <ShieldCheck className="size-3.5 text-primary" aria-hidden="true" />
-                    Thông tin tài khoản nhận (che mặc định)
+                    Tài khoản nhận tiền
                   </p>
-                  {!revealedBankAccount && (
-                    <Button type="button" size="sm" variant="outline" disabled={drawerSyncing || actionLoading} onClick={() => setRevealReauthOpen(true)}>
+                  {drawerDetails?.hasBankSnapshot && (
+                    <Button type="button" size="sm" variant="outline" loading={revealing}
+                      disabled={!drawerReady || drawerSyncing || actionLoading || revealing}
+                      onClick={() => revealedBankAccount ? setRevealedAccount(null) : void revealBank(drawerDetails)}>
                       <Eye className="mr-1 size-3.5" aria-hidden="true" />
-                      Hiện STK đầy đủ (Re-auth)
+                      {revealedBankAccount ? 'Ẩn số tài khoản' : 'Hiện số tài khoản'}
                     </Button>
                   )}
                 </div>
@@ -692,6 +724,18 @@ function AdminPayoutsContent() {
                   <strong className="font-mono">{revealedBankAccount ?? drawerDetails?.bankAccountMasked ?? selectedPayout.bankAccountMasked}</strong>
                 </p>
               </div>
+
+              {qr && drawerDetails && (qr.ok ? (
+                <div className="space-y-2 rounded-xl border border-border p-4 text-center">
+                  <p className="font-semibold">VietQR · {formatMoney(drawerDetails.amount)}</p>
+                  <QRCodeSVG value={qr.payload} level="M" marginSize={4} size={224} role="img"
+                    aria-label="VietQR chuyển khoản cho yêu cầu này" className="mx-auto h-auto max-w-full" />
+                  <p>Nội dung chuyển khoản <strong className="break-all font-mono">{qr.reference}</strong></p>
+                  <p className="text-xs text-amber-800">QR này dùng để chuyển tiền thật. Kiểm tra người nhận và lịch sử giao dịch để tránh chuyển trùng. Chỉ xác nhận đã chi khi ngân hàng ghi nợ.</p>
+                </div>
+              ) : (
+                <p role="status" className="text-sm text-amber-800">Chưa tạo được VietQR. Hãy kiểm tra lại ngân hàng và tài khoản nhận tiền.</p>
+              ))}
 
               {/* Attempts History */}
               <div className="space-y-2">
@@ -834,30 +878,6 @@ function AdminPayoutsContent() {
           )}
         </AdminDataState>
       </AdminDrawer>
-
-      <AdminReauthDialog
-        key={`reveal:${selectedPayout?.id ?? ''}`}
-        open={revealReauthOpen}
-        onOpenChange={setRevealReauthOpen}
-        actionTitle="Xác thực xem số tài khoản ngân hàng"
-        operation="PAYOUT_REVEAL_BANK"
-        targetId={selectedPayout?.id ?? ''}
-        getPayload={({ reason }) => ({ payoutId: selectedPayout?.id ?? '', reason })}
-        requireReason
-        confirmLabel="Hiện số tài khoản"
-        onVerified={async ({ reauthToken, reason }) => {
-          if (!selectedPayout) return false;
-          const res = await revealAdminPayoutBankAction(selectedPayout.id, { reauthToken, reason });
-          if (!res.success || !res.data) {
-            toast('error', 'Không thể mở thông tin ngân hàng', 'Hãy tải lại chi tiết yêu cầu rồi thử lại.');
-            return false;
-          }
-          if (activePayoutId.current !== selectedPayout.id) return false;
-          setRevealedAccount({ payoutId: selectedPayout.id, value: res.data.bankAccount });
-          toast('success', 'Đã ghi nhận tra cứu STK vào nhật ký kiểm toán');
-          return true;
-        }}
-      />
 
       {selectedPayout && reconciliation && <AdminReauthDialog
         open={reconcileOpen} onOpenChange={setReconcileOpen}

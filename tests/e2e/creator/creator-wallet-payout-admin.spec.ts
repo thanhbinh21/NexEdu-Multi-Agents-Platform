@@ -71,14 +71,14 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
     seedTransactionOpen = false;
 
     await scenario.signIn(page, scenario.creator.email, '/creator/studio/settings');
-    await expect(page.getByText('14.000.000 đ', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('0 đ', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('14.000.000 ₫', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('0 ₫', { exact: true }).first()).toBeVisible();
 
     await page.getByLabel('Số tài khoản').fill(originalBankAccount);
     await page.getByLabel('Tên ngân hàng').fill('NGÂN HÀNG THỬ');
     await page.getByLabel('Tên chủ tài khoản').fill('CREATOR TEST');
     await page.getByRole('button', { name: 'Lưu thông tin ngân hàng' }).click();
-    await expect(page.getByText(/Đang lưu: NGÂN HÀNG THỬ/)).toContainText('0000');
+    await expect(page.getByText(/Đã lưu: NGÂN HÀNG THỬ/)).toContainText('0000');
 
     const profile = await scenario.ok(scenario.creator.token, '/payment/api/instructor/payout-profile');
     expect(profile.bankAccountMasked).toContain('0000');
@@ -86,11 +86,13 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
 
     const payoutAmount = page.getByLabel('Số tiền muốn rút');
     const requestPayout = page.getByRole('button', { name: 'Gửi yêu cầu rút tiền' });
+    await expect(payoutAmount).toHaveValue('10000000');
+    await expect(payoutAmount).toHaveAttribute('max', '10000000');
     await payoutAmount.fill('49999');
-    await expect(page.getByText(/Số tiền rút tối thiểu là 50\.000đ/)).toBeVisible();
+    await expect(page.getByText(/Số tiền rút tối thiểu là 50\.000 ₫/)).toBeVisible();
     await expect(requestPayout).toBeDisabled();
     await payoutAmount.fill('10000001');
-    await expect(page.getByText('Số tiền rút tối đa là 10.000.000đ.')).toBeVisible();
+    await expect(page.getByText('Số tiền rút tối đa là 10.000.000 ₫.')).toBeVisible();
     await expect(requestPayout).toBeDisabled();
     await payoutAmount.fill('50000.5');
     await expect(page.getByText('Số tiền rút phải là số VND nguyên.')).toBeVisible();
@@ -101,38 +103,39 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
     const confirmation = page.getByRole('dialog');
     await expect(confirmation).toBeVisible();
     await confirmation.getByRole('button', { name: 'Gửi yêu cầu', exact: true }).click();
-    await expect(page.getByText('Đã tạo yêu cầu rút tiền. Admin sẽ xử lý và cập nhật trạng thái tại đây.')).toBeVisible();
-    await expect(page.getByText('4.000.000 đ', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('10.000.000 đ', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Đã xác minh yêu cầu rút tiền trong lịch sử.')).toBeVisible();
+    await expect(page.getByText('4.000.000 ₫', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('10.000.000 ₫', { exact: true }).first()).toBeVisible();
 
     const rejectedPayout = (await payment.query(
-      `SELECT id, status FROM payouts WHERE instructor_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      `SELECT id, status, idempotency_key FROM payouts WHERE instructor_id = $1 ORDER BY created_at DESC LIMIT 1`,
       [scenario.creator.id],
-    )).rows[0] as { id: string; status: string } | undefined;
+    )).rows[0] as { id: string; status: string; idempotency_key: string } | undefined;
     expect(rejectedPayout).toMatchObject({ status: 'PENDING' });
 
     await page.getByLabel('Số tài khoản').fill(updatedBankAccount);
     await page.getByLabel('Tên ngân hàng').fill('NGÂN HÀNG MỚI');
     await page.getByLabel('Tên chủ tài khoản').fill('CREATOR MỚI');
-    await page.getByRole('button', { name: 'Lưu thông tin ngân hàng' }).click();
-    await expect(page.getByText(/Đang lưu: NGÂN HÀNG MỚI/)).toContainText('1111');
+    await expect(page.getByText('Có thay đổi chưa lưu. Hãy cập nhật để áp dụng thông tin mới.')).toBeVisible();
+    await page.getByRole('button', { name: 'Cập nhật thông tin ngân hàng' }).click();
+    await expect(page.getByText(/Đã lưu: NGÂN HÀNG MỚI/)).toContainText('1111');
     const updatedProfile = await scenario.ok(scenario.creator.token, '/payment/api/instructor/payout-profile');
     expect(updatedProfile.bankAccountMasked).toContain('1111');
     expect(updatedProfile).not.toHaveProperty('bankAccount');
 
     await scenario.signIn(page, process.env.E2E_ADMIN_EMAIL!, '/admin/payouts');
     await page.getByPlaceholder('Lọc theo mã Creator').fill(scenario.creator.id);
-    const rejectedPayoutRow = page.getByRole('row').filter({ hasText: scenario.creator.email }).filter({ hasText: '10.000.000' });
-    await expect(rejectedPayoutRow).toBeVisible({ timeout: 30_000 });
+    const rejectedPayoutRow = page.getByRole('row').filter({ hasText: rejectedPayout!.id.slice(0, 10) });
     await expect(rejectedPayoutRow).toContainText('0000');
     await expect(rejectedPayoutRow).not.toContainText('1111');
-    await rejectedPayoutRow.getByRole('button', { name: 'Từ chối', exact: true }).click();
-    await expect(page.getByText('Lý do từ chối cần ít nhất 10 ký tự để Creator hiểu cách xử lý tiếp.')).toBeVisible();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await page.getByPlaceholder('Lý do từ chối yêu cầu').fill('Thông tin yêu cầu cần được xác nhận lại.');
-    await rejectedPayoutRow.getByRole('button', { name: 'Từ chối', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Từ chối', exact: true }).click();
-    await expect(page.getByText('Đã từ chối yêu cầu rút tiền', { exact: true })).toBeVisible();
+    await rejectedPayoutRow.getByRole('button', { name: 'Xem & xử lý' }).click();
+    const reject = page.getByRole('button', { name: 'Từ chối yêu cầu', exact: true });
+    await reject.click();
+    await expect(page.getByText('Thiếu lý do từ chối')).toBeVisible();
+    await page.locator('#drawer-payout-reject').fill('Thông tin yêu cầu cần được xác nhận lại.');
+    await reject.click();
+    await expect(page.getByText('Yêu cầu đã được từ chối', { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect.poll(async () => {
       const result = await payment.query('SELECT status FROM payouts WHERE id = $1', [rejectedPayout!.id]);
       return result.rows[0]?.status;
@@ -151,40 +154,53 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
     expect(rejectedLedger).toEqual({ payout_status: 'REJECTED', allocation_status: 'RELEASED' });
 
     await scenario.signIn(page, scenario.creator.email, '/creator/studio/settings');
-    await expect(page.getByText('14.000.000 đ', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('0 đ', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('14.000.000 ₫', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('0 ₫', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(/Đã lưu: NGÂN HÀNG MỚI/)).toContainText('1111');
+    await expect(page.getByText('Để lưu mọi thay đổi, hãy nhập lại đủ số tài khoản hiện tại hoặc mới. Số đã lưu được che.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Cập nhật thông tin ngân hàng' })).toBeVisible();
     await payoutAmount.fill('50000');
     await requestPayout.click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('dialog').getByRole('button', { name: 'Gửi yêu cầu', exact: true }).click();
-    await expect(page.getByText('Đã tạo yêu cầu rút tiền. Admin sẽ xử lý và cập nhật trạng thái tại đây.')).toBeVisible();
-    await expect(page.getByText('13.950.000 đ', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('50.000 đ', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Đã xác minh yêu cầu rút tiền trong lịch sử.')).toBeVisible();
+    await expect(page.getByText('13.950.000 ₫', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('50.000 ₫', { exact: true }).first()).toBeVisible();
 
     const payout = (await payment.query(
-      `SELECT id, status FROM payouts WHERE instructor_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      `SELECT id, status, idempotency_key FROM payouts WHERE instructor_id = $1 ORDER BY created_at DESC LIMIT 1`,
       [scenario.creator.id],
-    )).rows[0] as { id: string; status: string } | undefined;
+    )).rows[0] as { id: string; status: string; idempotency_key: string } | undefined;
     expect(payout).toMatchObject({ status: 'PENDING' });
+    expect(payout!.id).not.toBe(rejectedPayout!.id);
+    expect(payout!.idempotency_key).not.toBe(rejectedPayout!.idempotency_key);
 
     await scenario.signIn(page, process.env.E2E_ADMIN_EMAIL!, '/admin/payouts');
     await page.getByPlaceholder('Lọc theo mã Creator').fill(scenario.creator.id);
-    const payoutRow = page.getByRole('row').filter({ hasText: scenario.creator.email }).filter({ hasText: '50.000' });
-    await expect(payoutRow).toBeVisible({ timeout: 30_000 });
+    const payoutRow = page.getByRole('row').filter({ hasText: payout!.id.slice(0, 10) });
     await expect(payoutRow).toContainText('1111');
     await expect(payoutRow).not.toContainText(updatedBankAccount);
-    await payoutRow.getByRole('button', { name: 'Xem thông tin ngân hàng', exact: true }).click();
+    await payoutRow.getByRole('button', { name: 'Xem & xử lý' }).click();
     const bankDetails = page.getByRole('dialog');
+    await bankDetails.getByRole('button', { name: 'Hiện số tài khoản' }).click();
     await expect(bankDetails.getByText(updatedBankAccount, { exact: true })).toBeVisible();
     await expect(bankDetails.getByText('NGÂN HÀNG MỚI', { exact: true })).toBeVisible();
-    await expect(bankDetails.getByRole('button', { name: 'Ghi nhận và bắt đầu lần chuyển', exact: true })).toHaveCount(0);
-    await bankDetails.getByText('Đóng', { exact: true }).click();
-    await payoutRow.getByRole('button', { name: 'Duyệt', exact: true }).click();
-    const approvalDialog = page.getByRole('dialog');
-    await expect(approvalDialog).toContainText('Chỉ duyệt nếu bạn đã chuyển đúng 50.000 đ');
-    await approvalDialog.getByRole('button', { name: 'Duyệt và hoàn tất', exact: true }).click();
-    await expect(payoutRow).toContainText('Đã chi trả');
-    await expect(payoutRow.getByRole('button')).toHaveCount(0);
+    await expect(bankDetails.getByRole('button', { name: 'Bắt đầu chuyển khoản' })).toHaveCount(0);
+    await bankDetails.getByRole('button', { name: /Duyệt yêu cầu/ }).click();
+    await expect(bankDetails.getByRole('button', { name: 'Bắt đầu chuyển khoản' })).toBeEnabled();
+    await expect(bankDetails.getByText(updatedBankAccount, { exact: true })).toHaveCount(0);
+
+    await scenario.signIn(page, process.env.E2E_ADMIN_SECONDARY_EMAIL!, '/admin/payouts?payoutId=' + payout!.id);
+    await page.getByRole('button', { name: 'Bắt đầu chuyển khoản' }).click();
+    const reference = 'DEV-' + payout!.id;
+    await page.getByLabel('Mã tham chiếu ngân hàng').fill(reference);
+    await page.getByRole('checkbox', { name: /Tôi đã kiểm tra sao kê/ }).check();
+    await page.getByRole('button', { name: /Xác nhận đã chi trả/ }).click();
+    await page.locator('#admin-reauth-reason').fill('Đối chiếu chứng từ mô phỏng của yêu cầu thử nghiệm.');
+    await page.locator('#admin-reauth-password').fill(process.env.E2E_PASSWORD!);
+    await page.getByRole('button', { name: 'Hoàn tất chi trả (PAID)' }).click();
+    await expect.poll(async () => (await payment.query('SELECT status FROM payouts WHERE id = $1', [payout!.id])).rows[0]?.status).toBe('PAID');
+    await expect(page.getByRole('button', { name: /Xác nhận đã chi trả/ })).toHaveCount(0);
 
     const ledger = (await payment.query(
       `SELECT p.status AS payout_status, p.amount::numeric AS payout_amount,
@@ -200,7 +216,7 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
     )).rows[0] as Record<string, unknown>;
     expect(ledger).toMatchObject({
       payout_status: 'PAID', allocation_status: 'SETTLED', earning_status: 'AVAILABLE', attempt_status: 'SETTLED',
-      settlement_reference: null,
+      settlement_reference: reference,
     });
     expect(Number(ledger.payout_amount)).toBe(50_000);
     expect(Number(ledger.allocation_amount)).toBe(50_000);
@@ -256,8 +272,8 @@ test('Creator partial withdrawal is reserved, reviewed, settled, and notified th
     }, { timeout: 45_000, intervals: [1_000, 2_000, 3_000] }).toBeGreaterThan(0);
 
     await scenario.signIn(page, scenario.creator.email, '/creator/studio/settings');
-    await expect(page.getByText('13.950.000 đ', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('50.000 đ', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('13.950.000 ₫', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('50.000 ₫', { exact: true }).first()).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

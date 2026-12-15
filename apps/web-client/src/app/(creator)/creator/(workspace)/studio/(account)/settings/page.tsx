@@ -39,6 +39,8 @@ import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 import {
   getCreatorEarningPayoutBreakdown,
   getCreatorEarningStatusLabel,
+  getCreatorPayoutAmountIssue,
+  getCreatorPayoutAmountMaximum,
   getCreatorPayoutHistoryDescription,
   getCreatorPayoutStatusLabel,
 } from '@/lib/creator/creator-earnings';
@@ -203,13 +205,17 @@ export default function InstructorChannelSettingsPage() {
         return { payouts: null, summary: null, ready: false };
       }
       const failures: string[] = [];
+      const maximumPayoutAmount = capabilityRes.success && capabilityRes.data
+        ? capabilityRes.data.maximumAmount
+        : 10_000_000;
 
       if (summaryRes.success && summaryRes.data) {
         const summaryData = summaryRes.data;
         setSummary(summaryData);
         setPayoutAmount(current => {
           const intent = readStoredPayoutIntent(requestOwnerId) ?? payoutIntentRef.current;
-          return intent ? String(intent.amount) : current || (summaryData.availableBalance > 0 ? String(Math.floor(summaryData.availableBalance)) : '');
+          const maximumAmount = getCreatorPayoutAmountMaximum(summaryData.availableBalance, maximumPayoutAmount);
+          return intent ? String(intent.amount) : current || (maximumAmount > 0 ? String(maximumAmount) : '');
         });
       } else {
         failures.push('Không thể tải tổng thu nhập.');
@@ -229,6 +235,8 @@ export default function InstructorChannelSettingsPage() {
             setAccountHolder(profileRes.data.accountHolder);
           }
           setBankAccountMasked(profileRes.data.bankAccountMasked);
+        } else {
+          setBankAccountMasked('');
         }
       } else {
         failures.push('Không thể tải hồ sơ ngân hàng.');
@@ -245,7 +253,8 @@ export default function InstructorChannelSettingsPage() {
             : null;
           if (createdPayout) {
             updatePayoutIntent(null, false);
-            setPayoutAmount(summaryReadback.availableBalance > 0 ? String(Math.floor(summaryReadback.availableBalance)) : '');
+            const maximumAmount = getCreatorPayoutAmountMaximum(summaryReadback.availableBalance, maximumPayoutAmount);
+            setPayoutAmount(maximumAmount > 0 ? String(maximumAmount) : '');
             setStatusMessage({ type: 'success', message: 'Đã xác minh yêu cầu rút tiền trong lịch sử.' });
           } else if (payoutReadback.some((item) => ['PENDING', 'APPROVED'].includes(item.status))) {
             updatePayoutIntent(null, false);
@@ -320,27 +329,37 @@ export default function InstructorChannelSettingsPage() {
 
   const hasPendingPayout = useMemo(() => (payouts ?? []).some((item) => ['PENDING', 'APPROVED'].includes(item.status)), [payouts]);
   const parsedPayoutAmount = Number(payoutAmount || 0);
+  const payoutAmountMaximum = getCreatorPayoutAmountMaximum(
+    summary?.availableBalance ?? 0,
+    payoutCapability?.maximumAmount ?? 10_000_000,
+  );
+  const payoutAmountIssue = getCreatorPayoutAmountIssue(
+    parsedPayoutAmount,
+    payoutCapability?.minimumAmount ?? 50_000,
+    payoutCapability?.maximumAmount ?? 10_000_000,
+    summary?.availableBalance ?? 0,
+  );
   const recentEarnings = (earnings ?? []).slice(0, 5);
   const payoutBlockReason = useMemo(() => {
     if (!payoutCapability) return 'Chưa xác minh được khả năng rút tiền. Hãy thử tải lại trước khi gửi yêu cầu.';
     if (!payoutCapability.enabled) return 'Tính năng rút tiền hiện chưa khả dụng.';
+    if (hasPendingPayout) return 'Bạn đang có yêu cầu rút tiền. Bạn có thể gửi yêu cầu mới sau khi yêu cầu này được chi trả hoặc bị từ chối.';
     if (!summary || summary.availableBalance <= 0) return 'Chưa có số dư khả dụng để rút.';
     if (!payoutProfileLoaded) return 'Không thể xác minh hồ sơ ngân hàng. Tải lại trước khi gửi yêu cầu.';
-    if (!profileVersion) return 'Không xác minh được phiên bản hồ sơ ngân hàng. Tải lại trước khi gửi yêu cầu.';
     if (!bankAccountMasked) return 'Vui lòng lưu thông tin ngân hàng trước khi rút tiền.';
+    if (!profileVersion) return 'Không xác minh được phiên bản hồ sơ ngân hàng. Tải lại trước khi gửi yêu cầu.';
     if (profileFormDirty) return 'Hãy lưu thông tin ngân hàng đã thay đổi trước khi gửi yêu cầu rút tiền.';
     if (payouts === null) return 'Không thể xác minh yêu cầu rút tiền đang chờ. Tải lại trước khi gửi yêu cầu mới.';
-    if (hasPendingPayout) return 'Bạn đang có một yêu cầu rút tiền chờ xử lý.';
     if (payoutIntent && (!payoutIntentVerified || payoutIntent.amount !== parsedPayoutAmount || payoutIntent.profileVersion !== profileVersion)) {
       return 'Đang xác minh yêu cầu rút tiền đã gửi. Hãy tải lại dữ liệu trước khi thử lại.';
     }
     if (saving) return 'Đang lưu hồ sơ ngân hàng. Hãy chờ lưu xong trước khi gửi yêu cầu.';
-    if (!Number.isFinite(parsedPayoutAmount) || !Number.isInteger(parsedPayoutAmount)) return 'Số tiền rút phải là số VND nguyên.';
-    if (parsedPayoutAmount < (payoutCapability?.minimumAmount ?? 50_000)) return `Số tiền rút tối thiểu là ${formatVnd(payoutCapability?.minimumAmount ?? 50_000)}.`;
-    if (parsedPayoutAmount > (payoutCapability?.maximumAmount ?? 10_000_000)) return `Số tiền rút tối đa là ${formatVnd(payoutCapability?.maximumAmount ?? 10_000_000)}.`;
-    if (parsedPayoutAmount > summary.availableBalance) return 'Số tiền rút không được vượt quá số dư khả dụng.';
+    if (payoutAmountIssue === 'INVALID') return 'Số tiền rút phải là số VND nguyên.';
+    if (payoutAmountIssue === 'BELOW_MINIMUM') return `Số tiền rút tối thiểu là ${formatVnd(payoutCapability?.minimumAmount ?? 50_000)}.`;
+    if (payoutAmountIssue === 'ABOVE_CAP') return `Số tiền rút tối đa là ${formatVnd(payoutCapability?.maximumAmount ?? 10_000_000)}.`;
+    if (payoutAmountIssue === 'ABOVE_BALANCE') return 'Số tiền rút không được vượt quá số dư khả dụng.';
     return '';
-  }, [bankAccountMasked, hasPendingPayout, parsedPayoutAmount, payoutCapability, payoutIntent, payoutIntentVerified, payoutProfileLoaded, payouts, profileFormDirty, profileVersion, saving, summary]);
+  }, [bankAccountMasked, hasPendingPayout, parsedPayoutAmount, payoutAmountIssue, payoutCapability, payoutIntent, payoutIntentVerified, payoutProfileLoaded, payouts, profileFormDirty, profileVersion, saving, summary]);
   const canRequestPayout = payoutCapability?.enabled === true && !payoutBlockReason && !requestingPayout;
 
   async function savePayoutProfile() {
@@ -367,6 +386,7 @@ export default function InstructorChannelSettingsPage() {
         bankName: bankName.trim(),
         accountHolder: accountHolder.trim(),
       });
+      if (activeOwnerIdRef.current !== ownerId) return;
       if (result.success && result.data) {
         setStatusMessage({ type: 'success', message: 'Đã lưu thông tin nhận thanh toán.' });
         toast('success', 'Đã lưu thông tin nhận thanh toán');
@@ -583,9 +603,13 @@ export default function InstructorChannelSettingsPage() {
               description="Dùng để xử lý yêu cầu rút tiền. Số tài khoản trong lịch sử sẽ được che."
             />
             <CardContent className="space-y-3 px-4 pb-4 pt-3">
-              {bankAccountMasked ? (
-                <div className="rounded-xl border border-emerald-300/70 bg-emerald-50/65 px-3 py-2.5 text-xs font-semibold leading-relaxed text-emerald-800">
-                  Đang lưu: {bankName} - {bankAccountMasked} - {accountHolder}
+              {payoutProfileLoaded && (bankAccountMasked || saving) ? (
+                <div role="status" className={`rounded-xl border px-3 py-2.5 text-xs font-semibold leading-relaxed ${saving || profileFormDirty ? 'border-amber-300/70 bg-amber-50/65 text-amber-800' : 'border-emerald-300/70 bg-emerald-50/65 text-emerald-800'}`}>
+                  {saving
+                    ? 'Đang lưu thông tin nhận tiền…'
+                    : profileFormDirty
+                      ? 'Có thay đổi chưa lưu. Hãy cập nhật để áp dụng thông tin mới.'
+                      : `Đã lưu: ${bankName} - ${bankAccountMasked} - ${accountHolder}`}
                 </div>
               ) : !payoutProfileLoaded ? (
                 <div role="status" className="rounded-xl border border-amber-300/70 bg-amber-50/65 px-3 py-2.5 text-xs font-semibold leading-relaxed text-amber-800">
@@ -602,22 +626,28 @@ export default function InstructorChannelSettingsPage() {
                   <label htmlFor="bank-account" className="text-xs font-semibold text-foreground">Số tài khoản</label>
                   <Input
                     id="bank-account"
+                    disabled={saving}
                     inputMode="numeric"
-                    placeholder="VD: 1234567890"
+                    placeholder={bankAccountMasked ? 'Nhập lại số tài khoản để cập nhật' : 'VD: 1234567890'}
                     value={bankAccount}
                     onChange={(event) => { markProfileFormDirty(); setBankAccount(event.target.value.replace(/\D/g, '')); }}
                     className="h-10 rounded-xl bg-white/75 text-sm"
                   />
-                  <p className="text-xs leading-relaxed text-muted-foreground">8-20 chữ số, không nhập dấu cách.</p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {bankAccountMasked
+                      ? 'Để lưu mọi thay đổi, hãy nhập lại đủ số tài khoản hiện tại hoặc mới. Số đã lưu được che.'
+                      : '8-20 chữ số, không nhập dấu cách.'}
+                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <label htmlFor="bank-name" className="text-xs font-semibold text-foreground">Tên ngân hàng</label>
-                  <Input id="bank-name" placeholder="VD: Vietcombank" value={bankName} onChange={(event) => { markProfileFormDirty(); setBankName(event.target.value); }} className="h-10 rounded-xl bg-white/75 text-sm" />
+                  <Input id="bank-name" disabled={saving} placeholder="VD: Vietcombank" value={bankName} onChange={(event) => { markProfileFormDirty(); setBankName(event.target.value); }} className="h-10 rounded-xl bg-white/75 text-sm" />
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
                   <label htmlFor="account-holder" className="text-xs font-semibold text-foreground">Tên chủ tài khoản</label>
                   <Input
                     id="account-holder"
+                    disabled={saving}
                     placeholder="VD: NGUYEN VAN A"
                     value={accountHolder}
                     onChange={(event) => { markProfileFormDirty(); setAccountHolder(event.target.value); }}
@@ -632,7 +662,7 @@ export default function InstructorChannelSettingsPage() {
                 disabled={saving || Boolean(payoutIntent) || !payoutProfileLoaded || !bankAccount || !bankName.trim() || !accountHolder.trim()}
               >
                 {saving ? <Loader2 className="mr-2 size-4 animate-spin" /> : <CheckCircle2 className="mr-2 size-4" />}
-                Lưu thông tin ngân hàng
+                {bankAccountMasked ? 'Cập nhật thông tin ngân hàng' : 'Lưu thông tin ngân hàng'}
               </Button>
             </CardContent>
           </Card>
@@ -677,7 +707,7 @@ export default function InstructorChannelSettingsPage() {
                       min={payoutCapability?.minimumAmount ?? 50_000}
                       step={1}
                       inputMode="numeric"
-                      max={summary?.availableBalance ?? 0}
+                      max={payoutAmountMaximum}
                       value={payoutAmount}
                       onChange={(event) => { setConfirmOpen(false); setConfirmationSnapshot(null); setPayoutAmount(event.target.value); }}
                       placeholder="Nhập số tiền"

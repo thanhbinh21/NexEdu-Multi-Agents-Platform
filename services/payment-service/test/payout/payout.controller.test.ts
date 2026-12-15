@@ -79,6 +79,7 @@ function mockResponse(userId = 'creator-1', userRole = 'CREATOR') {
   const res: any = {
     locals: { userId, userRole },
     status: vi.fn(() => res),
+    setHeader: vi.fn(),
     json: vi.fn((body) => body),
   };
   return res;
@@ -686,11 +687,122 @@ describe('payout controller', () => {
     expect(transaction.outboxEvent.upsert).not.toHaveBeenCalled();
   });
 
+  it('reveals bank details without reauth and only returns the caller’s current matching transfer attempt', async () => {
+    const destinationSnapshot = { bankName: 'Bank', bankAccount: '123456789012', accountHolder: 'Creator' };
+    prismaMock.payout.findUnique.mockResolvedValue({
+      id: payoutId, instructorId: 'creator-1', status: 'APPROVED', amount: decimal(100_000), attemptCount: 1,
+      bankAccountMasked: '********9012', destinationSnapshot,
+    });
+    prismaMock.payoutAttempt.findFirst.mockResolvedValue({
+      id: attemptId, status: 'IN_PROGRESS', actorId: 'admin-1', attemptNumber: 1, amount: decimal(100_000),
+      destinationSnapshot: { ...destinationSnapshot },
+    });
+    const events: string[] = [];
+    auditMock.writeAuditLog.mockImplementationOnce(async () => { events.push('audit'); return true; });
+    const res = mockResponse('admin-1', 'ADMIN');
+    res.json.mockImplementationOnce(body => { events.push('response'); return body; });
+
+    await controller.revealPayoutBankDetails({ headers: { 'x-user-id': 'admin-1' } } as any, res, payoutId);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    expect(authorityMock.verifyAdminCapability).toHaveBeenCalledWith(expect.objectContaining({
+      caller: 'payment-service', userId: 'admin-1', capability: 'finance.payout.reveal_bank',
+    }));
+    expect(authorityMock.verifyAdminCapability).toHaveBeenCalledWith(expect.objectContaining({
+      caller: 'payment-service', userId: 'admin-1', capability: 'finance.payout.settle',
+    }));
+    expect(authorityMock.consumeAdminReauthProof).not.toHaveBeenCalled();
+    expect(auditMock.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      actorId: 'admin-1', actorRole: 'ADMIN', action: 'PAYOUT_BANK_REVEALED', resourceId: payoutId,
+      payload: { bankAccountMasked: '********9012' },
+    }));
+    expect(events).toEqual(['audit', 'response']);
+    expect(res.json.mock.calls[0][0].data).toEqual({
+      payoutId, bankName: 'Bank', bankAccount: '123456789012', bankAccountMasked: '********9012',
+      accountHolder: 'Creator', qrAttemptId: attemptId,
+    });
+  });
+
+  it('omits the QR attempt when its owner, amount, destination, or freshness does not match', async () => {
+    const destinationSnapshot = { bankName: 'Bank', bankAccount: '123456789012', accountHolder: 'Creator' };
+    prismaMock.payout.findUnique.mockResolvedValue({
+      id: payoutId, instructorId: 'creator-1', status: 'APPROVED', amount: decimal(100_000), attemptCount: 2,
+      bankAccountMasked: '********9012', destinationSnapshot,
+    });
+    const attempts = [
+      { id: attemptId, status: 'IN_PROGRESS', actorId: 'other-admin', attemptNumber: 2, amount: decimal(100_000), destinationSnapshot },
+      { id: attemptId, status: 'IN_PROGRESS', actorId: 'admin-1', attemptNumber: 2, amount: decimal(99_999), destinationSnapshot },
+      { id: attemptId, status: 'IN_PROGRESS', actorId: 'admin-1', attemptNumber: 2, amount: decimal(100_000), destinationSnapshot: { ...destinationSnapshot, bankAccount: '999999999999' } },
+      { id: attemptId, status: 'IN_PROGRESS', actorId: 'admin-1', attemptNumber: 1, amount: decimal(100_000), destinationSnapshot },
+      null,
+    ];
+
+    for (const attempt of attempts) {
+      auditMock.writeAuditLog.mockResolvedValueOnce(true);
+      prismaMock.payoutAttempt.findFirst.mockResolvedValueOnce(attempt as any);
+      const res = mockResponse('admin-1', 'ADMIN');
+      await controller.revealPayoutBankDetails({ headers: { 'x-user-id': 'admin-1' } } as any, res, payoutId);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json.mock.calls[0][0].data.qrAttemptId).toBeNull();
+    }
+  });
+
+  it('omits the QR attempt when payout is not approved', async () => {
+    prismaMock.payout.findUnique.mockResolvedValue({
+      id: payoutId, instructorId: 'creator-1', status: 'PENDING', amount: decimal(100_000), attemptCount: 0,
+      bankAccountMasked: '********9012', destinationSnapshot: profile,
+    });
+    auditMock.writeAuditLog.mockResolvedValueOnce(true);
+    const res = mockResponse('admin-1', 'ADMIN');
+
+    await controller.revealPayoutBankDetails({ headers: { 'x-user-id': 'admin-1' } } as any, res, payoutId);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json.mock.calls[0][0].data.qrAttemptId).toBeNull();
+    expect(authorityMock.verifyAdminCapability).toHaveBeenCalledOnce();
+    expect(prismaMock.payoutAttempt.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('omits the QR attempt when the caller lacks payout settlement capability', async () => {
+    const destinationSnapshot = { bankName: 'Bank', bankAccount: '123456789012', accountHolder: 'Creator' };
+    prismaMock.payout.findUnique.mockResolvedValue({
+      id: payoutId, instructorId: 'creator-1', status: 'APPROVED', amount: decimal(100_000), attemptCount: 1,
+      bankAccountMasked: '********9012', destinationSnapshot,
+    });
+    auditMock.writeAuditLog.mockResolvedValueOnce(true);
+    authorityMock.verifyAdminCapability
+      .mockResolvedValueOnce({ allowed: true, code: 200, message: 'OK', grantId: 'reveal-grant' })
+      .mockResolvedValueOnce({ allowed: false, code: 403, message: 'Denied' });
+    prismaMock.payoutAttempt.findFirst.mockResolvedValue({
+      id: attemptId, status: 'IN_PROGRESS', actorId: 'admin-1', attemptNumber: 1, amount: decimal(100_000),
+      destinationSnapshot,
+    });
+    const res = mockResponse('admin-1', 'ADMIN');
+
+    await controller.revealPayoutBankDetails({ headers: { 'x-user-id': 'admin-1' } } as any, res, payoutId);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json.mock.calls[0][0].data.qrAttemptId).toBeNull();
+  });
+
+  it('denies bank reveal before reading or auditing when reveal capability is absent', async () => {
+    authorityMock.verifyAdminCapability.mockResolvedValueOnce({ allowed: false, code: 403, message: 'Denied' });
+    const res = mockResponse('admin-1', 'ADMIN');
+
+    await controller.revealPayoutBankDetails({ headers: { 'x-user-id': 'admin-1' } } as any, res, payoutId);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(prismaMock.payout.findUnique).not.toHaveBeenCalled();
+    expect(auditMock.writeAuditLog).not.toHaveBeenCalled();
+    expect(JSON.stringify(res.json.mock.calls)).not.toContain(profile.bankAccount);
+  });
+
   it('denies bank reveal when durable audit fails', async () => {
     prismaMock.payout.findUnique.mockResolvedValue({ id: payoutId, destinationSnapshot: profile });
     auditMock.writeAuditLog.mockResolvedValueOnce(false);
     const res = mockResponse('admin-1', 'ADMIN');
-    await controller.revealPayoutBankDetails({ headers: {}, body: { reason: 'Check bank' } } as any, res, payoutId);
+    await controller.revealPayoutBankDetails({ headers: {} } as any, res, payoutId);
     expect(res.status).toHaveBeenCalledWith(503);
     expect(JSON.stringify(res.json.mock.calls)).not.toContain(profile.bankAccount);
   });
