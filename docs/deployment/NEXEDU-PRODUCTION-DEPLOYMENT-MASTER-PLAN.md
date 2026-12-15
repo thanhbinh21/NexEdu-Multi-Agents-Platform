@@ -801,3 +801,29 @@ Chọn **VietQR động và xác nhận thủ công**. Với khoản chi thật 
 ### Kiểm thử
 
 Web chạy pnpm test đạt 1.156/1.156 và tsc --noEmit đạt. Hai lỗi Batch 02 do kỳ vọng cũ của /livez và khoảng cách Creator Paths, chỉ sửa kiểm thử. Payment build đạt, Vitest ngoài DB với --maxWorkers=2 đạt 374/374 sau khi kiểm thử dừng dịch vụ từng timeout khi chạy đồng thời. Kiểm thử đối soát trên DB Development có xác minh đích đạt 1/1, mô phỏng quyền Auth và chế độ giao dịch. Kafka 21/21 và Platform 395/395. Các lệnh đạt trả mã 0. Hai lần kiểm tra kiến trúc trên GitHub Actions đều thành công. Không nghiệm thu chuyển khoản thật.
+
+## 15/12/2026 · Chốt Batch 02 và 02.1 · Creator Payout
+
+**Kết quả cuối thay thế trạng thái chờ và hướng dẫn ở lần kiểm tra trước.** Creator thanhbinhfit có **9.981.100đ khả dụng từ nguồn Sandbox**, không còn yêu cầu mở. Không tạo lại ba giao dịch đã hoàn tất. Không chuyển tiền thật, không chuyển Live, không sửa khóa, cấu hình webhook hay schema.
+
+### Đối soát Production
+
+- PO đã kiểm tra ngân hàng và xác nhận không có giao dịch thật hoặc lệnh đang chờ cho 1.751.400đ. Admin thứ hai dùng đúng giao dịch Sandbox đã có cho lượt đang xử lý. Sáu phân bổ đã tất toán. Không tạo lại lượt chi hay ghi thêm doanh thu cho khoản này.
+- Trên nexedu.click, Creator rút 500.000đ, sau đó tạo được yêu cầu mới 700.000đ. Mỗi lần Admin duyệt, Admin khác xử lý và xác thực lại. Cả ba yêu cầu PAID đều có dấu mô phỏng, bằng chứng xác thực và đúng một lượt SETTLED. Đối chiếu API Sandbox theo tài khoản nguồn, chiều chi, số tiền, nội dung và tham chiếu riêng của từng lượt. Tổng 10 phân bổ SETTLED khớp 2.951.400đ.
+- 13 tài khoản có sẵn trong bộ dữ liệu kiểm thử mua 25 lộ trình chưa sở hữu qua trình duyệt (12 đơn 799.000đ và 13 đơn 399.000đ). Mỗi đơn COMPLETED khớp một giao dịch Sandbox tiền vào, một webhook hoàn tất, một biên nhận và một bản ghi cấp quyền Learning. Một lần tạo mô phỏng chưa thành công, đã kiểm tra không có giao dịch hay biên nhận trước khi gửi lại cho cùng đơn. Không sửa số dư hoặc ledger bằng tay.
+- Đầu kỳ 838.600đ khả dụng đã loại khoản đang giữ 1.751.400đ. Cộng 10.342.500đ thu nhập mới theo tỷ lệ 70%, trừ 500.000đ và 700.000đ còn **9.981.100đ**. Không trừ lại khoản giữ cũ.
+
+### Cách trải nghiệm an toàn
+
+1. Trong [cài đặt Creator](https://nexedu.click/creator/studio/settings), kiểm tra tài khoản nhận, số dư và lịch sử. Tạo một yêu cầu từ 500.000đ đến 1.000.000đ. Chỉ mở một yêu cầu mỗi lần.
+2. Admin duyệt tại [quản lý rút tiền](https://nexedu.click/admin/payouts). Dùng Admin khác có quyền chi trả để bắt đầu mô phỏng. Nếu thấy QR chuyển khoản thật, sai nguồn, có lệnh ngân hàng hoặc chưa rõ kết quả thì dừng để đối soát.
+3. Trong SePay Test Mode, tìm theo nội dung riêng của lượt. Chỉ khi chưa có giao dịch mới mô phỏng tiền ra đúng tài khoản, số tiền và nội dung. Sao chép mã tham chiếu vào NexEdu, kiểm tra xác nhận và xác thực lại. Nếu xác minh chưa thành công, kiểm tra lại giao dịch đã có trước khi thao tác tiếp.
+4. Kiểm tra trạng thái “Đã mô phỏng chi trả” trên cả hai màn hình rồi tạo yêu cầu mới. Muốn bổ sung doanh thu, dùng tài khoản học viên kiểm thử được phép mua lộ trình chưa sở hữu, mô phỏng tiền vào theo mã đơn và số tiền, kiểm tra mở khóa và doanh thu.
+
+### Phát hành và giới hạn
+
+Giữ phương án 1. VietQR động chỉ dành cho nguồn thật đủ điều kiện. Sandbox dùng xác nhận thủ công và [tra cứu giao dịch SePay](https://developer.sepay.vn/vi/sepay-api/v2/giao-dich/danh-sach). Cách này cần hai người thao tác, giữ được bước kiểm tra độc lập. Webhook chiều chi tự động chưa đủ bằng chứng xác minh người thụ hưởng và đòi hỏi xử lý thêm sự kiện trùng hoặc đến muộn. Webhook chiều thu giữ nguyên.
+
+Đã kiểm tra SHA-256 bản sao lưu cấu hình và chín bảng Payment trước khi triển khai. [Bản phát hành 8d4e4016](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49542321063) và hai lượt kiểm tra kiến trúc đạt. Chỉ cập nhật Web và Payment theo digest, cả hai healthy và đúng revision. Chu trình giao dịch chạy trên 31bfd489. Sau khi cập nhật lịch sử trên 8d4e4016, trình duyệt Creator hiện đúng số dư, nút gửi yêu cầu hoạt động và ba dòng lịch sử ghi ngày mô phỏng. Admin thấy ba dòng tương ứng, chi tiết 700.000đ ghi rõ không chuyển tiền thật và không có QR.
+
+Web đạt 1.157/1.157 và kiểm tra TypeScript. Hai lỗi kỳ vọng cũ của Batch 02 đã được xử lý từ lần trước. Payment build đạt, 375/375 kiểm thử ngoài DB khi chạy tuần tự sau một lần timeout lúc dừng dịch vụ khi chạy song song. Kiểm thử đối soát trên DB Development đạt 1/1. Không kiểm thử ngân hàng thật. Dashboard SePay vẫn vướng bước xác minh trình duyệt, bằng chứng giao dịch lấy từ API Sandbox. Giữ nguyên giới hạn với 35 khoản chưa rõ nguồn của 16 Creator khác.
