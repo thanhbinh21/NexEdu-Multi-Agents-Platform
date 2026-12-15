@@ -827,3 +827,52 @@ Giữ phương án 1. VietQR động chỉ dành cho nguồn thật đủ điề
 Đã kiểm tra SHA-256 bản sao lưu cấu hình và chín bảng Payment trước khi triển khai. [Bản phát hành 8d4e4016](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49542321063) và hai lượt kiểm tra kiến trúc đạt. Chỉ cập nhật Web và Payment theo digest, cả hai healthy và đúng revision. Chu trình giao dịch chạy trên 31bfd489. Sau khi cập nhật lịch sử trên 8d4e4016, trình duyệt Creator hiện đúng số dư, nút gửi yêu cầu hoạt động và ba dòng lịch sử ghi ngày mô phỏng. Admin thấy ba dòng tương ứng, chi tiết 700.000đ ghi rõ không chuyển tiền thật và không có QR.
 
 Web đạt 1.157/1.157 và kiểm tra TypeScript. Hai lỗi kỳ vọng cũ của Batch 02 đã được xử lý từ lần trước. Payment build đạt, 375/375 kiểm thử ngoài DB khi chạy tuần tự sau một lần timeout lúc dừng dịch vụ khi chạy song song. Kiểm thử đối soát trên DB Development đạt 1/1. Không kiểm thử ngân hàng thật. Dashboard SePay vẫn vướng bước xác minh trình duyệt, bằng chứng giao dịch lấy từ API Sandbox. Giữ nguyên giới hạn với 35 khoản chưa rõ nguồn của 16 Creator khác.
+
+## 15/12/2026 · Batch 02.2 · Đơn giản hóa thanh toán và chi trả
+
+**Đã triển khai và kiểm tra trực tiếp Production.** PO cho phép implementation, kiểm thử/review bằng subagents xHigh, đồng bộ `binhdevk4` và `deploy`, redeploy Production. Không chuyển tiền thật khi kiểm thử.
+
+### Phạm vi và quyết định
+
+- Bỏ QR khỏi giao diện chi trả cho cả nguồn thật và nguồn kiểm thử. QR thanh toán đơn hàng không thuộc thay đổi này. Không dùng cơ chế ẩn/hiện QR chi trả theo nguồn tiền.
+- Duyệt yêu cầu chuẩn bị lượt xử lý trong transaction hiện có; giao diện hiển thị tài khoản, số tiền, nội dung và ô nhập mã tham chiếu. Giữ xác thực lại, phân quyền và tách người duyệt/người xác nhận. Yêu cầu đã có lượt dùng lại lượt hiện hữu.
+- Dùng trạng thái nghiệp vụ và nhãn dữ liệu kiểm thử rõ ràng; không trình bày kiểm thử như chuyển tiền thật. Giữ kiểm chứng SePay, nguồn tiền, ledger, audit, idempotency và chống chi trùng; không thêm webhook chiều chi, schema hay dependency.
+- Trước thay đổi, đã đọc trực tiếp yêu cầu `92211522-0fdd-4c0c-a3f1-e48506babd21`: 200.000đ, APPROVED, một lượt IN_PROGRESS. Ảnh ban đầu có 0 lượt đã cũ. Không tạo lại, không tất toán yêu cầu để lấy bằng chứng UI.
+
+### Kế hoạch nghiệm thu
+
+1. Kiểm thử hồi quy hành vi duyệt và chuẩn bị lượt; bảo vệ nguồn tiền, rollback, replay và quyền xác nhận. Kiểm thử UI/actions và TypeScript; review độc lập diff.
+2. Sao lưu cấu hình và đối chiếu dữ liệu Payment trước/sau. Commit/push hai nhánh cùng lịch sử; chờ image release và kiến trúc đạt trước rollout riêng Web/Payment/Platform bằng digest.
+3. Kiểm tra trực tiếp UI Admin/Creator trên Production, yêu cầu 200.000đ, trạng thái container/revision và chống phát sinh lượt/giao dịch trùng; cập nhật kết quả thực tế dưới đây.
+
+### Kiểm chứng trước phát hành
+
+- Subagents xHigh triển khai, kiểm thử và review độc lập. Bản `7dd828f3` đã push đồng bộ lên `binhdevk4` và `deploy`.
+- Web: 202 file, 1.158/1.158 test; TypeScript đạt; trang Admin payout ESLint không lỗi/cảnh báo. Các file UI liên quan có 8 cảnh báo cũ ngoài phạm vi, không có lỗi. Parent chạy độc lập 20/20 kiểm thử UI/actions tập trung.
+- Payment: build đạt; 34 file, 377/377 test ngoài DB; controller 77/77. DB Development thật đã xác minh đích: 2/2 test, gồm nguồn không khớp không đổi yêu cầu, duyệt tạo đúng một lượt, duyệt lặp không tạo thêm và đối soát/mã tham chiếu/idempotency hiện hữu. Auth proof được mô phỏng trong test DB; không gọi ngân hàng/provider.
+- Platform: 39/39 test thông báo và build đạt. Thông báo mới dùng ngôn ngữ nghiệp vụ và dấu dữ liệu kiểm thử; không sửa thông báo lịch sử.
+- Review độc lập đã chấp thuận cả nguồn đang xử lý: chỉ gắn dấu kiểm thử nếu mọi phân bổ đang giữ đều có nguồn kiểm thử đã xác minh. Không trả thông tin tài khoản ngân hàng trong danh sách Creator.
+
+### Phát hành
+
+[Image release 49552903496](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49552903496) đạt toàn bộ schema và bảy image. Hai lượt kiểm tra kiến trúc 49552903579 và 49552905393 đạt. Chỉ chọn ba image của `7dd828f3`:
+
+- Web: `sha256:631e470c6e41368602f965695fb96402b8a0e61a9c30f9e2a7d960766a727eba`.
+- Payment: `sha256:59b1092dc9259e0a2ff7f214aa6f783cbee7d560f8db10f79a2b4fb961b7233e`.
+- Platform: `sha256:c1ca5bc87e2a41e7776c80029d5dc17b129196f3360c5a5cd0035f2eaee1a94b`.
+
+Cấu hình trước rollout lưu riêng tại `/opt/nexedu/backups/batch02-2-20261215/`. Đã đối chiếu cấu hình sau đổi image: chỉ ba giá trị image trên thay đổi, phần còn lại và Compose giữ nguyên. Không chạy migration.
+
+### Nghiệm thu Production sau rollout
+
+- Web, Payment và Platform cùng revision `7dd828f373e8d2e5312f5dda8cd60863445bd7a1`, healthy, restart 0 và OOM false. Compose rollout trả mã 0. Public readiness của Payment, Notification và Media trả 200.
+- Creator đăng nhập thật qua Web: khả dụng 9.781.100đ, đang giữ 200.000đ, đã hoàn tất 2.951.400đ. Bốn dòng lịch sử đều ghi rõ dữ liệu kiểm thử không phát sinh chuyển tiền thật, không còn câu chữ mô phỏng. Yêu cầu mới bị khóa vì đang có yêu cầu mở. Lần tải ngay sau restart chưa lấy được tổng thu nhập; nút Làm mới khôi phục đủ số liệu khớp trước rollout.
+- Admin đăng nhập thật, mở yêu cầu 200.000đ: tự hiện tài khoản qua endpoint có quyền/audit, số tiền, nội dung `NX16572CFCC731438F9FB252A8A69A83F5`, ô mã tham chiếu trống và nút xác nhận bị khóa. Không có QR hoặc nút bắt đầu mô phỏng. Nhập mã tạm chỉ để mở hộp xác thực lại, sau đó hủy và xóa; không cấp proof, không gửi lệnh tất toán hoặc gọi SePay chiều chi.
+- Đối chiếu read-only Repeatable Read trên đúng DB Payment Production, trước rollout và sau toàn bộ kiểm tra trình duyệt: số dòng và MD5 nội dung của **18/18 bảng giống nhau**, gồm ledger, đơn, sự kiện, biên nhận/webhook, phân bổ, lượt chi và outbox. Yêu cầu `92211522-0fdd-4c0c-a3f1-e48506babd21` giữ APPROVED, attemptCount 1, đúng lượt `16572cfc-c731-438f-9fb2-52a8a69a83f5` IN_PROGRESS, 200.000đ. Không tạo lượt hoặc giao dịch trùng.
+- Đã đăng xuất cả Creator/Admin sau kiểm tra. Console không có lỗi ở màn hình tài chính trong khi dùng; lúc đăng xuất Admin có một GET `/api/learning-research/tasks` trả 401 sau khi phiên hết, ngoài phạm vi tài chính.
+
+### Bàn giao và giới hạn
+
+PO tiếp tục tại [Creator](https://nexedu.click/creator/studio/settings) và [Admin](https://nexedu.click/admin/payouts). Với yêu cầu 200.000đ hiện hữu, dùng đúng nội dung và giao dịch đã có nếu có; không tạo lại. Admin khác người duyệt nhập mã tham chiếu rồi xác nhận qua hộp xác thực lại. Backend vẫn kiểm SePay, nguồn tiền, bằng chứng, quyền và chống trùng.
+
+Không kiểm thử ngân hàng thật, không tạo mới giao dịch SePay hoặc tất toán yêu cầu 200.000đ trên Production. Luồng duyệt tự chuẩn bị lượt được kiểm chứng trên DB Development thật; thao tác ghi hoàn tất mới trên Production để PO trải nghiệm. Thông báo lịch sử và các khoản chưa rõ nguồn từ Batch 02.1 được giữ nguyên. Chưa nghiệm thu mobile hoặc tác vụ ngoài phạm vi tài chính.
