@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDemoVietQrPayload, buildPayoutVietQrPayload, resolveVietQrBankBin } from './vietqr';
+import { buildPayoutVietQrPayload, resolveVietQrBankBin } from './vietqr';
 
 function tlv(id: string, value: string) {
   return `${id}${String(value.length).padStart(2, '0')}${value}`;
@@ -91,33 +91,29 @@ describe('buildPayoutVietQrPayload', () => {
     expect(buildPayoutVietQrPayload({ ...valid, payoutId: 'not-a-uuid' })).toMatchObject({ ok: false, reason: 'payout-id' });
     expect(buildPayoutVietQrPayload({ ...valid, memo: 'Invalid memo!' })).toMatchObject({ ok: false, reason: 'memo' });
   });
-});
 
-describe('buildDemoVietQrPayload', () => {
-  it('encodes amount and exact memo to the fixed non-routable demo destination', () => {
-    const memo = 'NEX' + 'A'.repeat(30);
-    const payload = buildDemoVietQrPayload(12500, memo);
+  it('encodes real Creator bank BIN, account number, VND amount, and memo without demo identifiers', () => {
+    const result = buildPayoutVietQrPayload({
+      bankName: 'Vietcombank',
+      accountNumber: '6529473111',
+      amountVnd: 200000,
+      payoutId: '92211522-0fdd-4c0c-a3f1-e48506babd21',
+      memo: 'NX16572CFCC731438F9FB252A8A69A83F5',
+    });
 
-    expect(payload).not.toBeNull();
-    if (!payload) return;
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
 
-    const fields = parseTlvFields(payload.slice(0, -8));
+    const fields = parseTlvFields(result.payload.slice(0, -8));
     const accountInfo = parseTlvFields(fields.get('38')!);
     const beneficiary = parseTlvFields(accountInfo.get('01')!);
     const transferDetails = parseTlvFields(fields.get('62')!);
-    expect(beneficiary.get('00')).toBe('NEXEDU');
-    expect(beneficiary.get('01')).toBe('DEMO');
-    expect(fields.get('54')).toBe('12500');
-    expect(transferDetails.get('08')).toBe(memo);
-    expect(fields.get('38')!.length).toBeLessThan(100);
-    expect(fields.get('62')!.length).toBeLessThan(100);
-    expect(payload.slice(-4)).toBe(crc16(payload.slice(0, -4)));
-  });
-
-  it('rejects invalid amounts and memos that cannot fit safely in the QR fields', () => {
-    expect(buildDemoVietQrPayload(0, 'NEX123')).toBeNull();
-    expect(buildDemoVietQrPayload(12.5, 'NEX123')).toBeNull();
-    expect(buildDemoVietQrPayload(12500, 'NEX A-123')).toBeNull();
-    expect(buildDemoVietQrPayload(12500, 'N'.repeat(96))).toBeNull();
+    expect(beneficiary.get('00')).toBe('970436');
+    expect(beneficiary.get('01')).toBe('6529473111');
+    expect(fields.get('54')).toBe('200000');
+    expect(transferDetails.get('08')).toBe('NX16572CFCC731438F9FB252A8A69A83F5');
+    expect(result.payload).not.toContain('NEXEDU');
+    expect(result.payload).not.toContain('DEMO');
+    expect(result.payload.slice(-4)).toBe(crc16(result.payload.slice(0, -4)));
   });
 });

@@ -5,19 +5,22 @@ import { PaymentQr } from './PaymentQr';
 import { resolveCourseCheckoutOutcome } from './CourseCheckoutModal';
 
 describe('course checkout payment and access outcomes', () => {
-  it('never loads a bank QR for a demo build or a test order', () => {
-    const info = { amount: 200000, paymentCode: 'NEX' + 'A'.repeat(30), qrCodeUrl: 'https://vietqr.app/img?acc=12345678' };
-    const render = (environment: 'test' | 'live') => renderToStaticMarkup(createElement(PaymentQr, {
-      info: { ...info, environment }, label: 'Mã QR', className: 'size-44',
+  it('renders the dynamic VietQR image from paymentInfo.qrCodeUrl in both test and live environments', () => {
+    const info = { amount: 200000, paymentCode: 'NEX' + 'A'.repeat(30), qrCodeUrl: 'https://vietqr.app/img?acc=6529473109&bank=VPBank&amount=200000' };
+    const render = (environment: 'test' | 'live', qrCodeUrl: string | null = info.qrCodeUrl) => renderToStaticMarkup(createElement(PaymentQr, {
+      info: { ...info, environment, qrCodeUrl }, label: 'Mã QR', className: 'size-44',
     }));
     try {
       vi.stubEnv('NEXT_PUBLIC_SEPAY_MODE', 'test');
-      expect(render('live')).toContain('<svg');
-      expect(render('live')).not.toContain('vietqr.app');
+      expect(render('test')).toContain('<img');
+      expect(render('test')).toContain('https://vietqr.app/img');
+      expect(render('test')).not.toContain('<svg');
+      expect(render('test', null)).toBe('');
+
       vi.stubEnv('NEXT_PUBLIC_SEPAY_MODE', 'live');
-      expect(render('test')).toContain('<svg');
-      expect(render('test')).not.toContain('vietqr.app');
       expect(render('live')).toContain('<img');
+      expect(render('live')).toContain('https://vietqr.app/img');
+      expect(render('live', null)).toBe('');
     } finally {
       vi.unstubAllEnvs();
     }

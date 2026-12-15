@@ -82,8 +82,6 @@ type PayoutVietQrResult =
   | { ok: true; payload: string; reference: string }
   | { ok: false; reason: 'bank' | 'account' | 'amount' | 'memo' | 'payout-id' };
 
-const DEMO_BANK_ID = 'NEXEDU';
-const DEMO_ACCOUNT_ALIAS = 'DEMO';
 const MEMO_PATTERN = /^[A-Za-z0-9 ]{1,95}$/;
 
 function isValidVietQrAmount(amountVnd: number) {
@@ -111,17 +109,6 @@ function encodeVietQrPayload(input: {
   ].join('');
   const checksumInput = `${body}6304`;
   return `${checksumInput}${crc16(checksumInput)}`;
-}
-
-export function buildDemoVietQrPayload(amountVnd: number, memo: string): string | null {
-  if (!isValidVietQrAmount(amountVnd) || typeof memo !== 'string'
-    || !MEMO_PATTERN.test(memo) || !/[A-Za-z0-9]/.test(memo)) return null;
-  return encodeVietQrPayload({
-    bankId: DEMO_BANK_ID,
-    account: DEMO_ACCOUNT_ALIAS,
-    amountVnd,
-    memo,
-  });
 }
 
 export function buildPayoutVietQrPayload(input: {

@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { getNextPayoutAttemptNumber, getPayoutTransferMode } from '@/lib/creator/payout-transfer-mode';
 import { QRCodeSVG } from 'qrcode.react';
-import { buildDemoVietQrPayload, buildPayoutVietQrPayload } from '@/lib/vietqr';
+import { buildPayoutVietQrPayload } from '@/lib/vietqr';
 import { scheduleTask } from '@/lib/schedule-task';
 import {
   approveManualAdminPayoutAction,
@@ -450,12 +450,10 @@ function AdminPayoutsContent() {
       || !inProgressAttempt || unknownAttempt || verifiedAttempt || !transferMode.canShowQr) return null;
     const memo = drawerDetails.simulationContent?.trim();
     if (!memo || inProgressAttempt.amountVnd !== drawerDetails.amount) return null;
-    const amountVnd = inProgressAttempt.amountVnd;
-    if (transferMode.qrMode === 'test' || isSimulatedPayout) return buildDemoVietQrPayload(amountVnd, memo);
     if (!revealedBankAccount) return null;
     const result = buildPayoutVietQrPayload({
       bankName: drawerDetails.bankName, accountNumber: revealedBankAccount,
-      amountVnd, payoutId: drawerDetails.payoutId, memo,
+      amountVnd: inProgressAttempt.amountVnd, payoutId: drawerDetails.payoutId, memo,
     });
     return result.ok ? result.payload : null;
   }
@@ -932,7 +930,7 @@ function AdminPayoutsContent() {
           const attemptId = settlementAttempt.id;
           const reference = settlementPayload.settlementReference;
           setActionLoading(true);
-          await approveManualAdminPayoutAction(id, {
+          const settleRes = await approveManualAdminPayoutAction(id, {
             attemptId,
             debitConfirmed: true,
             reauthToken,
@@ -946,9 +944,12 @@ function AdminPayoutsContent() {
             if (details?.status === 'PAID' && details.settlementReference === reference && settledAttempt?.status === 'SETTLED') {
               toast('success', 'Chi trả đã được xác nhận hoàn tất');
             } else {
+              const failureMessage = settleRes && !settleRes.success && settleRes.message?.trim()
+                ? settleRes.message.trim()
+                : null;
               toast('error', 'Chưa thể xác minh kết quả chi trả', details
-                ? 'Chi tiết mới nhất đã được tải. Kiểm tra trạng thái hiện tại trước khi tiếp tục.'
-                : 'Không tải được chi tiết mới nhất. Các thao tác chuyển tiếp sẽ bị khóa cho đến khi tải lại thành công.');
+                ? (failureMessage ?? 'Chi tiết mới nhất đã được tải. Kiểm tra trạng thái hiện tại trước khi tiếp tục.')
+                : (failureMessage ?? 'Không tải được chi tiết mới nhất. Các thao tác chuyển tiếp sẽ bị khóa cho đến khi tải lại thành công.'));
             }
           } finally {
             setActionLoading(false);
