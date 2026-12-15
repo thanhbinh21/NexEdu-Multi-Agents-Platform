@@ -828,6 +828,37 @@ Giữ phương án 1. VietQR động chỉ dành cho nguồn thật đủ điề
 
 Web đạt 1.157/1.157 và kiểm tra TypeScript. Hai lỗi kỳ vọng cũ của Batch 02 đã được xử lý từ lần trước. Payment build đạt, 375/375 kiểm thử ngoài DB khi chạy tuần tự sau một lần timeout lúc dừng dịch vụ khi chạy song song. Kiểm thử đối soát trên DB Development đạt 1/1. Không kiểm thử ngân hàng thật. Dashboard SePay vẫn vướng bước xác minh trình duyệt, bằng chứng giao dịch lấy từ API Sandbox. Giữ nguyên giới hạn với 35 khoản chưa rõ nguồn của 16 Creator khác.
 
+<a id="production-verification-20261215"></a>
+## 15/12/2026 · Nghiệm thu Production sau redeploy
+
+**Đạt trong phạm vi đã kiểm tra.** Bản `a2da0798` hoạt động ổn định tại lần kiểm tra cuối lúc 16 giờ 20 ICT. Không phát hiện hồi quy mới cần sửa hoặc redeploy. Kết quả dưới đây bổ sung kiểm tra đăng nhập theo vai trò sau bước triển khai ở trên.
+
+### Kiểm tra thực tế qua website và API công khai
+
+| Vai trò | Thao tác và kết quả |
+|---|---|
+| Guest | Trình duyệt ẩn danh tải trang chủ, danh sách và chi tiết roadmap, danh mục và chi tiết lộ trình Creator. Trang đăng nhập hiển thị biểu mẫu. Truy cập lộ trình cá nhân chuyển đến đăng nhập với đường dẫn quay lại. API danh sách, chi tiết khóa học và tìm kiếm v1/v2 đạt. Ảnh khóa học trên Cloudinary trả HTTP 206 khi đọc một phần. |
+| Learner | Đăng nhập tài khoản E2E, đọc phiên, 39 đăng ký học, danh sách lộ trình cá nhân, danh sách hội thoại AI, thông báo và lịch sử 5 đơn hàng. Đã xác nhận không có đơn chờ trước khi đọc lịch sử để tránh kích hoạt xử lý đơn quá hạn. |
+| Creator | Đăng nhập E2E, đọc phiên, danh sách 4 khóa học của tài khoản, tổng hợp thu nhập và thông báo. |
+| Admin | Theo phê duyệt riêng của PO, đăng nhập một lần bằng tài khoản đã cấu hình. Đọc phiên và thống kê tổng hợp người dùng, khóa học, học tập, hàng đợi lỗi. |
+
+Ba vai trò đăng nhập được kiểm tra qua HTTPS, Kong và các API thực tế. Tất cả thao tác trên trả HTTP 200 và kết quả thành công. Đã kiểm tra trước khi đăng nhập và đăng xuất để tránh ảnh hưởng phiên khác. Cả ba tài khoản còn 0 phiên hoạt động sau đăng xuất. Luồng xác thực chuẩn có ghi phiên, thời điểm đăng nhập và audit. Chưa kiểm tra giao diện sau đăng nhập của từng vai trò.
+
+### Phiên bản và vận hành
+
+- Khớp 20/20 container với Compose, image ID tại máy chủ, command và entrypoint. 11 container ứng dụng khớp 7 digest phát hành và revision. Không có container dừng, OOM hay restart tự động. Có 15 healthy và 5 running không có Docker healthcheck riêng, gồm 4 worker/dispatcher và OTel Collector.
+- Cả 6 backend đạt readiness nội bộ. Qua Kong, 7 đường dẫn readiness của Auth, Course, Learning, Payment, Notification, Media và AI đều trả 200 và ready. Media và Notification dùng chung Platform.
+- Từ khi Kong khởi động lại lúc 16 giờ 01 phút 39 đến 16 giờ 20 phút 26 ICT, access log có 203 phản hồi 200, hai 404 tại `/` và `/favicon.ico`, không có 5xx. Chưa thấy 502 tái diễn. Log khởi động có cảnh báo giới hạn file descriptor 1024 và chỉ thị user của Nginx. Chưa xác định nguyên nhân gốc của 502 trước đó. Không thấy mẫu lỗi nghiêm trọng trong log 11 container ứng dụng từ khi khởi động.
+- Truy vấn chỉ đọc thành công trên cả 6 database nghiệp vụ, không thấy khóa chờ tại thời điểm kiểm tra. Redis Auth và Cache trả PONG, không có kết nối bị từ chối hay key bị đẩy ra. Kafka có 57 topic, 116 partition đủ leader và đồng bộ, 7 nhóm consumer Stable, lag bằng 0 trên 46 offset đã kiểm tra.
+- Xác nhận tiến trình riêng cho enrollment, transcription, AI dispatcher và AI worker. Heartbeat AI worker được gia hạn trong Redis theo generation đang ACTIVE. Outbox Learning và Payment đã publish, outbox Auth đã giao. Không thấy trạng thái lỗi mới ở các bảng job đã đối chiếu. Một AI run QUEUED quá hạn trên 24 giờ, các trạng thái FAILED, UNKNOWN và 9 job transcription lỗi đã có trước triển khai. Không chạy lại job.
+- Grafana báo database OK. Prometheus có 1/1 target OTel up, không có alert hoạt động. OTel có metric của 10 service/process. Jaeger trả health thành công và liệt kê 9 dịch vụ. Đây là bằng chứng hoạt động tại thời điểm lấy mẫu.
+
+### Giới hạn và điểm cần theo dõi
+
+- SePay đang ở chế độ sandbox đã xác nhận, khớp điều kiện Production Test Mode trong mã nguồn. Google OAuth báo đã cấu hình, email dùng Resend. Chưa thực hiện OAuth, gửi email, thanh toán, webhook, payout, phát video bảo vệ hay gọi AI provider. Không phát sinh yêu cầu provider hoặc webhook mới trong các bảng đã đối chiếu.
+- Chưa tạo hoặc sửa nội dung, ghi tiến độ, đăng ký học, cấp chứng chỉ, gửi thông báo, chạy transcription hoặc kích hoạt job mới để kiểm chứng trọn vòng xử lý. Thành công khi đọc danh sách hội thoại chỉ xác nhận đường đọc qua Learning và AI.
+- **Cần thu hẹp quyền của AI dispatcher.** Dispatcher đã tắt provider dispatch nhưng vẫn nhận cùng token Cloudflare Workers AI với worker, trái với quy tắc trong Compose. Hash cấu hình môi trường khớp bản trước redeploy. Đề xuất loại riêng token khỏi cấu hình dispatcher sau khi xác nhận phụ thuộc khởi động. Chưa đổi cấu hình hay credential trong lượt nghiệm thu này.
+
 ## 15/12/2026 · Batch 02.2 · Đơn giản hóa thanh toán và chi trả
 
 **Đã triển khai và kiểm tra trực tiếp Production.** PO cho phép implementation, kiểm thử/review bằng subagents xHigh, đồng bộ `binhdevk4` và `deploy`, redeploy Production. Không chuyển tiền thật khi kiểm thử.
@@ -889,3 +920,43 @@ QR demo dùng cấu trúc VietQR động với định danh không định tuy�
 - Vitest Web toàn bộ 1.163/1.163, Platform notification-events và notification.controller 107/107, Web tsc --noEmit và build Platform đều đạt, exit 0. ESLint các màn hình kiểm tra không có lỗi, còn cảnh báo cũ. Ba tệp Playwright đã cập nhật chỉ kiểm tra danh sách 8 ca, chưa chạy lại hành trình ghi dữ liệu.
 - Playwright Production desktop kiểm tra Creator có một dòng đã duyệt và ba dòng đã chi trả, Learner có lịch sử đơn hàng, Admin có cấu hình môi trường và QR 168px khớp mẫu đối chiếu theo số tiền và nội dung hiện hữu. Đã mở rồi hủy hộp xác thực. Không tất toán, tạo giao dịch hay chuyển tiền thật. Yêu cầu 200.000đ vẫn APPROVED với một lượt IN_PROGRESS. Số dòng và mã băm của 18 bảng Payment không đổi.
 - VPS lúc 21:29 ICT có 21 container chạy, 15/15 healthcheck đạt, 6 container không có healthcheck, không ghi nhận restart hay OOM. Payment, Notification, Media trả HTTP 200 tại readyz. RAM khả dụng 4.232 MiB, đĩa trống 129 GiB. Chưa nghiệm thu mobile, ngân hàng hoặc xác nhận chi trả mới.
+
+## Final Fix · VietQR động, Payout & Xóa Banner Demo · 15/12/2026, 22:22 ICT
+
+**Đã triển khai Production và kiểm chứng thực tế.** Đồng bộ `binhdevk4` và `deploy` tại commit `4317e111`, cập nhật riêng `web-client` lên VPS và giữ nguyên kiến trúc SePay Test Mode, Payment Service, Platform Service, Compose, schema và toàn bộ kiểm soát tài chính hiện hữu.
+
+### Nguyên nhân gốc và thay đổi đã áp dụng
+
+1. **VietQR động chuẩn không dùng `NEXEDU/DEMO`:**
+   - **Chi trả Creator (`apps/web-client/src/app/(admin)/admin/(finance)/payouts/page.tsx`, `src/lib/vietqr.ts`):** Loại bỏ hoàn toàn `DEMO_BANK_ID`, `DEMO_ACCOUNT_ALIAS` và `buildDemoVietQrPayload`. `payoutQr()` luôn dựng mã VietQR động EMVCo/NAPAS 247 từ tài khoản đã giải mã của Creator (BIN ngân hàng, số tài khoản, số tiền VNĐ, `payoutId` và nội dung chuyển khoản `NX...`), không hardcode tài khoản Creator. Khi Admin ẩn số tài khoản, QR tự ẩn theo.
+   - **Thanh toán đơn hàng (`apps/web-client/src/components/payment/PaymentQr.tsx`):** Bỏ nhánh ghi đè SVG `NEXEDU/DEMO` khi `NEXT_PUBLIC_SEPAY_MODE=test`; hiển thị trực tiếp `info.qrCodeUrl` do `payment-service` trả về cho tài khoản VPBank `6529473109` (NexEdu).
+2. **Hoàn thiện luồng rút tiền và xử lý yêu cầu 200.000đ (`92211522-0fdd-4c0c-a3f1-e48506babd21`):**
+   - Đối soát thực tế trên Payment DB và SePay Sandbox API (`https://userapi-sandbox.sepay.vn/v2`): yêu cầu 200.000đ của Creator `nexedu-clean-creator-ngo-minh-tam` (`Vietcombank` · `******3111` · `NGÔ MINH TÂM`) đang ở trạng thái `APPROVED`, `approvedBy = nexedu-canonical-admin` (`binhdev@gmail.com`), có 1 lượt `IN_PROGRESS` (`16572cfc-c731-438f-9fb2-52a8a69a83f5`) và 2 phân bổ `RESERVED` (`197.900đ + 2.100đ`).
+   - Trên SePay Sandbox đã tồn tại sẵn 1 giao dịch chiều chi khớp: `SBB19964911F2C` (`transfer_type = out`, `account_number = 6529473109`, `amount_out = 200000`, `transaction_content = NX16572CFCC731438F9FB252A8A69A83F5`, `2026-12-15 21:48:07`). Kiểm chứng trực tiếp hàm `verifySandboxDebit` trong container `nexedu-payment-service-1` trên VPS trả về `true` (`854ms`).
+   - Nguyên nhân lỗi chưa thể hoàn tất từ UI trước đây: (a) tách quyền `SAME_ACTOR_FORBIDDEN` yêu cầu Admin xác nhận phải khác `nexedu-canonical-admin` (`binhdev@gmail.com`), trong khi `payouts/page.tsx` bỏ qua response lỗi của `approveManualAdminPayoutAction` khiến người thao tác chỉ thấy thông báo chung thay vì lý do cụ thể; (b) QR trên ngăn chi tiết từng hiển thị `NEXEDU/DEMO` thay vì tài khoản Vietcombank `6529473111` của Creator. Đã sửa để hiển thị chính xác thông báo lỗi nghiệp vụ từ backend khi xác nhận chi trả không thành công, giữ nguyên ô nhập mã tham chiếu thủ công và không tạo giao dịch trùng.
+3. **Xóa banner demo:** Xóa `apps/web-client/src/components/shared/payment-demo-notice.tsx` và gỡ bỏ khỏi `SharedNavbar`, `CreatorStudioShell` và `AdminShell` (Guest, Learner, Creator, Admin). Giữ nguyên hiển thị `SEPAY · Test Mode` tại `/admin/system-config` (tab `Tham chiếu & Runtime`).
+
+### Phát hành và kiểm chứng
+
+- **GitHub Actions:** [Production image release 49572271315](https://github.com/thanhbinh21/NexEdu-Multi-Agents-Platform/actions/runs/49572271315) PASS (schema + 7 images), hai lượt `Backend architecture` (`49572271290` trên `deploy`, `49572258841` trên `binhdevk4`) PASS.
+- **Image rollout:** Chỉ cập nhật `WEB_IMAGE=ghcr.io/thanhbinh21/nexedu-multi-agents-platform/nexedu-web-client@sha256:169efe65e6494278bc7f130c65fea293269259ab2ffa13ec3ea9fea3c908234a`. Sao lưu cấu hình trước rollout tại `/opt/nexedu/backups/final-fix-vietqr-banner-20261215/.env.production` (SHA-256 `3531ca05dcfab7a25db4dbc0b9773ba3b344118bc8c014b6a1bc2d2874bb5f45`).
+- **Kiểm thử local trước commit (`4317e111`):**
+  - `pnpm --filter web-client test`: **202 files / 1.162 tests PASS**.
+  - `pnpm --filter web-client exec tsc --noEmit`: exit 0.
+  - ESLint trên 6 file `web-client` đã sửa: **0 errors** (8 cảnh báo unused-vars có sẵn ngoài phạm vi).
+  - `git grep` xác nhận không còn `PaymentDemoNotice`, `payment-demo-notice`, `Bản demo NexEdu`, `buildDemoVietQrPayload`, `DEMO_BANK_ID`, `DEMO_ACCOUNT_ALIAS`.
+- **VPS & Healthcheck sau rollout:**
+  - `nexedu-web-client-1`: `healthy`, `RestartCount=0`, `OOMKilled=false`, revision `4317e111589f600d9a4500a5a5957d014a4fd114`. Toàn stack 21/21 container hoạt động (15 healthy, 6 running không có Docker healthcheck), RAM khả dụng 4.313 MiB, đĩa trống 129 GiB.
+  - Public HTTPS endpoints: `https://nexedu.click/`, `/auth/readyz`, `/payment/readyz`, `/notification/readyz`, `/media/readyz` đều trả HTTP `200`.
+- **Playwright MCP trên `https://nexedu.click` (read-only, đã đăng xuất sạch toàn bộ phiên):**
+  - **Guest (`/`)**: không có banner demo (`noteCount=0`), chiều cao header 65px không khoảng trống dư, 0 lỗi console.
+  - **Learner (`/dashboard`)**: không có banner demo (`noteCount=0`), chiều cao header 65px, 0 lỗi console.
+  - **Creator (`/creator/studio/settings`)**: không có banner demo (`noteCount=0`), header 56px khớp `mainTop=56`, 0 lỗi console.
+  - **Admin (`/admin/system-config?tab=reference` & `/admin/payouts?payoutId=92211522-0fdd-4c0c-a3f1-e48506babd21`)**: không có banner demo; giữ nguyên `SEPAY · Test Mode` tại cấu hình hệ thống; ngăn chi tiết yêu cầu 200.000đ hiển thị đúng `Vietcombank`, `NGÔ MINH TÂM`, `6529473111`, `200.000 đ`, nội dung `NX16572CFCC731438F9FB252A8A69A83F5`, VietQR `168x168` ẩn/hiện đồng bộ khi bấm `Ẩn số tài khoản` / `Hiện số tài khoản`, ô nhập mã tham chiếu thủ công hoạt động và kích hoạt nút `Xác nhận chi trả` (không bấm xác nhận để giữ nguyên hiện trạng cho PO nghiệm thu).
+- **Đối chiếu DB Payment trước/sau rollout:** số lượng bản ghi 6 bảng chính giữ nguyên (`orders=104`, `payouts=9`, `payoutAttempts=4`, `payoutAllocations=20`, `instructorEarnings=79`, `providerTransactions=51`); yêu cầu `92211522-0fdd-4c0c-a3f1-e48506babd21` giữ `APPROVED` với 1 lượt `IN_PROGRESS` và chưa tạo giao dịch trùng.
+
+### Hướng dẫn PO nghiệm thu trực tiếp yêu cầu 200.000đ
+
+1. Đăng nhập Admin **khác** người đã duyệt (`binhdev@gmail.com`), ví dụ tài khoản Admin thứ hai (`minhdu@gmail.com`).
+2. Mở [Quản lý rút tiền](https://nexedu.click/admin/payouts?payoutId=92211522-0fdd-4c0c-a3f1-e48506babd21), kiểm tra thông tin `Vietcombank` · `6529473111` · `NGÔ MINH TÂM`, mã QR VietQR động, số tiền `200.000 đ` và nội dung `NX16572CFCC731438F9FB252A8A69A83F5`.
+3. **Không tạo lại giao dịch chiều chi trên SePay** (đã có sẵn giao dịch khớp). Nhập đúng mã tham chiếu `SBB19964911F2C` vào ô **Mã tham chiếu giao dịch**, bấm **Xác nhận chi trả**, nhập lý do và mật khẩu xác thực lại của Admin thứ hai để tất toán về `PAID`.
