@@ -15,7 +15,7 @@ const testState = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({
-  usePathname: () => '/roadmaps',
+  usePathname: () => '/dashboard/courses',
   useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
@@ -84,6 +84,7 @@ describe('SharedNavbar global presentation', () => {
     expect(learnerHeader).toBe(publicHeader);
     expect(publicHeader).toContain('NexEdu AI');
     expect(publicHeader).toContain('Không gian học tập');
+    expect(learnerHeader).toMatch(/<a(?=[^>]*href="\/dashboard")(?=[^>]*aria-current="page")/);
     expect(publicHeader).toContain('href="/roadmaps"');
     expect(publicHeader).toContain('href="/creator-paths"');
     expect(publicHeader).toContain('href="/creators"');

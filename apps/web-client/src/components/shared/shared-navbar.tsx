@@ -36,6 +36,8 @@ const globalNavItems = [
   { label: 'Creator', href: '/creators' },
 ];
 
+const currentLinkStyle = 'aria-[current=page]:bg-primary/[0.08] aria-[current=page]:font-semibold aria-[current=page]:text-primary';
+
 const aiNavItems = [
   {
     label: 'NexEdu AI',
@@ -168,7 +170,7 @@ export function SharedNavbar() {
               href={item.href}
               className={cn(
                 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                isActive(pathname, item.href) && 'bg-primary/[0.08] font-semibold text-primary',
+                currentLinkStyle,
               )}
               aria-current={isActive(pathname, item.href) ? 'page' : undefined}
             >
@@ -257,7 +259,7 @@ export function SharedNavbar() {
           {showRoleAware ? (
             <>
               <Button asChild variant="ghost" size="sm" className="gap-2 whitespace-nowrap rounded-lg font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900">
-                <Link href={primaryHref}>
+                <Link href={primaryHref} aria-current={isActive(pathname, primaryHref) ? 'page' : undefined} className={currentLinkStyle}>
                   <PrimaryIcon className="size-4 text-primary" />
                   {primaryLabel}
                 </Link>
@@ -287,7 +289,12 @@ export function SharedNavbar() {
                         variant="ghost"
                         className="h-9 w-full justify-start gap-2.5 rounded-lg px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
                       >
-                        <Link href={item.href} onClick={() => setPopoverOpen(false)}>
+                        <Link
+                          href={item.href}
+                          onClick={() => setPopoverOpen(false)}
+                          aria-current={isActive(pathname, item.href) ? 'page' : undefined}
+                          className={currentLinkStyle}
+                        >
                           <item.icon className="size-4 shrink-0 text-slate-500" />
                           {item.label}
                         </Link>
@@ -350,7 +357,7 @@ export function SharedNavbar() {
                 aria-current={isActive(pathname, item.href) ? 'page' : undefined}
                 className={cn(
                   'inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900',
-                  isActive(pathname, item.href) && 'bg-primary/[0.08] font-semibold text-primary',
+                  currentLinkStyle,
                 )}
               >
                 {item.label}
@@ -408,7 +415,12 @@ export function SharedNavbar() {
                 <div className="my-1 h-px bg-border/40" />
                 {accountLinks.map((item) => (
                   <Button key={item.href} asChild variant="outline" className="w-full justify-start gap-2.5 rounded-xl bg-white/70 font-semibold hover:bg-white hover:text-primary transition-colors">
-                    <Link href={item.href} onClick={closeMobileMenu}>
+                    <Link
+                      href={item.href}
+                      onClick={closeMobileMenu}
+                      aria-current={isActive(pathname, item.href) ? 'page' : undefined}
+                      className={currentLinkStyle}
+                    >
                       <item.icon className="size-4 shrink-0" />
                       {item.label}
                     </Link>

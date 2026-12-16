@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Search, Route, Layers, Compass, Sparkles, BookOpen, X, Filter, Zap, LayoutGrid, Code2, Database, Cloud } from 'lucide-react';
+import { Search, Route, Layers, Sparkles, BookOpen, X, Filter, Zap, LayoutGrid, Code2, Database, Cloud } from 'lucide-react';
 import type { RoadmapDataset, RoadmapKind } from '@lms/types';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -207,7 +207,7 @@ export function RoadmapExplore({
               id="roadmap-search"
               name="q"
               defaultValue={query}
-              placeholder="Ví dụ: Backend, Java, Docker, Git, React..."
+              placeholder="Tìm lộ trình"
               maxLength={160}
               className="h-10 min-w-0 flex-1 rounded-full border-0 bg-transparent px-3 text-sm shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 sm:text-base"
             />
