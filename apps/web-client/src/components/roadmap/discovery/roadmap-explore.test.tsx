@@ -8,6 +8,21 @@ vi.mock('next/navigation', () => ({
 }));
 
 describe('roadmap discovery filters', () => {
+  it('places the existing query and filter fields inside the Roadmap hero', () => {
+    const html = renderToStaticMarkup(
+      <RoadmapExplore dataset={ROADMAP_DATASET} query="redis" kind="SKILL_BASED" domain="backend" sort="topics_desc" />,
+    );
+    const hero = html.match(/<section\b[^>]*aria-labelledby="roadmap-explore-title"[\s\S]*?<\/section>/)?.[0];
+
+    expect(hero).toContain('Khám phá');
+    expect(hero).toContain('Roadmap');
+    expect(hero).toMatch(/id="roadmap-search"[^>]*name="q"[^>]*value="redis"/);
+    expect(hero).toContain('name="kind" value="SKILL_BASED"');
+    expect(hero).toContain('name="domain" value="backend"');
+    expect(hero).toContain('name="sort" value="topics_desc"');
+    expect((html.match(/id="roadmap-search"/g) ?? []).length).toBe(1);
+  });
+
   it('clears only the search query while keeping the selected kind, domain, and sort', () => {
     const html = renderToStaticMarkup(
       <RoadmapExplore dataset={ROADMAP_DATASET} query="redis" kind="SKILL_BASED" domain="backend" sort="topics_desc" />,

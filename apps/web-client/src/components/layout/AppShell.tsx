@@ -70,7 +70,7 @@ export function AppShell({
         className,
       )}
     >
-      <SharedNavbar presentation={effectivePresentation} />
+      <SharedNavbar />
       <main
         className={cn(
           'relative z-10 mx-auto w-full flex-1',

@@ -12,6 +12,7 @@ import {
   GraduationCap,
   Map as MapIcon,
   Plus,
+  Route,
 } from 'lucide-react';
 import type { LearnerActivityFeedDto, PersonalRoadmapListResult, RoadmapProgressHistory } from '@lms/types';
 import {
@@ -36,7 +37,7 @@ import { useAppSelector } from '@/lib/redux/hooks';
 import { PersonalRoadmapContinue } from '@/components/dashboard/personal-roadmap-continue';
 import { CreatorPathsDashboardSection } from '@/components/learning/dashboard/creator-paths-dashboard-section';
 import { scheduleTask } from '@/lib/schedule-task';
-import { getDashboardRecentEvents, getStandaloneDashboardCourses, summarizeDashboardActivity } from './dashboard-metrics';
+import { countCompletedDashboardCourses, countSavedRoadmapPositions, countUnlockedCreatorPaths, getDashboardRecentEvents, getStandaloneDashboardCourses, summarizeDashboardActivity } from './dashboard-metrics';
 
 const WORKSPACE_SHORTCUTS = [
   {
@@ -128,11 +129,12 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
   const data = snapshot?.actorId === user.id ? snapshot : null;
   const metricsLoading = !data;
   const roadmapEntries = data?.roadmapHistory?.entries ?? null;
+  const savedRoadmapPositionCount = roadmapEntries ? countSavedRoadmapPositions(roadmapEntries) : null;
+  const unlockedCreatorPathCount = countUnlockedCreatorPaths(data?.creatorPaths ?? null);
   const standaloneCourses = data?.courses && data.creatorPaths
     ? getStandaloneDashboardCourses(data.courses, data.creatorPaths)
     : null;
-  const completedStandaloneCourses = standaloneCourses?.filter((course) => course.completionOutcome === 'COMPLETED'
-    || typeof course.progressPercent === 'number' && course.progressPercent >= 100).length ?? null;
+  const completedStandaloneCourses = countCompletedDashboardCourses(standaloneCourses);
   const activitySummary = summarizeDashboardActivity(
     data?.activityFeed?.summary ?? null,
     roadmapEntries,
@@ -189,24 +191,36 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
       ) : (
         <>
           {/* Real-data Summary Strip */}
-          <section aria-label="Tóm tắt tiến độ học tập" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <section aria-label="Tóm tắt tiến độ học tập" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <MetricCard
               tone="primary"
               loading={metricsLoading}
-              label="Vị trí Roadmap đã lưu"
-              value={roadmapEntries?.length ?? '—'}
-              hint={
-                data
-                  ? data.personalRoadmapsCount === null
-                    ? 'My Roadmap cá nhân chưa tải được'
-                    : `${data.personalRoadmapsCount} My Roadmap cá nhân đang hoạt động`
-                  : undefined
-              }
+              label="Vị trí Roadmap chuẩn đã lưu"
+              value={savedRoadmapPositionCount ?? '—'}
+              hint="Trong 20 Roadmap chuẩn gần nhất"
               icon={<MapIcon className="size-4" aria-hidden="true" />}
               className="border-white/85 bg-white/88 shadow-sm backdrop-blur-sm"
             />
             <MetricCard
               tone="info"
+              loading={metricsLoading}
+              label="My Roadmap đang hoạt động"
+              value={data?.personalRoadmapsCount ?? '—'}
+              hint="Lộ trình cá nhân của bạn"
+              icon={<Route className="size-4" aria-hidden="true" />}
+              className="border-white/85 bg-white/88 shadow-sm backdrop-blur-sm"
+            />
+            <MetricCard
+              tone="success"
+              loading={metricsLoading}
+              label="Lộ trình Creator đã mở khóa"
+              value={unlockedCreatorPathCount ?? '—'}
+              hint="Có ít nhất một nội dung bạn có thể học"
+              icon={<GraduationCap className="size-4" aria-hidden="true" />}
+              className="border-white/85 bg-white/88 shadow-sm backdrop-blur-sm"
+            />
+            <MetricCard
+              tone="primary"
               loading={metricsLoading}
               label="Khóa học độc lập"
               value={standaloneCourses?.length ?? '—'}
@@ -221,11 +235,11 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
             <MetricCard
               tone="success"
               loading={metricsLoading}
-              label="Chứng chỉ đang có hiệu lực"
+              label="Chứng chỉ"
               value={data?.issuedCertificates?.length ?? '—'}
               hint={
                 data?.issuedCertificates && data.issuedCertificates.length > 0
-                  ? 'Chứng chỉ đang có hiệu lực'
+                  ? 'Đang có hiệu lực'
                   : data?.issuedCertificates
                     ? 'Hoàn thành nội dung đủ điều kiện để nhận chứng chỉ'
                     : 'Thông tin chứng chỉ chưa tải được'
@@ -240,7 +254,7 @@ export function DashboardContent({ view = 'overview' }: { view?: 'overview' | 'a
               value={activitySummary?.last7Days ?? '—'}
               hint={
                 activitySummary
-                  ? `${activitySummary.last30Days} hoạt động trong 30 ngày, gồm vị trí Roadmap đã lưu`
+                  ? `${activitySummary.last30Days} hoạt động trong 30 ngày qua`
                   : 'Chưa tải đủ sự kiện học tập và vị trí Roadmap đã lưu'
               }
               icon={<Activity className="size-4" aria-hidden="true" />}

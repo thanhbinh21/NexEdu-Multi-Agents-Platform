@@ -1,18 +1,44 @@
 import type { LearnerActivityEventDto, RoadmapResumeEntry } from '@lms/types';
 import type { LearnerCreatorPathManifestDto, MyCourseSummary } from '@/app/actions/learning';
 
+type RoadmapPositionEntry = Pick<RoadmapResumeEntry, 'updatedAt' | 'cursorItemId'>;
+
 function isRecent(value: string, now: number, days: number): boolean {
   const timestamp = Date.parse(value);
   return Number.isFinite(timestamp) && timestamp <= now && now - timestamp <= days * 24 * 60 * 60 * 1000;
 }
 
+function hasSavedRoadmapPosition(entry: Pick<RoadmapResumeEntry, 'cursorItemId'>): boolean {
+  return Boolean(entry.cursorItemId);
+}
+
+export function countSavedRoadmapPositions(entries: readonly RoadmapPositionEntry[]): number {
+  return entries.filter(hasSavedRoadmapPosition).length;
+}
+
+export function countUnlockedCreatorPaths(paths: readonly LearnerCreatorPathManifestDto[] | null): number | null {
+  return paths?.filter((path) => (path.entitledContentIds?.length ?? 0) > 0).length ?? null;
+}
+
+function hasCourseAccess(course: MyCourseSummary): boolean {
+  return course.accessStatus !== 'REVOKED' && course.accessStatus !== 'UNAVAILABLE'
+    && course.courseAvailability !== 'UNAVAILABLE' && course.curriculumAvailability !== 'UNAVAILABLE'
+    && course.completionOutcome !== 'REVOKED';
+}
+
+export function countCompletedDashboardCourses(courses: readonly MyCourseSummary[] | null): number | null {
+  return courses?.filter((course) => hasCourseAccess(course) && course.completionOutcome === 'COMPLETED').length ?? null;
+}
+
 export function summarizeDashboardActivity(
   activity: { last7Days: number; last30Days: number } | null,
-  roadmapEntries: readonly Pick<RoadmapResumeEntry, 'updatedAt'>[] | null,
+  roadmapEntries: readonly RoadmapPositionEntry[] | null,
   now: number,
 ): { last7Days: number; last30Days: number } | null {
   if (!activity || !roadmapEntries) return null;
-  const countSavedPositions = (days: number) => roadmapEntries.filter((entry) => isRecent(entry.updatedAt, now, days)).length;
+  const countSavedPositions = (days: number) => roadmapEntries.filter((entry) =>
+    hasSavedRoadmapPosition(entry) && isRecent(entry.updatedAt, now, days),
+  ).length;
   return {
     last7Days: activity.last7Days + countSavedPositions(7),
     last30Days: activity.last30Days + countSavedPositions(30),
@@ -21,6 +47,7 @@ export function summarizeDashboardActivity(
 
 export function toRoadmapEvent(entry: RoadmapResumeEntry): LearnerActivityEventDto {
   const itemId = entry.cursorItemId ?? entry.nextItemId;
+  const hasSavedPosition = hasSavedRoadmapPosition(entry);
   const href = itemId
     ? `/roadmaps/${encodeURIComponent(entry.slug)}/items/${encodeURIComponent(itemId)}`
     : `/roadmaps/${encodeURIComponent(entry.slug)}`;
@@ -29,7 +56,7 @@ export function toRoadmapEvent(entry: RoadmapResumeEntry): LearnerActivityEventD
     type: 'ROADMAP_CHECKPOINT',
     category: 'ROADMAP',
     occurredAt: entry.updatedAt,
-    label: 'Vị trí học đã lưu',
+    label: hasSavedPosition ? 'Vị trí Roadmap đã lưu' : 'Roadmap đã xem gần đây',
     title: entry.title,
     detail: `${entry.summary.requiredCompleted}/${entry.summary.requiredTotal} mục cốt lõi đã tự ghi nhận`,
     href,
@@ -68,6 +95,7 @@ export function getStandaloneDashboardCourses(
       if (typeof contentId === 'string' && contentId) pathContentIds.add(contentId);
     }
   }
-  return courses.filter((course) => (course.creatorResourceKind === undefined || course.creatorResourceKind === 'COURSE')
+  return courses.filter((course) => hasCourseAccess(course)
+    && (course.creatorResourceKind === undefined || course.creatorResourceKind === 'COURSE')
     && !pathContentIds.has(course.id));
 }

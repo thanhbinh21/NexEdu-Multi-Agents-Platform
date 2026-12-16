@@ -42,7 +42,7 @@ export function LearnerWorkspaceShell({ children }: { children: React.ReactNode 
   return (
     <AppShell
       variant="workspace"
-      topHeader={<SharedNavbar fullWidth />}
+      topHeader={<SharedNavbar />}
       sidebar={<DashboardNav />}
       breadcrumb={<DashboardBreadcrumb />}
       mainClassName="pt-14 md:pt-5"

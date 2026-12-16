@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LearnerActivityEventDto, RoadmapResumeEntry } from '@lms/types';
 import type { LearnerCreatorPathManifestDto, MyCourseSummary } from '@/app/actions/learning';
-import { getDashboardRecentEvents, getStandaloneDashboardCourses, summarizeDashboardActivity, toRoadmapEvent } from './dashboard-metrics';
+import { countCompletedDashboardCourses, countSavedRoadmapPositions, countUnlockedCreatorPaths, getDashboardRecentEvents, getStandaloneDashboardCourses, summarizeDashboardActivity, toRoadmapEvent } from './dashboard-metrics';
 
 const roadmap = (id: string, updatedAt: string): RoadmapResumeEntry => ({
   roadmapId: id,
@@ -69,15 +69,30 @@ const course = (id: string): MyCourseSummary => ({
 });
 
 describe('learner dashboard metrics', () => {
-  it('counts saved roadmap positions instead of summing topic totals across roadmaps', () => {
+  it('counts only real saved Roadmap positions in the KPI and activity windows', () => {
     const now = Date.parse('2026-12-16T12:00:00.000Z');
-    const summary = summarizeDashboardActivity({ last7Days: 3, last30Days: 8 }, [
-      roadmap('role-a', '2026-12-15T12:00:00.000Z'),
-      roadmap('role-b', '2026-12-08T12:00:00.000Z'),
+    const entries = [
+      { ...roadmap('role-a', '2026-12-15T12:00:00.000Z'), cursorItemId: 'item-a' },
+      { ...roadmap('role-b', '2026-12-08T12:00:00.000Z'), nextItemId: 'item-b' },
+      { ...roadmap('role-c', '2026-12-08T12:00:00.000Z'), cursorItemId: 'saved-c' },
+      roadmap('view-only', '2026-12-15T12:00:00.000Z'),
       roadmap('old', '2026-11-01T12:00:00.000Z'),
-    ], now);
+    ];
 
-    expect(summary).toEqual({ last7Days: 4, last30Days: 10 });
+    expect(countSavedRoadmapPositions(entries)).toBe(2);
+    expect(summarizeDashboardActivity({ last7Days: 3, last30Days: 8 }, entries, now)).toEqual({ last7Days: 4, last30Days: 10 });
+  });
+
+  it('uses a viewed label when a standard Roadmap has no saved position', () => {
+    expect(toRoadmapEvent({ ...roadmap('view-only', '2026-12-16T10:00:00.000Z'), nextItemId: 'candidate-item' }).label).toBe('Roadmap đã xem gần đây');
+  });
+
+  it('counts only Creator paths with unlocked learning content', () => {
+    expect(countUnlockedCreatorPaths([
+      path('unlocked', 'course-a'),
+      { ...path('locked', 'course-b'), entitledContentIds: [] },
+    ])).toBe(1);
+    expect(countUnlockedCreatorPaths(null)).toBeNull();
   });
 
   it('merges recent saved Roadmap positions with learning events in date order', () => {
@@ -105,15 +120,28 @@ describe('learner dashboard metrics', () => {
     expect(event.detail).not.toContain('Chưa chọn đủ nhánh');
   });
 
-  it('does not count Creator Path content twice as standalone courses', () => {
+  it('excludes Creator Path content and inaccessible courses from independent courses', () => {
     const courses = [
       course('path-content'),
       course('standalone'),
       { ...course('skill'), creatorResourceKind: 'SKILL' as const },
+      { ...course('revoked'), accessStatus: 'REVOKED' as const },
+      { ...course('unavailable'), courseAvailability: 'UNAVAILABLE' as const },
+      { ...course('curriculum-unavailable'), curriculumAvailability: 'UNAVAILABLE' as const },
     ];
     const paths = [path('path-a', 'path-content'), path('path-b', 'path-content')];
 
     expect(getStandaloneDashboardCourses(courses, paths).map(({ id }) => id)).toEqual(['standalone']);
+  });
+
+  it('counts completion only after the completion outcome is confirmed', () => {
+    expect(countCompletedDashboardCourses([
+      { ...course('pending'), progressPercent: 100, completionOutcome: 'IN_PROGRESS' },
+      { ...course('no-decision'), progressPercent: 100 },
+      { ...course('completed'), completionOutcome: 'COMPLETED' },
+      { ...course('revoked'), completionOutcome: 'REVOKED' },
+    ])).toBe(1);
+    expect(countCompletedDashboardCourses(null)).toBeNull();
   });
 
   it('keeps activity metrics unavailable if either source failed', () => {

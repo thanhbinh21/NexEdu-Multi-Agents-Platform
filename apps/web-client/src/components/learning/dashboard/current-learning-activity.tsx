@@ -12,7 +12,7 @@ import {
   getMyLearnerCreatorPathManifestsAction,
   type LearnerCreatorPathManifestDto,
 } from '@/app/actions/learning';
-import { toRoadmapEvent } from './dashboard-metrics';
+import { summarizeDashboardActivity, toRoadmapEvent } from './dashboard-metrics';
 import { loadRoadmapHistory } from '@/components/roadmap/learner/progress-client';
 import { personalApi } from '@/components/roadmap/personal/personal-client';
 import { Button } from '@/components/ui/button';
@@ -71,6 +71,11 @@ function ActivityForActor({ userId }: { userId: string }) {
 
   const currentSnapshot = snapshot?.requestKey === requestKey ? snapshot : null;
   const now = currentSnapshot?.loadedAt ?? 0;
+  const activitySummary = summarizeDashboardActivity(
+    currentSnapshot?.activity?.summary ?? null,
+    currentSnapshot?.roadmaps?.entries ?? null,
+    now,
+  );
   const roadmapRows = (currentSnapshot?.roadmaps?.entries ?? [])
     .filter((entry) => now >= Date.parse(entry.updatedAt) && now - Date.parse(entry.updatedAt) <= days * 24 * 60 * 60 * 1000)
     .map(toRoadmapEvent);
@@ -93,11 +98,6 @@ function ActivityForActor({ userId }: { userId: string }) {
   ].filter((source): source is string => Boolean(source)) : [];
   const partial = currentSnapshot && !timelineUnavailable && unavailableSources.length > 0;
 
-  const countRoadmapsSince = (daysBack: number) => (currentSnapshot?.roadmaps?.entries ?? [])
-    .filter((entry) => now >= Date.parse(entry.updatedAt) && now - Date.parse(entry.updatedAt) <= daysBack * 24 * 60 * 60 * 1000).length;
-  const summaryAvailable = Boolean(currentSnapshot?.activity && currentSnapshot?.roadmaps);
-  const last7Days = (currentSnapshot?.activity?.summary.last7Days ?? 0) + countRoadmapsSince(7);
-  const last30Days = (currentSnapshot?.activity?.summary.last30Days ?? 0) + countRoadmapsSince(30);
   const formatDate = (value: string) => new Date(value).toLocaleString('vi-VN', {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -107,13 +107,13 @@ function ActivityForActor({ userId }: { userId: string }) {
     <section aria-label="Tóm tắt hoạt động học tập" className="grid gap-3 sm:grid-cols-2">
       <div className="rounded-xl border border-border bg-white/60 p-4">
         <p className="text-sm text-muted-foreground">Hoạt động trong 7 ngày</p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums">{summaryAvailable ? last7Days : '—'}</p>
-        <p className="mt-1 text-xs text-muted-foreground">Sự kiện học tập và vị trí Roadmap đã lưu</p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums">{activitySummary?.last7Days ?? '—'}</p>
+        <p className="mt-1 text-xs text-muted-foreground">Sự kiện học tập và vị trí lưu trong 20 Roadmap chuẩn gần nhất</p>
       </div>
       <div className="rounded-xl border border-border bg-white/60 p-4">
         <p className="text-sm text-muted-foreground">Hoạt động trong 30 ngày</p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums">{summaryAvailable ? last30Days : '—'}</p>
-        <p className="mt-1 text-xs text-muted-foreground">Sự kiện học tập và vị trí Roadmap đã lưu</p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums">{activitySummary?.last30Days ?? '—'}</p>
+        <p className="mt-1 text-xs text-muted-foreground">Sự kiện học tập và vị trí lưu trong 20 Roadmap chuẩn gần nhất</p>
       </div>
     </section>
 

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Search, Route, Layers, Compass, Sparkles, BookOpen, X, Filter, Zap, LayoutGrid } from 'lucide-react';
+import { Search, Route, Layers, Compass, Sparkles, BookOpen, X, Filter, Zap, LayoutGrid, Code2, Database, Cloud } from 'lucide-react';
 import type { RoadmapDataset, RoadmapKind } from '@lms/types';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,47 @@ import { RoadmapCatalogCard } from './roadmap-catalog-card';
 import { RoadmapSortSelect } from './roadmap-sort-select';
 
 const SECTION_PAGE_SIZE = 6;
+
+function RoadmapHeroIllustration() {
+  const steps = [
+    { label: 'Nền tảng', Icon: Code2 },
+    { label: 'Dữ liệu', Icon: Database },
+    { label: 'Triển khai', Icon: Cloud },
+  ];
+
+  return (
+    <div className="relative mx-auto hidden h-56 w-full max-w-[22rem] items-center justify-center lg:flex" aria-hidden="true">
+      <div className="absolute inset-x-8 top-2 h-40 overflow-hidden rounded-t-[1.25rem] border-[5px] border-slate-800/90 bg-gradient-to-br from-blue-100 via-white to-sky-100 shadow-xl shadow-primary/15 sm:inset-x-10 sm:h-44">
+        <div className="flex h-8 items-center gap-2 border-b border-slate-200/80 bg-white/80 px-3">
+          <span className="size-2 rounded-full bg-sky-400" />
+          <span className="size-2 rounded-full bg-blue-300" />
+          <span className="ml-1 text-[11px] font-semibold text-slate-700">Lộ trình công nghệ</span>
+        </div>
+        <div className="px-4 pt-4">
+          <p className="text-xs font-semibold text-slate-700">Từ nền tảng đến triển khai</p>
+          <div className="relative mt-4 grid grid-cols-3 gap-2">
+            <span className="absolute left-[16%] right-[16%] top-5 h-0.5 bg-primary/25" />
+            {steps.map(({ label, Icon }) => (
+              <div key={label} className="relative flex flex-col items-center gap-2 text-center">
+                <span className="grid size-10 place-items-center rounded-xl border border-white bg-white text-primary shadow-sm ring-4 ring-white/60">
+                  <Icon className="size-5" />
+                </span>
+                <span className="rounded-lg bg-white/90 px-2 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs">{label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <span className="absolute inset-x-5 top-[10.75rem] h-3 rounded-b-2xl bg-gradient-to-b from-slate-300 to-slate-100 shadow-md" />
+      <span className="absolute right-2 top-1 grid size-11 place-items-center rounded-xl border border-white bg-white/90 text-primary shadow-lg shadow-primary/10 sm:right-4">
+        <Route className="size-5" />
+      </span>
+      <span className="absolute bottom-1 left-1 grid size-10 place-items-center rounded-xl border border-white bg-white/90 text-primary shadow-lg shadow-primary/10 sm:left-3">
+        <Layers className="size-5" />
+      </span>
+    </div>
+  );
+}
 
 export function RoadmapExplore({
   dataset,
@@ -138,54 +179,59 @@ export function RoadmapExplore({
 
   return (
     <div className="flex flex-col gap-8 md:gap-10">
-      {/* Search Bar & Sort with Glass Panel elevation */}
-      <div className="rounded-3xl border border-white/80 bg-white/80 p-4 shadow-xs backdrop-blur-xl sm:p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
+      <section
+        aria-labelledby="roadmap-explore-title"
+        className="relative isolate grid grid-cols-1 items-center gap-x-6 gap-y-4 overflow-hidden rounded-3xl border border-white/80 bg-gradient-to-br from-white/85 via-blue-50/75 to-sky-100/55 p-5 shadow-sm shadow-primary/5 sm:p-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(15rem,0.85fr)]"
+      >
+        <div className="relative z-10 min-w-0 space-y-4">
+          <div className="space-y-2">
+            <h1 id="roadmap-explore-title" className="text-3xl font-extrabold leading-[1.12] tracking-tight text-foreground sm:text-4xl lg:text-[2.75rem]">
+              Khám phá <span className="text-primary">Roadmap</span>
+            </h1>
+            <p className="max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+              Chọn một nghề nghiệp hoặc kỹ năng. Đọc kiến thức cốt lõi tiếng Việt và học từ tài nguyên miễn phí, theo nhịp của bạn.
+            </p>
+          </div>
           <form
             action={action}
-            className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-end"
+            className="flex w-full max-w-[34rem] items-center rounded-full border border-white/90 bg-white/90 p-1.5 shadow-md shadow-primary/10 backdrop-blur-md focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/25"
             role="search"
             aria-label="Tìm Roadmap và chủ đề"
           >
             {kind && <input type="hidden" name="kind" value={kind} />}
             {domain && <input type="hidden" name="domain" value={domain} />}
             {sort !== 'recommended' && <input type="hidden" name="sort" value={sort} />}
-            <div className="flex flex-1 flex-col gap-1.5">
-              <label htmlFor="roadmap-search" className="flex items-center gap-2 text-xs font-semibold text-foreground sm:text-sm">
-                <Compass className="size-4 text-primary" aria-hidden="true" />
-                Bạn muốn tìm lộ trình nghề nghiệp hay công nghệ nào?
-              </label>
-              <div className="relative">
-                <Input
-                  id="roadmap-search"
-                  name="q"
-                  defaultValue={query}
-                  placeholder="Ví dụ: Backend, Java, Docker, Git, React..."
-                  maxLength={160}
-                  className="h-11 rounded-xl border-border/80 bg-background/95 pl-10 pr-10 text-sm shadow-inner focus-visible:ring-primary sm:text-base"
-                />
-                <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                {query && (
-                  <Link
-                    href={filterHref(kind, domain, '')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    title="Xóa từ khóa tìm kiếm"
-                    aria-label="Xóa từ khóa tìm kiếm"
-                  >
-                    <X className="size-3.5" aria-hidden="true" />
-                  </Link>
-                )}
-              </div>
-            </div>
-            <Button type="submit" size="lg" className="h-11 rounded-xl px-6 font-semibold shadow-sm">
+            <label htmlFor="roadmap-search" className="sr-only">Bạn muốn tìm lộ trình nghề nghiệp hay công nghệ nào?</label>
+            <Search className="ml-3 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Input
+              id="roadmap-search"
+              name="q"
+              defaultValue={query}
+              placeholder="Ví dụ: Backend, Java, Docker, Git, React..."
+              maxLength={160}
+              className="h-10 min-w-0 flex-1 rounded-full border-0 bg-transparent px-3 text-sm shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 sm:text-base"
+            />
+            {query && (
+              <Link
+                href={filterHref(kind, domain, '')}
+                className="rounded-full p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+                title="Xóa từ khóa tìm kiếm"
+                aria-label="Xóa từ khóa tìm kiếm"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </Link>
+            )}
+            <Button type="submit" size="sm" className="h-10 shrink-0 rounded-full px-4">
               <Search className="size-4" aria-hidden="true" />
               Tìm kiếm
             </Button>
           </form>
+        </div>
+        <RoadmapHeroIllustration />
+      </section>
 
+      <div className="rounded-3xl border border-white/80 bg-white/80 p-4 shadow-xs backdrop-blur-xl sm:p-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
           <RoadmapSortSelect value={sort} hrefs={sortHrefs} />
         </div>
 

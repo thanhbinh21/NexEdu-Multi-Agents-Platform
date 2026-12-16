@@ -126,8 +126,25 @@ Thumbs.db
 /docs/evidence/agent1/**/checkpoint-*.jsonl
 /docs/evidence/agent1/**/stopped-services.json
 /docs/ai-agent/evidence
-# Keep research local except reviewed SSRC documentation (no raw artifacts).
-/docs/research/*
+# Internal working documents and deployment evidence stay local.
+/docs/**/*.md
+/docs/research/**/*
+/docs/**/screenshots/
+/docs/**/artifacts/
+/docs/reports/**/*
+/docs/**/checkpoints/
+/docs/**/audits/
+/screenshots/
+/artifacts/screenshots/
+/*-AUDIT*.md
+/*-CHECKPOINT*.md
+/*-REPORT*.md
+/*-PLAN*.md
+!/docs/**/README.md
+!/docs/**/AGENTS.md
+!/docs/deployment/**/RUNBOOK*.md
+!/docs/deployment/**/SCHEMA-RELEASE-*.md
+!/docs/operations/**/*.md
 
 /tasks/
 !/tasks/
@@ -138,7 +155,6 @@ Thumbs.db
 /tasks/plans/creator/*
 !/tasks/plans/creator/content-path/
 /tasks/plans/creator/content-path/*
-!/tasks/plans/creator/content-path/*.md
 /services/learning-service/test/*
 !/services/learning-service/test/career-intelligence/
 /services/learning-service/test/career-intelligence/*

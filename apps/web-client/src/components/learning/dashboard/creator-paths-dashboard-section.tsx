@@ -94,7 +94,7 @@ export function CreatorPathsDashboardSection({ userId }: { userId: string }) {
     return {
       paths: sorted,
       visiblePaths: sorted.slice(0, 3),
-      standaloneCourses: remainingCourses?.slice(0, 3) ?? null,
+      standaloneCourses: remainingCourses,
       completed: sorted.reduce((sum, path) => sum + path.completedContentIds.length, 0),
       total: sorted.reduce((sum, path) => sum + path.contentOrder.length, 0),
     };
@@ -111,7 +111,7 @@ export function CreatorPathsDashboardSection({ userId }: { userId: string }) {
             <p className="text-xs text-slate-500 tabular-nums">
               {paths.length > 0 ? `${paths.length} lộ trình Creator · ${completed}/${total} nội dung hoàn thành` : ''}
               {paths.length > 0 && (standaloneCourses?.length ?? 0) > 0 ? ' · ' : ''}
-              {(standaloneCourses?.length ?? 0) > 0 ? `${standaloneCourses?.length} khóa học lẻ` : ''}
+              {standaloneCourses.length > 0 ? `${standaloneCourses.length} khóa học độc lập` : ''}
             </p>
           )}
         </div>
@@ -230,7 +230,7 @@ export function CreatorPathsDashboardSection({ userId }: { userId: string }) {
                   Khóa học đã ghi danh
                 </p>
                 <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {standaloneCourses?.map((course) => {
+                  {standaloneCourses?.slice(0, 3).map((course) => {
                     const available = course.accessStatus !== 'REVOKED'
                       && course.accessStatus !== 'UNAVAILABLE'
                       && course.courseAvailability !== 'UNAVAILABLE'

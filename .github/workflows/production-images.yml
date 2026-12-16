@@ -18,8 +18,25 @@ permissions:
 jobs:
   schema-release:
     runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.scope.outputs.images }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Select release images
+        id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          images='["web-client","auth-service","catalog-service","learning-service","payment-service","platform-service","ai-service"]'
+          # Unknown base, manual releases and shared changes retain the full build.
+          if [[ -n "$BEFORE" ]] && git diff --quiet --no-renames "$BEFORE" HEAD -- . \
+            ':!apps/web-client/**' ':!.gitignore' ':!docs/**' ':!.github/workflows/production-images.yml' \
+            && ! git diff --quiet "$BEFORE" HEAD -- apps/web-client; then
+            images='["web-client"]'
+          fi
+          echo "images=$images" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -45,28 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - image: web-client
-            filter: web-client
-            variable: WEB_IMAGE
-          - image: auth-service
-            filter: '@lms/auth-service'
-            variable: AUTH_IMAGE
-          - image: catalog-service
-            filter: '@lms/catalog-service'
-            variable: CATALOG_IMAGE
-          - image: learning-service
-            filter: '@lms/learning-service'
-            variable: LEARNING_IMAGE
-          - image: payment-service
-            filter: '@lms/payment-service'
-            variable: PAYMENT_IMAGE
-          - image: platform-service
-            filter: '@lms/platform-service'
-            variable: PLATFORM_IMAGE
-          - image: ai-service
-            filter: '@lms/ai-service'
-            variable: AI_IMAGE
+        image: ${{ fromJSON(needs.schema-release.outputs.images) }}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
@@ -89,7 +85,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            SERVICE_FILTER=${{ matrix.filter }}
+            SERVICE_FILTER=${{ matrix.image == 'web-client' && 'web-client' || format('@lms/{0}', matrix.image) }}
             NEXT_PUBLIC_GATEWAY_URL=${{ vars.NEXT_PUBLIC_GATEWAY_URL || 'https://api.nexedu.click' }}
       - name: Record immutable references
         shell: bash
@@ -97,8 +93,10 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository }}/nexedu-${{ matrix.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
           TAG: ${{ steps.meta.outputs.tags }}
-          VARIABLE: ${{ matrix.variable }}
+          SERVICE: ${{ matrix.image }}
         run: |
+          VARIABLE=${SERVICE%%-*}
+          VARIABLE=${VARIABLE^^}_IMAGE
           printf '%s=%s@%s\n' "$VARIABLE" "${IMAGE,,}" "$DIGEST" > image-reference.env
           cat image-reference.env >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7

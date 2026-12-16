@@ -38,18 +38,20 @@ export default async function RoadmapsPage({
 
   return (
     <PublicPageShell publicPresentation="discovery" mainClassName="flex flex-col gap-6 py-6 md:gap-8 md:py-10">
-      <PublicPageHeader
-        className="py-1 md:py-2"
-        title="Khám phá Roadmap"
-        description="Chọn một nghề nghiệp hoặc kỹ năng. Đọc kiến thức cốt lõi tiếng Việt và học từ tài nguyên miễn phí, theo nhịp của bạn."
-      />
       {!result.success || !result.data ? (
-        <PublicState
-          variant="error"
-          title="Chưa tải được roadmap"
-          description={result.message}
-          action={<RoadmapRetry />}
-        />
+        <>
+          <PublicPageHeader
+            className="py-1 md:py-2"
+            title="Khám phá Roadmap"
+            description="Chọn một nghề nghiệp hoặc kỹ năng. Đọc kiến thức cốt lõi tiếng Việt và học từ tài nguyên miễn phí, theo nhịp của bạn."
+          />
+          <PublicState
+            variant="error"
+            title="Chưa tải được roadmap"
+            description={result.message}
+            action={<RoadmapRetry />}
+          />
+        </>
       ) : (
         <RoadmapExplore
           dataset={result.data.dataset}
