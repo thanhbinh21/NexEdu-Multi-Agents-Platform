@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PersonalRoadmapDocument } from '@lms/types';
-import { movePersonalGroup, movePersonalPlacement, personalResourceSelectionRestoreCount, reorderPersonalPlacement, replacePersonalPlacement, removePersonalGroup, removePersonalPlacement, setPersonalGroupParent, togglePersonalResourceSelection } from './personal-document-edit';
+import { insertPersonalPlacements, movePersonalGroup, movePersonalPlacement, personalResourceSelectionRestoreCount, reorderPersonalPlacement, replacePersonalPlacement, removePersonalGroup, removePersonalPlacement, setPersonalGroupParent, togglePersonalResourceSelection } from './personal-document-edit';
 
 const document: PersonalRoadmapDocument = {
   planNote: '', groups: [
@@ -93,5 +93,56 @@ describe('direct node customization', () => {
     expect(replacePersonalPlacement(base, placements[0].id, replacement).resourceSelections).toEqual([retained]);
     expect(removePersonalPlacement(base, placements[0].id).resourceSelections).toEqual([retained]);
     expect(base.resourceSelections).toEqual([selection, retained]);
+  });
+});
+
+describe('batch placement insertion', () => {
+  const placement = (itemId: string, groupId: string, order: number) => ({
+    id: `canonical.${itemId}`, ref: { kind: 'CANONICAL' as const, itemId }, groupId, order, importance: 'REQUIRED' as const, context: itemId,
+  });
+
+  it('inserts a whole batch after the target placement and keeps dense order', () => {
+    const base = { ...document, placements: [placement('first', 'a', 0), placement('other', 'b', 1), placement('last', 'a', 2)] };
+    const next = insertPersonalPlacements(base, { groupId: 'a', afterId: 'canonical.first' }, [placement('new-one', 'b', 40), placement('new-two', 'b', 41)]);
+
+    expect(next?.placements.map(({ id, groupId, order }) => [id, groupId, order])).toEqual([
+      ['canonical.first', 'a', 0], ['canonical.new-one', 'a', 1], ['canonical.new-two', 'a', 2],
+      ['canonical.other', 'b', 3], ['canonical.last', 'a', 4],
+    ]);
+    expect(base.placements.map(item => item.id)).toEqual(['canonical.first', 'canonical.other', 'canonical.last']);
+  });
+
+  it('appends a batch to an empty group after existing roadmap items', () => {
+    const base = { ...document, placements: [placement('existing', 'a', 0)] };
+    const next = insertPersonalPlacements(base, { groupId: 'b' }, [placement('new-one', 'a', 0), placement('new-two', 'a', 1)]);
+
+    expect(next?.placements.map(({ id, groupId, order }) => [id, groupId, order])).toEqual([
+      ['canonical.existing', 'a', 0], ['canonical.new-one', 'b', 1], ['canonical.new-two', 'b', 2],
+    ]);
+  });
+
+  it('rejects an invalid group or after target', () => {
+    const base = { ...document, placements: [placement('existing', 'a', 0)] };
+    const additions = [placement('new', 'a', 0)];
+
+    expect(insertPersonalPlacements(base, { groupId: 'missing' }, additions)).toBeNull();
+    expect(insertPersonalPlacements(base, { groupId: 'a', afterId: 'missing' }, additions)).toBeNull();
+    expect(insertPersonalPlacements(base, { groupId: 'b', afterId: 'canonical.existing' }, additions)).toBeNull();
+  });
+
+  it('rejects duplicate placements already in the roadmap or repeated in the batch', () => {
+    const base = { ...document, placements: [placement('existing', 'a', 0)] };
+
+    expect(insertPersonalPlacements(base, { groupId: 'a' }, [placement('existing', 'a', 1)])).toBeNull();
+    expect(insertPersonalPlacements(base, { groupId: 'a' }, [placement('new', 'a', 1), placement('new', 'a', 2)])).toBeNull();
+    expect(insertPersonalPlacements({ ...document, placements: [placement('topic', 'a', 0)] }, { groupId: 'a' }, [
+      { ...placement('same-ref-different-id', 'a', 1), ref: { kind: 'CANONICAL', itemId: 'topic' } },
+    ])).toBeNull();
+  });
+
+  it('rejects batches that exceed the placement limit', () => {
+    const placements = Array.from({ length: 500 }, (_, index) => placement(`item-${index}`, 'a', index));
+
+    expect(insertPersonalPlacements({ ...document, placements }, { groupId: 'a' }, [placement('overflow', 'a', 500)])).toBeNull();
   });
 });

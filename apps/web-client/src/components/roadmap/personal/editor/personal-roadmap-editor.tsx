@@ -12,7 +12,7 @@ import { ConfirmDialog, Dialog, DialogContent, DialogTitle, DialogDescription } 
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { PageHeader } from '@/components/ui/page-header';
 import { usePersonalActorId, usePersonalDraft } from './personal-draft-provider';
-import { PersonalItemPicker } from './personal-item-picker';
+import { PersonalItemPicker, type PersonalPickerItem } from './personal-item-picker';
 import { PersonalItemForm } from './personal-item-form';
 import { PersonalGroupForm } from './personal-group-form';
 import { PersonalRelationForm } from './personal-relation-form';
@@ -20,7 +20,7 @@ import { PersonalRecovery } from './personal-recovery';
 import { PersonalContinue } from '../learning/personal-continue';
 import { PersonalRoadmapWarnings } from '../learning/personal-learning-summary';
 import { PersonalRoadmapGraph } from '../learning/personal-roadmap-graph';
-import { clearPersonalChoiceMembership, movePersonalGroup, movePersonalPlacement, reorderPersonalPlacement, replacePersonalPlacement, personalGroupParentOptions, personalResourceSelectionRestoreCount, removePersonalGroup, removePersonalPlacement, setPersonalGroupParent } from './personal-document-edit';
+import { clearPersonalChoiceMembership, insertPersonalPlacements, movePersonalGroup, movePersonalPlacement, reorderPersonalPlacement, replacePersonalPlacement, personalGroupParentOptions, personalResourceSelectionRestoreCount, removePersonalGroup, removePersonalPlacement, setPersonalGroupParent } from './personal-document-edit';
 import { orderedRoadmapGroups } from '../../roadmap-group-order';
 import { personalApi, newPersonalCommandId } from '../personal-client';
 import { discardPersonalDraft, personalSnapshotDirty, reapplyPersonalDraft, retryPersonalCommand, undoPersonalDraft } from './personal-draft-state';
@@ -43,9 +43,6 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
   const actorId = usePersonalActorId();
   const draft = usePersonalDraft();
   const loadDraft = draft.load;
-  const editDraft = draft.edit;
-  const receiveRemote = draft.receiveRemote;
-  const setDraftMessage = draft.setMessage;
   const actorRef = useRef(actorId);
   const activeRef = useRef(true);
   useEffect(() => { activeRef.current = true; actorRef.current = actorId; return () => { activeRef.current = false; }; }, [actorId]);
@@ -60,7 +57,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
   const [focusPlacement, setFocusPlacement] = useState<string | null>(null);
   const [privatePicker, setPrivatePicker] = useState(false);
   const [editingPrivateItemId, setEditingPrivateItemId] = useState<string | null>(null);
-  const [removedNotice, setRemovedNotice] = useState<string | null>(null);
+  const [removedNotice, setRemovedNotice] = useState<{ label: string; placementId: string } | null>(null);
   const [restoredResourceSelectionCount, setRestoredResourceSelectionCount] = useState(0);
   const resourceSelectionSubmission = useRef<{ revision: number; document: unknown } | null>(null);
   const recordRestoredSelections = useCallback((latest: PersonalRoadmapView) => {
@@ -70,10 +67,15 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
     setRestoredResourceSelectionCount(personalResourceSelectionRestoreCount(submitted.document, latest.document));
   }, []);
   const [structureView, setStructureView] = useState<'sections' | 'graph'>('sections');
-  const [editMode, setEditMode] = useState(true);
-  const [pickerTarget, setPickerTarget] = useState<{ groupId: string; afterId?: string; replaceId?: string } | null>(null);
+  const [toolsOpen, setEditMode] = useState(true);
+  const editMode = toolsOpen && view?.status === 'ACTIVE';
+  const [addingGroup, setAddingGroup] = useState(false);
+  const [pickerError, setPickerError] = useState('');
+  const [pickerTarget, setPickerTarget] = useState<{ groupId: string; afterId?: string; replaceId?: string; chooseGroup?: boolean } | null>(null);
   const [pendingArchive, setPendingArchive] = useState<{ commandId: string; expectedRevision: number } | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
+  const awaitingSavedView = !!view && !!draft.state.base && view.revision < draft.state.base.revision;
+  const canEdit = editMode && !awaitingSavedView && !draft.state.pending && !draft.state.remote && !pendingArchive;
   const [confirmation, setConfirmation] = useState<'save' | 'archive' | 'discard' | 'retry' | null>(null);
   const dirty = personalSnapshotDirty(draft.state);
   const document = draft.state.draft?.document ?? null;
@@ -116,39 +118,68 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
   }, [planId, refresh]);
 
   function changeDocument(change: (current: PersonalRoadmapDocument) => PersonalRoadmapDocument) {
-    if (pendingArchive || draft.state.pending || draft.state.remote) return;
+    if (!canEdit) return;
     setRestoredResourceSelectionCount(0);
     draft.edit((current) => ({ ...current, document: change(current.document) }));
   }
 
-  function addRef(ref: PersonalItemRef, source?: { roadmapId: string; placementId: string }) {
-    if (!document) return;
-    const id = personalPlacementId(ref);
-    if (document.placements.some((placement) => placement.id === id)) { setFocusPlacement(id); return; }
-    const groupId = pickerTarget?.groupId ?? orderedRoadmapGroups(document.groups)[0]?.id;
-    if (!groupId) return;
-    const title = ref.kind === 'CANONICAL' ? itemById.get(ref.itemId)?.title ?? ref.itemId : document.privateItems.find((item) => item.id === ref.privateItemId)?.title ?? 'Mục riêng';
-    const savedPlacement = draft.state.base?.document.placements.find((item) => item.id === id && JSON.stringify(item.ref) === JSON.stringify(ref));
-    const placement: PersonalPlacement = savedPlacement
-      ? { ...clearPersonalChoiceMembership(savedPlacement), groupId, order: document.placements.length }
-      : { id, ref, groupId, order: document.placements.length, importance: 'REQUIRED', context: title };
-    if (pickerTarget?.replaceId) {
-      changeDocument((current) => replacePersonalPlacement(current, pickerTarget.replaceId!, placement));
-      draft.setMessage('Đã thay mục trong bản nháp. Quan hệ và vị trí được giữ; tiến độ thuộc từng Item, không chuyển sang mục thay thế. Kiểm tra nền tảng trước khi lưu.');
-    } else {
-      changeDocument((current) => {
-        const after = pickerTarget?.afterId ? current.placements.find(item => item.id === pickerTarget.afterId) : current.placements.filter(item => item.groupId === groupId).at(-1);
-        const index = after ? current.placements.findIndex(item => item.id === after.id) + 1 : current.placements.length;
-        const placements = [...current.placements]; placements.splice(index, 0, placement);
-        return { ...current, placements: placements.map((item, order) => ({ ...item, order })) };
-      });
-    }
+  function closePicker() {
     setPickerTarget(null);
-    setFocusPlacement(id);
-    if (source && !savedPlacement) setOriginRequests((current) => [...current.filter((item) => item.placementId !== id), { placementId: id, roadmapId: source.roadmapId, sourcePlacementId: source.placementId }]);
+    setPrivatePicker(false);
+    setEditingPrivateItemId(null);
+    setPickerError('');
+  }
+
+  function addItems(items: PersonalPickerItem[]) {
+    if (!canEdit || !document || !pickerTarget || !items.length) return;
+    const { groupId, replaceId } = pickerTarget;
+    const group = document.groups.find(row => row.id === groupId);
+    if (!group || (replaceId && (items.length !== 1 || !document.placements.some(p => p.id === replaceId && p.groupId === groupId)))) {
+      setPickerError('Vị trí đã thay đổi. Hãy đóng và chọn lại phần học.');
+      return;
+    }
+    const requests: typeof originRequests = [];
+    const placements = items.map(({ item, source }, order): PersonalPlacement => {
+      const ref = { kind: 'CANONICAL' as const, itemId: item.id };
+      const id = personalPlacementId(ref);
+      const saved = draft.state.base?.document.placements.find(p => p.id === id && p.ref.kind === 'CANONICAL' && p.ref.itemId === item.id);
+      if (saved) return { ...clearPersonalChoiceMembership(saved), groupId, order };
+      if (source) requests.push({ placementId: id, roadmapId: source.roadmapId, sourcePlacementId: source.placementId });
+      return { id, ref, groupId, order, importance: 'REQUIRED', context: item.title };
+    });
+    const next = replaceId
+      ? replacePersonalPlacement(document, replaceId, placements[0])
+      : insertPersonalPlacements(document, pickerTarget, placements);
+    if (!next || next === document) {
+      setPickerError('Không thể thêm vào vị trí này. Hãy kiểm tra phần học và các mục đã có.');
+      return;
+    }
+    const { errors } = validatePersonalRoadmapDocument(next);
+    if (errors.length) {
+      setPickerError(errors.some(e => e.reason === 'DOCUMENT_TOO_LARGE')
+        ? 'Lộ trình quá dài. Hãy chọn ít mục hơn hoặc rút gọn ghi chú.'
+        : 'Hãy kiểm tra lại tên phần, mục học và liên kết trong bản nháp.');
+      return;
+    }
+    changeDocument(() => next);
+    const inserted = new Set(placements.map(p => p.id));
+    setOriginRequests(current => [...current.filter(r => !inserted.has(r.placementId)), ...requests]);
+    closePicker();
+    setFocusPlacement(replaceId ? placements[0].id : null);
+    draft.setMessage(replaceId
+      ? 'Đã thay mục trong bản nháp. Vị trí và quan hệ được giữ lại. Tiến độ thuộc từng mục học.'
+      : `Đã thêm ${items.length} mục vào “${group.title}” trong bản nháp.`);
+  }
+
+  function addGroup(group: PersonalRoadmapDocument['groups'][number]) {
+    if (!canEdit || !document || document.groups.length >= 100) return;
+    changeDocument(current => ({ ...current, groups: [...current.groups, group] }));
+    setAddingGroup(false);
+    requestAnimationFrame(() => window.document.querySelector<HTMLElement>(`[data-personal-add-group="${group.id}"]`)?.focus());
   }
 
   function addPrivate(item: PersonalRoadmapDocument['privateItems'][number]) {
+    if (!canEdit || !document) return;
     const ref: PersonalItemRef = { kind: 'PRIVATE', privateItemId: item.id };
     const id = personalPlacementId(ref);
     changeDocument((current) => {
@@ -156,14 +187,9 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
       if (current.placements.some(placement => placement.id === id)) return next;
       const placement: PersonalPlacement = { id, ref, groupId: pickerTarget?.groupId ?? current.groups[0]?.id ?? '', order: current.placements.length, importance: 'REQUIRED', context: item.title };
       if (pickerTarget?.replaceId) return replacePersonalPlacement(next, pickerTarget.replaceId, placement);
-      const after = pickerTarget?.afterId ? current.placements.find(p => p.id === pickerTarget.afterId) : current.placements.filter(p => p.groupId === placement.groupId).at(-1);
-      const placements = [...current.placements];
-      placements.splice(after ? current.placements.findIndex(p => p.id === after.id) + 1 : placements.length, 0, placement);
-      return { ...next, placements: placements.map((p, order) => ({ ...p, order })) };
+      return pickerTarget ? insertPersonalPlacements(next, pickerTarget, [placement]) ?? current : current;
     });
-    setPickerTarget(null);
-    setPrivatePicker(false);
-    setEditingPrivateItemId(null);
+    closePicker();
     setFocusPlacement(id);
   }
 
@@ -178,12 +204,12 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
     const label = node ? personalPlacementLabel(node, document, itemById) : 'mục';
     changeDocument(current => removePersonalPlacement(current, placementId));
     setFocusPlacement(null);
-    setRemovedNotice(label);
+    setRemovedNotice({ label, placementId });
   }
 
   async function save() {
     const state = draft.state;
-    if (!state.base || !state.draft || state.pending || state.pendingCreate || pendingArchive || !dirty) return;
+    if (!canEdit || !state.base || !state.draft || state.pending || state.pendingCreate || pendingArchive || !dirty) return;
     setRemovedNotice(null);
     setRestoredResourceSelectionCount(0);
     const validation = validatePersonalRoadmapDocument(state.draft.document);
@@ -221,7 +247,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
         draft.load(latest.data);
       }
       if (latestProgress.success && latestProgress.data) setProgress(latestProgress.data);
-      else draft.setMessage('Đã xác nhận lưu. Chưa tải được phiên bản mới nhất; thử tải lại để tiếp tục.');
+      if (!latest.success || !latest.data || !latestProgress.success || !latestProgress.data) draft.setMessage('Đã xác nhận lưu. Chưa tải được phiên bản mới nhất; thử tải lại để tiếp tục.');
       return;
     }
     if (result.code === 409) {
@@ -237,7 +263,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
     else draft.setMessage('Chưa xác nhận được lần lưu. Hãy thử lại yêu cầu đang chờ.');
   }
 
-  function undo() { if (pendingArchive) return; const next = undoPersonalDraft(draft.state); if (next !== draft.state) draft.replace(next); }
+  function undo() { if (!canEdit) return; const next = undoPersonalDraft(draft.state); if (next !== draft.state) draft.replace(next); }
   function discard() { if (pendingArchive) return; const next = discardPersonalDraft(draft.state); if (next !== draft.state) { draft.replace(next); setOriginRequests([]); setRemovedNotice(null); } }
   function reapply(keep: Set<string>) { if (pendingArchive) return; const next = reapplyPersonalDraft(draft.state, keep); if (next !== draft.state) draft.replace(next); }
 
@@ -264,11 +290,19 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
   if (loadError || !view || !document || !draft.state.draft) return <PublicPageShell mainClassName="py-6"><PublicState variant="error" title="Không mở được lộ trình" description={loadError || 'Lộ trình không khả dụng.'} action={<Button onClick={() => void refresh()}>Thử lại</Button>} /></PublicPageShell>;
   const warnings = personalRoadmapWarnings(document, progress ?? view.progress, view.resolutions, view.currentPrerequisites).filter(warning => warning.reason !== 'UNRESOLVED_REQUIRED_CHOICE');
   const orderedGroups = orderedRoadmapGroups(document.groups);
+  const targetIndex = orderedGroups.findIndex(group => group.id === pickerTarget?.groupId);
+  const targetGroup = orderedGroups[targetIndex];
+  const after = document.placements.find(p => p.id === pickerTarget?.afterId);
+  const anchorId = pickerTarget?.afterId ?? pickerTarget?.replaceId;
+  const full = document.placements.length >= 500 && !pickerTarget?.replaceId && !editingPrivateItemId;
+  const invalidTarget = !!pickerTarget && (!targetGroup || (!!anchorId && !document.placements.some(p => p.id === anchorId && p.groupId === pickerTarget.groupId)));
+  const targetLabel = (index: number) => `${String(index + 1).padStart(2, '0')} · ${orderedGroups[index].title}`;
   return <PublicPageShell mainClassName="flex flex-col gap-4 py-5 md:py-6">
-    <PageHeader variant="workspace" className="py-1 md:py-2" title={view.title} description="Học theo bản đồ của bạn. Chọn một mục để đọc, hoặc tùy chỉnh lộ trình khi cần." actions={<div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở chế độ học</Link></Button>{view.status !== 'ARCHIVED' && <Button type="button" variant="outline" onClick={() => setConfirmation('archive')} disabled={dirty || archiveBusy}><Archive aria-hidden="true" />{archiveBusy ? 'Đang lưu trữ…' : pendingArchive ? 'Thử lại lưu trữ' : 'Lưu trữ'}</Button>}<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps"><ArrowLeft aria-hidden="true" />Lộ trình của tôi</Link></Button></div>} />
+    <PageHeader variant="workspace" className="py-1 md:py-2" title={view.title} description="Học theo bản đồ của bạn. Chọn một mục để đọc, hoặc tùy chỉnh lộ trình khi cần." actions={<div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link prefetch={false} href={`/my-roadmaps/${encodeURIComponent(planId)}`}>Mở chế độ học</Link></Button>{view.status !== 'ARCHIVED' && <Button type="button" variant="outline" onClick={() => setConfirmation('archive')} disabled={dirty || archiveBusy || awaitingSavedView || !!draft.state.pending}><Archive aria-hidden="true" />{archiveBusy ? 'Đang lưu trữ…' : pendingArchive ? 'Thử lại lưu trữ' : 'Lưu trữ'}</Button>}<Button asChild variant="outline"><Link prefetch={false} href="/my-roadmaps"><ArrowLeft aria-hidden="true" />Lộ trình của tôi</Link></Button></div>} />
     {view.status === 'ARCHIVED' && <p role="status" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-900">Lộ trình đã lưu trữ và chỉ xem được.</p>}
     <PersonalContinue view={{ ...view, progress: progress ?? view.progress }} onCustomize={() => setEditMode(true)} />
     {document.planNote && <details className="rounded-xl border border-border bg-card/70 p-3"><summary className="cursor-pointer rounded-lg py-1 text-sm font-medium">Ghi chú lộ trình</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{document.planNote}</p></details>}
+    {awaitingSavedView && <Button type="button" variant="outline" className="self-start" onClick={() => void refresh()}>Tải lại lộ trình</Button>}
     <PersonalRecovery state={draft.state} onRetry={() => setConfirmation('retry')} onReapply={reapply} onDismiss={() => setConfirmation('discard')} />
     {restoredResourceSelectionCount > 0 && <p role="status" className="text-sm text-muted-foreground">Đã khôi phục {restoredResourceSelectionCount} lựa chọn tài nguyên đã lưu cho mục vừa thêm lại.</p>}
     {pendingArchive && !archiveBusy && <p role="status" className="rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-950">Kết quả lưu trữ chưa xác nhận. Nội dung đang bị khóa; chọn “Thử lại lưu trữ” để gửi đúng yêu cầu cũ.</p>}
@@ -277,21 +311,24 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
       <Button type="button" variant={structureView === 'graph' ? 'default' : 'outline'} aria-pressed={structureView === 'graph'} onClick={() => setStructureView('graph')}>Sơ đồ</Button>
       {view.status === 'ACTIVE' && <Button type="button" variant="outline" className="sm:ml-auto" aria-pressed={editMode} disabled={!!pendingArchive} onClick={() => { setEditMode(current => !current); setFocusPlacement(null); }}><Pencil aria-hidden="true" />{editMode ? 'Thu gọn công cụ' : 'Tùy chỉnh lộ trình'}</Button>}
     </div>
-    {editMode && <fieldset disabled={!!draft.state.pending || !!pendingArchive || !!draft.state.remote} className="min-w-0 space-y-3 rounded-2xl border border-primary/20 bg-card/80 p-4">
+    {editMode && <fieldset disabled={!canEdit} className="min-w-0 space-y-3 rounded-2xl border border-primary/20 bg-card/80 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-semibold">Tùy chỉnh bản đồ học tập</h2>
           <p className="mt-1 text-sm text-muted-foreground">Thay, thêm, bỏ hoặc sắp xếp mục. Thay đổi chỉ áp dụng sau khi lưu.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {orderedGroups.length > 0 && <Button type="button" variant="outline" onClick={() => setPickerTarget({ groupId: orderedGroups[0].id })}><Plus aria-hidden="true" />Thêm mục học chuẩn</Button>}
+          {orderedGroups.length > 0 && <Button type="button" variant="outline" onClick={() => setPickerTarget({ groupId: orderedGroups[0].id, chooseGroup: true })}><Plus aria-hidden="true" />Thêm mục học chuẩn</Button>}
+          <Button type="button" variant="outline" aria-expanded={addingGroup} disabled={document.groups.length >= 100} onClick={() => setAddingGroup(open => !open)}><Plus aria-hidden="true" />Thêm phần học</Button>
           <Button type="button" onClick={() => setConfirmation('save')} disabled={!dirty}><Save aria-hidden="true" />Lưu thay đổi</Button>
           <Button type="button" variant="outline" onClick={undo} disabled={!draft.state.undo.length}><Undo2 aria-hidden="true" />Hoàn tác</Button>
           <Button type="button" variant="ghost" onClick={() => setConfirmation('discard')} disabled={!dirty}>Bỏ thay đổi</Button>
         </div>
       </div>
+      {addingGroup && <PersonalGroupForm document={document} onAdd={addGroup} onCancel={() => setAddingGroup(false)} />}
+      {document.groups.length >= 100 && <p className="text-sm text-muted-foreground">Lộ trình đã có tối đa 100 phần học.</p>}
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-muted/40 p-3">
-        <label className="min-w-48 flex-1 space-y-1 text-sm font-medium" htmlFor="personal-plan-title">
+        <label className="min-w-0 flex-1 space-y-1 text-sm font-medium" htmlFor="personal-plan-title">
           Tên lộ trình
           <Input
             id="personal-plan-title"
@@ -302,11 +339,11 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
           />
         </label>
       </div>
-      {!document.placements.length && <Button type="button" variant="outline" disabled={!document.groups.length} onClick={() => setPickerTarget({ groupId: orderedGroups[0].id })}><Plus aria-hidden="true" />Thêm mục đầu tiên</Button>}
+      {!document.placements.length && <Button type="button" variant="outline" disabled={!document.groups.length} onClick={() => setPickerTarget({ groupId: orderedGroups[0].id, chooseGroup: true })}><Plus aria-hidden="true" />Thêm mục đầu tiên</Button>}
     </fieldset>}
-    {removedNotice && (
+    {canEdit && removedNotice && draft.state.undo.at(-1)?.document.placements.some(p => p.id === removedNotice.placementId) && !document.placements.some(p => p.id === removedNotice.placementId) && (
       <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">
-        <span>Đã bỏ {removedNotice} khỏi lộ trình — Hoàn tác; tiến độ học vẫn giữ.</span>
+        <span>Đã bỏ {removedNotice.label} khỏi lộ trình. Tiến độ học vẫn được giữ.</span>
         <Button type="button" size="sm" variant="outline" onClick={() => { undo(); setRemovedNotice(null); }}>
           <Undo2 aria-hidden="true" />Hoàn tác
         </Button>
@@ -323,18 +360,18 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
       progress={progress ?? view.progress}
       resolutions={view.resolutions}
       onOpen={(placementId) => router.push(`/my-roadmaps/${encodeURIComponent(planId)}/items/${encodeURIComponent(placementId)}`)}
-      onEdit={editMode && !draft.state.pending && !draft.state.remote && !pendingArchive ? (id) => setFocusPlacement(id) : undefined}
-      onAdd={editMode && !draft.state.pending && !draft.state.remote && !pendingArchive ? (groupId) => setPickerTarget({ groupId }) : undefined}
-      onAddAfter={editMode && !draft.state.pending && !draft.state.remote && !pendingArchive ? (groupId, afterId) => setPickerTarget({ groupId, afterId }) : undefined}
-      onRemove={editMode && !draft.state.pending && !draft.state.remote && !pendingArchive ? handleDirectRemove : undefined}
-      onMoveStep={editMode && !draft.state.pending && !draft.state.remote && !pendingArchive ? reorder : undefined}
-      onReorder={editMode && !draft.state.pending && !draft.state.remote && !pendingArchive ? (placementId, destination) => changeDocument((current) => reorderPersonalPlacement(current, placementId, destination)) : undefined}
+      onEdit={canEdit ? (id) => setFocusPlacement(id) : undefined}
+      onAdd={canEdit ? (groupId) => setPickerTarget({ groupId }) : undefined}
+      onAddAfter={canEdit ? (groupId, afterId) => setPickerTarget({ groupId, afterId }) : undefined}
+      onRemove={canEdit ? handleDirectRemove : undefined}
+      onMoveStep={canEdit ? reorder : undefined}
+      onReorder={canEdit ? (placementId, destination) => changeDocument((current) => reorderPersonalPlacement(current, placementId, destination)) : undefined}
     />
     {editMode && <details className="rounded-2xl border border-border bg-card/70 p-4"><summary className="cursor-pointer rounded-lg py-1 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Tùy chỉnh nâng cao: các phần và quan hệ</summary><p className="my-3 text-sm text-muted-foreground">Dùng khi cần thay đổi cấu trúc sâu hơn. Quan hệ không được tạo vòng lặp; điều kiện tiên quyết còn thiếu được hiển thị cảnh báo.</p><section className="space-y-4">
-      <fieldset disabled={!!pendingArchive || !!draft.state.pending || !!draft.state.remote} aria-label="Nội dung lộ trình" className="contents">
+      <fieldset disabled={!canEdit} aria-label="Nội dung lộ trình" className="contents">
       <div className="space-y-4">
         <label className="grid gap-1 text-sm font-medium" htmlFor="personal-plan-note">Ghi chú lộ trình<textarea id="personal-plan-note" className="min-h-20 rounded-xl border border-border bg-background p-3" value={document.planNote} maxLength={5000} disabled={view.status === 'ARCHIVED'} onChange={(event) => changeDocument((current) => ({ ...current, planNote: event.target.value }))} /></label>
-        <PersonalGroupForm document={document} onAdd={(group) => changeDocument((current) => ({ ...current, groups: [...current.groups, group] }))} />
+        <PersonalGroupForm document={document} onAdd={addGroup} />
         {document.groups.length > 0 && <section aria-label="Quản lý nhóm" className="space-y-3 rounded-xl border border-border p-3"><h2 className="font-semibold">Quản lý nhóm</h2>{orderedGroups.map((group) => {
           const siblings = orderedGroups.filter((item) => (item.parentId ?? '') === (group.parentId ?? ''));
           const siblingIndex = siblings.findIndex((item) => item.id === group.id);
@@ -350,7 +387,7 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
       <DialogContent onClose={() => setFocusPlacement(null)} className="max-h-[85dvh] overflow-y-auto">
         {(() => { const node = document.placements.find(item => item.id === focusPlacement); if (!node) return <DialogTitle id="personal-node-title">Mục không còn trong bản nháp</DialogTitle>; const label = personalPlacementLabel(node, document, itemById); const privateItemId = node.ref.kind === 'PRIVATE' ? node.ref.privateItemId : null; const privateItem = privateItemId ? document.privateItems.find(item => item.id === privateItemId) : undefined; const siblings = document.placements.filter(item => item.groupId === node.groupId); const index = siblings.findIndex(item => item.id === node.id); return <>
           <DialogTitle id="personal-node-title" className="pr-6">{label}</DialogTitle><DialogDescription id="personal-node-description" className="mt-2">{privateItem?.purpose === 'UNSUPPORTED_SKILL' ? 'Mục này chưa có nội dung học. Bạn có thể sắp xếp hoặc bỏ mục này.' : 'Tùy chỉnh mục này trong bản đồ của bạn. Tiến độ và nội dung Item được giữ theo từng mục.'}</DialogDescription>
-          <fieldset disabled={!!draft.state.pending || !!pendingArchive || !!draft.state.remote} className="mt-5 space-y-4">
+          <fieldset disabled={!canEdit} className="mt-5 space-y-4">
             <div className="grid gap-2 sm:grid-cols-2"><Button type="button" variant="outline" onClick={() => setPickerTarget({ groupId: node.groupId, replaceId: node.id })}><Pencil aria-hidden="true" />Thay thế mục</Button><Button type="button" variant="outline" onClick={() => setPickerTarget({ groupId: node.groupId, afterId: node.id })}><Plus aria-hidden="true" />Thêm mục phía sau</Button></div>
             <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={index <= 0} onClick={() => reorder(node.id, -1)}><ArrowUp aria-hidden="true" />Đưa lên</Button><Button type="button" variant="outline" disabled={index >= siblings.length - 1} onClick={() => reorder(node.id, 1)}><ArrowDown aria-hidden="true" />Đưa xuống</Button></div>
             <label className="grid gap-1 text-sm font-medium" htmlFor="personal-node-group">Chuyển sang phần<Select id="personal-node-group" className="min-h-11 w-full rounded-xl border border-border bg-background px-3" value={node.groupId} onChange={(event) => changeDocument(current => ({ ...current, placements: current.placements.map(item => item.id === node.id ? { ...item, groupId: event.target.value } : item) }))}>{orderedGroups.map(group => <option key={group.id} value={group.id}>{group.title}</option>)}</Select></label>
@@ -361,11 +398,39 @@ function PersonalRoadmapEditorPage({ planId, dataset }: { planId: string; datase
         </>; })()}
       </DialogContent>
     </Dialog>
-    <Dialog open={!!pickerTarget || privatePicker} onOpenChange={(open) => { if (!open) { setPickerTarget(null); setPrivatePicker(false); setEditingPrivateItemId(null); } }} aria-labelledby="personal-picker-title" aria-describedby="personal-picker-description">
-      <DialogContent onClose={() => { setPickerTarget(null); setPrivatePicker(false); setEditingPrivateItemId(null); }} className="max-h-[85dvh] overflow-y-auto">
-        <DialogTitle id="personal-picker-title" className="pr-6">{privatePicker ? 'Mục học riêng tư' : pickerTarget?.replaceId ? 'Thay thế mục học' : 'Thêm vào lộ trình'}</DialogTitle><DialogDescription id="personal-picker-description" className="mt-2 mb-4">{pickerTarget?.replaceId ? 'Chọn Item mới. Giữ vị trí và quan hệ; không chuyển tiến độ hoặc tài nguyên của Item cũ.' : 'Chọn một chủ đề chuẩn hoặc tạo mục riêng tư.'}</DialogDescription>
-        <fieldset disabled={!!draft.state.pending || !!pendingArchive || !!draft.state.remote}>
-          {privatePicker ? <PersonalItemForm key={editingPrivateItemId ?? 'new-private-item'} document={document} item={editingPrivateItemId ? document.privateItems.find(item => item.id === editingPrivateItemId) : undefined} onAdd={addPrivate} onCancel={() => { setPrivatePicker(false); setEditingPrivateItemId(null); }} /> : <div className="space-y-4">{dataset ? <PersonalItemPicker dataset={dataset} actionLabel={pickerTarget?.replaceId ? 'Thay thế' : 'Thêm'} onAdd={addRef} existingRefs={new Set(document.placements.map(placement => `${placement.ref.kind}:${placement.ref.kind === 'CANONICAL' ? placement.ref.itemId : placement.ref.privateItemId}`))} /> : <p role="status" className="text-sm text-muted-foreground">Chưa tải được danh sách chủ đề chuẩn. Các mục đã lưu vẫn được giữ.</p>}<Button type="button" variant="outline" onClick={() => { setEditingPrivateItemId(null); setPrivatePicker(true); }}><Plus aria-hidden="true" />Tạo mục riêng tư</Button></div>}
+    <Dialog open={editMode && (!!pickerTarget || privatePicker)} onOpenChange={open => { if (!open) closePicker(); }}
+      aria-labelledby="personal-picker-title" aria-describedby="personal-picker-description"
+      contentClassName="min-w-0" focusTrapOptions={{ initialFocus: () => window.document.getElementById('personal-item-search') ?? undefined }}>
+      <DialogContent onClose={closePicker} className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-3 overflow-y-auto p-4 sm:p-5 md:p-5">
+        <div className="min-w-0 shrink-0 pr-7">
+          <DialogTitle id="personal-picker-title">{privatePicker ? 'Mục học riêng tư' : pickerTarget?.replaceId ? 'Thay thế mục học' : 'Thêm mục'}</DialogTitle>
+          <DialogDescription id="personal-picker-description" className="mt-1 wrap-anywhere">
+            {pickerTarget?.replaceId ? 'Giữ vị trí và quan hệ. Tiến độ và tài nguyên của mục cũ không chuyển sang mục mới.'
+              : !pickerTarget ? 'Chỉnh sửa nội dung riêng tư trong bản nháp.'
+              : !targetGroup ? 'Phần học đã thay đổi. Hãy đóng và chọn lại.'
+              : pickerTarget.chooseGroup && orderedGroups.length > 1 ? 'Chọn phần học để thêm vào bản nháp.'
+              : <>{targetLabel(targetIndex)}{after && <> · Sau “{personalPlacementLabel(after, document, itemById)}”</>}</>}
+          </DialogDescription>
+        </div>
+        {(!canEdit || invalidTarget) && <p role="alert">Lộ trình đã thay đổi. Hãy đóng hộp thoại để kiểm tra.</p>}
+        {full && (privatePicker || !dataset) && <p role="alert">Lộ trình đã đủ 500 mục. Hãy bỏ bớt mục trước khi thêm.</p>}
+        {pickerError && <p role="alert" className="text-sm text-destructive">{pickerError}</p>}
+        <fieldset className="flex min-h-0 w-full min-w-0 flex-col gap-3" disabled={!canEdit || invalidTarget || (full && (privatePicker || !dataset))}>
+          {pickerTarget?.chooseGroup && orderedGroups.length > 1 && <label className="grid min-w-0 shrink-0 gap-1 text-sm font-medium">
+            Phần học
+            <Select className="w-full min-w-0" value={pickerTarget.groupId} onChange={event => setPickerTarget({ groupId: event.target.value, chooseGroup: true })}>
+              {orderedGroups.map((group, index) => <option key={group.id} value={group.id}>{targetLabel(index)}</option>)}
+            </Select>
+          </label>}
+          {privatePicker ? <PersonalItemForm key={editingPrivateItemId ?? 'new-private-item'} document={document}
+            item={editingPrivateItemId ? document.privateItems.find(item => item.id === editingPrivateItemId) : undefined}
+            onAdd={addPrivate} onCancel={() => { setPrivatePicker(false); setEditingPrivateItemId(null); }} />
+            : dataset ? <PersonalItemPicker dataset={dataset} replace={!!pickerTarget?.replaceId}
+              remaining={500 - document.placements.length} onAdd={addItems} onCancel={closePicker}
+              onPrivate={() => { setPickerError(''); setPrivatePicker(true); }}
+              existingRefs={new Set(document.placements.flatMap(p => p.ref.kind === 'CANONICAL' ? [`CANONICAL:${p.ref.itemId}`] : []))} />
+            : <><p role="status" className="text-sm text-muted-foreground">Chưa tải được danh sách chủ đề chuẩn. Các mục đã lưu vẫn được giữ.</p>
+              <Button type="button" variant="outline" onClick={() => setPrivatePicker(true)}><Plus aria-hidden="true" />Tạo mục riêng tư</Button></>}
         </fieldset>
       </DialogContent>
     </Dialog>

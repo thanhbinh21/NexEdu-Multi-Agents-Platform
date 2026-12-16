@@ -93,3 +93,21 @@ describe('personal informational placements', () => {
     expect(html).toContain('Placeholder chưa có nội dung học');
   });
 });
+
+describe('empty personal roadmap sections', () => {
+  it('keeps an empty section add action addressable by its group ID in edit mode', () => {
+    const document = documentWithPlacements(0);
+    document.groups = [{ id: 'group.empty', title: 'Mục mới', order: 0 }];
+    const html = renderToStaticMarkup(createElement(PersonalRoadmapGraph, {
+      document,
+      labels: {},
+      savedPlacementIds: new Set<string>(),
+      onOpen: () => {},
+      onAdd: () => {},
+    }));
+
+    expect(html).toContain('Nhóm chưa có mục.');
+    expect(html).toContain('Thêm mục vào phần này');
+    expect(html).toContain('data-personal-add-group="group.empty"');
+  });
+});

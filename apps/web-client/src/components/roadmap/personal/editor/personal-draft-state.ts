@@ -1,4 +1,5 @@
 import type { PersonalRoadmapDocument, PersonalRoadmapView } from '@lms/types';
+import { validatePersonalRoadmapDocument } from '@lms/types';
 
 export interface PersonalRoadmapSnapshot {
   title: string;
@@ -103,6 +104,7 @@ export function loadPersonalBase(state: PersonalDraftState, actorId: string, vie
     base,
     draft: state.pending || state.draft && personalSnapshotDirty(state) ? state.draft : { title: view.title, document: structuredClone(view.document) },
     remote: null,
+    undo: [],
     message: null,
   };
 }
@@ -123,7 +125,8 @@ export function undoPersonalDraft(state: PersonalDraftState): PersonalDraftState
 
 export function discardPersonalDraft(state: PersonalDraftState): PersonalDraftState {
   if (!state.base || state.pending) return state;
-  return { ...state, draft: { title: state.base.title, document: structuredClone(state.base.document) }, remote: null, undo: [], message: null };
+  const base = state.remote ?? state.base;
+  return { ...state, base: structuredClone(base), draft: { title: base.title, document: structuredClone(base.document) }, remote: null, undo: [], message: null };
 }
 
 export function startPersonalCommand(state: PersonalDraftState, command: PersonalPendingCommand): PersonalDraftState {
@@ -224,6 +227,9 @@ export function reapplyPersonalDraft(state: PersonalDraftState, conflictKeysToKe
   const compare = comparePersonalDraft({ title: state.base.title, document: state.base.document }, state.draft, state.remote);
   const title = mergeValue(state.base.title, state.draft.title, state.remote.title, 'title', conflictKeysToKeep) as string;
   const document = mergeValue(state.base.document, state.draft.document, state.remote.document, 'document', conflictKeysToKeep) as PersonalRoadmapDocument;
+  if (validatePersonalRoadmapDocument(document).errors.length) {
+    return { ...state, message: 'Không thể ghép các thay đổi vì cấu trúc lộ trình không hợp lệ. Bản nháp và xung đột vẫn được giữ.' };
+  }
   return {
     ...state,
     base: structuredClone(state.remote),

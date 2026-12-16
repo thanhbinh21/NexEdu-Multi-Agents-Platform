@@ -51,6 +51,33 @@ export function reorderPersonalPlacement(document: PersonalRoadmapDocument, plac
   return { ...document, placements: placements.map((item, order) => ({ ...item, order })) };
 }
 
+export function insertPersonalPlacements(
+  document: PersonalRoadmapDocument,
+  target: { groupId: string; afterId?: string },
+  placements: PersonalPlacement[],
+): PersonalRoadmapDocument | null {
+  if (!document.groups.some(group => group.id === target.groupId) || document.placements.length + placements.length > 500) return null;
+  const afterIndex = target.afterId === undefined ? -1 : document.placements.findIndex(placement => placement.id === target.afterId && placement.groupId === target.groupId);
+  if (target.afterId !== undefined && afterIndex < 0) return null;
+
+  const ids = new Set(document.placements.map(placement => placement.id));
+  const refs = new Set(document.placements.map(placement => placement.ref.kind === 'CANONICAL'
+    ? `CANONICAL:${placement.ref.itemId}` : `PRIVATE:${placement.ref.privateItemId}`));
+  for (const placement of placements) {
+    const ref = placement.ref.kind === 'CANONICAL' ? `CANONICAL:${placement.ref.itemId}` : `PRIVATE:${placement.ref.privateItemId}`;
+    if (ids.has(placement.id) || refs.has(ref)) return null;
+    ids.add(placement.id);
+    refs.add(ref);
+  }
+
+  if (!placements.length) return document;
+  const lastInGroup = document.placements.reduce((last, placement, index) => placement.groupId === target.groupId ? index : last, -1);
+  const insertAt = afterIndex >= 0 ? afterIndex + 1 : lastInGroup >= 0 ? lastInGroup + 1 : document.placements.length;
+  const next = [...document.placements];
+  next.splice(insertAt, 0, ...placements.map((placement, index) => ({ ...placement, groupId: target.groupId, order: insertAt + index })));
+  return { ...document, placements: next.map((placement, order) => ({ ...placement, order })) };
+}
+
 export function togglePersonalResourceSelection(document: PersonalRoadmapDocument, selection: PersonalCreatorResourceSelection): PersonalRoadmapDocument {
   if (!document.placements.some(placement => placement.id === selection.placementId && placement.ref.kind === 'CANONICAL')) return document;
   const current = document.resourceSelections ?? [];

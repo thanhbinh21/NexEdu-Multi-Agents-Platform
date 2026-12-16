@@ -5,6 +5,7 @@ import {
   acknowledgePersonalCommand,
   comparePersonalDraft,
   createPersonalDraftState,
+  discardPersonalDraft,
   editPersonalDraft,
   loadPersonalBase,
   receivePersonalRemote,
@@ -107,6 +108,51 @@ describe('personal roadmap draft state', () => {
     expect(loaded.planId).toBe(view().id);
     expect(loaded.draft?.title).toBe('Private title from plan A');
     expect(loaded.base?.title).toBe('Plan');
+  });
+
+  it('discards a conflicted local draft onto the latest remote revision', () => {
+    const base = loadPersonalBase(createPersonalDraftState('actor-a', view().id), 'actor-a', view());
+    const local = editPersonalDraft(base, (draft) => ({ ...draft, title: 'Local title' }));
+    const latest = view('Remote title', 2);
+    const conflicted = receivePersonalRemote(local, latest, local.generation);
+
+    const discarded = discardPersonalDraft(conflicted);
+
+    expect(discarded.base).toEqual(latest);
+    expect(discarded.draft).toEqual({ title: 'Remote title', document: latest.document });
+    expect(discarded.remote).toBeNull();
+    expect(discarded.undo).toEqual([]);
+  });
+
+  it('keeps local work and the conflict snapshot when reapply would make invalid group order', () => {
+    const base = loadPersonalBase(createPersonalDraftState('actor-a', view().id), 'actor-a', view());
+    const local = editPersonalDraft(base, (draft) => ({ ...draft, document: {
+      ...draft.document, groups: [...draft.document.groups, { id: 'local-group', title: 'Local', order: 1 }],
+    } }));
+    const latest = view('Plan', 2);
+    latest.document.groups.push({ id: 'remote-group', title: 'Remote', order: 1 });
+    const conflicted = receivePersonalRemote(local, latest, local.generation);
+
+    const result = reapplyPersonalDraft(conflicted);
+
+    expect(result.base).toBe(conflicted.base);
+    expect(result.draft).toBe(conflicted.draft);
+    expect(result.remote).toBe(conflicted.remote);
+    expect(result.undo).toEqual(conflicted.undo);
+    expect(result.message).toContain('không hợp lệ');
+  });
+
+  it('clears stale undo snapshots when replacing a clean base with a newer revision', () => {
+    const base = loadPersonalBase(createPersonalDraftState('actor-a', view().id), 'actor-a', view());
+    const edited = editPersonalDraft(base, (draft) => ({ ...draft, title: 'Temporary title' }));
+    const cleanWithHistory = editPersonalDraft(edited, (draft) => ({ ...draft, title: 'Plan' }));
+    expect(cleanWithHistory.undo).toHaveLength(2);
+
+    const latest = loadPersonalBase(cleanWithHistory, 'actor-a', view('Remote title', 2));
+
+    expect(latest.draft?.title).toBe('Remote title');
+    expect(latest.base?.revision).toBe(2);
+    expect(latest.undo).toEqual([]);
   });
 
   it('reapplies nonconflicting stable-ID edits and requires explicit choices for same-field conflicts', () => {

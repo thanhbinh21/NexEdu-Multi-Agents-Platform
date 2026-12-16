@@ -320,7 +320,7 @@ export function PersonalRoadmapGraph({
               <p className="rounded-lg bg-muted/40 p-3 text-sm text-muted-foreground">Nhóm chưa có mục.</p>
             )}
             {onAdd && (
-              <button type="button" onClick={() => onAdd(group.id)} className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-primary/30 text-sm font-medium text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <button type="button" data-personal-add-group={group.id} onClick={() => onAdd(group.id)} className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-primary/30 text-sm font-medium text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <Plus className="size-4" aria-hidden="true" />Thêm mục vào phần này
               </button>
             )}

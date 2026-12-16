@@ -61,10 +61,10 @@ test('removed canonical Item restores its historical Resource selection after sa
     expect(removed.document.placements.some(item => item.id === placement.id)).toBe(false);
     expect(removed.document.resourceSelections ?? []).not.toContainEqual(selection);
     await page.getByRole('button', { name: 'Thêm mục vào phần này', exact: true }).first().click();
-    const picker = page.getByRole('dialog', { name: 'Thêm vào lộ trình', exact: true });
+    const picker = page.getByRole('dialog', { name: 'Thêm mục', exact: true });
     await picker.getByLabel('Tìm chủ đề chuẩn', { exact: true }).fill(itemTitle);
-    await picker.locator('li').filter({ hasText: itemTitle }).getByRole('button', { name: 'Thêm', exact: true }).click();
-    await page.keyboard.press('Escape');
+    await picker.getByRole('checkbox', { name: itemTitle, exact: true }).check();
+    await picker.getByRole('button', { name: 'Thêm 1 mục', exact: true }).click();
     const restoring = page.waitForResponse(response => response.url().endsWith(`${api}/${planId}`) && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
     await page.getByRole('dialog', { name: 'Lưu thay đổi lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
@@ -91,7 +91,14 @@ test('removed canonical Item restores its historical Resource selection after sa
     await expect(reviewedNode).not.toContainText('Đã hoàn thành');
     await expect(page.locator(`[data-placement-id="${otherPlacements[0].id}"]`)).toContainText('Đã hoàn thành');
     await expect(page.locator(`[data-placement-id="${otherPlacements[1].id}"]`)).toContainText('Đang học');
-    await expect(page.locator(`[data-placement-id="${otherPlacements[2].id}"]`)).toContainText('Chưa bắt đầu');
+    const untouched = otherPlacements[2].id;
+    // The learning graph badges only started items. The editor labels every status.
+    const unstartedNode = page.locator(`[data-placement-id="${untouched}"]`);
+    await expect(unstartedNode).toBeVisible();
+    await expect(unstartedNode).not.toContainText(/Đã hoàn thành|Đang học|Đã ôn tập/);
+    expect((await savedPlan(page, planId)).progress.statuses[untouched]).toBe('NOT_STARTED');
+    await page.goto(`/my-roadmaps/${planId}?edit=1`);
+    await expect(page.locator(`[data-personal-graph-placement="${untouched}"]`)).toContainText('Chưa bắt đầu');
     expect((await savedPlan(page, planId)).summary.percent).toBeLessThan(100);
     const foreign = await page.context().browser()!.newContext();
     try { expect((await foreign.request.get(`${origin}${api}/${planId}`)).status()).toBe(401); }
@@ -152,6 +159,105 @@ async function chooseSoftOption(page: Page, trigger: ReturnType<Page['locator']>
   await page.getByRole('option', { name: optionName, exact: true }).click();
 }
 
+for (const viewport of [
+  { name: 'desktop', width: 1366, height: 768 },
+  { name: 'mobile', width: 390, height: 844 },
+]) test(`R4 customization batches Items and keeps an empty named section after reload and undo at ${viewport.name}`, async ({ page }) => {
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+  await login(page);
+  const title = `R4 batch ${randomUUID()}`;
+  const created = await page.request.post(api, { headers: { Origin: origin }, data: { commandId: randomUUID(), mode: 'BLANK', title } });
+  expect(created.status()).toBe(201);
+  const planId = (await created.json()).data.planId as string;
+  plans.add(planId);
+  const initial = await savedPlan(page, planId);
+  expect(initial.document.groups.length).toBeGreaterThan(0);
+
+  const catalogResponse = await page.request.get('http://localhost:8000/course/api/public/roadmaps');
+  expect(catalogResponse.status()).toBe(200);
+  const catalog = (await catalogResponse.json()).data.dataset;
+  const seenTitles = new Set<string>();
+  const items = catalog.items.filter((item: { id: string; title: string }) => {
+    if (seenTitles.has(item.title)) return false;
+    seenTitles.add(item.title);
+    return true;
+  }).slice(0, 3) as { id: string; title: string }[];
+  expect(items).toHaveLength(3);
+
+  await page.goto(`/my-roadmaps/${planId}?edit=1`);
+
+  async function saveDraft() {
+    const response = page.waitForResponse(response => response.url().endsWith(`${api}/${planId}`) && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Lưu thay đổi lộ trình?' }).getByRole('button', { name: 'Xác nhận lưu' }).click();
+    expect((await response).status()).toBe(200);
+    await expect(page.getByRole('button', { name: 'Lưu thay đổi', exact: true })).toBeDisabled();
+  }
+
+  async function addBatch(groupTitle: string, selected: { id: string; title: string }[]) {
+    const group = page.getByRole('region', { name: groupTitle, exact: true });
+    await group.getByRole('button', { name: 'Thêm mục vào phần này', exact: true }).click();
+    const picker = page.getByRole('dialog', { name: 'Thêm mục', exact: true });
+    const search = picker.getByRole('textbox', { name: 'Tìm chủ đề chuẩn', exact: true });
+    for (const [index, item] of selected.entries()) {
+      await search.fill(item.title);
+      await picker.getByRole('checkbox', { name: item.title, exact: true }).check();
+      await expect(picker.getByRole('button', { name: `Thêm ${index + 1} mục`, exact: true })).toBeEnabled();
+    }
+    const dimensions = await picker.locator(':scope > div').last().evaluate(element => ({
+      clientWidth: element.clientWidth,
+      scrollWidth: element.scrollWidth,
+    }));
+    expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.clientWidth + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await picker.getByRole('button', { name: `Thêm ${selected.length} mục`, exact: true }).click();
+  }
+
+  await addBatch(initial.document.groups[0].title, [items[0]]);
+  await saveDraft();
+
+  const sectionTitle = `Setup môi trường ${randomUUID()}`;
+  await page.getByRole('button', { name: 'Thêm phần học', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Tên phần học', exact: true }).fill(sectionTitle);
+  await page.getByRole('button', { name: 'Tạo phần', exact: true }).click();
+  const newSection = page.getByRole('region', { name: sectionTitle, exact: true });
+  await expect(newSection).toContainText('0 mục');
+  await saveDraft();
+
+  const emptySaved = await savedPlan(page, planId);
+  const savedGroup = emptySaved.document.groups.find(group => group.title === sectionTitle);
+  expect(savedGroup).toMatchObject({ title: sectionTitle, id: expect.any(String) });
+  expect(emptySaved.document.placements.some(placement => placement.groupId === savedGroup!.id)).toBe(false);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: sectionTitle, exact: true })).toBeVisible();
+  expect((await savedPlan(page, planId)).document.groups.find(group => group.title === sectionTitle)?.id).toBe(savedGroup!.id);
+
+  await page.goto(`/my-roadmaps/${planId}?view=sections`);
+  await expect(page.getByRole('heading', { name: sectionTitle, exact: true })).toBeVisible();
+  await page.goto(`/my-roadmaps/${planId}?edit=1`);
+  const targetGroup = page.getByRole('region', { name: sectionTitle, exact: true });
+  await addBatch(sectionTitle, [items[2], items[1]]);
+  await expect(targetGroup.locator('[data-personal-graph-placement]')).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Hoàn tác', exact: true }).click();
+  await expect(targetGroup.locator('[data-personal-graph-placement]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Lưu thay đổi', exact: true })).toBeDisabled();
+
+  await addBatch(sectionTitle, [items[2], items[1]]);
+  await saveDraft();
+  const persisted = await savedPlan(page, planId);
+  expect(persisted.document.groups.find(group => group.id === savedGroup!.id)?.title).toBe(sectionTitle);
+  expect(persisted.document.placements.map(placement => placement.order)).toEqual([0, 1, 2]);
+  expect(persisted.document.placements.filter(placement => placement.groupId === savedGroup!.id).map(placement =>
+    placement.ref.kind === 'CANONICAL' ? placement.ref.itemId : 'PRIVATE')).toEqual([items[2].id, items[1].id]);
+
+  await page.reload();
+  const reloadedGroup = page.getByRole('region', { name: sectionTitle, exact: true });
+  await expect(reloadedGroup.locator('[data-personal-graph-placement]')).toHaveCount(2);
+  await page.goto(`/my-roadmaps/${planId}?view=sections`);
+  await expect(page.getByRole('heading', { name: sectionTitle, exact: true })).toBeVisible();
+});
+
 test('composer reuses canonical Items and edits groups, relations and choices from keyboard controls', async ({ page }) => {
   await login(page);
   const title = `R4 composer ${randomUUID()}`;
@@ -165,12 +271,13 @@ test('composer reuses canonical Items and edits groups, relations and choices fr
 
   async function addCanonicalItem(index: number) {
     await page.getByRole('button', { name: index === 0 ? 'Thêm mục đầu tiên' : 'Thêm mục vào phần này', exact: true }).first().click();
-    const picker = page.getByRole('dialog');
+    const picker = page.getByRole('dialog', { name: 'Thêm mục', exact: true });
     const items = picker.getByRole('listitem');
     await expect(items).toHaveCount(30, { timeout: 30_000 });
-    const title = (await items.nth(index).locator('p').first().innerText()).trim();
-    await items.nth(index).getByRole('button', { name: 'Thêm', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Đóng', exact: true }).click();
+    const title = await items.nth(index).getByRole('checkbox').getAttribute('aria-label');
+    if (!title) throw new Error('Missing topic label');
+    await items.nth(index).getByRole('checkbox', { name: title, exact: true }).check();
+    await picker.getByRole('button', { name: 'Thêm 1 mục', exact: true }).click();
     return title;
   }
 

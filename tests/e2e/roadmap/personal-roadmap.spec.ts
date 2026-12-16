@@ -321,11 +321,11 @@ test('R4 canonical clone reuses exact Items and adds a topic from another templa
   expect(new Set(cloned.document.placements.map(p => p.ref.kind === 'CANONICAL' ? p.ref.itemId : 'PRIVATE'))).toEqual(sourceItems);
   await page.goto(`/my-roadmaps/${id}?edit=1`);
   await page.getByRole('button', { name: 'Thêm mục vào phần này', exact: true }).first().click();
-  const picker = page.getByRole('dialog');
+  const picker = page.getByRole('dialog', { name: 'Thêm mục', exact: true });
   await picker.getByRole('textbox', { name: 'Tìm chủ đề chuẩn', exact: true }).fill(extra.title);
   const pickerRow = picker.getByRole('listitem').filter({ has: page.getByText(extra.title, { exact: true }) });
-  await pickerRow.getByRole('button', { name: 'Thêm', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Đóng', exact: true }).click();
+  await pickerRow.getByRole('checkbox', { name: extra.title, exact: true }).check();
+  await picker.getByRole('button', { name: 'Thêm 1 mục', exact: true }).click();
   await save(page);
   const current = await read(page, id);
   expect(current.document.placements.find(p => p.ref.kind === 'CANONICAL' && p.ref.itemId === extra.id)?.id).toBe(`canonical.${extra.id}`);
