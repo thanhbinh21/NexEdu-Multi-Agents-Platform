@@ -975,12 +975,18 @@ const ROLE_THEMES: Record<
   },
 };
 
+const ROLE_TECHNOLOGIES: Record<string, string> = {
+  'frontend-react': 'react',
+  'frontend-vue': 'vue',
+};
+
 export function getRoadmapKindTheme(slug: string, kind: 'ROLE_BASED' | 'SKILL_BASED'): RoadmapKindThemeConfig {
   const s = slug.toLowerCase().trim();
 
   // 1. Role Roadmaps (exact role mapping takes precedence over passed kind fallback)
   if (ROLE_ROADMAP_ICONS[s]) {
-    const icon = ROLE_ROADMAP_ICONS[s];
+    const technology = ROLE_TECHNOLOGIES[s];
+    const icon = technology ? getTechRoadmapIcon(technology) : ROLE_ROADMAP_ICONS[s];
     const themeBase = ROLE_THEMES[s] ?? DEFAULT_ROLE_THEME_BASE;
     return {
       ...themeBase,

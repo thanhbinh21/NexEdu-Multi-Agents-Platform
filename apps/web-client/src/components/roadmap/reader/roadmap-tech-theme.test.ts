@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Cloud, Compass, Database, Layers, Server, Sparkles } from 'lucide-react';
+import { BrainCircuit, Cloud, Code2, Compass, Database, Layers, Server, Sparkles } from 'lucide-react';
 import { getRoadmapKindTheme, getTechTheme } from './roadmap-tech-theme';
 
 describe('getTechTheme', () => {
@@ -44,7 +44,28 @@ describe('getRoadmapKindTheme canonical icon & theme resolution', () => {
     expect(cloudTheme.icon).toBe(Cloud);
 
     const aiTheme = getRoadmapKindTheme('ai-ml-engineer', 'ROLE_BASED');
-    expect(aiTheme.icon).toBe(Sparkles);
+    expect(aiTheme.icon).toBe(BrainCircuit);
+  });
+
+  it('shares framework icons with their skills while keeping the legacy Frontend icon', () => {
+    for (const framework of ['react', 'vue']) {
+      const role = getRoadmapKindTheme(`frontend-${framework}`, 'ROLE_BASED');
+      expect(role.icon).toBe(getRoadmapKindTheme(framework, 'SKILL_BASED').icon);
+    }
+    expect(getRoadmapKindTheme('frontend', 'ROLE_BASED').icon).toBe(Code2);
+  });
+
+  it('distinguishes related roles and skills even in resume cards with a default kind', () => {
+    for (const group of [
+      ['cloud-engineer-aws', 'cloud-engineer-multicloud'],
+      ['ai-ml-engineer', 'mlops-engineer', 'machine-learning'],
+      ['data-engineer', 'database-administrator', 'data-warehousing', 'sql'],
+      ['qa', 'security-engineer', 'devsecops'],
+      ['microservices', 'networking', 'network-engineer', 'api-designer'],
+    ]) {
+      const icons = group.map((slug) => getRoadmapKindTheme(slug, 'SKILL_BASED').icon);
+      expect(new Set(icons).size).toBe(group.length);
+    }
   });
 
   it('resolves known role slug correctly even if caller passes SKILL_BASED', () => {
