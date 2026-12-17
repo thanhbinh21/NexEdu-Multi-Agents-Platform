@@ -1730,6 +1730,7 @@ function AgentWorkspaceForActor({
             error={showStandaloneOperator ? (companion.error || operatorWorkflow.error) : companion.error}
             operatorTask={showStandaloneOperator || operatorTaskLinkedInConversation ? operatorWorkflow.task : null}
             operatorWorkflowHandlers={showStandaloneOperator || operatorTaskLinkedInConversation ? operatorSharedHandlers : undefined}
+            onArchive={operatorWorkflow.busy || operatorWorkflow.pending ? undefined : operatorWorkflow.archiveCreatedPlan}
             onSelectSharedTask={selectInlineWorkflowTask}
             operatorCommandError={showStandaloneOperator || operatorTaskLinkedInConversation ? operatorWorkflow.commandError : ''}
             operatorRecoveryNotFound={operatorWorkflow.recoveryNotFound}

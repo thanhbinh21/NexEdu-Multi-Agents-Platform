@@ -123,6 +123,7 @@ function InlineTurnWorkflowLoader({
   onSelectFeedback,
   sharedOperatorTask,
   sharedOperatorHandlers,
+  onArchive,
   onSelectSharedTask,
 }: {
   taskId: string;
@@ -134,6 +135,7 @@ function InlineTurnWorkflowLoader({
   actionRead: number;
   onSelectFeedback?: (task: OperatorTaskView) => void;
   sharedOperatorTask?: OperatorTaskView | null;
+  onArchive?: (sourceTaskId: string) => void;
   onSelectSharedTask: (taskId: string) => void;
   sharedOperatorHandlers?: {
     busy: boolean;
@@ -307,7 +309,7 @@ function InlineTurnWorkflowLoader({
         onRecover={usingShared ? sharedOperatorHandlers!.onRecover : () => void runLocalAction('recover')}
         onRefresh={usingShared ? sharedOperatorHandlers!.onRefresh : () => setLocalReadRevision(v => v + 1)}
         onSubmitInput={usingShared ? sharedOperatorHandlers!.onSubmitInput : undefined}
-        onArchive={usingShared ? sharedOperatorHandlers!.onArchive : undefined}
+        onArchive={usingShared ? sharedOperatorHandlers!.onArchive : onArchive}
       />
       {!usingShared && ['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(task.status) && onSelectFeedback && (
         <div className="flex flex-wrap gap-2">
@@ -354,6 +356,7 @@ export interface AgentChatTimelineProps {
   error: string;
   operatorTask: OperatorTaskView | null;
   operatorWorkflowHandlers: React.ComponentProps<typeof InlineTurnWorkflowLoader>['sharedOperatorHandlers'];
+  onArchive?: (sourceTaskId: string) => void;
   onSelectSharedTask: (taskId: string) => void;
   operatorCommandError: string;
   operatorRecoveryNotFound: boolean;
@@ -409,6 +412,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     error,
     operatorTask,
     operatorWorkflowHandlers,
+    onArchive,
     onSelectSharedTask,
     operatorCommandError,
     operatorRecoveryNotFound,
@@ -871,6 +875,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                     onSelectFeedback={onSelectFeedbackTask}
                     sharedOperatorTask={operatorTask}
                     sharedOperatorHandlers={operatorWorkflowHandlers}
+                    onArchive={onArchive}
                     onSelectSharedTask={onSelectSharedTask}
                   />
                 )}

@@ -650,7 +650,7 @@ export function RoadmapWorkflowCard({
             <span>
               {task.kind === 'ARCHIVE_CREATED_PLAN'
                 ? 'Đã lưu trữ lộ trình an toàn.'
-                : task.kind === 'EDIT_OWNED_ROADMAP'
+                : task.kind === 'EDIT_OWNED_ROADMAP' || task.proposal?.append
                   ? 'Đã cập nhật My Roadmap.'
                   : 'Đã lưu và xác minh My Roadmap mới.'}
             </span>
@@ -663,7 +663,7 @@ export function RoadmapWorkflowCard({
                 </Link>
               </Button>
             )}
-            {task.kind === 'GOAL_TO_SKILLS' && onArchive && capabilities?.supportedKinds?.includes('ARCHIVE_CREATED_PLAN') && (
+            {task.kind === 'GOAL_TO_SKILLS' && !task.proposal?.append && onArchive && capabilities?.supportedKinds?.includes('ARCHIVE_CREATED_PLAN') && (
               <Button type="button" size="sm" variant="outline" disabled={busy || taskLookupTerminal} onClick={() => onArchive(task.taskId)}>
                 Lưu trữ lộ trình đã tạo
               </Button>

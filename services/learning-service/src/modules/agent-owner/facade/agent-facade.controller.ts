@@ -205,9 +205,10 @@ export class LearningOperatorFacadeController {
       const operationalCreate = developmentGrant?.operational === true && raw?.createAuthorized === true;
       const allowApply = (raw?.enabled === true || operationalCreate) && aiAllowApply && ownerPolicyAllowApply && grantAvailable;
       const now = Date.now();
-      const nativeOperations = allowApply && developmentGrant && Date.parse(developmentGrant.startsAt) <= now
+      const nativeOperations: readonly string[] = !allowApply ? [] : developmentGrant && Date.parse(developmentGrant.startsAt) <= now
         && (developmentGrant.expiresAt === null || now < Date.parse(developmentGrant.expiresAt))
-        ? developmentGrant.operationalOwnerActions?.operations ?? developmentGrant.nativeOperations ?? [] : [];
+        ? developmentGrant.operationalOwnerActions?.operations ?? developmentGrant.nativeOperations ?? []
+        : this.owners.policy?.productionOperations ?? [];
       const rawState = typeof raw?.availabilityState === 'string' ? raw.availabilityState : undefined;
       const availabilityState = allowApply
         ? (rawState ?? 'CREATE_READY')
@@ -217,11 +218,10 @@ export class LearningOperatorFacadeController {
       const data = {
         ...raw,
         allowApply,
-        ...(nativeOperations.length ? { supportedKinds: ['GOAL_TO_SKILLS',
+        supportedKinds: ['GOAL_TO_SKILLS',
           ...(nativeOperations.some(operation => ['REMOVE_PLACEMENTS', 'RENAME_TITLE', 'REORDER_PLACEMENTS',
             'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'EDIT_COMPOSED_STRUCTURE'].includes(operation))
-            ? ['EDIT_OWNED_ROADMAP'] : []), ...(nativeOperations.includes('ARCHIVE') ? ['ARCHIVE_CREATED_PLAN'] : [])] }
-          : Array.isArray(raw?.supportedKinds) ? { supportedKinds: raw.supportedKinds } : {}),
+            ? ['EDIT_OWNED_ROADMAP'] : []), ...(nativeOperations.includes('ARCHIVE') ? ['ARCHIVE_CREATED_PLAN'] : [])],
         createAuthorized: allowApply && (operationalCreate || raw?.enabled === true && availabilityState === 'CREATE_READY'),
         availabilityState,
         ...(rawState === 'CREATE_READY' && !allowApply
@@ -1321,6 +1321,7 @@ export class LearningCompanionFacadeController {
       const input = companionRoadmapActionRequestSchema.parse(body);
       type Selection = import('@lms/types').SelectComposedActionResultV1;
       type PreparedAction = Extract<Selection['action'], { lane: 'OPERATOR' }>['prepared'] & {
+        append?: { planId: string };
         selectedSkillRoadmapIds?: string[];
         kind?: 'GOAL_TO_SKILLS' | 'EDIT_OWNED_ROADMAP';
         operations?: import('@lms/types').OwnerRoadmapActionOperation[];
@@ -1358,7 +1359,7 @@ export class LearningCompanionFacadeController {
       const selectedSkillRoadmapIds = prep.selectedSkillRoadmapIds
         ?? ('selectedSkillRoadmapIds' in input ? input.selectedSkillRoadmapIds : undefined);
       const append = 'append' in input ? input.append : undefined;
-      const appendTargetPlanId = append?.planId
+      const appendTargetPlanId = prep.append?.planId ?? append?.planId
         ?? ('operation' in input && input.operation === 'APPEND' && 'destination' in input ? input.destination?.planId : undefined);
       // Step 2: Admit task fence on Learning Owner
       const admissionPayload = prep.kind === 'EDIT_OWNED_ROADMAP' && prep.operations?.length

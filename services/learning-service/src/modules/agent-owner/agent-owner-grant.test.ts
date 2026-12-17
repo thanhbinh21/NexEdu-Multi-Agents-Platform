@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loadAgentOwnerPolicy } from './policies/agent-owner.policy.js';
 import { AI_POLICY } from './policies/ai-policy.js';
 import { AgentOwnerService } from './agent-owner.service.js';
+import { LearningOperatorFacadeController } from './facade/agent-facade.controller.js';
 
 const taskId = '11111111-1111-4111-8111-111111111111';
 const planId = '22222222-2222-4222-8222-222222222222';
@@ -50,4 +51,40 @@ it('allows explicitly configured Production creation without admitting Developme
   expect(loadAgentOwnerPolicy({ ...env, NEXEDU_OPERATOR_APPROVED_POLICY: '' }).enabled).toBe(false);
   expect(loadAgentOwnerPolicy({ ...env, NEXEDU_OPERATOR_ALLOW_APPLY: 'false' }).allowApply).toBe(false);
   expect(() => loadAgentOwnerPolicy({ ...env, LEARNING_DEVELOPMENT_CREATE_GRANT_JSON: '{}' })).toThrow();
+});
+
+describe('Production roadmap operations', () => {
+  const env = { NODE_ENV: 'production', NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true',
+    NEXEDU_OPERATOR_APPROVED_POLICY: AI_POLICY.operator.approvalVersion };
+  const service = Object.create(AgentOwnerService.prototype) as any;
+  service.policy = loadAgentOwnerPolicy(env);
+  const authorize = (kind: string, ownerId = 'owner', target = planId) => service.assertCreateGrant({
+    kind, ownerId, recipe: { mode: kind, planId: target }, state: 'PREPARED',
+  }, now, 'owner');
+
+  it.each(['ADD_SKILL', 'ARCHIVE', 'RENAME_TITLE', 'REORDER_PLACEMENTS', 'REMOVE_PLACEMENTS',
+    'ITEM_ADD', 'ITEM_REMOVE', 'ITEM_UPDATE', 'ITEM_REORDER', 'EDIT_COMPOSED_STRUCTURE'])('allows only owned, targeted %s', kind => {
+    expect(() => authorize(kind)).not.toThrow();
+    expect(() => authorize(kind, 'other')).toThrow('OUTSIDE_SCOPE');
+    expect(() => authorize(kind, 'owner', '')).toThrow('OUTSIDE_SCOPE');
+  });
+  it('rejects unknown actions and unapproved deployment contexts', () => {
+    expect(() => authorize('DELETE')).toThrow('OUTSIDE_SCOPE');
+    expect(() => authorize('APPEND')).toThrow('OUTSIDE_SCOPE');
+    for (const override of [{ NODE_ENV: 'development' }, { NEXEDU_OPERATOR_ALLOW_APPLY: 'false' }]) {
+      const denied = Object.create(service);
+      denied.policy = loadAgentOwnerPolicy({ ...env, ...override });
+      expect(() => denied.assertCreateGrant({ kind: 'ARCHIVE', ownerId: 'owner', recipe: { mode: 'ARCHIVE', planId } },
+        now, 'owner')).toThrow('OUTSIDE_SCOPE');
+    }
+  });
+  it.each([true, false])('aligns visible actions with AI authorization %s', async allowApply => {
+    const controller = new LearningOperatorFacadeController({ request: async () => ({
+      enabled: true, allowApply, supportedKinds: ['GOAL_TO_SKILLS', 'EDIT_OWNED_ROADMAP'],
+    }) } as never, service);
+    const res = { status: () => res, json: (body: unknown) => body };
+    const result = await controller.capabilities({ headers: { 'x-user-id': 'owner', 'x-user-role': 'learner' } } as never, res as never);
+    expect((result as any).data.supportedKinds).toEqual(allowApply
+      ? ['GOAL_TO_SKILLS', 'EDIT_OWNED_ROADMAP', 'ARCHIVE_CREATED_PLAN'] : ['GOAL_TO_SKILLS']);
+  });
 });

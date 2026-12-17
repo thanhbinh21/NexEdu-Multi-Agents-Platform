@@ -207,7 +207,7 @@ export function operatorOutcomeMessage(task: OperatorTaskView | null | undefined
   const key = label.toUpperCase();
   if (key === 'COMPLETE') {
     if (task?.kind === 'ARCHIVE_CREATED_PLAN') return 'Đã lưu trữ lộ trình an toàn.';
-    if (task?.kind === 'EDIT_OWNED_ROADMAP') return 'Đã cập nhật và kiểm tra My Roadmap.';
+    if (task?.kind === 'EDIT_OWNED_ROADMAP' || task?.proposal?.append) return 'Đã cập nhật và kiểm tra My Roadmap.';
   }
   return operatorOutcomeMessages[key]
     ?? (label ? 'Yêu cầu đã kết thúc mà chưa có lộ trình nào được xác minh là đã lưu.' : 'Kiểm tra trạng thái trước khi tiếp tục.');

@@ -89,9 +89,11 @@ export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
         || developmentCreateGrant.id !== approval.id)) throw new Error();
     } catch { throw new Error('INVALID_LEARNING_DEVELOPMENT_CREATE_GRANT'); }
   }
+  const allowApply = enabled && env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() === 'true';
   return {
     enabled,
-    allowApply: enabled && env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() === 'true',
+    allowApply,
+    ...(allowApply && env.NODE_ENV === 'production' ? { productionOperations: nativeOperationSchema.options } : {}),
     version: fixed.version,
     manifestVersion: fixed.manifestVersion,
     profileVersion: selectedProfile,

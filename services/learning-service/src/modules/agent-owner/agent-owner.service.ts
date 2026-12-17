@@ -81,6 +81,7 @@ export type AgentOwnerPolicy = Pick<import('./operator/operator-boundary.js').Ta
   & {
     createGrant?: import('./policies/agent-owner.policy.js').AgentOwnerCreateGrant;
     developmentCreateGrant?: import('./policies/agent-owner.policy.js').LearningDevelopmentCreateGrant;
+    productionOperations?: readonly string[];
   };
 type OwnerJournalProof = OperatorProof & { payloadHash: string; ownerEpoch: number };
 type PreparedOwnerEffect = PreparedSkillsCreate | PreparedComposedCreate | PreparedSkillAppend | OwnerArchivePreparation | PreparedAgentEdit;
@@ -325,7 +326,7 @@ export class AgentOwnerService {
     }
     const append = nativeAppendBinding(fence.controls);
     if (append.nativeOperation && (request.recipe.mode !== 'ADD_SKILL' || request.recipe.planId !== append.targetPlanId)
-      || request.recipe.mode === 'ADD_SKILL' && this.policy.developmentCreateGrant && !append.nativeOperation) {
+      || request.recipe.mode === 'ADD_SKILL' && !append.nativeOperation) {
       throw operatorError('OUTSIDE_SCOPE', 403);
     }
     const prepared = await this.prepareRecipe(actor.userId, request.recipe, fence.sourceTaskId);
@@ -1083,7 +1084,15 @@ export class AgentOwnerService {
       || command.effectiveHash !== grant.effectiveHash)) throw operatorError('OUTSIDE_SCOPE', 403);
     const devGrant = this.policy.developmentCreateGrant;
     if (devGrant && command.ownerId !== ownerId) throw operatorError('OUTSIDE_SCOPE', 403);
-    if (!isCreateCommandKind(command.kind) && command.state !== 'COMMITTED' && !devGrant) throw operatorError('OUTSIDE_SCOPE', 403);
+    if (!isCreateCommandKind(command.kind) && command.state !== 'COMMITTED' && !devGrant) {
+      const allowed = this.policy.productionOperations?.some(operation =>
+        command.kind === (operation === 'APPEND' ? 'ADD_SKILL' : operation));
+      if (!this.policy.allowApply || !allowed
+        || command.ownerId !== ownerId || !record(command.recipe) || command.recipe.mode !== command.kind
+        || typeof command.recipe.planId !== 'string' || !UUID_PATTERN.test(command.recipe.planId)) {
+        throw operatorError('OUTSIDE_SCOPE', 403);
+      }
+    }
     if (devGrant) {
       if (devGrant.expiresAt && now.getTime() >= Date.parse(devGrant.expiresAt)) throw operatorError('EXPIRED', 410);
       if (now.getTime() < Date.parse(devGrant.startsAt)) {

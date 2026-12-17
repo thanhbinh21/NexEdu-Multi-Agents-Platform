@@ -257,13 +257,16 @@ describe('RoadmapWorkflowCard V2 owner previews', () => {
     expect(composedHtml).not.toContain('Chủ đề item.http');
     expect(composedHtml).not.toContain('Skill được chọn (tối đa');
 
-    const completedHtml = renderToStaticMarkup(
+    const renderCompleted = (append = false) => renderToStaticMarkup(
       <RoadmapWorkflowCard
-        task={{ ...composedTask, status: 'COMPLETED', outcome: {
+        task={{ ...composedTask, status: 'COMPLETED', ...(append ? { proposal: {
+          ...composedTask.proposal, composition: undefined, append: { title: 'Backend', addedItems: [] },
+        } as never } : {}), outcome: {
           kind: 'COMPLETE', reason: 'OWNER_READBACK_VERIFIED', planId: 'plan-1', committedRevision: 1, currentRevision: 1,
         } }}
         actorId="learner-1"
-        capabilities={{ enabled: true, allowApply: true, bounds: { skills: 3 } } as never}
+        capabilities={{ enabled: true, allowApply: true, supportedKinds: ['ARCHIVE_CREATED_PLAN'], bounds: { skills: 3 } } as never}
+        onArchive={() => undefined}
         catalog={{ dataset: {
           items: [{ id: 'item.http', title: 'HTTP Basics' }],
           roadmaps: [{ id: 'roadmap.backend', status: 'SUPPORTED', slug: 'backend', title: 'Backend', groups: [], placements: [{ itemId: 'item.http' }], coverageManifest: { requirements: [] } }],
@@ -281,6 +284,9 @@ describe('RoadmapWorkflowCard V2 owner previews', () => {
         onRefresh={() => undefined}
       />,
     );
+    const completedHtml = renderCompleted();
+    expect(completedHtml).toContain('Lưu trữ lộ trình đã tạo');
+    expect(renderCompleted(true)).not.toContain('Lưu trữ lộ trình đã tạo');
     expect(completedHtml).toContain('Lộ trình ghép đã lưu và xác minh');
     expect(completedHtml).not.toContain('Bản xem trước lộ trình ghép (chưa lưu)');
 
