@@ -179,7 +179,7 @@ const operatorOutcomeMessages: Record<string, string> = {
   OUTSIDE_SCOPE: 'Mục tiêu chưa nằm trong catalog Skill công khai của NexEdu.',
   NO_MATCHING_SKILL: 'Chưa tìm thấy Skill công khai phù hợp trong catalog NexEdu.',
   UNSUPPORTED_COVERAGE: 'Phạm vi yêu cầu hiện chưa được hỗ trợ tự động; bạn có thể điều chỉnh mục tiêu hoặc thao tác thủ công.',
-  PROVIDER_DISABLED: 'Trợ lý chưa được bật trên môi trường này.',
+  PROVIDER_DISABLED: 'Trợ lý tạm thời chưa sẵn sàng. Bạn hãy thử lại sau.',
   PROVIDER_QUOTA_EXCEEDED: 'Hệ thống đang bận tạm thời. Bạn có thể tạo lộ trình thủ công.',
   QUOTA_EXCEEDED: 'Hệ thống đang bận tạm thời. Bạn có thể tạo lộ trình thủ công.',
   PROVIDER_TIMEOUT: 'Quá thời gian phản hồi từ AI. Hệ thống giữ yêu cầu an toàn; bạn có thể kiểm tra lại trạng thái.',

@@ -593,11 +593,11 @@ export function RoadmapWorkflowCard({
               {capabilities && !capabilities.allowApply ? (
                 <p role="status" className="w-full text-xs text-muted-foreground">
                   {task.kind === 'ARCHIVE_CREATED_PLAN'
-                    ? 'Chính sách hiện tại chưa cấp phép lưu trữ tự động.'
-                    : 'Bản xem trước đã sẵn sàng; thao tác lưu vào My Roadmap hiện cần được cấp phép ở môi trường này.'}
+                    ? 'Hiện chưa thể lưu trữ lộ trình. Bạn hãy thử lại sau.'
+                    : 'Hiện chưa thể lưu vào My Roadmap. Bạn hãy thử lại sau.'}
                 </p>
               ) : (
-                <span className="text-xs text-muted-foreground">Chưa có thay đổi nào được lưu trước khi bạn xác nhận.</span>
+                <span className="text-xs text-muted-foreground">Thay đổi chỉ được lưu khi bạn xác nhận.</span>
               )}
               <div className="flex flex-wrap items-center gap-2 ml-auto">
                 <Button type="button" variant="outline" size="sm" disabled={busy || pending || !actorId} onClick={() => { setTargetChanged(''); setCancelTarget(actorId ? { actorId, taskId: task.taskId, revision: task.revision } : null); }}>

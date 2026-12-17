@@ -219,11 +219,11 @@ describe('RoadmapWorkflowCard V2 owner previews', () => {
       toolTrace: [],
     } as unknown as OperatorTaskView;
 
-    const composedHtml = renderToStaticMarkup(
+    const renderComposed = (allowApply: boolean) => renderToStaticMarkup(
       <RoadmapWorkflowCard
         task={composedTask}
         actorId="learner-1"
-        capabilities={{ enabled: true, allowApply: true, bounds: { skills: 3 } } as never}
+        capabilities={{ enabled: true, allowApply, bounds: { skills: 3 } } as never}
         catalog={{ dataset: {
           items: [{ id: 'item.http', title: 'HTTP Basics' }],
           roadmaps: [
@@ -243,6 +243,13 @@ describe('RoadmapWorkflowCard V2 owner previews', () => {
         onRefresh={() => undefined}
       />,
     );
+    const composedHtml = renderComposed(true);
+    const confirmButton = (html: string) => html.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*Xác nhận và lưu lộ trình<\/button>/)?.[0];
+    expect(confirmButton(composedHtml)).toBeDefined();
+    expect(confirmButton(composedHtml)).not.toContain('disabled=""');
+    const blocked = renderComposed(false);
+    expect(confirmButton(blocked)).toContain('disabled=""');
+    expect(blocked).not.toMatch(/môi trường|cấp phép/);
     expect(composedHtml).toContain('Bản xem trước lộ trình ghép (chưa lưu)');
     expect(composedHtml).toContain('1 mục từ 2 lộ trình công khai');
     expect(composedHtml).toContain('HTTP Basics');

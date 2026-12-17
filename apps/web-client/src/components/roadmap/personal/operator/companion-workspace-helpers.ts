@@ -376,7 +376,7 @@ export function describeWorkspaceAvailability(
       tone: 'ready',
       headline: 'Hỏi đáp & đề xuất lộ trình sẵn sàng',
       detail: operatorCaps?.createAuthorized === false
-        ? 'Bạn có thể hỏi đáp và xem trước lộ trình; bước lưu vào My Roadmap cần cấp phép.'
+        ? 'Bạn có thể hỏi đáp và xem trước lộ trình. Hiện chưa thể lưu vào My Roadmap.'
         : 'Bạn có thể hỏi đáp và tạo bản xem trước My Roadmap.',
     };
   }

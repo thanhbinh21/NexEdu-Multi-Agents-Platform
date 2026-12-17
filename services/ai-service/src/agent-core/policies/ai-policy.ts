@@ -813,8 +813,9 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false, ap
   const operatorPrimary = capabilityCandidates['operator-decision'][0]!;
   const hasInvalidOperatorEnv = invalidEnv.some((key) => key.startsWith('NEXEDU_OPERATOR_') || key.startsWith('SCOPE:OPERATOR:'));
   const operatorProviderEnabled = !hasInvalidOperatorEnv && operatorPrimary.configured && operatorPrimary.provider !== 'disabled';
+  // Readiness is checked at runtime. The startup profile is inactive until authority is loaded.
   const operatorEnabled = operatorApproved && (env.NODE_ENV === 'development'
-    || (canServeDeepSeek && operatorProviderEnabled && operatorPrimary.enabled));
+    || (canServeDeepSeek && operatorProviderEnabled));
   const operatorPolicy = {
     ...AI_POLICY.operator,
     enabled: operatorEnabled || operatorProviderEnabled,

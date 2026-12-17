@@ -406,7 +406,12 @@ it('requires live dispatch and explicit approval for production roadmap confirma
   const env = { ...configuredEnv(), NODE_ENV: 'production', AI_PROVIDER_DISPATCH_ENABLED: 'true',
     NEXEDU_OPERATOR_ALLOW_APPLY: 'true' };
   expect(loadAiPolicy(env, true).operator.allowApply).toBe(true);
+  // OperatorModule loads configuration before runtime authority is checked.
+  const startup = loadAiPolicy(env);
+  expect(startup.capabilityCandidates['operator-decision'][0]?.enabled).toBe(false);
+  expect(startup.operator.allowApply).toBe(true);
   for (const key of ['AI_PROVIDER_DISPATCH_ENABLED', 'NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED', 'NEXEDU_OPERATOR_ALLOW_APPLY']) {
     expect(loadAiPolicy({ ...env, [key]: 'false' }, true).operator.allowApply).toBe(false);
+    expect(loadAiPolicy({ ...env, [key]: 'false' }).operator.allowApply).toBe(false);
   }
 });
