@@ -671,6 +671,24 @@ describe('Unified Main persisted invocation', () => {
     }) }));
   });
 
+  it.each([
+    ['Nghiên cứu và so sánh Redis và Memcached theo kiểu dữ liệu, TTL và khả năng mở rộng, đưa ra khuyến nghị có căn cứ.', false],
+    ['Nghiên cứu Redis và Memcached theo TTL và cấu trúc dữ liệu rồi tạo trắc nghiệm. Thực hiện cả hai nhiệm vụ theo đúng thứ tự trên.', true],
+  ] as const)('opens Analyst without unrelated roadmap dependencies for %s', async (text, quiz) => {
+    const { service, invoke, execute } = runTurnFixture({ text, realBuildContext: true, realPacketCurrent: true });
+    vi.mocked(getPublicRoadmapCatalog).mockRejectedValue(new Error('unrelated roadmap unavailable'));
+    vi.spyOn(externalAcquisition, 'acquireApprovedExternalEvidence').mockResolvedValue({ passages: [], unsupportedUrls: [], reason: 'NO_MATCH' });
+    const decision = { schemaVersion: 2, kind: 'DELEGATE', childKind: 'KNOWLEDGE_ANALYST', goal: text,
+      ...(quiz ? { followUpChildKind: 'STUDY_COACH', followUpGoal: 'Tạo trắc nghiệm từ báo cáo' } : {}) };
+    invoke.mockResolvedValue({ status: 'SETTLED', result: decision } as any);
+    const delegate = vi.fn(async () => ({ taskId: '00000000-0000-4000-8000-000000000098', text: 'Đang phân tích.' }));
+    service.attachDelegation({ delegate });
+    await expect(execute()).resolves.toMatchObject({ status: 'COMPLETED', answer: { blocks: [{ text: expect.stringContaining('Đang phân tích') }] } });
+    expect(invoke.mock.calls[0]?.[4].messages[0]?.content).toContain('DELEGATE immediately to KNOWLEDGE_ANALYST');
+    expect(delegate).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining(decision),
+      expect.objectContaining({ goal: text }), expect.anything(), undefined);
+  });
+
   it('grounds prerequisite questions in current public Roadmap relations', async () => {
     const { service } = fixture();
     const roadmapId = '00000000-0000-4000-8000-000000000031';
@@ -706,6 +724,8 @@ describe('Unified Main persisted invocation', () => {
     expect(vietnamese.bundle.passages[0]?.text).toContain('React → React Native');
     const natural = await service.buildContext(testActor, run as any, 'Phân biệt quan hệ bắt buộc học trước với khuyến nghị.', [], signal);
     expect(natural.bundle.passages[0]?.text).toContain('React → React Native');
+    const implicit = await service.buildContext(testActor, run as any, 'What should come before React Native?', [], signal);
+    expect(implicit.bundle.passages[0]?.text).toContain('React → React Native');
     vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);
     await expect(service.assertPacketCurrent(testActor, packet, signal)).resolves.toEqual(packet);
     const relation = dataset.roadmaps[0]!.relations[0]!;

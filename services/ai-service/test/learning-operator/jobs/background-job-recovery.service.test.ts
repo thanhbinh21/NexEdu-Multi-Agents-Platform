@@ -735,6 +735,16 @@ describe('BackgroundJobRecoveryService post-run handoff', () => {
     expect(f.row.deliveryState).toBe('CLAIMED');
   });
 
+  it('preserves a terminal Unified failure instead of retrying just the turn with a closed run', async () => {
+    const f = failedCompanionFixture(1, 'FAILED', 'CLAIMED');
+    f.turn.conversation.engineVersion = 'UNIFIED_V1';
+    f.turn.reason = 'UNAVAILABLE';
+    f.turn.leaseToken += 1;
+    await expect(f.service.afterRun({ ...f.companionJob, deliveryRevision: 3 } as never, f.companionLease as never))
+      .resolves.toBe('NOOP');
+    expect(f.turn).toMatchObject({ status: 'FAILED', reason: 'UNAVAILABLE' });
+  });
+
   it('reconciles a Companion normal-return NOT_SENT failure against the same dispatch snapshot', async () => {
     const f = failedCompanionFixture(1, 'FAILED', 'CLAIMED');
     f.turn.leaseToken += 1;

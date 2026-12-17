@@ -1909,6 +1909,34 @@ describe('Companion lifecycle with versioned READ dispatch journals', () => {
     expect(harness.row.usageJournal.recoveryLocator).toEqual({ version: 1, originTurnId: turnId, childTaskId: taskId });
   });
 
+  it('excludes Unified capacity waits from legacy consent and availability cleanup', async () => {
+    const { service, tx } = createHarness({ text: 'Compare two databases.', lifecycle: true });
+    for (const enabled of [true, false]) {
+      service.config.enabled = enabled;
+      await service.cleanupExpired();
+      const reason = enabled ? 'CONSENT_STALE' : 'PROVIDER_DISABLED';
+      const update = tx.learningCompanionTurn.updateMany.mock.calls.find(([args]) => args.data.reason === reason);
+      expect(update?.[0].where).toMatchObject({ status: 'QUEUED', dispatchState: 'NOT_SENT',
+        conversation: { engineVersion: { not: 'UNIFIED_V1' } } });
+    }
+  });
+
+  it.each(['SENT', 'UNKNOWN'])('closes a stale Unified turn and its run together, retaining %s', async dispatchState => {
+    const { service, tx, row } = createHarness({ text: 'Compare two databases.', lifecycle: true });
+    Object.assign(row, { status: 'QUEUED', workerSlot: null, input: { unified: { runId: 'run-1' } } });
+    const cancelQueuedRunIn = vi.fn(async () => ({ status: dispatchState === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED', dispatchState }));
+    service.unified = { consentProfile: async () => ({ profileVersion: 'routes-v2', termsVersion: 'unified-terms' }),
+      ledger: { cancelQueuedRunIn } };
+    tx.learningCompanionTurn.findMany.mockImplementation(async ({ where }: any) =>
+      where.conversation?.engineVersion === 'UNIFIED_V1' && where.conversation.OR[0].profileVersion.not === 'routes-v2'
+        && where.conversation.OR[1].termsVersion.not === 'unified-terms' ? [row] : []);
+    await service.cleanupExpired();
+    expect(cancelQueuedRunIn).toHaveBeenCalledWith(tx, expect.objectContaining({ runId: 'run-1', turnId, terminalStatus: 'FAILED' }));
+    expect(row).toMatchObject(dispatchState === 'UNKNOWN'
+      ? { status: 'UNKNOWN', reason: 'UNKNOWN_OUTCOME', dispatchState }
+      : { status: 'FAILED', reason: 'CONSENT_STALE', dispatchState });
+  });
+
   it('does not hard-delete an expired tombstone while a locator child is still unresolved', async () => {
     const taskId = '93000000-0000-4000-8000-000000000002';
     const task = { id: taskId, ownerId, status: 'PARTIAL', taskRevision: 5, currentOperationId: null,

@@ -40,7 +40,11 @@ const duration = (days: number) => days * 86_400_000;
 const emptyBundle = (query: string): CompanionKnowledgeBundle => ({ query, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' });
 const isRoadmapRef = (ref: CompanionContextRef): ref is Extract<CompanionContextRef, { kind: 'PUBLIC_ROADMAP' | 'SKILL_ROADMAP' }> =>
   ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP';
-const isRoadmapRelationQuestion = (text: string) => /\b(?:prerequisites?|dependencies|sequence|ordering|before)\b|điều kiện tiên quyết|tiền đề|trước\s+khi\s+học|học(?:\s+gì)?\s+trước|quan hệ|khuyến nghị|thứ tự|phụ thuộc/iu.test(text);
+function isRoadmapRelationQuestion(text: string, hasRoadmap: boolean): boolean {
+  if (/\b(?:prerequisites?|what (?:should come|comes) before)\b|điều kiện tiên quyết|tiền đề|trước\s+khi\s+học|học(?:\s+gì)?\s+trước/iu.test(text)) return true;
+  const learningContext = hasRoadmap || /lộ trình|\bhọc\b|bài học|\b(?:roadmaps?|learn|learning|study|lessons?)\b/iu.test(text);
+  return learningContext && /\b(?:dependencies|sequence|ordering|before)\b|quan hệ|khuyến nghị|thứ tự|phụ thuộc/iu.test(text);
+}
 
 function referencesPriorAnalysis(normalizedRequest: string): boolean {
   const words = normalizedRequest.replace(/[^a-z0-9]+/g, ' ').trim();
@@ -791,7 +795,7 @@ export class UnifiedCompanionService {
         };
       }
     }
-    if (sourceProjection === 'OVERVIEW' || isRoadmapRelationQuestion(text)) {
+    if (sourceProjection === 'OVERVIEW' || isRoadmapRelationQuestion(text, !topicSwitchedAway && selectedRoadmapIds.length > 0)) {
       const catalog = snapshot ?? await getPublicRoadmapCatalog(signal);
       const itemIds = new Set([...selectedIds, ...bundle.passages.flatMap(passage => passage.target.kind === 'ITEM' ? [passage.target.itemId] : [])]);
       const explicit = refs.filter(isRoadmapRef);
@@ -1927,7 +1931,7 @@ export class UnifiedCompanionService {
           'For an owner roadmap, use the already supplied read_owned_roadmap observation when present. Never call search_owned_roadmaps or read_owned_roadmap; owner export is not available through those tools.',
           'Use totalPlacementCount and each group.itemCount from a complete owner observation for exact counts of readable placements. populatedGroupCount counts only groups represented by these placements; it does not establish the total number of owner groups, since empty groups may be absent. Do not state exact counts for thematic clusters you infer; distinguish your thematic grouping from owner-defined groups. Never infer totals from partial data.',
           'A request to research and compare explicit alternatives against multiple mandatory criteria requires KNOWLEDGE_ANALYST delegation and a criterionAssessment matrix, even when you already know the likely answer or no alternative appears feasible. The learner need not name the specialist. READ gathers evidence for that delegation; it does not turn this research request into a direct ANSWER. Ordinary comparisons or explanations without that research/decision requirement can still be answered directly.',
-          'When the learner requires official documentation or version-specific evidence, use READ to acquire the relevant concrete documentation before delegating unless existing passages already cover the requested requirements. A publisher match or a document title alone is not evidence coverage. Prefer the documentation for the named product or feature over adjacent tools or protocol setup pages, and use a follow-up READ when the operative explanation is missing. Keep this research within two READ rounds, then pass explicit remaining evidence gaps to the Analyst.',
+          'For a research comparison with explicit options and criteria in AUTO mode, DELEGATE immediately to KNOWLEDGE_ANALYST. The server retrieves approved documentation by option and criterion before starting the analysis. Include followUpChildKind STUDY_COACH and followUpGoal when the learner wants a quiz based on that analysis. For other research requiring official documentation or version-specific evidence, use at most two READ rounds for missing passages before delegating. A publisher match or title alone is not evidence. Pass remaining evidence gaps to the Analyst.',
           'When working.workflowMode is ROADMAP, the learner has already selected Create/Edit My Roadmap mode: do NOT answer with a generic Q&A explanation or ask whether they want a roadmap. Keep working.roadmapWorkflow.activeGoal as the primary roadmap goal when processing clarification replies; emit CLARIFY with at most one concise bundled question only when essential info is missing; otherwise immediately READ relevant Catalog roadmaps/items (search_public_roadmaps + read_public_roadmap) and emit PREPARE (ROADMAP_COMPOSITION, ROADMAP_STRUCTURE_EDIT, or ROADMAP_ITEM_ACTION) with reasonable defaults so the Preview generates automatically.',
           'When a learner asks to create a customized or multi-stage roadmap combining skills/items across Catalog roadmaps, first READ via search_public_roadmaps and read_public_roadmap (max 2 read rounds) to inspect exact itemId, sourceRoadmapId, and sourcePlacementId values, then emit PREPARE with ROADMAP_COMPOSITION containing non-empty custom stages (groups partitioning items) and only observed Catalog refs; never fabricate IDs or prerequisites. If Catalog lacks coverage, state explicit gaps cleanly.',
           'When a learner asks to add/rename/move stages or move items within an owned My Roadmap, and working.activeOwnerTarget is present, emit PREPARE with ROADMAP_STRUCTURE_EDIT changes (or ROADMAP_ITEM_ACTION for single item/title actions). For APPEND_SKILL, first search_public_roadmaps and use an exact returned SKILL_BASED id. You cannot execute or confirm native effects directly.',

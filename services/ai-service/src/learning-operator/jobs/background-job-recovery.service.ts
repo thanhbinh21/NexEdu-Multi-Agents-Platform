@@ -633,7 +633,8 @@ export class BackgroundJobRecoveryService {
   private isSafeFailure(job: AiBackgroundJob, target: any): boolean {
     return job.kind === 'RUN_OPERATOR'
       ? target.status === 'PARTIAL' && ['SOURCE_UNAVAILABLE', 'UNAVAILABLE'].includes(target.outcome?.reason)
-      : target.status === 'FAILED' && ['SOURCE_UNAVAILABLE', 'UNAVAILABLE'].includes(target.reason)
+      // Unified runs own their checkpoints. Requeueing only a failed turn leaves its run terminal.
+      : target.conversation?.engineVersion !== 'UNIFIED_V1' && target.status === 'FAILED' && ['SOURCE_UNAVAILABLE', 'UNAVAILABLE'].includes(target.reason)
         && target.dispatchState === 'NOT_SENT';
   }
 

@@ -6091,6 +6091,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
 
   async cleanupExpired(now = new Date(), limit = 10): Promise<{ expiredConversations: number; purgedPayloads: number; purgedMetadata: number; releasedSlots: number }> {
     if (!Number.isFinite(now.getTime()) || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw operatorError('INVALID_INPUT', 400);
+    const unifiedProfile = await this.unified?.consentProfile().catch(() => undefined);
     const preflight = await this.prisma.$transaction(async (tx) => {
       await operatorAdmissionLock(tx);
       const authority = await tx.aiRuntimeAuthority.findUnique({ where: { id: 'ai' } });
@@ -6272,16 +6273,32 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         releasedSlots++;
       }
       const enabled = this.config.enabled && this.config.mode !== 'OFF' && this.config.profileVersion && this.config.termsVersion;
-      if (!enabled) await tx.learningCompanionTurn.updateMany({ where: { writerGeneration, status: 'QUEUED', dispatchState: 'NOT_SENT' }, data: {
-        status: 'FAILED', reason: 'PROVIDER_DISABLED', revision: { increment: 1 },
-        workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
-      } });
-      if (enabled) await tx.learningCompanionTurn.updateMany({ where: { writerGeneration, status: 'QUEUED', dispatchState: 'NOT_SENT', OR: [
-        { conversation: { profileVersion: { not: this.config.profileVersion! } } },
-        { conversation: { termsVersion: { not: this.config.termsVersion! } } },
-      ] }, data: { status: 'FAILED', reason: 'CONSENT_STALE', revision: { increment: 1 },
-        workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 },
-      } });
+      const queued = { writerGeneration, status: 'QUEUED', dispatchState: 'NOT_SENT' };
+      const failed = { status: 'FAILED', revision: { increment: 1 }, workerSlot: null, leaseUntil: null, leaseToken: { increment: 1 } };
+      const stale = (profileVersion: string, termsVersion: string) => ({
+        OR: [{ profileVersion: { not: profileVersion } }, { termsVersion: { not: termsVersion } }],
+      });
+      await tx.learningCompanionTurn.updateMany({ where: { ...queued, conversation: { engineVersion: { not: 'UNIFIED_V1' },
+        ...(enabled ? stale(this.config.profileVersion!, this.config.termsVersion!) : {}) } },
+        data: { ...failed, reason: enabled ? 'CONSENT_STALE' : 'PROVIDER_DISABLED' } });
+      // A transient route lookup failure cannot prove that a queued learner's consent changed.
+      if (unifiedProfile && this.unified) {
+        const staleTurns = await tx.learningCompanionTurn.findMany({ where: { ...queued, conversation: {
+          engineVersion: 'UNIFIED_V1', ...stale(unifiedProfile.profileVersion, unifiedProfile.termsVersion) } },
+          select: { id: true, ownerId: true, conversationId: true, input: true, revision: true }, take: limit });
+        for (const turn of staleTurns) {
+          const binding = record(turn.input) && record(turn.input.unified) ? turn.input.unified : undefined;
+          if (typeof binding?.runId !== 'string') continue;
+          const closed = await this.unified.ledger.cancelQueuedRunIn(tx, { runId: binding.runId, turnId: turn.id,
+            ownerId: turn.ownerId, conversationId: turn.conversationId, terminalStatus: 'FAILED',
+            ...(typeof binding.sessionId === 'string' ? { sessionId: binding.sessionId } : {}) });
+          if (!closed) continue;
+          const changed = await tx.learningCompanionTurn.updateMany({ where: { ...queued, id: turn.id, revision: turn.revision },
+            data: { ...failed, status: closed.status, dispatchState: closed.dispatchState,
+              reason: closed.status === 'UNKNOWN' ? 'UNKNOWN_OUTCOME' : 'CONSENT_STALE' } });
+          if (changed.count !== 1) throw operatorError('STALE_TASK');
+        }
+      }
       return { expiredConversations, purgedPayloads, purgedMetadata, releasedSlots };
     }, { timeout: 20_000 });
     for (const turn of toReconcile) this.abort(turn.id);
