@@ -1375,7 +1375,8 @@ describe('Groq provider adapter', () => {
 
     for (const criterionAssessment of [
       { options: validOptions, criteria: [...validCriteria, { id: 'second', text: 'Second mandatory criterion' },
-        { id: 'third', text: 'Third mandatory criterion' }, { id: 'fourth', text: 'Fourth mandatory criterion' }] },
+        { id: 'third', text: 'Third mandatory criterion' }, { id: 'fourth', text: 'Fourth mandatory criterion' },
+        { id: 'fifth', text: 'Fifth mandatory criterion' }, { id: 'sixth', text: 'Sixth mandatory criterion' }] },
       { options: validOptions, criteria: [...validCriteria, { id: 'upload', text: 'A conflicting duplicate criterion' }] },
       { options: [...validOptions, { id: 'express', productId: 'nestjs' }], criteria: validCriteria },
       { options: [...validOptions, { id: 'broken', productId: '@nestjs' }], criteria: validCriteria },

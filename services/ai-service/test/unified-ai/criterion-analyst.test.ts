@@ -99,6 +99,33 @@ function makeRun(packet: AiContextPacketV1) {
 }
 
 describe('Knowledge Analyst criterion-evidence verification', () => {
+  it('preserves all five mandatory criteria through verification and rejects incomplete matrices', () => {
+    const packet = makePacket([makeExternalPassage(randomUUID(), pg17Url, 'PostgreSQL 17 release notes.')]);
+    const run = makeRun(packet);
+    const options = ['16', '17', '18'].map(release => ({ id: 'pg' + release, productId: 'postgresql', release }));
+    const criteria = ['Storage', 'Types', 'TTL', 'Availability', 'Scaling'].map(text => ({ id: text.toLowerCase(), text }));
+    const frozen = freezeCriterionAssessmentForAnalyst({ packet, asOf: now, request: { options, criteria } });
+    const binding: ChildTaskBindingV1 = {
+      schemaVersion: 1, taskId: randomUUID(), revision: 1, parentEpoch: 1, workflowEpoch: 1, writerGeneration: 1,
+      goalHash: packet.goalHash, contextHash: packet.packetHash, inputHash: serviceBodyHash(packet),
+      parentRunId: run.id, conversationId: run.conversationId, ownerId: run.ownerId, kind: 'KNOWLEDGE_ANALYST',
+      purpose: 'ANALYSIS', profileVersion: run.profileVersion, sourceRefIds: [], allocationId: randomUUID(),
+      deadlineAt: future, expiresAt: future, goal: packet.goal,
+      analysisOutputSchemaRef: 'ai.analysis.result.v3', criterionAssessment: frozen,
+    };
+    const cells = options.flatMap(option => criteria.map(criterion => ({
+      optionId: option.id, criterionId: criterion.id, rawVerdict: 'INSUFFICIENT', anchors: [],
+    })));
+    const output = { schemaVersion: 3, title: 'Comparison', summary: 'Insufficient evidence', body: 'No supporting excerpts.',
+      sourceRefIds: [], limitations: [], criterionAssessment: { packetId: frozen.packetHash, cells } };
+    const verification = bindAnalysisResult(binding, output).criterionVerification;
+    expect(verification?.criteria).toEqual(criteria);
+    expect(verification?.cells).toHaveLength(15);
+    expect(verification?.decision).toMatchObject({ type: 'DEFER', blockingCells: expect.any(Array) });
+    cells.pop();
+    expect(() => bindAnalysisResult(binding, output)).toThrow('INCOMPLETE_MATRIX');
+  });
+
   it('matches whole technical terms and retains the scope preceding a selected statement', () => {
     const scope = 'Only the server edition exposes this capability.';
     const statement = 'Java support is unavailable in the embedded edition.';

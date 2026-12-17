@@ -55,6 +55,11 @@ function makeReleaseEvidence(id: string, release: string) {
 }
 
 describe('verifyCriterionAssessment', () => {
+  it('keeps the original three-criterion limit outside Knowledge Analyst', () => {
+    const input = makeInput({ criteria: ['a', 'b', 'c', 'd'].map(id => ({ id, text: id })) });
+    expect(() => verifyCriterionAssessment(input)).toThrowError(expect.objectContaining({ reasonCode: 'MATRIX_TOO_LARGE' }));
+  });
+
   it('requires an exact source span for explicit-statement metadata', () => {
     const input = makeInput();
     input.evidence[0]!.metadataBasis = 'EXPLICIT_STATEMENT';

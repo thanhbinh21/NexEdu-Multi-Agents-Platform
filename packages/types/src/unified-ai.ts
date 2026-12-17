@@ -6,6 +6,8 @@ import { ownerStructureEditChangeV3Schema } from './owner-edit.js';
 export const AI_LEGACY_ENGINE_VERSION = 'LEGACY_V1';
 export const AI_UNIFIED_ENGINE_VERSION = 'UNIFIED_V1';
 export const AI_ANALYSIS_BODY_MAX_CHARS = 24_000;
+export const AI_ANALYSIS_MAX_CRITERIA = 5;
+export const AI_ANALYSIS_MAX_CELLS = 3 * AI_ANALYSIS_MAX_CRITERIA;
 export const AI_UNIFIED_LIMITS = {
   runGenerates: 6,
   runDeadlineMs: 600_000,
@@ -290,7 +292,7 @@ export type AiCriterionEvidenceMetadataHintV1 = z.infer<typeof aiCriterionEviden
 const criterionAssessmentCoreFields = {
   options: z.array(aiCriterionOptionSpecV1Schema).min(2).max(3)
     .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'Option IDs must be distinct'),
-  criteria: z.array(aiCriterionSpecV1Schema).min(1).max(3)
+  criteria: z.array(aiCriterionSpecV1Schema).min(1).max(AI_ANALYSIS_MAX_CRITERIA)
     .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'Criterion IDs must be distinct'),
 };
 
@@ -333,7 +335,7 @@ export const aiFrozenCriterionAssessmentV1Schema = z.object({
   asOf: timestamp,
   packetHash: hash,
   options: z.array(aiCriterionOptionSpecV1Schema).min(2).max(3),
-  criteria: z.array(aiCriterionSpecV1Schema).min(1).max(3),
+  criteria: z.array(aiCriterionSpecV1Schema).min(1).max(AI_ANALYSIS_MAX_CRITERIA),
   evidence: z.array(aiFrozenCriterionEvidenceSpecV1Schema).max(24),
 }).strict();
 export type AiFrozenCriterionAssessmentV1 = z.infer<typeof aiFrozenCriterionAssessmentV1Schema>;
@@ -347,7 +349,7 @@ export const aiCriterionArtifactViewV1Schema = z.object({
   asOf: timestamp,
   draftTopOptionId: identifier.optional(),
   options: z.array(aiCriterionOptionSpecV1Schema).min(2).max(3),
-  criteria: z.array(aiCriterionSpecV1Schema).min(1).max(3),
+  criteria: z.array(aiCriterionSpecV1Schema).min(1).max(AI_ANALYSIS_MAX_CRITERIA),
   evidence: z.array(z.object({
     id: identifier,
     url: z.string().trim().min(1).max(2_048),
@@ -376,7 +378,7 @@ export const aiCriterionArtifactViewV1Schema = z.object({
       }).strict()).max(6),
     }).strict()).max(2),
     reasonSummaries: z.array(text(240)).max(8),
-  }).strict()).max(9),
+  }).strict()).max(AI_ANALYSIS_MAX_CELLS),
   decision: z.union([
     z.object({
       type: z.literal('RECOMMEND'),
@@ -387,7 +389,7 @@ export const aiCriterionArtifactViewV1Schema = z.object({
     z.object({
       type: z.literal('DEFER'),
       reason: z.enum(['UNCLEAR', 'NO_FEASIBLE_OPTION', 'CONFLICT', 'INSUFFICIENT']),
-      blockingCells: z.array(z.object({ optionId: identifier, criterionId: identifier }).strict()).max(9),
+      blockingCells: z.array(z.object({ optionId: identifier, criterionId: identifier }).strict()).max(AI_ANALYSIS_MAX_CELLS),
       summary: text(400),
     }).strict(),
   ]),

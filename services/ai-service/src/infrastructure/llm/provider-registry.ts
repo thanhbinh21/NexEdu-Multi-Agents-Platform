@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import {
-  aiLearningMemoryCandidateV1Schema,
+  AI_ANALYSIS_MAX_CELLS, aiLearningMemoryCandidateV1Schema,
   AI_ANALYSIS_BODY_MAX_CHARS, AI_REQUEST_MAX_BYTES, COMPANION_BOUNDS, RESEARCH_BOUNDS, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, aiCapabilitySchema, aiRunDecisionV1Schema, aiRunDecisionV2Schema, companionGenerationInputSchema,
   companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, projectConstraintsV1Schema,
   researchEvidenceV1Schema, researchModeSchema, researchObservationV1Schema, researchOutputProfileSchema,
@@ -440,6 +440,10 @@ const analysisResultV3RecommendationSchema = z.object({
   sourceRefIds,
 }).strict();
 
+const analystAssessmentSchema = researchCriterionEvidenceV2AssessmentSchema.extend({
+  cells: z.array(researchCriterionEvidenceV2AssessmentSchema.shape.cells.element).max(AI_ANALYSIS_MAX_CELLS),
+});
+
 export const unifiedModelOutputs = new Map<string,z.ZodType<Record<string,unknown>>>([
   ['ai.main.decision.v1', aiRunDecisionV1Schema],
   ['ai.main.decision.v2', z.preprocess(normalizeNullishMainDecisionFields, aiRunDecisionV2Schema)],
@@ -469,7 +473,7 @@ export const unifiedModelOutputs = new Map<string,z.ZodType<Record<string,unknow
     body:modelText(12_000),sourceRefIds,limitations}).strict()],
   ['ai.analysis.result.v2', z.preprocess(normalizeNullishAnalysisResultV2Fields, z.object({schemaVersion:z.literal(2),
     title:modelText(240),summary:modelText(2000),body:modelText(12_000),sourceRefIds,limitations,
-    criterionAssessment:researchCriterionEvidenceV2AssessmentSchema}).strict())],
+    criterionAssessment:analystAssessmentSchema}).strict())],
   ['ai.analysis.result.v3', z.preprocess(normalizeNullishAnalysisResultV3Fields, z.object({
     schemaVersion: z.literal(3),
     title: modelText(240),
@@ -478,7 +482,7 @@ export const unifiedModelOutputs = new Map<string,z.ZodType<Record<string,unknow
     sourceRefIds,
     limitations,
     recommendation: analysisResultV3RecommendationSchema.optional(),
-    criterionAssessment: researchCriterionEvidenceV2AssessmentSchema.optional(),
+    criterionAssessment: analystAssessmentSchema.optional(),
   }).strict())],
 ]);
 

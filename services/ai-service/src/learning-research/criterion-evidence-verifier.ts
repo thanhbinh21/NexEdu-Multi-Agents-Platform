@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { AI_ANALYSIS_MAX_CRITERIA } from '@lms/types';
 import {
   isResearchEvidenceProviderExportable,
   type ResearchEvidenceProviderExportFields,
@@ -170,7 +171,7 @@ export function isCriterionEvidenceMetadataSupported(evidence: CriterionEvidence
   return values.every(value => statement.includes(` ${normalizedMetadataText(value)} `));
 }
 
-function validateInput(input: CriterionEvidenceVerifierInput): void {
+function validateInput(input: CriterionEvidenceVerifierInput, maxCriteria: number): void {
   if (!input || typeof input !== 'object' || !Array.isArray(input.options) || !Array.isArray(input.criteria)
     || !Array.isArray(input.evidence) || !input.assessment || !Array.isArray(input.assessment.cells)) {
     throw new CriterionAssessmentInputError('MALFORMED_ASSESSMENT');
@@ -181,7 +182,7 @@ function validateInput(input: CriterionEvidenceVerifierInput): void {
   }
   if (input.packetHash !== undefined && !SHA256.test(input.packetHash)) throw new CriterionAssessmentInputError('INVALID_PACKET_HASH');
   if (input.options.length === 1) throw new CriterionAssessmentInputError('INVALID_OPTION_COUNT');
-  if (input.options.length > 3 || input.criteria.length > 3) throw new CriterionAssessmentInputError('MATRIX_TOO_LARGE');
+  if (input.options.length > 3 || input.criteria.length > maxCriteria) throw new CriterionAssessmentInputError('MATRIX_TOO_LARGE');
   const bounded = (value: unknown, max: number, required = false): value is string => typeof value === 'string'
     && value.length <= max && (!required || value.trim().length > 0);
   const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -380,8 +381,10 @@ export function decideCriterionAssessment(
   };
 }
 
-export function verifyCriterionAssessment(input: CriterionEvidenceVerifierInput): CriterionEvidenceVerifierOutput {
-  validateInput(input);
+export function verifyCriterionAssessment(
+  input: CriterionEvidenceVerifierInput, scope: 'RESEARCH' | 'KNOWLEDGE_ANALYST' = 'RESEARCH',
+): CriterionEvidenceVerifierOutput {
+  validateInput(input, scope === 'KNOWLEDGE_ANALYST' ? AI_ANALYSIS_MAX_CRITERIA : 3);
   const packet = { options: input.options, criteria: input.criteria, evidence: input.evidence };
   const packetHash = hashCriterionEvidencePacket(packet);
   if (input.packetHash && input.packetHash !== packetHash) throw new CriterionAssessmentInputError('PACKET_HASH_MISMATCH');

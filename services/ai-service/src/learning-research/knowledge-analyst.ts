@@ -890,7 +890,7 @@ export function bindAnalysisResult(binding: ChildTaskBindingV1, raw: unknown) {
             ...(assessment.draftTopOptionId ? { draftTopOptionId: assessment.draftTopOptionId } : {}),
             cells: assessment.cells,
           },
-        });
+        }, 'KNOWLEDGE_ANALYST');
       } catch (err) {
         if (err instanceof CriterionAssessmentInputError) throw new Error(`INVALID_CRITERION_ASSESSMENT:${err.reasonCode}`);
         throw err;
@@ -1000,7 +1000,7 @@ export function bindAnalysisResult(binding: ChildTaskBindingV1, raw: unknown) {
         ...(assessment.draftTopOptionId ? { draftTopOptionId: assessment.draftTopOptionId } : {}),
         cells: assessment.cells,
       },
-    });
+    }, 'KNOWLEDGE_ANALYST');
   } catch (err) {
     if (err instanceof CriterionAssessmentInputError) throw new Error(`INVALID_CRITERION_ASSESSMENT:${err.reasonCode}`);
     throw err;

@@ -672,13 +672,18 @@ describe('Unified Main persisted invocation', () => {
   });
 
   it.each([
-    ['Nghiên cứu và so sánh Redis và Memcached theo kiểu dữ liệu, TTL và khả năng mở rộng, đưa ra khuyến nghị có căn cứ.', false],
-    ['Nghiên cứu Redis và Memcached theo TTL và cấu trúc dữ liệu rồi tạo trắc nghiệm. Thực hiện cả hai nhiệm vụ theo đúng thứ tự trên.', true],
+    ['Nghiên cứu và so sánh Redis và Memcached theo kiểu dữ liệu, lưu trữ, TTL, mở rộng và sẵn sàng cao, đưa ra khuyến nghị có căn cứ.', false],
+    ['Nghiên cứu Redis và Memcached theo cấu trúc dữ liệu, lưu trữ, TTL và mở rộng rồi tạo trắc nghiệm. Thực hiện cả hai nhiệm vụ theo đúng thứ tự trên.', true],
   ] as const)('opens Analyst without unrelated roadmap dependencies for %s', async (text, quiz) => {
     const { service, invoke, execute } = runTurnFixture({ text, realBuildContext: true, realPacketCurrent: true });
     vi.mocked(getPublicRoadmapCatalog).mockRejectedValue(new Error('unrelated roadmap unavailable'));
     vi.spyOn(externalAcquisition, 'acquireApprovedExternalEvidence').mockResolvedValue({ passages: [], unsupportedUrls: [], reason: 'NO_MATCH' });
     const decision = { schemaVersion: 2, kind: 'DELEGATE', childKind: 'KNOWLEDGE_ANALYST', goal: text,
+      criterionAssessment: {
+        options: ['redis', 'memcached'].map(id => ({ id, productId: id })),
+        criteria: ['Cấu trúc dữ liệu', 'Lưu trữ', 'TTL', 'Mở rộng', 'Sẵn sàng cao'].slice(0, quiz ? 4 : 5)
+          .map((text, i) => ({ id: 'c' + i, text })),
+      },
       ...(quiz ? { followUpChildKind: 'STUDY_COACH', followUpGoal: 'Tạo trắc nghiệm từ báo cáo' } : {}) };
     invoke.mockResolvedValue({ status: 'SETTLED', result: decision } as any);
     const delegate = vi.fn(async () => ({ taskId: '00000000-0000-4000-8000-000000000098', text: 'Đang phân tích.' }));
