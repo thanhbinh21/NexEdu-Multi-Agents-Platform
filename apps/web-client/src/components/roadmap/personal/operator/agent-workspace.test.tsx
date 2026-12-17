@@ -586,6 +586,14 @@ describe('Unified AI Chat Workspace (W2)', () => {
     expect(shouldPromoteInlineTaskToShared({ ...waiting, kind: 'EDIT_OWNED_ROADMAP' }, true)).toBe(false);
   });
 
+  it('loads target labels for a linked item reorder before confirmation', () => {
+    const reorder = { kind: 'EDIT_OWNED_ROADMAP', status: 'WAITING_CONFIRMATION',
+      proposal: { edit: { operation: { kind: 'ITEM_REORDER' } } } } as OperatorTaskView;
+    expect(shouldPromoteInlineTaskToShared(reorder, true)).toBe(true);
+    expect(shouldPromoteInlineTaskToShared(reorder, false)).toBe(false);
+    expect(shouldPromoteInlineTaskToShared({ ...reorder, status: 'COMPLETED' }, true)).toBe(false);
+  });
+
   it('restores the exact composed edit changes after opening the existing roadmap editor', () => {
     const changes: OwnerStructureEditChangeV3[] = [{ kind: 'GROUP_RENAME', groupId: 'group-db', title: 'Query Design' }];
     let activeChanges: OwnerStructureEditChangeV3[] = [];

@@ -78,7 +78,9 @@ function parseOperatorTaskView(data: unknown): OperatorTaskView | null {
 }
 
 export function shouldPromoteInlineTaskToShared(task: OperatorTaskView, linked: boolean): boolean {
-  return linked && task.kind === 'GOAL_TO_SKILLS' && task.status === 'WAITING_CONFIRMATION';
+  return linked && task.status === 'WAITING_CONFIRMATION'
+    && (task.kind === 'GOAL_TO_SKILLS'
+      || (task.kind === 'EDIT_OWNED_ROADMAP' && task.proposal?.edit?.operation.kind === 'ITEM_REORDER'));
 }
 
 function formatCitationBlock(
