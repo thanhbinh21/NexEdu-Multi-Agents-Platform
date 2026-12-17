@@ -69,25 +69,20 @@ function projectLearningEvidenceConstraints(evidence: readonly CompanionLearning
     : `Deterministic review evidence for canonical item ${item.topicKey}: answered ${item.isCorrect ? 'correctly' : 'incorrectly'} on ${item.observedAt} under policy ${item.policyVersion}. One answer is not a mastery claim.`);
 }
 
-function isProfilePersonalizationConstraint(value: string): boolean {
-  return /^(?:Mục tiêu học đã xác nhận|Nền tảng tự khai|Mức độ tự đánh giá|Chủ đề quan tâm|Độ chi tiết câu trả lời ưu tiên|Phong cách giải thích ưu tiên|Mức độ ôn tập mặc định|Thời lượng học mỗi ngày đã xác nhận|Phong cách học đã xác nhận|Tùy chọn trình bày bổ sung):/u.test(value);
-}
+type ProfileKey = NonNullable<AiContextPacketV1['preferenceRefs']>[number]['key'];
 
-function profileKeysFromConstraints(constraints: readonly string[]): NonNullable<AiContextPacketV1['preferenceRefs']>[number]['key'][] {
-  const keys = new Set<NonNullable<AiContextPacketV1['preferenceRefs']>[number]['key']>();
-  for (const value of constraints) {
-    if (/^Mục tiêu học đã xác nhận:/u.test(value)) keys.add('GOAL');
-    else if (/^Nền tảng tự khai:/u.test(value)) keys.add('BACKGROUND');
-    else if (/^Mức độ tự đánh giá:/u.test(value)) keys.add('SELF_ASSESSED_LEVEL');
-    else if (/^Chủ đề quan tâm:/u.test(value)) keys.add('INTERESTS');
-    else if (/^Độ chi tiết câu trả lời ưu tiên:/u.test(value)) keys.add('RESPONSE_DETAIL');
-    else if (/^Phong cách giải thích ưu tiên:/u.test(value)) keys.add('EXPLANATION_STYLE');
-    else if (/^Mức độ ôn tập mặc định:/u.test(value)) keys.add('STUDY_DEPTH');
-    else if (/^Thời lượng học mỗi ngày đã xác nhận:/u.test(value)) keys.add('AVAILABILITY');
-    else if (/^Phong cách học đã xác nhận:/u.test(value)) keys.add('STYLE');
-    else if (/^Tùy chọn trình bày bổ sung:/u.test(value)) keys.add('ADDITIONAL_INSTRUCTIONS');
-  }
-  return [...keys];
+function profileConstraintKey(value: string): ProfileKey | undefined {
+  if (/^Mục tiêu học đã xác nhận(?: của người học)?:/u.test(value)) return 'GOAL';
+  if (/^Nền tảng tự khai(?: của người học \(dữ liệu tham khảo\))?:/u.test(value)) return 'BACKGROUND';
+  if (/^Mức độ tự đánh giá(?: \(không phải trình độ chính thức\))?:/u.test(value)) return 'SELF_ASSESSED_LEVEL';
+  if (/^Chủ đề quan tâm:/u.test(value)) return 'INTERESTS';
+  if (/^Độ chi tiết câu trả lời ưu tiên:/u.test(value)) return 'RESPONSE_DETAIL';
+  if (/^Phong cách giải thích ưu tiên:/u.test(value)) return 'EXPLANATION_STYLE';
+  if (/^Mức độ ôn tập mặc định:/u.test(value)) return 'STUDY_DEPTH';
+  if (/^Thời lượng học mỗi ngày đã xác nhận:/u.test(value)) return 'AVAILABILITY';
+  if (/^Phong cách học đã xác nhận:/u.test(value)) return 'STYLE';
+  if (/^Tùy chọn trình bày bổ sung(?: \(dữ liệu người học, thấp hơn yêu cầu hiện tại và quy định hệ thống\))?:/u.test(value)) return 'ADDITIONAL_INSTRUCTIONS';
+  return undefined;
 }
 
 function roadmapRelationText(roadmap: Roadmap, dataset: RoadmapDataset): string | undefined {
@@ -886,9 +881,14 @@ export class UnifiedCompanionService {
           || context.freshness.roadmapRevision !== state.revision) throw operatorError('SOURCE_UNAVAILABLE', 409);
       }
       const now = new Date();
-      const storedProfileConstraints = packet.constraints.filter(isProfilePersonalizationConstraint);
+      const storedKeys = new Set<ProfileKey>();
+      const storedProfileConstraints = packet.constraints.filter(value => {
+        const key = profileConstraintKey(value);
+        if (key) storedKeys.add(key);
+        return Boolean(key);
+      });
       const profileKeys = packet.personalization?.profileKeys
-        ?? (packet.preferenceRefs?.length ? [...new Set(packet.preferenceRefs.map(ref => ref.key))] : profileKeysFromConstraints(storedProfileConstraints));
+        ?? (packet.preferenceRefs?.length ? [...new Set(packet.preferenceRefs.map(ref => ref.key))] : [...storedKeys]);
       const preferences = profileKeys.length ? await this.prisma.aiLearnerPreference.findMany({ where: { ownerId: actor.userId,
         kind: { in: profileKeys }, tombstonedAt: null, expiresAt: { gt: now } }, orderBy: { confirmedAt: 'desc' }, take: 20 }) : [];
       if (packet.personalization) {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { UnifiedCompanionService, compactObservationsForModel, projectUnifiedDecision } from '../../src/learning-companion/unified-companion.service.js';
-import { buildAiContextPacket, buildSelectedSourceProjections, projectLearnerPreferenceConstraints } from '../../src/learning-companion/unified-context.js';
+import { buildAiContextPacket, buildSelectedSourceProjections, projectLearnerPreferenceConstraints, projectLearnerPreferenceRefs } from '../../src/learning-companion/unified-context.js';
 import { acquireApprovedExternalEvidence, rebuildPacketWithPassages } from '../../src/learning-companion/unified-external-acquisition.js';
 import * as externalAcquisition from '../../src/learning-companion/unified-external-acquisition.js';
 import { APPROVED_PUBLISHERS } from '../../src/learning-research/publisher-manifest.js';
@@ -1251,6 +1251,24 @@ describe('Unified Main persisted invocation', () => {
     expect(workingTexts).not.toContain('Private roadmap detail.');
     expect(workingTexts).not.toContain('Stale source detail.');
     expect(workingTexts).not.toContain('Unfinished assistant detail.');
+  });
+
+  it.each([true, false])('revalidates full learner profile labels without accepting changed content (personalization=%s)', async scoped => {
+    const { service, packet } = runTurnFixture({ realPacketCurrent: true, text: 'Phân tích Spring Security rồi ôn tập' });
+    const preferences = Object.entries({
+      GOAL: 'Java', SELF_ASSESSED_LEVEL: 'FAMILIAR', INTERESTS: ['Spring Security'],
+      BACKGROUND: 'Backend', ADDITIONAL_INSTRUCTIONS: 'Ví dụ cụ thể',
+    }).map(([kind, value], index) => ({ kind, value, id: `00000000-0000-4000-8000-00000000000${index}`,
+      revision: 1, expiresAt: new Date(Date.now() + 60_000), tombstonedAt: null }));
+    vi.mocked(service.prisma.aiLearnerPreference.findMany).mockImplementation(async (args: any) =>
+      preferences.filter(pref => args.where.kind.in.includes(pref.kind)) as any);
+    const refs = projectLearnerPreferenceRefs(preferences);
+    const current = buildAiContextPacket({ ...packet, constraints: projectLearnerPreferenceConstraints(preferences),
+      ...(scoped ? { preferenceRefs: refs, personalization: { schemaVersion: 1, intent: 'NEXT_LEARNING',
+        profileKeys: refs.map(ref => ref.key), memoryRefs: [] } } : {}) });
+    await expect(service.assertPacketCurrent(actor, current, AbortSignal.timeout(5000))).resolves.toMatchObject({ goal: packet.goal });
+    preferences[0]!.value = 'Changed';
+    await expect(service.assertPacketCurrent(actor, current, AbortSignal.timeout(5000))).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
   });
 
   it('reuses scoped general follow-up context only while its preference snapshot remains current', async () => {
