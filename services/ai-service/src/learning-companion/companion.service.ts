@@ -3593,6 +3593,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         overallStatus = 'RUNNING';
       } else if (analyst?.status === 'COMPLETED' && analyst.followUpPlanned && !hasCoach && run.status === 'RUNNING') {
         overallStatus = 'HANDING_OFF';
+      } else if (analyst?.followUpPlanned && ['FAILED', 'UNKNOWN'].includes(run.status)) {
+        overallStatus = 'FAILED';
       } else if (agents.every(a => a.status === 'CANCELLED')) {
         overallStatus = 'CANCELLED';
       } else if (!agents.some(a => a.status === 'COMPLETED' || a.status === 'ACTIVE')

@@ -83,6 +83,18 @@ describe('Agent unified workspace navigation and draft continuity', () => {
     expect(workspaceSource).toContain('composerRef.current?.focus()');
   });
 
+  it('keeps the finished analysis accessible when the quiz could not open', () => {
+    const now = '2026-12-06T12:00:00.000Z';
+    const html = renderToStaticMarkup(<InlineAgentActivityCard activity={{ overallStatus: 'FAILED', agents: [{
+      taskId: '11111111-1111-4111-8111-111111111111', kind: 'KNOWLEDGE_ANALYST', status: 'COMPLETED',
+      goal: 'So sánh rồi ôn tập', followUpPlanned: true, artifactId: '22222222-2222-4222-8222-222222222222',
+      startedAt: now, updatedAt: now, completedAt: now,
+    }] }} onOpenArtifact={vi.fn()} />);
+    expect(html).toContain('Chưa mở được phiên ôn tập');
+    expect(html).toContain('Xem kết quả phân tích');
+    expect(html).not.toContain('sẽ tự động chuyển giao');
+  });
+
   it('omits routine saving/saved draft status banners and renders inline Multi-Agent activity cleanly', () => {
     for (const routineStatus of ['loading', 'saving', 'saved', 'unsaved'] as const) {
       const html = renderToStaticMarkup(<AgentWorkspaceDraftStatus status={routineStatus}

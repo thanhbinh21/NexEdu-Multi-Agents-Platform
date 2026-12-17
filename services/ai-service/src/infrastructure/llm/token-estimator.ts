@@ -24,7 +24,8 @@ export function estimateO200kTokens(text: string): number {
   return sharedO200kTokenizer.encode(reduced, [], []).length + longRunTokens;
 }
 
-export function estimateAdmittedWireTokens(text: string, headroom = 0): number {
-  // Compatible providers can tokenize UTF-8 JSON payloads differently from the local tokenizer.
-  return Math.ceil(estimateO200kTokens(text) * 1.1) + headroom;
+export function estimateAdmittedWireTokens(text: string, headroom = 0, outputSchemaRef?: string): number {
+  // Vietnamese report-based quizzes measured 1.31 provider tokens per local o200k token.
+  const margin = outputSchemaRef === 'ai.study.batch.v1' ? 1.35 : 1.1;
+  return Math.ceil(estimateO200kTokens(text) * margin) + headroom;
 }

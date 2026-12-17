@@ -227,5 +227,16 @@ describe('Companion unified engine integration', () => {
       sessionStage: 'QUESTION',
       handoffFromTaskId: analystId,
     });
+
+    for (const status of ['FAILED', 'UNKNOWN']) {
+      const [run] = await prisma.aiUnifiedRun.findMany();
+      run!.status = status;
+      if (status === 'FAILED') run!.children.pop();
+      else run!.children[1]!.session!.status = 'REVOKED';
+      prisma.aiUnifiedRun.findMany.mockResolvedValueOnce([run!]);
+      const partial = (await (service as any).loadTurnAgentActivityMap([turnId], now)).get(turnId);
+      expect(partial.overallStatus).toBe('FAILED');
+      expect(partial.agents[0]).toMatchObject({ status: 'COMPLETED', artifactId });
+    }
   });
 });

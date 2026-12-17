@@ -63,6 +63,22 @@ function unifiedRequest(profile: ProviderProfile, tools = false): any {
 }
 
 describe('unified provider wire modes', () => {
+  it('accounts for higher token counts in Vietnamese quiz batches before checking capacity', () => {
+    const selected = unifiedProfile();
+    const request = unifiedRequest(selected);
+    request.inputSchema = 'ai.study.batch.v1';
+    Object.assign(request.input, { purpose: 'STUDY', taskClass: 'STUDY_TURN', outputSchemaRef: request.inputSchema,
+      messages: [{ role: 'user', content: 'Ôn tập cơ chế lưu trữ, cấu trúc dữ liệu và khả năng mở rộng. '.repeat(100) }] });
+    const prepared = adapter.prepareUnifiedForAdmission(request, selected);
+    const tokens = getEncoding('o200k_base').encode(prepared.generationBody, [], []).length;
+    const minimum = Math.ceil(tokens * 1.31) + selected.canonicalRoute!.limits.headroom;
+    expect(prepared.inputEstimateTokens).toBeGreaterThanOrEqual(minimum);
+    const bounded = { ...selected, canonicalRoute: { ...selected.canonicalRoute!, limits: {
+      ...selected.canonicalRoute!.limits, maxInputTokens: minimum - 1,
+    } } };
+    expect(() => adapter.prepareUnifiedForAdmission(request, bounded)).toThrow('POLICY_DENIED');
+  });
+
   it('reserves tokenizer variation before admitting a Unified request', () => {
     const selected = unifiedProfile();
     const unified = unifiedRequest(selected);

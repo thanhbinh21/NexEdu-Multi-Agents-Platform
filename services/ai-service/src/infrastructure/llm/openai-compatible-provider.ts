@@ -591,7 +591,7 @@ export class OpenAiCompatibleProviderAdapter {
       stream:route.options.streaming === true,...(route.options.streaming ? {stream_options:{include_usage:true}} : {})};
     const generationBody = json(body);
     // Compatible providers can tokenize the same wire body differently from the local tokenizer.
-    const inputEstimateTokens = estimateAdmittedWireTokens(generationBody, route.limits.headroom);
+    const inputEstimateTokens = estimateAdmittedWireTokens(generationBody, route.limits.headroom, request.inputSchema);
     if (!routeMeetsRequirements(route,{taskClass:input.taskClass as TaskClass,inputTokens:inputEstimateTokens,maxOutputTokens,
       wireBytes:Buffer.byteLength(generationBody),structuredOutput:'JSON_OBJECT',tools:nativeTools,streaming:route.options.streaming === true,
       deadlineAt:request.deadlineAt})) {

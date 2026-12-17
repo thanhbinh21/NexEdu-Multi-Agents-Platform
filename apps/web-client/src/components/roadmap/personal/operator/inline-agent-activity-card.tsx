@@ -153,7 +153,7 @@ export function InlineAgentActivityCard({
                 </span>
               </div>
 
-              {agent.followUpPlanned && agent.kind === 'KNOWLEDGE_ANALYST' && !activity.agents.some((a) => a.kind === 'STUDY_COACH') && (
+              {isBusy && agent.followUpPlanned && agent.kind === 'KNOWLEDGE_ANALYST' && !activity.agents.some((a) => a.kind === 'STUDY_COACH') && (
                 <p className="mt-2 flex items-center gap-1.5 text-[11px] text-primary">
                   <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
                   <span>Sau khi phân tích xong, ngữ cảnh sẽ tự động chuyển giao sang Study Coach để ôn tập.</span>
@@ -162,6 +162,11 @@ export function InlineAgentActivityCard({
 
               {agent.kind === 'KNOWLEDGE_ANALYST' && agent.artifactId && (
                 <div className="mt-2.5 rounded-lg border border-border/60 bg-card/70 p-2.5">
+                  {agent.followUpPlanned && activity.overallStatus === 'FAILED' && (
+                    <p role="status" className="mb-2 text-xs text-foreground">
+                      Chưa mở được phiên ôn tập. Bạn vẫn có thể xem kết quả phân tích bên dưới.
+                    </p>
+                  )}
                   {agent.artifactTitle && (
                     <p className="break-words font-semibold text-foreground">{agent.artifactTitle}</p>
                   )}
