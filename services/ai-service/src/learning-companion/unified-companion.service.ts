@@ -42,6 +42,16 @@ const isRoadmapRef = (ref: CompanionContextRef): ref is Extract<CompanionContext
   ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP';
 const isRoadmapRelationQuestion = (text: string) => /\b(?:prerequisites?|dependencies|sequence|ordering|before)\b|điều kiện tiên quyết|tiền đề|trước\s+khi\s+học|học(?:\s+gì)?\s+trước|quan hệ|khuyến nghị|thứ tự|phụ thuộc/iu.test(text);
 
+function referencesPriorAnalysis(normalizedRequest: string): boolean {
+  const words = normalizedRequest.replace(/[^a-z0-9]+/g, ' ').trim();
+  const reference = /\b(?:tu|dua (?:tren|vao)|theo) (?:chinh )?(?:ket qua |bai |phan )?phan tich (?:nay|do|tren|vua roi|vua xong|vua hoan thanh|truoc do)\b/.exec(words);
+  if (!reference) return false;
+  const before = words.slice(0, reference.index).trim();
+  if (/\b(?:khong|dung|bo qua)(?: (?:can|su dung|lay|dung|tao|on tap))*$/.test(before)) return false;
+  const after = words.slice(reference.index + reference[0].length);
+  return /^(?: (?:di|nhe|voi|giup minh|cho minh|\d+ cau|trac nghiem))*$/.test(after);
+}
+
 function hasTrackedHistory(snapshot: Prisma.JsonValue | undefined): boolean {
   const messages = (snapshot as { messages?: unknown } | null)?.messages;
   if (!Array.isArray(messages)) return false;
@@ -455,11 +465,14 @@ export type StudyHandoffContext = {
   };
 };
 
+export type PriorStudyAnalysis = Pick<StudyHandoffContext, 'artifactId' | 'title' | 'summary' | 'body'>
+  & { revision: number; resultHash: string };
+
 export type UnifiedRuntimeOptions = { enabled: () => boolean; assertActive: (actor: TaskActor) => Promise<void> };
 export type UnifiedDelegationHandler = {
   readSession?: (actor: TaskActor, conversationId: string, id: string) => Promise<AiStudySessionViewV1>;
   readArtifact?: (actor: TaskActor, conversationId: string, id: string) => Promise<AiUnifiedArtifactViewV1>;
-  delegate(actor: TaskActor, run: AiUnifiedRun, decision: Extract<AiRunDecisionV1 | AiRunDecisionV2, { kind: 'DELEGATE' }>, packet: AiContextPacketV1, signal?: AbortSignal):
+  delegate(actor: TaskActor, run: AiUnifiedRun, decision: Extract<AiRunDecisionV1 | AiRunDecisionV2, { kind: 'DELEGATE' }>, packet: AiContextPacketV1, signal?: AbortSignal, analysis?: PriorStudyAnalysis):
     Promise<{ text: string; sessionId?: string; taskId?: string }>;
   handoffToStudyCoach?: (
     actor: TaskActor,
@@ -2213,6 +2226,37 @@ export class UnifiedCompanionService {
         }
         continue;
       }
+      let analysis: PriorStudyAnalysis | undefined;
+      if (decision.kind === 'DELEGATE' && decision.childKind === 'STUDY_COACH'
+        && referencesPriorAnalysis(normalizedOwnerRequest)) {
+        // Never fall back to an older analysis after a topic change or an invalidated turn.
+        const prior = priorWorkingTurns.at(-1);
+        const previous = prior?.result && prior.sequence === row.sequence - 1 ? priorRunsByTurnId.get(prior.id) : undefined;
+        const source = aiContextPacketV1Schema.safeParse(previous?.contextPacket);
+        if (previous && source.success && !explicitTopicSwitch && !contextSelectionChanged && !input.selectedSessionId
+          && previous.profileVersion === run.profileVersion && previous.termsVersion === run.termsVersion
+          && previous.policyVersion === run.policyVersion
+          && (source.data.dataClass !== 'OWNER_SCOPED_READ' || packet.dataClass === 'OWNER_SCOPED_READ')) {
+          const matches = await this.prisma.aiUnifiedArtifact.findMany({
+            where: { ownerId: actor.userId, conversationId: lease.conversationId, parentRunId: previous.id,
+              kind: 'KNOWLEDGE_ANALYSIS', status: 'AVAILABLE', tombstonedAt: null, payloadExpiresAt: { gt: new Date() },
+              ...(input.selectedArtifactId ? { id: input.selectedArtifactId } : {}) },
+            select: { id: true, revision: true, resultHash: true }, take: 2,
+          });
+          const match = matches.length === 1 ? matches[0] : undefined;
+          if (match) {
+            const view = await this.delegation?.readArtifact?.(actor, lease.conversationId, match.id);
+            if (view?.status === 'AVAILABLE' && view.id === match.id && view.conversationId === lease.conversationId
+              && view.kind === 'KNOWLEDGE_ANALYSIS' && view.revision === match.revision && view.resultHash === match.resultHash
+              && view.title && view.summary && view.body) {
+              analysis = { artifactId: view.id, revision: match.revision, resultHash: match.resultHash,
+                title: view.title, summary: view.summary, body: view.body };
+            }
+          }
+        }
+        if (!analysis) decision = { schemaVersion: 2, kind: 'CLARIFY',
+          question: 'Mình chưa xác định được bản phân tích cần dùng. Bạn muốn ôn tập chủ đề nào và những ý chính nào?' };
+      }
       if (decision.kind === 'DELEGATE') {
         if (!this.delegation) throw operatorError('UNAVAILABLE', 503);
         if (decision.childKind === 'KNOWLEDGE_ANALYST') {
@@ -2301,7 +2345,7 @@ export class UnifiedCompanionService {
             run = { ...run, contextHash: packet.packetHash, contextPacket: packet as unknown as Prisma.JsonValue };
           }
         }
-        const delegated = await this.delegation.delegate(actor, run, decision, packet, signal);
+        const delegated = await this.delegation.delegate(actor, run, decision, packet, signal, analysis);
         const text = delegated.sessionId ? `${delegated.text}\n\n[Mở phần ôn tập](/ai?conversation=${lease.conversationId}&session=${delegated.sessionId})`
           : delegated.taskId ? `${delegated.text}\n\n[Xem tác vụ](/ai?conversation=${lease.conversationId}&job=${delegated.taskId})` : delegated.text;
         const settledOrigin = await this.resolveSettledOrigin(view.requestId);

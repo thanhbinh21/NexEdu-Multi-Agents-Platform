@@ -466,6 +466,7 @@ export function freezeCriterionAssessmentForAnalyst(args: {
 export type AnalysisIntentOptions = {
   outputSchemaRef?: 'ai.analysis.result.v1' | 'ai.analysis.result.v2' | 'ai.analysis.result.v3';
   delegatedGoal?: string;
+  studyFollowUp?: boolean;
   optionLabels?: Record<string, string>;
   analysisBrief?: AiAnalysisBriefV1;
 };
@@ -522,7 +523,9 @@ export function analysisIntent(
       consent: { accepted: true, profileVersion: run.profileVersion, termsVersion: run.termsVersion, routeSet },
       deadlineAt: run.deadlineAt.toISOString(), maxOutputTokens: AI_UNIFIED_LIMITS.analystOutputTokens,
       messages: [
-        { role: 'system', content: systemPrompt },
+        { role: 'system', content: options.studyFollowUp
+          ? systemPrompt + ' Only fulfill the analysis part of userGoal. Leave all quiz questions and answer keys to Study Coach in the separate interactive session. Do not include a practice section in the report.'
+          : systemPrompt },
         {
           role: 'user',
           content: JSON.stringify({

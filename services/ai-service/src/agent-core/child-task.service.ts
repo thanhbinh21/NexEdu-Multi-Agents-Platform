@@ -65,19 +65,20 @@ export class ChildTaskService {
         : undefined;
       const analysisBrief = decision.schemaVersion === 2 ? decision.analysisBrief : undefined;
       const optionLabels = decision.schemaVersion === 2 ? decision.optionLabels : undefined;
-      const intent = analysisIntent(parent, packet, randomUUID(), routeSet, criterionAssessment, {
-        outputSchemaRef: 'ai.analysis.result.v3',
-        delegatedGoal: decision.goal,
-        ...(optionLabels ? { optionLabels } : {}),
-        ...(analysisBrief ? { analysisBrief } : {}),
-      });
-      const allocation = await this.runtime.ledger.reserveInferenceIn(tx, intent);
-      const expiry = new Date(Math.min(parent.payloadExpiresAt.getTime(), Date.parse(packet.expiresAt)));
       const requestedFollowUp = decision.schemaVersion === 2 && decision.followUpChildKind === 'STUDY_COACH'
         && parent.reservedGenerates + parent.usedGenerates + 2 <= parent.maxGenerates
         ? { followUpChildKind: 'STUDY_COACH' as const, followUpGoal: decision.followUpGoal ?? decision.goal }
         : undefined;
       hasFollowUp = Boolean(requestedFollowUp);
+      const intent = analysisIntent(parent, packet, randomUUID(), routeSet, criterionAssessment, {
+        outputSchemaRef: 'ai.analysis.result.v3',
+        delegatedGoal: decision.goal,
+        studyFollowUp: hasFollowUp,
+        ...(optionLabels ? { optionLabels } : {}),
+        ...(analysisBrief ? { analysisBrief } : {}),
+      });
+      const allocation = await this.runtime.ledger.reserveInferenceIn(tx, intent);
+      const expiry = new Date(Math.min(parent.payloadExpiresAt.getTime(), Date.parse(packet.expiresAt)));
       const binding = childTaskBindingV1Schema.parse({
         schemaVersion: 1, taskId: id, revision: 1, parentRunId: parent.id, conversationId: parent.conversationId,
         ownerId: actor.userId, kind: decision.childKind, purpose: 'ANALYSIS', goalHash: parent.goalHash, inputHash: serviceBodyHash(intent.messages),
@@ -331,7 +332,7 @@ export class ChildTaskService {
       const packet = await this.runtime.assertPacketCurrent(asActor(child), child.parentRun.contextPacket, signal);
       const routeSet = await this.runtime.routeConsentFor(child.parentRun, 'KNOWLEDGE_SYNTHESIS');
       const parsedBinding = childTaskBindingV1Schema.parse(child.binding);
-      const intent = analysisIntent(
+      const buildIntent = (studyFollowUp: boolean) => analysisIntent(
         child.parentRun,
         packet,
         child.allocation.providerRequestId!,
@@ -340,12 +341,17 @@ export class ChildTaskService {
         parsedBinding.analysisOutputSchemaRef === 'ai.analysis.result.v3'
           ? {
               outputSchemaRef: 'ai.analysis.result.v3',
+              studyFollowUp,
               ...(parsedBinding.goal ? { delegatedGoal: parsedBinding.goal } : {}),
               ...(parsedBinding.optionLabels ? { optionLabels: parsedBinding.optionLabels } : {}),
               ...(parsedBinding.analysisBrief ? { analysisBrief: parsedBinding.analysisBrief } : {}),
             }
           : undefined,
       );
+      const followUp = parsedBinding.followUpChildKind === 'STUDY_COACH';
+      let intent = buildIntent(followUp);
+      // A queued task may have reserved the previous combined prompt before rollout.
+      if (followUp && child.inputHash !== serviceBodyHash(intent.messages)) intent = buildIntent(false);
       if (child.allocation.requestHash !== serviceBodyHash(intent) || child.inputHash !== serviceBodyHash(intent.messages)) throw operatorError('STALE_TASK');
       const view = await this.runtime.cpm.submitUnifiedInference('ai-service', intent, ['ai:companion:use'], signal,
         { taskId: child.id, revision: child.revision, workflowEpoch: child.workflowEpoch, leaseToken: child.leaseToken });

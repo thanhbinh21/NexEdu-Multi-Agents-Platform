@@ -1,7 +1,7 @@
 ﻿import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
-  AI_STUDY_DEPTH_PRESETS, AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiStudySessionCancelV1Schema,
+  COMPANION_BOUNDS, AI_STUDY_DEPTH_PRESETS, AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiStudySessionCancelV1Schema,
   aiStudySessionFinishV2Schema, aiStudySessionHintV1Schema, aiStudySessionNextV2Schema, aiStudySessionResponseV1Schema,
   aiStudySessionRevealV1Schema, aiStudySessionStageV1Schema, aiStudySessionStartRequestSchema, aiStudySessionStartV1Schema,
   aiStudyStateV2Schema, aiBackgroundJobV4Schema, childTaskBindingV1Schema, companionContextRefsSchema, orderedRoadmapGroups,
@@ -17,7 +17,7 @@ import { readBackgroundTransportLane } from '../learning-operator/jobs/backgroun
 import { getPublicRoadmapCatalog } from './course-roadmap.source.js';
 import { extractQueryConceptTokens } from './companion-grounding.js';
 import type { CompanionLease } from './companion.service.js';
-import { UnifiedCompanionService, persistUnifiedInvocation, type StudyHandoffContext } from './unified-companion.service.js';
+import { UnifiedCompanionService, persistUnifiedInvocation, type PriorStudyAnalysis, type StudyHandoffContext } from './unified-companion.service.js';
 import { publicRoadmapSnapshotFingerprint } from './unified-context.js';
 import { persistStudyMemory } from './study-memory.js';
 import { backgroundJobMatches } from '../learning-operator/jobs/background-job-claim.js';
@@ -721,6 +721,7 @@ export class StudySessionService {
     packet: AiContextPacketV1,
     parentSignal?: AbortSignal,
     handoffContext?: StudyHandoffContext,
+    priorAnalysis?: PriorStudyAnalysis,
   ): Promise<{ text: string; sessionId: string }> {
     if (parent.purpose !== 'MAIN' || parent.ownerId !== actor.userId || decision.childKind !== 'STUDY_COACH'
       || !packet.allowedCapabilities.includes('STUDY_COACH') || packet.packetHash !== parent.contextHash
@@ -735,7 +736,10 @@ export class StudySessionService {
     const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
     await this.runtime.assertPacketCurrent(actor, packet, signal);
 
-    const studyGoal = handoffContext ? (decision.goal.trim() || packet.goal) : packet.goal;
+    const analysis = handoffContext ?? priorAnalysis;
+    const studyGoal = priorAnalysis
+      ? `${priorAnalysis.title} — ${packet.goal}`.slice(0, COMPANION_BOUNDS.textChars)
+      : handoffContext ? (decision.goal.trim() || packet.goal) : packet.goal;
     const studyGoalHash = serviceBodyHash(studyGoal);
     const childGoalHash = packet.goalHash;
     const explicitPublicRefs = (packet.selectedSources ?? [])
@@ -750,8 +754,8 @@ export class StudySessionService {
       signal,
     );
     const coverageNotes = [...selectedV2.coverageNotes];
-    if (handoffContext) {
-      coverageNotes.unshift(`Phiên ôn tập được chuyển giao từ phân tích: ${handoffContext.title}`.slice(0, 300));
+    if (analysis) {
+      coverageNotes.unshift(`Phiên ôn tập được chuyển giao từ phân tích: ${analysis.title}`.slice(0, 300));
     }
     const studyState: AiStudyStateV2 = {
       schemaVersion: 2,
@@ -800,7 +804,8 @@ export class StudySessionService {
       goalHash: childGoalHash,
       packetHash: packet.packetHash,
       studyGoalHash,
-      ...(handoffContext ? { handoffFromTaskId: handoffContext.fromTaskId, artifactId: handoffContext.artifactId } : {}),
+      ...(handoffContext ? { handoffFromTaskId: handoffContext.fromTaskId } : {}),
+      ...(analysis ? { artifactId: analysis.artifactId } : {}),
     });
 
     const admitted = await this.db.$transaction(async tx => {
@@ -818,6 +823,15 @@ export class StudySessionService {
         || conversation.profileVersion !== parent.profileVersion || conversation.termsVersion !== parent.termsVersion) throw operatorError('CONSENT_STALE');
       let lease: CompanionLease | undefined;
       let leaseToken = 1;
+      if (priorAnalysis) {
+        const current = await tx.aiUnifiedArtifact.findFirst({
+          where: { id: priorAnalysis.artifactId, revision: priorAnalysis.revision, resultHash: priorAnalysis.resultHash,
+            conversationId: parent.conversationId, ownerId: actor.userId, kind: 'KNOWLEDGE_ANALYSIS',
+            status: 'AVAILABLE', tombstonedAt: null, payloadExpiresAt: { gt: new Date() } },
+          select: { id: true },
+        });
+        if (!current) throw operatorError('SOURCE_UNAVAILABLE', 409);
+      }
       if (!isBackgroundHandoff) {
         await tx.$queryRaw`SELECT id FROM learning_companion_turns WHERE id = ${parent.turnId} FOR UPDATE`;
         const turn = await tx.learningCompanionTurn.findFirst({ where: { id: parent.turnId, ownerId: actor.userId, conversationId: parent.conversationId,
@@ -878,7 +892,7 @@ export class StudySessionService {
         messages: coachBatchMessages(
           coachPacket,
           session,
-          handoffContext ? { title: handoffContext.title, summary: handoffContext.summary, body: handoffContext.body } : undefined,
+          analysis,
           learnerProfile,
         ),
         maxOutputTokens: AI_UNIFIED_LIMITS.childOutputTokens,
@@ -902,7 +916,8 @@ export class StudySessionService {
         deadlineAt: stageDeadlineAt.toISOString(), expiresAt: session.payloadExpiresAt.toISOString(),
         session: { sessionId: session.id, revision: session.revision, stage: session.stage, sourcePacketHash: selectedV2.hash },
         goal: studyGoal,
-        ...(handoffContext ? { handoffFromTaskId: handoffContext.fromTaskId, sourceArtifactId: handoffContext.artifactId } : {}),
+        ...(handoffContext ? { handoffFromTaskId: handoffContext.fromTaskId } : {}),
+        ...(analysis ? { sourceArtifactId: analysis.artifactId } : {}),
       });
       const child = await tx.aiChildTask.create({ data: {
         id: taskId, parentRunId: parent.id, sessionId: session.id, sessionRevision: session.revision,

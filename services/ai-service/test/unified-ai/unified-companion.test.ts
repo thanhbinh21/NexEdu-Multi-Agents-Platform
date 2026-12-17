@@ -91,6 +91,47 @@ function runTurnFixture(options: {
 }
 
 describe('Unified conversation engine admission', () => {
+  it.each(['current', 'hide answers', 'expired', 'ambiguous', 'other topic', 'negated', 'gap', 'revoked history', 'different selection'])(
+    'binds a Coach follow-up only to the current adjacent analysis (%s)', async scenario => {
+      const text = scenario === 'other topic' ? 'Tạo phiên ôn tập về Java'
+        : scenario === 'hide answers' ? 'Đừng đưa đáp án, hãy tạo phiên ôn tập dựa trên chính kết quả phân tích vừa hoàn thành'
+        : scenario === 'negated' ? 'Ôn tập Java, không dựa trên phân tích này' : 'Ok tạo phiên ôn tập từ Phân tích này đi . 10 câu nhé';
+      const prior = { id: '00000000-0000-4000-8000-0000000000d4', sequence: 1, ownerId: actor.userId,
+        conversationId: '00000000-0000-4000-8000-0000000000d2', input: { text: 'Phân tích Redis' },
+        result: { answer: { groundingStatus: 'GENERAL', blocks: [{ text: 'Đang phân tích', evidence: 'GENERAL', citationRefs: [] }] } } };
+      const { service, run, packet, invoke, execute } = runTurnFixture({ text, priorTurns: [prior] });
+      const id = '00000000-0000-4000-8000-0000000000d5';
+      const previous = buildAiContextPacket({ ...packet, runId: id, turnId: prior.id, goal: 'Phân tích Redis' });
+      Object.assign(service.prisma.aiUnifiedRun, { findMany: async () => [{ ...run, id, turnId: prior.id,
+        status: 'COMPLETED', contextPacket: previous, contextHash: previous.packetHash, goalHash: previous.goalHash,
+        steps: scenario === 'revoked history' ? [] : historicalMainStep() }] });
+      const artifact = { id: '00000000-0000-4000-8000-0000000000d6', revision: 1, resultHash: 'a'.repeat(64) };
+      const findMany = vi.fn(async () => scenario === 'ambiguous' ? [artifact, artifact] : [artifact]);
+      Object.assign(service.prisma, { aiUnifiedArtifact: { findMany } });
+      const readArtifact = vi.fn(async () => ({ ...artifact, kind: 'KNOWLEDGE_ANALYSIS', conversationId: run.conversationId,
+        status: scenario === 'expired' ? 'EXPIRED' : 'AVAILABLE', title: 'Redis', summary: 'Top K', body: 'ZADD updates scores' }));
+      const delegate = vi.fn(async (..._args: unknown[]) => ({ text: 'OK', sessionId: 'session' }));
+      service.attachDelegation({ delegate, readArtifact: readArtifact as any });
+      invoke.mockResolvedValue({ status: 'SETTLED', result: { schemaVersion: 2, kind: 'DELEGATE',
+        childKind: 'STUDY_COACH', goal: 'Quiz' } } as any);
+      if (scenario === 'gap') prior.sequence = 0;
+      if (scenario === 'different selection') Object.assign(prior.input, { contextRefs: [{ kind: 'ITEM', id: 'other' }] });
+      const result = await execute();
+      expect(result.status).toBe('COMPLETED');
+      if (scenario === 'current' || scenario === 'hide answers') {
+        expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+          ownerId: actor.userId, conversationId: run.conversationId, parentRunId: id, kind: 'KNOWLEDGE_ANALYSIS' }) }));
+        expect(delegate.mock.calls[0]?.at(5)).toMatchObject({ artifactId: artifact.id, body: 'ZADD updates scores' });
+      } else if (scenario === 'other topic' || scenario === 'negated') {
+        expect(delegate).toHaveBeenCalledOnce();
+        expect(delegate.mock.calls[0]?.at(5)).toBeUndefined();
+        expect(findMany).not.toHaveBeenCalled();
+      } else {
+        expect(delegate).not.toHaveBeenCalled();
+        expect(JSON.stringify(result.answer)).toContain('chủ đề');
+      }
+    });
+
   it('bounds AUTO item observations without presenting a partial read as complete composition evidence', async () => {
     const items = Array.from({ length: 32 }, (_, index) => ({ id: `java-topic-${index}`, title: `Java Topic ${index}`, summary: '',
       aliases: [], tags: [], content: { sourceIds: [], outcomes: [] } }));

@@ -609,7 +609,7 @@ it('builds Knowledge Analyst prompt using full 12,000 output tokens without arti
   expect(sys).toContain('2,000');
 });
 
-it('B1: preserves exact legacy request/input hash for v1/v2 children while binding v3 brief in worker reconstruction', async () => {
+it.each(['standalone', 'legacy follow-up', 'new follow-up'])('reconstructs exact Analyst request and input hashes for %s', async mode => {
   const f = workerFixture();
   f.permits.releaseWithPolicy.mockResolvedValue(undefined);
   f.runtime.cpm.submitUnifiedInference.mockResolvedValue({
@@ -636,6 +636,7 @@ it('B1: preserves exact legacy request/input hash for v1/v2 children while bindi
   const v3Intent = analysisIntent(f.child.parentRun as never, f.child.parentRun.contextPacket as never, f.requestId, routeSet, undefined, {
     outputSchemaRef: 'ai.analysis.result.v3',
     delegatedGoal: 'Compare two items concisely',
+    studyFollowUp: mode === 'new follow-up',
     optionLabels: { a: 'Option A', b: 'Option B' },
     analysisBrief: { preferences: ['Prefer simpler ops'] },
   });
@@ -645,6 +646,7 @@ it('B1: preserves exact legacy request/input hash for v1/v2 children while bindi
     binding: {
       ...f.child.binding,
       goal: 'Compare two items concisely',
+      ...(mode === 'standalone' ? {} : { followUpChildKind: 'STUDY_COACH', followUpGoal: 'Quiz' }),
       analysisOutputSchemaRef: 'ai.analysis.result.v3',
       optionLabels: { a: 'Option A', b: 'Option B' },
       analysisBrief: { preferences: ['Prefer simpler ops'] },

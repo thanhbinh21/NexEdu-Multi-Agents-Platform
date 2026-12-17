@@ -61,8 +61,12 @@ describe('Study session command journal', () => {
       expect(result).toMatchObject({ status, dispatchState: allocation === 'SETTLED' ? 'SENT' : allocation });
       expect(runtime.invoke).not.toHaveBeenCalled();
     });
-  it('persists the learner request as the visible Coach goal, not the model-expanded delegation', async () => {
-    const learnerGoal = 'Quiz me on LEFT JOIN; do not reveal the answer before I respond.';
+  it.each(['standalone', 'analysis', 'deleted'])('uses the learner request or the validated prior analysis for Coach (%s)', async scenario => {
+    const priorAnalysis = scenario === 'standalone' ? undefined : {
+      artifactId: randomUUID(), revision: 1, resultHash: 'b'.repeat(64), title: 'Redis Sorted Set',
+      summary: 'Top K', body: 'ZADD updates scores',
+    };
+    const learnerGoal = priorAnalysis ? 'Ôn tập riêng ZADD từ phân tích này' : 'Quiz me on LEFT JOIN; do not reveal the answer before I respond.';
     const expandedGoal = 'LEFT JOIN keeps unmatched left-side rows; coach the learner through that answer.';
     const conversationId = randomUUID(), runId = randomUUID(), turnId = randomUUID(), sessionId = randomUUID();
     const createdAt = new Date(Date.now() - 1000).toISOString();
@@ -92,6 +96,7 @@ describe('Study session command journal', () => {
       aiRuntimeAuthority:{findUnique:async () => ({state:'ACTIVE',generation:1})},
       learningCompanionConversation:{findUnique:async () => conversationRow},
       learningCompanionTurn:{findFirst:async () => turn},
+      aiUnifiedArtifact:{findFirst:async () => scenario === 'deleted' ? null : { id: priorAnalysis?.artifactId }},
       aiUnifiedRun:{findUnique:async () => currentRun,update:async ({data}:any) => {currentRun={...currentRun,...data};return currentRun;}},
       aiChildTask:{findFirst:async () => null,create:async ({data}:any) => ({...data,id:randomUUID(),revision:1,workflowEpoch:1,leaseToken:1}),
         updateMany:async () => ({count:1})},
@@ -120,10 +125,24 @@ describe('Study session command journal', () => {
         };
       })};
 
-    await new StudySessionService(runtime as any).delegateFromMain(actor,parent as any,
-      {schemaVersion:1,kind:'DELEGATE',childKind:'STUDY_COACH',goal:expandedGoal},packet,new AbortController().signal);
-
+    const result = new StudySessionService(runtime as any).delegateFromMain(actor,parent as any,
+      {schemaVersion:1,kind:'DELEGATE',childKind:'STUDY_COACH',goal:expandedGoal},packet,new AbortController().signal,
+      undefined, priorAnalysis);
+    if (scenario === 'deleted') {
+      await expect(result).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+      expect(runtime.invoke).not.toHaveBeenCalled();
+      return;
+    }
+    await result;
     expect(storedSession.sessionVersion).toBe(2);
+    if (priorAnalysis) {
+      expect(storedSession.goal).toContain(priorAnalysis.title);
+      expect(storedSession.goal).toContain(learnerGoal);
+      expect(JSON.parse(coachSpecification.messages[1].content)).toMatchObject({
+        goal: storedSession.goal, questionCount: 7, analysisContext: { keyFindings: priorAnalysis.body },
+      });
+      return;
+    }
     expect(storedSession.goal).toBe(learnerGoal);
     expect(storedSession.goalHash).toBe(serviceBodyHash(learnerGoal));
     expect(JSON.stringify(coachSpecification.messages)).toContain(learnerGoal);

@@ -928,5 +928,11 @@ describe('Knowledge Analyst criterion-evidence verification', () => {
     expect(sys).toContain('failure scenarios');
     expect(sys).toContain('32,000-token');
     expect(req.maxOutputTokens).toBe(32_000);
+    expect(sys).not.toContain('Study Coach');
+    const combined = analysisIntent(run as never, packet, randomUUID(), routeSet, undefined, {
+      outputSchemaRef: 'ai.analysis.result.v3', studyFollowUp: true,
+    });
+    expect(combined.messages[0]?.content).toContain('Leave all quiz questions and answer keys to Study Coach');
+    expect(JSON.parse(combined.messages[1]!.content).userGoal).toBe(packet.goal);
   });
 });
