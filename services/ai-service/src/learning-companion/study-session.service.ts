@@ -200,6 +200,7 @@ export class StudySessionService {
     depthInput: AiStudyDepthV1 | undefined,
     inputRefs: CompanionContextRef[] | undefined,
     signal: AbortSignal,
+    analysisArtifactId?: string,
   ): Promise<{
     depth: AiStudyDepthV1;
     questionTarget: number;
@@ -222,6 +223,14 @@ export class StudySessionService {
       }
     }
     const preset = AI_STUDY_DEPTH_PRESETS[depth];
+    // The verified report supplies the quiz material unless the learner also selected catalog sources.
+    if (analysisArtifactId && !inputRefs?.length) {
+      return {
+        depth, ...preset, evidenceMode: 'GENERAL', contextRefs: [], resolvedItemIds: [], coverageNotes: [],
+        agenda: splitGoalConcepts(goal, preset.questionTarget, []).map((topic, i) => ({ index: i + 1, topic, evidenceMode: 'GENERAL' })),
+        hash: serviceBodyHash({ version: 2, analysisArtifactId }),
+      };
+    }
     const catalog = await getPublicRoadmapCatalog(signal, { fresh: true });
     const itemById = new Map(catalog.dataset.items.map(item => [item.id, item]));
     const roadmapById = new Map(catalog.dataset.roadmaps.filter(r => ['SUPPORTED', 'PREVIEW'].includes(r.status)).map(r => [r.id, r]));
@@ -752,6 +761,7 @@ export class StudySessionService {
       undefined,
       explicitPublicRefs.length ? explicitPublicRefs : undefined,
       signal,
+      analysis?.artifactId,
     );
     const coverageNotes = [...selectedV2.coverageNotes];
     if (analysis) {

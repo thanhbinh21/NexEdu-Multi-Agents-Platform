@@ -1073,6 +1073,14 @@ describe('Study session command journal', () => {
     expect(runtime.ledger.reserveInferenceIn).not.toHaveBeenCalled();
     expect(runtime.invoke).not.toHaveBeenCalled();
     handoffContext.handoffClaim.claimToken = 'current-claim';
+    const lookupFailure = Object.assign(new Error('Unavailable'), { code: 'UNAVAILABLE' });
+    vi.mocked(getPublicRoadmapCatalog).mockRejectedValueOnce(lookupFailure);
+    await expect(service.delegateFromMain(
+      actor, parentRun, { schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Ôn tập B-Tree' },
+      { ...packet, selectedSources: [{ ref: { kind: 'ITEM', id: 'btree' } }] }, undefined, handoffContext,
+    )).rejects.toBe(lookupFailure);
+    expect(runtime.invoke).not.toHaveBeenCalled();
+    const catalogReads = vi.mocked(getPublicRoadmapCatalog).mock.calls.length;
     const out = await service.delegateFromMain(
       actor,
       parentRun,
@@ -1082,6 +1090,10 @@ describe('Study session command journal', () => {
       handoffContext,
     );
     expect(out.sessionId).toBe(sessionId);
+    expect(getPublicRoadmapCatalog).toHaveBeenCalledTimes(catalogReads);
+    const request = JSON.parse(runtime.invoke.mock.calls[0][4].messages[1].content);
+    expect(request.analysisContext).toMatchObject({ title: 'B-Tree', keyFindings: 'Body' });
+    expect(request.sources).toEqual([]);
     expect(invokedDeadlineMs).toBeGreaterThan(Date.now());
   });
 
