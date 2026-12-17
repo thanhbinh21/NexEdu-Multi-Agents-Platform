@@ -401,3 +401,12 @@ describe('AI-owned provider policy', () => {
     })).toEqual(expect.arrayContaining(['NEXEDU_COMPANION_ALLOWED_ACTORS', 'NEXEDU_OPERATOR_ALLOWED_ACTORS']));
   });
 });
+
+it('requires live dispatch and explicit approval for production roadmap confirmation', () => {
+  const env = { ...configuredEnv(), NODE_ENV: 'production', AI_PROVIDER_DISPATCH_ENABLED: 'true',
+    NEXEDU_OPERATOR_ALLOW_APPLY: 'true' };
+  expect(loadAiPolicy(env, true).operator.allowApply).toBe(true);
+  for (const key of ['AI_PROVIDER_DISPATCH_ENABLED', 'NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED', 'NEXEDU_OPERATOR_ALLOW_APPLY']) {
+    expect(loadAiPolicy({ ...env, [key]: 'false' }, true).operator.allowApply).toBe(false);
+  }
+});

@@ -3684,7 +3684,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
           ...(actionTaskId ?? legacyTaskId ? { taskId: actionTaskId ?? legacyTaskId } : {}),
         }
       : undefined;
-    const inputText = isResearchResult
+    const inputText = isResearchResult || typeof actionBinding?.unifiedTurnId === 'string'
       ? undefined
       : payloadAvailable && isHandoff && typeof inputObj?.goal === 'string'
         ? truncateCompanionText(maskOperatorGoal(inputObj.goal),
@@ -4224,6 +4224,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       await tx.learningCompanionTurn.update({ where: { id: current.id }, data: {
         input: operatorJson({ kind: 'ACTION_HANDOFF', goal: maskOperatorGoal(goal), actionBinding: {
           phase: 'BOUND', goal: maskOperatorGoal(goal), requestHash, operatorRequestId: requestId, taskId,
+          ...(typeof binding.unifiedTurnId === 'string' ? { unifiedTurnId: binding.unifiedTurnId } : {}),
           ...(isEditOwnedBinding ? { kind: 'EDIT_OWNED_ROADMAP', operations: binding.operations, recipe: binding.recipe } : {}),
           ...(typeof binding.taskRequestHash === 'string' ? { taskRequestHash: binding.taskRequestHash } : {}),
           ...(expectedRevision !== undefined ? { expectedRevision } : {}), ...(operatorConsent ? { operatorConsent } : {}),

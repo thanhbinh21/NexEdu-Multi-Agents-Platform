@@ -709,7 +709,7 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false, ap
   const canServeDeepSeek = providerDispatchEnabled && env.NODE_ENV === 'production' && Boolean(env.CACHE_REDIS_URL?.trim());
   const canonicalRoutes = loadCanonicalRoutes(env, (canServeProviders || canServeDeepSeek) && authorityActive, makeDisabledProfile('companion-text'), approvedCatalog);
   const invalidEnv = invalidAiEnvironmentKeys(env,canonicalRoutes?.status ?? null);
-  const operatorEnabled = env.NODE_ENV === 'development' && env.NEXEDU_OPERATOR_ENABLED === 'true'
+  const operatorApproved = env.NEXEDU_OPERATOR_ENABLED === 'true'
     && env.NEXEDU_OPERATOR_PROVIDER_OPERATION_APPROVED === 'true'
     && !invalidEnv.some((key) => key.startsWith('NEXEDU_OPERATOR_'));
 
@@ -813,6 +813,8 @@ export function loadAiPolicy(env: Env = process.env, authorityActive = false, ap
   const operatorPrimary = capabilityCandidates['operator-decision'][0]!;
   const hasInvalidOperatorEnv = invalidEnv.some((key) => key.startsWith('NEXEDU_OPERATOR_') || key.startsWith('SCOPE:OPERATOR:'));
   const operatorProviderEnabled = !hasInvalidOperatorEnv && operatorPrimary.configured && operatorPrimary.provider !== 'disabled';
+  const operatorEnabled = operatorApproved && (env.NODE_ENV === 'development'
+    || (canServeDeepSeek && operatorProviderEnabled && operatorPrimary.enabled));
   const operatorPolicy = {
     ...AI_POLICY.operator,
     enabled: operatorEnabled || operatorProviderEnabled,

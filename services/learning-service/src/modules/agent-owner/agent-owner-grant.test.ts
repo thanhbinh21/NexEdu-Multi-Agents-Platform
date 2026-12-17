@@ -42,3 +42,12 @@ describe('scoped Development native authorization alongside standing operations'
     }
   });
 });
+
+it('allows explicitly configured Production creation without admitting Development grants', () => {
+  const env = { NODE_ENV: 'production', NEXEDU_OPERATOR_ENABLED: 'true', NEXEDU_OPERATOR_ALLOW_APPLY: 'true',
+    NEXEDU_OPERATOR_APPROVED_POLICY: AI_POLICY.operator.approvalVersion };
+  expect(loadAgentOwnerPolicy(env)).toMatchObject({ enabled: true, allowApply: true });
+  expect(loadAgentOwnerPolicy({ ...env, NEXEDU_OPERATOR_APPROVED_POLICY: '' }).enabled).toBe(false);
+  expect(loadAgentOwnerPolicy({ ...env, NEXEDU_OPERATOR_ALLOW_APPLY: 'false' }).allowApply).toBe(false);
+  expect(() => loadAgentOwnerPolicy({ ...env, LEARNING_DEVELOPMENT_CREATE_GRANT_JSON: '{}' })).toThrow();
+});

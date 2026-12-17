@@ -60,7 +60,8 @@ export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
   const approved: readonly string[] = [fixed.approvalVersion, fixed.publicGoalCatalog.approvalVersion];
   const isApproved = approved
     .includes(env.NEXEDU_OPERATOR_APPROVED_POLICY?.trim() ?? '');
-  const enabled = env.NODE_ENV?.trim() === 'development'
+  const development = env.NODE_ENV?.trim() === 'development';
+  const enabled = (development || env.NODE_ENV === 'production')
     && env.NEXEDU_OPERATOR_ENABLED?.trim() === 'true' && isApproved;
   const selectedProfile = env.NEXEDU_OPERATOR_APPROVED_POLICY === fixed.publicGoalCatalog.approvalVersion
     ? fixed.publicGoalCatalog.profileVersion : fixed.profileVersion;
@@ -69,7 +70,7 @@ export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
     try {
       createGrant = createGrantSchema.parse(JSON.parse(env.NEXEDU_AGENT_OWNER_CREATE_GRANT_JSON));
       const windowMs = Date.parse(createGrant.expiresAt) - Date.parse(createGrant.startsAt);
-      if (!enabled || env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() !== 'true'
+      if (!development || !enabled || env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() !== 'true'
         || windowMs <= 0 || windowMs > 30 * 60_000) throw new Error();
     } catch { throw new Error('INVALID_AGENT_OWNER_CREATE_GRANT'); }
   }
@@ -79,7 +80,7 @@ export function loadAgentOwnerPolicy(env: NodeJS.ProcessEnv = process.env) {
       developmentCreateGrant = developmentCreateGrantSchema.parse(JSON.parse(env.LEARNING_DEVELOPMENT_CREATE_GRANT_JSON));
       const end = developmentCreateGrant.expiresAt === null ? Infinity : Date.parse(developmentCreateGrant.expiresAt);
       const windowMs = end - Date.parse(developmentCreateGrant.startsAt);
-      if (!enabled || env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() !== 'true'
+      if (!development || !enabled || env.NEXEDU_OPERATOR_ALLOW_APPLY?.trim() !== 'true'
         || (developmentCreateGrant.expiresAt === null) !== Boolean(developmentCreateGrant.operational)
         || Boolean(developmentCreateGrant.maxCreateEffects) === Boolean(developmentCreateGrant.operational)
         || createGrant !== undefined || windowMs <= 0) throw new Error();

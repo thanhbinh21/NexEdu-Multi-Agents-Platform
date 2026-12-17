@@ -693,3 +693,17 @@ describe('Unified payload scrub on delete and expiry', () => {
     expect(artifactUpdates[0].data).toMatchObject({ status: 'DELETED' });
   });
 });
+
+it('keeps the action card without echoing the generated goal as learner input', async () => {
+  for (const phase of ['PREPARED', 'BOUND'] as const) {
+    const { service, findFirst } = setup(undefined, phase);
+    const turn = await findFirst();
+    const input = { ...turn.input, goal: turn.input.actionBinding.goal };
+    const view = (actionBinding: object) => service['readTurnView']({ ...turn, revision: 1, sequence: 2,
+      acceptedAt: new Date(), updatedAt: new Date(), input: { ...input, actionBinding } } as never, 'ACTIVE');
+    const linked = await view({ ...input.actionBinding, unifiedTurnId: conversationId });
+    expect(linked.inputText).toBeUndefined();
+    expect(linked.actionRef ?? linked.actionRecovery).toBeDefined();
+    expect((await view(input.actionBinding)).inputText).toBe(input.goal);
+  }
+});
