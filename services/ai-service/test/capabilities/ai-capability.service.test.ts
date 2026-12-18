@@ -1429,6 +1429,19 @@ describe('central AI capability requests', () => {
     expect((service as any).providerAccountPool(defaultGroq)).not.toBe((service as any).providerAccountPool(defaultCompatible));
   });
 
+  it('rechecks a live TPM reservation before its distant deadline without granting quota', async () => {
+    const { service, prisma, attempts } = setup();
+    const profile = { ...groqFixtureProfile(), limits: { rpm: 10, tpm: 100, rpd: 500 }, tokensPerDay: 100_000 };
+    const pool = (service as any).providerAccountPool(profile);
+    const now = Date.now();
+    attempts.push({ requestRowId: randomUUID(), quotaPool: pool, phase: 'GENERATE', dispatchState: 'DISPATCHING',
+      createdAt: new Date(now - 1000), settledAt: null, deadlineAt: new Date(now + 540_000),
+      reservedInputTokens: 20, reservedOutputTokens: 75 });
+    const cap = await (service as any).inspectOpenAiCompatibleCapacity(prisma, profile, pool, 10);
+    expect(cap).toMatchObject({ ok: false, kind: 'WAIT_CAPACITY', dimension: 'TPM' });
+    expect(cap.retryAtMs).toBeLessThanOrEqual(now + 6000);
+  });
+
   it('retains serving Groq RPM and TPM backpressure when daily caps are absent', async () => {
     const { service, prisma, attempts } = setup();
     const profile = { ...groqFixtureProfile(), limits: { rpm: 1, tpm: 100, rpd: 500 }, tokensPerDay: 100_000 };

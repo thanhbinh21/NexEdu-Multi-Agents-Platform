@@ -2242,8 +2242,11 @@ export class UnifiedCompanionService {
         continue;
       }
       let analysis: PriorStudyAnalysis | undefined;
+      const namedReport = /^(?:dua (?:tren|vao)|tu|theo) bao cao (.{1,100}?) vua phan tich\b/.exec(
+        normalizedOwnerRequest.replace(/[^a-z0-9]+/g, ' ').trim(),
+      )?.[1];
       if (decision.kind === 'DELEGATE' && decision.childKind === 'STUDY_COACH'
-        && referencesPriorAnalysis(normalizedOwnerRequest)) {
+        && (namedReport || referencesPriorAnalysis(normalizedOwnerRequest))) {
         // Never fall back to an older analysis after a topic change or an invalidated turn.
         const prior = priorWorkingTurns.at(-1);
         const previous = prior?.result && prior.sequence === row.sequence - 1 ? priorRunsByTurnId.get(prior.id) : undefined;
@@ -2264,7 +2267,9 @@ export class UnifiedCompanionService {
             if (view?.status === 'AVAILABLE' && view.id === match.id && view.conversationId === lease.conversationId
               && view.kind === 'KNOWLEDGE_ANALYSIS' && view.revision === match.revision && view.resultHash === match.resultHash
               && view.title && view.summary && view.body) {
-              analysis = { artifactId: view.id, revision: match.revision, resultHash: match.resultHash,
+              const title = view.title.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[\u0111\u0110]/g, 'd')
+                .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+              if (!namedReport || (' ' + title + ' ').includes(' ' + namedReport + ' ')) analysis = { artifactId: view.id, revision: match.revision, resultHash: match.resultHash,
                 title: view.title, summary: view.summary, body: view.body };
             }
           }

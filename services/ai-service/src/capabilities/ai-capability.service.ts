@@ -3211,7 +3211,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
     const attempts = await tx.aiProviderAttempt.findMany({ where: { ...poolScope, ...chargeable,
       deadlineAt: { gt: new Date(now - 86_400_000) } },
-    select: { createdAt: true, settledAt: true, deadlineAt: true, observedInputTokens: true, observedOutputTokens: true,
+    select: { dispatchState: true, createdAt: true, settledAt: true, deadlineAt: true, observedInputTokens: true, observedOutputTokens: true,
       reservedInputTokens: true, reservedOutputTokens: true, outcome: true } });
     const attemptTimeMs = (item: typeof attempts[number]) => (item.settledAt ?? item.deadlineAt ?? item.createdAt).getTime();
     const tokenCount = (item: typeof attempts[number]) => (item.observedInputTokens ?? item.reservedInputTokens ?? 0)
@@ -3246,7 +3246,9 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
         ok: false,
         kind: 'WAIT_CAPACITY',
         dimension: minute.length >= limits.rpm ? 'RPM' : 'TPM',
-        retryAtMs: Math.max(now + 1_000, oldestMinuteMs + 61_000),
+        // Live reservations can settle well before their deadline. Recheck without releasing any quota.
+        retryAtMs: Math.min(Math.max(now + 1_000, oldestMinuteMs + 61_000),
+          minute.some(item => item.dispatchState === 'DISPATCHING') ? now + 5_000 : Infinity),
       };
     }
     return {

@@ -105,9 +105,11 @@ describe('Unified conversation engine admission', () => {
     } finally { warn.mockRestore(); }
   });
 
-  it.each(['current', 'hide answers', 'expired', 'ambiguous', 'other topic', 'negated', 'gap', 'revoked history', 'different selection'])(
+  it.each(['current', 'named report', 'wrong report', 'hide answers', 'expired', 'ambiguous', 'other topic', 'negated', 'gap', 'revoked history', 'different selection'])(
     'binds a Coach follow-up only to the current adjacent analysis (%s)', async scenario => {
-      const text = scenario === 'other topic' ? 'Tạo phiên ôn tập về Java'
+      const text = scenario === 'named report' ? 'Dựa vào báo cáo Redis vừa phân tích trong hội thoại này, hãy mở Study Coach và tạo bài luyện tập 3 câu trắc nghiệm ngắn về Redis, mỗi lần một câu.'
+        : scenario === 'wrong report' ? 'Dựa vào báo cáo Java vừa phân tích, hãy mở Study Coach'
+        : scenario === 'other topic' ? 'Tạo phiên ôn tập về Java'
         : scenario === 'hide answers' ? 'Đừng đưa đáp án, hãy tạo phiên ôn tập dựa trên chính kết quả phân tích vừa hoàn thành'
         : scenario === 'negated' ? 'Ôn tập Java, không dựa trên phân tích này' : 'Ok tạo phiên ôn tập từ Phân tích này đi . 10 câu nhé';
       const prior = { id: '00000000-0000-4000-8000-0000000000d4', sequence: 1, ownerId: actor.userId,
@@ -132,7 +134,7 @@ describe('Unified conversation engine admission', () => {
       if (scenario === 'different selection') Object.assign(prior.input, { contextRefs: [{ kind: 'ITEM', id: 'other' }] });
       const result = await execute();
       expect(result.status).toBe('COMPLETED');
-      if (scenario === 'current' || scenario === 'hide answers') {
+      if (scenario === 'current' || scenario === 'named report' || scenario === 'hide answers') {
         expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
           ownerId: actor.userId, conversationId: run.conversationId, parentRunId: id, kind: 'KNOWLEDGE_ANALYSIS' }) }));
         expect(delegate.mock.calls[0]?.at(5)).toMatchObject({ artifactId: artifact.id, body: 'ZADD updates scores' });
