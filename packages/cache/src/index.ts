@@ -110,7 +110,10 @@ export async function cacheGet<T>(
   // Ghi cache non-blocking va tranh day payload qua lon vao external Free Tier Redis
   if (result !== null && result !== undefined) {
     const serialized = JSON.stringify(result);
-    if (Buffer.byteLength(serialized, 'utf8') <= MAX_CACHE_VALUE_BYTES) {
+    const bytes = Buffer.byteLength(serialized, 'utf8');
+    if (bytes > MAX_CACHE_VALUE_BYTES) {
+      logger.warn({ code: 'CACHE_VALUE_TOO_LARGE', bytes }, 'Cache write skipped');
+    } else {
       cacheClient.setEx(key, ttlSeconds, serialized).catch(() => {
         // Ghi cache loi → bo qua, request van thanh cong
       });

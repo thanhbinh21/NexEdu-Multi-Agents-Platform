@@ -13,7 +13,6 @@ import {
   acceptResearchDelegationV1Schema,
   declineResearchDelegationV1Schema,
   delegationDecisionV1Schema,
-  researchCapacityPolicyV1Schema,
   acceptResearchDelegationResultV1Schema,
   researchContextPacketV1Schema,
   researchDelegationListV1Schema,
@@ -25,7 +24,6 @@ import {
   type AcceptResearchDelegationResultV1,
   type DeclineResearchDelegationV1,
   type DelegationDecisionV1,
-  type ResearchCapacityPolicyV1,
   type ResearchContextPacketV1,
   type ResearchDelegationConsentPreviewV1,
   type ResearchDelegationListV1,
@@ -43,6 +41,8 @@ import {
 } from '../agent-core/policies/ai-policy.js';
 import { PUBLISHER_INDEX_POLICY_VERSION, PUBLISHER_INDEX_POLICY_VERSION_V2 } from './publisher-manifest.js';
 import { resolveCurrentResearchExecutionSessionId } from './research-execution-session.js';
+import { loadAuthorityCapacityPolicy } from './research-scheduling.js';
+import { countOutstandingBackgroundRoots, exceedsBackgroundCapacity } from '../learning-operator/jobs/background-capacity-admission.js';
 import {
   RESEARCH_ACTIVE_STATUSES,
   ResearchTaskService,
@@ -53,16 +53,6 @@ import {
 } from './research-task.service.js';
 
 export type DelegationActor = { userId: string; userRole?: string; traceId: string };
-
-export const DEFAULT_RESEARCH_CAPACITY_POLICY: ResearchCapacityPolicyV1 = {
-  revision: 1,
-  researchSlots: 2,
-  interactiveReservedSlots: 2,
-  maxOutstandingResearch: 20,
-  maxOutstandingResearchPerActor: 8,
-  researchExecutionsPerActor: 1,
-  leaseMs: 30_000,
-};
 
 async function operatorAdmissionLockTx(tx: Prisma.TransactionClient): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('learning-operator:admission:v1'))`;
@@ -349,7 +339,7 @@ export class ResearchDelegationService {
 
       const authority = await tx.aiRuntimeAuthority.findUnique({
         where: { id: 'ai' },
-        select: { generation: true, state: true, capacityPolicy: true },
+        select: { generation: true, state: true, capacityPolicy: true, capacityRevision: true },
       });
       if (authority && authority.state !== 'ACTIVE') {
         throw new AgentRuntimeError('UNAVAILABLE', 503);
@@ -470,19 +460,9 @@ export class ResearchDelegationService {
       if (!capabilities.primary.available || !useV2 || !isResearchQualityEnabled()) {
         throw new AgentRuntimeError('UNAVAILABLE', 503);
       }
-      const parsedPolicy = researchCapacityPolicyV1Schema.safeParse(authority?.capacityPolicy);
-      const capacityPolicy = parsedPolicy.success ? parsedPolicy.data : DEFAULT_RESEARCH_CAPACITY_POLICY;
-
-      const [globalOutstanding, actorOutstanding] = await Promise.all([
-        tx.researchTask.count({ where: { status: { in: [...RESEARCH_ACTIVE_STATUSES] } } }),
-        tx.researchTask.count({ where: { ownerId: actor.userId, status: { in: [...RESEARCH_ACTIVE_STATUSES] } } }),
-      ]);
-      if (
-        globalOutstanding >= capacityPolicy.maxOutstandingResearch ||
-        actorOutstanding >= capacityPolicy.maxOutstandingResearchPerActor
-      ) {
-        throw new AgentRuntimeError('CAPACITY_WAIT', 429);
-      }
+      const capacityPolicy = loadAuthorityCapacityPolicy(authority);
+      const outstanding = await countOutstandingBackgroundRoots(tx, actor.userId);
+      if (exceedsBackgroundCapacity(outstanding, capacityPolicy)) throw new AgentRuntimeError('CAPACITY_WAIT', 429);
 
       const writerGeneration = authority?.generation ?? 1;
       const executionSessionId = resolveCurrentResearchExecutionSessionId(writerGeneration);

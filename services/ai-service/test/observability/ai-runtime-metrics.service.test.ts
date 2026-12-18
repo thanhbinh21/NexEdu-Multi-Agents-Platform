@@ -61,6 +61,8 @@ describe('AiRuntimeMetricsService', () => {
 
   it('retains prior snapshot rather than resetting to zero when a snapshot refresh fails', async () => {
     const prisma = {
+      $queryRaw: vi.fn().mockResolvedValue([{ lane: 'root', state: 'open', total: 2, oldest: 0 },
+        { lane: 'child', state: 'running', total: 1, oldest: 0 }]),
       learningOperatorTask: {
         count: vi.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(1),
         findFirst: vi.fn().mockResolvedValueOnce({ acceptedAt: new Date('2026-12-06T09:59:00.000Z') }),
@@ -81,6 +83,8 @@ describe('AiRuntimeMetricsService', () => {
     const first = await service.refreshSnapshot(new Date('2026-12-06T10:00:00.000Z'));
     expect(first).toMatchObject({
       queueDepth: 3,
+      unified: [{ lane: 'root', state: 'open', total: 2, oldest: 0 },
+        { lane: 'child', state: 'running', total: 1, oldest: 0 }],
       queueOldestAgeSeconds: 60,
       executionActive: 2,
       capacityLimit: 4,

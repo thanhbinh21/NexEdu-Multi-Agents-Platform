@@ -20,7 +20,8 @@ describe('background runner adapters', () => {
       ownerId: '33333333-3333-4333-8333-333333333333', leaseToken: 1, workerSlot: 1, writerGeneration: 1 };
     const controller = new AbortController();
     const deadline = new Date('2026-11-12T00:00:00.000Z');
-    await (service as any).runClaimed(lease, controller.signal, deadline);
-    expect(run).toHaveBeenCalledWith(lease, controller.signal, deadline.toISOString());
+    const backgroundJob = { schemaVersion: 2, kind: 'RUN_COMPANION', jobId: '44444444-4444-4444-8444-444444444444' };
+    await (service as any).runClaimed(lease, controller.signal, deadline, backgroundJob);
+    expect(run).toHaveBeenCalledWith(lease, controller.signal, deadline.toISOString(), backgroundJob);
   });
 });

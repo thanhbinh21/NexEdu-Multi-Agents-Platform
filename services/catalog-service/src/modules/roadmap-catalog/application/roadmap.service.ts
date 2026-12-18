@@ -32,6 +32,7 @@ export class RoadmapService {
     if(raw){const target=new URL(raw);namespace=JSON.stringify([target.hostname.replace('-pooler.','.'),target.port||'5432',target.pathname,target.searchParams.get('schema')||'public']);}
     return `cache:roadmaps:published:${crypto.createHash('sha256').update(namespace).digest('hex')}:${crypto.createHash('sha256').update(fingerprint).digest('hex')}`;
   }
+  private readonly agentFingerprints=new WeakMap<RoadmapDataset,string>();
   private publishedFingerprint:string|null=null;
   private publishedDatasetCache:{fingerprint:string;dataset:RoadmapDataset}|null=null;
   private publishedPublicCache:{fingerprint:string;dataset:RoadmapDataset}|null=null;
@@ -253,12 +254,17 @@ export class RoadmapService {
   });this.publishedFingerprint=null;this.publishedDatasetCache=null;this.publishedPublicCache=null;if(priorFingerprint)await cacheInvalidate(this.publicationCacheKey(priorFingerprint));return result;}
   async getInternalSnapshot():Promise<RoadmapCatalogSnapshot>{const snapshot=await this.loadPublishedSnapshot();return {dataset:snapshot.dataset};}
   async getAgentPublicSnapshot():Promise<AgentPublicRoadmapSnapshot>{
-    const dataset=await this.getPublicDataset();
-    const serialized=JSON.stringify(dataset);
-    if(typeof serialized!=='string'||new TextEncoder().encode(serialized).byteLength>7_500_000){
-      throw new RoadmapError('AGENT_SNAPSHOT_TOO_LARGE',503,'Danh mục lộ trình chưa khả dụng');
+    // Only this read borrows the immutable public projection. Never return its reference.
+    const dataset=await this.getPublicDataset(true);
+    let fingerprint=this.agentFingerprints.get(dataset);
+    if(!fingerprint){
+      if(Buffer.byteLength(JSON.stringify(dataset),'utf8')>7_500_000){
+        throw new RoadmapError('AGENT_SNAPSHOT_TOO_LARGE',503,'Danh mục lộ trình chưa khả dụng');
+      }
+      fingerprint=roadmapDraftHash(dataset);
+      this.agentFingerprints.set(dataset,fingerprint);
     }
-    return {dataset,fingerprint:roadmapDraftHash(dataset)};
+    return {dataset:structuredClone(dataset),fingerprint};
   }
   private async loadPublishedSnapshot():Promise<RoadmapCatalogSnapshot & {fingerprint:string}>{
     const metadata=await this.prisma.roadmapCatalogState.findUnique({where:{id:'canonical'},select:{revision:true,status:true,publishedAt:true}});
@@ -272,8 +278,10 @@ export class RoadmapService {
     if(!load){
       load=(async()=>{
         const raw=await cacheGet(this.publicationCacheKey(fingerprint),async()=>{
-          const state=await this.prisma.roadmapCatalogState.findUnique({where:{id:'canonical'},select:{publishedDataset:true}});
-          return state?.publishedDataset??emptyRoadmapDataset();
+          const state=await this.prisma.roadmapCatalogState.findUnique({where:{id:'canonical',
+            revision:metadata.revision,status:metadata.status,publishedAt:metadata.publishedAt},select:{publishedDataset:true}});
+          if(!state)throw new RoadmapError('CATALOG_CHANGED',409,'Danh mục đã thay đổi');
+          return state.publishedDataset??emptyRoadmapDataset();
         },300);
         const dataset=this.parse(raw);
         if(this.publishedFingerprint===fingerprint)this.publishedDatasetCache={fingerprint,dataset};
@@ -284,13 +292,13 @@ export class RoadmapService {
     }
     return {dataset:structuredClone(await load),fingerprint};
   }
-  private async getPublicDataset():Promise<RoadmapDataset>{
+  private async getPublicDataset(borrow=false):Promise<RoadmapDataset>{
     const snapshot=await this.loadPublishedSnapshot();
     const fingerprint=snapshot.fingerprint;
-    if(this.publishedPublicCache?.fingerprint===fingerprint)return structuredClone(this.publishedPublicCache.dataset);
+    if(this.publishedPublicCache?.fingerprint===fingerprint)return borrow?this.publishedPublicCache.dataset:structuredClone(this.publishedPublicCache.dataset);
     const dataset=publicRoadmapDataset(snapshot.dataset);
     if(this.publishedFingerprint===fingerprint)this.publishedPublicCache={fingerprint,dataset};
-    return structuredClone(dataset);
+    return borrow?dataset:structuredClone(dataset);
   }
   async listPublic(query:{kind?:string;q?:string}={}):Promise<RoadmapCatalogSnapshot>{const dataset=await this.getPublicDataset();const q=query.q?.trim().toLocaleLowerCase();return {dataset:{...dataset,roadmaps:dataset.roadmaps.filter(r=>(!query.kind||r.kind===query.kind)&&(!q||[r.title,r.description,r.slug].some(t=>t.toLocaleLowerCase().includes(q))))}};}
   async listPublicSummaries(query:{kind?:string;q?:string;page?:number;limit?:number;featured?:boolean}={}) {

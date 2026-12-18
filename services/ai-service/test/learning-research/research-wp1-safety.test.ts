@@ -80,6 +80,7 @@ describe('WP1 Safety, Admission, G3 Delivery, Fencing & JOIN (F1–F4, F6)', () 
           return 1;
         }),
         researchTask: {
+          count: vi.fn(async () => 0),
           findUnique: vi.fn(async () => null),
           findFirst: vi.fn(async () => ({
             id: oldTaskId,

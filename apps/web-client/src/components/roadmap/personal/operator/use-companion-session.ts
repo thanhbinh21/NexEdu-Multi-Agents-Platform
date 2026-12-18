@@ -63,6 +63,11 @@ import {
   type CompanionCloneFlow,
   type CompanionClonePending,
 } from './companion-clone-state';
+import {
+  clearBrowserCompanionDraftSnapshot,
+  readBrowserCompanionDraftSnapshot,
+  writeBrowserCompanionDraftSnapshot,
+} from './companion-draft-snapshots';
 import { clearPendingImageTurn, readCompanionSessionHint, serializeCompanionSessionHint, type PendingImageTurn } from './companion-session-hint';
 import {
   agentBackupConsent,
@@ -74,6 +79,7 @@ import {
 import { isRetryableImageTurnResponse, ownsActiveImageSend, shouldRevokeLateAllocation } from './image-send-lifecycle';
 import {
   canRecoverRoadmapAction,
+  canNavigateFromCompanionConversation,
   canStartWorkspaceConversation,
   clearUnifiedWorkspaceFocusSource,
   isWorkspaceSubmitReady,
@@ -206,6 +212,7 @@ export function useCompanionSession(params: {
   const [selectedContexts, setSelectedContexts] = useState<ResolvedCompanionContext[]>([]);
   const [selectedFocusSources, setSelectedFocusSources] = useState<UnifiedWorkspaceFocusSources | null>(null);
   const [restoringWorkspaceContext, setRestoringWorkspaceContext] = useState(false);
+  const [draftContextRefsToRestore, setDraftContextRefsToRestore] = useState<CompanionContextRef[]>();
   const [selectedImage, setSelectedImage] = useState<SelectedImageDraft | null>(null);
   const [unavailableImages, setUnavailableImages] = useState<Set<string>>(() => new Set());
   const [consentVersion, setConsentVersion] = useState('');
@@ -253,6 +260,8 @@ export function useCompanionSession(params: {
   const imageUploadController = useRef<AbortController | null>(null);
   const conversationRefreshes = useRef(new Map<string, Promise<CompanionConversationView | null>>());
   const currentConversationId = useRef(initialConversationId ?? '');
+  const composerDraftActor = useRef(actorId);
+  const composerDraftStorageReady = useRef(!actorId);
   const conversationGeneration = useRef(0);
   const turnPaginationConversation = useRef('');
   const contextSelectionVersion = useRef(0);
@@ -394,18 +403,32 @@ export function useCompanionSession(params: {
   suppressDraftRestoreRef.current = suppressDraftConversationRestore;
 
   const restoreWorkspaceDraft = useCallback((content: Extract<WorkspaceDraftContent, { mode: 'COMPANION' }> | null) => {
+    if (composerDraftActor.current !== actorId) return;
     const activeTargetId = currentConversationId.current || initialConversationId;
     if (draftEditVersionRef.current > 0) return;
     if (suppressDraftRestoreRef.current && !activeTargetId && content?.conversationId) {
-      setRestoringWorkspaceContext(false);
+      const newConversationSnapshot = actorId ? readBrowserCompanionDraftSnapshot(actorId, '') : null;
+      setDraft(newConversationSnapshot?.text ?? '');
+      setDraftContextRefsToRestore(newConversationSnapshot?.contextRefs);
+      setRestoringWorkspaceContext(Boolean(newConversationSnapshot?.contextRefs?.length));
+      composerDraftStorageReady.current = true;
       return;
     }
     if (activeTargetId && content && content.conversationId !== activeTargetId) {
-      setRestoringWorkspaceContext(false);
+      const targetSnapshot = actorId ? readBrowserCompanionDraftSnapshot(actorId, activeTargetId) : null;
+      setDraft(targetSnapshot?.text ?? '');
+      setDraftContextRefsToRestore(targetSnapshot?.contextRefs);
+      setRestoringWorkspaceContext(Boolean(targetSnapshot?.contextRefs?.length));
+      composerDraftStorageReady.current = true;
       return;
     }
-    setDraft(content?.text ?? '');
-    setRestoringWorkspaceContext(Boolean(content?.contextRefs?.length));
+    const targetId = activeTargetId || content?.conversationId || '';
+    const snapshot = actorId ? readBrowserCompanionDraftSnapshot(actorId, targetId) : null;
+    setDraft(snapshot?.text ?? content?.text ?? '');
+    const contextRefs = snapshot?.contextRefs ?? content?.contextRefs;
+    setDraftContextRefsToRestore(contextRefs);
+    setRestoringWorkspaceContext(Boolean(contextRefs?.length));
+    composerDraftStorageReady.current = true;
     if (content?.conversationId && !initialConversationId && !currentConversationId.current && !suppressDraftRestoreRef.current) {
       currentConversationId.current = content.conversationId;
       setConversationId(content.conversationId);
@@ -423,13 +446,19 @@ export function useCompanionSession(params: {
       setActionPending(false);
     }
     setHasPending(Boolean(content?.pendingSubmit?.requestId));
-  }, [initialConversationId]);
+  }, [actorId, initialConversationId]);
 
   const workspaceDraft = useAgentWorkspaceDraft('COMPANION', actorId, restoreWorkspaceDraft);
   const { save: saveWorkspaceDraft, clear: clearWorkspaceDraft, editVersion: draftEditVersion, status: workspaceDraftStatus } = workspaceDraft;
   const [editBaseline, setEditBaseline] = useState(0);
   const draftEditVersionRef = useRef(0);
   draftEditVersionRef.current = draftEditVersion;
+
+  useEffect(() => {
+    if (composerDraftActor.current === actorId) return;
+    composerDraftActor.current = actorId;
+    composerDraftStorageReady.current = !actorId;
+  }, [actorId]);
 
   const selectedPublicContextRefs = useMemo(() => selectedContexts.flatMap(({ ref }) =>
     ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP' || ref.kind === 'ITEM' && !ref.roadmapId ? [ref] : []), [selectedContexts]);
@@ -462,11 +491,32 @@ export function useCompanionSession(params: {
     && !hasDraftContent && workspaceDraft.view?.content !== null && draftEditVersion > editBaseline;
 
   const beforeSwitch = useCallback(async () => {
+    if (!canNavigateFromCompanionConversation({
+      busy,
+      activeTurnPending,
+      hasPending: hasPending || Boolean(pending.current),
+      actionPending,
+      hasPendingFeedback,
+    })) {
+      setError('Đang xác nhận yêu cầu hiện tại. Hãy chờ trạng thái được đồng bộ trước khi chuyển.');
+      return false;
+    }
     if (!workspaceContentChanged) return true;
     const saved = await saveWorkspaceDraft(workspaceContent);
     if (!saved) setError('Chưa lưu được bản nháp. Hãy giải quyết trạng thái lưu trước khi chuyển.');
     return saved;
-  }, [workspaceContentChanged, workspaceContent, saveWorkspaceDraft]);
+  }, [actionPending, activeTurnPending, busy, hasPending, hasPendingFeedback, workspaceContentChanged, workspaceContent, saveWorkspaceDraft]);
+
+  useEffect(() => {
+    if (!actorId || composerDraftActor.current !== actorId || !composerDraftStorageReady.current) return;
+    const contextRefs = selectedContexts.length
+      ? selectedContexts.map(({ ref }) => ref)
+      : restoringWorkspaceContext ? draftContextRefsToRestore : undefined;
+    writeBrowserCompanionDraftSnapshot(actorId, conversationId, {
+      text: draft,
+      ...(contextRefs ? { contextRefs } : {}),
+    });
+  }, [actorId, conversationId, draft, draftContextRefsToRestore, restoringWorkspaceContext, selectedContexts]);
 
   useEffect(() => {
     if (['conflict', 'saving', 'error', 'loading'].includes(workspaceDraftStatus)) return;
@@ -482,7 +532,7 @@ export function useCompanionSession(params: {
   }, [clearWorkspaceDraft, draftEditVersion, saveWorkspaceDraft, shouldClearEmptyDraft, workspaceContent, workspaceContentChanged, workspaceDraftStatus]);
 
   useEffect(() => {
-    const refs = workspaceDraft.view?.content?.mode === 'COMPANION' ? workspaceDraft.view.content.contextRefs : undefined;
+    const refs = draftContextRefsToRestore ?? (workspaceDraft.view?.content?.mode === 'COMPANION' ? workspaceDraft.view.content.contextRefs : undefined);
     if (!restoringWorkspaceContext || !refs?.length || selectedContexts.length) return;
     const selectionVersion = contextSelectionVersion.current;
     void api<CompanionContextResolution>('/contexts/resolve', { method: 'POST', body: JSON.stringify({ refs }) }).then(result => {
@@ -490,8 +540,10 @@ export function useCompanionSession(params: {
       const parsed = result.success ? companionContextResolutionSchema.safeParse(result.data) : null;
       if (parsed?.success && contextResolutionMatchesRefs(parsed.data, refs)) {
         setSelectedContexts(parsed.data.contexts);
+        setDraftContextRefsToRestore(undefined);
       } else {
         setError('Ngữ cảnh đã lưu không còn khả dụng. Hãy chọn lại nguồn công khai nếu cần.');
+        setDraftContextRefsToRestore(undefined);
         void saveWorkspaceDraft({
           mode: 'COMPANION',
           text: workspaceContent.text,
@@ -501,11 +553,12 @@ export function useCompanionSession(params: {
       setRestoringWorkspaceContext(false);
     }).catch(() => {
       if (alive.current && contextSelectionVersion.current === selectionVersion) {
+        setDraftContextRefsToRestore(undefined);
         setRestoringWorkspaceContext(false);
         setError('Chưa xác minh được ngữ cảnh đã lưu. Hãy chọn lại nguồn công khai trước khi gửi.');
       }
     });
-  }, [api, restoringWorkspaceContext, selectedContexts, workspaceDraft.view, saveWorkspaceDraft, workspaceContent]);
+  }, [api, draftContextRefsToRestore, restoringWorkspaceContext, selectedContexts, workspaceDraft.view, saveWorkspaceDraft, workspaceContent]);
 
   const restoreContextFromConversation = useCallback(async (view: CompanionConversationView) => {
     if (!actorId || preselect) return;
@@ -926,18 +979,32 @@ export function useCompanionSession(params: {
   const selectConversation = useCallback((id: string, resetTarget = true, pushUrl = false) => {
     const turnId = currentConversationId.current === id ? acceptedTurnId : null;
     if (resetTarget && currentConversationId.current !== id) {
+      const currentId = currentConversationId.current;
+      if (actorId) {
+        writeBrowserCompanionDraftSnapshot(actorId, currentId, {
+          text: draft,
+          contextRefs: selectedContexts.length
+            ? selectedContexts.map(({ ref }) => ref)
+            : restoringWorkspaceContext ? draftContextRefsToRestore ?? [] : [],
+        });
+      }
+      const savedDraft = workspaceDraft.view?.content?.mode === 'COMPANION'
+        && workspaceDraft.view.content.conversationId === id ? workspaceDraft.view.content : null;
+      const targetSnapshot = actorId ? readBrowserCompanionDraftSnapshot(actorId, id) : null;
+      const restoredContextRefs = targetSnapshot?.contextRefs ?? savedDraft?.contextRefs;
       conversationGeneration.current += 1;
       clearSelectedImage();
       contextSelectionVersion.current += 1;
       setEditBaseline(draftEditVersionRef.current);
       setFeedbackTask(null);
       setError('');
-      setDraft('');
+      setDraft(targetSnapshot?.text ?? savedDraft?.text ?? '');
       setOptimisticTurn(null);
       setBackupConsentVersion('');
       setSelectedContexts([]);
       setSelectedFocusSources(null);
-      setRestoringWorkspaceContext(false);
+      setDraftContextRefsToRestore(restoredContextRefs);
+      setRestoringWorkspaceContext(Boolean(restoredContextRefs?.length));
       setContextEpoch(value => value + 1);
       setConversation(null);
       setTurnCursor(undefined);
@@ -973,22 +1040,39 @@ export function useCompanionSession(params: {
         ...(pendingImg ? { pendingImageTurn: pendingImg } : {}),
       }));
     } catch { /* Best-effort session hint. */ }
-  }, [acceptedTurnId, clearSelectedImage, loadCloneFlows, onSyncUrlConversation, storageKey]);
+  }, [acceptedTurnId, actorId, clearSelectedImage, draft, draftContextRefsToRestore, loadCloneFlows, onSyncUrlConversation,
+    restoringWorkspaceContext, selectedContexts, storageKey, workspaceDraft.view]);
 
   const resetConversation = useCallback((options?: { syncUrl?: boolean; clearPersistedDraft?: boolean; pushUrl?: boolean }) => {
-    if (busy || activeTurnPending || hasPending || actionPending || hasPendingFeedback) return;
+    if (!canNavigateFromCompanionConversation({
+      busy,
+      activeTurnPending,
+      hasPending: hasPending || Boolean(pending.current),
+      actionPending,
+      hasPendingFeedback,
+    })) return;
+    if (actorId) {
+      writeBrowserCompanionDraftSnapshot(actorId, currentConversationId.current, {
+        text: draft,
+        contextRefs: selectedContexts.length
+          ? selectedContexts.map(({ ref }) => ref)
+          : restoringWorkspaceContext ? draftContextRefsToRestore ?? [] : [],
+      });
+    }
+    const newConversationSnapshot = actorId ? readBrowserCompanionDraftSnapshot(actorId, '') : null;
     conversationGeneration.current += 1;
     clearSelectedImage();
     setConversation(null);
     setConversationId('');
     setBackupConsentVersion('');
     setError('');
-    setDraft('');
+    setDraft(newConversationSnapshot?.text ?? '');
     setOptimisticTurn(null);
     setHasPending(false);
     setTurnsLoading(false);
     setTurnCursor(undefined);
-    setRestoringWorkspaceContext(false);
+    setDraftContextRefsToRestore(newConversationSnapshot?.contextRefs);
+    setRestoringWorkspaceContext(Boolean(newConversationSnapshot?.contextRefs?.length));
     setEditBaseline(draftEditVersionRef.current);
     setComposedOperatorSelection(null);
     setComposedAppendPlans(null);
@@ -1016,7 +1100,8 @@ export function useCompanionSession(params: {
     if (options?.syncUrl !== false) {
       onSyncUrlConversation(null, options?.pushUrl);
     }
-  }, [actionPending, activeTurnPending, busy, clearSelectedImage, clearWorkspaceDraft, hasPending, hasPendingFeedback, onSyncUrlConversation, replaceCloneFlows, storageKey]);
+  }, [actionPending, activeTurnPending, actorId, busy, clearSelectedImage, clearWorkspaceDraft, draft, draftContextRefsToRestore,
+    hasPending, hasPendingFeedback, onSyncUrlConversation, replaceCloneFlows, restoringWorkspaceContext, selectedContexts, storageKey]);
 
   const prevInitialConversationIdRef = useRef(initialConversationId);
   useEffect(() => {
@@ -1093,6 +1178,7 @@ export function useCompanionSession(params: {
   }, [actorId, api, applyCloneProposalView, catalog, conversation, lookupCloneProposal, refresh, saveCloneFlow]);
 
   const sendTurn = useCallback(async (textToSend: string, consentAccepted: boolean, backupAccepted = false) => {
+    const startedWithoutConversation = !currentConversationId.current;
     if (actionPending) return false;
     if (!actorId || !textToSend.trim() || !capabilities?.enabled || commandLock.current || activeTurnPending && !pending.current) return false;
     if (!currentConversationId.current && !feedbackTask && !newConversationEnabled) return false;
@@ -1386,6 +1472,7 @@ export function useCompanionSession(params: {
           sendAccepted = true;
           rememberAcceptedTurn(found.data.turnId);
           pending.current = null;
+          if (startedWithoutConversation) clearBrowserCompanionDraftSnapshot(actorId, '');
           setHasPending(false);
           setDraft((currentText) => clearSubmittedDraft(currentText, submittedText));
           clearSelectedImage(false);
@@ -1452,6 +1539,7 @@ export function useCompanionSession(params: {
         sendAccepted = true;
         rememberAcceptedTurn(acceptedTurnRes.data.turnId);
         pending.current = null;
+        if (startedWithoutConversation) clearBrowserCompanionDraftSnapshot(actorId, '');
         setDraft(currentText => clearSubmittedDraft(currentText, submittedText));
         clearSelectedImage(false);
         await refresh(current.conversationId, true);
@@ -2168,22 +2256,49 @@ export function useCompanionSession(params: {
   useEffect(() => {
     if (!conversationId || !actorId || !activeTurnId) return;
     let cancelled = false;
+    let polling = false;
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
-    const poll = async () => {
-      const turn = await refreshActiveTurn(conversationId, activeTurnId);
-      if (cancelled) return;
-      if (!turn || pendingCompanionTurnStatus(visibleCompanionTurnStatus(turn))) {
-        attempts++;
-        timer = setTimeout(poll, Math.min(1000 + attempts * 200, 3000));
-      } else {
-        await refresh(conversationId);
-        void loadHistory();
-        if (acceptedTurnId === activeTurnId) rememberAcceptedTurn(null);
-      }
+    const schedule = (delay: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void poll(), delay);
     };
+    const poll = async () => {
+      if (cancelled || polling) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        schedule(3000);
+        return;
+      }
+      polling = true;
+      try {
+        const turn = await refreshActiveTurn(conversationId, activeTurnId);
+        if (cancelled) return;
+        if (!turn || pendingCompanionTurnStatus(visibleCompanionTurnStatus(turn))) {
+          attempts++;
+          schedule(Math.min(1000 + attempts * 200, 3000));
+        } else {
+          await refresh(conversationId);
+          void loadHistory();
+          if (acceptedTurnId === activeTurnId) rememberAcceptedTurn(null);
+        }
+      } finally { polling = false; }
+    };
+    const resume = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      clearTimeout(timer);
+      void poll();
+    };
+    window.addEventListener('focus', resume);
+    window.addEventListener('online', resume);
+    document.addEventListener('visibilitychange', resume);
     void poll();
-    return () => { cancelled = true; clearTimeout(timer); };
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('online', resume);
+      document.removeEventListener('visibilitychange', resume);
+    };
   }, [acceptedTurnId, activeTurnId, actorId, conversationId, loadHistory, pollEpoch, refresh, refreshActiveTurn, rememberAcceptedTurn]);
 
   const runningAgentTurnIds = useMemo(() => {
@@ -2411,7 +2526,11 @@ export function useCompanionSession(params: {
     turnsLoading,
     draft,
     optimisticTurn,
-    setDraft: (value: string) => { workspaceDraft.markEdited(); setDraft(value); },
+    setDraft: (value: string) => {
+      if (composerDraftActor.current === actorId) composerDraftStorageReady.current = true;
+      workspaceDraft.markEdited();
+      setDraft(value);
+    },
     selectedSkillRoadmapIds,
     setSelectedSkillRoadmapIds,
     selectedContexts,
@@ -2424,6 +2543,7 @@ export function useCompanionSession(params: {
     },
     setSelectedContexts: (contexts: ResolvedCompanionContext[]) => {
       contextSelectionVersion.current += 1;
+      setDraftContextRefsToRestore(undefined);
       persistContextCleared(conversationId, contexts.length === 0);
       workspaceDraft.markEdited();
       setSelectedContexts(contexts);

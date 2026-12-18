@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { companionKnowledgeBundleSchema } from '@lms/types';
 import {
   CompanionGrounding,
+  verifyCatalogItemPassagesCurrent,
+  isApprovedKnowledgeExportProfile,
   isCompanionSourcePolicyConfigured,
   projectCompanionAnswer,
   resetApprovedKnowledgeExportCacheForTests,
@@ -24,6 +26,13 @@ const refId = 'f395a798-da34-4623-801c-6eca4166183c';
 const roadmapId = '5748d044-4b56-41c4-b057-63e92dde44ac';
 const contextRef = { kind: 'MY_ROADMAP', id: roadmapId } as const;
 const fingerprint = 'a'.repeat(64);
+function stubExportPolicy(sources: Array<{ id: string; useBasis: string }>) {
+  vi.stubEnv('NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON', JSON.stringify({ version: 1, approvalId: 'test', approvalRef: 'test',
+    purposes: ['MAIN', 'STUDY', 'ANALYSIS'], profileIds: ['deepseek-v4-flash-dev', 'groq-gpt-oss-120b-dev'],
+    validFrom: '2026-01-01T00:00:00Z', validUntil: '2028-01-01T00:00:00Z',
+    sources: sources.map(source => ({ sourceId: source.id, metadataHash: sourceMetadataHash(source),
+      allowedFields: ['summary', 'scope', 'coreIdeas', 'examples'] })) }));
+}
 
 function bundle() {
   return companionKnowledgeBundleSchema.parse({ query: 'What is HTTP?', passages: [{
@@ -44,7 +53,8 @@ describe('Companion context grounding projection', () => {
   });
 
   it('ranks a matching passage above unrelated passages from a highly ranked selected Item', async () => {
-    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
+    const source = { id: 'source.sql', useBasis: 'APPROVED' };
+    stubExportPolicy([source]);
     const item = { id: 'sql', title: 'SQL', summary: 'Relational queries', content: { sourceIds: ['source.sql'],
       scope: 'Database overview', inScope: [], outOfScope: [], outcomes: [], examples: [],
       coreIdeas: [
@@ -55,13 +65,14 @@ describe('Companion context grounding projection', () => {
     const roadmap = { id: 'roadmap.sql', kind: 'SKILL_BASED', slug: 'sql', title: 'SQL', description: '', status: 'SUPPORTED',
       scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] }, placements: [{ itemId: 'sql' }] };
     vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items: [item], roadmaps: [roadmap] } } as any);
-    vi.mocked(getPublicRoadmapItem).mockResolvedValue({ item, sources: [{ id: 'source.sql', useBasis: 'APPROVED' }], resources: [], resourceMappings: [] } as any);
+    vi.mocked(getPublicRoadmapItem).mockResolvedValue({ item, sources: [source], resources: [], resourceMappings: [] } as any);
     const result = await retrieveCompanionKnowledge('NULL', new AbortController().signal, { selectedItemIds: ['sql'] });
     expect(result.passages[0]?.locator).toBe('coreIdea:null');
   });
 
   it('reads the selected public Item body when the current question has no lexical topic', async () => {
-    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
+    const source = { id: 'source.auth', useBasis: 'APPROVED' };
+    stubExportPolicy([source]);
     const item = { id: 'item.auth', title: 'Authentication and authorization', summary: 'Identity and permissions', aliases: [], tags: [],
       content: { sourceIds: ['source.auth'], scope: 'Application access', inScope: [], outOfScope: [], outcomes: [],
         coreIdeas: [{ id: 'distinction', title: 'Separate concerns', explanation: 'Authentication identifies the actor. Authorization checks access to a resource.', sourceIds: ['source.auth'] }],
@@ -69,7 +80,7 @@ describe('Companion context grounding projection', () => {
     const dataset = { items: [item], roadmaps: [{ id: 'roadmap.backend', slug: 'backend', title: 'Backend', description: '', kind: 'SKILL_BASED',
       status: 'SUPPORTED', scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] }, placements: [{ itemId: item.id }] }] };
     vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
-    vi.mocked(getPublicRoadmapItem).mockResolvedValue({ item, sources: [{ id: 'source.auth', useBasis: 'APPROVED' }], resources: [], resourceMappings: [] } as any);
+    vi.mocked(getPublicRoadmapItem).mockResolvedValue({ item, sources: [source], resources: [], resourceMappings: [] } as any);
 
     const result = await retrieveCompanionKnowledge('Explain this part again.', new AbortController().signal, { selectedItemIds: [item.id] } as any);
 
@@ -80,7 +91,6 @@ describe('Companion context grounding projection', () => {
   });
 
   it('withholds a selected Item whose source use basis is not approved', async () => {
-    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
     const item = { id: 'item.private-source', title: 'Access control', summary: 'Permissions', aliases: [], tags: [],
       content: { sourceIds: ['source.private'], scope: 'Access control', inScope: [], outOfScope: [], outcomes: [],
         coreIdeas: [{ id: 'rule', title: 'Authorization', explanation: 'SECRET_BODY', sourceIds: ['source.private'] }],
@@ -98,7 +108,6 @@ describe('Companion context grounding projection', () => {
   });
 
   it('does not use lexical matches from another Item when the explicitly selected Item is unavailable', async () => {
-    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
     const item = { id: 'item.sql', title: 'SQL', summary: 'SQL JOIN', aliases: [], tags: [],
       content: { sourceIds: ['source.sql'], scope: 'SQL JOIN', inScope: [], outOfScope: [], outcomes: [], coreIdeas: [] } };
     vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items: [item], roadmaps: [{ id: 'roadmap.sql', slug: 'sql', title: 'SQL', description: '',
@@ -112,13 +121,14 @@ describe('Companion context grounding projection', () => {
   });
 
   it.each(['GENERAL', 'GROUNDED'] as const)('filters unrelated resources inside a SQL item for a %s answer', async (evidence) => {
-    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
+    const source = { id: 'source.sql', useBasis: 'APPROVED', url: 'https://example.com/sql' };
+    stubExportPolicy([source]);
     const item: any = { id: 'item.sql', title: 'SQL', summary: 'SQL JOIN', aliases: [], tags: ['sql'],
       content: { sourceIds: ['source.sql'], scope: 'SQL JOIN', inScope: [], outOfScope: [], outcomes: [], coreIdeas: [] } };
     const resources = ['SQL JOIN tutorial', 'GraphQL subscriptions', 'GraphQL authorization', 'GraphQL security'].map((title, i) => ({
       id: `resource.${i}`, sourceId: `source.${i}`, title, language: 'en', level: 'beginner', kind: 'TUTORIAL', access: 'FREE', reviewStatus: 'REVIEWED',
     }));
-    const view: any = { item, sources: [{ id: 'source.sql', useBasis: 'APPROVED', url: 'https://example.com/sql' },
+    const view: any = { item, sources: [source,
       ...resources.map((resource, i) => ({ id: resource.sourceId, useBasis: 'APPROVED', url: `https://example.com/resource/${i}` }))], resources,
       resourceMappings: resources.map(resource => ({ itemId: item.id, resourceId: resource.id, supports: 'SQL item learning', outcomeIds: [], status: 'REVIEWED' })) };
     vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items: [item], roadmaps: [{ id: 'roadmap.sql', slug: 'sql',
@@ -411,7 +421,6 @@ describe('Approved knowledge export manifest and 8+4 retrieval regressions', () 
   });
 
   it('reserves evidence for all five selected Roadmaps before filling extra Item matches', async () => {
-    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
     const items = Array.from({ length: 5 }, (_, index) => {
       const id = `java-${index + 1}`;
       const sourceId = `source.${id}`;
@@ -419,6 +428,8 @@ describe('Approved knowledge export manifest and 8+4 retrieval regressions', () 
         content: { sourceIds: [sourceId], scope: 'Java concurrency', inScope: [], outOfScope: [], outcomes: [], examples: [],
           coreIdeas: [{ id: `idea-${index + 1}`, title: 'Java concurrency', explanation: `Java concurrency evidence ${index + 1}.`, sourceIds: [sourceId] }] } };
     });
+    const sources = items.map(item => ({ id: item.content.sourceIds[0]!, useBasis: 'APPROVED' }));
+    stubExportPolicy(sources);
     const roadmaps = items.map((item, index) => ({ id: `roadmap.java-${index + 1}`, kind: 'SKILL_BASED' as const,
       slug: `java-${index + 1}`, title: `Java roadmap ${index + 1}`, description: '', status: 'SUPPORTED',
       scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
@@ -426,7 +437,7 @@ describe('Approved knowledge export manifest and 8+4 retrieval regressions', () 
     vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items, roadmaps } } as any);
     vi.mocked(getPublicRoadmapItem).mockImplementation(async (itemId: string) => {
       const item = items.find(candidate => candidate.id === itemId)!;
-      return { item, sources: [{ id: item.content.sourceIds[0], useBasis: 'APPROVED' }], resources: [], resourceMappings: [] } as any;
+      return { item, sources: sources.filter(source => item.content.sourceIds.includes(source.id)), resources: [], resourceMappings: [] } as any;
     });
 
     const result = await retrieveCompanionKnowledgeWithDiagnostics('Java concurrency', new AbortController().signal,
@@ -450,11 +461,11 @@ describe('Approved knowledge export manifest and 8+4 retrieval regressions', () 
   });
 
   it('leaves a selected Roadmap ungrounded when its only match is unauthorized or absent', async () => {
-    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["APPROVED"]');
     const makeItem = (id: string, title: string, sourceId: string) => ({ id, title, summary: title, aliases: [], tags: [],
       content: { sourceIds: [sourceId], scope: title, inScope: [], outOfScope: [], outcomes: [], examples: [],
         coreIdeas: [{ id: `${id}-idea`, title, explanation: `${title} details.`, sourceIds: [sourceId] }] } });
     const items = [makeItem('java-a', 'Java concurrency', 'source.a'), makeItem('java-b', 'Java concurrency', 'source.b')];
+    stubExportPolicy([{ id: 'source.a', useBasis: 'APPROVED' }]);
     const roadmaps = items.map((item, index) => ({ id: `roadmap-${index ? 'b' : 'a'}`, kind: 'SKILL_BASED' as const,
       slug: `java-${index ? 'b' : 'a'}`, title: 'Java concurrency', description: '', status: 'SUPPORTED',
       scope: { audience: '', inScope: [], outOfScope: [], entryAssumptions: [], outcomes: [] },
@@ -474,6 +485,52 @@ describe('Approved knowledge export manifest and 8+4 retrieval regressions', () 
     items[1] = makeItem('java-b', 'Rust ownership', 'source.b');
     const unmatched = await retrieveCompanionKnowledgeWithDiagnostics('Java concurrency', new AbortController().signal, options);
     expect([...new Set(unmatched.bundle.passages.map(passage => passage.target.kind === 'ITEM' ? passage.target.itemId : ''))]).toEqual(['java-a']);
+  });
+
+  it('does not let the legacy use-basis allowlist export a source absent from the provider manifest', async () => {
+    const { dataset, srcs } = buildCatalogFixture();
+    vi.stubEnv('COMPANION_APPROVED_SOURCE_USE_BASES', '["Reference documentation for Unapproved Source"]');
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    vi.mocked(getPublicRoadmapItem).mockImplementation(async (itemId: string) => {
+      const item = dataset.items.find(candidate => candidate.id === itemId);
+      if (!item) return null;
+      return { item, sources: srcs.filter(source => item.content.sourceIds.includes(source.id)), resources: [], resourceMappings: [] } as any;
+    });
+
+    const result = await retrieveCompanionKnowledgeWithDiagnostics('Nội dung chưa cấp quyền', new AbortController().signal,
+      { selectedItemIds: ['hidden-unapproved'], purpose: 'MAIN' });
+
+    expect(result.bundle.passages).toEqual([]);
+    expect(result.diagnostics.omissions).toContainEqual({ itemId: 'hidden-unapproved', locator: expect.any(String), reason: 'RIGHTS_REQUIRED' });
+  });
+
+  it('requires the actual dispatch profile to remain authorized at final passage verification', async () => {
+    const { dataset, srcs, exportPolicy } = buildCatalogFixture();
+    vi.stubEnv('NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON', JSON.stringify(exportPolicy));
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
+    vi.mocked(getPublicRoadmapItem).mockImplementation(async (itemId: string) => {
+      const item = dataset.items.find(candidate => candidate.id === itemId);
+      if (!item) return null;
+      return { item, sources: srcs.filter(source => item.content.sourceIds.includes(source.id)), resources: [], resourceMappings: [] } as any;
+    });
+    const retrieved = await retrieveCompanionKnowledgeWithDiagnostics('SQL JOIN', new AbortController().signal,
+      { selectedItemIds: ['sql-joins'], purpose: 'MAIN' });
+    const passage = retrieved.bundle.passages.find(item => item.target.kind === 'ITEM')!;
+    const checked = [{ itemId: passage.target.kind === 'ITEM' ? passage.target.itemId : '', locator: passage.locator,
+      contentFingerprint: passage.contentHash, text: passage.text }];
+
+    expect(await verifyCatalogItemPassagesCurrent(checked, new AbortController().signal,
+      { purpose: 'MAIN', profileId: 'deepseek-v4-flash-dev' })).toBe(true);
+    expect(await verifyCatalogItemPassagesCurrent(checked, new AbortController().signal,
+      { purpose: 'MAIN', profileId: 'unapproved-profile' })).toBe(false);
+    expect(isApprovedKnowledgeExportProfile('deepseek-v4-flash-dev', 'MAIN')).toBe(true);
+    expect(isApprovedKnowledgeExportProfile(undefined, 'MAIN')).toBe(false);
+    expect(isApprovedKnowledgeExportProfile('unapproved-profile', 'MAIN')).toBe(false);
+
+    vi.stubEnv('NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON', JSON.stringify({ ...exportPolicy, profileIds: ['groq-gpt-oss-120b-dev'] }));
+    expect(await verifyCatalogItemPassagesCurrent(checked, new AbortController().signal,
+      { purpose: 'MAIN', profileId: 'deepseek-v4-flash-dev' })).toBe(false);
+    expect(isApprovedKnowledgeExportProfile('deepseek-v4-flash-dev', 'MAIN')).toBe(false);
   });
 
   it('WP3/B06: abstains when candidate passages have zero direct concept overlap and prefers ROLE_BASED for role queries', async () => {
@@ -646,4 +703,11 @@ describe('Approved knowledge export manifest and 8+4 retrieval regressions', () 
     const nestRes = await retrieveCompanionKnowledgeWithDiagnostics('So sánh NestJS Express và Fastify khi giữ Multer upload file', new AbortController().signal);
     expect(nestRes.bundle.passages.some(p => p.target.kind === 'ITEM' && p.target.itemId === 'fastapi-files')).toBe(false);
   });
+});
+
+it('rejects a missing item from the same fresh snapshot without another owner GET', async () => {
+  vi.mocked(getPublicRoadmapCatalog).mockClear();
+  expect(await verifyCatalogItemPassagesCurrent([{ itemId: 'absent', locator: 'a', contentFingerprint: 'b' }],
+    new AbortController().signal, {}, { dataset: { roadmaps: [], items: [] } } as never)).toBe(false);
+  expect(getPublicRoadmapCatalog).not.toHaveBeenCalled();
 });

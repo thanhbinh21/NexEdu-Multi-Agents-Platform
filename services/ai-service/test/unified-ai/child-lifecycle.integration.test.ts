@@ -1,16 +1,17 @@
+import * as scheduling from '../../src/learning-research/research-scheduling.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { closeCache, initCache } from '@lms/cache';
+import { closeCache, initCache, getCacheClient } from '@lms/cache';
 import { createProducer, type Producer } from '@lms/kafka-client';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { aiBackgroundJobSchema, aiBackgroundJobV4Schema, parseAiBackgroundJobEnvelope, type ChildTaskBindingV1 } from '@lms/types';
+import { childTaskBindingV1Schema, aiBackgroundJobSchema, aiBackgroundJobV4Schema, parseAiBackgroundJobEnvelope, type ChildTaskBindingV1 } from '@lms/types';
 import { resolveDevelopmentTarget, verifyDevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 import { configureAiRuntimeEnvironment, loadLocalEnv } from '../../src/runtime-bootstrap.js';
 import { PrismaService } from '../../src/infrastructure/prisma/prisma.service.js';
 import { ChildTaskService } from '../../src/agent-core/child-task.service.js';
 import { UnifiedRunLedger } from '../../src/agent-core/unified-run.js';
 import { AI_BACKGROUND_TOPICS, enqueueBackgroundJobV4 } from '../../src/learning-operator/jobs/background-job-outbox.js';
-import { RedisBackgroundWorkerPermitStore } from '../../src/learning-operator/jobs/background-worker-permit.store.js';
+import { RedisBackgroundWorkerPermitStore, policyPermitKeys } from '../../src/learning-operator/jobs/background-worker-permit.store.js';
 import { analysisIntent, bindAnalysisResult } from '../../src/learning-research/knowledge-analyst.js';
 import { buildAiProviderRouteSetConsent } from '../../src/agent-core/policies/canonical-routes.js';
 import { Prisma } from '../../src/generated/prisma/index.js';
@@ -95,8 +96,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     await closeCache().catch(() => undefined);
   }, 180_000);
 
-  async function seedParentAndChild(opts: { childStatus?: 'QUEUED' | 'RUNNING' | 'CANCELLED'; expiredLease?: boolean; allocationStatus?: 'RESERVED' | 'SENT'; deliveryExpired?: boolean; deadlineMs?: number } = {}) {
-    const ownerId = randomUUID();
+  async function seedParentAndChild(opts: { delegateGoal?: string; ownerId?: string; childStatus?: 'QUEUED' | 'RUNNING' | 'CANCELLED'; expiredLease?: boolean; allocationStatus?: 'RESERVED' | 'SENT'; deliveryExpired?: boolean; deadlineMs?: number } = {}) {
+    const ownerId = opts.ownerId ?? randomUUID();
     const conversationId = randomUUID();
     const turnId = randomUUID();
     const runId = randomUUID();
@@ -117,8 +118,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
       turnId,
       runId,
       purpose: 'MAIN' as const,
-      goal: 'Compare SQL JOIN and PostgreSQL CTEs',
-      goalHash: serviceBodyHash('Compare SQL JOIN and PostgreSQL CTEs'),
+      goal: opts.delegateGoal ?? 'Compare SQL JOIN and PostgreSQL CTEs',
+      goalHash: serviceBodyHash(opts.delegateGoal ?? 'Compare SQL JOIN and PostgreSQL CTEs'),
       constraints: [],
       selectedRefIds: [],
       candidateOrder: [],
@@ -191,7 +192,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
         termsVersion: routeSet.approvedRoutes[0]!.termsVersion,
         policyVersion: 'unified-ai-v1',
         consentRevision: 1,
-        reservedGenerates: 1,
+        reservedGenerates: opts.delegateGoal ? 0 : 1,
         usedGenerates: 0,
         deadlineAt,
         payloadExpiresAt: expiresAt,
@@ -199,6 +200,19 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
       },
     });
 
+    if (opts.delegateGoal) {
+      const { service } = childServiceWithScriptedCpm();
+      const delegate = () => service.delegate({ userId: ownerId, userRole: 'learner', traceId: randomUUID() },
+        parentRun, { schemaVersion: 2, kind: 'DELEGATE', goal: packet.goal, childKind: 'KNOWLEDGE_ANALYST' }, fullPacket as never);
+      const { taskId } = await delegate();
+      const row = await prisma.aiAgentJobOutbox.findFirstOrThrow({ where: { dedupeKey: { startsWith: 'v4:RUN_CHILD:' + taskId + ':' } } });
+      createdOutboxIds.push(row.id);
+      expect((await delegate()).taskId).toBe(taskId);
+      const child = await prisma.aiChildTask.findUniqueOrThrow({ where: { id: taskId }, include: { allocation: true } });
+      await prisma.aiAgentJobOutbox.update({ where: { id: row.id }, data: { deliveryState: 'DELIVERED' } });
+      return { ownerId, conversationId, runId, childId: taskId, providerRequestId: child.allocation.providerRequestId!,
+        fullPacket, binding: childTaskBindingV1Schema.parse(child.binding), runJob: aiBackgroundJobV4Schema.parse(row.job) };
+    }
     const intent = analysisIntent(parentRun, fullPacket as any, providerRequestId, routeSet);
     const allocation = await prisma.aiRunStepReservation.create({
       data: {
@@ -494,6 +508,70 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     expect(artifacts).toHaveLength(1);
     expect(artifacts[0]!.status).toBe('AVAILABLE');
   }, 30_000);
+
+  it.runIf(process.env.RUN_LOCAL_PERMIT_TESTS === 'true')('runs five Analyst children for one actor while the sixth waits without submitting', async () => {
+    expect(new URL(process.env.CACHE_REDIS_URL!).hostname).toBe('127.0.0.1');
+    const ownerId = randomUUID();
+    const cases = [];
+    for (const subject of ['indexes', 'joins', 'transactions', 'views', 'triggers', 'constraints']) {
+      cases.push(await seedParentAndChild({ ownerId, delegateGoal: 'Analyze SQL ' + subject }));
+    }
+    expect(new Set(cases.map(ctx => ctx.childId)).size).toBe(6);
+    const policy = { ...scheduling.DEFAULT_CAPACITY_POLICY, researchSlots: 5, researchExecutionsPerActor: 5,
+      revision: 100000 + Math.floor(Math.random() * 100000) };
+    const loader = vi.spyOn(scheduling, 'loadAuthorityCapacityPolicy').mockReturnValue(policy);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let active = 0;
+    let submits = 0;
+    const services = cases.map(ctx => childServiceWithScriptedCpm({
+      onSubmit: async () => {
+        submits++;
+        active++;
+        await gate;
+        active--;
+        return { requestId: ctx.providerRequestId, status: 'SETTLED', result: { mode: 'JSON_INTENT',
+          decision: { schemaVersion: 3, title: 'Comparison', summary: 'SQL summary', body: 'SQL joins relate tables.',
+            recommendation: { optionIds: [], summary: 'Practice SQL.', conditions: [], sourceRefIds: [] },
+            sourceRefIds: [], limitations: [] } } };
+      },
+    }).service);
+    const chat = { ownerId, writerGeneration, targetId: randomUUID(), conversationId: randomUUID(), leaseToken: 1 };
+    const total = policyPermitKeys(chat, policy, 'INTERACTIVE')[0]!;
+    const redis = getCacheClient()!;
+    const running = cases.slice(0, 5).map((ctx, i) => services[i]!.handle(ctx.runJob, permits));
+    try {
+      await vi.waitFor(() => expect(active).toBe(5), { timeout: 10000 });
+      expect(await prisma.aiChildTask.count({ where: { ownerId, status: 'RUNNING', leaseUntil: { gt: new Date() } } })).toBe(5);
+      expect(await redis.zCard(total)).toBe(5);
+      expect((await permits.reserveWithPolicy(chat, policy, 'INTERACTIVE')).acquired).toBe(true);
+      try { expect(await redis.zCard(total)).toBe(6); }
+      finally { await permits.releaseWithPolicy(chat, policy, 'INTERACTIVE'); }
+      await services[5]!.handle(cases[5]!.runJob, permits);
+      expect(submits).toBe(5);
+      expect(await prisma.aiChildTask.count({ where: { ownerId, status: 'QUEUED' } })).toBe(1);
+    } finally {
+      release();
+      loader.mockRestore();
+      await Promise.all(running);
+      const joins = await prisma.aiAgentJobOutbox.findMany({ where: { OR: cases.map(ctx => ({
+        dedupeKey: { startsWith: 'v4:JOIN_CHILD:' + ctx.childId + ':' },
+      })) }, select: { id: true } });
+      createdOutboxIds.push(...joins.map(row => row.id));
+    }
+    expect(await prisma.aiChildTask.count({ where: { ownerId, status: 'COMPLETED' } })).toBe(5);
+    expect(await prisma.aiUnifiedRun.count({ where: { ownerId, usedGenerates: 1 } })).toBe(5);
+    expect(await redis.zCard(total)).toBe(0);
+    // Simulate a stopped worker by letting its short, isolated lease expire.
+    expect((await permits.reserveWithPolicy(chat, policy, 'INTERACTIVE', 100)).acquired).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 160));
+    const replacement = { ...chat, leaseToken: 2 };
+    expect((await permits.reserveWithPolicy(replacement, policy, 'INTERACTIVE')).acquired).toBe(true);
+    await permits.releaseWithPolicy(chat, policy, 'INTERACTIVE');
+    expect(await redis.zCard(total)).toBe(1);
+    await permits.releaseWithPolicy(replacement, policy, 'INTERACTIVE');
+    expect(await redis.zCard(total)).toBe(0);
+  }, 30000);
 
   it('recovers crashed SENT lease by lookup without duplicate submit and holds UNKNOWN without replay', async () => {
     const settledCrash = await seedParentAndChild({ childStatus: 'RUNNING', expiredLease: true, allocationStatus: 'SENT' });

@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import {
   aiStudySessionViewV1Schema,
+  aiUnifiedHistoryPageV1Schema,
+  aiUnifiedTaskPageV1Schema,
   aiUnifiedArtifactViewV1Schema,
   aiUnifiedTaskRefV1Schema,
   type AiAnySourceRef,
@@ -20,7 +22,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { newPersonalCommandId, personalApi } from '../personal-client';
 import { CompanionMarkdown, formatCompanionDisplayText, formatInlineText } from './companion-markdown';
-import { workspaceLinkUnavailable, type UnifiedWorkspaceFocus } from './agent-workspace-state';
+import { workspaceLinkUnavailable, workspaceProjectionRetryDelay, type UnifiedWorkspaceFocus } from './agent-workspace-state';
 
 function isSafeDisplayHref(href: string | undefined): href is string {
   return Boolean(href && (/^https?:\/\//iu.test(href) || /^\/(?!\/)/u.test(href)));
@@ -36,33 +38,72 @@ type FocusReadback =
 const endpoint = { session: 'sessions', job: 'tasks', artifact: 'artifacts' } as const;
 const focusHeading = { session: 'Phiên ôn tập', job: 'Tác vụ phân tích', artifact: 'Kết quả phân tích' } as const;
 
+export type UnifiedWorkspaceFocusRead =
+  | { kind: 'success'; result: FocusReadback }
+  | { kind: 'failure'; code: number };
+
+export async function readUnifiedWorkspaceFocusOutcome(
+  actorId: string,
+  conversationId: string,
+  focus: ReadFocus,
+  signal: AbortSignal,
+): Promise<UnifiedWorkspaceFocusRead> {
+  const resourcePath = `/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/${endpoint[focus.kind]}/${encodeURIComponent(focus.id)}`;
+  const readResource = async () => personalApi<unknown>(resourcePath, { method: 'GET', signal }, actorId);
+  let response = await readResource();
+  if (signal.aborted) return { kind: 'failure', code: 0 };
+  if (!response.success && response.code === 404) {
+    const query = new URLSearchParams({ limit: '50', conversationId });
+    const projectionPath = focus.kind === 'job'
+      ? '/api/learning-companion/tasks'
+      : '/api/learning-companion/history';
+    if (focus.kind !== 'job') query.set('kind', focus.kind === 'session' ? 'STUDY_SESSION' : 'ARTIFACT');
+    const projection = await personalApi<unknown>(`${projectionPath}?${query}`, { method: 'GET', signal }, actorId);
+    if (signal.aborted) return { kind: 'failure', code: 0 };
+    const page = projection.success
+      ? focus.kind === 'job'
+        ? aiUnifiedTaskPageV1Schema.safeParse(projection.data)
+        : aiUnifiedHistoryPageV1Schema.safeParse(projection.data)
+      : null;
+    if (!page?.success) return { kind: 'failure', code: projection.code || 502 };
+    const listed = page.data.items.find((item) => item.id === focus.id && item.conversationId === conversationId);
+    if (!listed) return { kind: 'failure', code: 404 };
+    if (focus.kind === 'job') return { kind: 'success', result: { kind: 'job', data: listed as AiUnifiedTaskRefV1 } };
+    response = await readResource();
+    if (signal.aborted) return { kind: 'failure', code: 0 };
+  }
+  if (!response.success) return { kind: 'failure', code: response.code };
+  const matches = (data: { id: string; conversationId: string }) => data.id === focus.id && data.conversationId === conversationId;
+  switch (focus.kind) {
+    case 'session': {
+      const view = aiStudySessionViewV1Schema.safeParse(response.data);
+      return view.success && matches(view.data)
+        ? { kind: 'success', result: { kind: focus.kind, data: view.data } }
+        : { kind: 'failure', code: view.success ? 404 : 502 };
+    }
+    case 'job': {
+      const view = aiUnifiedTaskRefV1Schema.safeParse(response.data);
+      return view.success && matches(view.data)
+        ? { kind: 'success', result: { kind: focus.kind, data: view.data } }
+        : { kind: 'failure', code: view.success ? 404 : 502 };
+    }
+    case 'artifact': {
+      const view = aiUnifiedArtifactViewV1Schema.safeParse(response.data);
+      return view.success && matches(view.data)
+        ? { kind: 'success', result: { kind: focus.kind, data: view.data } }
+        : { kind: 'failure', code: view.success ? 404 : 502 };
+    }
+  }
+}
+
 export async function readUnifiedWorkspaceFocus(
   actorId: string,
   conversationId: string,
   focus: ReadFocus,
   signal: AbortSignal,
 ): Promise<FocusReadback | null> {
-  const result = await personalApi<unknown>(
-    `/api/learning-companion/conversations/${encodeURIComponent(conversationId)}/${endpoint[focus.kind]}/${encodeURIComponent(focus.id)}`,
-    { method: 'GET', signal },
-    actorId,
-  );
-  if (!result.success || signal.aborted) return null;
-  const matches = (data: { id: string; conversationId: string }) => data.id === focus.id && data.conversationId === conversationId;
-  switch (focus.kind) {
-    case 'session': {
-      const view = aiStudySessionViewV1Schema.safeParse(result.data);
-      return view.success && matches(view.data) ? { kind: focus.kind, data: view.data } : null;
-    }
-    case 'job': {
-      const view = aiUnifiedTaskRefV1Schema.safeParse(result.data);
-      return view.success && matches(view.data) ? { kind: focus.kind, data: view.data } : null;
-    }
-    case 'artifact': {
-      const view = aiUnifiedArtifactViewV1Schema.safeParse(result.data);
-      return view.success && matches(view.data) ? { kind: focus.kind, data: view.data } : null;
-    }
-  }
+  const outcome = await readUnifiedWorkspaceFocusOutcome(actorId, conversationId, focus, signal);
+  return outcome.kind === 'success' ? outcome.result : null;
 }
 
 export const unifiedTaskStatusText: Record<AiUnifiedTaskRefV1['status'], string> = {
@@ -375,6 +416,9 @@ export function UnifiedWorkspaceFocusPanel({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [request, setRequest] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; result: FocusReadback | null }>();
+  const [failedReads, setFailedReads] = useState(0);
+  const failedReadsRef = useRef(0);
+  const [pollFailure, setPollFailure] = useState<'ACCESS' | 'NOT_FOUND' | 'RETRY' | null>(null);
   const [busy, setBusy] = useState(false);
   const [sessionAction, setSessionAction] = useState<string>();
   const submitting = useRef(false);
@@ -397,27 +441,60 @@ export function UnifiedWorkspaceFocusPanel({
   const shouldPollJob = view?.kind === 'job' && (view.data.status === 'QUEUED' || view.data.status === 'RUNNING');
 
   useEffect(() => {
-    const onOnline = () => setRequest((value) => value + 1);
+    const onOnline = () => {
+      if (shouldPollSession || shouldPollJob || pollFailure === 'RETRY') {
+        failedReadsRef.current = 0;
+        setFailedReads(0);
+        setPollFailure(null);
+        setRequest((value) => value + 1);
+      }
+    };
     const onFocus = () => {
-      if (shouldPollSession || shouldPollJob) setRequest((value) => value + 1);
+      onOnline();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') onOnline();
     };
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [shouldPollJob, shouldPollSession]);
+  }, [pollFailure, shouldPollJob, shouldPollSession]);
 
   useEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
-    void readUnifiedWorkspaceFocus(actorId, conversationId, { kind, id }, signal).then((result) => {
-      if (!controller.signal.aborted) {
+    void readUnifiedWorkspaceFocusOutcome(actorId, conversationId, { kind, id }, signal).then((outcome) => {
+      if (controller.signal.aborted) return;
+      if (outcome.kind === 'failure') {
+        if (outcome.code === 401 || outcome.code === 403) {
+          failedReadsRef.current = 6;
+          setFailedReads(6);
+          setPollFailure('ACCESS');
+          setLoaded({ key: focusKey, result: null });
+        } else if (outcome.code === 404) {
+          failedReadsRef.current = 6;
+          setFailedReads(6);
+          setPollFailure('NOT_FOUND');
+          setLoaded({ key: focusKey, result: null });
+        } else {
+          const nextFailure = failedReadsRef.current + 1;
+          failedReadsRef.current = nextFailure;
+          setFailedReads(nextFailure);
+          if (nextFailure >= 5) setPollFailure('RETRY');
+        }
+        return;
+      }
+      failedReadsRef.current = 0;
+      setFailedReads(0);
+      setPollFailure(null);
+      const result = outcome.result;
+      {
         setLoaded((prev) => {
-          if (result === null && prev?.key === focusKey && prev.result !== null) {
-            return { ...prev };
-          }
           if (result?.kind === 'session' && prev?.key === focusKey && prev.result?.kind === 'session'
             && result.data.revision < prev.result.data.revision) {
             return { ...prev };
@@ -430,10 +507,21 @@ export function UnifiedWorkspaceFocusPanel({
   }, [actorId, conversationId, focusKey, id, kind, request]);
 
   useEffect(() => {
-    if (!shouldPollSession && !shouldPollJob) return;
-    const timer = setTimeout(() => setRequest((value) => value + 1), shouldPollSession ? 1800 : 3000);
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (!shouldPollSession && !shouldPollJob && failedReads === 0) return;
+    const retryDelay = failedReads > 0 ? workspaceProjectionRetryDelay(failedReads) : null;
+    if (failedReads > 0 && retryDelay === null) return;
+    const timer = setTimeout(() => setRequest((value) => value + 1), retryDelay ?? (shouldPollSession ? 1800 : 3000));
     return () => clearTimeout(timer);
-  }, [loaded, shouldPollJob, shouldPollSession]);
+  }, [failedReads, loaded, shouldPollJob, shouldPollSession]);
+
+  const retryFocusRead = () => {
+    failedReadsRef.current = 0;
+    setFailedReads(0);
+    setPollFailure(null);
+    setErrorMsg('');
+    setRequest((value) => value + 1);
+  };
 
   const runSessionAction = async (
     action: 'responses' | 'hints' | 'reveal' | 'next' | 'finish' | 'cancel',
@@ -539,8 +627,14 @@ export function UnifiedWorkspaceFocusPanel({
           </div>
         </div>
         {errorMsg && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{errorMsg}</p>}
+        {pollFailure && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <span>{pollFailure === 'ACCESS' ? 'Bạn không còn quyền xem nội dung này.'
+            : pollFailure === 'NOT_FOUND' ? 'Không tìm thấy nội dung trong hội thoại hoặc danh sách tác vụ.'
+              : 'Chưa thể cập nhật trạng thái sau nhiều lần thử.'}</span>
+          <Button type="button" size="sm" variant="outline" onClick={retryFocusRead}>Tải lại trạng thái</Button>
+        </div>}
         {view === undefined && <p role="status" className="text-sm text-muted-foreground">Đang tải nội dung…</p>}
-        {view === null && <p role="alert" className="text-sm text-destructive">{workspaceLinkUnavailable}</p>}
+        {view === null && !pollFailure && <p role="alert" className="text-sm text-destructive">{workspaceLinkUnavailable}</p>}
         {view?.kind === 'job' && (
           <>
             <p role="status" className="text-sm text-muted-foreground">{unifiedTaskStatusText[view.data.status]}</p>

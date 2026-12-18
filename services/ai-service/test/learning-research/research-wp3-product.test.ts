@@ -844,6 +844,7 @@ describe('WP3 T3.3 · Agent 1 follow-up consumption (ResearchUseV1) & isolation 
         }),
       },
       learningCompanionConversation: {
+        findUnique: vi.fn(async () => currentTurnRow.conversation),
         findFirst: vi.fn(async () => currentTurnRow.conversation),
         update: vi.fn(async () => currentTurnRow.conversation),
       },

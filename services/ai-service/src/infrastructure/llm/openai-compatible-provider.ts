@@ -1012,6 +1012,16 @@ export class OpenAiCompatibleProviderAdapter {
         return withDetails({ result: { result: synth.data, model: profile.model, providerCalls: 1 }, usage, providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
       }
       if (prepared.kind === 'TEXT') {
+        if (request.purpose === 'career-intelligence') {
+          if (choice.finish_reason !== 'stop') throw malformed('CAREER_FINISH_INVALID');
+          let draft: unknown;
+          const content = message.content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/iu, '$1');
+          try { draft = JSON.parse(content); } catch { throw malformed('CAREER_JSON_INVALID'); }
+          if (!isRecord(draft)) throw malformed('CAREER_OBJECT_REQUIRED');
+          // Preserve nullable fields for the owner's operation-specific schema.
+          return withDetails({ result: { text: content, model: profile.model, providerCalls: 1 }, usage,
+            providerRequestId: responseId, responseHash, actualUsdMicros, reportedCostStatus });
+        }
         try {
           const parsedText = JSON.parse(message.content) as unknown;
           const cleanedText = JSON.stringify(stripNullFields(parsedText));

@@ -3,6 +3,7 @@ import { readCompanionCapabilities } from './companion-workspace-helpers';
 import type { PersonalRoadmapView } from '@lms/types';
 import {
   canRecoverRoadmapAction,
+  canNavigateFromCompanionConversation,
   canStartWorkspaceConversation,
   composeSlotFromIntent,
   isWorkspaceSubmitReady,
@@ -24,6 +25,7 @@ import {
   clampWorkspaceSplitRatio,
   selectUnifiedWorkspaceArchiveItems,
   workspaceProjectionRefreshInterval,
+  workspaceProjectionRetryDelay,
   isWorkspaceProjectionOwnerCurrent,
   projectWorkspaceProjectionState,
   commitWorkspaceProjectionState,
@@ -37,6 +39,18 @@ const taskId = '33333333-3333-4333-8333-333333333333';
 const taskOther = '44444444-4444-4444-8444-444444444444';
 
 describe('agent-workspace-state', () => {
+  it('allows a new chat after a turn is acknowledged while keeping unresolved submissions locked', () => {
+    expect(canNavigateFromCompanionConversation({
+      busy: true, activeTurnPending: true, hasPending: false, actionPending: false, hasPendingFeedback: false,
+    })).toBe(true);
+    expect(canNavigateFromCompanionConversation({
+      busy: true, activeTurnPending: false, hasPending: true, actionPending: false, hasPendingFeedback: false,
+    })).toBe(false);
+    expect(canNavigateFromCompanionConversation({
+      busy: false, activeTurnPending: false, hasPending: false, actionPending: true, hasPendingFeedback: false,
+    })).toBe(false);
+  });
+
   it('clamps a resizable chat pane to both minimum widths and disables split below the minimum', () => {
     expect(clampWorkspaceSplitRatio(0, 691)).toBeNull();
     expect(clampWorkspaceSplitRatio(0, 1000)).toBeCloseTo(320 / 988);
@@ -48,6 +62,13 @@ describe('agent-workspace-state', () => {
     expect(workspaceProjectionRefreshInterval({ active: false, error: false })).toBe(20_000);
     expect(workspaceProjectionRefreshInterval({ active: true, error: false })).toBe(3_000);
     expect(workspaceProjectionRefreshInterval({ active: false, error: true })).toBe(3_000);
+  });
+
+  it('backs off transient projection reads and stops automatic retries after five failures', () => {
+    expect([1, 2, 3, 4, 5].map((attempt) => workspaceProjectionRetryDelay(attempt, () => 0.5)))
+      .toEqual([2_000, 4_000, 8_000, 16_000, 30_000]);
+    expect(workspaceProjectionRetryDelay(1, () => 0)).toBe(1_600);
+    expect(workspaceProjectionRetryDelay(6, () => 0.5)).toBeNull();
   });
 
   it('hides projection data immediately after an actor switch and rejects late results after switching back', () => {

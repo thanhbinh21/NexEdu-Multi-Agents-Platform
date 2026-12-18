@@ -22,6 +22,14 @@ export function workspaceProjectionRefreshInterval(input: { active: boolean; err
   return input.active || input.error ? 3_000 : 20_000;
 }
 
+export function workspaceProjectionRetryDelay(attempt: number, random = Math.random): number | null {
+  const baseDelays = [2_000, 4_000, 8_000, 16_000, 30_000];
+  const base = baseDelays[attempt - 1];
+  if (base === undefined) return null;
+  const jitter = 0.8 + Math.max(0, Math.min(1, random())) * 0.4;
+  return Math.round(Math.min(30_000, base * jitter));
+}
+
 export type WorkspaceProjectionOwner = { actorId: string | null; generation: number };
 export type WorkspaceProjectionState<T> = {
   owner: WorkspaceProjectionOwner;
@@ -233,6 +241,19 @@ export function canStartWorkspaceConversation(
   return engineVersion === 'UNIFIED_V1'
     ? capabilities?.unifiedEnabled === true && Boolean(capabilities.unifiedConsentProfile)
     : capabilities?.enabled === true;
+}
+
+export function canNavigateFromCompanionConversation(input: {
+  busy: boolean;
+  activeTurnPending: boolean;
+  hasPending: boolean;
+  actionPending: boolean;
+  hasPendingFeedback: boolean;
+}): boolean {
+  return (!input.busy || input.activeTurnPending)
+    && !input.hasPending
+    && !input.actionPending
+    && !input.hasPendingFeedback;
 }
 
 export function followWorkspaceUrlSelection(

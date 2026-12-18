@@ -79,9 +79,9 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         const runtime = new UnifiedCompanionService(prisma, cpm, grounding, contexts, {
           enabled: () => true, assertActive: actor => auth.assertActive(actor),
         });
-        cpm.registerUnifiedSourceRevalidation((packet, signal) => runtime.assertPacketCurrent({
+        cpm.registerUnifiedSourceRevalidation((packet, signal, profileId) => runtime.assertPacketCurrent({
           userId: packet.ownerId, userRole: 'learner', traceId: packet.runId,
-        }, packet, signal));
+        }, packet, signal, profileId));
         return runtime;
       },
     },

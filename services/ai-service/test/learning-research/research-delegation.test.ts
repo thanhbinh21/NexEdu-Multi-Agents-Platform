@@ -595,7 +595,7 @@ describe('WP2 ResearchContext & ResearchDelegationService', () => {
       observedCandidates: [],
       exportBinding: defaultExportBinding,
     });
-    const proposal = await otherPrisma.$transaction((tx: any) => otherService.propose(tx, origin, decision, packet, NOW));
+    const proposal = await otherPrisma.$transaction((tx: any) => otherService.propose(tx, origin, decision, packet, undefined, NOW));
     const accepted = await otherService.accept(
       { userId: OTHER_ACTOR, traceId: 'trace-other-accept' },
       CONV_ID,

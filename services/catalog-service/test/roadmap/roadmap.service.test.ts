@@ -140,6 +140,13 @@ describe('canonical Roadmap workflow',()=>{
    state.status='PUBLISHED';state.revision=3;state.publishedAt=new Date('2026-10-29T00:00:00.000Z');state.publishedDataset=structuredClone(ROADMAP_DATASET);
    service=new RoadmapService(prisma,{resolvePublishedResource:vi.fn()} as any);
    const first=await service.getAgentPublicSnapshot();
+   const serialize=vi.spyOn(JSON,'stringify');
+   const second=await service.getAgentPublicSnapshot();
+   const fullWrites=serialize.mock.calls.filter(([value])=>value?.roadmaps);
+   serialize.mockRestore();
+   expect(fullWrites).toHaveLength(0);
+   expect(second.fingerprint).toBe(first.fingerprint);
+   expect(second.dataset).not.toBe(first.dataset);
    expect(first.dataset.roadmaps.every(roadmap=>roadmap.status==='PREVIEW'||roadmap.status==='SUPPORTED')).toBe(true);
    const visibleItems=new Set(first.dataset.roadmaps.flatMap(roadmap=>roadmap.placements.map(placement=>placement.itemId)));
    expect(first.dataset.items.every(item=>visibleItems.has(item.id))).toBe(true);

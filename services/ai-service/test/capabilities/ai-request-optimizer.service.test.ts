@@ -120,6 +120,12 @@ describe('AiRequestOptimizerService', () => {
       hasImages: false,
     };
     expect(optimizer.isEligibleForSharedCache(eligibleInput)).toBe(true);
+    for (const query of ['Explain `Foo` vs `foo`', 'How do I use USER_ID?', 'Explain a@company.test']) {
+      expect(optimizer.isEligibleForSharedCache({ ...eligibleInput, query })).toBe(false);
+    }
+    const key = (version: string) => optimizer.buildCacheKey({ capability: 'companion-text', query: eligibleInput.query,
+      profileVersion: version, contentVersion: '1' });
+    expect(key('a:b')).not.toBe(key('a/b'));
 
     // Must reject stateful/grounded/private/volatile contexts from shared cache
     expect(optimizer.isEligibleForSharedCache({ ...eligibleInput, historyLength: 2 })).toBe(false);

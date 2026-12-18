@@ -90,6 +90,7 @@ describe('WP4 T4.1 · Readers-first compatibility, flag gating & pinned admissio
       const tx: any = {
         $executeRaw: vi.fn(async () => 1),
         researchTask: {
+          count: vi.fn(async () => 0),
           findUnique: vi.fn(async () => null),
           findFirst: vi.fn(async () => null),
           create: vi.fn(async ({ data }: any) => {

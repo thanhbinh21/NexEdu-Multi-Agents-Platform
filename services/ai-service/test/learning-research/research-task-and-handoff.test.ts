@@ -1241,6 +1241,7 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
           $executeRaw: vi.fn(async () => 1),
           aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
           researchTask: {
+            count: vi.fn(async () => 0),
             findUnique: vi.fn(async () =>
               storedHash
                 ? {
@@ -1476,6 +1477,7 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
           $executeRaw: vi.fn(async () => 1),
           aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
           researchTask: {
+            count: vi.fn(async () => 0),
             findUnique: vi.fn(async () => null),
             findFirst: vi.fn(async () => null),
             create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -1636,6 +1638,7 @@ describe('WP2 & WP3 Research Task, v3 Envelope & Handoff', () => {
           $executeRaw: vi.fn(async () => 1),
           aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ generation: 1, state: 'ACTIVE' })) },
           researchTask: {
+            count: vi.fn(async () => 0),
             findUnique: vi.fn(async () => storedRow),
             findFirst: vi.fn(async () => null),
             create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -2134,6 +2137,7 @@ describe('WP-F4 Task F4.1 · Handoff evidence coverage & clean copy', () => {
       $transaction: vi.fn(async (fn: any) => fn(prismaMock)),
       $executeRaw: vi.fn(async () => 1),
       researchTask: {
+        count: vi.fn(async () => 0),
         findUnique: vi.fn(async () => null),
         findFirst: vi.fn(async () => null),
         create: vi.fn(async ({ data }: any) => {

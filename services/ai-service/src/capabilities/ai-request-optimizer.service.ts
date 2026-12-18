@@ -1,3 +1,4 @@
+import { recordAiCacheEvent } from '../observability/ai-runtime-metrics.service.js';
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { getCacheClient } from '@lms/cache';
@@ -44,7 +45,7 @@ export interface UnifiedSystemAuthorizedData {
   };
 }
 
-export const AI_RESPONSE_CACHE_VERSION = 'v1';
+export const AI_RESPONSE_CACHE_VERSION = 'v2';
 export const AI_RESPONSE_CACHE_TTL_SECONDS = 86_400;
 
 export interface OptimizerActorContext {
@@ -686,6 +687,7 @@ export class AiRequestOptimizerService {
    * images, practice mode, action candidates, and time-sensitive or personal queries.
    */
   isEligibleForSharedCache(input: CacheEligibilityInput): boolean {
+    if (/[`@_{}=<>\\]|\b[a-z]+[A-Z]\w*|\b[A-Z][a-z]+[A-Z]\w*/u.test(input.query)) return false;
     if (input.capability !== 'companion-text') return false;
     if (input.dataPolicy !== 'GENERAL') return false;
     if (input.historyLength > 0 || input.passagesCount > 0) return false;
@@ -701,7 +703,7 @@ export class AiRequestOptimizerService {
   buildCacheKey(input: CacheKeyInput): string {
     const language = input.language ?? detectQueryLanguage(input.query);
     const normalized = normalizeCacheQuery(input.query);
-    const digest = createHash('sha256').update(normalized).digest('hex');
+    const digest = createHash('sha256').update(JSON.stringify([normalized, input.profileVersion, input.contentVersion])).digest('hex');
     const safeProfile = input.profileVersion.replace(/[^a-zA-Z0-9._@-]/gu, '_').slice(0, 80);
     const safeContent = input.contentVersion.replace(/[^a-zA-Z0-9._-]/gu, '_').slice(0, 64);
     return `cache:ai:resp:${AI_RESPONSE_CACHE_VERSION}:${input.capability}:${safeProfile}:${safeContent}:${language}:${digest}`;
@@ -716,6 +718,7 @@ export class AiRequestOptimizerService {
     const client = this.resolveCacheClient();
     if (!client) {
       this.stats.cacheMisses += 1;
+      recordAiCacheEvent('response', 'miss');
       return null;
     }
     const language = input.language ?? detectQueryLanguage(input.query);
@@ -724,11 +727,13 @@ export class AiRequestOptimizerService {
       const raw = await client.get(key);
       if (!raw) {
         this.stats.cacheMisses += 1;
+        recordAiCacheEvent('response', 'miss');
         return null;
       }
       const parsedJson = JSON.parse(raw) as unknown;
       if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
         this.stats.cacheMisses += 1;
+        recordAiCacheEvent('response', 'miss');
         return null;
       }
       const env = parsedJson as Partial<CachePayloadEnvelope>;
@@ -740,6 +745,7 @@ export class AiRequestOptimizerService {
         env.language !== language
       ) {
         this.stats.cacheMisses += 1;
+        recordAiCacheEvent('response', 'miss');
         return null;
       }
       const parsedAnswer = companionDraftAnswerSchema.safeParse(env.answer);
@@ -751,9 +757,11 @@ export class AiRequestOptimizerService {
         parsedAnswer.data.blocks.some((b) => b.evidence !== 'GENERAL' || b.citationRefs.length > 0)
       ) {
         this.stats.cacheMisses += 1;
+        recordAiCacheEvent('response', 'miss');
         return null;
       }
       this.stats.cacheHits += 1;
+      recordAiCacheEvent('response', 'hit');
       console.info(
         JSON.stringify({
           event: 'ai.request_optimizer',
@@ -766,6 +774,7 @@ export class AiRequestOptimizerService {
       return parsedAnswer.data;
     } catch {
       this.stats.cacheErrors += 1;
+      recordAiCacheEvent('response', 'error');
       return null;
     }
   }
@@ -785,6 +794,7 @@ export class AiRequestOptimizerService {
       input.answer.blocks.some((b) => b.evidence !== 'GENERAL' || b.citationRefs.length > 0)
     ) {
       this.stats.cacheBypasses += 1;
+      recordAiCacheEvent('response', 'bypass');
       return false;
     }
     const client = this.resolveCacheClient();
@@ -813,12 +823,14 @@ export class AiRequestOptimizerService {
       return true;
     } catch {
       this.stats.cacheErrors += 1;
+      recordAiCacheEvent('response', 'error');
       return false;
     }
   }
 
   recordCacheBypass(capability: 'companion-text'): void {
     this.stats.cacheBypasses += 1;
+    recordAiCacheEvent('response', 'bypass');
     console.info(
       JSON.stringify({
         event: 'ai.request_optimizer',

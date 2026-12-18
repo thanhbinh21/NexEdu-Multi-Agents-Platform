@@ -31,6 +31,7 @@ import {
   normalizeWorkspaceUrlParams,
   parseUnifiedWorkspaceUrl,
   isWorkspaceSubmitReady,
+  canNavigateFromCompanionConversation,
   parseWorkspaceCommand,
   resolveComposerSubmitState,
   resolveWorkspaceHeaderTitle,
@@ -1396,7 +1397,13 @@ function AgentWorkspaceForActor({
               }
             });
           }}
-          newChatDisabled={companion.busy || companion.activeTurnPending || companion.hasPending || companion.actionPending || companion.hasPendingFeedback}
+          newChatDisabled={!canNavigateFromCompanionConversation({
+            busy: companion.busy,
+            activeTurnPending: companion.activeTurnPending,
+            hasPending: companion.hasPending,
+            actionPending: companion.actionPending,
+            hasPendingFeedback: companion.hasPendingFeedback,
+          })}
           conversations={companion.historyList}
           activeConversationId={companion.conversationId}
           historyLoaded={companion.historyLoaded}

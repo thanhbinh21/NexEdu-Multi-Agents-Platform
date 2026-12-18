@@ -340,6 +340,18 @@ describe('Groq provider adapter', () => {
     const schema = { type: 'object', properties: { mentions: { type: 'array', items: { type: 'string' } } }, required: ['mentions'], additionalProperties: false };
     const preparedVibi = adapter.prepare({ ...request, purpose: 'career-intelligence', inputSchema: 'draft.text.v1',
       input: { prompt: 'Extract SQL skills', schema } } as any, vibi);
+    expect(adapter.extract({ ...request, purpose: 'career-intelligence' } as any, vibi, preparedVibi,
+      { model: vibi.model, usage: { prompt_tokens: 10, completion_tokens: 4 },
+        choices: [{ finish_reason: 'stop', message: { content: '```json\n{"mentions":[]}\n```' } }] }).result)
+      .toMatchObject({ text: '{"mentions":[]}' });
+    for (const [finish_reason, content] of [['stop', '{'], ['stop', '[]'], ['tool_calls', '{}'], ['length', '{}']]) {
+      expect(() => adapter.extract({ ...request, purpose: 'career-intelligence' } as any, vibi, preparedVibi,
+        { model: vibi.model, usage: { prompt_tokens: 10, completion_tokens: 4 },
+          choices: [{ finish_reason, message: { content } }] })).toThrow(expect.objectContaining({
+            usage: { inputTokens: 10, outputTokens: 4 },
+          }));
+    }
+
     const body = JSON.parse(preparedVibi.generationBody);
     expect(body.response_format).toEqual({ type: 'json_object' });
     expect(body.messages.map((message: any) => message.content).join('\n')).toContain(JSON.stringify(schema));

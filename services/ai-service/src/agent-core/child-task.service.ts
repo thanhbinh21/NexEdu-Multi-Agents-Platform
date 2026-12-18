@@ -7,8 +7,9 @@ import {
 import type { AiAgentJobOutbox, AiChildTask, AiUnifiedArtifact, AiUnifiedRun, Prisma } from '../generated/prisma/index.js';
 import { unwrapUnifiedJsonIntentResult } from './policies/canonical-routes.js';
 import type { StudyHandoffContext, UnifiedCompanionService } from '../learning-companion/unified-companion.service.js';
-import { operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
+import { operatorAdmissionLock, operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { lockBackgroundJob } from '../learning-operator/jobs/background-job-claim.js';
+import { countOutstandingBackgroundRoots, exceedsBackgroundCapacity } from '../learning-operator/jobs/background-capacity-admission.js';
 import { enqueueBackgroundJobV4 } from '../learning-operator/jobs/background-job-outbox.js';
 import { RedisBackgroundWorkerPermitStore } from '../learning-operator/jobs/background-worker-permit.store.js';
 import { analysisIntent, analystPassages, bindAnalysisResult, freezeCriterionAssessmentForAnalyst } from '../learning-research/knowledge-analyst.js';
@@ -40,6 +41,7 @@ export class ChildTaskService {
     const routeSet = await this.runtime.routeConsentFor(run, 'KNOWLEDGE_SYNTHESIS');
     let hasFollowUp = false;
     const taskId = await this.runtime.prisma.$transaction(async tx => {
+      await operatorAdmissionLock(tx);
       const authority = await this.authority(tx);
       await tx.$queryRaw`SELECT id FROM ai_unified_runs WHERE id = ${run.id} FOR UPDATE`;
       const parent = await tx.aiUnifiedRun.findUnique({ where: { id: run.id } });
@@ -55,6 +57,9 @@ export class ChildTaskService {
         hasFollowUp = parsedPrior.success && parsedPrior.data.followUpChildKind === 'STUDY_COACH';
         return prior.id;
       }
+      const capacityPolicy = loadAuthorityCapacityPolicy(authority);
+      const outstanding = await countOutstandingBackgroundRoots(tx, actor.userId);
+      if (exceedsBackgroundCapacity(outstanding, capacityPolicy)) throw operatorError('CAPACITY_WAIT', 429);
       const id = randomUUID();
       const criterionAssessment = decision.schemaVersion === 2 && decision.criterionAssessment
         ? freezeCriterionAssessmentForAnalyst({
@@ -212,9 +217,27 @@ export class ChildTaskService {
       writerGeneration: child.writerGeneration, goalHash: child.goalHash, contextHash: child.contextHash }, data: { status } });
   }
 
-  private async completeJob(tx: ChildTx, job: AiBackgroundJobV4) {
+  private async completeJob(tx: ChildTx, job: AiBackgroundJobV4, clearLastError = false) {
     await tx.aiAgentJobOutbox.updateMany({ where: { id: job.jobId, schemaVersion: 4, status: 'V4', deliveryRevision: job.deliveryRevision },
-      data: { deliveryState: 'COMPLETE', lockedUntil: null, claimToken: null, boundLeaseToken: null, boundWriterGeneration: null } });
+      data: { deliveryState: 'COMPLETE', lockedUntil: null, claimToken: null, boundLeaseToken: null, boundWriterGeneration: null,
+        ...(clearLastError ? { lastErrorCode: null } : {}) } });
+  }
+
+  private async deferHandoff(job: AiBackgroundJobV4, claim: StudyHandoffClaim, lastErrorCode: string) {
+    const retryAt = new Date(Math.min(Date.parse(job.expiresAt), Date.now() + 5_000));
+    await this.runtime.prisma.$transaction(async tx => {
+      const row = await lockBackgroundJob(tx, job);
+      const now = new Date();
+      if (!row || row.deliveryState !== 'CLAIMED' || row.claimToken !== claim.claimToken
+        || row.boundWriterGeneration !== claim.writerGeneration || !row.lockedUntil || row.lockedUntil <= now) return;
+      await tx.aiAgentJobOutbox.updateMany({
+        where: { id: row.id, schemaVersion: 4, status: 'V4', deliveryRevision: claim.deliveryRevision,
+          deliveryState: 'CLAIMED', claimToken: claim.claimToken, boundWriterGeneration: claim.writerGeneration,
+          lockedUntil: row.lockedUntil },
+        data: { deliveryState: 'RETRY_WAIT', nextAttemptAt: retryAt, deliveryRevision: { increment: 1 },
+          claimToken: null, lockedUntil: null, boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode },
+      });
+    });
   }
 
   private async claimHandoff(tx: ChildTx, job: AiBackgroundJobV4, row: AiAgentJobOutbox, parentEpoch: number): Promise<StudyHandoffClaim | undefined> {
@@ -264,7 +287,7 @@ export class ChildTaskService {
 
   async handle(job: AiBackgroundJobV4, permits: RedisBackgroundWorkerPermitStore, heartbeat?: () => Promise<void>,
     startDetached?: (execute: (signal: AbortSignal) => Promise<void>) => void): Promise<void> {
-    if (job.kind === 'JOIN_CHILD') return this.join(job, startDetached);
+    if (job.kind === 'JOIN_CHILD') return this.join(job, permits, startDetached);
     const claim = await this.runtime.prisma.$transaction(async tx => {
       const authority = await this.authority(tx);
       const child = await this.lock(tx, job.targetId);
@@ -374,7 +397,7 @@ export class ChildTaskService {
       await tx.aiChildTask.update({ where: { id: child.id }, data: { status: 'QUEUED', leaseUntil: null } });
       await tx.aiAgentJobOutbox.updateMany({ where: { id: job.jobId, deliveryRevision: job.deliveryRevision, boundLeaseToken: child.leaseToken },
         data: { deliveryState: 'RETRY_WAIT', boundLeaseToken: null, boundWriterGeneration: null, deliveryRevision: { increment: 1 },
-          nextAttemptAt: new Date(Math.min(child.deadlineAt.getTime(), Date.now() + 5000)) } });
+          nextAttemptAt: new Date(Math.min(child.deadlineAt.getTime(), Date.now() + 5000)), lastErrorCode: 'WAIT_CAPACITY' } });
     });
   }
 
@@ -435,11 +458,12 @@ export class ChildTaskService {
         await tx.aiChildTask.update({ where: { id: child.id }, data: { status, leaseUntil: null } });
         await this.endParent(tx, child, status);
       }
-      await this.completeJob(tx, job);
+      await this.completeJob(tx, job, Boolean(result));
     });
   }
 
-  private async join(job: AiBackgroundJobV4, startDetached?: (execute: (signal: AbortSignal) => Promise<void>) => void) {
+  private async join(job: AiBackgroundJobV4, permits: RedisBackgroundWorkerPermitStore,
+    startDetached?: (execute: (signal: AbortSignal) => Promise<void>) => void) {
     const snapshot = await this.runtime.prisma.aiChildTask.findUnique({ where: { id: job.targetId }, include: { parentRun: true } });
     const binding = childTaskBindingV1Schema.safeParse(snapshot?.binding);
     const hasFollowUp = binding.success && binding.data.followUpChildKind === 'STUDY_COACH';
@@ -461,6 +485,7 @@ export class ChildTaskService {
       followUpGoal: string;
       fromTaskId: string;
       claim: StudyHandoffClaim;
+      capacityPolicy: ReturnType<typeof loadAuthorityCapacityPolicy>;
     } | undefined;
     await this.runtime.prisma.$transaction(async tx => {
       const authority = await this.authority(tx);
@@ -539,7 +564,7 @@ export class ChildTaskService {
         const claim = await this.claimHandoff(tx, job, row, child.parentEpoch);
         if (!claim) return;
         handoffPending = { actor: asActor(child), parentRun: child.parentRun, packet, artifact,
-          followUpGoal, fromTaskId: child.id, claim };
+          followUpGoal, fromTaskId: child.id, claim, capacityPolicy: loadAuthorityCapacityPolicy(authority) };
         return;
       }
 
@@ -557,7 +582,7 @@ export class ChildTaskService {
         } else if (disposition === 'JOINED' && shouldHandoff && createdArtifact && packet && followUpGoal) {
           const claim = await this.claimHandoff(tx, job, row, child.parentEpoch);
           if (claim) handoffPending = { actor: asActor(child), parentRun: child.parentRun, packet, artifact: createdArtifact,
-            followUpGoal, fromTaskId: child.id, claim };
+            followUpGoal, fromTaskId: child.id, claim, capacityPolicy: loadAuthorityCapacityPolicy(authority) };
         }
       } else if (wantsHandoff) {
         await this.endParent(tx, child, 'STALE');
@@ -568,21 +593,58 @@ export class ChildTaskService {
     const pending = handoffPending;
     const runHandoff = async (stopping?: AbortSignal) => {
       const handoffFn = this.runtime.delegationHandler?.handoffToStudyCoach;
+      if (!handoffFn) {
+        await this.finishHandoff(job, pending.claim, pending.parentRun, { status: 'COMPLETED' });
+        return;
+      }
+      const policy = pending.capacityPolicy;
+      const permit = {
+        ownerId: pending.actor.userId,
+        targetId: randomUUID(),
+        leaseToken: pending.claim.deliveryRevision,
+        writerGeneration: pending.claim.writerGeneration,
+        capacityRevision: policy.revision,
+      };
+      if (stopping?.aborted) {
+        await this.deferHandoff(job, pending.claim, 'WORKER_STOPPING');
+        return;
+      }
+      let acquired: { acquired: boolean; permitValidUntil?: Date };
       try {
-        if (handoffFn) {
-          const timeout = AbortSignal.timeout(HANDOFF_TIMEOUT_MS);
-          const signal = stopping ? AbortSignal.any([stopping, timeout]) : timeout;
-          await handoffFn(pending.actor, pending.parentRun, {
-            schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: pending.followUpGoal,
-          }, pending.packet, {
-            isBackgroundHandoff: true, fromTaskId: pending.fromTaskId, artifactId: pending.artifact.id,
-            title: pending.artifact.title, summary: pending.artifact.summary, body: pending.artifact.body,
-            handoffClaim: pending.claim,
-          }, signal);
-          await this.finishHandoff(job, pending.claim, pending.parentRun);
-        } else {
-          await this.finishHandoff(job, pending.claim, pending.parentRun, { status: 'COMPLETED' });
-        }
+        acquired = await permits.reserveWithPolicy(permit, policy, 'RESEARCH', policy.leaseMs);
+      } catch {
+        await permits.releaseWithPolicy(permit, policy, 'RESEARCH').catch(() => undefined);
+        await this.deferHandoff(job, pending.claim, 'WORKER_PERMIT_UNAVAILABLE');
+        return;
+      }
+      if (!acquired.acquired || !acquired.permitValidUntil) {
+        if (acquired.acquired) await permits.releaseWithPolicy(permit, policy, 'RESEARCH').catch(() => undefined);
+        await this.deferHandoff(job, pending.claim, 'WAIT_CAPACITY');
+        return;
+      }
+      const controller = new AbortController();
+      const timeout = AbortSignal.timeout(HANDOFF_TIMEOUT_MS);
+      const signal = stopping
+        ? AbortSignal.any([stopping, timeout, controller.signal])
+        : AbortSignal.any([timeout, controller.signal]);
+      let renewal: Promise<void> | undefined;
+      const renew = async () => {
+        const result = await permits.renewWithPolicy(permit, policy, 'RESEARCH');
+        if (!result.renewed || !result.permitValidUntil) throw new Error('HANDOFF_PERMIT_EXPIRED');
+      };
+      const timer = setInterval(() => {
+        if (!renewal) renewal = renew().catch(() => controller.abort()).finally(() => { renewal = undefined; });
+      }, Math.max(200, Math.floor(policy.leaseMs / 3)));
+      try {
+        signal.throwIfAborted();
+        await handoffFn(pending.actor, pending.parentRun, {
+          schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: pending.followUpGoal,
+        }, pending.packet, {
+          isBackgroundHandoff: true, fromTaskId: pending.fromTaskId, artifactId: pending.artifact.id,
+          title: pending.artifact.title, summary: pending.artifact.summary, body: pending.artifact.body,
+          handoffClaim: pending.claim,
+        }, signal);
+        await this.finishHandoff(job, pending.claim, pending.parentRun);
       } catch (error) {
         const errCode = (error as { code?: string })?.code;
         console.warn('[ChildTaskService] Study Coach handoff failed', {
@@ -592,6 +654,10 @@ export class ChildTaskService {
           status: errCode === 'UNKNOWN_OUTCOME' ? 'UNKNOWN' : 'FAILED',
           code: errCode === 'UNKNOWN_OUTCOME' ? 'UNKNOWN_OUTCOME' : 'HANDOFF_FAILED',
         });
+      } finally {
+        clearInterval(timer);
+        await renewal;
+        await permits.releaseWithPolicy(permit, policy, 'RESEARCH').catch(() => undefined);
       }
     };
     if (startDetached) { startDetached(runHandoff); return; }

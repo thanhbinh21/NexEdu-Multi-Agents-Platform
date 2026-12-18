@@ -702,6 +702,9 @@ describe('CareerIntelligenceService', () => {
       await expect(pendingService.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_GENERATION_UNKNOWN', statusCode: 409 });
     }
 
+    ai.generateCapability.mockResolvedValueOnce({ requestId, status: 'FAILED', reason: 'PROVIDER_RESPONSE_INVALID' });
+    await expect(service.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_GENERATION_INVALID', statusCode: 422 });
+
     ai.generateCapability.mockRejectedValueOnce(new AiProviderClientError('AI_REQUEST_REJECTED', 429, 'QUOTA_EXCEEDED'));
     await expect(service.generateRoadmap('learner-1', baseCommand)).rejects.toMatchObject({ code: 'CAREER_RATE_LIMITED', statusCode: 429 });
 

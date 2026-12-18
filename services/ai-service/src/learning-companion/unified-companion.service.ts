@@ -89,18 +89,23 @@ function profileConstraintKey(value: string): ProfileKey | undefined {
   return undefined;
 }
 
-function roadmapRelationText(roadmap: Roadmap, dataset: RoadmapDataset): string | undefined {
+function roadmapRelationText(roadmap: Roadmap, dataset: RoadmapDataset, query: string): string | undefined {
   const placementById = new Map(roadmap.placements.map(placement => [placement.id, placement]));
   const itemById = new Map(dataset.items.map(item => [item.id, item]));
-  const lines = roadmap.relations.slice(0, 12).flatMap(relation => {
+  const queryTerms = new Set(extractQueryConceptTokens(query));
+  const candidates = roadmap.relations.flatMap((relation, index) => {
     const from = placementById.get(relation.fromPlacementId);
     const to = placementById.get(relation.toPlacementId);
     const fromItem = from && itemById.get(from.itemId);
     const toItem = to && itemById.get(to.itemId);
     if (!fromItem || !toItem) return [];
     const label = relation.type === 'PREREQUISITE' ? 'Prerequisite' : 'Recommended before';
-    return [`${label}: ${fromItem.title} → ${toItem.title}. ${relation.reason}`];
+    const text = `${label}: ${fromItem.title} → ${toItem.title}. ${relation.reason}`;
+    const terms = new Set(extractQueryConceptTokens(text));
+    const relevance = [...queryTerms].filter(term => terms.has(term)).length;
+    return [{ index, relevance, text }];
   });
+  const lines = candidates.sort((a, b) => b.relevance - a.relevance || a.index - b.index).slice(0, 12).map(candidate => candidate.text);
   return lines.length ? `${roadmap.title}\n${lines.join('\n')}`.slice(0, 7_500) : undefined;
 }
 
@@ -146,11 +151,11 @@ function roadmapOverviewPassage(context: import('@lms/types').ResolvedCompanionC
 }
 
 function roadmapRelationPassage(context: import('@lms/types').ResolvedCompanionContext,
-  roadmap: Roadmap, dataset: RoadmapDataset): CompanionKnowledgePassage | undefined {
+  roadmap: Roadmap, dataset: RoadmapDataset, query: string): CompanionKnowledgePassage | undefined {
   if (!isRoadmapRef(context.ref) || context.providerDisposition !== 'ELIGIBLE'
     || roadmap.status !== 'SUPPORTED' && roadmap.status !== 'PREVIEW'
     || roadmap.kind !== (context.ref.kind === 'SKILL_ROADMAP' ? 'SKILL_BASED' : 'ROLE_BASED')) return undefined;
-  const text = roadmapRelationText(roadmap, dataset);
+  const text = roadmapRelationText(roadmap, dataset, query);
   if (!text) return undefined;
   const items = roadmap.placements.map(placement => dataset.items.find(item => item.id === placement.itemId) ?? null);
   if (items.some(item => item === null)) return undefined;
@@ -815,7 +820,7 @@ export class UnifiedCompanionService {
         if (!isRoadmapRef(ref)) continue;
         const roadmap = catalog.dataset.roadmaps.find(candidate => candidate.id === ref.id);
         if (!roadmap) continue;
-        const passage = roadmapRelationPassage(context, roadmap, catalog.dataset);
+        const passage = roadmapRelationPassage(context, roadmap, catalog.dataset, text);
         if (!passage) continue;
         const target = passage?.target;
         if (target?.kind !== 'CONTEXT' || !isRoadmapRef(target.ref)) continue;
@@ -869,7 +874,7 @@ export class UnifiedCompanionService {
     return { packet, bundle, ownerActionTarget, localNextStep, contextSummary };
   }
 
-  async assertPacketCurrent(actor: TaskActor, raw: unknown, signal: AbortSignal) {
+  async assertPacketCurrent(actor: TaskActor, raw: unknown, signal: AbortSignal, profileId?: string) {
     const packet = aiContextPacketV1Schema.parse(raw);
     if (packet.ownerId !== actor.userId || Date.parse(packet.expiresAt) <= Date.now()) throw operatorError('SOURCE_UNAVAILABLE', 409);
     await this.assertConversation(actor, packet.conversationId);
@@ -1030,7 +1035,8 @@ export class UnifiedCompanionService {
             text: passage.text,
           })),
           signal,
-          { purpose: packet.purpose },
+          { purpose: packet.purpose, ...(profileId ? { profileId } : {}) },
+          snapshot,
         );
         if (!valid) throw operatorError('SOURCE_UNAVAILABLE', 409);
       } else {
@@ -1062,7 +1068,7 @@ export class UnifiedCompanionService {
         const roadmap = snapshot.dataset.roadmaps.find(candidate => candidate.id === passage.sourceRef.entityId);
         const current = context && roadmap && (isOverview
           ? roadmapOverviewPassage(context, roadmap, snapshot.dataset)
-          : roadmapRelationPassage(context, roadmap, snapshot.dataset));
+          : roadmapRelationPassage(context, roadmap, snapshot.dataset, packet.goal));
         if (!current || current.locator !== passage.sourceRef.sectionLocator || current.text !== passage.text
           || current.target.kind !== 'CONTEXT' || current.target.fingerprint !== passage.sourceRef.contentFingerprint) {
           throw operatorError('SOURCE_UNAVAILABLE', 409);
@@ -1203,6 +1209,7 @@ export class UnifiedCompanionService {
     const claimed = await this.prisma.aiUnifiedRun.updateMany({ where: { id: run.id, revision: run.revision, status: 'QUEUED', writerGeneration: lease.writerGeneration },
       data: { status: 'RUNNING' } });
     if (claimed.count !== 1) throw operatorError('STALE_TASK');
+    let stage = 'input';
     let lastBundle: CompanionKnowledgeBundle | undefined;
     try {
     const input = row.input as { text?: string; contextRefs?: CompanionContextRef[];
@@ -1364,6 +1371,7 @@ export class UnifiedCompanionService {
       ? [...baseRefs, ordinalResolution.ref].slice(0, COMPANION_BOUNDS.contextRefs)
       : baseRefs;
 
+    stage = 'context';
     let { packet, bundle, ownerActionTarget: contextOwnerTarget, localNextStep, contextSummary } = await this.buildContext(
       actor, run, input.text, effectiveRefs, signal,
       {
@@ -1373,6 +1381,7 @@ export class UnifiedCompanionService {
       },
     );
     lastBundle = bundle;
+    stage = 'plan';
     const failureFence = { id: run.id, revision: run.revision, workflowEpoch: run.workflowEpoch, writerGeneration: run.writerGeneration };
     const finishSettledValidationFailure = async (reason: string): Promise<UnifiedTurnOutcome> => {
       const updated = await this.prisma.aiUnifiedRun.updateMany({ where: { ...failureFence, status: 'RUNNING' }, data: { status: 'FAILED' } });
@@ -2003,6 +2012,7 @@ export class UnifiedCompanionService {
       } else if (pendingReservations.length) {
         throw operatorError('STALE_TASK');
       }
+      stage = 'inference';
       const view = await this.invoke(actor, invocationRun, invocationPacket, logicalStepId, invocationSpecification, signal);
       if (view.status !== 'SETTLED' || !view.result) {
         const certainty = view.harness?.dispatchCertainty;
@@ -2023,6 +2033,7 @@ export class UnifiedCompanionService {
           reason: unknown ? 'UNKNOWN_OUTCOME' : settledInvalidResponse ? 'PROVIDER_RESPONSE_INVALID' : 'UNAVAILABLE',
           dispatchState: unknown ? 'UNKNOWN' : settledInvalidResponse ? 'SENT' : 'NOT_SENT' };
       }
+      stage = 'decision';
       pendingReservations.length = 0;
       let decision: AiRunDecisionV1 | AiRunDecisionV2;
       try {
@@ -2349,6 +2360,7 @@ export class UnifiedCompanionService {
             run = { ...run, contextHash: packet.packetHash, contextPacket: packet as unknown as Prisma.JsonValue };
           }
         }
+        stage = 'delegation';
         const delegated = await this.delegation.delegate(actor, run, decision, packet, signal, analysis);
         const text = delegated.sessionId ? `${delegated.text}\n\n[Mở phần ôn tập](/ai?conversation=${lease.conversationId}&session=${delegated.sessionId})`
           : delegated.taskId ? `${delegated.text}\n\n[Xem tác vụ](/ai?conversation=${lease.conversationId}&job=${delegated.taskId})` : delegated.text;
@@ -2504,8 +2516,14 @@ export class UnifiedCompanionService {
       const terminalStatus: 'UNKNOWN' | 'FAILED' = uncertain ? 'UNKNOWN' : 'FAILED';
       const dispatchState: 'UNKNOWN' | 'SENT' | 'NOT_SENT' = uncertain ? 'UNKNOWN' : hasSettled ? 'SENT' : 'NOT_SENT';
       const safeReason = terminalStatus === 'UNKNOWN' ? 'UNKNOWN_OUTCOME'
+        : stage === 'delegation' && errCode === 'CAPACITY_WAIT' ? 'QUOTA_EXCEEDED'
         : errCode && ['SOURCE_UNAVAILABLE', 'CONSENT_STALE', 'PROVIDER_RESPONSE_INVALID', 'EXPIRED', 'STALE_TASK', 'QUOTA_EXCEEDED', 'INVALID_INPUT', 'FORBIDDEN'].includes(errCode)
           ? errCode : 'UNAVAILABLE';
+      console.warn('[UnifiedCompanionService] Main failed', {
+        runId: run.id, stage, dispatchState, reason: safeReason,
+        cause: errCode && ['P2024','P2028','P2034','ECONNRESET','ETIMEDOUT','ABORT_ERR'].includes(errCode)
+          ? errCode : signal.aborted ? 'ABORTED' : error instanceof TypeError ? 'TYPE_ERROR' : safeReason,
+      });
       if (typeof this.prisma.aiUnifiedRun?.updateMany === 'function') {
         await this.prisma.aiUnifiedRun.updateMany({
           where: { id: run.id, status: 'RUNNING', revision: run.revision, workflowEpoch: run.workflowEpoch, writerGeneration: run.writerGeneration },

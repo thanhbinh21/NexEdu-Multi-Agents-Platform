@@ -69,6 +69,7 @@ import {
 import { resolveAiProcessRole } from '../process-role.js';
 import { AiGovernanceService, governanceFeatureFor, lockAiGovernanceRevision, type GovernanceFeature } from './ai-governance.service.js';
 import { AgentAccountClient } from '../integrations/auth/agent-account.client.js';
+import { isApprovedKnowledgeExportProfile } from '../learning-companion/companion-grounding.js';
 
 const RESULT_TTL_MS = 60 * 60_000;
 const PROVIDER_SETTLEMENT_RESERVE_MS = 2_000;
@@ -164,7 +165,7 @@ function unifiedRouteSetDisclosure(profiles:ProviderProfile[]):UnifiedConsentPro
     routeDisclosures,
   };
 }
-type UnifiedSourceRevalidation = (packet: AiContextPacketV1, signal: AbortSignal) => Promise<AiContextPacketV1>;
+type UnifiedSourceRevalidation = (packet: AiContextPacketV1, signal: AbortSignal, profileId: string) => Promise<AiContextPacketV1>;
 
 export class AiCapabilityError extends Error {
   readonly statusCode: number;
@@ -2796,12 +2797,19 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       const intent = aiInferenceIntentV1Schema.parse(capabilityRequest?.input);
       const packet = await this.assertUnifiedBinding(this.prisma,intent,generation,false,childFence);
       if (!packet) throw new AiCapabilityError('FORBIDDEN');
-      if (packet.passages.length) {
+      const hasCatalogContext = packet.passages.some(passage => passage.sourceRef.sourceOwner === 'CATALOG')
+        || Boolean(packet.selectedSources?.length);
+      if (hasCatalogContext) {
+        const profileId = providerProfile.canonicalRoute.profileId;
+        if (!isApprovedKnowledgeExportProfile(profileId, intent.purpose)) throw new AiCapabilityError('FORBIDDEN');
+      }
+      if (packet.passages.length || packet.selectedSources?.length) {
+        const profileId = providerProfile.canonicalRoute.profileId;
         if (!this.unifiedSourceRevalidation) throw new AiCapabilityError('FORBIDDEN');
         const timeout = AbortSignal.timeout(Math.max(1,Date.parse(intent.deadlineAt) - this.now()));
         const fenceSignal = signal ? AbortSignal.any([signal,timeout]) : timeout;
         const expected = serviceBodyHash(packet);
-        const checked = await this.unifiedSourceRevalidation(packet,fenceSignal);
+        const checked = await this.unifiedSourceRevalidation(packet,fenceSignal,profileId);
         if (fenceSignal.aborted || serviceBodyHash(checked) !== expected) throw new AiCapabilityError('FORBIDDEN');
       }
       verifiedPacketHash = packet.packetHash;

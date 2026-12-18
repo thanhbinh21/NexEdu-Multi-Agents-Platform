@@ -75,6 +75,20 @@ describe('Unified authorized context assembly', () => {
     expect(continued.sourceTurnIds).toEqual([id(4)]);
     expect(JSON.stringify(continued)).not.toMatch(/PRIVATE_/);
   });
+
+  it('does not resurrect older constraints when the newest turn exceeds the working-memory budget', () => {
+    const turns = [
+      { ownerId: 'learner-1', conversationId: id(1), turnId: id(4), role: 'user' as const, text: 'Use the earlier limit of 30 minutes.' },
+      { ownerId: 'learner-1', conversationId: id(1), turnId: id(5), role: 'user' as const,
+        text: `${'Implementation details. '.repeat(400)}Không sửa roadmap và giới hạn thời lượng ở 20 phút.` },
+    ];
+    const state = compactWorkingState({ ownerId: 'learner-1', conversationId: id(1), turns,
+      currentGoal: 'Không sửa roadmap và giới hạn thời lượng ở 20 phút.' });
+
+    expect(state.entries.map(entry => entry.turnId)).toEqual([]);
+    expect(state.currentGoal).toContain('20 phút');
+    expect(JSON.stringify(state)).not.toContain('30 minutes');
+  });
 });
 
 describe('catalog discovery purpose', () => {

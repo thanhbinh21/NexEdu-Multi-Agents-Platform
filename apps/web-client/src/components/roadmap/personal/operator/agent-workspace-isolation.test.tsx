@@ -6,7 +6,7 @@ import { AgentChatTimeline } from './agent-chat-timeline';
 import type { AgentChatTimelineProps } from './agent-chat-timeline';
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
 import { CompanionMarkdown, formatCompanionDisplayText } from './companion-markdown';
-import { CriterionVerificationSection, canRevealCoachExplanation, canRespondToStudyStage, legacyFocusSourceLabel, readUnifiedWorkspaceFocus, safeFocusErrorMessage, studyResponseActionLabel, studySummaryAction } from './unified-workspace-focus';
+import { CriterionVerificationSection, canRevealCoachExplanation, canRespondToStudyStage, legacyFocusSourceLabel, readUnifiedWorkspaceFocus, readUnifiedWorkspaceFocusOutcome, safeFocusErrorMessage, studyResponseActionLabel, studySummaryAction } from './unified-workspace-focus';
 import { operatorOutcomeMessage, operatorTaskNeedsRecovery, operatorVisibleStatus } from './learning-operator-state';
 import {
   resolveWorkspaceHeaderTitle,
@@ -59,6 +59,36 @@ describe('unified focus readback', () => {
     }));
     try {
       await expect(readUnifiedWorkspaceFocus(actorId, conversationId, focus, controller.signal)).resolves.toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('preserves the status code so permission loss can stop polling and clear prior content', async () => {
+    const fetchMock = vi.fn(async () => Response.json({
+      success: false, code: 403, message: 'private owner detail', data: null, trace_id: 'trace',
+    }, { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await expect(readUnifiedWorkspaceFocusOutcome(actorId, conversationId, focus, new AbortController().signal))
+        .resolves.toEqual({ kind: 'failure', code: 403 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('cross-checks a missing task against the actor-scoped task list before giving up', async () => {
+    const task = {
+      schemaVersion: 1, id: focus.id, conversationId, revision: 2, createdAt: '2026-12-03T08:00:00.000Z',
+      kind: 'KNOWLEDGE_ANALYST', status: 'RUNNING',
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ success: false, code: 404, message: 'missing', data: null, trace_id: '' }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ success: true, code: 200, message: '', data: { schemaVersion: 1, items: [task], nextCursor: null }, trace_id: '' }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await expect(readUnifiedWorkspaceFocusOutcome(actorId, conversationId, { kind: 'job', id: focus.id }, new AbortController().signal))
+        .resolves.toEqual({ kind: 'success', result: { kind: 'job', data: task } });
+      expect(fetchMock).toHaveBeenNthCalledWith(2,
+        '/api/learning-companion/tasks?limit=50&conversationId=11111111-1111-4111-8111-111111111111',
+        expect.objectContaining({ method: 'GET' }));
     } finally { vi.unstubAllGlobals(); }
   });
 

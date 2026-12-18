@@ -55,6 +55,7 @@ import { allocateExecutionSlot, bindBackgroundJob } from '../learning-operator/j
 import { enqueueBackgroundJobV3 } from '../learning-operator/jobs/background-job-outbox.js';
 import { operatorAdmissionLock } from '../learning-operator/operator-task.service.js';
 import { loadAuthorityCapacityPolicy } from './research-scheduling.js';
+import { countOutstandingBackgroundRoots, exceedsBackgroundCapacity } from '../learning-operator/jobs/background-capacity-admission.js';
 import { AiRequestOptimizerService } from '../capabilities/ai-request-optimizer.service.js';
 import { AiCapabilityService } from '../capabilities/ai-capability.service.js';
 import { lockAiGovernanceRevision } from '../capabilities/ai-governance.service.js';
@@ -826,18 +827,8 @@ export class ResearchTaskService {
         });
       }
 
-      if (typeof tx.researchTask.count === 'function') {
-        const [globalOutstanding, actorOutstanding] = await Promise.all([
-          tx.researchTask.count({ where: { status: { in: [...RESEARCH_ACTIVE_STATUSES] } } }),
-          tx.researchTask.count({ where: { ownerId, status: { in: [...RESEARCH_ACTIVE_STATUSES] } } }),
-        ]);
-        if (
-          globalOutstanding >= capacityPolicy.maxOutstandingResearch ||
-          actorOutstanding >= capacityPolicy.maxOutstandingResearchPerActor
-        ) {
-          throw new AgentRuntimeError('CAPACITY_WAIT', 429);
-        }
-      }
+      const outstanding = await countOutstandingBackgroundRoots(tx, ownerId);
+      if (exceedsBackgroundCapacity(outstanding, capacityPolicy)) throw new AgentRuntimeError('CAPACITY_WAIT', 429);
 
       if (!useV2) throw new AgentRuntimeError('UNAVAILABLE', 503);
       const routes = preEvaluatedRoutes ?? [];

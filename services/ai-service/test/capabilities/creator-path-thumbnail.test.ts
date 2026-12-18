@@ -25,7 +25,7 @@ describe('Creator Path thumbnail admission', () => {
       update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => { row = { ...row, ...data }; return row; }),
       updateMany: vi.fn(),
     };
-    const db = { aiProviderRequest: requests, $executeRaw: vi.fn(), $transaction: async (work: (tx: unknown) => unknown): Promise<unknown> => work(db) };
+    const db = { aiGovernanceConfig: { findUnique: vi.fn(async () => null) }, aiProviderRequest: requests, $executeRaw: vi.fn(), $transaction: async (work: (tx: unknown) => unknown): Promise<unknown> => work(db) };
     const service = new CreatorPathThumbnailService(db as never, new AiGovernanceService(db as never));
     const input = { requestId: '11111111-1111-4111-8111-111111111111', pathId: '22222222-2222-4222-8222-222222222222', expectedRevision: 1, title: 'Nền tảng backend cơ bản' };
     await expect(service.generate(input, 'thumbnail-regression')).resolves.toEqual({ mimeType: 'image/png', imageBase64 });

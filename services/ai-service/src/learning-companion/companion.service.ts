@@ -6669,6 +6669,13 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         return 'DEFERRED';
       }
       const failureCode = record(error) && typeof error.code === 'string' ? error.code : undefined;
+      if (preloadedRow?.conversation.engineVersion === 'UNIFIED_V1') {
+        console.warn('[CompanionService] Unified processing failed', {
+          turnId: lease.turnId, stage: 'turn',
+          reason: failureCode && ['EXPIRED','CONSENT_STALE','STALE_TASK','SOURCE_UNAVAILABLE','QUOTA_EXCEEDED',
+            'INVALID_INPUT','P2024','P2028','P2034','ETIMEDOUT'].includes(failureCode) ? failureCode : 'UNAVAILABLE',
+        });
+      }
       if (backgroundJob && preloadedRow?.conversation.engineVersion === 'UNIFIED_V1' && this.unified?.ledger) {
         const terminal = await this.prisma.$transaction(async tx => {
           await tx.$queryRaw`SELECT id FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE`;
@@ -6787,6 +6794,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
     if (row.conversation.engineVersion === 'UNIFIED_V1') {
       if (!this.unified) throw operatorError('UNAVAILABLE', 503);
+      this.optimizer.recordCacheBypass('companion-text');
       const stored = row.input as { unified?: { purpose?: string } } | null;
       const outcome = stored?.unified?.purpose === 'STUDY'
         ? await this.study?.runTurn(lease, row, signal, Date.parse(deadlineAt), backgroundJob)
@@ -7409,6 +7417,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       isActionCandidate,
       isCatalogLookup: catalogLookup || publicCatalogRead || legacyOwnedReadCandidate,
     }) && bundle.retrievalReason !== 'SOURCE_UNAVAILABLE' && this.config.mode !== 'SCRIPTED';
+    if (!cacheQueryEligible) this.optimizer.recordCacheBypass('companion-text');
     if (cacheQueryEligible) {
       const cachedAnswer = await this.optimizer.getCachedCompanionAnswer({
         capability: 'companion-text',

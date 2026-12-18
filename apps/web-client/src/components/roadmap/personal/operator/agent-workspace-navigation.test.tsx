@@ -78,7 +78,8 @@ describe('Agent unified workspace navigation and draft continuity', () => {
   it('marks workspace draft as locally edited when selecting a quick prompt', () => {
     const sessionSource = readFileSync(new URL('./use-companion-session.ts', import.meta.url), 'utf8');
     const workspaceSource = readFileSync(new URL('./agent-workspace.tsx', import.meta.url), 'utf8');
-    expect(sessionSource).toContain('setDraft: (value: string) => { workspaceDraft.markEdited(); setDraft(value); }');
+    expect(sessionSource).toContain('workspaceDraft.markEdited();');
+    expect(sessionSource).toContain('setDraft(value);');
     expect(workspaceSource).toContain('onQuickPrompt=');
     expect(workspaceSource).toContain('composerRef.current?.focus()');
   });

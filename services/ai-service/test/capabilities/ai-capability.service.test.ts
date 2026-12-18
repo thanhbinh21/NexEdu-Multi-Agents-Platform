@@ -28,6 +28,7 @@ import { QualificationCallBudget } from '../../src/capabilities/qualification-ca
 import { OpenAiCompatibleProviderAdapter, OpenAiCompatibleProviderError, OpenAiCompatibleProviderTransport } from '../../src/infrastructure/llm/openai-compatible-provider.js';
 import { classifyInferenceFallback } from '../../src/infrastructure/llm/inference-fallback.js';
 import { deriveCompanionCapabilityRequestId } from '../../src/learning-companion/providers/ai-companion.provider.js';
+import { isApprovedKnowledgeExportProfile } from '../../src/learning-companion/companion-grounding.js';
 import type { AiQualificationRuntimeConfig } from '../../src/qualification/qualification-runtime.js';
 
 function memoryPrisma() {
@@ -157,7 +158,7 @@ function request(requestId = randomUUID()): AiCapabilityRequest {
 
 describe('unified CPM dispatch and accounting', () => {
   it.each(['settled','not-sent','unknown','missing-cost','stale-before-send','lost-fence','tampered-packet','child-takeover','analyst-output','managed-cost','scoped-context-mismatch','scoped-context-current',
-    'public-current','revoked','actor-passage','missing-validator','invalid-total','missing-count','alternate-consent','native-invalid-tool'] as const)('%s follows the durable fence',async mode => {
+    'public-current','external-only','revoked','actor-passage','profile-not-approved','missing-validator','invalid-total','missing-count','alternate-consent','native-invalid-tool'] as const)('%s follows the durable fence',async mode => {
     const now = Date.now(), deadline = new Date(now + 45_000);
     const analystLimits = { ...catalog.profiles[0]!.limits, timeoutMs: 180_000, maxInputTokens: 32_000,
       maxOutputTokens: 32_000, maxWireBytes: 65_536, contextWindow: 128_000, tpm: 60_000 };
@@ -199,8 +200,10 @@ describe('unified CPM dispatch and accounting', () => {
     const turnId = randomUUID(), goalHash = 'b'.repeat(64), policyVersion = 'test-policy-v1';
     const contextPacket = {schemaVersion:1,packetId:randomUUID(),packetHash:intent.contextHash,ownerId:intent.ownerId,conversationId:intent.conversationId,
       turnId,runId:intent.runId,purpose:'MAIN',goal:'Explain sorting',goalHash,constraints:[],selectedRefIds:[],candidateOrder:[],
-      passages:['public-current','revoked','actor-passage','missing-validator'].includes(mode) ? [{sourceRef:{schemaVersion:1,refId:'item-1',sourceOwner:'CATALOG',
-        entityId:'typescript',sectionLocator:'item.summary',contentFingerprint:'c'.repeat(64)},rights:{schemaVersion:1,
+      passages:['public-current','external-only','revoked','actor-passage','profile-not-approved','missing-validator'].includes(mode) ? [{sourceRef:mode === 'external-only'
+        ? {schemaVersion:2,refId:'external-1',sourceOwner:'EXTERNAL',entityId:'typescript-docs',sectionLocator:'article',contentFingerprint:'c'.repeat(64),
+          publisherKey:'postgresql-docs',rightsRef:'approved-test-rights',normalizedUrl:'https://www.postgresql.org/docs/current/',fetchedAt:new Date(now).toISOString(),expiresAt:deadline.toISOString()}
+        : {schemaVersion:1,refId:'item-1',sourceOwner:'CATALOG',entityId:'typescript',sectionLocator:'item.summary',contentFingerprint:'c'.repeat(64)},rights:{schemaVersion:1,
         accessScope:mode === 'actor-passage' ? 'ACTOR' : 'PUBLIC',exportScope:'APPROVED',releaseStage:'CONTENT',fetchedAt:new Date(now).toISOString(),
         expiresAt:deadline.toISOString()},text:'Sorting example.'}] : [],
       ownerState:[],allowedCapabilities:['ANSWER'],omissions:[],policyVersion,termsVersion:consent.termsVersion,profileVersion:consent.profileVersion,
@@ -319,18 +322,36 @@ describe('unified CPM dispatch and accounting', () => {
       expect(sends).toBe(2);
       return;
     }
-    if (['public-current','revoked','actor-passage'].includes(mode)) cpm.registerUnifiedSourceRevalidation(async packet => {
+    let sourceRevalidationCalls = 0;
+    if (['public-current','external-only','revoked','actor-passage'].includes(mode)) cpm.registerUnifiedSourceRevalidation(async (packet, _signal, profileId) => {
+      sourceRevalidationCalls++;
       expect(step.status).toBe('RESERVED');
       expect(packet.packetHash).toBe(run.contextHash);
+      expect(profiles.map(candidate => candidate.canonicalRoute!.profileId)).toContain(profileId);
       if (!sourceActive) throw Error('removed from source');
       return packet;
     });
+    if (['public-current','revoked','actor-passage','profile-not-approved'].includes(mode)) {
+      const exportProfileIds = mode === 'profile-not-approved' ? ['unapproved-profile']
+        : [...new Set(profiles.map(candidate => candidate.canonicalRoute!.profileId))];
+      vi.stubEnv('NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON', JSON.stringify({ version: 1, approvalId: 'test', approvalRef: 'test',
+        purposes: ['MAIN'], profileIds: exportProfileIds, validFrom: new Date(now - 60_000).toISOString(),
+        validUntil: new Date(now + 60_000).toISOString(), sources: [{ sourceId: 'test', metadataHash: 'a'.repeat(64),
+          allowedFields: ['summary'] }] }));
+      if (mode === 'public-current') expect(isApprovedKnowledgeExportProfile(profile.canonicalRoute!.profileId, 'MAIN')).toBe(true);
+    }
     if (mode === 'actor-passage') {
       await expect(cpm.submitUnifiedInference('ai-service',intent,['ai:companion:use'])).rejects.toMatchObject({code:'FORBIDDEN'});
       expect(sends).toBe(0);
       return;
     }
     const view = await cpm.submitUnifiedInference('ai-service',intent,['ai:companion:use'],undefined,childFence);
+    if (mode === 'external-only') {
+      expect(view.status).toBe('SETTLED');
+      expect(sourceRevalidationCalls).toBe(1);
+      expect(sends).toBe(1);
+      return;
+    }
     if (mode === 'analyst-output') {
       expect(view.status).toBe('SETTLED');
       expect(JSON.parse(sentWire!).max_tokens).toBe(32_000);
@@ -339,7 +360,7 @@ describe('unified CPM dispatch and accounting', () => {
       expect(requests[0]?.routingSnapshot.resolvedRoute.slot).toBe('SECONDARY');
       return;
     }
-    if (mode === 'revoked' || mode === 'missing-validator') {
+    if (mode === 'revoked' || mode === 'profile-not-approved' || mode === 'missing-validator') {
       expect(view.status).toBe('FAILED');
       expect(sends).toBe(0);
       return;

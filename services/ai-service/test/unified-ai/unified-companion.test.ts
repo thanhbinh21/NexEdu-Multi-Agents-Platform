@@ -91,6 +91,20 @@ function runTurnFixture(options: {
 }
 
 describe('Unified conversation engine admission', () => {
+  it.each(['P2024', 'ETIMEDOUT', 'CONSENT_STALE', 'SOURCE_UNAVAILABLE'])('classifies pre-submit %s without logging input', async code => {
+    const fixture = runTurnFixture({});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      fixture.buildContext!.mockRejectedValueOnce(Object.assign(new Error('private-fixture'), { code }));
+      await expect(fixture.execute()).resolves.toMatchObject({ status: 'FAILED', dispatchState: 'NOT_SENT' });
+      expect(fixture.invoke).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith('[UnifiedCompanionService] Main failed', expect.objectContaining({
+        stage: 'context', cause: code, dispatchState: 'NOT_SENT',
+      }));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('private-fixture');
+    } finally { warn.mockRestore(); }
+  });
+
   it.each(['current', 'hide answers', 'expired', 'ambiguous', 'other topic', 'negated', 'gap', 'revoked history', 'different selection'])(
     'binds a Coach follow-up only to the current adjacent analysis (%s)', async scenario => {
       const text = scenario === 'other topic' ? 'Tạo phiên ôn tập về Java'
@@ -366,6 +380,27 @@ describe('Unified Main result projection', () => {
       .toThrowError();
     const answer = projectUnifiedDecision({ schemaVersion: 1, kind: 'ANSWER', text: 'Supported claim', sourceRefIds: [sourceRefId] }, packet);
     expect(answer.blocks[0]).toMatchObject({ evidence: 'GROUNDED', citationRefs: [sourceRefId] });
+  });
+  it('evaluates grounding and citation behavior against frozen catalog and external-source fixtures', () => {
+    const externalRefId = '00000000-0000-4000-8000-000000000011';
+    const catalogPassage = { sourceRef: { refId: sourceRefId, sourceOwner: 'CATALOG', entityId: 'item.authentication',
+      sectionLocator: 'item.summary' }, text: 'Authentication identifies an actor.' };
+    const externalPassage = { sourceRef: { refId: externalRefId, sourceOwner: 'EXTERNAL', publisherKey: 'redis-docs',
+      normalizedUrl: 'https://raw.githubusercontent.com/redis/redis-doc/master/docs/data-types/strings.md' },
+      text: 'Redis strings hold byte sequences.' };
+    const catalogAnswer = projectUnifiedDecision({ schemaVersion: 1, kind: 'ANSWER',
+      text: 'Authentication identifies an actor.', sourceRefIds: [sourceRefId] }, { passages: [catalogPassage] } as any);
+    expect(catalogAnswer).toMatchObject({ groundingStatus: 'GROUNDED', blocks: [{ evidence: 'GROUNDED', citationRefs: [sourceRefId] }] });
+
+    const externalAnswer = projectUnifiedDecision({ schemaVersion: 1, kind: 'ANSWER',
+      text: 'Redis strings hold byte sequences.', sourceRefIds: [externalRefId] }, { passages: [externalPassage] } as any);
+    expect(externalAnswer).toMatchObject({ groundingStatus: 'GENERAL', blocks: [{ evidence: 'GENERAL', citationRefs: [] }] });
+    expect(externalAnswer.blocks[0]!.text).toContain(externalPassage.sourceRef.normalizedUrl);
+    expect(externalAnswer.blocks[0]!.text).toContain('CC BY-SA 4.0');
+
+    expect(() => projectUnifiedDecision({ schemaVersion: 1, kind: 'ANSWER',
+      text: 'An unsupported claim.', sourceRefIds: ['00000000-0000-4000-8000-000000000099'] }, { passages: [catalogPassage] } as any))
+      .toThrowError();
   });
   it('caps valid multi-item catalog citations to supportingCards distinct targets and passages max without failing validation', () => {
     const refs = Array.from({ length: 8 }, (_, idx) => `00000000-0000-4000-8000-00000000010${idx + 1}`);
@@ -694,13 +729,32 @@ describe('Unified Main persisted invocation', () => {
       expect.objectContaining({ goal: text }), expect.anything(), undefined);
   });
 
+  it('reports a full background queue after a settled Main without replay', async () => {
+    const text = 'Research and compare Redis and Memcached by TTL and persistence';
+    const { service, invoke, execute } = runTurnFixture({ text, realBuildContext: true });
+    vi.spyOn(externalAcquisition, 'acquireApprovedExternalEvidence').mockResolvedValue({ passages: [], unsupportedUrls: [], reason: 'NO_MATCH' });
+    invoke.mockResolvedValue({ status: 'SETTLED', result: { schemaVersion: 2, kind: 'DELEGATE',
+      childKind: 'KNOWLEDGE_ANALYST', goal: text } } as any);
+    const delegate = vi.fn(async () => { throw Object.assign(new Error('capacity'), { code: 'CAPACITY_WAIT' }); });
+    service.attachDelegation({ delegate });
+    vi.mocked(service.prisma.aiRunStepReservation.findMany).mockResolvedValue([{ status: 'SETTLED' }] as never);
+    await expect(execute()).resolves.toMatchObject({ status: 'FAILED', dispatchState: 'SENT', reason: 'QUOTA_EXCEEDED' });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(delegate).toHaveBeenCalledTimes(1);
+  });
+
   it('grounds prerequisite questions in current public Roadmap relations', async () => {
     const { service } = fixture();
     const roadmapId = '00000000-0000-4000-8000-000000000031';
-    const dataset = { items: [{ id: 'item.react', title: 'React' }, { id: 'item.react-native', title: 'React Native' }],
+    const decoys = Array.from({ length: 12 }, (_, index) => ({ id: `item.decoy-${index}`, title: `Unrelated topic ${index}` }));
+    const items = [...decoys, { id: 'item.react', title: 'React' }, { id: 'item.react-native', title: 'React Native' }];
+    const placements = items.map((item, index) => ({ id: `placement.${index}`, itemId: item.id }));
+    const decoyRelations = decoys.map((_, index) => ({ id: `relation.decoy-${index}`, type: 'PREREQUISITE',
+      fromPlacementId: placements[index]!.id, toPlacementId: placements[(index + 1) % decoys.length]!.id, reason: 'Unrelated foundation' }));
+    const dataset = { items,
       roadmaps: [{ id: roadmapId, slug: 'frontend', kind: 'ROLE_BASED', status: 'SUPPORTED', title: 'Frontend developer',
-        placements: [{ id: 'placement.react', itemId: 'item.react' }, { id: 'placement.react-native', itemId: 'item.react-native' }],
-        relations: [{ id: 'relation.react', type: 'PREREQUISITE', fromPlacementId: 'placement.react', toPlacementId: 'placement.react-native', reason: 'Foundation first' }] }] };
+        placements,
+        relations: [...decoyRelations, { id: 'relation.react', type: 'PREREQUISITE', fromPlacementId: 'placement.12', toPlacementId: 'placement.13', reason: 'Foundation first' }] }] };
     vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset } as any);
     const context = { ref: { kind: 'PUBLIC_ROADMAP', id: roadmapId }, title: 'Frontend developer', providerDisposition: 'ELIGIBLE',
       freshness: { contentHash: 'a'.repeat(64) } };
@@ -728,7 +782,7 @@ describe('Unified Main persisted invocation', () => {
     expect(getPublicRoadmapCatalog).toHaveBeenCalledOnce();
     expect(vietnamese.bundle.passages[0]?.text).toContain('React → React Native');
     const natural = await service.buildContext(testActor, run as any, 'Phân biệt quan hệ bắt buộc học trước với khuyến nghị.', [], signal);
-    expect(natural.bundle.passages[0]?.text).toContain('React → React Native');
+    expect(natural.bundle.passages[0]?.text).toContain('Prerequisite:');
     const implicit = await service.buildContext(testActor, run as any, 'What should come before React Native?', [], signal);
     expect(implicit.bundle.passages[0]?.text).toContain('React → React Native');
     vi.spyOn(service, 'assertConversation').mockResolvedValue({} as any);

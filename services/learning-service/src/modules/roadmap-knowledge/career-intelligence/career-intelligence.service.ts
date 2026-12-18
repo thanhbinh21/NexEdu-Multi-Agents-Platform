@@ -764,6 +764,7 @@ export class CareerIntelligenceService {
       throw new CareerIntelligenceError('CAREER_GENERATION_UNKNOWN', 409);
     }
     if (view.status !== 'SETTLED') {
+      if (view.reason === 'PROVIDER_RESPONSE_INVALID') throw new CareerIntelligenceError('CAREER_GENERATION_INVALID', 422);
       const reason = view.reason === 'QUOTA_EXCEEDED' ? 'CAREER_RATE_LIMITED'
         : view.reason === 'CONSENT_STALE' ? 'CAREER_GENERATION_CONSENT_STALE'
         : 'CAREER_GENERATION_FAILED';

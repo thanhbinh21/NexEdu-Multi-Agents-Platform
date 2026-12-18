@@ -67,6 +67,38 @@ describe('detached child result', () => {
   });
 });
 
+it('rejects a Unified Analyst root at the shared outstanding limit before reserving inference', async () => {
+  const run = { id: randomUUID(), ownerId: 'learner', conversationId: randomUUID(), purpose: 'MAIN', status: 'RUNNING',
+    sessionId: null, writerGeneration: 3, workflowEpoch: 1, revision: 1, goalHash: 'goal', contextHash: 'b'.repeat(64),
+    deadlineAt: new Date(Date.now() + 60_000), reservedGenerates: 0, usedGenerates: 0, maxGenerates: 6,
+    payloadExpiresAt: new Date(Date.now() + 86_400_000), metadataExpiresAt: new Date(Date.now() + 86_400_000),
+    profileVersion: 'profile', termsVersion: 'terms' };
+  const packet = { ownerId: run.ownerId, conversationId: run.conversationId, runId: run.id,
+    packetHash: run.contextHash, goalHash: run.goalHash, goal: 'Analyze this question.', constraints: [], omissions: [],
+    allowedCapabilities: ['KNOWLEDGE_ANALYST'], passages: [], selectedRefIds: [] };
+  const tx = {
+    $queryRaw: vi.fn(async () => []),
+    $executeRaw: vi.fn(async () => 1),
+    aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', generation: 3, backgroundTransportLane: 'KAFKA',
+      capacityRevision: 2, capacityPolicy: { revision: 2, researchSlots: 5, interactiveReservedSlots: 2,
+        maxOutstandingResearch: 20, maxOutstandingResearchPerActor: 8, researchExecutionsPerActor: 5, leaseMs: 30_000 } })) },
+    aiUnifiedRun: { findUnique: vi.fn(async () => run), count: vi.fn(async () => 1) },
+    aiChildTask: { findFirst: vi.fn(async () => null), create: vi.fn() },
+    researchTask: { count: vi.fn(async ({ where }: any) => where.ownerId ? 7 : 19) },
+  };
+  const reserveInferenceIn = vi.fn(async () => { throw new Error('RESERVATION_REACHED'); });
+  const runtime = { prisma: { $transaction: async (work: (db: typeof tx) => unknown) => work(tx) },
+    assertPacketCurrent: vi.fn(async () => packet), routeConsentFor: vi.fn(async () => routeSet),
+    ledger: { reserveInferenceIn } };
+  const service = new ChildTaskService(runtime as never);
+
+  await expect(service.delegate({ userId: run.ownerId, userRole: 'learner', traceId: 'trace' }, run as never,
+    { kind: 'DELEGATE', schemaVersion: 1, childKind: 'KNOWLEDGE_ANALYST', goal: 'Analyze this question.' } as never,
+    packet as never)).rejects.toMatchObject({ code: 'CAPACITY_WAIT' });
+  expect(reserveInferenceIn).not.toHaveBeenCalled();
+  expect(tx.aiChildTask.create).not.toHaveBeenCalled();
+});
+
 function joinFixture() {
   const bound = bindAnalysisResult(binding, result);
   const child = { id: binding.taskId, binding, result: bound, resultHash: serviceBodyHash(bound),
@@ -158,7 +190,8 @@ function workerFixture() {
     ledger: { settleInferenceIn: vi.fn(async (_tx, _requestId, outcome) => { allocation.status = outcome; }) },
     cpm: { submitUnifiedInference: vi.fn(async () => ({ requestId, status: 'SETTLED', result: { mode: 'JSON_INTENT', decision: { ...result, sourceRefIds: [] } } })),
       getCapabilityRequest: vi.fn(async () => ({ requestId, status: 'UNKNOWN' })) } };
-  const permits = { reserveWithPolicy: vi.fn(async () => ({ acquired: true, permitValidUntil: deadlineAt })), releaseWithPolicy: vi.fn() };
+  const permits = { reserveWithPolicy: vi.fn(async () => ({ acquired: true, permitValidUntil: deadlineAt })),
+    releaseWithPolicy: vi.fn(async () => undefined) };
   const service = new ChildTaskService(runtime as never);
   return { child, job, rows, tx, runtime, allocation, requestId, permits, service, handle: () => service.handle(job, permits as never) };
 }
@@ -187,9 +220,11 @@ it('defers pre-admission capacity wait without settling or replacing the reserve
   expect(f.allocation.status).toBe('RESERVED');
   expect(f.runtime.ledger.settleInferenceIn).not.toHaveBeenCalled();
   expect(f.rows[0]).toMatchObject({ deliveryState: 'RETRY_WAIT', deliveryRevision: 2 });
+  expect(f.rows[0]!.lastErrorCode).toBe('WAIT_CAPACITY');
   expect(f.rows[0]!.nextAttemptAt.getTime()).toBeLessThanOrEqual(f.child.deadlineAt.getTime());
   await f.service.handle({ ...f.job, deliveryRevision: 2 }, f.permits as never);
   expect(f.child.status).toBe('COMPLETED');
+  expect(f.rows[0]!.lastErrorCode).toBeNull();
   expect(f.runtime.cpm.submitUnifiedInference).toHaveBeenCalledTimes(2);
   expect(f.runtime.cpm.submitUnifiedInference.mock.calls.map(call => call[1].requestId)).toEqual([f.requestId, f.requestId]);
   expect(f.runtime.ledger.settleInferenceIn).toHaveBeenCalledTimes(1);
@@ -308,6 +343,10 @@ it('hands off Knowledge Analyst artifact to Study Coach on JOIN_CHILD when follo
     profileVersion: binding.profileVersion,
     termsVersion: 'terms',
   });
+  const handoffPolicy = { revision: 3, researchSlots: 5, interactiveReservedSlots: 2, maxOutstandingResearch: 20,
+    maxOutstandingResearchPerActor: 8, researchExecutionsPerActor: 5, leaseMs: 30_000 };
+  Object.assign(f.tx.aiRuntimeAuthority, { findUnique: vi.fn(async () => ({ generation: 3, state: 'ACTIVE',
+    backgroundTransportLane: 'KAFKA', capacityRevision: 3, capacityPolicy: handoffPolicy })) });
   Object.assign(f.tx, {
     learningCompanionConversation: {
       findUnique: vi.fn(async () => ({
@@ -347,6 +386,17 @@ it('hands off Knowledge Analyst artifact to Study Coach on JOIN_CHILD when follo
   expect(f.tx.aiUnifiedArtifact.create).toHaveBeenCalledTimes(1);
   expect(f.tx.aiUnifiedRun.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'COMPLETED' } }));
   expect(handoffToStudyCoach).toHaveBeenCalledTimes(1);
+  expect(f.permits.reserveWithPolicy).toHaveBeenCalledWith(
+    expect.objectContaining({ ownerId: binding.ownerId, writerGeneration: 3 }),
+    expect.objectContaining({ researchSlots: 5, researchExecutionsPerActor: 5 }),
+    'RESEARCH',
+    30_000,
+  );
+  expect(f.permits.releaseWithPolicy).toHaveBeenCalledWith(
+    expect.objectContaining({ ownerId: binding.ownerId, writerGeneration: 3 }),
+    expect.objectContaining({ researchSlots: 5 }),
+    'RESEARCH',
+  );
   expect(handoffToStudyCoach).toHaveBeenCalledWith(
     expect.objectContaining({ userId: binding.ownerId }),
     expect.objectContaining({ id: binding.parentRunId }),
@@ -410,6 +460,43 @@ it('hands off Knowledge Analyst artifact to Study Coach on JOIN_CHILD when follo
   expect(detachedTask).toBeTypeOf('function');
   await detachedTask!(new AbortController().signal);
   expect(detachedHandoff).toHaveBeenCalledTimes(1);
+});
+
+it('defers the Study Coach handoff without invoking it when no RESEARCH permit is available', async () => {
+  const f = workerFixture();
+  const bound = bindAnalysisResult(binding, { ...result, sourceRefIds: [] });
+  Object.assign(f.child, {
+    status: 'COMPLETED', joinedAt: null, backgroundRevision: 2, result: bound,
+    resultHash: serviceBodyHash(bound), resultRevision: 1,
+    binding: { ...f.child.binding, followUpChildKind: 'STUDY_COACH', followUpGoal: 'Review this analysis' },
+  });
+  Object.assign(f.child.parentRun, { profileVersion: binding.profileVersion, termsVersion: 'terms' });
+  const policy = { revision: 3, researchSlots: 5, interactiveReservedSlots: 2, maxOutstandingResearch: 20,
+    maxOutstandingResearchPerActor: 8, researchExecutionsPerActor: 5, leaseMs: 30_000 };
+  Object.assign(f.tx.aiRuntimeAuthority, { findUnique: vi.fn(async () => ({ generation: 3, state: 'ACTIVE',
+    backgroundTransportLane: 'KAFKA', capacityRevision: 3, capacityPolicy: policy })) });
+  Object.assign(f.tx, {
+    learningCompanionConversation: { findUnique: vi.fn(async () => ({
+      id: binding.conversationId, ownerId: binding.ownerId, status: 'ACTIVE', engineVersion: 'UNIFIED_V1',
+      payloadExpiresAt: new Date(Date.now() + 60_000), profileVersion: binding.profileVersion, termsVersion: 'terms',
+    })) },
+    aiUnifiedArtifact: { create: vi.fn(async () => ({ id: randomUUID() })) },
+  });
+  Object.assign(f.tx.aiChildTask, { findFirst: vi.fn(async () => null) });
+  const handoff = vi.fn(async () => ({ text: 'Open study', sessionId: randomUUID() }));
+  Object.assign(f.runtime, { delegationHandler: { handoffToStudyCoach: handoff } });
+  f.permits.reserveWithPolicy.mockResolvedValue({ acquired: false });
+  const job = { ...f.job, kind: 'JOIN_CHILD' as const, jobId: randomUUID(), targetRevision: 2 };
+  const outbox = { id: job.jobId, job, schemaVersion: 4, status: 'V4', deliveryRevision: 1, deliveryState: 'DELIVERED',
+    claimToken: null, lockedUntil: null, boundWriterGeneration: null, nextAttemptAt: new Date(0), dedupeKey: 'join-no-permit' };
+  f.rows.push(outbox as never);
+
+  await f.service.handle(job, f.permits as never);
+
+  expect(f.permits.reserveWithPolicy).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ researchSlots: 5 }), 'RESEARCH', 30_000);
+  expect(handoff).not.toHaveBeenCalled();
+  expect(outbox).toMatchObject({ deliveryState: 'RETRY_WAIT', deliveryRevision: 2, lastErrorCode: 'WAIT_CAPACITY' });
+  expect(f.child.parentRun.status).toBe('RUNNING');
 });
 
 it('keeps a committed Study Coach handoff recoverable when its detached callback never starts', async () => {

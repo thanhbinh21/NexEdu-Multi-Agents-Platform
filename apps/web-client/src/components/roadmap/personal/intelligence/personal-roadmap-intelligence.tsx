@@ -1741,8 +1741,10 @@ function PersonalRoadmapIntelligencePage({ dataset, actorId }: { dataset: Roadma
                 {(providerStatus || inferredRole || roleHints.length > 0 || stageSuggestions.length > 0) && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     {providerStatus && (
-                      <Badge variant={providerStatus === 'USED' ? 'default' : 'secondary'} className="rounded-full text-[11px]">
-                        {providerStatus === 'USED' ? 'Phân tích thông minh bằng AI' : 'Phân tích tiêu chuẩn'}
+                      <Badge variant={providerStatus === 'USED' ? 'default' : 'secondary'} className="rounded-full whitespace-normal text-[11px]">
+                        {providerStatus === 'USED' ? 'Phân tích thông minh bằng AI' : providerStatus === 'FALLBACK'
+                          ? 'AI chưa trả kết quả dùng được. Hãy kiểm tra các kỹ năng từ bản phân tích tiêu chuẩn.'
+                          : 'Phân tích tiêu chuẩn'}
                       </Badge>
                     )}
                     {(inferredRole || roleHints[0]) && (

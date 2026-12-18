@@ -76,6 +76,12 @@ describe('cache Redis diagnostics', () => {
     expect(largeResult).toEqual(largeValue);
     expect(setExMock).not.toHaveBeenCalled();
 
+    const exact = 'a'.repeat(512 * 1024 - 2);
+    await cacheGet('cache:exact', async () => exact);
+    await cacheGet('cache:oversized', async () => exact + 'a');
+    expect(setExMock).toHaveBeenCalledTimes(1);
+    expect(setExMock).toHaveBeenCalledWith('cache:exact', 300, JSON.stringify(exact));
+    expect(loggerWarnMock).toHaveBeenCalledWith({ code: 'CACHE_VALUE_TOO_LARGE', bytes: 524289 }, expect.any(String));
     const smallValue = { ok: true };
     const smallResult = await cacheGet('cache:small', async () => smallValue, 300);
     expect(smallResult).toEqual(smallValue);

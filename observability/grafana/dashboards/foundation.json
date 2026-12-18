@@ -377,10 +377,11 @@
           "id": 401,
           "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
           "targets": [
-            { "expr": "nexedu_ai_queue_depth", "legendFormat": "queue_depth", "refId": "A" },
-            { "expr": "nexedu_ai_execution_active", "legendFormat": "active_executions", "refId": "B" },
-            { "expr": "nexedu_ai_capacity_limit", "legendFormat": "capacity_limit", "refId": "C" },
-            { "expr": "nexedu_ai_capacity_in_use", "legendFormat": "capacity_in_use", "refId": "D" }
+            { "expr": "max by (lane,state) (nexedu_ai_unified_work)", "legendFormat": "Unified {{lane}} {{state}}", "refId": "E" },
+            { "expr": "max(nexedu_ai_queue_depth)", "legendFormat": "legacy_queue_depth" , "refId": "A" },
+            { "expr": "max(nexedu_ai_execution_active)", "legendFormat": "active_executions", "refId": "B" },
+            { "expr": "max(nexedu_ai_capacity_limit)", "legendFormat": "capacity_limit", "refId": "C" },
+            { "expr": "max(nexedu_ai_capacity_in_use)", "legendFormat": "capacity_in_use", "refId": "D" }
           ],
           "title": "AI Queue Depth, Active & Capacity",
           "type": "timeseries"
@@ -395,7 +396,8 @@
           "targets": [
             { "expr": "nexedu_ai_provider_unknown", "legendFormat": "unresolved_unknown_requests", "refId": "A" },
             { "expr": "nexedu_ai_unknown_oldest_age_seconds", "legendFormat": "unknown_oldest_age_s", "refId": "B" },
-            { "expr": "nexedu_ai_queue_oldest_age_seconds", "legendFormat": "queue_oldest_age_s", "refId": "C" }
+            { "expr": "max by (lane,state) (nexedu_ai_unified_oldest_age_seconds)", "legendFormat": "{{lane}} {{state}} age", "refId": "D" },
+            { "expr": "max(nexedu_ai_queue_oldest_age_seconds)" , "legendFormat": "queue_oldest_age_s", "refId": "C" }
           ],
           "title": "AI Queue Age & Unresolved UNKNOWN Requests",
           "type": "timeseries"
@@ -409,7 +411,9 @@
           "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
           "targets": [
             { "expr": "sum by (provider_alias, outcome) (rate(nexedu_ai_provider_attempts_total[5m]))", "legendFormat": "{{provider_alias}} ({{outcome}})", "refId": "A" },
-            { "expr": "histogram_quantile(0.95, sum by (provider_alias, le) (rate(nexedu_ai_provider_duration_seconds_bucket[5m])))", "legendFormat": "p95 {{provider_alias}}", "refId": "B" }
+            { "expr": "sum by (provider_alias) (increase(nexedu_ai_provider_duration_seconds_count[5m]))", "legendFormat": "attempt n 5m {{provider_alias}}", "refId": "C" },
+            { "expr": "histogram_quantile(0.50, sum by (provider_alias, le) (rate(nexedu_ai_provider_duration_seconds_bucket[5m])))", "legendFormat": "attempt p50 {{provider_alias}}", "refId": "D" },
+            { "expr": "histogram_quantile(0.95, sum by (provider_alias, le) (rate(nexedu_ai_provider_duration_seconds_bucket[5m])))", "legendFormat": "attempt p95 {{provider_alias}}", "refId": "B" }
           ],
           "title": "AI Provider Execution Status & Latency",
           "type": "timeseries"

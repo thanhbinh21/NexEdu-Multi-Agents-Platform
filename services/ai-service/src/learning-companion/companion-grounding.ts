@@ -29,7 +29,6 @@ import type {
 } from '@lms/types';
 import { getPublicRoadmapCatalog, getPublicRoadmapItem } from './course-roadmap.source.js';
 
-const SOURCE_POLICY_ENV = 'COMPANION_APPROVED_SOURCE_USE_BASES';
 const KNOWLEDGE_EXPORT_POLICY_ENV = 'NEXEDU_KNOWLEDGE_EXPORT_POLICY_JSON';
 const ROADMAP_PUBLIC_STATUSES = new Set(['PREVIEW', 'SUPPORTED']);
 
@@ -51,7 +50,7 @@ export const approvedKnowledgeExportPolicySchema = z.object({
 }).strict().refine((policy) => !policy.sources.some((s) => s.sourceId === '*') && !policy.profileIds.includes('*'));
 export type ApprovedKnowledgeExportPolicy = z.infer<typeof approvedKnowledgeExportPolicySchema>;
 
-let cachedDefaultExportPolicy: ApprovedKnowledgeExportPolicy | null | undefined;
+let cachedDefaultExportPolicy: { fingerprint: string; policy: ApprovedKnowledgeExportPolicy | null } | undefined;
 function loadApprovedKnowledgeExportPolicy(rawEnv = process.env[KNOWLEDGE_EXPORT_POLICY_ENV]): ApprovedKnowledgeExportPolicy | null {
   if (rawEnv !== undefined) {
     try {
@@ -61,19 +60,18 @@ function loadApprovedKnowledgeExportPolicy(rawEnv = process.env[KNOWLEDGE_EXPORT
       return null;
     }
   }
-  if (cachedDefaultExportPolicy !== undefined) return cachedDefaultExportPolicy;
   try {
     const file = new URL('../../config/approved-knowledge-export.v1.json', import.meta.url);
     const stat = lstatSync(file);
-    if (!stat.isFile() || stat.size > 2_097_152) {
-      cachedDefaultExportPolicy = null;
-      return null;
-    }
+    if (!stat.isFile() || stat.size > 2_097_152) return null;
+    const fingerprint = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+    if (cachedDefaultExportPolicy?.fingerprint === fingerprint) return cachedDefaultExportPolicy.policy;
     const parsed = approvedKnowledgeExportPolicySchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
-    cachedDefaultExportPolicy = parsed.success ? parsed.data : null;
-    return cachedDefaultExportPolicy;
+    const policy = parsed.success ? parsed.data : null;
+    cachedDefaultExportPolicy = { fingerprint, policy };
+    return policy;
   } catch {
-    cachedDefaultExportPolicy = null;
+    cachedDefaultExportPolicy = undefined;
     return null;
   }
 }
@@ -237,24 +235,17 @@ function itemPassages(item: RoadmapItem, score: number, query: string): PassageC
     : []);
 }
 
-function approvedUseBases(raw = process.env[SOURCE_POLICY_ENV]): Set<string> | null {
-  if (raw === undefined) return null;
-  try {
-    const values: unknown = JSON.parse(raw);
-    return Array.isArray(values) && values.every((value) => typeof value === 'string' && value.trim().length > 0)
-      ? new Set(values.map((value) => value.trim())) : new Set();
-  } catch {
-    return new Set();
-  }
+export function isApprovedKnowledgeExportProfile(profileId: string | undefined, purpose: 'MAIN' | 'STUDY' | 'ANALYSIS'): boolean {
+  const policy = loadApprovedKnowledgeExportPolicy();
+  const now = Date.now();
+  return Boolean(policy && policy.sources.length && profileId && policy.profileIds.includes(profileId)
+    && policy.purposes.includes(purpose) && Date.parse(policy.validFrom) <= now && now < Date.parse(policy.validUntil));
 }
 
-export function isCompanionSourcePolicyConfigured(raw = process.env[SOURCE_POLICY_ENV]): boolean {
-  const legacyBases = approvedUseBases(raw);
-  if (legacyBases !== null) return legacyBases.size > 0;
+export function isCompanionSourcePolicyConfigured(): boolean {
   const policy = loadApprovedKnowledgeExportPolicy();
-  if (!policy || !policy.sources.length) return false;
   const now = Date.now();
-  return Date.parse(policy.validFrom) <= now && now < Date.parse(policy.validUntil);
+  return Boolean(policy?.sources.length && Date.parse(policy.validFrom) <= now && now < Date.parse(policy.validUntil));
 }
 
 function normalize(value: string): string {
@@ -485,7 +476,6 @@ export function evaluateSourceLineageRights(
   view: RoadmapItemView,
   locator: string,
   options: {
-    allowedUseBases?: Set<string> | null;
     exportPolicy?: ApprovedKnowledgeExportPolicy | null;
     purpose?: 'MAIN' | 'STUDY' | 'ANALYSIS';
     profileId?: string;
@@ -498,13 +488,6 @@ export function evaluateSourceLineageRights(
       .filter((source) => source && typeof source.id === 'string' && typeof source.useBasis === 'string')
       .map((source) => [source.id, source]),
   );
-  const legacyBases = options.allowedUseBases !== undefined ? options.allowedUseBases : approvedUseBases();
-  if (legacyBases !== null) {
-    return sourceIds.every((id) => {
-      const source = sources.get(id);
-      return !!source && legacyBases.has(source.useBasis.trim());
-    }) ? 'APPROVED' : 'RIGHTS_REQUIRED';
-  }
   const policy = options.exportPolicy !== undefined ? options.exportPolicy : loadApprovedKnowledgeExportPolicy();
   if (!policy) return 'RIGHTS_REQUIRED';
   const now = options.now ?? Date.now();
@@ -522,10 +505,6 @@ export function evaluateSourceLineageRights(
     if (sourceMetadataHash(source as unknown as Record<string, unknown>) !== entry.metadataHash) sawStale = true;
   }
   return sawStale ? 'STALE' : 'APPROVED';
-}
-
-function sourceLineageApproved(sourceIds: string[], view: RoadmapItemView, allowedUseBases: Set<string> | null, locator = 'item.summary'): boolean {
-  return evaluateSourceLineageRights(sourceIds, view, locator, { allowedUseBases }) === 'APPROVED';
 }
 
 function safeLabel(value: string, max: number): string {
@@ -810,8 +789,7 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
       diagnostics: { candidateCount: 0, hydratedCount: 0, rightsEligibleCount: 0, directlyRelevantCount: 0, packedCount: 0, currentlyValidCount: 0, missingConcepts: extractQueryConceptTokens(query), omissions: [], durationMs: Date.now() - startedAt },
     };
   }
-  const allowedUseBases = approvedUseBases();
-  const exportPolicy = allowedUseBases === null ? loadApprovedKnowledgeExportPolicy() : null;
+  const exportPolicy = loadApprovedKnowledgeExportPolicy();
   const passages: CompanionKnowledgePassage[] = [];
   const relatedResources: CompanionRelatedResourceCard[] = [];
   const diagnosticOmissions: RetrievalFunnelDiagnostics['omissions'] = [];
@@ -820,7 +798,7 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
   const currentViews = new Map<string, RoadmapItemView>();
   await Promise.all(allMatches.map(async (candidate) => {
     try {
-      const view = await waitForAbort(() => getPublicRoadmapItem(candidate.item.id, signal), signal);
+      const view = await waitForAbort(() => getPublicRoadmapItem(candidate.item.id, signal, dataset), signal);
       if (!isPublicItemView(view, candidate.item.id)) {
         unavailable = true;
         return;
@@ -862,7 +840,7 @@ export async function retrieveCompanionKnowledgeWithDiagnostics(
     const eligible: PassageCandidate[] = [];
     for (const passage of candidate.passages) {
       const rightsOutcome = evaluateSourceLineageRights(passage.sourceIds, view, passage.locator, {
-        allowedUseBases, exportPolicy, purpose: options.purpose, profileId: options.profileId,
+        exportPolicy, purpose: options.purpose, profileId: options.profileId,
       });
       if (rightsOutcome === 'APPROVED') {
         eligible.push(passage);
@@ -935,10 +913,11 @@ export async function verifyCatalogItemPassagesCurrent(
   passagesToVerify: ReadonlyArray<{ itemId: string; locator: string; contentFingerprint: string; text?: string }>,
   signal: AbortSignal,
   options: { purpose?: 'MAIN' | 'STUDY' | 'ANALYSIS'; profileId?: string } = {},
+  freshSnapshot?: Awaited<ReturnType<typeof getPublicRoadmapCatalog>>,
 ): Promise<boolean> {
   if (!passagesToVerify.length) return true;
   if (signal.aborted) throw signal.reason ?? new Error('Aborted');
-  const snapshot = await waitForAbort(() => getPublicRoadmapCatalog(signal, { fresh: true }), signal);
+  const snapshot = freshSnapshot ?? await waitForAbort(() => getPublicRoadmapCatalog(signal, { fresh: true }), signal);
   const { dataset } = snapshot;
   const visibleRoadmaps = dataset.roadmaps.filter(roadmap => ROADMAP_PUBLIC_STATUSES.has(roadmap.status));
   const visibleItemIds = new Set(visibleRoadmaps.flatMap(roadmap => roadmap.placements.map(placement => placement.itemId)));
@@ -951,11 +930,10 @@ export async function verifyCatalogItemPassagesCurrent(
   }
   const viewsById = new Map<string, RoadmapItemView>();
   await Promise.all(uniqueIds.map(async (id) => {
-    const view = await waitForAbort(() => getPublicRoadmapItem(id, signal), signal);
+    const view = await waitForAbort(() => getPublicRoadmapItem(id, signal, dataset), signal);
     if (isPublicItemView(view, id)) viewsById.set(id, view);
   }));
-  const allowedUseBases = approvedUseBases();
-  const exportPolicy = allowedUseBases === null ? loadApprovedKnowledgeExportPolicy() : null;
+  const exportPolicy = loadApprovedKnowledgeExportPolicy();
   const candidatePassagesByItem = new Map<string, PassageCandidate[]>();
   for (const [id, item] of itemsById) {
     const view = viewsById.get(id);
@@ -969,7 +947,7 @@ export async function verifyCatalogItemPassagesCurrent(
     const match = candidates.find(candidate => candidate.locator === entry.locator && candidate.text === entry.text);
     if (!match) return false;
     const rightsOutcome = evaluateSourceLineageRights(match.sourceIds, view, match.locator, {
-      allowedUseBases, exportPolicy, purpose: options.purpose, profileId: options.profileId,
+      exportPolicy, purpose: options.purpose, profileId: options.profileId,
     });
     if (rightsOutcome !== 'APPROVED') return false;
   }
@@ -1030,15 +1008,14 @@ export async function projectCompanionAnswer(
   const currentViews = new Map<string, RoadmapItemView>();
   if (catalog) await Promise.all(itemIds.map(async (itemId) => {
     try {
-      const view = await waitForAbort(() => getPublicRoadmapItem(itemId, signal), signal);
+      const view = await waitForAbort(() => getPublicRoadmapItem(itemId, signal, catalog ?? undefined), signal);
       if (isPublicItemView(view, itemId)) currentViews.set(itemId, view);
     } catch (error) {
       if (signal.aborted) throw error;
     }
   }));
 
-  const allowedUseBases = approvedUseBases();
-  const exportPolicy = allowedUseBases === null ? loadApprovedKnowledgeExportPolicy() : null;
+  const exportPolicy = loadApprovedKnowledgeExportPolicy();
   const validRefs = new Set<string>();
   const currentContexts = new Map(contextCitations.map((citation) => [`${contextRefKey(citation.ref)}:${citation.fingerprint}`, citation]));
   for (const passage of usedPassages) {
@@ -1049,7 +1026,7 @@ export async function projectCompanionAnswer(
       const view = currentViews.get(itemId);
       if (view && catalog?.items.some((item) => item.id === itemId)
         && publicItemSlug(catalog, itemId) && hashItem(view.item) === passage.contentHash
-        && evaluateSourceLineageRights(passage.sourceIds ?? [], view, passage.locator, { allowedUseBases, exportPolicy }) === 'APPROVED') {
+        && evaluateSourceLineageRights(passage.sourceIds ?? [], view, passage.locator, { exportPolicy }) === 'APPROVED') {
         validRefs.add(passage.refId);
       }
     }
@@ -1144,8 +1121,9 @@ export class CompanionGrounding implements OnModuleInit {
     passagesToVerify: ReadonlyArray<{ itemId: string; locator: string; contentFingerprint: string; text?: string }>,
     signal: AbortSignal,
     options?: { purpose?: 'MAIN' | 'STUDY' | 'ANALYSIS'; profileId?: string },
+    freshSnapshot?: Awaited<ReturnType<typeof getPublicRoadmapCatalog>>,
   ) {
-    return verifyCatalogItemPassagesCurrent(passagesToVerify, signal, options);
+    return verifyCatalogItemPassagesCurrent(passagesToVerify, signal, options, freshSnapshot);
   }
 
   projectCompanionAnswer(draft: CompanionDraftAnswer, bundle: CompanionKnowledgeBundle, signal: AbortSignal,

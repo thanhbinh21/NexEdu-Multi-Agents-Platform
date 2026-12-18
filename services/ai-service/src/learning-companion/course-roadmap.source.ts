@@ -1,3 +1,4 @@
+import { recordAiCacheEvent } from '../observability/ai-runtime-metrics.service.js';
 import { randomUUID } from 'node:crypto';
 import { agentPublicRoadmapReadArgsV1Schema, agentRoadmapDetailArgsV1Schema } from '@lms/types';
 import type { AgentPublicRoadmapDetailEntryV1 } from '../integrations/course/course-public.client.js';
@@ -31,13 +32,15 @@ export async function getPublicRoadmapCatalog(signal?: AbortSignal, options?: { 
   if (signal?.aborted) throw signal.reason ?? new Error('Aborted');
   const now = Date.now();
   if (!options?.fresh && cachedCatalog && cachedCatalog.expiresAt > now) {
+    recordAiCacheEvent('catalog', 'hit');
     return cachedCatalog.snapshot;
   }
+  recordAiCacheEvent('catalog', options?.fresh ? 'fresh' : inflightCatalog ? 'coalesced' : 'miss');
   if (!inflightCatalog || options?.fresh) {
     const current: Promise<RoadmapCatalogSnapshot> = course.getAgentSnapshot(randomUUID(), 'ai-companion')
       .then((snapshot) => {
         const result: RoadmapCatalogSnapshot = { dataset: snapshot.dataset };
-        cachedCatalog = { snapshot: result, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS };
+        if (inflightCatalog === current) cachedCatalog = { snapshot: result, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS };
         return result;
       })
       .finally(() => {
@@ -57,8 +60,9 @@ export async function getPublicRoadmapDetailPage(roadmapId: string, query: Agent
   return course.readRoadmapDetail(roadmapId, { version: 1, ...agentRoadmapDetailArgsV1Schema.parse(query) }, 'ai-companion', signal);
 }
 
-export async function getPublicRoadmapItem(itemId: string, signal?: AbortSignal): Promise<RoadmapItemView | null> {
-  const dataset = (await getPublicRoadmapCatalog(signal)).dataset;
+export async function getPublicRoadmapItem(itemId: string, signal?: AbortSignal,
+  datasetFromRead?: RoadmapCatalogSnapshot['dataset']): Promise<RoadmapItemView | null> {
+  const dataset = datasetFromRead ?? (await getPublicRoadmapCatalog(signal)).dataset;
   const item = dataset.items.find((row) => row.id === itemId);
   if (!item) return null;
   const mappings = dataset.itemResourceMappings.filter((row) => row.itemId === itemId);

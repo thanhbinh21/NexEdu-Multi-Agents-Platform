@@ -76,6 +76,46 @@ describe('AI background worker permits', () => {
     await expect(store.releaseWithPolicy(identity, policy, 'RESEARCH')).resolves.toBeUndefined();
   });
 
+  it('admits five concurrent background permits while retaining two interactive permits', async () => {
+    const memberships = new Map<string, Map<string, number>>();
+    const evaluate = vi.fn(async (_script: string, { keys, arguments: args }: { keys: string[]; arguments: string[] }) => {
+      const now = 1_000;
+      for (const key of keys) {
+        const members = memberships.get(key);
+        if (!members) continue;
+        for (const [member, expiresAt] of members) if (expiresAt <= now) members.delete(member);
+      }
+      const member = args[0]!;
+      const existing = keys.map(key => memberships.get(key)?.has(member) ?? false);
+      if (existing.some(Boolean)) return existing.every(Boolean) ? [1, now + Number(args[4])] : [-1, 0];
+      const [totalCap, laneCap, ownerCap, ttl] = args.slice(1).map(Number);
+      if (keys.some((key, index) => (memberships.get(key)?.size ?? 0) >= [totalCap!, laneCap!, ownerCap!][index]!)) return [0, 0];
+      const expiresAt = now + ttl!;
+      for (const key of keys) {
+        const members = memberships.get(key) ?? new Map<string, number>();
+        members.set(member, expiresAt);
+        memberships.set(key, members);
+      }
+      return [1, expiresAt];
+    });
+    const store = new RedisBackgroundWorkerPermitStore(() => ({ eval: evaluate }));
+    const policy = { revision: 3, researchSlots: 5, interactiveReservedSlots: 2, maxOutstandingResearch: 20,
+      maxOutstandingResearchPerActor: 8, researchExecutionsPerActor: 5, leaseMs: 30_000 };
+    const background = Array.from({ length: 6 }, (_, index) => store.reserveWithPolicy({
+      ...identity,
+      targetId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+    }, policy, 'RESEARCH'));
+    const backgroundResults = await Promise.all(background);
+    expect(backgroundResults.map(result => result.acquired)).toEqual([true, true, true, true, true, false]);
+
+    const interactive = await Promise.all([1, 2, 3].map(index => store.reserveWithPolicy({
+      ...identity,
+      targetId: `10000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      conversationId: `20000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    }, policy, 'INTERACTIVE')));
+    expect(interactive.map(result => result.acquired)).toEqual([true, true, false]);
+  });
+
   it('scopes only eligible interactive owner keys to a conversation and keeps research/native owner keys actor-wide', () => {
     const policy = { revision: 2, researchSlots: 2, interactiveReservedSlots: 2,
       maxOutstandingResearch: 20, maxOutstandingResearchPerActor: 8, researchExecutionsPerActor: 1, leaseMs: 30_000 };

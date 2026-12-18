@@ -440,7 +440,7 @@ export function compactWorkingState(input: {
   let bytes = 0;
   for (const turn of [...relevant].reverse()) {
     const length = Buffer.byteLength(turn.text, 'utf8');
-    if (bytes + length > 6_000) continue;
+    if (bytes + length > 6_000) break;
     entries.unshift({ turnId: turn.turnId, role: turn.role, text: turn.text, ...(turn.sourceRefIds ? { sourceRefIds: turn.sourceRefIds } : {}) });
     bytes += length;
   }

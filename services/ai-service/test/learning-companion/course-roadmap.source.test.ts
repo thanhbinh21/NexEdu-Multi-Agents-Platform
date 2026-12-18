@@ -14,6 +14,24 @@ describe('course-roadmap.source catalog caching', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps the newest fresh read when an earlier owner response arrives late', async () => {
+    const dataset = publicRoadmapDataset(ROADMAP_DATASET);
+    let finish!: () => void;
+    const spy = vi.spyOn(CoursePublicClient.prototype, 'getAgentSnapshot')
+      .mockImplementationOnce(() => new Promise(resolve => {
+        finish = () => resolve({ dataset, fingerprint: 'a'.repeat(64) } as never);
+      }))
+      .mockResolvedValueOnce({ dataset: { ...dataset, items: [] }, fingerprint: 'b'.repeat(64) } as never);
+    const first = getPublicRoadmapCatalog(undefined, { fresh: true });
+    await getPublicRoadmapCatalog(undefined, { fresh: true });
+    finish();
+    const old = await first;
+    const item = old.dataset.items[0]!;
+    expect(await getPublicRoadmapItem(item.id, undefined, old.dataset)).toMatchObject({ item: { id: item.id } });
+    expect(await getPublicRoadmapItem(item.id)).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
   it('coalesces concurrent and immediate getPublicRoadmapCatalog and getPublicRoadmapItem calls to one snapshot fetch while honoring fresh bypass', async () => {
     const dataset = publicRoadmapDataset(ROADMAP_DATASET);
     const sampleItems = dataset.items.slice(0, 3);

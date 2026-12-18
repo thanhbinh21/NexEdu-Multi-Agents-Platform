@@ -668,7 +668,7 @@ describe('WP5 Durable text-first delivery, representation dispatch & UC1/UC3 bou
       result: textFirstResult,
       resultHash: serviceBodyHash(textFirstResult),
       createdAt: NOW,
-      payloadExpiresAt: FUTURE_7D,
+      payloadExpiresAt: new Date(Date.now() + 7 * 86400000),
       qualityContentVersion: 1,
     });
     const knowledgePacket = projectResearchKnowledge(
@@ -702,8 +702,8 @@ describe('WP5 Durable text-first delivery, representation dispatch & UC1/UC3 bou
         answer: { blocks: [{ text: 'Báo cáo nghiên cứu đã sẵn sàng.', evidence: 'GENERAL', citationRefs: [] }], groundingStatus: 'GENERAL' },
         presentation,
       },
-      payloadExpiresAt: FUTURE_7D,
-      metadataExpiresAt: FUTURE_30D,
+      payloadExpiresAt: new Date(Date.now() + 7 * 86400000),
+      metadataExpiresAt: new Date(Date.now() + 30 * 86400000),
       createdAt: NOW,
       updatedAt: NOW,
     };
@@ -726,8 +726,8 @@ describe('WP5 Durable text-first delivery, representation dispatch & UC1/UC3 bou
       acceptedAt: new Date(),
       dispatchState: 'NOT_SENT',
       reason: null,
-      payloadExpiresAt: FUTURE_7D,
-      metadataExpiresAt: FUTURE_30D,
+      payloadExpiresAt: new Date(Date.now() + 7 * 86400000),
+      metadataExpiresAt: new Date(Date.now() + 30 * 86400000),
       input: { text: 'Giải thích giúp mình REST là gì nhé?' },
       result: null,
       usageJournal: null,
@@ -739,8 +739,8 @@ describe('WP5 Durable text-first delivery, representation dispatch & UC1/UC3 bou
         status: 'ACTIVE',
         profileVersion: 'companion-v1',
         termsVersion: 'terms-v1',
-        payloadExpiresAt: FUTURE_7D,
-        metadataExpiresAt: FUTURE_30D,
+        payloadExpiresAt: new Date(Date.now() + 7 * 86400000),
+        metadataExpiresAt: new Date(Date.now() + 30 * 86400000),
       },
     };
 
@@ -755,6 +755,7 @@ describe('WP5 Durable text-first delivery, representation dispatch & UC1/UC3 bou
         updateMany: vi.fn(async () => ({ count: 1 })),
       },
       learningCompanionConversation: {
+        findUnique: vi.fn(async () => currentTurnRow.conversation),
         findFirst: vi.fn(async () => currentTurnRow.conversation),
         update: vi.fn(async () => currentTurnRow.conversation),
       },

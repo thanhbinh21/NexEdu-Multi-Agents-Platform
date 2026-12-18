@@ -21,6 +21,7 @@ import {
   unifiedHistoryHref,
   unifiedTaskHref,
   workspaceProjectionRefreshInterval,
+  workspaceProjectionRetryDelay,
   type WorkspaceProjectionOwner,
   type WorkspaceProjectionState,
 } from './agent-workspace-state';
@@ -38,10 +39,14 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
   const read = useRef<AbortController | null>(null);
   const projectionOwner = useRef<WorkspaceProjectionOwner>({ actorId, generation: 0 });
   const loadedPageCount = useRef(1);
+  const failedReads = useRef(0);
+  const authorizationBlocked = useRef(false);
   const trackedConversationItems = useRef(new Map<string, T>());
   if (projectionOwner.current.actorId !== actorId) {
     projectionOwner.current = { actorId, generation: projectionOwner.current.generation + 1 };
     loadedPageCount.current = 1;
+    failedReads.current = 0;
+    authorizationBlocked.current = false;
     trackedConversationItems.current.clear();
   }
   const [pollCycle, setPollCycle] = useState(0);
@@ -64,7 +69,7 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
   }, [historyKind, path]);
   const fetchPage = useCallback(async (owner: WorkspaceProjectionOwner, cursor: string | undefined, signal: AbortSignal,
     conversationId?: string) => {
-    if (!owner.actorId || !isWorkspaceProjectionOwnerCurrent(owner, projectionOwner.current)) return;
+    if (!owner.actorId || !isWorkspaceProjectionOwnerCurrent(owner, projectionOwner.current)) return { page: null, code: 0 };
     const query = new URLSearchParams({ limit: '25' });
     if (path === 'history') {
       if (historyKind) query.set('kind', historyKind);
@@ -73,26 +78,35 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
     }
     if (cursor) query.set('cursor', cursor);
     const result = await personalApi<unknown>(`/api/learning-companion/${path}?${query}`, { method: 'GET', signal }, owner.actorId);
-    if (signal.aborted || !isWorkspaceProjectionOwnerCurrent(owner, projectionOwner.current)) return;
+    if (signal.aborted || !isWorkspaceProjectionOwnerCurrent(owner, projectionOwner.current)) return { page: null, code: 0 };
     const parsed = result.success ? schema.safeParse(result.data) : null;
-    return parsed?.success ? parsed.data : null;
+    return { page: parsed?.success ? parsed.data : null, code: result.code || 502 };
   }, [historyKind, path, schema]);
 
   const loadPage = useCallback(async (cursor?: string) => {
     const owner = projectionOwner.current;
     if (!owner.actorId) return;
+    failedReads.current = 0;
+    authorizationBlocked.current = false;
     read.current?.abort();
     const controller = new AbortController();
     read.current = controller;
     commitState(owner, previous => ({ ...previous, loading: previous.items.length === 0 || Boolean(cursor), error: false }));
-    const page = await fetchPage(owner, cursor, controller.signal);
+    const response = await fetchPage(owner, cursor, controller.signal);
     if (controller.signal.aborted || !isWorkspaceProjectionOwnerCurrent(owner, projectionOwner.current)) return;
     if (read.current === controller) read.current = null;
-    if (!page) {
-      commitState(owner, previous => ({ ...previous, loading: false, error: true }));
+    if (!response.page) {
+      authorizationBlocked.current = [401, 403].includes(response.code);
+      failedReads.current = authorizationBlocked.current ? 6 : failedReads.current + 1;
+      commitState(owner, previous => ({ ...previous,
+        ...(authorizationBlocked.current ? { items: [], nextCursor: null } : {}), loading: false, error: true,
+      }));
       setPollCycle((cycle) => cycle + 1);
       return;
     }
+    failedReads.current = 0;
+    authorizationBlocked.current = false;
+    const page = response.page;
     trackConversations(page.items);
     loadedPageCount.current = cursor ? loadedPageCount.current + 1 : 1;
     commitState(owner, previous => {
@@ -119,14 +133,19 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
     let cursor: string | undefined;
     let nextCursor: string | null = null;
     for (let pageIndex = 0; pageIndex < loadedPageCount.current; pageIndex += 1) {
-      const page = await fetchPage(owner, cursor, controller.signal);
+      const response = await fetchPage(owner, cursor, controller.signal);
       if (controller.signal.aborted || !isWorkspaceProjectionOwnerCurrent(owner, projectionOwner.current)) return;
-      if (!page) {
+      if (!response.page) {
         if (read.current === controller) read.current = null;
-        commitState(owner, previous => ({ ...previous, loading: false, error: true }));
+        authorizationBlocked.current = [401, 403].includes(response.code);
+        failedReads.current = authorizationBlocked.current ? 6 : failedReads.current + 1;
+        commitState(owner, previous => ({ ...previous,
+          ...(authorizationBlocked.current ? { items: [], nextCursor: null } : {}), loading: false, error: true,
+        }));
         setPollCycle((cycle) => cycle + 1);
         return;
       }
+      const page = response.page;
       pageItems.push(...page.items);
       nextCursor = page.nextCursor;
       if (!nextCursor) break;
@@ -140,12 +159,21 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
     const resolvedIds = new Set<string>();
     const failedIds = new Set<string>();
     for (const [id] of missingTracked) {
-      const page = await fetchPage(owner, undefined, controller.signal, id);
+      const response = await fetchPage(owner, undefined, controller.signal, id);
       if (controller.signal.aborted || !isWorkspaceProjectionOwnerCurrent(owner, projectionOwner.current)) return;
-      if (!page) {
+      if (!response.page) {
+        if ([401, 403].includes(response.code)) {
+          authorizationBlocked.current = true;
+          failedReads.current = 6;
+          if (read.current === controller) read.current = null;
+          commitState(owner, () => ({ items: [], nextCursor: null, loading: false, error: true }));
+          setPollCycle((cycle) => cycle + 1);
+          return;
+        }
         failedIds.add(id);
         continue;
       }
+      const page = response.page;
       resolvedIds.add(id);
       const item = page.items.find((candidate) => candidate.kind === 'CONVERSATION' && candidate.id === id);
       if (item) scopedItems.push(item);
@@ -155,6 +183,9 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
     const trackedItems = [...trackedConversationItems.current.values()];
     const items = mergeWorkspaceProjectionItems(pageItems, trackedItems, scopedItems, failedIds);
     if (read.current === controller) read.current = null;
+    if (failedIds.size) failedReads.current += 1;
+    else failedReads.current = 0;
+    authorizationBlocked.current = false;
     commitState(owner, () => ({ items, nextCursor, loading: false, error: failedIds.size > 0 }));
     setPollCycle((cycle) => cycle + 1);
   }, [commitState, fetchPage, trackConversations]);
@@ -163,7 +194,11 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
     read.current?.abort();
     if (!actorId) return;
     void refreshLoadedPages();
-    const reload = () => void refreshLoadedPages();
+    const reload = () => {
+      failedReads.current = 0;
+      authorizationBlocked.current = false;
+      void refreshLoadedPages();
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') reload();
     };
@@ -188,12 +223,13 @@ function useUnifiedProjection<T extends { kind: string; id: string }>(
       });
 
   useEffect(() => {
-    if (!actorId || state.loading) return;
+    if (!actorId || state.loading || authorizationBlocked.current) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const timer = setTimeout(
-      () => void refreshLoadedPages(),
-      workspaceProjectionRefreshInterval({ active: hasActiveWork, error: state.error }),
-    );
+    const delay = state.error
+      ? workspaceProjectionRetryDelay(failedReads.current)
+      : workspaceProjectionRefreshInterval({ active: hasActiveWork, error: false });
+    if (delay === null) return;
+    const timer = setTimeout(() => void refreshLoadedPages(), delay);
     return () => clearTimeout(timer);
   }, [actorId, hasActiveWork, pollCycle, refreshLoadedPages, state.error, state.loading]);
 

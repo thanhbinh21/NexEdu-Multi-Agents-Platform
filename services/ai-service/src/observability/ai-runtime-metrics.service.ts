@@ -23,6 +23,7 @@ export type AiTaskTerminalOutcome = 'completed' | 'failed' | 'cancelled';
 export type AiProviderAttemptOutcome = 'settled' | 'unknown' | 'failed' | 'not_sent';
 
 export interface AiRuntimeMetricsSnapshot {
+  unified: Array<{ lane: string; state: string; total: number; oldest: number }>;
   queueDepth: number;
   queueOldestAgeSeconds: number;
   executionActive: number;
@@ -60,6 +61,11 @@ export function normalizeProviderAlias(provider: string | null | undefined): str
 }
 
 const aiMeter = getObservabilityMeter('nexedu.ai');
+const cacheEvents = aiMeter.createCounter('nexedu.ai.cache.events');
+export function recordAiCacheEvent(layer: 'response' | 'catalog', outcome: 'hit' | 'miss' | 'error' | 'bypass' | 'fresh' | 'coalesced') {
+  try { cacheEvents.add(1, { layer, outcome }); } catch { /* Observability cannot change dispatch. */ }
+}
+
 const taskTerminalCounter = aiMeter.createCounter('nexedu.ai.task.terminal', {
   unit: '{task}',
   description: 'Terminal outcomes for AI operator and research tasks.',
@@ -162,6 +168,16 @@ export class AiRuntimeMetricsService implements OnModuleInit, OnModuleDestroy {
     if (this.callbacksRegistered) return;
     this.callbacksRegistered = true;
 
+    for (const field of ['total', 'oldest'] as const) {
+      aiMeter.createObservableGauge('nexedu.ai.unified.' + (field === 'total' ? 'work' : 'oldest_age'),
+        field === 'oldest' ? { unit: 's' } : {}).addCallback(result => {
+        for (const row of this.snapshot?.unified ?? []) {
+          if (field === 'oldest' && row.lane === 'root') continue;
+          result.observe(row[field], { lane: row.lane, state: row.state });
+        }
+      });
+    }
+
     aiMeter.createObservableGauge('nexedu.ai.queue.depth', {
       unit: '{task}',
       description: 'Queued AI operator and research tasks.',
@@ -257,6 +273,7 @@ export class AiRuntimeMetricsService implements OnModuleInit, OnModuleDestroy {
       resActiveCount,
       authority,
       unknownRows,
+      unified,
     ] = await Promise.all([
       this.prisma.learningOperatorTask.count({ where: { status: 'QUEUED' } }),
       this.prisma.researchTask.count({ where: { status: 'QUEUED' } }),
@@ -286,6 +303,34 @@ export class AiRuntimeMetricsService implements OnModuleInit, OnModuleDestroy {
         select: { callerService: true, requestId: true, createdAt: true, routingSnapshot: true },
         take: 500,
       }),
+      this.prisma.$queryRaw<AiRuntimeMetricsSnapshot['unified']>`
+      WITH runs AS (
+        SELECT r.id, r.status, r.created_at, t.status IN ('QUEUED','RUNNING') AS live_turn
+        FROM ai_unified_runs r JOIN learning_companion_turns t ON t.id=r.turn_id
+        WHERE r.status IN ('QUEUED','RUNNING')
+      ), children AS (
+        SELECT parent_run_id, status, created_at FROM ai_child_tasks WHERE status IN ('QUEUED','RUNNING')
+      ), jobs AS (
+        SELECT job->>'kind' kind, job->>'targetId' target, delivery_state, last_error_code, created_at
+        FROM ai_agent_job_outbox WHERE schema_version IN (3,4)
+          AND delivery_state IN ('PENDING','DELIVERED','CLAIMED','RETRY_WAIT')
+      ), roots AS (
+        SELECT id FROM runs WHERE live_turn OR status='RUNNING'
+        UNION SELECT parent_run_id FROM children
+        UNION SELECT c.parent_run_id FROM jobs j JOIN ai_child_tasks c ON c.id=j.target WHERE j.kind='JOIN_CHILD'
+      ), work AS (
+        SELECT CASE WHEN live_turn THEN 'turn' WHEN status='QUEUED' THEN 'stale' ELSE 'detached' END lane,
+          lower(status) state, created_at FROM runs
+        UNION ALL SELECT 'child', lower(status), created_at FROM children
+        UNION ALL SELECT CASE kind WHEN 'JOIN_CHILD' THEN 'join' ELSE 'delivery' END,
+          CASE WHEN last_error_code='WAIT_CAPACITY' AND delivery_state='RETRY_WAIT' THEN 'capacity' ELSE lower(delivery_state) END, created_at FROM jobs
+      )
+      SELECT 'root' lane, 'open' state, count(*)::int total, 0::int oldest FROM roots
+      UNION ALL SELECT lane, state, count(*)::int, greatest(0,extract(epoch from now()-min(created_at))::int)
+      FROM work GROUP BY lane,state
+      UNION ALL SELECT 'attempt', lower(dispatch_state::text), count(*)::int,
+        greatest(0, extract(epoch from now()-min(created_at))::int)
+        FROM ai_provider_attempts WHERE dispatch_state IN ('RESERVED','DISPATCHING') GROUP BY dispatch_state`,
     ]);
 
     const policy = loadAuthorityCapacityPolicy(authority);
@@ -301,6 +346,7 @@ export class AiRuntimeMetricsService implements OnModuleInit, OnModuleDestroy {
     const unknownSummary = dedupeUnresolvedUnknownRequests(unknownRows, nowMs);
 
     return {
+      unified,
       queueDepth: opQueuedCount + resQueuedCount,
       queueOldestAgeSeconds,
       executionActive: opActiveCount + resActiveCount,
