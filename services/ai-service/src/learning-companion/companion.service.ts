@@ -6525,7 +6525,8 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       } });
       if (!released.count) throw operatorError('STALE_TASK');
       await tx.aiAgentJobOutbox.update({ where: { id: outbox.id }, data: {
-        deliveryState: 'RETRY_WAIT', executionAttempts: { decrement: 1 }, nextAttemptAt: new Date(Date.now() + 30_000), boundLeaseToken: null,
+        // No provider request exists. Start the active timer on reclaim, still bounded by job and payload expiry.
+        activeDeadlineAt: null, deliveryState: 'RETRY_WAIT', executionAttempts: { decrement: 1 }, nextAttemptAt: new Date(Date.now() + 30_000), boundLeaseToken: null,
         boundWriterGeneration: null, lastErrorCode: reason,
       } });
       return true;

@@ -291,7 +291,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI background target
         expect(queuedTurn).toMatchObject({ status: 'QUEUED', workerSlot: null, leaseToken: 2 });
         expect(queuedRun.status).toBe('QUEUED');
         expect(reservedStep).toMatchObject({ status: 'RESERVED', providerRequestId: requestId });
-        expect(retriedOutbox).toMatchObject({ id: outbox.id, deliveryState: 'RETRY_WAIT', executionAttempts: 0,
+        expect(retriedOutbox).toMatchObject({ id: outbox.id, activeDeadlineAt: null, deliveryState: 'RETRY_WAIT', executionAttempts: 0,
           boundLeaseToken: null, boundWriterGeneration: null, lastErrorCode: 'CAPACITY_WAIT' });
         expect(retriedOutbox.job).toMatchObject({ targetId: admitted.turnId, targetRevision: 1 });
         throw rollback;
