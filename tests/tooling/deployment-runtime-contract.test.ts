@@ -257,6 +257,7 @@ describe('production deploy runtime contract', () => {
   it('keeps observability private, bounded, digest-pinned, and enabled by default in Compose', () => {
     const compose = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.yml'), 'utf8').replace(/\r\n/g, '\n');
     const collector = fs.readFileSync(path.join(repositoryRoot, 'observability/otel-collector.yaml'), 'utf8').replace(/\r\n/g, '\n');
+    expect(collector.split('context: datapoint')[1]?.split('exporters:')[0]).toMatch(/keep_keys.*"lane".*"layer"/);
     const prometheus = fs.readFileSync(path.join(repositoryRoot, 'observability/prometheus.yaml'), 'utf8').replace(/\r\n/g, '\n');
     const devServices = fs.readFileSync(path.join(repositoryRoot, 'scripts/development/dev-services.mjs'), 'utf8');
     const dockerfile = fs.readFileSync(path.join(repositoryRoot, 'Dockerfile.service'), 'utf8');

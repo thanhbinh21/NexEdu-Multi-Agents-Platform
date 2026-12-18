@@ -260,8 +260,12 @@ export function useCompanionSession(params: {
   const imageUploadController = useRef<AbortController | null>(null);
   const conversationRefreshes = useRef(new Map<string, Promise<CompanionConversationView | null>>());
   const currentConversationId = useRef(initialConversationId ?? '');
+  const initialConversationIdRef = useRef(initialConversationId);
+  initialConversationIdRef.current = initialConversationId;
   const composerDraftActor = useRef(actorId);
   const composerDraftStorageReady = useRef(!actorId);
+  const browserDraftRestoreKey = useRef<string | null>(null);
+  const pendingBrowserDraftRestore = useRef<{ actorId: string; text: string; contextRefs?: CompanionContextRef[] } | null>(null);
   const conversationGeneration = useRef(0);
   const turnPaginationConversation = useRef('');
   const contextSelectionVersion = useRef(0);
@@ -458,7 +462,36 @@ export function useCompanionSession(params: {
     if (composerDraftActor.current === actorId) return;
     composerDraftActor.current = actorId;
     composerDraftStorageReady.current = !actorId;
+    browserDraftRestoreKey.current = null;
+    pendingBrowserDraftRestore.current = null;
   }, [actorId]);
+
+  const restoreBrowserDraftFromSession = useCallback(() => {
+    if (!actorId || composerDraftActor.current !== actorId) return;
+    const targetConversationId = currentConversationId.current || initialConversationIdRef.current || '';
+    const restoreKey = `${actorId}:${targetConversationId || 'new'}`;
+    if (browserDraftRestoreKey.current === restoreKey) return;
+    browserDraftRestoreKey.current = restoreKey;
+    if (draftEditVersionRef.current > 0) return;
+    const snapshot = readBrowserCompanionDraftSnapshot(actorId, targetConversationId);
+    if (!snapshot) return;
+    pendingBrowserDraftRestore.current = { actorId, ...snapshot };
+    setDraft(snapshot.text);
+    setDraftContextRefsToRestore(snapshot.contextRefs);
+    setRestoringWorkspaceContext(Boolean(snapshot.contextRefs?.length));
+  }, [actorId]);
+
+  useEffect(() => {
+    restoreBrowserDraftFromSession();
+  }, [restoreBrowserDraftFromSession]);
+
+  useEffect(() => {
+    const pendingSnapshot = pendingBrowserDraftRestore.current;
+    if (!pendingSnapshot || pendingSnapshot.actorId !== actorId || draft !== pendingSnapshot.text
+      || JSON.stringify(draftContextRefsToRestore ?? []) !== JSON.stringify(pendingSnapshot.contextRefs ?? [])) return;
+    composerDraftStorageReady.current = true;
+    pendingBrowserDraftRestore.current = null;
+  }, [actorId, draft, draftContextRefsToRestore]);
 
   const selectedPublicContextRefs = useMemo(() => selectedContexts.flatMap(({ ref }) =>
     ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP' || ref.kind === 'ITEM' && !ref.roadmapId ? [ref] : []), [selectedContexts]);
@@ -741,9 +774,6 @@ export function useCompanionSession(params: {
       }
     };
   }, [actorId, allowImageTurnReplay, api, storageKey, capabilityRetry, loadHistory, loadCloneFlows]);
-
-  const initialConversationIdRef = useRef(initialConversationId);
-  initialConversationIdRef.current = initialConversationId;
 
   useEffect(() => {
     if (!actorId || !initialConversationId) return;

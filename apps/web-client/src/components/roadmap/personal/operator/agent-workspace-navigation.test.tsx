@@ -84,6 +84,17 @@ describe('Agent unified workspace navigation and draft continuity', () => {
     expect(workspaceSource).toContain('composerRef.current?.focus()');
   });
 
+  it('restores a session-local composer draft without waiting for the workspace draft API read', () => {
+    const sessionSource = readFileSync(new URL('./use-companion-session.ts', import.meta.url), 'utf8');
+    const browserRestore = sessionSource.indexOf('const restoreBrowserDraftFromSession =');
+    const workspaceDraftRead = sessionSource.indexOf('const workspaceDraft = useAgentWorkspaceDraft(');
+    expect(browserRestore).toBeGreaterThan(workspaceDraftRead);
+    const browserRestoreBlock = sessionSource.slice(browserRestore, sessionSource.indexOf('const selectedPublicContextRefs =', browserRestore));
+    expect(browserRestoreBlock).toContain('readBrowserCompanionDraftSnapshot(actorId, targetConversationId)');
+    expect(browserRestoreBlock).toContain('pendingBrowserDraftRestore.current');
+    expect(browserRestoreBlock).not.toContain('workspaceDraft.loaded');
+  });
+
   it('keeps the finished analysis accessible when the quiz could not open', () => {
     const now = '2026-12-06T12:00:00.000Z';
     const html = renderToStaticMarkup(<InlineAgentActivityCard activity={{ overallStatus: 'FAILED', agents: [{

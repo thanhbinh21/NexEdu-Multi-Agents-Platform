@@ -2742,6 +2742,25 @@ describe('central AI capability requests', () => {
     expect(capacity.mock.calls.length).toBeGreaterThanOrEqual(3);
   });
 
+  it('rechecks a lost quota race before sending exactly once', async () => {
+    const { service, attempts } = setup();
+    const capacity = vi.spyOn(service as any, 'inspectOpenAiCompatibleCapacity')
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, kind: 'WAIT_CAPACITY', dimension: 'COOLDOWN', retryAtMs: Date.now() + 10 })
+      .mockResolvedValue({ ok: true });
+    const fetched = vi.fn();
+    (service as any).providerTransport = { generate: async (_profile: unknown, _body: string, _deadline: number, _signal: unknown,
+      beforeFetch: () => Promise<void>) => { await beforeFetch(); fetched(); return { body: {}, responseHash: 'b'.repeat(64) }; } };
+    (service as any).providerAdapter = { extract: () => ({ result: { decision: { kind: 'ask', question: 'Bạn muốn học phần nào?' } }, usage: { inputTokens: 10, outputTokens: 5 } }) };
+    const body = { ...request(), purpose: 'operator-decision', inputSchema: 'operator.decision.v1' } as AiCapabilityRequest;
+    const result = await dispatchGroqFixture(service, body, { ...groqFixtureProfile(), capability: 'operator-decision' });
+    expect(result.status).toBe('SETTLED');
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].dispatchState).toBe('SETTLED');
+    expect(capacity.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
   it('cancels a Groq read capacity wait before any physical dispatch', async () => {
     const { service, attempts } = setup();
     vi.spyOn(service as any, 'inspectOpenAiCompatibleCapacity').mockResolvedValue({ ok: false, kind: 'WAIT_CAPACITY',
@@ -2969,6 +2988,7 @@ describe('central AI capability requests', () => {
     expect(result.status).toBe(expected);
     expect(result.reason).toBe(expectedReason);
     if(expectedLocalCode){
+      expect(attempts[0]?.outcome).toContain('|STAGE=PREPARE|');
       expect(attempts[0]?.outcome).toContain(`GROQ_LOCAL_FAILURE|LOCAL_CODE=${expectedLocalCode}`);
       expect(JSON.stringify({result,attempts},(_key,value)=>typeof value==='bigint'?value.toString():value)).not.toMatch(/private database details|private-code-value/);
     }

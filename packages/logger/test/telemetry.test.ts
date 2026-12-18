@@ -81,7 +81,7 @@ describe('telemetry preload', () => {
       consumer_group: 'learning-group',
       topic: 'enrollment.created',
       provider_alias: 'deepseek-v4',
-      state: 'settled',
+      state: 'settled', lane: 'child', layer: 'catalog',
       actor_id: 'private-actor',
     });
     await telemetry.flushTelemetry();
@@ -100,6 +100,8 @@ describe('telemetry preload', () => {
     expect(serializedMetrics).toContain('enrollment.created');
     expect(serializedMetrics).toContain('deepseek-v4');
     expect(serializedMetrics).toContain('settled');
+    expect(serializedMetrics).toContain('child');
+    expect(serializedMetrics).toContain('catalog');
     exported.fail = true;
     trace.getTracer('test').startSpan('bounded.failure').end();
     await expect(telemetry.flushTelemetry()).resolves.toBeUndefined();

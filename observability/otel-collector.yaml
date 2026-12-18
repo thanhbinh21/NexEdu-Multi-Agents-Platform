@@ -26,7 +26,7 @@ processors:
           - keep_keys(attributes, ["service.name", "service.role", "deployment_environment"])
       - context: datapoint
         statements:
-          - keep_keys(attributes, ["http.request.method", "http.route", "http.response.status_code", "dependency", "outcome", "effect", "capability", "code", "service", "role", "project_alias", "version", "consumer_group", "topic", "provider_alias", "state"])
+          - keep_keys(attributes, ["http.request.method", "http.route", "http.response.status_code", "dependency", "outcome", "effect", "capability", "code", "service", "role", "project_alias", "version", "consumer_group", "topic", "provider_alias", "state", "lane", "layer"])
 
 exporters:
   otlp/jaeger:

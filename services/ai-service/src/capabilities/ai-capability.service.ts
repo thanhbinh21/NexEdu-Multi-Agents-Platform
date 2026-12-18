@@ -2345,17 +2345,31 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     }
     let generated: { body: unknown; responseHash: string; rateLimit?: string } | undefined;
     let started = false;
+    let dispatchStage = 'PREPARE';
     let responseReceived = false;
     let costAnomalySeen = false;
     try {
       generated = await this.providerTransport.generate(profile, prepared.generationBody, providerDeadlineAt, signal, async () => {
         qualificationBudget?.assertReserved(request, 'GENERATE', meteredProvider);
-        if ((profile.limits || profile.tokensPerDay !== undefined) && ['companion-text', 'operator-decision'].includes(request.purpose)) {
-          await this.waitForOpenAiCompatibleReadCapacity(profile, accountPool, reservedInputTokens + prepared.maxOutputTokens, providerDeadlineAt, signal);
+        const canWait = (profile.limits || profile.tokensPerDay !== undefined || profile.accountMaxConcurrency)
+          && ['companion-text', 'operator-decision'].includes(request.purpose);
+        const reservedTokens = reservedInputTokens + prepared.maxOutputTokens;
+        // A concurrent attempt can win between inspection and the locked quota check.
+        // Only retry the rolled-back reservation check, never the HTTP call.
+        for (;;) {
+          dispatchStage = 'CAPACITY';
+          if (canWait) await this.waitForOpenAiCompatibleReadCapacity(profile, accountPool, reservedTokens, providerDeadlineAt, signal);
+          try {
+            dispatchStage = 'DISPATCH_GUARD';
+            await this.markDispatched(row, attempt, authority.generation, researchFence,
+              request, prepared.maxOutputTokens, { profile, pool: accountPool, reservedTokens },
+              prepared.inputEstimateTokens, profile, prepared.unifiedChildFence, signal);
+            break;
+          } catch (error) {
+            if (!canWait || !(error instanceof DispatchCapacityRace)
+              || !await this.waitMs(providerDeadlineAt - 2_000, signal, 500)) throw error;
+          }
         }
-        await this.markDispatched(row, attempt, authority.generation, researchFence,
-          request, prepared.maxOutputTokens, { profile, pool: accountPool, reservedTokens: reservedInputTokens + prepared.maxOutputTokens },
-          prepared.inputEstimateTokens, profile,prepared.unifiedChildFence,signal);
         started = true;
       });
       responseReceived = true;
@@ -2421,7 +2435,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
       if (failedBeforeDispatch) {
         qualificationBudget?.release(request, 'GENERATE', meteredProvider);
         await this.releaseBudget(row, attempt, authority.generation, budget);
-        const localCode = isRecord(error) && typeof error.code === 'string'
+        const localCode = error instanceof BudgetLimitError ? 'BUDGET_LIMIT' : isRecord(error) && typeof error.code === 'string'
           && ['P1001','P1002','P1008','P1017','P2024','P2028','P2034'].includes(error.code) ? error.code : 'UNCLASSIFIED';
         await this.updateAttempt(row, attempt, authority.generation, 'NOT_SENT', { reservationId: null, reservedUsdMicros: 0n,
           observedInputTokens: 0, observedOutputTokens: 0, observedUsdMicros: 0n,
@@ -2429,7 +2443,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
             ? providerError.malformedDetail === 'TPM_REQUEST_TOO_LARGE'
               ? `${providerLabel}_${providerError.category}_NOT_SENT|CERTAINTY=NOT_SENT|USAGE=ZERO_NOT_DISPATCHED|ACCOUNTING=ZERO_NOT_DISPATCHED|TPM_REQUEST_TOO_LARGE`
               : `${providerLabel}_${providerError.category}_NOT_SENT|CERTAINTY=NOT_SENT|USAGE=ZERO_NOT_DISPATCHED|ACCOUNTING=ZERO_NOT_DISPATCHED`
-            : `${providerLabel}_LOCAL_FAILURE|LOCAL_CODE=${localCode}|CERTAINTY=NOT_SENT|USAGE=ZERO_NOT_DISPATCHED|ACCOUNTING=ZERO_NOT_DISPATCHED`,
+            : `${providerLabel}_LOCAL_FAILURE|LOCAL_CODE=${localCode}|STAGE=${dispatchStage}|CERTAINTY=NOT_SENT|USAGE=ZERO_NOT_DISPATCHED|ACCOUNTING=ZERO_NOT_DISPATCHED`,
           settledAt: new Date(this.now()) }, false);
         const reason = error instanceof BudgetLimitError ? 'QUOTA_EXCEEDED' : errorReason(error);
         return this.finishWithoutDispatch(row, 'FAILED', reason === 'UNKNOWN_OUTCOME' ? 'UNAVAILABLE' : reason);
@@ -3250,6 +3264,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     if (cap.kind === 'UNAVAILABLE') {
       throw new AiCapabilityError(cap.reason === 'COST_ANOMALY' ? 'FORBIDDEN' : 'UNAVAILABLE');
     }
+    if (cap.kind === 'WAIT_CAPACITY' && ['RPM', 'TPM', 'COOLDOWN'].includes(cap.dimension)) throw new DispatchCapacityRace();
     throw new BudgetLimitError();
   }
 
@@ -3258,7 +3273,7 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
     while (true) {
       signal?.throwIfAborted();
       const capacity = await this.inspectOpenAiCompatibleCapacity(this.prisma, profile, pool, reservedTokens);
-      if (capacity.ok || capacity.kind !== 'WAIT_CAPACITY' || !['TPM', 'RPM'].includes(capacity.dimension)) return;
+      if (capacity.ok || capacity.kind !== 'WAIT_CAPACITY' || !['TPM', 'RPM', 'COOLDOWN'].includes(capacity.dimension)) return;
       if (capacity.retryAtMs + 2_000 >= deadlineAt
         || !await this.waitMs(deadlineAt, signal, Math.max(1, capacity.retryAtMs - this.now()))) {
         throw new BudgetLimitError();
@@ -4790,3 +4805,4 @@ export class AiCapabilityService implements OnModuleInit, OnModuleDestroy {
 }
 
 class BudgetLimitError extends Error {}
+class DispatchCapacityRace extends BudgetLimitError {}

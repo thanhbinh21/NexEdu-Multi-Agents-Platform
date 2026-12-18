@@ -72,7 +72,7 @@ try {
       views: [{ instrumentName: '*', attributesProcessors: [createAllowListAttributesProcessor([
         'service', 'role', 'http.request.method', 'http.route', 'http.response.status_code',
         'dependency', 'capability', 'outcome', 'effect', 'code', 'project_alias', 'version',
-        'consumer_group', 'topic', 'provider_alias', 'state',
+        'consumer_group', 'topic', 'provider_alias', 'state', 'lane', 'layer',
       ])], aggregationCardinalityLimit: 256 }],
     });
     sdk.start();
