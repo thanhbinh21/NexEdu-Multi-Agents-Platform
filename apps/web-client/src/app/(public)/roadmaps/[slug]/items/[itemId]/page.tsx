@@ -105,14 +105,14 @@ export default async function RoadmapItemPage({
   const returnHref = `/roadmaps/${slug}${queryString}#roadmap-item-${itemId}`;
 
   return (
-    <PublicPageShell publicPresentation="discovery" className="bg-none! bg-muted/30" mainClassName="max-w-[1536px] px-3 py-4 md:px-6 md:py-6 lg:px-8">
+    <PublicPageShell publicPresentation="discovery" className="bg-none! bg-muted!" mainClassName="max-w-[1536px] px-3 py-4 md:px-6 md:py-6 lg:px-8">
       <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-8">
         <aside className="min-w-0 space-y-4 lg:top-24 lg:[@media(min-height:700px)]:sticky has-[details[open]]:static!" aria-label="Điều hướng chủ đề">
           <div className="space-y-4 rounded-xl border border-border bg-card p-4">
             <Link
               prefetch={false}
               href={returnHref}
-              className="inline-flex w-full items-center gap-2 rounded-xl border border-border/80 bg-white/80 px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-white hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="hidden w-full lg:inline-flex items-center gap-2 rounded-xl border border-border/80 bg-white/80 px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-white hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">Quay lại {roadmap.data.roadmap.title}</span>
@@ -164,9 +164,9 @@ export default async function RoadmapItemPage({
           </div>
         </aside>
 
-        <div className="flex min-w-0 flex-col gap-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
+          <div className="order-first flex flex-wrap items-center justify-between gap-2">
+            <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-sm text-foreground/80">
               <Link href="/" className="hover:text-primary transition-colors">
                 Trang chủ
               </Link>
@@ -175,7 +175,7 @@ export default async function RoadmapItemPage({
                 Lộ trình
               </Link>
               <span aria-hidden="true">/</span>
-              <Link prefetch={false} href={`/roadmaps/${slug}`} className="hover:text-primary transition-colors font-medium text-foreground/80">
+              <Link prefetch={false} href={returnHref} className="hover:text-primary transition-colors font-medium text-foreground/80">
                 {roadmap.data.roadmap.title}
               </Link>
               <span aria-hidden="true">/</span>
@@ -183,17 +183,9 @@ export default async function RoadmapItemPage({
                 {result.data.item.title}
               </span>
             </nav>
-            <Link
-              prefetch={false}
-              href={returnHref}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
-            >
-              <ArrowLeft className="size-3.5" aria-hidden="true" />
-              Quay lại roadmap
-            </Link>
           </div>
 
-          <header className="flex flex-col gap-3 border-b border-border pb-5">
+          <header className="order-first flex flex-col gap-3 border-b border-border pb-5">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${theme.badgeStyles}`}>
                 <DomainIcon className="size-3.5" aria-hidden="true" />
@@ -213,7 +205,7 @@ export default async function RoadmapItemPage({
                 {importanceLabel}
               </Badge>
               {group && (
-                <span className="text-xs font-medium text-muted-foreground">
+                <span className="text-xs font-medium text-foreground/80">
                   Giai đoạn {String(group.order + 1).padStart(2, '0')}: {group.title}
                 </span>
               )}

@@ -5,10 +5,15 @@ import { useEffect, useState } from 'react';
 export function ReaderContents({ sections }: { sections: { id: string; label: string }[] }) {
   const [active, setActive] = useState('');
   useEffect(() => {
-    const targets = sections.map(section => document.getElementById(section.id)).reverse();
+    const targets = [...sections].reverse();
     const sync = () => {
       const bottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
-      setActive(targets.find(el => el && (bottom || el.getBoundingClientRect().top <= 125))?.id ?? '');
+      // Hydration can replace the server-rendered sections after sign-in.
+      const current = targets.find(({ id }) => {
+        const el = document.getElementById(id);
+        return el && el.getClientRects().length && (bottom || el.getBoundingClientRect().top <= 125);
+      });
+      setActive(current?.id ?? '');
     };
     const observer = new ResizeObserver(sync);
     observer.observe(document.body);
@@ -24,7 +29,7 @@ export function ReaderContents({ sections }: { sections: { id: string; label: st
     <div className="grid grid-cols-2 gap-1 lg:grid-cols-1">
       {sections.map(({ id, label }) => <a key={id} href={`#${id}`}
         aria-current={id === active ? 'location' : undefined}
-        className="rounded-lg px-2 py-2 text-sm hover:bg-muted focus-visible:ring-2 aria-[current]:bg-primary/10 aria-[current]:font-semibold aria-[current]:text-primary">
+        className="rounded-lg px-2 py-2 text-sm hover:bg-muted focus-visible:ring-2 aria-[current]:bg-primary/10 aria-[current]:font-semibold aria-[current]:text-blue-800">
         {label}
       </a>)}
     </div>

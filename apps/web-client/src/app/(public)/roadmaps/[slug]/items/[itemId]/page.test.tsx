@@ -4,9 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 const { getRoadmap, getRoadmapItem } = vi.hoisted(() => ({ getRoadmap: vi.fn(), getRoadmapItem: vi.fn() }));
 vi.mock('@/app/actions/roadmap', () => ({ getRoadmap, getRoadmapItem }));
 vi.mock('@/components/roadmap/learner/item-progress', () => ({ ItemProgress: () => null }));
-vi.mock('@/components/roadmap/reader/roadmap-item-content', () => ({ RoadmapItemContent: () => null }));
-vi.mock('@/components/roadmap/learner/roadmap-retry', () => ({ RoadmapRetry: () => null }));
-vi.mock('@/components/shared/public-page', () => ({ PublicPageShell: ({ children }: { children: unknown }) => children, PublicState: () => null }));
+vi.mock('@/components/roadmap/learner/roadmap-retry', () => ({ RoadmapRetry: () => <button>Retry</button> }));
+vi.mock('@/components/shared/public-page', () => ({ PublicPageShell: ({ children }: { children: unknown }) => children, PublicState: ({ title, action }: { title: string; action?: React.ReactNode }) => <div>{title}{action}</div> }));
 
 import RoadmapItemPage from './page';
 import { normalizeReturnIntent } from '@lms/types';
@@ -31,7 +30,12 @@ describe('public roadmap Item page', () => {
       relations: [{ id: 'r1', type: 'PREREQUISITE', fromPlacementId: 'p-second', toPlacementId: 'p-target', reason: 'Builds on the earlier topic.' }],
     };
     getRoadmap.mockResolvedValue({ success: true, data: { roadmap, items } });
-    getRoadmapItem.mockResolvedValue({ success: true, data: { item: items[2], resources: [], sources: [], resourceMappings: [] } });
+    getRoadmapItem.mockResolvedValue({ success: true, data: { item: {
+      ...items[2], provenance: {}, content: {
+        scope: 'Summary', outcomes: [], sourceIds: [], inScope: [], outOfScope: [],
+        coreIdeas: [{ id: 'idea', title: 'Concept', explanation: 'Explanation', sourceIds: [] }],
+      },
+    }, resources: [], sources: [], resourceMappings: [] } });
   });
 
   it('matches roadmap sequence numbering and advisory prerequisite language', async () => {
@@ -43,9 +47,24 @@ describe('public roadmap Item page', () => {
 
     expect(html).toContain('>#03</span>');
     expect(html).toContain('Nền tảng nên học trước');
-    expect(html).toContain('Chủ đề tiếp nối');
+    expect(html).not.toContain('Chủ đề tiếp nối');
+    expect(html).toContain('href="#khai-niem"');
+    expect(html).toContain('id="khai-niem"');
+    expect(html).not.toContain('href="#tang-2-tai-lieu"');
+    expect(html).not.toContain('href="#tang-3-on-tap"');
     expect(html).not.toContain('Mở khóa chủ đề tiếp theo');
     expect(html).not.toContain('tiên quyết');
+  });
+
+  it.each([404, 503])('offers retry for temporary failures only (%i)', async code => {
+    getRoadmapItem.mockResolvedValue({ success: false, code });
+    const html = renderToStaticMarkup(await RoadmapItemPage({
+      params: Promise.resolve({ slug: 'sequence-test', itemId: 'target' }),
+      searchParams: Promise.resolve({}),
+    }));
+    expect(html).toContain(code === 404 ? 'Không tìm thấy chủ đề' : 'Chưa tải được Item');
+    expect(html.includes('Retry')).toBe(code === 503);
+    expect(html).not.toContain('Mục lục bài học');
   });
 
   it('opens contextual AI with a validated return to the current Item and reader view', async () => {

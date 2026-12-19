@@ -201,7 +201,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
   const placementNumber = currentIndex >= 0 ? currentIndex + 1 : 1;
 
   return (
-    <PublicPageShell className="bg-none! bg-muted/30" mainClassName="mx-auto max-w-[1536px] py-4 md:py-6">
+    <PublicPageShell className="bg-none! bg-muted!" mainClassName="mx-auto max-w-[1536px] py-4 md:py-6">
       <div className="grid gap-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start">
         <aside className="space-y-4 lg:top-24 lg:[@media(min-height:700px)]:sticky has-[details[open]]:static!" aria-label="Điều hướng chủ đề">
           <div className="space-y-4 rounded-xl border border-border bg-card p-4">
@@ -281,9 +281,9 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
           </div>
         </aside>
 
-        <div className="flex min-w-0 flex-col gap-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
+          <div className="order-first flex flex-wrap items-center justify-between gap-2">
+            <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-sm text-foreground/80">
               <Link href="/" className="hover:text-primary transition-colors">
                 Trang chủ
               </Link>
@@ -310,7 +310,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
             </Link>
           </div>
 
-          <header className="flex flex-col gap-3 border-b border-border pb-5">
+          <header className="order-first flex flex-col gap-3 border-b border-border pb-5">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${theme.badgeStyles}`}>
                 <DomainIcon className="size-3.5" aria-hidden="true" />
@@ -332,7 +332,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                 </Badge>
               )}
               {group && (
-                <span className="text-xs font-medium text-muted-foreground">
+                <span className="text-xs font-medium text-foreground/80">
                   Giai đoạn {String(group.order + 1).padStart(2, '0')}: {group.title}
                 </span>
               )}
