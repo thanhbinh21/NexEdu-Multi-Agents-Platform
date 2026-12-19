@@ -1837,6 +1837,8 @@ test(`synthetic response loading and ${outcome} states stay inline at desktop an
       question: 'Bạn muốn phân tích chủ đề nào?', expiresAt: new Date(Date.now() + 300_000).toISOString(),
       options: outcome === 'clarification-option' ? [{ id: optionId, label: 'Redis TTL' }] : [],
     } });
+  const beforeReply = structuredClone(turns);
+  let staleReads = outcome === 'clarification-text' ? 3 : 0;
   const unexpectedMutations: string[] = [];
   let turnPosts = 0;
   let draftRevision = 0;
@@ -1868,6 +1870,10 @@ test(`synthetic response loading and ${outcome} states stay inline at desktop an
       if (path === '/api/learning-companion/conversations') return ok({ items: [{ id: conversationId,
         title: 'Synthetic conversation', createdAt: new Date().toISOString(), lastActivity: new Date().toISOString(),
         status: 'ACTIVE', turnCount: turns.length }], nextCursor: null });
+      if (path === `/api/learning-companion/conversations/${conversationId}` && turnPosts && staleReads > 0) {
+        staleReads--;
+        return ok({ conversationId, revision: 2, status: 'ACTIVE', turns: beforeReply, nextCursor: null, consent });
+      }
       if (path === `/api/learning-companion/conversations/${conversationId}`) return ok({ conversationId,
         revision: turns.length + 1, status: 'ACTIVE', turns, nextCursor: null, consent });
       if (path.startsWith(`/api/learning-companion/conversations/${conversationId}/turns/`)) {
@@ -1954,6 +1960,8 @@ test(`synthetic response loading and ${outcome} states stay inline at desktop an
       answer: suggested ? { kind: 'OPTION', optionId } : { kind: 'TEXT', text: draft },
     } })]);
     await expect(composer).toHaveValue('Soạn riêng');
+    await expect(page.getByRole('region', { name: 'Làm rõ yêu cầu' }).getByText('Đã hoàn tất')).toBeVisible({ timeout: 10_000 });
+    expect(replies).toHaveLength(1);
     expect(unexpectedMutations).toEqual([]);
     return;
   }

@@ -804,6 +804,7 @@ export function useCompanionSession(params: {
         void restoreContextFromConversation(view);
         setConversation(previous => {
           if (!previous || previous.conversationId !== id) return view;
+          if (view.status === 'ACTIVE' && view.revision < previous.revision) return previous;
           const turns = new globalThis.Map([...previous.turns, ...view.turns].map(turn => [turn.turnId, turn]));
           return { ...view, turns: [...turns.values()].sort((a, b) => a.sequence - b.sequence) };
         });
@@ -1952,13 +1953,21 @@ export function useCompanionSession(params: {
       if (!alive.current || currentConversationId.current !== id) return false;
       const accepted = companionTurnAcceptedSchema.safeParse(result.data);
       const matched = result.success && accepted.success && accepted.data.conversationId === id;
-      if (matched) rememberAcceptedTurn(accepted.data.turnId);
-      await refresh(id, true);
+      let view = await refresh(id, true);
       if (matched) {
+        // A stale conversation can still show the answered card as OPEN. Retry reads only.
+        for (let attempt = 1; view && view.revision < accepted.data.revision && attempt <= 3; attempt++) {
+          await new Promise<void>(resolve => setTimeout(resolve, 200 * attempt));
+          if (!alive.current || currentConversationId.current !== id) return false;
+          view = await refresh(id, true);
+        }
+        if (!alive.current || currentConversationId.current !== id) return false;
+        rememberAcceptedTurn(accepted.data.turnId);
         setPollEpoch(value => value + 1);
         void loadHistory();
+        return Boolean(view && view.revision >= accepted.data.revision);
       }
-      return mayReplayPendingTurnAfterLookup(result) ? 'not-found' as const : matched;
+      return mayReplayPendingTurnAfterLookup(result) ? 'not-found' as const : false;
     } finally {
       commandLock.current = false;
       if (alive.current) setBusy(false);
