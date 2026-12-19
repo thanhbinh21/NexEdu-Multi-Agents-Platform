@@ -175,10 +175,12 @@ describe('Agent unified workspace navigation and draft continuity', () => {
         onOpenSession={vi.fn()}
       />,
     );
-    expect(activityHtml).toContain('Điều phối Multi-Agent');
-    expect(activityHtml).toContain('Knowledge Analyst');
-    expect(activityHtml).toContain('Study Coach');
-    expect(activityHtml).toContain('Đã chuyển giao kết quả từ Knowledge Analyst');
+    expect(activityHtml).toContain('Hoạt động trong yêu cầu');
+    expect(activityHtml).toContain('>Phân tích<');
+    expect(activityHtml).toContain('lucide-file-search');
+    expect(activityHtml).toContain('>Ôn tập<');
+    expect(activityHtml).toContain('lucide-graduation-cap');
+    expect(activityHtml).toContain('Đã dùng kết quả phân tích để ôn tập');
     expect(activityHtml).toContain('Xem kết quả phân tích');
     expect(activityHtml).toContain('Mở phiên ôn tập');
   });

@@ -1,3 +1,4 @@
+import { cleanStudyAgendaGoal, needsStudyTopic, outsideLearningScope } from './study-topic-scope.js';
 import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
@@ -77,28 +78,8 @@ function studyGoalConcepts(goal: string): string[][] {
     .filter(tokens => tokens.length > 0);
 }
 
-function cleanStudyAgendaGoal(goal: string): string {
-  const numberWords = '(?:\\d+(?:[.,]\\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|một|mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín|mười(?:\\s+(?:một|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín))?|hai\\s+mươi)';
-  return goal.normalize('NFKC')
-    .replace(/```[\s\S]*?```/gu, ' ').replace(/`[^`]*`/gu, ' ')
-    .replace(/^\s*(?:please\s+)?(?:give|generate|create|ask)\s+me\s+/iu, '')
-    .replace(new RegExp(`(?:^|[,;\\s])(?:${numberWords})\\s+(?:chủ\\s+đề|topics?)\\s*[,;]?\\s*mỗi\\s+(?:chủ\\s+đề|topic)\\s+(?:${numberWords})\\s+câu(?:\\s+hỏi)?(?=$|[^\\p{L}\\p{N}])`, 'giu'), ' ')
-    .replace(/(?:mỗi\s+lần\s+(?:một|1)\s+câu(?:\s+hỏi)?|(?:ask\s+(?:me\s+)?)?(?:one|a|1)\s+question\s+(?:at\s+a\s+time|per\s+(?:turn|message)))/giu, ' ')
-    .replace(new RegExp(`(?:^|[,;\\s])(?:${numberWords})\\s+câu(?:\\s+hỏi)?(?:\\s+trắc\\s+nghiệm)?(?=$|[^\\p{L}\\p{N}])`, 'giu'), ' ')
-    .replace(new RegExp(`(?:^|[,;\\s])(?:${numberWords})\\s+(?:(?:multiple[- ]choice|MCQ)\\s+)?(?:questions?|quizzes?)(?=$|[^\\p{L}\\p{N}])`, 'giu'), ' ')
-    .replace(/\b(?:with|using|với|cùng)\s+(?:the\s+)?study\s+coach\b/giu, ' ')
-    .replace(/^\s*(?:please\s+)?(?:ôn\s+tập|luyện\s+tập|review|practice|study|quiz|test)(?:\s+me)?\s+(?:(?:on|about|về)\s+)?/iu, '')
-    .replace(/^\s*(?:on|about|về)\s+/iu, '')
-    .replace(/\b(?:in|for)\s+\d+\s+minutes?\b/giu, ' ')
-    .replace(/(?:ôn\s+)?\d+\s*(?:phút|minutes?)/giu, ' ')
-    .replace(/[,;]\s*(?:do not|don't|never|không|đừng)\s+(?:show|reveal|give|hiện|đưa|tiết lộ)\s+(?:the\s+)?(?:answers?|đáp án)(?:\s+(?:before|until|trước khi)[^,;]*)?\.?\s*$/iu, '')
-    .replace(/[,:;!?]+|\.(?=\s|$)/gu, ' ')
-    .replace(/\s+(?:with|using|với|cùng|and|và)\s*$/iu, '')
-    .replace(/\s+/gu, ' ').trim();
-}
-
 export function splitGoalConcepts(goal: string, targetCount: number, fallbackTitles: string[]): string[] {
-  const cleanGoal = cleanStudyAgendaGoal(goal);
+  const cleanGoal = fallbackTitles.length && needsStudyTopic(goal) ? '' : cleanStudyAgendaGoal(goal);
   const rawParts = goalSegments(cleanGoal).filter(part => !/^(?:the\s+)?study\s+coach$/iu.test(part));
   const pool = [...new Set([...rawParts, ...fallbackTitles])];
   const result: string[] = [];
@@ -484,6 +465,10 @@ export class StudySessionService {
       checkReplay(previous);
       return this.replay(actor, conversationId, previous);
     }
+    if (kind === 'START' && 'goal' in request) {
+      if (outsideLearningScope(request.goal)) throw operatorError('STUDY_TOPIC_UNSUPPORTED', 400);
+      if (!request.sourceRefs?.length && needsStudyTopic(request.goal)) throw operatorError('STUDY_TOPIC_REQUIRED', 400);
+    }
     const isStartV2 = kind === 'START' && 'schemaVersion' in request && request.schemaVersion === 2;
     const countResolution = isStartV2 && 'goal' in request
       ? resolveStudyCount(request.goal, { ...('questionCount' in request && request.questionCount !== undefined ? { questionCount: request.questionCount } : {}),
@@ -809,7 +794,7 @@ export class StudySessionService {
     const analysis = handoffContext ?? priorAnalysis;
     const studyGoal = priorAnalysis
       ? `${priorAnalysis.title} — ${packet.goal}`.slice(0, COMPANION_BOUNDS.textChars)
-      : handoffContext ? (decision.goal.trim() || packet.goal) : packet.goal;
+      : handoffContext || needsStudyTopic(packet.goal) ? (decision.goal.trim() || packet.goal) : packet.goal;
     const countResolution = handoffContext?.studyPlan
       ? { status: 'RESOLVED' as const, ...handoffContext.studyPlan }
       : studyPlanOverride ? { status: 'RESOLVED' as const, ...studyPlanOverride } : resolveStudyCount(packet.goal);

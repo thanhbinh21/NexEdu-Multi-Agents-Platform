@@ -46,6 +46,19 @@ function setup() {
 }
 
 describe('Study session command journal', () => {
+  it.each([
+    ['Tạo cho tôi một phiên ôn tập.', 'STUDY_TOPIC_REQUIRED'],
+    ['Cho tôi 3 câu trắc nghiệm bằng tiếng Việt.', 'STUDY_TOPIC_REQUIRED'],
+    ['Cách làm bánh bông lan bằng nồi cơm điện', 'STUDY_TOPIC_UNSUPPORTED'],
+  ])('rejects a direct START before allocating work for %s', async (goal, code) => {
+    const { service, tx } = setup();
+    const command = vi.spyOn(tx.aiStudySessionCommand, 'create');
+    await expect(service.start(actor, c, {
+      schemaVersion: 2, requestId: randomUUID(), expectedRevision: 1, goal, depth: 'SIMPLE',
+    })).rejects.toMatchObject({ code, statusCode: 400 });
+    expect(command).not.toHaveBeenCalled();
+  });
+
   it.each([['FAILED', 'NOT_SENT'], ['FAILED', 'SETTLED'], ['UNKNOWN', 'UNKNOWN']] as const)(
     'returns a terminal %s/%s invocation on redelivery without another session transition or inference', async (status, allocation) => {
       const turnId = randomUUID();
@@ -634,6 +647,21 @@ describe('Study session command journal', () => {
     expect(completedSummary.summary).toContain('2/5');
     expect(completedSummary.summary).toContain('SQL LEFT JOIN');
     expect(completedSummary.summary).toContain('B-Tree Index');
+    expect(completedSummary.quizSummary).toMatchObject({
+      targetCount: 5, answeredCount: 2, correctCount: 1, wrongCount: 1, unansweredCount: 3,
+      reviewItems: [{
+        questionNumber: 2,
+        focusConcept: 'B-Tree Index',
+        prompt: 'Câu 2: B-Tree Index tối ưu gì?',
+        selectedChoice: 'B. Lưu file nhị phân',
+        correctChoice: 'A. Truy vấn phạm vi & sắp xếp',
+        explanation: 'B-Tree duy trì thứ tự khóa nên tối ưu truy vấn phạm vi.',
+        sourceRefIds: [],
+      }],
+      nextStep: expect.stringContaining('B-Tree Index'),
+    });
+    expect(completedSummary.summary).toContain('một tín hiệu');
+    expect(completedSummary.summary).toContain('tình huống mới');
     expect(runtime.invoke).toHaveBeenCalledTimes(2);
     expect(item.id).toBe('sql-join');
     expect(getPublicRoadmapCatalog).toBeDefined();
@@ -1214,6 +1242,31 @@ describe('Study session command journal', () => {
       expect(userPayload.questionCount).toBe(questionTarget);
       expect(messages[0]?.content).toContain(`exactly ${questionTarget} distinct`);
     }
+  });
+
+  it('targets prior misses with a fresh scenario and treats one miss as one signal', () => {
+    const packet = buildAiContextPacket({
+      runId: randomUUID(), conversationId: c, ownerId: actor.userId, turnId: randomUUID(), purpose: 'STUDY',
+      goal: 'Ôn tiếp phần mình từng sai về B-Tree Index', policyVersion: 'unified-ai-v1', termsVersion: conversation.termsVersion,
+      profileVersion: conversation.profileVersion, consentRevision: conversation.revision,
+      createdAt: new Date().toISOString(), expiresAt: conversation.payloadExpiresAt.toISOString(),
+      passages: [], allowedCapabilities: ['STUDY_COACH'], dataClass: 'OWNER_SCOPED_READ',
+      constraints: ['Tín hiệu ôn tập formative đã lưu: một câu sai về B-Tree Index.'],
+    });
+    const messages = coachBatchMessages(packet, {
+      ...session,
+      sessionVersion: 2,
+      goal: 'Ôn tiếp phần mình từng sai về B-Tree Index',
+      studyState: {
+        schemaVersion: 2, depth: 'STANDARD', evidenceMode: 'GENERAL', questionTarget: 1,
+        currentQuestionIndex: 0, completedQuestionIds: [], currentQuestionAttemptCount: 0,
+        agenda: [{ index: 1, topic: 'B-Tree Index', evidenceMode: 'GENERAL' }],
+      },
+    } as any, undefined, packet.constraints);
+    const userPayload = JSON.parse(messages[1]!.content);
+    expect(messages[0]!.content).toContain('fresh scenario');
+    expect(messages[0]!.content).toContain('single miss');
+    expect(userPayload.learnerProfile).toEqual(packet.constraints);
   });
 
   it('keeps tutoring instructions out of the quiz agenda and provider goal', () => {

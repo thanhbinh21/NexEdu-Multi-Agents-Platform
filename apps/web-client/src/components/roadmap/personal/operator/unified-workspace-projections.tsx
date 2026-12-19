@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
-import { Loader2, MessageSquare, Trash2 } from 'lucide-react';
+import { Loader2, Trash2 } from 'lucide-react';
 import {
   aiUnifiedHistoryPageV1Schema,
   aiUnifiedTaskPageV1Schema,
@@ -29,6 +29,7 @@ import {
   type WorkspaceProjectionState,
 } from './agent-workspace-state';
 import { unifiedTaskStatusText } from './unified-workspace-focus';
+import { unifiedWorkspaceActionForTask, unifiedWorkspaceActions } from './unified-workspace-actions';
 
 function useUnifiedProjection<T extends { kind: string; id: string }>(
   path: 'history' | 'tasks',
@@ -279,6 +280,7 @@ export function UnifiedWorkspaceHistory({ history, conversations, currentConvers
 }) {
   const details = new Map(conversations.map((conversation) => [conversation.id, conversation]));
   const items = history.items.filter((item) => item.kind === 'CONVERSATION');
+  const ChatIcon = unifiedWorkspaceActions.chat.Icon;
   return (
     <section aria-label="Lịch sử NexEdu AI" className="min-w-0">
       <h2 className="px-2 py-1 font-semibold text-muted-foreground">Lịch sử NexEdu AI</h2>
@@ -313,7 +315,7 @@ export function UnifiedWorkspaceHistory({ history, conversations, currentConvers
                   ? 'Tr\u1ea1ng th\u00e1i l\u1ea7n cu\u1ed1i: Kh\u00f4ng c\u00f3 t\u00e1c v\u1ee5 \u0111ang x\u1eed l\u00fd'
                   : undefined}
                 onClick={(event) => followLink(event, () => onOpen(item, href))}>
-                <MessageSquare className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                <ChatIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
                   <span className="block line-clamp-2 break-words font-medium">{title}</span>
                   <time dateTime={timestamp} className="text-[11px] text-muted-foreground">
@@ -386,8 +388,10 @@ function UnifiedWorkspaceArchiveSection({ title, emptyText, history, onOpen, inc
           const href = unifiedHistoryHref(item);
           if (!href) return null;
           const titleText = item.title || historyLabels[item.kind];
+          const Icon = unifiedWorkspaceActions[unifiedWorkspaceActionForTask(item.kind)].Icon;
           return (
             <li key={`${item.kind}:${item.id}`} className="flex min-w-0 items-center gap-2 rounded-lg border border-border/60 px-2.5 py-2">
+              <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <Link href={href} className="min-w-0 flex-1" onClick={(event) => followLink(event, () => onOpen(href))}>
                 <span className="block truncate font-medium">{titleText}</span>
                 <span className="block truncate text-[11px] text-muted-foreground">
@@ -437,11 +441,15 @@ export function UnifiedWorkspaceTaskList({ actorId, onOpen }: { actorId: string;
               const href = unifiedHistoryHref(session);
               if (!href) return null;
               const title = session.title || 'Phiên ôn tập';
+              const Icon = unifiedWorkspaceActions.study.Icon;
               return (
                 <li key={session.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <p className="line-clamp-2 break-words font-medium" title={title}>{title}</p>
-                    <p className="text-xs text-muted-foreground">Đang ôn tập</p>
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <Icon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <p className="line-clamp-2 break-words font-medium" title={title}>{title}</p>
+                      <p className="text-xs text-muted-foreground">Đang ôn tập</p>
+                    </div>
                   </div>
                   <Button asChild size="sm" variant="outline" className="h-9 text-xs">
                     <Link href={href} onClick={(event) => followLink(event, () => onOpen(href))}>Tiếp tục ôn tập</Link>
@@ -455,12 +463,9 @@ export function UnifiedWorkspaceTaskList({ actorId, onOpen }: { actorId: string;
       <ul className="space-y-2">
         {visibleTasks.map((task) => {
           const href = unifiedTaskHref(task);
-          const taskTitle = task.title
-            || (task.kind === 'STUDY_COACH' || task.kind === 'STUDY_SESSION'
-              ? 'Ôn tập'
-              : task.kind === 'ROADMAP_WORKFLOW'
-                ? 'Lộ trình cá nhân'
-                : 'Phân tích kiến thức');
+          const action = unifiedWorkspaceActions[unifiedWorkspaceActionForTask(task.kind)];
+          const Icon = action.Icon;
+          const taskTitle = task.title || action.label;
           const actionLabel = task.artifactId
             ? 'Xem kết quả'
             : task.kind === 'STUDY_SESSION'
@@ -469,11 +474,15 @@ export function UnifiedWorkspaceTaskList({ actorId, onOpen }: { actorId: string;
                 ? 'Mở yêu cầu'
                 : 'Mở tác vụ';
           return (
-            <li key={`${task.kind}:${task.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-xs">
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{taskTitle}</p>
+            <li key={`${task.kind}:${task.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-sm">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <Icon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-muted-foreground">{action.label}</p>
+                  <p className="truncate font-medium">{taskTitle}</p>
                 {task.goalSummary && <p className="truncate text-[11px] text-muted-foreground">{task.goalSummary}</p>}
-                <p className="text-muted-foreground">{unifiedTaskStatusText[task.status]}</p>
+                  <p className="text-xs text-muted-foreground">{unifiedTaskStatusText[task.status]}</p>
+                </div>
               </div>
               <Button asChild size="sm" variant="outline">
                 <Link href={href} onClick={(event) => followLink(event, () => onOpen(href))}>

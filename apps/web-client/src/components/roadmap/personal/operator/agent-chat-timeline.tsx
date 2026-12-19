@@ -6,7 +6,6 @@ import Link from 'next/link';
 import {
   ArrowDown,
   ArrowRight,
-  Compass,
   ExternalLink,
   Loader2,
   Paperclip,
@@ -65,6 +64,8 @@ import {
   type CompanionItemEditDecision,
   type CompanionRoadmapDecision,
 } from './companion-workspace-helpers';
+import { unifiedWorkspaceActionOrder, unifiedWorkspaceActions } from './unified-workspace-actions';
+import type { UnifiedWorkspaceEntryAction } from './agent-workspace-state';
 import {
   operatorAutoPollDelay,
   operatorCommandRejectionMessage,
@@ -367,6 +368,7 @@ export interface AgentChatTimelineProps {
   onRetryRecoveryLookup: () => void;
   onLoadOlderTurns: () => void;
   onQuickPrompt: (text: string, createMode?: boolean) => void;
+  onStartAction: (action: UnifiedWorkspaceEntryAction) => void;
   onRetryTurn: () => void;
   onSetUnavailableImage: (attachmentId: string, add: boolean) => void;
   onSaveCloneFlow: (conversationId: string, turnId: string, flow: CompanionCloneFlow) => void;
@@ -424,6 +426,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     onRetryRecoveryLookup,
     onLoadOlderTurns,
     onQuickPrompt,
+    onStartAction,
     onRetryTurn,
     onSetUnavailableImage,
     onSaveCloneFlow,
@@ -733,33 +736,37 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
           )}
 
           {isEmpty && (
-            <div className="my-auto flex flex-col items-center justify-center px-2 py-6 text-center sm:py-12">
-              <Agent1Avatar className="mb-4 size-14" />
-              <h2 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
-                Hôm nay bạn muốn học hay lập lộ trình nào?
-              </h2>
-              <p className="mt-2 max-w-lg text-sm leading-relaxed text-muted-foreground">
-                Hỏi đáp kiến thức công nghệ, nhờ AI phân tích chuyên sâu, ôn tập cùng Study Coach hoặc yêu cầu lập My Roadmap ngay trong hội thoại.
-              </p>
-              <div className="mt-6 flex max-w-2xl flex-wrap justify-center gap-2">
-                {['Java khác JavaScript thế nào?', 'Giải thích JOIN trong SQL'].map((text) => (
-                  <button
-                    key={text}
-                    type="button"
-                    onClick={() => onQuickPrompt(text, false)}
-                    className="inline-flex min-h-9 items-center rounded-full border border-border/80 bg-card/80 px-3.5 py-1.5 text-xs font-medium text-foreground/85 shadow-2xs transition-colors hover:border-primary/40 hover:bg-secondary hover:text-foreground"
-                  >
-                    {text}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => onQuickPrompt('Lập lộ trình học SQL từ con số 0', true)}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3.5 py-1.5 text-xs font-semibold text-primary shadow-2xs transition-colors hover:bg-primary/15"
-                >
-                  <Route className="size-3.5" aria-hidden="true" />
-                  Lập lộ trình học SQL
-                </button>
+            <div className="my-auto flex w-full flex-col justify-center px-1 py-6 sm:px-2 sm:py-12">
+              <div className="mx-auto w-full max-w-2xl">
+                <h2 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">Bạn muốn bắt đầu từ đâu?</h2>
+                <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
+                  Chọn một việc để mở yêu cầu trong NexEdu AI. Nội dung chỉ được gửi khi bạn tiếp tục.
+                </p>
+                <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {unifiedWorkspaceActionOrder.map((action) => {
+                    const item = unifiedWorkspaceActions[action];
+                    const Icon = item.Icon;
+                    return (
+                      <button
+                        key={action}
+                        type="button"
+                        data-testid={`workspace-entry-${action}`}
+                        aria-label={item.label}
+                        aria-describedby={`workspace-entry-${action}-description`}
+                        onClick={() => onStartAction(action)}
+                        className="group flex min-h-[88px] min-w-0 items-start gap-3 rounded-xl border border-border/80 bg-card px-4 py-3.5 text-left transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                      >
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                          <Icon className="size-4" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block font-semibold text-foreground">{item.label}</span>
+                          <span id={`workspace-entry-${action}-description`} className="mt-1 block text-sm leading-snug text-muted-foreground">{item.description}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

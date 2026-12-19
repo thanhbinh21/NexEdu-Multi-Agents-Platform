@@ -657,6 +657,36 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     expect(artifacts).toHaveLength(0);
   }, 30_000);
 
+  it('persists a topic card instead of accepting a quiz about the review instruction', async () => {
+    const actor = { userId: randomUUID(), userRole: 'learner' as const, traceId: randomUUID() };
+    const { unified, worker, cpm } = scriptedStudyServices(actor.userId);
+    const delegate = vi.fn(async () => ({ text: 'Bắt đầu ôn tập' }));
+    unified.attachDelegation({ delegate });
+    const { conversationId, revision } = await unified.createConversation(actor, {
+      requestId: randomUUID(), engineVersion: 'UNIFIED_V1',
+      consent: { accepted: true, scope: 'CHAT_ONLY', profileVersion: routeSet.routeSetVersion, termsVersion: 'unified-terms-v1' },
+    });
+    createdConversationIds.push(conversationId);
+    cpm.submitUnifiedInference.mockImplementationOnce(async (_, intent) => ({
+      requestId: intent.requestId, status: 'SETTLED', result: { mode: 'JSON_INTENT', decision: {
+        schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Mục đích của phiên ôn tập hiệu quả',
+      } },
+    } as never));
+    const root = await unified.createTurn(actor, conversationId, {
+      requestId: randomUUID(), expectedRevision: revision, text: 'Tạo cho tôi một phiên ôn tập.',
+    });
+    await runAdmittedCoachTurn(worker, root.turnId);
+    expect(delegate).not.toHaveBeenCalled();
+    const turn = await prisma.learningCompanionTurn.findUniqueOrThrow({ where: { id: root.turnId } });
+    expect(turn.status).toBe('COMPLETED');
+    expect(turn.result).toMatchObject({ clarification: {
+      status: 'OPEN', rootTurnId: root.turnId, field: 'TOPIC', question: 'Bạn muốn ôn tập chủ đề nào?',
+    } });
+    expect(await prisma.aiStudySession.count({ where: { conversationId } })).toBe(0);
+    expect(await prisma.aiChildTask.count({ where: { conversationId } })).toBe(0);
+    expect(cpm.submitUnifiedInference.mock.calls.length).toBeLessThanOrEqual(1);
+  }, 30_000);
+
   it.each(['OPTION', 'TEXT'] as const)('consumes one %s clarification after concurrent admission and lost ACK', async kind => {
     const ownerId = randomUUID();
     const actor = { userId: ownerId, userRole: 'learner' as const, traceId: randomUUID() };

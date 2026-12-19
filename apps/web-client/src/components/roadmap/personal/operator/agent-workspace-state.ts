@@ -349,6 +349,19 @@ export type WorkspaceSelection =
   | { kind: 'task'; taskId: string }
   | { kind: 'invalid'; message: string };
 
+export type UnifiedWorkspaceEntryAction = 'chat' | 'roadmap' | 'analysis' | 'study';
+export type UnifiedWorkspaceEntryEffect = 'CHAT_REQUEST' | 'ROADMAP_REQUEST' | 'ANALYSIS_SOURCE' | 'STUDY_REQUEST' | 'STUDY_SESSION';
+
+export function resolveUnifiedWorkspaceEntryEffect(
+  action: UnifiedWorkspaceEntryAction,
+  hasConversation: boolean,
+): UnifiedWorkspaceEntryEffect {
+  if (action === 'study') return hasConversation ? 'STUDY_SESSION' : 'STUDY_REQUEST';
+  return action === 'chat' ? 'CHAT_REQUEST'
+    : action === 'roadmap' ? 'ROADMAP_REQUEST'
+      : 'ANALYSIS_SOURCE';
+}
+
 export type ComposerIntent =
   | { kind: 'chat' }
   | { kind: 'create-roadmap' }

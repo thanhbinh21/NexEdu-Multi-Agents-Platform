@@ -30,6 +30,7 @@ import {
   studySessionAnswerDraftKey,
   writeStudySessionAnswerDraft,
 } from './study-session-drafts';
+import { unifiedWorkspaceActions, unifiedWorkspaceActionForTask } from './unified-workspace-actions';
 import { personalizedStudyReviewGoal, workspaceLinkUnavailable, workspaceProjectionRetryDelay, type UnifiedWorkspaceFocus } from './agent-workspace-state';
 
 function isSafeDisplayHref(href: string | undefined): href is string {
@@ -497,6 +498,9 @@ export function UnifiedWorkspaceFocusPanel({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const view = loaded?.key === focusKey ? loaded.result : undefined;
+  const feature = view?.kind === 'job' ? unifiedWorkspaceActionForTask(view.data.kind)
+    : kind === 'session' ? 'study' : 'analysis';
+  const FeatureIcon = unifiedWorkspaceActions[feature].Icon;
   const completedStudyAction = view?.kind === 'session' ? studySummaryAction(view.data) : null;
   const s = view?.kind === 'session' ? view.data : null;
   const currentQuestionId = view?.kind === 'session' ? view.data.question?.id : undefined;
@@ -782,7 +786,10 @@ export function UnifiedWorkspaceFocusPanel({
     <section aria-labelledby="unified-workspace-focus-title" className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
       <div className="mx-auto flex max-w-4xl flex-col gap-4 break-words">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="unified-workspace-focus-title" ref={headingRef} tabIndex={-1} className="text-h2">{focusHeading[kind]}</h2>
+          <h2 id="unified-workspace-focus-title" ref={headingRef} tabIndex={-1} className="text-h2 flex items-center gap-2">
+            <FeatureIcon aria-hidden="true" className="size-5 shrink-0 text-primary" />
+            {kind === 'job' ? unifiedWorkspaceActions[feature].label : focusHeading[kind]}
+          </h2>
           <div className="flex flex-wrap items-center gap-2">
             {canExpand && <Button type="button" size="sm" variant="outline" aria-pressed={expanded}
               aria-label={expanded ? 'Thu về chia đôi' : 'Mở rộng Workspace'} onClick={onToggleExpanded}>
@@ -864,7 +871,28 @@ export function UnifiedWorkspaceFocusPanel({
                     </p>
                   )}
                 </div>
+                {s.quizSummary?.nextStep && (
+                  <div className="space-y-3 text-sm leading-relaxed [overflow-wrap:anywhere]">
+                    {!!s.quizSummary.reviewItems?.length && (
+                      <p>Mỗi lựa chọn sai là một dấu hiệu cần kiểm tra lại. Một câu chưa đủ để kết luận bạn yếu ở phần này.</p>
+                    )}
+                    {s.quizSummary.reviewItems?.map(item => (
+                      <article key={item.questionNumber} className="space-y-2 rounded-lg border border-border bg-card p-3">
+                        <h4 className="font-semibold">Câu {item.questionNumber} · {item.focusConcept}</h4>
+                        <p>{item.prompt}</p>
+                        <p><strong>Bạn chọn</strong> · {item.selectedChoice}</p>
+                        <p><strong>Đáp án đúng</strong> · {item.correctChoice}</p>
+                        <p>{item.explanation}</p>
+                        {!!item.sourceRefIds?.length && <p className="text-xs text-muted-foreground">Theo nguồn học của câu {item.questionNumber}</p>}
+                      </article>
+                    ))}
+                    <h4 className="font-semibold">{s.quizSummary.wrongCount || s.quizSummary.unansweredCount ? 'Nên ôn tiếp' : 'Bạn có thể dừng ở đây'}</h4>
+                    <p>{s.quizSummary.nextStep}</p>
+                  </div>
+                )}
                 {s.quizSummary && s.quizSummary.topics.length > 0 && (
+                  <details open={!s.quizSummary.nextStep}>
+                    <summary className="cursor-pointer text-sm font-medium">Kết quả theo chủ đề</summary>
                   <ul className="space-y-2">
                     {s.quizSummary.topics.map((topic) => (
                       <li key={topic.focusConcept} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-border/70 bg-background/80 px-3 py-2 text-sm">
@@ -875,15 +903,18 @@ export function UnifiedWorkspaceFocusPanel({
                       </li>
                     ))}
                   </ul>
+                  </details>
                 )}
-                {s.quizSummary && (
+                {s.quizSummary && !s.quizSummary.nextStep && (
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     Kết quả phản ánh câu trả lời trong phiên này; một câu đúng chưa đủ để kết luận đã thành thạo.
                   </p>
                 )}
                 {s.summary && !s.quizSummary && <CompanionMarkdown text={s.summary} />}
                 {s.quizSummary && onContinueStudy && (() => {
-                  const wrongGoal = personalizedStudyReviewGoal(s.quizSummary.topics);
+                  const wrongGoal = personalizedStudyReviewGoal(s.quizSummary.reviewItems?.map(item => ({
+                    focusConcept: item.focusConcept, wrongCount: 1,
+                  })) ?? s.quizSummary.topics);
                   const unfinishedTopics = s.quizSummary.topics.filter((topic) => topic.unansweredCount > 0)
                     .map((topic) => topic.focusConcept.trim()).filter(Boolean).slice(0, 3);
                   const nextGoal = wrongGoal ?? (unfinishedTopics.length

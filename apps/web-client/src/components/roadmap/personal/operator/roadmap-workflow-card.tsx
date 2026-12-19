@@ -11,7 +11,7 @@ import type {
   RoadmapDataset,
 } from '@lms/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Agent1Avatar } from '@/components/ai/agent-identities';
+import { unifiedWorkspaceActions } from './unified-workspace-actions';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
@@ -315,7 +315,7 @@ export function RoadmapWorkflowCard({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Agent1Avatar className="size-8" />
+          <unifiedWorkspaceActions.roadmap.Icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
           <div className="min-w-0">
             <h3 className="truncate text-sm font-semibold text-foreground">
               {task.proposal?.title

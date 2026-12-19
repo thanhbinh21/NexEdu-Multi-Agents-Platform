@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
 import { serviceBodyHash } from '@lms/nestjs-common';
-import { parseStudyCountAnswer, resolveStudyCount } from '@lms/types';
+import { aiRunDecisionV2Schema, parseStudyCountAnswer, resolveStudyCount } from '@lms/types';
 import { UnifiedCompanionService, compactObservationsForModel, projectUnifiedDecision } from '../../src/learning-companion/unified-companion.service.js';
 import { buildAiContextPacket, buildSelectedSourceProjections, projectLearnerPreferenceConstraints, projectLearnerPreferenceRefs } from '../../src/learning-companion/unified-context.js';
 import { acquireApprovedExternalEvidence, rebuildPacketWithPassages } from '../../src/learning-companion/unified-external-acquisition.js';
@@ -475,6 +475,12 @@ describe('Unified Main result projection', () => {
     expect(answer.blocks[0].text).toContain('nguồn');
     expect(answer.blocks[0].evidence).toBe('GENERAL');
     expect(answer.blocks[0].citationRefs).toEqual([]);
+  });
+  it('accepts a typed unsupported-topic stop and returns the safe NexEdu scope message', () => {
+    const decision = { schemaVersion: 2, kind: 'STOP', reason: 'UNSUPPORTED_TOPIC' } as const;
+    expect(aiRunDecisionV2Schema.safeParse(decision).success).toBe(true);
+    expect(projectUnifiedDecision(decision as any, packet).blocks[0]?.text)
+      .toBe('NexEdu hiện chưa hỗ trợ chủ đề này. Bạn có thể chọn một chủ đề công nghệ trong danh mục để tiếp tục.');
   });
   it('projects a native request as a proposal and never claims the owner effect occurred', () => {
     const answer = projectUnifiedDecision({ schemaVersion: 1, kind: 'PREPARE', intent: { kind: 'ROADMAP', summary: 'Review access control' } }, packet);
@@ -3328,6 +3334,22 @@ describe('Study count clarification before Main handoff', () => {
     } } as any);
     expect(await test.execute()).toMatchObject({ status: 'COMPLETED', clarification: {
       field: 'TOPIC', status: 'OPEN', options: [],
+    } });
+    expect(delegate).not.toHaveBeenCalled();
+  });
+
+  it('does not trust a hallucinated Coach goal when the learner named no topic or valid context', async () => {
+    const test = runTurnFixture({ text: 'Tạo cho tôi một phiên ôn tập.' });
+    const delegate = vi.fn(async (..._args: unknown[]) => ({ sessionId: 'session-1', text: 'Started' }));
+    test.service.attachDelegation({ delegate });
+    test.invoke.mockResolvedValue({ status: 'SETTLED', result: {
+      schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Redis',
+    } } as any);
+
+    const outcome = await test.execute();
+
+    expect(outcome).toMatchObject({ status: 'COMPLETED', clarification: {
+      field: 'TOPIC', question: 'Bạn muốn ôn tập chủ đề nào?', status: 'OPEN', options: [{ label: 'Redis' }],
     } });
     expect(delegate).not.toHaveBeenCalled();
   });

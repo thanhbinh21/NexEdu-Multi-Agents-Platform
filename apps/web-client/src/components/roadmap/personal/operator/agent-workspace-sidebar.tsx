@@ -99,7 +99,7 @@ export function AgentWorkspaceSidebar({
           <div className="min-w-0">
             <p className="truncate text-sm font-bold tracking-tight text-foreground">{workspaceTitle ?? 'Trợ lý học tập'}</p>
             <p className="text-[11px] font-medium text-muted-foreground">
-              {workspaceTitle === 'NexEdu AI' ? 'Hỏi đáp, ôn tập & lộ trình' : 'Hỏi đáp & Lập lộ trình'}
+              {workspaceTitle === 'NexEdu AI' ? 'Hỏi đáp, lộ trình, phân tích & ôn tập' : 'Hỏi đáp & Lập lộ trình'}
             </p>
           </div>
         </div>

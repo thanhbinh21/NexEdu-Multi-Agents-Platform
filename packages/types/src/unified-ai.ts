@@ -601,7 +601,7 @@ export const aiRunDecisionV2Schema = z.discriminatedUnion('kind', [
     followUpGoal: learnerText.optional(),
     criterionAssessment: aiCriterionAssessmentSpecV1Schema.optional(),
   }).strict(),
-  z.object({ ...v2, kind: z.literal('STOP'), reason: z.enum(['BUDGET', 'INSUFFICIENT_EVIDENCE', 'UNAVAILABLE']) }).strict(),
+  z.object({ ...v2, kind: z.literal('STOP'), reason: z.enum(['UNSUPPORTED_TOPIC', 'BUDGET', 'INSUFFICIENT_EVIDENCE', 'UNAVAILABLE']) }).strict(),
 ]).superRefine((decision, ctx) => {
   if (decision.kind === 'DELEGATE' && decision.followUpChildKind !== undefined && decision.childKind !== 'KNOWLEDGE_ANALYST') {
     ctx.addIssue({
@@ -854,6 +854,15 @@ export const aiStudyQuizSummaryTopicV1Schema = z.object({
   unansweredCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
   sourceRefIds: refIds.optional(),
 }).strict();
+export const aiStudyQuizSummaryReviewItemV1Schema = z.object({
+  questionNumber: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max),
+  focusConcept: text(240),
+  prompt: text(2_000),
+  selectedChoice: text(500),
+  correctChoice: text(500),
+  explanation: text(2_000),
+  sourceRefIds: refIds.optional(),
+}).strict();
 export const aiStudyQuizSummaryV1Schema = z.object({
   targetCount: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max),
   answeredCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
@@ -861,6 +870,8 @@ export const aiStudyQuizSummaryV1Schema = z.object({
   wrongCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
   unansweredCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
   topics: z.array(aiStudyQuizSummaryTopicV1Schema).max(AI_STUDY_QUESTION_COUNT.max),
+  reviewItems: z.array(aiStudyQuizSummaryReviewItemV1Schema).max(3).optional(),
+  nextStep: text(1_000).optional(),
 }).strict();
 export type AiStudyQuizSummaryV1 = z.infer<typeof aiStudyQuizSummaryV1Schema>;
 

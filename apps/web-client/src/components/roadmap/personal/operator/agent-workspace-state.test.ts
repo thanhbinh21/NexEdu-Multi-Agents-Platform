@@ -33,6 +33,7 @@ import {
   formatWorkspaceHistoryTimestamp,
   parseStudyQuestionCountInput,
   personalizedStudyReviewGoal,
+  resolveUnifiedWorkspaceEntryEffect,
   selectActiveStudySessions,
   selectWorkspaceTaskItems,
   type WorkspaceProjectionState,
@@ -44,6 +45,14 @@ const taskId = '33333333-3333-4333-8333-333333333333';
 const taskOther = '44444444-4444-4444-8444-444444444444';
 
 describe('agent-workspace-state', () => {
+  it('routes each start action to its existing request or source flow without starting a task', () => {
+    expect(resolveUnifiedWorkspaceEntryEffect('chat', false)).toBe('CHAT_REQUEST');
+    expect(resolveUnifiedWorkspaceEntryEffect('roadmap', false)).toBe('ROADMAP_REQUEST');
+    expect(resolveUnifiedWorkspaceEntryEffect('analysis', false)).toBe('ANALYSIS_SOURCE');
+    expect(resolveUnifiedWorkspaceEntryEffect('study', false)).toBe('STUDY_REQUEST');
+    expect(resolveUnifiedWorkspaceEntryEffect('study', true)).toBe('STUDY_SESSION');
+  });
+
   it('allows a new chat after a turn is acknowledged while keeping unresolved submissions locked', () => {
     expect(canNavigateFromCompanionConversation({
       busy: true, activeTurnPending: true, hasPending: false, actionPending: false, hasPendingFeedback: false,

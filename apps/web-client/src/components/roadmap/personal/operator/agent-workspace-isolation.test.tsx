@@ -344,6 +344,7 @@ function renderChatTimeline(overrides: Partial<AgentChatTimelineProps> = {}) {
     operatorRecoveryNotFound: false,
     onRetryRecoveryLookup: vi.fn(),
     onLoadOlderTurns: vi.fn(),
+    onStartAction: vi.fn(),
     onQuickPrompt: vi.fn(),
     onRetryTurn: vi.fn(),
     onSetUnavailableImage: vi.fn(),
@@ -362,6 +363,23 @@ function renderChatTimeline(overrides: Partial<AgentChatTimelineProps> = {}) {
   };
   return renderToStaticMarkup(<AgentChatTimeline {...props} {...overrides} />);
 }
+
+describe('NexEdu AI workspace', () => {
+  it('renders four named start actions with a short function description', () => {
+    const html = renderChatTimeline();
+    for (const [action, label, description] of [
+      ['chat', 'Hỏi đáp', 'Trao đổi về kiến thức công nghệ'],
+      ['roadmap', 'Tạo lộ trình', 'Chia mục tiêu thành các mốc học'],
+      ['analysis', 'Phân tích', 'Chọn nội dung cần phân tích'],
+      ['study', 'Ôn tập', 'Ôn theo mục tiêu hoặc nguồn đã chọn'],
+    ]) {
+      expect(html).toContain(`data-testid="workspace-entry-${action}"`);
+      expect(html).toContain(`aria-label="${label}"`);
+      expect(html).toContain(description);
+    }
+  });
+
+});
 
 describe('Unified Item edit proposal', () => {
   it('renders the preview action for a completed Item update without a create decision', () => {
@@ -586,6 +604,7 @@ describe('Conversation / Draft / Task isolation & Scroll state (Bugs #1, #2, #3)
         operatorRecoveryNotFound={false}
         onRetryRecoveryLookup={vi.fn()}
         onLoadOlderTurns={vi.fn()}
+        onStartAction={vi.fn()}
         onQuickPrompt={vi.fn()}
         onRetryTurn={vi.fn()}
         onSetUnavailableImage={vi.fn()}

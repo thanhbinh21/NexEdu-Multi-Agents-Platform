@@ -38,6 +38,7 @@ import {
   resolveWorkspaceHeaderTitle,
   shouldRenderStandaloneOperatorTask,
   clampWorkspaceSplitRatio,
+  resolveUnifiedWorkspaceEntryEffect,
   parseStudyQuestionCountInput,
   ownedEditMenuOperations,
   verifyWorkflowLinkage,
@@ -1796,6 +1797,20 @@ function AgentWorkspaceForActor({
             requestRecoveryId={urlParams.requestRecoveryId}
             onRetryRecoveryLookup={operatorWorkflow.retryRecoveryLookup}
             onLoadOlderTurns={() => void companion.loadOlderTurns()}
+            onStartAction={(action) => {
+              const effect = resolveUnifiedWorkspaceEntryEffect(action, Boolean(unified && companion.conversation && companion.usesUnifiedEngine));
+              if (effect === 'ROADMAP_REQUEST') return startRoadmapPrompt(companion.draft);
+              if (effect === 'STUDY_SESSION') return openStudySessionDialog();
+              if (isUnifiedRoadmapMode) companion.switchToChatMode();
+              setIntentKind('chat');
+              if (effect === 'ANALYSIS_SOURCE') {
+                if (!companion.draft.trim()) companion.setDraft('Phân tích giúp tôi ');
+                openContextPicker();
+                return;
+              }
+              if (effect === 'STUDY_REQUEST' && !companion.draft.trim()) companion.setDraft('Tạo cho tôi một phiên ôn tập về ');
+              composerRef.current?.focus();
+            }}
             onQuickPrompt={(text, createMode) => {
               const parsed = parseWorkspaceCommand(text);
               if (createMode || parsed.kind === 'create-roadmap') {

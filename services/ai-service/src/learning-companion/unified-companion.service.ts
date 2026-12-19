@@ -1,3 +1,5 @@
+import { needsStudyTopic, outsideLearningScope } from './study-topic-scope.js';
+import { AGENT_RUNTIME_ERROR_MESSAGES } from '@lms/types';
 import { memorySourceSelect } from './study-memory.js';
 import { randomUUID } from 'node:crypto';
 import { activeLearnerMemoryWhere } from './conversation-memory.js';
@@ -452,7 +454,8 @@ export function projectUnifiedDecision(raw: unknown, packet: AiContextPacketV1,
         : { kind: 'CLARIFY', operation: 'UNKNOWN', unresolvedFields: ['MY_ROADMAP'],
           message: 'Chọn đúng một My Roadmap đang hoạt động để tiếp tục.' } } : {}) });
   if (decision.kind === 'STOP') return companionDraftAnswerSchema.parse({ groundingStatus: 'GENERAL', blocks: [{
-    text: decision.reason === 'INSUFFICIENT_EVIDENCE' ? 'Chưa có đủ nội dung để đưa ra kết luận. Bạn có thể chọn thêm nguồn học tập.'
+    text: decision.reason === 'UNSUPPORTED_TOPIC' ? AGENT_RUNTIME_ERROR_MESSAGES.STUDY_TOPIC_UNSUPPORTED.message
+      : decision.reason === 'INSUFFICIENT_EVIDENCE' ? 'Chưa có đủ nội dung để đưa ra kết luận. Bạn có thể chọn thêm nguồn học tập.'
       : 'Chưa thể hoàn tất phần này. Bạn có thể xem lại nội dung hiện có và trạng thái yêu cầu.', evidence: 'GENERAL', citationRefs: [],
   }] });
   throw operatorError('INVALID_INPUT', 400);
@@ -2175,6 +2178,8 @@ export class UnifiedCompanionService {
           'When context.constraints has confirmed learner profile details (goal, background, self-assessed level, response detail, explanation style, interests, availability), actively tailor your explanation depth, pacing, examples, and structure to fit them while keeping the current question as the primary focus and never claiming unconfirmed personal facts.',
           'When context.sourceMode is SELECTED, prioritize context.selectedSources and context.selectedRefIds first; read actual passage explanations and examples rather than only titles. If the learner asks an unrelated question not covered by the selected source(s), explicitly state that the selected source does not cover this topic before offering any clearly labeled general explanation with sourceRefIds: [].',
           'Clearly distinguish three knowledge origins in your prose when relevant: (1) verified NexEdu Catalog passages (cited via sourceRefIds), (2) approved external/Internet documentation passages (sourceOwner EXTERNAL, explicitly noted as external web documentation with their URL), and (3) general model knowledge (explicitly framed as general foundational knowledge without fake citations).',
+          'Before ANY answer, read, roadmap action, analysis or delegation, check the actual user goal. NexEdu supports technology learning, software, computing foundations, data, design, technology careers, learning workflows and NexEdu help. Preserve greetings, conversation and legitimate cross-domain technology applications. For clearly unrelated or unsupported subjects return only {"schemaVersion":2,"kind":"STOP","reason":"UNSUPPORTED_TOPIC"}. Missing search results or unavailable Catalog never establish this. Clarify ambiguous goals.',
+          'A study request requires a real subject from the learner, selected sources or unambiguous recent context. Instructions, number of questions and profile interests alone are not a subject. If missing use CLARIFY field TOPIC, question "Bạn muốn ôn tập chủ đề nào?" with one concrete technology suggestion. Otherwise delegate immediately with the actual resolved topic in goal. Never quiz the learner on the act of reviewing.',
           'Use ANSWER for a useful direct explanation, CLARIFY only for missing essential information, READ for public Catalog/external knowledge or authorized metadata.',
           'For a clarification continuation, preserve the original learner goal and every answered field. A clarification reply (including "OK") only supplies that missing information; it is never consent or exact confirmation for an owner effect. Keep any owner change at preview and its separate confirmation flow.',
           'For Study Coach requests, if the learner gives conflicting question counts (for example "5 or 8 questions"), CLARIFY with field COUNT and one concise suggested count before DELEGATE, a Study Coach follow-up, or STOP. When a COUNT clarification reply is a number, continue the original request using exactly that count; do not ask the count again.',
@@ -2188,7 +2193,7 @@ export class UnifiedCompanionService {
           'When a learner asks to create a customized or multi-stage roadmap combining skills/items across Catalog roadmaps, first READ via search_public_roadmaps and read_public_roadmap (max 2 read rounds) to inspect exact itemId, sourceRoadmapId, and sourcePlacementId values, then emit PREPARE with ROADMAP_COMPOSITION containing non-empty custom stages (groups partitioning items) and only observed Catalog refs; never fabricate IDs or prerequisites. If Catalog lacks coverage, state explicit gaps cleanly.',
           'When a learner asks to add/rename/move stages or move items within an owned My Roadmap, and working.activeOwnerTarget is present, emit PREPARE with ROADMAP_STRUCTURE_EDIT changes (or ROADMAP_ITEM_ACTION for single item/title actions). For APPEND_SKILL, first search_public_roadmaps and use an exact returned SKILL_BASED id. You cannot execute or confirm native effects directly.',
           'For ROADMAP_ITEM_ACTION or ROADMAP_STRUCTURE_EDIT, activeOwnerTarget identifies the target only. Use the complete, current read_owned_roadmap observation groups and placement IDs for structural changes; do not invent IDs or ask learners to provide them. If that observation is unavailable, incomplete, or stale, explain that the plan must be reopened before preparing the edit.',
-          'Use DELEGATE intentionally based on learner need: (1) Normal Q&A or simple explanations -> ANSWER directly (do NOT delegate greetings or simple questions). (2) Deep multi-source analysis, thorough comparison, or research synthesis -> DELEGATE with childKind KNOWLEDGE_ANALYST and a concise brief goal (do NOT copy learner profile into goal or requirements). Omit followUpChildKind and followUpGoal unless the learner also explicitly asks for review/quiz/practice. When comparing 2-3 explicit options/versions against concrete mandatory constraints, attach criterionAssessment ({ options: [{ id, productId, release? }], criteria: [{ id, text, applicability?: { productId?, release?, platform?, topic? } }] }), plus optional optionLabels (human-readable option names) and analysisBrief ({ preferences?, focusNotes? }). CRITICAL: criterionAssessment.criteria MUST contain ONLY true mandatory constraints required by the user; put soft preferences ("ưu tiên", "nếu được", "không bắt buộc"), caveats, defaults, or restrictions not mandated by the user into analysisBrief.preferences/focusNotes instead. Do NOT invent release versions (e.g., React 19) or narrow applicability.topic/platform when the user did not specify them. Always use canonical source-matching productId (e.g. "postgresql", "react", "kafka", "rabbitmq", "nestjs", "redis", "nodejs") and put specific Hook/API/variant names in optionLabels/id. Omit criterionAssessment for ordinary broad explanations/architectural synthesis. (3) Review, recall quiz, or practice session ("ôn tập", "kiểm tra kiến thức", "luyện tập") -> DELEGATE with childKind STUDY_COACH and a concise goal. (4) Combined deep analysis AND follow-up review/practice -> DELEGATE with childKind KNOWLEDGE_ANALYST, goal for analysis, followUpChildKind STUDY_COACH, and followUpGoal for the review.',
+          'Use DELEGATE intentionally based on learner need: (1) Normal Q&A or simple explanations -> ANSWER directly (do NOT delegate greetings or simple questions). (2) Deep multi-source analysis, thorough comparison, or research synthesis -> DELEGATE with childKind KNOWLEDGE_ANALYST and a concise brief goal (do NOT copy learner profile into goal or requirements). Omit followUpChildKind and followUpGoal unless the learner also explicitly asks for review/quiz/practice. When comparing 2-3 explicit options/versions against concrete mandatory constraints, attach criterionAssessment ({ options: [{ id, productId, release? }], criteria: [{ id, text, applicability?: { productId?, release?, platform?, topic? } }] }), plus optional optionLabels (human-readable option names) and analysisBrief ({ preferences?, focusNotes? }). CRITICAL: criterionAssessment.criteria MUST contain ONLY true mandatory constraints required by the user; put soft preferences ("ưu tiên", "nếu được", "không bắt buộc"), caveats, defaults, or restrictions not mandated by the user into analysisBrief.preferences/focusNotes instead. Do NOT invent release versions (e.g., React 19) or narrow applicability.topic/platform when the user did not specify them. Always use canonical source-matching productId (e.g. "postgresql", "react", "kafka", "rabbitmq", "nestjs", "redis", "nodejs") and put specific Hook/API/variant names in optionLabels/id. Omit criterionAssessment for ordinary broad explanations/architectural synthesis. (3) Only with an identified technology topic: review, recall quiz, or practice session ("ôn tập", "kiểm tra kiến thức", "luyện tập") -> DELEGATE with childKind STUDY_COACH and a concise goal. (4) Combined deep analysis AND follow-up review/practice -> DELEGATE with childKind KNOWLEDGE_ANALYST, goal for analysis, followUpChildKind STUDY_COACH, and followUpGoal for the review.',
           'A delegation brief preserves the learner request; it must not expand it into an exhaustive new checklist, speculative compatibility claims, or extra research questions. Keep the brief focused (normally <=600 characters); preserve the requested depth, mandatory constraints, preferences and follow-up intent. The specialist also receives the original learner goal and sources.',
           'No agent/provider/model identities in answers. Never claim grades, mastery or a saved native effect.',
           'Output the registered decision schema, schemaVersion 2. Cite only packet sourceRef.refId; general examples are explicitly general.',
@@ -2284,6 +2289,17 @@ export class UnifiedCompanionService {
       } catch (error) {
         if (signal.aborted) throw error;
         return finishSettledValidationFailure('PROVIDER_RESPONSE_INVALID');
+      }
+      const topicMissing = needsStudyTopic(input.text) && !selectedSessionSummary && !selectedArtifactSummary
+        && !packet.selectedSources?.length && !working.entries.some(entry => entry.role === 'assistant');
+      if (outsideLearningScope(input.text)) {
+        decision = { schemaVersion: 2, kind: 'STOP', reason: 'UNSUPPORTED_TOPIC' };
+      } else if (topicMissing && /(?:ôn tập|trắc nghiệm|luyện tập|kiểm tra kiến thức|\b(?:quiz|practice|review|study coach)\b)/iu.test(input.text)) {
+        decision = { schemaVersion: 2, kind: 'CLARIFY', field: 'TOPIC',
+          question: AGENT_RUNTIME_ERROR_MESSAGES.STUDY_TOPIC_REQUIRED.message,
+          suggestions: [decision.kind === 'CLARIFY' && decision.field === 'TOPIC' && decision.suggestions?.[0]
+            && !needsStudyTopic(decision.suggestions[0]) && !outsideLearningScope(decision.suggestions[0])
+            ? decision.suggestions[0] : 'Redis'] };
       }
       if (decision.kind === 'READ') {
         if (step >= AI_UNIFIED_LIMITS.runGenerates) break;
@@ -2484,7 +2500,7 @@ export class UnifiedCompanionService {
         }
         continue;
       }
-      if (!storedInput.clarificationReply && !input.selectedSessionId && !input.selectedArtifactId
+      if (decision.kind !== 'STOP' && !storedInput.clarificationReply && !input.selectedSessionId && !input.selectedArtifactId
         && selectPersonalizationScope(input.text).intent === 'PERSONALIZED_REVIEW'
         && /(?:từng sai|trả lời sai|phiên trước|previous sessions?|past mistakes?)/iu.test(input.text)
         && !personalizationWithMemory?.memoryRefs.some(ref => ref.sourceSessionId)) {
@@ -2535,7 +2551,8 @@ export class UnifiedCompanionService {
       const countResolution = clarifiedStudyPlan
         ? { status: 'RESOLVED' as const, ...clarifiedStudyPlan }
         : resolveStudyCount(input.text);
-      if (countResolution.status === 'CLARIFY' && (requestsStudyCoach || delegatesToCoach)) {
+      if (countResolution.status === 'CLARIFY' && !(decision.kind === 'STOP' && decision.reason === 'UNSUPPORTED_TOPIC')
+        && (requestsStudyCoach || delegatesToCoach)) {
         const countCandidates = countResolution.candidates?.filter(count => Number.isSafeInteger(count)) ?? [];
         const suggestedCount = Math.max(1, Math.min(20, countCandidates[0] ?? 5));
         decision = {

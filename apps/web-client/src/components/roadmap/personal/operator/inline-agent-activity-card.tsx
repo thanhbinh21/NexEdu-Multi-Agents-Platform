@@ -1,10 +1,11 @@
 'use client';
 
 import type { AiTurnAgentActivityItemV1, AiTurnAgentActivityV1 } from '@lms/types';
-import { ArrowRight, BookOpen, BrainCircuit, CheckCircle2, GraduationCap, Loader2, Sparkles, XCircle } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { formatCompanionDisplayText } from './companion-markdown';
+import { unifiedWorkspaceActions } from './unified-workspace-actions';
 
 const OVERALL_STATUS_META: Record<
   AiTurnAgentActivityV1['overallStatus'],
@@ -31,12 +32,6 @@ const OVERALL_STATUS_META: Record<
     toneClass: 'border-border bg-muted text-muted-foreground',
   },
 };
-
-function specialistLabel(kind: AiTurnAgentActivityItemV1['kind']): { name: string; role: string } {
-  return kind === 'KNOWLEDGE_ANALYST'
-    ? { name: 'Knowledge Analyst', role: 'Phân tích chuyên sâu' }
-    : { name: 'Study Coach', role: 'Ôn tập chủ động' };
-}
 
 function specialistStatusLabel(agent: AiTurnAgentActivityItemV1): { label: string; spinning?: boolean; tone: 'active' | 'done' | 'error' | 'muted' } {
   switch (agent.status) {
@@ -73,24 +68,27 @@ export function InlineAgentActivityCard({
 }) {
   const overall = OVERALL_STATUS_META[activity.overallStatus];
   const isBusy = activity.overallStatus === 'RUNNING' || activity.overallStatus === 'HANDING_OFF';
+  const SummaryIcon = activity.agents.length > 1
+    ? unifiedWorkspaceActions.analysis.Icon
+    : unifiedWorkspaceActions[activity.agents[0]?.kind === 'STUDY_COACH' ? 'study' : 'analysis'].Icon;
 
   return (
     <section
-      aria-label="Hoạt động phối hợp Multi-Agent"
+      aria-label="Hoạt động trong yêu cầu"
       data-testid="inline-agent-activity-card"
       className="mr-auto w-full max-w-2xl rounded-2xl border border-primary/25 bg-primary/[0.04] p-3.5 shadow-xs backdrop-blur-sm sm:p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/15 pb-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
-            <Sparkles className="size-3.5" aria-hidden="true" />
+            <SummaryIcon className="size-3.5" aria-hidden="true" />
           </span>
           <div>
-            <p className="text-xs font-semibold text-foreground">Điều phối Multi-Agent</p>
+            <p className="text-xs font-semibold text-foreground">Hoạt động trong yêu cầu</p>
             <p className="text-[11px] text-muted-foreground">
               {activity.agents.length > 1 || activity.agents.some((agent) => agent.followUpPlanned)
-                ? 'Phối hợp chuyên sâu nhiều Specialist'
-                : 'Specialist được kích hoạt tự động từ yêu cầu của bạn'}
+                ? 'Phân tích và ôn tập trong cùng yêu cầu'
+                : isBusy ? 'NexEdu AI đang thực hiện yêu cầu của bạn' : 'Kết quả thực hiện'}
             </p>
           </div>
         </div>
@@ -106,11 +104,11 @@ export function InlineAgentActivityCard({
         </span>
       </div>
 
-      <ol className="mt-3 space-y-2.5" aria-label="Các Specialist tham gia">
+      <ol className="mt-3 space-y-2.5" aria-label="Các bước thực hiện">
         {activity.agents.map((agent) => {
-          const meta = specialistLabel(agent.kind);
+          const meta = unifiedWorkspaceActions[agent.kind === 'KNOWLEDGE_ANALYST' ? 'analysis' : 'study'];
           const status = specialistStatusLabel(agent);
-          const Icon = agent.kind === 'KNOWLEDGE_ANALYST' ? BrainCircuit : GraduationCap;
+          const Icon = meta.Icon;
           return (
             <li
               key={agent.taskId}
@@ -119,7 +117,7 @@ export function InlineAgentActivityCard({
               {agent.handoffFromTaskId && (
                 <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
                   <ArrowRight className="size-3" aria-hidden="true" />
-                  <span>Đã chuyển giao kết quả từ Knowledge Analyst</span>
+                  <span>Đã dùng kết quả phân tích để ôn tập</span>
                 </div>
               )}
 
@@ -129,10 +127,7 @@ export function InlineAgentActivityCard({
                     <Icon className="size-4" aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold text-foreground">{meta.name}</span>
-                      <span className="text-[11px] text-muted-foreground">· {meta.role}</span>
-                    </div>
+                    <span className="font-semibold text-foreground">{meta.label}</span>
                     <p className="mt-0.5 line-clamp-2 break-words text-muted-foreground">{agent.goal}</p>
                   </div>
                 </div>
@@ -156,7 +151,7 @@ export function InlineAgentActivityCard({
               {isBusy && agent.followUpPlanned && agent.kind === 'KNOWLEDGE_ANALYST' && !activity.agents.some((a) => a.kind === 'STUDY_COACH') && (
                 <p className="mt-2 flex items-center gap-1.5 text-[11px] text-primary">
                   <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
-                  <span>Sau khi phân tích xong, ngữ cảnh sẽ tự động chuyển giao sang Study Coach để ôn tập.</span>
+                  <span>Sau khi phân tích xong, kết quả sẽ được dùng để chuẩn bị nội dung ôn tập.</span>
                 </p>
               )}
 
@@ -184,7 +179,7 @@ export function InlineAgentActivityCard({
                         className="h-7 gap-1.5 px-2.5 text-[11px]"
                         onClick={() => onOpenArtifact(agent.artifactId!)}
                       >
-                        <BookOpen className="size-3" aria-hidden="true" />
+                        <Icon className="size-3" aria-hidden="true" />
                         Xem kết quả phân tích
                       </Button>
                     </div>
@@ -207,7 +202,7 @@ export function InlineAgentActivityCard({
                     className="h-7 gap-1.5 px-2.5 text-[11px]"
                     onClick={() => onOpenSession(agent.sessionId!)}
                   >
-                    <GraduationCap className="size-3.5" aria-hidden="true" />
+                    <Icon className="size-3.5" aria-hidden="true" />
                     {agent.status === 'COMPLETED' ? 'Xem tổng kết ôn tập' : 'Mở phiên ôn tập'}
                   </Button>
                 </div>

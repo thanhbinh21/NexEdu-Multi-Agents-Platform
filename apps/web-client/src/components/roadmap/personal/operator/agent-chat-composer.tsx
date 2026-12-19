@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils';
 import type { ComposerIntent, UnifiedWorkspaceFocusSourceKind, UnifiedWorkspaceFocusSources } from './agent-workspace-state';
 import { contextProviderDisclosure } from './companion-context-picker';
 import type { SelectedImageDraft } from './use-companion-session';
+import { unifiedWorkspaceActions } from './unified-workspace-actions';
 
 export interface SlashCommandOption {
   id: 'ask';
@@ -171,6 +172,8 @@ export function AgentChatComposer({
     && ['WAITING_INPUT', 'WAITING_CONFIRMATION'].includes(activeWorkflowTask.status),
   );
   const isCreateMode = intentKind === 'create-roadmap' && !inWorkflowReply && !feedbackTask;
+  const ChatIcon = unifiedWorkspaceActions.chat.Icon;
+  const RoadmapIcon = unifiedWorkspaceActions.roadmap.Icon;
 
   return (
     <div className="z-20 w-full shrink-0 border-t border-border/60 bg-card/90 p-2.5 backdrop-blur-md sm:p-3.5">
@@ -407,8 +410,8 @@ export function AgentChatComposer({
             {(isCreateMode || inWorkflowReply) && (
               <div className="mb-1.5 flex items-center justify-between px-1">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
-                  <Route className="size-3" aria-hidden="true" />
-                  {inWorkflowReply ? 'Đang trao đổi về đề xuất My Roadmap' : 'Chế độ lập My Roadmap'}
+                  <RoadmapIcon className="size-3" aria-hidden="true" />
+                  {inWorkflowReply ? 'Đang trao đổi về đề xuất My Roadmap' : 'Yêu cầu lộ trình'}
                 </span>
                 {isCreateMode && (
                   <button
@@ -416,7 +419,7 @@ export function AgentChatComposer({
                     onClick={() => onToggleIntent('chat')}
                     className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
                   >
-                    Quay lại hỏi đáp
+                    Về hỏi đáp
                   </button>
                 )}
               </div>
@@ -493,14 +496,14 @@ export function AgentChatComposer({
                   </Button>
                 )}
 
-                {!inWorkflowReply && !feedbackTask && (
+                {showLegacySkillPicker && !inWorkflowReply && !feedbackTask && (
                   <div role="group" aria-label="Chế độ trợ lý" className="flex max-w-full flex-wrap gap-1">
                     <Button type="button" size="sm" variant={isCreateMode ? 'ghost' : 'secondary'}
                       aria-pressed={!isCreateMode} className="h-8 px-2 text-xs" disabled={busy || !actorId}
-                      onClick={() => onToggleIntent('chat')}>Hỏi đáp</Button>
+                      onClick={() => onToggleIntent('chat')}><ChatIcon className="mr-1.5 size-3.5" aria-hidden="true" />Hỏi đáp</Button>
                     <Button type="button" size="sm" variant={isCreateMode ? 'secondary' : 'ghost'}
                       aria-pressed={isCreateMode} className="h-8 px-2 text-xs" disabled={busy || !actorId}
-                      onClick={() => onToggleIntent('create-roadmap')}>Tạo &amp; Sửa lộ trình</Button>
+                      onClick={() => onToggleIntent('create-roadmap')}><RoadmapIcon className="mr-1.5 size-3.5" aria-hidden="true" />Tạo &amp; Sửa lộ trình</Button>
                   </div>
                 )}
 
