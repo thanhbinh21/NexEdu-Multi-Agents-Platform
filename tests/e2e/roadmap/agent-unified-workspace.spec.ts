@@ -423,9 +423,15 @@ test.describe('V2 Study Coach', () => {
       await page.goBack();
       await expect(first).toBeVisible({ timeout: 20_000 });
       expect(writes).toEqual([]);
-      const initial = (await (await aiRequest(page, path)).json()).data;
+      const original = await (await aiRequest(page, path)).json();
+      const initial = original.data;
       expect(initial.currentAnswer).toBeUndefined();
       let committed = false;
+      let staleRead = false;
+      await page.route('**' + path, async route => {
+        await route.fulfill({ status: 200, json: original });
+        staleRead = true;
+      }, { times: 1 });
       await page.route('**' + path + '/responses', async route => {
         const response = await route.fetch({ maxRetries: 0 });
         committed = response.ok();
@@ -433,6 +439,9 @@ test.describe('V2 Study Coach', () => {
       }, { times: 1 });
       await first.press('Enter');
       await expect.poll(() => committed).toBe(true);
+      await expect.poll(() => staleRead).toBe(true);
+      await expect(first).toBeDisabled();
+      await expect(panel.getByText(/Giải thích ngắn|Đáp án đúng/).first()).toBeVisible({ timeout: 20_000 });
       await page.reload();
       await expect(panel.getByText(/Giải thích ngắn|Đáp án đúng/).first()).toBeVisible({ timeout: 20_000 });
       const recovered = (await (await aiRequest(page, path)).json()).data;

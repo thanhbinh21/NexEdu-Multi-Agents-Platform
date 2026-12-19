@@ -477,7 +477,10 @@ export function UnifiedWorkspaceFocusPanel({
   const [failedReads, setFailedReads] = useState(0);
   const failedReadsRef = useRef(0);
   const [pollFailure, setPollFailure] = useState<'ACCESS' | 'NOT_FOUND' | 'RETRY' | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [writing, setBusy] = useState(false);
+  const [checkingAnswer, setCheckingAnswer] = useState<{ key: string; revision: number; rechecked: boolean }>();
+  const verifyingAnswer = checkingAnswer?.key === focusKey;
+  const busy = writing || verifyingAnswer;
   const [sessionAction, setSessionAction] = useState<string>();
   const submitting = useRef(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -570,7 +573,8 @@ export function UnifiedWorkspaceFocusPanel({
     }
   };
 
-  const shouldPollSession = view?.kind === 'session' && view.data.status === 'ACTIVE' && Boolean(view.data.pendingTurnId);
+  const shouldPollSession = view?.kind === 'session' && view.data.status === 'ACTIVE'
+    && (Boolean(view.data.pendingTurnId) || (verifyingAnswer && !pollFailure));
   const shouldPollJob = view?.kind === 'job' && (view.data.status === 'QUEUED' || view.data.status === 'RUNNING');
 
   useEffect(() => {
@@ -626,6 +630,15 @@ export function UnifiedWorkspaceFocusPanel({
       setFailedReads(0);
       setPollFailure(null);
       const result = outcome.result;
+      if (checkingAnswer?.key === focusKey && result?.kind === 'session') {
+        // The first read after a lost response may precede the committed grade.
+        if (result.data.revision > checkingAnswer.revision || (checkingAnswer.rechecked && result.data.revision === checkingAnswer.revision)) {
+          setCheckingAnswer(undefined);
+          if (result.data.revision > checkingAnswer.revision) setErrorMsg('');
+        } else {
+          setCheckingAnswer({ ...checkingAnswer, rechecked: true });
+        }
+      }
       {
         setLoaded((prev) => {
           if (result?.kind === 'session' && prev?.key === focusKey && prev.result?.kind === 'session'
@@ -678,12 +691,14 @@ export function UnifiedWorkspaceFocusPanel({
         actorId,
       );
       if (!result.success) {
+        if (action === 'responses') setCheckingAnswer({ key: focusKey, revision: expectedRevision, rechecked: false });
         setErrorMsg(safeFocusErrorMessage(result));
         setRequest(value => value + 1);
         return false;
       }
       const parsedSession = aiStudySessionViewV1Schema.safeParse(result.data);
       if (!parsedSession.success || parsedSession.data.id !== id || parsedSession.data.conversationId !== conversationId) {
+        if (action === 'responses') setCheckingAnswer({ key: focusKey, revision: expectedRevision, rechecked: false });
         setErrorMsg('Chưa xác minh được kết quả. Vui lòng kiểm tra lại phiên ôn tập.');
         setRequest(value => value + 1);
         return false;
@@ -951,6 +966,7 @@ export function UnifiedWorkspaceFocusPanel({
                 })()}
               </div>
             )}
+            {verifyingAnswer && !pollFailure && <p role="status" className="text-sm text-muted-foreground">Đang tải lại kết quả chấm…</p>}
             {isBatchQuiz && sessionAction === 'responses' && (
               <p role="status" className="text-sm text-muted-foreground">Đang kiểm tra đáp án…</p>
             )}
