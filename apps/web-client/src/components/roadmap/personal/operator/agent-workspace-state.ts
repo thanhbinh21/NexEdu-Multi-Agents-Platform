@@ -1,4 +1,5 @@
 import {
+  extractCareerMentions,
   companionContextRefSchema,
   normalizeReturnIntent,
   type AiUnifiedHistoryRefV1,
@@ -25,10 +26,14 @@ export function parseStudyQuestionCountInput(value: string): { questionCount?: n
     : { error: 'Số câu phải là số nguyên từ 1 đến 20.' };
 }
 
-export function personalizedStudyReviewGoal(topics: readonly { focusConcept: string; wrongCount: number }[]): string | null {
+export function personalizedStudyReviewGoal(topics: readonly { focusConcept: string; wrongCount: number }[], goal?: string): string | null {
   const concepts = [...new Set(topics.filter((topic) => topic.wrongCount > 0)
     .map((topic) => topic.focusConcept.trim()).filter(Boolean))].slice(0, 3);
-  return concepts.length ? `Ôn tiếp phần mình từng sai về ${concepts.join(', ')}` : null;
+  if (!concepts.length) return null;
+  const scope = goal ? extractCareerMentions([{ kind: 'GOAL', text: goal }], undefined, 2) : [];
+  const subject = scope.length === 1 && !concepts.some(concept => concept.toLowerCase().includes(scope[0]!.label.toLowerCase()))
+    ? scope[0]!.label + ': ' : '';
+  return `Ôn tiếp phần mình từng sai về ${subject}${concepts.join(', ')}`;
 }
 
 export function formatWorkspaceHistoryTimestamp(timestamp: string, now = new Date()): string {

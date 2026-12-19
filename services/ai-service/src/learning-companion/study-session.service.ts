@@ -1,8 +1,8 @@
-import { cleanStudyAgendaGoal, needsStudyTopic, outsideLearningScope } from './study-topic-scope.js';
+import { cleanStudyAgendaGoal, needsStudyTopic } from './study-topic-scope.js';
 import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
-  COMPANION_BOUNDS, AI_STUDY_DEPTH_PRESETS, AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiStudySessionCancelV1Schema,
+  hasTechnologyTopic, COMPANION_BOUNDS, AI_STUDY_DEPTH_PRESETS, AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiStudySessionCancelV1Schema,
   aiStudySessionFinishV2Schema, aiStudySessionHintV1Schema, aiStudySessionNextV2Schema, aiStudySessionResponseV1Schema,
   aiStudySessionRevealV1Schema, aiStudySessionStageV1Schema, aiStudySessionStartRequestSchema, aiStudySessionStartV1Schema,
   aiStudyStateV2Schema, aiBackgroundJobV4Schema, childTaskBindingV1Schema, companionContextRefsSchema, orderedRoadmapGroups,
@@ -466,8 +466,10 @@ export class StudySessionService {
       return this.replay(actor, conversationId, previous);
     }
     if (kind === 'START' && 'goal' in request) {
-      if (outsideLearningScope(request.goal)) throw operatorError('STUDY_TOPIC_UNSUPPORTED', 400);
-      if (!request.sourceRefs?.length && needsStudyTopic(request.goal)) throw operatorError('STUDY_TOPIC_REQUIRED', 400);
+      if (!request.sourceRefs?.length) {
+        if (needsStudyTopic(request.goal)) throw operatorError('STUDY_TOPIC_REQUIRED', 400);
+        if (!hasTechnologyTopic(request.goal)) throw operatorError('STUDY_TOPIC_NEEDS_MAIN', 400);
+      }
     }
     const isStartV2 = kind === 'START' && 'schemaVersion' in request && request.schemaVersion === 2;
     const countResolution = isStartV2 && 'goal' in request

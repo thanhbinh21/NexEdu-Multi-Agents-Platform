@@ -48,8 +48,13 @@ function setup() {
 describe('Study session command journal', () => {
   it.each([
     ['Tạo cho tôi một phiên ôn tập.', 'STUDY_TOPIC_REQUIRED'],
+    ['Can you make a quiz?', 'STUDY_TOPIC_REQUIRED'],
+    ['Make me a quiz called "Study 101"', 'STUDY_TOPIC_REQUIRED'],
+    ['Hãy tạo cho mình một phiên ôn tập gồm 2 câu trắc nghiệm.', 'STUDY_TOPIC_REQUIRED'],
     ['Cho tôi 3 câu trắc nghiệm bằng tiếng Việt.', 'STUDY_TOPIC_REQUIRED'],
-    ['Cách làm bánh bông lan bằng nồi cơm điện', 'STUDY_TOPIC_UNSUPPORTED'],
+    ['Cách làm bánh bông lan bằng nồi cơm điện', 'STUDY_TOPIC_NEEDS_MAIN'],
+    ['Lịch sử thời Phục Hưng', 'STUDY_TOPIC_NEEDS_MAIN'],
+    ['Công nghệ chưa có trong danh mục ZyxNewDB', 'STUDY_TOPIC_NEEDS_MAIN'],
   ])('rejects a direct START before allocating work for %s', async (goal, code) => {
     const { service, tx } = setup();
     const command = vi.spyOn(tx.aiStudySessionCommand, 'create');

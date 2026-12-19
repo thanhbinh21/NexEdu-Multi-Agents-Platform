@@ -1249,3 +1249,9 @@ export async function careerCatalogFingerprint(dataset: RoadmapDataset, baseRoad
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(projection)));
   return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
 }
+
+// A taxonomy match can avoid a routing turn. An unknown subject needs Main's
+// semantic decision, never an automatic refusal based on missing search results.
+export function hasTechnologyTopic(text: string): boolean {
+  return extractCareerMentions([{ kind: 'GOAL', text }], undefined, 2).length > 0;
+}

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BookOpen, ChevronDown, GraduationCap, Monitor, Moon, MoreHorizontal, PencilLine, Plus, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
 import type { AiLearnerPreferenceValueV1, AiProfileBatchUpdateItemV2, AiProfileFieldKeyV2, AiProfileFieldViewV2, AiProfileViewV2, CompanionContextRef, OwnerRoadmapActionOperation, OwnerStructureEditChangeV3, PersonalRoadmapListResult, PersonalRoadmapView, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
-import { COMPANION_BOUNDS, aiProfileViewV2Schema, aiStudySessionViewV1Schema, companionContextRefSchema, companionConversationViewSchema, resolveStudyCount, withReturnIntent } from '@lms/types';
+import { hasTechnologyTopic, COMPANION_BOUNDS, aiProfileViewV2Schema, aiStudySessionViewV1Schema, companionContextRefSchema, companionConversationViewSchema, resolveStudyCount, withReturnIntent } from '@lms/types';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { AiWorkspaceAuthLoading, AiWorkspaceFrame } from '@/components/ai/ai-workspace-shell';
 import {
@@ -947,6 +947,24 @@ function AgentWorkspaceForActor({
       .map((ctx) => ctx.ref)
       .filter((ref) => (ref.kind === 'ITEM' && !ref.roadmapId) || ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP')
       .slice(0, 5);
+    // Use the existing chat decision for unfamiliar topics before creating a study
+    // session. Never send a separate draft, attachment or selected context with it.
+    if (!hasTechnologyTopic(trimmedGoal) && !companion.draft && !companion.selectedImage
+      && !companion.selectedContexts.length && !isUnifiedRoadmapMode && !inWorkflowReply
+      && !companion.feedbackTask && !readbackFocus) {
+      const request = `Tạo phiên ôn tập ${countResolution.questionTarget} câu về ${trimmedGoal}`;
+      setStudyBusy(true);
+      const accepted = await companion.sendTurn(request, companion.consentAcceptedForConversation, false);
+      setStudyBusy(false);
+      if (!accepted) {
+        setStudyError('Chưa gửi được yêu cầu. Hãy kiểm tra trạng thái hội thoại trước khi tiếp tục.');
+        return;
+      }
+      setStudyDialogOpen(false);
+      setStudyGoal('');
+      setStudyQuestionCount('');
+      return;
+    }
     setStudyBusy(true);
     setStudyError('');
     const result = await personalApi<unknown>(

@@ -3338,6 +3338,37 @@ describe('Study count clarification before Main handoff', () => {
     expect(delegate).not.toHaveBeenCalled();
   });
 
+  it('keeps unsupported requests out of child workflows, even with conflicting counts', async () => {
+    const test = runTurnFixture({ text: 'Tạo bài ôn tập 5 hay 8 câu về lịch sử thời Phục Hưng' });
+    const delegate = vi.fn(async () => ({ text: 'unexpected' }));
+    test.service.attachDelegation({ delegate });
+    test.invoke.mockResolvedValue({ status: 'SETTLED', result: {
+      schemaVersion: 2, kind: 'STOP', reason: 'UNSUPPORTED_TOPIC',
+    } } as never);
+    const outcome = await test.execute();
+    expect(outcome.status).toBe('COMPLETED');
+    expect(outcome.answer?.blocks[0]?.text).toContain('NexEdu hiện chưa hỗ trợ chủ đề này.');
+    expect(delegate).not.toHaveBeenCalled();
+  });
+
+  it.each(['Redis', 'Linux'])('only delegates a resolved review topic from the latest context (%s)', async goal => {
+    const priorTurns = ['Redis', 'Linux'].map((topic, i) => ({
+      id: `00000000-0000-4000-8000-0000000000d${4 + i}`, sequence: 2 - i, ownerId: actor.userId,
+      conversationId: '00000000-0000-4000-8000-0000000000d2', input: { text: 'Giải thích ' + topic },
+      result: { answer: { groundingStatus: 'GENERAL', blocks: [{ text: topic, evidence: 'GENERAL', citationRefs: [] }] } },
+    }));
+    const test = runTurnFixture({ text: 'Can you make a quiz?', priorTurns });
+    Object.assign(test.service.prisma.aiUnifiedRun, { findMany: vi.fn(async () => []) });
+    const delegate = vi.fn(async () => ({ text: 'Started' }));
+    test.service.attachDelegation({ delegate });
+    test.invoke.mockResolvedValue({ status: 'SETTLED', result: {
+      schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal,
+    } } as never);
+    const outcome = await test.execute();
+    if (goal === 'Linux') expect(outcome).toMatchObject({ clarification: { field: 'TOPIC' } });
+    expect(delegate).toHaveBeenCalledTimes(goal === 'Redis' ? 1 : 0);
+  });
+
   it('does not trust a hallucinated Coach goal when the learner named no topic or valid context', async () => {
     const test = runTurnFixture({ text: 'Tạo cho tôi một phiên ôn tập.' });
     const delegate = vi.fn(async (..._args: unknown[]) => ({ sessionId: 'session-1', text: 'Started' }));

@@ -216,7 +216,7 @@ function studyDraftStorage(): Storage | null {
 export function safeFocusErrorMessage(error: { code: number; message: string; data?: unknown }): string {
   if (error.code === 400 && error.data && typeof error.data === 'object' && 'reason' in error.data) {
     const { reason } = error.data;
-    if (reason === 'STUDY_TOPIC_REQUIRED' || reason === 'STUDY_TOPIC_UNSUPPORTED') {
+    if (reason === 'STUDY_TOPIC_REQUIRED' || reason === 'STUDY_TOPIC_UNSUPPORTED' || reason === 'STUDY_TOPIC_NEEDS_MAIN') {
       return AGENT_RUNTIME_ERROR_MESSAGES[reason].message;
     }
   }
@@ -914,7 +914,7 @@ export function UnifiedWorkspaceFocusPanel({
                 {s.quizSummary && onContinueStudy && (() => {
                   const wrongGoal = personalizedStudyReviewGoal(s.quizSummary.reviewItems?.map(item => ({
                     focusConcept: item.focusConcept, wrongCount: 1,
-                  })) ?? s.quizSummary.topics);
+                  })) ?? s.quizSummary.topics, s.goal);
                   const unfinishedTopics = s.quizSummary.topics.filter((topic) => topic.unansweredCount > 0)
                     .map((topic) => topic.focusConcept.trim()).filter(Boolean).slice(0, 3);
                   const nextGoal = wrongGoal ?? (unfinishedTopics.length

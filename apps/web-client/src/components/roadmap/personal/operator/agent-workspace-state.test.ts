@@ -87,6 +87,8 @@ describe('agent-workspace-state', () => {
       { focusConcept: 'HTTP cache', wrongCount: 2 },
       { focusConcept: 'Redis', wrongCount: 0 },
     ])).toBe('Ôn tiếp phần mình từng sai về HTTP cache');
+    expect(personalizedStudyReviewGoal([{ focusConcept: 'Thời gian sống của khóa', wrongCount: 1 }],
+      'Cho tôi 3 câu trắc nghiệm về Redis bằng tiếng Việt.')).toBe('Ôn tiếp phần mình từng sai về Redis: Thời gian sống của khóa');
     expect(personalizedStudyReviewGoal([{ focusConcept: 'HTTP cache', wrongCount: 0 }])).toBeNull();
   });
 

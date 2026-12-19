@@ -759,7 +759,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
       createdConversationIds.push(conversation.conversationId);
       const startRequest = {
         schemaVersion: 2 as const, requestId: randomUUID(), expectedRevision: conversation.revision,
-        goal: `Fixture-only topic ${depth}`, depth, questionCount,
+        goal: `Fixture-only SQL topic ${depth}`, depth, questionCount,
       };
       const started = await study.start(actor, conversation.conversationId, startRequest);
       expect((await study.start(actor, conversation.conversationId, startRequest)).id).toBe(started.id);

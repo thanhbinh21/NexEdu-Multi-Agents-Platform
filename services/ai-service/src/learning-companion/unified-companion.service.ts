@@ -1,11 +1,11 @@
-import { needsStudyTopic, outsideLearningScope } from './study-topic-scope.js';
+import { needsStudyTopic } from './study-topic-scope.js';
 import { AGENT_RUNTIME_ERROR_MESSAGES } from '@lms/types';
 import { memorySourceSelect } from './study-memory.js';
 import { randomUUID } from 'node:crypto';
 import { activeLearnerMemoryWhere } from './conversation-memory.js';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
-  AI_ANALYSIS_MAX_CRITERIA, AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiRunDecisionV1Schema, aiRunDecisionV2Schema,
+  extractCareerMentions, hasTechnologyTopic, AI_ANALYSIS_MAX_CRITERIA, AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiRunDecisionV1Schema, aiRunDecisionV2Schema,
   aiConversationWorkingStateV1Schema, aiPendingClarificationV1Schema, companionClarificationViewSchema,
   COMPANION_BOUNDS, agentReadPageV1Schema, agentRoadmapReadDetailRowV1Schema, companionConversationCreatedSchema,
   companionDraftAnswerSchema, companionTurnAcceptedSchema,
@@ -2290,15 +2290,18 @@ export class UnifiedCompanionService {
         if (signal.aborted) throw error;
         return finishSettledValidationFailure('PROVIDER_RESPONSE_INVALID');
       }
+      const resolvedGoal = decision.kind === 'DELEGATE' && decision.childKind === 'STUDY_COACH'
+        ? decision.goal.toLowerCase() : undefined;
+      const latestRequest = [...working.entries].reverse().find(entry => entry.role === 'user')?.text.toLowerCase();
       const topicMissing = needsStudyTopic(input.text) && !selectedSessionSummary && !selectedArtifactSummary
-        && !packet.selectedSources?.length && !working.entries.some(entry => entry.role === 'assistant');
-      if (outsideLearningScope(input.text)) {
-        decision = { schemaVersion: 2, kind: 'STOP', reason: 'UNSUPPORTED_TOPIC' };
-      } else if (topicMissing && /(?:ôn tập|trắc nghiệm|luyện tập|kiểm tra kiến thức|\b(?:quiz|practice|review|study coach)\b)/iu.test(input.text)) {
+        && !packet.selectedSources?.length && !(resolvedGoal && latestRequest && !needsStudyTopic(resolvedGoal)
+          && (latestRequest.includes(resolvedGoal) || extractCareerMentions([{ kind: 'GOAL', text: latestRequest }], undefined, 2)
+            .some(skill => resolvedGoal.includes(skill.label.toLowerCase()))));
+      if (topicMissing && /(?:ôn tập|trắc nghiệm|luyện tập|kiểm tra kiến thức|\b(?:quiz|practice|review|study coach)\b)/iu.test(input.text)) {
         decision = { schemaVersion: 2, kind: 'CLARIFY', field: 'TOPIC',
           question: AGENT_RUNTIME_ERROR_MESSAGES.STUDY_TOPIC_REQUIRED.message,
           suggestions: [decision.kind === 'CLARIFY' && decision.field === 'TOPIC' && decision.suggestions?.[0]
-            && !needsStudyTopic(decision.suggestions[0]) && !outsideLearningScope(decision.suggestions[0])
+            && !needsStudyTopic(decision.suggestions[0]) && hasTechnologyTopic(decision.suggestions[0])
             ? decision.suggestions[0] : 'Redis'] };
       }
       if (decision.kind === 'READ') {

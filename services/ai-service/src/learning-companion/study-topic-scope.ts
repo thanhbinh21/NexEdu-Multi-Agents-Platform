@@ -1,5 +1,3 @@
-import { extractCareerMentions } from '@lms/types';
-
 export function cleanStudyAgendaGoal(goal: string): string {
   const numberWords = '(?:\\d+(?:[.,]\\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|một|mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín|mười(?:\\s+(?:một|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín))?|hai\\s+mươi)';
   const topic = goal.match(/\nClarification answer for TOPIC: ([^\n]+)/u)?.[1];
@@ -26,16 +24,8 @@ export function cleanStudyAgendaGoal(goal: string): string {
 
 // Match a request consisting entirely of exercise instructions, never a topic substring.
 export function needsStudyTopic(goal: string): boolean {
-  if (/["\x60][^"\x60]+["\x60]/u.test(goal)) return false;
-  const rest = cleanStudyAgendaGoal(goal).normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/gu, 'd').toLowerCase();
-  return /^(?:(?:hay|ban|giup|tao|cho|minh|toi|em|muon|can|bat dau|mo|mot|phien|bai|buoi|bo|on tap|luyen tap|kiem tra kien thuc|trac nghiem|cau hoi|ve|chu de|gom|voi|co ban|nang cao|please|create|start|generate|give|me|a|an|study|coach|practice|review|quiz|session|test|on|about|with|questions?|multiple choice|mcq|the|this|that|topic|nay|do|tren|vua roi|noi dung|1)(?:\s+|$))*$/u.test(rest);
-}
-
-// A catalog miss is never evidence against a topic. Limit local refusals to explicit
-// non-technical requests. Main assesses the overall intent in its normal decision.
-export function outsideLearningScope(goal: string): boolean {
-  const text = goal.normalize('NFC').toLowerCase();
-  if (!/(?:^|[\s:])(?:cách (?:làm bánh|nấu ăn|nấu món|trang điểm)|công thức (?:nấu|làm bánh)|bói (?:toán|tình duyên)|tử vi (?:hôm nay|tuần này)|how to (?:bake a cake|cook dinner)|baking a cake)(?:\s|[,.?!]|$)/u.test(text)) return false;
-  if (/(?:lập trình|thuật toán|ứng dụng|phần mềm|thiết kế|công nghệ|cơ sở dữ liệu|học máy|mô hình|\b(?:web\w*|app|database|software|api|code|ai|algorithm|programming)\b)/iu.test(text)) return false;
-  return !extractCareerMentions([{ kind: 'GOAL', text }], undefined, 2).length;
+  const subject = goal.replace(/(?:called|named|có tên|đặt tên)\s+["\x60][^"\x60]+["\x60]/giu, '')
+    .replace(/["\x60]/gu, '');
+  const rest = cleanStudyAgendaGoal(subject).normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/gu, 'd').toLowerCase();
+  return /^(?:(?:hay|ban|giup|tao|cho|minh|toi|em|muon|can|bat dau|mo|mot|phien|bai|buoi|bo|on tap|luyen tap|kiem tra kien thuc|trac nghiem|cau hoi|ve|chu de|gom|voi|co ban|nang cao|please|can|could|would|you|make|for|create|start|generate|give|me|a|an|study|coach|practice|review|quiz|session|test|on|about|with|questions?|multiple choice|mcq|the|this|that|topic|nay|do|tren|vua roi|noi dung|1)(?:\s+|$))*$/u.test(rest);
 }
