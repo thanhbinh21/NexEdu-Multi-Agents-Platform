@@ -121,6 +121,10 @@ describe('unified focus readback', () => {
     expect(safe).toBe('Nội dung đã thay đổi. Hãy tải lại rồi thử lại.');
     expect(safe).not.toContain(privateMessage);
     expect(safeFocusErrorMessage({ code: 418, message: privateMessage })).not.toContain(privateMessage);
+    const topicError = (reason: string) => safeFocusErrorMessage({ code: 400, data: { reason }, message: privateMessage });
+    expect(topicError('STUDY_TOPIC_REQUIRED')).toBe('Bạn muốn ôn tập chủ đề nào?');
+    expect(topicError('STUDY_TOPIC_UNSUPPORTED')).toContain('NexEdu hiện chưa hỗ trợ chủ đề này.');
+    expect(topicError(privateMessage)).not.toContain(privateMessage);
   });
 
   it('uses a generic label when legacy source display metadata is absent', () => {

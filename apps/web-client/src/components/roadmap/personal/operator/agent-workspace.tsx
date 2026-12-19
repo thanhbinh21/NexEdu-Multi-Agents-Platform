@@ -968,7 +968,7 @@ function AgentWorkspaceForActor({
     const parsed = result.success ? aiStudySessionViewV1Schema.safeParse(result.data) : null;
     if (!parsed?.success) {
       setStudyError(!result.success
-        ? safeFocusErrorMessage({ code: result.code, message: '' })
+        ? safeFocusErrorMessage(result)
         : 'Chưa thể bắt đầu phiên ôn tập lúc này. Hãy kiểm tra nguồn học hoặc thử lại.');
       return;
     }

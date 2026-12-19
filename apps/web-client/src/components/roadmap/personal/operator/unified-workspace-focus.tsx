@@ -6,6 +6,7 @@ import {
   Minimize2,
 } from 'lucide-react';
 import {
+  AGENT_RUNTIME_ERROR_MESSAGES,
   aiStudySessionViewV1Schema,
   aiUnifiedHistoryPageV1Schema,
   aiUnifiedTaskPageV1Schema,
@@ -211,7 +212,13 @@ function studyDraftStorage(): Storage | null {
   }
 }
 
-export function safeFocusErrorMessage(error: { code: number; message: string }): string {
+export function safeFocusErrorMessage(error: { code: number; message: string; data?: unknown }): string {
+  if (error.code === 400 && error.data && typeof error.data === 'object' && 'reason' in error.data) {
+    const { reason } = error.data;
+    if (reason === 'STUDY_TOPIC_REQUIRED' || reason === 'STUDY_TOPIC_UNSUPPORTED') {
+      return AGENT_RUNTIME_ERROR_MESSAGES[reason].message;
+    }
+  }
   return isSafeFocusErrorStatus(error.code)
     ? SAFE_FOCUS_ERROR_MESSAGES[error.code]
     : 'Chưa thể thực hiện yêu cầu lúc này. Vui lòng thử lại.';

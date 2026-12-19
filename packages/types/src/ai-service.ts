@@ -112,6 +112,7 @@ export const aiRequestReasonSchema = z.enum([
 export type AiRequestReason = z.infer<typeof aiRequestReasonSchema>;
 
 export const agentRuntimeErrorReasonSchema = z.enum([
+  'STUDY_TOPIC_REQUIRED', 'STUDY_TOPIC_UNSUPPORTED',
   'INVALID_INPUT', 'UNAUTHENTICATED', 'OUTSIDE_SCOPE', 'FORBIDDEN', 'PROVIDER_POLICY_REQUIRED', 'NOT_FOUND',
   'CONFLICT', 'TITLE_CONFLICT', 'STALE_TASK', 'STALE_PROPOSAL', 'REQUEST_MISMATCH', 'CONSENT_STALE', 'NO_CHANGES', 'EXPIRED', 'REPORT_EXPIRED', 'REPORT_NOT_READY', 'BUSY',
   'QUOTA_EXCEEDED', 'PROVIDER_RATE_LIMITED', 'LOCAL_QUOTA_DENIED', 'SOURCE_UNAVAILABLE', 'OWNER_UNAVAILABLE',
@@ -123,6 +124,8 @@ export const DEFAULT_AGENT_ERROR_MESSAGE = 'AI hiện tạm thời không khả 
 
 /** Approved public copy and failure status for Agent runtime reason codes. */
 export const AGENT_RUNTIME_ERROR_MESSAGES: Record<AgentRuntimeErrorReason, { statusCode: number; message: string }> = {
+  STUDY_TOPIC_REQUIRED: { statusCode: 400, message: 'Bạn muốn ôn tập chủ đề nào?' },
+  STUDY_TOPIC_UNSUPPORTED: { statusCode: 400, message: 'NexEdu hiện chưa hỗ trợ chủ đề này. Bạn có thể chọn một chủ đề công nghệ trong danh mục để tiếp tục.' },
   INVALID_INPUT: { statusCode: 400, message: 'Yêu cầu chưa đúng định dạng. Vui lòng kiểm tra lại.' },
   UNAUTHENTICATED: { statusCode: 401, message: 'Bạn cần đăng nhập để sử dụng tính năng này.' },
   OUTSIDE_SCOPE: { statusCode: 403, message: 'Yêu cầu nằm ngoài phạm vi hỗ trợ của trợ lý học tập.' },
