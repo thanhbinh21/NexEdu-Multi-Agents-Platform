@@ -53,10 +53,11 @@ function isRoadmapRelationQuestion(text: string, hasRoadmap: boolean): boolean {
 
 function referencesPriorAnalysis(normalizedRequest: string): boolean {
   const words = normalizedRequest.replace(/[^a-z0-9]+/g, ' ').trim();
-  const reference = /\b(?:tu|dua (?:tren|vao)|theo) (?:chinh )?(?:ket qua |bai |phan )?phan tich (?:nay|do|tren|vua roi|vua xong|vua hoan thanh|truoc do)\b/.exec(words);
+  const reference = /\b(?:tu|dua (?:tren|vao)|theo) (?:chinh )?(?:ket qua |bai |phan |bao cao )?phan tich (?:nay|do|tren|vua roi|vua xong|vua hoan thanh|truoc do)\b/.exec(words);
   if (!reference) return false;
   const before = words.slice(0, reference.index).trim();
   if (/\b(?:khong|dung|bo qua)(?: (?:can|su dung|lay|dung|tao|on tap))*$/.test(before)) return false;
+  if (reference.index === 0) return true;
   const after = words.slice(reference.index + reference[0].length);
   return /^(?: (?:di|nhe|voi|giup minh|cho minh|\d+ cau|trac nghiem))*$/.test(after);
 }
@@ -2491,9 +2492,9 @@ export class UnifiedCompanionService {
           question: 'Mình chưa có đủ kết quả cũ để xác định phần cần ôn. Bạn muốn ôn chung chủ đề nào?' };
       }
       let analysis: PriorStudyAnalysis | undefined;
-      const namedReport = /^(?:dua (?:tren|vao)|tu|theo) bao cao (.{1,100}?) vua phan tich\b/.exec(
-        normalizedOwnerRequest.replace(/[^a-z0-9]+/g, ' ').trim(),
-      )?.[1];
+      const reportWords = normalizedOwnerRequest.replace(/[^a-z0-9]+/g, ' ').trim();
+      const namedReport = /^(?:dua (?:tren|vao)|tu|theo) bao cao (.{1,100}?) vua phan tich\b/.exec(reportWords)?.[1]
+        ?? /^(?:dua (?:tren|vao)|tu|theo) bao cao phan tich (.{1,100}?) (?:tren|nay|do|vua roi)\b/.exec(reportWords)?.[1];
       if (decision.kind === 'DELEGATE' && decision.childKind === 'STUDY_COACH'
         && (input.selectedArtifactId || namedReport || referencesPriorAnalysis(normalizedOwnerRequest))) {
         // Never fall back to an older analysis after a topic change or an invalidated turn.
@@ -2519,7 +2520,7 @@ export class UnifiedCompanionService {
               && view.title && view.summary && view.body) {
               const title = view.title.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[\u0111\u0110]/g, 'd')
                 .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-              if (!namedReport || (' ' + title + ' ').includes(' ' + namedReport + ' ')) analysis = { artifactId: view.id, revision: match.revision, resultHash: match.resultHash,
+              if (!namedReport || (' ' + title + ' ').replace(/\bvs\b/g, 'va').includes(' ' + namedReport.replace(/\bvs\b/g, 'va') + ' ')) analysis = { artifactId: view.id, revision: match.revision, resultHash: match.resultHash,
                 title: view.title, summary: view.summary, body: view.body };
             }
           }

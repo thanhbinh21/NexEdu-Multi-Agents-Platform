@@ -112,9 +112,11 @@ describe('Unified conversation engine admission', () => {
     } finally { warn.mockRestore(); }
   });
 
-  it.each(['current', 'named report', 'wrong report', 'hide answers', 'expired', 'ambiguous', 'other topic', 'negated', 'gap', 'selected gap', 'selected stale', 'revoked history', 'different selection'])(
+  it.each(['current', 'recent report', 'named above', 'named report', 'wrong report', 'hide answers', 'expired', 'ambiguous', 'other topic', 'negated', 'gap', 'selected gap', 'selected stale', 'revoked history', 'different selection'])(
     'binds a Coach follow-up only to the current adjacent analysis (%s)', async scenario => {
       const text = scenario === 'named report' ? 'Dựa vào báo cáo Redis vừa phân tích trong hội thoại này, hãy mở Study Coach và tạo bài luyện tập 3 câu trắc nghiệm ngắn về Redis, mỗi lần một câu.'
+        : scenario === 'recent report' ? 'Dựa trên báo cáo phân tích vừa rồi, hãy cho mình ôn tập với Study Coach 5 câu trắc nghiệm.'
+        : scenario === 'named above' ? 'Dựa vào báo cáo phân tích Redis và Memcached trên, cho mình ôn tập 3 câu trắc nghiệm, mỗi lần một câu.'
         : scenario === 'wrong report' ? 'Dựa vào báo cáo Java vừa phân tích, hãy mở Study Coach'
         : scenario === 'other topic' ? 'Tạo phiên ôn tập về Java'
         : scenario === 'hide answers' ? 'Đừng đưa đáp án, hãy tạo phiên ôn tập dựa trên chính kết quả phân tích vừa hoàn thành'
@@ -133,7 +135,7 @@ describe('Unified conversation engine admission', () => {
       const findMany = vi.fn(async () => scenario === 'ambiguous' ? [artifact, artifact] : [artifact]);
       Object.assign(service.prisma, { aiUnifiedArtifact: { findMany } });
       const readArtifact = vi.fn(async () => ({ ...artifact, kind: 'KNOWLEDGE_ANALYSIS', conversationId: run.conversationId,
-        status: scenario === 'expired' ? 'EXPIRED' : 'AVAILABLE', title: 'Redis', summary: 'Top K', body: 'ZADD updates scores' }));
+        status: scenario === 'expired' ? 'EXPIRED' : 'AVAILABLE', title: 'Redis vs Memcached', summary: 'Top K', body: 'ZADD updates scores' }));
       const delegate = vi.fn(async (..._args: unknown[]) => ({ text: 'OK', sessionId: 'session' }));
       service.attachDelegation({ delegate, readArtifact: readArtifact as any });
       invoke.mockResolvedValue({ status: 'SETTLED', result: { schemaVersion: 2, kind: 'DELEGATE',
@@ -151,7 +153,7 @@ describe('Unified conversation engine admission', () => {
       if (scenario === 'different selection') Object.assign(prior.input, { contextRefs: [{ kind: 'ITEM', id: 'other' }] });
       const result = await execute();
       expect(result.status).toBe('COMPLETED');
-      if (scenario === 'selected gap' || scenario === 'current' || scenario === 'named report' || scenario === 'hide answers') {
+      if (scenario === 'selected gap' || scenario === 'current' || scenario === 'recent report' || scenario === 'named above' || scenario === 'named report' || scenario === 'hide answers') {
         expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
           ownerId: actor.userId, conversationId: run.conversationId, parentRunId: id, kind: 'KNOWLEDGE_ANALYSIS' }) }));
         expect(delegate.mock.calls[0]?.at(5)).toMatchObject({ artifactId: artifact.id, body: 'ZADD updates scores' });
