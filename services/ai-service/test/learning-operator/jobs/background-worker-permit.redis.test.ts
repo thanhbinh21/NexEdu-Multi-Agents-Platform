@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { cachePing, closeCache, getCacheClient, initCache } from '@lms/cache';
-import { RedisBackgroundWorkerPermitStore, type BackgroundWorkerPermit } from '../../../src/learning-operator/jobs/background-worker-permit.store.js';
+import { policyPermitKeys, RedisBackgroundWorkerPermitStore, type BackgroundWorkerPermit } from '../../../src/learning-operator/jobs/background-worker-permit.store.js';
 
 const enabled = process.env.RUN_REDIS_TESTS === 'true' && Boolean(process.env.CACHE_REDIS_URL?.trim());
 const GLOBAL_KEY = 'nexedu:ai:background-worker-permits:v1:{global}';
@@ -150,6 +150,68 @@ describe.skipIf(!enabled)('AI background worker permits against Development Redi
         store.releaseWithPolicy(i2, policy, 'INTERACTIVE').catch(() => undefined),
       ]);
     }
+  });
+
+  it('enforces 20 system and five per-user background slots, then admits queued work and two chats', async () => {
+    const generation = Number.parseInt(randomUUID().slice(0, 8), 16) || 1;
+    const policy = {
+      revision: Number.parseInt(randomUUID().slice(0, 8), 16) || 1,
+      researchSlots: 20,
+      interactiveReservedSlots: 2,
+      maxOutstandingResearch: 100,
+      maxOutstandingResearchPerActor: 8,
+      researchExecutionsPerActor: 5,
+      leaseMs: 30_000,
+    };
+    const held: Array<{ permit: BackgroundWorkerPermit; lane: 'RESEARCH' | 'INTERACTIVE' }> = [];
+    const reserve = async (permit: BackgroundWorkerPermit, lane: 'RESEARCH' | 'INTERACTIVE') => {
+      const result = await store.reserveWithPolicy(permit, policy, lane);
+      if (result.acquired) held.push({ permit, lane });
+      return result.acquired;
+    };
+
+    const client = getCacheClient();
+    if (!client) throw new Error('REDIS_DEVELOPMENT_CLIENT_UNAVAILABLE');
+    const sixthForUser = { ownerId: 'beta-user-0', targetId: randomUUID(), leaseToken: 1, writerGeneration: generation };
+    const totalKey = policyPermitKeys(sixthForUser, policy, 'RESEARCH')[0]!;
+    try {
+      for (let user = 0; user < 4; user += 1) {
+        for (let task = 0; task < 5; task += 1) {
+          expect(await reserve({
+            ownerId: `beta-user-${user}`,
+            targetId: randomUUID(),
+            leaseToken: 1,
+            writerGeneration: generation,
+          }, 'RESEARCH')).toBe(true);
+        }
+        if (user === 0) expect(await reserve(sixthForUser, 'RESEARCH')).toBe(false);
+      }
+
+      const waiting = { ownerId: 'beta-user-4', targetId: randomUUID(), leaseToken: 1, writerGeneration: generation };
+      expect(await reserve(waiting, 'RESEARCH')).toBe(false);
+
+      const firstPermit = held[0]!;
+      await store.releaseWithPolicy(firstPermit.permit, policy, firstPermit.lane);
+      held.shift();
+      expect(await reserve(waiting, 'RESEARCH')).toBe(true);
+
+      const sameUserChats = [randomUUID(), randomUUID(), randomUUID()].map(conversationId => ({
+        ownerId: 'beta-user-1',
+        conversationId,
+        targetId: randomUUID(),
+        leaseToken: 1,
+        writerGeneration: generation,
+      }));
+      expect(await reserve(sameUserChats[0]!, 'INTERACTIVE')).toBe(true);
+      expect(await reserve(sameUserChats[1]!, 'INTERACTIVE')).toBe(true);
+      expect(await reserve(sameUserChats[2]!, 'INTERACTIVE')).toBe(false);
+
+      expect(await client.zCard(totalKey)).toBe(22);
+    } finally {
+      await Promise.all(held.map(({ permit, lane }) => store.releaseWithPolicy(permit, policy, lane).catch(() => undefined)));
+    }
+
+    expect(await client.zCard(totalKey)).toBe(0);
   });
 
   it('allows two validated same-actor conversation permits while keeping same-conversation, lane, total, and native actor caps', async () => {

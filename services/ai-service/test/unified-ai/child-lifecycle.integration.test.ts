@@ -1,4 +1,8 @@
 import * as scheduling from '../../src/learning-research/research-scheduling.js';
+import { ROADMAP_DATASET } from '../../../../data/canonical/dataset.js';
+import { publicRoadmapDataset } from '../../../../packages/types/src/roadmap.js';
+import { CoursePublicClient } from '../../src/integrations/course/course-public.client.js';
+import { clearPublicRoadmapCatalogCache } from '../../src/learning-companion/course-roadmap.source.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeCache, initCache, getCacheClient } from '@lms/cache';
@@ -517,7 +521,8 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
       cases.push(await seedParentAndChild({ ownerId, delegateGoal: 'Analyze SQL ' + subject }));
     }
     expect(new Set(cases.map(ctx => ctx.childId)).size).toBe(6);
-    const policy = { ...scheduling.DEFAULT_CAPACITY_POLICY, researchSlots: 5, researchExecutionsPerActor: 5,
+    const policy = { ...scheduling.DEFAULT_CAPACITY_POLICY, researchSlots: 20, researchExecutionsPerActor: 5,
+      maxOutstandingResearch: 100,
       revision: 100000 + Math.floor(Math.random() * 100000) };
     const loader = vi.spyOn(scheduling, 'loadAuthorityCapacityPolicy').mockReturnValue(policy);
     let release!: () => void;
@@ -655,6 +660,10 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     ['STANDARD', 7, 8, 12],
     ['DETAILED', 10, 10, 16],
   ] as const)('persists scripted Coach V2 %s progression, summary, and exact counters through real admission and lease', (depth, target, maxResponses, maxGenerates) => {
+    clearPublicRoadmapCatalogCache();
+    const snapshot = vi.spyOn(CoursePublicClient.prototype, 'getAgentSnapshot').mockResolvedValue({
+      dataset: publicRoadmapDataset(ROADMAP_DATASET), fingerprint: 'a'.repeat(64),
+    });
     const execution = (async () => {
       const ownerId = randomUUID();
       const actor = { userId: ownerId, userRole: 'learner' as const, traceId: randomUUID() };
@@ -703,7 +712,10 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
       expect(persisted).toMatchObject({ sessionVersion: 2, responseCount: target, usedGenerates: 1,
         reservedGenerates: 0, maxResponses, maxGenerates, status: 'COMPLETED', stage: 'SUMMARY' });
       expect(cpm.submitUnifiedInference).toHaveBeenCalledTimes(1);
-    })();
+    })().finally(() => {
+      snapshot.mockRestore();
+      clearPublicRoadmapCatalogCache();
+    });
     pendingCoachCases.push(execution);
     return execution;
   }, 180_000);

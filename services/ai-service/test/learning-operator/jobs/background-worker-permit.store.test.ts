@@ -76,7 +76,7 @@ describe('AI background worker permits', () => {
     await expect(store.releaseWithPolicy(identity, policy, 'RESEARCH')).resolves.toBeUndefined();
   });
 
-  it('admits five concurrent background permits while retaining two interactive permits', async () => {
+  it('enforces 20 background permits across users, five per user, while retaining two interactive permits', async () => {
     const memberships = new Map<string, Map<string, number>>();
     const evaluate = vi.fn(async (_script: string, { keys, arguments: args }: { keys: string[]; arguments: string[] }) => {
       const now = 1_000;
@@ -99,17 +99,23 @@ describe('AI background worker permits', () => {
       return [1, expiresAt];
     });
     const store = new RedisBackgroundWorkerPermitStore(() => ({ eval: evaluate }));
-    const policy = { revision: 3, researchSlots: 5, interactiveReservedSlots: 2, maxOutstandingResearch: 20,
+    const policy = { revision: 3, researchSlots: 20, interactiveReservedSlots: 2, maxOutstandingResearch: 100,
       maxOutstandingResearchPerActor: 8, researchExecutionsPerActor: 5, leaseMs: 30_000 };
-    const background = Array.from({ length: 6 }, (_, index) => store.reserveWithPolicy({
+    const background = Array.from({ length: 20 }, (_, index) => store.reserveWithPolicy({
       ...identity,
+      ownerId: `actor-${Math.floor(index / 5)}`,
       targetId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
     }, policy, 'RESEARCH'));
     const backgroundResults = await Promise.all(background);
-    expect(backgroundResults.map(result => result.acquired)).toEqual([true, true, true, true, true, false]);
+    expect(backgroundResults.every(result => result.acquired)).toBe(true);
+    await expect(store.reserveWithPolicy({ ...identity, targetId: '00000000-0000-4000-8000-000000000021' }, policy, 'RESEARCH'))
+      .resolves.toMatchObject({ acquired: false });
+    await expect(store.reserveWithPolicy({ ...identity, ownerId: 'actor-0', targetId: '00000000-0000-4000-8000-000000000022' }, policy, 'RESEARCH'))
+      .resolves.toMatchObject({ acquired: false });
 
     const interactive = await Promise.all([1, 2, 3].map(index => store.reserveWithPolicy({
       ...identity,
+      ownerId: `chat-actor-${index}`,
       targetId: `10000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
       conversationId: `20000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
     }, policy, 'INTERACTIVE')));

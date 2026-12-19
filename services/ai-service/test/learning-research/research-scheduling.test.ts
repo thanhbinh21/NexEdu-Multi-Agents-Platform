@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CAPACITY_POLICY,
+  loadAuthorityCapacityPolicy,
   selectResearchCandidates,
   type ResearchSchedulingRow,
 } from '../../src/learning-research/research-scheduling.js';
@@ -9,6 +10,23 @@ const NOW = new Date('2026-12-01T10:05:00.000Z');
 const t = (offsetSec: number) => new Date(NOW.getTime() + offsetSec * 1000);
 
 describe('WP3 Research fair scheduling (selectResearchCandidates)', () => {
+  it('honors the active authority capacity policy and keeps a conservative fallback', () => {
+    const policy = {
+      revision: 3,
+      researchSlots: 20,
+      interactiveReservedSlots: 2,
+      maxOutstandingResearch: 100,
+      maxOutstandingResearchPerActor: 8,
+      researchExecutionsPerActor: 5,
+      leaseMs: 30_000,
+    };
+    expect(loadAuthorityCapacityPolicy({ capacityRevision: 4, capacityPolicy: policy }))
+      .toEqual({ ...policy, revision: 4 });
+    expect(loadAuthorityCapacityPolicy(null)).toMatchObject({ researchSlots: 2, researchExecutionsPerActor: 1 });
+    expect(loadAuthorityCapacityPolicy({ capacityPolicy: null }))
+      .toMatchObject({ researchSlots: 2, researchExecutionsPerActor: 1 });
+  });
+
   it('runs 2 different actors concurrently while 3rd waits, keeps per-actor FIFO, and prevents starvation via round-robin actorLastScheduledAt', () => {
     const rows: ResearchSchedulingRow[] = [
       // Actor A has 3 queued tasks (backlog)
