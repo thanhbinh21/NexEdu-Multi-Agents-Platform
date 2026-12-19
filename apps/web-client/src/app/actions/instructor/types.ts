@@ -151,6 +151,10 @@ export interface CourseDto {
       categoryId?: string | null;
     };
     creatorContentFormat?: 'VIDEO' | 'ARTICLE';
+    creatorContentPartial?: {
+      values: import('@/components/instructor/course-authoring/creator-content-editor-state').ContentEditorValues;
+      practices: import('@lms/types').CreatorContentPractice[];
+    };
     creatorContentDocument?: import('@lms/types').CreatorContentDocument;
     creatorContent?: import('@lms/types').CreatorContentSnapshot | null;
     creatorComposition?: import('@lms/types').CreatorSkillComposition | null;

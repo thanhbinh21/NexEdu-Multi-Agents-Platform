@@ -49,6 +49,8 @@ export interface ContentEditorValues {
 export interface LocalContentDraftSnapshot {
   version: 1;
   baseRevision: number;
+  creationKey?: string;
+  practices?: CreatorContentPractice[];
   values: ContentEditorValues;
   savedAt: string;
 }
@@ -96,6 +98,7 @@ export function formatVideoFormatLabel(mimeType?: string | null, filename?: stri
 
 export function contentEditorValues(course?: CourseDto, primary?: LessonDto): ContentEditorValues {
   const draft = course?.authoringDraft;
+  if (draft?.creatorContentPartial) return draft.creatorContentPartial.values;
   const document = draft?.creatorContentDocument;
   const lesson = document?.lesson;
   return {

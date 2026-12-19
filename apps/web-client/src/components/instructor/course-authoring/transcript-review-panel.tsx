@@ -169,7 +169,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
     const row = data?.transcripts.find(item => item.id === id);
     setArtifactId(id); setSegments(row?.segments || []); setDirty(false); setActiveSegmentIndex(null); setPlaybackError('');
   };
-  const mutate = async (operation: 'save' | 'select' | 'review', decision?: 'APPROVED' | 'REJECTED') => {
+  const mutate = async (operation: 'save' | 'review', decision?: 'APPROVED' | 'REJECTED') => {
     if (!artifact) return;
     setBusy(true); setMessage('');
     try {
@@ -181,10 +181,12 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
       if (operation === 'save') {
         setArtifactId(result.data.transcriptId); setSegments(next?.transcripts.find(row => row.id === result.data!.transcriptId)?.segments || segments); setDirty(false);
       }
-      setMessage(operation === 'save' ? 'Đã lưu bản chỉnh sửa. Cần duyệt lại trước khi học viên xem.' : operation === 'select'
-        ? privateContent ? 'Đã chọn transcript cho Content trong thư viện riêng.' : 'Đã chọn bản dùng khi xuất bản.'
+      const reselectingApproved = decision === 'APPROVED' && artifact.reviewStatus === 'APPROVED' && !artifact.selected;
+      setMessage(operation === 'save' ? 'Đã lưu bản chỉnh sửa. Cần duyệt lại trước khi học viên xem.'
         : decision === 'APPROVED'
-          ? privateContent ? 'Đã duyệt transcript. Học viên chỉ xem qua lộ trình đã được cấp quyền.' : 'Đã duyệt. Cần xuất bản phiên bản mới để cung cấp cho học viên.'
+          ? reselectingApproved
+            ? privateContent ? 'Đã chọn lại transcript cho Content trong thư viện riêng.' : 'Đã chọn lại transcript cho bản nháp. Cần xuất bản phiên bản mới để cung cấp cho học viên.'
+            : privateContent ? 'Đã duyệt transcript. Học viên chỉ xem qua lộ trình đã được cấp quyền.' : 'Đã duyệt. Cần xuất bản phiên bản mới để cung cấp cho học viên.'
           : 'Đã từ chối transcript.');
     } catch { setMessage('Mất kết nối. Nội dung chỉnh sửa được giữ lại; tải trạng thái mới trước khi thao tác tiếp.'); }
     finally { setBusy(false); }
@@ -321,8 +323,7 @@ export function TranscriptReviewPanel({ courseId, lessonId, mediaAssetId, draftR
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" disabled={busy || !dirty || artifact.stale} onClick={() => void mutate('save')}>Lưu chỉnh sửa</Button>
           <Button type="button" size="sm" variant="ghost" disabled={busy || !dirty} onClick={() => { setSegments(artifact.segments); setDirty(false); }}>Hủy chỉnh sửa</Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy || dirty || artifact.stale || artifact.selected} onClick={() => void mutate('select')}>Chọn cho bản nháp</Button>
-          <Button type="button" size="sm" disabled={busy || dirty || artifact.stale || artifact.status !== 'READY' || artifact.reviewStatus === 'APPROVED'} onClick={() => void mutate('review', 'APPROVED')}>Duyệt cho học viên</Button>
+          <Button type="button" size="sm" disabled={busy || dirty || artifact.stale || artifact.status !== 'READY' || (artifact.reviewStatus === 'APPROVED' && artifact.selected)} onClick={() => void mutate('review', 'APPROVED')}>Duyệt</Button>
           <Button type="button" size="sm" variant="destructive" disabled={busy || dirty || artifact.stale || artifact.status !== 'READY'} onClick={() => void mutate('review', 'REJECTED')}>Từ chối</Button>
         </div>
       </>}

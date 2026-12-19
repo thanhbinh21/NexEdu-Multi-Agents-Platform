@@ -163,6 +163,20 @@ export async function importCreatorSkillIntoCourseAction(courseId: string, input
   return { success: result.success, code: result.code, message: result.message, data: result.data };
 }
 
+export async function saveContentDraftAction(courseId: string, input: {
+  commandId: string;
+  expectedRevision: number;
+  metadata: Pick<CourseDto, 'title' | 'description' | 'level'>;
+  authoringDraft: Pick<NonNullable<CourseDto['authoringDraft']>, 'creatorContentFormat' | 'creatorContentPartial' | 'creatorContentDocument' | 'promise'>;
+}) {
+  const result = await callApi<Pick<CourseDto, 'draftRevision' | 'authoringDraft'> & { courseId: string }>(
+    `/course/api/instructor/courses/${encodeURIComponent(courseId)}/draft-save`,
+    { method: 'POST', body: JSON.stringify(input) }, true,
+  );
+  if (result.success) revalidatePath('/creator/studio/contents');
+  return result;
+}
+
 export async function updateCourseAction(courseId: string, data: Partial<CourseDto> & { expectedRevision?: number }) {
   const result = await callApi<CourseDto>(
     `/course/api/courses/${courseId}`,

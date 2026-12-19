@@ -3,7 +3,7 @@ import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Image as ImageIcon, Plus, Save, Trash2 } from 'lucide-react';
 import type {
   CreatorLearningPathDocument,
@@ -21,6 +21,7 @@ import {
   generateCreatorPathThumbnailAction,
   saveCreatorLearningPathAction,
   updateCreatorLearningPathQaConfigurationAction,
+  type CreatorPathPartialContentIssue,
 } from '@/app/actions/creator-learning-path';
 import { confirmMediaUploadAction, requestCreatorPathThumbnailUploadAction } from '@/app/actions/instructor/media';
 import { CreatorThumbnailPicker } from '@/components/instructor/course-authoring/creator-thumbnail-picker';
@@ -40,6 +41,8 @@ import { SoftSelect } from '@/components/ui/soft-select';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Select } from '@/components/ui/select';
+import { attachCreatorContent } from './creator-learning-path-assembly';
+import { creatorPathDraftKey, parseCreatorPathDraftSnapshot, type CreatorPathDraftSnapshot } from './creator-learning-path-draft';
 
 function uploadWithPresigned(presignedUrl: string, file: File, fields?: Record<string, string>) {
   return new Promise<boolean>((resolve) => {
@@ -69,6 +72,9 @@ const EMPTY_DOCUMENT: CreatorLearningPathDocument = {
 const COURSE_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PATH_LIST = '/creator/studio/learning-paths';
 const AUDIENCE_OPTIONS = ['Người mới bắt đầu', 'Sinh viên công nghệ thông tin', 'Người đi làm muốn nâng cao kỹ năng', 'Lập trình viên muốn học chuyên sâu', 'Người muốn chuyển hướng sang công nghệ'];
+const PARTIAL_CONTENT_FIELD_LABELS: Record<string, string> = {
+  title: 'Tên Content', description: 'Mô tả', mainContent: 'Nội dung chính', attachments: 'PDF đính kèm', practices: 'Bài thực hành', draft: 'Bản nháp đang chỉnh sửa',
+};
 
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: 'Bản nháp', SUBMITTED: 'Bản nháp', CHANGES_REQUESTED: 'Bản nháp',
@@ -114,7 +120,30 @@ function findInvalidCourseReference(document: CreatorLearningPathDocument) {
   return null;
 }
 
-export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
+function findPathPublishIssue(document: CreatorLearningPathDocument): { targetId: string; message: string } | null {
+  const title = document.title.trim();
+  if (title.length < 3 || title.length > 150) return { targetId: 'path-title', message: 'Tên lộ trình cần từ 3 đến 150 ký tự.' };
+  if (document.schemaVersion === 2 && (document.priceVnd === undefined || !Number.isSafeInteger(document.priceVnd) || document.priceVnd < 0 || document.priceVnd > 1_000_000_000)) {
+    return { targetId: 'creator-path-price', message: 'Nhập giá lộ trình nguyên từ 0 đến 1.000.000.000 VND.' };
+  }
+  if ((document.learningOutcomes?.length ?? 0) > CREATOR_PATH_MAX_LEARNING_OUTCOMES) return { targetId: 'path-outcomes-add', message: `Lộ trình có thể có tối đa ${CREATOR_PATH_MAX_LEARNING_OUTCOMES} kết quả.` };
+  const invalidOutcome = document.learningOutcomes?.findIndex((outcome) => !outcome.trim() || outcome.trim().length > CREATOR_PATH_MAX_LEARNING_OUTCOME_LENGTH) ?? -1;
+  if (invalidOutcome >= 0) return { targetId: `path-outcome-${invalidOutcome}`, message: 'Hoàn tất hoặc xóa ý kết quả còn trống trước khi xuất bản.' };
+  const invalidReference = findInvalidCourseReference(document);
+  if (invalidReference) return { targetId: `entry-kind-${document.stages[invalidReference.stageNumber - 1]?.entries[invalidReference.entryNumber - 1]?.id ?? ''}`, message: `Chặng ${invalidReference.stageNumber}, mục ${invalidReference.entryNumber}: chọn Content hợp lệ trước khi xuất bản.` };
+  if (!document.stages.length) return { targetId: 'stages-heading', message: 'Thêm ít nhất một chặng và Content trước khi xuất bản.' };
+  for (const stage of document.stages) {
+    if (!stage.title.trim()) return { targetId: `stage-title-${stage.id}`, message: 'Mỗi chặng cần có tên trước khi xuất bản.' };
+    if (!stage.entries.length) return { targetId: `stage-title-${stage.id}`, message: `Chặng “${stage.title || 'Chưa đặt tên'}” cần có ít nhất một nội dung.` };
+    const entry = stage.entries.find((item) => !item.context.trim());
+    if (entry) return { targetId: `entry-context-${entry.id}`, message: 'Giải thích ngắn vì sao mỗi nội dung hữu ích trước khi xuất bản.' };
+  }
+  try { parseCreatorLearningPathDocument(document); }
+  catch { return { targetId: 'path-title', message: 'Một số thông tin chưa hợp lệ. Hãy kiểm tra các trường bắt buộc trước khi xuất bản.' }; }
+  return null;
+}
+
+export function CreatorLearningPathEditor({ pathId, initialContentId }: { pathId: string; initialContentId?: string }) {
   const router = useRouter();
   const [path, setPath] = useState<CreatorLearningPathOwnerDto | null>(null);
   const [document, setDocument] = useState<CreatorLearningPathDocument>(EMPTY_DOCUMENT);
@@ -128,6 +157,10 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [referenceError, setReferenceError] = useState<string | null>(null);
+  const [referencesLoaded, setReferencesLoaded] = useState(false);
+  const [recoverableDraft, setRecoverableDraft] = useState<CreatorPathDraftSnapshot | null>(null);
+  const [partialContentIssue, setPartialContentIssue] = useState<CreatorPathPartialContentIssue | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [qaConfigurationError, setQaConfigurationError] = useState<string | null>(null);
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
@@ -142,9 +175,13 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   const pendingPublish = useRef<{ commandId: string; key: string } | null>(null);
   const pendingArchive = useRef<{ commandId: string; key: string } | null>(null);
   const pendingThumbnailRequest = useRef<{ requestId: string; pathId: string; title: string; revision: number } | null>(null);
+  const appliedQueryContentId = useRef<string | null>(null);
+  const lastAutosaveJson = useRef<string | null>(null);
   const generationSequence = useRef(0);
   const titleRef = useRef(document.title);
+  const documentRef = useRef(document);
   const documentJson = useMemo(() => JSON.stringify(document), [document]);
+  const draftDirty = Boolean(path && (documentJson !== JSON.stringify(path.document) || path.offerNeedsSave));
   const savingRef = useRef(false);
   const publishingRef = useRef(false);
   const busy = saving || publishing || thumbnailUploading || savingQaConfiguration;
@@ -208,6 +245,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
 
   useEffect(() => {
     let active = true;
+    setReferencesLoaded(false);
     void Promise.all([getCreatorLearningPathAction(pathId), getCreatorLearningPathReferencesAction()]).then(([pathResult, referenceResult]) => {
       if (!active) return;
       if (pathResult.success && pathResult.data) {
@@ -221,7 +259,23 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         }
         setError(null);
         setPath(pathResult.data);
-        setDocument(pathResult.data.document);
+        let restoredDocument = pathResult.data.document;
+        const storageKey = creatorPathDraftKey(pathResult.data.creatorId, pathResult.data.id);
+        try {
+          const raw = sessionStorage.getItem(storageKey);
+          const snapshot = raw ? parseCreatorPathDraftSnapshot(JSON.parse(raw)) : null;
+          if (snapshot && snapshot.baseRevision === pathResult.data.draftRevision
+            && JSON.stringify(snapshot.document) !== JSON.stringify(pathResult.data.document)) {
+            restoredDocument = snapshot.document;
+            setNotice('Đã khôi phục thay đổi chưa lưu. NexEdu sẽ tự lưu lại bản nháp.');
+          } else if (snapshot && snapshot.baseRevision !== pathResult.data.draftRevision) {
+            setRecoverableDraft(snapshot);
+          } else if (raw) {
+            sessionStorage.removeItem(storageKey);
+          }
+        } catch { /* Keep editing available when browser recovery storage is unavailable. */ }
+        setDocument(restoredDocument);
+        documentRef.current = restoredDocument;
         titleRef.current = pathResult.data.document.title;
         setThumbnailUrl(pathResult.data.thumbnailUrl ?? null);
         pendingSave.current = null;
@@ -232,6 +286,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
       if (referenceResult.success && referenceResult.data) {
         setReferences(referenceResult.data);
         setReferenceError(null);
+        setReferencesLoaded(true);
       } else {
         setReferenceError(safeCreatorActionError(referenceResult.code, 'Không tải được danh sách nội dung tham chiếu.'));
       }
@@ -242,18 +297,46 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     return () => { active = false; };
   }, [pathId, attempt]);
 
+  useEffect(() => {
+    if (!initialContentId || !path || loading || !referencesLoaded || appliedQueryContentId.current === initialContentId) return;
+    appliedQueryContentId.current = initialContentId;
+    const content = references.contents.find((item) => item.id === initialContentId);
+    const route = `${PATH_LIST}/${encodeURIComponent(path.id)}`;
+    router.replace(route, { scroll: false });
+    if (!content) {
+      setError('Content không còn trong thư viện riêng của bạn. Hãy tải lại lộ trình.');
+      return;
+    }
+    if (document.stages.some((stage) => stage.entries.some((entry) => entry.kind === 'CONTENT' && entry.contentId === content.id))) {
+      setNotice('Content này đã có trong lộ trình.');
+      return;
+    }
+    updateDocument((current) => attachCreatorContent(current, content));
+  }, [document.stages, initialContentId, loading, path, references.contents, referencesLoaded, router]);
+
   useEffect(() => () => {
     if (generatedThumbnail?.url) URL.revokeObjectURL(generatedThumbnail.url);
   }, [generatedThumbnail?.url]);
 
   function updateDocument(update: (current: CreatorLearningPathDocument) => CreatorLearningPathDocument) {
     pendingSave.current = null;
+    lastAutosaveJson.current = null;
     setCanRetrySave(false);
     setNotice(null);
-    setDocument(update);
+    setPartialContentIssue(null);
+    const next = update(documentRef.current);
+    documentRef.current = next;
+    if (path) {
+      try {
+        sessionStorage.setItem(creatorPathDraftKey(path.creatorId, path.id), JSON.stringify({
+          version: 1, baseRevision: path.draftRevision, document: next, savedAt: new Date().toISOString(),
+        }));
+      } catch { /* Browser storage is best-effort; revisioned server save remains canonical. */ }
+    }
+    setDocument(next);
   }
 
-  function navigateToEditorSection(event: MouseEvent<HTMLAnchorElement>, id: string) {
+  function navigateToEditorSection(event: ReactMouseEvent<HTMLAnchorElement>, id: string) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const scrollport = window.document.getElementById('creator-main-content')?.parentElement;
     const section = window.document.getElementById(id);
@@ -369,14 +452,9 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
     }
   }
 
-  async function saveDraft(): Promise<CreatorLearningPathOwnerDto | null> {
+  async function saveDraft(quiet = false): Promise<CreatorLearningPathOwnerDto | null> {
     if (!path || savingRef.current || saving || thumbnailUploading || publishing || savingQaConfiguration || publishingRef.current) return null;
     setNotice(null);
-    if ((document.learningOutcomes ?? []).some(outcome => !outcome.trim() || outcome.trim().length > CREATOR_PATH_MAX_LEARNING_OUTCOME_LENGTH) || (document.learningOutcomes?.length ?? 0) > CREATOR_PATH_MAX_LEARNING_OUTCOMES) {
-      setError('Mỗi ý trong “Bạn sẽ nhận được gì từ khóa học?” cần từ 1 đến 300 ký tự. Hoàn tất hoặc xóa ý còn trống trước khi lưu (tối đa 20 ý).');
-      setNotice(null);
-      return null;
-    }
     if (document.schemaVersion === 2 && (document.priceVnd === undefined || !Number.isSafeInteger(document.priceVnd) || document.priceVnd < 0 || document.priceVnd > 1_000_000_000)) {
       setError('Nhập giá lộ trình nguyên từ 0 đến 1.000.000.000 VND. Nhập 0 nếu lộ trình miễn phí.');
       return null;
@@ -387,12 +465,13 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
       setNotice(null);
       return null;
     }
-    try { parseCreatorLearningPathDocument(document); }
+    try { parseCreatorLearningPathDocument(document, { draft: true }); }
     catch { setError('Thông tin lộ trình chưa hợp lệ. Hãy kiểm tra nội dung các trường và từng chặng trước khi lưu.'); return null; }
     const pending = pendingSave.current?.documentJson === documentJson
       ? pendingSave.current
       : { commandId: crypto.randomUUID(), documentJson };
     pendingSave.current = pending;
+    lastAutosaveJson.current = documentJson;
     savingRef.current = true;
     setSaving(true);
     setError(null);
@@ -408,20 +487,33 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
           const latest = await getCreatorLearningPathAction(path.id);
           if (latest.success && latest.data) setConflict(latest.data);
         } else {
-          setCanRetrySave(result.code === 503);
+          setCanRetrySave(true);
         }
         setError(safeCreatorActionError(result.code, 'Chưa lưu được bản nháp. Nội dung đang nhập vẫn được giữ lại.'));
         return null;
       }
       if (result.data.draftRevision !== path.draftRevision) invalidateThumbnailRequest();
+      const changedWhileSaving = JSON.stringify(documentRef.current) !== pending.documentJson;
       setPath(result.data);
-      setDocument(result.data.document);
-      titleRef.current = result.data.document.title;
+      if (!changedWhileSaving) {
+        documentRef.current = result.data.document;
+        setDocument(result.data.document);
+        titleRef.current = result.data.document.title;
+        try { sessionStorage.removeItem(creatorPathDraftKey(result.data.creatorId, result.data.id)); } catch { /* Keep the server save authoritative. */ }
+      } else {
+        lastAutosaveJson.current = null;
+        try {
+          sessionStorage.setItem(creatorPathDraftKey(result.data.creatorId, result.data.id), JSON.stringify({
+            version: 1, baseRevision: result.data.draftRevision, document: documentRef.current, savedAt: new Date().toISOString(),
+          }));
+        } catch { /* Keep the in-memory draft if browser recovery storage is unavailable. */ }
+      }
       setThumbnailUrl(result.data.thumbnailUrl ?? null);
       pendingSave.current = null;
+      setRecoverableDraft(null);
       setCanRetrySave(false);
       setConflict(null);
-      toast('success', 'Đã lưu bản nháp lộ trình. Bạn có thể xuất bản khi sẵn sàng.');
+      if (!quiet) toast('success', 'Đã lưu bản nháp lộ trình.');
       return result.data;
     } catch {
       setCanRetrySave(true);
@@ -431,6 +523,48 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
       savingRef.current = false;
       setSaving(false);
     }
+  }
+
+  useEffect(() => {
+    if (!path || loading || !draftDirty || busy || lastAutosaveJson.current === documentJson) return;
+    const timer = window.setTimeout(() => {
+      lastAutosaveJson.current = documentJson;
+      void saveDraft(true);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [busy, documentJson, draftDirty, loading, path, saving, savingQaConfiguration, thumbnailUploading]);
+
+  useEffect(() => {
+    if (!path || !draftDirty) return;
+    const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', guard);
+    return () => window.removeEventListener('beforeunload', guard);
+  }, [draftDirty, path]);
+
+  useEffect(() => {
+    if (!draftDirty) return;
+    const guard = (event: MouseEvent) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const anchor = target.closest('a[href]');
+    if (!(anchor instanceof HTMLAnchorElement) || anchor.target === '_blank') return;
+    const destination = new URL(anchor.href, window.location.href);
+    if (destination.origin !== window.location.origin || (destination.pathname === window.location.pathname && destination.hash)) return;
+      if (!window.confirm('Bản nháp chưa lưu xong. Rời trang? Thay đổi sẽ được giữ để khôi phục khi quay lại.')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    };
+    window.document.addEventListener('click', guard, true);
+    return () => window.document.removeEventListener('click', guard, true);
+  }, [draftDirty]);
+
+  function restoreRecoverableDraft() {
+    if (!recoverableDraft) return;
+    setRecoverableDraft(null);
+    updateDocument(() => recoverableDraft.document);
+    setNotice('Đã khôi phục thay đổi từ phiên trước. NexEdu sẽ tự lưu lại trên revision hiện tại.');
   }
 
   async function saveQaConfiguration(enabled: boolean | null): Promise<boolean> {
@@ -495,19 +629,31 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
 
   async function publishCurrentDraft() {
     if (!path || publishingRef.current || savingRef.current || publishing || saving || thumbnailUploading || savingQaConfiguration) return;
-    publishingRef.current = true;
     setError(null);
     setNotice(null);
+    setPartialContentIssue(null);
     try {
-      if (path.offerNeedsSave || documentJson !== JSON.stringify(path.document)) {
-        setError('Lộ trình còn thay đổi chưa lưu. Hãy lưu bản nháp trước khi xuất bản.');
+      let current = path;
+      if (draftDirty) {
+        const saved = await saveDraft(true);
+        if (!saved) return;
+        if (JSON.stringify(documentRef.current) !== JSON.stringify(saved.document) || saved.offerNeedsSave) {
+          setError('Bản nháp còn thay đổi. Chờ lưu xong rồi xuất bản lại.');
+          return;
+        }
+        current = saved;
+      }
+      const issue = findPathPublishIssue(current.document);
+      if (issue) {
+        setError(issue.message);
+        window.requestAnimationFrame(() => window.document.getElementById(issue.targetId)?.focus());
         return;
       }
-      const current = path;
       if (!current.draftFingerprint) {
         setError('Chưa xác định được phiên bản bản nháp. Hãy tải lại lộ trình rồi thử xuất bản.');
         return;
       }
+      publishingRef.current = true;
       const key = `${current.draftRevision}:${current.draftFingerprint}`;
       const pending = pendingPublish.current?.key === key ? pendingPublish.current : { commandId: crypto.randomUUID(), key };
       pendingPublish.current = pending;
@@ -523,10 +669,18 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
           const latest = await getCreatorLearningPathAction(path.id);
           if (latest.success && latest.data) setConflict(latest.data);
         }
-        setError(safeCreatorActionError(result.code, 'Chưa xuất bản được lộ trình.'));
+        setPartialContentIssue(result.partialContent ?? null);
+        setError(result.partialContent ? result.message : safeCreatorActionError(result.code, 'Chưa xuất bản được lộ trình.'));
         return;
       }
       pendingPublish.current = null;
+      const changedAfterPublish = JSON.stringify(documentRef.current) !== JSON.stringify(current.document);
+      try {
+        const key = creatorPathDraftKey(result.data.creatorId, result.data.id);
+        if (changedAfterPublish) {
+          sessionStorage.setItem(key, JSON.stringify({ version: 1, baseRevision: result.data.draftRevision, document: documentRef.current, savedAt: new Date().toISOString() }));
+        } else sessionStorage.removeItem(key);
+      } catch { /* Published revision remains authoritative. */ }
       toast('success', result.data.moderationStatus === 'HIDDEN'
         ? 'Lộ trình đã được xuất bản, nhưng vẫn bị Admin ẩn khỏi danh mục. Chỉ Admin mới có thể mở lại.'
         : 'Lộ trình đã được xuất bản.');
@@ -564,7 +718,14 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
   }
 
   function setEntry(stageIndex: number, entryIndex: number, update: (entry: CreatorLearningPathEntry) => CreatorLearningPathEntry) {
-    setStage(stageIndex, (stage) => ({ ...stage, entries: stage.entries.map((entry, position) => position === entryIndex ? update(entry) : entry) }));
+    const current = document.stages[stageIndex]?.entries[entryIndex];
+    if (!current) return;
+    const next = update(current);
+    if (next.kind === 'CONTENT' && document.stages.some((stage) => stage.entries.some((entry) => entry.id !== current.id && entry.kind === 'CONTENT' && entry.contentId === next.contentId))) {
+      setError('Mỗi Content chỉ được thêm một lần vào lộ trình.');
+      return;
+    }
+    setStage(stageIndex, (stage) => ({ ...stage, entries: stage.entries.map((entry, position) => position === entryIndex ? next : entry) }));
   }
 
   async function reloadReferences() {
@@ -573,6 +734,7 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
       if (!result.success || !result.data) { setReferenceError(safeCreatorActionError(result.code, 'Chưa tải được danh sách nội dung. Hãy thử lại.')); return; }
       setReferences(result.data);
       setReferenceError(null);
+      setReferencesLoaded(true);
     } catch { setReferenceError('Chưa tải được danh sách nội dung. Dữ liệu đang nhập vẫn được giữ; hãy thử lại.'); }
   }
 
@@ -592,10 +754,14 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
               status={path.status === 'PUBLISHED' ? 'PUBLISHED' : path.status === 'ARCHIVED' ? 'ARCHIVED' : 'DRAFT'}
               customLabel={STATUS_LABELS[path.status] ?? 'Bản nháp'}
             />}
-            <span role="status" className="text-sm text-muted-foreground">{saving ? 'Đang lưu…' : publishing ? 'Đang xuất bản…' : documentJson === JSON.stringify(path.document) && !path.offerNeedsSave ? 'Đã lưu' : 'Có thay đổi chưa lưu'}</span>
+            <span role="status" aria-live="polite" className="text-sm text-muted-foreground">{saving ? 'Đang lưu…' : publishing ? 'Đang xuất bản…' : canRetrySave ? 'Lưu thất bại — Thử lại.' : draftDirty ? 'Chờ lưu…' : 'Đã lưu'}</span>
           </div>} />
 
         {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
+        {partialContentIssue && <section role="alert" className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
+          <p className="font-medium">{partialContentIssue.missingFields.map((field) => PARTIAL_CONTENT_FIELD_LABELS[field]).filter(Boolean).join(', ') || 'Bản nháp Content'} cần hoàn thiện trước khi xuất bản.</p>
+          <Link href={`/creator/studio/contents/${encodeURIComponent(partialContentIssue.contentId)}`} className="inline-flex font-medium text-primary underline underline-offset-4">Mở Content cần hoàn thiện</Link>
+        </section>}
         {notice && <p role="status" aria-live="polite" className="rounded-lg border border-emerald-700/20 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</p>}
         {path.moderationStatus === 'HIDDEN' && <section role="status" aria-label="Trạng thái ẩn của Admin" className="rounded-xl border border-amber-700/25 bg-amber-50 p-4 text-sm text-amber-950">
           <h2 className="font-semibold">Admin đã ẩn lộ trình khỏi danh mục công khai</h2>
@@ -614,18 +780,25 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
             invalidateThumbnailRequest();
             setGeneratedThumbnail(null);
             setThumbnailUrl(conflict.thumbnailUrl ?? null);
-            setPath(conflict); setDocument(conflict.document); pendingSave.current = null; setCanRetrySave(false); setConflict(null); setError(null);
+            documentRef.current = conflict.document;
+            setPath(conflict); setDocument(conflict.document); pendingSave.current = null; setCanRetrySave(false); setConflict(null); setError(null); setRecoverableDraft(null);
+            try { sessionStorage.removeItem(creatorPathDraftKey(conflict.creatorId, conflict.id)); } catch { /* Keep the server revision authoritative. */ }
           }}>Nạp revision {conflict.draftRevision} vào biểu mẫu</Button>
         </CardContent></Card>}
+
+        {recoverableDraft && <section role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700/25 bg-amber-50 p-4 text-sm text-amber-950">
+          <p>Có thay đổi chưa lưu từ revision #{recoverableDraft.baseRevision}. Revision hiện tại đã khác; khôi phục sẽ lưu nội dung này lên revision mới nhất.</p>
+          <Button type="button" variant="outline" size="sm" onClick={restoreRecoverableDraft}>Khôi phục thay đổi</Button>
+        </section>}
 
         {referenceError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700/25 bg-amber-50 p-4 text-sm text-amber-950"><span>{referenceError}</span><Button variant="outline" size="sm" onClick={() => void reloadReferences()}>Tải lại danh sách</Button></div>}
 
         <div className="grid min-w-0 gap-8 xl:grid-cols-[minmax(0,1fr)_200px] 2xl:grid-cols-[minmax(0,1fr)_240px]">
-        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-6">
+        <fieldset className="flex min-w-0 flex-col gap-6">
         <legend className="sr-only">Biên tập lộ trình</legend>
         <Card id="path-information" className="scroll-mt-6 rounded-2xl border-border/60 bg-white/80 shadow-none"><CardHeader><h2 className="flex items-center gap-3 text-lg font-semibold"><span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-sm font-medium tabular-nums text-primary">1</span>Thông tin lộ trình</h2><CardDescription>Giúp người học hiểu lộ trình dành cho ai và sẽ đạt được điều gì.</CardDescription></CardHeader><CardContent className="grid min-w-0 grid-cols-1 gap-6 sm:grid-cols-2">
           <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Tên lộ trình
-            <Input value={document.title} maxLength={150} onChange={(event) => updateTitle(event.target.value)} placeholder="Ví dụ: Nền tảng phát triển Frontend" />
+            <Input id="path-title" value={document.title} maxLength={150} onChange={(event) => updateTitle(event.target.value)} placeholder="Ví dụ: Nền tảng phát triển Frontend" />
           </label>
           <div className="space-y-3 sm:col-span-2">
             <div className="space-y-1.5">
@@ -703,10 +876,10 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
             <h3 id="path-outcomes-heading" className="text-sm font-semibold">Bạn sẽ nhận được gì từ khóa học?</h3>
             <p className="text-xs text-muted-foreground">Mỗi ý là một kết quả hoặc kỹ năng người học nhận được. Những nội dung này sẽ xuất hiện trên trang chi tiết lộ trình.</p>
             {(document.learningOutcomes ?? []).map((outcome, index) => <div key={index} className="flex min-w-0 items-start gap-2">
-              <label className="min-w-0 flex-1"><span className="sr-only">Kết quả nhận được {index + 1}</span><Input value={outcome} maxLength={CREATOR_PATH_MAX_LEARNING_OUTCOME_LENGTH} onChange={event => updateDocument(current => ({ ...current, learningOutcomes: (current.learningOutcomes ?? []).map((item, position) => position === index ? event.target.value : item) }))} placeholder={`Ý ${index + 1}: Ví dụ xây dựng API có kiểm soát quyền`} /></label>
+              <label className="min-w-0 flex-1"><span className="sr-only">Kết quả nhận được {index + 1}</span><Input id={`path-outcome-${index}`} value={outcome} maxLength={CREATOR_PATH_MAX_LEARNING_OUTCOME_LENGTH} onChange={event => updateDocument(current => ({ ...current, learningOutcomes: (current.learningOutcomes ?? []).map((item, position) => position === index ? event.target.value : item) }))} placeholder={`Ý ${index + 1}: Ví dụ xây dựng API có kiểm soát quyền`} /></label>
               <IconButton type="button" aria-label={`Xóa kết quả ${index + 1}`} onClick={() => updateDocument(current => ({ ...current, learningOutcomes: current.learningOutcomes?.filter((_, position) => position !== index) }))}><Trash2 /></IconButton>
             </div>)}
-            <Button type="button" variant="outline" className="self-start" disabled={(document.learningOutcomes?.length ?? 0) >= CREATOR_PATH_MAX_LEARNING_OUTCOMES} onClick={() => updateDocument(current => ({ ...current, learningOutcomes: [...(current.learningOutcomes ?? []), ''] }))}><Plus />Thêm ý</Button>
+            <Button id="path-outcomes-add" type="button" variant="outline" className="self-start" disabled={(document.learningOutcomes?.length ?? 0) >= CREATOR_PATH_MAX_LEARNING_OUTCOMES} onClick={() => updateDocument(current => ({ ...current, learningOutcomes: [...(current.learningOutcomes ?? []), ''] }))}><Plus />Thêm ý</Button>
           </div>
           <label className="space-y-1.5 text-sm font-medium sm:col-span-2">Cách học lộ trình
             <Select aria-label="Cách học lộ trình" className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm" value={document.learningMode ?? 'FREE'} onChange={(event) => updateDocument((current) => ({ ...current, learningMode: event.target.value as 'FREE' | 'SEQUENTIAL' }))}>
@@ -717,12 +890,16 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
         </CardContent></Card>
 
         <section id="path-curriculum" aria-labelledby="stages-heading" className="scroll-mt-6 space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 id="stages-heading" className="flex items-center gap-3 text-lg font-semibold"><span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-sm font-medium tabular-nums text-primary">2</span>Các chặng</h2><p className="mt-1 text-sm text-muted-foreground">{(document.learningMode ?? 'FREE') === 'SEQUENTIAL' ? 'Người học hoàn thành Content theo thứ tự; Content sau sẽ mở khi Content trước hoàn tất.' : 'Người học có thể mở bất kỳ Content nào; thứ tự là gợi ý.'}</p></div>
-            <Button variant="outline" onClick={() => updateDocument((current) => ({ ...current, stages: [...current.stages, { id: crypto.randomUUID(), title: 'Chặng mới', entries: [] }] }))}><Plus className="mr-2 size-4" aria-hidden="true" />Thêm chặng</Button>
+          <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 id="stages-heading" tabIndex={-1} className="flex items-center gap-3 text-lg font-semibold"><span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-sm font-medium tabular-nums text-primary">2</span>Các chặng</h2><p className="mt-1 text-sm text-muted-foreground">{(document.learningMode ?? 'FREE') === 'SEQUENTIAL' ? 'Người học hoàn thành Content theo thứ tự; Content sau sẽ mở khi Content trước hoàn tất.' : 'Người học có thể mở bất kỳ Content nào; thứ tự là gợi ý.'}</p></div>
+            <div className="flex gap-2"><Button type="button" variant="outline" onClick={() => setShowPreview((current) => !current)}>{showPreview ? 'Đóng xem trước' : 'Xem trước'}</Button><Button type="button" variant="outline" onClick={() => updateDocument((current) => ({ ...current, stages: [...current.stages, { id: crypto.randomUUID(), title: 'Chặng mới', entries: [] }] }))}><Plus className="mr-2 size-4" aria-hidden="true" />Thêm chặng</Button></div>
           </div>
+          {showPreview && <Card aria-label="Bản xem trước lộ trình" className="border-primary/15 bg-primary/[0.03] shadow-none"><CardHeader><CardTitle>{document.title || 'Lộ trình chưa có tên'}</CardTitle>{document.description && <CardDescription>{document.description}</CardDescription>}</CardHeader><CardContent className="space-y-4">
+            {document.stages.map((stage, index) => <section key={stage.id} className="space-y-2"><h3 className="font-semibold">{index + 1}. {stage.title}</h3>{stage.description && <p className="text-sm text-muted-foreground">{stage.description}</p>}<ol className="list-decimal space-y-2 pl-5">{stage.entries.map((entry) => <li key={entry.id} className="text-sm"><span className="font-medium">{entry.kind === 'CONTENT' ? contentById.get(entry.contentId)?.title ?? 'Content chưa chọn' : entry.kind === 'COURSE' ? courseById.get(entry.courseId)?.title ?? 'Khóa học chưa chọn' : entry.kind === 'SYSTEM_ITEM' ? itemById.get(entry.itemId)?.title ?? 'Item chưa chọn' : entry.title}</span>{entry.context && <p className="text-muted-foreground">{entry.context}</p>}</li>)}</ol></section>)}
+            {document.stages.length === 0 && <p className="text-sm text-muted-foreground">Thêm chặng để xem nội dung lộ trình.</p>}
+          </CardContent></Card>}
           {document.stages.map((stage, stageIndex) => (
             <Card key={stage.id} className="rounded-2xl border-border/60 bg-white/80 shadow-none"><CardHeader className="grid min-w-0 grid-cols-1 gap-4 space-y-0 sm:grid-cols-[minmax(0,1fr)_auto]">
-              <div className="flex min-w-0 flex-1 items-center gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-sm font-semibold tabular-nums text-muted-foreground" aria-hidden="true">{stageIndex + 1}</span><label className="min-w-0 flex-1"><span className="sr-only">Tên chặng {stageIndex + 1}</span><Input value={stage.title} maxLength={200} onChange={(event) => setStage(stageIndex, (current) => ({ ...current, title: event.target.value }))} /></label></div>
+              <div className="flex min-w-0 flex-1 items-center gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-sm font-semibold tabular-nums text-muted-foreground" aria-hidden="true">{stageIndex + 1}</span><label className="min-w-0 flex-1"><span className="sr-only">Tên chặng {stageIndex + 1}</span><Input id={`stage-title-${stage.id}`} value={stage.title} maxLength={200} onChange={(event) => setStage(stageIndex, (current) => ({ ...current, title: event.target.value }))} /></label></div>
               <div className="flex shrink-0 items-center justify-end gap-1" role="group" aria-label={`Sắp xếp chặng ${stageIndex + 1}`}>
                 <IconButton type="button" aria-label={`Chuyển chặng ${stageIndex + 1} lên`} disabled={stageIndex === 0} onClick={() => updateDocument((current) => ({ ...current, stages: moveItem(current.stages, stageIndex, -1) }))}><ArrowUp aria-hidden="true" /></IconButton>
                 <IconButton type="button" aria-label={`Chuyển chặng ${stageIndex + 1} xuống`} disabled={stageIndex === document.stages.length - 1} onClick={() => updateDocument((current) => ({ ...current, stages: moveItem(current.stages, stageIndex, 1) }))}><ArrowDown aria-hidden="true" /></IconButton>
@@ -780,12 +957,13 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
                     <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                       <label className="space-y-1 text-sm font-medium">Loại nội dung
                         <SoftSelect
+                          id={`entry-kind-${entry.id}`}
                           size="sm"
                           value={entry.kind === 'EXTERNAL_FREE' ? entry.kind : entrySelection(entry)}
                           options={[
                             { value: '', label: 'Chọn Content từ thư viện' },
                             ...((document.schemaVersion === 2 || entry.kind === 'CONTENT')
-                              ? references.contents.map((content) => ({
+                              ? references.contents.filter((content) => content.id === (entry.kind === 'CONTENT' ? entry.contentId : '') || !document.stages.some((stage) => stage.entries.some((other) => other.id !== entry.id && other.kind === 'CONTENT' && other.contentId === content.id))).map((content) => ({
                                   value: `CONTENT:${content.id}`,
                                   label: content.title,
                                   group: 'Content của bạn',
@@ -869,18 +1047,17 @@ export function CreatorLearningPathEditor({ pathId }: { pathId: string }) {
             {editorSections.filter(({ id }) => id !== 'path-admin-feedback').map(({ id, label }) => <li key={id}><a href={`#${id}`} onClick={(event) => navigateToEditorSection(event, id)} aria-current={activeEditorSection === id ? 'location' : undefined} className={`block rounded-lg px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeEditorSection === id ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-primary/5 hover:text-primary'}`}>{label}</a></li>)}
           </ol>
           {path.publicRevision !== null && <a href="#path-admin-feedback" onClick={(event) => navigateToEditorSection(event, 'path-admin-feedback')} aria-current={activeEditorSection === 'path-admin-feedback' ? 'location' : undefined} className={`rounded-lg px-2 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeEditorSection === 'path-admin-feedback' ? 'bg-primary/10 font-semibold text-primary' : 'text-muted-foreground hover:text-primary'}`}>Phản hồi riêng với Admin</a>}
-          <p className="mt-3 text-xs leading-5 text-muted-foreground">Lưu bản nháp để tiếp tục hoàn thiện. Xuất bản khi bạn đã sẵn sàng chia sẻ với người học.</p>
+          <p className="mt-3 text-xs leading-5 text-muted-foreground">Thay đổi được tự lưu sau khi bạn dừng nhập. Xuất bản khi đã hoàn tất kiểm tra.</p>
         </nav></aside>
         </div>
         {path.publicRevision !== null && <div id="path-admin-feedback" className="scroll-mt-6"><CreatorLearningPathFeedback key={path.id} pathId={path.id} publicRevision={path.publicRevision} /></div>}
 
         <footer aria-label="Thao tác lộ trình" className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/60 bg-background/95 p-4 shadow-sm backdrop-blur">
-          <p className="text-xs text-muted-foreground">Bước 1: Lưu bản nháp · Bước 2: Xuất bản và về danh sách</p>
           <div className="flex flex-wrap gap-2">
             {path.publicFingerprint && !path.archivedAt && path.moderationStatus !== 'HIDDEN' && <Button asChild variant="ghost" size="sm"><Link href={`/creator-paths/${encodeURIComponent(path.slug)}`}><ExternalLink className="mr-2 size-4" aria-hidden="true" />Xem bản công khai</Link></Button>}
             {path.publicFingerprint && !path.archivedAt && <Button onClick={archivePath} disabled={busy} variant="ghost" size="sm">Lưu trữ lộ trình</Button>}
-            <Button type="button" onClick={() => void saveDraft()} disabled={busy} loading={saving} variant="outline"><Save aria-hidden="true" />{canRetrySave ? 'Thử lưu lại' : 'Lưu bản nháp'}</Button>
-            <Button type="button" onClick={() => void publishCurrentDraft()} disabled={busy || !path.draftFingerprint} loading={publishing} aria-label="Xuất bản lộ trình">{path.archivedAt ? 'Xuất bản lại lộ trình' : 'Xuất bản lộ trình'}</Button>
+            <Button type="button" onClick={() => void saveDraft()} disabled={busy} loading={saving} variant="outline"><Save aria-hidden="true" />{canRetrySave ? 'Thử lại' : 'Lưu ngay'}</Button>
+            <Button type="button" onClick={() => void publishCurrentDraft()} disabled={busy || !path.draftFingerprint} loading={publishing} aria-label="Xuất bản lộ trình">{path.archivedAt ? 'Xuất bản lại' : 'Xuất bản'}</Button>
           </div>
         </footer>
       </div>

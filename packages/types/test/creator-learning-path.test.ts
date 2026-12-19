@@ -30,6 +30,15 @@ const validDocument: CreatorLearningPathDocument = {
 };
 
 describe('Creator Learning Path contract', () => {
+  it('saves incomplete text privately but keeps the publication contract strict', () => {
+    const partial = { ...validDocument, title: 'A', learningOutcomes: [''], stages: [
+      { ...validDocument.stages[0], title: '', entries: [{ ...validDocument.stages[0].entries[0], context: '' }] },
+    ] };
+    expect(parseCreatorLearningPathDocument(partial, { draft: true })).toEqual(partial);
+    expect(() => validateCreatorLearningPathForSubmission(partial)).toThrow();
+    expect(() => parseCreatorLearningPathDocument({ ...partial, title: 'a'.repeat(151) }, { draft: true })).toThrow();
+  });
+
   it('accepts an ordered path with all supported reference kinds', () => {
     expect(parseCreatorLearningPathDocument(validDocument)).toEqual(validDocument);
     expect(parseCreatorLearningPathDocument(validDocument)).not.toHaveProperty('learningOutcomes');

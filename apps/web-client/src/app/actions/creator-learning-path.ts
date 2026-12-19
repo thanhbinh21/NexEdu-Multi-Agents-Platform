@@ -20,6 +20,16 @@ import { safeCreatorActionError } from '@/lib/creator/safe-action-error';
 const OWNER = '/course/api/creator/learning-paths';
 const PUBLIC = '/course/api/creator-learning-paths';
 const ADMIN = '/course/api/admin/creator-learning-paths';
+const PARTIAL_CONTENT_FIELDS = new Set(['title', 'description', 'mainContent', 'attachments', 'practices', 'draft']);
+
+export interface CreatorPathPartialContentIssue {
+  contentId: string;
+  missingFields: string[];
+}
+
+export type CreatorLearningPathPublishResult = ApiResponse<CreatorLearningPathOwnerDto & { replayed: boolean }> & {
+  partialContent?: CreatorPathPartialContentIssue;
+};
 
 function sanitizeFailure<T>(response: ApiResponse<T>, fallback: string): ApiResponse<T> {
   if (response.success) return response;
@@ -90,7 +100,7 @@ export async function submitCreatorLearningPathAction(pathId: string, input: { c
   return result;
 }
 
-export async function publishCreatorLearningPathAction(pathId: string, input: CreatorLearningPathPublishInput) {
+export async function publishCreatorLearningPathAction(pathId: string, input: CreatorLearningPathPublishInput): Promise<CreatorLearningPathPublishResult> {
   const result = await callApi<CreatorLearningPathOwnerDto & { replayed: boolean }>(`${OWNER}/${encodeURIComponent(pathId)}/publish`, {
     method: 'POST', body: JSON.stringify(input), cache: 'no-store',
   }, true);
@@ -99,6 +109,16 @@ export async function publishCreatorLearningPathAction(pathId: string, input: Cr
     revalidatePath(`/creator/studio/learning-paths/${encodeURIComponent(pathId)}`);
     revalidatePath('/creator-paths');
     revalidateTag('creator-learning-paths', 'max');
+  }
+  const partialContent = result.message.match(/^CREATOR_CONTENT_PARTIAL:([0-9a-f-]{36}):([a-zA-Z,]+)$/i);
+  if (!result.success && partialContent && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(partialContent[1])) {
+    const missingFields = [...new Set(partialContent[2].split(',').filter((field) => PARTIAL_CONTENT_FIELDS.has(field)))];
+    return {
+      ...result,
+      message: 'Content đang có bản nháp chưa hoàn tất. Hãy mở nội dung để kiểm tra các mục bắt buộc.',
+      data: null,
+      partialContent: { contentId: partialContent[1], missingFields: missingFields.length ? missingFields : ['draft'] },
+    };
   }
   return sanitizeFailure(result, 'Chưa xuất bản được lộ trình. Hãy kiểm tra lại rồi thử tiếp.');
 }

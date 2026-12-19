@@ -92,6 +92,25 @@ describe('Creator learning path actions', () => {
     expect(JSON.parse(vi.mocked(callApi).mock.calls[0]![1]!.body as string)).not.toHaveProperty('submissionId');
   });
 
+  it('maps a partial Content publish blocker to safe actionable details', async () => {
+    const contentId = '11111111-1111-4111-8111-111111111111';
+    vi.mocked(callApi).mockResolvedValue({
+      success: false, code: 400, message: `CREATOR_CONTENT_PARTIAL:${contentId}:description,mainContent`, data: null, trace_id: 'test',
+    } as never);
+
+    const result = await publishCreatorLearningPathAction('path/id', {
+      commandId: '44444444-4444-4444-8444-444444444444', expectedRevision: 8, expectedFingerprint: 'a'.repeat(64),
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      message: 'Content đang có bản nháp chưa hoàn tất. Hãy mở nội dung để kiểm tra các mục bắt buộc.',
+      data: null,
+      partialContent: { contentId, missingFields: ['description', 'mainContent'] },
+    });
+    expect(JSON.stringify(result)).not.toContain('CREATOR_CONTENT_PARTIAL');
+  });
+
   it('loads private feedback threads through the authenticated owner route', async () => {
     vi.mocked(callApi).mockResolvedValue({ success: true, code: 200, message: 'OK', data: [], trace_id: 'test' } as never);
 

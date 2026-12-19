@@ -484,10 +484,10 @@ function safeThumbnailUrl(value: unknown): string {
   }
 }
 
-function parseEntry(value: unknown, path: string): CreatorLearningPathEntry {
+function parseEntry(value: unknown, path: string, draft: boolean): CreatorLearningPathEntry {
   if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_ENTRY', `${path} must be an object`);
   const id = boundedId(value.id, `${path}.id`);
-  const context = boundedText(value.context, `${path}.context`, 1, 1_000);
+  const context = boundedText(value.context, `${path}.context`, 1, 1_000, draft);
   if (value.kind === 'CONTENT') {
     assertKeys(value, ['id', 'kind', 'contentId', 'context'], path);
     if (typeof value.contentId !== 'string' || !UUID_PATTERN.test(value.contentId)) {
@@ -519,7 +519,7 @@ function parseEntry(value: unknown, path: string): CreatorLearningPathEntry {
   throw new CreatorLearningPathContractError('INVALID_ENTRY_KIND', `${path}.kind is not supported`);
 }
 
-export function parseCreatorLearningPathDocument(value: unknown): CreatorLearningPathDocument {
+export function parseCreatorLearningPathDocument(value: unknown, { draft = false }: { draft?: boolean } = {}): CreatorLearningPathDocument {
   if (!isRecord(value)) throw new CreatorLearningPathContractError('INVALID_DOCUMENT', 'document must be an object');
   assertKeys(value, ['schemaVersion', 'pricingModel', 'priceVnd', 'trialContentId', 'learningMode', 'title', 'description', 'goal', 'targetAudience', 'learningOutcomes', 'prerequisites', 'estimatedHours', 'thumbnailMediaId', 'thumbnailUrl', 'stages'], 'document');
   if (value.schemaVersion !== undefined && value.schemaVersion !== 2) {
@@ -556,12 +556,12 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
       throw new CreatorLearningPathContractError('INVALID_LEARNING_OUTCOMES', `learningOutcomes must contain at most ${CREATOR_PATH_MAX_LEARNING_OUTCOMES} entries`);
     }
     learningOutcomes = value.learningOutcomes.map((entry, index) =>
-      boundedText(entry, `learningOutcomes[${index}]`, 1, CREATOR_PATH_MAX_LEARNING_OUTCOME_LENGTH));
+      boundedText(entry, `learningOutcomes[${index}]`, 1, CREATOR_PATH_MAX_LEARNING_OUTCOME_LENGTH, draft));
   }
   if (!Array.isArray(value.prerequisites) || value.prerequisites.length > 20) {
     throw new CreatorLearningPathContractError('INVALID_PREREQUISITES', 'prerequisites must contain at most 20 entries');
   }
-  const prerequisites = value.prerequisites.map((entry, index) => boundedText(entry, `prerequisites[${index}]`, 1, 300));
+  const prerequisites = value.prerequisites.map((entry, index) => boundedText(entry, `prerequisites[${index}]`, 1, 300, draft));
   if (!Array.isArray(value.stages) || value.stages.length > 50) {
     throw new CreatorLearningPathContractError('INVALID_STAGES', 'stages must contain at most 50 entries');
   }
@@ -572,12 +572,12 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
     if (!isRecord(stageValue)) throw new CreatorLearningPathContractError('INVALID_STAGE', `${path} must be an object`);
     assertKeys(stageValue, ['id', 'title', 'description', 'entries'], path);
     const id = boundedId(stageValue.id, `${path}.id`);
-    const title = boundedText(stageValue.title, `${path}.title`, 1, 200);
+    const title = boundedText(stageValue.title, `${path}.title`, 1, 200, draft);
     const description = stageValue.description === undefined ? undefined : boundedText(stageValue.description, `${path}.description`, 0, 1_000, true);
     if (!Array.isArray(stageValue.entries) || stageValue.entries.length > 50) {
       throw new CreatorLearningPathContractError('INVALID_ENTRIES', `${path}.entries must contain at most 50 entries`);
     }
-    const entries = stageValue.entries.map((entry, entryIndex) => parseEntry(entry, `${path}.entries[${entryIndex}]`));
+    const entries = stageValue.entries.map((entry, entryIndex) => parseEntry(entry, `${path}.entries[${entryIndex}]`, draft));
     entryCount += entries.length;
     if (entryCount > 200) throw new CreatorLearningPathContractError('PATH_TOO_LARGE', 'A path may contain at most 200 entries');
     for (const item of [{ id }, ...entries]) {
@@ -608,7 +608,7 @@ export function parseCreatorLearningPathDocument(value: unknown): CreatorLearnin
     ...(value.pricingModel === 'PATH_FIXED' ? { pricingModel: 'PATH_FIXED' as const, priceVnd: priceVnd! } : {}),
     ...(trialContentId ? { trialContentId } : {}),
     learningMode,
-    title: boundedText(value.title, 'title', 3, 150),
+    title: boundedText(value.title, 'title', 3, 150, draft),
     description: boundedText(value.description, 'description', 0, 2_000, true, true),
     goal: boundedText(value.goal, 'goal', 0, 1_000, true),
     targetAudience: boundedText(value.targetAudience, 'targetAudience', 0, 1_000, true),

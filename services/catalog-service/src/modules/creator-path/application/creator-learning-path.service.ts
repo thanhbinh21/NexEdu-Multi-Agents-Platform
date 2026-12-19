@@ -143,7 +143,7 @@ function ownerView(path: PathRecord, thumbnailUrl: string | null = null): Creato
 }
 
 function parseDraftDocument(value: unknown): CreatorLearningPathDocument {
-  const parsed = parseCreatorLearningPathDocument(value);
+  const parsed = parseCreatorLearningPathDocument(value, { draft: true });
   const draft = { ...parsed };
   delete draft.thumbnailUrl;
   return draft;

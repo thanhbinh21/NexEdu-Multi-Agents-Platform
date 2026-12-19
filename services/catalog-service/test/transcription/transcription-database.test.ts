@@ -10,6 +10,7 @@ vi.mock('../../src/infrastructure/clients/ai-transcription-client.js', async imp
 import { PrismaService } from '../../src/infrastructure/database/prisma.service.js';
 import { TranscriptionService } from '../../src/modules/transcription/transcription.service.js';
 import { TranscriptionWorker } from '../../src/modules/transcription/transcription.worker.js';
+import { TranscriptCommandService } from '../../src/modules/transcription/application/transcript-command.service.js';
 import { fetchInternalMediaReadiness } from '../../src/infrastructure/clients/media-client.js';
 import { getAiTranscriptionProfile } from '../../src/infrastructure/clients/ai-transcription-client.js';
 
@@ -84,6 +85,86 @@ describe('Transcription commands on the normal development Course database', () 
     await expect(service.mutate(courseId, lessonId, original.id, 'save', { ...save, segments: [{ start: 0, end: 2, text: 'changed intent' }] }, actor)).rejects.toThrow('COMMAND_REUSED');
     const list = await service.list(courseId, lessonId, actor);
     expect(list.transcripts.find(row => row.id === child.transcriptId)?.selected).toBe(true);
+  });
+  it('rolls back draft selection when the approval write fails inside the real database transaction', async () => {
+    const row = await db.lessonTranscript.create({ data: { lessonId, sourceType: 'MANUAL', status: 'READY', reviewStatus: 'PENDING',
+      language: 'en', fullText: 'Approval rollback fixture', durationSec: 10, durationExactSec: 9.25, segments: [] } });
+    await db.lesson.update({ where: { id: lessonId }, data: { transcriptSelections: { en: 'previous-selection' } } });
+    const commandId = crypto.randomUUID();
+    const expectedRevision = await revision();
+    const originalTransaction = db.$transaction.bind(db);
+    let selectionWritten = false, approvalWritten = false;
+    const transactionSpy = vi.spyOn(db, '$transaction').mockImplementation(async (...args: any[]) => {
+      const [callback, options] = args;
+      if (typeof callback !== 'function') return originalTransaction(...args as [any, any]);
+      return originalTransaction((tx: any) => callback(new Proxy(tx, {
+        get(target, property) {
+          if (property === 'lesson') {
+            const delegate = Reflect.get(target, property, target);
+            return new Proxy(delegate, {
+              get(model, method) {
+                if (method === 'update') return async (input: any) => {
+                  const updated = await model.update(input);
+                  if (input.data.transcriptSelections) selectionWritten = true;
+                  return updated;
+                };
+                const value = Reflect.get(model, method, model);
+                return typeof value === 'function' ? value.bind(model) : value;
+              },
+            });
+          }
+          if (property === 'lessonTranscript') {
+            const delegate = Reflect.get(target, property, target);
+            return new Proxy(delegate, {
+              get(model, method) {
+                if (method === 'update') return async (input: any) => {
+                  const updated = await model.update(input);
+                  if (input.data.reviewStatus === 'APPROVED') {
+                    approvalWritten = true;
+                    throw new Error('injected approval write failure');
+                  }
+                  return updated;
+                };
+                const value = Reflect.get(model, method, model);
+                return typeof value === 'function' ? value.bind(model) : value;
+              },
+            });
+          }
+          const value = Reflect.get(target, property, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      })), options);
+    });
+    try {
+      await expect(service.mutate(courseId, lessonId, row.id, 'review', {
+        commandId, expectedRevision, decision: 'APPROVED',
+      }, actor)).rejects.toThrow('injected approval write failure');
+      expect({ selectionWritten, approvalWritten }).toEqual({ selectionWritten: true, approvalWritten: true });
+      expect(await db.lesson.findUniqueOrThrow({ where: { id: lessonId } })).toMatchObject({
+        transcriptSelections: { en: 'previous-selection' },
+      });
+      expect(await db.lessonTranscript.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ reviewStatus: 'PENDING', reviewedBy: null });
+      expect(await db.course.findUniqueOrThrow({ where: { id: courseId } })).toMatchObject({ draftRevision: expectedRevision });
+      expect(await db.creatorWorkflowCommand.count({ where: { actorId: actor.userId, commandId } })).toBe(0);
+    } finally {
+      transactionSpy.mockRestore();
+    }
+  });
+  it('keeps legacy transcript review and draft selection in one version-bound command', async () => {
+    const row = await db.lessonTranscript.create({ data: { lessonId, sourceType: 'MANUAL', status: 'READY', reviewStatus: 'PENDING',
+      language: 'vi', mediaAssetId: mediaId, videoHash: 'a'.repeat(64), fullText: 'Legacy approval fixture', segments: [] } });
+    await db.lesson.update({ where: { id: lessonId }, data: { transcriptSelections: { vi: 'previous-selection' } } });
+    const expectedRevision = await revision(), commandId = crypto.randomUUID();
+    const command = { transcriptId: row.id, decision: 'APPROVED', commandId, expectedRevision };
+    const legacy = new TranscriptCommandService(db);
+
+    const result = await legacy.review(lessonId, actor.userId, actor.userRole, '', command);
+    const replay = await legacy.review(lessonId, actor.userId, actor.userRole, '', command);
+
+    expect(result).toMatchObject({ statusCode: 200, data: { id: row.id, reviewStatus: 'APPROVED' } });
+    expect(replay).toMatchObject({ statusCode: 200, data: { id: row.id, reviewStatus: 'APPROVED' } });
+    expect((await db.lesson.findUniqueOrThrow({ where: { id: lessonId } })).transcriptSelections).toEqual({ vi: row.id });
+    expect(await revision()).toBe(expectedRevision + 1);
   });
   it('rejects malformed timestamps, foreign owners, suspended credentials and frozen artifacts', async () => {
     const row = await db.lessonTranscript.findFirstOrThrow({ where: { lessonId } });

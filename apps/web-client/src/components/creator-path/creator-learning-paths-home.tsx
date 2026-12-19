@@ -5,9 +5,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, BookOpenCheck, CalendarDays, EyeOff, FileText, Layers3, Plus, RefreshCw, Route, Search, Trash2 } from 'lucide-react';
-import type { CreatorLearningPathDocument, CreatorLearningPathOwnerDto } from '@lms/types';
-import { createCreatorLearningPathAction, deleteCreatorLearningPathAction, listCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
+import type { CreatorLearningPathDocument, CreatorLearningPathOwnerDto, CreatorLearningPathReferencesDto } from '@lms/types';
+import { createCreatorLearningPathAction, deleteCreatorLearningPathAction, getCreatorLearningPathReferencesAction, listCreatorLearningPathsAction } from '@/app/actions/creator-learning-path';
 import { filterAndSortCreatorPaths, summarizeCreatorPaths, type PathListSort, type PathListStatus } from '@/lib/creator/learning-path-list';
+import { createCreatorPathDocument } from './creator-learning-path-assembly';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { CreatorLearningPathCardThumbnail } from '@/components/creator-path/creator-learning-path-card-thumbnail';
@@ -41,9 +42,12 @@ function formatUpdatedDate(value: string): string {
   return new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Bangkok' }).format(date);
 }
 
-export function CreatorLearningPathsHome() {
+export function CreatorLearningPathsHome({ initialContentId }: { initialContentId?: string }) {
   const router = useRouter();
   const [paths, setPaths] = useState<CreatorLearningPathOwnerDto[]>([]);
+  const [selectedContent, setSelectedContent] = useState<CreatorLearningPathReferencesDto['contents'][number] | null>(null);
+  const [targetPathId, setTargetPathId] = useState('');
+  const [contentSelectionError, setContentSelectionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [hasCreateRetry, setHasCreateRetry] = useState(false);
@@ -56,7 +60,7 @@ export function CreatorLearningPathsHome() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<PathListStatus>('all');
   const [sort, setSort] = useState<PathListSort>('updated-desc');
-  const createRetry = useRef<{ commandId: string; document: CreatorLearningPathDocument } | null>(null);
+  const createRetry = useRef<{ commandId: string; document: CreatorLearningPathDocument; contentId: string | null } | null>(null);
   const pendingDelete = useRef<{ pathId: string; revision: number; commandId: string } | null>(null);
   const summary = useMemo(() => summarizeCreatorPaths(paths), [paths]);
   const visiblePaths = useMemo(() => filterAndSortCreatorPaths(paths, { query, status, sort }), [paths, query, status, sort]);
@@ -69,7 +73,8 @@ export function CreatorLearningPathsHome() {
 
   useEffect(() => {
     let active = true;
-    void listCreatorLearningPathsAction().then((result) => {
+    const referencesPromise = initialContentId ? getCreatorLearningPathReferencesAction() : Promise.resolve(null);
+    void Promise.all([listCreatorLearningPathsAction(), referencesPromise]).then(([result, referencesResult]) => {
       if (!active) return;
       if (!result.success || !result.data) {
         setError(safeCreatorActionError(result.code, 'Chưa tải được danh sách lộ trình.'));
@@ -78,17 +83,33 @@ export function CreatorLearningPathsHome() {
       }
       setError(null);
       setPaths(result.data);
+      setTargetPathId((current) => current || result.data?.[0]?.id || '');
       setHasLoaded(true);
       setLoading(false);
+      if (initialContentId && referencesResult) {
+        if (referencesResult.success && referencesResult.data) {
+          const content = referencesResult.data.contents.find((item) => item.id === initialContentId);
+          setSelectedContent(content ?? null);
+          setContentSelectionError(content ? null : 'Không tìm thấy Content trong thư viện riêng của bạn. Hãy tải lại danh sách Content.');
+        } else {
+          setContentSelectionError(safeCreatorActionError(referencesResult.code, 'Chưa xác minh được Content. Hãy thử tải lại trang.'));
+        }
+      }
     }).catch(() => {
       if (active) { setError('Không thể kết nối để tải lộ trình.'); setLoading(false); }
     });
     return () => { active = false; };
-  }, [attempt]);
+  }, [attempt, initialContentId]);
 
   async function createPath() {
     if (creating) return;
-    const command = createRetry.current ?? { commandId: crypto.randomUUID(), document: EMPTY_DOCUMENT };
+    const command = createRetry.current?.contentId === (selectedContent?.id ?? null)
+      ? createRetry.current
+      : {
+          commandId: crypto.randomUUID(),
+          document: selectedContent ? createCreatorPathDocument(selectedContent) : EMPTY_DOCUMENT,
+          contentId: selectedContent?.id ?? null,
+        };
     createRetry.current = command;
     setHasCreateRetry(true);
     setCreating(true);
@@ -107,6 +128,15 @@ export function CreatorLearningPathsHome() {
     } finally {
       setCreating(false);
     }
+  }
+
+  function openTargetPath() {
+    if (!selectedContent || !targetPathId) return;
+    const target = paths.find((path) => path.id === targetPathId);
+    if (!target) return;
+    const alreadyAdded = target.document.stages.some((stage) => stage.entries.some((entry) => entry.kind === 'CONTENT' && entry.contentId === selectedContent.id));
+    const href = `/creator/studio/learning-paths/${encodeURIComponent(target.id)}`;
+    router.push(alreadyAdded ? href : `${href}?contentId=${encodeURIComponent(selectedContent.id)}`);
   }
 
   async function deletePath(): Promise<boolean> {
@@ -154,6 +184,20 @@ export function CreatorLearningPathsHome() {
 
       {notice && <p role="status" aria-live="polite" className="rounded-lg border border-success/20 bg-success/5 p-4 text-sm text-foreground">{notice}</p>}
       {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div>}
+
+      {initialContentId && <section aria-label="Thêm Content vào lộ trình" className="flex flex-col gap-3 rounded-xl border border-border/70 bg-white/70 p-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <h2 className="font-semibold">Thêm Content vào lộ trình</h2>
+          {selectedContent ? <p className="truncate text-sm text-muted-foreground">{selectedContent.title}</p> : <p role={contentSelectionError ? 'alert' : 'status'} className="text-sm text-muted-foreground">{contentSelectionError || 'Đang xác minh Content…'}</p>}
+        </div>
+        {selectedContent && <div className="flex flex-wrap items-end gap-2">
+          {paths.length > 0 && <label className="space-y-1 text-sm font-medium">Lộ trình
+            <Select aria-label="Lộ trình để thêm Content" value={targetPathId} onChange={(event) => setTargetPathId(event.currentTarget.value)} options={paths.map((path) => ({ value: path.id, label: path.document.title }))} className="min-w-56" />
+          </label>}
+          {paths.length > 0 && <Button type="button" variant="outline" disabled={!targetPathId} onClick={openTargetPath}>{paths.find((path) => path.id === targetPathId)?.document.stages.some((stage) => stage.entries.some((entry) => entry.kind === 'CONTENT' && entry.contentId === selectedContent.id)) ? 'Mở lộ trình' : 'Thêm vào lộ trình'}</Button>}
+          <Button type="button" onClick={() => void createPath()} disabled={creating} loading={creating}>Tạo lộ trình với Content này</Button>
+        </div>}
+      </section>}
 
       <section aria-label="Thống kê lộ trình" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         {stats.map(({ label, value, icon: Icon, iconClassName }) => (

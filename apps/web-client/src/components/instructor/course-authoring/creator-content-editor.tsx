@@ -13,17 +13,15 @@ import {
   FileText,
   Film,
   Loader2,
-  Save,
   UploadCloud,
   Video,
   X,
 } from 'lucide-react';
-import type { CreatorContentDocument, CreatorContentPractice } from '@lms/types';
+import type { CreatorContentPractice } from '@lms/types';
 import {
-  createCourseAction, getCourseByIdAction, getCourseCurriculumAction, updateCourseAction,
+  createCourseAction, getCourseByIdAction, getCourseCurriculumAction, saveContentDraftAction,
 } from '@/app/actions/instructor/courses';
 import { confirmMediaUploadAction, getMediaAssetAction, requestMediaUploadAction } from '@/app/actions/instructor/media';
-import { updateLessonAction } from '@/app/actions/instructor/curriculum';
 import type { CourseDto, LessonDto } from '@/app/actions/instructor/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -53,7 +51,6 @@ import {
   formatVideoFormatLabel,
   getContentStepStatuses,
   normalizeContentWizardStep,
-  practiceIsSaved,
   readLocalContentDraft,
   validateContentStep,
   writeLocalContentDraft,
@@ -115,20 +112,24 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [areaErrors, setAreaErrors] = useState<AreaErrors>({});
   const [progress, setProgress] = useState(0);
-  const [conflict, setConflict] = useState(false);
+  const [conflictId, setConflictId] = useState<string | null>(null);
+  const conflict = conflictId !== null;
   const [transcriptDirty, setTranscriptDirty] = useState(false);
   const [currentStep, setCurrentStep] = useState<ContentWizardStep>(1);
   const [videoMeta, setVideoMeta] = useState<ContentVideoMetadata | null>(null);
   const [pdfMeta, setPdfMeta] = useState<{ filename: string; mimeType: string; size: number } | null>(null);
   const [step2PreviewStatus, setStep2PreviewStatus] = useState<CreatorVideoPreviewStatus>('loading');
-  const [autosaveNote, setAutosaveNote] = useState('');
+  const [saveFailed, setSaveFailed] = useState(false);
+  const command = useRef<{ payload: string; id: string } | null>(null);
+  const stepRef = useRef<ContentWizardStep>(1);
   const localRestoredRef = useRef(false);
 
   const locked = Boolean(course?.reviewStatus === 'SUBMITTED' || course?.reviewStatus === 'APPROVED');
   const busy = Boolean(operation) && operation !== 'autosave';
   const fingerprint = JSON.stringify({ values, practices });
-  const dirty = savedFingerprint ? fingerprint !== savedFingerprint || transcriptDirty
-    : Boolean(values.title || values.description || values.body || practices.length || values.attachments.length || values.mediaAssetId || values.youtubeUrl);
+  const changed = savedFingerprint ? fingerprint !== savedFingerprint
+    : fingerprint !== JSON.stringify({ values: contentEditorValues(), practices: [] });
+  const dirty = changed || transcriptDirty;
 
   const storageKey = useMemo(
     () => (accountId ? contentDraftStorageKey(accountId, course?.id ?? courseId) : null),
@@ -159,16 +160,21 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
     if (typeof window === 'undefined') return;
     const param = new URLSearchParams(window.location.search).get('step');
     if (param === null) return;
-    return scheduleTask(() => setCurrentStep(normalizeContentWizardStep(param)));
+    return scheduleTask(() => {
+      stepRef.current = normalizeContentWizardStep(param);
+      setCurrentStep(stepRef.current);
+    });
   }, []);
 
   // Restore partial local edits on /contents/create before a server draft exists.
   useEffect(() => {
     if (courseId || courseRef.current || !storageKey || localRestoredRef.current) return;
-    localRestoredRef.current = true;
     const snapshot = readLocalContentDraft(storageKey);
     if (!snapshot) return;
     return scheduleTask(() => {
+      localRestoredRef.current = true;
+      creationKey.current = snapshot.creationKey ?? null;
+      if (snapshot.practices) setPractices(snapshot.practices);
       setValues((current) => {
         const hasTyped = Boolean(current.title || current.description || current.body || current.mediaAssetId || current.youtubeUrl);
         return hasTyped ? current : snapshot.values;
@@ -180,23 +186,25 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
   useEffect(() => {
     if (!storageKey || loading || loadError || locked) return;
     if (!dirty) {
-      clearLocalContentDraft(storageKey);
+      if (courseId || courseRef.current || localRestoredRef.current) clearLocalContentDraft(storageKey);
       return;
     }
     const timer = setTimeout(() => {
       writeLocalContentDraft(storageKey, {
         version: 1,
+        creationKey: creationKey.current ?? undefined,
+        practices,
         baseRevision: courseRef.current?.draftRevision ?? 0,
         values,
         savedAt: new Date().toISOString(),
       });
     }, 500);
     return () => clearTimeout(timer);
-  }, [storageKey, values, dirty, loading, loadError, locked]);
+  }, [storageKey, values, practices, dirty, loading, loadError, locked, courseId]);
 
   // Load existing Content draft and curriculum on open/reopen.
   useEffect(() => {
-    if (!courseId) return;
+    if (!courseId || !accountId) return;
     let active = true;
     void Promise.all([getCourseByIdAction(courseId), getCourseCurriculumAction(courseId)]).then(([result, curriculum]) => {
       if (!active) return;
@@ -209,13 +217,17 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
       primaryRef.current = nextPrimary;
       setPrimary(nextPrimary);
       const nextValues = contentEditorValues(result.data, nextPrimary.lesson);
-      const nextPractices = result.data.authoringDraft?.creatorContentDocument?.practice ?? [];
-      setValues(nextValues); setPractices(nextPractices); setSavedPractices(nextPractices);
+      const nextPractices = result.data.authoringDraft?.creatorContentPartial?.practices ?? result.data.authoringDraft?.creatorContentDocument?.practice ?? [];
+      const snapshot = accountId ? readLocalContentDraft(contentDraftStorageKey(accountId, courseId)) : null;
+      const recover = snapshot && snapshot.baseRevision === result.data.draftRevision;
+      setValues(recover ? snapshot.values : nextValues);
+      setPractices(recover ? snapshot.practices ?? nextPractices : nextPractices);
+      setSavedPractices(nextPractices);
       setSavedFingerprint(JSON.stringify({ values: nextValues, practices: nextPractices }));
       setLoadError(false);
     }).catch(() => { if (active) setLoadError(true); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [courseId, retry, rememberCourse]);
+  }, [courseId, retry, rememberCourse, accountId]);
 
   // Restore Media asset metadata (filename, format, size, status) when reopening a draft with uploaded video/PDF.
   useEffect(() => {
@@ -305,126 +317,109 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
   const ensureDraft = useCallback(async (draftValues: ContentEditorValues): Promise<{ course: CourseDto; primary: PrimaryLesson } | null> => {
     if (courseRef.current && primaryRef.current) return { course: courseRef.current, primary: primaryRef.current };
     if (!accountId) { fail('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'); return null; }
-    if (draftValues.title.trim().length < 3 || draftValues.title.trim().length > 150 || draftValues.description.trim().length < 10 || draftValues.description.trim().length > 4000) {
-      const step1 = validateContentStep(1, draftValues, [], []);
-      setErrors((current) => ({ ...current, ...step1.errors }));
-      setCurrentStep(1);
-      syncWizardUrl(1);
-      requestAnimationFrame(() => document.getElementById('content-title')?.focus());
-      return null;
-    }
-    // Retain the same creation command across a lost response and retry; never create a replacement draft.
     if (!creationKey.current) {
       creationKey.current = crypto.randomUUID();
+      writeLocalContentDraft(contentDraftStorageKey(accountId), {
+        version: 1, creationKey: creationKey.current, baseRevision: 0, values: draftValues,
+        practices, savedAt: new Date().toISOString(),
+      });
     }
     const previous = await getCourseByIdAction(creationKey.current);
+    if (previous.success && previous.data && (previous.data.draftRevision ?? 0) > 0) {
+      syncWizardUrl(stepRef.current, previous.data.id);
+      setConflictId(previous.data.id);
+      return null;
+    }
     let id = previous.success && previous.data?.creatorResourceKind === 'CONTENT' ? previous.data.id : null;
     if (!id) {
       if (previous.code !== 404) { fail('Chưa xác nhận được trạng thái bản nháp. Hãy thử lại khi kết nối ổn định.'); return null; }
-      const created = await createCourseAction(draftValues.title.trim(), draftValues.description.trim(), 'CONTENT', creationKey.current, undefined, draftValues.format);
+      const created = await createCourseAction(draftValues.title.trim().length >= 3 ? draftValues.title.trim() : 'Bản nháp chưa đặt tên', draftValues.description.trim(), 'CONTENT', creationKey.current, undefined, draftValues.format);
       if (!created.success || !created.courseId) { fail('Chưa tạo được bản nháp. Dữ liệu đã nhập vẫn được giữ; hãy thử lại.'); return null; }
       id = created.courseId;
     }
     const [result, curriculum] = await Promise.all([getCourseByIdAction(id), getCourseCurriculumAction(id)]);
     const nextPrimary = curriculum.data?.chapters.flatMap((chapter) => chapter.lessons.map((lesson) => ({ chapterId: chapter.id, lesson })))[0];
     if (!result.success || !result.data || !curriculum.success || !nextPrimary) { fail('Chưa tải được bản nháp vừa tạo. Hãy thử lại; dữ liệu đang nhập vẫn được giữ.'); return null; }
+    if (result.data.draftRevision !== 0) {
+      setConflictId(result.data.id);
+      return null;
+    }
     rememberCourse(result.data); primaryRef.current = nextPrimary; setPrimary(nextPrimary);
-    syncWizardUrl(currentStep, result.data.id);
+    clearLocalContentDraft(contentDraftStorageKey(accountId));
+    syncWizardUrl(stepRef.current, result.data.id);
     return { course: result.data, primary: nextPrimary };
-  }, [accountId, currentStep, rememberCourse, syncWizardUrl]);
+  }, [accountId, practices, rememberCourse, syncWizardUrl]);
 
-  const persist = useCallback(async (
-    document: CreatorContentDocument,
-    target: CourseDto,
-    sourceValues: ContentEditorValues,
-    { silent = false }: { silent?: boolean } = {},
-  ) => {
-    const draft = target.authoringDraft;
-    const result = await updateCourseAction(target.id, {
-      title: document.title, description: document.description, level: sourceValues.level,
+  const persist = useCallback(async (target: CourseDto, input: ContentEditorValues, items: CreatorContentPractice[]) => {
+    const source = primaryRef.current;
+    const promise = target.authoringDraft?.promise ?? {
+      outcomes: [], targetLearners: [], prerequisites: [], workload: 'Một bài học',
+      guidedLearningMinutes: null, optionalPracticeMinutes: null, completionSummary: 'Hoàn thành bài học.',
+    };
+    if (!source) return false;
+    const { document } = buildContentDocument(input, source.lesson.id, items);
+    const request = {
       expectedRevision: target.draftRevision ?? 0,
-      authoringDraft: {
-        ...draft,
-        creatorContentFormat: sourceValues.format, creatorContentDocument: document,
-        promise: {
-          ...(draft?.promise ?? { outcomes: [], targetLearners: ['Người học quan tâm đến chủ đề này'], prerequisites: [], workload: 'Một bài học', completionSummary: 'Xem hoặc đọc bài học chính.' }),
-          language: sourceValues.language,
-          guidedLearningMinutes: draft?.promise?.guidedLearningMinutes ?? null,
-          optionalPracticeMinutes: draft?.promise?.optionalPracticeMinutes ?? null,
-        },
-        completionPolicy: {
-          requiredAssessmentKeys: draft?.completionPolicy.requiredAssessmentKeys ?? [],
-          outcomeMappings: (draft?.completionPolicy.outcomeMappings ?? []).map((mapping) => ({ ...mapping, assessmentEvidence: mapping.assessmentEvidence ?? [] })),
-        },
+      metadata: {
+        title: input.title.trim().length >= 3 ? input.title.trim() : 'Bản nháp chưa đặt tên',
+        description: input.description.trim(), level: input.level,
       },
-    });
-    if (!result.success || !result.data) {
-      if (result.code === 409) setConflict(true);
-      if (!silent) {
-        fail(safeCreatorActionError(result.code, 'Chưa lưu được Content. Dữ liệu đang nhập vẫn được giữ; hãy thử lại.'));
-      }
+      authoringDraft: {
+        creatorContentFormat: input.format,
+        ...(document ? { creatorContentDocument: document } : { creatorContentPartial: { values: input, practices: items } }),
+        promise: { ...promise, language: input.language },
+      },
+    };
+    const payload = JSON.stringify(request);
+    if (command.current?.payload !== payload) command.current = { payload, id: crypto.randomUUID() };
+    const result = await saveContentDraftAction(target.id, { ...request, commandId: command.current.id });
+    if (!result.success || result.data?.courseId !== target.id || result.data.draftRevision !== request.expectedRevision + 1) {
+      if (result.code === 409) setConflictId(target.id);
       return false;
     }
-    rememberCourse(result.data);
-    setSavedPractices(document.practice);
-    const previous = primaryRef.current;
-    if (previous) {
-      const lesson = document.lesson;
-      const next = { ...previous, lesson: {
-        ...previous.lesson,
-        title: lesson.title,
-        sourceType: lesson.format === 'VIDEO' && lesson.source.kind === 'YOUTUBE' ? 'YOUTUBE' as const : 'UPLOAD' as const,
-        mediaAssetId: lesson.format === 'VIDEO' && lesson.source.kind === 'MEDIA' ? lesson.source.mediaAssetId : null,
-        videoUrl: lesson.format === 'VIDEO' && lesson.source.kind === 'YOUTUBE' ? lesson.source.url : null,
-        content: lesson.format === 'ARTICLE' && lesson.source.kind === 'TEXT' ? lesson.source.body : null,
+    rememberCourse({ ...target, ...result.data });
+    if (document || (input.format === 'VIDEO' && input.videoKind === 'MEDIA' && input.mediaAssetId)) {
+      const youtube = input.format === 'VIDEO' && input.videoKind === 'YOUTUBE';
+      const next: PrimaryLesson = { ...source, lesson: {
+        ...source.lesson, title: request.metadata.title, sourceType: youtube ? 'YOUTUBE' : 'UPLOAD',
+        mediaAssetId: input.format === 'VIDEO' && !youtube ? input.mediaAssetId : null,
+        videoUrl: youtube ? input.youtubeUrl.trim() : null,
+        content: input.format === 'ARTICLE' && input.articleSource === 'TEXT' ? input.body : null,
       } };
       primaryRef.current = next;
       setPrimary(next);
     }
-    if (accountId) clearLocalContentDraft(contentDraftStorageKey(accountId, result.data.id));
-    if (accountId && !courseId) clearLocalContentDraft(contentDraftStorageKey(accountId, undefined));
-    const timeLabel = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }).format(new Date());
-    setAutosaveNote(`Đã lưu nháp lúc ${timeLabel}`);
+    setSavedPractices(items);
+    setSavedFingerprint(JSON.stringify({ values: input, practices: items }));
+    setSaveFailed(false);
+    setNotice(null);
+    if (accountId && !courseId) clearLocalContentDraft(contentDraftStorageKey(accountId));
     return true;
   }, [accountId, courseId, rememberCourse]);
 
-  // Debounced autosave to server once Steps 1 & 2 are valid, preserving unsaved Step 4 practices safely.
+  const save = useCallback(async () => {
+    if (inFlight.current || locked || conflict || !changed) return false;
+    inFlight.current = true;
+    setOperation('autosave');
+    let saved = false;
+    try {
+      const target = await ensureDraft(values);
+      saved = !!target && await persist(target.course, values, practices);
+      return saved;
+    } catch {
+      return false;
+    } finally {
+      setSaveFailed(!saved);
+      inFlight.current = false;
+      setOperation('');
+    }
+  }, [changed, locked, conflict, ensureDraft, persist, values, practices]);
+
   useEffect(() => {
-    if (loading || loadError || locked || conflict || !dirty || transcriptDirty || busy || inFlight.current) return;
-    const step1 = validateContentStep(1, values, practices, savedPractices);
-    const step2 = validateContentStep(2, values, practices, savedPractices);
-    const step3 = validateContentStep(3, values, practices, savedPractices);
-    if (!step1.valid || !step2.valid || !step3.valid) return;
-
-    const timer = setTimeout(() => {
-      if (inFlight.current || locked || conflict || transcriptDirty) return;
-      const allPracticesClean = practices.every((practice) => practiceIsSaved(practice, savedPractices))
-        && practices.length === savedPractices.length;
-      const practicesToPersist = allPracticesClean ? practices : savedPractices;
-      const candidate = buildContentDocument(values, primaryRef.current?.lesson.id ?? '00000000-0000-4000-8000-000000000001', practicesToPersist);
-      if (!candidate.document) return;
-
-      inFlight.current = true;
-      setOperation('autosave');
-      void (async () => {
-        try {
-          const target = await ensureDraft(values);
-          if (!target) return;
-          const built = buildContentDocument(values, target.primary.lesson.id, practicesToPersist).document;
-          if (!built) return;
-          const saved = await persist(built, target.course, values, { silent: true });
-          if (saved && allPracticesClean) {
-            setSavedFingerprint(JSON.stringify({ values, practices }));
-          }
-        } finally {
-          inFlight.current = false;
-          setOperation((current) => (current === 'autosave' ? '' : current));
-        }
-      })();
-    }, 2_200);
-
+    if (loading || loadError || locked || conflict || !changed || operation || saveFailed || !accountId) return;
+    const timer = setTimeout(() => void save(), 850);
     return () => clearTimeout(timer);
-  }, [loading, loadError, locked, conflict, dirty, transcriptDirty, busy, values, practices, savedPractices, ensureDraft, persist]);
+  }, [loading, loadError, locked, conflict, changed, operation, saveFailed, accountId, save]);
 
   function focusFirstStepError(step: ContentWizardStep, stepErrors: Record<string, string>) {
     requestAnimationFrame(() => {
@@ -442,120 +437,24 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
   }
 
   function goToStep(targetStep: ContentWizardStep) {
-    if (targetStep === currentStep) return;
-    if (targetStep < currentStep) {
-      setCurrentStep(targetStep);
-      syncWizardUrl(targetStep);
+    if (targetStep === currentStep || busy) return;
+    if (transcriptDirty) {
+      fail('Hãy lưu hoặc hủy chỉnh sửa transcript trước khi chuyển bước.');
       return;
     }
-
-    // Validate required steps along the forward path (Steps 1 & 2, plus Step 3 attachments if invalid).
-    for (let step = 1 as ContentWizardStep; step < targetStep; step = (step + 1) as ContentWizardStep) {
-      if (step === 1 || step === 2 || step === 3) {
-        const result = validateContentStep(step, values, practices, savedPractices, transcriptDirty);
-        if (!result.valid) {
-          setErrors((current) => ({ ...current, ...result.errors }));
-          if (step === 2 && result.errors.video) setAreaErrors((current) => ({ ...current, video: result.errors.video }));
-          if (step === 2 && result.errors.pdf) setAreaErrors((current) => ({ ...current, pdf: result.errors.pdf }));
-          if (step === 3 && result.errors.attachments) setAreaErrors((current) => ({ ...current, attachment: result.errors.attachments }));
-          setCurrentStep(step);
-          syncWizardUrl(step);
-          focusFirstStepError(step, result.errors);
-          return;
-        }
-      }
-    }
-
+    stepRef.current = targetStep;
     setCurrentStep(targetStep);
     syncWizardUrl(targetStep);
-  }
-
-  async function saveDraftExplicitly() {
-    if (inFlight.current || locked || conflict) return;
-    const step1 = validateContentStep(1, values, practices, savedPractices);
-    const step2 = validateContentStep(2, values, practices, savedPractices);
-    const step3 = validateContentStep(3, values, practices, savedPractices);
-    if (!step1.valid || !step2.valid || !step3.valid) {
-      const firstFail: ContentWizardStep = !step1.valid ? 1 : !step2.valid ? 2 : 3;
-      const merged = { ...step1.errors, ...step2.errors, ...step3.errors };
-      setErrors((current) => ({ ...current, ...merged }));
-      if (merged.video) setAreaErrors((current) => ({ ...current, video: merged.video }));
-      if (merged.pdf) setAreaErrors((current) => ({ ...current, pdf: merged.pdf }));
-      if (merged.attachments) setAreaErrors((current) => ({ ...current, attachment: merged.attachments }));
-      setCurrentStep(firstFail);
-      syncWizardUrl(firstFail);
-      focusFirstStepError(firstFail, merged);
-      return;
-    }
-
-    inFlight.current = true;
-    setOperation('draft');
-    setNotice(null);
-    try {
-      const target = await ensureDraft(values);
-      if (!target) return;
-      const allPracticesClean = practices.every((practice) => practiceIsSaved(practice, savedPractices))
-        && practices.length === savedPractices.length;
-      const practicesToPersist = allPracticesClean ? practices : savedPractices;
-      const built = buildContentDocument(values, target.primary.lesson.id, practicesToPersist);
-      if (!built.document) {
-        setErrors((current) => ({ ...current, ...built.errors }));
-        return;
-      }
-      if (!await persist(built.document, target.course, values)) return;
-      if (allPracticesClean) setSavedFingerprint(fingerprint);
-      toast('success', 'Đã lưu bản nháp Content.');
-    } catch {
-      fail('Chưa lưu được bản nháp. Dữ liệu đang nhập vẫn được giữ; hãy thử lại.');
-    } finally {
-      inFlight.current = false;
-      setOperation('');
-    }
-  }
-
-  async function savePractice(key: string) {
-    if (inFlight.current || locked || conflict) return false;
-    const candidate = practices.flatMap((practice) => {
-      if (practice.key === key) return [practice];
-      const saved = savedPractices.find((item) => item.key === practice.key);
-      return saved ? [saved] : [];
-    });
-    const checked = buildContentDocument(values, primaryRef.current?.lesson.id ?? '00000000-0000-4000-8000-000000000001', candidate);
-    if (!checked.document) {
-      setErrors(checked.errors);
-      const firstInvalid = findFirstInvalidStep(values, candidate, candidate);
-      if (firstInvalid === 1 || firstInvalid === 2) {
-        setCurrentStep(firstInvalid);
-        syncWizardUrl(firstInvalid);
-        focusFirstStepError(firstInvalid, checked.errors);
-      } else {
-        setAreaErrors((current) => ({ ...current, practice: 'Hãy hoàn tất thông tin bài thực hành hợp lệ trước khi lưu.' }));
-      }
-      return false;
-    }
-    inFlight.current = true; setOperation(`practice:${key}`); setNotice(null); clearAreaError('practice');
-    try {
-      const target = await ensureDraft(values);
-      if (!target) return false;
-      const document = buildContentDocument(values, target.primary.lesson.id, candidate).document!;
-      if (!await persist(document, target.course, values)) return false;
-      const nextPractices = practices.map((practice, order) => ({ ...(practice.key === key ? document.practice.find((item) => item.key === key)! : practice), order }));
-      setPractices(nextPractices);
-      if (nextPractices.every((practice) => practiceIsSaved(practice, document.practice))) setSavedFingerprint(JSON.stringify({ values, practices: nextPractices }));
-      return true;
-    } catch {
-      setAreaErrors((current) => ({ ...current, practice: 'Chưa xác nhận được kết quả lưu bài thực hành. Dữ liệu đang nhập vẫn được giữ.' }));
-      return false;
-    }
-    finally { inFlight.current = false; setOperation(''); }
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('fieldset section h2')?.focus());
   }
 
   async function finish() {
     if (inFlight.current || locked || conflict) return;
-    const invalidStep = findFirstInvalidStep(values, practices, savedPractices, transcriptDirty);
+    const fullCheck = buildContentDocument(values, primaryRef.current?.lesson.id ?? '00000000-0000-4000-8000-000000000001', practices);
+    const invalidStep = findFirstInvalidStep(values, practices, practices, transcriptDirty)
+      ?? (fullCheck.document ? null : fullCheck.errors.practice ? 4 : fullCheck.errors.attachments ? 3 : 2);
     if (invalidStep !== null) {
-      const stepValidation = validateContentStep(invalidStep, values, practices, savedPractices, transcriptDirty);
-      const fullCheck = buildContentDocument(values, primaryRef.current?.lesson.id ?? '00000000-0000-4000-8000-000000000001', practices);
+      const stepValidation = validateContentStep(invalidStep, values, practices, practices, transcriptDirty);
       const mergedErrors = { ...fullCheck.errors, ...stepValidation.errors };
       setErrors(mergedErrors);
       if (invalidStep === 2 && mergedErrors.video) setAreaErrors((current) => ({ ...current, video: mergedErrors.video }));
@@ -563,6 +462,7 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
       if (invalidStep === 3 && mergedErrors.attachments) setAreaErrors((current) => ({ ...current, attachment: mergedErrors.attachments }));
       if (invalidStep === 4 && mergedErrors.practice) setAreaErrors((current) => ({ ...current, practice: mergedErrors.practice }));
       if (invalidStep === 5 && mergedErrors.transcript) setAreaErrors((current) => ({ ...current, transcript: mergedErrors.transcript }));
+      stepRef.current = invalidStep;
       setCurrentStep(invalidStep);
       syncWizardUrl(invalidStep);
       focusFirstStepError(invalidStep, mergedErrors);
@@ -573,13 +473,11 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
     try {
       const target = await ensureDraft(values);
       if (!target) return;
-      const document = buildContentDocument(values, target.primary.lesson.id, practices).document!;
-      if (!await persist(document, target.course, values)) return;
-      setSavedFingerprint(fingerprint);
+      if (changed && !await persist(target.course, values, practices)) { setSaveFailed(true); return; }
       navigating.current = true;
       toast('success', 'Đã lưu Content thành công.');
-      router.push(LIST_PATH);
-    } catch { fail('Chưa xác nhận được kết quả lưu Content. Dữ liệu đang nhập vẫn được giữ; hãy kiểm tra kết nối và thử lại.'); }
+      router.push(`/creator/studio/learning-paths?contentId=${encodeURIComponent(target.course.id)}`);
+    } catch { setSaveFailed(true); fail('Chưa xác nhận được kết quả lưu Content. Dữ liệu đang nhập vẫn được giữ; hãy kiểm tra kết nối và thử lại.'); }
     finally { inFlight.current = false; setOperation(''); }
   }
 
@@ -669,7 +567,7 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
       }
       const id = confirmed.data.id;
       let nextValues = values;
-      let courseForPersist = target.course;
+
 
       if (kind === 'video') {
         nextValues = { ...values, mediaAssetId: id, videoKind: 'MEDIA' };
@@ -683,16 +581,6 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
           status: 'UPLOADED',
           progress: 100,
         });
-        const updated = await updateLessonAction(target.course.id, target.primary.chapterId, target.primary.lesson.id, { mediaAssetId: id, videoUrl: null, sourceType: 'UPLOAD' });
-        const fresh = await getCourseByIdAction(target.course.id);
-        if (!updated.success || !fresh.success || !fresh.data) {
-          setAreaErrors((current) => ({ ...current, video: 'Video đã tải nhưng chưa xác nhận được liên kết với bài học. Hãy bấm Lưu nháp để thử lại.' }));
-          return;
-        }
-        rememberCourse(fresh.data);
-        courseForPersist = fresh.data;
-        const next = { ...target.primary, lesson: { ...target.primary.lesson, mediaAssetId: id, videoUrl: null, sourceType: 'UPLOAD' as const } };
-        primaryRef.current = next; setPrimary(next);
       } else if (kind === 'pdf') {
         const nextPdf = { mediaAssetId: id, filename: file.name };
         nextValues = { ...values, pdf: nextPdf };
@@ -705,14 +593,10 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
         change('attachments', nextAttachments);
       }
 
-      // Persist the uploaded asset into authoringDraft right away so reopening draft restores exact file & attachments.
-      const practicesToPersist = practices.every((practice) => practiceIsSaved(practice, savedPractices)) ? practices : savedPractices;
-      const built = buildContentDocument(nextValues, target.primary.lesson.id, practicesToPersist);
-      if (built.document) {
-        await persist(built.document, courseForPersist, nextValues, { silent: true });
-        if (practicesToPersist === practices) {
-          setSavedFingerprint(JSON.stringify({ values: nextValues, practices }));
-        }
+      try {
+        if (!await persist(target.course, nextValues, practices)) setSaveFailed(true);
+      } catch {
+        setSaveFailed(true);
       }
     } catch {
       setAreaErrors((current) => ({ ...current, [areaKey]: 'Không thể hoàn tất tải tệp. Dữ liệu đang nhập vẫn được giữ; hãy thử lại.' }));
@@ -735,28 +619,16 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
 
   const fieldError = (key: string) => errors[key] ? <p id={`content-${key}-error`} role="alert" className="text-sm text-destructive">{errors[key]}</p> : null;
   const uploadControl = (kind: 'video' | 'pdf' | 'attachment', label: string) => <div className="flex flex-wrap items-center gap-3">
-    <Button id={`content-${kind}-trigger`} type="button" variant="outline" onClick={() => document.getElementById(`content-upload-${kind}`)?.click()} disabled={busy || (kind === 'attachment' && values.attachments.length >= 10)}>
+    <Button id={`content-${kind}-trigger`} type="button" variant="outline" onClick={() => document.getElementById(`content-upload-${kind}`)?.click()} disabled={Boolean(operation) || (kind === 'attachment' && values.attachments.length >= 10)}>
       <UploadCloud aria-hidden="true" />{operation === `upload:${kind}` ? `Đang tải ${progress}%…` : label}
     </Button>
     <input id={`content-upload-${kind}`} type="file" accept={kind === 'video' ? '.mp4,.webm,.mov,.avi,video/mp4,video/webm,video/quicktime,video/x-msvideo' : '.pdf,application/pdf'} className="sr-only" tabIndex={-1} aria-hidden="true" disabled={busy} onChange={(event) => { void upload(kind, event.target.files?.[0]); event.currentTarget.value = ''; }} />
     <span className="text-xs text-muted-foreground">Tối đa 100 MiB / tệp</span>
   </div>;
 
-  const statusText = operation === 'autosave'
-    ? 'Đang tự động lưu…'
-    : busy
-      ? operation === 'finish'
-        ? 'Đang lưu Content…'
-        : operation === 'draft'
-          ? 'Đang lưu nháp…'
-          : operation.startsWith('practice:')
-            ? 'Đang lưu bài thực hành…'
-            : `Đang tải tệp ${progress}%…`
-      : notice?.type === 'error'
-        ? 'Chưa lưu thành công'
-        : dirty
-          ? 'Có thay đổi chưa lưu'
-          : autosaveNote || (course ? 'Đã lưu' : 'Chưa lưu');
+  const statusText = operation.startsWith('upload:') ? `Đang tải tệp ${progress}%…`
+    : operation ? 'Đang lưu…' : conflict ? 'Xung đột phiên bản'
+      : saveFailed ? 'Lưu thất bại' : dirty ? 'Có thay đổi chưa lưu' : course ? 'Đã lưu' : 'Chưa có thay đổi';
 
   return <div className="flex flex-col gap-6 pb-8">
     <PageHeader
@@ -765,19 +637,16 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
       description="Soạn thảo Content theo từng bước: thông tin, nội dung chính, tài liệu, bài thực hành và Transcript / Script."
       breadcrumb={<Link href={LIST_PATH} className="inline-flex items-center gap-2 hover:text-primary"><ArrowLeft className="size-4" />Danh sách Content</Link>}
       actions={<div className="flex flex-wrap items-center gap-3">
-        <span role="status" className="text-sm text-muted-foreground">{statusText}</span>
-        <Button type="button" variant="outline" onClick={() => void saveDraftExplicitly()} disabled={busy || locked || conflict} loading={operation === 'draft'}>
-          Lưu nháp
-        </Button>
-        <Button type="button" onClick={() => void finish()} disabled={busy || locked || conflict} loading={operation === 'finish'}>
-          <Save aria-hidden="true" />Lưu hoàn tất
-        </Button>
+        <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-medium text-primary">{course?.status === 'PUBLISHED' ? 'Bản nháp chỉnh sửa' : 'Bản nháp'}</span>
+        <span role="status" className="text-sm text-muted-foreground">{statusText}
+          {saveFailed && !operation && !conflict && <> — <Button type="button" variant="link" onClick={() => void save()}>Thử lại</Button></>}
+        </span>
       </div>}
     />
 
     {notice && (notice.type === 'info' ? <p role="status" className="rounded-xl border border-border bg-muted/50 p-4 text-sm">{notice.message}</p> : <StatusMessage type={notice.type} message={notice.message} />)}
     {locked && <p role="status" className="rounded-xl border border-border bg-muted/50 p-4 text-sm">Content đang được xét duyệt và tạm khóa chỉnh sửa. Bạn có thể xem thông tin hiện tại.</p>}
-    {conflict && <div role="alert" className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm"><p>Content đã thay đổi ở phiên khác. Dữ liệu đang nhập vẫn được giữ. Mở bản hiện tại để đối chiếu trước khi tiếp tục.</p><Button type="button" variant="link" asChild><a href={`${LIST_PATH}/${course?.id}`} target="_blank" rel="noreferrer">Mở bản hiện tại</a></Button></div>}
+    {conflict && <div role="alert" className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm"><p>Content đã thay đổi ở phiên khác. Dữ liệu đang nhập vẫn được giữ. Mở bản hiện tại để đối chiếu trước khi tiếp tục.</p><Button type="button" variant="link" asChild><a href={`${LIST_PATH}/${conflictId}`} target="_blank" rel="noreferrer">Mở bản hiện tại</a></Button></div>}
 
     <nav aria-label="Các bước tạo Content" className="rounded-2xl border border-border/60 bg-white/80 p-3 shadow-xs">
       <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
@@ -836,8 +705,8 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
 
       {currentStep === 1 && (
         <section id="content-basics" aria-labelledby="content-basics-heading" className="p-5 sm:p-8">
-          <h2 id="content-basics-heading" className="text-lg font-semibold">1. Thông tin cơ bản</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Giới thiệu ngắn gọn bài học và điều người học sẽ nhận được. Các trường có * là bắt buộc.</p>
+          <h2 tabIndex={-1} id="content-basics-heading" className="text-lg font-semibold">1. Thông tin cơ bản</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Giới thiệu ngắn gọn bài học và điều người học sẽ nhận được. Các trường có * cần hoàn tất trước khi xuất bản.</p>
           <div className="mt-6 grid gap-6 md:grid-cols-2">
             <div className="flex flex-col gap-2 md:col-span-2">
               <label htmlFor="content-title" className="text-sm font-semibold">Tên Content *</label>
@@ -890,7 +759,7 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
 
       {currentStep === 2 && (
         <section id="content-main" aria-labelledby="content-main-heading" className="p-5 sm:p-8">
-          <h2 id="content-main-heading" className="text-lg font-semibold">2. Nội dung chính</h2>
+          <h2 tabIndex={-1} id="content-main-heading" className="text-lg font-semibold">2. Nội dung chính</h2>
           <p className="mt-1 text-sm text-muted-foreground">Chọn định dạng bài học và tải lên hoặc nhập nội dung chính cho học viên.</p>
           <fieldset className="mt-5 flex flex-wrap gap-3">
             <legend className="mb-2 text-sm font-semibold">Dạng bài học *</legend>
@@ -975,7 +844,7 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
 
                       {values.mediaAssetId && (
                         <div className="space-y-2">
-                          <p className="text-xs font-medium text-muted-foreground">Xem trước video trực tiếp (có thể xem lại trước khi lưu hoặc hoàn tất Content)</p>
+                          <p className="text-xs font-medium text-muted-foreground">Xem trước video</p>
                           <CreatorVideoPreview
                             key={values.mediaAssetId}
                             mediaAssetId={values.mediaAssetId}
@@ -1000,7 +869,7 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
                       onChange={(event) => change('youtubeUrl', event.target.value)}
                       placeholder="https://www.youtube.com/watch?v=…"
                     />
-                    <p className="text-xs text-muted-foreground">Đường dẫn HTTPS hợp lệ từ YouTube sẽ được gắn khi bạn lưu Content.</p>
+                    <p className="text-xs text-muted-foreground">Đường dẫn YouTube hợp lệ sẽ được tự động lưu vào bản nháp.</p>
                     {(areaErrors.video || errors.video) && (
                       <p id="content-video-error" role="alert" className="text-sm text-destructive">{areaErrors.video || errors.video}</p>
                     )}
@@ -1072,7 +941,7 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
 
       {currentStep === 3 && (
         <section id="content-attachments" aria-labelledby="content-attachments-heading" className="p-5 sm:p-8">
-          <h2 id="content-attachments-heading" className="text-lg font-semibold">3. PDF đính kèm</h2>
+          <h2 tabIndex={-1} id="content-attachments-heading" className="text-lg font-semibold">3. PDF đính kèm</h2>
           <p className="mb-5 mt-1 text-sm text-muted-foreground">Tài liệu bổ sung cho bài học. Tối đa 10 PDF, không bắt buộc.</p>
           {uploadControl('attachment', 'Thêm PDF đính kèm')}
           {(areaErrors.attachment || errors.attachments) && (
@@ -1104,14 +973,14 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
 
       {currentStep === 4 && (
         <section id="content-practices" aria-labelledby="content-practices-heading" className="p-5 sm:p-8">
-          <h2 id="content-practices-heading" className="mb-1 text-lg font-semibold">4. Bài thực hành</h2>
-          <p className="mb-5 text-sm text-muted-foreground">Lưu từng bài khi hoàn tất. Sau khi xuất bản lộ trình, học viên có thể nộp bài để nhận phản hồi.</p>
+          <h2 tabIndex={-1} id="content-practices-heading" className="mb-1 text-lg font-semibold">4. Bài thực hành</h2>
+          <p className="mb-5 text-sm text-muted-foreground">Bài thực hành được lưu tự động. Sau khi xuất bản lộ trình, học viên có thể nộp bài để nhận phản hồi.</p>
           <CreatorContentPractices
             hideHeading
             practices={practices}
             savedPractices={savedPractices}
             onChange={(next) => { setPractices(next); setNotice(null); clearAreaError('practice'); }}
-            onSave={savePractice}
+            onSave={save}
             disabled={busy || locked || conflict}
             savingKey={operation.startsWith('practice:') ? operation.slice(9) : undefined}
           />
@@ -1123,7 +992,7 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
 
       {currentStep === 5 && (
         <section id="content-transcript" aria-labelledby="content-transcript-heading" className="p-5 sm:p-8">
-          <h2 id="content-transcript-heading" className="text-lg font-semibold">5. Transcript / Script</h2>
+          <h2 tabIndex={-1} id="content-transcript-heading" className="text-lg font-semibold">5. Transcript / Script</h2>
           <p className="mb-5 mt-1 text-sm text-muted-foreground">Transcript / Script gắn với video đã lưu. Tạo, nghe lại từng đoạn, lưu và duyệt trước khi sử dụng cho học viên.</p>
           {areaErrors.transcript && (
             <p role="alert" className="mb-4 text-sm text-destructive">{areaErrors.transcript}</p>
@@ -1169,16 +1038,13 @@ export function CreatorContentEditor({ courseId }: { courseId?: string }) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2.5">
-        <Button type="button" variant="ghost" onClick={() => void saveDraftExplicitly()} disabled={busy || locked || conflict} loading={operation === 'draft'}>
-          Lưu nháp
-        </Button>
         {currentStep < 5 ? (
           <Button type="button" onClick={() => goToStep((currentStep + 1) as ContentWizardStep)} disabled={busy}>
             Tiếp theo<ArrowRight className="size-4" aria-hidden="true" />
           </Button>
         ) : (
-          <Button type="button" disabled={busy || locked || conflict} loading={operation === 'finish'} onClick={() => void finish()}>
-            <Save className="size-4" aria-hidden="true" />Lưu hoàn tất
+          <Button type="button" disabled={Boolean(operation) || locked || conflict} loading={operation === 'finish'} onClick={() => void finish()}>
+            Đưa vào khóa học<ArrowRight className="size-4" aria-hidden="true" />
           </Button>
         )}
       </div>

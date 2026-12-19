@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MuxPlayerRefAttributes } from '@mux/mux-player-react';
 import type { CreatorTranscriptArtifact, CreatorTranscriptList } from '@lms/types';
 
-const state = vi.hoisted(() => ({ index: 0, values: [] as unknown[], effects: [] as Array<() => unknown>, captureEffects: false }));
+const state = vi.hoisted(() => ({ index: 0, values: [] as unknown[], effects: [] as Array<() => unknown>, buttons: [] as Array<{ label: string; onClick?: () => unknown }>, captureEffects: false }));
 const transcriptionActions = vi.hoisted(() => ({
   createTranscriptionJob: vi.fn(),
   getTranscriptionCapability: vi.fn(),
@@ -14,7 +14,9 @@ vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof import('react')>(),
   useState: (initial: unknown) => {
     const index = state.index++;
-    return [index < state.values.length ? state.values[index] : initial, () => undefined];
+    return [index < state.values.length ? state.values[index] : initial, (value: unknown) => {
+      state.values[index] = typeof value === 'function' ? (value as (previous: unknown) => unknown)(state.values[index]) : value;
+    }];
   },
   useEffect: (effect: () => unknown) => {
     if (state.captureEffects) state.effects.push(effect);
@@ -25,7 +27,10 @@ vi.mock('@/lib/schedule-task', () => ({ scheduleTask: (task: () => void) => { ta
 vi.mock('@/app/actions/instructor/transcript', () => ({ createManualTranscriptAction: vi.fn() }));
 vi.mock('@/app/actions/learning', () => ({ getMediaDeliveryAction: vi.fn() }));
 vi.mock('@/components/ui/soft-select', () => ({ SoftSelect: ({ value }: { value: string }) => <input aria-label="Current transcript" value={value} readOnly /> }));
-vi.mock('@/components/ui/button', () => ({ Button: ({ children }: { children: React.ReactNode }) => <button>{children}</button> }));
+vi.mock('@/components/ui/button', () => ({ Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => {
+  state.buttons.push({ label: typeof children === 'string' ? children : '', onClick: props.onClick as (() => unknown) | undefined });
+  return <button {...props}>{children}</button>;
+} }));
 
 import { seekAndPlayTranscriptSegment, TranscriptReviewPanel } from './transcript-review-panel';
 
@@ -39,7 +44,7 @@ const draft: CreatorTranscriptArtifact = {
 const data: CreatorTranscriptList = { revision: 1, transcripts: [draft], job: {
   id: 'job', status: 'COMPLETED', phase: 'COMPLETED', errorCode: null, transcriptId: draft.id, createdAt: draft.createdAt,
 } };
-beforeEach(() => { state.index = 0; state.values = []; state.effects = []; state.captureEffects = false; });
+beforeEach(() => { state.index = 0; state.values = []; state.effects = []; state.buttons = []; state.captureEffects = false; });
 
 function render(list: CreatorTranscriptList, id = '', dirty = false) {
   state.values = [null, list, id, dirty ? [{ start: 1, end: 2, text: 'Unsaved edit.' }] : [], '', dirty];
@@ -76,7 +81,8 @@ describe('Transcript result visibility', () => {
     expect(html).toContain('Đoạn 2');
     expect(html).toContain('Hello.');
     expect(html).toContain('value="new-draft"');
-    expect(html).toContain('Duyệt cho học viên');
+    expect(html).toContain('Duyệt');
+    expect(html).not.toContain('Chọn cho bản nháp');
   });
 
   it('preserves unsaved edits when refreshed results arrive', () => {
@@ -89,7 +95,8 @@ describe('Transcript result visibility', () => {
     const html = render({ ...data, transcripts: [translated] });
     expect(html).toContain('Bản dịch tiếng Anh → tiếng Việt');
     expect(html).toContain('Đoạn 1');
-    expect(html).toContain('Duyệt cho học viên');
+    expect(html).toContain('Duyệt');
+    expect(html).not.toContain('Chọn cho bản nháp');
   });
 
   it('restores an approved saved transcript on reopened draft', () => {
@@ -99,6 +106,34 @@ describe('Transcript result visibility', () => {
     expect(html).toContain('Nghe 0:04');
     expect(html).toContain('value="approved-1"');
     expect(html).toContain('Đang xác nhận quyền phát video');
+  });
+
+  it('allows reselecting an approved transcript that is no longer selected', () => {
+    const approved = { ...draft, reviewStatus: 'APPROVED' as const, selected: false };
+    const html = render({ revision: 3, transcripts: [approved], job: null }, approved.id);
+
+    expect(html).toContain('>Duyệt</button>');
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Duyệt<\/button>/);
+    expect(html).not.toContain('Chọn cho bản nháp');
+  });
+
+  it('reports reselecting an approved transcript as a draft change, without claiming publication', async () => {
+    const approved = { ...draft, reviewStatus: 'APPROVED' as const, selected: false };
+    const onRevisionChange = vi.fn();
+    transcriptionActions.mutateCreatorTranscript.mockResolvedValue({ success: true, code: 200,
+      data: { transcriptId: approved.id, revision: 4, replayed: false } });
+    transcriptionActions.listCreatorTranscripts.mockResolvedValue({ success: true, code: 200,
+      data: { revision: 4, transcripts: [{ ...approved, selected: true }], job: null } });
+    state.values = [null, { revision: 3, transcripts: [approved], job: null }, approved.id, approved.segments, '', false];
+
+    renderToStaticMarkup(<TranscriptReviewPanel courseId="course" lessonId="lesson" mediaAssetId="video" draftRevision={3} onRevisionChange={onRevisionChange} />);
+    await state.buttons.find(button => button.label === 'Duyệt')?.onClick?.();
+    await vi.waitFor(() => expect(state.values).toContain('Đã chọn lại transcript cho bản nháp. Cần xuất bản phiên bản mới để cung cấp cho học viên.'));
+
+    expect(transcriptionActions.mutateCreatorTranscript).toHaveBeenCalledWith('course', 'lesson', approved.id, 'review',
+      expect.objectContaining({ decision: 'APPROVED', expectedRevision: 3 }));
+    expect(state.values).toContain('Đã chọn lại transcript cho bản nháp. Cần xuất bản phiên bản mới để cung cấp cho học viên.');
+    expect(state.values).not.toContain('Đã xuất bản');
   });
 });
 

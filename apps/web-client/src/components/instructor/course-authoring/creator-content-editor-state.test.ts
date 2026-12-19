@@ -19,6 +19,13 @@ const lesson = { id: 'd19f54a4-b8da-40a3-9d84-1b152f7cbcf4', title: 'Old lesson'
 const course = { title: 'Existing Content', description: 'Existing description', level: 'BEGINNER', authoringDraft: { creatorContentFormat: 'ARTICLE' } } as CourseDto;
 
 describe('Content editor document contract', () => {
+  it('restores partial input over previously published metadata without permitting publication', () => {
+    const values = { ...contentEditorValues(), title: 'A', youtubeUrl: 'https://you' };
+    const partial = { ...course, authoringDraft: { ...course.authoringDraft!, creatorContentPartial: { values, practices: [] } } };
+    expect(contentEditorValues(partial, lesson)).toEqual(values);
+    expect(buildContentDocument(values, lesson.id, []).document).toBeNull();
+  });
+
   it('restores pending metadata edits on an already published Content', () => {
     const published = { ...course, status: 'PUBLISHED' as const, authoringDraft: { ...course.authoringDraft!, metadata: { title: 'Pending title', description: 'Pending description', level: 'ADVANCED' as const } } };
     expect(contentEditorValues(published, lesson)).toMatchObject({ title: 'Pending title', description: 'Pending description', level: 'ADVANCED' });
