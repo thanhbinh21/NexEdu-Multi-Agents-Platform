@@ -371,6 +371,18 @@ describe('Study Coach stage and source authority', () => {
       ]),
     });
 
+    const missed = batch.items.map((item, i) => ({
+      questionId: item.id, index: i + 1, selectedIndex: (item.correctIndex + 1) % 4, isCorrect: false,
+      focusConcept: item.focusConcept, answeredAt: new Date().toISOString(),
+    }));
+    const fullReview = projectStudySession({ ...analyzedSession, status: 'COMPLETED', stage: 'SUMMARY', summary,
+      studyState: { ...answeredState, quizAnswers: missed },
+    } as unknown as AiStudySession);
+    expect(fullReview.quizSummary?.reviewItems).toHaveLength(5);
+    expect(fullReview.quizSummary?.reviewItems).toContainEqual(expect.objectContaining({
+      questionNumber: 5, explanation: batch.items[4]!.explanation,
+    }));
+
     // Cancelled/Expired/Revoked scrubs all batch fields
     const cancelledView = projectStudySession(analyzedSession, 'CANCELLED');
     expect(cancelledView).not.toHaveProperty('quizMode');

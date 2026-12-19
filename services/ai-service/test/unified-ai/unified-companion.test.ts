@@ -3369,8 +3369,9 @@ describe('Study count clarification before Main handoff', () => {
     expect(delegate).toHaveBeenCalledTimes(goal === 'Redis' ? 1 : 0);
   });
 
-  it('does not trust a hallucinated Coach goal when the learner named no topic or valid context', async () => {
-    const test = runTurnFixture({ text: 'Tạo cho tôi một phiên ôn tập.' });
+  it.each(['Tạo cho tôi một phiên ôn tập.', 'Can you make some questions?'])(
+    'does not trust a hallucinated Coach goal for %s', async text => {
+    const test = runTurnFixture({ text });
     const delegate = vi.fn(async (..._args: unknown[]) => ({ sessionId: 'session-1', text: 'Started' }));
     test.service.attachDelegation({ delegate });
     test.invoke.mockResolvedValue({ status: 'SETTLED', result: {

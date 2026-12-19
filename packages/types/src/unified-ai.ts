@@ -870,7 +870,7 @@ export const aiStudyQuizSummaryV1Schema = z.object({
   wrongCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
   unansweredCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
   topics: z.array(aiStudyQuizSummaryTopicV1Schema).max(AI_STUDY_QUESTION_COUNT.max),
-  reviewItems: z.array(aiStudyQuizSummaryReviewItemV1Schema).max(3).optional(),
+  reviewItems: z.array(aiStudyQuizSummaryReviewItemV1Schema).max(AI_STUDY_QUESTION_COUNT.max).optional(),
   nextStep: text(1_000).optional(),
 }).strict();
 export type AiStudyQuizSummaryV1 = z.infer<typeof aiStudyQuizSummaryV1Schema>;

@@ -541,6 +541,21 @@ export async function persistUnifiedInvocation(tx: Prisma.TransactionClient, act
   return { conversationId: conversation.id, turnId, runId, revision };
 }
 
+function matchesRecentStudyTopic(goal: string | undefined, entries: readonly { role: string; text: string }[]): boolean {
+  if (!goal || needsStudyTopic(goal)) return false;
+  const recent = [...entries].reverse();
+  const latest = recent.find(entry => entry.role === 'user')?.text.toLowerCase();
+  if (!latest) return false;
+  if (latest.includes(goal)) return true;
+  const subjects = extractCareerMentions([{ kind: 'GOAL', text: latest }], undefined, 2);
+  if (subjects.length) return subjects.some(skill => goal.includes(skill.label.toLowerCase()));
+  // For an elliptical follow-up, require corroboration from the previous user
+  // request and the most recent answer retained by the existing rights filter.
+  const previous = recent.filter(entry => entry.role === 'user')[1]?.text.toLowerCase();
+  const answer = recent.find(entry => entry.role === 'assistant')?.text.toLowerCase();
+  return Boolean(previous?.includes(goal) && answer?.includes(goal));
+}
+
 export class UnifiedCompanionService {
   readonly ledger: UnifiedRunLedger;
   constructor(readonly prisma: PrismaService, readonly cpm: AiCapabilityService, readonly grounding: CompanionGrounding,
@@ -2292,12 +2307,10 @@ export class UnifiedCompanionService {
       }
       const resolvedGoal = decision.kind === 'DELEGATE' && decision.childKind === 'STUDY_COACH'
         ? decision.goal.toLowerCase() : undefined;
-      const latestRequest = [...working.entries].reverse().find(entry => entry.role === 'user')?.text.toLowerCase();
       const topicMissing = needsStudyTopic(input.text) && !selectedSessionSummary && !selectedArtifactSummary
-        && !packet.selectedSources?.length && !(resolvedGoal && latestRequest && !needsStudyTopic(resolvedGoal)
-          && (latestRequest.includes(resolvedGoal) || extractCareerMentions([{ kind: 'GOAL', text: latestRequest }], undefined, 2)
-            .some(skill => resolvedGoal.includes(skill.label.toLowerCase()))));
-      if (topicMissing && /(?:ôn tập|trắc nghiệm|luyện tập|kiểm tra kiến thức|\b(?:quiz|practice|review|study coach)\b)/iu.test(input.text)) {
+        && !packet.selectedSources?.length;
+      const asksForStudy = resolvedGoal || /(?:ôn tập|trắc nghiệm|luyện tập|kiểm tra kiến thức|\b(?:quiz|practice|review|study coach|questions)\b)/iu.test(input.text);
+      if (topicMissing && asksForStudy && !matchesRecentStudyTopic(resolvedGoal, working.entries)) {
         decision = { schemaVersion: 2, kind: 'CLARIFY', field: 'TOPIC',
           question: AGENT_RUNTIME_ERROR_MESSAGES.STUDY_TOPIC_REQUIRED.message,
           suggestions: [decision.kind === 'CLARIFY' && decision.field === 'TOPIC' && decision.suggestions?.[0]

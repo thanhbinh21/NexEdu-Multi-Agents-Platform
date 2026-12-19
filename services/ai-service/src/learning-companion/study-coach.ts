@@ -393,10 +393,10 @@ function projectBatchQuizSummary(state: AiStudyStateV2) {
     topics.set(topicKey, topic);
   }
   const reviewItems = prioritizedWrongQuizAnswers(state);
-  const reviewTopics = [...new Set(reviewItems.map(item => item.focusConcept))];
+  const reviewTopics = [...new Set(reviewItems.map(item => item.focusConcept))].slice(0, 3);
   const unansweredTopics = [...new Set(items.filter(item => !answersById.has(item.id)).map(item => item.focusConcept))].slice(0, 3);
   const nextStep = reviewTopics.length
-    ? `Thử một tình huống mới về ${reviewTopics.join(', ')}, chọn cách xử lý trước khi xem đáp án và giải thích vì sao khác với lựa chọn vừa rồi.${unansweredTopics.length ? ` Sau đó quay lại phần chưa làm: ${unansweredTopics.join(', ')}.` : ''}`
+    ? `Che đáp án câu ${reviewItems[0]!.questionNumber}, tìm dữ kiện loại trừ phương án bạn đã chọn và giải thích lại bằng lời của mình. Phiên sau, hãy thử tình huống mới về ${reviewTopics.join(', ')} và nêu lý do trước khi chọn.${unansweredTopics.length ? ` Sau đó quay lại phần chưa làm: ${unansweredTopics.join(', ')}.` : ''}`
     : unansweredTopics.length
       ? `Mở một phiên ngắn để thử tình huống mới về phần chưa làm: ${unansweredTopics.join(', ')}.`
       : answeredCount > 0
@@ -434,7 +434,6 @@ function prioritizedWrongQuizAnswers(state: AiStudyStateV2) {
   return answers.filter(answer => !answer.isCorrect)
     .sort((a, b) => (counts.get(normalizeStudyConcept(b.focusConcept)) ?? 0)
       - (counts.get(normalizeStudyConcept(a.focusConcept)) ?? 0) || a.index - b.index)
-    .slice(0, 3)
     .flatMap(answer => {
       const item = items.get(answer.questionId);
       return item ? [{

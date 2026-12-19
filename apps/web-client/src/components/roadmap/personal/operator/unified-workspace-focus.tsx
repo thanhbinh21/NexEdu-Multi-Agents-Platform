@@ -876,15 +876,15 @@ export function UnifiedWorkspaceFocusPanel({
                     {!!s.quizSummary.reviewItems?.length && (
                       <p>Mỗi lựa chọn sai là một dấu hiệu cần kiểm tra lại. Một câu chưa đủ để kết luận bạn yếu ở phần này.</p>
                     )}
-                    {s.quizSummary.reviewItems?.map(item => (
-                      <article key={item.questionNumber} className="space-y-2 rounded-lg border border-border bg-card p-3">
-                        <h4 className="font-semibold">Câu {item.questionNumber} · {item.focusConcept}</h4>
+                    {s.quizSummary.reviewItems?.map((item, index) => (
+                      <details key={item.questionNumber} open={index < 3} className="space-y-2 rounded-lg border border-border bg-card p-3">
+                        <summary className="cursor-pointer font-semibold">Câu {item.questionNumber} · {item.focusConcept}</summary>
                         <p>{item.prompt}</p>
                         <p><strong>Bạn chọn</strong> · {item.selectedChoice}</p>
                         <p><strong>Đáp án đúng</strong> · {item.correctChoice}</p>
                         <p>{item.explanation}</p>
-                        {!!item.sourceRefIds?.length && <p className="text-xs text-muted-foreground">Theo nguồn học của câu {item.questionNumber}</p>}
-                      </article>
+                        {!!item.sourceRefIds?.length && <p className="text-xs text-muted-foreground">Theo tài liệu NexEdu dùng cho câu {item.questionNumber}</p>}
+                      </details>
                     ))}
                     <h4 className="font-semibold">{s.quizSummary.wrongCount || s.quizSummary.unansweredCount ? 'Nên ôn tiếp' : 'Bạn có thể dừng ở đây'}</h4>
                     <p>{s.quizSummary.nextStep}</p>

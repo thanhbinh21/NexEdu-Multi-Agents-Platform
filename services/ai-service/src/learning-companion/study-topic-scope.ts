@@ -27,5 +27,5 @@ export function needsStudyTopic(goal: string): boolean {
   const subject = goal.replace(/(?:called|named|có tên|đặt tên)\s+["\x60][^"\x60]+["\x60]/giu, '')
     .replace(/["\x60]/gu, '');
   const rest = cleanStudyAgendaGoal(subject).normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/gu, 'd').toLowerCase();
-  return /^(?:(?:hay|ban|giup|tao|cho|minh|toi|em|muon|can|bat dau|mo|mot|phien|bai|buoi|bo|on tap|luyen tap|kiem tra kien thuc|trac nghiem|cau hoi|ve|chu de|gom|voi|co ban|nang cao|please|can|could|would|you|make|for|create|start|generate|give|me|a|an|study|coach|practice|review|quiz|session|test|on|about|with|questions?|multiple choice|mcq|the|this|that|topic|nay|do|tren|vua roi|noi dung|1)(?:\s+|$))*$/u.test(rest);
+  return /^(?:(?:hay|ban|giup|tao|cho|minh|toi|em|muon|can|bat dau|mo|mot|phien|bai|buoi|bo|on tap|luyen tap|kiem tra kien thuc|trac nghiem|cau hoi|ve|chu de|gom|voi|co ban|nang cao|please|can|could|would|you|make|some|a few|several|for|create|start|generate|give|me|a|an|study|coach|practice|review|quiz|session|test|on|about|with|questions?|multiple choice|mcq|the|this|that|topic|nay|do|tren|vua roi|noi dung|1)(?:\s+|$))*$/u.test(rest);
 }
