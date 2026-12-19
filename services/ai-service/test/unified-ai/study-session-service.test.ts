@@ -1119,7 +1119,7 @@ describe('Study session command journal', () => {
     const out = await service.delegateFromMain(
       actor,
       parentRun,
-      { schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Ôn tập B-Tree' },
+      { schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Tạo buổi ôn tập dựa trên báo cáo vừa tạo, chờ người học trả lời, có giải thích đáp án sau mỗi câu.' },
       packet,
       undefined,
       handoffContext,
@@ -1127,7 +1127,7 @@ describe('Study session command journal', () => {
     expect(out.sessionId).toBe(sessionId);
     expect(getPublicRoadmapCatalog).toHaveBeenCalledTimes(catalogReads);
     const request = JSON.parse(runtime.invoke.mock.calls[0][4].messages[1].content);
-    expect(request).toMatchObject({ questionCount: 3, analysisContext: { title: 'B-Tree', keyFindings: 'Body' } });
+    expect(request).toMatchObject({ goal: 'B-Tree', questionCount: 3, analysisContext: { title: 'B-Tree', keyFindings: 'Body' } });
     expect(request.sources).toEqual([]);
     expect(storedStudySession.maxResponses).toBe(3);
     expect(storedStudySession.studyState.questionTarget).toBe(3);

@@ -1,4 +1,4 @@
-﻿import { randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   COMPANION_BOUNDS, AI_STUDY_DEPTH_PRESETS, AI_UNIFIED_ENGINE_VERSION, AI_UNIFIED_LIMITS, aiContextPacketV1Schema, aiStudySessionCancelV1Schema,
@@ -822,7 +822,7 @@ export class StudySessionService {
         ref.kind === 'ITEM' || ref.kind === 'PUBLIC_ROADMAP' || ref.kind === 'SKILL_ROADMAP');
     const selectedV2 = await this.sourcesV2(
       actor,
-      studyGoal,
+      handoffContext?.title.trim() || studyGoal,
       undefined,
       explicitPublicRefs.length ? explicitPublicRefs : undefined,
       signal,
